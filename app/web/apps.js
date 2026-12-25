@@ -26,6 +26,9 @@ export const catalog = [
     about: "Code, repositories and pull requests" },
   { key: "projects", name: "Projects", icon: "issue", tile: "projects", screen: "projects", service: "Projects",
     about: "Issues, boards and plans for any team" },
+  { key: "ai", name: "AI", icon: "spark", tile: "ai", screen: "ai", service: "AI",
+    // always on Home: turned on, and off, in the app itself
+    always: true, about: "Chat with a model on this device or your own keys" },
   { key: "games", name: "Games", icon: "game", tile: "games", screen: "games", service: "Games",
     about: "Game servers for you and your friends" },
   { key: "computers", name: "Computers", icon: "laptop", tile: "computers", screen: "computers", service: "Computers",
@@ -55,7 +58,7 @@ const choices = () => ({ ...status?.settings?.apps, ...Object.fromEntries(pendin
 const now = () => Math.floor(Date.now() / 1000);
 
 // on for the person, on every device of the account
-export function mineOn(key) { return choices()[key]?.on !== false; }
+export function mineOn(key) { return Boolean(byKey(key)?.always) || choices()[key]?.on !== false; }
 
 // An organisation's hidden apps (its signed settings, changed by whoever
 // manages it), as changed here until the app has them, by its id

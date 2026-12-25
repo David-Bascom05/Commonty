@@ -1,0 +1,843 @@
+//! Commonty AI in the app (docs/design/ai.md): the AI screen's calls (chats,
+//! where AI runs, each service's routes, provider keys, app keys), and the
+//! answers themselves, told to the window as they are written.
+//!
+//! Everything kept is saved through core (`saves`): on this device's disk,
+//! sealed, before the window hears it is done, and never waiting for a sync;
+//! only a message with a picture, larger than a save may be, goes into
+//! storage directly. A provider key is read only here, sent only to its
+//! provider from this device, and never to the window, a box or a log.
+//!
+//! A lock ends every answer being written, and the engine's process with the
+//! words in it. What was written by then is saved, sealed; an answer by this
+//! device's own model goes on from there after the unlock.
+use commonty_app_device::device::{now, Device};
+use commonty_app_device::hooks::{self, Service};
+use commonty_app_device::saves::Stamp;
+use commonty_app_device::sitting::Sitting;
+use commonty_storage::client::Client;
+use commonty_ai::chat::{self, Chat, Meta, Record};
+use commonty_ai::keep::{self, Loaded};
+use commonty_ai::engine::{self, Ask, Ran, Runner};
+use commonty_ai::openai::{self, AppKey};
+use commonty_ai::provider::{self, Http, Key, Request};
+use commonty_ai::route::{Candidate, Limit, Route, Settings};
+use commonty_ai::attest::Proof;
+use commonty_ai::runtime::backend::{Done, Event, Flow, Job, Limits, Message, Part, Role};
+use serde_json::{json, Value};
+use std::collections::HashSet;
+use std::io::BufRead;
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::time::{Duration, Instant};
+
+pub mod endpoint;
+mod local;
+pub use local::{engine_process, ENGINE_FLAG};
+
+const APP: &str = "ai";
+
+pub const SETTINGS: &str = "ai/settings";
+pub const KEYS: &str = "ai/keys";
+pub const APPS: &str = "ai/apps";
+/// pictures a message may carry, and their size
+const MOST_IMAGES: usize = 8;
+const MOST_IMAGE: usize = 8 * 1024 * 1024;
+const MOST_TEXT: usize = 256 * 1024;
+
+/// How the page is told of an answer's words: the window's part
+pub type Tell = Box<dyn Fn(&Value) + Send + Sync>;
+
+/// An answer being written
+struct Writing {
+    chat: String,
+    /// the sitting it is written in
+    sitting: Begun,
+    record: Mutex<Record>,
+    /// the save it is written on
+    on: Mutex<Option<Stamp>>,
+    /// stopped by the person, or by a lock
+    stop: Mutex<Option<Why>>,
+}
+
+/// What something was begun in: which device's folder, and its sitting. Sittings are numbered by each device, and work
+/// that outlived a lock tells of it late: it ends what was begun in its own device's sitting, or before it, only
+#[derive(Default, Clone, PartialEq)]
+pub(crate) struct Begun(std::path::PathBuf, u64);
+
+impl Begun {
+    pub(crate) fn now(d: &Device) -> Result<Begun, String> {
+        Ok(Begun(d.dir.clone(), d.sitting().ok_or("locked")?))
+    }
+
+    pub(crate) fn over(&self, d: &Device, ended: u64) -> bool {
+        self.0 == d.dir && self.1 <= ended
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Why {
+    Asked,
+    Locked,
+}
+
+impl Writing {
+    fn keep(&self, d: &Device) -> Result<(), String> {
+        // one at a time, each on the one before, and the newest words last
+        let mut on = held(&self.on);
+        let (bytes, id) = {
+            let r = held(&self.record);
+            (r.bytes(), r.id.clone())
+        };
+        let name = chat::record_path(&self.chat, &id).ok_or("not a chat")?;
+        *on = Some(d.saves(APP).save_now(&name, &bytes, *on).map_err(|e| e.to_string())?);
+        Ok(())
+    }
+}
+
+/// What AI holds outside the device's memory, all of it let go by `forget`
+#[derive(Default)]
+struct Ai {
+    tell: OnceLock<Tell>,
+    writing: Mutex<Vec<Arc<Writing>>>,
+    endpoint: Mutex<Option<endpoint::Running>>,
+    /// a turn, and nothing in it
+    going_on: Mutex<()>,
+}
+
+fn ai() -> &'static Ai {
+    static AI: OnceLock<Ai> = OnceLock::new();
+    AI.get_or_init(Ai::default)
+}
+
+fn held<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Those answers said to be over, and nothing added to them from here on
+fn end_answers(which: impl Fn(&Writing) -> bool, why: Why) -> Vec<Arc<Writing>> {
+    let mut all = held(&ai().writing);
+    let (over, on) = std::mem::take(&mut *all).into_iter().partition(|w| which(w));
+    *all = on;
+    drop(all);
+    let over: Vec<Arc<Writing>> = over;
+    for w in &over {
+        *held(&w.stop) = Some(why);
+    }
+    over
+}
+
+/// Asked to stop by the person: each ends itself, with what it has
+fn stop_answers(which: impl Fn(&Writing) -> bool) {
+    for w in held(&ai().writing).iter().filter(|w| which(w)) {
+        *held(&w.stop) = Some(Why::Asked);
+    }
+}
+
+struct Told;
+impl Service for Told {
+    // Asked again after work of a sitting that was over by then: what a newer
+    // sitting has begun is not its to end
+    fn forget(&self, device: &Device, ended: u64) {
+        held(&ai().endpoint).take_if(|r| r.sitting.over(device, ended));
+        for w in end_answers(|w| w.sitting.over(device, ended), Why::Locked) {
+            // a save while locked is sealed to the account's own key
+            if let Err(e) = w.keep(device) {
+                eprintln!("AI: an answer cut by the lock was not kept whole: {e}");
+            }
+        }
+        // the person's words are in that process too
+        local::end(device, ended);
+    }
+
+    // as the sitting begins, not after its sync (`after_unlock`), which a slow
+    // network keeps for long and which may give way
+    fn keep_keys(&self, sitting: &Sitting, _: &Client) {
+        sitting.device().behind(APP, |s| go_on(s.device()));
+    }
+
+    fn synced(&self, device: &Device, services: &std::collections::BTreeSet<&'static str>) {
+        if services.contains(APP) {
+            device.tell_page(APP);
+        }
+    }
+}
+
+/// How the page hears of answers, set once by the shell when it has a window
+pub fn tell_through(tell: Tell) {
+    let _ = ai().tell.set(tell);
+}
+
+/// Called by app/tauri/src/services.rs before the window starts
+pub fn register() {
+    hooks::register(APP, &Told);
+}
+
+/// The HTTPS client providers are reached with: no redirect is followed,
+/// so a key never goes to another host; HTTP only to this computer or the
+/// home network, and only for a base the member typed
+pub struct Https;
+
+impl Http for Https {
+    fn send(&self, r: &Request) -> Result<(u16, Box<dyn BufRead + Send>), String> {
+        let (_, plain_ok) = provider::base_ok(&r.url)?;
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .https_only(!plain_ok)
+            .max_redirects(0)
+            .http_status_as_error(false)
+            .timeout_connect(Some(Duration::from_secs(15)))
+            .timeout_recv_body(Some(Duration::from_secs(300)))
+            .user_agent(concat!("commonty-app/", env!("CARGO_PKG_VERSION")))
+            .build()
+            .into();
+        let fail = |e: ureq::Error| format!("the provider could not be reached: {e}");
+        let resp = match (r.method, &r.body) {
+            ("GET", _) => {
+                let mut q = agent.get(&r.url);
+                for (k, v) in &r.headers {
+                    q = q.header(k, v);
+                }
+                q.call().map_err(fail)?
+            }
+            (_, body) => {
+                let mut q = agent.post(&r.url);
+                for (k, v) in &r.headers {
+                    q = q.header(k, v);
+                }
+                q.send(body.as_deref().unwrap_or(&[])).map_err(fail)?
+            }
+        };
+        let status = resp.status().as_u16();
+        Ok((status, Box::new(std::io::BufReader::new(resp.into_body().into_reader()))))
+    }
+}
+
+/// Runs a job where the router chose: a provider with the member's key.
+/// or this device's own model
+pub struct AppRunner<'a> {
+    pub device: &'a Device,
+    /// a chat's next message is read on from the last; a program's request
+    /// leaves nothing behind in the model's memory
+    pub remember: bool,
+    pub keys: &'a [Key],
+    pub http: &'a dyn Http,
+}
+
+impl Runner for AppRunner<'_> {
+    fn run(&self, on: &Candidate, job: &Job, out: &mut dyn FnMut(Event) -> Flow) -> Result<(Done, Ran), String> {
+        match on.route {
+            Route::Provider => {
+                let key = self.keys.iter().find(|k| k.id == on.name).ok_or("that key was removed")?;
+                let (done, id) = provider::run(self.http, key, &on.model, job, out)?;
+                let name = provider::provider(&key.provider).map_or("Provider", |p| p.name);
+                Ok((done, Ran { provider_model: Some(on.model.clone()), request_id: id, name: Some(name.to_string()), ..Default::default() }))
+            }
+            Route::Device => local::run(self.device, &on.model, job, self.remember, out),
+            _ => Err("this route is not reachable from this device yet".into()),
+        }
+    }
+}
+
+/// The candidates this device can offer: its own model, and each provider key for the model asked
+pub fn candidates(d: &Device, keys: &[Key], model: Option<&str>) -> Vec<Candidate> {
+    let mut all = local::candidates(d);
+    if let Some(model) = model {
+        all.extend(keys.iter().map(|k| Candidate { route: Route::Provider, name: k.id.clone(), model: model.to_string(), rank: 100, good: true, wait: 1.0, speed: 50.0, proof: Proof::Own }));
+    }
+    all
+}
+
+fn tell(detail: &Value) {
+    if let Some(t) = ai().tell.get() {
+        t(detail);
+    }
+}
+
+fn str_of(v: &Value, k: &str) -> Option<String> {
+    v[k].as_str().map(String::from)
+}
+
+/// The copies of one name, the newest first (two devices that changed it
+/// before syncing leave more than one), and the save to write on
+fn copies(d: &Device, name: &str) -> Result<(Vec<Vec<u8>>, Option<Stamp>), String> {
+    let Some(t) = d.saves(APP).read(name)? else { return Ok((vec![], None)) };
+    let mut all = vec![t.bytes];
+    for o in &t.others {
+        all.push(d.saves(APP).read_other(name, o.stamp)?);
+    }
+    Ok((all, Some(t.stamp)))
+}
+
+/// Read, parsed and merged. A name that is nowhere is missing; one that is
+/// there and cannot be read is unreadable, never empty.
+fn load_path<T>(d: &Device, name: &str, parse: impl Fn(&[u8]) -> Option<T>, merge: impl Fn(T, T) -> T) -> Loaded<T> {
+    match copies(d, name) {
+        Ok((all, _)) => keep::load(&all, parse, merge),
+        Err(_) => Loaded::Unreadable,
+    }
+}
+
+/// Every name under `prefix`, sent to the boxes or not, without the chats deleted
+fn names(d: &Device, prefix: &str) -> Result<std::collections::BTreeSet<String>, String> {
+    let mut all: std::collections::BTreeSet<String> = d.with_client(|c| Ok(c.list().into_iter().map(|l| l.path).filter(|n| n.starts_with(prefix)).collect()))?;
+    for w in d.saves(APP).waiting() {
+        all.extend(Some(w.name.ok_or("something of AI's saved here cannot be read")?).filter(|n| n.starts_with(prefix)));
+    }
+    Ok(all)
+}
+
+/// Chats deleted here and not yet gone from the boxes
+fn gone(d: &Device) -> Result<HashSet<String>, String> {
+    Ok(names(d, chat::GONE)?.into_iter().filter_map(|n| n.strip_prefix(chat::GONE).map(String::from)).collect())
+}
+
+/// The deleted chats' files taken from storage with their history, behind the window
+fn clear(d: &Device) {
+    for id in gone(d).unwrap_or_default() {
+        // an answer in it is still ending, and clears it when it has
+        if held(&ai().writing).iter().any(|w| w.chat == id) {
+            continue;
+        }
+        if let Err(e) = clear_one(d, &id) {
+            // asked again after the next unlock
+            eprintln!("AI: a deleted chat is not cleared yet: {e}");
+        }
+    }
+}
+
+fn clear_one(d: &Device, id: &str) -> Result<(), String> {
+    let (folder, draft, mark) = (chat::chat_folder(id).ok_or("not a chat")?, draft_name(Some(id)).ok_or("not a chat")?, format!("{}{id}", chat::GONE));
+    let of = |n: &str| n.starts_with(&folder) || n == draft;
+    // what is still on its way to the boxes, by its stamp: once storage has let it go there is none to ask for
+    let mut kept = vec![];
+    for n in d.saves(APP).waiting().into_iter().filter_map(|w| w.name).filter(|n| of(n) || *n == mark) {
+        if let Some(t) = d.saves(APP).read(&n)? {
+            kept.push((n, t.stamp));
+        }
+    }
+    let names: Vec<String> = names(d, &folder)?.into_iter().chain([draft.clone()]).collect();
+    d.by(APP).with_client_mut_bg(|c| {
+        for n in &names {
+            match c.purge(n, n) {
+                Ok(_) | Err(commonty_storage::Error::NotFound(_)) => {}
+                Err(e) => return Err(e.to_string()),
+            }
+        }
+        c.save().map_err(|e| e.to_string())
+    })?;
+    kept.sort_by_key(|(n, _)| *n == mark);
+    for (n, stamp) in kept {
+        d.saves(APP).remove(&n, stamp).map_err(|e| e.to_string())?;
+    }
+    // the mark last, when nothing of the chat is left
+    let_go(d, &mark)
+}
+
+fn let_go(d: &Device, name: &str) -> Result<(), String> {
+    match d.saves(APP).read(name)? {
+        Some(t) => d.saves(APP).remove(name, t.stamp).map_err(|e| e.to_string()),
+        None => Ok(()),
+    }
+}
+
+/// The answers this device was writing when it was locked or closed
+fn list_of_writing(d: &Device) -> Result<String, String> {
+    let me = d.with_client(|c| c.devices().into_iter().find(|x| x.3).map(|x| x.0).ok_or("this device is not in its storage".into()))?;
+    Ok(format!("ai/writing/{me:016x}"))
+}
+
+/// That list as `ai().writing` is now. A lock leaves it as it is
+fn note_writing(d: &Device) {
+    static ONE: Mutex<()> = Mutex::new(());
+    let _one = held(&ONE);
+    let Some(sitting) = d.this_sitting() else { return };
+    let all: Vec<Value> = held(&ai().writing).iter().map(|w| json!([w.chat, held(&w.record).id])).collect();
+    let kept = list_of_writing(d).and_then(|n| {
+        let on = d.saves(APP).read(&n)?.map(|t| t.stamp);
+        if !sitting.now() {
+            return Ok(());
+        }
+        d.saves(APP).save_now(&n, json!(all).to_string().as_bytes(), on).map(drop).map_err(|e| e.to_string())
+    });
+    if let Err(e) = kept {
+        eprintln!("AI: {e}");
+    }
+}
+
+/// After an unlock: what the lock cut goes on, and what was deleted goes. It may be asked for more than once a sitting
+fn go_on(d: &Device) {
+    let _one = held(&ai().going_on);
+    clear(d);
+    if !d.ai_settings().on {
+        return;
+    }
+    endpoint::go_on(d);
+    let cut: Vec<(String, String)> = list_of_writing(d).and_then(|n| copies(d, &n)).ok().and_then(|(all, _)| serde_json::from_slice(all.first()?).ok()).unwrap_or_default();
+    for (chat_id, id) in cut {
+        // asked before its record is read: one that ends meanwhile is saved first, and then not in the list
+        if held(&ai().writing).iter().any(|w| held(&w.record).id == id) {
+            continue;
+        }
+        let Ok(ch) = d.ai_chat(&chat_id) else { continue };
+        let Some(r) = ch.records.get(&id).filter(|r| r.unfinished).cloned() else { continue };
+        let meta = d.ai_meta(&chat_id);
+        if let Err(e) = write(d, &chat_id, &ch, meta.pin, r) {
+            eprintln!("AI: an answer did not go on: {e}");
+        }
+    }
+    local::go_on(d);
+}
+
+/// What the AI app adds to the device (the device is another crate now)
+trait AiDevice {
+    fn ai_write(&self, path: &str, bytes: &[u8]) -> Result<(), String>;
+    fn ai_load_settings(&self) -> Loaded<Settings>;
+    fn ai_load_keys(&self) -> Loaded<Vec<Key>>;
+    fn ai_load_apps(&self) -> Loaded<Vec<AppKey>>;
+    fn ai_load_meta(&self, id: &str) -> Loaded<Meta>;
+    fn ai_settings(&self) -> Settings;
+    fn ai_keys(&self) -> Vec<Key>;
+    fn ai_apps(&self) -> Vec<AppKey>;
+    fn ai_keep_apps(&self, keys: &[AppKey]) -> Result<(), String>;
+    fn ai_chats(&self) -> Result<Vec<Value>, String>;
+    fn ai_chat(&self, id: &str) -> Result<Chat, String>;
+    fn ai_meta(&self, id: &str) -> Meta;
+    fn ai(&self, action: &Value) -> Result<Value, String>;
+    fn ai_send(&self, action: &Value) -> Result<Value, String>;
+}
+
+impl AiDevice for Device {
+    fn ai_load_settings(&self) -> Loaded<Settings> {
+        load_path(self, SETTINGS, |b| serde_json::from_slice::<Settings>(b).ok().map(Settings::clean), |a, b| Settings::merge(&a, &b))
+    }
+
+    fn ai_load_keys(&self) -> Loaded<Vec<Key>> {
+        load_path(self, KEYS, |b| serde_json::from_slice(b).ok(), keep::merge_provider_keys)
+    }
+
+    fn ai_load_apps(&self) -> Loaded<Vec<AppKey>> {
+        load_path(self, APPS, |b| serde_json::from_slice(b).ok(), |a: Vec<AppKey>, b: Vec<AppKey>| openai::merge_keys(&a, &b))
+    }
+
+    fn ai_load_meta(&self, id: &str) -> Loaded<Meta> {
+        match chat::meta_path(id) {
+            Some(p) => load_path(self, &p, Meta::parse, |a, b| Meta::merge(&a, &b)),
+            None => Loaded::Unreadable,
+        }
+    }
+
+    fn ai_write(&self, path: &str, bytes: &[u8]) -> Result<(), String> {
+        // a message with a picture is larger than a save may be
+        if bytes.len() > commonty_app_device::saves::MOST_BYTES {
+            return self.by(APP).with_client_lent(|c| {
+                c.put(path, bytes).map_err(|e| e.to_string())?;
+                c.save().map_err(|e| e.to_string())
+            });
+        }
+        let (_, on) = copies(self, path)?;
+        self.saves(APP).save_now(path, bytes, on).map(drop).map_err(|e| e.to_string())
+    }
+
+    fn ai_settings(&self) -> Settings {
+        self.ai_load_settings().for_view(Settings::default())
+    }
+
+    fn ai_keys(&self) -> Vec<Key> {
+        self.ai_load_keys().for_view(Vec::new()).into_iter().filter(|k| k.removed.is_none()).collect()
+    }
+
+    fn ai_apps(&self) -> Vec<AppKey> {
+        self.ai_load_apps().for_view(Vec::new())
+    }
+
+    fn ai_keep_apps(&self, keys: &[AppKey]) -> Result<(), String> {
+        let merged = openai::merge_keys(&self.ai_load_apps().for_write(Vec::new())?, keys);
+        self.ai_write(APPS, &serde_json::to_vec(&merged).map_err(|e| e.to_string())?)
+    }
+
+    fn ai_chats(&self) -> Result<Vec<Value>, String> {
+        let gone = gone(self)?;
+        let mut out: Vec<(u64, Value)> = names(self, chat::FOLDER)?
+            .into_iter()
+            .filter_map(|n| Some(n.strip_prefix(chat::FOLDER)?.strip_suffix("/meta")?.to_string()))
+            .filter(|id| chat::id_ok(id) && !gone.contains(id))
+            .filter_map(|id| match self.ai_load_meta(&id) {
+                Loaded::Value(m) => Some((m.at, json!({ "id": id, "title": m.title, "folder": m.folder, "at": m.at, "pin": m.pin }))),
+                _ => None,
+            })
+            .collect();
+        out.sort_by_key(|b| std::cmp::Reverse(b.0));
+        Ok(out.into_iter().map(|(_, v)| v).collect())
+    }
+
+    fn ai_chat(&self, id: &str) -> Result<Chat, String> {
+        let folder = chat::chat_folder(id).ok_or("not a chat")?;
+        if gone(self)?.contains(id) {
+            return Err("this chat was deleted".into());
+        }
+        let mut ch = Chat::default();
+        for n in names(self, &folder)?.into_iter().filter(|n| !n.ends_with("/meta")) {
+            // a record that cannot be read is an error, not a shorter chat: sending on a
+            // partial history would answer from, and branch off, the wrong thing
+            for bytes in copies(self, &n)?.0 {
+                let r = Record::parse(&bytes).ok_or("a message in this chat cannot be read")?;
+                // an answer's whole text over the one a lock cut
+                if n.ends_with(&r.id) && ch.records.get(&r.id).is_none_or(|had| had.unfinished) {
+                    ch.add(r);
+                }
+            }
+        }
+        Ok(ch)
+    }
+
+    fn ai_meta(&self, id: &str) -> Meta {
+        self.ai_load_meta(id).for_view(Meta::default())
+    }
+
+    /// The window's `ai` command
+    fn ai(&self, action: &Value) -> Result<Value, String> {
+        match action["do"].as_str() {
+            Some("state") => {
+                let ep = held(&ai().endpoint).as_ref().map(|r| r.port);
+                Ok(json!({
+                    "settings": self.ai_settings(),
+                    "keys": self.ai_keys().iter().map(Key::view).collect::<Vec<_>>(),
+                    "apps": self.ai_apps().iter().filter(|k| k.revoked.is_none()).map(app_view).collect::<Vec<_>>(),
+                    "providers": provider::PROVIDERS.iter().map(|p| json!({ "id": p.id, "name": p.name, "custom": p.base.is_empty() })).collect::<Vec<_>>(),
+                    "endpoint": { "offered": endpoint::OFFERED, "port": ep },
+                    "local": local::state(self),
+                }))
+            }
+            Some("set") => {
+                let mut s = self.ai_load_settings().for_write(Settings::default())?;
+                if let Some(on) = action["on"].as_bool() {
+                    s.on = on;
+                    if !on {
+                        endpoint::set(self, false)?;
+                        stop_answers(|_| true);
+                        local::end(self, u64::MAX);
+                    }
+                }
+                s.at = now();
+                self.ai_write(SETTINGS, &serde_json::to_vec(&s).map_err(|e| e.to_string())?)?;
+                Ok(json!({ "settings": s }))
+            }
+            Some("addKey") => {
+                let pid = action["provider"].as_str().ok_or("which provider")?;
+                let p = provider::provider(pid).ok_or("not a provider Commonty knows")?;
+                let secret = action["secret"].as_str().map(str::trim).unwrap_or_default().to_string();
+                if secret.len() > 512 || secret.chars().any(|c| c.is_control() || c.is_whitespace()) {
+                    return Err("that is not a key".into());
+                }
+                if secret.is_empty() && !p.base.is_empty() {
+                    return Err("paste the key".into());
+                }
+                let base = if p.base.is_empty() { Some(provider::base_ok(action["base"].as_str().unwrap_or(""))?.0) } else { None };
+                let name = action["name"].as_str().map(|n| n.trim().chars().take(60).collect::<String>()).filter(|n| !n.is_empty()).unwrap_or_else(|| p.name.to_string());
+                let key = Key { id: chat::new_id(), provider: pid.into(), name, secret, base, removed: None, added: now() };
+                // checked once with the provider's model list
+                let req = provider::models_request(&key)?;
+                let (status, mut body) = Https.send(&req)?;
+                let mut text = Vec::new();
+                let _ = std::io::Read::read_to_end(&mut std::io::Read::take(&mut body, 4 << 20), &mut text);
+                if status != 200 {
+                    return Err(match status {
+                        401 | 403 => "The provider refused the key".to_string(),
+                        _ => format!("The provider answered {status}"),
+                    });
+                }
+                let models = provider::parse_models(&text);
+                // read again just before writing: unreadable stops here, nothing is written over it
+                let mut keys = self.ai_load_keys().for_write(Vec::new())?;
+                keys.push(key.clone());
+                self.ai_write(KEYS, &serde_json::to_vec(&keys).map_err(|e| e.to_string())?)?;
+                Ok(json!({ "key": key.view(), "models": models }))
+            }
+            Some("removeKey") => {
+                let id = action["id"].as_str().ok_or("which key")?;
+                // a removal is kept as a mark, so another device's older copy cannot bring the key back
+                let mut keys = self.ai_load_keys().for_write(Vec::new())?;
+                for k in keys.iter_mut().filter(|k| k.id == id) {
+                    k.removed = Some(now());
+                    k.secret.clear();
+                }
+                self.ai_write(KEYS, &serde_json::to_vec(&keys).map_err(|e| e.to_string())?)?;
+                Ok(json!({ "ok": true }))
+            }
+            Some("models") => {
+                let id = action["key"].as_str().ok_or("which key")?;
+                let key = self.ai_keys().into_iter().find(|k| k.id == id).ok_or("no such key")?;
+                let (status, mut body) = Https.send(&provider::models_request(&key)?)?;
+                let mut text = Vec::new();
+                let _ = std::io::Read::read_to_end(&mut std::io::Read::take(&mut body, 4 << 20), &mut text);
+                if status != 200 {
+                    return Err(format!("The provider answered {status}"));
+                }
+                Ok(json!({ "models": provider::parse_models(&text) }))
+            }
+            Some("chats") => Ok(json!({ "chats": self.ai_chats()? })),
+            // this device's model: its download, and loaded before it is asked
+            Some("get") => local::get(self, action["model"].as_str().unwrap_or("")),
+            Some("pause") => local::pause(),
+            Some("removeModel") => local::remove(self, action["model"].as_str().unwrap_or("")),
+            Some("warm") => local::warm(self),
+            Some("open") => {
+                let id = action["chat"].as_str().ok_or("which chat")?;
+                let ch = self.ai_chat(id)?;
+                Ok(json!({ "meta": self.ai_meta(id), "records": ch.records.values().collect::<Vec<_>>(), "leaf": ch.latest_leaf().map(|r| r.id.clone()),
+                    "writing": held(&ai().writing).iter().filter(|w| w.chat == id).map(|w| held(&w.record).clone()).collect::<Vec<_>>() }))
+            }
+            Some("send") => self.ai_send(action),
+            Some("stop") => {
+                let id = action["id"].as_str().ok_or("which answer")?;
+                stop_answers(|w| held(&w.record).id == id);
+                Ok(json!({ "ok": true }))
+            }
+            Some("rename") | Some("pin") => {
+                let id = action["chat"].as_str().ok_or("which chat")?;
+                let mut m = self.ai_load_meta(id).for_write(Meta::default())?;
+                if let Some(t) = action["title"].as_str() {
+                    m.title = t.trim().chars().take(120).collect();
+                }
+                if action.get("pin").is_some() {
+                    m.pin = serde_json::from_value(action["pin"].clone()).map_err(|_| "the pin")?;
+                }
+                m.at = now();
+                self.ai_write(&chat::meta_path(id).ok_or("not a chat")?, &serde_json::to_vec(&m).map_err(|e| e.to_string())?)?;
+                Ok(json!({ "meta": m }))
+            }
+            // marked at once, and gone from the lists; its files go behind the window, with no
+            // history, so it is gone from the boxes too
+            Some("delete") => {
+                let id = action["chat"].as_str().filter(|i| chat::id_ok(i)).ok_or("which chat")?;
+                stop_answers(|w| w.chat == id);
+                self.ai_write(&format!("{}{id}", chat::GONE), b"{}")?;
+                let_go(self, &draft_name(Some(id)).ok_or("which chat")?)?;
+                self.behind(APP, |s| clear(s.device()));
+                Ok(json!({ "ok": true }))
+            }
+            Some("addApp") => {
+                let name: String = action["name"].as_str().map(str::trim).unwrap_or("").chars().take(60).collect();
+                if name.is_empty() {
+                    return Err("name the app".into());
+                }
+                let limit: Limit = serde_json::from_value(action["limit"].clone()).unwrap_or_default();
+                if limit.provider.as_ref().is_some_and(|p| !self.ai_keys().iter().any(|k| &k.id == p)) {
+                    return Err("no such provider key".into());
+                }
+                let secret = openai::new_key();
+                let k = AppKey { id: chat::new_id(), name, hash: openai::key_hash(&secret), limit, daily_cap: action["dailyCap"].as_u64(), made: now(), revoked: None, last_used: None, last_program: None };
+                let mut all = self.ai_load_apps().for_write(Vec::new())?;
+                all.push(k.clone());
+                self.ai_keep_apps(&all)?;
+                // shown once, never kept
+                Ok(json!({ "app": app_view(&k), "key": secret }))
+            }
+            Some("revokeApp") => {
+                let id = action["id"].as_str().ok_or("which app")?;
+                let mut all = self.ai_load_apps().for_write(Vec::new())?;
+                for k in all.iter_mut().filter(|k| k.id == id) {
+                    k.revoked = Some(now());
+                }
+                self.ai_keep_apps(&all)?;
+                Ok(json!({ "ok": true }))
+            }
+            Some("endpoint") => endpoint::set(self, action["on"].as_bool().unwrap_or(false)),
+            // hearing and speaking on the device come with Dictation's runtime
+            Some("voice") => Err("Voice comes with Dictation on this device".into()),
+            _ => Err("not an AI action".into()),
+        }
+    }
+
+    /// A message sent: kept at once, answered behind, streamed to the window
+    fn ai_send(&self, action: &Value) -> Result<Value, String> {
+        let text = action["text"].as_str().unwrap_or("");
+        if text.len() > MOST_TEXT {
+            return Err("the message is too long".into());
+        }
+        let mut parts = vec![];
+        if !text.trim().is_empty() {
+            parts.push(Part::Text { text: text.to_string() });
+        }
+        for img in action["images"].as_array().into_iter().flatten().take(MOST_IMAGES + 1) {
+            if parts.len() > MOST_IMAGES {
+                return Err(format!("at most {MOST_IMAGES} pictures"));
+            }
+            let mime = img["mime"].as_str().filter(|m| ["image/png", "image/jpeg", "image/webp", "image/gif"].contains(m)).ok_or("pictures are PNG, JPEG, WebP or GIF")?;
+            let data = img["data"].as_str().filter(|d| d.len() <= MOST_IMAGE * 4 / 3 + 4).ok_or("a picture too large")?;
+            parts.push(Part::Image { mime: mime.into(), data: data.into() });
+        }
+        let chat_id = match action["chat"].as_str() {
+            Some(c) if chat::id_ok(c) => c.to_string(),
+            Some(_) => return Err("not a chat".into()),
+            None => chat::new_id(),
+        };
+        let parent = str_of(action, "parent").filter(|p| chat::id_ok(p));
+        let regenerate = action["regenerate"].as_bool().unwrap_or(false);
+        if !self.ai_settings().on {
+            return Err("Turn AI on first".into());
+        }
+        let mut ch = self.ai_chat(&chat_id)?;
+        let mut meta = self.ai_load_meta(&chat_id).for_write(Meta::default())?;
+        if let Some(pin) = action.get("pin").filter(|p| !p.is_null()) {
+            meta.pin = serde_json::from_value(pin.clone()).map_err(|_| "the pin")?;
+        }
+        // a provider's model is named; with none, the most private route that answers
+        if meta.pin.provider.is_some() && meta.pin.model.as_deref().is_none_or(str::is_empty) {
+            return Err("Pick a model for this chat".into());
+        }
+        if meta.pin.provider.is_none() {
+            if local::candidates(self).is_empty() {
+                return Err("Download a model or add a provider key first".into());
+            }
+            if parts.iter().any(|p| matches!(p, Part::Image { .. })) {
+                return Err("The model on this device reads text only".into());
+            }
+        }
+        // the question kept first (unless the last answer is asked again)
+        let question_id = if regenerate {
+            parent.clone().ok_or("which question")?
+        } else {
+            if parts.is_empty() {
+                return Err("an empty message".into());
+            }
+            let q = Record { id: chat::new_id(), parent: parent.clone(), role: Role::User, parts, tool_calls: vec![], tool_call_id: None, provenance: None, error: None, at: now(), unfinished: false };
+            self.ai_write(&chat::record_path(&chat_id, &q.id).ok_or("not a chat")?, &q.bytes())?;
+            ch.add(q.clone());
+            q.id
+        };
+        if meta.title.is_empty() {
+            meta.title = ch.title();
+        }
+        meta.at = now();
+        self.ai_write(&chat::meta_path(&chat_id).ok_or("not a chat")?, &serde_json::to_vec(&meta).map_err(|e| e.to_string())?)?;
+        // the words are in the chat now
+        if let Some(draft) = draft_name(action["chat"].as_str()) {
+            let _ = let_go(self, &draft);
+        }
+        let answer_id = chat::new_id();
+        let r = Record { id: answer_id.clone(), parent: Some(question_id.clone()), role: Role::Assistant, parts: vec![], tool_calls: vec![], tool_call_id: None, provenance: None, error: None, at: now(), unfinished: true };
+        write(self, &chat_id, &ch, meta.pin.clone(), r)?;
+        Ok(json!({ "chat": chat_id, "question": question_id, "answer": answer_id, "meta": meta }))
+    }
+}
+
+/// How often an answer is saved while it is written, against a crash; a lock saves it as it is
+const KEPT_EVERY: Duration = Duration::from_secs(5);
+
+/// The answer `r` written, or gone on with, behind the window: its words told
+/// as they come, and saved whole at the end
+fn write(d: &Device, chat_id: &str, ch: &Chat, pin: Limit, r: Record) -> Result<(), String> {
+    let question = r.parent.clone().ok_or("which question")?;
+    let mut messages: Vec<Message> = ch.messages(&question);
+    let so_far = r.message().joined();
+    if !so_far.is_empty() {
+        if pin.provider.is_some() {
+            // a provider would be asked, and paid, for the whole answer again: that is the person's to say
+            let cut = Record { unfinished: false, error: Some("Cut short when Commonty was locked".into()), ..r };
+            d.ai_write(&chat::record_path(chat_id, &cut.id).ok_or("not a chat")?, &cut.bytes())?;
+            tell(&json!({ "chat": chat_id, "id": cut.id, "done": cut }));
+            return Ok(());
+        }
+        messages.push(r.message());
+    }
+    let name = chat::record_path(chat_id, &r.id).ok_or("not a chat")?;
+    let on = copies(d, &name)?.1;
+    let sitting = Begun::now(d)?;
+    let w = Arc::new(Writing { chat: chat_id.into(), sitting, record: Mutex::new(r), on: Mutex::new(on), stop: Mutex::new(None) });
+    let settings = d.ai_settings();
+    held(&ai().writing).push(w.clone());
+    let w2 = w.clone();
+    // for this sitting, on a thread of its own (the device's `behind`): not begun while locked
+    let began = d.behind(APP, move |s| {
+        let (d, w) = (s.device(), w2);
+        note_writing(d);
+        let id = held(&w.record).id.clone();
+        let (keys, model) = (d.ai_keys(), pin.model.clone().filter(|_| pin.provider.is_some()));
+        let cands = candidates(d, &keys, model.as_deref());
+        let runner = AppRunner { device: d, remember: true, keys: &keys, http: &Https };
+        let mut said = so_far;
+        if !said.is_empty() {
+            tell(&json!({ "chat": w.chat, "id": id, "whole": said }));
+        }
+        let mut kept = Instant::now();
+        let ask = Ask { settings: &settings, limit: &pin, candidates: &cands, max_wait: 30.0, messages, passages: vec![], tools: vec![], limits: Limits { max_output: 16_000, ..Default::default() } };
+        let result = engine::answer(ask, &runner, &mut |e| {
+            // once stopped, by the person or a lock, nothing more is added
+            let stop = held(&w.stop);
+            if stop.is_some() {
+                return Flow::Stop;
+            }
+            if let Some(text) = match &e { Event::Text { text } if !text.is_empty() => Some(text), _ => None } {
+                said.push_str(text);
+                held(&w.record).parts = vec![Part::Text { text: said.clone() }];
+                tell(&json!({ "chat": w.chat, "id": id, "text": text }));
+            }
+            drop(stop);
+            if kept.elapsed() > KEPT_EVERY {
+                kept = Instant::now();
+                if let Err(e) = w.keep(d) {
+                    eprintln!("AI: {e}");
+                }
+            }
+            Flow::Go
+        });
+        // the lock kept what there was, and the next unlock goes on from it
+        if *held(&w.stop) == Some(Why::Locked) || !s.now() {
+            return;
+        }
+        {
+            let mut r = held(&w.record);
+            r.unfinished = false;
+            match result {
+                Ok(a) => r.provenance = Some(a.provenance),
+                Err(e) => r.error = Some(e.to_string()),
+            }
+        }
+        // a chat deleted meanwhile is not written again
+        let deleted = gone(d).is_ok_and(|g| g.contains(&w.chat));
+        let kept = if deleted { Ok(()) } else { w.keep(d) };
+        held(&ai().writing).retain(|x| !Arc::ptr_eq(x, &w));
+        tell(&json!({ "chat": w.chat, "id": id, "done": *held(&w.record), "kept": kept.err() }));
+        note_writing(d);
+        if deleted {
+            clear(d);
+        }
+    });
+    if !began {
+        held(&ai().writing).retain(|x| !Arc::ptr_eq(x, &w));
+        return Err("Commonty is locked".into());
+    }
+    Ok(())
+}
+
+/// Where words typed and not sent are: a chat's, or the next new one's
+fn draft_name(chat_id: Option<&str>) -> Option<String> {
+    match chat_id {
+        None => Some("ai/drafts/new".into()),
+        Some(c) => chat::id_ok(c).then(|| format!("ai/drafts/{c}")),
+    }
+}
+
+/// The window's `ai` command
+pub fn handle(d: &Device, action: &Value) -> Result<Value, String> {
+    // typed words are saved locked or not: the page hands over the last of them as it goes
+    if action["do"] == "draft" {
+        let name = draft_name(action["chat"].as_str()).ok_or("which chat")?;
+        let text = action["text"].as_str().ok_or("no text")?;
+        if text.len() > MOST_TEXT {
+            return Err("the message is too long".into());
+        }
+        let on = action["on"].as_str().map(str::parse).transpose()?;
+        let stamp = d.saves(APP).save_now(&name, text.as_bytes(), on).map_err(|e| e.to_string())?;
+        return Ok(json!({ "on": stamp.to_string() }));
+    }
+    if action["do"] == "drafted" {
+        let t = d.saves(APP).read(&draft_name(action["chat"].as_str()).ok_or("which chat")?)?;
+        return Ok(t.map_or(json!({ "text": "", "on": null }), |t| json!({ "text": String::from_utf8_lossy(&t.bytes), "on": t.stamp.to_string() })));
+    }
+    d.ai(action)
+}
+
+fn app_view(k: &AppKey) -> Value {
+    json!({ "id": k.id, "name": k.name, "limit": k.limit, "dailyCap": k.daily_cap, "made": k.made, "lastUsed": k.last_used, "lastProgram": k.last_program })
+}

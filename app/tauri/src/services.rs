@@ -18,7 +18,7 @@ pub mod prelude {
 
 /// Each service told what the device does, in the order the device calls
 /// them: Photos and its map, Movies, Music, remote computers, Git, Games' covers,
-/// the updater, Projects
+/// the updater, Projects, AI
 pub fn register() {
     commonty_app_photos::register();
     commonty_app_mail::register();
@@ -31,6 +31,17 @@ pub fn register() {
     commonty_app_games::register();
     commonty_app_updater::register();
     commonty_app_projects::register();
+    commonty_app_ai::register();
+}
+
+/// An answer's words, told to the page as they are written
+pub fn tell_ai(app: tauri::AppHandle) {
+    commonty_app_ai::tell_through(Box::new(move |detail| {
+        use tauri::Manager;
+        if let Some(w) = app.get_webview_window("main") {
+            let _ = w.eval(format!("window.dispatchEvent(new CustomEvent('commonty-ai', {{ detail: {detail} }}));"));
+        }
+    }));
 }
 
 /// The window, as Passwords' server sees it: the device, events to the page,

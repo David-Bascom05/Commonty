@@ -15,6 +15,10 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 name = "commonty-app"
 path = "src/main.rs"
 
+[features]
+# models on this device on the graphics card, through Vulkan (docs/design/ai.md): the Linux packages
+vulkan = ["commonty-app-ai/vulkan"]
+
 [build-dependencies]
 tauri-build = { version = "2.8", features = ["isolation"] }
 commonty-app-core = { path = "../core" }
@@ -34,6 +38,7 @@ commonty-music-core = { path = "../../core/music/core" }
 commonty-app-pages = { path = "../pages" }
 commonty-app-mail = { path = "../mail" }
 commonty-app-projects = { path = "../projects" }
+commonty-app-ai = { path = "../ai" }
 commonty-app-git = { path = "../git" }
 commonty-app-computers = { path = "../computers" }
 commonty-app-passwords = { path = "../passwords" }
@@ -77,6 +82,8 @@ commonty-movies-convert = { path = "../../core/movies/convert" }
 commonty-git = { path = "../../core/git/remote" }
 # Developer settings: programs on this computer use the app (docs/design/agent.md)
 commonty-agent = { path = "../agent" }
+# Commonty AI: chat, provider keys, the endpoint (docs/design/ai.md)
+commonty-ai = { path = "../../core/ai/core" }
 # the app's own connections to the boxes, straight or through the relay
 commonty-storage-net = { path = "../../core/storage/net" }
 # the one transport to the boxes (docs/design/transport.md)

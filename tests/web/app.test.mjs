@@ -19,10 +19,10 @@ const FRAMES = { locked: "locked", welcome: "gate", login: "gate", approve: "gat
 
 const settleCode = cut("function settle() {", "function settle() {");
 // the page is told of a lock (Pages hands over what it holds): a window that takes the event
-const settle = new Function("status", "current", "go", "photosScreens", "moviesScreens", "musicScreens", "projectsScreens", "passwordsScreens", "games", "window",
+const settle = new Function("status", "current", "go", "photosScreens", "moviesScreens", "musicScreens", "projectsScreens", "passwordsScreens", "games", "aiScreens", "window",
   `${settleCode}; settle(); return current;`);
 // every app whose page keeps what it read, forgotten at a lock
-const APPS = ["photos", "movies", "music", "projects", "passwords", "games"];
+const APPS = ["photos", "movies", "music", "projects", "passwords", "games", "ai"];
 // counts the events it is told (Pages forgets on "commonty-locked")
 const told = [];
 const page = { dispatchEvent: (e) => told.push(e.type) };
