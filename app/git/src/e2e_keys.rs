@@ -110,7 +110,7 @@ fn a_key_stays_with_its_repository_and_ends_at_a_lock() {
     ok(&work, &["ls-remote", &old]);
 
     // the other device deletes it and makes another of the same name
-    b.sync_now().unwrap();
+    b.sync_now().expect("no sync under way").unwrap();
     ask(&b, json!({ "do": "delete", "repo": "garden" }));
     ask(&b, json!({ "do": "create", "repo": "garden" }));
     // with an id of its own, as its first key or issue gives it
