@@ -34,7 +34,8 @@ export function inOrder() {
   return {
     run(call) {
       const p = last ? last.then(call, call) : call();
-      const over = p.then(() => {}, () => {}).then(() => { if (last === over) last = null; });
+      const heard = p.catch(() => {}); // the caller holds `p` and hears its error
+      const over = heard.then(() => { if (last === over) last = null; });
       last = over;
       return p;
     },
