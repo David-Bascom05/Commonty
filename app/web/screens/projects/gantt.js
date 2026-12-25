@@ -12,6 +12,7 @@ import { popup } from "../../kit/popup.js";
 import { fail, toast } from "../../app.js";
 import { ask, x, again, bar, loading, crossNote } from "./extras.js";
 import { span, ruler, toDays, fromDays } from "./timeline.js";
+import { field, note } from "./parts.js";
 
 const ROW = 36;
 
@@ -39,8 +40,12 @@ export function draw(p, ans) {
   if (!ans.extras?.gantt) {
     box.append(el("div", { className: "pj-first" }, el("h2", { text: "The Gantt chart is off for this project" }),
       el("c-button", { label: "Turn it on", onclick: async () => {
-        try { await ask({ do: "setExtras", project, extras: { ...ans.extras, gantt: true } }); } catch (e) { fail(e); }
-        await x.reloadMeta(p.team);
+        ans.extras = { ...ans.extras, gantt: true };
+        x.redraw(p);
+        try {
+          await ask({ do: "setExtras", project, extras: ans.extras });
+          await x.reloadMeta(p.team);
+        } catch (e) { fail(e); }
         again(p);
       } })));
     return box;
@@ -48,9 +53,9 @@ export function draw(p, ans) {
   const keyOf = new Map(ans.rows.map((r) => [r.id, r.key]));
   const late = new Set([...ans.warnings.map((w) => w.issue), ...ans.cross.filter((c) => !c.hidden).map((c) => c.issue)]);
   const notes = el("div", { className: "pj-gt-notes" },
-    ...ans.warnings.map((w) => el("p", { className: "pj-note bad", text: `${keyOf.get(w.issue) ?? ""} starts ${w.days} working day${w.days === 1 ? "" : "s"} before what it follows finishes` })),
+    ...ans.warnings.map((w) => note(`${keyOf.get(w.issue) ?? ""} starts ${w.days} working day${w.days === 1 ? "" : "s"} before what it follows finishes`)),
     ...ans.cross.map((c) => crossNote(c, c.issue, () => again(p), `${keyOf.get(c.issue) ?? ""}: `)),
-    ...ans.relations.filter((r) => r.aside).map((r) => el("p", { className: "pj-note bad", text: `${keyOf.get(r.from) ?? ""} follows ${keyOf.get(r.to) ?? ""}: this dependency makes a loop and is set aside` })));
+    ...ans.relations.filter((r) => r.aside).map((r) => note(`${keyOf.get(r.from) ?? ""} follows ${keyOf.get(r.to) ?? ""}: this dependency makes a loop and is set aside`)));
   box.append(el("div", { className: "pj-legend" },
     el("span", { className: "pj-key auto", text: "Automatic: follows what it depends on" }), el("span", { className: "pj-key manual", text: "Manual dates" }),
     el("span", { className: "pj-key late", text: "Late or too early" }), el("span", { className: "pj-key span", text: "Spans its sub-issues" }),
@@ -78,11 +83,15 @@ function addFollows(p, ans) {
   const opts = () => ans.rows.map((r) => el("option", { value: r.id, text: `${r.key} ${r.title}` }));
   const from = el("select", { ariaLabel: "This issue" }, ...opts());
   const to = el("select", { ariaLabel: "Follows" }, ...opts());
-  const lag = el("input", { type: "number", value: "0", min: "-365", max: "365", ariaLabel: "Lag in working days" });
+  const lag = field("Lag in working days", { type: "number", value: "0" });
   const pp = popup({ title: "Add dependency", className: "small",
-    body: el("div", { className: "pj-form" }, from, el("span", { className: "pj-hint", text: "starts after" }), to, el("label", { className: "pj-date" }, el("span", { text: "Lag in working days" }), lag)),
+    body: el("div", { className: "pj-form" }, from, el("span", { className: "pj-hint", text: "starts after" }), to, lag),
     foot: el("c-button", { label: "Add", onclick: async () => {
-      try { await ask({ do: "relate", kind: "follows", from: from.value, to: to.value, lag: Number(lag.value) || 0 }); pp.close(); } catch (e) { fail(e); }
+      if (from.value === to.value) { fail("Pick two issues"); return; }
+      pp.close();
+      ans.relations.push({ from: from.value, to: to.value });
+      x.redraw(p);
+      try { await ask({ do: "relate", kind: "follows", from: from.value, to: to.value, lag: Number(lag.value) || 0 }); } catch (e) { fail(e); }
       again(p);
     } }) });
 }
