@@ -36,6 +36,17 @@ export function place(panel, anchor, { side = "bottom", align = "start", gap = 6
   if (h < p.height) s.maxHeight = `${h}px`;
 }
 
+// An anchor on a page that may be drawn again while something is open at it:
+// `find` answers its element as the page is now. Gone from the page, it stays
+// where it was last seen, or at `rect`
+export function follow(find, rect = null) {
+  let seen = rect;
+  const now = () => { const e = find(); return e?.isConnected ? e : null; };
+  const at = () => { const e = now(); if (e) seen = e.getBoundingClientRect(); return seen; };
+  at();
+  return { isConnected: true, getBoundingClientRect: at, contains: (x) => Boolean(now()?.contains(x)), closest: (q) => now()?.closest(q) ?? null };
+}
+
 // where a floating panel goes: inside the popup or dialog its anchor is in,
 // else with the screen, and gone with it
 export function host(anchor) {
@@ -71,8 +82,12 @@ function onMove(e) {
   });
 }
 // a press in a message, or in another window, reaches this page only as a
-// lost focus
-function onBlur() { for (const l of [...stack].reverse()) l.close(false); }
+// lost focus; so does the system's own calendar or list of a field in a panel
+function onBlur() {
+  const at = document.activeElement;
+  if (at?.matches?.("select, input[type=date]") && stack.some((l) => l.panel.contains(at))) return;
+  for (const l of [...stack].reverse()) l.close(false);
+}
 // panels that went with their screen, or whose anchor did
 function prune() { for (const l of [...stack].reverse()) if (!l.panel.isConnected || (l.anchor && !l.anchor.isConnected)) l.close(false); }
 

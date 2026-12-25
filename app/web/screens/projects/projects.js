@@ -51,6 +51,7 @@ export function forgetSession() {
   home = null; metas.clear(); lists.clear(); issues.clear(); roadmapAns = null; projectAns.clear(); cycleAns.clear();
   place = { kind: "mine" }; root = null; selected = new Set(); cursor = 0; anchor = null; shownRows = []; pendingG = 0;
   boardMemo = null; cards = new Map(); drafts.clear();
+  opened?.close(); opened = null; pressed = null; parts = null;
   inbox.forget(); links.forget(); ex.forget(); forgetCalendar(); settings.forget();
 }
 
@@ -147,6 +148,11 @@ export const screens = {
       // read with the first screen of Projects, not at the start (kit/late.js)
       const page = root;
       import("../../kit/menu.js").then((m) => m.contextMenu(page, issueMenu, { label: "Issue" }), fail);
+      loadParts().catch(fail);
+      page.addEventListener("click", (e) => {
+        const b = e.target.closest("button, .pj-row, .pj-card");
+        pressed = b && { b, rect: b.getBoundingClientRect() };
+      }, true);
       if (!keysOn) { document.addEventListener("keydown", onKey); keysOn = true; }
       draw();
       refresh();
@@ -162,6 +168,7 @@ export const screens = {
 // `saved`: a change still being saved, which the page's answer waits for (the
 // page itself is drawn now)
 function moveTo(p, saved = null) {
+  opened?.close();
   place = p;
   selected = new Set();
   cursor = 0;
@@ -204,7 +211,7 @@ function liftToast(on = selected.size > 0) {
 const issueActions = (ids) => [
   ["Status", () => pickStatus(ids), "S"], ["Priority", () => pickPriority(ids), "P"], ["Assignee", () => pickAssignee(ids), "A"],
   ["Labels", () => pickLabels(ids), "L"], ["Estimate", () => pickEstimate(ids), "E"], ["Due date", () => pickDue(ids), "Shift D"],
-  ["Cycle", () => pickCycle(ids)], ["Project", () => pickProject(ids)], ...(milestonesOf(ids).length ? [["Milestone", () => pickMilestone(ids)]] : [])];
+  ["Cycle", () => pickCycle(ids), "Shift C"], ["Project", () => pickProject(ids), "Shift P"], ...(milestonesOf(ids).length ? [["Milestone", () => pickMilestone(ids)]] : [])];
 
 // the milestones these issues can take: their project's, when it is one
 function milestonesOf(ids) {
@@ -354,12 +361,6 @@ function title() {
   return `${t?.name ?? ""} · ${word}`;
 }
 
-function select(label, value, options, onchange, cls = "") {
-  return el("label", { className: `pj-select ${cls}` }, el("span", { text: label }),
-    el("select", { ariaLabel: label, onchange: (e) => onchange(e.target.value) },
-      ...options.map(([v, t]) => el("option", { value: v, text: t, selected: v === value }))));
-}
-
 const GROUPS = [["status", "Status"], ["assignee", "Assignee"], ["priority", "Priority"], ["label", "Label"], ["project", "Project"], ["milestone", "Milestone"], ["cycle", "Cycle"], ["none", "None"]];
 const ORDERS = [["manual", "Manual"], ["priority", "Priority"], ["updated", "Updated"], ["created", "Created"], ["due", "Due date"], ["number", "Number"], ["title", "Title"]];
 
@@ -402,9 +403,12 @@ function filterFields() {
   ].filter((f) => f.values.length > 1);
 }
 
+// where a filter's lists open: at its own words, or at the Filter button
+const filterSpot = (i = -1) => () => root.querySelectorAll(".pj-by .v")[i] ?? root.querySelector(".pj-filterby");
+
 function filterMenu(s) {
   const fields = filterFields();
-  picker("Filter by", fields.map((f, i) => ({ value: i, label: f.name })), { onpick: (i) => filterValues(s, fields[i]) });
+  picker("Filter by", fields.map((f, i) => ({ value: i, label: f.name })), { at: filterSpot(), onpick: (i) => filterValues(s, fields[i]) });
 }
 
 // The values of one field, each turned on and off in its term: the one at
@@ -414,7 +418,7 @@ function filterValues(s, f, i = -1) {
   if (i < 0) i = list.findIndex((t) => t.key === f.key && !t.not && !t.op);
   const said = (t) => t.values.map((v) => (t.op + v).toLowerCase());
   const current = list[i] ? f.values.map(([v]) => v).filter((v) => said(list[i]).includes(v.toLowerCase())) : [];
-  picker(f.name, f.values.map(([value, label, mark]) => ({ value, label, mark })), { multi: !f.one, current, onpick: (value, on = true) => {
+  picker(f.name, f.values.map(([value, label, mark]) => ({ value, label, mark })), { at: filterSpot(i), multi: !f.one, current, onpick: (value, on = true) => {
     if (f.one) {
       const [, op, v] = value.match(/^([<>]=?)?(.*)$/u);
       const now = filters.term({ key: f.key, not: !!list[i]?.not, op, values: [v] });
@@ -443,7 +447,8 @@ function filterChips(s, list) {
       b(t.not ? "is not" : "is", "is", () => setFilter(s, list.with(i, filters.term({ ...t, not: !t.not })))),
       f ? b(values, "v", () => filterValues(s, f, i)) : el("span", { className: "v", text: values }),
       b("Remove", "x", () => setFilter(s, list.toSpliced(i, 1)), `Remove the filter on ${name}`));
-  }), act("Clear", () => setFilter(s, []), { variant: "quiet", cls: "pj-chips-clear" }));
+  }), act("Clear", () => setFilter(s, []), { variant: "quiet", cls: "pj-chips-clear" }),
+  canSave() && !viewNow() ? act("Save view", () => saveFrom(s)) : null);
 }
 
 function toolbar(s, triage) {
@@ -457,24 +462,53 @@ function toolbar(s, triage) {
       if (e.key === "Enter") setFilter(s, [...list.filter((t) => t.key), ...filterTerms({ filter: find.value })]);
       if (e.key === "Escape") find.blur();
     } });
-  const bar = el("div", { className: "pj-bar" },
-    backTo(), el("h1", { className: "pj-title", text: title() }), issueTabs(), act("Filter", () => filterMenu(s), { ic: "filter", title: "Filter (F)" }), find);
-  if (list.length > words.length) bar.append(filterChips(s, list));
-  if (!triage && place.kind !== "mine" && place.scope !== "deleted") {
-    bar.append(seg("Layout", [["list", "List"], ["board", "Board"], ["calendar", "Calendar"]], s.layout, (v) => { s.layout = v; draw(); refresh(); }));
-  }
-  if (s.layout === "calendar" && place.kind !== "mine") {
-    if (place.team && place.kind === "list") bar.append(...viewButtons(s));
-    return bar;
-  }
-  const groups = [...GROUPS.slice(0, -1), ...(meta(place.team)?.fields ?? []).filter((f) => f.kind === "select").map((f) => [`field:${f.id}`, f.name]), GROUPS.at(-1)];
-  bar.append(select("Group", s.group, groups, (v) => { s.group = v; draw(); refresh(); }));
-  if (s.layout === "board" && place.kind !== "mine") bar.append(select("Lanes", s.lanes, [["", "None"], ...groups.filter((g) => g[0] !== "none")], (v) => { s.lanes = v; draw(); refresh(); }));
-  bar.append(select("Order", s.order, ORDERS, (v) => { s.order = v; draw(); refresh(); }));
-  if (s.layout === "list") bar.append(act("Show", () => pickShown(s)));
-  if (place.team && place.kind === "list" && place.scope !== "deleted") bar.append(...viewButtons(s));
-  return bar;
+  const v = viewNow();
+  return [el("div", { className: "pj-bar pj-tools" },
+    backTo(), el("h1", { className: "pj-title", text: title(), title: title() }), ...(v ? viewButtons(s, v) ?? [] : [issueTabs()]),
+    act("Filter", () => filterMenu(s), { ic: "filter", cls: "pj-filterby", title: "Filter (F)" }), find, displayButton(s, triage)),
+  list.length > words.length ? filterChips(s, list) : null];
 }
+
+// How the list is drawn, behind one button: its layout, grouping, order and
+// what a row shows, and saving all that as a view
+const displayButton = (s, triage = false) => act("Display", () => openDisplay(s, triage), { ic: "all", cls: "pj-display", title: "Layout, grouping, order and what is shown" });
+
+function openDisplay(s, triage) {
+  const at = () => root.querySelector(".pj-display");
+  const layouts = !triage && place.kind === "list" && place.scope !== "deleted";
+  const set = (change) => { Object.assign(s, change); draw(); body.replaceChildren(...rows()); refresh(); };
+  // one of a list, said on a button and picked at it
+  const choice = (label, key, options) => {
+    const b = act(options.find((o) => o[0] === s[key])?.[1] ?? "None", () => {
+      parts.pick(b, label, options.map(([value, text]) => ({ value, label: text })), { align: "end", current: [s[key]], onpick: (v) => set({ [key]: v }) });
+    }, { title: label });
+    return el("div", { className: "pj-set-row" }, el("span", { text: label }), b);
+  };
+  const shows = (k, label) => {
+    const t = el("c-toggle", { label, checked: !s.hide.includes(k) });
+    t.addEventListener("change", (e) => { s.hide = e.detail ? s.hide.filter((x) => x !== k) : [...s.hide, k]; draw(); });
+    return el("div", { className: "pj-set-row" }, el("span", { text: label }), t);
+  };
+  const rows = () => {
+    const board = layouts && s.layout === "board", calendar = layouts && s.layout === "calendar";
+    const groups = [...GROUPS.slice(0, -1), ...(meta(place.team)?.fields ?? []).filter((f) => f.kind === "select").map((f) => [`field:${f.id}`, f.name]), GROUPS.at(-1)].filter((g) => place.kind !== "project" || g[0] !== "project");
+    return [
+      layouts ? seg("Layout", [["list", "List"], ["board", "Board"], ["calendar", "Calendar"]], s.layout, (layout) => set({ layout })) : null,
+      calendar ? null : choice("Group", "group", groups),
+      board ? choice("Lanes", "lanes", [["", "None"], ...groups.filter((g) => g[0] !== "none")]) : null,
+      calendar ? null : choice("Order", "order", ORDERS),
+      board || calendar ? null : el("h3", { text: "Shown in a row" }),
+      ...(board || calendar ? [] : SHOWN.filter(([k]) => place.kind !== "project" || k !== "project").map(([k, label]) => shows(k, label))),
+    ].filter(Boolean);
+  };
+  const body = el("div", { className: "pj-display-body" }, ...rows());
+  if (!parts) { loadParts().then(() => openDisplay(s, triage), fail); return; }
+  const foot = canSave() && !viewNow() ? act("Save view", () => { opened?.close(); saveFrom(s); }) : null;
+  openAt("Display", at, (anchor) => parts.popover(anchor, { title: "Display", body, foot, align: "end" }));
+}
+
+const canSave = () => Boolean(place.team) && place.kind === "list" && place.scope !== "deleted";
+const saveFrom = (s) => saveView({ ...s, filter: [TAB_FILTER[place.scope], s.filter].filter(Boolean).join(" ") });
 
 // what a tab shows, as a view saved from it says it
 const TAB_FILTER = { planned: "status:unstarted,started", backlog: "status:backlog", cycle: "cycle:current", triage: "status:triage" };
@@ -491,19 +525,23 @@ function issueTabs() {
 const teamHome = (id) => home?.teams.find((t) => t.id === id);
 const viewNow = () => teamHome(place.team)?.views.find((v) => v.id === place.view);
 
-// a list saved as a view; an open view saved again, shared or deleted
-function viewButtons(s) {
-  const v = viewNow();
-  const b = (label, onclick, variant = "secondary") => el("c-button", { label, variant, size: "small", onclick });
-  if (!v) return [b("Save view", () => saveView({ ...s, filter: [TAB_FILTER[place.scope], s.filter].filter(Boolean).join(" ") }))];
-  return [starButton("view", v.id, place.team, v.name), b("Save", () => sendView(s, v.name, v.mine, v.id)), v.mine ? b("Share with the team", () => sendView(s, v.name, false, v.id)) : null,
-    b("Delete view", () => {
-      const { team } = place;
-      const t = teamHome(team);
-      t.views = t.views.filter((x) => x.id !== v.id);
-      const gone = ask({ do: "deleteView", team, id: v.id });
-      moveTo({ kind: "list", team, scope: "" }, gone);
-    }, "quiet")].filter(Boolean);
+// an open view: its star, saved again once it is drawn otherwise than it was
+// saved, and in its menu shared or deleted
+function viewButtons(s, v) {
+  const { team } = place;
+  if (v.id === "new") return null;
+  const as = { layout: v.layout || "list", group: v.group || "status", lanes: v.swimlane || "", order: v.order || "manual", filter: v.filter || "" };
+  const moved = Object.keys(as).some((k) => s[k] !== as[k]) || [...s.hide].sort().join() !== [...(v.hide ?? [])].sort().join();
+  const gone = () => {
+    const t = teamHome(team);
+    t.views = t.views.filter((x) => x.id !== v.id);
+    moveTo({ kind: "list", team, scope: "" }, ask({ do: "deleteView", team, id: v.id }));
+  };
+  return [starButton("view", v.id, team, v.name),
+    el("c-iconbutton", { className: "pj-view-more", icon: "more", label: "More for this view", size: "small", onclick: (e) => menuUnder(e, "View", [
+      v.mine ? { label: "Share with the team", icon: "team", onpick: () => sendView(s, v.name, false, v.id) } : null,
+      { label: "Delete view", icon: "trash", danger: true, onpick: gone }].filter(Boolean)) }),
+    moved ? act("Save changes", () => sendView(s, v.name, v.mine, v.id)) : null];
 }
 
 async function sendView(s, name, mine, id) {
@@ -516,7 +554,11 @@ async function sendView(s, name, mine, id) {
   if (v) Object.assign(v, now); else views.push(now);
   draw();
   try {
-    await ask({ do: "saveView", id, mine: !!mine, team, name, filter, group, lanes, order, layout, hide });
+    const made = await ask({ do: "saveView", id, mine: !!mine, team, name, filter, group, lanes, order, layout, hide });
+    // opened before it had an id of its own: it stays the view on the page
+    now.id = made.id;
+    if (place.view === "new" && place.team === team) place.view = made.id;
+    if (!id) draw(); // the side column's button opens it by that id
     toast(mine ? "Saved for you" : "Saved for the team");
   } catch (e) {
     fail(e);
@@ -525,16 +567,7 @@ async function sendView(s, name, mine, id) {
   refresh();
 }
 
-const SHOWN = [["priority", "Priority"], ["labels", "Labels"], ["due", "Due date"], ["assignee", "Assignee"]];
-
-function pickShown(s) {
-  const body = el("div", { className: "pj-form" }, ...SHOWN.map(([k, label]) => {
-    const t = el("c-toggle", { label, checked: !s.hide.includes(k) });
-    t.addEventListener("change", (e) => { s.hide = e.detail ? s.hide.filter((x) => x !== k) : [...s.hide, k]; draw(); });
-    return el("div", { className: "pj-set-row" }, el("span", { text: label }), t);
-  }));
-  popup({ title: "Show in the list", className: "small", body });
-}
+const SHOWN = [["priority", "Priority"], ["project", "Project"], ["labels", "Labels"], ["due", "Due date"], ["assignee", "Assignee"]];
 
 // a tab over a team's issues has no headings for states it never shows
 function ofTab(ans, s) {
@@ -546,7 +579,7 @@ function drawList() {
   const s = shape();
   const ans = listNow();
   const triage = place.scope === "triage";
-  const box = el("div", { className: "pj-listwrap" }, toolbar(s, triage));
+  const box = el("div", { className: "pj-listwrap" }, ...toolbar(s, triage).filter(Boolean));
   if (!ans) { box.append(el("div", { className: "pj-loading", ariaBusy: "true" })); return box; }
   if (s.layout === "board" && ans.board && place.kind !== "mine") box.append(drawBoard(ans, s));
   else if (s.layout === "calendar" && place.kind !== "mine") {
@@ -561,11 +594,13 @@ function rowEl(r, depth, triage) {
   const m = meta(r.team);
   const st = statusOf(m, r.status);
   const labels = (r.labels ?? []).map((l) => m?.labels.find((x) => x.id === l)).filter(Boolean);
+  const proj = r.project && place.kind !== "project" ? m?.projects.find((p) => p.id === r.project) : null;
   const on = selected.has(r.id);
   const row = el("div", { className: `pj-row${on ? " picked" : ""}${r.clash ? " clash" : ""}`, role: "row", tabIndex: -1, dataset: { id: r.id }, ariaSelected: String(on), title: `${r.key} ${r.title}`,
     onclick: (e) => {
       if (e.target.closest("button, c-button")) return;
       if (e.shiftKey || e.metaKey || e.ctrlKey) { toggle(r.id, e.shiftKey); return; }
+      if (!r.deleted && pickIn(e.target, r.id)) return;
       openIssue(r.id);
     } },
   el("button", { type: "button", className: "pj-pick-box", tabIndex: -1, role: "checkbox", ariaChecked: String(on), ariaLabel: `Pick ${r.key}`, onclick: (e) => toggle(r.id, e.shiftKey) }, icon("check", 12)), // one in each of hundreds of rows: as little as can be
@@ -577,7 +612,7 @@ function rowEl(r, depth, triage) {
     r.subs ? el("span", { className: "pj-subcount", text: `${r.subsDone}/${r.subs}` }) : null,
     r.carried ? el("c-badge", { className: "pj-tag", tone: "amber", text: "Carried over" }) : null,
     r.clash ? el("c-badge", { className: "pj-tag", tone: "amber", text: "Gets a new number" }) : null),
-  el("span", { className: "pj-cell labels" }, ...labels.map((l) => el("span", { className: "pj-label", style: `--c:${l.color}`, text: l.name }))),
+  el("span", { className: "pj-cell labels" }, proj ? el("span", { className: "pj-label pj-inproj", text: proj.name }) : null, ...labels.map((l) => el("span", { className: "pj-label", style: `--c:${l.color}`, text: l.name }))),
   el("span", { className: "pj-cell due", text: r.due ? shortDate(r.due) : "" }),
   el("span", { className: "pj-cell who", title: r.assignee ? personName(m, r.assignee) : "No assignee" },
     r.assignee ? el("span", { className: "pj-avatar", text: initials(personName(m, r.assignee)) }) : null));
@@ -689,7 +724,7 @@ function buildBoard(ans, s) {
     onclick: (e) => {
       const c = e.target.closest(".pj-card");
       if (!c) return;
-      if (e.shiftKey || e.metaKey || e.ctrlKey) toggle(c.dataset.id, e.shiftKey); else openIssue(c.dataset.id);
+      if (e.shiftKey || e.metaKey || e.ctrlKey) toggle(c.dataset.id, e.shiftKey); else if (!pickIn(e.target, c.dataset.id)) openIssue(c.dataset.id);
     },
     ondragstart: (e) => {
       const c = e.target.closest?.(".pj-card");
@@ -799,8 +834,9 @@ const typing = (e) => {
 function onKey(e) {
   // a key a popup took is not the page's too: Esc in one leaves the page
   if (!root?.isConnected || e.defaultPrevented) return;
+  pressed = null;
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); commandMenu(); return; }
-  if (document.querySelector(".c-veil, .c-menu")) return;
+  if (document.querySelector(".c-veil, .c-layer")) return;
   if (typing(e)) return;
   if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "z") { e.preventDefault(); undoLast(e.shiftKey); return; }
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "b") { e.preventDefault(); copyBranch(); return; }
@@ -817,7 +853,7 @@ function onKey(e) {
     x: () => shownRows[cursor] && toggle(shownRows[cursor], false), X: () => shownRows[cursor] && toggle(shownRows[cursor], true),
     Enter: () => shownRows[cursor] && openIssue(shownRows[cursor]), Escape: () => back(),
     a: () => pickAssignee(targets()), i: () => setField(targets(), "assignee", home?.me), s: () => pickStatus(targets()),
-    p: () => pickPriority(targets()), l: () => pickLabels(targets()), e: () => pickEstimate(targets()), D: () => pickDue(targets()),
+    p: () => pickPriority(targets()), P: () => pickProject(targets()), C: () => pickCycle(targets()), l: () => pickLabels(targets()), e: () => pickEstimate(targets()), D: () => pickDue(targets()),
     f: () => root.querySelector(".pj-filter") && filterMenu(shape()), g: () => { pendingG = Date.now(); }, "/": () => root.querySelector(".pj-filter")?.focus(), "?": () => keyList(),
   }[k];
   if (!act) return;
@@ -862,7 +898,7 @@ function backTo() {
 
 const KEYS = [
   ["C", "New issue"], ["J / K", "Move down / up"], ["X", "Pick"], ["Shift X", "Pick a range"], ["Enter", "Open"], ["Esc", "Back"],
-  ["S", "Status"], ["P", "Priority"], ["A", "Assign"], ["I", "Assign to me"], ["L", "Labels"], ["E", "Estimate"], ["Shift D", "Due date"],
+  ["S", "Status"], ["P", "Priority"], ["A", "Assign"], ["I", "Assign to me"], ["L", "Labels"], ["E", "Estimate"], ["Shift D", "Due date"], ["Shift P", "Project"], ["Shift C", "Cycle"],
   ["Ctrl B", "Copy branch name"], ["Ctrl Z", "Undo"], ["Ctrl Shift Z", "Do again"], ["G then I", "Inbox"], ["G then M", "My issues"], ["G then T", "Triage"], ["G then R", "Roadmap"], ["F", "Filter"], ["/", "Find in this list"], ["Ctrl K", "Commands"], ["?", "These keys"],
 ];
 
@@ -972,47 +1008,86 @@ function teamOf(ids) {
   return issues.get(id)?.issue.team ?? place.team;
 }
 
-// a list to pick from, typed into to narrow it. `options` may be on its way:
-// the popup is there at once and fills when it comes; `none` is said when it
-// comes empty
-function picker(title, options, { multi = false, current = [], none = "", onpick }) {
-  let all = Array.isArray(options) ? options : [];
-  const input = el("input", { className: "pj-pick-find", placeholder: "Type to filter", ariaLabel: "Filter", autofocus: true });
-  const list = el("div", { className: "pj-pick", role: "listbox", ariaMultiselectable: String(multi) });
-  let at = 0;
-  let shown = all;
-  const chosen = new Set(current);
-  const fill = () => {
-    const q = input.value.toLowerCase();
-    shown = all.filter((o) => o.label.toLowerCase().includes(q));
-    at = Math.min(at, Math.max(0, shown.length - 1));
-    list.replaceChildren(...shown.map((o, i) => el("button", { type: "button", role: "option", className: `pj-opt${i === at ? " at" : ""}`, ariaSelected: String(chosen.has(o.value)),
-      onclick: () => choose(o) }, o.mark ?? null, el("span", { text: o.label }), multi && chosen.has(o.value) ? icon("check", 14) : null)));
-  };
-  const choose = (o) => {
-    if (multi) { const on = !chosen.has(o.value); on ? chosen.add(o.value) : chosen.delete(o.value); onpick(o.value, on); fill(); return; }
-    p.close();
-    onpick(o.value);
-  };
-  input.addEventListener("input", () => { at = 0; fill(); });
-  input.addEventListener("keydown", (e) => {
-    if (e.key === "ArrowDown") { at = Math.min(shown.length - 1, at + 1); fill(); e.preventDefault(); }
-    if (e.key === "ArrowUp") { at = Math.max(0, at - 1); fill(); e.preventDefault(); }
-    if (e.key === "Enter" && shown[at]) { e.preventDefault(); choose(shown[at]); }
-  });
-  fill();
-  const p = popup({ title, className: "pj-picker", body: el("div", {}, input, list) });
-  if (!Array.isArray(options)) {
-    list.ariaBusy = "true";
-    options.then((o) => {
-      list.ariaBusy = "false";
-      all = o;
-      if (o.length || !none) { fill(); return; }
-      p.close();
-      toast(none);
-    }, (e) => { p.close(); fail(e); });
-  }
+// ---- lists and small panels, opened where something was pressed ----
+
+let parts = null; // kit/pick.js and kit/popover.js, read with the first screen of Projects
+let pressed = null; // what was last pressed on the page, and where it was
+let opened = null; // the list or panel open now: { title, close }
+
+async function loadParts() {
+  const [a, b, c] = await Promise.all([import("../../kit/pick.js"), import("../../kit/popover.js"), import("../../kit/layer.js")]);
+  parts = { ...a, ...b, follow: c.follow };
+}
+
+// Runs `open(anchor)` at `at`, which answers an element of the page as it is
+// drawn now; unsaid, at what was last pressed. The same one open already is
+// closed: a second press on its button
+function openAt(title, at, open) {
+  const again = opened?.title === title && opened.el.isConnected;
+  opened?.close();
+  opened = null;
+  if (again) return null;
+  const find = at ?? (() => pressed?.b);
+  const p = open(parts.follow(find, at ? null : pressed?.rect));
+  opened = { title, ...p };
   return p;
+}
+
+const hasPlace = (at) => Boolean(parts && (at === undefined ? pressed : at?.()));
+
+// A list to pick from (kit/pick.js), at `at`; with no place of its own, as
+// for Ctrl+K, in a popup
+function picker(title, options, { at, onpick, ...opts }) {
+  // a list for many stays open over a page that is drawn again; the button of
+  // one has the focus back once its page is
+  const picked = (...a) => { onpick(...a); if (!opts.multi && document.activeElement === document.body) at?.()?.querySelector?.("button")?.focus({ preventScroll: true }); };
+  if (hasPlace(at)) return openAt(title, at, (anchor) => parts.pick(anchor, title, options, { ...opts, onpick: picked, onfail: fail }));
+  if (!parts) { loadParts().then(() => picker(title, options, { at, onpick, ...opts }), fail); return null; }
+  const list = parts.picklist(title, options, { ...opts, onpick, done: () => p.close() });
+  const p = popup({ title, className: "pj-picker", body: list.el });
+  list.ready?.catch((e) => { p.close(); fail(e); });
+  return p;
+}
+
+// one value asked for: Enter or Set sets it, `onclear` clears it
+function askOne(title, input, onset, onclear, { at, clear = "Clear" } = {}) {
+  let p = null;
+  const set = () => { p.close(); onset(input.value); };
+  input.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); set(); } });
+  const how = { title, body: input, foot: [onclear ? el("c-button", { label: clear, variant: "quiet", size: "small", onclick: () => { p.close(); onclear(); } }) : null, el("c-button", { label: "Set", size: "small", onclick: set })].filter(Boolean) };
+  p = hasPlace(at) ? openAt(title, at, (anchor) => parts.popover(anchor, how)) : popup({ ...how, className: "small" });
+}
+
+// where each field of an issue stands in a row, and on a card
+const CELLS = { Status: ".pj-dot", Priority: ".prio", Assignee: ".who, .pj-avatar", Labels: ".labels", "Due date": ".due", Project: ".pj-inproj" };
+
+// Where a field of these issues is on the page as it is drawn: the open
+// issue's own property, the bar's button for the picked ones, else its cell in
+// the row, or the row when that is not shown
+const spot = (field_, ids) => () => {
+  if (place.kind === "issue" && ids[0] === place.id) return root.querySelector(`.pj-props [data-prop="${field_}"]`);
+  if (selected.size && ids.every((id) => selected.has(id))) return [...root.querySelectorAll(".pj-picked c-button")].find((b) => b.label === field_);
+  const row = root.querySelector(`.pj-main [data-id="${ids[0]}"]`);
+  const cell = CELLS[field_] && row?.querySelector(CELLS[field_]);
+  return cell?.getBoundingClientRect().width ? cell : row;
+};
+
+// a cell pressed in a row or on a card changes what it shows. With a mouse
+// only: on a touch screen the row is one button
+function pickIn(target, id) {
+  if (!matchMedia("(hover: hover)").matches) return false;
+  // a project's name stands among the labels; beside them, the row is pressed
+  const run = target.closest(".pj-inproj") ? pickProject : target.closest(".pj-label") ? pickLabels
+    : { Status: pickStatus, Priority: pickPriority, Assignee: pickAssignee, "Due date": target.textContent && pickDue }[Object.keys(CELLS).find((k) => target.closest(CELLS[k]))];
+  if (!run) return false;
+  run(selected.has(id) ? [...selected] : [id]);
+  return true;
+}
+
+// the value all these issues have, ticked in its list
+function same(ids, key, none = "") {
+  const own = new Set(ids.map((id) => rowOf(id)?.[key] ?? none));
+  return own.size === 1 ? [...own] : [];
 }
 
 const rowOf = (id) => issues.get(id)?.issue ?? [...lists.values()].map((a) => a.rows?.[id]).find(Boolean);
@@ -1020,19 +1095,19 @@ const rowOf = (id) => issues.get(id)?.issue ?? [...lists.values()].map((a) => a.
 function pickStatus(ids) {
   const m = meta(teamOf(ids));
   if (!ids.length || !m) return;
-  picker("Status", m.statuses.map((s) => ({ value: s.id, label: s.name, mark: el("span", { className: `pj-dot k-${s.kind}` }) })), { onpick: (v) => setField(ids, "status", v) });
+  picker("Status", m.statuses.map((s) => ({ value: s.id, label: s.name, mark: el("span", { className: `pj-dot k-${s.kind}` }) })), { at: spot("Status", ids), current: same(ids, "status"), onpick: (v) => setField(ids, "status", v) });
 }
 
 function pickPriority(ids) {
   if (!ids.length) return;
-  picker("Priority", [1, 2, 3, 4, 0].map((p) => ({ value: p, label: PRIORITY[p], mark: el("span", { className: "pj-prio-mark", text: PRIORITY_MARK[p] }) })), { onpick: (v) => setField(ids, "priority", v) });
+  picker("Priority", [1, 2, 3, 4, 0].map((p) => ({ value: p, label: PRIORITY[p], mark: el("span", { className: "pj-prio-mark", text: PRIORITY_MARK[p] }) })), { at: spot("Priority", ids), current: same(ids, "priority"), onpick: (v) => setField(ids, "priority", v) });
 }
 
 function pickAssignee(ids) {
   const m = meta(teamOf(ids));
   if (!ids.length || !m) return;
-  picker("Assign", [{ value: "", label: "No assignee" }, ...m.people.filter((p) => p.kind !== "guest").map((p) => ({ value: p.account, label: p.name, mark: el("span", { className: "pj-avatar", text: initials(p.name) }) }))],
-    { onpick: (v) => setField(ids, "assignee", v || null) });
+  picker("Assignee", [{ value: "", label: "No assignee" }, ...m.people.filter((p) => p.kind !== "guest").map((p) => ({ value: p.account, label: p.name, mark: el("span", { className: "pj-avatar", text: initials(p.name) }) }))],
+    { at: spot("Assignee", ids), current: same(ids, "assignee"), onpick: (v) => setField(ids, "assignee", v || null) });
 }
 
 function pickLabels(ids) {
@@ -1040,7 +1115,7 @@ function pickLabels(ids) {
   if (!ids.length || !m) return;
   const first = rowOf(ids[0]);
   picker("Labels", m.labels.map((l) => ({ value: l.id, label: l.name, mark: el("span", { className: "pj-swatch", style: `--c:${l.color}` }) })),
-    { multi: true, current: first?.labels ?? [], onpick: async (label, on) => {
+    { multi: true, at: spot("Labels", ids), current: first?.labels ?? [], none: "No labels yet: a team's are made in its settings", onpick: async (label, on) => {
       paintRows(ids, (r) => { r.labels = on ? [...new Set([...(r.labels ?? []), label])] : (r.labels ?? []).filter((x) => x !== label); });
       try { await ask({ do: "label", ids, label, on }); } catch (e) { fail(e); }
       refresh();
@@ -1051,32 +1126,28 @@ function pickEstimate(ids) {
   const m = meta(teamOf(ids));
   if (!ids.length || !m) return;
   if (!m.scale.length) { toast("Estimates are off for this team"); return; }
-  picker("Estimate", [{ value: null, label: "No estimate" }, ...m.scale.map((s) => ({ value: s.value, label: s.word }))], { onpick: (v) => setField(ids, "estimate", v) });
+  picker("Estimate", [{ value: null, label: "No estimate" }, ...m.scale.map((s) => ({ value: s.value, label: s.word }))], { at: spot("Estimate", ids), current: same(ids, "estimate", null), onpick: (v) => setField(ids, "estimate", v) });
 }
 
 function pickDue(ids) {
   if (!ids.length) return;
-  const input = field("Due on", { type: "date", autofocus: true });
-  const p = popup({ title: "Due date", className: "small", body: input,
-    foot: [el("c-button", { label: "No due date", variant: "quiet", onclick: () => { p.close(); setField(ids, "due", null); } }),
-      el("c-button", { label: "Set", onclick: () => { p.close(); setField(ids, "due", input.value || null); } })] });
-  input.addEventListener("keydown", (e) => { if (e.key === "Enter") { p.close(); setField(ids, "due", input.value || null); } });
+  askOne("Due date", field("Due on", { type: "date", value: same(ids, "due")[0] ?? "", autofocus: true }), (v) => setField(ids, "due", v || null), () => setField(ids, "due", null), { at: spot("Due date", ids), clear: "No due date" });
 }
 
 function pickCycle(ids) {
   const m = meta(teamOf(ids));
   if (!ids.length || !m) return;
-  picker("Cycle", [{ value: "", label: "No cycle" }, ...m.cycles.map((c) => ({ value: c.id, label: `Cycle ${c.number} · ${shortDate(c.start)} to ${shortDate(c.end)}` }))], { onpick: (v) => setField(ids, "cycle", v || null) });
+  picker("Cycle", [{ value: "", label: "No cycle" }, ...m.cycles.map((c) => ({ value: c.id, label: `Cycle ${c.number} · ${shortDate(c.start)} to ${shortDate(c.end)}` }))], { at: spot("Cycle", ids), current: same(ids, "cycle"), onpick: (v) => setField(ids, "cycle", v || null) });
 }
 
 function pickProject(ids) {
   const m = meta(teamOf(ids));
   if (!ids.length || !m) return;
-  picker("Project", [{ value: "", label: "No project" }, ...m.projects.map((p) => ({ value: p.id, label: p.name }))], { onpick: (v) => setField(ids, "project", v || null) });
+  picker("Project", [{ value: "", label: "No project" }, ...m.projects.map((p) => ({ value: p.id, label: p.name, mark: icon(projectIcon(p), 14) }))], { at: spot("Project", ids), current: same(ids, "project"), onpick: (v) => setField(ids, "project", v || null) });
 }
 
 function pickMilestone(ids) {
-  picker("Milestone", [{ value: "", label: "No milestone" }, ...milestonesOf(ids).map((x) => ({ value: x.id, label: x.name }))], { onpick: (v) => setField(ids, "milestone", v || null) });
+  picker("Milestone", [{ value: "", label: "No milestone" }, ...milestonesOf(ids).map((x) => ({ value: x.id, label: x.name }))], { at: spot("Milestone", ids), current: same(ids, "milestone"), onpick: (v) => setField(ids, "milestone", v || null) });
 }
 
 async function copyBranch(id = targets()[0]) {
@@ -1314,7 +1385,7 @@ function openIssue(id) {
 // one property in the issue's side column: its name, and its value as a
 // button that opens the picker
 function prop(label, value, onclick, key) {
-  return el("div", { className: "pj-prop" }, el("span", { className: "k", text: label }),
+  return el("div", { className: "pj-prop", dataset: { prop: label } }, el("span", { className: "k", text: label }),
     el("button", { type: "button", className: "v", onclick, title: key ? `${label} (${key})` : label }, value));
 }
 
@@ -1340,10 +1411,10 @@ function drawIssue() {
     prop("Assignee", r.assignee ? [el("span", { className: "pj-avatar", text: initials(personName(m, r.assignee)) }), personName(m, r.assignee)] : "Nobody", () => pickAssignee(ids), "A"),
     prop("Labels", labels.length ? labels.map((l) => el("span", { className: "pj-label", style: `--c:${l.color}`, text: l.name })) : "None", () => pickLabels(ids), "L"),
     m.scale.length ? prop("Estimate", r.estimate ? (m.scale.find((s) => s.value === r.estimate)?.word ?? String(r.estimate)) : "None", () => pickEstimate(ids), "E") : null,
-    prop("Cycle", cyc ? `Cycle ${cyc.number}${r.carried ? " (carried over)" : ""}` : "None", () => pickCycle(ids)),
-    prop("Project", proj?.name ?? "None", () => pickProject(ids)),
+    prop("Cycle", cyc ? `Cycle ${cyc.number}${r.carried ? " (carried over)" : ""}` : "None", () => pickCycle(ids), "Shift C"),
+    prop("Project", proj?.name ?? "None", () => pickProject(ids), "Shift P"),
     milestonesOf(ids).length ? prop("Milestone", m.milestones.find((x) => x.id === r.milestone)?.name ?? "None", () => pickMilestone(ids)) : null,
-    prop("Due", r.due ? shortDate(r.due) : "None", () => pickDue(ids), "Shift D"),
+    prop("Due date", r.due ? shortDate(r.due) : "None", () => pickDue(ids), "Shift D"),
     ...ex.issueProps(v, prop, ids),
     el("div", { className: "pj-prop" }, el("span", { className: "k", text: "Created" }), el("span", { className: "plain", text: `${v.creatorName}, ${when(r.created)}` })));
   const head = el("div", { className: "pj-issue-head" },
@@ -1583,7 +1654,7 @@ function drawProject() {
   const dateIn = (field, label) => el("label", { className: "pj-date" }, el("span", { text: label }), el("input", { type: "date", value: p[field] ?? "", onchange: (e) => setProject(field, e.target.value) }));
   const people = m.people.filter((x) => x.kind !== "guest" || p.members.includes(x.account));
   const face = (a) => el("span", { className: "pj-avatar", title: personName(m, a), text: initials(personName(m, a)) });
-  const pickLead = () => picker("Lead", [{ value: "", label: "No lead" }, ...people.map((x) => ({ value: x.account, label: x.name, mark: face(x.account) }))], { onpick: (a) => setProject("lead", a) });
+  const pickLead = () => picker("Lead", [{ value: "", label: "No lead" }, ...people.map((x) => ({ value: x.account, label: x.name, mark: face(x.account) }))], { current: [p.lead ?? ""], onpick: (a) => setProject("lead", a) });
   const pickMembers = () => picker("Members", people.map((x) => ({ value: x.account, label: x.name, mark: face(x.account) })), { multi: true, current: p.members, onpick: (a, on) => {
     p.members = on ? [...p.members, a] : p.members.filter((y) => y !== a);
     setProject(`member:${a}`, on);
@@ -1606,7 +1677,7 @@ function drawProject() {
       el("strong", { text: u.name }), el("time", { text: when(u.at) }), written(u.text, { open: openSite }))));
   const s = shape();
   const ans = listNow();
-  const issuesBox = el("section", { className: "pj-project-issues" }, el("div", { className: "pj-project-issues-head" }, el("h3", { text: "Issues" }), select("Group", s.group, GROUPS.filter((g) => g[0] !== "project"), (g) => { s.group = g; draw(); refresh(); })), ans ? drawRows(ans, false) : el("div", { className: "pj-loading" }));
+  const issuesBox = el("section", { className: "pj-project-issues" }, el("div", { className: "pj-project-issues-head" }, el("h3", { text: "Issues" }), displayButton(s)), ans ? drawRows(ans, false) : el("div", { className: "pj-loading" }));
   if (!ans) loadList().then(() => { if (place.kind === "project") draw(); }, fail);
   box.append(head, el("div", { className: "pj-project-cols" }, el("div", { className: "pj-project-main" }, desc, issuesBox), el("div", { className: "pj-project-side" }, who, miles, ups, links.projectSection(p.id, m.id))));
   return box;
@@ -1715,11 +1786,11 @@ function drawCycles() {
 function openSearch(text) {
   if (!text?.trim()) return;
   picker(`Issues matching "${text}"`, ask({ do: "search", text }).then((r) => r.rows.map((x) => ({ value: x.id, label: `${x.key} ${x.title}` }))),
-    { none: `No issue matches "${text}"`, onpick: (id) => openIssue(id) });
+    { at: null, none: `No issue matches "${text}"`, onpick: (id) => openIssue(id) });
 }
 
 function commandMenu() {
-  if (document.querySelector(".c-veil")) return;
+  if (document.querySelector(".c-veil, .c-layer")) return;
   const ids = targets();
   const cmds = [
     ["New issue", () => createIssue()], ...(root.querySelector(".pj-filter") ? [["Filter", () => filterMenu(shape())]] : []), ["Undo", () => undoLast()], ["Do again", () => undoLast(true)], ["New team", () => newTeam()], ["New project", () => newProject()],
@@ -1742,7 +1813,7 @@ function commandMenu() {
       ["Start timer", () => { toast("Timer started"); behindPage(ask({ do: "timerStart", issue: ids[0] })); }],
       ["Subscribe or unsubscribe", () => (place.kind === "issue" ? links.toggleSubscribe(ids[0]) : openIssue(ids[0]))], ["Delete", () => deleteIssues(ids)]);
   }
-  picker("Commands", cmds.map(([label, run], i) => ({ value: i, label })), { onpick: (i) => setTimeout(() => cmds[i][1](), 0) });
+  picker("Commands", cmds.map(([label, run], i) => ({ value: i, label })), { at: null, onpick: (i) => setTimeout(() => cmds[i][1](), 0) });
 }
 
 ex.lend({
@@ -1750,13 +1821,7 @@ ex.lend({
   redraw: (p) => { if (placeKey(place) === placeKey(p) && root?.isConnected) draw(); },
   at: (p) => placeKey(place) === placeKey(p),
   reloadMeta: async (team) => { metas.set(team, await ask({ do: "team", team })); },
-  // one value asked in a small popup: Enter or Set sets it, Clear clears it
-  ask1: (title, input, onset, onclear) => {
-    const set = () => { p.close(); onset(input.value); };
-    input.addEventListener("keydown", (e) => { if (e.key === "Enter") set(); });
-    const p = popup({ title, className: "small", body: input,
-      foot: [onclear ? el("c-button", { label: "Clear", variant: "quiet", onclick: () => { p.close(); onclear(); } }) : null, el("c-button", { label: "Set", onclick: set })].filter(Boolean) });
-  },
+  ask1: (title, input, onset, onclear) => askOne(title, input, onset, onclear),
 });
 
 // ---- words ----

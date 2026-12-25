@@ -1264,7 +1264,7 @@ impl Workspace {
         }
         filter::parse(&s(a, "filter"))?;
         let id = opt(a, "id").unwrap_or_else(|| self.new_id());
-        let hide = a.get("hide").and_then(|h| h.as_array()).into_iter().flatten().filter_map(|h| h.as_str()).filter(|h| ["priority", "labels", "due", "assignee"].contains(h)).map(String::from).collect();
+        let hide = a.get("hide").and_then(|h| h.as_array()).into_iter().flatten().filter_map(|h| h.as_str()).filter(|h| ["priority", "project", "labels", "due", "assignee"].contains(h)).map(String::from).collect();
         let v = View { id: String::new(), name, filter: s(a, "filter"), group: s(a, "group"), swimlane: s(a, "lanes"), order: s(a, "order"), layout: s(a, "layout"), hide };
         // the person's own until they share it with the team, which keeps its id
         if a.get("mine").and_then(|m| m.as_bool()) == Some(true) {

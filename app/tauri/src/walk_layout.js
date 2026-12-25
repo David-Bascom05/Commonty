@@ -339,7 +339,15 @@ window.__layoutBig = () => {
   }
 };
 
+// A window made smaller than where the mouse rests loses the focus with no
+// window manager to keep it, and a lost focus closes an open menu or list: the
+// walk's own sizes do not count as leaving the window, or no menu would be
+// looked at in a small one
+let sized = -Infinity;
+window.addEventListener("blur", (e) => { if (e.target === window && e.isTrusted && performance.now() - sized < 2000) e.stopImmediatePropagation(); }, true);
+
 window.__layoutAt = async (step, size, width, look, check) => {
+  sized = performance.now();
   let said = "wait";
   if (window.innerWidth === width) {
     said = "done";
