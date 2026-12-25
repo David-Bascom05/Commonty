@@ -114,7 +114,7 @@ still ask for approval.
 **The TPM.** Whatever talks to the TPM (the unlock, enrolling, the report, the
 rollout question, storage's vouching, systemd's own setup) does it from the first
 CPU, one at a time. On AMD's processors with a GPU built in, the early boot
-brings the GPU up (amdgpu, with its firmware) before it uses the TPM: home2's
+brings the GPU up (amdgpu, with its firmware) before it uses the TPM: one
 firmware TPM (Ryzen 5 7520U, Insyde BIOS V1.28, started through ACPI)
 corrupted what ran on its second core whenever the GPU driver had not brought
 the GPU up, as in every early boot, and never once it had. The install's probe
@@ -281,8 +281,7 @@ keeps 256 MiB however short memory is and is the last place memory is taken
 from up to 384 MiB; the admin's sessions keep 64 MiB. Its named services are
 the last the kernel would kill, and systemd-oomd never looks at them. SSH's
 listener is; what an admin runs in a session is not: a session at the core's
-score once made a 7.7 GB import the one process the kernel spared (home1,
-2026-12-09).
+score once made a 7.7 GB import the one process the kernel spared.
 
 **Services are shed.** Commonty's services run in `commonty.slice`, with no
 memory limit each: in normal running a service may use all the memory there
@@ -748,8 +747,7 @@ the command line.
 
 ## Built and not yet
 
-Built (tested in virtual machines; see `docs/internal/status.md` for what has
-run on real hardware): everything above except what follows.
+Built (tested in virtual machines): everything above except what follows.
 
 Not yet:
 
