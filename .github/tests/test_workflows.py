@@ -71,10 +71,10 @@ class Workflows(unittest.TestCase):
         """but main's caches, for the tests alone (test_only_main_s_cache_builds_save_a_cache)"""
         for path in [*sorted(WORKFLOWS.glob("*.yml")), *sorted(GITHUB.glob("actions/*/action.yml"))]:
             self.assertNotRegex(path.read_text(), r"ghcr\.io|--import\b|nix copy --from|substituters", path.name)
-        self.assertNotRegex((GITHUB / "vm-plan.py").read_text(), r"--import\b|--from|substituters")
         # nor does the step that runs a test have the job's token
         vm = jobs((WORKFLOWS / "vm.yml").read_text())["vm"]
-        self.assertNotRegex(vm, r"GH_TOKEN|github\.token|: write|actions/cache")
+        self.assertNotRegex(vm, r"GH_TOKEN|github\.token|: write|cache/save")
+        self.assertEqual(re.findall(r"\n +(?:restore-)?keys?: (.*)", vm), ["nix-kept-"] * 2)
         self.assertIn("sudo sed -i '/^access-tokens/d' /etc/nix/nix.conf", vm.split("- name: The test")[0])
 
     def test_no_job_may_fail_unseen(self):
@@ -116,7 +116,8 @@ class Workflows(unittest.TestCase):
         for path in sorted(WORKFLOWS.glob("*.yml")):
             text = path.read_text()
             for match in re.finditer(r"\n( *)- (?:if: (.*)\n\1  )?uses: actions/cache/save@", text):
-                self.assertIn("needs.changes.outputs.mode == 'cache'", match.group(2) or "", path.name)
+                on_main = "github.ref == 'refs/heads/main'" if path.name == "kept.yml" else "needs.changes.outputs.mode == 'cache'"
+                self.assertIn(on_main, match.group(2) or "", path.name)
             for match in re.finditer(r"          save: true\n          keep: (.*)\n", text):
                 self.assertIn(match.group(1), ("false", "${{ needs.changes.outputs.mode == 'cache' }}"), path.name)
             self.assertEqual(text.count("          save: true\n"), text.count("          keep: "), path.name)

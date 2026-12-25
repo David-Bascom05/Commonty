@@ -1252,7 +1252,9 @@ network (`.github/vm-plan.py`). Where the test's machines are the same as at a
 commit where it passed, it runs nothing. A test whose cases need nothing of
 each other lists them (`parts`): each is a job, `vm (<name>) (<part>)`, and
 the test passed only if every one did. No job takes anything another one
-built. All on GitHub's own runners; what they need of one is in
+built, but three slow parts that only `flake.lock` changes (the ZFS module,
+the boot signer, the secrets' reader: `tests/kept.nix`), which main keeps in
+its cache by store path (`kept.yml`). All on GitHub's own runners; what they need of one is in
 [repository-ci.md](repository-ci.md), VM tests.
 
 ## Units and their promises

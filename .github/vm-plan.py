@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # One VM test's job (docs/design/ci.md, VM tests): it evaluates its test,
-# builds what nixpkgs' cache does not have, and runs it.
+# builds what nixpkgs' cache and main's (kept.py) do not have, and runs it.
 #   vm-plan.py make <check> [<same>...]  build the test into $RUNNER_TEMP/test.json,
 #                          unless its machines are as at a commit of <same>
 #   vm-plan.py run [<part>]              run it, or the one part (`passthru.parts`)
@@ -55,7 +55,9 @@ def make(check, same):
         print("its machines are the same: nothing to run")
         return
     at = time.time()
-    subprocess.run(["nix", "build", "-L", "--no-link", f"{t['drv']}^*"], check=True)
+    kept = f"{os.environ['RUNNER_TEMP']}/kept"
+    more = ["--option", "extra-substituters", f"file://{kept}?trusted=true"] if os.path.isdir(kept) else []
+    subprocess.run(["nix", "build", "-L", "--no-link", *more, f"{t['drv']}^*"], check=True)
     print(f"{check} built in {time.time() - at:.0f} s", flush=True)
     with open(f"{os.environ['RUNNER_TEMP']}/test.json", "w") as f:
         json.dump(t, f)

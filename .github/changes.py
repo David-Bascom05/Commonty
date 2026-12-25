@@ -77,7 +77,7 @@ JOBS = {
 ASKED_BY = {("storage", "tests"): RUST + closure(STORAGE) + [".github/test-run.py", ".github/workflows/storage.yml"]}
 
 # what runs a VM test
-VM_JOB = [".github/actions/vm-test", ".github/vm-plan.py", ".github/workflows/vm.yml", ".github/apt-install.sh"]
+VM_JOB = [".github/actions/vm-test", ".github/vm-plan.py", ".github/kept.py", ".github/workflows/vm.yml", ".github/apt-install.sh"]
 # the VM tests (tests/default.nix, by folder) a change starts in the queue, by
 # the longest path that holds the file; a path that is not here starts all.
 # Of those, only the ones whose machines the change alters run (vm-plan.py)
