@@ -274,7 +274,8 @@ impl Ci<'_> {
     /// a box that has its image and nothing of ours to run
     fn send_queued(&self, control: &Control, local: &commonty_git::app::Local) -> Result<(), String> {
         let queue = commonty_git::dispatch::Queue::at(&local.dir);
-        let waiting: Vec<_> = queue.list().into_iter().filter(goes_home).collect();
+        let runs = queue.runs();
+        let waiting: Vec<_> = queue.list().into_iter().filter(goes_home).filter(|s| !runs.waits(s)).collect();
         if waiting.is_empty() {
             return Ok(());
         }
@@ -906,7 +907,8 @@ impl Ci<'_> {
             return Ok(());
         }
         let mut list = pending?;
-        for mut spec in queue.list().into_iter().filter(goes_public) {
+        let runs = queue.runs();
+        for mut spec in queue.list().into_iter().filter(goes_public).filter(|s| !runs.waits(s)) {
             // another's box is asked for what boxes carry
             let images = commonty_ci_workflow::images::builtin();
             if let Some(image) = commonty_ci_workflow::images::candidates(&images, &spec.runs_on).last() {

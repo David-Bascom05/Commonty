@@ -514,6 +514,16 @@ the codes are `locked`, `denied`, `not_found`, `refused` (a rule) and
 A comment may be on a line of the change, or a reply in such a conversation.
 Lists narrow by title, label and author. A diff is of one's own repository.
 
+`concurrency` groups, of a workflow or of a job, work as on GitHub: one of a
+group runs, one more waits and takes the place of any that waited before, and
+`cancel-in-progress` stops the running one, the new one starting once its boxes
+have stopped. A replaced run that had not started leaves no record. Groups are
+kept by the device that queues the runs, so runs raised on two devices are not
+grouped together. A job nothing can be sent to (no runner for it, an OIDC
+token, an environment today) holds no group, nor does one not yet let run. A run
+whose record on the device cannot be read is not sent and says so on its
+repository's page; it holds nothing else.
+
 `commonty git wait` waits instead of asking again and again. Without `--since`
 it answers at once with `{"at":N,"changed":false}`; with `--since N` it
 answers when something in Git or CI has changed since then, or after

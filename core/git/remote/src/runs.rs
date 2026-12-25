@@ -9,7 +9,7 @@
 
 use crate::dispatch::{job_id, JobSpec, Queue};
 use commonty_ci_workflow::expr::Contexts;
-use commonty_ci_workflow::graph::{Conclusion, Graph, JobState, OnFailure, Progress, Ready, Resolved};
+use commonty_ci_workflow::graph::{Concurrency, Conclusion, Graph, JobState, OnFailure, Progress, Ready, Resolved};
 use commonty_ci_workflow::images;
 use commonty_ci_workflow::report::{Report, FILE, FOLDER, MOST_REPORT};
 use serde::{Deserialize, Serialize};
@@ -36,6 +36,41 @@ struct Run {
     /// legs, as their checks name them, that already passed on this commit
     #[serde(default)]
     proven: BTreeSet<String>,
+    /// the workflow's `concurrency`, and when the run took its place in it
+    #[serde(default)]
+    group: Option<Concurrency>,
+    #[serde(default)]
+    since: u64,
+    /// the queued legs that are in a job's group, and since when
+    #[serde(default)]
+    groups: BTreeMap<String, (Concurrency, u64)>,
+    /// legs on a box that a newer one of their group replaced
+    #[serde(default)]
+    dropped: BTreeSet<String>,
+    /// queued legs nothing can be sent to: they hold no group
+    #[serde(default)]
+    never: BTreeSet<String>,
+}
+
+// A leg no box is ever given (ci.rs's goes_home and goes_public)
+fn can_run(spec: &JobSpec) -> bool {
+    let public = spec.public && spec.runs == "any-box" && spec.secrets == "none";
+    spec.runs != "wait" && !spec.oidc && spec.environment.is_none() && (spec.image.is_some() || public)
+}
+
+// who holds a place in a concurrency group
+#[derive(Clone, PartialEq)]
+enum Holder {
+    Run(String),
+    Leg(String, String),
+}
+
+struct Place {
+    since: u64,
+    cancel: bool,
+    /// cancelled already, and only here while its boxes stop
+    ending: bool,
+    holder: Holder,
 }
 
 /// What a finished job moved
@@ -78,11 +113,19 @@ impl Live {
 
 /// The runs still going, as entries of a repository's run list
 pub fn cards(dir: &std::path::Path, repo: &str) -> Vec<serde_json::Value> {
-    crate::dispatch::Queue::at(dir)
-        .runs()
-        .live(repo)
+    let queue = crate::dispatch::Queue::at(dir);
+    let runs = queue.runs();
+    let mut held = BTreeSet::new();
+    let unreadable = queue
+        .list()
+        .into_iter()
+        .filter(|s| s.repo == repo && runs.unreadable(s) && held.insert(s.run_key.clone()))
+        .map(|s| serde_json::json!({ "commit": s.commit, "workflow": s.workflow, "job": null, "conclusion": "failed, this run's record on this device cannot be read, so it is not sent", "live": true }))
+        .collect::<Vec<_>>();
+    runs.live(repo)
         .iter()
         .map(|l| serde_json::json!({ "commit": l.commit, "workflow": l.workflow, "job": l.failed, "conclusion": l.words(), "live": true }))
+        .chain(unreadable)
         .collect()
 }
 
@@ -247,6 +290,12 @@ impl Runs {
                     }
                 }
                 queue.put(&spec)?;
+                if !can_run(&spec) {
+                    run.never.insert(spec.job.clone());
+                }
+                if let Some(g) = ready.concurrency.clone() {
+                    run.groups.insert(spec.job.clone(), (g, self.next()?));
+                }
                 run.out.insert(spec.job.clone(), (ready.job.clone(), ready.leg));
                 moved.queued.push(spec);
             }
@@ -304,8 +353,157 @@ impl Runs {
             failed_name: None,
             failing: None,
             proven: BTreeSet::new(),
+            group: None,
+            since: self.next()?,
+            groups: BTreeMap::new(),
+            dropped: BTreeSet::new(),
+            never: BTreeSet::new(),
         };
-        self.advance(&key, &graph, run, queue, now)
+        let mut run = run;
+        let base = contexts(run.jobs.values().next().ok_or("a run of no job")?);
+        run.group = graph.concurrency(&base)?;
+        let repo = run.jobs.values().next().ok_or("a run of no job")?.repo.clone();
+        let mut moved = self.advance(&key, &graph, run, queue, now)?;
+        self.settle(&repo, &mut moved, queue, now)?;
+        Ok(moved)
+    }
+
+    // places in concurrency groups are taken in this order
+    fn next(&self) -> Result<u64, String> {
+        std::fs::create_dir_all(&self.dir).map_err(|e| e.to_string())?;
+        // beside the runs, not among them: that folder is empty when none go on
+        let file = self.dir.with_file_name("order");
+        let kept = commonty_storage::kept::read(&file).unwrap_or_else(|e| {
+            eprintln!("git: CI: the order of groups cannot be read, counted again: {e}");
+            None
+        });
+        let kept = kept.and_then(|b| std::str::from_utf8(&b).ok()?.trim().parse::<u64>().ok());
+        // none, or one that cannot be read: after every place there is
+        let last = kept.unwrap_or_else(|| {
+            let places = |r: &Run| r.groups.values().map(|(_, since)| *since).chain([r.since]).max().unwrap_or(0);
+            self.all().iter().map(|(_, r)| places(r)).max().unwrap_or(0)
+        });
+        let next = last + 1;
+        let beside = self.dir.with_file_name("");
+        commonty_storage::boxes::atomic_write(&beside, "order", next.to_string().as_bytes(), None).map_err(|e| e.to_string())?;
+        Ok(next)
+    }
+
+    // every run that can be read, by key: one that cannot holds nothing of
+    // the others (`cards` says it for its repository)
+    fn all(&self) -> Vec<(String, Run)> {
+        let entries = match std::fs::read_dir(&self.dir) {
+            Ok(entries) => Some(entries),
+            Err(e) => {
+                if e.kind() != std::io::ErrorKind::NotFound {
+                    eprintln!("git: CI: the runs cannot be listed: {e}");
+                }
+                None
+            }
+        };
+        entries
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|entry| {
+                let name = entry.file_name();
+                let key = name.to_str()?.strip_suffix(".json")?;
+                Some((key.to_string(), self.load(key).ok()??))
+            })
+            .collect()
+    }
+
+    /// Whether the run a queued job is of is kept here and cannot be read
+    fn unreadable(&self, spec: &JobSpec) -> bool {
+        spec.run_key.as_ref().is_some_and(|key| self.load(key).is_err())
+    }
+
+    // each group of `repo`'s runs and jobs, in the order their places were taken
+    fn groups(&self, repo: &str) -> BTreeMap<String, Vec<Place>> {
+        let mut out: BTreeMap<String, Vec<Place>> = BTreeMap::new();
+        for (key, run) in self.all().into_iter().filter(|(_, r)| r.jobs.values().next().is_some_and(|s| s.repo == repo)) {
+            let ending = run.progress.cancelled;
+            // one with only legs that are never sent left holds nothing
+            let stuck = !run.out.is_empty() && run.out.keys().all(|id| run.never.contains(id));
+            if let Some(g) = run.group.as_ref().filter(|_| !stuck && (!ending || !run.out.is_empty())) {
+                out.entry(g.group.clone()).or_default().push(Place { since: run.since, cancel: g.cancel, ending, holder: Holder::Run(key.clone()) });
+            }
+            for (id, (g, since)) in run.groups.iter().filter(|(id, _)| run.out.contains_key(*id) && !run.never.contains(*id)) {
+                let ending = ending || run.dropped.contains(id);
+                out.entry(g.group.clone()).or_default().push(Place { since: *since, cancel: g.cancel, ending, holder: Holder::Leg(key.clone(), id.clone()) });
+            }
+        }
+        for places in out.values_mut() {
+            places.sort_by_key(|p| p.since);
+        }
+        out
+    }
+
+    /// Whether a queued job is not to be sent yet: another has its
+    /// `concurrency` group. A cancelled run's clean-up is not held back
+    pub fn waits(&self, spec: &JobSpec) -> bool {
+        let Some(key) = &spec.run_key else { return false };
+        let run = match self.load(key) {
+            Ok(Some(run)) => run,
+            // over: nothing holds it; unreadable: not sent on a guess
+            Ok(None) => return false,
+            Err(_) => return true,
+        };
+        if run.progress.cancelled {
+            return false;
+        }
+        let mine = |h: &Holder| match h {
+            Holder::Run(k) => k == key,
+            Holder::Leg(k, id) => k == key && *id == spec.job,
+        };
+        let names = [run.group.as_ref(), run.groups.get(&spec.job).map(|(g, _)| g)];
+        let groups = self.groups(&spec.repo);
+        let held = names.into_iter().flatten().any(|g| groups.get(&g.group).and_then(|p| p.first()).is_some_and(|first| !mine(&first.holder)));
+        held
+    }
+
+    // What a group's newest makes of the others: with `cancel-in-progress`
+    // all of them are cancelled; else the first keeps its place and only the
+    // newest waits behind it
+    fn settle(&self, repo: &str, moved: &mut Moved, queue: &Queue, now: u64) -> Result<(), String> {
+        loop {
+            let replaced = self.groups(repo).into_values().find_map(|places| {
+                let live: Vec<&Place> = places.iter().filter(|p| !p.ending).collect();
+                let (newest, older) = live.split_last()?;
+                let keeps = usize::from(!newest.cancel && live.len() == places.len());
+                older.get(keeps).map(|p| p.holder.clone())
+            });
+            let Some(holder) = replaced else { return Ok(()) };
+            let (key, only) = match holder {
+                Holder::Run(key) => (key, None),
+                Holder::Leg(key, id) => (key, Some(id)),
+            };
+            let Some(mut run) = self.load(&key)? else { return Ok(()) };
+            let graph = Graph::parse(run.source.as_bytes())?;
+            if only.is_none() {
+                run.progress.cancelled = true;
+            }
+            // what has not left is cancelled here; what a box has is stopped
+            // by the sender (`to_stop`)
+            let waiting: BTreeSet<String> = queue.list().into_iter().map(|s| s.job).collect();
+            let legs: Vec<String> = run.out.keys().filter(|id| only.as_ref().is_none_or(|o| o == *id)).cloned().collect();
+            for id in legs {
+                if !waiting.contains(&id) {
+                    if only.is_some() {
+                        run.dropped.insert(id);
+                    }
+                    continue;
+                }
+                queue.take(&id)?;
+                run.groups.remove(&id);
+                if let Some((job, leg)) = run.out.remove(&id) {
+                    run.progress.report(&job, leg, Conclusion::Cancelled, BTreeMap::new())?;
+                }
+            }
+            let next = self.advance(&key, &graph, run, queue, now)?;
+            moved.queued.extend(next.queued);
+            moved.cancel.extend(next.cancel);
+        }
     }
 
     /// The legs of `spec`'s run that already passed on its commit, by the
@@ -333,6 +531,11 @@ impl Runs {
     /// kept here, or one already reported, moves nothing.
     pub fn report(&self, spec: &JobSpec, conclusion: Conclusion, outputs: BTreeMap<String, String>, queue: &Queue, now: u64) -> Result<Moved, String> {
         let Some(key) = &spec.run_key else { return Ok(Moved::default()) };
+        if self.unreadable(spec) {
+            let job = spec.name.as_ref().unwrap_or(&spec.job_name);
+            self.notice(spec, &format!("{job}: the run's record on this device cannot be read, so jobs after it do not start"), now)?;
+            return Ok(Moved::default());
+        }
         let Some(mut run) = self.load(key)? else { return Ok(Moved::default()) };
         let Some((job, leg)) = run.out.remove(&spec.job) else { return Ok(Moved::default()) };
         if conclusion == Conclusion::Failure && run.failed_name.is_none() && Graph::parse(run.source.as_bytes())?.counts(&job) {
@@ -342,8 +545,13 @@ impl Runs {
         if run.progress.report(&job, leg, conclusion, outputs).is_err() {
             run.progress.report(&job, leg, Conclusion::Failure, BTreeMap::new())?;
         }
+        run.groups.remove(&spec.job);
+        run.dropped.remove(&spec.job);
+        run.never.remove(&spec.job);
         let graph = Graph::parse(run.source.as_bytes())?;
-        self.advance(key, &graph, run, queue, now)
+        let mut moved = self.advance(key, &graph, run, queue, now)?;
+        self.settle(&spec.repo, &mut moved, queue, now)?;
+        Ok(moved)
     }
 
     /// A step of a job still running failed: the run has failed now, though
@@ -367,6 +575,9 @@ impl Runs {
     pub fn to_stop(&self, spec: &JobSpec) -> Option<Option<String>> {
         let run = self.load(spec.run_key.as_ref()?).ok()??;
         let at = run.out.get(&spec.job)?.clone();
+        if run.dropped.contains(&spec.job) {
+            return Some(None);
+        }
         let graph = Graph::parse(run.source.as_bytes()).ok()?;
         graph.to_cancel(&run.progress).ok()?.contains(&at).then(|| run.progress.stops(&at.0).then(|| run.failed_name.clone()).flatten())
     }
@@ -793,5 +1004,146 @@ jobs:
         assert!(report_of(&tar("x/.commonty-report/report.json", body)).outputs.is_empty());
         assert!(report_of(&tar(".commonty-report/report.json", b"nonsense")).outputs.is_empty());
         assert!(report_of(b"not a tar").outputs.is_empty());
+    }
+
+    // one of a group runs and one waits, newer ones taking the waiting place;
+    // with cancel-in-progress the newer one takes the running place too
+    #[test]
+    fn a_concurrency_group_runs_one_and_keeps_the_newest_waiting() {
+        let workflow = |cancel: bool| format!("on: push\nconcurrency:\n  group: ${{{{ github.workflow }}}}-${{{{ github.ref }}}}\n  cancel-in-progress: {cancel}\njobs:\n  go: {{runs-on: nixos, steps: [{{run: go}}]}}\n");
+        let tmp = tempfile::tempdir().unwrap();
+        let start = |dir: &Path, sha: char, cancel: bool| {
+            let repo = Repo { owner: "ann".into(), name: "tool".into(), default_branch: "main".into(), public: false };
+            let event = Event::push(&repo, "refs/heads/main", ZERO, &sha.to_string().repeat(40), false, "ann", None, vec![]);
+            let queue = Queue::at(dir);
+            let settings = Settings::default();
+            let d = Dispatch {
+                repo: &repo, settings: &settings, account_mode: SecretMode::Broker, who: Who { writer: true, approved: false },
+                allowance_left: false, now: 10, actions: None, pull: None,
+            };
+            let (specs, invalid) = dispatch(&d, &[(".commonty/workflows/ci.yml".into(), workflow(cancel).into_bytes())], &event, &queue).unwrap();
+            assert!(invalid.is_empty(), "{invalid:?}");
+            (queue, specs[0].clone())
+        };
+        let commits = |q: &Queue| {
+            let mut v: Vec<(char, bool)> = q.list().into_iter().map(|s| (s.commit.chars().next().unwrap(), q.runs().waits(&s))).collect();
+            v.sort();
+            v
+        };
+
+        let dir = tmp.path().join("waits");
+        let (queue, first) = start(&dir, 'a', false);
+        start(&dir, 'b', false);
+        assert_eq!(commits(&queue), [('a', false), ('b', true)]);
+        start(&dir, 'c', false);
+        assert_eq!(commits(&queue), [('a', false), ('c', true)]);
+        done(&queue, &first, Conclusion::Success, &[]);
+        assert_eq!(commits(&queue), [('c', false)]);
+
+        // the first is on a box: it is to be stopped, and the newer waits
+        // until it has
+        let dir = tmp.path().join("cancels");
+        let (queue, first) = start(&dir, 'a', true);
+        queue.take(&first.job).unwrap();
+        assert_eq!(queue.runs().to_stop(&first), None);
+        start(&dir, 'b', true);
+        assert_eq!(queue.runs().to_stop(&first), Some(None));
+        assert_eq!(commits(&queue), [('b', true)]);
+        queue.runs().report(&first, Conclusion::Cancelled, BTreeMap::new(), &queue, 20).unwrap();
+        assert_eq!(commits(&queue), [('b', false)]);
+        // a queued one is dropped at once
+        start(&dir, 'c', true);
+        assert_eq!(commits(&queue), [('c', false)]);
+    }
+
+    // a job's own group holds only that job
+    #[test]
+    fn a_jobs_concurrency_group_holds_only_that_job() {
+        let tmp = tempfile::tempdir().unwrap();
+        let workflow = "on: push\njobs:\n  build: {runs-on: nixos, steps: [{run: b}]}\n  ship: {runs-on: nixos, concurrency: release, steps: [{run: s}]}\n";
+        let (queue, one) = of(&tmp.path().join("a"), workflow);
+        let waits = |q: &Queue| {
+            let mut v: Vec<(String, bool)> = q.list().into_iter().map(|s| (s.job_name.clone(), q.runs().waits(&s))).collect();
+            v.sort();
+            v
+        };
+        assert_eq!(waits(&queue), [("build".into(), false), ("ship".into(), false)]);
+        for spec in &one {
+            queue.take(&spec.job).unwrap();
+        }
+        let repo = Repo { owner: "ann".into(), name: "tool".into(), default_branch: "main".into(), public: false };
+        let event = Event::push(&repo, "refs/heads/main", ZERO, &"c".repeat(40), false, "ann", None, vec![]);
+        let settings = Settings::default();
+        let d = Dispatch {
+            repo: &repo, settings: &settings, account_mode: SecretMode::Broker, who: Who { writer: true, approved: false },
+            allowance_left: false, now: 10, actions: None, pull: None,
+        };
+        dispatch(&d, &[(".commonty/workflows/ci.yml".into(), workflow.as_bytes().to_vec())], &event, &queue).unwrap();
+        assert_eq!(waits(&queue), [("build".into(), false), ("ship".into(), true)]);
+    }
+
+    const GROUPED: &str = "on: push\nconcurrency: one\njobs:\n  go: {runs-on: nixos, steps: [{run: go}]}\n";
+
+    fn push(dir: &Path, name: &str, sha: char, workflow: &str) -> (Queue, Vec<JobSpec>) {
+        let repo = Repo { owner: "ann".into(), name: name.into(), default_branch: "main".into(), public: false };
+        let event = Event::push(&repo, "refs/heads/main", ZERO, &sha.to_string().repeat(40), false, "ann", None, vec![]);
+        let queue = Queue::at(dir);
+        let settings = Settings::default();
+        let d = Dispatch {
+            repo: &repo, settings: &settings, account_mode: SecretMode::Broker, who: Who { writer: true, approved: false },
+            allowance_left: false, now: 10, actions: None, pull: None,
+        };
+        let (specs, invalid) = dispatch(&d, &[(".commonty/workflows/ci.yml".into(), workflow.as_bytes().to_vec())], &event, &queue).unwrap();
+        assert!(invalid.is_empty(), "{invalid:?}");
+        (queue, specs)
+    }
+
+    // the app ending in the write of the order leaves no run refused
+    #[test]
+    fn an_order_cut_short_refuses_no_run() {
+        for left in ["", "7x", "\u{0}\u{0}"] {
+            let tmp = tempfile::tempdir().unwrap();
+            let (queue, first) = push(tmp.path(), "tool", 'a', GROUPED);
+            let order = tmp.path().join("ci").join("order");
+            std::fs::write(&order, left).unwrap();
+            let (_, second) = push(tmp.path(), "tool", 'b', GROUPED);
+            assert_eq!(second.len(), 1, "{left:?}");
+            // the one there was still comes first
+            assert!(!queue.runs().waits(&first[0]) && queue.runs().waits(&second[0]), "{left:?}");
+            assert_eq!(std::fs::read_to_string(&order).unwrap(), "2", "{left:?}");
+        }
+    }
+
+    // a run's file that cannot be read holds its own jobs alone, and says so
+    #[test]
+    fn a_broken_run_holds_nothing_else() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (queue, broken) = push(tmp.path(), "broken", 'a', GROUPED);
+        let file = tmp.path().join("ci").join("runs").join(format!("{}.json", broken[0].run_key.as_ref().unwrap()));
+        std::fs::write(&file, "{").unwrap();
+        for (name, sha) in [("tool", 'b'), ("broken", 'c')] {
+            let (_, specs) = push(tmp.path(), name, sha, GROUPED);
+            assert!(!queue.runs().waits(&specs[0]), "{name}");
+        }
+        assert!(queue.runs().waits(&broken[0]));
+        let said = |repo: &str| cards(tmp.path(), repo).iter().any(|c| c["conclusion"].as_str().unwrap().contains("cannot be read"));
+        assert!(said("broken") && !said("tool"));
+        // its result, if one comes, ends nothing with an error
+        assert_eq!(done(&queue, &broken[0], Conclusion::Success, &[]), Moved::default());
+    }
+
+    #[test]
+    fn a_job_nothing_can_run_holds_no_group() {
+        let tmp = tempfile::tempdir().unwrap();
+        let stuck = "on: push\nconcurrency: one\njobs:\n  go: {runs-on: no-such-machine, steps: [{run: go}]}\n";
+        let (queue, held) = push(tmp.path(), "tool", 'a', stuck);
+        assert!(!can_run(&held[0]));
+        let (_, next) = push(tmp.path(), "tool", 'b', GROUPED);
+        assert!(!queue.runs().waits(&next[0]));
+        // the same for a job's own group
+        let job = |on: &str| format!("on: push\njobs:\n  go: {{runs-on: {on}, concurrency: two, steps: [{{run: go}}]}}\n");
+        push(tmp.path(), "tool", 'c', &job("no-such-machine"));
+        let (_, next) = push(tmp.path(), "tool", 'd', &job("nixos"));
+        assert!(!queue.runs().waits(&next[0]));
     }
 }
