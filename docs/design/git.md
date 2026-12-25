@@ -588,10 +588,11 @@ checked against it: unknown ones and missing required ones are refused. In
 `inputs`, a boolean or a number is one; in `github.event.inputs`, text.
 
 The default branch's `on: schedule` lines run while one of the owner's devices
-has the app open: each looks after it syncs, and the time of the last run is
-kept with the repository, so another device does not run it again. A time that
-came due while no device was looking is run once, late, however many were
-missed. A schedule seen for the first time starts from then.
+has the app open and a copy of the repository: each looks after it syncs, and
+the time of the last run is kept with the repository, so another device does
+not run it again. A time that came due while no device was looking is run once,
+late, however many were missed. A schedule seen for the first time starts from
+then.
 Two devices that look at the same moment name the run and its jobs the same
 (from the repository, the workflow file, the cron line, the minute it came due
 and a secret kept with the repository, so that nobody else can name it): the

@@ -54,21 +54,14 @@ pub fn tick(c: &mut dyn Storage, local: &Local, repo_name: &str, now: u64) -> Re
         return Ok(0);
     }
     let r = Repo { owner: local.username.clone(), name: repo_name.into(), default_branch: meta.default_branch.clone(), public: meta.public };
-    let due = |since: u64| due_schedules(&r, &head, &files, since, now);
-    match ran(c, repo_name) {
-        // a schedule seen for the first time runs from now on
-        None => return keep(c, repo_name, now).map(|_| 0),
-        Some(since) if due(since).is_empty() => return Ok(0),
-        Some(_) => {}
-    }
-    // another device may have run them: asked again of a fresh look, and
-    // said before anything is queued
-    c.sync()?;
-    let events = ran(c, repo_name).map(due).unwrap_or_default();
+    // a schedule seen for the first time runs from now on
+    let Some(since) = ran(c, repo_name) else { return keep(c, repo_name, now).map(|_| 0) };
+    let events = due_schedules(&r, &head, &files, since, now);
     if events.is_empty() {
         return Ok(0);
     }
-    let since = ran(c, repo_name).unwrap_or(now);
+    // said before anything is queued; another device that looks before it
+    // hears of this names the same jobs, and the controller takes them once
     keep(c, repo_name, now)?;
     let secret = key(c, repo_name).ok_or("the schedule's key is missing")?;
     let id = format!("{}/{}", local.username, meta.rid.as_ref().map_or_else(|| repo_name.to_string(), |r| format!("{r:?}")));

@@ -69,6 +69,11 @@ struct Pending {
 }
 const PENDING: &str = "control-jobs";
 
+// the controller has this job from another device
+fn taken(e: &str) -> bool {
+    e.contains("job-taken")
+}
+
 impl Ci<'_> {
     /// Pins the controller for statements of who owns a check's runner and
     /// lets git ask it with this device's key (commonty_git::checks)
@@ -106,11 +111,6 @@ impl Ci<'_> {
         use commonty_ci_client::{Architecture, Input, Os, Target};
         let control = Control::from_fleet()?;
         let a = self.added()?.into_iter().find(|a| a.box_key == box_key).ok_or("not a box this device added")?;
-// the controller has this job from another device
-fn taken(e: &str) -> bool {
-    e.contains("job-taken")
-}
-
         let offer = self.job_offer(&control, &a)?;
 
         // the repository at the branch's tip, from this device's mirror
@@ -904,7 +904,11 @@ impl Ci<'_> {
                 if let Some(Err(e)) = self.git_behind(|c| commonty_git::queue::run(c, &local, &repo)) {
                     eprintln!("merge queue of {repo}: {e}");
                 }
-                if let Err(e) = self.with_client_mut(|c| commonty_git::schedules::tick(c, &local, &repo, at)) {
+                // one never opened here is not fetched whole to look for them
+                if local.cold(&repo) {
+                    continue;
+                }
+                if let Some(Err(e)) = self.git_behind(|c| commonty_git::schedules::tick(c, &local, &repo, at)) {
                     eprintln!("schedules of {repo}: {e}");
                 }
             }
