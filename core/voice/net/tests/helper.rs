@@ -232,3 +232,42 @@ async fn a_helper_that_never_answers_is_given_up_within_the_time_the_audio_allow
     commonty_voice_net::set_answer(std::time::Duration::from_secs(20));
     drop(r);
 }
+
+/// The device the helper belongs to may be busy with a lock of its own when it is asked who may use it: the helper
+/// must say it is busy, and go on serving the others, not stop the transport's threads.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_device_that_will_not_say_who_may_use_it_makes_the_helper_busy_and_stops_nothing_else() {
+    let hub = Hub::new();
+    let roster = Roster::new();
+    for (n, who) in [(1u8, "computer"), (2, "phone")] {
+        roster.set(key(n), peer(who, "me"));
+    }
+    let helper_t: Arc<dyn Transport> = hub.node(key(1), roster.clone(), vec![ALPN.as_bytes().to_vec()]);
+    let asker: Arc<dyn Transport> = hub.node(key(2), roster, vec![ALPN.as_bytes().to_vec()]);
+    let stuck = Arc::new(AtomicBool::new(true));
+    let st = stuck.clone();
+    let backend = Arc::new(Scripted::answering(vec![seg("hello")]));
+    let h = Arc::new(Helper {
+        enabled: Arc::new(|| true),
+        backend: backend.clone() as Arc<dyn Backend>,
+        // the device's lock is held by something else: this does not return until it is let go
+        devices: Arc::new(move || {
+            while st.load(Ordering::SeqCst) {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            vec![key(2).hex()]
+        }),
+        power: Arc::new(|| power(Some(90), true, false)),
+    });
+    tokio::spawn(h.serve(helper_t.clone()));
+    let t = std::time::Instant::now();
+    let e = ask(asker.as_ref(), &helper_t.addr(), req(&[0.1; 1600])).await.expect_err("busy");
+    assert!(matches!(&e, Error::Refused(w) if w.contains("Busy")), "{e}");
+    assert!(t.elapsed() < std::time::Duration::from_secs(8), "{:?}", t.elapsed());
+    // the transport's own two threads were free all along: a task on the runtime runs at once, and when the device lets
+    // go the next request is served
+    let ran = tokio::time::timeout(std::time::Duration::from_secs(1), tokio::spawn(async { 1 + 1 })).await;
+    assert!(ran.is_ok());
+    stuck.store(false, Ordering::SeqCst);
+    assert_eq!(ask(asker.as_ref(), &helper_t.addr(), req(&[0.1; 1600])).await.unwrap().0, "hello");
+}

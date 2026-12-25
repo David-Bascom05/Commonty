@@ -133,6 +133,8 @@ async fn bound_for<T>(label: &'static str, limit: Duration, f: impl std::future:
         }
     }
 }
+/// How long a helper has to know whom it may serve and whether it is on, before it says it is busy.
+const GATE: Duration = Duration::from_secs(3);
 /// How long an asker waits for a helper to be reached.
 const CONNECT: Duration = Duration::from_secs(8);
 /// How long a helper has to answer after the last of the audio: a fixed part, and some per second of audio.
@@ -241,14 +243,20 @@ impl Helper {
 
     /// Whether this peer may be helped right now: asked again at every request, so a device the
     /// account's list no longer names is refused at once, on a connection it already held.
-    fn gate(&self, conn: &Conn) -> Result<(), Refusal> {
+    ///
+    /// What it asks (the account's list, the switch, the power) belongs to the device, which may be busy with its
+    /// own locks: it is asked on a thread of its own, never on the transport's, and given `GATE` to answer. A
+    /// helper that cannot say who may use it, or whether it is on, is not asked of: it says it is busy.
+    async fn gate(&self, conn: &Conn) -> Result<(), Refusal> {
         // only a device of the member's own: a box, or anything else the records know, is not
         if conn.peer().kind != Kind::Device {
             return Err(Refusal::NotMine);
         }
-        let power = (self.power)();
-        helper::admit(&conn.key().hex(), &(self.devices)(), power.battery, power.charging, power.own_dictation)?;
-        if !(self.enabled)() {
+        let (devices, power, enabled) = (self.devices.clone(), self.power.clone(), self.enabled.clone());
+        let asked = bound_for("gate", GATE, tokio::task::spawn_blocking(move || (devices(), power(), enabled()))).await;
+        let Ok(Ok((devices, power, enabled))) = asked else { return Err(Refusal::Busy) };
+        helper::admit(&conn.key().hex(), &devices, power.battery, power.charging, power.own_dictation)?;
+        if !enabled {
             return Err(Refusal::Off);
         }
         Ok(())
@@ -274,13 +282,13 @@ impl Helper {
 
     async fn connection(&self, conn: Conn) {
         // before one frame is read: a device of the member's own, helping on, or closed
-        if let Err(r) = self.gate(&conn) {
+        if let Err(r) = self.gate(&conn).await {
             Self::refuse(&conn, r, None).await;
             return;
         }
         while let Ok(Ok(mut s)) = bound("wait for a request", conn.accept()).await {
             // and again for each request
-            if let Err(r) = self.gate(&conn) {
+            if let Err(r) = self.gate(&conn).await {
                 Self::refuse(&conn, r, Some(s)).await;
                 return;
             }
