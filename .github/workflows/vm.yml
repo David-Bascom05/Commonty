@@ -1,7 +1,7 @@
 # One box release's tests, by hand: the trees under test are the commits
 # .github/box-room/checks.nix names, never this branch
 name: vm
-run-name: vm by hand the box release with room for computers
+run-name: vm by hand storage beside computers on cores of their own
 on:
   workflow_dispatch:
     inputs:

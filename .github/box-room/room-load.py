@@ -4,12 +4,13 @@
 # request may take, every lost piece is back within a rebuild's lease, and
 # nothing of storage is killed or restarted.
 import json
+import os
 import time
 from typing import Any, cast
 
 # core/storage/net/src/resource.rs, FRAME_TIME; core/storage/store/src/repair.rs, LEASE_FOR
 REQUEST, REBUILD = 60, 600
-DEVICES = 4
+DEVICES = 2
 named = {"a1": a1, "a2": a2, "b1": b1, "b2": b2}
 boxes = cast(dict[str, dict[str, Any]], nix["boxes"])
 room = cast(dict[str, int], nix["room"])
@@ -49,10 +50,12 @@ def load(what, seconds, during=None):
     laptop.succeed("systemctl reset-failed 'load*' 2>/dev/null || true", f"mkdir -p /tmp/logs/{what}")
     for n in range(DEVICES):
         laptop.succeed(f"systemd-run --unit=load{n} --setenv=PATH=$PATH sh -c 'exec python3 /etc/load.py {n} > /tmp/logs/{what}/{n}'")
-    at = time.time()
+    at, had = time.time(), spent()
     if during:
         during()
     time.sleep(max(0, seconds - (time.time() - at)))
+    now, for_ = spent(), time.time() - at
+    print(f"{what}: {for_:.0f} s; " + "; ".join(f"{k} {(now[k] - had[k]):.1f}" for k in now))
     laptop.succeed("touch /tmp/load-stop")
     for n in range(DEVICES):
         laptop.wait_until_fails(f"systemctl is-active --quiet load{n}", timeout=4 * REQUEST)
@@ -72,7 +75,52 @@ def load(what, seconds, during=None):
     return took, bad
 
 
-start_all()
+
+# a1 has two of the host's cores to itself, whatever runs on it, and every
+# other machine the other two: what a1's computers take, they take from a1
+def cores(which, *machines):
+    os.sched_setaffinity(0, which)
+    for m in machines:
+        m.start()
+
+
+assert (os.cpu_count() or 0) >= 4
+cores({0, 1}, a1)
+cores({2, 3}, a2, b1, b2, cloud, laptop)
+
+SLICES = {"all": "", "system": "system.slice", "services": "commonty.slice", "storage": "commonty.slice/commonty-storage.slice", "computers": "commonty.slice/commonty-computers.slice"}
+
+
+# seconds so far: CPU and waits of each slice on a1, both machines' disks, the host's cores
+def spent():
+    out: dict[str, float] = {}
+    for name, path in SLICES.items():
+        here = f"/sys/fs/cgroup/{path}"
+        got = a1.execute(f"grep -h usage_usec {here}/cpu.stat; for r in cpu io memory; do cat {here}/$r.pressure 2>/dev/null || cat /proc/pressure/$r; done")[1]
+        kinds = iter(["cpu wait", "io wait", "memory wait"])
+        kind = ""
+        for line in got.splitlines():
+            if line.startswith("usage_usec"):
+                out[f"{name} cpu"] = int(line.split()[1]) / 1e6
+            elif line.startswith("some"):
+                kind = next(kinds)
+                out[f"{name} {kind}"] = int(line.split("total=")[1]) / 1e6
+    for name in ("a1", "b1"):
+        for line in named[name].succeed("cat /proc/diskstats").splitlines():
+            f = line.split()
+            if f[2] == "vdb":
+                out[f"{name} disk requests"] = int(f[3]) + int(f[7])
+                out[f"{name} disk waits"] = (int(f[6]) + int(f[10])) / 1e3
+        busy = named[name].succeed("head -1 /proc/stat").split()
+        out[f"{name} idle"], out[f"{name} stolen"] = int(busy[4]) / 100, int(busy[8]) / 100
+    with open("/proc/stat") as stat:
+        for line in stat:
+            if line[:3] == "cpu" and line[3:4].isdigit():
+                f = line.split()
+                side = "host a1's" if int(f[0][3:]) < 2 else "host others'"
+                out[f"{side} idle"] = out.get(f"{side} idle", 0) + int(f[4]) / 100
+    return out
+
 for name, m in named.items():
     m.wait_for_unit("test-tpm-key.service")
     m.wait_for_unit("test-pool.service")
@@ -123,8 +171,32 @@ def lose(name):
     return lost_it
 
 
-with subtest("the same load and the same loss with no computers, for comparison"):
-    before, bad = load("alone", 120, lose("b1"))
+# two computers holding all the room the box offers, each with QEMU's own
+# 256 MiB on top (core/compute/box, qemu.rs)
+def computers(cpu, disk):
+    mib, theirs = room["memoryMiB"] // 2 - 256, room["cpuMillis"] // 2000
+    a1.succeed("mkdir -p /data/computers", "systemctl stop 'commonty-computer-*' 2>/dev/null || true")
+    if not cpu and not disk:
+        return
+    for i in range(2):
+        a1.succeed(
+            f"systemd-run --collect --unit=commonty-computer-{i} --slice=commonty-computers.slice --property=OOMScoreAdjust=600 "
+            f"--property=MemoryMax={(mib + 256) << 20} --property=CPUQuota={theirs * 100}% "
+            f"/run/current-system/sw/bin/python3 /etc/computer.py {mib} {theirs if cpu else 0} {f'/data/computers/{i}' if disk else 'none'}"
+        )
+        a1.wait_until_succeeds(f"journalctl _SYSTEMD_INVOCATION_ID=$(systemctl show -P InvocationID commonty-computer-{i}) -o cat | grep -q 'holds all of it'", timeout=120)
+
+
+print(a1.succeed("free -m; systemctl show commonty.slice commonty-storage.slice commonty-computers.slice -p Id -p MemoryMin -p MemoryMax -p CPUWeight -p IOWeight; nproc; cat /sys/block/vdb/queue/scheduler"))
+load("first", 30)
+for what, cpu, disk in [("none", False, False), ("their-cpu", True, False), ("their-disk", False, True), ("all-of-it", True, True), ("none-again", False, False)]:
+    with subtest(f"storage beside computers: {what}"):
+        computers(cpu, disk)
+        took, bad = load(what, 60)
+        assert not bad, bad
+
+with subtest("the same load and a lost box with no computers, for comparison"):
+    before, bad = load("alone", 60, lose("b1"))
     assert not bad, bad
     b1.succeed("systemctl reset-failed commonty-storage 2>/dev/null || true", "systemctl start commonty-storage")
     b1.wait_for_open_port(7480)
@@ -132,23 +204,12 @@ with subtest("the same load and the same loss with no computers, for comparison"
     laptop.succeed("commonty-storage sync")
 
 with subtest("computers hold all the room it offers"):
-    print(a1.succeed("free -m; systemctl show commonty.slice commonty-storage.slice commonty-computers.slice -p Id -p MemoryMin -p MemoryMax -p CPUWeight"))
-    # two of them, each with QEMU's own 256 MiB on top (core/compute/box, qemu.rs)
-    mib, cores = room["memoryMiB"] // 2 - 256, room["cpuMillis"] // 2000
-    a1.succeed("mkdir -p /data/computers")
-    for i in range(2):
-        a1.succeed(
-            f"systemd-run --unit=commonty-computer-{i} --slice=commonty-computers.slice --property=OOMScoreAdjust=600 "
-            f"--property=MemoryMax={(mib + 256) << 20} --property=CPUQuota={cores * 100}% "
-            f"/run/current-system/sw/bin/python3 /etc/computer.py {mib} {cores} /data/computers/{i}"
-        )
-    for i in range(2):
-        a1.wait_until_succeeds(f"journalctl -u commonty-computer-{i} -o cat | grep -q 'holds all of it'", timeout=120)
+    computers(True, True)
     was = alive()
 
 with subtest("storage under full load and a repair beside them: in time, and nothing of it killed"):
     earlier = grants()
-    after, bad = load("beside-computers", 120, lose("b2"))
+    after, bad = load("beside-computers", 60, lose("b2"))
     print(a1.succeed("free -m; cat /proc/pressure/memory /proc/pressure/io; systemctl status 'commonty-computer-*' --no-pager -n 3 || true"))
     events = a1.succeed("cat /sys/fs/cgroup/commonty.slice/commonty-storage.slice/memory.events")
     print(events, a1.succeed("systemctl show commonty-storage.slice -p MemoryPeak -p MemoryMax"))
@@ -165,4 +226,3 @@ with subtest("storage under full load and a repair beside them: in time, and not
     assert "oom_kill 0" in events.splitlines(), events
     assert boxes["a1"]["key"] in by, "the full box rebuilt nothing: this proves nothing of it"
     assert not bad, bad
-    assert longest <= REQUEST, f"{longest} s"

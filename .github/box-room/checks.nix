@@ -54,7 +54,7 @@ in
           # as an 8 GB box reports itself
           memoryGiB = 7;
           room = capability.capacity {
-            cpus = 4;
+            cpus = 2;
             inherit memoryGiB;
           };
         in
@@ -71,7 +71,8 @@ in
                 {
                   virtualisation.emptyDiskImages = lib.mkForce [ 8192 ];
                   virtualisation.memorySize = lib.mkForce (memoryGiB * 1024);
-                  virtualisation.cores = 4;
+                  # the host cores it has to itself (room-load.py)
+                  virtualisation.cores = 2;
                   # the ZFS cache such a box has (os/base/system/memory.nix), not the tests'
                   boot.kernelParams = lib.mkAfter [
                     "zfs.zfs_arc_min=234881024"
