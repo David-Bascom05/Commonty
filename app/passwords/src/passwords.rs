@@ -608,6 +608,21 @@ mod tests {
         Ok(Stamp::stored(v).to_string())
     }
 
+    // The release and this version changed entries in turn in one folder
+    #[test]
+    fn a_folder_two_versions_worked_in_has_every_entry() {
+        crate::register();
+        commonty_app_device::testing::between(|d| {
+            let s = DeviceStore(Arc::new(OneDevice(d.clone())));
+            let v = Vault::load(&s).unwrap();
+            let mut all: Vec<_> = v.items.values().map(|i| (i["name"].as_str().unwrap(), i["login"]["password"].as_str().unwrap())).collect();
+            all.sort();
+            assert_eq!(all, [("Bank", "one new"), ("Rail", "four back"), ("Shop", "three")]);
+            let bank = v.items.iter().find(|i| i.1["name"] == "Bank").unwrap().0;
+            assert_eq!(v.attachment(&s, bank, &"cd".repeat(16)).unwrap().1, b"the deed");
+        });
+    }
+
     // An entry made, changed and deleted, an attachment and an import, by an
     // app that ends at every step; the same while a sync has the storage
     #[test]
