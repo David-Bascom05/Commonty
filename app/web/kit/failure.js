@@ -62,10 +62,11 @@ export function failure(e, more = null) {
   made = [f, ...made].slice(0, KEEP);
   return f;
 }
-// what the app knows of its words, asked for once and before anyone copies: a
-// page may write to the clipboard only straight after a press
+// what the app knows of its words, asked for when it is copied and only once:
+// the app reads all its texts for an answer, and few errors are ever copied
 function learn(f) {
   if (f.plain === undefined && explain) f.asked ??= explain(f.text).then((x) => { Object.assign(f, x); }, () => { /* it is copied without */ });
+  return f.asked;
 }
 // the last ones, newest first; the same one again counts up instead, and one
 // said in more words ("Not saved: <e>") takes the place of what it is from
@@ -90,9 +91,17 @@ export function details(f) {
   return `${lines.join("\n")}\n`;
 }
 
-async function toClipboard(text) {
-  try { await navigator.clipboard.writeText(text); return true; } catch { /* no clipboard for this page: the older way */ }
-  const t = el("textarea", { value: text, className: "sr", ariaHidden: "true" }), on = document.activeElement;
+// a page may write to the clipboard only straight after a press, so the
+// promise of the text is handed over in it, not the text a moment later
+async function toClipboard(f) {
+  const ready = learn(f);
+  try {
+    if (ready) await navigator.clipboard.write([new ClipboardItem({ "text/plain": ready.then(() => new Blob([details(f)], { type: "text/plain" })) })]);
+    else await navigator.clipboard.writeText(details(f));
+    return true;
+  } catch { /* no clipboard for this page: the older way */ }
+  await ready;
+  const t = el("textarea", { value: details(f), className: "sr", ariaHidden: "true" }), on = document.activeElement;
   document.body.append(t);
   t.select();
   const did = document.execCommand("copy");
@@ -101,22 +110,29 @@ async function toClipboard(text) {
   return did;
 }
 
+// how a copy went, for a screen reader: one place for the page, there before
+// the first words are, and outside every button, whose name would hide it
+let place = null;
+function status() {
+  if (!place?.isConnected) document.body.append(place = el("div", { className: "sr", role: "status" }));
+  return place;
+}
+
 // the small button every error has: Copy details, then a tick
 export function copyDetails(f) {
-  learn(f);
   // only once something is wrong: the page starts without it
   import("./tip.js");
-  const said = el("span", { className: "sr", role: "status" });
+  const said = status();
   let timer = 0;
   const b = el("button", { type: "button", className: "c-copy", ariaLabel: "Copy details", dataset: { tip: "Copy details" }, onclick: async (e) => {
     e.stopPropagation();
-    const did = await toClipboard(details(f));
+    const did = await toClipboard(f);
     b.classList.toggle("done", did);
     b.firstChild.replaceWith(icon(did ? "check" : "x"));
     b.dataset.tip = said.textContent = did ? "Copied" : "Could not copy";
     clearTimeout(timer);
     timer = setTimeout(() => { b.classList.remove("done"); b.firstChild.replaceWith(icon("copy")); b.dataset.tip = "Copy details"; said.textContent = ""; }, 2000);
-  } }, icon("copy"), said);
+  } }, icon("copy"));
   return b;
 }
 

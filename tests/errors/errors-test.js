@@ -8,13 +8,16 @@ import { forget, recent } from "./kit/failure.js";
 const { MARK, status } = window.engine;
 const SAYS = `could not open ${MARK}`;
 const SCREENS = [["home"], ["search", { query: MARK }], ["mail"], ["compose"], ["addresses"], ["files"], ["file", { name: `${MARK}.pdf` }], ["buckets"],
-  ...["account", "apps", "movies", "pages", "admin", "storage", "hardware", "monty", "device", "network", "passwords", "programs", "orgs", "developer"].map((tab) => ["settings", { tab }]),
+  ...["account", "apps", "movies", "pages", "admin", "storage", "hardware", "monty", "device", "network", "passwords", "programs", "orgs", "developer", "music", "projects"].map((tab) => ["settings", { tab }]),
   ["addDevice"], ["addPasskey"], ["addKey"], ["password"], ["changePin"], ["addBox"], ["closeAccount"], ["bugReport"],
   ...["/", "/new", "/notifications", "/ann", "/ann/plans", "/search?q=x"].map((to) => ["git", { to }]),
-  ["games"], ["computers"], ["pages"], ["movies"], ["photos"], ["passwords"], ["typeCode"], ["login"], ["recovery"], ["join"]];
+  ["games"], ["computers"], ["pages"], ["movies"], ["photos"], ["passwords"], ["passwordsSettings"], ["music"], ["projects"], ["typeCode"], ["login"], ["recovery"], ["join"]];
 const bad = new Set(), copied = [];
 let shown = 0, mine = false;
-Object.defineProperty(navigator, "clipboard", { value: { writeText: async (t) => { if (mine) copied.push(t); } } });
+Object.defineProperty(navigator, "clipboard", { value: {
+  writeText: async (t) => { if (mine) copied.push(t); },
+  write: async ([item]) => { if (mine) copied.push(await (await item.getType("text/plain")).text()); },
+} });
 addEventListener("unhandledrejection", (e) => { if (!recent().some((f) => f.text === String(e.reason?.message ?? e.reason))) bad.add(`${at}: not among the recent errors: ${e.reason}`); });
 const settle = () => new Promise((f) => { setTimeout(f, 12); });
 let at = "";
@@ -75,16 +78,32 @@ async function run() {
   if (recent().length !== 1 || recent()[0].id !== e.id || recent()[0].action.name !== "mail list") bad.add(`said in more words: ${JSON.stringify(recent())}`);
   await invoke("mail", { action: { do: "list" } }).catch(() => 0);
   if (recent().length !== 2) bad.add("another one after it is not there");
-  // opened again from the person's menu, and gone at the lock
-  await open(["home"]);
-  await toast(SAYS, "error");
-  document.querySelector("c-header .me").click();
-  [...document.querySelectorAll("c-header [role=menuitem]")].find((b) => b.textContent === "Recent errors" && !b.hidden)?.click();
-  if (!document.querySelector(".c-popup .c-failures")?.textContent.includes(SAYS)) bad.add("Recent errors does not show it");
-  status.unlocked = false;
-  dispatchEvent(new CustomEvent("commonty-account"));
-  await settle(); await settle();
-  if (document.body.textContent.includes(SAYS)) bad.add("still said after the lock");
+  // opened again from the person's menu, and gone once the app is not open:
+  // also one asked before and answered after
+  const ended = { "the lock": { unlocked: false }, "the sign-out": { setUp: false, unlocked: false }, "the account was gone": { setUp: false },
+    "the screen lock was gone": { needsLock: true } };
+  for (const [what, now] of Object.entries(ended)) {
+    const was = structuredClone(status);
+    await open(["home"]);
+    await toast(SAYS, "error");
+    document.querySelector("c-header .me").click();
+    [...document.querySelectorAll("c-header [role=menuitem]")].find((b) => b.textContent === "Recent errors" && !b.hidden)?.click();
+    if (!document.querySelector(".c-popup .c-failures")?.textContent.includes(SAYS)) bad.add("Recent errors does not show it");
+    let late;
+    const slow = invoke("mail", { action: { do: "late", when: new Promise((f) => { late = f; }) } }).catch((x) => toast(x, "error"));
+    Object.assign(status, now);
+    dispatchEvent(new CustomEvent("commonty-account"));
+    await settle(); await settle();
+    late();
+    await slow;
+    await settle();
+    if (document.body.textContent.includes(SAYS)) bad.add(`still said after ${what}`);
+    if (recent().length) bad.add(`still kept after ${what}: ${recent()}`);
+    Object.assign(status, was);
+    if (!("needsLock" in was)) delete status.needsLock;
+    dispatchEvent(new CustomEvent("commonty-account"));
+    await settle(); await settle();
+  }
 }
 run().catch((e) => bad.add(String(e.stack))).finally(() => {
   document.documentElement.dataset.done = bad.size ? `ERRORS FAILED\n${[...bad].join("\n")}` : `ERRORS OK: ${shown} shown, ${copied.length} copied`;

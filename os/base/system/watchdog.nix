@@ -78,10 +78,13 @@ let
         : >"$dir/crash"
         if [ -n "$crash" ]; then
           if [ "$why" = unclean ]; then why=crashed; fi
+          # a record cut short, or with no line to quote, is still a crash: it
+          # must not fail the unit, or "running" below is never written and
+          # every later boot reads the same record and fails again
           # shellcheck disable=SC2086
-          cat $crash | grep -a '^<[0-9]*>\[' | sort -t '[' -k 2 -n -u >"$dir/crash.log"
+          cat $crash | grep -a '^<[0-9]*>\[' | sort -t '[' -k 2 -n -u >"$dir/crash.log" || true
           grep -aE 'BUG:|Oops:|Kernel panic|RIP:|Comm:' "$dir/crash.log" | sed 's/^<[0-9]*>\[ *[0-9.]*\] //' |
-            head -n 4 | tr '\n' ' ' | cut -c1-400 >"$dir/crash"
+            head -n 4 | tr '\n' ' ' | cut -c1-400 >"$dir/crash" || true
         fi
         echo "$why $(date +%s) $boot" >"$dir/last.new"
         mv "$dir/last.new" "$dir/last"

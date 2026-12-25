@@ -37,22 +37,29 @@ export class Kit extends HTMLElement {
   }
   // several properties at once, rebuilt once
   update(props) {
+    this.hold?.();
     for (const [k, v] of Object.entries(props)) this[`_${k}`] = v;
     this.rebuild();
   }
   rebuild() {
     if (!this.built) return;
+    // whoever was typing in its input goes on, at the same place
+    const typing = this.input && document.activeElement === this.input;
+    const from = typing ? this.input.selectionStart : null, to = typing ? this.input.selectionEnd : null;
     this.replaceChildren();
     this.build();
+    if (typing) this.input.focus({ preventScroll: true });
+    if (from !== null) this.input.setSelectionRange(from, to);
   }
 }
 
-// a property that rebuilds the element when it changes
+// a property that rebuilds the element when it changes. A part a person types
+// in or ticks has hold(): it keeps what is there now, to be built again with
 export function prop(cls, ...names) {
   for (const name of names) {
     Object.defineProperty(cls.prototype, name, {
       get() { return this.opt(name); },
-      set(v) { this[`_${name}`] = v; this.rebuild(); },
+      set(v) { this.hold?.(); this[`_${name}`] = v; this.rebuild(); },
       configurable: true,
     });
   }
