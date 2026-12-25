@@ -623,7 +623,15 @@ impl Games {
                 if let Some(h) = heard {
                     let old = st.heard.remove(&id).unwrap_or_default();
                     // a look at the status alone keeps what the page heard
-                    let h = if page { h } else { Heard { players: old.players, mods: old.mods, settings: old.settings, ..h } };
+                    let h = if page && h.error.is_none() {
+                        h
+                    } else {
+                        // a status alone, or a box that did not answer: what
+                        // was heard before stays, but for who was on
+                        let players = if h.error.is_some() { Value::Null } else { old.players };
+                        let worlds = if h.worlds.is_null() { old.worlds } else { h.worlds.clone() };
+                        Heard { players, mods: old.mods, settings: old.settings, backups: old.backups, worlds, ..h }
+                    };
                     st.heard.insert(id.clone(), h);
                 }
                 // a Join is over once the server says it runs
@@ -642,7 +650,11 @@ impl Games {
         let at = src.now();
         let status = match self.ask(src, &k, node_ask(&k.node, json!({ "do": "status" })), LOOK_WAIT) {
             Ok(s) => s,
-            Err(e) => return Some(Heard { at, error: Some(e), ..Heard::default() }),
+            // the worlds kept in storage need no box
+            Err(e) => {
+                let worlds = if page && k.entry.is_some() { self.worlds_of(src, id).unwrap_or(Value::Null) } else { Value::Null };
+                return Some(Heard { at, error: Some(e), worlds, ..Heard::default() });
+            }
         };
         let mut h = Heard { at, status, ..Heard::default() };
         if !page {
@@ -796,6 +808,7 @@ fn page(k: &Known, h: &Heard, joining: bool, list: &Value, names: &BTreeMap<Stri
         "heard": h.at,
         // its box did not answer: who plays, the mods and the worlds are not known
         "unheard": h.error.is_some(),
+        "why": h.error,
         "can": {
             "startStop": may(p, Action::StartStop), "settings": may(p, Action::Settings), "console": may(p, Action::Console),
             "kick": may(p, Action::KickBan) && g.is_some_and(|g| g.commands.kick.is_some()),
@@ -826,7 +839,13 @@ impl Games {
         let id = a["id"].as_str().unwrap_or_default();
         match a["do"].as_str().unwrap_or_default() {
             "servers" => self.servers(&src),
-            "server" => self.server(&src, id),
+            "server" => {
+                // Try again: the box is asked now, not when its turn comes
+                if a["again"] == true {
+                    let _ = self.at(&*src, |st| if let Some(h) = st.heard.get_mut(id) { h.at = 0 });
+                }
+                self.server(&src, id)
+            }
             "create" => self.create(&src, a),
             what @ ("start" | "stop" | "restart") => {
                 let k = self.known(&*src, id)?;
@@ -1936,6 +1955,35 @@ mod tests {
         f.listed.lock().unwrap().push(thing("valheim"));
         f.granted.lock().unwrap().push(thing("valheim-2"));
         assert_eq!(asked(game), "valheim-3", "no one invited before is on the new server");
+    }
+
+    // a box that stops answering takes who is on with it, never what it said
+    // before; Try again asks it at once
+    #[test]
+    fn what_a_silent_box_said_stays_and_try_again_asks_at_once() {
+        let (g, f, src) = fake(1_000);
+        let id = "00000000000000a1";
+        g.load(&src, "ann");
+        g.at(&*src, |st| {
+            st.asked = Some(1_000);
+            st.list = Some(json!({ "games": [{ "id": id, "name": "craft", "game": "minecraft", "running": true, "boxKey": hex::encode([2u8; 32]) }] }));
+            st.heard.insert(id.into(), Heard { at: 1_000, mods: json!({ "mods": [{ "name": "lithium" }] }), settings: json!({ "auto_stop": { "enabled": true, "after_secs": 420 } }), backups: json!({ "backups": [{ "save": 3 }] }), ..Heard::default() });
+        }).unwrap();
+        f.silent.store(true, std::sync::atomic::Ordering::SeqCst);
+        f.now.store(2_000, std::sync::atomic::Ordering::SeqCst);
+        let page = || g.handle(src.clone(), &json!({ "do": "server", "id": id })).unwrap();
+        page();
+        let p = page();
+        assert_eq!((&p["unheard"], &p["why"]), (&json!(true), &json!("its box did not answer")), "{p}");
+        assert_eq!(p["mods"], json!([{ "name": "lithium" }]));
+        assert_eq!(p["backups"], json!([{ "save": 3 }]));
+        assert_eq!(p["autoStopMins"], 7);
+        let asks = || f.waited.lock().unwrap().iter().filter(|(what, _)| what == "status").count();
+        let before = asks();
+        page();
+        assert_eq!(asks(), before, "not asked again so soon");
+        g.handle(src.clone(), &json!({ "do": "server", "id": id, "again": true })).unwrap();
+        assert_eq!(asks(), before + 1);
     }
 
     #[test]
