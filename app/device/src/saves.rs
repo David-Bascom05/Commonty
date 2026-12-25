@@ -392,6 +392,17 @@ struct State {
     held: Option<Held>,
     // whether the thread that writes behind `later` runs
     writer: bool,
+    // the newest stamp given out: a name let go may leave nothing on the disk
+    // to say its own, and the clock can be set back
+    last: u64,
+}
+
+impl State {
+    // when a text is saved: now, and never what another text had
+    fn stamp(&mut self, least: u64) -> u64 {
+        self.last = now_ms().max(least).max(self.last + 1);
+        self.last
+    }
 }
 
 // What the boxes do not have, by app: an app's save, and whether something of
@@ -721,7 +732,7 @@ impl Folder {
         if newest.is_some_and(|at| on.is_none_or(|s| s.at != at)) {
             return Err(NotSaved::Changed);
         }
-        let at = now_ms().max(on.map_or(0, |s| s.at) + 1);
+        let at = s.stamp(on.map_or(0, |s| s.at) + 1);
         let t = s.turns.entry(file).or_default();
         let mut next = Next { app: app.into(), name: name.into(), bytes, on, at, grows, tell: vec![tx] };
         if let Some(was) = t.next.take() {
@@ -849,7 +860,7 @@ impl Folder {
             Some(k) => k,
             // never on the disk, and typed on nothing storage has
             None if waited.as_ref().is_some_and(|n| n.on.is_none_or(|s| s.base.is_none())) => return Ok(()),
-            None if stored || waited.is_some() => Kept { kind: Kind::Removed, how: How::Typed, app: app.into(), at: now_ms(), since: 0, size: 0, base: None, given: None, gone: vec![], gen, sealed: sealed.clone() },
+            None if stored || waited.is_some() => Kept { kind: Kind::Removed, how: How::Typed, app: app.into(), at: guard(&self.state).stamp(0), since: 0, size: 0, base: None, given: None, gone: vec![], gen, sealed: sealed.clone() },
             None => return Err(NotSaved::Changed),
         };
         if stored {
@@ -1203,7 +1214,7 @@ impl Folder {
             *read = stored.get().map(|id| (Stamp::stored(id), new.clone()));
             return Ok(Some(new));
         }
-        let at = now_ms().max(old.as_ref().map_or(0, |k| k.at + 1));
+        let at = guard(&self.state).stamp(old.as_ref().map_or(0, |k| k.at + 1));
         let mut old = old.unwrap_or_else(|| Kept::none(app));
         old.gone.extend(over);
         old.gone.retain(|v| Some(*v) != base);
@@ -1224,7 +1235,8 @@ fn newest(_: Option<&[u8]>, mine: &[u8], _: &[u8]) -> Option<Vec<u8>> {
 fn due(k: &Kept) -> bool {
     let (pause, most) = if k.how == How::Grows { (GROWS_PAUSE_MS, GROWS_MOST_MS) } else { (PAUSE_MS, MOST_MS) };
     let now = now_ms();
-    now >= k.at.saturating_add(pause) || now >= k.since.saturating_add(most)
+    // (saved before the clock was set back: there is no telling how long ago)
+    now >= k.at.saturating_add(pause) || now >= k.since.saturating_add(most) || k.at > now.saturating_add(most)
 }
 
 // a record as it was last read or made, and the text it is
@@ -1784,6 +1796,32 @@ mod tests {
         assert!(at(&a).waiting(None).is_empty());
         save(&a, "another", None).unwrap();
         assert_eq!(at(&a).waiting(None).len(), 1);
+    }
+
+    // what is typed on an older text is never taken for the newest
+    #[test]
+    fn no_two_texts_of_a_name_have_one_stamp() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut a, _b) = two_devices(tmp.path());
+        let mut s = save(&a, "0", None).unwrap();
+        for i in 1..=1000 {
+            let next = save(&a, &i.to_string(), Some(s)).unwrap();
+            assert!(next.at > s.at, "{i}");
+            assert_eq!(save(&a, "typed on the one before", Some(s)), Err(NotSaved::Changed), "{i}");
+            s = next;
+        }
+        assert_eq!(read(&a).unwrap().0, "1000");
+        // the clock was an hour ahead, and is set right
+        let f = at(&a);
+        let k = f.kept(&file_of(N)).unwrap().unwrap();
+        f.write(&file_of(N), &Kept { at: k.at + 3_600_000, ..k }).unwrap();
+        let ahead = save(&a, "ahead", Some(Stamp { at: s.at + 3_600_000, ..s })).unwrap();
+        // let go, and nothing of it left on the disk
+        f.remove("mail", N, ahead).unwrap();
+        sent(&mut a);
+        assert!(f.kept(&file_of(N)).unwrap().is_none());
+        assert!(save(&a, "new", None).unwrap().at > ahead.at);
+        assert_eq!(save(&a, "typed on the one let go", Some(ahead)), Err(NotSaved::Changed));
     }
 
     #[test]
