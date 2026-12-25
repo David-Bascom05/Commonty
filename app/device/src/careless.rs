@@ -7,7 +7,7 @@ use commonty_storage::client::Client;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
 use std::sync::{mpsc, Arc};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const PIN: Option<&str> = Some("654321");
 
@@ -91,7 +91,9 @@ fn an_older_client_leaves_what_waits_to_the_new_one() {
 }
 
 // Two apps save, a sync goes on, small files are kept, and the app is locked
-// and unlocked under all of them: what was answered as saved is there
+// and unlocked under all of them: what was answered as saved is there. On a
+// slow disk no save may fit between two locks: after them it goes on until each
+// app has saved
 #[test]
 fn two_apps_a_sync_and_locks_at_once_lose_nothing() {
     let secs = std::env::var("CARELESS_SECS").ok().and_then(|s| s.parse().ok()).unwrap_or(4);
@@ -99,9 +101,11 @@ fn two_apps_a_sync_and_locks_at_once_lose_nothing() {
     let d = unlocked_device(tmp.path());
     let stop = Arc::new(AtomicBool::new(false));
     let locks = AtomicU64::new(0);
+    let saved: [AtomicU64; 4] = Default::default();
+    let (began, least) = (Instant::now(), Duration::from_secs(secs));
     let roll = |n: u64, x: u64| (n.wrapping_mul(2_654_435_761) >> 7) % x;
     let kept: Vec<(String, u64)> = std::thread::scope(|s| {
-        let apps: Vec<_> = (0..4u64).map(|app| { let (d, stop) = (&d, &stop); s.spawn(move || {
+        let apps: Vec<_> = (0..4u64).map(|app| { let (d, stop, saved) = (&d, &stop, &saved); s.spawn(move || {
             let (mut last, mut n, mut each) = (0u64, 0u64, vec![]);
             while !stop.load(SeqCst) {
                 n += 1;
@@ -119,22 +123,25 @@ fn two_apps_a_sync_and_locks_at_once_lose_nothing() {
                     2 => d.with_client_away(work).is_some_and(|r| r.is_ok()),
                     _ => d.with_client_mut(|c| { save_in(c, &own, bytes.as_bytes())?; save_in(c, &all, bytes.as_bytes()) }).is_ok(),
                 })).unwrap_or(false);
-                if did { last = n; each.push((own, n)); }
+                if did { last = n; each.push((own, n)); saved[app as usize].fetch_add(1, SeqCst); }
             }
-            each.push((format!("app{app}/count"), last));
+            if last > 0 { each.push((format!("app{app}/count"), last)); }
             each
         }) }).collect();
-        let locker = s.spawn(|| { let mut n = 0; while !stop.load(SeqCst) {
+        let locker = s.spawn(|| { let mut n = 0; while began.elapsed() < least {
             n += 1;
             std::thread::sleep(Duration::from_millis(roll(n, 40)));
             for _ in 0..1 + roll(n, 3) { relock(&d); locks.fetch_add(1, SeqCst); }
         } });
-        std::thread::sleep(Duration::from_secs(secs));
+        let each_saved = || saved.iter().all(|n| n.load(SeqCst) > 0);
+        while began.elapsed() < least || !each_saved() && began.elapsed() < least + Duration::from_secs(60) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
         stop.store(true, SeqCst);
         locker.join().unwrap();
         apps.into_iter().flat_map(|t| t.join().unwrap()).collect()
     });
-    assert!(locks.load(SeqCst) > 0 && kept.len() > 4, "nothing happened");
+    assert!(locks.load(SeqCst) > 0 && saved.iter().all(|n| n.load(SeqCst) > 0), "nothing happened: {saved:?}");
     let d = restarted(d, tmp.path());
     let mut newest = std::collections::BTreeMap::new();
     for (name, n) in kept { let e = newest.entry(name).or_insert(0); *e = n.max(*e); }

@@ -14,8 +14,8 @@ SHARDS = 3
 # share them out evenly; only the balance depends on these
 SECONDS = {"mail": 16, "photos": 119, "movies": 177, "files": 10, "git": 192,
            "settings": 213, "games": 40, "computers": 59, "org": 92,
-           "passwords": 15, "pages": 60}
-# passwords and pages: guesses from their steps (9 and 37, about 1.7 s each as
+           "passwords": 15, "pages": 60, "projects": 90, "music": 30}
+# passwords, pages, projects and music: guesses from their steps (9, 37, 47 and 15, about 1.7 s each as
 # Passwords' were), not measured yet
 # walked together, on one machine: organisations' steps start from Settings
 # and expect Home as Settings' steps arranged it (walk.rs, NEEDS)

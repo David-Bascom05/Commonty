@@ -24,6 +24,8 @@ IMAGES = {".png", ".ico", ".icns", ".bmp", ".svg", ".jpg", ".jpeg", ".webp", ".g
 NOT_THE_LOGO = (
     "app/web/kit/icons/",
     "app/web/vendor/",
+    # Monty's own drawings: his marks, arrow and costumes
+    "app/web/monty/",
     "app/photos/map/",
     "workers/site/static/android.svg",
     "workers/site/static/apple.svg",

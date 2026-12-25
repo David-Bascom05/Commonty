@@ -29,19 +29,12 @@
 .ph-tile.none { display: flex; align-items: center; justify-content: center; background: var(--panel); color: var(--ink-off); box-shadow: inset 0 0 0 1px var(--line-soft); }
 .ph-dur { position: absolute; right: 6px; bottom: 6px; padding: 1px 6px; border-radius: 6px; background: rgba(15, 31, 51, .7); color: #fff; font-size: 12px; font-weight: 600; }
 .ph-fav { position: absolute; left: 6px; bottom: 6px; width: 12px; height: 12px; border-radius: 50%; background: var(--amber); box-shadow: 0 0 0 2px #fff; }
-.ph-viewer { display: flex; height: calc(100vh - var(--header)); background: var(--navy-deep); color: #fff; }
-.ph-left { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-.ph-bar { height: 60px; display: flex; align-items: center; gap: 6px; padding: 0 12px; }
-.ph-act { width: 44px; height: 44px; border: 0; border-radius: var(--r); background: transparent; color: #fff; display: flex; align-items: center; justify-content: center; cursor: pointer; }
-.ph-act:hover { background: rgba(255, 255, 255, .12); }
-.ph-stage { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; padding: 8px 16px 20px; }
-.ph-stage img { max-width: 100%; max-height: 100%; object-fit: contain; display: block; }
 .ph-video { max-width: 100%; max-height: 100%; display: block; background: #000; }
 .ph-shelf { position: fixed; left: 0; top: 0; width: 1px; height: 1px; overflow: hidden; opacity: 0; pointer-events: none; }
 .ph-cannot { display: flex; flex-direction: column; align-items: center; gap: 12px; font-size: 16px; }
 .ph-cannot .ph-btn { background: transparent; color: #fff; border-color: rgba(255, 255, 255, .35); }
-.ph-info { width: 340px; flex-shrink: 0; background: var(--paper); color: var(--ink); padding: 20px; display: flex; flex-direction: column; gap: 14px; overflow: auto; }
-.ph-info h2 { font-size: 18px; }
+.ph-info-in { max-width: 960px; margin: 0 auto; padding: 24px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 32px; }
+.ph-facts { display: flex; flex-direction: column; gap: 14px; }
 .ph-fact { display: flex; gap: 12px; font-size: 14px; }
 .ph-fact span:first-child { width: 80px; flex-shrink: 0; color: var(--ink-4); font-size: 13px; }
 .ph-caption { display: flex; flex-direction: column; gap: 6px; font-size: 13px; font-weight: 600; }
@@ -94,11 +87,9 @@
   .ph-timeline .ph-head { padding-right: 0; }
   .ph-timeline .ph-scroll { height: calc(100vh - var(--header) - 90px); }
   .ph-timeline .ph-sizer { margin-right: 0; }
-  .ph-viewer, .ph-edit { flex-direction: column; }
-  /* the photo fills the screen; its details are below it */
-  .ph-viewer { overflow-y: auto; }
-  .ph-left { flex: none; height: calc(100vh - var(--header)); }
-  .ph-info, .ph-edit-panel { width: auto; }
+  .ph-edit { flex-direction: column; }
+  .ph-edit-panel { width: auto; }
+  .ph-info-in { grid-template-columns: minmax(0, 1fr); gap: 20px; padding: 20px 16px; }
 }
 .ph-picked { flex: 2; color: var(--ink-4); font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ph-progress { width: 100%; height: 10px; accent-color: var(--green); }

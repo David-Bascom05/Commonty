@@ -82,10 +82,11 @@ decisions, they win; the sections below already say so.
 6. Sharing corrections back is an opt-in "Share these corrections" button that
    appears only after a session with many corrections; nothing is sent
    otherwise (Corrections and tuning on the device).
-7. The look stands as written, plus the untuck arrow: a 24 by 52 px strip at
-   the screen edge where he sits, its arrow invisible until hover or focus
-   (0.7 opacity on touch screens), flipping direction when he is tucked; it
-   tucks and untucks him (Tucking and peeking).
+7. The look is the old system's (2026-12-24), plus the untuck arrow: a 24 by
+   52 px strip at the screen edge where he sits, its arrow invisible until
+   hover or focus (0.7 opacity on touch screens, faint at a start and near
+   the edge), flipping direction when he is tucked; it tucks and untucks
+   him (Tucking and peeking).
 8. Organisation spaces: the member's rules apply, and an organisation's
    admins can switch Monty off or restrict him in their space (Organisation
    spaces).
@@ -753,20 +754,23 @@ with the app's own vector art; no animation library.
 
 ### The button and the panel
 
-- A round chat button, lower right, above any app's own bottom bar and
-  clear of the system's navigation (insets respected on phones). A real
+- A round chat button, 52 px, navy, 20 px from the lower right corner and
+  clear of the system's navigation (insets respected on phones). He lies over
+  no control that scrolling cannot move out from under him: he moves up over
+  it (`app/web/monty/place.js`), and in past a scroll bar. A real
   button with the accessible name "Ask Monty". It appears in every app once
   unlocked (not on the lock, sign-in or unlock screens) and in the AI app.
-- Click: a panel opens over the page, anchored to the corner, about 380 by
-  520 px on computers and nearly full width as a sheet on phones, with the
+- Click: a panel opens over the page, above the button, 370 by 520 px on
+  computers and nearly full width on phones, under a navy title bar, with the
   conversation, the input, the "Monty can see" chip, the new-chat button,
   Stop, close, and **Expand**, which opens the AI app on this same chat.
   Esc closes. Focus moves into the panel and returns to the button on close.
   The panel is a dialog with a focus trap; the page behind is not made inert
   (the member can keep reading).
-- On Android the panel is a bottom sheet; the keyboard pushes it up.
-- The mouth of the face is the chat mark; the button's face is the eyes
-  drawn over it.
+- On Android the keyboard pushes the panel up.
+- The button is the chat mark, an outlined speech bubble with a light blue
+  plus. When he looks up, two white eyes with dark pupils come over it and
+  the mark shrinks to half, lower down: his mouth.
 
 ### Face events
 
@@ -774,14 +778,14 @@ with the app's own vector art; no animation library.
   counts only while the window is visible and the member did something in the
   last two minutes), at most 3 a day (local day), the button grows eyes
   over the chat-mark mouth, with one random look of four (look, wink,
-  surprised, happy). The pupils follow the pointer for 4 to 6 s, then the eyes
-  close back into the plain button. With no pointer (a phone), the eyes glance
-  at the last place the member touched, then settle.
+  surprised, happy). The pupils follow the pointer, or a finger, for about
+  5 s, then the eyes fade back into the plain button.
 - Never while the panel is open, a routine's `point` is running, a modal or
   an ask card is showing, a form field has focus, or another app is in front
   of the window.
 - Sleepy: between 23:00 and 06:00 local time his eyes are half closed and a
-  small "z" floats up beside the button, in place of the four looks.
+  small "z" floats up beside the button, in place of the four looks and as
+  long as they last.
 - Hats by date, a table the build reads, so a new one is a row (name, art,
   from, to; ranges may wrap the new year):
 
@@ -792,18 +796,16 @@ party   31 Dec to 1 Jan
 ```
 
   If two overlap the later row wins; the table has a test that every day of
-  the year picks at most one. The hat is on the button on those days.
+  the year picks at most one. On those days he wears the hat, tilted
+  on top of the button, while he looks up or peeks; the plain button has none.
 - Birthday: the profile gets an optional birthday (month and day; the year is
   never asked or stored); stored in the account's sealed profile, read on the
   device, never sent anywhere. On that day, once, at the first unlock, a
   short birthday animation plays on the button (confetti, a paper hat). No
   text and no message, because he does not speak up.
 - Reduced motion: when the system or the app asks for it, **all motion is
-  off**: no eyes growing, no pointer following, no floating z, no sliding
-  peek, no animation. Where a state still matters, the button shows a
-  still frame instantly (the eyes appear, the hat shows, the face tucks in
-  one frame). Face events still happen, as still frames of 3 s with no
-  tracking. The panel's open and close use no transitions.
+  off**: he neither looks up nor peeks, and he tucks and comes back in one
+  frame. The panel's open and close use no transitions.
 - The particle orb is used only as the voice mode's visual in the AI app (and
   in the panel while a voice chat runs); it is no longer the assistant's body.
 
@@ -812,15 +814,21 @@ party   31 Dec to 1 Jan
 - The member can drag the button to the screen edge, or use "Hide Monty" in
   the panel's menu, or press the untuck arrow (below), and he tucks off the
   edge, out of the way.
-- An hour later he peeks back: a corner of his face and one eye appears at the
-  edge, 5 s, with no text, then leaves. After that, at most twice a day,
+- Tucked, he is entirely off the screen: not one pixel of him. Tucked is kept
+  on the device, over a lock and a restart.
+- An hour later he peeks back: for 4.6 s he leans out from the edge, tilted,
+  looks around, blinks and ducks back, with no text. After that, at most twice a day,
   at least 2 h apart, and only while the app's window is visible and in
-  front. Clicking the peek brings him back to the corner; ignoring it keeps
-  him tucked.
+  front. Clicking the peek brings him back to the corner and opens nothing;
+  ignoring it keeps him tucked.
 - The untuck arrow (David's answer 7): a strip 24 by 52 px at the screen
   edge where he sits (or, tucked, where he was), at his height. Its arrow is
   invisible until the pointer is over the strip or it has keyboard focus,
-  then it shows; on touch screens it is always shown at 0.7 opacity. It
+  then it shows. So that the way back can be found, it shows faintly while he
+  is tucked for the first 6 s after tucking, for 2 s after every start, and
+  whenever the pointer is within 64 px of that edge, at any height; on touch
+  screens it is always shown at 0.7 opacity. It is hidden while he peeks. It
+  never opens the panel. It
   points into the screen while he is tucked and out to the edge while he is
   out, so one press tucks him and the next untucks him, in place. Only the
   strip takes pointer events: the rest of the edge is the app's. It is a real

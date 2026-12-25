@@ -2213,3 +2213,31 @@ fn bundles_two_devices_widen_at_once_stay_readable() {
         assert_eq!((cuts(&a), cuts(&b.lock().unwrap())), (vec![((2, 1), false)], vec![((2, 1), false)]), "catalog {at}");
     }
 }
+
+// Records signed again go to every box that takes them, whichever does not
+#[test]
+fn records_signed_again_go_on_past_a_box_that_takes_none() {
+    let dir = TempDir::new().unwrap();
+    let bs: Vec<_> = (0..3).map(|_| Arc::new(MemStore::new(1 << 40))).collect();
+    let (mut c, _) = init_client(&dir.path().join("dev"), "laptop");
+    for (i, b) in bs.iter().enumerate() {
+        c.attach(i as u64 + 1, "r", &format!("h{i}"), &format!("box{i}"), b.clone());
+    }
+    c.put("f", &data(200_000, 3)).unwrap();
+    c.sync().unwrap();
+    let name = bs[0].list("stripes/").unwrap().remove(0);
+    let record = |b: &MemStore| b.get(&name).is_ok_and(|r| commonty_storage::stripe::Stripe::decode(&r).is_ok());
+    for refusing in 0..3 {
+        for b in &bs {
+            b.put(&name, b"none").unwrap();
+        }
+        bs[refusing].fail_puts.store(true, Ordering::SeqCst);
+        assert_eq!(c.resign_records(), 0, "not on every box");
+        for (i, b) in bs.iter().enumerate() {
+            assert_eq!(record(b), i != refusing, "box {i}, box {refusing} takes none");
+        }
+        bs[refusing].fail_puts.store(false, Ordering::SeqCst);
+        assert_eq!(c.resign_records(), 1);
+        assert!(bs.iter().all(|b| record(b)));
+    }
+}

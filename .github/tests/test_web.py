@@ -42,6 +42,10 @@ class Web(unittest.TestCase):
         r = subprocess.run(["node", "--test", test], cwd=ROOT, capture_output=True, text=True, timeout=60)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
+    def test_the_kits_parts(self):
+        for test in sorted((ROOT / "tests/kit").glob("*.test.mjs")):
+            self.run_node(test.relative_to(ROOT).as_posix())
+
     def test_the_film_player(self):
         self.run_node("tests/movies/player.test.mjs")
 

@@ -146,6 +146,8 @@ const STATE: &str = "photos/state";
 fn entry_name(id: &[u8; 32]) -> String { format!("photos/e/{}", hex::encode(id)) }
 fn album_name(id: &str) -> String { format!("photos/a/{id}") }
 pub(crate) fn original(content: &str) -> String { format!("photos/o/{content}") }
+/// The file as it was added, from where `Photos::original_at` said.
+pub fn read_original(b: &dyn Blobs, name: &str) -> Result<Vec<u8>, String> { kept::restore(&b.get(name)?, &CODECS) }
 fn mark(content: &str) -> String { format!("photos/gone/{content}") }
 pub fn screen_name(id: &[u8; 32]) -> String { format!("photos/s/{}", hex::encode(id)) }
 pub(crate) fn half_name(id: &[u8; 32]) -> String { format!("photos/h/{}", hex::encode(id)) }
@@ -1033,8 +1035,13 @@ impl Photos {
     }
 
     pub fn original(&self, b: &dyn Blobs, id: &[u8; 32], open: bool) -> Result<Vec<u8>, String> {
-        let item = self.get(id, open).ok_or("no such photo")?;
-        kept::restore(&b.get(&original(&item.content))?, &CODECS)
+        read_original(b, &self.original_at(id, open)?)
+    }
+
+    /// Where its original is kept, so it can be read (`read_original`) with
+    /// the library let go: it may come from a box.
+    pub fn original_at(&self, id: &[u8; 32], open: bool) -> Result<String, String> {
+        Ok(original(&self.get(id, open).ok_or("no such photo")?.content))
     }
 
     // The one place Hidden is kept out (photos.md, Browsing): every view,
