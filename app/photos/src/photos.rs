@@ -18,7 +18,8 @@ use serde_json::{json, Value};
 use crate::photos_fit::Fitted;
 use std::path::PathBuf;
 use commonty_app_device::sitting::{OfSitting, Sitting};
-use std::sync::{Arc, Mutex, RwLock};
+use commonty_photos_store::Shared;
+use std::sync::{Arc, Mutex};
 
 // the hidden folder stays open this long after the device's own check, and
 // closes when the device locks
@@ -36,7 +37,7 @@ impl OfSitting for HiddenUntil {
 // queries read the library together; only changes wait for each other
 #[derive(Clone)]
 struct Opened {
-    lib: Arc<RwLock<Photos>>,
+    lib: Arc<Shared>,
     token: String,
     fitted: Arc<Fitted>,
 }
@@ -113,12 +114,12 @@ fn recent_cap(device: &Device) -> u64 {
 
 /// What the recent cache holds now (the map's share of the budget).
 pub fn recent_held(device: &Device) -> u64 {
-    device.this_sitting().and_then(|s| open(&s)).map_or(0, |o| o.lib.read().unwrap_or_else(|e| e.into_inner()).recent_bytes())
+    device.this_sitting().and_then(|s| open(&s)).map_or(0, |o| o.lib.read().recent_bytes())
 }
 
 /// "Keep recently viewed" changed: the open library's cache follows.
 pub fn recap(device: &Device) {
-    if let Some(o) = device.this_sitting().and_then(|s| open(&s)) { o.lib.read().unwrap_or_else(|e| e.into_inner()).set_recent(recent_cap(device)); }
+    if let Some(o) = device.this_sitting().and_then(|s| open(&s)) { o.lib.read().set_recent(recent_cap(device)); }
 }
 
 pub struct Store<'a>(pub &'a Device);
@@ -291,8 +292,8 @@ pub enum Bring {
 /// packs: library.rs, refresh): the screen reads the library's own list
 pub fn read_again(device: &Device) {
     let done = opened(device).and_then(|o| {
-        o.lib.write().unwrap_or_else(|e| e.into_inner()).refresh(&Store(device))?;
-        o.lib.read().unwrap_or_else(|e| e.into_inner()).keep_index(&Store(device))
+        o.lib.write().refresh(&Store(device))?;
+        o.lib.read().keep_index(&Store(device))
     });
     if let Err(e) = done {
         eprintln!("photos not read again: {e}");
@@ -320,15 +321,15 @@ impl Blobs for FirstRead<'_> {
 /// Photos is opened, once an opening of the library. An error while the
 /// account's files are not listed here yet, or when nothing of it came: the
 /// page asks again.
-fn first_read(device: &Device, p: &RwLock<Photos>) -> Result<(), String> {
+fn first_read(device: &Device, p: &Shared) -> Result<(), String> {
     const FEW: usize = 50;
     let b = FirstRead { store: Store(device), view: device.read_copy()? };
     let far = |l: &Photos| Ok::<_, String>(!l.was_read() || l.lacks(&b)? >= FEW);
-    if !far(&p.read().unwrap_or_else(|e| e.into_inner()))? { return Ok(()); }
+    if !far(&p.read())? { return Ok(()); }
     if b.list("photos/e/")?.is_empty() {
         return if device.inner().synced == 0 { Err("the account's files are not listed here yet".into()) } else { Ok(()) };
     }
-    let mut lib = p.write().unwrap_or_else(|e| e.into_inner());
+    let mut lib = p.write();
     if !far(&lib)? { return Ok(()); }
     let began = std::time::Instant::now();
     lib.refresh(&b)?;
@@ -336,10 +337,10 @@ fn first_read(device: &Device, p: &RwLock<Photos>) -> Result<(), String> {
     if lib.was_read() { Ok(()) } else { Err("not read yet".into()) }
 }
 
-fn photos(device: &Device) -> Result<Arc<RwLock<Photos>>, String> { opened(device).map(|o| o.lib) }
+fn photos(device: &Device) -> Result<Arc<Shared>, String> { opened(device).map(|o| o.lib) }
 /// This opening's token: what the window's picture addresses carry.
 pub fn session_token(device: &Device) -> Result<String, String> { opened(device).map(|o| o.token) }
-pub fn library_of(device: &Device) -> Result<Arc<RwLock<Photos>>, String> { photos(device) }
+pub fn library_of(device: &Device) -> Result<Arc<Shared>, String> { photos(device) }
 /// Whether the person has used Photos on this device (its key is here).
 pub fn used_here(device: &Device) -> bool { device.dir.join("photos").join("key.sealed").exists() }
 
@@ -365,15 +366,15 @@ fn opened(device: &Device) -> Result<Opened, String> {
         }
     };
     let (key, fp_key) = (*key, *fp_key);
-    let p = Arc::new(RwLock::new(Photos::open_with(&dir.join("cache"), key, fp_key, recent_cap(device))?));
+    let p = Arc::new(Shared::new(Photos::open_with(&dir.join("cache"), key, fp_key, recent_cap(device))?));
     // a picture here goes only once its other copy is Stored on the boxes
-    p.read().unwrap_or_else(|e| e.into_inner()).set_safe(commonty_app_device::plans::safe(device.dir.clone()));
+    p.read().set_safe(commonty_app_device::plans::safe(device.dir.clone()));
     let token = hex::encode(commonty_storage::crypto::random_bytes::<16>().map_err(|e| e.to_string())?);
     let weak = Arc::downgrade(&p);
     let fitted = Fitted::new(MOST_FITTED, Box::new(move |id, size| {
         let lib = weak.upgrade()?;
         let i = commonty_photos_core::fingerprint::parse(id)?;
-        let read = lib.read().unwrap_or_else(|e| e.into_inner());
+        let read = lib.read();
         read.screen_local(&i, size)
     }));
     let o = Opened { lib: p, token, fitted };
@@ -479,7 +480,7 @@ impl PhotosExt for Device {
     fn photos_weekly(&self) {
         if self.photos_unlocked().is_err() || !self.dir.join("photos").join("key.sealed").exists() { return; }
         let Ok(p) = photos(self) else { return };
-        let mut lib = p.write().unwrap_or_else(|e| e.into_inner());
+        let mut lib = p.write();
         match lib.weekly(&Store(self), commonty_app_device::device::now() as i64) {
             Ok(Some(f)) => eprintln!("photos: weekly pass, {} left Trash, {} originals freed", f.left_trash, f.originals),
             Ok(None) => {}
@@ -495,7 +496,7 @@ impl PhotosExt for Device {
     fn photos_bring(&self, files: Vec<Bring>) -> Result<Brought, String> {
         self.photos_unlocked()?;
         let p = photos(self)?;
-        let fp_key = p.read().unwrap_or_else(|e| e.into_inner()).fp_key();
+        let fp_key = p.read().fp_key();
         let _one = WRITERS.lock().unwrap_or_else(|e| e.into_inner());
         let b = Sending::new(self);
         let now = commonty_app_device::device::now() as i64;
@@ -503,7 +504,7 @@ impl PhotosExt for Device {
         let mut ready: Vec<(store::Ready, [u8; 32])> = Vec::new();
         let finish = |ready: &mut Vec<(store::Ready, [u8; 32])>, out: &mut Vec<(Added, Option<[u8; 32]>)>| -> Result<(), String> {
             let (rs, hashes): (Vec<store::Ready>, Vec<[u8; 32]>) = std::mem::take(ready).into_iter().unzip();
-            let added = p.write().unwrap_or_else(|e| e.into_inner()).finish(&b, rs, now)?;
+            let added = p.write().finish(&b, rs, now)?;
             out.extend(added.into_iter().zip(hashes).map(|(a, h)| (a, Some(h))));
             Ok(())
         };
@@ -513,7 +514,7 @@ impl PhotosExt for Device {
             let step = |mut made: store::Made, ready: &mut Vec<(store::Ready, [u8; 32])>, out: &mut Vec<(Added, Option<[u8; 32]>)>| -> Result<(), String> {
                 let hash = made.hash();
                 if ready.iter().any(|(r, _)| r.may_match(&made)) { finish(ready, out)?; }
-                let placed = p.read().unwrap_or_else(|e| e.into_inner()).place(&b, &mut made)?;
+                let placed = p.read().place(&b, &mut made)?;
                 self.photos_unlocked()?;
                 match store::store(&b, made, placed) {
                     Ok(r) => ready.push((r, hash)),
@@ -542,7 +543,7 @@ impl PhotosExt for Device {
     fn photos_album_named_add(&self, name: &str, ids: &[[u8; 32]]) -> Result<(), String> {
         self.photos_unlocked()?;
         let p = photos(self)?;
-        let mut lib = p.write().unwrap_or_else(|e| e.into_inner());
+        let mut lib = p.write();
         let b = Store(self);
         let album = lib.album_named(&b, name, commonty_app_device::device::now() as i64)?;
         lib.album(&b, &album, |l| l.album_add(&album, ids))
@@ -553,7 +554,7 @@ impl PhotosExt for Device {
     fn photos_original(&self, action: &Value) -> Result<(String, Vec<u8>), String> {
         self.photos_unlocked()?;
         let p = photos(self)?;
-        let lib = p.read().unwrap_or_else(|e| e.into_inner());
+        let lib = p.read();
         let shown = self.hidden_open();
         let i = id(action)?;
         let name = lib.get(&i, shown).ok_or("no such photo")?.name.clone();
@@ -599,7 +600,7 @@ impl PhotosExt for Device {
     /// behind its answer (`open`, `month`): what the screen draws next.
     fn photos_prefetch(&self, action: &Value) {
         let Ok(p) = photos(self) else { return };
-        let lib = p.read().unwrap_or_else(|e| e.into_inner());
+        let lib = p.read();
         let shown = self.hidden_open();
         let Ok(v) = view(action) else { return };
         let month = match action["month"].as_u64().and_then(|m| u32::try_from(m).ok()) {
@@ -622,7 +623,7 @@ impl PhotosExt for Device {
             return self.photos_shared(action);
         }
         if what == "refresh" {
-            let mut lib = p.write().unwrap_or_else(|e| e.into_inner());
+            let mut lib = p.write();
             lib.refresh(&b)?;
             return Ok(json!({ "ok": true }));
         }
@@ -637,7 +638,7 @@ impl PhotosExt for Device {
         }
         if what == "open" { first_read(self, &p)?; }
         if matches!(what, "open" | "session" | "summary" | "month" | "details" | "albums" | "places") {
-            let lib = p.read().unwrap_or_else(|e| e.into_inner());
+            let lib = p.read();
             checked(&lib, action, shown)?;
             return match what {
                 "session" => Ok(json!({ "token": opened(self)?.token })),
@@ -666,7 +667,7 @@ impl PhotosExt for Device {
                     "cover": items.first().map(hex::encode), "items": items.iter().map(hex::encode).collect::<Vec<_>>() })).collect::<Vec<_>>())),
             };
         }
-        let mut lib = p.write().unwrap_or_else(|e| e.into_inner());
+        let mut lib = p.write();
         let ids = checked(&lib, action, shown)?;
         match what {
             "favourite" | "hide" | "trash" | "restore" | "caption" => {
@@ -743,11 +744,11 @@ impl PhotosExt for Device {
         let i = commonty_photos_core::fingerprint::parse(id).ok_or("no such picture")?;
         let shown = self.hidden_open();
         let keep = {
-            let lib = o.lib.read().unwrap_or_else(|e| e.into_inner());
+            let lib = o.lib.read();
             lib.check(&[i], shown)?;
             lib.cacheable(&i)
         };
-        let screen = |size| o.lib.read().unwrap_or_else(|e| e.into_inner()).image(&Store(self), size, &i, shown);
+        let screen = |size| o.lib.read().image(&Store(self), size, &i, shown);
         match fitted {
             // a hidden photo's fitted picture is made each time, never kept
             Some(fit) if keep => Ok((o.fitted.get(id, fit, screen)?.to_vec(), "image/jpeg", keep)),
@@ -763,7 +764,7 @@ impl PhotosExt for Device {
         let ids: Vec<[u8; 32]> = action["ids"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().and_then(commonty_photos_core::fingerprint::parse)).take(200).collect()).unwrap_or_default();
         for i in ids {
             if self.photos_unlocked().is_err() { return; }
-            let lib = o.lib.read().unwrap_or_else(|e| e.into_inner());
+            let lib = o.lib.read();
             if lib.get(&i, false).is_some_and(|e| e.media == 1) { let _ = lib.video_head(&Store(self), &i, false); }
         }
     }
@@ -781,7 +782,7 @@ impl PhotosExt for Device {
         }
         let i = commonty_photos_core::fingerprint::parse(parts.next().unwrap_or_default()).ok_or("no such video")?;
         let shown = self.hidden_open();
-        let lib = o.lib.read().unwrap_or_else(|e| e.into_inner());
+        let lib = o.lib.read();
         let (bytes, total) = lib.video_range(&Store(self), &i, shown, start, len)?;
         if bytes.is_empty() { return Err("nothing there".into()); }
         Ok(Played { bytes, start, total })

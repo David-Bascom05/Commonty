@@ -200,7 +200,7 @@ impl PhotosAgentExt for Device {
     /// none while Photos is not open here
     fn photos_album_names(&self) -> Vec<Value> {
         let Ok(p) = library_of(self) else { return Vec::new() };
-        let lib = p.read().unwrap_or_else(|e| e.into_inner());
+        let lib = p.read();
         lib.albums_shown(false).into_iter().map(|(k, name, items)| json!({ "id": k, "name": name, "count": items.len() })).collect()
     }
 
@@ -226,7 +226,7 @@ impl PhotosAgentExt for Device {
         let adding = matches!(req, Request::PhotosAlbumAdd { .. });
         match req {
             Request::PhotosList { view: v, album, from, to, text, kind, limit, after } => {
-                let lib = p.read().unwrap_or_else(|e| e.into_inner());
+                let lib = p.read();
                 let all = pick(&lib, grant, v.as_deref() == Some("favourites"), album.as_deref(), from, to, text.as_deref(), kind.as_deref())?;
                 let start = match after {
                     Some(a) => all.iter().position(|i| hex::encode(i.id) == a).map_or(all.len(), |n| n + 1),
@@ -244,7 +244,7 @@ impl PhotosAgentExt for Device {
                 if matches!(what.as_str(), "original" | "edited") {
                     originals(&s).ok_or("locked")?.take(program, ASK_EVERY, confirm)?;
                 }
-                let lib = p.read().unwrap_or_else(|e| e.into_inner());
+                let lib = p.read();
                 let item = reached(&lib, grant, &i).ok_or("no such photo")?;
                 let bytes = match what.as_str() {
                     "screen" => lib.image(&b, Size::Screen, &i, false)?,
@@ -274,7 +274,7 @@ impl PhotosAgentExt for Device {
                 let given = Given { taken, place, caption, favourite: false };
                 let up = |bytes: Vec<u8>| Upload { name: name.clone(), bytes, from: Some("a program".into()), modified: now, given: given.clone() };
                 if let Some(a) = &album {
-                    if !p.read().unwrap_or_else(|e| e.into_inner()).albums_shown(false).iter().any(|(k, _, _)| k == a) { return Err("no such album".into()); }
+                    if !p.read().albums_shown(false).iter().any(|(k, _, _)| k == a) { return Err("no such album".into()); }
                 }
                 // one file in memory at most: a large one is read in parts,
                 // and sent from its file straight to the boxes either way
@@ -287,17 +287,17 @@ impl PhotosAgentExt for Device {
                     Added::Failed(e) => return Err(e),
                 };
                 if let Some(a) = album {
-                    p.write().unwrap_or_else(|e| e.into_inner()).album(&b, &a, |l| l.album_add(&a, &[id]))?;
+                    p.write().album(&b, &a, |l| l.album_add(&a, &[id]))?;
                 }
                 Ok(Reply::Json(json!({ "id": hex::encode(id), "already": shared })))
             }
             Request::PhotosExport { album, from, to, text, .. } => {
-                let lib = p.read().unwrap_or_else(|e| e.into_inner());
+                let lib = p.read();
                 let ids: Vec<String> = pick(&lib, grant, false, album.as_deref(), from, to, text.as_deref(), None)?.iter().map(|i| hex::encode(i.id)).collect();
                 Ok(Reply::Json(json!({ "ids": ids })))
             }
             Request::PhotosAlbums => {
-                let lib = p.read().unwrap_or_else(|e| e.into_inner());
+                let lib = p.read();
                 let list: Vec<Value> = lib.albums_shown(false).into_iter()
                     .filter(|(k, _, _)| grant.albums.as_ref().is_none_or(|a| a.contains(k)))
                     .map(|(k, name, items)| json!({ "id": k, "name": name, "count": items.len() })).collect();
@@ -307,7 +307,7 @@ impl PhotosAgentExt for Device {
                 write_ok(grant)?;
                 album_ok(grant, &album)?;
                 let keys = ids.iter().map(|s| id_of(s)).collect::<Result<Vec<_>, _>>()?;
-                let mut lib = p.write().unwrap_or_else(|e| e.into_inner());
+                let mut lib = p.write();
                 // only photos it reaches: a program given albums moves only their own
                 for k in &keys {
                     if reached(&lib, grant, k).is_none() { return Err("no such photo".into()); }
@@ -322,7 +322,7 @@ impl PhotosAgentExt for Device {
             Request::PhotosTrash { ids } => {
                 write_ok(grant)?;
                 let keys = ids.iter().map(|s| id_of(s)).collect::<Result<Vec<_>, _>>()?;
-                let mut lib = p.write().unwrap_or_else(|e| e.into_inner());
+                let mut lib = p.write();
                 for k in &keys {
                     if reached(&lib, grant, k).is_none() { return Err("no such photo".into()); }
                 }

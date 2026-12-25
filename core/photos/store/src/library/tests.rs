@@ -838,3 +838,16 @@ fn a_new_device_reads_the_library_from_one_file_and_then_only_what_changed() {
     first.keep_index(&b).unwrap();
     assert!(!String::from_utf8_lossy(&b.get(INDEX).unwrap()).contains(&name));
 }
+
+// a read holds no lock, so its bytes can come after a change let them go
+#[test]
+fn a_read_begun_before_a_change_keeps_nothing_of_what_it_let_go() {
+    let dir = tempfile::tempdir().unwrap();
+    let before = Photos::open(dir.path(), [1; 32], [2; 32]).unwrap();
+    let mut change = before.clone();
+    change.turn += 1;
+    change.let_go("photos/s/gone");
+    let kept = |p: &Photos, name: &str| { let mut k = false; p.keeping(name, || k = true); k };
+    assert!(!kept(&before, "photos/s/gone"), "kept after its photo was gone");
+    assert!(kept(&before, "photos/s/other") && kept(&change, "photos/s/gone"));
+}

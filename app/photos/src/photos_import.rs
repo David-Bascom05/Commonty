@@ -227,7 +227,7 @@ impl PhotosImportExt for Device {
 
     fn pending_read(&self) -> Result<Vec<Pending>, String> {
         let p = crate::photos::library_of(self)?;
-        let kept = p.read().unwrap_or_else(|e| e.into_inner()).local(PENDING)?;
+        let kept = p.read().local(PENDING)?;
         kept.map_or(Ok(Vec::new()), |b| serde_json::from_slice(&b).map_err(|e| format!("the list of files still to import does not read: {e}")))
     }
 
@@ -236,7 +236,7 @@ impl PhotosImportExt for Device {
         // never over a list that does not read now
         if let Err(e) = self.pending_read() { return eprintln!("photos: the import's list is left as it is: {e}"); }
         let bytes = serde_json::to_vec(list).unwrap_or_default();
-        let kept = p.read().unwrap_or_else(|e| e.into_inner()).put_local(PENDING, &bytes);
+        let kept = p.read().put_local(PENDING, &bytes);
         if let Err(e) = kept { eprintln!("photos: the import's list was not kept: {e}"); }
     }
 
@@ -348,7 +348,7 @@ impl PhotosImportExt for Device {
     // after it was brought in, before the list was written)
     fn already_in(&self, f: &Pending) -> bool {
         let Ok(p) = crate::photos::library_of(self) else { return false };
-        let lib = p.read().unwrap_or_else(|e| e.into_inner());
+        let lib = p.read();
         lib.library().items.values().any(|i| i.name == f.name && i.bytes == f.size && i.from.as_deref() == Some(f.from.as_str()) && i.taken == f.taken.unwrap_or(i.taken))
     }
 }

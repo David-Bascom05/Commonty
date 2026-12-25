@@ -17,5 +17,7 @@ pub mod cache;
 pub mod joined;
 pub mod library;
 pub mod pmtiles;
+pub mod shared;
 
 pub use library::{Added, Blobs, Given, Photos};
+pub use shared::Shared;
