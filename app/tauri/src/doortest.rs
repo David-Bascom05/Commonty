@@ -161,6 +161,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
     let pin = "000000";
     let mut all = vec![
         ("status", json!({})),
+        ("explain", json!({ "text": "x" })),
         ("buckets", json!({ "action": { "do": "list" } })),
         ("buckets", json!({ "action": { "do": "make", "name": "my-backups" } })),
         ("buckets", json!({ "action": { "do": "forget", "name": "my-backups" } })),
@@ -313,7 +314,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         ("crash", &["next", "send", "discard", "always"]),
         ("network", &["status", "forward", "unforward", "system", "invites"]),
         ("computers", &["list", "known", "create", "now", "terminal", "start", "stop", "restart", "rebuild", "restore", "delete", "purge"]),
-        ("games", &["servers", "server", "create", "configure", "console", "command", "say", "modSearch", "modInstall", "backupNow", "rollBack", "download", "start", "stop", "delete", "purge", "revoke", "ban", "kick", "modRemove", "modSwitch"]),
+        ("games", &["servers", "server", "create", "configure", "console", "command", "say", "modSearch", "modInstall", "backupNow", "rollBack", "download", "start", "stop", "delete", "purge", "revoke", "ban", "kick", "modRemove", "modSwitch", "invite", "manager", "resize"]),
         ("guests", &["list", "create", "revoke", "chipIn", "takeBack", "join", "leave"]),
         ("photos", &[
             "session", "open", "month", "ahead", "summary", "details", "places", "textLayer", "mapStatus", "mapCopyright", "add", "download",

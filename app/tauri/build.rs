@@ -41,6 +41,13 @@ fn main() {
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("web_scripts.rs");
     std::fs::write(out, format!("pub const SCRIPTS: &[(&str, &str)] = &[\n{list}];\n")).unwrap();
     commit();
+    // our sources' texts, for an error's own words (core's phrases.rs)
+    let root = here().join("../..");
+    for dir in ["app", "core"] {
+        println!("cargo:rerun-if-changed={}", root.join(dir).display());
+    }
+    let phrases = commonty_app_core::phrases::collect(&root);
+    std::fs::write(PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("phrases.txt"), phrases).unwrap();
 }
 
 // the commit a crash report names (crash.rs): COMMONTY_COMMIT where the

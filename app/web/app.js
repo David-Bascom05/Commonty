@@ -38,16 +38,38 @@ import { spaceList, currentSpace, loadSpaces, onSpaces, pickSpace } from "./spac
 import { screenOn, onApps, settingsChanged, catalog, appOn } from "./apps.js";
 import { install as installMontyW9 } from "./screens/monty-w9.js";
 import { askCrash } from "./crash.js";
-import { confirmPopup } from "./kit/popup.js";
+import { confirmPopup, popup } from "./kit/popup.js";
+import { failure, failures, forget, keep, places, recent, tells } from "./kit/failure.js";
 import { within } from "./kit/within.js";
 import * as monty from "./monty/monty.js";
 import { cornerState } from "./kit/monty.js";
 
+// An answer that is an error is a failure (kit/failure.js): what was asked,
+// by the names of its fields and never what was in them, and from where. Each
+// is among the recent errors, also one its screen has nothing to say about
 export function invoke(name, args) {
-  const answer = window.__TAURI__.core.invoke(name, args);
-  answer.catch((e) => { if (String(e) === "locked") foundLocked(); });
-  return answer;
+  const from = new Error();
+  return window.__TAURI__.core.invoke(name, args).catch((e) => {
+    if (String(e) === "locked") foundLocked();
+    const { action } = args ?? {}, act = typeof action?.do === "string" ? ` ${action.do}` : "";
+    const f = failure(e, { action: { name: name + act, fields: Object.keys(action ?? args ?? {}).filter((k) => k !== "do") }, stack: places(from.stack).slice(1) });
+    if (status?.unlocked && f.text !== "locked") keep(f);
+    throw f;
+  });
 }
+// what an error says of the app, and its text without what a person wrote:
+// from the app itself, which answers once unlocked
+let build = {};
+async function explain(text) {
+  if (!status?.unlocked) return {};
+  const { app, ...words } = await window.__TAURI__.core.invoke("explain", { text });
+  build = app;
+  return words;
+}
+// what nothing on the page caught is looked at again there too
+window.addEventListener("unhandledrejection", (e) => { if (String(e.reason) !== "locked") keep(failure(e.reason)); });
+window.addEventListener("error", (e) => { if (e.error) keep(failure(e.error)); });
+tells(() => ({ version: status?.version, system: navigator.platform, ...build, screen: current?.name }), explain);
 // the app locked by itself: the lock screen at the first answer that says so.
 // Asked at most once a second, should the status say otherwise
 let looked = 0;
@@ -133,6 +155,7 @@ export function go(name, params = {}) {
   const first = view.querySelector("[autofocus]");
   first?.focus();
   if (screen.frame === "app") askCrash(invoke, status, toast);
+  import("./kit/late.js");
 }
 
 export function here() { return current?.name; }
@@ -189,6 +212,9 @@ function settle() {
     photosScreens.forgetSession();
     moviesScreens.forgetSession();
     window.dispatchEvent(new CustomEvent("commonty-locked"));
+    // what went wrong may name what is locked now
+    clear();
+    forget();
     if (current?.name !== "locked") go("locked");
   } else if (s.account?.closed) {
     // a closed account restores or downloads, nothing else
@@ -340,9 +366,8 @@ function renderAsk(q) {
   // Photos: how much the program may do, chosen here (photos.md, Programs and services)
   const scope = q.photos ? photoScope(q.albums ?? []) : null;
   // its level from here on (docs/design/cli.md, Levels)
-  const level = q.level ? el("select", { className: "ask-level", ariaLabel: "From now on" },
-    ...[["default", "Allow, ask before risky steps"], ["read", "Allow reads only"], ["all", "Allow everything"], ["ask", "Ask every time"]]
-      .map(([value, text]) => el("option", { value, text }))) : null;
+  const level = q.level ? el("c-select", { bare: true, size: "small", label: "From now on", value: "default", options: [{ value: "default", label: "Allow, ask before risky steps" },
+    { value: "read", label: "Allow reads only" }, { value: "all", label: "Allow everything" }, { value: "ask", label: "Ask every time" }] }) : null;
   const answer = async (allow) => {
     const chosen = allow && scope ? scope.value() : null;
     if (allow && scope && !chosen) return;
@@ -411,18 +436,19 @@ export async function lock() {
 window.addEventListener("commonty-leaving", ({ detail }) =>
   askLeaving(detail, detail === "lock" ? lockNow : () => invoke("leave", { holds: false, go: detail })));
 
-let toastTimer = 0;
-// a short word after an action, or what went wrong
-export function toast(text, tone = "") {
-  const t = $("toast");
-  t.className = tone;
-  t.replaceChildren(el("span", { className: `icon i-${tone === "error" ? "warn" : "check"}`, ariaHidden: "true" }), el("span", { text }));
-  t.hidden = false;
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { t.hidden = true; }, tone === "error" ? 8000 : tone === "long" ? 12000 : 4000);
+// a short word after an action, or what went wrong (tone "error": the error
+// itself, so that it can be copied whole)
+let toasts = null; // kit/toast.js, asked for with the first
+export async function toast(text, tone = "") {
+  const what = tone === "error" ? keep(failure(text)) : text, mine = locks;
+  toasts ??= await import("./kit/toast.js");
+  // not on a lock that came meanwhile
+  if (mine === locks) toasts.toast(what, tone === "error" ? { tone } : { ms: tone === "long" ? 12000 : 4000 });
 }
+let locks = 0;
+function clear() { locks++; toasts?.clear(); }
 
-export function fail(e) { toast(String(e), "error"); }
+export function fail(e) { toast(e, "error"); }
 
 // sizes and times as people read them
 export function size(n) {
@@ -432,16 +458,29 @@ export function size(n) {
   return `${i ? n.toFixed(1) : n} ${units[i]}`;
 }
 
+// how this device writes a time, a weekday and a date: making one of these
+// takes longer than a row of a list, so a list's rows share them; made again
+// a second later, for a device that is moved to another time zone
+let written = null;
+function write(kind, d) {
+  if (!written) {
+    const as = (o) => new Intl.DateTimeFormat([], o);
+    written = { time: as({ hour: "numeric", minute: "2-digit" }), weekday: as({ weekday: "short" }), day: as({ month: "short", day: "numeric" }),
+      date: as({ year: "numeric", month: "short", day: "numeric" }) };
+    setTimeout(() => { written = null; }, 1000);
+  }
+  return written[kind].format(d);
+}
+
 export function when(secs, withTime = true) {
   const d = new Date(secs * 1000);
   const now = new Date();
   const day = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
   const days = Math.round((day(now) - day(d)) / 86400000);
-  if (days === 0) return withTime ? d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : "Today";
+  if (days === 0) return withTime ? write("time", d) : "Today";
   if (days === 1) return "Yesterday";
-  if (days > 1 && days < 7) return d.toLocaleDateString([], { weekday: "short" });
-  if (d.getFullYear() === now.getFullYear()) return d.toLocaleDateString([], { month: "short", day: "numeric" });
-  return d.toLocaleDateString([], { year: "numeric", month: "short", day: "numeric" });
+  if (days > 1 && days < 7) return write("weekday", d);
+  return write(d.getFullYear() === now.getFullYear() ? "day" : "date", d);
 }
 
 export function isToday(secs) {
@@ -464,6 +503,8 @@ header.addEventListener("search", (e) => {
   else go("search", { query: e.detail });
 });
 header.addEventListener("settings", () => go("settings"));
+header.wrong = () => recent().length > 0;
+header.addEventListener("errors", () => popup({ title: "Recent errors", body: failures() }));
 header.addEventListener("space", async (e) => {
   await pickSpace(e.detail);
   go("home");

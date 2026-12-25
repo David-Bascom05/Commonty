@@ -459,7 +459,7 @@ function addColumn(page, columns, redraw) {
     if (type.value === "rollup") Object.assign(def, { relation: through.value, prop: prop.value.trim(), fn: fn.value });
     if (type.value === "select") def.options = options.value.split(",").map((o) => o.trim()).filter(Boolean);
     try { await ask({ do: "db_edit", page, edits: [{ do: "add_column", column: `c${newId()}`, def }] }); p.close(); redraw(); }
-    catch (e) { problem.text = String(e); problem.hidden = false; }
+    catch (e) { problem.failure = e; problem.hidden = false; }
   } });
   const p = popup({ title: "New column", className: "pages-pop small", body: el("div", { className: "dbform" }, name, type, formula, options, target, through, prop, fn, problem),
     foot: [el("button", { type: "button", className: "c-btn quiet", text: "Cancel", onclick: () => p.close() }), make] });
