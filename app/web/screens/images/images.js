@@ -6,6 +6,7 @@
 "use strict";
 
 import { el, icon } from "../../kit/dom.js";
+import { says } from "../../kit/failure.js";
 import "../../kit/badge.js";
 import { invoke, go, fail, toast } from "../../app.js";
 
@@ -175,7 +176,7 @@ export const computerImage = {
       const def = el("pre", { className: "img-def mono", text: "Loading…" });
       const shown = { n: newest?.n ?? 1 };
       const readDef = () => git({ do: "libraryDefinition", id: img.id, version: shown.n })
-        .then((r) => { def.textContent = r.definition; }).catch((e) => { def.textContent = String(e); });
+        .then((r) => { def.textContent = r.definition; }).catch((e) => { says(def, e); });
       const change = (what) => git({ do: "libraryChange", name: img.name, change: what }).then((x) => { known = null; draw(x); toast("Saved"); }, fail);
       const edit = () => {
         const text = el("textarea", { className: "img-yaml", rows: 16, spellcheck: false, value: def.textContent });

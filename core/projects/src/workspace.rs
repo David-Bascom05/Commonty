@@ -4,11 +4,13 @@
 //! device holds; nothing here waits on the network
 use crate::date::Date;
 use crate::filter::{self, Ctx, Filter};
+use crate::links;
 use crate::model::*;
 use crate::numbers::{self, Block, Keeper};
 use crate::rules;
 use crate::search::Index;
-use crate::store::{Access, BlockCheck, Entity, Key, Log, MemoryLog, Person, Team};
+use crate::store::{peer_of, Access, BlockCheck, Entity, Key, Log, MemoryLog, Person, Team};
+use crate::undo::Wrote;
 use crate::views::{self, Group, Names, Order};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
@@ -23,6 +25,10 @@ type GiveBlock = Box<dyn FnMut(&str, u64) -> Option<Block> + Send>;
 type NewLog = Box<dyn Fn(&str, &str, bool) -> Box<dyn Log> + Send>;
 /// what a window needs to name things: statuses, labels, projects, milestones, cycles, people, prefix
 type CtxParts = (Vec<Status>, Vec<Label>, Vec<Project>, Vec<Milestone>, Vec<Cycle>, Vec<Person>, String);
+
+/// How long another device of the same person has to give its own issue a new
+/// number, in seconds, before this one does
+const RENUMBER_AFTER: i64 = 600;
 
 pub const MAX_TITLE: usize = 500;
 pub const MAX_TEXT: usize = 100_000;
@@ -67,6 +73,8 @@ pub struct Workspace {
     pub outbox: Vec<crate::notify::Preview>,
     /// the extras' device-only state: money stores, the timer, imports
     pub extras: State,
+    /// what this sitting did, to be undone (undo.rs)
+    pub(crate) undo: crate::undo::Undo,
 }
 
 fn s(v: &Value, k: &str) -> String {
@@ -94,7 +102,7 @@ impl Workspace {
             me: me.into(), device: device.into(), teams: vec![], index: Index::default(), ids, access, blocks, give_block: Box::new(|_, _| None), block_ahead: true,
             new_log: Box::new(|_, _, _| Box::new(MemoryLog::default())),
             git: Arc::new(crate::links::NoGit), library: Arc::new(crate::links::NoLibrary), personal: Default::default(),
-            personal_file: Box::new(crate::notify::MemoryFile::default()), personal_unread: false, personal_unsaved: false, seen: HashMap::new(), outbox: vec![], extras: State::default(),
+            personal_file: Box::new(crate::notify::MemoryFile::default()), personal_unread: false, personal_unsaved: false, seen: HashMap::new(), outbox: vec![], extras: State::default(), undo: Default::default(),
         }
     }
 
@@ -114,7 +122,12 @@ impl Workspace {
     pub(crate) fn write(&mut self, t: usize, now: i64, w: Vec<(Key, Value)>) {
         let (me, dev) = (self.me.clone(), self.device.clone());
         let pos = 0;
+        let before = self.undo.now.is_some().then(|| w.iter().map(|(k, _)| self.teams[t].team.reg(k).map(|r| (r.value.clone(), r.stamp))).collect::<Vec<_>>());
         let cs = self.teams[t].team.write(&dev, &me, pos, now, w);
+        if let (Some(b), Some(held)) = (before, self.undo.now.as_mut()) {
+            let team = &self.teams[t].team.id;
+            held.extend(cs.iter().zip(b).map(|(c, before)| Wrote { team: team.clone(), money: false, key: c.key.clone(), was: before.as_ref().map(|b| b.1), before: before.map(|b| b.0), value: c.value.clone(), stamp: c.stamp }));
+        }
         // a phone preview for whom this assigns or mentions (notify.rs)
         let prefix = self.teams[t].team.settings().prefix;
         let label = |i: &Issue| format!("{}: {}", numbers::label(&prefix, i.number), i.title);
@@ -233,7 +246,7 @@ impl Workspace {
                 .filter(|i| self.teams[t].team.reg(&Key::new(Entity::Issue, &i.id, "created")).is_some_and(|r| r.device == self.device))
                 .map(|i| i.id)
                 .collect();
-            for id in unnumbered {
+            for id in unnumbered.into_iter().chain(self.to_renumber(t, now)) {
                 let w = self.number_for(t, &id);
                 if w.is_empty() {
                     break;
@@ -243,7 +256,56 @@ impl Workspace {
         }
     }
 
+    /// The issues whose number another keeps, given a new one here: those this
+    /// device made, at once, and those another device of this person's made
+    /// once it had time to do it itself (it may never come back)
+    fn to_renumber(&self, t: usize, now: i64) -> Vec<String> {
+        let team = &self.teams[t].team;
+        let mut out: Vec<(u64, String)> = team
+            .issues()
+            .into_iter()
+            .filter(|i| i.clash && team.yields(&i.id))
+            .filter(|i| {
+                team.reg(&Key::new(Entity::Issue, &i.id, "created")).is_some_and(|r| {
+                    r.device == self.device || (r.author == self.me && team.number_came(&i.id).is_some_and(|came| now - came >= RENUMBER_AFTER))
+                })
+            })
+            .map(|i| (i.number.unwrap_or(0), i.id))
+            .collect();
+        out.sort();
+        out.into_iter().map(|i| i.1).collect()
+    }
+
+    /// Numbers this device gave and has not said are in the account's storage:
+    /// each team, and up to which Lamport time. Whoever keeps the changes says
+    /// so (`say_sent`) once they are there and what others wrote is read
+    pub fn numbers_unsaid(&self) -> Vec<(String, u64)> {
+        self.teams.iter().filter_map(|e| Some((e.team.id.clone(), e.team.numbers_unsaid(peer_of(&self.device, &e.team.id))?))).collect()
+    }
+
+    /// This device's changes up to these times are in the account's storage
+    pub fn say_sent(&mut self, upto: &[(String, u64)], now: i64) -> Result<(), String> {
+        for (team, upto) in upto {
+            let t = self.at(team)?;
+            let field = crate::store::sent_field(peer_of(&self.device, team));
+            self.write(t, now, vec![(Key::new(Entity::Team, "", &field), json!(upto))]);
+        }
+        self.keep()
+    }
+
+    /// What came from another device is taken up: this device's part of the
+    /// timer rules, and new numbers where one was given twice
+    pub fn settle(&mut self, now: i64) -> Result<(), String> {
+        self.tick(now);
+        self.keep()
+    }
+
     fn top_up(&mut self, t: usize) {
+        // another device gave numbers of a block of ours first: the rest of
+        // it is left to that device
+        let e = &mut self.teams[t];
+        let (team, peer) = (&e.team, peer_of(&self.device, &e.team.id));
+        e.keeper.blocks.retain(|b| team.keeps_block(b.first, b.last, peer));
         let team = self.teams[t].team.id.clone();
         let mut asks = 0;
         while asks < 2 && if self.block_ahead { self.teams[t].keeper.wants_more() } else { self.teams[t].keeper.left() == 0 } {
@@ -261,10 +323,13 @@ impl Workspace {
 
     fn number_for(&mut self, t: usize, id: &str) -> Vec<(Key, Value)> {
         self.top_up(t);
-        match self.teams[t].keeper.take() {
-            Some((n, b)) => vec![(Key::new(Entity::Issue, id, "number"), numbers::claim(n, &b))],
-            None => vec![],
+        while let Some((n, b)) = self.teams[t].keeper.take() {
+            if self.teams[t].team.called(n).is_empty() {
+                return vec![(Key::new(Entity::Issue, id, "number"), numbers::claim(n, &b))];
+            }
+            self.top_up(t);
         }
+        vec![]
     }
 
     // ---- reading ----
@@ -281,10 +346,20 @@ impl Workspace {
         numbers::label(&self.teams[t].team.settings().prefix, i.number)
     }
 
+    /// The keys an issue had before the one it has
+    fn was(&self, t: usize, i: &Issue) -> Vec<String> {
+        let prefix = self.teams[t].team.settings().prefix;
+        i.was.iter().map(|n| numbers::label(&prefix, Some(*n))).collect()
+    }
+
     fn text_of(&self, t: usize, i: &Issue) -> String {
         let team = &self.teams[t].team;
         let labels = team.labels();
         let mut s = format!("{} {} {}", self.key(t, i), i.title, i.description);
+        for k in self.was(t, i) {
+            s.push(' ');
+            s.push_str(&k);
+        }
         for l in &i.labels {
             if let Some(l) = labels.iter().find(|x| &x.id == l) {
                 s.push(' ');
@@ -341,8 +416,8 @@ impl Workspace {
             "kind": team.status_kind(&i.status), "assignee": i.assignee, "priority": i.priority.0,
             "labels": i.labels, "estimate": i.estimate, "due": i.due, "project": i.project,
             "milestone": i.milestone, "cycle": cycle, "carried": carried, "parent": i.parent,
-            "clash": i.clash, "order": i.order, "updated": i.updated, "created": i.created,
-            "subs": sub.0, "subsDone": sub.1, "archived": i.archived, "triage": i.from_triage && !i.accepted,
+            "clash": team.yields(&i.id), "was": self.was(t, i), "order": i.order, "updated": i.updated, "created": i.created,
+            "subs": sub.0, "subsDone": sub.1, "archived": i.archived, "deleted": i.deleted, "triage": i.from_triage && !i.accepted,
             "custom": i.custom,
         })
     }
@@ -371,7 +446,7 @@ impl Workspace {
             "estimates": s.estimates, "scale": s.estimates.values().iter().map(|v| json!({ "value": v, "word": s.estimates.word(*v) })).collect::<Vec<_>>(),
             "cycleWeeks": s.cycle_weeks, "cycleStart": s.cycle_start, "guestIssues": s.guest_issues, "private": s.private,
             "statuses": team.statuses(), "labels": team.labels(), "projects": team.projects(), "milestones": team.milestones(),
-            "cycles": team.cycles(), "views": self.views(t), "templates": team.templates(), "roles": team.roles(), "branch": s.branch,
+            "cycles": team.cycles(), "views": self.views(t), "templates": team.templates(), "issueTemplates": team.issue_templates(), "roles": team.roles(), "branch": s.branch,
             "people": self.people().iter().map(|p| json!({ "account": p.account, "name": p.name, "kind": p.kind })).collect::<Vec<_>>(),
             "rung": rung, "role": role.id, "limits": role.limits, "version": team.version,
             "fields": team.field_defs(), "money": self.holds_money(&team.id),
@@ -402,12 +477,14 @@ impl Workspace {
             fields: &fields,
         };
         let archived_wanted = f.terms.iter().any(|(_, term)| matches!(term, filter::Term::Field { field: filter::Field::Is, values, .. } if values.iter().any(|v| v == "archived")));
-        team.issues()
+        let deleted = scope == "deleted";
+        if deleted { team.deleted_issues() } else { team.issues() }
             .into_iter()
-            .filter(|i| archived_wanted || i.archived.is_none())
+            .filter(|i| deleted || archived_wanted || i.archived.is_none())
             .filter(|i| {
                 let kind = team.status_kind(&i.status);
                 match scope {
+                    "deleted" => true,
                     "triage" => kind == Some(StatusKind::Triage) && !i.snoozed.is_some_and(|d| d > day),
                     "mine" => i.assignee.as_deref() == Some(&self.me) && !kind.is_some_and(|k| k.closed()),
                     "backlog" => kind == Some(StatusKind::Backlog),
@@ -427,7 +504,7 @@ impl Workspace {
     /// One action of the window's. Its answer comes once what it wrote is
     /// kept; an Err may leave the change in what is shown, never said as saved
     pub fn handle(&mut self, a: &Value, now: i64) -> Result<Value, String> {
-        let out = self.act(a, now);
+        let out = self.held(a, |w| w.act(a, now));
         let kept = self.keep().map_err(|e| format!("not saved: {e}"));
         out.and_then(|v| kept.map(|()| v))
     }
@@ -468,6 +545,19 @@ impl Workspace {
                 }
                 Ok(json!({}))
             }
+            "restore" => {
+                for id in Self::ids(a)? {
+                    let t = self.find(&id)?;
+                    if self.teams[t].team.issue(&id).is_some_and(|i| i.deleted) {
+                        self.write(t, now, vec![(Key::new(Entity::Issue, &id, "deleted"), json!(false))]);
+                        if self.teams[t].team.issue(&id).is_some_and(|i| i.deleted) {
+                            return Err("Your role does not allow this".into());
+                        }
+                    }
+                }
+                Ok(json!({}))
+            }
+            "undo" | "redo" => self.step_back(what == "redo", now),
             "triage" => self.triage(a, now),
             "newProject" => self.new_project(a, now),
             "setProject" => self.set_project(a, now),
@@ -501,6 +591,8 @@ impl Workspace {
                 Ok(json!({ "id": id }))
             }
             "template" => self.template(a, now),
+            "issueTemplate" => self.issue_template(a, now),
+            "initiative" => self.initiative(a, now),
             other => self.handle_more(other, a, now),
         }
     }
@@ -530,7 +622,62 @@ impl Workspace {
             })
             .collect();
         let mine: usize = (0..self.teams.len()).map(|t| self.select(t, "mine", &Filter::default(), now).len()).sum();
-        json!({ "me": self.me, "teams": teams, "mine": mine, "guest": self.access.kind(&self.me) == Kind::Guest, "unread": self.personal.unread(now) })
+        json!({ "me": self.me, "teams": teams, "mine": mine, "guest": self.access.kind(&self.me) == Kind::Guest, "unread": self.personal.unread(now), "favourites": self.favourites() })
+    }
+
+    // kept among what the person follows, under a name no project has: a
+    // device with an older app keeps what it reads there, and would drop a
+    // field it does not know
+    const FAVOURITE: &str = "favourite:";
+
+    pub(crate) fn favourite(&mut self, a: &Value, now: i64) -> Result<Value, String> {
+        let id = s(a, "id");
+        let on = a.get("on").and_then(|v| v.as_bool()).unwrap_or(true);
+        if on && self.favourite_of(&id).is_none() {
+            return Err("no such issue, project or view".into());
+        }
+        let key = format!("{}{id}", Self::FAVOURITE);
+        let at = self.personal.projects.get(&key).map_or(now, |f| now.max(f.at + 1));
+        self.personal.set_project_sub(&key, on, at);
+        self.save_personal()?;
+        Ok(json!({}))
+    }
+
+    // what an id names today, or none once it is gone
+    fn favourite_of(&self, id: &str) -> Option<Value> {
+        for t in 0..self.teams.len() {
+            let team = &self.teams[t].team;
+            let made = |kind: &str, name: &str| Some(json!({ "id": id, "team": team.id, "kind": kind, "name": name }));
+            if let Some(i) = team.issue(id).filter(|i| !i.deleted) {
+                return made("issue", &format!("{} {}", self.key(t, &i), i.title));
+            }
+            if let Some(p) = team.projects().into_iter().find(|p| p.id == id) {
+                return made("project", &p.name);
+            }
+            if let Some(v) = self.views(t).into_iter().find(|v| v["id"] == json!(id)) {
+                return made("view", v["name"].as_str().unwrap_or(""));
+            }
+        }
+        None
+    }
+
+    // what in Git moved an issue: by name for those who read the repository
+    fn moved_by(&self, c: &links::Cite) -> Value {
+        let mut out = json!({ "on": if c.pull.is_some() { "pull" } else { "branch" }, "event": c.event });
+        if let (Some(r), Some(n)) = (self.git.repo(&c.repo), c.pull) {
+            out["repo"] = json!(c.repo);
+            out["repoName"] = json!(r.name);
+            out["pull"] = json!(n);
+            out["title"] = json!(self.git.pull(&c.repo, n).map(|p| p.title));
+        }
+        out
+    }
+
+    /// The person's favourites, by name
+    fn favourites(&self) -> Vec<Value> {
+        let mut out: Vec<Value> = self.personal.projects.iter().filter(|(_, f)| f.on).filter_map(|(k, _)| self.favourite_of(k.strip_prefix(Self::FAVOURITE)?)).collect();
+        out.sort_by_key(|f| f["name"].as_str().unwrap_or("").to_lowercase());
+        out
     }
 
     fn list(&mut self, a: &Value, now: i64) -> Result<Value, String> {
@@ -554,13 +701,13 @@ impl Workspace {
             let team = &self.teams[t].team;
             let all = team.issues();
             let subs = Self::sub_counts(team, &all);
-            let (statuses, labels, projects, _, cycles, people, _) = self.ctx_parts(t);
+            let (statuses, labels, projects, miles, cycles, people, _) = self.ctx_parts(t);
             let fields = team.field_defs();
             for i in &picked {
                 rows.insert(i.id.clone(), self.row(t, i, &cycles, day, &subs));
             }
             let cycle_fn = |i: &Issue| rules::shown_cycle(team, &cycles, i, day).0;
-            let names = Names { statuses: &statuses, labels: &labels, projects: &projects, cycles: &cycles, people: &people, fields: &fields, cycle_of: &cycle_fn };
+            let names = Names { statuses: &statuses, labels: &labels, projects: &projects, milestones: &miles, cycles: &cycles, people: &people, fields: &fields, cycle_of: &cycle_fn };
             let refs: Vec<&Issue> = picked.iter().collect();
             if board && teams.len() == 1 {
                 let cols = if group == Group::None { &Group::Status } else { &group };
@@ -595,11 +742,25 @@ impl Workspace {
             })
             .collect();
         let comments: Vec<Value> = team.comments(id).into_iter().map(|c| json!({ "id": c.id, "text": if c.deleted { String::new() } else { c.text.clone() }, "by": c.by, "name": self.name_of(&c.by), "at": c.at, "edited": c.edited, "deleted": c.deleted, "mine": c.by == self.me })).collect();
+        let prefix = team.settings().prefix;
         let activity: Vec<Value> = team
             .activity(id)
             .into_iter()
-            .filter(|x| x.field != "created" && x.field != "order" && x.field != "number")
-            .map(|x| json!({ "who": x.who, "name": self.name_of(&x.who), "field": x.field, "from": x.from, "to": x.to, "at": x.at }))
+            // a number is told of when it took another's place
+            .filter(|x| x.field != "created" && x.field != "order" && (x.field != "number" || !x.from.is_null()))
+            .map(|x| {
+                let key = |v: &Value| json!(numbers::label(&prefix, v["n"].as_u64()));
+                let mut out = json!({ "who": x.who, "name": self.name_of(&x.who), "field": x.field, "at": x.at });
+                (out["from"], out["to"]) = match x.field.as_str() {
+                    "number" => (key(&x.from), key(&x.to)),
+                    "status" => (json!(links::status_of(&x.from)), json!(links::status_of(&x.to))),
+                    _ => (x.from, x.to.clone()),
+                };
+                if let Some(c) = links::cite_of(&x.to).filter(|_| x.field == "status") {
+                    out["git"] = self.moved_by(&c);
+                }
+                out
+            })
             .collect();
         let s = team.settings();
         let branch = branch_name(&s.branch, &s.prefix, i.number, &i.title);
@@ -683,6 +844,9 @@ impl Workspace {
             if field == "status" && self.teams[t].team.status_kind(value.as_str().unwrap_or("")).is_none() {
                 return Err("not a status of this team".into());
             }
+            if field == "milestone" {
+                self.milestone_fits(t, id, &value)?;
+            }
             if field == "parent" && value.as_str() == Some(id) {
                 return Err("an issue cannot be its own sub-issue".into());
             }
@@ -737,8 +901,11 @@ impl Workspace {
             }
             w.push((Key::new(Entity::Issue, &id, "status"), json!(st)));
         }
-        for f in ["assignee", "priority", "project", "cycle"] {
+        for f in ["assignee", "priority", "project", "milestone", "cycle"] {
             if let Some(v) = a.get(f) {
+                if f == "milestone" {
+                    self.milestone_fits(t, &id, v)?;
+                }
                 w.push((Key::new(Entity::Issue, &id, f), v.clone()));
             }
         }
@@ -887,23 +1054,52 @@ impl Workspace {
                 Some(d) => json!(Date::parse(d).ok_or("not a date")?),
                 None => Value::Null,
             },
+            "initiative" => {
+                let i = v.as_str().unwrap_or("");
+                if !i.is_empty() && !self.teams.iter().any(|t| t.team.initiatives().iter().any(|x| x.id == i)) {
+                    return Err("no such initiative".into());
+                }
+                json!(i)
+            }
             "deleted" => json!(true),
+            // a register each, as labels are: two people added at once both stay
+            f if f.strip_prefix("member:").is_some_and(|who| self.people().iter().any(|p| p.account == who)) => {
+                if v.as_bool() == Some(true) { json!(true) } else { Value::Null }
+            }
             _ => return Err(format!("{field} is not a project field")),
         };
         self.write(t, now, vec![(Key::new(Entity::Project, &id, &field), value)]);
         Ok(json!({}))
     }
 
+    // an issue takes a milestone of its own project's, or none
+    fn milestone_fits(&self, t: usize, issue: &str, m: &Value) -> Result<(), String> {
+        let team = &self.teams[t].team;
+        let Some(m) = m.as_str().filter(|m| !m.is_empty()) else { return Ok(()) };
+        let project = team.issue(issue).and_then(|i| i.project);
+        if team.milestones().iter().any(|x| x.id == m && Some(&x.project) == project.as_ref()) {
+            return Ok(());
+        }
+        Err("That milestone is another project's".into())
+    }
+
     fn milestone(&mut self, a: &Value, now: i64) -> Result<Value, String> {
         let project = s(a, "project");
         let t = self.project_team(&project)?;
         let id = opt(a, "id").unwrap_or_else(|| self.new_id());
+        let deleted = a.get("deleted").and_then(|d| d.as_bool()) == Some(true);
         let name = bounded(s(a, "name").trim().to_string(), MAX_NAME, "A name")?;
-        let mut w = vec![(Key::new(Entity::Milestone, &id, "project"), json!(project)), (Key::new(Entity::Milestone, &id, "name"), json!(name))];
-        if let Some(d) = opt(a, "date").and_then(|d| Date::parse(&d)) {
-            w.push((Key::new(Entity::Milestone, &id, "date"), json!(d)));
+        if name.is_empty() && !deleted {
+            return Err("A milestone needs a name".into());
         }
-        if a.get("deleted").and_then(|d| d.as_bool()) == Some(true) {
+        let mut w = vec![(Key::new(Entity::Milestone, &id, "project"), json!(project)), (Key::new(Entity::Milestone, &id, "name"), json!(name))];
+        match opt(a, "date").and_then(|d| Date::parse(&d)) {
+            Some(d) => w.push((Key::new(Entity::Milestone, &id, "date"), json!(d))),
+            // one that had a date, taken off
+            None if opt(a, "id").is_some() => w.push((Key::new(Entity::Milestone, &id, "date"), Value::Null)),
+            None => {}
+        }
+        if deleted {
             w = vec![(Key::new(Entity::Milestone, &id, "deleted"), json!(true))];
         }
         self.write(t, now, w);
@@ -943,8 +1139,8 @@ impl Workspace {
         let issues: Vec<Issue> = team.issues().into_iter().filter(|i| i.project.as_deref() == Some(&p.id)).collect();
         let (n, done, est, est_done) = Self::progress(team, &issues);
         let last = team.updates(&p.id).into_iter().next();
-        json!({ "id": p.id, "team": team.id, "teamName": team.settings().name, "name": p.name, "icon": p.icon, "lead": p.lead,
-                "leadName": p.lead.as_ref().map(|l| self.name_of(l)), "state": p.state, "start": p.start, "target": p.target,
+        json!({ "id": p.id, "team": team.id, "teamName": team.settings().name, "name": p.name, "icon": p.icon, "lead": p.lead, "members": p.members, "description": p.description,
+                "leadName": p.lead.as_ref().map(|l| self.name_of(l)), "state": p.state, "start": p.start, "target": p.target, "initiative": p.initiative,
                 "issues": n, "done": done, "estimate": est, "estimateDone": est_done, "health": last.map(|u| u.health) })
     }
 
@@ -971,14 +1167,23 @@ impl Workspace {
     }
 
     /// Every team's projects on one time line
+    /// Every team's initiatives beside them, by name
     pub fn roadmap(&self, now: i64) -> Value {
         let mut out = vec![];
+        let mut goals: Vec<Value> = (0..self.teams.len())
+            .flat_map(|t| {
+                let rung = self.team_meta(t)["rung"].clone();
+                let team = self.teams[t].team.id.clone();
+                self.teams[t].team.initiatives().into_iter().map(move |i| json!({ "id": i.id, "team": team, "name": i.name, "description": i.description, "target": i.target, "rung": rung }))
+            })
+            .collect();
+        goals.sort_by_key(|i| i["name"].as_str().unwrap_or("").to_lowercase());
         for t in 0..self.teams.len() {
             for p in self.teams[t].team.projects() {
                 out.push(self.project_json(t, &p));
             }
         }
-        json!({ "projects": out, "today": today(now) })
+        json!({ "projects": out, "initiatives": goals, "today": today(now) })
     }
 
     fn cycles(&mut self, team: &str, now: i64) -> Result<Value, String> {
@@ -998,6 +1203,56 @@ impl Workspace {
             })
             .collect();
         Ok(json!({ "cycles": out, "today": day }))
+    }
+
+    /// Makes an initiative of a team's, changes it or deletes it
+    fn initiative(&mut self, a: &Value, now: i64) -> Result<Value, String> {
+        let t = self.at(&s(a, "team"))?;
+        let id = opt(a, "id").unwrap_or_else(|| self.new_id());
+        let gone = a.get("deleted").and_then(|d| d.as_bool()) == Some(true);
+        let w = if gone {
+            (Key::new(Entity::View, &id, "deleted"), json!(true))
+        } else {
+            let name = bounded(s(a, "name").trim().to_string(), MAX_NAME, "A name")?;
+            if name.is_empty() {
+                return Err("An initiative needs a name".into());
+            }
+            let x = Initiative { id: String::new(), name, description: bounded(s(a, "description"), MAX_TEXT, "A description")?, target: opt(a, "target").and_then(|d| Date::parse(&d)) };
+            (Key::new(Entity::View, &id, "initiative"), serde_json::to_value(x).unwrap_or(Value::Null))
+        };
+        self.write(t, now, vec![w]);
+        if self.teams[t].team.initiatives().iter().any(|x| x.id == id) == gone {
+            return Err("Your role does not allow this".into());
+        }
+        Ok(json!({ "id": id }))
+    }
+
+    /// Saves what new issues can start from, or deletes it
+    fn issue_template(&mut self, a: &Value, now: i64) -> Result<Value, String> {
+        let t = self.at(&s(a, "team"))?;
+        let id = opt(a, "id").unwrap_or_else(|| self.new_id());
+        let gone = a.get("deleted").and_then(|d| d.as_bool()) == Some(true);
+        let w = if gone {
+            (Key::new(Entity::View, &id, "deleted"), json!(true))
+        } else {
+            let mut x: IssueTemplate = serde_json::from_value(a.get("issue").cloned().unwrap_or(Value::Null)).map_err(|e| format!("not a template: {e}"))?;
+            x.id = String::new();
+            x.name = bounded(s(a, "name").trim().to_string(), MAX_NAME, "A name")?;
+            if x.name.is_empty() {
+                return Err("A template needs a name".into());
+            }
+            x.title = bounded(x.title.trim().to_string(), MAX_TITLE, "A title")?;
+            x.description = bounded(x.description, MAX_TEXT, "A description")?;
+            x.priority = x.priority.min(4);
+            x.estimate = x.estimate.map(|e| e.min(10_000));
+            x.labels.truncate(50);
+            (Key::new(Entity::View, &id, "issue"), serde_json::to_value(x).unwrap_or(Value::Null))
+        };
+        self.write(t, now, vec![w]);
+        if self.teams[t].team.issue_templates().iter().any(|x| x.id == id) == gone {
+            return Err("Your role does not allow this".into());
+        }
+        Ok(json!({ "id": id }))
     }
 
     fn save_view(&mut self, a: &Value, now: i64) -> Result<Value, String> {
@@ -1059,6 +1314,9 @@ impl Workspace {
                 Some(self.row(t, &i, &tm.cycles(), day, &HashMap::new()))
             })
             .collect();
+        // the one called so now before one that was
+        let mut rows = rows;
+        rows.sort_by_key(|r| !r["key"].as_str().is_some_and(|k| k.eq_ignore_ascii_case(text.trim())));
         json!({ "rows": rows })
     }
 

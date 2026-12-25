@@ -1,0 +1,37 @@
+// Files put into a page from a device (docs/design/pages.md, Files of a page):
+// each is an object of the page's own, whole, and a block of the kind `file`
+// names it. A block that goes, or a page in Deleted, takes no file with it
+use super::*;
+
+/// Where a page keeps a file put into it: under a random part of its own, so
+/// two of one name never meet
+pub fn file_path(page: &str, name: &str) -> Result<String, String> {
+    let mut id = [0u8; 8];
+    getrandom::getrandom(&mut id).map_err(err)?;
+    let id: String = id.iter().map(|b| format!("{b:02x}")).collect();
+    Ok(format!("{ROOT}{page}/f/{id}/{name}"))
+}
+
+/// The page and the random part of a file put into a page, or None for any other name
+pub fn file_parts(path: &str) -> Option<(&str, &str)> {
+    let (page, rest) = path.strip_prefix(ROOT)?.split_once("/f/")?;
+    let (id, name) = rest.split_once('/')?;
+    let one = !name.is_empty() && !name.contains('/');
+    (one && unhex(page).is_some() && id.len() == 16 && id.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))).then_some((page, id))
+}
+
+/// A file's own name
+pub fn file_name(path: &str) -> &str { path.rsplit('/').next().unwrap_or(path) }
+
+impl Pages {
+    /// The files put into a page, as its blocks name them
+    pub fn files_of(&mut self, page: &str) -> Result<Vec<String>, String> {
+        Ok(self.page_doc(page)?.blocks().iter().filter_map(|b| b.props.get("name")?.as_str().filter(|n| file_parts(n).is_some()).map(String::from)).collect())
+    }
+
+    /// Whether a file may be put into this page now
+    pub fn takes_files(&mut self, page: &str) -> Result<(), String> {
+        if self.behind() { return Err(self.why_behind()); }
+        self.page_doc(page).map(|_| ())
+    }
+}

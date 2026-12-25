@@ -1,0 +1,19 @@
+[
+  { "title": "Start here", "pages": ["start-here/what-commonty-is", "start-here/install", "start-here/join", "start-here/first-day", "start-here/add-a-device", "start-here/recovery-key", "start-here/lock-and-pin"] },
+  { "title": "Apps", "groups": [
+    { "title": "Files", "pages": ["apps/files/index", "apps/files/find-and-open", "apps/files/command-line", "apps/files/buckets"] },
+    { "title": "Photos", "pages": ["apps/photos/index", "apps/photos/add", "apps/photos/view", "apps/photos/edit-a-photo", "apps/photos/albums", "apps/photos/share-an-album", "apps/photos/map", "apps/photos/hidden", "apps/photos/trash", "apps/photos/backup", "apps/photos/import", "apps/photos/command-line", "apps/photos/shortcuts"] },
+    { "title": "Git", "pages": ["apps/git/index", "apps/git/first-push", "apps/git/clone", "apps/git/browse", "apps/git/issues", "apps/git/pull-requests", "apps/git/releases", "apps/git/settings"] },
+    { "title": "Pages", "pages": ["apps/pages/index", "apps/pages/write", "apps/pages/organise", "apps/pages/databases", "apps/pages/comments-and-history", "apps/pages/import-and-export", "apps/pages/shortcuts"] },
+    { "title": "Passwords", "pages": ["apps/passwords/index", "apps/passwords/add-a-login", "apps/passwords/use", "apps/passwords/browser", "apps/passwords/import-and-export", "apps/passwords/settings"] },
+    { "title": "Movies", "pages": ["apps/movies/index", "apps/movies/add", "apps/movies/watch", "apps/movies/download", "apps/movies/tv", "apps/movies/settings", "apps/movies/shortcuts"] },
+    { "title": "Computers", "pages": ["apps/computers/index", "apps/computers/create", "apps/computers/connect", "apps/computers/manage"] },
+    { "title": "Mail", "pages": ["apps/mail/index", "apps/mail/read", "apps/mail/write", "apps/mail/sort", "apps/mail/addresses", "apps/mail/command-line"] },
+    { "title": "Games", "pages": ["apps/games/index", "apps/games/start", "apps/games/invite", "apps/games/manage", "apps/games/worlds", "apps/games/mods"] }
+  ] },
+  { "title": "Sharing", "pages": ["sharing/index", "sharing/organisations", "sharing/people", "sharing/folders-and-albums"] },
+  { "title": "Your boxes", "pages": ["your-boxes/index", "your-boxes/add-a-box", "your-boxes/storage", "your-boxes/away", "your-boxes/replace"] },
+  { "title": "Developers", "groups": [
+    { "title": "CI", "pages": ["developers/ci/failures"] }
+  ] }
+]

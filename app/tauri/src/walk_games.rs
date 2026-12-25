@@ -56,7 +56,7 @@ fn server(game: &str, players: &[&str], mods: Vec<Value>) -> Server {
 fn entry(id: &str, name: &str, game: &str, memory_mib: u64) -> Value {
     json!({
         "id": id, "name": name, "game": game, "cpuMillis": 2000, "memory": memory_mib << 20, "running": true, "trashed": 0,
-        "box": "home1", "boxKey": hex::encode(HOME), "ours": false, "unmade": false, "purging": false, "failed": "", "pending": null,
+        "rootBytes": 8u64 << 30, "homeBytes": 24u64 << 30, "box": "home1", "boxKey": hex::encode(HOME), "ours": false, "unmade": false, "purging": false, "failed": "", "pending": null,
         "address": format!("{name}.david.internal"), "thing": commonty_accounts_guests::game_thing(&ME, name),
         "chipIns": [{ "account": hex::encode(ANA), "cpuMillis": 0, "memory": 2048u64 << 20 }],
         "chipped": { "cpuMillis": 0, "memory": 2048u64 << 20 },
@@ -115,6 +115,12 @@ fn shown(s: &Server) -> Value {
         "update_on_start": false, "auto_stop": { "enabled": true, "after_secs": 900 }, "backup_every_secs": 900 })
 }
 
+// whether a server by that name is there: the records hold nobody of one that is not
+fn there(thing: &str) -> bool {
+    let name = thing.rsplit(':').next().unwrap_or_default();
+    name == "craft" || world().games.iter().any(|g| g["name"] == name)
+}
+
 impl Source for Stand {
     fn me(&self) -> Result<(String, [u8; 32]), String> {
         Ok(("david".into(), ME))
@@ -124,6 +130,7 @@ impl Source for Stand {
         let mut w = world();
         match op {
             "games" => Ok(json!({ "games": w.games, "chippedIn": w.chips, "elsewhere": { "running": 1, "most": 1, "free": { "cpuMillis": 2000, "memory": 4096u64 << 20 } } })),
+            "game-create" if p["game"] == "satisfactory" => Err("refused no-box: this server needs 12 GB of memory and 4 cores; the most free on one of your boxes is 3 GB and 2 cores. Nothing else runs there: it gives no more than that.".into()),
             "game-create" => {
                 let id = p["id"].as_str().unwrap_or_default();
                 let name = p["name"].as_str().unwrap_or_default();
@@ -143,6 +150,7 @@ impl Source for Stand {
                 let what = p["do"].as_str().unwrap_or_default();
                 let e = w.games.iter_mut().find(|g| g["id"] == id).ok_or("no game server of yours by that id")?;
                 match what {
+                    "resize" => e["memory"] = p["memory"].clone(),
                     "start" | "restart" | "restore" => {
                         e["running"] = json!(true);
                         e["trashed"] = json!(0);
@@ -252,8 +260,10 @@ impl Source for Stand {
             let names = self.members();
             let added = world().added.iter().map(|k| (hex::encode(k), names.get(&hex::encode(k)).cloned().unwrap_or_default(), false)).collect::<Vec<_>>();
             [vec![("g-sam".into(), "Sam".into(), true), (hex::encode(ANA), "ana".into(), false)], added].concat()
-        } else {
+        } else if there(thing) {
             vec![(hex::encode(ME), "david".into(), false)]
+        } else {
+            vec![]
         }
     }
 
@@ -267,7 +277,10 @@ impl Source for Stand {
         m
     }
 
-    fn invites(&self, _: &str) -> Option<Value> {
+    fn invites(&self, thing: &str) -> Option<Value> {
+        if !there(thing) {
+            return None;
+        }
         let body = json!({ "thing": "walk", "version": 1, "managers": [], "invited": [hex::encode(ANA)] }).to_string();
         Some(json!({ "body": body, "by": hex::encode(SAM), "sig": "00" }))
     }
@@ -338,6 +351,10 @@ impl Source for Stand {
         Ok(world().store.get(path).map(|l| l.iter().rev().map(|(v, _)| v.clone()).collect()).unwrap_or_default())
     }
 
+    fn store_history(&self, path: &str) -> Result<Vec<(String, u64, u64)>, String> {
+        Ok(self.store_versions(path)?.into_iter().map(|v| (v, 0, 0)).collect())
+    }
+
     fn store_piece(&self, path: &str, version: &str, offset: u64, len: usize) -> Result<(Vec<u8>, u64), String> {
         let w = world();
         let b = w.store.get(path).and_then(|l| l.iter().find(|(v, _)| v == version)).map(|(_, b)| b).ok_or("no such version")?;
@@ -370,7 +387,9 @@ impl Source for Stand {
 /// for every store id, so the covers fade in over the games' name tiles.
 pub fn cover(path: &str) -> Result<(Vec<u8>, &'static str, bool), String> {
     let id = crate::games_covers::store_id(path).ok_or("no such cover")?;
-    let svg = format!("<svg xmlns='http://www.w3.org/2000/svg' width='600' height='900'><rect width='600' height='900' fill='#{:06x}'/><text x='40' y='860' font-size='60' fill='#fff'>{id}</text></svg>", id.wrapping_mul(2654435761) & 0x7f7f7f);
+    // the game's name on it, as a real cover has
+    let name = commonty_games_core::catalogue::bundled().games.iter().find(|g| g.steam.game == Some(id)).map(|g| g.name.replace('&', "&amp;").replace('<', "&lt;")).unwrap_or_default();
+    let svg = format!("<svg xmlns='http://www.w3.org/2000/svg' width='600' height='900'><rect width='600' height='900' fill='#{:06x}'/><text x='40' y='860' font-size='44' fill='#fff'>{name}</text></svg>", id.wrapping_mul(2654435761) & 0x7f7f7f);
     Ok((svg.into_bytes(), "image/svg+xml", true))
 }
 

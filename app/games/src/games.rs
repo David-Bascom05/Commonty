@@ -107,6 +107,8 @@ pub trait Source: Send + Sync {
     fn store_put(&self, path: &str, file: &std::path::Path) -> Result<String, String>;
     /// `path`'s versions, newest first, those deleted left out
     fn store_versions(&self, path: &str) -> Result<Vec<String>, String>;
+    /// those versions with their times and sizes: (id, time, bytes)
+    fn store_history(&self, path: &str) -> Result<Vec<(String, u64, u64)>, String>;
     /// up to `len` bytes of one version from `offset`, and its size
     fn store_piece(&self, path: &str, version: &str, offset: u64, len: usize) -> Result<(Vec<u8>, u64), String>;
     /// the names under a folder
@@ -253,6 +255,20 @@ pub fn create_ask(id: &str, name: &str, g: &Game, place: &str, key: &str) -> Val
     })
 }
 
+/// The accounts on `thing`'s invite list, members and managers
+fn listed(src: &dyn Source, thing: &str) -> Vec<String> {
+    src.invites(thing)
+        .and_then(|r| serde_json::from_str::<commonty_network::kept::Invites>(r["body"].as_str()?).ok())
+        .map(|l| l.invited.into_iter().chain(l.managers).collect())
+        .unwrap_or_default()
+}
+
+/// Someone may still join `thing` by the records: an invite list's members or
+/// managers, or a guest's grant
+fn people_left(src: &dyn Source, thing: &str) -> bool {
+    !listed(src, thing).is_empty() || !src.players_of(thing).is_empty()
+}
+
 /// A network name for a new server of game `g` none of `taken` has
 pub fn new_name(g: &Game, taken: &BTreeSet<String>) -> String {
     let mut base = label(&g.id);
@@ -264,6 +280,13 @@ pub fn new_name(g: &Game, taken: &BTreeSet<String>) -> String {
         base = "server".into();
     }
     (1..).map(|n| if n == 1 { base.clone() } else { format!("{base}-{n}") }).find(|n| !taken.contains(n)).unwrap_or(base)
+}
+
+/// The controller's refusal of a new server as a person reads it: without
+/// the code before it, and with the game's name where it says "this server"
+fn refused(e: String, game: &str) -> String {
+    let words = e.split_once("no-box: ").or_else(|| e.split_once("not-made: ")).map_or(e.as_str(), |(_, w)| w);
+    words.strip_prefix("this server").map_or_else(|| words.to_string(), |rest| format!("{game}{rest}"))
 }
 
 /// The settings the box keeps (commonty_games_core::spec::Settings), from
@@ -350,6 +373,22 @@ pub fn state(c: Option<&Value>, heard: Option<&Heard>, joining: bool) -> Value {
     let tone = serde_json::to_value(w.tone()).ok().and_then(|t| t.as_str().map(String::from)).unwrap_or_default();
     let name = serde_json::to_value(w).ok().and_then(|t| t.as_str().map(String::from)).unwrap_or_default();
     out(&name, w.label(), &tone, why)
+}
+
+/// A refusal in its words, without the controller's code for it
+fn said(e: String) -> String {
+    e.split_once("not-changed: ").map_or_else(|| e.clone(), |(_, words)| words.to_string())
+}
+
+/// The page's new size as the controller takes it
+pub fn resize_ask(id: &str, a: &Value) -> Result<Value, String> {
+    let (Some(cores), Some(memory), Some(disk)) = (a["cores"].as_u64(), a["memoryMib"].as_u64(), a["diskGib"].as_u64()) else {
+        return Err("how many cores, and how much memory and disk".into());
+    };
+    if !(1..=64).contains(&cores) || !(512..=524_288).contains(&memory) || !(9..=16_384).contains(&disk) {
+        return Err("1 to 64 cores, memory from 512 MB, a disk from 9 GB".into());
+    }
+    Ok(json!({ "id": id, "do": "resize", "cpuMillis": cores * 1000, "memory": memory << 20, "disk": disk << 30 }))
 }
 
 /// What the member gave a server, and what was given in all, in MiB and cores
@@ -672,12 +711,22 @@ impl Games {
         p["rolling"] = json!(rolling.as_ref().is_some_and(Option::is_none));
         p["rollFailed"] = json!(rolling.flatten());
         p["backupFailed"] = json!(took);
-        // the members the owner can add: not themselves, not one who can join
+        // a world from another host: the owner's, where it can be laid out
+        let takes = crate::games_worlds::Uploads::of(p["game"].as_str().unwrap_or_default()).is_some();
+        p["can"]["upload"] = json!(cfg!(not(target_os = "android")) && takes && p["owner"].is_null());
+        // one tap for someone already on another server of theirs; anyone else
+        // is invited by typing their exact username. The page is never given
+        // the list of members (test)
         if k.entry.is_some() {
             let (_, account) = src.me()?;
             let out = |id: &str| id == hex::encode(account) || p["invited"].as_array().is_some_and(|all| all.iter().any(|x| x["id"] == id));
-            let more: Vec<Value> = src.members().iter().filter(|(id, _)| !out(id)).map(|(id, name)| json!({ "id": id, "name": name })).collect();
-            p["members"] = json!(more);
+            let theirs: BTreeSet<String> = self.at(&**src, |st| st.games())?.iter()
+                .filter_map(|c| c["name"].as_str())
+                .flat_map(|name| listed(&**src, &commonty_accounts_guests::game_thing(&account, name)))
+                .filter(|id| !out(id))
+                .collect();
+            let known: Vec<Value> = src.members().iter().filter(|(id, _)| theirs.contains(*id)).map(|(id, name)| json!({ "id": id, "name": name })).collect();
+            p["known"] = json!(known);
             let managers = src.invites(&k.thing).and_then(|r| serde_json::from_str::<commonty_network::kept::Invites>(r["body"].as_str()?).ok()).map(|l| l.managers).unwrap_or_default();
             for x in p["invited"].as_array_mut().into_iter().flatten() {
                 x["manager"] = json!(managers.iter().any(|m| x["id"] == m.as_str()));
@@ -740,6 +789,12 @@ fn page(k: &Known, h: &Heard, joining: bool, list: &Value, names: &BTreeMap<Stri
         "backups": h.backups["backups"].as_array().cloned().unwrap_or_default(),
         "worlds": if h.worlds.is_object() { h.worlds.clone() } else { json!({ "kept": [], "others": [] }) },
         "needs": { "memory_mib": memory },
+        // what the owner may change; its disk only grows
+        "size": c.filter(|_| p == Place::Owner).map(|c| json!({
+            "cores": c["cpuMillis"].as_u64().unwrap_or(0) as f64 / 1000.0,
+            "memory_mib": memory,
+            "disk_gib": (c["rootBytes"].as_u64().unwrap_or(0) + c["homeBytes"].as_u64().unwrap_or(0)) >> 30,
+        })),
         "fits": fits,
         "chips": chips,
         "box": c.map(|c| c["box"].clone()),
@@ -819,6 +874,11 @@ impl Games {
                 }));
                 Ok(json!({}))
             }
+            "resize" => {
+                let k = self.known(&*src, id)?;
+                k.entry.as_ref().ok_or("only the server's owner may")?;
+                self.change(&*src, id, resize_ask(id, a)?, a["anyway"] == true)
+            }
             "configure" => self.configure(&*src, id, a),
             "console" => {
                 let k = self.known(&*src, id)?;
@@ -861,11 +921,14 @@ impl Games {
         }
     }
 
-    /// A member added to the owner's invite list, which is then signed again
+    /// A member added to the owner's invite list, which is then signed again.
+    /// `who` is their exact username
     fn invite(&self, src: &dyn Source, id: &str, who: &str) -> Result<Value, String> {
         let k = self.known(src, id)?;
         k.entry.as_ref().ok_or("only the server's owner may")?;
-        let who = key32(who).filter(|w| src.members().contains_key(&hex::encode(w))).ok_or("which member? Guests are invited by link")?;
+        let who = who.trim();
+        let who = src.members().into_iter().find(|(_, name)| name.as_str() == who).and_then(|(id, _)| key32(&id))
+            .ok_or("no member has exactly that username. Guests are invited by link")?;
         if who == src.me()?.1 {
             return Err("your own server is yours to join already".into());
         }
@@ -922,6 +985,34 @@ impl Games {
         Ok(json!({}))
     }
 
+    /// A server stopped outside its page: the controller's answer is the
+    /// list's newest word on it
+    pub fn stopped(&self, src: &dyn Source, entry: &Value) {
+        let _ = self.at(src, |st| {
+            let at = st.asked.unwrap_or(0);
+            st.changed(at, entry);
+        });
+    }
+
+    /// The member's servers that run, for Settings, Apps: id and name
+    pub fn running(&self, src: &dyn Source) -> Vec<Value> {
+        let all = self.at(src, |st| st.games()).unwrap_or_default();
+        all.iter().filter(|c| c["running"] == true && c["trashed"].as_u64().unwrap_or(0) == 0).map(|c| json!({ "id": c["id"], "name": c["name"] })).collect()
+    }
+
+    /// As a page's Stop, for each: one whose game has not said it saved is
+    /// left running, and said
+    pub fn stop_all(&'static self, src: &Arc<dyn Source>, ids: &[String]) -> Result<(), String> {
+        let mut left = 0;
+        for id in ids {
+            left += usize::from(self.handle(src.clone(), &json!({ "do": "stop", "id": id }))?["unsaved"] == true);
+        }
+        match left {
+            0 => Ok(()),
+            _ => Err("a game has not confirmed that it saved, so its server is still running: stop it from its page".into()),
+        }
+    }
+
     fn let_go(&self, id: &str) -> bool {
         self.waits.lock().unwrap_or_else(|p| p.into_inner()).remove(id).is_some()
     }
@@ -969,8 +1060,9 @@ impl Games {
     fn change(&self, src: &dyn Source, id: &str, ask: Value, anyway: bool) -> Result<Value, String> {
         // the box powering a server off does not ask its game to save: the
         // game is stopped its own way first. One that has not said so ends
-        // only once the person, asked, says to go on (`anyway`)
-        let ends = matches!(ask["do"].as_str(), Some("stop" | "restart" | "delete"));
+        // only once the person, asked, says to go on (`anyway`). A
+        // resize of a running server restarts it
+        let ends = matches!(ask["do"].as_str(), Some("stop" | "restart" | "delete" | "resize"));
         let starts = ask["do"] == "start";
         let server = if ends || starts { self.known(src, id).ok() } else { None };
         let told = server.as_ref().filter(|k| ends && !anyway && k.entry.as_ref().is_some_and(|c| c["running"] == true));
@@ -980,7 +1072,7 @@ impl Games {
         if let Some(late) = told.and_then(|k| self.unsaved(src, k, id)) {
             return Ok(json!({ "unsaved": true, "late": late, "anyway": true }));
         }
-        let c = src.controller("game-change", &ask).inspect_err(|_| {
+        let c = src.controller("game-change", &ask).map_err(said).inspect_err(|_| {
             // the server stays as it was, and so does its game
             if let Some(k) = told {
                 let _ = self.ask(src, k, node_ask(&k.node, json!({ "do": "start" })), CHANGE_WAIT);
@@ -1013,15 +1105,27 @@ impl Games {
         getrandom::getrandom(&mut id).map_err(|e| e.to_string())?;
         let id = hex::encode(id);
         let mut tries = 0;
+        let account = src.me()?.1;
+        let mut left = 0;
         let c = loop {
             let name = new_name(g, &taken);
+            // the records still hold who could join an earlier server of this
+            // name: a new one by it would let them in
+            if people_left(&**src, &commonty_accounts_guests::game_thing(&account, &name)) {
+                left += 1;
+                if left > 100 {
+                    return Err("could not find a name nobody is invited to".into());
+                }
+                taken.insert(name);
+                continue;
+            }
             match src.controller("game-create", &create_ask(&id, &name, g, a["placement"].as_str().unwrap_or("any"), &key)) {
                 // a name a computer of theirs has, which this list does not show
                 Err(e) if e.contains("by that name already") && tries < 4 => {
                     tries += 1;
                     taken.insert(name);
                 }
-                r => break r?,
+                r => break r.map_err(|e| refused(e, &g.name))?,
             }
         };
         let form = Form { since: src.now(), number: next_number(src.now(), &Value::Null), settings };
@@ -1268,6 +1372,10 @@ impl Games {
             st.taking = false;
             st.passed = src.now();
         });
+    }
+
+    pub(crate) fn settings_heard(&self, src: &dyn Source, id: &str) -> Value {
+        self.at(src, |st| st.heard.get(id).map(|h| h.settings.clone()).unwrap_or_default()).unwrap_or_default()
     }
 
     pub fn roll_start(&self, src: &dyn Source, id: &str) -> bool {
@@ -1552,6 +1660,14 @@ impl Source for Live {
         })
     }
 
+    fn store_history(&self, path: &str) -> Result<Vec<(String, u64, u64)>, String> {
+        self.on()?.with_client(|c| match c.history(path) {
+            Ok(h) => Ok(h.iter().filter(|e| !e.deleted).map(|e| (commonty_storage::client::show_version(&e.version), e.time, e.size)).collect()),
+            Err(commonty_storage::Error::NotFound(_)) => Ok(vec![]),
+            Err(e) => Err(e.to_string()),
+        })
+    }
+
     fn store_piece(&self, path: &str, version: &str, offset: u64, len: usize) -> Result<(Vec<u8>, u64), String> {
         use std::io::{Read, Seek};
         let v = commonty_storage::client::parse_version(version).ok_or("not a version")?;
@@ -1635,6 +1751,11 @@ mod tests {
         signed: Mutex<Vec<[u8; 32]>>,
         managing: Mutex<Vec<[u8; 32]>>,
         unheld: std::sync::atomic::AtomicBool,
+        // names a gone server left people on, by the invite list or a guest's
+        // grant, and the name the controller was last asked for
+        listed: Mutex<Vec<String>>,
+        granted: Mutex<Vec<String>>,
+        asked_name: Mutex<String>,
     }
 
     impl Fake {
@@ -1655,7 +1776,10 @@ mod tests {
 
     impl Source for Fake {
         fn me(&self) -> Result<(String, [u8; 32]), String> { Ok(("ann".into(), [1; 32])) }
-        fn controller(&self, _: &str, _: &Value) -> Result<Value, String> {
+        fn controller(&self, _: &str, p: &Value) -> Result<Value, String> {
+            if let Some(n) = p["name"].as_str() {
+                *self.asked_name.lock().unwrap() = n.into();
+            }
             self.at("controller");
             self.did.lock().unwrap().push("controller".into());
             if self.refuses.load(std::sync::atomic::Ordering::SeqCst) {
@@ -1687,8 +1811,16 @@ mod tests {
         fn invited(&self) -> Vec<Invited> { vec![] }
         fn names(&self) -> BTreeMap<String, String> { self.members() }
         fn members(&self) -> BTreeMap<String, String> { [1u8, 3, 4].iter().map(|n| (hex::encode([*n; 32]), format!("m{n}"))).collect() }
-        fn players_of(&self, _: &str) -> Vec<(String, String, bool)> { self.signed.lock().unwrap().iter().map(|k| (hex::encode(k), "m".into(), false)).collect() }
+        fn players_of(&self, thing: &str) -> Vec<(String, String, bool)> {
+            if self.granted.lock().unwrap().iter().any(|t| t == thing) {
+                return vec![("9".into(), "gil".into(), true)];
+            }
+            self.signed.lock().unwrap().iter().map(|k| (hex::encode(k), "m".into(), false)).collect()
+        }
         fn invites(&self, thing: &str) -> Option<Value> {
+            if self.listed.lock().unwrap().iter().any(|t| t == thing) {
+                return Some(json!({ "body": json!({ "thing": thing, "version": 1, "managers": [], "invited": [hex::encode([3u8; 32])] }).to_string() }));
+            }
             let signed = self.signed.lock().unwrap();
             if signed.is_empty() || self.unheld.load(std::sync::atomic::Ordering::SeqCst) {
                 return None;
@@ -1711,6 +1843,7 @@ mod tests {
         fn store_write(&self, _: &str, _: &[u8]) -> Result<(), String> { Ok(()) }
         fn store_put(&self, _: &str, _: &std::path::Path) -> Result<String, String> { Err("none".into()) }
         fn store_versions(&self, _: &str) -> Result<Vec<String>, String> { Ok(vec![]) }
+        fn store_history(&self, _: &str) -> Result<Vec<(String, u64, u64)>, String> { Ok(vec![]) }
         fn store_piece(&self, _: &str, _: &str, _: u64, _: usize) -> Result<(Vec<u8>, u64), String> {
             let mut p = self.pieces.lock().unwrap();
             if p.is_empty() { Err("none".into()) } else { p.remove(0) }
@@ -1724,6 +1857,13 @@ mod tests {
 
     // the person picked a file that is there: it stays whole until the new
     // one is, and nothing half written is left beside it
+    #[test]
+    fn a_refused_server_names_the_game() {
+        assert_eq!(refused("refused no-box: this server needs 12 GB".into(), "Satisfactory"), "Satisfactory needs 12 GB");
+        assert_eq!(refused("refused not-made: a server by that name".into(), "Terraria"), "a server by that name");
+        assert_eq!(refused("could not reach the controller".into(), "Terraria"), "could not reach the controller");
+    }
+
     #[test]
     fn a_download_that_stops_leaves_the_file_it_was_to_replace() {
         let (g, f, src) = fake(1);
@@ -1766,7 +1906,7 @@ mod tests {
             let _ = g.change(&*src, id, json!({ "id": id, "do": what }), false);
             f.did.lock().unwrap().clone()
         };
-        for what in ["stop", "restart", "delete"] {
+        for what in ["stop", "restart", "delete", "resize"] {
             running(true);
             assert_eq!(did(what), ["game stop", "controller"], "{what}");
         }
@@ -1783,6 +1923,40 @@ mod tests {
     // stop: the server goes on until the person says to end it anyway. One
     // that saved ends at once, and one let go of never by a late answer
     #[test]
+    fn the_page_is_never_given_the_list_of_members() {
+        let (g, f, src) = fake(1_000);
+        let id = "00000000000000a1";
+        g.load(&src, "ann");
+        g.at(&*src, |st| st.list = Some(json!({ "games": [{ "id": id, "name": "craft", "game": "minecraft", "boxKey": hex::encode([2u8; 32]) }] }))).unwrap();
+        // m3 is on this server; m4 is a member who has nothing to do with it
+        f.signed.lock().unwrap().push([3; 32]);
+        let page = g.handle(src.clone(), &json!({ "do": "server", "id": id })).unwrap();
+        assert!(page.get("members").is_none());
+        assert_eq!(page["known"], json!([]));
+        assert!(!page.to_string().contains(&hex::encode([4u8; 32])) && !page.to_string().contains("m4"), "{page}");
+        for bad in ["", "m", "M4", &hex::encode([4u8; 32])] {
+            assert!(g.handle(src.clone(), &json!({ "do": "invite", "id": id, "who": bad })).is_err(), "{bad}");
+        }
+        g.handle(src.clone(), &json!({ "do": "invite", "id": id, "who": " m4 " })).unwrap();
+        assert!(f.signed.lock().unwrap().contains(&[4; 32]));
+    }
+
+    #[test]
+    fn a_new_server_takes_no_name_an_earlier_one_left_people_on() {
+        let (g, f, src) = fake(1_000);
+        let thing = |n: &str| commonty_accounts_guests::game_thing(&[1; 32], n);
+        let asked = |id: &str| {
+            let _ = g.handle(src.clone(), &json!({ "do": "create", "game": id, "settings": {} }));
+            f.asked_name.lock().unwrap().clone()
+        };
+        let game = "valheim";
+        assert_eq!(asked(game), "valheim");
+        f.listed.lock().unwrap().push(thing("valheim"));
+        f.granted.lock().unwrap().push(thing("valheim-2"));
+        assert_eq!(asked(game), "valheim-3", "no one invited before is on the new server");
+    }
+
+    #[test]
     fn a_server_ends_unasked_only_when_its_game_has_saved() {
         let (g, f, src) = fake(1_000);
         let id = "00000000000000a1";
@@ -1791,14 +1965,14 @@ mod tests {
         let act = |what: &str, anyway: bool| {
             run();
             f.did.lock().unwrap().clear();
-            let r = g.handle(src.clone(), &json!({ "do": what, "id": id, "anyway": anyway })).unwrap();
+            let r = g.handle(src.clone(), &json!({ "do": what, "id": id, "anyway": anyway, "cores": 2, "memoryMib": 6144, "diskGib": 40 })).unwrap();
             (r["unsaved"] == true, f.did.lock().unwrap().clone())
         };
         let hung_up = Err("connection lost".to_string());
         let silent = Err("its box did not answer".to_string());
         for no in [hung_up, silent, Ok(json!({ "status": { "status": "stopping" } })), Ok(Value::Null)] {
             *f.stops.lock().unwrap() = Some(no.clone());
-            for what in ["stop", "restart", "delete"] {
+            for what in ["stop", "restart", "delete", "resize"] {
                 assert_eq!(act(what, false), (true, vec!["game stop".to_string()]), "{what}: {no:?}");
                 assert_eq!(act(what, true), (false, vec!["controller".to_string()]), "{what} anyway: {no:?}");
             }
@@ -1824,9 +1998,17 @@ mod tests {
             assert_eq!((&r["unsaved"], &r["late"]), (&json!(true), &json!(true)), "{with}");
             assert!(!f.did.lock().unwrap().contains(&"controller".to_string()), "{with}");
         }
+        // a resize restarts it, and what stops from Settings is no different
+        let size = json!({ "do": "resize", "id": id, "cores": 2, "memoryMib": 4096, "diskGib": 20 });
+        *f.stops.lock().unwrap() = Some(Err("connection lost".to_string()));
+        run();
+        f.did.lock().unwrap().clear();
+        assert_eq!(g.handle(src.clone(), &size).unwrap()["unsaved"], true);
+        assert!(g.stop_all(&src, &[id.to_string()]).unwrap_err().contains("still running"));
+        assert!(!f.did.lock().unwrap().contains(&"controller".to_string()));
         for yes in [None, Some(Err("the server is asleep".to_string()))] {
             *f.stops.lock().unwrap() = yes.clone();
-            for what in ["stop", "restart", "delete"] {
+            for what in ["stop", "restart", "delete", "resize"] {
                 assert_eq!(act(what, false), (false, vec!["game stop".to_string(), "controller".to_string()]), "{what}: {yes:?}");
             }
         }
@@ -1843,16 +2025,16 @@ mod tests {
     fn a_member_is_added_to_the_owners_invite_list() {
         let (g, f, src) = fake(1_000);
         let id = "00000000000000a1";
-        let add = |who: [u8; 32]| g.invite(&*src, id, &hex::encode(who));
+        let add = |who: u8| g.invite(&*src, id, &format!("m{who}"));
         g.load(&src, "ann");
         g.at(&*src, |st| st.list = Some(json!({ "games": [{ "id": id, "name": "craft", "game": "minecraft" }] }))).unwrap();
-        add([3; 32]).unwrap();
-        add([4; 32]).unwrap();
-        add([4; 32]).unwrap();
+        add(3).unwrap();
+        add(4).unwrap();
+        add(4).unwrap();
         assert_eq!(*f.signed.lock().unwrap(), [[3; 32], [4; 32]]);
-        assert!(add([9; 32]).is_err(), "not a member");
-        assert!(add([1; 32]).is_err(), "the owner");
-        assert!(g.invite(&*src, "craft.bo", &hex::encode([3u8; 32])).is_err(), "not the owner's");
+        assert!(add(9).is_err(), "not a member");
+        assert!(add(1).is_err(), "the owner");
+        assert!(g.invite(&*src, "craft.bo", "m3").is_err(), "not the owner's");
         let set = |who: [u8; 32], on| g.manager(&*src, id, &hex::encode(who), on);
         set([3; 32], true).unwrap();
         assert_eq!((f.signed.lock().unwrap().clone(), f.managing.lock().unwrap().clone()), (vec![[4; 32]], vec![[3; 32]]));
@@ -1860,7 +2042,7 @@ mod tests {
         assert!(f.managing.lock().unwrap().is_empty() && f.signed.lock().unwrap().contains(&[3; 32]));
         assert!(set([1; 32], true).is_err(), "not on the list");
         f.unheld.store(true, std::sync::atomic::Ordering::SeqCst);
-        assert!(add([3; 32]).is_err());
+        assert!(add(3).is_err());
         assert_eq!(f.signed.lock().unwrap().len(), 2);
     }
 
@@ -1948,6 +2130,33 @@ mod tests {
 
     // what the app sends is what the box and its transport take: every ask
     // passed on (game::needs), the settings as the box reads them
+    #[test]
+    fn a_refusal_is_said_without_its_code() {
+        assert_eq!(said("403: not-changed: a disk only grows".into()), "a disk only grows");
+        assert_eq!(said("not signed in".into()), "not signed in");
+    }
+
+    // what Settings, Apps lists: the servers that run, until one is stopped
+    #[test]
+    fn the_servers_that_run_are_the_ones_listed() {
+        let (g, _, src) = fake(1_000);
+        g.load(&src, "ann");
+        let entry = |id: &str, running: bool, trashed: u64| json!({ "id": id, "name": id, "game": "minecraft", "running": running, "trashed": trashed });
+        g.at(&*src, |st| st.list = Some(json!({ "games": [entry("a1", true, 0), entry("b2", false, 0), entry("c3", true, 5)] }))).unwrap();
+        assert_eq!(g.running(&*src), [json!({ "id": "a1", "name": "a1" })]);
+        g.stopped(&*src, &entry("a1", false, 0));
+        assert!(g.running(&*src).is_empty());
+    }
+
+    #[test]
+    fn a_resize_is_asked_in_the_controllers_units() {
+        let a = json!({ "cores": 2, "memoryMib": 6144, "diskGib": 40 });
+        assert_eq!(resize_ask("x", &a).unwrap(), json!({ "id": "x", "do": "resize", "cpuMillis": 2000, "memory": 6144u64 << 20, "disk": 40u64 << 30 }));
+        for bad in [json!({}), json!({ "cores": 0, "memoryMib": 6144, "diskGib": 40 }), json!({ "cores": 2, "memoryMib": u64::MAX, "diskGib": 40 }), json!({ "cores": 2, "memoryMib": 6144, "diskGib": u64::MAX })] {
+            assert!(resize_ask("x", &bad).is_err(), "{bad}");
+        }
+    }
+
     #[test]
     fn asks_are_what_the_box_takes() {
         use commonty_accounts_guests::access::Action as A;

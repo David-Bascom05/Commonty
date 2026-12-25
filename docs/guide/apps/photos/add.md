@@ -1,0 +1,20 @@
+---
+title: Add photos
+description: Put pictures and videos from this device into Photos.
+---
+
+1. Open **Photos**.
+2. Click **Add photos**.
+3. Pick one or more files.
+
+A note says how many were added. They appear under the month each was taken.
+
+## If something goes wrong
+
+- A picture shows as a plain tile: the app has no small picture for that kind of file. It is still kept.
+- The list says it is not up to date: the app could not read it just now. It tries again by itself.
+
+## Related
+
+- [Back up a folder](backup.md), so you do not add by hand
+- [Import from Ente or Google Photos](import.md)

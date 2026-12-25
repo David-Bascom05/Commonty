@@ -213,6 +213,8 @@ pub struct Parts {
     // A pending lock denies new client work and closes IPC immediately.
     // Backend work already in flight may finish before releasing the state.
     pub locking: std::sync::atomic::AtomicUsize,
+    // shared changes made whose copy this device did not keep (`shared_unkept`)
+    pub(crate) unkept: std::sync::atomic::AtomicU64,
     // writes this device had no room for (`refused_for_room`)
     no_room: std::sync::atomic::AtomicU64,
     /// the window in front (desktop: focused); behind others, nothing reads
@@ -484,6 +486,7 @@ impl Device {
             set_up_seen: std::sync::atomic::AtomicBool::new(false),
             online: Default::default(),
             locking: Default::default(),
+            unkept: Default::default(),
             no_room: Default::default(),
             in_front: std::sync::atomic::AtomicBool::new(true),
             seen_session: seen.clone(),
@@ -614,6 +617,7 @@ impl Device {
             unread_saves_unknown: files.unread.is_none(),
             unread_saves: files.unread.flatten().map(|(count, oldest)| commonty_app_core::commands::UnreadSaves { count, oldest }),
             crash_waiting,
+            files_folder: serde_json::Value::Null,
         }
     }
 
@@ -1961,8 +1965,8 @@ impl Device {
             Ok(c.list()
                 .into_iter()
                 // the inbox's, Projects' and Music's own files show there, the app's own
-                // settings nowhere
-                .filter(|l| !commonty_app_core::apps::hidden_from_files(&l.name))
+                // settings nowhere. By path: a copy two devices left is its file's
+                .filter(|l| !commonty_app_core::apps::hidden_from_files(&l.path))
                 .map(|l| Thing {
                     namespace: None,
                     name: l.name,
@@ -2514,6 +2518,31 @@ pub(crate) mod tests {
     // What another device added, changed or deleted, in the app's folder or in
     // its hidden one: the app is told by its own name, and so is the window
     // of the first
+    // the test device is unix's (testing.rs)
+    #[cfg(unix)]
+    // Settings, Apps: what a service runs is listed by its app, and stopped there
+    #[test]
+    fn what_an_app_runs_is_listed_and_stopped_there() {
+        struct Runs(std::sync::Mutex<Vec<String>>);
+        impl crate::hooks::Service for Runs {
+            fn forget(&self, _: &Device, _: u64) {}
+            fn running(&self, _: &Device) -> Vec<serde_json::Value> {
+                self.0.lock().unwrap().iter().map(|id| serde_json::json!({ "id": id, "name": "craft" })).collect()
+            }
+            fn stop(&self, _: &Device, ids: &[String]) -> Result<(), String> {
+                self.0.lock().unwrap().retain(|id| !ids.contains(id));
+                Ok(())
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let d = device(dir.path());
+        crate::hooks::register("runs", Box::leak(Box::new(Runs(std::sync::Mutex::new(vec!["a1".into()])))));
+        assert_eq!(crate::hooks::running(&d)["runs"], serde_json::json!([{ "id": "a1", "name": "craft" }]));
+        crate::hooks::stop_running(&d, "runs", &["a1".into()]).unwrap();
+        assert!(!crate::hooks::running(&d).contains_key("runs"));
+        assert!(crate::hooks::stop_running(&d, "nothing", &[]).is_err());
+    }
+
     // the test device is unix's (testing.rs)
     #[cfg(unix)]
     #[test]
@@ -3951,7 +3980,8 @@ pub(crate) mod tests {
             let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
             while d.read_copy().unwrap().keeps_due().due() > 0 {
                 assert!(std::time::Instant::now() < until, "no pass ended");
-                crate::testing::until_whole(d);
+                // after the unlock no box is there, so no sync is whole
+                d.sync_whole().unwrap();
                 std::thread::sleep(std::time::Duration::from_millis(20));
             }
         };

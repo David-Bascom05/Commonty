@@ -1490,6 +1490,7 @@ dependencies = [
  "commonty-app-computers",
  "commonty-app-core",
  "commonty-app-device",
+ "commonty-app-files",
  "commonty-app-games",
  "commonty-app-git",
  "commonty-app-keystore",
@@ -1667,6 +1668,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "commonty-app-files"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "commonty-app-core",
+ "commonty-app-device",
+ "commonty-storage",
+ "fuser",
+ "libc",
+ "serde_json",
+ "tempfile",
+ "zeroize",
+]
+
+[[package]]
 name = "commonty-app-games"
 version = "0.1.0"
 dependencies = [
@@ -1694,6 +1710,7 @@ dependencies = [
  "tokio",
  "ureq",
  "zeroize",
+ "zip",
 ]
 
 [[package]]
@@ -4500,6 +4517,21 @@ dependencies = [
  "io-lifetimes 2.0.4",
  "rustix",
  "windows-sys 0.101.0",
+]
+
+[[package]]
+name = "fuser"
+version = "0.23.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "312abb68756e6f68014cc95c1399eb559fc3d737b86aa42932b816d08a47c7a8"
+dependencies = [
+ "bitflags 2.13.2",
+ "libc",
+ "log",
+ "nix 0.32.0",
+ "parking_lot 0.12.5",
+ "smallvec",
+ "zerocopy",
 ]
 
 [[package]]
@@ -8186,6 +8218,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "nix"
+version = "0.32.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "77730ed34f01f4990cb2ea67fec715ecebc6fab9a6396cf83c5529b13f581bdc"
+dependencies = [
+ "bitflags 2.13.2",
+ "cfg-if",
+ "cfg_aliases",
+ "libc",
+ "memoffset",
+]
+
+[[package]]
 name = "nom"
 version = "7.1.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8928,7 +8973,7 @@ checksum = "9cf20a545b305cf1da722b236b5155c9bb35f1d5ceb28c048bd96ca842f41b5b"
 dependencies = [
  "android_system_properties",
  "log",
- "nix",
+ "nix 0.31.4",
  "objc2",
  "objc2-foundation",
  "objc2-ui-kit",
@@ -14004,7 +14049,7 @@ dependencies = [
  "indexmap 2.14.2",
  "libc",
  "memchr",
- "nix",
+ "nix 0.31.4",
  "typed-path",
  "windows-sys 0.61.2",
  "zeroize",

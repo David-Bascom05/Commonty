@@ -203,6 +203,7 @@ crate::control: pub struct Control :: pub fleet: String
 crate::control: pub struct Control :: pub key: String
 crate::crash: #[cfg(any(target_os = "android", test))] pub fn java_report(v: &Value) -> Option<Report>
 crate::crash: impl Out
+crate::crash: pub fn about() -> (String, String, String)
 crate::crash: pub fn command(device: &Device, action: &Value) -> Result<Value, String>
 crate::crash: pub fn panic_report(payload: &(dyn std::any::Any + Send), at: Option<(&str, u32, u32)>, frames: Vec<String>) -> Report
 crate::crash: pub fn send(url: &str, r: &Report) -> Result<(), String>
@@ -408,9 +409,11 @@ crate::hooks: pub fn on_unclean(f: Unclean)
 crate::hooks: pub fn records_changed(device: &Device)
 crate::hooks: pub fn register<S: Service>(name: &'static str, service: &'static S)
 crate::hooks: pub fn revoked(device: &Device)
+crate::hooks: pub fn running(device: &Device) -> serde_json::Map<String, serde_json::Value>
 crate::hooks: pub fn services() -> Vec<(&'static str, &'static dyn Service)>
 crate::hooks: pub fn shared_changed(device: &Device, ns: &Namespace) -> Result<(), String>
 crate::hooks: pub fn stop()
+crate::hooks: pub fn stop_running(device: &Device, name: &str, ids: &[String]) -> Result<(), String>
 crate::hooks: pub fn stopping() -> bool
 crate::hooks: pub fn synced(device: &Device, changed: &std::collections::BTreeSet<&'static str>)
 crate::hooks: pub fn take_staged(device: &Device)
@@ -427,7 +430,9 @@ crate::hooks: pub trait Service: Sync + Send :: fn held(&self, _device: &Device)
 crate::hooks: pub trait Service: Sync + Send :: fn keep_keys(&self, _sitting: &Sitting, _client: &Client)
 crate::hooks: pub trait Service: Sync + Send :: fn records_changed(&self, _device: &Device)
 crate::hooks: pub trait Service: Sync + Send :: fn revoked(&self)
+crate::hooks: pub trait Service: Sync + Send :: fn running(&self, _device: &Device) -> Vec<serde_json::Value>
 crate::hooks: pub trait Service: Sync + Send :: fn shared_changed(&self, _device: &Device, _ns: &Namespace) -> Option<Result<(), String>>
+crate::hooks: pub trait Service: Sync + Send :: fn stop(&self, _device: &Device, _ids: &[String]) -> Result<(), String>
 crate::hooks: pub trait Service: Sync + Send :: fn synced(&self, _device: &Device, _services: &std::collections::BTreeSet<&'static str>)
 crate::hooks: pub trait Service: Sync + Send :: fn take_staged(&self, _device: &Device)
 crate::hooks: pub trait Service: Sync + Send :: fn update_ready(&self) -> Option<String>
@@ -641,6 +646,8 @@ crate::saves: impl Saves :: pub fn remove(&self, name: &str, upto: Stamp) -> Res
 crate::saves: impl Saves :: pub fn save(&self, name: &str, bytes: &[u8], on: Option<Stamp>) -> Result<Stamp, NotSaved>
 crate::saves: impl Saves :: pub fn save_now(&self, name: &str, bytes: &[u8], on: Option<Stamp>) -> Result<Stamp, NotSaved>
 crate::saves: impl Saves :: pub fn waiting(&self) -> Vec<Waiting>
+crate::saves: impl Stamp
+crate::saves: impl Stamp :: pub fn waits(&self) -> bool
 crate::saves: impl std::fmt::Display for NotSaved
 crate::saves: impl std::fmt::Display for Stamp
 crate::saves: impl std::str::FromStr for Stamp
@@ -671,6 +678,7 @@ crate::shared: impl Device :: pub fn shared_maintenance(&self) -> Result<(), Str
 crate::shared: impl Device :: pub fn shared_namespaces(&self, record: &str, service: commonty_accounts_core::access::Service) -> Result<Vec<Namespace>, String>
 crate::shared: impl Device :: pub fn shared_save_file(&self, record:&str, name:&str, bytes:&[u8]) -> Result<(), String>
 crate::shared: impl Device :: pub fn shared_things(&self, record: &str) -> Result<Vec<commonty_app_core::commands::Thing>, String>
+crate::shared: impl Device :: pub fn shared_unkept(&self) -> u64
 crate::shared: impl Device :: pub fn shared_view(&self, name: &str, thing: Option<&str>) -> Result<commonty_app_core::commands::View, String>
 crate::shared: impl Device :: pub fn with_shared<T>(&self, namespace: Namespace, writing: bool, run: impl FnOnce(&mut Content<'_>) -> Result<T, String>) -> Result<T, String>
 crate::shared: impl Device :: pub fn with_shared_client<T>(&self, namespace: Namespace, writing: bool, run: impl FnOnce(&mut Content<'_>, &mut commonty_storage::Client, &Arc<dyn DeviceKey>) -> Result<T, String>) -> Result<T, String>

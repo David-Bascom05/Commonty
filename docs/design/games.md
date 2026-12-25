@@ -62,6 +62,12 @@ opened on any router.
   invited to it, and the people the owner shares it with through an
   organisation's grants. The network refuses everyone else; nobody else
   on Commonty sees that it exists.
+- A member is invited by their exact username, typed, or with one tap if
+  they are on another server of the owner's: no screen lists the members
+  (test: `the_page_is_never_given_the_list_of_members`).
+- A new server starts with its owner alone: it takes no name that still has people
+  in the records (test:
+  `a_new_server_takes_no_name_an_earlier_one_left_people_on`).
 - An organisation's servers use the organisation's grants (decided
   2026-12-19, David): Read on the ladder (accounts.md, Access) is a place
   to join, as an invited member's; Manage is a manager's place: settings,
@@ -203,6 +209,9 @@ Decided 2026-12-08 (David).
   sign-in) are never made up and start empty. All of them show as
   passwords, to the owner only. Settings change from the server page; a running
   server restarts for them, its world kept.
+- The owner changes a server's size there too: cores, memory and disk. The
+  disk only grows, and a running server restarts at the new size. The
+  choices start at what the game needs.
 - The catalogue is bundled in the app, so the library never waits on the
   network (The Games screen). A new catalogue arrives with an app update.
   Covers are not bundled (decided 2026-12-19, David): the app fetches them
@@ -237,7 +246,14 @@ its config like any other setting.
   on the Worlds section; any kept world starts a new server, or replaces a
   server's current one.
 - Download a world, or upload one (a world from another host), on the same
-  section.
+  section. The owner picks a zip of at most 2 GB (what a box takes back);
+  the app lays the world's files where the server reads them, keeps it as a
+  version once the server has it, and puts it on as a roll back does, so
+  the world it replaces stays. Only games whose world it can place for sure
+  take one: Minecraft Java (the folder with `level.dat`, and Paper's
+  `_nether` and `_the_end` beside it), Valheim and Terraria (the files named
+  as the server's world; a world of another name is refused, saying which
+  setting to change). A name that climbs out refuses the whole zip.
 - Worlds show on the server page, not in Files.
 - A server's VM can be rebuilt or moved to another box at any time: its
   world comes from storage.
@@ -288,21 +304,30 @@ fast it ran. The look is kept, in the app (a Games tile on Home), and it
 stays instant.
 
 - The library: a grid of covers with the game's name under each, a search
-  that filters as you type, and a Wine tag where it applies. Until its cover
-  arrives, and for a game Steam has none for, a game is its name on a tile
-  coloured from the app's palette by its id: never a blank grid.
-- Covers come from Steam on demand: the game's own store id's 600x900
-  library art from `cdn.cloudflare.steamstatic.com`, fetched by the app
-  itself, never the page (the page's CSP names no outside host), and kept
-  on the device within Keep recently viewed (Settings, 200 MB unless
-  changed), the budget Photos, Movies, the map and Git share, least
-  recently used first. A cover fades in over its tile when it arrives; one
-  kept on the device shows at once. The ribbon's cover is the same.
-- Opening a game opens the ribbon over the dimmed library: a 460 px ribbon
-  the full width of the window, the 450 px rounded cover standing proud of
-  it on the left, the name, a description capped at three lines, the
-  settings scrolling inside the ribbon with a fade at the bottom, and Start
-  at the far right. Escape or the veil closes it.
+  that filters as you type, and a Wine tag where it applies. No game is a
+  bare colour.
+- Steam's covers: the game's own store id's 600x900 library art from
+  `cdn.cloudflare.steamstatic.com`, fetched by the app itself, never the
+  page (the page's CSP names no outside host), and kept on the device within
+  Keep recently viewed (Settings, 200 MB unless changed), the budget Photos,
+  Movies, the map and Git share, least recently used first. While Home is up
+  and Games is on, all of them are asked for ahead, 6 to 9 MB the first
+  time, so Games opens with its covers there.
+- They are not shipped with the app: the art is the publishers', and the
+  Steam Subscriber Agreement (2.G) forbids distributing Steam's content
+  without Valve's written consent. For the games Steam has no cover for
+  the app ships our own drawings (`screens/games/art/`), of no game's logo,
+  character or texture.
+- A server no box has room for is refused in numbers, by the controller: what
+  it needs, the most a box that may run it has free, and whether something
+  running there holds it. The card keeps the words by its button.
+- Opening a game opens a card over the library (decided 2026-12-25, David:
+  a popup, with the library behind it blurred and still recognisable): the
+  cover on the left, the name, a description capped at three lines, the
+  settings scrolling inside with a fade that is gone at the end, and Start
+  on the right. Escape or the veil closes it. The blur is on each thing on
+  screen: WebKitGTK without compositing draws nothing for a filter over the
+  whole library.
 - My servers: a row above the library, each server's cover, name and state
   (running, starting, stopped, failed), and the servers one is invited to.
 - A server's page: its address and how to join, state and Start/Stop, then
@@ -314,7 +339,7 @@ stays instant.
   already there, the servers list is drawn from the device's last copy and
   refreshed behind it, and nothing on the screen waits on the network. Failing targets in the app's
   walk: the library's first paint under 100 ms, a search keystroke filtering
-  the grid within one frame (16 ms), a game's ribbon open under 50 ms, a
+  the grid within one frame (16 ms), a game's card open under 50 ms, a
   server's page from My servers under 100 ms.
 
 ## Mods
@@ -342,7 +367,9 @@ Decided 2026-12-08 (David).
 
 Decided 2026-12-08 (David).
 
-- A live console: the game's output as it comes, and a line to type
+- A live console: the game's output as it comes, as a terminal (mono, newest
+  at the bottom, selectable, Copy all, Up and Down for what was typed, and
+  what it waits for when there is nothing), and a line to type
   commands into the game. Owner and those with Manage only (an
   organisation's Manage included).
 - RCON is spoken by the runner inside the VM, to the game on its own
@@ -637,8 +664,8 @@ Not yet:
 - The warning to players before a server stops for a chip-in taken back,
   and an invite list carried with a chip-in held to the request's size
   (about 200 accounts).
-- Uploading a world from another host, a custom server from an egg or a
+- A custom server from an egg or a
   Dockerfile, mods larger than a request line (8 MiB on `game.sock`, so 6
   MB a file from the app), dropped or linked mod files, the players'
-  modpack code, resizing from the page, scheduled restarts, logs kept in
+  modpack code, scheduled restarts, logs kept in
   storage, and everything else.
