@@ -322,7 +322,8 @@ links         Git links, page links, attachments (Integrations)
   phone the first three, New issue and a Teams menu are a bar at the top.
 - A team's issues have tabs: all, active (planned and not closed), backlog
   and this cycle, each keeping its own layout and filter.
-- Views: list (grouped, sorted, with sub-issues folded under their parent),
+- Views: list (grouped, a group
+  with nothing in it left out, sorted, with sub-issues folded under their parent),
   board (columns by status, assignee, priority, label, project, cycle or a
   select field; swimlanes by another; WIP limits per column, shown when
   crossed, never enforced), calendar (by due date), and with the extras on,

@@ -632,11 +632,10 @@ function drawRows(ans, triage) {
   const list = el("div", { className: ["pj-list", ...(shape().hide ?? []).map((h) => `no-${h}`)].join(" "), role: "grid", ariaLabel: "Issues", ariaMultiselectable: "true" });
   shownRows = [];
   const frag = document.createDocumentFragment();
-  const m = meta(place.team);
   for (const g of ans.groups) {
     if (!g.rows.length && g.key === "") continue;
-    // Triage has its own page: its empty column is not a group of the list
-    if (!g.rows.length && !triage && m?.statuses.find((x) => x.id === g.key)?.kind === "triage") continue;
+    // a group nothing is in has no heading: what it stands for is a column on the board
+    if (!g.rows.length && shape().group !== "none") continue;
     if (shape().group !== "none") {
       frag.append(el("div", { className: `pj-group${g.over ? " over" : ""}`, role: "rowgroup" },
         el("span", { className: "name", text: g.name || "Issues" }), el("span", { className: "n", text: String(g.count) }),
@@ -651,6 +650,7 @@ function drawRows(ans, triage) {
     }
   }
   if (!shownRows.length) frag.append(el("div", { className: "pj-none", text: triage ? "Nothing to triage" : place.scope === "deleted" ? "No deleted issues" : "No issues here" }));
+  if (!shownRows.length && !triage && place.scope !== "deleted") frag.append(addLine("New issue", () => createIssue()));
   list.append(frag);
   cursor = Math.min(cursor, Math.max(0, shownRows.length - 1));
   queueMicrotask(() => markCursor(false));
