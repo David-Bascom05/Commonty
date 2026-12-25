@@ -1,0 +1,151 @@
+/* The text editor of every app (editor.js): its lines, what stands beside them and
+   the "/" menu. Whoever uses it puts `editor` on the element around it */
+.editor [contenteditable][data-placeholder]:empty::before { content: attr(data-placeholder); color: var(--ink-5, var(--ink-4)); pointer-events: none; }
+/* what a line can take is said in the one being written in, not in every empty one */
+.editor .txt[data-placeholder]:not(:focus)::before { content: none; }
+/* the hint is for the empty line the cursor is in, and for a page with nothing in it */
+.editor .blk:not(:only-child) .txt:empty:not(:focus)::before { content: none; }
+.editor .blocks { display: flex; flex-direction: column; }
+.editor .blk { position: relative; display: flex; gap: 8px; align-items: baseline; padding: 2px 0; }
+.editor .blk .txt { flex: 1; min-width: 0; outline: 0; font-size: 16px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink); }
+.editor .blk .txt.h1 { font-size: 30px; font-weight: 700; line-height: 1.25; margin-top: 18px; }
+.editor .blk .txt.h2 { font-size: 24px; font-weight: 700; line-height: 1.3; margin-top: 14px; }
+.editor .blk .txt.h3 { font-size: 19px; font-weight: 700; line-height: 1.35; margin-top: 10px; }
+.editor .blk.quote .txt { border-left: 3px solid var(--navy); padding-left: 14px; color: var(--ink-2); }
+.editor .blk.code .txt { font: 14px/1.5 var(--mono, monospace); background: var(--panel); border-radius: var(--r-sm); padding: 10px 12px; }
+.editor .blk .txt :not(pre) > code { padding: 1px 4px; border-radius: 4px; background: var(--panel); font: .9em var(--mono, monospace); }
+.editor .blk .txt a { color: var(--green); text-decoration: underline; cursor: pointer; }
+.editor .blk .txt [class*="bg-"] { border-radius: 3px; }
+.editor-bar c-button button { white-space: nowrap; }
+.editor-link { width: min(320px, calc(100vw - 32px)); }
+.editor-link form { display: flex; flex-direction: column; gap: var(--s3); }
+.editor-link .go { display: flex; align-items: center; justify-content: flex-end; gap: var(--s3); }
+.editor .blk .mark { width: 22px; flex-shrink: 0; text-align: center; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.editor .blk .tick { margin: 0 4px; align-self: center; }
+.editor .blk.todo:has(.tick input:checked) .txt { color: var(--ink-4); text-decoration: line-through; }
+.editor .blk[hidden] { display: none; }
+.editor .blocks { --step: 26px; }
+.editor .plines { position: relative; }
+.editor .pgrip { position: absolute; left: -32px; top: 0; opacity: 0; touch-action: none; cursor: grab; }
+.editor .pgrip.on,
+.editor .pgrip:focus-within { opacity: 1; }
+@media (max-width: 720px) { .editor .blocks { margin-right: 20px; } .editor .pgrip { left: auto; right: -14px; } }
+.editor .pdrop { position: absolute; left: 0; right: 0; height: 3px; border-radius: 2px; background: var(--accent); pointer-events: none; }
+.editor .blk.moved { opacity: .45; }
+.editor .blk.in1 { margin-left: var(--step); }
+.editor .blk.in2 { margin-left: calc(2 * var(--step)); }
+.editor .blk.in3 { margin-left: calc(3 * var(--step)); }
+.editor .blk.in4 { margin-left: calc(4 * var(--step)); }
+.editor .blk.in5 { margin-left: calc(5 * var(--step)); }
+.editor .blk.in6 { margin-left: calc(6 * var(--step)); }
+.editor .blk.in7 { margin-left: calc(7 * var(--step)); }
+.editor .blk.in8 { margin-left: calc(8 * var(--step)); }
+@media (max-width: 720px) { .editor .blocks { --step: 16px; } }
+.editor .blk .fold { align-self: flex-start; margin: -3px -4px 0 0; }
+.editor .blk.shut .fold svg { transform: rotate(-90deg); }
+.editor .blk.callout { align-items: flex-start; margin: 4px 0; padding: 10px 8px 10px 12px; border-radius: var(--r-sm); }
+.editor .callout .picon-wrap { margin: 0; z-index: auto; }
+.editor .callout .picon-wrap:has(.icopick) { z-index: 3; }
+.editor .callout .picon { height: 28px; padding: 0 4px; border-radius: var(--r-sm); font-size: var(--t-lg); }
+.editor .callout > c-iconbutton,
+.editor .ptoccard > c-iconbutton { opacity: 0; }
+.editor .callout:hover > c-iconbutton,
+.editor .callout:focus-within > c-iconbutton,
+.editor .ptoccard:hover > c-iconbutton,
+.editor .ptoccard:focus-within > c-iconbutton { opacity: 1; }
+@media (pointer: coarse) { .editor :is(.callout, .ptoccard) > c-iconbutton { opacity: 1; } }
+.editor .ptoccard { align-items: flex-start; }
+.editor .ptoc { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; }
+.editor .ptoc button { max-width: 100%; min-height: 30px; padding: 2px 6px; border: 0; border-radius: var(--r-sm); background: none; font: var(--t-sm) var(--sans); color: var(--ink-3); text-align: left; text-decoration: underline; text-underline-offset: 3px; overflow-wrap: anywhere; cursor: pointer; }
+.editor .ptoc button:hover { background: var(--panel); color: var(--ink); }
+.editor .ptoc .d1 { margin-left: 20px; }
+.editor .ptoc .d2 { margin-left: 40px; }
+@media (pointer: coarse) { .editor .ptoc button { min-height: 44px; } }
+/* a plain table: as wide as its cells need, scrolled in itself */
+.editor .blk.tablecard { padding: 8px 0; }
+.editor .ptable { position: relative; flex: 1; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr) 24px; gap: 4px; }
+.editor .ptscroll { overflow-x: auto; }
+.editor .ptable table { width: 100%; border-collapse: collapse; }
+.editor .ptable td,
+.editor .ptable th { min-width: 120px; padding: 6px 10px; border: 1px solid var(--edge); text-align: left; vertical-align: top; font-weight: inherit; cursor: text; }
+.editor .ptable th { background: var(--panel); }
+.editor .ptable th .txt { font-weight: 700; }
+.editor .ptable td:focus-within,
+.editor .ptable th:focus-within { outline: 2px solid var(--green); outline-offset: -2px; }
+.editor .ptable .txt { min-height: 1.6em; }
+/* on the table's edges: a handle for the row and one for the column, and what adds one */
+.editor .ptgrip { position: absolute; z-index: 1; transform: translate(-50%, -50%); touch-action: none; cursor: grab; }
+.editor .ptgrip.row { left: 0; }
+.editor .ptgrip.col { top: 0; }
+.editor .ptgrip button { width: 16px; height: 28px; }
+.editor .ptgrip.col button { width: 28px; height: 16px; }
+.editor .ptgrip .icon { width: 14px; height: 14px; }
+.editor .ptgrip.col .icon { transform: rotate(90deg); }
+.editor .ptgrip[hidden],
+.editor .ptable:not(.on) .ptgrip:not(:focus-within):not(:has([aria-expanded="true"])) { display: none; }
+.editor .ptdrop { position: absolute; border-radius: 2px; background: var(--accent); pointer-events: none; }
+.editor .ptdrop.row { left: 0; right: 28px; top: var(--at); height: 3px; }
+.editor .ptdrop.col { top: 0; bottom: 28px; left: var(--at); width: 3px; }
+.editor .ptplus { opacity: 0; }
+.editor .ptplus button { width: 100%; height: 100%; min-height: 24px; background: var(--panel); }
+.editor .ptable:hover .ptplus,
+.editor .ptable:focus-within .ptplus { opacity: 1; }
+@media (pointer: coarse) {
+  .editor .ptable { grid-template-columns: minmax(0, 1fr) 36px; }
+  .editor .ptplus { opacity: 1; }
+  .editor .ptplus.row button { min-height: 44px; }
+  .editor .ptgrip button::after { content: ""; position: absolute; inset: -12px; }
+}
+.editor .blk.cardwords { flex-direction: column; align-items: stretch; gap: 0; }
+.editor hr.divider { border: 0; border-top: 1px solid var(--edge); margin: 12px 0; width: 100%; }
+.editor .tail { height: 120px; margin-top: 8px; border: 0; background: none; cursor: text; width: 100%; }
+.editor .slash { position: absolute; z-index: 5; left: 0; top: 100%; width: min(320px, 100%); max-height: min(360px, 45vh); overflow-y: auto; padding: 6px; background: var(--paper); border: 1px solid var(--edge); border-radius: var(--r); box-shadow: 0 10px 28px rgba(22, 48, 79, .16); }
+.editor .slash.over { top: auto; bottom: 100%; }
+.editor .slash .group { display: block; padding: 8px 10px 4px; font: 700 var(--t-xs) var(--sans); color: var(--ink-3); }
+.editor .slash button { display: flex; align-items: center; gap: 10px; width: 100%; padding: 7px 10px; border: 0; border-radius: var(--r-sm); background: none; font: 14px var(--sans); color: var(--ink); text-align: left; cursor: pointer; }
+.editor .slash button[aria-selected="true"],
+.editor .slash button:hover { background: var(--panel); }
+.editor .slash button > span:first-child { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.editor .slash button > .icon { order: -1; margin: 0 3px; color: var(--ink-3); }
+.editor .slash i { order: -1; flex: none; width: 22px; height: 20px; display: grid; place-items: center; border-radius: var(--r-sm); font: 700 13px var(--sans); }
+.editor .slash i:not([class^="t-"]) { color: var(--ink-3); }
+.editor .slash i::before { content: attr(data-sign); }
+@media (pointer: coarse) { .editor .slash button { min-height: 44px; } }
+.editor .slash kbd { font: 12px var(--mono, monospace); color: var(--ink-4); }
+.editor .plink { color: var(--navy); cursor: pointer; border-bottom: 1px solid var(--edge); text-decoration: none; }
+.editor .plink::before { content: attr(data-now); }
+.editor .plink > span { font-size: 0; }
+.editor .plink.gone { color: var(--ink-4); cursor: default; text-decoration: line-through; }
+/* one of the person's own emoji: the name is its text, the picture what is seen */
+.pemo::before { content: attr(data-now); color: var(--ink-3); }
+.pemo > span { font-size: 0; }
+.pemo.seen { display: inline-block; width: 1.35em; height: 1.35em; vertical-align: -.3em; background: center / contain no-repeat; }
+.pemo.seen::before { content: ""; }
+/* ---- a text kept as Markdown (text.js), and as it reads ---- */
+.etext { min-width: 0; cursor: text; }
+.etext .txt { cursor: text; }
+/* what there is to write says so before it is pressed */
+.etext.bare .blk .txt:empty:not(:focus)::before { content: attr(data-placeholder); }
+.etext .tail { height: 24px; margin: 0; }
+.etext.small { position: relative; padding: var(--s2) var(--s3); border: 1px solid var(--edge); border-radius: var(--r-sm); background: var(--paper); }
+.etext.small:focus-within { border-color: var(--green); }
+.etext.small .blocks { margin-right: 0; }
+.etext.small .pgrip { display: none; }
+.etext.small .blk .txt { font-size: var(--t); line-height: 1.5; }
+.etext.small .blk .txt.h1 { font-size: var(--t-lg); margin-top: 4px; }
+.etext.small .blk .txt.h2 { font-size: var(--t-md); margin-top: 4px; }
+.etext.small .blk .txt.h3 { font-size: var(--t); margin-top: 4px; }
+.etext.small .slash { max-height: min(280px, 45vh); }
+@media (pointer: coarse) { .etext.small .blk .txt { font-size: 16px; } } /* (under that a phone zooms in on what is typed in) */
+.editor .imagecard > c-iconbutton { opacity: 0; }
+.editor .imagecard:hover > c-iconbutton,
+.editor .imagecard:focus-within > c-iconbutton { opacity: 1; }
+@media (pointer: coarse) { .editor .imagecard > c-iconbutton { opacity: 1; } }
+.epic { display: inline-flex; min-width: 0; max-width: 100%; }
+.epic img { max-width: 100%; max-height: 420px; border-radius: var(--r-sm); object-fit: contain; }
+.epic .ealt { display: inline-flex; align-items: center; gap: var(--s2); min-width: 0; padding: 6px 10px; border-radius: var(--r-sm); background: var(--panel); color: var(--ink-3); font: var(--t-sm) var(--sans); overflow-wrap: anywhere; }
+.eview { min-width: 0; gap: var(--s2); }
+.eview > ul { list-style: disc; }
+.eview blockquote > * { margin: 0; }
+.eview li.task li.task { margin-left: 0; }
+.eview li.task input:enabled { cursor: pointer; }

@@ -4,7 +4,7 @@
 // never the edit), or that one of them can never be taken (that one is set aside
 // with its text). A lock empties all of it
 "use strict";
-import { change } from "./take.js";
+import { change } from "../../shared/editor/take.js";
 
 const EVERY = 3000;
 const MOST = 500;

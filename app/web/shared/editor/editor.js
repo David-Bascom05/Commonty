@@ -1,0 +1,871 @@
+// The text editor of every app (docs/design/app.md, The editor): lines, each one
+// short run of text in an editable element of its own, with the "/" menu, Markdown
+// as it is typed, marks and the bar over chosen words, lists, checkboxes, tables and
+// lines inside lines. It keeps the lines it was given up to date and tells its host
+// every change as an edit; what is kept, and where, is the host's. For a text kept
+// as Markdown, text.js is the host
+"use strict";
+
+import { el, icon } from "../../kit/dom.js";
+import "../kit/tick.js";
+import { emojiFor, iconButton, ownFor, pickEmoji } from "../emoji/picker.js";
+import { ownImage } from "../emoji/own.js";
+import { COLOURS, KINDS, LINES, TURNS, commandAsked, emojiAsked, found, inCell, shortcut } from "./kinds.js";
+import { around, carried, cut, marked, runsOf, toTell, turned, typed, under } from "./marks.js";
+import { moved, parted } from "./take.js";
+import { lines, place, sheet, step as cellStep, tableEl, tooMuch } from "./table.js";
+import { handle } from "./handle.js";
+import { behind, beside, depths, folded, moved as placed, numbers, over, shifted } from "./nest.js";
+
+// Kinds without a text of their own. One has words all the same where another
+// device wrote in the line it was made of: they stand under it, and are typed
+// on there
+export const CARDS = ["divider", "image", "photo", "file", "page", "table", "toc"];
+const MARK_TAGS = { bold: "b", italic: "i", underline: "u", strike: "s", code: "code" };
+const MARK_KEYS = { b: "bold", i: "italic", u: "underline", e: "code" };
+
+// a text as it was typed
+export function plain(t) { return t.textContent.replace(/\u200b/g, ""); }
+// where the selection is in a block's text, in UTF-16 units
+export function selection(text) {
+  const sel = getSelection();
+  if (!sel.rangeCount || !text.contains(sel.anchorNode) || !text.contains(sel.focusNode)) return null;
+  const r = sel.getRangeAt(0);
+  const upTo = (node, off) => { const x = document.createRange(); x.selectNodeContents(text); x.setEnd(node, off); return x.toString().length; };
+  return { start: upTo(r.startContainer, r.startOffset), end: upTo(r.endContainer, r.endOffset) };
+}
+
+export function select(t, where) {
+  // beside a link to a page or an emoji, never in it: nothing can be typed there
+  const beside = (x, left) => { const a = x.parentElement.closest(".plink, .pemo"); return a ? [a.parentNode, [...a.parentNode.childNodes].indexOf(a) + (left ? 1 : 0)] : [x, left]; };
+  const find = (n) => { const w = document.createTreeWalker(t, NodeFilter.SHOW_TEXT); let left = n; for (let x = w.nextNode(); x; x = w.nextNode()) { if (left <= x.length) return beside(x, left); left -= x.length; } return [t, t.childNodes.length]; };
+  const r = document.createRange();
+  r.setStart(...find(where.start));
+  r.setEnd(...find(where.end));
+  const s = getSelection();
+  s.removeAllRanges();
+  s.addRange(r);
+}
+
+function caret(text) {
+  const sel = getSelection();
+  if (!sel.rangeCount || !text.contains(sel.anchorNode)) return text.textContent.length;
+  const r = sel.getRangeAt(0).cloneRange();
+  r.selectNodeContents(text);
+  r.setEnd(sel.anchorNode, sel.anchorOffset);
+  return r.toString().length;
+}
+
+const caretOnFirstLine = (t) => caret(t) <= (t.textContent.indexOf("\n") < 0 ? t.textContent.length : t.textContent.indexOf("\n"));
+const caretOnLastLine = (t) => caret(t) > t.textContent.lastIndexOf("\n");
+
+// `paint` puts `now` where `was` stood; the cursor keeps its place in the text
+// `to`: where the app found the cursor again
+export function repaint(text, was, now, paint, to) {
+  const at = text.contains(document.activeElement) ? selection(text) : null;
+  paint();
+  if (at) select(text, to ?? moved(at, was, now));
+}
+
+// the pictures of emoji that were read, by the name their host keeps them under
+const drawnEmoji = new Map(), readingEmoji = new Set();
+// (a read that ends behind the lock keeps nothing)
+let locks = 0;
+window.addEventListener("commonty-locked", () => { locks++; drawnEmoji.clear(); readingEmoji.clear(); bar.shut(); });
+
+// The bar over chosen words is one for the window: it asks the editor the cursor is in
+const editors = new WeakMap();
+const inUse = () => editors.get(document.activeElement?.closest(".blocks"));
+let shownBar = null;
+const bar = {
+  // (its parts of the kit are not read before a text is drawn)
+  ready: () => (shownBar ??= import("./bar.js").then((m) => m.markBar({
+    chosen: () => inUse()?.chosen() ?? null,
+    put: (on, key, to) => on.of.put(on.b, on, key, to),
+    kinds: (b, on) => on.of.becomes(b),
+    has: (key, on) => on.of.marksHas(key),
+  }), (e) => { shownBar = null; throw e; })),
+  link: () => bar.ready().then((b) => b.link()),
+  shut: () => shownBar?.then((b) => b.shut(), () => {}), // said when it was asked for
+};
+
+// What a host gives:
+//   send(edit, was, apart)  every change, as an edit of one line (`was`: its text before)
+//   shaped(edit, to)        an edit the host makes itself (a table's rows and columns, a
+//                           copy): then it draws, with the cursor where `to(table)` says
+//   cut()                   what comes now is an undo step of its own
+//   fail(e), open(url), shortcuts(), recent(), used(emoji)
+// and, where it has them:
+//   kinds(k)                whether the "/" menu has this kind (kinds.js); all without it
+//   nests(b, over)          whether `b` may stand inside the line above it; a line that
+//                           may not leaves Tab to whoever is around the text
+//   sides                   false: a table has no column that is its head
+//   marks                   the names of the marks there are; all without it
+//   hint, label             what an empty line says, and what the whole is called
+//   row(b, mirror, index)   the element of a line of a kind of its own
+//   pick(k, b, mirror)      does what the "/" menu's `k` asks and says so, or not
+//   picked(k, b, mirror)    a line became `k`
+//   drop(b, mirror)         takes a line of its own out and says so, or not
+//   acts                    what its own commands do, by their `does` (kinds.js): fn(b, mirror, k)
+//   pasted(e, b, at, mirror) takes what was pasted over `at` of a line, and says so, or not
+//   become(b, mirror)       a table becomes a database
+//   offers(text, at)        what to offer before the cursor ("@"): { query, hits }, each hit
+//                           with `link`, or null
+//   choose(hit, b, mirror)  one of those was chosen
+//   link(run, words)        the element of a link of its own
+//   useOwn(id, mirror)      { name, file }: one of the person's emoji for this text;
+//   picture(file)           and its address
+//   shut, folded(shut)      the toggles that are shut, and that one was turned
+//   above()                 the cursor goes up from the first line
+//   later()                 the marks may be known better by the host now
+//   keep()                  a field of a row of its own with the cursor in it, saved
+export function editor(host) {
+  const body = el("div", { className: "blocks", ariaLabel: host.label ?? "Text" });
+  const { send, fail } = host;
+  const marksHas = (key) => !host.marks || host.marks.includes(key);
+  const has = (k) => {
+    if (k.does === "tone") return marksHas(k.key);
+    if (k.does === "colour") return marksHas("color") || marksHas("highlight");
+    if (k.does === "web") return marksHas("link");
+    return k.does && k.does !== "become" ? k.does in ACTS || Boolean(host.acts?.[k.does]) : !host.kinds || host.kinds(k);
+  };
+  const shut = host.shut ?? new Set();
+  // the lines on the screen: { blocks }, as the host gave them
+  let now = { blocks: [] };
+  // a word an input method has not finished is never redrawn
+  let composing = false;
+  body.addEventListener("compositionstart", () => { composing = true; });
+  // its last input event comes with it: after that
+  body.addEventListener("compositionend", (e) => setTimeout(() => {
+    composing = false;
+    next = null;
+    const text = e.target.closest?.(".txt"), b = text && lineOf(text);
+    if (b && !asPainted(text, b)) { const at = selection(text); paintText(text, b); if (at) select(text, at); }
+  }));
+  const lineOf = (text) => lines(now.blocks).find((x) => x.id === text.closest("[data-id]")?.dataset.id);
+
+  // (a table has lines in it that are not its own)
+  const rowOf = (id) => [...body.querySelectorAll(`[data-id="${CSS.escape(id)}"] .txt`)].find((t) => t.closest("[data-id]").dataset.id === id);
+
+  function blockEl(b, mirror, index) {
+    const row = rowEl(b, mirror, index);
+    if (!CARDS.includes(b.type) || !b.text) return row;
+    delete row.dataset.id;
+    return el("div", { className: "blk cardwords", dataset: { id: b.id } }, row, textEl(b, mirror));
+  }
+  function textEl(b, mirror) {
+    const kind = CARDS.includes(b.type) ? "text" : b.type;
+    const text = el("div", { className: `txt ${kind}`, contentEditable: "plaintext-only", spellcheck: true,
+      role: "textbox", ariaLabel: KINDS.find((k) => k.type === kind)?.label ?? "Text", ariaMultiline: "true",
+      dataset: { placeholder: b.type === "text" ? host.hint ?? "Type / for commands" : "" } });
+    paintText(text, b);
+    text.addEventListener("input", () => onInput(b, text, mirror));
+    text.addEventListener("keydown", (e) => {
+      if ((e.ctrlKey || e.metaKey) && !e.altKey) markKey(e, b, text);
+      if (/^(Arrow|Home|End|Page|Enter|Backspace|Delete)/.test(e.key)) next = null;
+    });
+    text.addEventListener("keydown", (e) => onKey(e, b, text, mirror));
+    text.addEventListener("pointerdown", () => { next = null; });
+    text.addEventListener("click", (e) => { const to = e.target.closest("a")?.dataset.to; if (to && getSelection().isCollapsed) host.open(to); });
+    // from an Edit menu, or a keyboard that has the keys itself
+    text.addEventListener("beforeinput", (e) => {
+      const key = { formatBold: "bold", formatItalic: "italic", formatUnderline: "underline", formatStrikeThrough: "strike" }[e.inputType];
+      if (key) { e.preventDefault(); toggleMark(key, b, text); return; }
+      // over or behind marks WebKit writes the letters into an element with a look
+      // of its own: in such a line they are put in here
+      if (e.inputType !== "insertText" || !e.data || composing || e.isComposing || !styled.has(text)) return;
+      const at = selection(text), was = plain(text);
+      if (!at) return;
+      e.preventDefault();
+      text.textContent = was.slice(0, at.start) + e.data + was.slice(at.end);
+      select(text, { start: at.start + e.data.length, end: at.start + e.data.length });
+      onInput(b, text, mirror);
+    });
+    return text;
+  }
+  // a line of a card, out
+  function takeOut(b, mirror) {
+    mirror.blocks.splice(mirror.blocks.indexOf(b), 1);
+    send({ do: "delete_block", block: b.id });
+    redraw(mirror, null, 0);
+  }
+
+  function rowEl(b, mirror, index) {
+    const theirs = host.row?.(b, mirror, index);
+    if (theirs) return theirs;
+    if (b.type === "table") {
+      const remove = () => {
+        if (mirror.blocks.length === 1) addLine(mirror, 0);
+        mirror.blocks.splice(mirror.blocks.indexOf(b), 1);
+        send({ do: "delete_block", block: b.id });
+        redraw(mirror, (mirror.blocks[index] ?? mirror.blocks.at(-1)).id, 0);
+      };
+      return el("div", { className: "blk tablecard", dataset: { id: b.id } }, tableEl(b, {
+        line: (c) => textEl(c, mirror), act: (edit, to) => host.shaped({ ...edit, block: b.id }, to), remove, become: host.become && (() => host.become(b, mirror)), sides: host.sides !== false,
+        turn: (key) => { b.table[key] = !b.table[key]; send({ do: "set_prop", block: b.id, key, value: b.table[key] }); redraw(mirror, null, 0); } }));
+    }
+    if (b.type === "toc") {
+      return el("div", { className: "blk ptoccard", dataset: { id: b.id } }, contents(mirror),
+        el("c-iconbutton", { icon: "x", size: "small", label: "Remove", onclick: () => takeOut(b, mirror) }));
+    }
+    if (b.type === "divider") return el("hr", { className: "blk divider", dataset: { id: b.id }, tabIndex: 0 });
+    const mark = b.type === "bullet" ? el("span", { className: "mark", text: "•", ariaHidden: "true" })
+      : b.type === "number" ? el("span", { className: "mark", text: `${numbers(mirror.blocks)[index]}.`, ariaHidden: "true" })
+        : b.type === "todo" ? tickEl(b)
+        : b.type === "toggle" ? foldEl(b, mirror)
+          : null;
+    if (b.type === "callout") {
+      const set = (key, value) => { b[key] = value; send({ do: "set_prop", block: b.id, key, value }); };
+      const row = el("div", { dataset: { id: b.id } });
+      const look = () => { row.className = `blk callout bg-${b.tone || "grey"} ${/\bin\d/.exec(row.className) ?? ""}`; };
+      look();
+      const tone = el("c-iconbutton", { icon: "tone", size: "small", label: "Colour", popup: "dialog", onclick: async () => {
+        const { popover } = await import("../../kit/popover.js");
+        const p = popover(tone, { label: "Colour", body: el("c-tones", { label: "Behind", kind: "behind", value: b.tone || "", onchange: (e) => { p.close(); set("tone", e.detail || null); look(); } }) });
+      } });
+      row.append(iconButton({ what: "Callout icon", current: b.icon ?? "", used: host.recent, choose: (v) => set("icon", v || null) }), textEl(b, mirror), tone);
+      return row;
+    }
+    return el("div", { className: `blk ${b.type}`, dataset: { id: b.id } }, mark, textEl(b, mirror));
+  }
+
+  // the headings, each a way to it
+  function contents(mirror) {
+    const heads = mirror.blocks.filter((x) => /^h[123]$/.test(x.type) && x.text?.trim());
+    const top = Math.min(...heads.map((x) => Number(x.type[1])));
+    return el("nav", { className: "ptoc", ariaLabel: "Contents" }, ...(heads.length ? heads.map((x) => el("button", { type: "button", className: `d${Number(x.type[1]) - top}`, text: x.text,
+      onclick: () => { const t = rowOf(x.id); t?.scrollIntoView({ block: "center" }); focusAt(x.id, "end"); } })) : [el("p", { className: "empty", text: "The headings will stand here" })]));
+  }
+  function drawContents(mirror) {
+    for (const n of body.querySelectorAll(".ptoc")) n.replaceWith(contents(mirror));
+  }
+
+  // The box is part of its line: a click on it leaves the cursor in the line, and
+  // Enter on it goes on as in the text. A finger's touch brings up no keyboard
+  function tickEl(b) {
+    const line = () => tick.closest(".blk").querySelector(".txt");
+    const tick = el("c-tick", { className: "tick", checked: Boolean(b.checked), label: "Done",
+      onpointerdown: (e) => { if (e.pointerType !== "touch" && document.activeElement !== line()) tick.addEventListener("click", () => focusAt(b.id, "end"), { once: true }); },
+      // (the box itself would take the cursor out of the text)
+      onmousedown: (e) => e.preventDefault(),
+      onkeydown: (e) => {
+        if (e.key !== "Enter") return;
+        e.preventDefault();
+        focusAt(b.id, "end");
+        line().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+      },
+      onchange: (e) => { b.checked = e.detail; send({ do: "set_prop", block: b.id, key: "checked", value: b.checked }); } });
+    return tick;
+  }
+
+  // a block's text, its marked runs as elements (the mark's name a class)
+  function painted(b) {
+    if (!b.spans) return [document.createTextNode(b.text ?? "")];
+    return b.spans.map((sp) => {
+      let node = sp.emoji ? el("span", {}, ...emojiEls(sp)) : document.createTextNode(sp.text);
+      if (sp.page) node = host.link(sp, node);
+      for (const m of sp.marks) node = el(MARK_TAGS[m] ?? "span", {}, node);
+      const tones = [sp.color && `t-${sp.color}`, sp.highlight && `bg-${sp.highlight}`].filter(Boolean).join(" ");
+      if (tones) node = el("span", { className: tones }, node);
+      return sp.link ? el("a", { dataset: { to: sp.link }, title: sp.link }, node) : node;
+    });
+  }
+  // the lines that have or had marks on the screen
+  const styled = new WeakSet();
+  function paintText(text, b) {
+    if (b.spans) { styled.add(text); text.replaceChildren(...painted(b)); } else text.textContent = b.text ?? "";
+  }
+  // the engine puts what is typed where it likes at the edge of a mark
+  function asPainted(text, b) {
+    if (!b.spans && !text.querySelector("b, i, u, s, code, a, span")) return true;
+    const has = text.cloneNode(true), want = el("div", {}, ...painted(b));
+    has.normalize();
+    return has.childNodes.length === want.childNodes.length && [...has.childNodes].every((n, i) => n.isEqualNode(want.childNodes[i]));
+  }
+
+  // The person's own emoji (shared/emoji): the text is the name, `:cat:`, and what is
+  // seen is the picture once it is there. `host.picture` has its address
+  function emojiEls({ text, emoji }) {
+    // (two beside each other are one run; what an older app left of a name is words)
+    return text.split(/(:[^:\s]+:)/).filter(Boolean).map((t) => {
+      if (!/^:[^:\s]+:$/.test(t)) return document.createTextNode(t);
+      const e = el("span", { className: "pemo", contentEditable: "false", role: "img", ariaLabel: t, title: t, dataset: { now: t, of: emoji } }, el("span", { text: t }));
+      if (drawnEmoji.has(emoji)) drawEmoji(e, drawnEmoji.get(emoji)); else readEmoji(emoji);
+      return e;
+    });
+  }
+  function drawEmoji(e, src) {
+    if (!src) return;
+    e.classList.add("seen");
+    e.style.backgroundImage = `url("${src}")`;
+  }
+  async function readEmoji(file) {
+    if (readingEmoji.has(file)) return;
+    readingEmoji.add(file);
+    const lock = locks;
+    try {
+      const src = await host.picture(file);
+      if (lock !== locks) return;
+      drawnEmoji.set(file, src);
+      for (const e of document.querySelectorAll(`.pemo[data-of="${CSS.escape(file)}"]`)) drawEmoji(e, src);
+    } catch { /* the name is shown, and it is asked for again when the line is drawn next */ } finally { readingEmoji.delete(file); }
+  }
+
+  // what was turned on or off with nothing chosen, for what is typed at that place
+  let next = null;
+  // the colour given last
+  let lastTone = ["highlight", "yellow"];
+
+  function sendMark(b, start, end, key, to) {
+    send({ do: "mark", block: b.id, start, end, key, on: Boolean(to), ...(typeof to === "string" && to ? { value: to } : {}) });
+  }
+  // `to`: true or a value, or nothing to take the mark away. Shown at once, then sent
+  function putMark(b, { start, end }, key, to) {
+    const text = rowOf(b.id);
+    if (!text || start === end) return;
+    if (to && (key === "color" || key === "highlight")) lastTone = [key, to];
+    b.spans = marked(runsOf(b), start, end, key, to);
+    paintText(text, b);
+    text.focus({ preventScroll: true });
+    select(text, { start, end });
+    sendMark(b, start, end, key, to);
+  }
+  function toggleMark(key, b, text) {
+    if (!marksHas(key)) return;
+    const at = composing ? null : selection(text);
+    if (!at) return;
+    if (at.start !== at.end) { putMark(b, at, key, !carried(runsOf(b), at.start, at.end, key)); return; }
+    const set = turned(runsOf(b), at.start, next?.block === b.id && next.at === at.start ? next.set : null, key);
+    next = set && { block: b.id, at: at.start, set };
+  }
+
+  // what a line can become, for a menu; nothing for one that is not words
+  const becomes = (b, mirror) => (b.type === "cell" || CARDS.includes(b.type) || b.type === "page" ? [] : LINES.filter(has).map((k) => ({ label: k.label, checked: k.type === b.type, onpick: () => become(b, mirror, k.type) })));
+  function become(b, mirror, type) {
+    const row = rowOf(b.id), at = row?.contains(document.activeElement) && selection(row);
+    b.type = type;
+    send({ do: "set_type", block: b.id, type });
+    redraw(mirror, b.id, at || "end");
+  }
+
+  // Ctrl or Cmd with B, I, U, E (code), Shift+S or Shift+X (struck), K (a link), Shift+H (the last colour)
+  function markKey(e, b, text) {
+    const k = e.key.toLowerCase();
+    const key = !e.shiftKey ? MARK_KEYS[k] : k === "s" || k === "x" ? "strike" : null;
+    if (key) toggleMark(key, b, text);
+    else if (k === "k" && !e.shiftKey) bar.link().catch(fail);
+    else if (k === "h" && e.shiftKey && marksHas(lastTone[0])) {
+      const at = selection(text), [which, tone] = lastTone;
+      if (at) putMark(b, at, which, carried(runsOf(b), at.start, at.end, which) === tone ? "" : tone);
+    } else return;
+    e.preventDefault();
+    e.stopPropagation();
+  }
+
+  // ---- lines inside lines (nest.js) ----
+
+  function foldEl(b, mirror) {
+    const open = !shut.has(b.id);
+    return el("span", { className: "fold" }, el("c-iconbutton", { icon: "down", size: "small", label: open ? "Close" : "Open", onclick: () => turnFold(b, mirror, open) }));
+  }
+  function turnFold(b, mirror, close) {
+    if (close) shut.add(b.id); else shut.delete(b.id);
+    host.folded?.(shut);
+    const row = body.querySelector(`[data-id="${CSS.escape(b.id)}"]`);
+    const had = row?.querySelector(".fold")?.contains(document.activeElement);
+    row?.querySelector(".fold")?.replaceWith(foldEl(b, mirror));
+    nest(mirror);
+    if (had) row.querySelector(".fold button").focus();
+  }
+  // how far in each line stands, and which are out of sight
+  function nest(mirror) {
+    const rows = body.children, d = depths(mirror.blocks), gone = folded(mirror.blocks, shut, d);
+    mirror.blocks.forEach((b, i) => {
+      const row = rows[i];
+      if (!row) return;
+      for (const c of [...row.classList]) if (/^in\d$/.test(c)) row.classList.remove(c);
+      if (d[i]) row.classList.add(`in${d[i]}`);
+      row.classList.toggle("shut", b.type === "toggle" && shut.has(b.id));
+      row.hidden = gone.has(i);
+    });
+  }
+  // the next line in sight, up or down
+  function near(mirror, i, to) {
+    const gone = folded(mirror.blocks, shut);
+    for (i += to; gone.has(i); ) i += to;
+    return i;
+  }
+  // a line, with what stands in it, one step in or out
+  function shift(b, mirror, by) {
+    const to = shifted(mirror.blocks, mirror.blocks.indexOf(b), by);
+    if (!to || (by > 0 && host.nests && !host.nests(b, mirror.blocks[mirror.blocks.indexOf(b) - 1]))) return false;
+    const at = caret(rowOf(b.id));
+    for (const [i, depth] of to) setDepth(mirror.blocks[i], depth);
+    // (what it went into may be shut)
+    for (const t of over(mirror.blocks, mirror.blocks.indexOf(b))) shut.delete(t.id);
+    redraw(mirror, b.id, at);
+    return true;
+  }
+  // a line, with what stands inside it, to another place
+  function moveTo(b, mirror, gap, depth) {
+    const m = placed(mirror.blocks, mirror.blocks.indexOf(b), gap, depth);
+    if (!m) return false;
+    const row = rowOf(b.id), at = row?.contains(document.activeElement) ? caret(row) : 0;
+    host.cut();
+    mirror.blocks.splice(0, mirror.blocks.length, ...m.list);
+    m.depths.forEach((deep, k) => {
+      const x = m.list[m.at + k];
+      send({ do: "move_block", block: x.id, after: m.list[m.at + k - 1]?.id ?? null });
+      setDepth(x, deep);
+    });
+    for (const t of over(mirror.blocks, m.at)) shut.delete(t.id);
+    redraw(mirror, b.id, at);
+    return true;
+  }
+  const moveBeside = (b, mirror, to) => { const g = beside(mirror.blocks, mirror.blocks.indexOf(b), to); return Boolean(g) && moveTo(b, mirror, g.gap, g.depth); };
+  // the lines of `b` and what stands inside it
+  const within = (b, mirror) => { const i = mirror.blocks.indexOf(b); return mirror.blocks.slice(i, behind(depths(mirror.blocks), i)); };
+  function copyLine(b, mirror) {
+    const lines = within(b, mirror), fresh = lines.map(() => `new-${crypto.randomUUID()}`);
+    host.shaped({ do: "copy_blocks", block: b.id, blocks: lines.map((x) => x.id), after: lines.at(-1).id, new: fresh }, () => ({ id: fresh[0] }));
+  }
+  function dropLine(b, mirror) {
+    if (host.drop?.(b, mirror)) return;
+    // (a page inside it goes to Deleted, by its own line)
+    const lines = within(b, mirror).filter((x) => x.type !== "page"), i = mirror.blocks.indexOf(b);
+    host.cut();
+    for (const x of lines) { mirror.blocks.splice(mirror.blocks.indexOf(x), 1); send({ do: "delete_block", block: x.id }); }
+    if (!mirror.blocks.length) addLine(mirror, 0);
+    redraw(mirror, (mirror.blocks[i] ?? mirror.blocks.at(-1)).id, 0);
+  }
+  function lineItems(b, mirror) {
+    const kinds = becomes(b, mirror), way = (to) => Boolean(beside(mirror.blocks, mirror.blocks.indexOf(b), to));
+    return [
+      ...(b.type === "page" ? [] : [{ label: "Duplicate", icon: "copy", hint: "Ctrl D", onpick: () => copyLine(b, mirror) }]),
+      { label: "Move up", hint: "Ctrl Shift ↑", disabled: !way(-1), onpick: () => moveBeside(b, mirror, -1) },
+      { label: "Move down", hint: "Ctrl Shift ↓", disabled: !way(1), onpick: () => moveBeside(b, mirror, 1) },
+      { label: "Delete", icon: "trash", danger: true, onpick: () => dropLine(b, mirror) },
+      ...(kinds.length ? ["-", { heading: "Turn into" }, ...kinds] : [])];
+  }
+  function setDepth(b, depth) {
+    if ((b.depth ?? 0) === depth) return;
+    b.depth = depth || undefined;
+    send({ do: "set_prop", block: b.id, key: "depth", value: depth });
+  }
+
+  // `spans`: how it is marked now. The app marks what is new by what stands
+  // before it, as `typed` does; where that is not what is meant, it is told
+  function sendText(b, text, spans) {
+    const was = b.text ?? "", runs = runsOf(b);
+    send({ do: "set_text", block: b.id, text }, was, Boolean(b.spans));
+    b.text = text;
+    b.spans = spans;
+    for (const { start, end, key, to } of toTell(runs, was, text, spans)) sendMark(b, start, end, key, to);
+  }
+
+  function onInput(b, text, mirror) {
+    let value = plain(text);
+    const was = b.text ?? "", runs = runsOf(b);
+    const short = b.type === "text" && host.shortcuts() ? shortcut(value) : null, s = short && has(short) ? short : null;
+    if (s) {
+      // as typed, first: one undo gives that back
+      sendText(b, value, typed(runs, was, value).spans);
+      host.cut();
+      b.type = s.type;
+      value = s.rest;
+      send({ do: "set_type", block: b.id, type: s.type });
+      sendText(b, value, typed(runsOf(b), b.text, value).spans);
+      redraw(mirror, b.id, value.length);
+      return;
+    }
+    const asks = b.type === "code" ? null : host.offers?.(value, caret(text));
+    // an engine may leave a line break behind in a line with nothing in it
+    if (!value && text.firstChild) text.replaceChildren();
+    const now = typed(runs, was, value, caret(text));
+    let { spans } = now;
+    if (next?.block === b.id && next.at === now.from && now.end > now.from) for (const [key, to] of Object.entries(next.set)) spans = marked(spans ?? [{ text: value, marks: [] }], now.from, now.end, key, to);
+    // (a word an input method is still making keeps it: the word is typed anew with each key)
+    if (!composing) next = null;
+    sendText(b, value, spans);
+    // Markdown's marks around words, closed by the letter just typed
+    const made = b.type !== "code" && host.shortcuts() && !composing && now.end === now.from + 1 && around(value, now.end);
+    if (made && marksHas(made.key)) {
+      // as typed, first: one undo gives that back
+      host.cut();
+      const { from, inner, key, to } = made, size = (value.length - made.end), lead = made.key === "link" ? 1 : (made.end - from - inner.length) / 2;
+      const runs = runsOf(b), at = from + inner.length;
+      const words = marked([...cut(runs, 0, from), ...cut(runs, from + lead, from + lead + inner.length), ...cut(runs, made.end, value.length)], from, at, key, to);
+      value = value.slice(0, from) + inner + (size ? value.slice(-size) : "");
+      sendText(b, value, words);
+      paintText(text, b);
+      select(text, { start: at, end: at });
+      // what is typed on is as it was before them
+      next = carried([{ marks: [], ...under(runsOf(b), at), text: "x" }], 0, 1, key) ? { block: b.id, at, set: { [key]: false } } : null;
+      closeSlash();
+      return;
+    }
+    if (/^h[123]$/.test(b.type)) drawContents(mirror);
+    if (!composing && !asPainted(text, b)) { const at = selection(text); paintText(text, b); if (at) select(text, at); }
+    const part = b.type === "code" ? null : commandAsked(value, caret(text));
+    if (b.type !== "code" && b.type !== "cell" && !CARDS.includes(b.type) && value.startsWith("/") && (!part || part.to === value.length)) slash(text, b, mirror, value.slice(1));
+    else if (asks) offer(text, b, mirror, asks.hits, asks.query);
+    // (a table's cell takes words, no lines, and what is no text becomes none)
+    else if (part) offer(text, b, mirror, found(part.query).filter((k) => has(k) && (b.type !== "cell" || inCell(k)) && (becomes(b, mirror).length || !["turn", "become"].includes(k.does))).map((k) => ({ ...k, part })), part.query);
+    else if (b.type !== "code" && emojiAsked(value, caret(text))) offerEmoji(text, b, mirror, emojiAsked(value, caret(text)));
+    else closeSlash();
+  }
+
+  // an emoji by its name, behind ":"; the list is read the first time
+  async function offerEmoji(text, b, mirror, { from, to, query }) {
+    const [list, mine] = await Promise.all([emojiFor(query), host.useOwn ? ownFor(query) : []]);
+    if (!text.isConnected || caret(text) !== to || b.text.slice(from, to).slice(1).replace(/[_-]/g, " ") !== query) return;
+    offer(text, b, mirror, [...mine.map((own) => ({ own, label: own.name, hint: "", from, to })), ...list.map(([emoji, name]) => ({ emoji, label: `${emoji} ${name}`, hint: "", from, to }))].slice(0, 8));
+  }
+  function putEmoji(b, from, to, emoji) {
+    host.used(emoji);
+    putWords(b, from, to, emoji);
+  }
+  // one of the person's own: its name, and the picture's place as the host keeps it
+  async function putOwn(b, from, to, { id }, mirror = now) {
+    try {
+      const { name, file } = await host.useOwn(id, mirror);
+      if (now !== mirror) return;
+      const end = Math.min(to, (b.text ?? "").length);
+      putWords(b, Math.min(from, end), end, `:${name}:`, file);
+    } catch (e) { fail(e); }
+  }
+  // `emoji`: the words are the name of this picture
+  function putWords(b, from, to, words, emoji = "") {
+    const text = rowOf(b.id), was = b.text ?? "", value = was.slice(0, from) + words + was.slice(to), at = from + words.length;
+    // behind the word first, so that it looks as the word does, not as what is before it
+    const both = was.slice(0, to) + words + was.slice(to), { spans } = typed(runsOf(b), was, both, to + words.length);
+    host.cut();
+    const all = typed(runsOf({ ...b, text: both, spans }), both, value, from).spans;
+    sendText(b, value, emoji ? marked(all ?? runsOf({ text: value }), from, at, "emoji", emoji) : all);
+    host.cut();
+    if (!text) return;
+    paintText(text, b);
+    text.focus();
+    select(text, { start: at, end: at });
+  }
+
+  // words that lead to `url`, with the cursor behind them and out of the link
+  function putLink(b, from, to, words, url) {
+    const end = from + words.length;
+    putWords(b, from, to, words);
+    putMark(b, { start: from, end }, "link", url);
+    select(rowOf(b.id), { start: end, end });
+    next = { block: b.id, at: end, set: { link: "" } };
+  }
+
+  let leaving = false;
+  function onKey(e, b, text, mirror) {
+    const i = mirror.blocks.indexOf(b);
+    if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+      if (b.type === "cell") return;
+      const to = e.shiftKey && { ArrowUp: -1, ArrowDown: 1 }[e.key];
+      if (to) { e.preventDefault(); closeSlash(); moveBeside(b, mirror, to); }
+      else if (!e.shiftKey && e.key.toLowerCase() === "d") { e.preventDefault(); if (!e.repeat) copyLine(b, mirror); }
+      return;
+    }
+    if (menu && ["ArrowDown", "ArrowUp", "Enter", "Escape"].includes(e.key)) { menuKey(e); return; }
+    if (b.type === "cell") { cellKey(e, b, text, mirror); return; }
+    // Tab goes a step in, with Shift out; after Escape it leaves the page, as elsewhere
+    if (e.key === "Escape") leaving = true;
+    else if (e.key !== "Shift" && e.key !== "Tab") leaving = false;
+    if (e.key === "Tab" && host.nests && !host.nests(b, b)) return;
+    if (e.key === "Tab" && !e.altKey && !leaving) { e.preventDefault(); closeSlash(); shift(b, mirror, e.shiftKey ? -1 : 1); return; }
+    const card = CARDS.includes(b.type);
+    const back = e.key === "Backspace" && caret(text) === 0 && !getSelection().toString();
+    // under a card, Backspace at their start makes a line of the words
+    if ((e.key === "Enter" && !e.shiftKey && !e.isComposing) || (back && card)) {
+      e.preventDefault();
+      const at = caret(text), d = depths(mirror.blocks), end = behind(d, i);
+      // an empty line that is the last where it stands goes a step out
+      if (!b.text && !card && b.type !== "code" && d[i] && end === i + 1 && (d[i + 1] ?? 0) < d[i]) { shift(b, mirror, -1); return; }
+      // an empty list item or quote ends the list
+      if (!b.text && !card && b.type !== "text" && b.type !== "code") {
+        b.type = "text";
+        send({ do: "set_type", block: b.id, type: "text" });
+        redraw(mirror, b.id, 0);
+        return;
+      }
+      const rest = (b.text ?? "").slice(at);
+      const keep = (b.text ?? "").slice(0, at);
+      // behind a toggle: inside it when it is open, else another below it
+      const holds = b.type === "toggle" && (!shut.has(b.id) || (rest && end > i + 1));
+      if (holds) shut.delete(b.id);
+      const type = !holds && ["bullet", "number", "todo", "toggle"].includes(b.type) ? b.type : "text";
+      const below = b.type === "toggle" && !holds && end > i + 1;
+      const [left, right] = parted(b.spans, at);
+      const nb = { id: `new-${crypto.randomUUID()}`, type, text: rest, spans: right };
+      const deep = d[i] + (holds || (!below && end > i + 1) ? 1 : 0);
+      b.spans = left;
+      b.text = keep;
+      mirror.blocks.splice(below ? end : i + 1, 0, nb);
+      if (below) send({ do: "add_block", after: mirror.blocks[end - 1].id, new: nb.id, type });
+      else send({ do: "split", block: b.id, at, new: nb.id, type });
+      setDepth(nb, deep);
+      redraw(mirror, nb.id, 0);
+      // marks the window forgot as the person typed
+      host.later?.();
+    } else if (back) {
+      if (b.type !== "text") {
+        e.preventDefault();
+        b.type = "text";
+        send({ do: "set_type", block: b.id, type: "text" });
+        redraw(mirror, b.id, 0);
+      } else if (shift(b, mirror, -1)) {
+        e.preventDefault();
+      } else if (i > 0 && !CARDS.includes(mirror.blocks[i - 1].type)) {
+        e.preventDefault();
+        for (const t of over(mirror.blocks, i - 1)) shut.delete(t.id);
+        const prev = mirror.blocks[i - 1];
+        const at = (prev.text ?? "").length;
+        const runs = (x) => x.spans ?? [{ text: x.text ?? "", marks: [] }];
+        if (prev.spans || b.spans) prev.spans = [...runs(prev), ...runs(b)];
+        prev.text = (prev.text ?? "") + (b.text ?? "");
+        mirror.blocks.splice(i, 1);
+        send({ do: "merge", block: b.id, into: prev.id });
+        redraw(mirror, prev.id, at);
+        host.later?.();
+      } else if (i > 0 && !b.text) {
+        // an empty line under a card goes; the cursor to the page's line, or on
+        e.preventDefault();
+        mirror.blocks.splice(i, 1);
+        send({ do: "delete_block", block: b.id });
+        const prev = mirror.blocks[i - 1];
+        redraw(mirror, prev.type === "page" ? prev.id : mirror.blocks[i]?.id ?? null, 0);
+      }
+    } else if (e.key === "ArrowUp" && i > 0 && !card && caretOnFirstLine(text)) {
+      e.preventDefault();
+      focusAt(mirror.blocks[near(mirror, i, -1)].id, "end");
+    } else if (e.key === "ArrowDown" && mirror.blocks[near(mirror, i, 1)] && caretOnLastLine(text)) {
+      e.preventDefault();
+      focusAt(mirror.blocks[near(mirror, i, 1)].id, 0);
+    }
+  }
+
+  function cellKey(e, cell, text, mirror) {
+    const where = place(mirror.blocks, cell), chosen = selection(text);
+    if (!where || e.isComposing || e.altKey) return;
+    const none = !chosen || chosen.start === chosen.end;
+    const to = cellStep(where.b.table, where.r, where.c, e.key, e.shiftKey, { first: none && caretOnFirstLine(text), last: none && caretOnLastLine(text),
+      start: none && caret(text) === 0, end: none && caret(text) === text.textContent.length });
+    if (!to) return;
+    e.preventDefault();
+    const i = mirror.blocks.indexOf(where.b);
+    if (to === "row") host.shaped({ do: "add_row", block: where.b.id }, (t) => t.rows.at(-1).cells[0]);
+    else if (to === "before") { if (i > 0) focusAt(mirror.blocks[near(mirror, i, -1)].id, "end"); else host.above?.(); } else if (to === "behind") {
+      const next = mirror.blocks[near(mirror, i, 1)] ?? addLine(mirror, mirror.blocks.length);
+      focusAt(next.id, 0);
+    } else focusAt(to.id, e.key === "ArrowRight" || e.key === "ArrowDown" ? 0 : "end");
+  }
+  // cells from a spreadsheet: over a table's from this one on, or a table of
+  // their own, on this line when it is empty and else under it
+  function putCells(b, mirror, words) {
+    const where = b.type === "cell" ? place(mirror.blocks, b) : null, { r, c } = where ?? { r: 0, c: 0 };
+    if (tooMuch(words, r, c)) { fail("That is more than one table holds: 100 columns, 5000 cells"); return; }
+    const last = (t) => t.rows[r + words.length - 1]?.cells[c + words.at(-1).length - 1];
+    if (where) { host.shaped({ do: "fill", block: where.b.id, of: b.id, words }, last); return; }
+    const on = b.type === "text" && !b.text ? b : addLine(mirror, mirror.blocks.indexOf(b) + 1);
+    host.shaped({ do: "add_table", block: on.id, words }, last);
+  }
+  body.addEventListener("paste", (e) => {
+    const text = e.target.closest?.(".txt"), at = text && selection(text), into = at ? lineOf(text) : null;
+    if (host.pasted?.(e, into, at, now)) { e.preventDefault(); return; }
+    const cells = into && into.type !== "code" && has({ type: "table" }) && sheet(e.clipboardData.getData("text/plain"), e.clipboardData.getData("text/html"), into.type === "cell");
+    if (cells) { e.preventDefault(); putCells(into, now, cells); }
+  });
+  // an empty line at a place, drawn and sent
+  function addLine(mirror, i) {
+    const nb = { id: `new-${crypto.randomUUID()}`, type: "text", text: "" };
+    mirror.blocks.splice(i, 0, nb);
+    send({ do: "add_block", after: mirror.blocks[i - 1]?.id ?? null, new: nb.id, type: "text" });
+    redraw(mirror, null, 0);
+    return nb;
+  }
+
+  // ---- the slash menu ----
+
+  let menu = null;
+  let menuAt = 0;
+  let menuState = null;
+  function closeSlash() { menu?.remove(); menu = null; menuState = null; }
+  function slash(text, b, mirror, query) { offer(text, b, mirror, found(query).filter(has), query); }
+  // `query`: what they were found by; another word begins at the first again
+  function offer(text, b, mirror, hits, query) {
+    if (!hits.length) { closeSlash(); return; }
+    menuAt = menuState && menuState.query === query ? Math.min(menuAt, hits.length - 1) : 0;
+    menuState = { hits, b, mirror, query };
+    menu?.remove();
+    menu = el("div", { className: "slash", role: "listbox", ariaLabel: "Commands" },
+      ...hits.flatMap((k, i) => [k.group && !query ? el("span", { className: "group", role: "presentation", text: k.group }) : null, el("button", { type: "button", role: "option", ariaSelected: String(i === menuAt),
+        onmousedown: (e) => { e.preventDefault(); pick(k); } }, el("span", {}, k.own ? ownImage(k.own) : null, k.own ? " " : null, k.label),
+        el("kbd", { text: k.keys ?? k.hint ?? "" }), k.icon ? icon(k.icon, 16) : k.sign ? el("i", { className: k.does === "tone" && k.tone ? `${k.key === "color" ? "t" : "bg"}-${k.tone}` : "", dataset: { sign: k.sign }, ariaHidden: "true" }) : null)]).filter(Boolean));
+    text.closest(".blk").append(menu);
+    // over the line where there is no room under it
+    const r = menu.getBoundingClientRect(), line = text.closest(".blk").getBoundingClientRect(), high = visualViewport?.height ?? innerHeight;
+    menu.classList.toggle("over", r.bottom > high && line.top - r.height > 0);
+  }
+  function menuKey(e) {
+    e.preventDefault();
+    const { hits } = menuState;
+    if (e.key === "Escape") { closeSlash(); return; }
+    if (e.key === "Enter") { pick(hits[menuAt]); return; }
+    menuAt = (menuAt + (e.key === "ArrowDown" ? 1 : -1) + hits.length) % hits.length;
+    const all = [...menu.querySelectorAll("button")];
+    all.forEach((c, i) => { c.ariaSelected = String(i === menuAt); });
+    // (its group's name with the first)
+    if (menuAt) all[menuAt].scrollIntoView({ block: "nearest" }); else menu.scrollTop = 0;
+  }
+  // what is done with the line, or the page, once the command's own words are gone
+  const ACTS = {
+    become: (b, mirror, k) => become(b, mirror, k.type),
+    turn: (b, mirror) => offer(rowOf(b.id), b, mirror, TURNS.filter(has).map((k) => ({ ...k, bare: true })), "turn"),
+    colour: (b, mirror) => offer(rowOf(b.id), b, mirror, COLOURS.filter(has).map((k) => ({ ...k, bare: true })), "colour"),
+    // all its words, or those still to be typed
+    tone(b, mirror, { key, tone }) {
+      const text = rowOf(b.id), at = caret(text), end = (b.text ?? "").length;
+      if (!end) { lastTone = tone ? [key, tone] : lastTone; next = { block: b.id, at: 0, set: { [key]: tone } }; return; }
+      putMark(b, { start: 0, end }, key, tone);
+      select(text, { start: at, end: at });
+    },
+    web(b) {
+      const at = caret(rowOf(b.id));
+      import("./bar.js").then((m) => m.askLink(rowOf(b.id), { done: (to) => {
+        putLink(b, at, at, to.replace(/^https?:\/\//, "").replace(/\/$/, ""), to);
+      } })).catch(fail);
+    },
+    copy: (b, mirror) => copyLine(b, mirror),
+    up: (b, mirror) => moveBeside(b, mirror, -1),
+    down: (b, mirror) => moveBeside(b, mirror, 1),
+    delete: (b, mirror) => dropLine(b, mirror),
+  };
+  function act(k, b, mirror) {
+    if (!k.bare) putWords(b, k.part?.from ?? 0, k.part?.to ?? b.text.length, "");
+    (ACTS[k.does] ?? host.acts[k.does])(b, mirror, k);
+  }
+  // a command within a line: what it writes goes where it was typed, what it
+  // makes goes below the line
+  function command({ part: { from, to }, ...k }, b, mirror) {
+    // before the words of a line it is about that line
+    if (!from && LINES.some((l) => l.type === k.type) && becomes(b, mirror).length) { putWords(b, from, to, ""); become(b, mirror, k.type); return; }
+    if (k.writes) {
+      putWords(b, from, to, k.writes());
+      if (k.type === "emoji") askEmoji(b, from);
+      if (k.type === "link") asksPage(b, mirror, from + 1);
+      return;
+    }
+    putWords(b, from, to, "");
+    const d = depths(mirror.blocks), i = mirror.blocks.indexOf(b), nb = addLine(mirror, behind(d, i));
+    setDepth(nb, d[i]);
+    redraw(mirror, nb.id, 0);
+    menuState = { hits: [], b: nb, mirror };
+    pick(k);
+  }
+  function asksPage(b, mirror, at) { const asks = host.offers?.(b.text, at); if (asks) offer(rowOf(b.id), b, mirror, asks.hits, asks.query); }
+  function askEmoji(b, at) {
+    pickEmoji({ anchor: rowOf(b.id), used: host.recent, choose: (v) => putEmoji(b, at, at, v), own: host.useOwn ? (e) => putOwn(b, at, at, e) : null }).catch(fail);
+  }
+  function pick(k) {
+    const { b, mirror } = menuState;
+    closeSlash();
+    menuAt = 0;
+    if (k.link) { host.choose(k, b, mirror); return; }
+    if (k.does) { act(k, b, mirror); return; }
+    if (k.part) { command(k, b, mirror); return; }
+    if (k.own) { putOwn(b, k.from, k.to, k.own); return; }
+    if (k.emoji) { putEmoji(b, k.from, k.to, k.emoji); return; }
+    if (host.pick?.(k, b, mirror)) return;
+    sendText(b, "");
+    if (k.type === "table") {
+      host.shaped({ do: "add_table", block: b.id, rows: 3, cols: 3 }, (t) => t.rows[0]?.cells[0]);
+      return;
+    }
+    if (k.writes) {
+      const words = k.writes();
+      sendText(b, words);
+      redraw(mirror, b.id, words.length);
+      // (an "@" asks which page)
+      if (k.type === "emoji") askEmoji(b, 0);
+      if (k.type === "link") asksPage(b, mirror, 1);
+      return;
+    }
+    if (k.type === "divider" || k.type === "toc") {
+      b.type = k.type;
+      send({ do: "set_type", block: b.id, type: k.type });
+      const nb = { id: `new-${crypto.randomUUID()}`, type: "text", text: "" };
+      mirror.blocks.splice(mirror.blocks.indexOf(b) + 1, 0, nb);
+      send({ do: "add_block", after: b.id, new: nb.id, type: "text" });
+      redraw(mirror, nb.id, 0);
+      return;
+    }
+    b.type = k.type;
+    send({ do: "set_type", block: b.id, type: k.type });
+    if (k.type === "callout") { b.icon = "💡"; send({ do: "set_prop", block: b.id, key: "icon", value: b.icon }); }
+    redraw(mirror, b.id, 0);
+    host.picked?.(k, b, mirror);
+  }
+
+  // ---- drawing ----
+
+  const grip = handle({ body, items: (i) => lineItems(now.blocks[i], now),
+    drop: (i, gap) => moveTo(now.blocks[i], now, gap, depths(now.blocks)[gap] ?? 0) });
+  // the cursor into a line: at a place, at its "end", or on a selection
+  function focusAt(id, where) {
+    // (into a table from above: its first cell, from below its last line)
+    const all = body.querySelectorAll(`[data-id="${CSS.escape(id)}"] .txt`);
+    const t = typeof where === "object" ? rowOf(id) : where === "end" ? [...all].at(-1) : all[0];
+    // one inside a toggle that is shut is shown first
+    const i = now.blocks.findIndex((b) => b.id === id);
+    if (i > 0 && body.children[i]?.hidden) for (const o of over(now.blocks, i)) if (shut.has(o.id)) turnFold(o, now, false);
+    if (!t) { body.querySelector(`[data-id="${CSS.escape(id)}"] .pinside, [data-id="${CSS.escape(id)}"] .pititle`)?.focus(); return; }
+    t.focus();
+    if (where && typeof where === "object") { select(t, where); return; }
+    const n = where === "end" ? t.textContent.length : Math.min(where, t.textContent.length);
+    select(t, { start: n, end: n });
+  }
+  // the lines, drawn anew; then the cursor in the line `focus`
+  function redraw(mirror, focus, at) {
+    now = mirror;
+    // a field in a row of the host's goes along, with what is typed in it
+    const field = host.keep?.();
+    body.replaceChildren(...mirror.blocks.map((b, i) => blockEl(b, mirror, i)));
+    if (field?.isConnected && !focus) field.focus();
+    nest(mirror);
+    if (focus) focusAt(focus, at);
+    // (last: it goes by the line that has the cursor now)
+    grip.drawn();
+  }
+  // the empty space under the last line: an empty line there, with the cursor
+  function atEnd() {
+    const last = now.blocks.at(-1);
+    if (last && last.type === "text" && !last.text) { focusAt(last.id, 0); return; }
+    focusAt(addLine(now, now.blocks.length).id, 0);
+  }
+  const tail = el("button", { type: "button", className: "tail", ariaLabel: "Add a line", onclick: atEnd }); // the space under the text, to write on in
+
+  const me = {
+    marksHas,
+    becomes: (b) => becomes(b, now),
+    put: putMark,
+    chosen() {
+      const text = document.activeElement?.closest(".txt"), b = text && body.contains(text) && lineOf(text);
+      const at = b && !composing && selection(text);
+      return at && at.start !== at.end ? { of: me, b, ...at } : null;
+    },
+  };
+  editors.set(body, me);
+  bar.ready().catch(fail);
+
+  return { holder: grip.holder, body, tail, redraw, line: blockEl,
+    pictureOf: async (file) => { await readEmoji(file); return drawnEmoji.get(file); },
+    focusAt, atEnd, rowOf, paintText, near, addLine, takeOut, sendText, setDepth, drawContents, putLink,
+    closeMenu: closeSlash, shutBar: bar.shut, composing: () => composing,
+    // the cursor or the selection, and the line it is in
+    cursor() {
+      const block = document.activeElement?.closest("[data-id]")?.dataset.id, text = block && body.contains(document.activeElement) && rowOf(block);
+      return text ? { block, ...selection(text) } : undefined;
+    } };
+}
