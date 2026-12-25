@@ -32,6 +32,12 @@ pub trait Area {
     fn get_packs(&mut self, ids: &[String]) -> Vec<Result<Vec<u8>, String>> {
         ids.iter().map(|id| self.get_pack(id)).collect()
     }
+    // a pack from its start, read as far as asked: for what is
+    // looked at before the whole pack is here. Its objects say themselves
+    // whether they are the ones asked for; the pack is checked when whole
+    fn pack_start<'b>(&'b self, id: &str) -> Result<Box<dyn Read + 'b>, String>;
+    // the packs' sizes and when each was written, as far as they are known
+    fn pack_sizes(&mut self) -> BTreeMap<String, (u64, u64)>;
     // the packs kept whole
     fn packs(&mut self) -> Vec<String>;
     // Written in order: packs before the records that need them. Anything
@@ -54,7 +60,7 @@ pub trait Area {
 }
 
 // each item's answer, in order, at most `most` asked at once
-fn side_by_side<I: Sync, T: Send>(items: &[I], most: usize, f: impl Fn(&I) -> T + Sync) -> Vec<T> {
+pub(crate) fn side_by_side<I: Sync, T: Send>(items: &[I], most: usize, f: impl Fn(&I) -> T + Sync) -> Vec<T> {
     let mut out = Vec::with_capacity(items.len());
     let way = commonty_storage::boxes::carried();
     let way = &way;
@@ -187,6 +193,20 @@ impl Area for Private<'_> {
     }
     fn get_pack(&mut self, id: &str) -> Result<Vec<u8>, String> {
         self.get(&format!("packs/{id}.pack"))
+    }
+    fn get_many(&mut self, names: &[String]) -> Vec<Result<Vec<u8>, String>> {
+        self.c.get_many(&names.iter().map(|n| format!("{}{n}", self.base)).collect::<Vec<_>>())
+    }
+    fn get_packs(&mut self, ids: &[String]) -> Vec<Result<Vec<u8>, String>> {
+        self.get_many(&ids.iter().map(|id| format!("packs/{id}.pack")).collect::<Vec<_>>())
+    }
+    fn pack_start<'b>(&'b self, id: &str) -> Result<Box<dyn Read + 'b>, String> {
+        self.c.reader(&format!("{}packs/{id}.pack", self.base))
+    }
+    fn pack_sizes(&mut self) -> BTreeMap<String, (u64, u64)> {
+        let under = format!("{}packs/", self.base);
+        self.c.list().into_iter().filter(|l| !l.conflict)
+            .filter_map(|l| Some((l.path.strip_prefix(&under)?.strip_suffix(".pack")?.to_string(), (l.size, l.time)))).collect()
     }
     fn packs(&mut self) -> Vec<String> {
         self.names("packs")
@@ -758,6 +778,44 @@ pub fn part_name(n: &str) -> Option<PartName> {
     })
 }
 
+// A public pack's parts read one after another by ranges, from the first box
+// that gives each: not checked against the parts' names (Area::pack_start)
+struct Parts<'a> {
+    stores: &'a [Arc<dyn PieceStore>],
+    names: Vec<Vec<String>>,
+    part: usize,
+    at: u64,
+}
+
+impl Read for Parts<'_> {
+    fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+        while let Some(names) = self.names.get(self.part).filter(|_| !out.is_empty()) {
+            let want = (out.len() as u64).min(PART as u64 - self.at);
+            let mut last = None;
+            let got = names.iter().flat_map(|n| self.stores.iter().map(move |s| (s, n))).find_map(|(s, n)| s.get_range(n, self.at, want).map_err(|e| last = Some(e)).ok());
+            let got = match (got, last) {
+                (Some(b), _) => b,
+                // its end, where a store says so with an error
+                (None, _) if self.at > 0 && self.part + 1 == self.names.len() => vec![],
+                (None, e) => return Err(e.unwrap_or_else(|| std::io::Error::other("no box holds it"))),
+            };
+            if got.len() as u64 > want {
+                return Err(std::io::Error::other("a box gave more than was asked"));
+            }
+            self.at += got.len() as u64;
+            if self.at == PART as u64 || got.is_empty() {
+                self.part += 1;
+                self.at = 0;
+            }
+            if !got.is_empty() {
+                out[..got.len()].copy_from_slice(&got);
+                return Ok(got.len());
+            }
+        }
+        Ok(0)
+    }
+}
+
 impl Area for Public {
     fn names(&mut self, dir: &str) -> Vec<String> {
         let all: BTreeSet<String> = self.listed_all(dir).into_iter().flatten().collect();
@@ -778,6 +836,16 @@ impl Area for Public {
         let sets = self.parts("packs");
         let me = &*self;
         side_by_side(ids, 4, |id| me.pack_of(id, &sets))
+    }
+    fn pack_start<'b>(&'b self, id: &str) -> Result<Box<dyn Read + 'b>, String> {
+        let sets = self.parts("packs");
+        let ((_, total), parts) = sets.into_iter().find(|((p, _), _)| p == id).ok_or_else(|| format!("no box holds pack {id} whole"))?;
+        let names = parts.into_iter().map(|(i, hashes)| hashes.into_iter().map(|h| format!("{}packs/{id}.{total}.{i}.{h}", self.base)).collect()).collect();
+        Ok(Box::new(Parts { stores: &self.stores, names, part: 0, at: 0 }))
+    }
+    // a part's size is not listed: each is taken for a full one
+    fn pack_sizes(&mut self) -> BTreeMap<String, (u64, u64)> {
+        self.parts("packs").into_keys().map(|(id, total)| (id, (u64::from(total) * PART as u64, 0))).collect()
     }
     fn packs(&mut self) -> Vec<String> {
         self.parts("packs")

@@ -208,6 +208,36 @@ fn asks_first(a: &Action) -> Option<(&str, bool)> {
     })
 }
 
+// The repositories whose first copy is being fetched
+#[derive(Default)]
+struct Fetching(std::collections::BTreeSet<String>);
+impl OfSitting for Fetching {
+    const APP: &'static str = "git";
+}
+
+// Fetches a repository's first copy behind, once however many ask, and
+// answers from what has come of it; None when it cannot, for the usual way
+fn first_copy(device: &Device, me: &str, repo: &str, action: &Action) -> Option<Result<Value, String>> {
+    let local = local(device, &device.dir.join("git"), me);
+    let sitting = device.this_sitting()?;
+    let going = local.beginning(repo);
+    if sitting.memory(|Fetching(f)| f.insert(repo.to_string())) == Some(true) {
+        let (me, repo) = (me.to_string(), repo.to_string());
+        device.behind("git", move |sitting| {
+            let _going = going;
+            let d = sitting.device();
+            let local = crate::git::local(d, &d.dir.join("git"), &me);
+            if let Err(e) = d.git_beside(|c| local.run(c, Action::Repo { repo: repo.clone() })) {
+                eprintln!("git: {repo} not fetched: {e}");
+            }
+            sitting.memory(|Fetching(f)| f.remove(&repo));
+        });
+    } else {
+        drop(going);
+    }
+    local.early(action)
+}
+
 // The repositories being counted for their front pages
 #[derive(Default)]
 struct Counting(std::collections::BTreeSet<(String, Option<String>)>);
@@ -272,6 +302,11 @@ impl GitExt for Device {
         self.unlocked_now()?;
         if let Some(answer) = before_client(&local, &action) {
             count_behind(self, &me, &action, &answer);
+            return answer;
+        }
+        // the first time a repository is opened here its copy is fetched
+        // behind the page, which draws from what has come (commonty_git's early)
+        if let Some(answer) = commonty_git::app::front(&action).filter(|r| local.cold(r)).and_then(|r| first_copy(self, &me, r, &action)) {
             return answer;
         }
         if changes(&action) {

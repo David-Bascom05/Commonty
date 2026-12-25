@@ -749,7 +749,7 @@ function code(p, host, root) {
       const state = el("span", { className: "head-check" });
       if (!path && head) checkState(p, host, head.id, state);
       files.replaceChildren(lastBar(p, head, el("span", { className: "bar-end" }, state, link(to.commits(p.owner, p.repo, p.ref, path), { className: "count-link" }, icon("clock", 15),
-        el("span", { text: path ? "History" : plural(repo.commits ?? 0, "commit") })))), ...rows);
+        el("span", { text: path || !repo.commits ? "History" : plural(repo.commits, "commit") })))), ...rows);
       host.data.last(p.owner, p.repo, ref, path).then((last) => {
         for (const [name, [msg, when]] of lasts) {
           const c = last?.[name];

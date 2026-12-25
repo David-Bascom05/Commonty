@@ -149,7 +149,10 @@ crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: W
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Workflows { repo: String, reference: Option<String>}
 crate::app: impl Local
 crate::app: impl Local :: pub fn bare(&self, repo: &str) -> PathBuf
+crate::app: impl Local :: pub fn beginning(&self, repo: &str) -> impl Send + 'static
+crate::app: impl Local :: pub fn cold(&self, repo: &str) -> bool
 crate::app: impl Local :: pub fn count_about(&self, repo: &str, reference: Option<&str>) -> Result<(), String>
+crate::app: impl Local :: pub fn early(&self, a: &Action) -> Option<Result<Value, String>>
 crate::app: impl Local :: pub fn fill(&self, c: &mut dyn Storage, repo: &str) -> Result<(Loaded, BTreeMap<String, String>), String>
 crate::app: impl Local :: pub fn forget(&self, repo: &str)
 crate::app: impl Local :: pub fn forget_cards(&self)
@@ -172,6 +175,7 @@ crate::app: impl Local :: pub fn within(mut self, still: impl Fn() -> Option<u64
 crate::app: impl Ops
 crate::app: pub fn changed_here(repo: &str)
 crate::app: pub fn forget_all(ended: u64)
+crate::app: pub fn front(a: &Action) -> Option<&str>
 crate::app: pub fn moved(owner: &crate::record::Key, repo: &str)
 crate::app: pub fn on_moved(tell: Told)
 crate::app: pub fn tell_moved(repo: &str)
@@ -200,6 +204,7 @@ crate::area: impl Public :: pub fn lfs_try<T>(&self, oid: &str, size: u64, mut f
 crate::area: impl Public :: pub fn new(stores: Vec<Arc<dyn PieceStore>>, repo: &str) -> Public
 crate::area: impl Public :: pub fn of(c: &dyn Storage, repo: &str) -> Public
 crate::area: impl Public :: pub fn parts(&self, dir: &str) -> BTreeMap<(String, u32), BTreeMap<u32, BTreeSet<String>>>
+crate::area: impl Read for Parts<'_>
 crate::area: impl Read for PartsReader
 crate::area: impl<'a> Private<'a>
 crate::area: impl<'a> Private<'a> :: pub fn new(c: &'a mut dyn Storage, repo: &str) -> Private<'a>
@@ -247,6 +252,8 @@ crate::area: pub trait Area :: fn lfs_get(&mut self, oid: &str, size: u64, dest:
 crate::area: pub trait Area :: fn lfs_objects(&mut self) -> Vec<String>
 crate::area: pub trait Area :: fn lfs_put(&mut self, oid: &str, file: &Path) -> Result<(), String>
 crate::area: pub trait Area :: fn names(&mut self, dir: &str) -> Vec<String>
+crate::area: pub trait Area :: fn pack_sizes(&mut self) -> BTreeMap<String, (u64, u64)>
+crate::area: pub trait Area :: fn pack_start<'b>(&'b self, id: &str) -> Result<Box<dyn Read + 'b>, String>
 crate::area: pub trait Area :: fn packs(&mut self) -> Vec<String>
 crate::area: pub trait Area :: fn put_all(&mut self, pack: Option<(&str, &[u8])>, records: &[(String, Vec<u8>)]) -> Result<(), String>
 crate::caches: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Cache
@@ -413,6 +420,23 @@ crate::dispatch: pub struct Dispatch<'a> :: pub settings: &'a Settings
 crate::dispatch: pub struct Dispatch<'a> :: pub who: Who
 crate::dispatch: pub struct Queue
 crate::dispatch: pub type Dispatched = (Vec<JobSpec>, Vec<(String, String)>)
+crate::early: impl BufRead for Start<'_>
+crate::early: impl Drop for Going
+crate::early: impl Read for Start<'_>
+crate::early: impl<'a> Start<'a>
+crate::early: impl<'a> Start<'a> :: pub fn cut(&self) -> Option<Vec<u8>>
+crate::early: impl<'a> Start<'a> :: pub fn new(from: Box<dyn Read + 'a>) -> Result<Start<'a>, String>
+crate::early: impl<'a> Start<'a> :: pub fn read_to(&mut self, to: usize) -> Result<(), String>
+crate::early: impl<'a> Start<'a> :: pub fn whole(&self) -> bool
+crate::early: pub const CUT: usize
+crate::early: pub const MOST: usize
+crate::early: pub const SMALL: u64
+crate::early: pub fn begin(bare: PathBuf) -> Going
+crate::early: pub fn more(bare: &Path)
+crate::early: pub fn stage(bare: &Path) -> Option<u32>
+crate::early: pub fn wait(bare: &Path, seen: u32)
+crate::early: pub struct Going(PathBuf)
+crate::early: pub struct Start<'a>
 crate::environments: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Environment
 crate::environments: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Environment :: pub approve: bool
 crate::environments: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Environment :: pub branches: Vec<String>
@@ -995,6 +1019,7 @@ crate::storage: pub trait Storage :: fn delete_repository(&mut self, _repo: &str
 crate::storage: pub trait Storage :: fn device_key(&self) -> Arc<dyn DeviceKey>
 crate::storage: pub trait Storage :: fn dir(&self) -> &Path
 crate::storage: pub trait Storage :: fn get(&self, name: &str) -> Result<Vec<u8>, String>
+crate::storage: pub trait Storage :: fn get_many(&self, names: &[String]) -> Vec<Result<Vec<u8>, String>>
 crate::storage: pub trait Storage :: fn list(&self) -> Vec<Listed>
 crate::storage: pub trait Storage :: fn on_boxes(&self, _prefix: &str) -> bool
 crate::storage: pub trait Storage :: fn owner(&self) -> Key

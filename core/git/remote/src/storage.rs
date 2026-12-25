@@ -15,6 +15,8 @@ pub trait Storage {
     fn removed(&self, _place: u64) -> bool { false }
     fn list(&self) -> Vec<Listed>;
     fn get(&self, name: &str) -> Result<Vec<u8>, String>;
+    // several files' bytes, in their order: side by side where it can
+    fn get_many(&self, names: &[String]) -> Vec<Result<Vec<u8>, String>> { names.iter().map(|n| self.get(n)).collect() }
     fn put(&mut self, name: &str, data: &[u8]) -> Result<(), String>;
     fn delete(&mut self, name: &str) -> Result<(), String>;
     fn delete_repository(&mut self, _repo: &str) -> Option<Result<(), String>> { None }
@@ -42,6 +44,7 @@ impl Storage for Client {
     fn removed(&self, place: u64) -> bool { self.drained.contains_key(&place) }
     fn list(&self) -> Vec<Listed> { Client::list(self) }
     fn get(&self, name: &str) -> Result<Vec<u8>, String> { Client::get(self, name).map_err(|e| e.to_string()) }
+    fn get_many(&self, names: &[String]) -> Vec<Result<Vec<u8>, String>> { crate::area::side_by_side(names, 16, |n| Storage::get(self, n)) }
     fn put(&mut self, name: &str, data: &[u8]) -> Result<(), String> { Client::put(self, name, data).map(|_| ()).map_err(|e| e.to_string()) }
     fn delete(&mut self, name: &str) -> Result<(), String> { Client::delete(self, name).map_err(|e| e.to_string()) }
     fn sync(&mut self) -> Result<(), String> { Client::sync(self).map(|_| ()).map_err(|e| e.to_string()) }
