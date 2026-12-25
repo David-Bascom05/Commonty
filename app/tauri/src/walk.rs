@@ -2041,6 +2041,9 @@ fn desktop() -> Vec<Step> {
         s("PasswordsUse", "__w.click('.c-popover c-button', 'Use this')", "=!document.querySelector('.c-popover') && document.querySelector('.pw-pwrow c-field').value.length === 20"),
         s("PasswordsCancel", "__w.click('.pw-ihead c-button', 'Cancel')", "=!document.querySelector('.pw-form') && document.querySelector('c-listitem[aria-selected=true] .title')?.textContent === 'Bank'"),
         // the keys: n starts a new item (its name field is there), the arrows and Enter move along the list
+        // saving an edit: Edit, Save puts the item back to its detail with a "Saved" said
+        s("PasswordsEditSave", "__w.click('.pw-ihead c-button', 'Edit')", "=!!document.querySelector('.pw-form')"),
+        s("PasswordsSaveDone", "__w.click('.pw-ihead c-button', 'Save')", "=!document.querySelector('.pw-form') && !!document.querySelector('c-copyfield') && /Saved/.test(document.body.innerText)"),
         s("PasswordsKeyN", "document.activeElement?.blur(); document.dispatchEvent(new KeyboardEvent('keydown', { key: 'n', bubbles: true }))", "=!!document.querySelector('.pw-name-input') && !document.querySelector('c-listitem[aria-selected=true]')"),
         s("PasswordsKeyNCancel", "__w.click('.pw-ihead c-button', 'Cancel')", "=!document.querySelector('.pw-form')"),
         s("PasswordsKeyEnter", "document.activeElement?.blur(); document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))", "=document.querySelector('c-listitem[aria-selected=true] .title')?.textContent === 'Bank'"),
