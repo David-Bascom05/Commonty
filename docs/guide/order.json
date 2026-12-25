@@ -11,7 +11,7 @@
     { "title": "Music", "pages": ["apps/music/index", "apps/music/add-songs", "apps/music/search", "apps/music/player", "apps/music/playlists", "apps/music/playlist-folders", "apps/music/import-a-playlist", "apps/music/free-records", "apps/music/internet-archive", "apps/music/podcasts", "apps/music/covers-and-lyrics", "apps/music/speakers", "apps/music/servers", "apps/music/subsonic-apps", "apps/music/shortcuts"] },
     { "title": "Computers", "pages": ["apps/computers/index", "apps/computers/create", "apps/computers/connect", "apps/computers/manage"] },
     { "title": "Mail", "pages": ["apps/mail/index", "apps/mail/read", "apps/mail/write", "apps/mail/sort", "apps/mail/addresses", "apps/mail/command-line"] },
-    { "title": "Games", "pages": ["apps/games/index", "apps/games/start", "apps/games/invite", "apps/games/manage", "apps/games/worlds", "apps/games/mods"] }
+    { "title": "Games", "pages": ["apps/games/index", "apps/games/start", "apps/games/connect", "apps/games/invite", "apps/games/guests", "apps/games/manage", "apps/games/players", "apps/games/settings", "apps/games/chip-in", "apps/games/worlds", "apps/games/upload-a-world", "apps/games/mods", "apps/games/console", "apps/games/delete"] }
   ] },
   { "title": "Sharing", "pages": ["sharing/index", "sharing/organisations", "sharing/people", "sharing/folders-and-albums"] },
   { "title": "Your boxes", "pages": ["your-boxes/index", "your-boxes/add-a-box", "your-boxes/storage", "your-boxes/away", "your-boxes/replace"] },

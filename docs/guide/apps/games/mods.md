@@ -1,10 +1,39 @@
 ---
-title: Mods
-description: Add mods where the game takes them.
+title: Add mods
+description: Search for mods, put them on a server and switch them off again.
 ---
 
-1. Open the server and pick **Mods**.
-2. Search and add a mod.
-3. Restart the server to use the change.
+The owner and managers add mods, on servers whose game takes them:
 
-**Turn off** and **Turn on** switch a mod without removing it. Friends see what to install under **Install these to play**.
+- from Modrinth: Minecraft Fabric, Forge, NeoForge, Paper and the Modrinth modpack
+- from Thunderstore: Valheim (BepInEx), Valheim Plus and V Rising (BepInEx)
+
+The plain Minecraft and Valheim servers take none, so pick one of these when you [start the server](start.md).
+
+## Add a mod
+
+1. Open the server while it runs, and click **Mods**.
+2. Type a name in the search box and press Enter.
+3. Click **Add** beside the one you want. Other mods it needs are added with it.
+4. Click **Restart** to use the change.
+
+## Switch off or remove
+
+Under **On this server**, click **Turn off** to keep a mod but not load it, and **Turn on** to load it again. **Remove** takes it off. Restart after each change.
+
+## What players need
+
+Players open the server and click **Mods**. The list is under **Install these to play**. They install those in their own game.
+
+## If something goes wrong
+
+- **This game takes no mods here.**: start another server with one of the versions above.
+- The list is empty: it shows only while the server runs. Click **Start**.
+- "a mod by that name is already in": remove the old one first, then add it again.
+- It says the mod is larger than 6 MB: a mod that size cannot be added.
+- The server fails after a new mod: [the console](console.md) usually says which one.
+
+## Related
+
+- [Stop, start and restart](manage.md)
+- [Use the console](console.md)
