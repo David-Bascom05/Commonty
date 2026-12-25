@@ -993,6 +993,13 @@ One recogniser, in `core/ai/engine`, for both the speech (Qwen3-ASR) and the cha
     pack's names, sizes and hashes). The 160 ms chunks cost 1.4 points of word errors on the 8-bit set for 0.03 s of the median first words (the
     worst falls from 1.77 to 1.07 s, one sentence in a hundred): not worth it. A first chunk shorter than the others alone, 240 ms, is not a model
     anyone has published; the network is trained for its one chunk size.
+  - **Time from a spoken word to its text, and from the end of the sentence to the finished text** (the 8-bit set, four cores of a 2.1 GHz
+    Xeon, no graphics chip, 73 sentences, sound given a tenth of a second at a time; a word's time is the model's own for its last piece, which
+    is its start, so the lag to the word's true end is no longer than this): a word is written **0.55 s** after it was spoken (90 % within 0.73 s,
+    worst 0.83 s); the sentence is final **0.09 s** after its end (worst 0.20 s). fp32: 0.58 / 0.76 / 0.89 s and 0.12 s (worst 0.26 s). Both are
+    under the goal of a second. Work is 0.04 s for each tenth of a second of sound on this processor (worst 0.07 s): a processor several times
+    slower still keeps up. **A graphics chip does not help this recogniser:** our ONNX Runtime has the processor's kernels only, and a chunk of
+    480 ms is too small for a chip's start-up to pay. (Qwen3-ASR's second look is the part that may use it, above.)
   - **Only English and Chinese.** For any other language the person pins in Settings, or a computer without the library or the four files
     (0.62 GB, an optional download, "words while you speak"), Qwen3-ASR hears the sentence after the end, as before. A person who speaks
     another language with no language pinned and has the download gets English-sounding words: pin the language.

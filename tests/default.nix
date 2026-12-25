@@ -850,6 +850,8 @@ in
   # the shared model runtime, Dictation's core and the ggml engine, tests run
   # (docs/design/dictation.md, Tests)
   ai = pkgs.callPackage ../core/ai/package.nix { };
+  # libcommonty_listen: the streaming recogniser of Translate and Dictation, for a computer (core/listen, docs/design/listen.md)
+  listen = pkgs.callPackage ../core/listen/package.nix { };
   # buckets: the S3 interface, and the AWS CLI, rclone and restic against it
   # (docs/design/buckets.md)
   buckets = pkgs.callPackage ../core/buckets/package.nix { runTests = true; };

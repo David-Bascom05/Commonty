@@ -50,6 +50,8 @@
 }:
 let
   rust = import ../core/rust.nix { inherit pkgs lib; };
+  # the streaming recogniser (Dictation's words while one speaks): opened by name at run time, found through the wrapper's library path
+  listen = import ../core/listen/package.nix { inherit pkgs lib; };
   pure = (rust.workspace { }).workspaceMembers;
 
   # the workspace, the window's build script, configuration and icons, its
@@ -209,7 +211,7 @@ let
     # and git after the system's own, for Git
     preFixup = ''
       # Dictation types and holds its shortcut through the X libraries it opens at run time (typex)
-      gappsWrapperArgs+=(--prefix LD_LIBRARY_PATH : ${lib.makeLibraryPath [ libayatana-appindicator libx11 libxtst ]})
+      gappsWrapperArgs+=(--prefix LD_LIBRARY_PATH : ${lib.makeLibraryPath [ libayatana-appindicator libx11 libxtst listen ]})
       gappsWrapperArgs+=(--suffix PATH : ${lib.makeBinPath [ git ]})
     '';
     meta.mainProgram = "commonty-app";
