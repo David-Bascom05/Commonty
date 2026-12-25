@@ -1,9 +1,10 @@
 // A page's fields described for find.js: only what a field says of itself
 // (its names, label and kind), never what is typed in it. The caller gives
 // the root; this reads and changes nothing
+{
 const text = (e) => (e?.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 80);
 const SKIP = new Set(["hidden", "submit", "button", "reset", "image", "file", "checkbox", "radio", "range", "color"]);
-export const MOST = 200; // fields looked at on one page
+const MOST = 200; // fields looked at on one page
 
 // drawn, with a size, not see-through, nor moved out of the page. Its box
 // and its ancestors' styles, read once each
@@ -56,7 +57,7 @@ function buttons(g) {
 }
 
 /** The fields under `root` in document order, open shadow roots included; `at(id)` gives a field's element back */
-export function read(root) {
+function read(root) {
   const view = (root.defaultView ?? root.ownerDocument.defaultView);
   const elements = [], groups = new Map(), seen = new Map();
   const walk = (r) => {
@@ -77,4 +78,6 @@ export function read(root) {
     };
   });
   return { fields, at: (id) => elements[id] };
+}
+globalThis.commonty = { ...globalThis.commonty, read };
 }

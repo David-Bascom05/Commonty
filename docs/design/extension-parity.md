@@ -16,10 +16,10 @@ tried in it. How ours works: [extension.md](extension.md).
 
 | What theirs does | Ours today | The extension needs | Size | Round |
 | --- | --- | --- | --- | --- |
-| Offers matching logins under the field; arrows, Enter, typing narrows the list | Items yes, matching no | The finder, the menu, matching in the shared part | L | 1 |
-| Always needs a press; nothing is filled as a page loads | – | The same rule | S | 1 |
-| Two-step logins, shadow roots, pages that change | – | The finder (its form set passes) | M | 1 |
-| Fill from the popup, a shortcut and the right-click menu | – | The same fill, begun elsewhere | S | 1 |
+| Offers matching logins under the field; arrows, Enter, typing narrows the list | **Built**, but for typing to narrow | Narrowing | L | 1 |
+| Always needs a press; nothing is filled as a page loads | **Built** | – | S | 1 |
+| Two-step logins, shadow roots, pages that change | The finder (its form set passes); filling tried on a form put in later | Filling tried on the rest | M | 1 |
+| Fill from the popup, a shortcut and the right-click menu | **Built** from the popup and its shortcut | Right-click | S | 1 |
 | One-time codes with the login, also in split boxes | Codes shown in the app (SHA-1 only) | Codes made in the shared part, all kinds | M | 1 |
 | Cards and addresses, with lists for dates, states and countries; cards ask first | Items yes | The finder, a confirm window | M | 1 |
 | Not on foreign frames for logins; cards allowed there | – | The same, and a question first | M | 1 |
@@ -66,7 +66,7 @@ tried in it. How ours works: [extension.md](extension.md).
 | --- | --- | --- | --- | --- |
 | Search over all items; what fits this site first | Search in the app | Search in the app, answered with titles | M | 1 |
 | Shows an item; copies a field; reveals one | Yes in the app | The page; the app copies | S | 1 |
-| Locked, and unlocked with the app and its fingerprint | Yes | The locked page; the app's own window | S | 1 |
+| Locked, and unlocked with the app and its fingerprint | **Built** | – | S | 1 |
 | Shortcuts for opening, copying, locking, filling | – | Browser commands | S | 1 |
 | New item, edit, archive, delete, move, tags, own fields, old passwords | New, edit, delete, folders, own fields; no archive or tags | "Open in Commonty" in round 1; then here | M | 2 |
 | Kinds and folders, favourites, large letters, its own window | Mostly in the app | Views | S | 2 |

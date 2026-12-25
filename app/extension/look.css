@@ -1,0 +1,22 @@
+/* The app's look (app/web/kit), for the extension's own small pages */
+* { box-sizing: border-box; }
+body { margin: 0; font: 15px/1.4 "Public Sans", system-ui, sans-serif; color: #1A1F1C; background: transparent; }
+button { font: inherit; color: inherit; background: none; border: 0; padding: 0; text-align: left; cursor: pointer; }
+button:focus-visible { outline: 3px solid #E0A21B; outline-offset: -2px; }
+.menu #list { background: #fff; border: 1px solid #C4CAD2; border-radius: 12px; padding: 5px; max-height: 398px; overflow: auto; }
+.popup { width: 340px; background: #fff; }
+.popup #list { padding: 6px; max-height: 420px; overflow: auto; }
+.popup header { display: flex; align-items: center; gap: 10px; padding: 12px; border-bottom: 1px solid #E3E6E1; }
+.popup h1 { font-size: 16px; margin: 0; flex: 1; }
+.popup header button { color: #1D4470; font-weight: 600; padding: 6px 8px; border-radius: 8px; }
+.row { display: flex; align-items: center; gap: 12px; width: 100%; padding: 8px 10px; border-radius: 9px; }
+.row:hover, .row.on, .popup header button:hover { background: #E3ECF5; }
+.tile { width: 34px; height: 34px; border-radius: 9px; color: #fff; font-weight: 700; display: flex; align-items: center; justify-content: center; flex: none; }
+.words { min-width: 0; flex: 1; }
+.name, .sub { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.name { font-weight: 600; }
+.sub { color: #4A524D; font-size: 13.5px; }
+.note { display: flex; align-items: center; gap: 12px; padding: 8px 10px; min-height: 52px; font-weight: 600; }
+.note span { flex: 1; }
+.go { background: #1D5C42; color: #fff; font-weight: 600; height: 36px; padding: 0 16px; border-radius: 9px; }
+.go:hover, .go.on { background: #123D2B; }

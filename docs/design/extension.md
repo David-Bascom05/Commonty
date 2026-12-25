@@ -1,8 +1,9 @@
 # The browser extension
 
-Status: a design, waiting for David's yes. Built so far: the finder of login
-fields and a proof of the way to the app. Passwords only. What 1Password's
-does and the rounds to match it: [extension-parity.md](extension-parity.md).
+Status: the first piece is built: choose a login field, press a login in the
+menu, and it is filled; the same from the popup. For Chrome, Chromium, Edge
+and Brave on Linux and Mac, tried on Linux in Chromium. The rest below is the
+plan. Passwords only. What 1Password's does and the rounds to match it: [extension-parity.md](extension-parity.md).
 
 **Version 1** fills user names, passwords, one-time codes, passkeys, cards
 and addresses; offers to save and to update; makes passwords; shows a list
@@ -14,19 +15,22 @@ menu. It is there in the moment a field is chosen and otherwise unseen.
 **The running app answers; the extension holds nothing.** The browser starts
 the app's own command (`commonty-cli`, which comes with the app), which
 carries messages to the app's one door for programs ([agent.md](agent.md)).
-The app gets one more service there, Passwords, with its own switch in
-Passwords' settings. No second door, no second list of what is allowed.
-**This changes a rule**: [cli.md](cli.md) says there is no Passwords service,
-as what it would serve is secrets. It would stay so for every other program:
-this one answers a known browser alone, one site and one press at a time.
+The app has one more service there, Passwords, with its own switch in
+Developer settings, off to start with. Turning it on tells the browsers on
+this computer where the command is; turning it off takes that away. No second
+door, no second list of what is allowed. **An exception to a rule** in
+[cli.md](cli.md), that no program gets passwords: this one answers a known
+browser alone, one site and one login at a time.
 
 - The extension asks "what fits this site?" and gets titles and user names.
   After a press it gets the values for that one form. Passkeys are signed,
   codes made and copies put on the clipboard in the app.
-- **App closed**: the popup says so and how to open it. **Locked**: the app's
+- **App closed**: the popup says so. **Passwords closed**: a press opens it in
+  the app. **Locked**: after a press on Unlock, the app's
   own window asks for the PIN; the browser never does. Locking the app ends
   the connection.
-- **Windows and Mac**: the same. The agent knows a browser there by its
+- **Windows** is not built: hosts are found through its registry there, and it
+  may start them through a shell. On **Mac** it is built, not tried. The agent knows a browser there by its
   process, so it would ask at each start of the browser; on Linux after each
   update. For this service a browser is kept by its maker's signature
   (Windows, Mac) or by a file only an administrator can change (Linux).
@@ -42,19 +46,21 @@ with a design of its own.
 
 ## Safety
 
-Each has a test of that name in `tests/extension/` before the part ships.
+Each has a test of that name before the part ships: in
+`tests/extension/fill.mjs`, `core/passwords` (`fit.rs`, `tests/server.rs`) or
+`app/agent`.
 
 | Threat | What holds | Test |
 | --- | --- | --- |
 | Another site gets a login | The site comes from the browser's own record of the frame, never from the page, and **the app** compares it: scheme, host and port as saved. Another host of the same site is offered below, marked, with one more press | `other_site_gets_nothing` |
 | Look-alike names | Compared letter for letter; a name in mixed alphabets is shown in its plain `xn--` form. Nothing fits, so nothing is offered | `look_alike_is_not_offered` |
 | Filling unasked | Never without a press: a script in a page, an advert's too, can read a field once filled, so filling at load would hand over logins nobody meant to use | `nothing_before_a_press` |
-| Hidden fields and frames | Only fields that are drawn; the menu names what it fills. In a frame of another site: logins of that frame's own site only, cards too, each after a question in the browser's own window naming both sites | `hidden_and_foreign_frames` |
-| Clickjacking: the page covers, moves or fades the menu | The menu is the extension's own page, in the top layer, takes only real presses, waits until it has been seen still for a moment, and closes if covered, faded or moved. Cards and addresses always ask in the browser's window, as every site could try for them. A fooled press still gives a site only its own login | `covered_menu_takes_no_press` |
+| Hidden fields and frames | Only fields that are drawn; the menu names what it fills. In a frame of another site: nothing yet; later, that frame's own site only, after a question in the browser's own window naming both sites | `hidden_and_foreign_frames` |
+| Clickjacking: the page covers, moves or fades the menu | The menu is the extension's own page, in the top layer, takes only real presses, waits until it has been seen for a moment, takes none while covered or faded, and closes if moved. Cards and addresses always ask in the browser's window, as every site could try for them. A fooled press still gives a site only its own login | `covered_menu_takes_no_press` |
 | The page watches the extension | No file of ours can be fetched under a lasting address. A page can still notice the menu's box, and that passkey requests are answered by us; not what is in it, nor whether a login exists | `page_learns_no_item` |
 | Secrets lying about | None in a page's script before the press, none in the extension's storage or log, ever | `no_secret_before_press` |
 | Another program poses as the browser | The app reads from the system who asks. The host must be started by the browser itself, with no shell between, for our extension's name | `only_the_browser_itself` |
-| The browser asks for everything | More than ten different logins in a minute: the app asks | `a_rush_is_asked_about` |
+| The browser asks for everything | More than ten different logins in a minute: the app refuses until the minute is over | `a_rush_is_stopped` |
 | A bad update | Below | `package_is_the_source` |
 
 What it cannot hold off: a program that already runs as you and steers your
@@ -102,8 +108,9 @@ In `app/extension/`:
 
 **Shared with the app**, one Rust part under `core/passwords/`: which items
 fit a site, the generator, codes, passkey signing, later the report on weak
-ones. The Passwords screen uses the same. Matching needs the public list of
-domain endings (Mozilla's): a new file to agree on.
+ones. The Passwords screen is to use the same. Built: which items fit
+(`fit.rs`). Without the public list of domain endings (Mozilla's, a new file
+to agree on) "another host of the same site" means one name inside the other.
 
 **Budgets**: a page without fields ≤ 1 ms and 4 KB of script; with fields
 ≤ 10 ms the first time and ≤ 1 MB; press to menu ≤ 100 ms; popup ≤ 150 ms;
@@ -118,16 +125,18 @@ browsers without a window or sound; a form that fails in life is added.
 
 ## Proved
 
-On Linux in Chromium 159 (`tests/extension/browser.mjs`, `native.mjs`):
+On Linux in Chromium 159 (`tests/extension/browser.mjs`, `fill.mjs`):
 
 - The finder is right on all 47 forms. They are ours, so this shows it does
   what we meant, not how it does on the web at large. On 3,000 elements: 0.5
   to 1 ms with no field and 1 to 2 ms with 60; the first time up to 9 ms.
-- A test extension reached a stand-in app over the real agent. The agent saw
-  the browser as the program; locked, refused, asked and answered as it
-  should; a message there and back took under 1 ms (made-up answers, no
-  decrypting). Another extension was refused by the browser.
-- It also showed that the agent looks past a shell script to the browser that
-  ran it. Hence "with no shell between" above.
+- The extension as it is, through the real command and the real door, to a
+  stand-in app with made-up logins: the menu, the keyboard, a form put in
+  later, a frame of the same site, locked, closed, the popup, and the threats
+  above. From the click to the list took 140 to 260 ms, the test's own steps
+  counted in: over the budget above, to be looked at.
+- The agent's ordinary rule looks past a shell script to the browser that ran
+  it. Hence "with no shell between" above.
 
-Not tried: Firefox, Edge, Brave, Safari, Windows, Mac, Snap, Flatpak.
+Not tried: the running app itself with a real login (its part is compiled,
+and its reads are tested in `core/passwords`); Firefox, Edge, Brave, Safari, Windows, Mac, Snap, Flatpak.

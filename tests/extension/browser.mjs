@@ -10,12 +10,13 @@ import { forms } from "./forms.mjs";
 const { chromium } = createRequire(import.meta.url)("playwright");
 
 const here = (p) => new URL(p, import.meta.url);
-const source = ["find.js", "read.js"].map((p) => readFileSync(here(`../../app/extension/${p}`), "utf8").replace(/^export /gm, "")).join("\n");
+const source = ["find.js", "read.js"].map((p) => readFileSync(here(`../../app/extension/${p}`), "utf8")).join("\n");
 const record = process.argv.includes("--record");
 
 const browser = await chromium.launch();
 const page = await browser.newPage();
 const inFrame = (code) => new Function(`${code}
+  const { find, read } = commonty;
   const { fields, at } = read(document);
   const want = fields.map((x) => at(x.id).dataset.want ?? null);
   return { fields, want, got: find(fields) };`);
@@ -41,6 +42,7 @@ for (const form of forms) {
 const cost = async (html) => {
   await page.setContent(html);
   return page.evaluate(`(() => { ${source}
+    const { find, read } = commonty;
     const once = () => { const t = performance.now(); const r = read(document); find(r.fields); return performance.now() - t; };
     const first = once(); const all = Array.from({ length: 50 }, once).sort((a, b) => a - b);
     return { first, middle: all[25], most: all[49] }; })()`);

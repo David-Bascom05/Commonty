@@ -1,0 +1,63 @@
+{
+  "manifest_version": 3,
+  "name": "Commonty Passwords",
+  "version": "0.1.0",
+  "description": "Fills your logins from the Commonty app on this computer",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAu9GATsWE4ZrSiJuqpLnxigq5yNoJiMCebo+YeZGVcsdqg71FMmicNbZNcG4GgeHTJA9MjGVpYA2Qtq6pnj7wKY3RWZ6qLsm/tRRtAdjmBm+eyf7/83Ss4sR2O1s1KfPlsdF3x+rrDqZDFIReLZRNE98GJJ+Gaz2qh99Hpyn7pAFLsf81adua1PCIvZKVS8cawUf9ItpxHV9E5AuVjh/IrKKtPwYsKJsc05rDEF226e8cPhyPuewPfFcoSIwnG70HVMU8+pHUA61hpjV60qMsOO/ODypqtaaPhtBvV3F6CKRoBmJA3hEznusrOY51S7aLO2hiKMV/gkBqnPjdSFsmHQIDAQAB",
+  "minimum_chrome_version": "120",
+  "icons": {
+    "32": "icons/32.png",
+    "128": "icons/128.png"
+  },
+  "permissions": [
+    "nativeMessaging",
+    "scripting"
+  ],
+  "host_permissions": [
+    "http://*/*",
+    "https://*/*"
+  ],
+  "background": {
+    "service_worker": "worker.js"
+  },
+  "action": {
+    "default_title": "Commonty Passwords",
+    "default_popup": "popup.html"
+  },
+  "commands": {
+    "_execute_action": {
+      "suggested_key": {
+        "default": "Ctrl+Shift+Y",
+        "mac": "Command+Shift+Y"
+      }
+    }
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "http://*/*",
+        "https://*/*"
+      ],
+      "js": [
+        "watch.js"
+      ],
+      "all_frames": true,
+      "run_at": "document_idle"
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "menu.html"
+      ],
+      "matches": [
+        "http://*/*",
+        "https://*/*"
+      ],
+      "use_dynamic_url": true
+    }
+  ],
+  "content_security_policy": {
+    "extension_pages": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'"
+  }
+}

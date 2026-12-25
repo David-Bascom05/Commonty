@@ -3,9 +3,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { find } from "../../app/extension/find.js";
+import "../../app/extension/find.js";
 import { forms } from "./forms.mjs";
 
+const { find } = globalThis.commonty;
 const kept = JSON.parse(readFileSync(new URL("fields.json", import.meta.url), "utf8"));
 
 for (const { name, want, fields } of kept) test(name, () => {

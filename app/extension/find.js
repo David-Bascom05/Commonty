@@ -9,6 +9,7 @@
 // A field: { id, group, tag, type, name, auto, label, hint, mode, max, shown,
 // off, buttons } (read.js says what each is). In document order
 
+{
 const words = (s) => new RegExp(s, "iu");
 
 // Words of the page's own language beside the field; each list is ours, by
@@ -194,11 +195,13 @@ function one(group) {
   return out;
 }
 
-export function find(fields) {
+function find(fields) {
   const groups = new Map();
   for (const f of fields) {
     if (!groups.has(f.group)) groups.set(f.group, []);
     groups.get(f.group).push(f);
   }
   return [...groups.values()].flatMap(one);
+}
+globalThis.commonty = { ...globalThis.commonty, find };
 }
