@@ -140,7 +140,7 @@ pub fn read_all(dir: &Path, user: &SymKey) -> Vec<Value> {
         let item = draft["item"].take();
         found.push((at, json!({ "name": draft["name"], "item": item })));
     }
-    found.sort_by(|a, b| b.0.cmp(&a.0));
+    found.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
     found.into_iter().map(|(_, v)| v).collect()
 }
 
