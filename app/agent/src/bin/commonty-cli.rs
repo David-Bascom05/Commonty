@@ -1134,6 +1134,19 @@ fn talk(what: &str, args: &[String]) -> ExitCode {
 fn main() -> ExitCode {
     commonty_agent::mark();
     let args: Vec<String> = std::env::args().skip(1).collect();
+    // started by a browser, for its extension (docs/design/extension.md)
+    match commonty_agent::browser::asked(&args) {
+        Some(true) => {
+            let r = commonty_agent::ipc::address()
+                .and_then(|a| commonty_agent::browser::host(&mut std::io::stdin().lock(), &mut std::io::stdout().lock(), &a));
+            return if r.is_ok() { ExitCode::SUCCESS } else { ExitCode::FAILURE };
+        }
+        Some(false) => {
+            eprintln!("commonty: not Commonty's extension");
+            return ExitCode::FAILURE;
+        }
+        None => {}
+    }
     let r = match args.first().map(String::as_str) {
         Some("git") => git(&args[1..]),
         Some(what @ ("pr" | "issue" | "queue")) => return talk(what, &args[1..]),

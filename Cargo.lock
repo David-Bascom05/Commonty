@@ -1880,6 +1880,7 @@ dependencies = [
 name = "commonty-app-passwords"
 version = "0.1.0"
 dependencies = [
+ "commonty-agent",
  "commonty-app-core",
  "commonty-app-device",
  "commonty-app-keystore",

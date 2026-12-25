@@ -193,6 +193,10 @@ is not git's own plumbing or a shell:
   `launchd`, `explorer.exe`, a process of another user, or one it cannot
   read), the program is the highest shell it passed: a service's own shell,
   never every service of the session.
+- For Passwords the rule is another and stricter: only a known browser, and
+  only when it is itself the parent of our command, with nothing between
+  ([extension.md](extension.md)). Any other program is told to do it in the
+  app, and nobody is asked.
 
 A program is its file and that file's bytes: the path, and the SHA-256 of
 the executable the process runs (on Linux read through `/proc/<pid>/exe`,

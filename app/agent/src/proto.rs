@@ -13,6 +13,9 @@ pub const VERSION: u32 = 1;
 /// What any request outside the list is answered
 pub const IN_THE_APP: &str = "Do this in the Commonty app";
 
+/// Passwords' own PIN step is due (passwords.md): only the app's window takes it
+pub const PASSWORDS_CLOSED: &str = "Passwords is closed: open it in the Commonty app";
+
 /// The services a program may use. Adding one: its requests below, its name
 /// here, its answers in the app (app/tauri/src/agent.rs)
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -23,6 +26,8 @@ pub enum Service {
     Mail,
     Photos,
     Computers,
+    /// the browser extension's alone: asked by a browser itself (`peer::browser`)
+    Passwords,
 }
 
 impl Service {
@@ -33,6 +38,7 @@ impl Service {
             Service::Mail => "Mail",
             Service::Photos => "Photos",
             Service::Computers => "Computers",
+            Service::Passwords => "Passwords",
         }
     }
 }
@@ -376,6 +382,23 @@ pub enum Request {
     /// request), hex; the app signs only a public-key login for its key
     #[serde(rename = "computers.sign")]
     ComputersSign { data: String },
+    /// the logins that fit a site, by title and user name, no secret; the
+    /// site is the browser's own record of the frame's origin
+    #[serde(rename = "passwords.fits")]
+    PasswordsFits { origin: String },
+    /// one login's user name and password for that site, after a press.
+    /// `near`: the person was shown that it is saved for another host of the
+    /// site, and pressed again
+    #[serde(rename = "passwords.fill")]
+    PasswordsFill {
+        origin: String,
+        id: String,
+        #[serde(default)]
+        near: bool,
+    },
+    /// the app's window brought up at Passwords
+    #[serde(rename = "passwords.open")]
+    PasswordsOpen,
     #[serde(rename = "mail.send")]
     MailSend {
         to: String,
@@ -690,6 +713,7 @@ impl Request {
             PhotosList { .. } | PhotosGet { .. } | PhotosImport { .. } | PhotosExport { .. } | PhotosAlbums
             | PhotosAlbumAdd { .. } | PhotosAlbumRemove { .. } | PhotosTrash { .. } => Service::Photos,
             ComputersList | ComputersReach { .. } | ComputersConnect { .. } | ComputersKey | ComputersSign { .. } => Service::Computers,
+            PasswordsFits { .. } | PasswordsFill { .. } | PasswordsOpen => Service::Passwords,
         }
     }
 
@@ -705,7 +729,7 @@ impl Request {
             | GitPackageDownload { .. } | GitCaches { .. } | GitSecrets { .. } | GitOnFailure { choice: None, .. } | GitActions { .. } | GitActionUpdates { .. }
             | FilesList { .. } | FilesGet { .. } | MailList { .. } | MailRead { .. } | PhotosList { .. }
             | PhotosGet { .. } | PhotosExport { .. } | PhotosAlbums | ComputersList | ComputersReach { .. }
-            | ComputersKey => false,
+            | ComputersKey | PasswordsFits { .. } | PasswordsFill { .. } | PasswordsOpen => false,
             GitTalk { action } => talk(action).map_or(true, |t| t.writes),
             GitPush { .. } | GitLfsUpload { .. } | GitPublic { .. } | GitPrivate { .. } | GitDescribe { .. }
             | GitDelete { .. } | GitRunDelete { .. } | GitReleasePublish { .. } | GitReleaseDelete { .. }
@@ -774,6 +798,9 @@ impl Request {
             ComputersConnect { .. } => "computers.connect",
             ComputersKey => "computers.key",
             ComputersSign { .. } => "computers.sign",
+            PasswordsFits { .. } => "passwords.fits",
+            PasswordsFill { .. } => "passwords.fill",
+            PasswordsOpen => "passwords.open",
         }
     }
 
@@ -1095,7 +1122,15 @@ impl Request {
                 photo_ids(ids)
             }
             PhotosTrash { ids } => photo_ids(ids),
-            ComputersList | ComputersKey => Ok(()),
+            ComputersList | ComputersKey | PasswordsOpen => Ok(()),
+            PasswordsFits { origin } => site(origin),
+            PasswordsFill { origin, id, .. } => {
+                site(origin)?;
+                if id.is_empty() || id.len() > 64 || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
+                    return Err("not a login's id".into());
+                }
+                Ok(())
+            }
             ComputersReach { name } | ComputersConnect { name } => {
                 let ok = !name.is_empty() && name.len() <= 40 && !name.starts_with('-') && !name.ends_with('-') && !name.contains("--")
                     && name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
@@ -1136,6 +1171,15 @@ impl Request {
             }
         }
     }
+}
+
+// a browser's origin: which site it is, the app reads (commonty_passwords::fit)
+fn site(origin: &str) -> Result<(), String> {
+    let host = origin.strip_prefix("https://").or_else(|| origin.strip_prefix("http://")).unwrap_or_default();
+    if host.is_empty() || origin.len() > 300 || !host.bytes().all(|b| b.is_ascii_alphanumeric() || b"-._:".contains(&b)) {
+        return Err("not a site".into());
+    }
+    Ok(())
 }
 
 /// the most bytes a computer's SSH login asks signed

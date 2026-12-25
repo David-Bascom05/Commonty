@@ -478,6 +478,8 @@ header.addEventListener("space", async (e) => {
   go("home");
 });
 header.addEventListener("lock", lock);
+// the app asks for a screen: Passwords, from the browser's extension
+window.addEventListener("commonty-open", (e) => { if (e.detail === "passwords" && status?.unlocked && corner && screenOn("Passwords")) go("passwords"); });
 
 // what the person does keeps the app unlocked, at most once a minute
 let lastActivity = 0;

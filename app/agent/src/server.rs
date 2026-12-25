@@ -197,6 +197,8 @@ pub struct Server {
     remembering: Mutex<()>,
     // which program a caller's pid is: peer::program, but in the tests
     identify: fn(u32) -> Option<Program>,
+    // the browser that started a caller itself: peer::browser, but in the tests
+    browser: fn(u32) -> Option<Program>,
 }
 
 fn guard<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -270,6 +272,7 @@ impl Server {
             open: std::sync::atomic::AtomicUsize::new(0),
             remembering: Mutex::new(()),
             identify,
+            browser: peer::browser,
         });
         let s = server.clone();
         std::thread::spawn(move || s.accept_loop(listener));
@@ -525,6 +528,16 @@ impl Server {
             return;
         }
         let service = hello.service;
+        // secrets go to a browser alone, that itself started our command
+        let program = if service == Service::Passwords {
+            let Some(b) = (self.browser)(peer.pid) else {
+                say(&mut s, Answer::Error(proto::IN_THE_APP.into()));
+                return;
+            };
+            b
+        } else {
+            program
+        };
         // a service switched off, or its app: said at once, with the setting
         // to change, without waking the app or asking anything
         if let Err(e) = self.backend.service_on(service) {
@@ -824,6 +837,7 @@ mod tests {
             next: AtomicU64::new(1), raised: Mutex::new(None), open: std::sync::atomic::AtomicUsize::new(0),
             remembering: Mutex::new(()),
             identify: peer::program,
+            browser: peer::browser,
         });
         (server, backend, program, Permit { epoch: 1, revision: 0 })
     }

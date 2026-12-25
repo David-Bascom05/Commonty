@@ -311,6 +311,7 @@ impl Backend for AppBackend {
             Service::Mail => mail(&device, req),
             Service::Photos => Err("Photos is answered within its grant".into()),
             Service::Computers => device.computers_agent(req),
+            Service::Passwords => passwords(&self.app, &device, req),
         }
     }
 
@@ -371,11 +372,12 @@ fn service_key(s: Service) -> &'static str {
         Service::Mail => "mail",
         Service::Photos => "photos",
         Service::Computers => "computers",
+        Service::Passwords => "passwords",
     }
 }
 
 fn service_of(name: &str) -> Option<Service> {
-    [Service::Git, Service::Files, Service::Mail, Service::Photos, Service::Computers].into_iter().find(|s| service_key(*s) == name)
+    [Service::Git, Service::Files, Service::Mail, Service::Photos, Service::Computers, Service::Passwords].into_iter().find(|s| service_key(*s) == name)
 }
 
 /// The kept Allows' place on this device (agent_kept.rs): the MAC key
@@ -514,6 +516,43 @@ fn files(device: &Device, req: Request, input: Option<&Path>) -> Result<Reply, S
             Ok(Reply::Json(Value::Null))
         }
         _ => Err("not a files request".into()),
+    }
+}
+
+// the browser extension (docs/design/extension.md): which logins fit the
+// browser's site, and one's values after a press, only while Passwords is open
+fn passwords(app: &AppHandle, device: &Device, req: Request) -> Result<Reply, String> {
+    use commonty_app_passwords::passwords::PasswordsExt;
+    let action = match req {
+        Request::PasswordsOpen => {
+            show(app);
+            if let Some(w) = app.get_webview_window("main") {
+                let _ = w.eval("window.dispatchEvent(new CustomEvent('commonty-open', { detail: 'passwords' }));");
+            }
+            return Ok(Reply::Json(Value::Null));
+        }
+        Request::PasswordsFits { origin } => json!({ "do": "fits", "origin": origin }),
+        Request::PasswordsFill { origin, id, near } => json!({ "do": "fill", "origin": origin, "id": id, "near": near }),
+        _ => return Err("not a passwords request".into()),
+    };
+    if device.passwords(&json!({ "do": "status" }))?["open"] != true {
+        return Err(commonty_agent::proto::PASSWORDS_CLOSED.into());
+    }
+    device.passwords(&action).map(Reply::Json)
+}
+
+// this user's browsers told of the app's command, or told no more, as the
+// Passwords switch is
+fn tell_browsers(on: bool) {
+    let done = install::home().and_then(|home| match on {
+        true => commonty_agent::browser::tell(&home, &install::bin_dir()?.join("commonty")).map(|_| ()),
+        false => {
+            commonty_agent::browser::untell(&home);
+            Ok(())
+        }
+    });
+    if let Err(e) = done {
+        eprintln!("developer settings: the browsers not told: {e}");
     }
 }
 
@@ -723,6 +762,9 @@ impl Agent {
         }
         self.switched.set(device.session(), list.clone(), |l| self.kept.set_switches(&AppKeep(app), l))?;
         device.set_services(Some(list))?;
+        if service == Service::Passwords {
+            tell_browsers(on);
+        }
         if !on {
             if let Some(server) = guard(&self.server).clone() {
                 server.service_off(service);
@@ -773,6 +815,9 @@ pub fn start(app: &AppHandle) {
     if let Err(e) = agent.put_commands() {
         eprintln!("developer settings: the commands not put back: {e}");
     }
+    if device.settings().service_on("passwords") {
+        tell_browsers(true);
+    }
     if let Err(e) = agent.open(app) {
         eprintln!("developer settings: no agent: {e}");
     }
@@ -811,6 +856,7 @@ pub fn turn_off(app: &AppHandle) -> Result<Value, String> {
     agent.switched.clear();
     agent.close();
     device.set_developer(false)?;
+    tell_browsers(false);
     let to = install::bin_dir().map_err(|e| e.to_string())?;
     let home = install::home().map_err(|e| e.to_string())?;
     install::uninstall(&to, &home).map_err(|e| e.to_string())?;
