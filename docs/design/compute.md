@@ -668,9 +668,16 @@ Built:
 
 - Which boxes host computers (`os/services/compute/capability.nix`,
   decided by David 2026-12-12: from a box's facts, never by hand): an x86
-  box with 12 GiB or more. Computers get a quarter of its cores and of its
-  memory. The release names it in the box's signed capabilities (`compute`,
-  `compute-cpu:<thousandths>`, `compute-memory:<MiB>`). KVM and the OS images
+  box with 12 GiB or more. A box offers itself whole, less 4 GiB of memory:
+  1.5 GiB for the base system and the kernel, 2 GiB for storage and its
+  repair (the least storage works in) and 0.5 GiB for the ZFS cache at its
+  floor; the same at every size. These are sums of the configured floors, not
+  yet measured on a box. Storage's 2 GiB are protected (`MemoryMin`). Each
+  core is promised at most twice, and computers weigh less than storage, so
+  the box's own work comes first. CI jobs take from the same room
+  (`compute-shared`): memory is never promised twice once the controller
+  counts both. The release names it in the box's signed capabilities
+  (`compute`, `compute-cpu:<thousandths>`, `compute-memory:<MiB>`). KVM and the OS images
   it has built the box reports as what it sees on itself
   (`Observed.compute_images`).
 - The OS images are built on the box, not shipped in releases (David,
