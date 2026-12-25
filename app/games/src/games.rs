@@ -708,7 +708,8 @@ impl Games {
             }
         }
         if h.players.is_null() {
-            h.players = json!({ "players": [] });
+            // nobody is on one that is off; of one that is up, who is on is not known
+            h.players = json!({ "players": if h.status["vm"] == true { Value::Null } else { json!([]) } });
         }
         if may(k.place, Action::Settings) {
             h.settings = self.ask(src, &k, box_ask(&k.node, json!({ "do": "settings" })), LOOK_WAIT).unwrap_or(Value::Null);
@@ -842,7 +843,8 @@ fn page(k: &Known, h: &Heard, joining: bool, list: &Value, names: &BTreeMap<Stri
         Some(c) => c["address"].as_str().map(String::from).unwrap_or_else(|| format!("{}.internal", k.node)),
         None => format!("{}.internal", k.node),
     };
-    let online: Vec<Value> = h.players["players"].as_array().cloned().unwrap_or_default();
+    // null: its game does not say who is on
+    let online = if h.players.is_object() { h.players["players"].clone() } else { json!([]) };
     json!({
         "id": k.id, "name": k.name, "thing": k.thing, "game": game, "owner": k.owner,
         "state": state(c, Some(h), joining),
@@ -1806,6 +1808,7 @@ mod tests {
         manages: std::sync::atomic::AtomicBool,
         status: Mutex<Value>,
         poked: Mutex<Vec<String>>,
+        players: Mutex<Option<Value>>,
         // what the box says when its game is to stop; none: as one that saved
         stops: Mutex<Option<Result<Value, String>>>,
         waited: Mutex<Vec<(String, Duration)>>,
@@ -1859,6 +1862,9 @@ mod tests {
                 self.waited.lock().unwrap().push((what.into(), wait));
                 if what == "status" {
                     return if self.silent.load(std::sync::atomic::Ordering::SeqCst) { Err("its box did not answer".into()) } else { Ok(self.status.lock().unwrap().as_object().map_or(json!({}), |s| json!(s))) };
+                }
+                if let Some(p) = self.players.lock().unwrap().clone().filter(|_| what == "players") {
+                    return Ok(p);
                 }
                 self.did.lock().unwrap().push(format!("game {what}"));
                 if what == "stop" {
@@ -2073,6 +2079,23 @@ mod tests {
         g.handle(src.clone(), &json!({ "do": "start", "id": id })).unwrap();
         assert_eq!(*f.poked.lock().unwrap(), ["craft.sam.internal"]);
         assert!(!f.did.lock().unwrap().iter().any(|d| d == "game start"));
+    }
+
+    // most games do not say who is on: that is never told as nobody
+    #[test]
+    fn a_game_that_does_not_say_who_is_on_is_not_said_to_be_empty() {
+        let (g, f, src) = fake(1_000);
+        f.manages.store(true, std::sync::atomic::Ordering::SeqCst);
+        let page = |status: Value, players: Value| {
+            *f.status.lock().unwrap() = status;
+            *f.players.lock().unwrap() = Some(players);
+            g.handle(src.clone(), &json!({ "do": "server", "id": "craft.sam", "again": true })).unwrap();
+            g.handle(src.clone(), &json!({ "do": "server", "id": "craft.sam" })).unwrap()["online"].clone()
+        };
+        let up = || json!({ "vm": true, "spec": true, "status": { "status": "running" }, "game": "valheim" });
+        assert_eq!(page(up(), json!({ "players": null })), Value::Null);
+        assert_eq!(page(up(), json!({ "players": [] })), json!([]));
+        assert_eq!(page(up(), json!({ "players": ["ana"] })), json!(["ana"]));
     }
 
     // a deleted server is Restore's and Delete forever's until it is gone:

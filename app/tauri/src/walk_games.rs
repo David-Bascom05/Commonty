@@ -257,6 +257,8 @@ impl Source for Stand {
             "start" => json!({ "status": { "status": "starting" } }),
             "status" if !s.vm => json!({ "vm": false, "spec": false, "status": null, "want_running": s.asleep, "asleep": s.asleep, "game": s.game }),
             "status" => json!({ "vm": true, "spec": true, "status": { "status": "running" }, "want_running": true, "asleep": false, "game": s.game }),
+            // a game that does not say who is on
+            "players" if node == "quiet.david" => json!({ "players": null }),
             "players" => json!({ "players": s.players }),
             "mods" => json!({ "mods": s.mods }),
             "console" => {

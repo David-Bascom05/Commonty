@@ -474,6 +474,9 @@ function endingRow(s, again) {
       })));
 }
 
+// most games do not say who is on, which is not the same as nobody
+const onNow = (s) => (s.online?.length ? `On now (${s.online.length})` : s.online ? "Nobody on now" : "Who is on is not known");
+
 function playersSection(s, again) {
   const can = s.can;
   const list = el("ul", { className: "plist" }, ...(s.online ?? []).map((n) => el("li", {}, el("span", { text: n }),
@@ -511,7 +514,7 @@ function playersSection(s, again) {
   const name = can.invite ? el("c-field", { bare: true, label: "Username to invite", placeholder: "Their exact username", value: typed.get(s.id) ?? "" }) : null;
   name?.addEventListener("input", () => typed.set(s.id, name.value));
   return el("div", {},
-    s.unheard ? null : el("h3", { text: s.online?.length ? `On now (${s.online.length})` : "Nobody on now" }), list,
+    s.unheard ? null : el("h3", { text: onNow(s) }), list,
     can.say && s.state.state === "running" ? el("div", { className: "cmdline" }, say) : null,
     el("h3", { text: "Who can join" }), invited, empty,
     name ? el("form", { className: "addmember", onsubmit: (e) => { e.preventDefault(); if (name.value.trim()) invite(name.value.trim()); } },
@@ -572,6 +575,7 @@ function settingsSection(s, again) {
     } catch (err) { fail(err); }
   } }, box,
   el("div", { className: "check" }, auto, after, el("span", { text: "minutes" })),
+  running && !s.online && !s.unheard ? el("p", { className: "spec uncounted", text: "Who is on is not known, so the server does not stop by itself now." }) : null,
   el("div", { className: "check" }, el("span", { text: "Back the world up every" }), every, el("span", { text: "minutes" })),
   update,
   secrets.length ? el("div", { className: "secrets" }, el("h3", { text: "Passwords" }), ...secrets) : null,
@@ -848,7 +852,7 @@ export const guestServer = {
                 try { guestList = (await guests({ do: "leave", thing: p.thing })).servers; go("games"); } catch (e) { fail(e); }
               })))),
         el("div", { className: "gsection" },
-          el("h3", { text: s.unheard && ["running", "unknown"].includes(s.state.state) ? "Who is on is not known: its box has not answered" : s.online?.length ? `On now (${s.online.length})` : "Nobody on now" }),
+          el("h3", { text: s.unheard && ["running", "unknown"].includes(s.state.state) ? "Who is on is not known: its box has not answered" : onNow(s) }),
           el("ul", { className: "plist" }, ...(s.online ?? []).map((n) => el("li", {}, el("span", { text: n })))),
           s.mods?.length ? el("h3", { text: "Install these to play" }) : null,
           el("ul", { className: "plist" }, ...(s.mods ?? []).map((m) => el("li", {}, el("span", { text: m.name }), el("span", { className: "kind", text: m.version ?? "" })))))));

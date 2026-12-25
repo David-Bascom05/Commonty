@@ -239,7 +239,7 @@ impl GuestsExt for Device {
         };
         s["state"] = json!({ "label": label, "tone": tone });
         if status.is_some() {
-            s["online"] = self.game_ask(thing, &node, json!({ "do": "players" })).map(|v| v["players"].clone()).unwrap_or(json!([]));
+            s["online"] = self.game_ask(thing, &node, json!({ "do": "players" })).map_or(Value::Null, |v| v["players"].clone());
             s["mods"] = self.game_ask(thing, &node, json!({ "do": "mods" })).map(|v| v["mods"].clone()).unwrap_or(json!([]));
         }
         Ok(s)
