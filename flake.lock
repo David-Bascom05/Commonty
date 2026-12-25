@@ -133,16 +133,16 @@
     "released": {
       "flake": false,
       "locked": {
-        "lastModified": 1797797029,
-        "narHash": "sha256-dKfREUUkhxAVrrlYAAWm0io+fBIz6mOxmL7uVlvRaqA=",
+        "lastModified": 1798132553,
+        "narHash": "sha256-pBpau4E/otxS2WQXPUAIV/aiLS4WjEYwrGNf+cpHJxs=",
         "owner": "David-Bascom05",
         "repo": "Commonty",
-        "rev": "efd6fd05ba6e6f75c13414f5b4a3f0ff05ee782e",
+        "rev": "302794400baac32168fbb350642fe3d4c8d29245",
         "type": "github"
       },
       "original": {
         "owner": "David-Bascom05",
-        "ref": "v0.46",
+        "ref": "v0.47",
         "repo": "Commonty",
         "type": "github"
       }
