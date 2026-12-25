@@ -71,6 +71,7 @@ crate::commands: pub fn activity(device: State<'_, Device>)
 crate::commands: pub fn add_box(device: State<'_, Device>, id: String) -> Result<BoxView, String>
 crate::commands: pub fn admin(device: State<'_, Device>, action: Admin) -> Result<serde_json::Value, String>
 crate::commands: pub fn agent(app: tauri::AppHandle, device: State<'_, Device>, agent: State<'_, crate::agent::Agent>, action: serde_json::Value, pin: Option<Zeroizing<String>>) -> Result<serde_json::Value, String>
+crate::commands: pub fn ai(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
 crate::commands: pub fn apps(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
 crate::commands: pub fn buckets(app: tauri::AppHandle, action: buckets::Action) -> Result<serde_json::Value, String>
 crate::commands: pub fn change_pin(device: State<'_, Device>, pin: Zeroizing<String>, new_pin: Zeroizing<String>) -> Result<(), String>
@@ -164,6 +165,7 @@ crate::projects: pub fn file_of(ans: &Value) -> Result<(String, Vec<u8>), String
 crate::projects: pub fn save(app: &tauri::AppHandle, device: &Device, inner: &Value) -> Result<Value, String>
 crate::services: impl commonty_app_passwords::passwords::Shell for PasswordsShell
 crate::services: pub fn register()
+crate::services: pub fn tell_ai(app: tauri::AppHandle)
 crate::services: pub mod prelude
 crate::services: pub struct PasswordsShell(pub tauri::AppHandle)
 crate::services::prelude: pub use commonty_app_computers::prelude::*
@@ -198,6 +200,7 @@ crate::walk: pub fn photo(path: &str) -> Result<(Vec<u8>, &'static str, bool), S
 crate::walk: pub fn run(app: tauri::AppHandle)
 crate::walk: pub fn start()
 crate::walk: pub fn video(path: &str, start: u64, len: u64) -> Result<commonty_app_photos::photos::Played, String>
+crate::walk_ai: pub fn ai(action: &Value) -> Result<Value, String>
 crate::walk_crash: pub fn crash(action: &Value) -> Result<Value, String>
 crate::walk_crash: pub fn set(name: &str, value: &Value) -> Option<Result<Value, String>>
 crate::walk_crash: pub fn settings() -> (bool, bool)

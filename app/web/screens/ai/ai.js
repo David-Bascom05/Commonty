@@ -1,0 +1,312 @@
+// AI (docs/design/ai.md, Chat): the chats beside a reading column and the
+// composer; turning AI on, with a model for this device or a provider key,
+// where there is nothing to answer yet. Answers stream in as the app tells
+// them. Drawn at once from what was last read, read again behind. Answers
+// are text: no remote picture is ever loaded and links are shown with
+// their whole address, never followed from here
+"use strict";
+
+import { el, icon } from "../../kit/dom.js";
+import { markdown } from "../../kit/markdown.js";
+import { confirmPopup } from "../../kit/popup.js";
+import { go, fail, toast, status } from "../../app.js";
+import { ai, ask, canAnswer, draft, loadChats, loadState, localModels, openChat, readyModel, words, sendNow, forgetSession as forget } from "./state.js";
+import { aiSettings, start } from "./settings.js";
+
+const PLACE = { device: "This device", helpers: "Your", own: "Your box", family: "Family box", community: "Community box" };
+
+// the faint line under an answer: where it ran, and what is not proven
+export function provenanceLine(p) {
+  if (!p) return "";
+  const place = p.route === "provider" ? `${p.name} · your key` : p.route === "community" ? PLACE.community : `${PLACE[p.route] ?? ""} ${p.name}`.trim();
+  const model = p.model ? localModels().find((m) => m.id === p.model.id)?.name ?? p.model.id : p.providerModel ?? "";
+  const bits = [place, model];
+  if (p.proof === "promised") bits.push("signed image, not proven");
+  if (p.leftOut?.length) bits.push(`${p.leftOut.join(", ")} left out`);
+  return bits.filter(Boolean).join(" · ");
+}
+
+// links shown as their words and whole address, never followed
+const plainLinks = (s) => s.replace(/!?\[([^\]]*)\]\(([^)\s]+)[^)]*\)/g, (_, t, u) => `${t} (${u})`);
+const body = (text) => el("div", { className: "ai-text" }, markdown(plainLinks(text), { link: () => null }));
+
+function path(c) {
+  const out = [];
+  const seen = new Set();
+  let at = c.records.get(c.leaf);
+  while (at && !seen.has(at.id)) {
+    seen.add(at.id);
+    out.unshift(at);
+    at = at.parent ? c.records.get(at.parent) : null;
+  }
+  return out;
+}
+
+const siblings = (c, r) => [...c.records.values()].filter((x) => (x.parent ?? null) === (r.parent ?? null)).sort((a, b) => a.at - b.at || a.id.localeCompare(b.id));
+
+function leafUnder(c, id) {
+  let at = id;
+  for (;;) {
+    const kids = [...c.records.values()].filter((x) => x.parent === at).sort((a, b) => b.at - a.at);
+    if (!kids.length) return at;
+    at = kids[0].id;
+  }
+}
+
+const writing = (chatId) => [...ai.live.values()].find((l) => chatId && l.chat === chatId) ?? null;
+
+// Where the next answer runs: this device's model, or a key and its model.
+// The chat's own, else what the person last picked here, else the first
+let picked = null;
+function picker(meta, changed) {
+  const sel = el("select", { className: "ai-pick", ariaLabel: "Model" });
+  const value = (p) => (p?.provider ? `${p.provider}\n${p.model}` : "");
+  const pin = () => {
+    const [provider, model] = sel.value.split("\n");
+    return provider ? { provider, model } : {};
+  };
+  let mine = meta?.pin ?? picked;
+  sel.onchange = () => { mine = picked = pin(); changed(pin()); };
+  let made = "";
+  const fill = async () => {
+    const own = readyModel();
+    const opts = own ? [el("option", { value: "", text: `${own.name} · this device` })] : [];
+    for (const k of ai.state?.keys ?? []) {
+      if (!ai.names.has(k.id)) {
+        try { ai.names.set(k.id, (await ask({ do: "models", key: k.id })).models); } catch { continue; }
+      }
+      for (const m of ai.names.get(k.id)) opts.push(el("option", { value: `${k.id}\n${m}`, text: `${m} · ${k.name}` }));
+    }
+    sel.replaceChildren(...opts);
+    if (mine && opts.some((o) => o.value === value(mine))) sel.value = value(mine);
+    changed(pin());
+  };
+  // filled again when a model or a key came or went
+  const refresh = () => {
+    const now = JSON.stringify([readyModel()?.id, (ai.state?.keys ?? []).map((k) => k.id)]);
+    if (now !== made) { made = now; fill(); }
+  };
+  return { el: sel, pin, refresh };
+}
+
+// The composer, made once for a page: an answer that comes meanwhile never
+// takes what is being typed
+function composer(chatId, meta) {
+  const kept = draft(chatId);
+  const editing = { on: false, parent: null };
+  let images = [];
+  const box = el("textarea", { rows: 1, placeholder: "Message", ariaLabel: "Message", autofocus: true });
+  const grow = () => { box.style.height = "auto"; box.style.height = `${Math.min(box.scrollHeight, 260)}px`; };
+  const refused = el("div", { className: "ai-refused" });
+  kept.said = () => refused.replaceChildren(...(kept.refused ? [el("c-notice", { tone: "warn", text: `Not saved: ${kept.refused}` })] : []));
+  kept.read().then((text) => { if (!box.value && text) { box.value = text; grow(); } kept.said(); }).catch(fail);
+  const attached = el("div", { className: "ai-attached" });
+  const fileIn = el("input", { type: "file", accept: "image/png,image/jpeg,image/webp,image/gif", multiple: true, hidden: true });
+  fileIn.onchange = () => {
+    for (const f of fileIn.files) {
+      if (f.size > 8 * 1024 * 1024) { fail(`${f.name} is larger than 8 MB`); continue; }
+      const rd = new FileReader();
+      rd.onload = () => {
+        const [head, data] = String(rd.result).split(",");
+        images.push({ mime: head.slice(5, head.indexOf(";")), data });
+        attached.append(el("img", { className: "ai-thumb", alt: f.name, src: rd.result }));
+      };
+      rd.readAsDataURL(f);
+    }
+    fileIn.value = "";
+  };
+  const attach = el("button", { type: "button", className: "ai-icon", ariaLabel: "Attach a picture", onclick: () => fileIn.click() }, icon("plus", 18));
+  const act = el("button", { type: "button", className: "ai-send" });
+  // this device's model reads text only
+  const where = picker(meta, (pin) => { attach.hidden = !pin.provider; });
+  const send = async (again = null) => {
+    if (writing(chatId) || (!again && !box.value.trim() && !images.length)) return;
+    const c = chatId ? ai.opened.get(chatId) : null;
+    const text = again ? "" : box.value;
+    const sent = again ? [] : images;
+    const parent = again ? again.parent : editing.on ? editing.parent : c?.leaf ?? null;
+    act.disabled = true;
+    try {
+      await kept.save();
+      const r = await ask({ do: "send", chat: chatId ?? undefined, parent, text, images: sent, regenerate: Boolean(again), pin: where.pin() });
+      if (!again) {
+        kept.sent();
+        box.value = "";
+        images = [];
+        attached.replaceChildren();
+        editing.on = false;
+        grow();
+      }
+      let oc = ai.opened.get(r.chat);
+      if (!oc) { oc = { meta: r.meta, records: new Map(), leaf: null }; ai.opened.set(r.chat, oc); }
+      oc.meta = r.meta;
+      if (!again) oc.records.set(r.question, { id: r.question, parent, role: "user", parts: [{ type: "text", text }, ...sent.map((i) => ({ type: "image", ...i }))], at: Date.now() / 1000 });
+      // a quick answer may be whole already
+      if (!oc.records.has(r.answer)) {
+        oc.leaf = r.question;
+        if (!ai.live.has(r.answer)) ai.live.set(r.answer, { chat: r.chat, id: r.answer, text: "" });
+      }
+      ai.chats = [{ id: r.chat, title: r.meta.title, at: r.meta.at }, ...(ai.chats ?? []).filter((x) => x.id !== r.chat)];
+      if (chatId !== r.chat) go("ai", { chat: r.chat });
+      else ai.draw?.();
+    } catch (e) { fail(e); } finally { act.disabled = false; }
+  };
+  box.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } });
+  box.addEventListener("input", () => { grow(); kept.type(box.value); });
+  const wrap = el("div", { className: "ai-composer" }, attached, box, el("div", { className: "ai-bar" },
+    attach, where.el, el("span", { className: "grow" }),
+    act), fileIn);
+  const button = () => {
+    where.refresh();
+    const w = writing(chatId);
+    act.ariaLabel = w ? "Stop" : "Send";
+    act.onclick = w ? () => ask({ do: "stop", id: w.id }).catch(fail) : () => send();
+    act.replaceChildren(icon(w ? "x" : "up", 18));
+  };
+  button();
+  return {
+    el: el("div", { className: "ai-foot-bar" }, refused, wrap),
+    button, send,
+    edit(r) {
+      box.value = words(r);
+      Object.assign(editing, { on: true, parent: r.parent ?? null });
+      grow();
+      box.focus();
+    },
+  };
+}
+
+function message(c, r, comp, redraw) {
+  if (r.role === "user") {
+    const pics = (r.parts ?? []).filter((p) => p.type === "image").map((p) => el("img", { className: "ai-pic", alt: "Attached picture", src: `data:${p.mime};base64,${p.data}` }));
+    return el("div", { className: "ai-you" }, pics.length ? el("div", { className: "ai-pics" }, ...pics) : null, words(r),
+      el("button", { type: "button", className: "ai-icon small ai-edit", ariaLabel: "Edit", onclick: () => comp.edit(r) }, icon("pen", 14)));
+  }
+  const sib = siblings(c, r);
+  const at = sib.findIndex((x) => x.id === r.id);
+  return el("div", { className: "ai-answer" },
+    words(r) ? body(words(r)) : null,
+    r.error ? el("c-notice", { tone: "warn", text: r.error }) : null,
+    el("div", { className: "ai-foot" },
+      r.provenance ? el("span", { className: "ai-where", text: provenanceLine(r.provenance) }) : null,
+      el("span", { className: "grow" }),
+      sib.length > 1 ? el("span", { className: "ai-branch" },
+        el("button", { type: "button", ariaLabel: "Previous answer", disabled: at === 0, onclick: () => { c.leaf = leafUnder(c, sib[at - 1].id); redraw(); } }, "‹"),
+        `${at + 1}/${sib.length}`,
+        el("button", { type: "button", ariaLabel: "Next answer", disabled: at === sib.length - 1, onclick: () => { c.leaf = leafUnder(c, sib[at + 1].id); redraw(); } }, "›")) : null,
+      el("button", { type: "button", className: "ai-icon small", ariaLabel: "Copy", onclick: async () => { try { await navigator.clipboard.writeText(words(r)); toast("Copied"); } catch { fail("Could not copy"); } } }, icon("copy", 14)),
+      el("button", { type: "button", className: "ai-icon small", ariaLabel: "Answer again", onclick: () => comp.send(r) }, icon("again", 14))));
+}
+
+// beside every page of AI's: New chat, the chats, Settings
+export function sidebar(here, current) {
+  const nav = (tabs, active, label, to) => {
+    const n = el("c-sidenav", { tabs, active, label });
+    n.addEventListener("change", (e) => to(e.detail));
+    return n;
+  };
+  const chats = ai.chats ?? [];
+  return el("aside", { className: "ai-side" },
+    nav([{ key: "new", label: "New chat", icon: "plus" }], here === "ai" && !current ? "new" : "", "AI", () => go("ai")),
+    el("div", { className: "ai-recents" }, chats.length ? nav(chats.map((c) => ({ key: c.id, label: c.title || "New chat" })), current ?? "", "Chats", (id) => go("ai", { chat: id })) : null),
+    nav([{ key: "settings", label: "Settings", icon: "gear" }], here === "settings" ? "settings" : "", "AI's settings", () => go("aiSettings")));
+}
+
+const aiScreen = {
+  frame: "app",
+  service: "AI",
+  search: false,
+  render(p) {
+    const chatId = p.chat ?? null;
+    const page = el("div", { className: "ai-page" });
+    let comp = null;
+    let shown = "";
+    let thread = null;
+    let scroller = null;
+    const main = el("main", { className: "ai-main" });
+    const redraw = (what, live) => {
+      // a word: only the answer it belongs to, and the page follows it if it was at its end
+      if (what === "words") {
+        const node = thread?.querySelector(`[data-live="${live.id}"]`);
+        if (node) {
+          const end = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 60;
+          node.replaceChildren(body(live.text));
+          if (end) scroller.scrollTop = scroller.scrollHeight;
+          return;
+        }
+        if (live.chat !== chatId) return;
+      }
+      if (!ai.state) return;
+      const now = canAnswer() ? "chat" : "start";
+      if (now === "start") {
+        if (what === "download" && shown === "start") { main.firstChild?.progress?.(); return; }
+        shown = now;
+        comp = null;
+        page.replaceChildren(...(ai.state.settings.on ? [sidebar("ai", chatId)] : []), main);
+        main.className = "ai-main middle";
+        main.replaceChildren(start());
+        return;
+      }
+      if (what === "download") return;
+      let fresh = false;
+      if (shown !== now) {
+        shown = now;
+        comp = composer(chatId, chatId ? ai.opened.get(chatId)?.meta : null);
+        thread = el("div", { className: "ai-column" });
+        scroller = el("div", { className: "ai-scroll" }, thread);
+        main.className = `ai-main${chatId ? "" : " middle"}`;
+        main.replaceChildren(...(chatId ? [scroller] : []), comp.el);
+        fresh = true;
+        if (readyModel()) ask({ do: "warm" }).catch(fail);
+      }
+      // the page is put together around the composer, which stays where it is: a
+      // field taken out and put back loses its focus
+      if (main.parentElement === page) page.querySelector(".ai-side")?.remove();
+      else page.replaceChildren(main);
+      page.prepend(sidebar("ai", chatId));
+      if (fresh) comp.el.querySelector("textarea").focus();
+      const c = chatId ? ai.opened.get(chatId) : null;
+      if (c) {
+        const w = writing(chatId);
+        thread.replaceChildren(
+          el("div", { className: "ai-head" }, el("h1", { className: "ai-title", text: c.meta.title ?? "" }),
+            el("button", { type: "button", className: "ai-icon", ariaLabel: "Delete this chat", onclick: () => removeChat(chatId) }, icon("trash", 16))),
+          ...path(c).map((r) => message(c, r, comp, redraw)),
+          ...(w ? [el("div", { className: "ai-answer", dataset: { live: w.id } }, w.text ? body(w.text) : el("div", { className: "ai-wait", role: "status", ariaLabel: "Writing" }))] : []));
+        requestAnimationFrame(() => { scroller.scrollTop = scroller.scrollHeight; });
+      }
+      comp.button();
+    };
+    ai.draw = redraw;
+    // the chat's own model is known before its composer is made
+    const known = !chatId || ai.opened.has(chatId);
+    if (known) redraw();
+    Promise.all([loadState(), loadChats(), chatId ? openChat(chatId) : null])
+      .then(() => { if (ai.draw === redraw) redraw(); }).catch(fail);
+    return page;
+  },
+  // another device's chats came: read again, and what is typed stays
+  changed() {
+    const { draw } = ai;
+    Promise.all([loadState(), loadChats()]).then(() => { if (ai.draw === draw) draw?.(); }).catch(fail);
+  },
+  leave() { ai.draw = null; sendNow(); },
+};
+
+function removeChat(id) {
+  confirmPopup({ title: "Delete this chat?", text: "It is deleted on your boxes and other devices too, and cannot be brought back.", yes: "Delete", onyes: async () => {
+    try {
+      await ask({ do: "delete", chat: id });
+      ai.opened.delete(id);
+      ai.chats = (ai.chats ?? []).filter((c) => c.id !== id);
+      go("ai");
+    } catch (e) { fail(e); throw e; }
+  } });
+}
+
+export const screens = { ai: aiScreen, aiSettings: aiSettings(sidebar) };
+export { sendNow };
+export function forgetSession() {
+  picked = null;
+  forget();
+}

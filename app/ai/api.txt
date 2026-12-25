@@ -1,0 +1,53 @@
+# commonty-app-ai: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: impl AiDevice for Device
+crate: impl Begun
+crate: impl Http for Https
+crate: impl Runner for AppRunner<'_>
+crate: impl Service for Told
+crate: impl Writing
+crate: pub const APPS: &str
+crate: pub const KEYS: &str
+crate: pub const SETTINGS: &str
+crate: pub fn candidates(d: &Device, keys: &[Key], model: Option<&str>) -> Vec<Candidate>
+crate: pub fn handle(d: &Device, action: &Value) -> Result<Value, String>
+crate: pub fn register()
+crate: pub fn tell_through(tell: Tell)
+crate: pub mod endpoint
+crate: pub struct AppRunner<'a>
+crate: pub struct AppRunner<'a> :: pub device: &'a Device
+crate: pub struct AppRunner<'a> :: pub http: &'a dyn Http
+crate: pub struct AppRunner<'a> :: pub keys: &'a[Key]
+crate: pub struct AppRunner<'a> :: pub remember: bool
+crate: pub struct Https
+crate: pub type Tell = Box<dyn Fn(&Value) + Send + Sync>
+crate: pub use local::
+crate::endpoint: impl Drop for Running
+crate::endpoint: pub const OFFERED: bool
+crate::endpoint: pub const PORT: u16
+crate::endpoint: pub fn go_on(device: &Device)
+crate::endpoint: pub fn set(device: &Device, on: bool) -> Result<Value, String>
+crate::endpoint: pub struct Running
+crate::endpoint: pub struct Running :: pub port: u16
+crate::local: #[cfg(not(target_os = "linux"))] pub use nowhere::*
+crate::local: #[cfg(target_os = "linux")] pub use here::*
+crate::local: pub const ENGINE_FLAG: &str
+crate::local::here: pub fn candidates(d: &Device) -> Vec<Candidate>
+crate::local::here: pub fn end(d: &Device, ended: u64)
+crate::local::here: pub fn engine_process() -> i32
+crate::local::here: pub fn get(d: &Device, id: &str) -> Result<Value, String>
+crate::local::here: pub fn go_on(d: &Device)
+crate::local::here: pub fn pause() -> Result<Value, String>
+crate::local::here: pub fn remove(d: &Device, id: &str) -> Result<Value, String>
+crate::local::here: pub fn run(d: &Device, id: &str, job: &Job, remember: bool, out: &mut dyn FnMut(Event) -> Flow) -> Result<(Done, Ran), String>
+crate::local::here: pub fn state(d: &Device) -> Value
+crate::local::here: pub fn warm(d: &Device) -> Result<Value, String>
+crate::local::nowhere: pub fn candidates(_: &Device) -> Vec<Candidate>
+crate::local::nowhere: pub fn end(_: &Device, _: u64)
+crate::local::nowhere: pub fn engine_process() -> i32
+crate::local::nowhere: pub fn get(_: &Device, _: &str) -> Result<Value, String>
+crate::local::nowhere: pub fn go_on(_: &Device)
+crate::local::nowhere: pub fn pause() -> Result<Value, String>
+crate::local::nowhere: pub fn remove(_: &Device, _: &str) -> Result<Value, String>
+crate::local::nowhere: pub fn run(_: &Device, _: &str, _: &Job, _: bool, _: &mut dyn FnMut(Event) -> Flow) -> Result<(Done, Ran), String>
+crate::local::nowhere: pub fn state(_: &Device) -> Value
+crate::local::nowhere: pub fn warm(_: &Device) -> Result<Value, String>

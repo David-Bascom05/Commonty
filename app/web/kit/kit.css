@@ -114,11 +114,11 @@ button { font: inherit; color: inherit; }
 .i-turn-left { --i: url(icons/turn-left.svg); } .i-turn-right { --i: url(icons/turn-right.svg); } .i-flip { --i: url(icons/flip.svg); } .i-undo { --i: url(icons/undo.svg); } .i-redo { --i: url(icons/redo.svg); } .i-dropper { --i: url(icons/dropper.svg); }
 .i-label { --i: url(icons/label.svg); } .i-upload { --i: url(icons/upload.svg); } .i-laptop { --i: url(icons/laptop.svg); }
 .i-phone { --i: url(icons/phone.svg); } .i-camera { --i: url(icons/camera.svg); } .i-key { --i: url(icons/key.svg); } .i-password { --i: url(icons/password.svg); }
-.i-recovery { --i: url(icons/recovery.svg); } .i-invite { --i: url(icons/invite.svg); } .i-person { --i: url(icons/person.svg); }
+.i-recovery { --i: url(icons/recovery.svg); } .i-again { --i: url(icons/again.svg); } .i-invite { --i: url(icons/invite.svg); } .i-person { --i: url(icons/person.svg); }
 .i-play { --i: url(icons/play.svg); } .i-pause { --i: url(icons/pause.svg); } .i-previous { --i: url(icons/previous.svg); } .i-next { --i: url(icons/next.svg); } .i-gear { --i: url(icons/gear.svg); } .i-film { --i: url(icons/film.svg); } .i-music { --i: url(icons/music.svg); } .i-sound { --i: url(icons/sound.svg); } .i-mute { --i: url(icons/mute.svg); } .i-full { --i: url(icons/full.svg); }
 .i-power { --i: url(icons/power.svg); } .i-lock { --i: url(icons/lock.svg); } .i-padlock { --i: url(icons/padlock.svg); } .i-info { --i: url(icons/info.svg); }
 .i-box { --i: url(icons/box.svg); } .i-passkey { --i: url(icons/passkey.svg); } .i-copy { --i: url(icons/copy.svg); }
-.i-clock { --i: url(icons/clock.svg); } .i-warn { --i: url(icons/warn.svg); } .i-ok { --i: url(icons/ok.svg); }
+.i-spark { --i: url(icons/spark.svg); } .i-up { --i: url(icons/up.svg); } .i-clock { --i: url(icons/clock.svg); } .i-warn { --i: url(icons/warn.svg); } .i-ok { --i: url(icons/ok.svg); }
 .i-repo { --i: url(icons/repo.svg); } .i-branch { --i: url(icons/branch.svg); } .i-commit { --i: url(icons/commit.svg); }
 .i-issue { --i: url(icons/issue.svg); } .i-pull { --i: url(icons/pull.svg); } .i-merge { --i: url(icons/merge.svg); } .i-fork { --i: url(icons/fork.svg); } .i-bell { --i: url(icons/bell.svg); } .i-star { --i: url(icons/star.svg); }
 .i-globe { --i: url(icons/globe.svg); } .i-code { --i: url(icons/code.svg); } .i-trash { --i: url(icons/trash.svg); }
