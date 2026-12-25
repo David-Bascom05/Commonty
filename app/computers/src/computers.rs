@@ -1138,6 +1138,16 @@ mod tests {
         assert!(now_answered(&json!({ "running": true }), &[]).unwrap()["placing"].is_null());
     }
 
+    // a box of 0.47 sends neither why a figure is missing nor a history
+    #[test]
+    fn an_older_boxs_answer_shows_its_figures_and_claims_nothing_more() {
+        let v = json!({ "running": true, "since": 5, "cpu": 0.25, "cpuMillis": 2000,
+            "memory": { "used": 1, "total": 2 }, "root": null, "home": null, "events": [] });
+        let n = now_shown(&v, &[]);
+        assert_eq!((n["cpu"].clone(), n["memory"]["used"].clone()), (json!(0.25), json!(1)));
+        assert!(n["system"].is_null() && n["unknown"].is_null() && n["history"].is_null());
+    }
+
     #[test]
     fn a_figure_the_box_does_not_give_stays_unknown() {
         let v = json!({ "running": true, "cpuMillis": 2000, "cpu": null, "memory": { "used": null, "total": 4 }, "root": null,
