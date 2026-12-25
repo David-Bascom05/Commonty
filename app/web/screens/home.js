@@ -82,6 +82,11 @@ export const home = {
         .then((l) => { count.textContent = String(l.unread); count.hidden = l.unread === 0; })
         .catch(() => {});
     }
+    // a program held until the member answers, here or on another device
+    const questions = el("c-notice", { tone: "warn", text: "A program is waiting for your answer: Files, Buckets.", hidden: true });
+    if (!org && status.account) {
+      invoke("buckets", { action: { do: "asked" } }).then((n) => { questions.hidden = !(n > 0); }).catch(() => {});
+    }
     // a removal of one of the account's ways someone else asked: on every device
     const asked = (status.account?.removals ?? []).filter((r) => !r.byMe);
     const byRoot = asked.some((r) => r.asker === "root");
@@ -114,7 +119,7 @@ export const home = {
     }, 5000);
     if (status.uploads?.waiting) look();
     const drawn = el("div", { className: "home-page" },
-      unstored, damaged, warn, askNote, check,
+      unstored, damaged, warn, questions, askNote, check,
       el("h1", { text: `${greeting()}, ${status.username ?? ""}` }),
       status.guest ? null : el("label", { className: "big-search" }, icon("search", 20), query),
       apps);

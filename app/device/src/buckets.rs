@@ -19,11 +19,11 @@ use commonty_buckets::public::List;
 use commonty_buckets::store::{Bucket, Failed, Store};
 use commonty_buckets_files::publish::{list, publish, send, withdraw, Publication};
 use commonty_buckets_files::{Files, Spaces};
-use commonty_storage::keys::seal_to;
-use serde::Deserialize;
+use commonty_storage::keys::{seal_to, KeySigner};
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 /// Where the address is, unless the machine already uses that port.
@@ -46,6 +46,33 @@ impl Holds for Arc<Device> {
 pub struct Address {
     local: Arc<Local>,
     running: Running,
+    /// This device's questions as last written for the others: None until
+    /// looked, for one left by an earlier run.
+    told: Arc<Mutex<Option<String>>>,
+}
+
+/// Where questions wait for the member's other devices: the account's own
+/// hidden folder, which no program, agent or bucket key writes. A device's
+/// open questions are in `from-<device>.json`; each answer to it is a file in
+/// `to-<device>/`.
+const ASKS: &str = ".commonty/asks/";
+
+/// A question as another device reads it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct Asked {
+    id: u64,
+    ends: u64,
+    key: Option<String>,
+    what: String,
+}
+
+/// An answer, naming the whole question: ids start again with each run.
+#[derive(Debug, Serialize, Deserialize)]
+struct Answered {
+    id: u64,
+    ends: u64,
+    what: String,
+    yes: bool,
 }
 
 /// What the screens ask.
@@ -67,7 +94,15 @@ pub enum Action {
     /// What waits for a yes; asked again while the screen is open, so it is
     /// not taken as the person being there.
     Waiting {},
-    Answer { id: u64, yes: bool },
+    /// `from`: the other device that asked, none for this one.
+    Answer {
+        id: u64,
+        yes: bool,
+        #[serde(default)]
+        from: Option<String>,
+    },
+    /// How many questions wait.
+    Asked {},
     Replace { id: String },
     Stop { id: String },
     /// Makes a bucket's files public at `host`, or sends what changed.
@@ -161,7 +196,12 @@ pub fn serve<H: Holds>(held: &H, port: u16) -> Result<(), String> {
     if !device.dir.join(state_name(device)?).exists() {
         return Ok(());
     }
-    address(held, port)?.0.keep_used()
+    address(held, port)?.0.keep_used()?;
+    device.exchange_asks(now()?)
+}
+
+fn now() -> Result<u64, String> {
+    Ok(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|e| e.to_string())?.as_secs())
 }
 
 /// One thing a screen asks, answered with what it then shows.
@@ -173,10 +213,12 @@ pub fn act<H: Holds>(held: &H, port: u16, action: Action) -> Result<Value, Strin
         Action::Names {} => return device.bucket_names(held, port),
         Action::Files { name } => return device.bucket_files(held, port, name),
         Action::Open { name, file } => return device.bucket_open(held, port, name, file),
+        // Home asks: how many questions wait, on this device or another
+        Action::Asked {} => return device.questions(now()?),
         _ => {}
     }
     let (local, at) = address(held, port)?;
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|e| e.to_string())?.as_secs();
+    let now = now()?;
     // the one time a secret leaves: to the screen that asked for the key
     let mut made = None;
     // why a site did not take what was just published
@@ -195,21 +237,31 @@ pub fn act<H: Holds>(held: &H, port: u16, action: Action) -> Result<Value, Strin
             let make = if asks { Local::make_asking_key } else { Local::make_key };
             made = Some(make(&local, &name, &bucket, &under, may, DEFAULT_LIFE, 10 << 30, now)?)
         }
-        Action::Waiting {} | Action::Names {} | Action::Files { .. } | Action::Open { .. } => {}
+        Action::Waiting {} | Action::Asked {} | Action::Names {} | Action::Files { .. } | Action::Open { .. } => {}
         // a question already gone is what the screen then shows
-        Action::Answer { id, yes } => drop(local.answer(id, yes, now)),
+        Action::Answer { id, yes, from: None } => drop(local.answer(id, yes, now)),
+        Action::Answer { id, yes, from: Some(from) } => device.answer_elsewhere(&from, id, yes, now)?,
         Action::Replace { id } => made = Some(local.replace_key(&id, now)?),
         Action::Stop { id } => local.stop_key(&id, now)?,
     }
     let buckets: Vec<String> = local.buckets().into_iter().map(|(name, _)| name).collect();
+    // the screen shows without the others' when they cannot be written or read
+    let _ = device.exchange_asks(now);
+    let mut waiting: Vec<Value> = local
+        .waiting(now)
+        .into_iter()
+        .map(|w| {
+            let named = local.keys().into_iter().find(|k| k.id == w.key).map(|k| k.name);
+            json!({ "id": w.id, "key": named, "what": w.what })
+        })
+        .collect();
+    let others = device.asked_elsewhere(now).unwrap_or_default();
+    waiting.extend(others.into_iter().map(|(from, q)| json!({ "id": q.id, "key": q.key, "what": q.what, "from": from })));
     Ok(json!({
         "address": format!("http://{at}"),
         "buckets": buckets,
         "keys": local.keys(),
-        "waiting": local.waiting(now).into_iter().map(|w| {
-            let named = local.keys().into_iter().find(|k| k.id == w.key).map(|k| k.name);
-            json!({ "id": w.id, "key": named, "what": w.what })
-        }).collect::<Vec<_>>(),
+        "waiting": waiting,
         "made": made,
         "public": device.published()?,
         "not_sent": not_sent,
@@ -233,7 +285,7 @@ fn address<H: Holds>(held: &H, port: u16) -> Result<(Arc<Local>, std::net::Socke
     }
     if slot.is_none() {
         let running = local.serve(port)?;
-        *slot = Some(Address { local, running });
+        *slot = Some(Address { local, running, told: Arc::default() });
     }
     let up = slot.as_ref().ok_or("the address did not start")?;
     Ok((up.local.clone(), up.running.address))
@@ -277,6 +329,90 @@ impl Device {
             commonty_app_core::commands::view(file, &object.data)
         };
         serde_json::to_value(view).map_err(|e| e.to_string())
+    }
+
+    fn this_device(&self) -> Result<String, String> {
+        Ok(hex::encode(self.with_client(|c| Ok(c.device_key()))?.public()))
+    }
+
+    fn names_under(&self, prefix: &str) -> Result<Vec<String>, String> {
+        self.with_client(|c| Ok(c.list().into_iter().map(|l| l.name).filter(|n| n.starts_with(prefix)).collect()))
+    }
+
+    fn remove_name(&self, name: &str) -> Result<(), String> {
+        self.with_client_mut(|c| c.delete(name).map_err(|e| e.to_string()))
+    }
+
+    /// Takes the other devices' answers to this one's questions, then writes
+    /// what still waits, if it changed. Costs nothing while nothing is asked.
+    fn exchange_asks(&self, now: u64) -> Result<(), String> {
+        let up = self.s3.lock().unwrap_or_else(|p| p.into_inner()).as_ref().map(|a| (a.local.clone(), a.told.clone()));
+        let Some((local, told)) = up else { return Ok(()) };
+        let mut told = told.lock().unwrap_or_else(|p| p.into_inner());
+        let mut asked = local.waiting(now);
+        if asked.is_empty() && told.as_deref() == Some("") {
+            return Ok(());
+        }
+        let me = self.this_device()?;
+        for name in self.names_under(&format!("{ASKS}to-{me}/"))? {
+            let answer: Option<Answered> = serde_json::from_slice(&self.get_file(&name)?).ok();
+            if let Some(a) = answer {
+                if asked.iter().any(|w| (w.id, w.ends, &w.what) == (a.id, a.ends, &a.what)) {
+                    local.answer(a.id, a.yes, now);
+                }
+            }
+            self.remove_name(&name)?;
+        }
+        asked = local.waiting(now);
+        let keys = local.keys();
+        let open: Vec<Asked> = asked
+            .into_iter()
+            .map(|w| Asked { id: w.id, ends: w.ends, key: keys.iter().find(|k| k.id == w.key).map(|k| k.name.clone()), what: w.what })
+            .collect();
+        let text = if open.is_empty() { String::new() } else { serde_json::to_string(&open).map_err(|e| e.to_string())? };
+        if told.as_deref() != Some(text.as_str()) {
+            let file = format!("{ASKS}from-{me}.json");
+            if !text.is_empty() {
+                self.save_file(&file, text.as_bytes())?;
+            } else if !self.names_under(&file)?.is_empty() {
+                self.remove_name(&file)?;
+            }
+            *told = Some(text);
+        }
+        Ok(())
+    }
+
+    /// What the account's other devices wait on, without what this one has
+    /// answered already.
+    fn asked_elsewhere(&self, now: u64) -> Result<Vec<(String, Asked)>, String> {
+        let prefix = format!("{ASKS}from-");
+        let me = self.this_device()?;
+        let mut all = Vec::new();
+        for name in self.names_under(&prefix)? {
+            let Some(from) = name.strip_prefix(&prefix).and_then(|n| n.strip_suffix(".json")) else { continue };
+            if from == me {
+                continue;
+            }
+            let Ok(open) = serde_json::from_slice::<Vec<Asked>>(&self.get_file(&name)?) else { continue };
+            for q in open.into_iter().filter(|q| q.ends > now) {
+                if self.names_under(&answer_name(from, &q))?.is_empty() {
+                    all.push((from.to_string(), q));
+                }
+            }
+        }
+        Ok(all)
+    }
+
+    fn answer_elsewhere(&self, from: &str, id: u64, yes: bool, now: u64) -> Result<(), String> {
+        // a question already gone is what the screen then shows
+        let Some((_, q)) = self.asked_elsewhere(now)?.into_iter().find(|(f, q)| f == from && q.id == id) else { return Ok(()) };
+        let answer = Answered { id, ends: q.ends, what: q.what.clone(), yes };
+        self.save_file(&answer_name(from, &q), &serde_json::to_vec(&answer).map_err(|e| e.to_string())?)
+    }
+
+    fn questions(&self, now: u64) -> Result<Value, String> {
+        let here = self.s3.lock().unwrap_or_else(|p| p.into_inner()).as_ref().map_or(0, |a| a.local.waiting(now).len());
+        Ok(json!(here + self.asked_elsewhere(now)?.len()))
     }
 
     fn publications_name(&self) -> Result<String, String> {
@@ -391,6 +527,10 @@ impl Device {
         self.with_shared(namespace, true, |content| content.commit().map(|_| ()))?;
         local.add_bucket(name, thing)
     }
+}
+
+fn answer_name(from: &str, q: &Asked) -> String {
+    format!("{ASKS}to-{from}/{}-{}.json", q.id, q.ends)
 }
 
 /// One request to a site, over HTTPS only and without following anywhere.

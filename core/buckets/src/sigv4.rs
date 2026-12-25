@@ -83,7 +83,7 @@ fn mac(key: &[u8], data: &[u8]) -> Hmac<Sha256> {
     m
 }
 
-fn hmac(key: &[u8], data: &str) -> [u8; 32] {
+pub fn hmac(key: &[u8], data: &str) -> [u8; 32] {
     mac(key, data.as_bytes()).finalize().into_bytes().into()
 }
 

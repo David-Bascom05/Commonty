@@ -486,6 +486,7 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
             let some = world().space.is_none() && things().as_array().is_some_and(|t| !t.is_empty());
             Ok(if some { json!(["my-backups"]) } else { json!([]) })
         }
+        "buckets" if args["action"]["do"] == "asked" => Ok(json!(0)),
         "buckets" if args["action"]["do"] == "files" => Ok(json!([{ "name": "2025/notes.txt", "size": 120, "time": 1_766_000_000u64 }])),
         "buckets" if args["action"]["do"] == "open" => Ok(json!({ "name": "2025/notes.txt", "size": 120, "text": "notes" })),
         "buckets" => Ok(json!({ "address": "http://127.0.0.1:41731", "buckets": ["my-backups"], "made": null, "public": {}, "not_sent": null,
