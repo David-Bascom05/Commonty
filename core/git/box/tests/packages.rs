@@ -160,6 +160,7 @@ fn fresh(c: &mut Client) -> commonty_git::repo::Fresh {
 fn stock(w: &World, cwd: &Path, args: &[&str]) -> String {
     println!("stock: {args:?}");
     let home = w.p("anon");
+    let rustup = std::env::var_os("RUSTUP_HOME").map_or_else(|| Path::new(&std::env::var_os("HOME").unwrap_or_default()).join(".rustup"), Into::into);
     let o = Command::new(args[0])
         .args(&args[1..])
         .current_dir(cwd)
@@ -175,11 +176,15 @@ fn stock(w: &World, cwd: &Path, args: &[&str]) -> String {
         .env("REGISTRY_AUTH_FILE", home.join("auth.json"))
         .env("PIP_DISABLE_PIP_VERSION_CHECK", "1")
         .env("RUSTUP_TOOLCHAIN", std::env::var("RUSTUP_TOOLCHAIN").unwrap_or_default())
-        .env("RUSTUP_HOME", std::env::var("RUSTUP_HOME").unwrap_or_default())
+        // the machine's toolchain: with none in sight rustup downloads one into
+        // this home, and pip, which gives `rustc --version` half a second, kills
+        // it halfway
+        .env("RUSTUP_HOME", rustup)
         .output()
         .unwrap_or_else(|e| panic!("{}: {e}", args[0]));
     let err = String::from_utf8_lossy(&o.stderr);
     assert!(o.status.success(), "{args:?} failed: {}\n{err}", String::from_utf8_lossy(&o.stdout));
+    assert!(!home.join(".rustup").exists(), "{args:?} downloaded a toolchain");
     String::from_utf8_lossy(&o.stdout).into_owned() + &err
 }
 
