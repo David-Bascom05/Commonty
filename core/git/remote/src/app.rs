@@ -780,7 +780,7 @@ impl Local {
                 Action::Readme { reference, .. } => to_json(open()?.readme(reference.as_deref(), d).map_err(view)?),
                 Action::Last { reference, path, .. } => to_json(open()?.last(reference.as_deref(), d, path.as_deref().unwrap_or("")).map_err(view)?),
                 Action::Paths { reference, .. } => to_json(open()?.paths(reference.as_deref(), d).map_err(view)?),
-                Action::About { reference, .. } => to_json(open()?.about(reference.as_deref(), d).map_err(view)?),
+                Action::About { reference, .. } => crate::about::about(&self.bare(repo), &self.kept(repo), reference.as_deref(), d),
                 _ => Err("not a read".into()),
             }
         };
@@ -1144,7 +1144,7 @@ impl Local {
                 to_json(open(&repo)?.paths(reference.as_deref(), &card.default_branch).map_err(view)?)
             }),
             Action::About { repo, reference } => self.read_copy(c, &repo, &|card, _| {
-                to_json(open(&repo)?.about(reference.as_deref(), &card.default_branch).map_err(view)?)
+                crate::about::about(&self.bare(&repo), &self.kept(&repo), reference.as_deref(), &card.default_branch)
             }),
             Action::Create { repo, description, public } => {
                 let fresh = Fresh::sync(c, Settings::seen(&self.dir, &repo)?);

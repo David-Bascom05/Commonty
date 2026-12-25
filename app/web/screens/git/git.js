@@ -731,16 +731,31 @@ function code(p, host, root) {
   });
 }
 
-// the runs of one commit, as one word: failed if any did, else running if
-// any still is, else passed; nothing when it has none
+// What stands of a commit's runs: those going, the newest attempt of each job,
+// and the attempts behind them. A workflow going again puts all it ran before
+// behind it
+function standing(all, commit) {
+  const runs = (all ?? []).filter((r) => r.commit === commit);
+  const going = runs.filter((r) => r.live);
+  const again = new Set(going.map((r) => r.workflow));
+  const latest = new Map(), older = [];
+  for (const r of runs.filter((r) => !r.live).sort((x, y) => y.started - x.started)) {
+    const job = `${r.workflow}\n${r.job}`;
+    if (again.has(r.workflow) || latest.has(job)) older.push(r); else latest.set(job, r);
+  }
+  return { going, latest: [...latest.values()], older };
+}
+
+// a commit's runs as one word: failed if any stands failed, else running or
+// waiting if any still is, else passed; nothing when it has none
 function checkState(p, host, commit, into) {
   host.data.runs(p.owner, p.repo).then((all) => {
-    const runs = (all ?? []).filter((r) => r.commit === commit);
-    if (!runs.length) return;
-    const bad = runs.some((r) => !r.live && ["failure", "failed", "timed_out"].includes(r.conclusion));
-    const going = runs.some((r) => r.live);
-    const [word, tone] = bad ? ["Failed", "red"] : going ? ["Running", "blue"]
-      : runs.every((r) => ["success", "skipped", "neutral"].includes(r.conclusion)) ? ["Passed", "green"] : ["Cancelled", "grey"];
+    const { going, latest } = standing(all, commit);
+    if (!going.length && !latest.length) return;
+    const is = (...words) => latest.some((r) => words.includes(r.conclusion));
+    const [word, tone] = is("failure", "failed", "timed_out") || going.some((r) => r.conclusion.startsWith("failed")) ? ["Failed", "red"]
+      : going.length ? ["Running", "blue"] : is("waiting", "queued", "pending") ? ["Waiting", "amber"]
+      : latest.every((r) => ["success", "skipped", "neutral"].includes(r.conclusion)) ? ["Passed", "green"] : ["Cancelled", "grey"];
     into.replaceChildren(link(to.actions(p.owner, p.repo), { ariaLabel: `Checks: ${word}` }, el("c-badge", { text: word, tone })));
   }).catch(() => {}); // an extra beside the files: left out if it cannot be read
 }
@@ -774,7 +789,15 @@ function aboutSide(p, host, repo, ref) {
     releases.append(el("h2", {}, link(to.releases(p.owner, p.repo), { text: "Releases" }), el("span", { className: "count", text: String(list.length) })),
       link(to.releases(p.owner, p.repo), { className: "about-line" }, icon("label", 15), el("span", { text: list[0].name || list[0].tag })));
   }).catch(() => {}); // an extra beside the files: left out if it cannot be read
-  host.data.about(p.owner, p.repo, ref).then((a) => {
+  // a count still going shows what is kept and is asked for again, while the
+  // page is open and for two minutes at most
+  let asks = 120;
+  const show = (a) => {
+    if (a?.counting && asks-- > 0) {
+      setTimeout(() => { if (contributors.isConnected) host.data.aboutNow(p.owner, p.repo, ref).then(show).catch(() => {}); }, 1000); // what is shown stays
+    }
+    languages.replaceChildren();
+    contributors.replaceChildren();
     const all = (a?.languages ?? []).reduce((n, l) => n + l.bytes, 0);
     if (all) {
       // the five largest by name, the rest as one
@@ -794,9 +817,11 @@ function aboutSide(p, host, repo, ref) {
     if (a?.contributors?.length) {
       contributors.hidden = false;
       contributors.append(el("h2", {}, el("span", { text: "Contributors" }), el("span", { className: "count", text: String(a.contributors.length) })),
-        ...a.contributors.slice(0, 10).map((c) => el("div", { className: "about-line" }, avatar(c.name, 24), el("span", { text: c.name }), el("span", { className: "note", text: plural(c.commits, "commit") }))));
+        ...a.contributors.slice(0, 10).map((c) => el("div", { className: "about-line" }, avatar(c.name, 24), el("span", { text: c.name }), el("span", { className: "note", text: plural(c.commits, "commit") }))),
+        ...(a.cut ? [el("p", { className: "note", text: `Counted in the last ${a.commits.toLocaleString("en")} commits.` })] : []));
     }
-  }).catch(() => {}); // an extra beside the files: left out if it cannot be read
+  };
+  host.data.about(p.owner, p.repo, ref).then(show).catch(() => {}); // an extra beside the files: left out if it cannot be read
   return el("aside", { className: "about-side", ariaLabel: "About" },
     el("section", {}, el("h2", { text: "About" }),
       el("p", { text: repo.description || "No description." }),
@@ -1962,6 +1987,7 @@ function publicData(get) {
     paths: (o, r, ref) => get(`${R(o, r)}/paths`, { ref }),
     // the site's API counts no languages or contributors
     about: async () => null,
+    aboutNow: async () => null,
     tags: (o, r) => get(`${R(o, r)}/tags`),
     runs: (o, r) => get(`${R(o, r)}/runs`).then((x) => x.runs ?? []),
     releases: (o, r) => get(`${R(o, r)}/releases`).then((x) => x.releases ?? []),
@@ -2087,6 +2113,8 @@ export function appData(call, me, onChange) {
     commit: (o, r, id) => k.read(at(o, r, "commit", id), () => pick(o, () => call({ do: "commit", repo: r, id }), () => pub.commit(o, r, id)), Infinity),
     last: (o, r, ref, path) => k.read(at(o, r, "last", ref, path), () => pick(o, () => call({ do: "last", repo: r, ref: ref || null, path: path || null }), () => pub.last(o, r, ref, path))),
     about: (o, r, ref) => pick(o, () => k.read(at(o, r, "about", ref), () => call({ do: "about", repo: r, ref: ref || null })), () => Promise.resolve(null)),
+    // past what is kept here: for a count still going
+    aboutNow: (o, r, ref) => pick(o, () => call({ do: "about", repo: r, ref: ref || null }).then((v) => { k.put(at(o, r, "about", ref), v); return v; }), () => Promise.resolve(null)),
     paths: (o, r, ref) => k.read(at(o, r, "paths", ref), () => pick(o, () => call({ do: "paths", repo: r, ref: ref || null }), () => pub.paths(o, r, ref))),
     userRepos: (o) => pick(o, () => k.read("\nrepos", () => call({ do: "repos" })), () => k.read(`${o}\nuserRepos`, () => pub.userRepos(o))),
     recent: () => pub.recent().catch(() => empty),

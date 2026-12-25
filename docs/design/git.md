@@ -989,7 +989,11 @@ read back is refused. A key and a program on this computer cannot.
 A repository's front page has its branch, clone addresses and commands, latest
 commit with its checks, files and README, and beside them the description,
 topics, licence, releases, languages (code only, by size) and contributors (one
-per author address), counted from the copy on the device.
+per author address), counted from the copy on the device. The count is kept
+beside the copy under the commit it was counted at: the page shows the kept one
+at once, and a new commit is counted behind it from the commits since, or anew
+after a rewrite. Past 200,000 commits the page says how many it counted. The
+checks are what stands of the commit's runs: the newest attempt of each job.
 
 A repository's settings are a section each, listed beside them: General (name,
 description, topics, default branch), Access (who can see it), Branch and tag

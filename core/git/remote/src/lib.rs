@@ -5,6 +5,7 @@
 //! (`serve`): the commands hold no key and reach the Commonty app
 //! (docs/design/agent.md).
 
+mod about;
 pub mod actions;
 pub mod app;
 pub mod area;
