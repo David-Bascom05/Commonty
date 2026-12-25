@@ -314,7 +314,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         ]),
         ("music", &[
             "open", "refresh", "status", "play", "control", "outputs", "castStart", "castStatus", "castDo", "castStop", "lyrics", "lookup", "lookupState",
-            "prefs", "importPick", "importState", "playlistPick", "playlistRead", "playlistSave",
+            "prefs", "importPick", "importState", "playlistPick", "playlistRead", "playlistSave", "playlistSet", "remove", "restore", "star",
             "podcasts", "podcastSearch", "podcastShow", "podcastFollow", "podcastList", "podcastPlay", "podcastPlace",
             "archiveSearch", "archiveItem", "archivePlay", "servers", "serverAdd", "serverRemove", "serverBrowse", "serverAlbum", "serverPlay", "subsonic",
         ]),

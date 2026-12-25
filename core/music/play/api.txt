@@ -132,6 +132,7 @@ crate::player: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Status :: pub n
 crate::player: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Status :: pub playing: bool
 crate::player: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Status :: pub position_ms: u64
 crate::player: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Status :: pub track: Option<TrackRef>
+crate::player: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Status :: pub volume: u8
 crate::player: impl Drop for Guard<'_>
 crate::player: impl Drop for Player
 crate::player: impl Drop for Stream
@@ -157,6 +158,7 @@ crate::player: impl Player :: pub fn set_original_on_data(&self, on: bool) -> Re
 crate::player: impl Player :: pub fn set_queue(&self, queue: LockedQueue, start: usize) -> Result<(), Refused>
 crate::player: impl Player :: pub fn set_repeat(&self, r: Repeat) -> Result<(), Refused>
 crate::player: impl Player :: pub fn set_shuffle(&self, on: bool) -> Result<(), Refused>
+crate::player: impl Player :: pub fn set_volume(&self, percent: u8)
 crate::player: impl Player :: pub fn snapshot(&self) -> State
 crate::player: impl Player :: pub fn status(&self) -> Status
 crate::player: impl Player :: pub fn toggle(&self) -> Result<(), Refused>

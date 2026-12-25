@@ -412,11 +412,13 @@ window.addEventListener("commonty-leaving", ({ detail }) =>
   askLeaving(detail, detail === "lock" ? lockNow : () => invoke("leave", { holds: false, go: detail })));
 
 let toastTimer = 0;
-// a short word after an action, or what went wrong
-export function toast(text, tone = "") {
+// a short word after an action, or what went wrong; `undo` ({ label, run })
+// adds one button that runs `run` and closes the word
+export function toast(text, tone = "", undo = null) {
   const t = $("toast");
   t.className = tone;
-  t.replaceChildren(el("span", { className: `icon i-${tone === "error" ? "warn" : "check"}`, ariaHidden: "true" }), el("span", { text }));
+  t.replaceChildren(el("span", { className: `icon i-${tone === "error" ? "warn" : "check"}`, ariaHidden: "true" }), el("span", { text }),
+    undo ? el("button", { type: "button", className: "toast-act", text: undo.label, onclick: () => { t.hidden = true; clearTimeout(toastTimer); undo.run(); } }) : null);
   t.hidden = false;
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => { t.hidden = true; }, tone === "error" ? 8000 : tone === "long" ? 12000 : 4000);

@@ -297,3 +297,27 @@ fn a_busy_decoder_never_holds_up_the_controls() {
     assert!(cleared.load(Ordering::Acquire));
     assert!(p.status().track.is_none());
 }
+
+#[test]
+fn volume_is_heard_at_once_and_kept_across_tracks() {
+    let mut lib = Lib::default();
+    let ra = lib.add("a", wav(R, 2, &tone(R, 2, 44_100, 440.0, 0.5)));
+    let rb = lib.add("b", wav(R, 2, &tone(R, 2, 44_100, 440.0, 0.5)));
+    let (p, clock) = player(R, 2);
+    p.set_queue(LockedQueue::build(&lib, &[ra, rb]).unwrap(), 0).unwrap();
+    let peak = |s: &[f32]| s.iter().fold(0f32, |m, x| m.max(x.abs()));
+    let full = peak(&clock.take(4410));
+    assert!((full - 0.5).abs() < 0.01 && p.status().volume == 100);
+    p.set_volume(50);
+    let half = peak(&clock.take(4410));
+    assert!((half - 0.5 * 0.25).abs() < 0.01, "half the slider is a quarter of the amplitude: {half}");
+    assert_eq!(p.status().volume, 50);
+    // the next track keeps it, and a value past the top is the top
+    clock.take(44_100);
+    assert_eq!(p.status().at, 1);
+    assert!((peak(&clock.take(4410)) - 0.125).abs() < 0.01);
+    p.set_volume(0);
+    assert!(clock.take(4410).iter().all(|&s| s == 0.0), "silent at 0");
+    p.set_volume(250);
+    assert_eq!(p.status().volume, 100);
+}
