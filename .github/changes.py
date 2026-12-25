@@ -247,6 +247,14 @@ def platform_change(files, base, head):
     return False
 
 
+def desktop_units(plan):
+    """What Windows and the Macs test: the desktop units a change touches, or
+    all of them; units started only for their audits never stand in for those"""
+    audits = plan.get("audits", [])
+    some = [n for n in plan["units"] if n in DESKTOP and n not in audits] or list(DESKTOP)
+    return some + [n for n in audits if n in DESKTOP and n not in some]
+
+
 def app(base, head, mode, event):
     out = {}
     linux = sorted(set(NAMES.values()) - set(STORAGE))
@@ -275,7 +283,7 @@ def app(base, head, mode, event):
     sections = [s for s in (plan["sections"] if plan["walk"] else [])
                 if not past.passed("walk", window, lambda run: held(run, "sections", s))]
     out["walk"] = json.dumps(units.shards(sections))
-    some = [n for n in plan["units"] if n in DESKTOP] or DESKTOP
+    some = desktop_units(plan)
     if files is not None:
         # the two Macs share their code: the Intel one tests a complete run
         systems = systems[:2] if platform_change(files, base, head) else []
