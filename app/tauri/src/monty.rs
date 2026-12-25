@@ -298,6 +298,17 @@ mod t {
         assert!(load_memory(&st).unwrap().notes().is_empty());
     }
 
+    // the release and this version were told something in turn in one folder
+    #[test]
+    fn a_folder_two_versions_worked_in_has_all_it_was_told() {
+        super::register();
+        commonty_app_device::testing::between(|d| {
+            let mut all: Vec<String> = commonty_monty::persist::load_memory(&super::DeviceStore(d)).unwrap().notes().iter().map(|n| n.text.clone()).collect();
+            all.sort();
+            assert_eq!(all, ["Anna is my sister", "Bob is my brother", "Cem is my cousin"]);
+        });
+    }
+
     // told something by a person whose app ends at every step, also while a
     // sync has the storage
     #[test]
