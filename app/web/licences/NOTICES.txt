@@ -13,6 +13,11 @@ Public Sans (The Public Sans Project Authors) and IBM Plex Mono (IBM
   exported photo as the editor showed them. Sources:
   https://github.com/uswds/public-sans and https://github.com/IBM/plex
 
+Unicode's emoji list and the English search words for it from its CLDR
+  (Unicode, Inc.), under the Unicode License V3 (unicode.txt): the icons a
+  page can have. Sources: https://www.unicode.org/Public/emoji and
+  https://github.com/unicode-org/cldr
+
 On Linux, playing videos goes through GStreamer and its plugins. The .deb
 and .rpm packages ask the system for them. The AppImage carries its own
 copies, dynamically linked, taken from Ubuntu's packages:

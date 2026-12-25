@@ -1804,8 +1804,9 @@ export function redrawn(draw) {
 export function appData(call, me, onChange) {
   const k = kept(onChange);
   const at = (o, r, what, ...args) => `${o}/${r}\n${what}\n${JSON.stringify(args)}`;
-  // a fresh look behind the kept card: storage synced and the copy brought
-  // up to date, once in a while; when anything moved, every page of the
+  // a fresh look behind the kept card: the copy brought up to what the
+  // device has, and a sync asked for behind it (`synced` when it brought
+  // something), once in a while; when anything moved, every page of the
   // repository is read again behind what it shows
   const looked = new Map();
   // only when the person opens a page with the window in front, at most
@@ -1816,13 +1817,14 @@ export function appData(call, me, onChange) {
   const freshLook = (o, r) => {
     if (o !== me() || !mayLook(r)) return;
     looked.set(r, Date.now());
-    call({ do: "refresh", repo: r }).then((card) => {
-      const key = at(o, r, "repo");
-      const before = k.peek(key);
-      k.put(key, card);
-      if (JSON.stringify(before) !== JSON.stringify(card)) { k.stale(`${o}/${r}\n`); k.changed(); }
-    }).catch(() => {});
+    refresh(o, r);
   };
+  const refresh = (o, r, moved = false) => call({ do: "refresh", repo: r }).then((card) => {
+    const key = at(o, r, "repo");
+    const before = k.peek(key);
+    k.put(key, card);
+    if (moved || JSON.stringify(before) !== JSON.stringify(card)) { k.stale(`${o}/${r}\n`); k.changed(); }
+  }).catch(() => {});
   // a write: what it touched is read again
   const wrote = (p) => p.finally(() => { cards.clear(); k.stale(); });
   const pub = publicData((path, query = {}) => call({ do: "public", path, query: Object.fromEntries(Object.entries(query).filter(([, v]) => v !== undefined && v !== null && v !== "").map(([k, v]) => [k, String(v)])) }));
@@ -1842,6 +1844,11 @@ export function appData(call, me, onChange) {
     return withFacets({ total: (a.total ?? 0) + (b.total ?? 0) - dupes, page: a.page ?? 1, hits });
   };
   const empty = { total: 0, page: 1, hits: [] };
+  const lookAtList = () => call({ do: "refresh" }).then((l) => {
+    const before = k.peek("\nrepos");
+    k.put("\nrepos", l);
+    if (JSON.stringify(before) !== JSON.stringify(l)) k.changed();
+  }).catch(() => {});
   return {
     // a push, commit or new repository through this app: what is kept of it
     // and the list are read again when next drawn, now if shown
@@ -1852,13 +1859,21 @@ export function appData(call, me, onChange) {
       const list = k.read("\nrepos", () => call({ do: "repos" }));
       if (mayLook("")) {
         looked.set("", Date.now());
-        call({ do: "refresh" }).then((l) => {
-          const before = k.peek("\nrepos");
-          k.put("\nrepos", l);
-          if (JSON.stringify(before) !== JSON.stringify(l)) k.changed();
-        }).catch(() => {});
+        lookAtList();
       }
       return list;
+    },
+    // a sync that ran behind the window brought something of Git: what was
+    // looked at last read again from the device, and drawn when it is
+    synced: () => {
+      const now = Date.now();
+      const open = [...looked].filter(([, t]) => now - t < 10 * 60 * 1000).sort((a, b) => b[1] - a[1]).slice(0, 2).map(([r]) => r);
+      looked.clear();
+      k.stale();
+      for (const r of open) {
+        looked.set(r, now);
+        if (r) refresh(me(), r, true); else lookAtList();
+      }
     },
     repo: (o, r) => {
       const v = k.read(at(o, r, "repo"), () => pick(o, () => call({ do: "repo", repo: r }), () => pub.repo(o, r)));

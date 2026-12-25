@@ -90,6 +90,9 @@ impl Objects for Boxes<'_> {
         let now = self.client.now();
         self.client.list().into_iter().find(|l| l.path == path).map(|l| now.saturating_sub(l.time))
     }
+    fn stamps(&self, prefix: &str) -> std::collections::HashMap<String, (u64, u64)> {
+        self.client.list().into_iter().filter(|l| !l.conflict && l.path.starts_with(prefix)).map(|l| (l.path, (l.version.device, l.version.seq))).collect()
+    }
     fn get(&self, path: &str) -> Result<Vec<u8>, String> {
         self.client.get(path).map_err(|e| e.to_string())
     }
@@ -131,6 +134,9 @@ impl Objects for Fetched<'_> {
     }
     fn age_secs(&self, path: &str) -> Option<u64> {
         self.boxes.age_secs(path)
+    }
+    fn stamps(&self, prefix: &str) -> std::collections::HashMap<String, (u64, u64)> {
+        self.boxes.stamps(prefix)
     }
     fn get(&self, path: &str) -> Result<Vec<u8>, String> {
         self.got.get(path).cloned().unwrap_or_else(|| Err("not read yet".into()))

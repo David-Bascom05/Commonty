@@ -152,7 +152,8 @@ pub fn collect(root: &Path) -> String {
     files.sort();
     let mut seen = std::collections::BTreeMap::<String, Vec<String>>::new();
     for f in files {
-        let Ok(source) = std::fs::read_to_string(&f) else { continue };
+        // at build time: a source not read would be words silently missing
+        let source = std::fs::read_to_string(&f).expect("a source file reads");
         let name = f.strip_prefix(root).unwrap_or(&f).to_string_lossy().replace('\\', "/");
         for (line, text) in texts(&source, f.extension().is_some_and(|e| e == "rs")) {
             if phrase("", &text).is_some() {
@@ -166,7 +167,8 @@ pub fn collect(root: &Path) -> String {
 }
 
 fn walk(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
-    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+    for e in std::fs::read_dir(dir).expect("a source folder reads") {
+        let e = e.expect("a source folder reads");
         let (p, name) = (e.path(), e.file_name().to_string_lossy().into_owned());
         // the tests' and the walk's words are never an error's, and SYSTEM is not ours
         if ["test", "walk", "e2e", "fixture", "phrases"].iter().any(|t| name.contains(t)) || ["vendor", "target", "node_modules", "benches", "examples"].contains(&name.as_str()) {

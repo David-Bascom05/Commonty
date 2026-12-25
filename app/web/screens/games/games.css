@@ -95,6 +95,9 @@
 
 /* a server's page */
 .server-page .back { margin-bottom: var(--s4); }
+.games-page .ending { margin-top: 16px; }
+.games-page .ending p { margin: 0; }
+.games-page .ending .row { margin-top: 10px; }
 .spanel { display: grid; grid-template-columns: 220px 1fr; gap: 28px; padding: 24px 28px; background: var(--paper); border-radius: var(--r-lg);
   box-shadow: var(--shadow-card); margin-bottom: var(--s6); }
 .spanel .cover { border-radius: var(--r-md); }
@@ -122,3 +125,4 @@
 .games-page .secrets .copy c-field { width: 260px; }
 .games-page .restart { padding: 10px 14px; background: var(--panel); border-radius: var(--r-sm); }
 .games-page .row.confirm { margin-top: 0; }
+.games-page .spanel .spec { max-width: 60ch; margin-top: 6px; }
