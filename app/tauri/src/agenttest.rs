@@ -51,7 +51,8 @@ pub fn start() {
 }
 
 /// What the system's dialog would answer, in this test alone: a file, or a
-/// folder with folders in it
+/// folder with folders in it (the phone has no such dialog)
+#[cfg(not(target_os = "android"))]
 pub fn picked(folders: bool) -> Option<Vec<PathBuf>> {
     let from = PathBuf::from(std::env::var_os("HOME").filter(|_| on())?).join("pick");
     Some(vec![from.join(if folders { "Trip" } else { "hello.md" })])
