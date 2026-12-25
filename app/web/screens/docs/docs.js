@@ -19,15 +19,15 @@ function unpacked([order, bundle]) {
   return guides;
 }
 
-// a Copy button for an address the app does not open
-function copy(url) {
+// a Copy button for an address the app does not open, `shown` on the page
+function copy(url, shown) {
   const button = el("c-button", { label: "Copy", variant: "quiet", size: "tiny", onclick: async () => {
     try {
       await navigator.clipboard.writeText(url);
       button.label = "Copied";
     } catch {
       // no clipboard here: select it for the person to copy
-      getSelection().selectAllChildren(button.parentElement);
+      getSelection().selectAllChildren(shown);
     }
   } });
   return button;
@@ -92,7 +92,11 @@ export function show(box, params, files) {
       }
       // the app opens nothing outside itself: the address is shown
       const address = url.replace(/^https:\/\/|\/$/g, "");
-      return { make: (words) => el("span", { className: "doc-out" }, ...words, words.map((w) => w.textContent).join("") === url ? "" : ` (${address})`, " ", copy(url)) };
+      return { make: (words) => {
+        const said = words.map((w) => w.textContent).join("") === url;
+        const shown = el("span", {}, ...(said ? words : [address]));
+        return el("span", { className: "doc-out" }, ...(said ? [shown] : [...words, " (", shown, ")"]), " ", copy(url, shown));
+      } };
     };
     const image = (src, alt) => el("img", { src: `guide/${dir}/${src}`, alt, loading: "lazy" });
     // the download's file names, which the site fills from the release
