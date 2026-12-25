@@ -980,16 +980,23 @@ function convertedStream(video, source, v, from, cannot, burnIn = null, whole = 
   // the one before), and a new one only after a pause since the last, so the
   // pointer moving along the bar starts no conversion after another
   const PREPARE_EVERY = 1500;
+  // whether a jump to `t` can take it
+  const suits = (p, t) => t >= p.at && t - p.at < 3;
   const prepare = (t) => {
     if (stopped || !sb || here(t)) return;
-    if (prepared && Math.abs(prepared.at - t) < 2) return;
+    if (prepared && suits(prepared, Math.round(t))) return;
     clearTimeout(preparing);
     const wait = Math.max(0, lastPrepared + PREPARE_EVERY - performance.now());
-    if (asking || (prepared && !prepared.answered) || wait) { preparing = setTimeout(() => prepare(t), wait || 300); return; }
+    // nor while a jump waits for its first picture: a box or this device keeps
+    // few conversions, and one more would end the one the jump took
+    if (asking || (prepared && !prepared.answered) || wait || !here(video.currentTime)) { preparing = setTimeout(() => prepare(t), wait || 300); return; }
     dropPrepared();
     lastPrepared = performance.now();
-    const p = prepared = { at: t, answered: false, timer: setTimeout(() => { if (prepared === p) dropPrepared(); }, 15000) };
-    p.r = ask({ do: "convert", video: v.id, from: t, copy: whole ? null : copying(v), burn: burnIn });
+    // from a second before: the bar lands on whole seconds, the pointer rests
+    // between them, and a stream from after the place would never show it
+    const from = Math.max(0, Math.round(t) - 1);
+    const p = prepared = { at: from, answered: false, timer: setTimeout(() => { if (prepared === p) dropPrepared(); }, 15000) };
+    p.r = ask({ do: "convert", video: v.id, from, copy: whole ? null : copying(v), burn: burnIn });
     p.r.then(() => { p.answered = true; }, () => { p.answered = true; });
     // its first piece too, as soon as it answers
     p.piece = p.r.then((r) => fetch(`${base}mc/${r.session}/0`)).then((res) => (res.ok ? res.arrayBuffer() : null)).catch(() => null); // none ahead: the jump asks for it itself
@@ -998,7 +1005,7 @@ function convertedStream(video, source, v, from, cannot, burnIn = null, whole = 
   // the prepared one, when it is for where the jump lands
   const takePrepared = (at) => {
     const p = prepared;
-    if (!p || Math.abs(p.at - at) >= 2) return null;
+    if (!p || !suits(p, at)) return null;
     prepared = null;
     clearTimeout(p.timer);
     return p;
@@ -1083,6 +1090,8 @@ function convertedStream(video, source, v, from, cannot, burnIn = null, whole = 
         if (k > 1) { if (source.readyState === "open") source.endOfStream(); return; }
         const why = res ? await res.text().catch(() => "") : "";
         if (stopped || g !== gen) return;
+        // one asked for ahead that ended meanwhile: asked for again, the ordinary way
+        if (ahead) { trace("prepared ended", mine, k, why); begin(at); return; }
         giveUp(`the conversion stopped: ${why || (res ? res.status : "no answer")}`);
         return;
       }

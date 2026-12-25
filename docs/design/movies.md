@@ -365,11 +365,12 @@ that made them).
   (one round trip), its first piece is fetched (another), appended, and the
   window seeks and draws: two round trips and a start of ffmpeg more than a
   jump inside what is loaded.
-- The pointer resting on the bar for 0.4 s begins the conversion for where it is
-  and fetches its first piece; a click within two seconds of that place takes
-  it, and pays no round trip. A box converts for others too, so: one such
+- The pointer resting on the bar for 0.4 s begins the conversion from a second
+  before where it is (the bar lands on whole seconds) and fetches its first
+  piece; a click there or up to a second and a half after it takes it, and pays no
+  round trip. A box converts for others too, so: one such
   stream at a time per player; none while another conversion of this player has
-  not answered; a new one only 1.5 s after the last was asked for (the pointer
+  not answered or a jump waits for its picture; a new one only 1.5 s after the last was asked for (the pointer
   moving along the bar starts none after another); it is let go if the pointer
   leaves for 1.5 s, if nothing takes it in 15 s, and at once on an error, on
   casting, on closing the player, on the next video and on a lock (a lock ends

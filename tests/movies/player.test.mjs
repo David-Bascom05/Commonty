@@ -14,13 +14,13 @@ assert.ok(from > 0 && code.includes("const seeking = ()"), "convertedStream is w
 const soon = () => new Promise((ok) => setTimeout(ok, 0));
 
 // a film of 180 s: a stream begun at t sends one-second pieces from t on
-function world(t, { duringClear } = {}) {
+function world(t, { duringClear, ended = () => false } = {}) {
   const log = [];
   class Buffer extends EventTarget {
     updating = false; timestampOffset = 0; spans = [];
     get buffered() { const s = this.spans; return { length: s.length, start: (i) => s[i][0], end: (i) => s[i][1] }; }
     work(change) { this.updating = true; setTimeout(() => { change(); this.updating = false; this.dispatchEvent(new Event("updateend")); video.look(); }, 0); }
-    abort() {}
+    abort() { this.n = 0; }
     // a stream's first piece says how it is made and holds no pictures
     appendBuffer() { const at = this.timestampOffset + this.n++ - 1; this.work(() => { if (at < this.timestampOffset) return; const last = this.spans.at(-1); if (last && last[1] === at) last[1] = at + 1; else this.spans.push([at, at + 1]); }); }
     // the old pieces still count as here while they are being cleared
@@ -39,10 +39,10 @@ function world(t, { duringClear } = {}) {
   const names = ["window", "ask", "trace", "ranges", "cannot", "copying", "edgeAt", "hasLeading", "joined", "ready", "timesOf", "tracksOf", "base", "fetch", "MediaSource"];
   const make = new Function(...names, `${code}; return convertedStream;`);
   const stream = make({ __movies: {} }, ask, () => {}, () => "", (why) => log.push(`cannot ${why}`), () => true, () => false, () => false, () => null, (piece) => piece, (piece, tracks, offset) => ({ later: 0, offset }), () => null, "/",
-    async () => { await soon(); return { ok: true, status: 200, arrayBuffer: async () => new ArrayBuffer(8) }; }, { isTypeSupported: () => true });
-  const stop = stream(video, source, { id: "film", ms: 180000 }, 0);
+    async (url) => { await soon(); const [s, k] = url.split("/").slice(-2).map(Number); if (ended(s, k)) return { ok: false, status: 404, text: async () => "no such session" }; return { ok: true, status: 200, arrayBuffer: async () => new ArrayBuffer(8) }; }, { isTypeSupported: () => true });
+  const stop = stream(video, source, { id: "film", ms: 180000 }, 0, (why) => log.push(`cannot ${why}`));
   t.after(stop);
-  return { video, source, log };
+  return { video, source, log, stop };
 }
 
 const landed = async (w, t) => {
@@ -66,4 +66,32 @@ test("a seek back while the buffer is cleared for another lands", async (t) => {
   for (let i = 0; i < 200 && !w.source.sb.spans.some(([, e]) => e > 6); i++) await soon();
   w.video.currentTime = 160;
   assert.ok(await landed(w, 5), w.log.join(", "));
+});
+
+// asked for and its first piece here (never sooner than 1.5 s after the last)
+const askedAhead = async (w) => {
+  for (let i = 0; i < 300 && w.log.filter((x) => x.startsWith("convert ")).length < 2; i++) await new Promise((ok) => setTimeout(ok, 10));
+  for (let i = 0; i < 20; i++) await soon();
+};
+
+// the bar lands on whole seconds, the pointer rests between them: a stream
+// begun a moment after the place never showed it, and the player waited there
+test("a click on the bar lands where the pointer rested, though the bar rounds down", async (t) => {
+  const w = world(t);
+  await landed(w, 0);
+  w.stop.prepare(160.25);
+  await askedAhead(w);
+  w.video.currentTime = 160;
+  assert.ok(await landed(w, 160), w.log.join(", "));
+  assert.equal(w.log.filter((x) => x.startsWith("convert ")).length, 2, `the stream asked for ahead is the one played: ${w.log.join(", ")}`);
+});
+
+test("a stream asked for ahead that has ended when the jump takes it is asked for again", async (t) => {
+  const w = world(t, { ended: (s, k) => s === 2 && k > 0 });
+  await landed(w, 0);
+  w.stop.prepare(160);
+  await askedAhead(w);
+  w.video.currentTime = 160;
+  assert.ok(await landed(w, 160), w.log.join(", "));
+  assert.ok(!w.log.some((x) => x.startsWith("cannot")), w.log.join(", "));
 });
