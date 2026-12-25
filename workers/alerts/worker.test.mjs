@@ -245,6 +245,7 @@ test('a box waiting at boot to unlock is kept for the app, and mailed if the adm
 const release = (kept, more = {}) => ({ name: 'release', ok: true, detail: '', kept, trial: null, booted: true, bootId: '00000000-0000-0000-0000-000000000001', failed: null, ...more });
 
 // the same after a restart into it
+const BOOT1 = '00000000-0000-0000-0000-000000000001';
 const BOOT2 = '00000000-0000-0000-0000-000000000002';
 const booted = (kept, more = {}) => release(kept, { bootId: BOOT2, ...more });
 
@@ -339,6 +340,97 @@ test('no box restarts while another does not answer, for a day at most', async (
   assert.equal((await may('b', 5, ['a', 'c'])).go, false);
   await reporting(s, k, { b: [...well, release(4)] }, 1200);
   assert.equal((await may('b', 5, ['a', 'c'])).go, true);
+});
+
+test('a turn that is not used is lost for an hour, told once, and the box that waits goes', async () => {
+  const [s, k, may] = await fleet('a', 'b');
+  const old = { a: [...well, release(4)], b: [...well, release(4)] };
+  for (const n of ['a', 'b']) await s.report(n, k[n], old[n]);
+  assert.equal((await may('a', 5, ['b'])).go, true);
+  // a cannot restart and asks every five minutes, still on its old boot
+  let went;
+  for (let t = 300; t <= 3600 && !went; t += 300) {
+    later(300);
+    if (t % 600 === 0) for (const n of ['a', 'b']) await s.report(n, k[n], old[n]);
+    const a = (await may('a', 5, ['b'])).go;
+    const b = (await may('b', 5, ['a'])).go;
+    assert.ok(!(a && b), `both at ${t}`);
+    if (b) went = t;
+  }
+  assert.ok(went && went <= 1800, `b went after ${went}`);
+  assert.equal((await may('a', 5, ['b'])).go, false);
+  assert.equal(s.mail.filter((m) => m.subject.includes('a did not restart in its turn')).length, 1);
+});
+
+test('a turn ends when the box is up on the release and healthy, or has gone back', async () => {
+  for (const [after, go] of [
+    [[booted(4)], false], // another boot, and not on the release
+    [[booted(5, { trial: null }), { name: 'services', ok: false, detail: 'x' }], false], // up on it, not healthy
+    [[booted(5)], true],
+    [[booted(4, { failed: 5 })], true],
+  ]) {
+    const [s, k, may] = await fleet('a', 'b');
+    for (const n of ['a', 'b']) await s.report(n, k[n], [...well, release(4)]);
+    assert.equal((await may('a', 5, ['b'])).go, true);
+    later(120);
+    const names = after.map((c) => c.name);
+    await s.report('a', k.a, [...well.filter((c) => !names.includes(c.name)), ...after]);
+    // (only the turn is asked: a box that went back has paused the rollout)
+    const [, body] = await s.post('/api/rollout', question('b', k.b, { ...signedRelease(5, ['a', 'b']), turn: true }));
+    assert.equal(JSON.parse(body).go, go, JSON.stringify(after));
+  }
+});
+
+test('a turn of a release long finished says nothing of its box today', async () => {
+  const [s, k, may] = await fleet('a', 'b');
+  for (const n of ['a', 'b']) await s.report(n, k[n], [...well, release(4)]);
+  assert.equal((await may('a', 5, ['b'])).go, true);
+  const bad = [{ name: 'services', ok: false, detail: 'x' }, ...well.filter((c) => c.name !== 'services')];
+  await reporting(s, k, { a: [...bad, booted(5)], b: [...well, release(4)] }, 2 * DAY);
+  const mails = s.mail.length;
+  // (only the turn is asked: the fault has paused the rollout)
+  const [, body] = await s.post('/api/rollout', question('b', k.b, { ...signedRelease(5, ['a', 'b']), turn: true }));
+  assert.equal(JSON.parse(body).go, true);
+  assert.equal(s.mail.slice(mails).filter((m) => /passed over|its turn/.test(m.subject)).length, 0);
+});
+
+test('a box that comes and goes holds the others up for a day at most, and is told', async () => {
+  const [s, k, may] = await fleet('a', 'b');
+  for (const n of ['a', 'b']) await s.report(n, k[n], [...well, release(4)]);
+  let went;
+  // b answers once in fifty minutes
+  for (let t = 600; t <= 2 * DAY && !went; t += 600) {
+    later(600);
+    await s.report('a', k.a, [...well, release(4)]);
+    if (t % 3000 === 0) await s.report('b', k.b, [...well, release(4)]);
+    if (t % 3000 === 1800 && (await may('a', 5, ['b'])).go) went = t;
+  }
+  assert.ok(went >= DAY && went < DAY + 2 * 3600, `a went after ${went}`);
+  assert.equal(s.mail.filter((m) => m.subject.includes('b is passed over')).length, 1);
+});
+
+test('a restart that proves a boot takes its turn, whatever the newest release is', async () => {
+  const [s, k] = await fleet('a', 'b', 'c');
+  for (const n of ['a', 'b', 'c']) await s.report(n, k[n], [...well, release(5, { booted: false })]);
+  const ask = async (box, more) => JSON.parse((await s.post('/api/rollout', question(box, k[box], { ...signedRelease(6, ['c']), bootId: BOOT1, ...more })))[1]);
+  // release 6 waits for its wave at a and b; their restart into 5 does not
+  assert.equal((await ask('a', {})).go, false);
+  assert.equal((await ask('a', { turn: true })).go, true);
+  assert.match((await ask('b', { turn: true })).why, /^a is restarting/);
+  later(120);
+  await s.report('a', k.a, [...well, booted(5)]);
+  assert.equal((await ask('b', { turn: true })).go, true);
+});
+
+test('a question sent before the first report of a new boot starts from that boot', async () => {
+  const [s, k] = await fleet('a', 'b');
+  for (const n of ['a', 'b']) await s.report(n, k[n], [...well, release(5)]);
+  const ask = async (box, bootId) => JSON.parse((await s.post('/api/rollout', question(box, k[box], { ...signedRelease(5, ['a', 'b']), turn: true, bootId })))[1]).go;
+  // a has booted since it reported; it reports, and has not restarted yet
+  assert.equal(await ask('a', BOOT2), true);
+  later(60);
+  await s.report('a', k.a, [...well, booted(5)]);
+  assert.equal(await ask('b', BOOT1), false);
 });
 
 test('an urgent release goes to every box at once', async () => {
@@ -476,9 +568,10 @@ test('a waiting box is told when to ask again, and the fleet reads no box meanwh
   for (let i = 0; i < 5; i += 1) await s.asks('x', 5, ['a', 'b']);
   assert.equal(reads, 0);
   await reporting(s, k, { a: [...well, release(5)], b: [...well, release(4)], x: [...well, release(4)] }, DAY + 600);
-  // the day is over: the first wave is read once, and it holds the answer an hour
+  // the day is over: the first wave is read once, and it holds the answer an hour;
+  // then who had the turn, and x itself
   assert.equal((await s.asks('x', 5, ['a', 'b'])).go, true);
-  assert.ok(reads <= 5, `${reads}`);
+  assert.ok(reads <= 6, `${reads}`);
   // told to wait for another's restart, it reads that one box
   await s.asks('b', 5, ['a', 'b']);
   reads = 0;

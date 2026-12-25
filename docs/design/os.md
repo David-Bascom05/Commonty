@@ -335,8 +335,8 @@ Restarting is recovery; what keeps the job done while a service is down:
   restart is switched to and kept, then restarted into once in the next window.
   If that boot fails, the boot loader goes back, the release counts as failed
   and the box keeps the one before.
-- A box that is offline holds the others' restarts for a day at most, and one
-  that has not taken the release holds nobody: it takes it whenever it can.
+- A box that is offline holds the others' restarts for a day a release at
+  most, and one that has not taken the release holds nobody: it takes it whenever it can.
   Only a box seen to fail on it pauses the rollout (Updates in waves).
 - A release can be signed for all boxes at once, for urgent fixes.
 - The admin can have one box update now: `commonty update <box>` starts its
@@ -587,9 +587,15 @@ Built 2026-12-08 (workers/alerts, `Fleet.rollout`; proofs/model/Fleet/Waves.lean
 - One box restarts at a time, whatever its wave: a file's pieces lie on
   several boxes, and two away at once can leave it unreadable. A box asks
   right before it restarts. The next goes once that one has reported from its
-  new boot with nothing on trial, or still answers from its old boot after 20
-  minutes; it asks every five minutes. Nor does any go while another has been
-  silent for 20 minutes. A box away for a day holds nobody any longer.
+  new boot that it is healthy on the release, or has gone back. One that has
+  not restarted after 20 minutes has lost its turn and asks again an hour
+  later. Nor does any go while another has been silent for 20 minutes. No box
+  holds up the others for more than a day a release: then it is passed over,
+  and the owners are told, as they are of a turn not used.
+- A restart that only proves a boot asks for its turn alone, whatever the
+  newest release is. If it cannot ask, it goes by itself after three nights
+  and as many more as its place in the release's order, so no two listed boxes
+  choose the same night. A new release is never started without an answer.
 - The next wave starts a day after the one before began, once nine in ten of
   that wave's weighed boxes have been healthy on the release for a full day,
   with fresh reports throughout; a reboot or a gap starts the day again.

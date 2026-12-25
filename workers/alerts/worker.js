@@ -46,6 +46,8 @@ const TURN_ASK = 5 * 60;
 // a box let go that still answers from the boot before after this long did
 // not restart: the next one goes
 const TURN = 20 * 60;
+// a restart only to prove that the box boots what it runs
+const PROOF = 'proof';
 // the share of a wave's reachable boxes on the release that must be healthy
 // on it, as a fraction: nine in ten
 const ENOUGH = [9, 10];
@@ -576,8 +578,12 @@ export class Box {
     let release;
     let signer;
     let releaseDigest;
+    let boot;
+    let onlyTurn;
     try {
-      const { release: words, releaseSig } = JSON.parse(question);
+      const { release: words, releaseSig, bootId, turn } = JSON.parse(question);
+      boot = typeof bootId === 'string' && /^[a-f0-9-]{36}$/.test(bootId) ? bootId : undefined;
+      onlyTurn = turn === true;
       signer = typeof words === 'string' ? await releaseSigner(this.env, words, String(releaseSig)) : null;
       if (!signer) return text(403, 'not a signed release');
       release = JSON.parse(words);
@@ -591,7 +597,7 @@ export class Box {
       return text(400, 'not a release this service can roll out');
     }
     await this.storage.put('asked', at);
-    const asked = { box: box.name, counter: release.counter, urgent: release.urgent === true, first, digest: releaseDigest, ci: signer === 'ci' };
+    const asked = { box: box.name, counter: release.counter, urgent: release.urgent === true, first, digest: releaseDigest, ci: signer === 'ci', bootId: boot, turn: onlyTurn };
     return { later: () => tell(this.env.FLEET, 'fleet', '/rollout', asked) };
   }
 
@@ -801,12 +807,14 @@ export class Fleet {
   // box may start, and why not, and a box only ever holds itself back by it.
   // It reads no other box unless a wave is due to end, and then only the
   // boxes of that wave, at most once an ASK
-  async rollout({ box, counter, urgent, first, digest, ci }) {
+  async rollout({ box, counter, urgent, first, digest, ci, bootId, turn }) {
     const list = await this.storage.get('list');
     const good = Number.isSafeInteger(counter) && counter >= 0 && Array.isArray(first) &&
       first.length <= MOST_FIRST && first.every((n) => typeof n === 'string' && NAME.test(n));
     if (!good) return text(400, 'not a question about a rollout');
     if (!list || !Object.hasOwn(list.boxes, box)) return text(403, 'not a box I know');
+    // a restart into a release the box runs already: no wave holds it
+    if (turn) return this.turn(list, box, counter, bootId, PROOF);
     const ask = seconds(this.env.ASK, ASK);
     const wave = seconds(this.env.WAVE, WAVE);
     // no box starts a release its owners were not told of, these very bytes
@@ -875,7 +883,7 @@ export class Fleet {
     }
     const rollout = waves[counter];
     const mine = rollout.cohort[box];
-    if (mine === undefined) return this.turn(list, box, 'new since the rollout began: it takes the release now');
+    if (mine === undefined) return this.turn(list, box, counter, bootId, 'new since the rollout began: it takes the release now');
     for (let k = 1; k <= mine; k += 1) {
       if (rollout.started[k] !== undefined) continue;
       // each wave after this one takes another day at least
@@ -931,32 +939,81 @@ export class Fleet {
       await this.storage.put('waves', waves);
       return wait(why, now() + ask + more);
     }
-    return this.turn(list, box);
+    return this.turn(list, box, counter, bootId);
   }
 
   // One box restarts at a time: a file's pieces lie on several, and two away
-  // at once can leave it unreadable. `box` goes once the one let go before it
-  // is back from its restart and none is silent. One away for a day holds
-  // nobody any longer: a dead box must not keep the others from a fix.
+  // at once can leave it unreadable. The one let go has the turn until it is
+  // up on the release and healthy, or has gone back. One that has not
+  // restarted by TURN has lost its turn, and asks again an hour later. No box
+  // holds up the others for more than a day a release, however it does it:
+  // then it is passed over and the owners are told.
   // Fleet.fetch takes one question at a time, so two never go on one answer
-  async turn(list, box, why = '') {
+  async turn(list, box, counter, bootId, why = '') {
     const day = seconds(this.env.WAVE, WAVE);
     const view = async (name) => (await tell(this.env.BOX, name, '/rollout')).json();
-    const wait = (name, what) => text(200, JSON.stringify({ go: false, why: `${name} ${what}: one box restarts at a time`, after: now() + TURN_ASK }));
+    const wait = (reason, after = now() + TURN_ASK) => text(200, JSON.stringify({ go: false, why: `${reason}: one box restarts at a time`, after }));
+    const kept = await this.storage.get('delays');
+    const delays = kept && kept.counter >= counter ? kept : { counter, since: {}, told: [] };
+    const say = async (what, name, line) => {
+      if (delays.told.includes(`${what} ${name}`)) return;
+      try {
+        await this.notify('update', `${name} ${what}`, [line]);
+        delays.told.push(`${what} ${name}`);
+      } catch (error) {
+        console.error(`not mailed: ${error.message}`);
+      }
+    };
+    // only what changed is written
+    let written = JSON.stringify(kept);
+    const save = async () => {
+      if (JSON.stringify(delays) === written) return;
+      written = JSON.stringify(delays);
+      await this.storage.put('delays', delays);
+    };
+    // whether `name`, away since `from`, holds the others up still
+    const holds = async (name, from) => {
+      delays.since[name] ??= from;
+      const over = now() - delays.since[name] >= day;
+      if (over) await say('is passed over', name, `${name} held up the restarts of the other boxes for a day: they go on without it.`);
+      await save();
+      return !over;
+    };
+    const boot = async () => bootId ?? (await view(box)).release?.bootId;
     const held = await this.storage.get('turn');
-    if (held && held.box !== box && Object.hasOwn(list.boxes, held.box) && now() - held.at < day) {
+    let at = now();
+    if (held && Object.hasOwn(list.boxes, held.box)) {
+      const mine = held.box === box;
       const v = await view(held.box);
-      const same = v.release?.bootId === held.bootId;
-      if (v.when <= held.at || (same ? v.when - held.at < TURN : v.release?.trial !== null)) return wait(held.box, 'is restarting');
+      const same = mine ? held.boot === await boot() : v.release?.bootId === held.boot;
+      const lost = same && (mine ? now() : v.when) - held.at >= TURN;
+      // of a turn long over, neither says anything of the box today
+      const recent = now() - held.at < day;
+      if (lost && recent) {
+        await say('did not restart in its turn', held.box, `${held.box} was let go for its restart into 0.${held.counter} and did not restart. The other boxes go first.`);
+        await save();
+      }
+      if (mine && same) {
+        if (now() - held.at < TURN / 2) at = held.at;
+        else if (now() - held.at < TURN + ASK) return wait('it did not restart in its turn', held.at + TURN + ASK);
+      } else if (!mine && !lost) {
+        const up = !same && v.when > held.at && v.release?.trial === null && v.release.booted &&
+          ((v.healthy?.bootId === v.release.bootId && v.healthy.counter >= held.counter) || v.release.failed >= held.counter);
+        if (up) delete delays.since[held.box];
+        else if ((recent || delays.since[held.box] !== undefined) && await holds(held.box, held.at)) return wait(`${held.box} is restarting`);
+      }
     }
     for (const name of Object.keys(list.boxes)) {
       if (name === box) continue;
       const v = await this.viewOf(name);
       const quiet = now() - v.when;
-      if (v.known && v.release && quiet >= seconds(this.env.SILENCE, SILENCE) && quiet < day) return wait(name, 'does not answer');
+      if (v.known && v.release && quiet >= seconds(this.env.SILENCE, SILENCE) && quiet < day && await holds(name, v.when)) return wait(`${name} does not answer`);
     }
-    await this.storage.put('turn', { box, at: now(), bootId: (await view(box)).release?.bootId });
-    return text(200, JSON.stringify({ go: true, why }));
+    await save();
+    // a restart that proves a boot is into the release the box runs already
+    const into = why === PROOF ? (await view(box)).release?.kept ?? 0 : counter;
+    await this.storage.put('turn', { box, at, boot: await boot(), counter: into });
+    return text(200, JSON.stringify({ go: true, why: why === PROOF ? '' : why }));
   }
 
   // Pauses still in force: one recorded only for silence, before silence
