@@ -185,6 +185,8 @@
 .pages-screen .dbx { display: inline-grid; place-items: center; width: 24px; height: 24px; margin: 0 4px; border: 0; border-radius: var(--r-sm); background: none; color: var(--ink-4); cursor: pointer; }
 .pages-screen .dbx:hover { background: var(--edge); color: var(--navy); }
 .pages-screen c-iconbutton.dbx { display: inline-flex; width: auto; height: auto; margin: 0; background: none; }
+.pages-pop .dbfield { display: flex; flex-direction: column; gap: var(--s3); width: min(300px, 80vw); }
+.pages-screen .dbnext { margin-top: 4px; }
 .pages-screen .dbform,
 .pages-pop .dbform { display: flex; flex-direction: column; gap: 10px; }
 .pages-screen .dbform input,

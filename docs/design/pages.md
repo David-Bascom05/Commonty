@@ -692,6 +692,18 @@ the document model in JavaScript).
   it was typed, and what it makes stands below the line. A table's cell takes
   only what writes.
 
+## Columns
+
+- A column is made and changed where it is pressed: its kind from a menu, its
+  name and what the kind needs in a small panel beside it (`fields.js`). The
+  heading's menu renames, changes, sorts and deletes.
+- A formula is written with the names of columns, `prop("Cost") * 2`, and kept
+  with their ids, as an older version reads it; a new name breaks none. A name
+  no column has is said, and nothing is saved.
+- Columns stand in the order they were made in: the id begins with the time.
+- A row, a column or a page is deleted without a question, for each has a way
+  back: Undo in the words that say so, and Deleted.
+
 ## The handle of a line
 
 - A handle stands beside the line under the pointer or with the cursor.
