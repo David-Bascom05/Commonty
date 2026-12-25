@@ -810,6 +810,7 @@ crate::client::plan: impl Client :: pub fn plans(&self, prefixes: &[&str]) -> Pl
 crate::client::plan: impl Drop for Ctx
 crate::client::plan: impl Drop for FilePlan
 crate::client::plan: impl FilePlan
+crate::client::plan: impl FilePlan :: pub fn chunk_at(&self, offset: u64) -> Option<(u64, u64)>
 crate::client::plan: impl FilePlan :: pub fn is_empty(&self) -> bool
 crate::client::plan: impl FilePlan :: pub fn len(&self) -> u64
 crate::client::plan: impl FilePlan :: pub fn range(&self, offset: u64, len: u64) -> Result<Vec<u8>, Error>
@@ -1953,6 +1954,7 @@ crate::repair: pub struct Unmetered
 crate::repair: pub trait Arbiter: Send + Sync
 crate::repair: pub trait Arbiter: Send + Sync :: fn claim(&self, lease: &Lease, by: u64, target: u64, seen_gen: u64, now: u64) -> bool
 crate::repair: pub trait Arbiter: Send + Sync :: fn commit(&self, lease: &Lease, by: u64, now: u64) -> Option<Receipt>
+crate::repair: pub trait Arbiter: Send + Sync :: fn release(&self, _lease: &Lease, _by: u64)
 crate::repair: pub trait Arbiter: Send + Sync :: fn trusts(&self, r: &Receipt) -> bool
 crate::repair: pub trait Frames
 crate::repair: pub trait Frames :: fn look(&self)
