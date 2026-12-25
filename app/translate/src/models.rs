@@ -4,7 +4,7 @@
 //! what is accepted
 use commonty_translate::pack::{self, File};
 use std::fs;
-use std::io::{Read, Write};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
@@ -171,8 +171,10 @@ impl Fetch<'_> {
                 self.got.fetch_sub(have, Ordering::SeqCst);
                 have = 0;
             }
-            let mut out = fs::OpenOptions::new().create(true).append(true).open(&part).map_err(|e| failed(&e))?;
+            // written at `have`, not appended: Windows lets no append-only handle cut the file
+            let mut out = fs::OpenOptions::new().create(true).write(true).truncate(false).open(&part).map_err(|e| failed(&e))?;
             out.set_len(have).map_err(|e| failed(&e))?;
+            out.seek(SeekFrom::Start(have)).map_err(|e| failed(&e))?;
             let mut body = answer.into_body().into_reader();
             let mut chunk = vec![0; 64 * 1024];
             let mut looked = 0;
