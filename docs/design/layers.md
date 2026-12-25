@@ -61,6 +61,7 @@ or its own:
 | core | what boxes and Workers stand on |
 | device | the app's own core: `app/device`, `app/core`, `app/keystore`, ... |
 | an app, by its name | `app/mail` and `core/mail`; `app/photos` and `core/photos`; ... |
+| shared | `app/shared`: what two or more apps use, and which knows none of them |
 | shell | the window, `app/tauri`: it alone knows every app |
 
 Test fleets stand outside: only tests use them. Git and its CI count as one
@@ -309,6 +310,26 @@ One thing is awkward today: what parameters a screen takes is written nowhere.
 The smallest call that would end it is `link(name)`, one function a screen
 exports, saying which screen and parameters open a file.
 
+## Shared by apps
+
+What two or more apps use today is a shared part, and knows no app: it is
+handed what it shows and may do. On the page, in `app/web`, each loads only what
+stands below it, or its own:
+
+| Folder | What it is | It may load |
+|---|---|---|
+| `shared/kit` | the small controls | nothing else of ours |
+| `shared/<name>` | whole viewers and other parts | the kit, other shared parts |
+| `screens/<app>` | an app | the shared parts, the kit, and what the window gives: `app.js`, `apps.js`, `space.js`, `screens/monty-w9.js` |
+| the rest | the window | everything: it alone knows every app |
+
+A shared part does not load `app.js` either: the app hands it the call. Rust
+that apps share goes in `app/shared/<name>`, a crate below them all.
+
+`.github/tests/test_layers.py` holds the page to this too. A file is loaded by
+its name in the text, never by one worked out as it runs, which no check can
+follow. What is still wrong is in `PAGE_STILL_WRONG`, and only gets shorter.
+
 ## Adding an app or a crate
 
 1. The crate: `app/<name>` for the app on the device, `core/<name>/...` for
@@ -370,12 +391,13 @@ says, and what to do:
 | It fails with | Do |
 |---|---|
 | `a -> b (ships)`, "core uses no app, and no app another" | Move what both need into a crate below both, or let the shell hand it over. `(tests)`: move the test up, to the crate that may use both |
+| `screens/a -> screens/b`, "no app loads another" | Move what both show into `app/web/shared`, and hand it what it needs |
 | "say ... whether it is core or an app" | Add the line of step 2 |
 | "start it with the device's `behind`" | A thread or task was started another way: use `behind` |
 | "keep it in the device's memory" | A `static` that can hold something: use `Sitting::memory` |
 | "fixed: delete these", "fewer now" | Good: delete the line from the list |
 
-**Never add to the exceptions** (`STILL_WRONG`, `THREADS`, `KEEPS` in
+**Never add to the exceptions** (`STILL_WRONG`, `PAGE_STILL_WRONG`, `THREADS`, `KEEPS` in
 `.github/tests/test_layers.py`). They are what was wrong when the wall was
 drawn, and only get shorter. If nothing above fits, ask David.
 
