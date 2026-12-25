@@ -66,6 +66,8 @@ pub const KEEPS: &[(&str, &[&str])] = &[
             "music/m/{mbid}",
             "music/p/podcasts",
             "music/p/servers",
+            "music/p/folders",
+            "music/p/saved",
             "music/p/radio",
             "music/p/settings",
             "music/p/queue",

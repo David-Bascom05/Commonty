@@ -62,7 +62,6 @@ pub struct Inner {
     // whether that one ended well
     network: Option<String>,
     // files attached to the message being written, as the person picked them
-    pub draft: Vec<commonty_app_core::message::Attached>,
     // the sitting as last read (0: locked), shared with Device::session
     seen: Arc<std::sync::atomic::AtomicU64>,
     // the client is out for work on the network (`with_client_away`): calls
@@ -408,7 +407,6 @@ impl Inner {
             self.away = false;
             self.lent = false;
             self.holder = None;
-            self.draft.clear();
         }
     }
 }
@@ -529,7 +527,6 @@ impl Device {
                 heard: 0,
                 ended: 0,
                 network: None,
-                draft: Vec::new(),
                 seen: seen.clone(),
                 away: false,
                 lent: false,
