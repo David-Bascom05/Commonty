@@ -544,6 +544,7 @@ pub struct DirStore {
     pub(crate) receipt_custodian: Option<PathBuf>,
     pub(crate) shared_trust: Option<crate::shared_recovery::SharedTrust>,
     pub faults: Option<Arc<Faults>>,
+    reserve: crate::reserve::Reserve,
     // a box can be switched off in tests and the simulation
     pub offline: AtomicBool,
 }
@@ -606,6 +607,7 @@ impl DirStore {
             shared_trust: None,
             receipt_custodian: None,
             faults: None,
+            reserve: Default::default(),
             offline: AtomicBool::new(false),
         };
         if crate::protection::ON {
@@ -638,8 +640,15 @@ impl DirStore {
             shared_trust: None,
             receipt_custodian: None,
             faults: None,
+            reserve: Default::default(),
             offline: AtomicBool::new(false),
         })
+    }
+
+    /// The disk's free and total bytes from `space` instead (tests).
+    pub fn with_space(mut self, space: crate::reserve::Space) -> DirStore {
+        self.reserve = crate::reserve::Reserve::with_space(space);
+        self
     }
 
     pub fn with_faults(mut self, faults: Arc<Faults>) -> DirStore {
@@ -654,7 +663,7 @@ impl DirStore {
     /// Socket-backed authority. `state` contains only ordinary service state;
     /// the protected data directory is never opened by this process.
     pub fn remote(state: &Path, socket: &Path, disk: u64) -> DirStore {
-        DirStore { root: state.to_path_buf(), mutations: Mutex::new(()), writable: true,
+        DirStore { root: state.to_path_buf(), mutations: Mutex::new(()), writable: true, reserve: Default::default(),
             remote: Some(crate::retention_rpc::Client::new(socket.to_path_buf(), disk)),
             retention_policy: crate::time_evidence::Policy::public_default(),
             shared_trust: None,
@@ -849,6 +858,7 @@ impl PieceStore for DirStore {
         if let Some(space) = name.strip_prefix("o/").and_then(|r| r.strip_suffix(crate::purge::NAME)).and_then(|s| s.strip_suffix('/')) {
             return crate::purge::apply(&self.root, Some(space), bytes);
         }
+        at("room", self.reserve.admit(&self.root, name, bytes.len() as u64))?;
         if !crate::protection::ON {
             // the check of the account's chain stays: it refuses a forged or
             // older account, and keeps no file's bytes
@@ -977,12 +987,12 @@ impl PieceStore for DirStore {
     fn free(&self) -> io::Result<u64> {
         if self.remote.is_some() { return self.space().map(|s| s.0); }
         self.up()?;
-        Ok(disk_space(&self.root)?.0)
+        Ok(self.reserve.space(&self.root)?.0)
     }
     fn space(&self) -> io::Result<(u64, u64)> {
         if let Some(remote) = &self.remote { return remote.value(crate::retention_rpc::Op::Space, ""); }
         self.up()?;
-        disk_space(&self.root)
+        self.reserve.space(&self.root)
     }
     fn retention_capability(&self) -> io::Result<bool> {
         match &self.remote { Some(remote) => remote.value(crate::retention_rpc::Op::Capability, ""), None => Ok(false) }
