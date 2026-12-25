@@ -34,6 +34,8 @@ const nows = new Map();
 const looking = new Map();
 // the looks while a page is open; none once it is left
 let ticker = 0;
+// the open form for a new computer reads the room again when the list comes
+let onRoom = null;
 
 const WORDS = {
   running: ["Running", "ok"], starting: ["Starting", "wait"], stopping: ["Stopping", "wait"],
@@ -172,6 +174,7 @@ export function forgetSession() {
   doing.clear();
   failed.clear();
   listError = null;
+  onRoom = null;
 }
 
 function adopt(r) {
@@ -181,11 +184,12 @@ function adopt(r) {
   for (const [id, now] of Object.entries(r.nows ?? {})) {
     if (!(nows.get(id)?.at >= now.at)) nows.set(id, now);
   }
+  onRoom?.();
 }
 
 async function load() {
   let r;
-  try { r = await ask({ do: "list" }); } catch (e) { listError = String(e); throw e; }
+  try { r = await ask({ do: "list" }); } catch (e) { listError = String(e); onRoom?.(); throw e; }
   listError = r.error ?? null;
   adopt(r);
   for (const id of doing.keys()) {
@@ -300,6 +304,7 @@ function newComputer() {
   where.addEventListener("change", () => fit());
   const line = el("p", { className: "cp-foot-sum mono" });
   const make = el("button", { type: "button", className: "c-btn primary", text: "Create" });
+  let making = false;
   function fit() {
     const r = room?.[where.value];
     warn.hidden = where.value !== "any";
@@ -307,10 +312,12 @@ function newComputer() {
       cores.limit(r.cores);
       memory.limit(r.memory);
       limit.textContent = `up to ${plural(r.cores, "core")} · ${fmt(r.memory)} GB on ${r.box}`;
+    } else if (!known) {
+      limit.textContent = listError ? `What your boxes have room for did not come: ${listError}` : "";
     } else {
       limit.textContent = where.value === "mine" ? "None of your boxes has room now" : "No box has room now";
     }
-    make.disabled = !r;
+    make.disabled = making || !r;
     sum();
   }
   function sum() {
@@ -326,20 +333,21 @@ function newComputer() {
     size,
     field("Runs on", where, warn),
     el("button", { type: "submit", hidden: true }));
-  const p = popup({ title: "New computer", className: "cp-pop", body,
+  const p = popup({ title: "New computer", className: "cp-pop", body, onclose: () => { onRoom = null; },
     foot: [line, el("button", { type: "button", className: "c-btn quiet", text: "Cancel", onclick: () => p.close() }), make] });
   async function create() {
     name.error = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/.test(name.value) ? null : "Lowercase letters, digits and dashes, a letter or digit at each end";
     if (name.error) { name.focus(); return; }
-    make.disabled = true;
+    making = make.disabled = true;
     try {
       const c = await ask({ do: "create", name: name.value, image: image.value, cores: cores.value, memory: memory.value, disk: size.value, where: where.value });
       known = [...(known ?? []), c];
       p.close();
       go("computer", { id: c.id });
-    } catch (err) { fail(err); make.disabled = false; }
+    } catch (err) { fail(err); making = make.disabled = false; }
   }
   make.onclick = create;
+  onRoom = fit;
   fit();
   name.focus();
 }
@@ -476,6 +484,7 @@ export const computer = {
     const root = el("div", { className: "cp-page" });
     let last = null;
     const parts = {};
+    const back = () => el("c-button", { className: "cp-back", variant: "secondary", size: "tiny", icon: "back", label: "Computers", onclick: () => go("computers") });
     const draw = (c) => {
       if (!root.isConnected && root.childElementCount) return;
       if (!c) { go("computers"); return; }
@@ -507,7 +516,7 @@ export const computer = {
       parts.now = nowPanel(c, now);
       parts.activity = activityPanel(now);
       root.replaceChildren(el("div", { className: "cp-one" },
-        el("c-button", { className: "cp-back", variant: "secondary", size: "tiny", icon: "back", label: "Computers", onclick: () => go("computers") }),
+        back(),
         el("div", { className: "cp-hero" },
           el("span", { className: "cp-tile big" }, icon("terminal", 40)),
           el("div", { className: "cp-hero-body" },
@@ -538,10 +547,15 @@ export const computer = {
       }
     };
     const find = (l) => l.find((x) => x.id === p.id);
-    const refresh = () => load().then((l) => draw(find(l))).catch(fail);
+    // with nothing kept to show, the page itself says what went wrong
+    const refresh = () => load().then((l) => draw(find(l))).catch((e) => {
+      if (last) { fail(e); return; }
+      import("../../kit/empty.js");
+      root.replaceChildren(back(), el("c-empty", { failure: e, action: el("c-button", { label: "Try again", variant: "secondary", onclick: () => { refresh().then(lookNow); } }) }));
+    });
     const lookNow = () => { const c = last; if (c && !gone(c)) look(c).then(redrawNow); };
     const c = known && find(known);
-    if (c) { draw(c); lookNow(); }
+    if (c) { draw(c); lookNow(); } else root.append(back());
     refresh().then(lookNow);
     clearInterval(ticker);
     let n = 0;
