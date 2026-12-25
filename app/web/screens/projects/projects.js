@@ -128,7 +128,7 @@ async function refresh() {
     else if (p.kind === "cycles") cycleAns.set(p.team, await ask({ do: "cycles", team: p.team }));
     if (p.kind === "project") projectAns.set(p.project, await ask({ do: "project", id: p.project }));
     if (["list", "mine", "project"].includes(p.kind)) await loadList(p);
-    await Promise.all([inbox.load(p), links.load(p), p.kind === "settings" && p.team ? settings.load() : null]);
+    await Promise.all([inbox.load(p), links.load(p), p.kind === "settings" && p.team ? settings.load(p.team) : null]);
     if (ex.EXTRA_KINDS.includes(p.kind)) await ex.load(p);
     if (broken?.k === k) broken = null;
   } catch (e) {
@@ -163,7 +163,7 @@ function sayBroken(main) {
 
 // ---- the screen ----
 
-const kit = { ask, picker: (...a) => picker(...a), back: (...a) => backTo(...a), moveTo: (p) => moveTo(p), openIssue: (id) => openIssue(id), draw: () => draw(), refresh: () => refresh(), fail, toast };
+const kit = { ask, picker: (...a) => picker(...a), back: (...a) => backTo(...a), moveTo: (p) => moveTo(p), openIssue: (id) => openIssue(id), draw: () => draw(), refresh: () => refresh(), fail, toast, has: () => home?.links ?? {} };
 inbox.init(kit);
 links.init({ ...kit, go, openSite });
 
@@ -2018,8 +2018,8 @@ function find(text, first) {
   const c = (label, run, hint) => ({ label, run, hint });
   const to = (label, p, hint) => c(`Go to ${label}`, () => moveTo(p), hint);
   const these = ids.length ? [...issueActions(ids).map(([label, run, hint]) => c(`Set ${label.toLowerCase()}`, run, hint)), c("Assign to me", () => setField(ids, "assignee", home?.me), "I"),
-    c("Copy branch name", () => copyBranch(), "Ctrl B"), c("Link pull request", () => links.linkPull(ids[0])),
-    c("Start timer", () => { toast("Timer started"); behindPage(ask({ do: "timerStart", issue: ids[0] })); }),
+    c("Copy branch name", () => copyBranch(), "Ctrl B"), ...(home?.links?.git ? [c("Link pull request", () => links.linkPull(ids[0]))] : []),
+    c("Start timer", () => ex.startTimer(ids[0], refresh)),
     c("Subscribe or unsubscribe", () => (place.kind === "issue" ? links.toggleSubscribe(ids[0]) : openIssue(ids[0]))), c("Delete", () => deleteIssues(ids))] : [];
   finder({ text, first,
     issues: async (typed) => (await ask({ do: "search", text: typed })).rows.map((r) => ({ ...foundIssue(r), exact: r.key?.toLowerCase() === typed.toLowerCase() })),

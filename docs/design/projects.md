@@ -528,7 +528,8 @@ device.
 On per project, each its own switch.
 
 - Time tracking: a person logs hours against an issue for a day, or starts
-  a timer (kept on their device, logged when stopped). Hours are in the
+  a timer (kept on their device, logged when stopped or when one starts on
+  another issue; hours that cannot be logged stay with it). Hours are in the
   boundary's `issues` document: everyone who reads the project sees them.
 - Costs need more secrecy than hours: a person's hourly rate is not every
   teammate's business. So rates, cost entries (materials, travel, fixed
@@ -1028,7 +1029,9 @@ team's changes, and `PersonalFile`, a person's own file.
 
 Not built: teams shared with other people, the app's Git records, Pages,
 Files and Photos as Projects' view of them, previews and wakes by tag, and
-Android's own views (a phone shows the same pages at its width).
+Android's own views (a phone shows the same pages at its width). Until the app
+gives them, linking and following Git and the rest are not offered, and guests,
+private teams and roles only in a team that has other people.
 
 ## Where integrations and notifications differ
 
