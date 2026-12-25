@@ -524,7 +524,9 @@ function drawSide(l) {
   side.replaceChildren(
     el("div", { className: "mu-panel" },
       nav("all", view.kind === "home", "Home", () => show({ kind: "home" })),
-      nav("star", view.kind === "starred", "Starred", () => show({ kind: "starred" }))),
+      nav("sound", view.kind === "radio", "Radio", () => show({ kind: "radio" })),
+      nav("star", view.kind === "starred", "Starred", () => show({ kind: "starred" })),
+      nav("clock", view.kind === "history", "Listening", () => show({ kind: "history" }))),
     el("div", { className: "mu-panel mu-lib" },
       el("div", { className: "mu-libhead" }, el("span", { text: "Your library" }),
         el("button", { type: "button", className: "mu-plus", ariaLabel: "Add music", text: "+", onclick: (e) => openMenu(e.currentTarget) })),
@@ -571,7 +573,7 @@ const albumItem = (a) => ({ id: a.id, name: a.title, sub: [a.year, a.artist].fil
 function drawMain(l = lib ? whole(lib) : nothing()) {
   const main = page.querySelector(".mu-main");
   const note = el("p", { className: "mu-note", role: "status" });
-  const body = { home: homeView, archive: archiveView, archiveitem: archiveItemView, podcast: podcastView, server: serverView, serveralbum: serverAlbumView, album: albumView, playlist: playlistView, artist: artistView, songs: songsView, starred: starredView, search: searchView }[view.kind] ?? homeView;
+  const body = { home: homeView, radio: radioView, history: historyView, archive: archiveView, archiveitem: archiveItemView, podcast: podcastView, server: serverView, serveralbum: serverAlbumView, album: albumView, playlist: playlistView, artist: artistView, songs: songsView, starred: starredView, search: searchView }[view.kind] ?? homeView;
   main.replaceChildren(note, ...[body(l)].flat().filter(Boolean));
   if (lib?.import) drawNote();
   main.scrollTop = 0;
@@ -610,9 +612,34 @@ function homeView(l) {
   ];
 }
 
-// a gradient header, a play button and a track table, for an album, a playlist or an artist;
-// `list` is the playlist the rows are the songs of (they can be moved and taken out), `actions` what the header adds to Play
-function listing({ kind, title, byline, art_, ids, hueOf, list = null, actions = [] }) {
+// a gradient header, a play button and a track table, for an album, a playlist or an artist
+// "Keep on this device": an album or playlist downloaded for offline, and how far it is
+function keepButton(group, ids) {
+  const b = el("button", { type: "button", className: "mu-keep", text: "Keep on this device" });
+  const note = el("small", { className: "mu-keepnote" });
+  const draw = () => ask({ do: "downloads" }).then((d) => {
+    const mine = d.groups.find((g) => g.group === group);
+    const doing = d.doing?.group === group ? d.doing : null;
+    b.disabled = false;
+    if (doing?.failed) { b.textContent = "Keep on this device"; note.textContent = `Could not keep it: ${doing.failed}`; b.onclick = () => ask({ do: "downloadRemove", group }).then(draw); return; }
+    if (doing) { b.textContent = "Keeping…"; b.disabled = true; note.textContent = `${doing.done} of ${doing.of} songs`; setTimeout(() => b.isConnected && draw(), 1500); return; }
+    if (d.doing) { b.disabled = true; note.textContent = "Another album is being kept"; setTimeout(() => b.isConnected && draw(), 3000); return; }
+    if (mine) {
+      b.textContent = "Remove from this device";
+      note.textContent = `${mine.whole} of ${mine.songs} songs here · ${(mine.bytes / 1048576).toFixed(0)} MB`;
+      b.onclick = () => ask({ do: "downloadRemove", group }).then(draw, (e) => { note.textContent = String(e); });
+    } else {
+      b.textContent = "Keep on this device";
+      note.textContent = "";
+      b.onclick = () => ask({ do: "downloadStart", group, tracks: ids }).then(draw, (e) => { note.textContent = String(e); });
+    }
+  }, (e) => { note.textContent = String(e); });
+  draw();
+  return el("span", { className: "mu-keepbox" }, b, note);
+}
+
+// `group` is what Keep on this device keeps; `list` the playlist the rows are the songs of (they can be moved and taken out); `actions` what the header adds to Play
+function listing({ kind, title, byline, art_, ids, hueOf, group, list = null, actions = [] }) {
   const all = songs();
   const entries = ids.map((id, at) => ({ s: all.get(id), at })).filter((e) => e.s);
   const rows = entries.map((e) => e.s);
@@ -623,7 +650,8 @@ function listing({ kind, title, byline, art_, ids, hueOf, list = null, actions =
   const playAt = (i) => play(rows.map((r) => r.id), i);
   return [head,
     el("div", { className: "mu-actions" },
-      el("button", { type: "button", className: "mu-play", ariaLabel: "Play", disabled: !rows.length, onclick: () => playAt(0) }, icon("play")), ...actions),
+      el("button", { type: "button", className: "mu-play", ariaLabel: "Play", disabled: !rows.length, onclick: () => playAt(0) }, icon("play")), ...actions,
+      ...(group ? [keepButton(group, rows.map((r) => r.id))] : [])),
     el("table", { className: "mu-table" },
       el("thead", {}, el("tr", {}, el("th", { text: "#" }), el("th", { text: "Title" }), el("th", {}), el("th", { className: "r", text: "Time" }))),
       el("tbody", {}, ...entries.map(({ s, at }, i) => {
@@ -663,6 +691,44 @@ function podcastView() {
       el("table", { className: "mu-table" }, el("thead", {}, el("tr", {}, el("th", { text: "" }), el("th", { text: "Episode" }), el("th", { className: "r", text: "Time" }))), el("tbody", {}, ...rows)));
   }, (e) => body.replaceChildren(el("p", { className: "mu-empty", text: `The feed did not open: ${e}` })));
   return body;
+}
+
+// what the person listened to: kept in their own storage, never sent anywhere; the year's recap at the end
+function historyView() {
+  const body = el("div", {}, el("p", { className: "mu-empty", text: "Loading…" }));
+  const head = el("div", { className: "mu-hero" }, el("div", {}, el("span", { className: "kind", text: "Private" }), el("h1", { text: "Listening" })));
+  head.style.setProperty("--h", hue("Listening"));
+  const row = (s) => tile({ name: s.title, sub: [s.artist, s.plays ? plural(s.plays, "play") : ""].filter(Boolean).join(" · "), art: s.art }, () => play([s.id], 0));
+  const names = (title, v) => v.length ? el("section", {}, el("h2", { text: title }), el("ol", {}, ...v.slice(0, 5).map((x) => el("li", { text: `${x.name} · ${plural(x.plays, "play")}` })))) : null;
+  ask({ do: "history" }).then((h) => {
+    const r = h.recap;
+    body.replaceChildren(...[
+      h.paused ? el("p", { className: "mu-empty", text: "History is paused in Music settings: nothing new is kept." }) : null,
+      h.recent.length ? shelf("Played lately", h.recent.slice(0, 12).map(row)) : el("p", { className: "mu-empty", text: "Songs you play will be listed here. A song counts once you have heard over half of it." }),
+      h.most.length ? shelf("Most played this month", h.most.slice(0, 12).map(row)) : null,
+      r.plays ? el("section", { className: "mu-recap" }, el("h2", { text: `Your ${r.year}` }),
+        el("p", { text: `${plural(r.plays, "play")} · ${plural(r.minutes, "minute")} · ${plural(r.days, "day")} with music` }),
+        ...[names("Artists", r.artists), names("Albums", r.albums), names("Genres", r.genres)].filter(Boolean)) : null].filter(Boolean));
+  }, (e) => body.replaceChildren(el("p", { className: "mu-empty", text: `Could not read the history: ${e}` })));
+  return el("div", { className: "mu-podcast" }, head, body);
+}
+
+// internet radio: stations of the Radio Browser directory, searched by the words typed (only those are sent)
+function radioView() {
+  const list = el("div", { className: "mu-cards" }, el("p", { className: "mu-empty", text: "Search stations by name, or by a kind of music such as jazz or news." }));
+  const find = el("input", { type: "search", className: "mu-name", placeholder: "Search radio stations", ariaLabel: "Search radio stations",
+    onkeydown: (k) => {
+      if (k.key !== "Enter" || !find.value.trim()) return;
+      list.replaceChildren(el("p", { className: "mu-empty", text: "Searching…" }));
+      ask({ do: "radioSearch", name: find.value }).then((r) => {
+        list.replaceChildren(...(r.stations.length ? r.stations.map((st) => tile({ name: st.name, sub: [st.country, st.codec.toUpperCase(), st.kbps ? `${st.kbps} kbps` : ""].filter(Boolean).join(" · "), art: null },
+          () => ask({ do: "radioPlay", id: st.id }).then((s) => { outputError = ""; status = s; drawBar(); }, (e) => { outputError = String(e); drawBar(); }))) : [el("p", { className: "mu-empty", text: "No stations found." })]));
+      }, (e) => list.replaceChildren(el("p", { className: "mu-empty", text: `The directory did not answer: ${e}` })));
+    } });
+  const head = el("div", { className: "mu-hero" }, el("div", {}, el("span", { className: "kind", text: "Live" }), el("h1", { text: "Radio" })));
+  head.style.setProperty("--h", hue("Radio"));
+  setTimeout(() => find.focus());
+  return el("div", { className: "mu-podcast" }, head, find, list);
 }
 
 // the Internet Archive's audio: searched by the words typed (only those are sent), played from the Archive
@@ -809,13 +875,13 @@ function albumView(l) {
   if (!a) return el("p", { className: "mu-empty", text: "That album is not here any more." });
   const add = el("button", { type: "button", className: "mu-btn", text: "Add to playlist", onclick: (e) => playlistMenu(e.currentTarget, a.tracks) });
   const remove = el("button", { type: "button", className: "mu-btn", text: "Remove album", onclick: () => removeSongs(a.tracks, `“${a.title}”`) });
-  return listing({ kind: "Album", title: a.title, art_: a.art, ids: a.tracks, actions: [starButton("album", a.id, a.title, "big"), add, remove],
+  return listing({ kind: "Album", group: `album:${a.id}`, title: a.title, art_: a.art, ids: a.tracks, actions: [starButton("album", a.id, a.title, "big"), add, remove],
     byline: [el("b", { text: a.artist || "Unknown artist" }), ` · ${[a.year, plural(a.tracks.length, "song"), minutes(a.ms)].filter(Boolean).join(" · ")}`] });
 }
 function playlistView(l) {
   const p = l.playlists.find((x) => x.id === view.id);
   if (!p) return el("p", { className: "mu-empty", text: "That playlist is not here any more." });
-  return listing({ kind: "Playlist", title: p.name, ids: p.tracks, list: p.id, byline: [plural(p.tracks.length, "song")],
+  return listing({ kind: "Playlist", group: `playlist:${p.id}`, title: p.name, ids: p.tracks, list: p.id, byline: [plural(p.tracks.length, "song")],
     actions: [el("button", { type: "button", className: "mu-btn", text: "Rename", onclick: () => renamePlaylist(p.id) }),
       el("button", { type: "button", className: "mu-btn", text: "Delete playlist", onclick: () => deletePlaylist(p.id) })] });
 }

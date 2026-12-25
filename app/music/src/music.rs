@@ -41,6 +41,10 @@ const AUDIO: [&str; 10] = ["mp3", "flac", "ogg", "oga", "opus", "m4a", "aac", "w
 pub(crate) struct Opened {
     pub(crate) lib: Arc<RwLock<Music>>,
     token: String,
+    // the group being downloaded (name, songs done, songs in all), when one is
+    downloading: Arc<Mutex<Option<(String, usize, usize)>>>,
+    // what is being listened to, for the history
+    heard: Arc<Mutex<crate::music_heard::Heard>>,
 }
 fn open() -> &'static Mutex<HashMap<PathBuf, Opened>> {
     static OPEN: OnceLock<Mutex<HashMap<PathBuf, Opened>>> = OnceLock::new();
@@ -212,6 +216,7 @@ pub fn forget(device: &Device) {
     importing().lock().unwrap_or_else(|e| e.into_inner()).remove(&device.dir);
     crate::music_lookup::forget(&device.dir);
     crate::music_podcast::forget();
+    crate::music_radio::forget();
     if let Some(p) = player_slot().lock().unwrap_or_else(|e| e.into_inner()).as_ref() { lock_player(p, lib); }
 }
 
@@ -504,9 +509,93 @@ fn opened(device: &Device) -> Result<Opened, String> {
     let index_key = blake3::derive_key("commonty music index v1", &*key);
     let lib = Music::open(&dir.join("cache"), index_key, *key, *fp, ME, Whose::Personal(ME.into()), ME)?;
     let token = hex::encode(commonty_storage::crypto::random_bytes::<16>().map_err(|e| e.to_string())?);
-    let o = Opened { lib: Arc::new(RwLock::new(lib)), token };
+    let o = Opened { lib: Arc::new(RwLock::new(lib)), token, heard: Default::default(), downloading: Default::default() };
     open().lock().unwrap_or_else(|e| e.into_inner()).insert(device.dir.clone(), o.clone());
     Ok(o)
+}
+
+/// The history: what the player plays now is seen, and a listen that ended is a line of it
+fn note_listening(device: &Device, o: &Opened, s: &commonty_music_play::Status) {
+    let playing = s.track.as_ref().filter(|t| t.space == ME).map(|t| t.id.as_str());
+    let (ended, counted) = {
+        let mut h = o.heard.lock().unwrap_or_else(|e| e.into_inner());
+        let ended = h.see(playing, s.position_ms);
+        let len_s = (s.length_ms.unwrap_or(0) / 1000) as u32;
+        (ended, h.counted(|secs| commonty_music_core::history::counts(len_s, secs)))
+    };
+    let store = Store(device);
+    let id = hex::encode(&blake3::hash(device.dir.to_string_lossy().as_bytes()).as_bytes()[..8]);
+    // a play too short, a track no longer here or history paused is no line: nothing to say
+    for (track, secs) in ended.into_iter().chain(counted) {
+        let _ = o.lib.write().unwrap_or_else(|e| e.into_inner()).played(&Mine(&store), &id, &track, now() as i64, secs);
+    }
+}
+
+/// The downloads' size when the person has set none: what a phone can spare
+const DOWNLOAD_CAP: u64 = 10 << 30;
+
+/// Keep `ids` on this device under `group` (an album or a playlist), each song's parts fetched in turn; `alive` is
+/// asked before each part, and the run ends when it says no (a lock). How many songs are kept whole.
+fn download_group(lib: &RwLock<Music>, b: &dyn Blobs, ids: &[String], group: &str, now: i64, alive: &dyn Fn() -> bool,
+    progress: &dyn Fn(usize)) -> Result<usize, String> {
+    let cap = lib.read().unwrap_or_else(|e| e.into_inner()).settings().download_cap.unwrap_or(DOWNLOAD_CAP);
+    let mut kept = 0;
+    for (n, id) in ids.iter().enumerate() {
+        progress(n);
+        if !alive() { return Ok(kept); }
+        let object = lib.write().unwrap_or_else(|e| e.into_inner()).download_start(b, id, Quality::Original, group, now, cap)?;
+        let mut i = 0;
+        loop {
+            if !alive() { return Ok(kept); }
+            match lib.read().unwrap_or_else(|e| e.into_inner()).download_part(b, &object, i) {
+                Ok(false) => i += 1,
+                Ok(true) => break,
+                Err(e) => return Err(e),
+            }
+        }
+        lib.write().unwrap_or_else(|e| e.into_inner()).download_done(&object)?;
+        kept += 1;
+    }
+    progress(ids.len());
+    Ok(kept)
+}
+
+/// What is kept here for offline: each album or playlist with its bytes, and the cap
+fn downloads_json(lib: &Music) -> Value {
+    let mut groups: std::collections::BTreeMap<&str, (u64, usize, usize)> = Default::default();
+    for d in lib.downloads().values() {
+        for g in &d.groups {
+            let e = groups.entry(g.as_str()).or_default();
+            e.0 += d.size;
+            e.1 += 1;
+            e.2 += usize::from(d.done);
+        }
+    }
+    json!({
+        "groups": groups.into_iter().map(|(g, (bytes, songs, whole))| json!({ "group": g, "bytes": bytes, "songs": songs, "whole": whole })).collect::<Vec<_>>(),
+        "bytes": lib.downloaded_bytes(), "cap": lib.settings().download_cap.unwrap_or(DOWNLOAD_CAP),
+    })
+}
+
+/// What the person listened to, for the window: the songs played lately, the most played of the last
+/// 30 days, and the year's recap (the library's names for each; a song since removed has none)
+fn history_json(lib: &Music, at: i64) -> Value {
+    use commonty_music_core::history;
+    let plays = lib.history();
+    let name = |r: &TrackRef| lib.track(&r.id).filter(|_| r.space == ME).map(song);
+    let recent: Vec<Value> = history::recent(&plays, 30).iter().filter_map(name).collect();
+    let most: Vec<Value> = history::most_played(&plays, at - 30 * 86_400, at + 1, 30).iter()
+        .filter_map(|(r, n)| name(r).map(|mut s| { s["plays"] = json!(n); s })).collect();
+    let tracks: HashMap<TrackRef, &Track> = lib.tracks().map(|t| (TrackRef::new(ME, &t.id), t)).collect();
+    let year = history::year_of(at);
+    let r = history::recap(&plays, year, &tracks);
+    let pairs = |v: &[(String, u32)]| v.iter().map(|(n, c)| json!({ "name": n, "plays": c })).collect::<Vec<_>>();
+    json!({
+        "recent": recent, "most": most, "paused": lib.settings().history_paused,
+        "recap": { "year": r.year, "plays": r.plays, "minutes": r.minutes, "days": r.days,
+            "tracks": r.tracks.iter().filter_map(|(t, c)| name(t).map(|mut s| { s["plays"] = json!(c); s })).collect::<Vec<_>>(),
+            "artists": pairs(&r.artists), "albums": pairs(&r.albums), "genres": pairs(&r.genres) },
+    })
 }
 
 fn nobody(_: &str, _: u64) -> Standing { Standing { role: None, rung: None, rights: Default::default() } }
@@ -614,7 +703,50 @@ impl MusicExt for Device {
                 o.lib.write().unwrap_or_else(|e| e.into_inner()).refresh(&store, &mine, &nobody, now() as i64)?;
                 Ok(json!({ "ok": true }))
             }
-            Some("status") => Ok(player_slot().lock().unwrap_or_else(|e| e.into_inner()).as_ref().map_or(Value::Null, |p| status_json(p))),
+            Some("status") => {
+                let p = player_slot().lock().unwrap_or_else(|e| e.into_inner()).clone();
+                if let Some(p) = &p { note_listening(self, &o, &p.status()); }
+                Ok(p.map_or(Value::Null, |p| status_json(&p)))
+            }
+            // keep an album or playlist on this device for offline: begun behind the window, `downloads` says how far
+            Some("downloadStart") => {
+                let group = action["group"].as_str().filter(|g| !g.is_empty() && g.len() <= 80).ok_or("no album or playlist")?.to_string();
+                let ids: Vec<String> = action["tracks"].as_array().ok_or("no songs")?.iter().filter_map(|t| t.as_str().map(str::to_string)).collect();
+                if ids.is_empty() { return Err("no songs to keep".into()); }
+                {
+                    let mut now_doing = o.downloading.lock().unwrap_or_else(|e| e.into_inner());
+                    if now_doing.is_some() { return Err("another album is being kept on this device".into()); }
+                    *now_doing = Some((group.clone(), 0, ids.len()));
+                }
+                let (lib, doing) = (o.lib.clone(), o.downloading.clone());
+                let began = self.behind("music", move |s| {
+                    let device = s.device();
+                    let (store, total) = (Store(device), ids.len());
+                    let (g, d2) = (group.clone(), doing.clone());
+                    let r = download_group(&lib, &store, &ids, &group, now() as i64, &|| s.now(), &|n| *d2.lock().unwrap_or_else(|e| e.into_inner()) = Some((g.clone(), n, total)));
+                    if let Err(e) = r { eprintln!("music: keeping {group}: {e}"); *doing.lock().unwrap_or_else(|e| e.into_inner()) = Some((format!("{group}\n{e}"), 0, 0)); return; }
+                    *doing.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                });
+                if !began { *o.downloading.lock().unwrap_or_else(|e| e.into_inner()) = None; return Err("Commonty is locked".into()); }
+                Ok(json!({ "ok": true }))
+            }
+            Some("downloads") => {
+                let mut v = downloads_json(&o.lib.read().unwrap_or_else(|e| e.into_inner()));
+                v["doing"] = match o.downloading.lock().unwrap_or_else(|e| e.into_inner()).clone() {
+                    Some((g, done, of)) if of > 0 => json!({ "group": g, "done": done, "of": of }),
+                    Some((g, _, _)) => { let (g, why) = g.split_once('\n').unwrap_or((&g, "")); json!({ "group": g, "failed": why }) }
+                    None => Value::Null,
+                };
+                Ok(v)
+            }
+            Some("downloadRemove") => {
+                o.lib.write().unwrap_or_else(|e| e.into_inner()).download_remove(action["group"].as_str().ok_or("no album or playlist")?)?;
+                // a failure shown is cleared once the person has seen it removed
+                let mut d = o.downloading.lock().unwrap_or_else(|e| e.into_inner());
+                if d.as_ref().is_some_and(|(g, _, n)| *n == 0 && g.contains('\n')) { *d = None; }
+                Ok(json!({ "ok": true }))
+            }
+            Some("history") => Ok(history_json(&o.lib.read().unwrap_or_else(|e| e.into_inner()), now() as i64)),
             Some("play") => {
                 let ids: Vec<&str> = action["tracks"].as_array().ok_or("no tracks")?.iter().filter_map(Value::as_str).collect();
                 let refs: Vec<TrackRef> = ids.iter().map(|id| TrackRef::new(ME, id)).collect();
@@ -803,6 +935,15 @@ impl MusicExt for Device {
             Some("archiveItem") => crate::music_archive::item(&crate::music_podcast::Web, action["id"].as_str().ok_or("no item")?),
             Some("archivePlay") => {
                 let (r, _) = crate::music_archive::prepare(&crate::music_podcast::Web, action["id"].as_str().ok_or("no item")?, action["file"].as_str().ok_or("no file")?, &crate::music_remote::Remote::open)?;
+                let queue = LockedQueue::build(&Maker { lib: o.lib.clone(), backend: backend(), offline_only: false }, std::slice::from_ref(&r)).map_err(|e| e.to_string())?;
+                let p = player()?;
+                p.set_queue(queue, 0).map_err(refused)?;
+                Ok(status_json(&p))
+            }
+            // internet radio: searched by the words typed, a station played by its id from the last search
+            Some("radioSearch") => crate::music_radio::search(&crate::music_podcast::Web, &crate::music_radio::SERVERS, action["name"].as_str().unwrap_or_default(), action["tag"].as_str()),
+            Some("radioPlay") => {
+                let r = crate::music_radio::prepare(action["id"].as_str().ok_or("no station")?, false)?;
                 let queue = LockedQueue::build(&Maker { lib: o.lib.clone(), backend: backend(), offline_only: false }, std::slice::from_ref(&r)).map_err(|e| e.to_string())?;
                 let p = player()?;
                 p.set_queue(queue, 0).map_err(refused)?;
@@ -1149,6 +1290,75 @@ mod tests {
         assert_eq!((p.name.as_str(), p.tracks.len()), ("Sunday", 1));
         assert!(save_playlist(&mut lib, &mine, "  ", &[a.as_str()], 200).is_err());
         assert!(read_playlist(&lib, "").is_err());
+    }
+
+    #[test]
+    fn what_is_listened_to_becomes_history_only_when_it_counts() {
+        let d = tempfile::tempdir().unwrap();
+        let mem = Mem::default();
+        let mut lib = Music::open(d.path(), [1; 32], [2; 32], [3; 32], ME, Whose::Personal(ME.into()), ME).unwrap();
+        let read = tags::Read {
+            container: tags::Container::Flac, codec: tags::Codec::Flac, rate: 44100, channels: 2, depth: Some(16), length_ms: Some(180_000),
+            bitrate: None, delay: 0, padding: 0, pictures: vec![], lyrics: Default::default(),
+            tags: Tags { title: Some("Harbour Lights".into()), ..Default::default() },
+        };
+        let audio = vec![5u8; 4000];
+        let open = || -> std::io::Result<Box<dyn Read>> { Ok(Box::new(Cursor::new(audio.clone()))) };
+        let id = lib.add_file(&mem, &open, &read, Tags::default(), None, 100).unwrap();
+        let mine = Mine(&mem);
+        let mut heard = crate::music_heard::Heard::default();
+        // a listen of 3 seconds is a skip; one of over half the song is a line
+        heard.see(Some(&id), 0);
+        heard.see(Some(&id), 3_000);
+        let skipped = heard.see(None, 0).unwrap();
+        assert!(!lib.played(&mine, "dev1", &skipped.0, 1_000, skipped.1).unwrap());
+        heard.see(Some(&id), 0);
+        heard.see(Some(&id), 100_000);
+        let heard_it = heard.see(None, 0).unwrap();
+        assert!(lib.played(&mine, "dev1", &heard_it.0, 2_000, heard_it.1).unwrap());
+        let h = lib.history();
+        assert_eq!((h.len(), h[0].track.id.as_str(), h[0].secs), (1, id.as_str(), 100));
+        // and the window's view of it: this song, recently and in the year's recap, by its names
+        let v = history_json(&lib, 2_500);
+        assert_eq!(v["recent"][0]["id"], id.as_str());
+        assert_eq!(v["most"][0]["plays"], 1);
+        assert_eq!((v["recap"]["plays"].as_u64(), v["recap"]["tracks"][0]["title"].as_str()), (Some(1), Some("Harbour Lights")));
+    }
+
+    #[test]
+    fn an_album_is_kept_for_offline_counted_and_removed_and_the_cap_is_said() {
+        let d = tempfile::tempdir().unwrap();
+        let mem = Mem::default();
+        let lib = RwLock::new(Music::open(d.path(), [1; 32], [2; 32], [3; 32], ME, Whose::Personal(ME.into()), ME).unwrap());
+        let mut ids = Vec::new();
+        for seed in 1..=3u8 {
+            let read = tags::Read {
+                container: tags::Container::Flac, codec: tags::Codec::Flac, rate: 44100, channels: 2, depth: Some(16), length_ms: Some(180_000),
+                bitrate: None, delay: 0, padding: 0, pictures: vec![], lyrics: Default::default(),
+                tags: Tags { title: Some(format!("Song {seed}")), album: Some("Night Ferry".into()), ..Default::default() },
+            };
+            let audio = vec![seed; 5000];
+            let open = || -> std::io::Result<Box<dyn Read>> { Ok(Box::new(Cursor::new(audio.clone()))) };
+            ids.push(lib.write().unwrap().add_file(&mem, &open, &read, Tags::default(), None, 100).unwrap());
+        }
+        let steps = Mutex::new(Vec::new());
+        let n = download_group(&lib, &mem, &ids[..2], "album:a1", 200, &|| true, &|n| steps.lock().unwrap().push(n)).unwrap();
+        assert_eq!((n, steps.into_inner().unwrap()), (2, vec![0, 1, 2]));
+        let v = downloads_json(&lib.read().unwrap());
+        assert_eq!((v["groups"][0]["group"].as_str(), v["groups"][0]["songs"].as_u64(), v["groups"][0]["whole"].as_u64()), (Some("album:a1"), Some(2), Some(2)));
+        assert!(v["bytes"].as_u64().unwrap() > 10_000);
+        // a lock ends the run before the next part, and says how many are whole
+        assert_eq!(download_group(&lib, &mem, &ids[..2], "album:a2", 300, &|| false, &|_| {}).unwrap(), 0);
+        // past the cap it is refused, in words
+        {
+            let mut set = lib.read().unwrap().settings().clone();
+            (set.download_cap, set.changed) = (Some(1), 500);
+            lib.write().unwrap().set_settings(&Mine(&mem), set).unwrap();
+        }
+        let e = download_group(&lib, &mem, &ids[2..], "album:a3", 400, &|| true, &|_| {}).unwrap_err();
+        assert!(e.contains("cap"), "{e}");
+        lib.write().unwrap().download_remove("album:a1").unwrap();
+        assert_eq!(downloads_json(&lib.read().unwrap())["bytes"], 0);
     }
 
     // what a person does by hand, each a change of its own that stands: playlists

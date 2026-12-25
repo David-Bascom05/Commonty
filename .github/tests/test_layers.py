@@ -120,6 +120,7 @@ KEEPS = {
     "app/music/src/music.rs": (["C", "I", "OPEN", "OPENING", "P"], "OPEN, I: emptied by `forget`; C: the cast, stopped by it; P: the player, which plays on only a queue kept whole; OPENING: a turn"),
     "app/music/src/music_lookup.rs": (["L"], "emptied by `forget`"),
     "app/music/src/music_podcast.rs": (["P", "S"], "emptied by `forget`"),
+    "app/music/src/music_radio.rs": (["F"], "emptied by `forget`: the stations of the last search"),
     "app/music/src/music_server.rs": (["R"], "the server a person turned on: it keeps running locked, its library let go (`locked`), and holds no key"),
     "app/computers/src/computers.rs": (["LIST"], "a Held"),
     "app/computers/src/images.rs": (["BUILDS"], "a Held"),

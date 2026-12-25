@@ -84,6 +84,10 @@
 .mu-hero .by b { color: #fff; }
 .mu-actions { display: flex; align-items: center; gap: 20px; padding: 16px 28px; background: rgba(0, 0, 0, .12); }
 .mu-play { width: 56px; height: 56px; border: 0; border-radius: 28px; background: var(--mu-amber); color: #0F1F33; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; gap: 8px; font: 700 15px var(--sans); }
+.mu-keepbox { display: inline-flex; align-items: center; gap: 12px; }
+.mu-keep { border: 1px solid var(--mu-line, rgba(255, 255, 255, .25)); background: transparent; color: inherit; border-radius: 20px; padding: 8px 16px; font: 600 13px var(--sans); cursor: pointer; }
+.mu-keep:disabled { opacity: .6; cursor: default; }
+.mu-keepnote { opacity: .75; }
 .mu-play.wide { width: auto; padding: 0 22px; }
 .mu-play:hover:not(:disabled) { filter: brightness(1.08); }
 .mu-play:disabled { opacity: .5; cursor: default; }

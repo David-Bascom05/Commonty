@@ -119,6 +119,15 @@ pub fn music(action: &Value) -> Result<Value, String> {
             }
             Ok(status())
         }
+        // what is kept here for offline: nothing, on the walk's device
+        "downloads" => Ok(json!({ "groups": [], "bytes": 0, "cap": 10_737_418_240u64, "doing": null })),
+        // what was listened to: one song played, and the year's recap of it
+        "history" => Ok(json!({
+            "paused": false,
+            "recent": [{ "id": "s1", "title": "Harbour Lights", "artist": "The Low Tide Choir", "album": "Night Ferry", "ms": 232_000, "art": null, "lyrics": true, "added": 100 }],
+            "most": [{ "id": "s1", "title": "Harbour Lights", "artist": "The Low Tide Choir", "album": "Night Ferry", "ms": 232_000, "art": null, "lyrics": true, "added": 100, "plays": 3 }],
+            "recap": { "year": 2026, "plays": 3, "minutes": 11, "days": 2, "tracks": [], "artists": [{ "name": "The Low Tide Choir", "plays": 3 }], "albums": [{ "name": "Night Ferry", "plays": 3 }], "genres": [] },
+        })),
         "lyrics" => Ok(json!({ "plain": null, "synced": [[0, "We left at dusk"], [30_000, "The ferry lights were low"]] })),
         // the server is off on the walk's device
         "subsonic" => Ok(json!({ "supported": true, "on": false, "trust": [], "hasCertificate": false })),

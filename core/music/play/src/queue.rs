@@ -15,6 +15,9 @@ use std::sync::Arc;
 /// the store's handle holding that file's own key, never the space's.
 pub trait FileHandle: Send + Sync {
     fn open(&self) -> io::Result<Arc<dyn RangeSource>>;
+    /// An endless stream with no size (internet radio), read forward only.
+    /// None for every file: they are opened by `open` and sought.
+    fn live(&self) -> Option<io::Result<Box<dyn io::Read + Send + Sync>>> { None }
 }
 
 /// A queued track: its entry and its files.
