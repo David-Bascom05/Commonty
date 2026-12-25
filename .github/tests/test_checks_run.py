@@ -80,6 +80,7 @@ FILES = {
     "app/web/screens/pages/edits.test.mjs": ("tests/default.nix", "${../app/web/screens/pages/edits.test.mjs}"),
     "app/web/screens/pages/icons.test.mjs": ("tests/default.nix", "${../app/web/screens/pages/icons.test.mjs}"),
     "app/web/screens/pages/kinds.test.mjs": ("tests/default.nix", "${../app/web/screens/pages/kinds.test.mjs}"),
+    "app/web/screens/pages/marks.test.mjs": ("tests/default.nix", "${../app/web/screens/pages/marks.test.mjs}"),
     "app/web/screens/pages/take.test.mjs": ("tests/default.nix", "${../app/web/screens/pages/take.test.mjs}"),
     "app/web/screens/pages/undo.test.mjs": ("tests/default.nix", "${../app/web/screens/pages/undo.test.mjs}"),
     "app/web/screens/photos/added.test.mjs": ("tests/default.nix", "${../app/web/screens/photos/added.test.mjs}"),

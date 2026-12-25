@@ -40,6 +40,10 @@ export function iconButton({ current, used, choose }) {
   return wrap;
 }
 
+// for a person who has chosen none yet
+const FIRST = ["📄", "📝", "📌", "✅", "📅", "📚", "🏠", "💡", "🎯", "✈️", "🍽️", "💰", "🎁", "🌱", "❤️", "⭐", "🎵", "🔧"];
+const ROW = 9;
+
 function picker(groups, used, pick, has) {
   const one = ([emoji, words]) => el("button", { type: "button", className: "ico", tabIndex: -1, text: emoji, title: words.split(",")[0], ariaLabel: words.split(",")[0] });
   const part = (name, list) => {
@@ -48,9 +52,11 @@ function picker(groups, used, pick, has) {
     return s;
   };
   const words = new Map(groups.flatMap(([, list]) => list));
-  const mine = used.map((e) => [e, words.get(e) ?? e]);
-  const every = [...(mine.length ? [["In your pages", mine]] : []), ...groups].map(([name, list]) => part(name, list));
-  const list = el("div", { className: "icolist", onclick: (e) => { const b = e.target.closest(".ico"); if (b) pick(b.textContent); } }, ...every);
+  const named = (list) => list.map((e) => [e, words.get(e) ?? e]);
+  const mine = used.slice(0, 2 * ROW), more = FIRST.filter((e) => !mine.includes(e)).slice(0, mine.length ? ROW : 2 * ROW);
+  const every = [...(mine.length ? [["Recent", named(mine)]] : []), ...(mine.length < ROW ? [["Suggested", named(more)]] : []), ...groups].map(([name, list]) => part(name, list));
+  const parts = every.slice(-groups.length);
+  const list = el("div", { className: "icolist", onscroll: () => { if (!looked) looked = requestAnimationFrame(at); }, onclick: (e) => { const b = e.target.closest(".ico"); if (b) pick(b.textContent); } }, ...every);
   const find = el("input", { type: "search", className: "icofind", placeholder: "Search", ariaLabel: "Search icons", autocomplete: "off", spellcheck: false, oninput: () => {
     const q = find.value.trim();
     const hits = q && search(groups, q);
@@ -58,8 +64,16 @@ function picker(groups, used, pick, has) {
     list.scrollTop = 0;
     tabs.hidden = Boolean(q);
   } });
-  const tabs = el("div", { className: "icotabs" }, ...every.slice(-groups.length).map((s, i) => el("button", { type: "button", tabIndex: -1, text: groups[i][1][0][0], title: groups[i][0], ariaLabel: groups[i][0],
-    onclick: () => s.scrollIntoView({ block: "start" }) })));
+  const tabs = el("div", { className: "icotabs", role: "tablist", ariaLabel: "Groups" }, ...groups.map(([name, [[emoji]]], i) => el("button", { type: "button", role: "tab", tabIndex: -1, text: emoji, title: name, ariaLabel: name, ariaSelected: "false",
+    onclick: () => parts[i].scrollIntoView({ block: "start" }) })));
+  // the tab of the group at the top of what is seen
+  let looked = 0;
+  const at = () => {
+    looked = 0;
+    const top = list.getBoundingClientRect().top + 8;
+    const on = parts.findLastIndex((s) => s.isConnected && s.getBoundingClientRect().top <= top);
+    [...tabs.children].forEach((b, i) => { b.ariaSelected = String(i === on); });
+  };
   return el("div", { className: "icopick", role: "dialog", ariaLabel: "Page icon", tabIndex: -1, onkeydown: (e) => {
     const all = [...list.querySelectorAll(".ico")], at = all.indexOf(document.activeElement);
     if (at < 0) {
@@ -82,5 +96,5 @@ function picker(groups, used, pick, has) {
     };
     const to = { ArrowRight: () => all[at + 1], ArrowLeft: () => all[at - 1], ArrowDown: () => line(1), ArrowUp: () => line(-1) ?? find }[e.key]?.();
     if (to) { e.preventDefault(); to.focus(); } else if (e.key.length === 1 && e.key !== " " && !e.ctrlKey && !e.metaKey) find.focus();
-  } }, el("div", { className: "icohead" }, find, has ? el("button", { type: "button", className: "plain-btn", onclick: () => pick("") }, icon("trash", 14), "Remove") : null), tabs, list);
+  } }, el("div", { className: "icohead" }, find, has ? el("button", { type: "button", className: "plain-btn", onclick: () => pick("") }, icon("trash", 14), "Remove") : null), list, tabs);
 }

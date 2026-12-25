@@ -14,13 +14,64 @@ fn s<'a>(b: &'a Value, k: &str) -> &'a str {
     b[k].as_str().unwrap_or_default()
 }
 
+// a block's words with what is marked in them, `write` for each run
+fn runs(b: &Value, write: fn(&Value) -> String) -> Option<String> {
+    Some(b["spans"].as_array()?.iter().map(write).collect())
+}
+fn marked(r: &Value, mark: &str) -> bool {
+    r["marks"].as_array().is_some_and(|m| m.iter().any(|x| x == mark))
+}
+// Markdown has bold, italic, struck, code and links; the rest is said by its words
+fn md_run(r: &Value) -> String {
+    let text = s(r, "text");
+    let words = text.trim();
+    // marks touch the words: a space inside them would end them for most readers
+    if words.is_empty() || words.contains('\n') { return text.into(); }
+    let mut t = words.to_string();
+    if marked(r, "code") && !t.contains('`') { t = format!("`{t}`"); }
+    for (mark, sign) in [("strike", "~~"), ("italic", "*"), ("bold", "**")] {
+        if marked(r, mark) { t = format!("{sign}{t}{sign}"); }
+    }
+    if let Some(to) = r["link"].as_str().filter(|u| crate::pages::web_address(u)) {
+        t = format!("[{}](<{}>)", t.replace(['[', ']'], ""), to.replace(['<', '>'], ""));
+    }
+    let lead = text.len() - text.trim_start().len();
+    format!("{}{t}{}", &text[..lead], &text[lead + words.len()..])
+}
+fn html_run(r: &Value) -> String {
+    let mut t = escape(s(r, "text"));
+    for (mark, tag) in [("code", "code"), ("strike", "s"), ("underline", "u"), ("italic", "i"), ("bold", "b")] {
+        if marked(r, mark) { t = format!("<{tag}>{t}</{tag}>"); }
+    }
+    for (key, what) in [("color", "color"), ("highlight", "background")] {
+        if let Some((words, behind)) = tone(s(r, key)) {
+            t = format!("<span style=\"{what}:{}\">{t}</span>", if key == "color" { words } else { behind });
+        }
+    }
+    match r["link"].as_str().filter(|u| crate::pages::web_address(u)) {
+        Some(to) => format!("<a href=\"{}\" rel=\"noreferrer noopener\">{t}</a>", escape(to)),
+        None => t,
+    }
+}
+// a colour's name as the words' tone and the one behind them (app/web/shared/kit/tones.js)
+fn tone(name: &str) -> Option<(&'static str, &'static str)> {
+    Some(match name {
+        "grey" => ("#5B635E", "#E8EBE9"), "brown" => ("#7A5239", "#F0E6DE"), "orange" => ("#A8500F", "#FBE6D3"),
+        "yellow" => ("#80610A", "#FAF0C8"), "green" => ("#1F6B4A", "#DDF0E6"), "blue" => ("#1F5A96", "#DCEAF8"),
+        "purple" => ("#6A4397", "#EBE1F6"), "pink" => ("#A0366F", "#F9E0EC"), "red" => ("#A83232", "#F9DEDC"),
+        _ => return None,
+    })
+}
+
 /// A page as Markdown: the title, then its blocks
 pub fn export_markdown(title: &str, blocks: &[Value]) -> String {
     let mut out = format!("# {}\n\n", one_line(title));
     let mut number = 0;
     let mut last = "";
     for b in blocks {
-        let (kind, text) = (s(b, "type"), s(b, "text"));
+        let kind = s(b, "type");
+        let rich = if kind == "code" { None } else { runs(b, md_run) };
+        let text = rich.as_deref().unwrap_or(s(b, "text"));
         number = if kind == "number" { number + 1 } else { 0 };
         let line = match kind {
             "h1" => format!("# {text}"),
@@ -71,7 +122,7 @@ pub fn export_html(title: &str, blocks: &[Value]) -> String {
     let mut body = String::new();
     let mut open = "";
     for b in blocks {
-        let (kind, text) = (s(b, "type"), escape(s(b, "text")));
+        let (kind, text) = (s(b, "type"), runs(b, html_run).unwrap_or_else(|| escape(s(b, "text"))));
         let list = match kind { "bullet" | "todo" => "ul", "number" => "ol", _ => "" };
         if list != open {
             if !open.is_empty() { body.push_str(&format!("</{open}>\n")); }
@@ -320,6 +371,19 @@ mod tests {
         assert_eq!(kinds, ["h2", "text", "bullet", "bullet", "todo", "number", "quote", "code", "divider"]);
         assert_eq!(back[4]["checked"], true);
         assert_eq!(back[7]["text"], "let x = 1;");
+    }
+
+    #[test]
+    fn marks_links_and_colours_are_exported() {
+        let run = |text: &str, marks: Value, key: &str, v: &str| { let mut r = json!({ "text": text, "marks": marks }); if !key.is_empty() { r[key] = json!(v); } r };
+        let mut line = b("text", "a bold word, a site, red & a trap");
+        line["spans"] = json!([run("a ", json!([]), "", ""), run("bold ", json!(["bold", "italic"]), "", ""), run("site", json!([]), "link", "https://a.example/x?y=\"1"),
+            run(" red & ", json!([]), "color", "red"), run("trap", json!([]), "link", "javascript:alert(1)"), run("x", json!(["code"]), "highlight", "\" onclick=\"x")]);
+        let blocks = [line];
+        assert_eq!(export_markdown("T", &blocks), "# T\n\na ***bold*** [site](<https://a.example/x?y=\"1>) red & trap`x`\n");
+        let html = export_html("T", &blocks);
+        assert!(html.contains("<p>a <b><i>bold </i></b><a href=\"https://a.example/x?y=&quot;1\" rel=\"noreferrer noopener\">site</a><span style=\"color:#A83232\"> red &amp; </span>trap<code>x</code></p>"), "{html}");
+        assert!(!html.contains("javascript") && !html.contains("onclick"));
     }
 
     #[test]

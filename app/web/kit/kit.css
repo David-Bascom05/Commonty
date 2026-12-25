@@ -44,6 +44,36 @@
   --shadow-card: 0 1px 2px rgba(22, 48, 79, .05), 0 12px 32px rgba(22, 48, 79, .07);
   --shadow-pop: 0 2px 4px rgba(22, 48, 79, .08), 0 12px 32px rgba(22, 48, 79, .16);
   --header: 60px;
+
+  /* the six sizes of type: a badge or a count, what is said beside, the
+     text itself, a section's name, a popup's or a page's name, a big number */
+  --t-xs: 12px; --t-sm: 14px; --t: 15px; --t-md: 17px; --t-lg: 20px; --t-xl: 26px;
+  /* by what they are for, so a dark place can change them (.c-dark) */
+  --head: var(--navy); --accent: var(--green); --danger-ink: var(--danger); --focus: var(--amber);
+}
+
+/* on a picture, a film or navy: the same parts, light on dark */
+.c-dark {
+  --paper: var(--navy); --panel: rgba(255, 255, 255, .1); --picked: rgba(255, 255, 255, .2);
+  --ink: #FFFFFF; --ink-2: #E6ECF3; --ink-3: #C9D7E6; --ink-4: #AEB9C6; --ink-5: #AEB9C6; --ink-off: #8593A5;
+  --line: rgba(255, 255, 255, .18); --line-soft: rgba(255, 255, 255, .12); --edge: rgba(255, 255, 255, .35);
+  --head: #FFFFFF; --accent: #7CCBA2; --danger-ink: #E9C2B4;
+  color: var(--ink);
+}
+.c-dark c-button.secondary > button { color: var(--ink); background: transparent; }
+.c-dark c-button.secondary > button:hover { background: var(--panel); }
+.c-dark c-button.quiet > button { color: var(--accent); }
+
+@media (prefers-contrast: more) {
+  :root { --line: #5B635E; --line-soft: #8A918C; --edge: #3B433E; --ink-3: #1A1F1C; --ink-4: #1A1F1C; --ink-5: #1A1F1C; --ink-off: #4A524D; --focus: var(--navy); }
+  .c-dark { --line: #C9D7E6; --line-soft: #AEB9C6; --edge: #FFFFFF; --ink-3: #FFFFFF; --ink-4: #FFFFFF; --ink-off: #C9D7E6; --focus: var(--amber); }
+}
+/* the system's own colours: an icon is a mask, so it says which */
+@media (forced-colors: active) {
+  html .icon { forced-color-adjust: none; background: CanvasText; }
+  html button .icon { background: ButtonText; }
+  html button:disabled .icon { background: GrayText; }
+  html .c-popup { border: 1px solid CanvasText; }
 }
 
 *, *::before, *::after { box-sizing: border-box; }
@@ -75,6 +105,7 @@ button { font: inherit; color: inherit; }
 .i-file { --i: url(icons/file.svg); } .i-menu { --i: url(icons/menu.svg); } .i-plus { --i: url(icons/plus.svg); }
 .i-spam { --i: url(icons/spam.svg); } .i-read { --i: url(icons/read.svg); } .i-reply { --i: url(icons/reply.svg); } .i-undo { --i: url(icons/undo.svg); } .i-redo { --i: url(icons/redo.svg); }
 .i-clip { --i: url(icons/clip.svg); } .i-inbox { --i: url(icons/inbox.svg); } .i-sent { --i: url(icons/sent.svg); }
+.i-bold { --i: url(icons/bold.svg); } .i-italic { --i: url(icons/italic.svg); } .i-underline { --i: url(icons/underline.svg); } .i-strike { --i: url(icons/strike.svg); } .i-link { --i: url(icons/link.svg); } .i-tone { --i: url(icons/tone.svg); }
 .i-at { --i: url(icons/at.svg); } .i-comment { --i: url(icons/comment.svg); } .i-filter { --i: url(icons/filter.svg); } .i-down { --i: url(icons/down.svg); }
 .i-back { --i: url(icons/back.svg); } .i-check { --i: url(icons/check.svg); } .i-x { --i: url(icons/x.svg); } .i-minus { --i: url(icons/minus.svg); } .i-pen { --i: url(icons/pen.svg); }
 .i-label { --i: url(icons/label.svg); } .i-upload { --i: url(icons/upload.svg); } .i-laptop { --i: url(icons/laptop.svg); }

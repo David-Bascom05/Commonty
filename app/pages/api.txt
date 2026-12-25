@@ -12,7 +12,9 @@ crate: pub mod pages_pdf
 crate: pub mod prelude
 crate: pub trait PagesExt
 crate: pub trait PagesExt :: fn pages(&self, action: &Value) -> Result<Value, String>
+crate: pub use crate::pages::
 crate::pages: #[derive(Default, Clone, Debug, PartialEq)] pub struct Prefs
+crate::pages: #[derive(Default, Clone, Debug, PartialEq)] pub struct Prefs :: pub icons: Vec<String>
 crate::pages: #[derive(Default, Clone, Debug, PartialEq)] pub struct Prefs :: pub resume: Option<bool>
 crate::pages: #[derive(Default, Clone, Debug, PartialEq)] pub struct Prefs :: pub shortcuts: Option<bool>
 crate::pages: impl Pages
@@ -27,11 +29,15 @@ crate::pages: pub const MAX_IMPORT_FILES: usize
 crate::pages: pub const MAX_TEXT: usize
 crate::pages: pub const PRIVATE: &str
 crate::pages: pub const ROOT: &str
+crate::pages: pub const TONES: &[&str]
+crate::pages: pub const VALUED: &[&str]
 crate::pages: pub fn clean_name(name: &str) -> String
 crate::pages: pub fn diff(old: &str, new: &str) -> (usize, usize, String)
+crate::pages: pub fn exported(out: &Value) -> Result<(String, Vec<u8>), String>
 crate::pages: pub fn hex(id: &DocId) -> String
 crate::pages: pub fn sidebar_id(section: &str) -> DocId
 crate::pages: pub fn unhex(s: &str) -> Option<DocId>
+crate::pages: pub fn web_address(v: &str) -> bool
 crate::pages: pub struct Pages
 crate::pages: pub struct Pages :: pub prefs: Prefs
 crate::pages: pub use sync_::
@@ -43,6 +49,7 @@ crate::pages::db: pub const MAX_CELL: usize
 crate::pages::db: pub const MAX_COLUMNS: usize
 crate::pages::db: pub const MAX_ROWS: usize
 crate::pages::db: pub fn from_cell(c: &Cell) -> Value
+crate::pages::db: pub fn said(v: &Value, options: &Value) -> Option<String>
 crate::pages::db: pub fn to_cell(v: &Value) -> Result<Cell, String>
 crate::pages::sync_: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Chain
 crate::pages::sync_: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Chain :: pub links: Vec<Vec<DeviceKey>>

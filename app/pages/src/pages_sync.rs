@@ -258,6 +258,8 @@ struct Saved {
     #[serde(default)]
     snapped_to: Vec<(String, String, i32)>,
     resume: Option<bool>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    icons: Vec<String>,
     shortcuts: Option<bool>,
     last: Option<String>,
     refused: usize,
@@ -816,6 +818,7 @@ impl Pages {
         s.missed = self.sync.missed.iter().cloned().collect();
         s.snapped_to = self.sync.snapped_to.iter().map(|((i, d), c)| (hex(i), dev_hex(d), *c)).collect();
         s.resume = self.prefs.resume;
+        s.icons = self.prefs.icons.clone();
         s.shortcuts = self.prefs.shortcuts;
         s.last = self.last.clone();
         s.refused = self.sync.refused;
@@ -859,7 +862,7 @@ impl Pages {
             // Before 3 a page too large for one object was written without its history: again, in several
             let large: HashSet<&String> = s.pages.iter().filter(|(_, b)| s.repair < 3 && b.len() / 4 * 3 > MAX_UPDATE).map(|(i, _)| i).collect();
             for (i, d, c) in s.snapped_to.iter().filter(|x| !large.contains(&x.0)) { if let Some(d) = unhex32(d) { self.sync.snapped_to.insert((id(i)?, d), *c); } }
-            self.prefs = Prefs { resume: s.resume, shortcuts: s.shortcuts };
+            self.prefs = Prefs { resume: s.resume, shortcuts: s.shortcuts, icons: s.icons };
             self.last = s.last;
             self.sync.refused = s.refused;
             // A state written before the first pull stopped guessing may say that edits were sent

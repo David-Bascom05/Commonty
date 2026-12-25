@@ -287,7 +287,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
     }
     let by_do: &[(&str, &[&str])] = &[
         ("pages", &[
-            "open", "read", "behind", "add_page", "edit", "undo", "redo", "export", "import", "history", "history_view", "history_restore", "import_folder", "import_enex",
+            "open", "read", "behind", "add_page", "edit", "undo", "redo", "export", "open_link", "import", "history", "history_view", "history_restore", "import_folder", "import_enex",
             "duplicate", "comment_add", "comment_reply", "comment_resolve", "comment_list", "db_read", "db_edit", "search", "move_page",
             "delete_page", "deleted", "put_back", "prefs_read", "prefs", "html", "markdown", "set_title", "set_icon", "set_text", "mark", "set_type", "set_prop",
             "add_block", "split", "merge", "delete_block", "add_row", "delete_row", "put_back_row", "set_cell", "add_column", "set_column", "remove_column", "put_back_column", "db_deleted",

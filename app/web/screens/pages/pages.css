@@ -37,19 +37,12 @@
 .pages-screen .pmenu { position: absolute; top: 100%; right: 0; margin-top: 4px; width: 320px; max-width: calc(100vw - 32px); padding: 6px; background: var(--paper); border: 1px solid var(--edge); border-radius: var(--r); box-shadow: 0 10px 28px rgba(22, 48, 79, .16); font-size: 14px; }
 .pages-screen .pmenu hr { margin: 6px 4px; border: 0; border-top: 1px solid var(--line); }
 .pages-screen .pmenu-note,
-.pages-screen .pmenu-item,
-.pages-screen .pmenu-row { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 36px; margin: 0; padding: 0 10px; border-radius: var(--r-sm); }
+.pages-screen .pmenu-item { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 36px; margin: 0; padding: 0 10px; border-radius: var(--r-sm); }
 .pages-screen .pmenu-note { color: var(--ink-3); overflow-wrap: anywhere; }
 .pages-screen .pmenu-item { border: 0; background: none; font: 14px var(--sans); color: var(--ink); text-align: left; cursor: pointer; }
 .pages-screen .pmenu .icon { flex-shrink: 0; color: var(--ink-3); }
-.pages-screen .pmenu-row { gap: 2px; padding-right: 2px; }
-.pages-screen .pmenu-row > .icon { margin-right: 8px; }
-.pages-screen .pmenu-row > span:nth-child(2) { flex: 1; }
-.pages-screen .pmenu-choice { min-width: 0; height: 30px; padding: 0 8px; border: 0; border-radius: var(--r-sm); background: none; font: 13px var(--sans); color: var(--ink-2); cursor: pointer; }
 .pages-screen .pmenu-item:hover,
-.pages-screen .pmenu-item:focus-visible,
-.pages-screen .pmenu-choice:hover,
-.pages-screen .pmenu-choice:focus-visible { background: var(--panel); color: var(--navy); }
+.pages-screen .pmenu-item:focus-visible { background: var(--panel); color: var(--navy); }
 .pages-screen .pmenu-item.danger,
 .pages-screen .pmenu-item.danger .icon { color: var(--danger); }
 .pages-screen .plain-btn { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px; border: 0; border-radius: var(--r-sm); background: none; font: 13px var(--sans); color: var(--ink-3); cursor: pointer; }
@@ -72,9 +65,17 @@
 .pages-screen .blk .txt.h3 { font-size: 19px; font-weight: 700; line-height: 1.35; margin-top: 10px; }
 .pages-screen .blk.quote .txt { border-left: 3px solid var(--navy); padding-left: 14px; color: var(--ink-2); }
 .pages-screen .blk.code .txt { font: 14px/1.5 var(--mono, monospace); background: var(--panel); border-radius: var(--r-sm); padding: 10px 12px; }
+.pages-screen .blk .txt :not(pre) > code { padding: 1px 4px; border-radius: 4px; background: var(--panel); font: .9em var(--mono, monospace); }
+.pages-screen .blk .txt a { color: var(--green); text-decoration: underline; cursor: pointer; }
+.pages-screen .blk .txt [class*="bg-"] { border-radius: 3px; }
+.pages-bar c-button button { white-space: nowrap; }
+.pages-link { width: min(320px, calc(100vw - 32px)); }
+.pages-link form { display: flex; flex-direction: column; gap: var(--s3); }
+.pages-link .go { display: flex; align-items: center; justify-content: flex-end; gap: var(--s3); }
+.pages-pop .pexport { display: flex; flex-direction: column; gap: var(--s3); }
 .pages-screen .blk .mark { width: 22px; flex-shrink: 0; text-align: center; color: var(--ink-3); font-variant-numeric: tabular-nums; }
-.pages-screen .blk .tick { width: 18px; height: 18px; margin: 0 4px; align-self: center; accent-color: var(--green); }
-.pages-screen .blk.todo:has(.tick:checked) .txt { color: var(--ink-4); text-decoration: line-through; }
+.pages-screen .blk .tick { margin: 0 4px; align-self: center; }
+.pages-screen .blk.todo:has(.tick input:checked) .txt { color: var(--ink-4); text-decoration: line-through; }
 .pages-screen .blk.cardwords { flex-direction: column; align-items: stretch; gap: 0; }
 .pages-screen hr.divider { border: 0; border-top: 1px solid var(--edge); margin: 12px 0; width: 100%; }
 .pages-screen .tail { height: 120px; margin-top: 8px; border: 0; background: none; cursor: text; width: 100%; }
@@ -91,9 +92,7 @@
   .pages-screen .ptitle { font-size: 30px; }
   .pages-screen .pmenu-open { width: 44px; height: 44px; }
   .pages-screen .pmenu-note,
-  .pages-screen .pmenu-item,
-  .pages-screen .pmenu-row { min-height: 44px; }
-  .pages-screen .pmenu-choice { height: 44px; }
+  .pages-screen .pmenu-item { min-height: 44px; }
 }
 .pages-screen .psearch { max-width: 760px; margin: 0 auto; padding: 40px 32px; display: flex; flex-direction: column; gap: 4px; }
 .pages-screen .psearch h1 { font-size: 24px; font-weight: 700; margin-bottom: 14px; }
@@ -110,9 +109,12 @@
 .pages-screen .icopick { position: absolute; top: 100%; left: 6px; display: flex; flex-direction: column; width: 356px; max-width: calc(100vw - 32px); height: 380px; margin-top: 4px; background: var(--paper); border: 1px solid var(--edge); border-radius: var(--r); box-shadow: 0 10px 28px rgba(22, 48, 79, .16); outline: 0; }
 .pages-screen .icohead { display: flex; gap: 8px; padding: 10px 10px 6px; }
 .pages-screen .icofind { flex: 1; min-width: 0; height: 36px; padding: 0 10px; border: 1px solid var(--edge); border-radius: var(--r-sm); background: var(--paper); font: 14px var(--sans); color: var(--ink); }
-.pages-screen .icotabs { display: flex; justify-content: space-between; padding: 0 10px 6px; border-bottom: 1px solid var(--line); }
+/* the groups, quiet and in one tone, so that none of them looks like an icon to pick */
+.pages-screen .icotabs { display: flex; justify-content: space-between; padding: 4px 10px; border-top: 1px solid var(--line); }
 .pages-screen .icotabs[hidden] { display: none; }
-.pages-screen .icotabs button { min-width: 0; width: 34px; height: 32px; padding: 0; border: 0; border-radius: var(--r-sm); background: none; font-size: 17px; line-height: 1; cursor: pointer; }
+.pages-screen .icotabs button { min-width: 0; width: 34px; height: 32px; padding: 0; border: 0; border-radius: var(--r-sm); background: none; font-size: 15px; line-height: 1; filter: grayscale(1); opacity: .55; cursor: pointer; }
+.pages-screen .icotabs button:hover,
+.pages-screen .icotabs button[aria-selected="true"] { opacity: 1; background: var(--panel); }
 .pages-screen .icolist { flex: 1; overflow-y: auto; overscroll-behavior: contain; padding: 0 10px 10px; }
 /* a group out of sight is not laid out, and keeps the height it will have */
 .pages-screen .icolist section { content-visibility: auto; contain-intrinsic-size: auto calc(var(--rows) * 36px + 32px); }
@@ -120,8 +122,7 @@
 .pages-screen .icogrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(36px, 1fr)); }
 .pages-screen .ico { min-width: 0; height: 36px; padding: 0; border: 0; border-radius: var(--r-sm); background: none; font-size: 22px; line-height: 1; cursor: pointer; }
 .pages-screen .ico:hover,
-.pages-screen .ico:focus-visible,
-.pages-screen .icotabs button:hover { background: var(--panel); }
+.pages-screen .ico:focus-visible { background: var(--panel); }
 .pages-screen .iconone { margin: 40px 0; text-align: center; color: var(--ink-3); font-size: 14px; }
 .pages-screen .pgacts { display: flex; }
 .pages-screen .pbody.pwide { max-width: none; padding-left: 40px; padding-right: 40px; }
@@ -140,7 +141,7 @@
 .pages-screen .dbtable td select { width: 100%; min-width: 120px; height: 36px; padding: 0 12px; border: 0; background: transparent; font: 14px var(--sans); color: var(--ink); outline: 0; }
 .pages-screen .dbtable td input:focus,
 .pages-screen .dbtable td select:focus { background: var(--panel); }
-.pages-screen .dbtable td input[type="checkbox"] { margin: 0 14px; accent-color: var(--green); }
+.pages-screen .dbtable td c-tick { margin: 0 14px; vertical-align: middle; }
 .pages-screen .dbval,
 .pages-pop .dbval { display: block; padding: 8px 12px; color: var(--ink-2); }
 .pages-screen .dbx { display: inline-grid; place-items: center; width: 24px; height: 24px; margin: 0 4px; border: 0; border-radius: var(--r-sm); background: none; color: var(--ink-4); cursor: pointer; }
