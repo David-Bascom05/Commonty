@@ -1,4 +1,5 @@
 import hashlib
+import os
 
 STATE = "/var/lib/commonty/update/state.json"
 published = {"counter": 0}
@@ -97,6 +98,14 @@ def settled():
     # its own network can come later than that, where nothing was on trial. Any
     # answer will do: there may be no release yet
     box.wait_until_succeeds("curl -s -o /dev/null http://192.168.1.250/", timeout=120)
+
+
+def run_parts(parts):
+    """the test's independent cases: all, or the one this machine is for
+    (`passthru.parts`, .github/vm-plan.py)"""
+    assert list(parts) == json.loads(str(nix["parts"])), "the test's .nix lists other parts"
+    for name in [os.environ["PART"]] if os.environ.get("PART") else parts:
+        parts[name]()
 
 
 restore(box, worker, laptop)
