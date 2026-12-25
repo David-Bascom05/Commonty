@@ -10,6 +10,12 @@ pub const ASLEEP_META: &str = "asleep.json";
 /// every file the box keeps for a game server beside its disks
 pub const FILES: [&str; 4] = [SETTINGS, ASLEEP_COPY, "asleep.zip.part", ASLEEP_META];
 
+/// The copy taken out at the last power off, gone
+pub fn forget_copy(disks: &std::path::Path) {
+    let _ = fs::remove_file(disks.join(ASLEEP_META));
+    let _ = fs::remove_file(disks.join(ASLEEP_COPY));
+}
+
 /// Every file the box keeps for a game server, gone (a wipe, another OS)
 pub fn forget(disks: &std::path::Path) -> Result<(), String> {
     for f in FILES {

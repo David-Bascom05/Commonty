@@ -274,10 +274,8 @@ impl Control {
                 json!({"files": world::restore(game, &s.folder, &self.saves, save).map_err(io)?})
             }
             Request::Stop => {
-                *self.want.lock().unwrap() = false;
                 self.asleep.store(false, Ordering::SeqCst);
-                let _ = self.save();
-                s.stop();
+                self.back_up_and_stop();
                 json!({"status": s.status()})
             }
             Request::Start => {
@@ -313,6 +311,23 @@ impl Control {
         let n = self.players().map(|p| p.len() as u32);
         let rule = *self.auto.lock().unwrap();
         self.watch.lock().unwrap().look(now(), n, rule) == Decision::BackUpAndStop
+    }
+
+    /// The world backed up, the game stopped the egg's way, and, if it was
+    /// up, the world backed up once more as the game left it on disk (the
+    /// newest backup is what a move to another box carries)
+    pub fn back_up_and_stop(&self) {
+        *self.want.lock().unwrap() = false;
+        let was_up = self.server.up();
+        if let Err(e) = self.save() {
+            self.server.console.push(&format!("== the backup failed: {e}"));
+        }
+        self.server.stop();
+        if was_up {
+            if let Err(e) = self.save() {
+                self.server.console.push(&format!("== the backup failed: {e}"));
+            }
+        }
     }
 
     /// The server's life: run while wanted, retry a few times, save on a period.
@@ -465,12 +480,57 @@ mod tests {
     }
 
     #[test]
+    fn going_off_the_world_is_backed_up_as_the_game_left_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let c = control(tmp.path(), None);
+        let runner = c.clone();
+        std::thread::spawn(move || runner.run(Duration::from_secs(3600)));
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
+        while c.server.status() != Status::Running {
+            assert!(std::time::Instant::now() < deadline, "{:?}", c.server.status());
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        std::fs::write(tmp.path().join("server/world/level.dat"), "played").unwrap();
+        c.back_up_and_stop();
+        assert_eq!(c.server.status(), Status::Stopped);
+        std::fs::write(tmp.path().join("server/world/level.dat"), "lost").unwrap();
+        let newest = c.handle(Request::Backups).unwrap()["backups"].as_array().unwrap().last().unwrap()["save"].as_u64().unwrap();
+        c.handle(Request::Restore { save: newest }).unwrap();
+        assert_eq!(std::fs::read_to_string(tmp.path().join("server/world/level.dat")).unwrap(), "played");
+    }
+
+    #[test]
     fn commands_go_over_rcon_when_the_game_has_it() {
         let addr = crate::rcon::fake::serve("pw", |c| if c == "list" { "There are 2 of a max of 5 players online: a, b".into() } else { format!("ran {c}") });
         let tmp = tempfile::tempdir().unwrap();
         let c = control(tmp.path(), Some(addr.port()));
         assert_eq!(c.players().unwrap(), ["a", "b"]);
         assert_eq!(c.handle(Request::Ban { name: "a".into() }).unwrap()["answer"], "ran ban a");
+    }
+
+    // cut short with the old world taken out and the new one not all in (here
+    // a file where the save wants a folder): the copy made first puts it back
+    #[test]
+    fn a_roll_back_cut_short_keeps_the_world_it_replaced() {
+        let tmp = tempfile::tempdir().unwrap();
+        let c = control(tmp.path(), None);
+        let level = tmp.path().join("server/world/level.dat");
+        std::fs::create_dir_all(level.parent().unwrap()).unwrap();
+        std::fs::write(&level, "v1").unwrap();
+        std::fs::write(tmp.path().join("server/blocker"), "a file").unwrap();
+        let mut z = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        for name in ["world/level.dat", "blocker/inside"] {
+            z.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+            std::io::Write::write_all(&mut z, b"v2").unwrap();
+        }
+        let bytes = z.finish().unwrap().into_inner();
+        let put = c.handle(Request::BackupWrite { offset: 0, bytes_b64: base64_encode(&bytes), end: true }).unwrap();
+        assert!(c.handle(Request::Rollback { save: put["save"].as_u64().unwrap() }).is_err());
+        assert_eq!(c.handle(Request::Status).unwrap()["want_running"], false, "not started on half a world");
+        let before = c.handle(Request::Backups).unwrap()["backups"].as_array().unwrap().iter().map(|b| b["save"].as_u64().unwrap()).max().unwrap();
+        assert!(before > put["save"].as_u64().unwrap());
+        c.handle(Request::Restore { save: before }).unwrap();
+        assert_eq!(std::fs::read_to_string(&level).unwrap(), "v1");
     }
 
     #[test]

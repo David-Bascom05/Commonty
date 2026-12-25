@@ -16,6 +16,8 @@ commonty-accounts-worker = { path = "../../core/accounts/worker" }
 commonty-control-worker = { path = "../../core/control/worker", features = ["library"] }
 # the catalogue and its rules, and mods from their sources
 commonty-games-core = { path = "../../core/games/core" }
+# the world a member uploads from another host, laid out again (the runner's)
+zip = { version = "9", default-features = false, features = ["deflate"] }
 commonty-games-mods = { path = "../../core/games/mods" }
 commonty-network = { path = "../../core/network" }
 commonty-storage = { path = "../../core/storage/store" }
@@ -36,3 +38,11 @@ commonty-app-keystore = { path = "../keystore" }
 ed25519-dalek = "2"
 tempfile = "3"
 zeroize = "1"
+
+# the box's side is Linux's (examples/fleet_e2e.rs)
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+commonty-compute-box = { path = "../../core/compute/box" }
+commonty-games-box = { path = "../../core/games/box" }
+commonty-games-runner = { path = "../../core/games/runner" }
+libc = "0.2"
+ssh-key = { version = "0.7", default-features = false, features = ["std", "ed25519", "p256"] }
