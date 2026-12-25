@@ -1284,6 +1284,11 @@ fn desktop() -> Vec<Step> {
         // every app's tile a colour of its own: no two within a clear distance
         s("HomeEvenRows", "", "=(() => { const rows = {}; for (const t of document.querySelectorAll('.home-page .app')) rows[t.offsetTop] = (rows[t.offsetTop] ?? 0) + 1; const n = Object.values(rows); window.__note = `rows of ${n.join(', ')}`; return n.length === 1 || (n[n.length - 1] > 1 && n[0] - n[n.length - 1] < n.length); })()"),
         s("HomeTileColours", "", "=(() => { const c = [...document.querySelectorAll('.home-page .tile')].map((t) => getComputedStyle(t).backgroundColor.match(/\\d+/g).slice(0, 3).map(Number)); window.__note = `${c.length} tiles`; return c.length >= 4 && c.every((a, i) => c.every((b, j) => i === j || Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) > 40)); })()"),
+        // the guides, from the menu: there at once, searched, a link followed, and back
+        s("Docs", "window.__docs = -1; window.__at = document.querySelector('c-header').opt('service', ''); const t = performance.now(); new MutationObserver((_, o) => { if (document.querySelector('.doc-page h1')) { window.__docs = performance.now() - t; o.disconnect(); } }).observe(document.getElementById('view'), { childList: true, subtree: true }); __w.menu('Docs')", "=(window.__note = `the first page in ${Math.round(window.__docs)} ms`) && window.__docs >= 0 && document.querySelectorAll('.doc-list c-sidenav button').length >= 3 && document.querySelector('.doc-list button[aria-selected=true]')"),
+        s("DocsSearch", "__w.type('.doc-side input', 'recovery key')", "=document.querySelector('.doc-list c-row .meta')"),
+        s("DocsLink", "__w.type('.doc-side input', ''); __w.click('.doc-list button', 'Install the app'); __w.click('.doc-link', 'Sign in on another device')", "=document.querySelector('.doc-page h1')?.textContent === 'Sign in on another device'"),
+        s("DocsBack", "__w.click('.doc-side c-button button'); setTimeout(() => __w.click('.doc-side c-button button'), 100); setTimeout(() => __w.click('.doc-side c-button button'), 200)", "=!document.querySelector('.docs-page') && document.querySelector('c-header')"),
         s("Mail", "__w.click('.home-page .app', 'Mail')", ".mail .msg"),
         s("MailRead", "__w.click('.mail .msg')", ".reader .text-body"),
         s("MailHtml", "__w.click('.mail .msg', 'Your order has shipped')", ".html-body iframe#mail-html"),
@@ -1607,6 +1612,7 @@ fn desktop() -> Vec<Step> {
         s("Files", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Files'), 300)", ".files-page .pick"),
         s("FilesFolder", "__w.click('.files-page .pick', 'Photos')", ".files-page .pick"),
         s("FileViewer", "__w.click('.files-top .up', 'Files'); setTimeout(() => __w.click('.files-page .pick', 'notes.txt'), 500)", ".viewer .page"),
+        s("FilesBuckets", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Files'), 300); setTimeout(() => __w.click('.files-top c-button button', 'Buckets'), 700)", "=document.querySelectorAll('.buckets c-row').length >= 1 && document.querySelector('.buckets form')"),
         s("Search", "__w.type('c-header .search input', 'lake'); document.querySelector('c-header .search input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))", ".results .hit"),
         s("GitHome", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Git'), 300)", "=document.querySelector('.git-home .main-col .empty') && document.querySelectorAll('.git-home .member-row').length === 3 && document.querySelector('c-header .search input').placeholder === 'Search code and repositories'"),
         s("GitNew", "__w.click('.git-home .head a.gbtn', 'New')", "#repo-name"),
