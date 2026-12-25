@@ -9,13 +9,9 @@
 .games-page h2 { font-size: 18px; margin: 0 0 var(--s3); }
 .games-page h3 { font-size: 14px; margin: var(--s5) 0 var(--s2); color: var(--ink-3); }
 .games-page section { margin-bottom: var(--s8); }
-.games-page .empty { color: var(--ink-4); }
 
 .gtop { display: flex; align-items: center; justify-content: space-between; gap: var(--s4); flex-wrap: wrap; margin-bottom: var(--s6); }
-.gsearch-wrap { display: flex; align-items: center; gap: var(--s2); width: min(360px, 70vw); padding: 0 var(--s3);
-  background: var(--paper); border: 1px solid var(--line); border-radius: var(--r); color: var(--ink-4); }
-.gsearch-wrap:focus-within { border-color: var(--navy-2); }
-.gsearch-wrap input { flex: 1; border: 0; background: transparent; padding: 10px 0; font: inherit; color: var(--ink); outline: none; }
+.games-page .gsearch { width: min(360px, 70vw); }
 
 /* the library: a cover per game */
 .ggrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 18px; margin: 0; padding: 0; list-style: none; }
@@ -78,7 +74,6 @@
 .games-page .open .fields { flex: 1; min-height: 0; overflow: auto; padding: 0 12px 8px 0;
   mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent); scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
 .games-page .open .actions { display: flex; flex-direction: column; align-items: flex-end; gap: 12px; text-align: right; min-width: 190px; }
-.games-page .open .start { padding: 14px 24px; font-size: 16px; white-space: nowrap; }
 .games-page .spec { font-size: 13px; color: var(--ink-4); margin: 0; max-width: 260px; }
 .games-page .spec.fit.free { color: var(--ok-ink); }
 @media (max-width: 1100px) {
@@ -93,51 +88,42 @@
 }
 
 /* the settings form */
-.gfield { display: block; margin: 12px 0 0; font-size: 13px; }
-.gfield .lab { display: block; font-weight: 600; margin-bottom: 5px; }
-.gfield small { display: block; color: var(--ink-4); margin: -3px 0 5px; }
-.games-page input[type=text], .games-page input[type=number], .games-page input[type=password], .games-page select {
-  width: 100%; padding: 9px 12px; font: inherit; color: var(--ink); background: var(--paper); border: 1px solid var(--line); border-radius: var(--r-sm); }
+.games-page .fields c-field, .games-page .fields c-select, .games-page .secrets .copy { display: block; margin-top: 12px; }
 .games-page details { margin-top: 16px; }
 .games-page summary { cursor: pointer; font-size: 13.5px; color: var(--ink-4); }
-.games-page :where(button:not(.tile):not(.server):not(.close):not(c-tabs button)) { padding: 10px 16px; border: 0; border-radius: var(--r-sm); background: var(--navy); color: #fff; font-weight: 600; cursor: pointer; }
-.games-page button.quiet { background: var(--panel); color: var(--ink); font-weight: 500; }
-.games-page button:disabled { opacity: .6; cursor: default; }
 .games-page .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 16px; }
-.games-page .row select { width: auto; }
 
 /* a server's page */
+.server-page .back { margin-bottom: var(--s4); }
 .games-page .ending { margin-top: 16px; }
 .games-page .ending p { margin: 0; }
 .games-page .ending .row { margin-top: 10px; }
-.server-page .back { display: inline-flex; align-items: center; gap: 6px; margin-bottom: var(--s4); }
 .spanel { display: grid; grid-template-columns: 220px 1fr; gap: 28px; padding: 24px 28px; background: var(--paper); border-radius: var(--r-lg);
   box-shadow: var(--shadow-card); margin-bottom: var(--s6); }
 .spanel .cover { border-radius: var(--r-md); }
 .spanel .body { min-width: 0; }
 .spanel h2 { font-size: 24px; margin-bottom: 4px; overflow-wrap: anywhere; }
 .spanel .desc { color: var(--ink-4); margin: 0 0 12px; overflow-wrap: anywhere; }
-.games-page .join .lab { display: block; font-size: 13px; font-weight: 600; margin-bottom: 5px; }
-.games-page .copy { display: flex; flex-wrap: wrap; gap: 6px; max-width: 100%; }
-.games-page .copy input { width: auto; min-width: 0; max-width: 100%; font-family: var(--mono); font-size: 13.5px; background: var(--panel); border-color: transparent; }
+.games-page .copy { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 6px; max-width: 100%; }
+.games-page .copy c-field { width: 330px; max-width: 100%; }
 .server-page c-tabs { margin-bottom: var(--s4); }
 .gsection { background: var(--paper); border-radius: var(--r-lg); box-shadow: var(--shadow-card); padding: 20px 24px; }
 .gsection .fields { max-width: 640px; }
 .games-page .plist { list-style: none; margin: 0; padding: 0; }
 .games-page .plist li { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--line-soft); }
-.games-page .plist li > span:first-child { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.games-page .plist li > span:first-child { flex: 1 1 9em; min-width: 0; overflow-wrap: anywhere; }
 .games-page .plist .kind { color: var(--ink-5); font-size: 13px; }
 .games-page .check { display: flex; gap: 8px; align-items: center; margin: 16px 0; font-size: 14px; }
 .games-page .invite-link { margin-top: 12px; }
 .games-page .addmember { display: flex; gap: 8px; align-items: center; margin: 8px 0; max-width: 360px; }
-.games-page .addmember select { flex: 1; min-width: 0; }
+.games-page .addmember c-field { flex: 1; min-width: 0; }
+.games-page .row.known { margin-top: 0; }
 .games-page pre.log { margin: 0; padding: 14px 16px; background: var(--navy-deep); color: #d7e3ea; border-radius: var(--r-sm); font-family: var(--mono);
   font-size: 12.5px; line-height: 1.45; height: 420px; overflow: auto; white-space: pre-wrap; }
 .games-page .cmdline { display: flex; gap: 8px; align-items: center; margin-top: 8px; font-family: var(--mono); }
-.games-page .cmdline input { font-family: var(--mono); }
 @media (max-width: 720px) { .spanel { grid-template-columns: 1fr; } .spanel .cover { width: 160px; } }
-.games-page .check input.mins { width: 84px; flex: none; }
-.games-page .secrets .copy input { width: 260px; }
+.games-page .check .mins { width: 84px; flex: none; }
+.games-page .secrets .copy c-field { width: 260px; }
 .games-page .restart { padding: 10px 14px; background: var(--panel); border-radius: var(--r-sm); }
 .games-page .row.confirm { margin-top: 0; }
 .games-page .spanel .spec { max-width: 60ch; margin-top: 6px; }
