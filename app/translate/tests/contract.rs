@@ -3,6 +3,7 @@
 //! microphone, what is saved is the words, the microphone is only opened with
 //! the files there, and the voice says each committed piece once, where it
 //! may
+#![cfg(unix)]
 use commonty_app_translate::models::Manifest;
 use commonty_app_translate::voice::{Out, Utterance, Voice};
 use commonty_app_core::lock::Why;
