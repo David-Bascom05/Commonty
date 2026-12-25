@@ -121,6 +121,8 @@ pub struct Hit {
     pub page: usize,
     pub line: usize,
     pub text: String,
+    /// where the line is, as `TextLine` has it
+    pub bounds: [f64; 4],
 }
 
 /// The most hits a search gives, and the longest query it takes
@@ -166,7 +168,7 @@ impl Viewer {
             for (i, l) in self.text(n, cancel)?.into_iter().enumerate() {
                 let low = l.text.to_lowercase();
                 if words.iter().all(|w| low.contains(w.as_str())) {
-                    hits.push(Hit { page: n, line: i, text: l.text });
+                    hits.push(Hit { page: n, line: i, text: l.text, bounds: l.bounds });
                     if hits.len() >= MAX_HITS {
                         return Ok(hits);
                     }
@@ -401,7 +403,7 @@ impl Sessions {
                 let v = self.get(id).ok_or("this PDF is not open")?;
                 let q = action["query"].as_str().ok_or("no query")?;
                 let hits = v.search(q, &Cancel::new()).map_err(|e| e.to_string())?;
-                Ok(json!({ "hits": hits.iter().map(|h| json!({ "page": h.page, "line": h.line, "text": h.text })).collect::<Vec<_>>() }))
+                Ok(json!({ "hits": hits.iter().map(|h| json!({ "page": h.page, "line": h.line, "text": h.text, "box": h.bounds })).collect::<Vec<_>>() }))
             }
             Some(what @ ("marks" | "words")) => {
                 let v = self.get(id).ok_or("this PDF is not open")?;

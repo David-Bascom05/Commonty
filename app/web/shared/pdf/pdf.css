@@ -3,11 +3,24 @@
 .pdfv .pdfv-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; padding: 8px 16px; border-bottom: 1px solid var(--line); background: var(--paper); }
 .pdfv .pdfv-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--navy); }
 .pdfv .pdfv-acts { display: flex; flex-wrap: wrap; gap: 4px; }
-.pdfv .pdfv-pages { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; align-items: center; gap: 14px; padding: 16px; }
-.pdfv .pdfv-page { width: 100%; background: var(--paper); box-shadow: var(--shadow-card); }
+.pdfv .pdfv-tools, .pdfv .pdfv-group { display: flex; align-items: center; }
+.pdfv .pdfv-tools { flex: 1 1 420px; flex-wrap: wrap; gap: 6px 20px; }
+.pdfv .pdfv-group { gap: 6px; }
+.pdfv .pdfv-where { width: 56px; }
+.pdfv .pdfv-where input { height: 36px; padding: 0 6px; text-align: center; font-variant-numeric: tabular-nums; }
+.pdfv .pdfv-count, .pdfv .pdfv-found { color: var(--ink-3); font-size: var(--t-sm); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.pdfv .pdfv-pages { position: relative; flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 14px; padding: 16px; }
+.pdfv .pdfv-pages.pdfv-quiet { outline: none; }
+.pdfv .pdfv-pages:focus-visible:not(.pdfv-quiet) { outline: 2px solid var(--navy); outline-offset: -2px; }
+/* the auto margins: a page wider than the view can be scrolled to its left edge */
+.pdfv .pdfv-page { flex: none; width: 100%; max-width: calc(var(--w) * 1.5px); margin: 0 auto; background: var(--paper); box-shadow: var(--shadow-card); }
 .pdfv .pdfv-note { padding: 40px 20px; color: var(--ink-3); text-align: center; }
-.pdfv .pdfv-search { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 4px 16px; border-bottom: 1px solid var(--line); background: var(--paper); }
-.pdfv .pdfv-found { color: var(--ink-3); }
+.pdfv [data-zoom="page"] .pdfv-page { width: min(100%, var(--tall) * var(--w) / var(--h)); max-width: none; }
+.pdfv [data-zoom="set"] .pdfv-page { width: calc(var(--w) * var(--zoom) * 1px); max-width: none; }
+.pdfv .pdfv-search { flex: 1 1 200px; max-width: 420px; display: flex; align-items: center; gap: 4px; }
+.pdfv .pdfv-search input { height: 36px; }
+.pdfv .pdfv-found:not(:empty) { margin: 0 4px; }
+.pdfv .pdfv-up .icon { transform: rotate(180deg); }
 .pdfv .pdfv-page { position: relative; }
 .pdfv .pdfv-tile { display: block; width: 100%; height: 100%; user-select: none; -webkit-user-drag: none; }
 .pdfv .pdfv-bad { outline: 1px dashed var(--line); }
@@ -17,8 +30,10 @@
 .pdfv .pdfv-text span { position: absolute; display: block; white-space: pre; color: transparent; line-height: 1; transform-origin: 0 0; cursor: text; }
 .pdfv .pdfv-text span::selection { background: color-mix(in srgb, var(--navy) 28%, transparent); color: transparent; }
 .pdfv .pdfv-text br::selection { background: transparent; }
-.pdfv .pdfv-hit { background: var(--paper); mix-blend-mode: multiply; outline: 2px solid var(--navy); outline-offset: -1px; opacity: 0.45; }
-.pdfv .pdfv-here { opacity: 0.8; }
+/* the words found, as ink of a marker on the picture */
+.pdfv .pdfv-text .pdfv-hit { mix-blend-mode: multiply; }
+.pdfv .pdfv-text mark { background: color-mix(in srgb, var(--amber) 35%, transparent); color: transparent; }
+.pdfv .pdfv-text .pdfv-here mark { background: color-mix(in srgb, var(--amber) 80%, transparent); outline: 2px solid var(--navy); }
 /* the marks (marks.js): ink on the page's picture, under the text; over it while the person marks */
 .pdfv .pdfv-page { isolation: isolate; }
 .pdfv .pdfv-marks { position: absolute; inset: 0; pointer-events: none; }
@@ -74,6 +89,11 @@
 .pdfv .pdfv-small[data-turn="3"] .pdfv-paper { transform: rotate(270deg); }
 .pdfv .pdfv-number { font-variant-numeric: tabular-nums; }
 @media (max-width: 640px) {
+.pdfv .pdfv-pages { padding: 8px; }
+.pdfv .pdfv-tools { display: contents; }
+.pdfv .pdfv-group c-iconbutton { display: none; }
+.pdfv .pdfv-search { order: 1; max-width: none; flex: 1 1 150px; }
+.pdfv .pdfv-bar > .pdfv-acts { order: 2; }
 .pdfv .pdfv-marking .pdfv-said { order: 1; flex-basis: 100%; }
 }
 @media (prefers-reduced-motion: reduce) {

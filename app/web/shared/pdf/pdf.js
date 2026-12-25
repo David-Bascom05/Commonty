@@ -10,7 +10,8 @@
 //   as the app has it; the viewer adds `session` to every action
 // - tileUrl(session, page, scale): the address of a page's picture (a PNG), the app's own scheme
 //   (`pdf:` in the shell); only pages near the screen are asked for, and far ones are let go
-// - title: the name to show (the file's name); the file's own title is used when none
+// - title: the file's name, shown where the viewer has a Close of its own (else the app's screen shows it);
+//   the file's own title is used when none
 // - actions: what the person may do here, `[{ label, onclick }]`, each a button
 //   in the bar (download, save a copy, put in a page...): the app's, not the viewer's
 // - arrange: true where the app can save the PDF changed (the shell's `save`
@@ -24,21 +25,40 @@
 "use strict";
 
 import { el } from "../../kit/dom.js";
+import "../../kit/iconbutton.js";
+import "../../kit/select.js";
 import { arrangePages } from "./arrange.js";
 import { pdfForm } from "./fill.js";
 import { pdfMarks } from "./marks.js";
 
 const NEAR = 1.5;        // screens either side of the view that keep their picture
 const STEP = 0.25;       // pictures are asked for at steps of this scale, so a resize does not ask again
+const MOST = 16e6;       // pixels of one page's picture, at most
+const INCH = 96 / 72;    // a point at 100 %, in the screen's pixels
+const ZOOMS = [0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4];
+const percent = (z) => ({ value: String(z), label: `${Math.round(z * 100)} %` });
+const FITS = [{ value: "wide", label: "Fit width" }, { value: "page", label: "Whole page" }];
 
 export function mountPdf(host, { session, call, tileUrl = null, title = "", actions = [], arrange = false, onClose = null }) {
   const ask = (a) => call({ ...a, session });
-  const pages = el("div", { className: "pdfv-pages", role: "list", ariaLabel: "Pages" });
+  const pages = el("div", { className: "pdfv-pages", role: "list", ariaLabel: "Pages", tabIndex: 0, dataset: { zoom: "wide" } });
   const name = el("b", { className: "pdfv-name", text: title, title });
-  const find = el("c-field", { label: "Search this PDF", placeholder: "Search" });
+  const find = el("c-field", { label: "Search this PDF", placeholder: "Search", bare: true });
   const found = el("span", { className: "pdfv-found", role: "status" });
+  const hop = (label, icon, by) => el("c-iconbutton", { label, icon, size: "small", hidden: true, className: by < 0 ? "pdfv-up" : "", onclick: () => go(at + by) });
+  const hops = [hop("Previous match", "down", -1), hop("Next match", "down", 1)];
+  const where = el("c-field", { label: "Page", bare: true, inputmode: "numeric", className: "pdfv-where" });
+  const count = el("span", { className: "pdfv-count" });
+  const less = el("c-iconbutton", { label: "Zoom out", icon: "minus", size: "small", onclick: () => step(-1) });
+  const more = el("c-iconbutton", { label: "Zoom in", icon: "plus", size: "small", onclick: () => step(1) });
+  const size = el("c-select", { label: "Zoom", bare: true, size: "small", options: [...FITS, ...ZOOMS.map(percent)], value: "wide", onchange: () => zoomTo(size.value) });
   const fills = el("c-button", { label: "Fill in", variant: "secondary", size: "small", hidden: true, onclick: openForm });
-  const bar = el("div", { className: "pdfv-bar" }, name,
+  const searchbar = el("div", { className: "pdfv-search" }, find, found, hops);
+  const bar = el("div", { className: "pdfv-bar" }, onClose ? name : null,
+    el("div", { className: "pdfv-tools" },
+      el("span", { className: "pdfv-group" }, where, count),
+      el("span", { className: "pdfv-group" }, less, size, more),
+      searchbar),
     el("span", { className: "pdfv-acts" },
       // the kit's button, never one made here
       fills,
@@ -46,9 +66,8 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
       ...(arrange ? [el("c-button", { label: "Pages", variant: "quiet", size: "small", onclick: openPages })] : []),
       ...actions.map((a) => el("c-button", { label: a.label, variant: "quiet", size: "small", onclick: a.onclick })),
       ...(onClose ? [el("c-button", { label: "Close", variant: "quiet", size: "small", onclick: () => { close(); onClose(); } })] : [])));
-  const searchbar = el("div", { className: "pdfv-search" }, find, found);
   const why = el("div", { className: "pdfv-wrong" });
-  const root = el("section", { className: "pdfv", ariaLabel: title || "PDF" }, bar, searchbar, why, pages);
+  const root = el("section", { className: "pdfv", ariaLabel: title || "PDF" }, bar, why, pages);
   host.replaceChildren(root);
   pages.append(el("div", { className: "pdfv-note", text: "Opening…" }));
 
@@ -74,10 +93,116 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
     for (const { target } of all) target.style.setProperty("--pt", `${target.clientWidth / sizes[Number(target.dataset.page) - 1].w}px`);
   });
 
+  // the pages are another size: --tall for a whole page, and pictures as sharp as that, once it is still
+  let still = 0;
+  const room = new ResizeObserver(() => {
+    pages.style.setProperty("--tall", `${pages.clientHeight - 32}px`);
+    sharpen();
+  });
+  room.observe(pages);
+  function sharpen() {
+    clearTimeout(still);
+    still = setTimeout(() => { if (!closed && !pages.hidden) state.forEach((_, i) => load(pages.children[i], i)); }, 120);
+  }
+
+  // the page at a height of the view, and where in it (0 to 1)
+  function spot(y = pages.clientHeight / 2, x = pages.clientWidth / 2) {
+    const all = pages.children, top = pages.scrollTop + y;
+    let lo = 0, hi = all.length - 1;
+    while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (all[mid].offsetTop <= top) lo = mid; else hi = mid - 1; }
+    const b = all[lo];
+    return { i: lo, x, y, fx: (pages.scrollLeft + x - b.offsetLeft) / b.offsetWidth, fy: Math.min(1, (top - b.offsetTop) / b.offsetHeight) };
+  }
+
+  // "wide", "page", or how large: what is at (x, y) of the view stays there
+  let zoom = "wide";
+  function zoomTo(to, x, y) {
+    if (!sizes.length || pages.hidden) return;
+    const at = spot(y, x);
+    zoom = Number(to) ? Math.min(ZOOMS.at(-1), Math.max(ZOOMS[0], Math.round(to * 100) / 100)) : to;
+    pages.dataset.zoom = Number(zoom) ? "set" : zoom;
+    pages.style.setProperty("--zoom", Number(zoom) ? zoom * INCH : 1);
+    const b = pages.children[at.i];
+    pages.scrollTo(b.offsetLeft + at.fx * b.offsetWidth - at.x, b.offsetTop + at.fy * b.offsetHeight - at.y);
+    if (Number(zoom) && !ZOOMS.includes(zoom)) size.options = [...FITS, ...[...ZOOMS, zoom].sort((a, b) => a - b).map(percent)];
+    size.value = String(zoom);
+    shown();
+    sharpen();
+  }
+  const large = () => Number(zoom) || (() => { const { i } = spot(); return pages.children[i].offsetWidth / sizes[i].w / INCH; })();
+  function step(by) {
+    if (!sizes.length) return;
+    const is = large(), next = by > 0 ? ZOOMS.find((z) => z > is + 0.01) : ZOOMS.findLast((z) => z < is - 0.01);
+    if (next) zoomTo(next);
+  }
+
+  // the focus on the pages, for the keys that scroll; its ring only once someone comes to it by the keyboard
+  function rest() {
+    pages.classList.add("pdfv-quiet");
+    pages.focus({ preventScroll: true });
+  }
+  pages.addEventListener("blur", () => pages.classList.remove("pdfv-quiet"));
+
+  // which page is being read
+  function shown() {
+    if (!sizes.length || pages.hidden) return;
+    if (!where.contains(document.activeElement)) where.value = String(spot().i + 1);
+    const is = large();
+    less.disabled = is <= ZOOMS[0] + 0.01;
+    more.disabled = is >= ZOOMS.at(-1) - 0.01;
+  }
+  let frame = 0;
+  pages.addEventListener("scroll", () => { frame ||= requestAnimationFrame(() => { frame = 0; if (!closed) shown(); }); }, { passive: true });
+  // to a page, or to a place on it, in points from its top left
+  function turnTo(i, box = null) {
+    const b = pages.children[i], pt = b.offsetWidth / sizes[i].w;
+    if (!box) { pages.scrollTo(pages.scrollLeft, b.offsetTop - 16); return; }
+    const left = b.offsetLeft + box[0] * pt, right = b.offsetLeft + box[2] * pt;
+    const seen = left >= pages.scrollLeft && right <= pages.scrollLeft + pages.clientWidth;
+    pages.scrollTo(seen ? pages.scrollLeft : left - 24, b.offsetTop + box[1] * pt - pages.clientHeight / 3);
+  }
+  where.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter" && e.key !== "Escape") return;
+    e.preventDefault();
+    const n = Math.round(Number(where.value));
+    rest();
+    if (e.key === "Enter" && n && sizes.length) turnTo(Math.min(sizes.length, Math.max(1, n)) - 1);
+    shown();
+  });
+  where.addEventListener("focusin", () => where.input.select());
+  where.addEventListener("focusout", () => setTimeout(shown, 0));
+
+  // a reader's keys, wherever the focus is: not under a popup, nor once the viewer has gone
+  function keys(e) {
+    if (!root.isConnected || pages.hidden || !(e.ctrlKey || e.metaKey) || e.altKey || document.querySelector(".c-popup")) return;
+    const does = { "f": bar.hidden ? null : () => { find.focus(); find.input.select(); }, "+": () => step(1), "=": () => step(1), "-": () => step(-1), "0": () => zoomTo("wide") }[e.key.toLowerCase()];
+    if (!does) return;
+    e.preventDefault();
+    does();
+  }
+  document.addEventListener("keydown", keys);
+  pages.addEventListener("wheel", (e) => {
+    if (!e.ctrlKey || !sizes.length) return;
+    e.preventDefault();
+    const r = pages.getBoundingClientRect();
+    zoomTo(large() * Math.exp(-Math.max(-60, Math.min(60, e.deltaMode ? e.deltaY * 20 : e.deltaY)) / 300), e.clientX - r.left, e.clientY - r.top);
+  }, { passive: false });
+  // two fingers, while it is read
+  let pinch = null;
+  const apart = ([a, b]) => Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+  pages.addEventListener("touchstart", (e) => { pinch = e.touches.length === 2 && !bar.hidden && sizes.length ? { from: apart(e.touches), is: large() } : null; }, { passive: true });
+  pages.addEventListener("touchmove", (e) => {
+    if (!pinch || e.touches.length !== 2) return;
+    e.preventDefault();
+    const r = pages.getBoundingClientRect(), [a, b] = e.touches;
+    zoomTo(pinch.is * apart(e.touches) / pinch.from, (a.clientX + b.clientX) / 2 - r.left, (a.clientY + b.clientY) / 2 - r.top);
+  }, { passive: false });
+
   function scaleFor(box, i) {
     const w = box.getBoundingClientRect().width || 1;
     const want = (w * (window.devicePixelRatio || 1)) / sizes[i].w;
-    return Math.min(8, Math.max(STEP, Math.round(want / STEP) * STEP));
+    const most = Math.min(8, Math.sqrt(MOST / (sizes[i].w * sizes[i].h)));
+    return Math.max(STEP, Math.min(Math.round(want / STEP), Math.floor(most / STEP)) * STEP);
   }
 
   function load(box, i) {
@@ -150,11 +275,14 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
   }
 
   function mark() {
-    // the hit's line is marked in its page's text layer
-    pages.querySelectorAll(".pdfv-hit").forEach((n) => n.classList.remove("pdfv-hit", "pdfv-here"));
+    // the words found are marked in their lines, in the text layers there are
+    pages.querySelectorAll(".pdfv-hit").forEach((n) => { n.classList.remove("pdfv-hit", "pdfv-here"); n.textContent = n.textContent; });
     hits.forEach((h, k) => {
-      const n = pages.querySelector(`[data-page="${h.page + 1}"] .pdfv-text [data-line="${h.line}"]`);
-      if (n) { n.classList.add("pdfv-hit"); if (k === at) n.classList.add("pdfv-here"); }
+      const n = state.get(h.page)?.text.querySelector(`[data-line="${h.line}"]`);
+      if (!n) return;
+      n.classList.add("pdfv-hit");
+      n.classList.toggle("pdfv-here", k === at);
+      n.replaceChildren(...n.textContent.split(words).map((t, j) => j % 2 ? el("mark", { text: t }) : t));
     });
   }
 
@@ -162,17 +290,16 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
     if (!hits.length) return;
     at = (k + hits.length) % hits.length;
     found.textContent = `${at + 1} of ${hits.length}`;
-    const h = hits[at];
-    const box = pages.querySelector(`[data-page="${h.page + 1}"]`);
-    box?.scrollIntoView({ block: "center" });
-    // the page may not be near yet: its text layer comes with it
-    setTimeout(mark, 0);
-    setTimeout(mark, 150);
+    turnTo(hits[at].page, hits[at].box);
+    // a page that is not near yet marks its own when its text comes
+    mark();
   }
 
   let searching = 0;
+  let words = /(?!)/;   // what is looked for, as it is split out of a line
   async function search(q) {
     const mine = ++searching;
+    hops.forEach((b) => { b.hidden = true; });
     if (!q.trim()) { hits = []; at = -1; found.textContent = ""; mark(); return; }
     found.textContent = "Searching…";
     try {
@@ -180,11 +307,16 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
       if (closed || mine !== searching) return;
       hits = r.hits;
       at = -1;
+      words = new RegExp(`(${q.trim().split(/\s+/).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).sort((a, b) => b.length - a.length).join("|")})`, "giu");
       if (!hits.length) { found.textContent = "No match"; mark(); return; }
-      go(0);
+      hops.forEach((b) => { b.hidden = false; });
+      // from the page being read on
+      const from = spot(0).i;
+      go(Math.max(0, hits.findIndex((h) => h.page >= from)));
     } catch (e) { if (!closed && mine === searching) found.textContent = "Could not search"; }
   }
   find.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") { e.preventDefault(); find.value = ""; find._last = null; search(""); rest(); return; }
     if (e.key !== "Enter") return;
     e.preventDefault();
     if (hits.length && find.value === find._last) go(e.shiftKey ? at - 1 : at + 1);
@@ -197,13 +329,16 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
     hits = [];
     at = -1;
     found.textContent = "";
+    hops.forEach((b) => { b.hidden = true; });
     find._last = null;
     state.clear();
     widths.disconnect();
     marks.lay();
     pages.replaceChildren(...sizes.map((p, i) => el("div", { className: "pdfv-page", role: "listitem", ariaLabel: `Page ${i + 1}`,
-      style: `aspect-ratio: ${p.w} / ${p.h}; max-width: ${Math.round(p.w * 1.5)}px`, dataset: { page: String(i + 1) } })));
+      style: `aspect-ratio: ${p.w} / ${p.h}; --w: ${p.w}; --h: ${p.h}`, dataset: { page: String(i + 1) } })));
+    count.textContent = `of ${sizes.length}`;
     watch();
+    shown();
   }
 
   // the person changes this PDF, if it can be: one way at a time
@@ -221,7 +356,7 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
     } finally { asking = false; }
   }
 
-  const reading = (is) => [bar, searchbar].forEach((n) => { n.hidden = !is; });
+  const reading = (is) => { bar.hidden = !is; };
   const marks = pdfMarks(root, pages, {
     ask,
     onSaved: (id) => {
@@ -255,7 +390,7 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
   function openPages() {
     begin(() => {
       let changed = false;
-      const under = [bar, searchbar, pages];
+      const under = [bar, pages];
       under.forEach((n) => { n.hidden = true; });
       arranging = arrangePages(root, {
         ask, sizes,
@@ -281,6 +416,8 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
     sizes = info.pages;
     fills.hidden = !(arrange && info.form);
     lay();
+    // so that the arrows, Page Down and End scroll it at once
+    if (document.activeElement === document.body) rest();
   }).catch((e) => { if (root.isConnected) pages.replaceChildren(el("div", { className: "pdfv-note", role: "alert", text: String(e) })); });
 
   function close() {
@@ -288,6 +425,9 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
     closed = true;
     observer?.disconnect();
     widths.disconnect();
+    room.disconnect();
+    clearTimeout(still);
+    document.removeEventListener("keydown", keys);
     arranging?.close();
     marks.close();
     form.close();

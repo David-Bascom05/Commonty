@@ -18,6 +18,7 @@
 .viewer-bar .fill { flex: 1; }
 .viewer main { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; padding: 32px; overflow: auto; }
 .viewer .page { width: 880px; max-width: 100%; max-height: 100%; overflow: auto; background: var(--paper); border-radius: 6px; padding: 32px 40px; font: 14px/1.6 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink); align-self: stretch; }
+.viewer main:has(> .pdfv) { padding: 0; }
 .viewer .opaque { display: flex; flex-direction: column; align-items: center; gap: 12px; color: var(--head-ink); font-size: 15px; }
 .viewer .opaque .icon { width: 48px; height: 48px; }
 

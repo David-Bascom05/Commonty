@@ -121,7 +121,7 @@ export const file = {
         // left while it was opened: nothing is to hold it
         if (!main.isConnected) { invoke("pdf", { action: { do: "close", session } }).catch(() => {}); return; } // the lock drops one that could not be closed
         shown = mountPdf(main, {
-          arrange: !p.page, session, title: name.slice(cut + 1), onClose: up,
+          arrange: !p.page, session, title: name.slice(cut + 1),
           call: (action) => invoke("pdf", { action }),
           tileUrl: (s, page, scale) => `${pdfBase()}${s}/${page}/${scale}`,
         });
