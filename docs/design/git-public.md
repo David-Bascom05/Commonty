@@ -16,7 +16,7 @@ The page at `/` is a door, not a list. From top to bottom:
 3. A small choice: six repositories changed lately, the topics in use, and
    members with public repositories. One member has at most two of the six, and
    a repository whose time lies in the future comes last, so nobody can hold
-   the first places.
+   the first places. Below them, the most starred, once anything has a star.
 4. One link to every public repository, which is the search with no words
    (`/search`), sorted and paged.
 
@@ -115,3 +115,29 @@ the same 404, word for word.
   their hash (`/_/v-<hash>/`), for a year, by browser and edge. The modules
   are named in the page's head, so they load side by side.
 - The box answers `/api/v1/home` from memory.
+
+## Stars
+
+- A star is one more register, per member and repository, signed by the
+  member's device, as a reaction is: on or off. Two devices or ten boxes make
+  it one star. Taking it back is the same register written again. A member
+  changes one repository's star at most 100 times; the last is kept for
+  taking it back.
+- Star records travel in batches of their own, which a box serves together
+  and apart from issues. Reading an issue never fetches them, and an app from
+  before stars does not see them. The app counts those it checked itself.
+- The count is what the box folded. A box cannot invent a star: a reader sees
+  no signed record for it. It can leave some out, and a reader notices only
+  by comparing boxes, or when the missing star is their own: the app reads
+  that from the member's own space and knows the site lacks it. A box can also
+  go on showing a star taken back if it hides the newer record.
+- The number of accounts is the real limit on made-up stars: someone with
+  many accounts has many stars. That cannot be promised away.
+- Where it is given it says "Stars are public". A private repository's stars
+  are kept under its keys, for its readers.
+- A member can hide the list on their profile. That hides the list, not the
+  stars: each repository still counts them and its records name who gave
+  them, so the setting says so. The star itself says whether it is listed.
+- The owner may be told of a star; off by default. Watch stays apart.
+- A star needs the repository's id, which its owner's app gives it when it
+  goes public or is next refreshed.

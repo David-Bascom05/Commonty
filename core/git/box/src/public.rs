@@ -35,6 +35,9 @@ const HOME_TOPICS: usize = 12;
 const HOME_MEMBERS: usize = 8;
 // issues or pull requests in one answer
 const PAGE: usize = 50;
+// stars in one answer, and repositories in a member's starred list
+const PAGE_STARS: usize = commonty_git::stars::PAGE;
+const MOST_STARRED: usize = 500;
 
 // work done with git for visitors, at once: in all, for one repository, for
 // one visitor; how long an answer may take, and an archive
@@ -138,6 +141,9 @@ pub async fn home(State(app): State<App>) -> Response {
             *topics.entry(t).or_default() += 1;
         }
     }
+    let mut starred: Vec<&Card> = cards.iter().copied().filter(|c| c.stars > 0).collect();
+    starred.sort_by_key(|c| std::cmp::Reverse(c.stars));
+    starred.truncate(HOME_REPOS);
     let mut topics: Vec<(&str, usize)> = topics.into_iter().collect();
     topics.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
     topics.truncate(HOME_TOPICS);
@@ -146,10 +152,59 @@ pub async fn home(State(app): State<App>) -> Response {
         json!({
             "total": cards.len(),
             "recent": recent,
+            "starred": starred,
             "topics": topics.iter().map(|(t, n)| json!({ "name": t, "repos": n })).collect::<Vec<_>>(),
             "members": order.iter().take(HOME_MEMBERS).map(|o| json!({ "name": o, "repos": members[o] })).collect::<Vec<_>>(),
         }),
     )
+}
+
+// ---- stars
+
+// A repository's stars as their writers signed them, with the writers'
+// accounts: a reader counts those that check out, not this box's word
+pub async fn stars(State(app): State<App>, Path((o, r)): Path<(String, String)>, Query(a): Query<Which>) -> Response {
+    let e = match served(&app, &o, &r) {
+        Ok(e) => e,
+        Err(x) => return x,
+    };
+    let at = a.page.max(1).saturating_sub(1).saturating_mul(PAGE_STARS);
+    let base = format!("git/pub/{}/talk/", commonty_git_core::name::repo_key(repo_name(&r)));
+    let answer = tokio::task::spawn_blocking(move || {
+        let mut batches = Vec::new();
+        let mut accounts = BTreeMap::new();
+        for (id, who) in e.talk.stars.iter().skip(at).take(PAGE_STARS) {
+            let who = hex(who);
+            if let (Ok(b), Some(acc)) = (e.kept.0.get(&format!("{base}{id}")), e.talk.accounts.get(&who)) {
+                batches.push(hex(&b));
+                accounts.insert(who, hex(acc));
+            }
+        }
+        json!({ "total": e.card.stars, "batches": batches, "accounts": accounts, "more": at + PAGE_STARS < e.talk.stars.len() })
+    })
+    .await;
+    match answer {
+        Ok(v) => json_out(StatusCode::OK, v),
+        Err(_) => err(StatusCode::INTERNAL_SERVER_ERROR, "the stars did not load"),
+    }
+}
+
+// the public repositories a member starred, unless they keep that list to
+// themselves; newest star first
+pub async fn user_stars(State(app): State<App>, Path(o): Path<String>) -> Response {
+    let s = app.served.read().unwrap_or_else(|e| e.into_inner());
+    let mut out: Vec<(u64, &Card)> = Vec::new();
+    for e in s.repos.values() {
+        let Some(k) = e.people.iter().find(|(_, n)| **n == o).map(|(k, _)| *k) else { continue };
+        if let Ok(i) = e.talk.shown.stars.binary_search_by_key(&k, |s| s.who) {
+            let star = e.talk.shown.stars[i];
+            if star.listed {
+                out.push((star.time, &e.card));
+            }
+        }
+    }
+    out.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| (&a.1.owner, &a.1.name).cmp(&(&b.1.owner, &b.1.name))));
+    json_out(StatusCode::OK, json!(out.into_iter().take(MOST_STARRED).map(|(_, c)| c).collect::<Vec<_>>()))
 }
 
 // ---- issues and pull requests

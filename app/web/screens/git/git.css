@@ -64,6 +64,14 @@ c-badge.vis { height: 22px; padding: 0 9px; border-radius: 11px; }
 .repo-row p { margin: 0; font-size: 14px; color: var(--ink-2); }
 .repo-row .meta { display: flex; align-items: center; gap: 20px; font-size: 13px; color: var(--ink-2); }
 .repo-row .meta:empty { display: none; }
+.git .stars { display: inline-flex; align-items: center; gap: 4px; font-variant-numeric: tabular-nums; }
+.git .gbtn.star .n { color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.git .gbtn.star[aria-pressed="true"] .icon { color: var(--amber, var(--link)); }
+.git .orders { display: flex; gap: 16px; margin-left: auto; font-size: var(--t-sm); }
+.git .orders a { color: var(--ink-2); }
+.git .orders a[aria-current] { color: var(--ink); font-weight: 700; }
+.git .starred { margin-top: 32px; }
+.git .starred .head { flex-wrap: wrap; gap: 8px 20px; margin-bottom: 14px; }
 
 .git-home { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 32px; max-width: 1280px; }
 .side-col { display: flex; flex-direction: column; gap: 16px; }
