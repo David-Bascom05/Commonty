@@ -2138,7 +2138,7 @@ impl Device {
             return self.shared_view(name, None);
         }
         let c = self.read_copy()?;
-        let at = persons_file(&*c, name)?;
+        let at = persons_file(&c, name)?;
         let size = c.resolve(&at).map_err(|e| e.to_string())?.size;
         if size > commands::VIEW_LIMIT as u64 {
             return Ok(View { name: name.into(), size, text: None });

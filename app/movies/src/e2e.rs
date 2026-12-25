@@ -86,9 +86,9 @@ fn movies_add_a_silent_video_list_and_play_it() {
     assert!(laptop.movie_bytes(&format!("/{}/mv/{id}", "0".repeat(32)), 0, 16).is_err(), "another opening's token");
 
     // every name it keeps is one it declares (names.rs): Files shows none
-    laptop.with_client(|c| Ok(c.list().into_iter().filter(|l| l.path.starts_with("movies/")).for_each(|l| {
+    for l in laptop.with_client(|c| Ok(c.list())).unwrap().into_iter().filter(|l| l.path.starts_with("movies/")) {
         assert_eq!(commonty_app_core::names::keeper(&l.path), Some("movies"), "{}", l.path);
-    }))).unwrap();
+    }
     assert!(laptop.personal_things().unwrap().is_empty());
 }
 

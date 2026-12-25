@@ -508,8 +508,9 @@ mod tests {
     // it is written, whatever is asked
     #[test]
     fn with_arranging_off_nothing_is_written_in_the_new_form() {
-        assert!(!ARRANGES, "turned on only with David's yes");
         let tmp = tempfile::tempdir().unwrap();
+        // as the app starts: turned on only with David's yes
+        assert!(!crate::testing::alone(&tmp.path().join("new")).arranges());
         let d = opened(tmp.path());
         let names = ["In/a.txt", "b.txt", "photos/cat.jpg", "In/", "mail/a.txt", "photos/state", ".commonty/x", "git/a/b"];
         put(&d, &["In/a.txt", "b.txt", "photos/cat.jpg", "mail/index.json"]);
