@@ -26,6 +26,9 @@ pub struct AppMode {
 #[serde(default)]
 pub struct Account {
     pub clean_up: bool,
+    /// Clean up Chinese too. Off by default: the clean-up model does not do Chinese well (it translated or
+    /// looped in the test) and its answer is waited for, so Chinese is typed as heard.
+    pub clean_up_chinese: bool,
     pub history: Retention,
     pub recordings: Auto,
     pub subtitles_for_movies: bool,
@@ -47,6 +50,7 @@ impl Default for Account {
     fn default() -> Self {
         Account {
             clean_up: true,
+            clean_up_chinese: false,
             history: Retention::Month,
             recordings: Auto::Off,
             subtitles_for_movies: false,

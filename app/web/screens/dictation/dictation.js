@@ -94,7 +94,10 @@ function recordBar(redraw) {
   const note = el("input", { className: "dic-search", placeholder: "Your own note, at this moment", ariaLabel: "A note", maxLength: 2000,
     onkeydown: async (e) => { if (e.key === "Enter" && note.value.trim() && recording) { try { await ask({ do: "note", text: note.value }); note.value = ""; } catch (x) { fail(x); } } } });
   const problem = el("p", { className: "dic-hint dic-problem", role: "status", hidden: true });
-  const bar = el("div", { className: "dic-bar" }, pick, button, time, hint, problem, note);
+  // the engine stopped answering and the recording is kept in memory: one more try
+  const again = el("button", { type: "button", className: "dic-new", text: "Try again", hidden: true,
+    onclick: async () => { again.disabled = true; try { const r = await ask({ do: "retry" }); if (r?.text) toast("Saved"); redraw(); } catch (e) { fail(e); } again.disabled = false; told(); } });
+  const bar = el("div", { className: "dic-bar" }, pick, button, time, hint, problem, again, note);
   const told = async () => {
     try {
       const s = await ask({ do: "status" });
@@ -102,6 +105,7 @@ function recordBar(redraw) {
       const text = s.notice ?? (s.hotkey && s.hotkey !== "on" && s.hotkey !== "" ? s.hotkey : "");
       problem.textContent = text;
       problem.hidden = !text;
+      again.hidden = !s.kept;
     } catch { /* the page is not shown now */ }
   };
   watchers.add(paint);

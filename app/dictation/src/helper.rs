@@ -39,7 +39,7 @@ impl Ears {
     fn get(&self) -> Result<Arc<Engines>, BackendError> {
         let mut e = self.engines.lock().unwrap_or_else(|e| e.into_inner());
         if e.is_none() {
-            *e = Some(Arc::new(Engines::from_store(&self.dir, false).map_err(BackendError::Engine)?));
+            *e = Some(Arc::new(Engines::supervised(&self.dir, false, super::worker_command()).map_err(BackendError::Engine)?));
         }
         Ok(e.as_ref().expect("just set").clone())
     }

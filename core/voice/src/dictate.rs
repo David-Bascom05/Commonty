@@ -98,7 +98,9 @@ pub fn dictate(
             .ok()?;
         Some(answer)
     };
-    let outcome = pipeline::process(&raw, mode, vocab, if mode == Mode::Clean && brain.is_some() { Some(&mut cleaner) } else { None });
+    // Chinese is typed as heard unless the account asked for it cleaned: no wait, and nothing for the model to translate
+    let skip = !account.clean_up_chinese && crate::text::is_chinese(lang.as_deref(), &raw);
+    let outcome = pipeline::process(&raw, mode, vocab, if mode == Mode::Clean && brain.is_some() && !skip { Some(&mut cleaner) } else { None });
     let record = history::keep(account.history, false).then(|| Record {
         id: id.to_string(),
         text: outcome.text.clone(),
@@ -158,6 +160,25 @@ mod tests {
         let rec = d.record.unwrap();
         assert_eq!((rec.id.as_str(), rec.at, rec.app.as_deref(), rec.device.as_str()), ("d1", 1000, Some("Firefox"), "laptop"));
         assert_eq!(d.lang.as_deref(), Some("en"));
+    }
+
+    #[test]
+    fn chinese_is_typed_as_heard_without_asking_the_model_unless_the_account_says_so() {
+        let said = |lang: &str| vec![Event::Segment { start: 0.0, end: 2.0, text: "我们明天开会 嗯 下午四点".into(), lang: Some(lang.into()) }];
+        let ears = Scripted::answering(vec![said("zh"), said("zh"), said("zh")]);
+        let brain = Scripted::text(&["我们明天开会，下午四点。"]);
+        let d = run(&ears, Some(&brain), Some("Firefox"), &Account::default()).unwrap();
+        assert_eq!(d.outcome.text, "我们明天开会嗯下午四点", "as heard: the filler stays, only the spaces between Chinese characters go");
+        assert!(brain.asked.lock().unwrap().is_empty(), "the model was not asked, so nothing was waited for");
+        // the person asked for it: now it is asked
+        let on = Account { clean_up_chinese: true, ..Account::default() };
+        run(&ears, Some(&brain), Some("Firefox"), &on).unwrap();
+        assert_eq!(brain.asked.lock().unwrap().len(), 1);
+        // and English is cleaned as ever
+        let english = Scripted::answering(vec![heard(&[(0.0, 1.0, "hello there")])]);
+        let brain2 = Scripted::text(&["Hello there."]);
+        run(&english, Some(&brain2), Some("Firefox"), &Account::default()).unwrap();
+        assert_eq!(brain2.asked.lock().unwrap().len(), 1);
     }
 
     #[test]

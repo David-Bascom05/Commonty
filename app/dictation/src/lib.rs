@@ -145,6 +145,29 @@ fn new_id(device: &str) -> String {
     format!("{:x}-{}-{:x}", now(), device.chars().take(6).collect::<String>(), COUNTER.fetch_add(1, Ordering::Relaxed))
 }
 
+/// The flag that makes the app a worker process: the models, and nothing else.
+pub const WORKER_FLAG: &str = "--commonty-voice-worker";
+
+/// How the engine's process is started: this program again, with the flag.
+fn worker_command() -> Arc<dyn Fn() -> std::process::Command + Send + Sync> {
+    Arc::new(|| {
+        let mut c = std::process::Command::new(std::env::current_exe().unwrap_or_else(|_| "commonty-app".into()));
+        c.arg(WORKER_FLAG);
+        c
+    })
+}
+
+/// What the app does when it is started with the worker flag (the first thing it does): serve the engine on
+/// standard input and output. Returns the exit code.
+pub fn worker_main() -> i32 {
+    commonty_voice_run::serve_worker()
+}
+
+/// Whether this process was started as the engine's worker.
+pub fn is_worker() -> bool {
+    std::env::args().nth(1).as_deref() == Some(WORKER_FLAG)
+}
+
 /// This device's short name, from its key
 fn device_id(device: &Device) -> Result<String, String> {
     device
@@ -167,6 +190,8 @@ fn notice(device: &Device, message: String) {
 fn plain(error: &str) -> String {
     if error.contains("not downloaded") {
         "Dictation's speech model is not on this device yet. Open Dictation and download it.".into()
+    } else if error.contains(commonty_voice_run::worker::NOT_ANSWERING) {
+        "The speech engine stopped answering and was started again twice. Your recording is kept in memory: press Try again on the Record page.".into()
     } else {
         error.to_string()
     }
@@ -188,6 +213,8 @@ fn recorder(device: &Device) -> Result<Arc<Recorder>, String> {
         l.recorder
             .get_or_insert_with(|| {
                 let r = Recorder::new(Arc::new(mic::Microphone::new(d.clone())));
+                // the models run in a process of their own, which is ended and started again if it stops answering
+                r.supervise(worker_command());
                 // another of the member's devices recognises a dictation this one cannot (no speech model here)
                 r.use_helper(Arc::new(helper::Remote { device: d }));
                 Arc::new(r)
@@ -243,6 +270,11 @@ fn live_notes(own: &Own) -> Vec<(f32, String)> {
 
 /// `as_heard`: no model touches the text (a session that cannot say which app has the keyboard)
 fn stop_recording(device: &Device, api: &Api, id: &str, app: Option<&str>, as_heard: bool) -> Result<Value, String> {
+    finish_recording(device, api, id, app, as_heard, false)
+}
+
+/// `retry`: the recording the engine did not answer for is recognised again, instead of a new one stopped
+fn finish_recording(device: &Device, api: &Api, id: &str, app: Option<&str>, as_heard: bool, retry: bool) -> Result<Value, String> {
     let (mut account, settings, vocab) = api.current();
     if as_heard {
         account.clean_up = false;
@@ -252,7 +284,7 @@ fn stop_recording(device: &Device, api: &Api, id: &str, app: Option<&str>, as_he
     let notes = live_notes(&own);
     let ctx = Context { account: &account, device: &settings, vocab: &vocab, device_name: id, app, id: &new_id(id), title: &title, now: now(), notes: &notes };
     let rec = recorder(device)?;
-    let done = rec.stop(&models_dir(device), &ctx)?;
+    let done = if retry { rec.retry(&models_dir(device), &ctx)? } else { rec.stop(&models_dir(device), &ctx)? };
     let _ = own.remove(LIVE_NOTES);
     match done {
         Finished::Dictation(d) => {
@@ -420,11 +452,14 @@ impl DictationExt for Device {
                 }
                 Ok(json!({ "ok": true }))
             }
+            // another try with the recording the engine did not answer for (kept in memory, nowhere else)
+            Some("retry") => finish_recording(self, &api, &id, None, false, true),
             Some("status") => {
+                let kept = recorder(self).is_ok_and(|r| r.has_kept());
                 let (state, notice) = sitting(self)?.memory(|l: &mut Live| (l.hotkey_state.clone(), l.notice.clone())).unwrap_or_default();
                 // a notice is shown for a minute, then it is old news
                 let notice = notice.filter(|(at, _)| now().saturating_sub(*at) < 60).map(|(_, m)| m);
-                Ok(json!({ "hotkey": state, "notice": notice }))
+                Ok(json!({ "hotkey": state, "notice": notice, "kept": kept }))
             }
             Some("level") => {
                 let r = recorder(self)?;

@@ -76,7 +76,7 @@ impl Source for Script {
 fn recorder(closed: &Arc<AtomicBool>) -> Recorder {
     let ears = Ggml::new();
     ears.load(&LoadSpec { sha256: "t".into(), context: 0, slots: 1, gpu_layers: Some(0), cpu_moe: 0, threads: 4 }, &model(), None).unwrap();
-    Recorder::with_engines(Arc::new(Script { pcm: jfk(), closed: closed.clone() }), Engines { ears, brain: None, vad: None })
+    Recorder::with_engines(Arc::new(Script { pcm: jfk(), closed: closed.clone() }), Engines { ears: Arc::new(ears), brain: None, vad: None })
 }
 
 fn ctx<'a>(account: &'a Account, device: &'a Device, vocab: &'a Vocabulary) -> Context<'a> {

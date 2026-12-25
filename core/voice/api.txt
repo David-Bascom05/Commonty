@@ -392,6 +392,7 @@ crate::settings: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize,
 crate::settings: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub enum Script :: Traditional
 crate::settings: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Account
 crate::settings: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Account :: pub clean_up: bool
+crate::settings: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Account :: pub clean_up_chinese: bool
 crate::settings: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Account :: pub edited: u64
 crate::settings: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Account :: pub history: Retention
 crate::settings: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Account :: pub modes: Vec<AppMode>
@@ -417,6 +418,7 @@ crate::settings: impl Device
 crate::settings: impl Device :: pub fn defaults(phone: bool, mac: bool) -> Device
 crate::settings: pub const DIR: &str
 crate::spoken: pub fn apply(s: &str) -> String
+crate::text: pub fn is_chinese(lang: Option<&str>, text: &str) -> bool
 crate::text: pub fn is_cjk(c: char) -> bool
 crate::text: pub fn is_cjk_punct(c: char) -> bool
 crate::text: pub fn lcs(a: &[String], b: &[String]) -> usize

@@ -127,3 +127,34 @@ mod tests {
         assert_eq!(levenshtein("kitten", "sitting"), 3);
     }
 }
+
+/// Whether this is Chinese speech: the recogniser said so, or most of its letters are Han characters.
+pub fn is_chinese(lang: Option<&str>, text: &str) -> bool {
+    if matches!(lang, Some("zh" | "yue")) {
+        return true;
+    }
+    let (mut han, mut letters) = (0usize, 0usize);
+    for c in text.chars().filter(|c| c.is_alphabetic()) {
+        letters += 1;
+        if matches!(c as u32, 0x4E00..=0x9FFF | 0x3400..=0x4DBF | 0x20000..=0x2A6DF | 0xF900..=0xFAFF) {
+            han += 1;
+        }
+    }
+    letters > 0 && han * 10 >= letters * 3
+}
+
+#[cfg(test)]
+mod chinese_tests {
+    use super::is_chinese;
+
+    #[test]
+    fn chinese_is_told_by_the_language_or_by_the_letters() {
+        assert!(is_chinese(Some("zh"), "anything"));
+        assert!(is_chinese(None, "我们明天开会 嗯 那个"));
+        assert!(is_chinese(None, "我们 meet 明天开会 at three"), "mixed English and Chinese with a lot of Chinese");
+        assert!(!is_chinese(Some("en"), "hello there"));
+        assert!(!is_chinese(None, "a single 我 in a long English sentence about nothing at all"));
+        assert!(!is_chinese(None, ""));
+        assert!(!is_chinese(Some("ja"), "こんにちは"), "Japanese kana are not Han");
+    }
+}

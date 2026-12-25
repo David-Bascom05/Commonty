@@ -75,6 +75,7 @@ THREADS = {
     "app/tauri/src/oslock.rs": (2, "no: they hear of the system's lock"),
     "core/passwords/src/api.rs": (1, "no: a timer, which only closes Passwords"),
     # the lock itself ends them
+    "core/voice/run/src/worker.rs": (1, "no: it reads the engine process's answers and ends when that process does (a lock drops the recorder, and the worker's drop ends the process)"),
     "app/dictation/src/helper.rs": (1, "the transport's runtime ends it: a request of an own device is served on it, and the lock closes the transport (`stop_transport`)"),
     "core/voice/net/src/lib.rs": (2, "the transport's runtime ends them: a connection and its recognition run on the transport, and a lock closes it; what was heard is zeroed after each answer"),
     "app/photos/src/photos_fit.rs": (1, "no: the lock waits until none of them draws (`close`)"),

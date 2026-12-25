@@ -81,7 +81,7 @@ fn from_nothing_to_typed_text_with_the_real_models() {
 #[test]
 #[ignore = "needs the models: COMMONTY_FIRST_USE_DIR"]
 fn where_the_time_goes() {
-    use commonty_ai_runtime::backend::{Backend, Event, Flow, Job};
+    use commonty_ai_runtime::backend::{Event, Flow, Job};
     let dir = std::path::PathBuf::from(std::env::var("COMMONTY_FIRST_USE_DIR").expect("the folder of the first_use test"));
     let t = Instant::now();
     let engines = commonty_voice_run::Engines::from_store(&dir, true).expect("engines");
@@ -104,7 +104,7 @@ fn where_the_time_goes() {
 #[test]
 #[ignore = "needs the models: COMMONTY_FIRST_USE_DIR"]
 fn what_the_clean_up_model_says() {
-    use commonty_ai_runtime::backend::{Backend, Event, Flow, Job, Limits};
+    use commonty_ai_runtime::backend::{Event, Flow, Job, Limits};
     let dir = std::path::PathBuf::from(std::env::var("COMMONTY_FIRST_USE_DIR").expect("the folder of the first_use test"));
     let engines = commonty_voice_run::Engines::from_store(&dir, true).expect("engines");
     let brain = engines.brain.as_ref().expect("the clean-up model");
@@ -125,7 +125,7 @@ fn what_the_clean_up_model_says() {
 #[test]
 #[ignore = "needs the models: COMMONTY_FIRST_USE_DIR"]
 fn what_the_clean_up_model_makes_of_messy_speech() {
-    use commonty_ai_runtime::backend::{Backend, Event, Flow, Job, Limits};
+    use commonty_ai_runtime::backend::{Event, Flow, Job, Limits};
     let dir = std::path::PathBuf::from(std::env::var("COMMONTY_FIRST_USE_DIR").expect("the folder of the first_use test"));
     let engines = commonty_voice_run::Engines::from_store(&dir, true).expect("engines");
     let brain = engines.brain.as_ref().expect("the clean-up model");
@@ -149,4 +149,27 @@ fn what_the_clean_up_model_makes_of_messy_speech() {
         let verdict = commonty_voice::cleanup::guard(said, &answer, None, &[]);
         println!("said:   {said}\ncleaned ({:.1?}): {answer:?}\nguard:  {verdict:?}\n", t.elapsed());
     }
+}
+
+#[test]
+#[ignore = "needs the models: COMMONTY_FIRST_USE_DIR"]
+fn the_real_models_in_their_own_process_survive_being_killed() {
+    let dir = std::path::PathBuf::from(std::env::var("COMMONTY_FIRST_USE_DIR").expect("the folder of the first_use test"));
+    let r = Recorder::new(Arc::new(Heard(jfk())));
+    r.supervise(Arc::new(|| std::process::Command::new(env!("CARGO_BIN_EXE_commonty-voice-worker"))));
+    let (account, device, vocab) = (Account::default(), Device { languages: vec!["en".into()], ..Device::default() }, Vocabulary::default());
+    let said = |r: &Recorder| {
+        r.start(Kind::Dictation, None).unwrap();
+        let t = Instant::now();
+        let Finished::Dictation(done) = r.stop(&dir, &ctx(&account, &device, &vocab)).unwrap() else { panic!("not a dictation") };
+        println!("dictation in the engine's process: {:.1?}: {:?}", t.elapsed(), done.outcome.text);
+        done.outcome.text.to_lowercase()
+    };
+    assert!(said(&r).contains("ask not what your country can do for you"));
+    // the process is killed from outside, as a crash or the system's memory killer would
+    let me = std::process::id().to_string();
+    let kids = std::process::Command::new("pgrep").args(["-P", &me, "-f", "commonty-voice-worker"]).output().unwrap();
+    let pid = String::from_utf8_lossy(&kids.stdout).split_whitespace().next().expect("the worker runs").to_string();
+    assert!(std::process::Command::new("kill").args(["-9", &pid]).status().unwrap().success());
+    assert!(said(&r).contains("ask not what your country can do for you"), "started again, the same words");
 }

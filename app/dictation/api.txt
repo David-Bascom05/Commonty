@@ -4,7 +4,10 @@ crate: impl Files for Own<'_>
 crate: impl OfSitting for Live
 crate: impl hooks::Service for Dictation
 crate: impl<'a> Own<'a>
+crate: pub const WORKER_FLAG: &str
+crate: pub fn is_worker() -> bool
 crate: pub fn register(decode: Decode)
+crate: pub fn worker_main() -> i32
 crate: pub mod prelude
 crate: pub trait DictationExt
 crate: pub trait DictationExt :: fn dictation(&self, action: &Value, decode: Decode) -> Result<Value, String>

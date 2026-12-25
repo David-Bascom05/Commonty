@@ -2,15 +2,20 @@
 crate: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind
 crate: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Dictation
 crate: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Meeting
+crate: impl Backend for Pair
 crate: impl Engines
 crate: impl Engines :: pub fn from_store(dir: &Path, load_brain: bool) -> Result<Engines, String>
+crate: impl Engines :: pub fn supervised(dir: &Path, load_brain: bool, command: Arc<dyn Fn() -> Command + Send + Sync>) -> Result<Engines, String>
 crate: impl Recorder
 crate: impl Recorder :: pub fn cancel(&self)
+crate: impl Recorder :: pub fn has_kept(&self) -> bool
 crate: impl Recorder :: pub fn level(&self) -> f32
 crate: impl Recorder :: pub fn new(source: Arc<dyn Source>) -> Recorder
 crate: impl Recorder :: pub fn recording(&self) -> Option<(Kind, f32)>
+crate: impl Recorder :: pub fn retry(&self, dir: &Path, ctx: &Context) -> Result<Finished, String>
 crate: impl Recorder :: pub fn start(&self, kind: Kind, microphone: Option<&str>) -> Result<(), String>
 crate: impl Recorder :: pub fn stop(&self, dir: &Path, ctx: &Context) -> Result<Finished, String>
+crate: impl Recorder :: pub fn supervise(&self, command: Arc<dyn Fn() -> Command + Send + Sync>)
 crate: impl Recorder :: pub fn transcribe(&self, dir: &Path, pcm: &[f32], device: &Device, vocab: &Vocabulary, still: &dyn Fn() -> bool) -> Result<commonty_voice::recording::Transcribed, String>
 crate: impl Recorder :: pub fn use_helper(&self, helper: Arc<dyn Backend>)
 crate: impl Recorder :: pub fn with_engines(source: Arc<dyn Source>, engines: Engines) -> Recorder
@@ -18,6 +23,8 @@ crate: pub const MEETING_SECONDS: usize
 crate: pub enum Finished
 crate: pub enum Finished :: Dictation(Dictated)
 crate: pub enum Finished :: Meeting(Meeting)
+crate: pub fn serve_worker() -> i32
+crate: pub mod worker
 crate: pub struct Context<'a>
 crate: pub struct Context<'a> :: pub account: &'a Account
 crate: pub struct Context<'a> :: pub app: Option<&'a str>
@@ -29,12 +36,30 @@ crate: pub struct Context<'a> :: pub now: u64
 crate: pub struct Context<'a> :: pub title: &'a str
 crate: pub struct Context<'a> :: pub vocab: &'a Vocabulary
 crate: pub struct Engines
-crate: pub struct Engines :: pub brain: Option<Ggml>
-crate: pub struct Engines :: pub ears: Ggml
+crate: pub struct Engines :: pub brain: Option<Arc<dyn Backend>>
+crate: pub struct Engines :: pub ears: Arc<dyn Backend>
 crate: pub struct Engines :: pub vad: Option<Mutex<Vad>>
+crate: pub struct Pair
+crate: pub struct Pair :: pub brain: Option<Ggml>
+crate: pub struct Pair :: pub ears: Ggml
 crate: pub struct Recorder
 crate: pub trait Capture: Send
 crate: pub trait Capture: Send :: fn level(&self) -> f32
 crate: pub trait Source: Send + Sync
 crate: pub trait Source: Send + Sync :: fn open(&self, device: Option<&str>, sink: Sink) -> Result<Box<dyn Capture>, String>
 crate: pub type Sink = Box<dyn FnMut(&[f32]) + Send>
+crate::worker: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Init
+crate::worker: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Init :: pub brain: bool
+crate::worker: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Init :: pub dir: String
+crate::worker: impl Backend for Worker
+crate::worker: impl Drop for Worker
+crate::worker: impl Live
+crate::worker: impl Worker
+crate::worker: impl Worker :: pub fn ended(&self) -> Vec<u32>
+crate::worker: impl Worker :: pub fn new(command: Arc<dyn Fn() -> Command + Send + Sync>, init: Init) -> Worker
+crate::worker: impl Worker :: pub fn pid(&self) -> Option<u32>
+crate::worker: impl Worker :: pub fn with_deadlines(mut self, start: Duration, deadline: Arc<dyn Fn(&Job) -> Duration + Send + Sync>) -> Worker
+crate::worker: pub const NOT_ANSWERING: &str
+crate::worker: pub fn default_deadline(job: &Job) -> Duration
+crate::worker: pub fn serve(mut input: impl Read, mut output: impl Write, make: impl FnOnce(&Init) -> Result<Arc<dyn Backend>, String>) -> i32
+crate::worker: pub struct Worker

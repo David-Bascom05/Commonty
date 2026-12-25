@@ -83,6 +83,8 @@ export function dictationTab() {
       section("What is said", el("div", { className: "card rows" },
         el("c-row", { icon: "mic", title: "Clean up", meta: "Punctuation, fillers and self-corrections, by a model on this device",
           end: toggle("Clean up", a.clean_up, (on) => saveAccount({ clean_up: on })) }),
+        el("c-row", { icon: "mic", title: "Clean up Chinese too", meta: "Off: Chinese is typed as heard, with no wait. The clean-up model is not good at Chinese yet",
+          end: toggle("Clean up Chinese too", !!a.clean_up_chinese, (on) => saveAccount({ clean_up_chinese: on })) }),
         el("c-row", { icon: "clock", title: "Keep what you dictate",
           end: select("Keep dictations", KEEP, a.history, (x) => saveAccount({ history: x })) }),
         el("c-row", { icon: "film", title: "Subtitles for Movies", meta: "Made on your devices, only for videos without any",

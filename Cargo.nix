@@ -11325,6 +11325,13 @@ rec {
         crateName = "commonty-voice-run";
         version = "0.1.0";
         edition = "2021";
+        crateBin = [
+          {
+            name = "commonty-voice-worker";
+            path = "src/bin/commonty-voice-worker.rs";
+            requiredFeatures = [ ];
+          }
+        ];
         src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/voice/run; };
         libName = "commonty_voice_run";
         dependencies = [
@@ -11339,6 +11346,15 @@ rec {
           {
             name = "commonty-voice";
             packageId = "commonty-voice";
+          }
+          {
+            name = "serde";
+            packageId = "serde";
+            features = [ "derive" ];
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
           }
         ];
         devDependencies = [
