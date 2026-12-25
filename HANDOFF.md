@@ -37,6 +37,10 @@ All start with `claude/commonty-projects-screens-9nod9h`.
 
 **Still behind Linear:** inbox in two panes; tabs on the project page; recent items in Ctrl+K; "+" and touch dragging on the board; reordering and removing statuses (removing needs a rule for an issue moved there offline); undated issues in the calendar. Ctrl+K and forms with several fields are still centred popups.
 
+## Other work that touches this
+- `claude/projects-column-on-kept-views` (0f55150dd, no commit of this stack changed) is #1052 merged into #1075, which stands on #1008, #1026 and #986, conflicts settled. Its author reports a clean Projects walk of 168 screens. Best base for the rest: merge it into `-where-pressed` and up, in place of step 4. There the list and the board both stay in the page (the hidden one has the class `away`), `drawRows`/`drawBoard` must get the kept answer and never a copy, and a change to rows held in an answer must do `rev++`. `-where-pressed` and later branches do not know these rules yet.
+- The UI kit's session planned a kit `picker()`, property button and filter chip of its own. `pick.js` in #1081 does much the same: agree on one before both land.
+
 ## Build, test, traps
 - `cargo build --manifest-path app/tauri/Cargo.toml` (after a change of CSS only, touch `app/tauri/src/walk.rs`); `cargo test --manifest-path core/projects/Cargo.toml`; `node --test tests/kit/*.test.mjs`; `python3 -B .github/tests/test_web.py`.
 - Walk: `WALK_SECTIONS=projects commonty-app --walk` in Xvfb with its own HOME, XDG folders and `dbus-run-session`; 11 minutes; layout faults and the verdict come at the very end.
