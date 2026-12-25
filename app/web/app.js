@@ -43,6 +43,7 @@ import { confirmPopup, popup } from "./kit/popup.js";
 import { failure, failures, forget as forgetErrors, keep, places, recent, tells } from "./kit/failure.js";
 import { holdsAny } from "./leaving.js";
 import { within } from "./kit/within.js";
+import * as docsScreens from "./screens/docs/stub.js";
 import * as monty from "./monty/monty.js";
 import { cornerState } from "./kit/monty.js";
 
@@ -117,6 +118,7 @@ const screens = {
   ...musicScreens.screens,
   ...pagesScreens.screens,
   ...passwordsScreens.screens,
+  docs: docsScreens.docs,
 };
 
 let current = null;
@@ -176,7 +178,7 @@ installMontyW9(go, hasScreen);
 function spaceBar(screen) {
   const list = spaceList();
   // Settings is the person's own, outside spaces
-  if (list.length < 2 || screen.service === "Settings") return null;
+  if (list.length < 2 || screen.service === "Settings" || screen.service === "Docs") return null;
   return { list, current: currentSpace()?.id ?? null };
 }
 
@@ -444,8 +446,9 @@ async function askLeaving(what, go) {
     onyes: async () => { gone = true; try { await go(); } catch (e) { gone = false; fail(e); throw e; } },
     onclose: () => { if (!gone) invoke("leave", { holds: holdsAny() }).catch(fail); } });
 }
-// what was typed is with the app, or 2 s have passed: a lock never hangs on it
-const sent = () => within(pagesScreens.sendNow(), 2000).catch(() => {});
+// what was typed is with the app (a screen's own unsaved words too), or 2 s
+// have passed: a lock never hangs on it
+const sent = () => within(Promise.all([current?.screen.flush?.(), pagesScreens.sendNow()]), 2000).catch(() => {});
 // closing, quitting or locking from outside the window waits for this
 window.addEventListener("commonty-ending", async () => {
   await sent();
@@ -534,6 +537,10 @@ header.addEventListener("search", (e) => {
 header.addEventListener("settings", () => go("settings"));
 header.wrong = () => recent().length > 0;
 header.addEventListener("errors", () => popup({ title: "Recent errors", body: failures() }));
+// Docs keeps where the person was, for its Back
+header.addEventListener("docs", () => {
+  if (current?.name !== "docs") go("docs", { from: current && { name: current.name, params: current.params } });
+});
 header.addEventListener("space", async (e) => {
   await pickSpace(e.detail);
   go("home");

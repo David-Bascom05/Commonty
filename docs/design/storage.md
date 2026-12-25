@@ -1175,7 +1175,8 @@ Decided 2026-12-19 (accounts.md, Closing an account); built
   are on one box alone are spread again once a box has room.
 - For 20 minutes after a box sent a rebuilt piece, no other piece of that
   stripe is taken from another box, which picks again in its next round
-  (`server.rs`, `arrives`). That memory is gone when the box starts again.
+  (`server.rs`, `arrives`): it may have picked this one before it heard. That
+  memory is gone when the copy is let go, and when the box starts again.
   Boxes of 0.46 find no room there; a newer one does it for them after twice
   the wait.
 - A round ends whatever the other boxes do. One that stops answering while it
@@ -1616,6 +1617,10 @@ Not yet:
   removed member until then.
 - Holder lists are not signed per box: a lying box can cost availability,
   not data, until the owner's next keep record.
+- A box that gives no answer to reads of keep records is left out of the next
+  passes, however it answers for its room: asked for one record after a minute,
+  then after twice as long each time up to an hour, and back at its first
+  answer.
 - Device keys in secure hardware for the storage command: the app's are
   (app.md), the command's are in a file.
 - Packing git objects; sharing, a friend's box, moving the old system's

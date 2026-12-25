@@ -259,16 +259,16 @@ pub fn mail(app: tauri::AppHandle, device: State<'_, Device>, action: Mail) -> R
     device.activity();
     match &action {
         #[cfg(not(target_os = "android"))]
-        Mail::Attach => {
+        Mail::Attach { files } => {
             let picked = app.dialog().file().set_title("Attach files").blocking_pick_files();
             let paths: Vec<_> = picked.unwrap_or_default().into_iter().filter_map(|p| p.into_path().ok()).collect();
-            device.attach(&paths)
+            device.attach(files, &paths)
         }
         // Android's dialogs give the app places to read and write, not paths
         #[cfg(target_os = "android")]
-        Mail::Attach => {
+        Mail::Attach { files } => {
             device.account_key()?;
-            device.attach_files(commonty_app_device::android::pick_files(commonty_app_core::message::MOST)?)
+            device.attach_files(files, commonty_app_device::android::pick_files(commonty_app_core::message::MOST)?)
         }
         #[cfg(target_os = "android")]
         Mail::Save { id, index } => {
@@ -474,6 +474,18 @@ pub fn games(app: tauri::AppHandle, device: State<'_, Device>, action: serde_jso
         let path = place.into_path().map_err(|e| format!("saving here is not built on this system: {e}"))?;
         let id = action["id"].as_str().unwrap_or_default();
         return crate::games::live().download(&crate::games::Live::new(&device), id, &action, &path);
+    }
+    // a world from another host, the zip the person picks
+    #[cfg(not(target_os = "android"))]
+    if action["do"] == "upload" {
+        use tauri_plugin_dialog::DialogExt;
+        let Some(picked) = app.dialog().file().set_title("Upload a world").add_filter("Zip", &["zip"]).blocking_pick_file() else {
+            return Ok(serde_json::json!({ "rolling": false }));
+        };
+        let path = picked.into_path().map_err(|e| format!("picking a file is not built on this system: {e}"))?;
+        let id = action["id"].as_str().unwrap_or_default();
+        let src: std::sync::Arc<dyn commonty_app_games::games::Source> = std::sync::Arc::new(crate::games::Live::new(&device));
+        return crate::games::live().upload(&src, id, &path);
     }
     #[cfg(target_os = "android")]
     let _ = app;
@@ -963,6 +975,17 @@ pub fn apps(device: State<'_, Device>, action: serde_json::Value) -> Result<serd
     device.apps(&action)
 })}
 
+// a website a person pressed, in the system's browser: web addresses only
+fn open_site(app: &tauri::AppHandle, action: &serde_json::Value) -> Result<serde_json::Value, String> {
+    use tauri_plugin_opener::OpenerExt;
+    let url = action["url"].as_str().ok_or("which site")?;
+    if !(url.starts_with("https://") || url.starts_with("http://")) || url.len() > 2048 {
+        return Err("not a web address".into());
+    }
+    app.opener().open_url(url, None::<&str>).map_err(|e| e.to_string())?;
+    Ok(serde_json::json!({ "ok": true }))
+}
+
 /// Settings, Passwords (docs/design/passwords.md): the loopback server
 /// for this device's Bitwarden apps
 #[tauri::command(async)]
@@ -970,13 +993,7 @@ pub fn passwords(app: tauri::AppHandle, device: State<'_, Device>, action: serde
     device.activity();
     // an item's website, opened in the system's browser: web addresses only
     if action["do"].as_str() == Some("openSite") {
-        use tauri_plugin_opener::OpenerExt;
-        let url = action["url"].as_str().ok_or("which site")?;
-        if !(url.starts_with("https://") || url.starts_with("http://")) || url.len() > 2048 {
-            return Err("not a web address".into());
-        }
-        app.opener().open_url(url, None::<&str>).map_err(|e| e.to_string())?;
-        return Ok(serde_json::json!({ "ok": true }));
+        return open_site(&app, &action);
     }
     device.passwords(&action)
 })}
@@ -1039,6 +1056,11 @@ pub fn projects(app: tauri::AppHandle, device: State<'_, Device>, action: serde_
     match action["do"].as_str() {
         Some("save") => crate::projects::save(&app, &device, &action["action"]),
         Some("importApi") => commonty_app_projects::import_api(&device, &action),
+        // a link in an issue's text
+        Some("openSite") => {
+            device.unlocked_here()?;
+            open_site(&app, &action)
+        }
         _ => commonty_app_projects::handle(&device, &action),
     }
 })}
