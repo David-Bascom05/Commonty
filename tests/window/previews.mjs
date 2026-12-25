@@ -1,0 +1,361 @@
+// The file viewers in a real window (docs/design/previews.md): a part is
+// drawn, turned, seen as text; a change is drawn beside and over the old one;
+// a file that is none of these, a machine that can't draw and a picture that
+// is lost all leave its text.
+//   node previews.mjs <app/web> <chromium> [folder for pictures]
+// Its files are made up (tests/web/preview/).
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { browser, page, pixels, serve } from "./corner.mjs";
+import { png, rich, svgOf, wrapped } from "../web/preview/pictures.mjs";
+import * as kicad from "../web/preview/kicad.mjs";
+import { ball, binary, block, parts, plate, text } from "../web/preview/shapes.mjs";
+
+const [web, chromium, pictures] = process.argv.slice(2);
+// a board: a green ground, a red ring in it, clear outside
+const board = (cx, extra) => png(300, 200, (x, y) => (x < 10 || y < 10 || x > 289 || y > 189 ? [0, 0, 0, 0] : Math.abs(Math.hypot(x - cx, y - 100) - 50) < 12 ? [210, 40, 30, 255] : extra && x > 230 && y > 140 ? [240, 200, 40, 255] : [40, 120, 70, 255]));
+const flower = (colour, more = "") => svgOf(`<style>.leaf { fill: ${colour}; }</style><defs><ellipse id="l" cx="0" cy="-26" rx="11" ry="24" class="leaf"/></defs><g transform="translate(100 60)">${[0, 60, 120, 180, 240, 300].map((r) => `<use href="#l" transform="rotate(${r})"/>`).join("")}<circle r="13" fill="#e0a21b"/></g>${more}`, 'viewBox="0 0 200 120"');
+const list = (rows, f) => Buffer.from(rows.map((i) => f(i).map((c) => (/[",]/.test(c) ? `"${c.replaceAll('"', '""')}"` : c)).join(",")).join("\n"));
+const many = Array.from({ length: 5001 }, (_, i) => i), words = ["Bolt M3 × 12", "Washer, spring", 'Nut 1/4" hex', "Bearing 608", "Belt GT2 200 mm"];
+const line = (i, price = 1) => (i ? [String(i), words[i % 5], String((i * 37) % 900), (((i * 13) % 700) / 100 * price).toFixed(2), ["Aisle 4", "Aisle 9", ""][i % 3]] : ["Part", "Name", "Stock", "Price", "Place"]);
+const part = `# A clamp, turned and bored
+shared L = 60mm                # length
+shared tilt = 12deg
+
+param hub.r = 18               # radius of the hub
+param hub.bore = hub.r / 3
+param bolts[left].d = 0.25in
+
+sketch hub(on: xy) {
+  outline = disc((0, 0), r)
+}
+body = extrude(hub, L)
+for i in 0..4 { hole(body, d: bolts.d) }
+arm = part("parts/arm.fg", at: pose(rz: tilt))
+lid = part("../../outside.fg")
+<img src=x onerror="window.ran = 1">
+`;
+const made = {
+  "clamp.fg": Buffer.from(part), "long.fg": Buffer.from(part.repeat(400)),
+  "board.png": board(110), "board2.png": board(170, true),
+  "flower.svg": flower("#b3401f"), "flower2.svg": flower("#1d4470", '<rect x="150" y="80" width="40" height="30" fill="#1d5c42"/>'),
+  // would write to the page, fetch and run, were it ever put into one
+  "script.svg": svgOf(`<style>@import "/fetched.css"; @font-face { font-family: f; src: url(/fetched.woff2); } text { font-family: f; }</style><text y="9">a</text><script>window.ran = 1; parent.ran = 1</script><image href="/fetched.png" width="9" height="9"/><rect width="200" height="100" fill="#d2281e" onload="parent.ran = 1"/>`),
+  "page.svg": svgOf('<foreignObject width="50" height="50"><img xmlns="http://www.w3.org/1999/xhtml" src="x" onerror="parent.ran = 1"/></foreignObject>'),
+  "rich.svg": rich, "long.svg": svgOf(`<g transform="translate(1 1)">${many.slice(1).map((i) => `<rect x="${(i % 100) * 2}" y="${Math.floor(i / 100) * 2}" width="1.5" height="1.5" fill="hsl(${i % 360}, 60%, 45%)"/>`).join("").repeat(3)}</g>`),
+  "bomb.svg": svgOf(`<g id="a0"><path d="M0 0h1"/></g>${many.slice(1, 40).map((i) => `<g id="a${i}"><use href="#a${i - 1}"/><use href="#a${i - 1}"/></g>`).join("")}<use href="#a39"/>`),
+  "bomb.png": wrapped(60000, 60000, Buffer.alloc(0)), "cut.png": board(110).subarray(0, 60),
+  "photo.avif": Buffer.from("not looked at"),
+  "stock.csv": list(many, (i) => line(i)),
+  // two part numbers whose quick numbers are equal (tests/web/pictures.test.mjs)
+  "alike.csv": Buffer.from("id,part\n1,x\n2,3BU97C06\n3,y"),
+  "alike2.csv": Buffer.from("id,part\n1,x\n2,HZ84R7N4\n3,y"),
+  "stock2.csv": list(many.filter((i) => i !== 40 && i !== 41).flatMap((i) => (i === 900 ? [900, 9001] : [i])), (i) => line(i, i % 1000 === 7 ? 2 : 1)),
+  "wide.csv": list(many.slice(0, 300), (i) => Array.from({ length: 400 }, (_, c) => (i ? String(i * c) : `Column ${c + 1}`))),
+  "empty.csv": Buffer.from("\n"),
+  "plate.stl": binary(plate(60, 40, 6, [20, 20], 9)),
+  "plate2.stl": binary([...plate(60, 40, 6, [24, 20], 9), ...block([48, 5, 6], [56, 13, 14])]),
+  "words.stl": text([["block", block([0, 0, 0], [20, 10, 5])], ["ball", ball([30, 5, 5], 5, 16)]]),
+  "parts.3mf": parts(),
+  "large.stl": binary(ball([0, 0, 0], 50, 300)),
+  "lamp.kicad_sch": kicad.sheet(), "lamp2.kicad_sch": kicad.sheet(kicad.placed(40, 60, 130, 0, "U9")),
+  "lamp.kicad_pcb": kicad.board(), "lamp2.kicad_pcb": kicad.board("", kicad.part(20, 20, 0) + kicad.part(40, 18, 90, "R2")),
+  "lamp.kicad_mod": kicad.footprint(), "lamp.kicad_sym": kicad.library(...Array.from({ length: 30 }, (_, i) => kicad.CHIP(`CHIP${10 + i}`))),
+  "cut.kicad_sch": kicad.sheet().subarray(0, 900),
+  "cut.stl": binary(plate(60, 40, 6, [20, 20], 9)).subarray(0, 5000),
+};
+const SCRIPT = `window.show = async (name, other) => {
+  const { preview, changed } = await import("/shared/preview/preview.js");
+  const { el } = await import("/kit/dom.js");
+  const bytes = (n) => async () => window.made[n];
+  const plain = () => el("pre", { text: "the text of " + name });
+  window.p = other ? changed({ id: name + other, name, old: bytes(name), now: bytes(other), text: true, plain }) : preview({ id: name, name, size: 1, text: !name.endsWith(".avif"), link: (at) => "#blob/" + at, bytes: bytes(name), plain });
+  document.body.replaceChildren(window.p);
+};`;
+const failed = [];
+const hold = (ok, what) => { if (!ok) { failed.push(what); console.error(`NOT SO: ${what}`); } };
+const site = await serve(web), b = await browser(chromium);
+if (pictures) await mkdir(pictures, { recursive: true });
+
+async function open(at, more = "") {
+  const p = await page(b, { ...at, script: SCRIPT + more });
+  await p.open(site.url);
+  // as the app gives them: base64
+  await p.run("window.made = {}");
+  for (const [name, bytes] of Object.entries(made)) await p.run(`window.made[${JSON.stringify(name)}] = ${JSON.stringify(bytes.toString("base64"))}, 0`);
+  p.show = async (...names) => { await p.run(`window.show(${names.map((n) => JSON.stringify(n)).join()})`); await p.until("['done', 'plain'].includes(window.p.dataset.state)", names.join()); await p.rest(); };
+  p.keep = async (name) => { await p.until("p.view?.still ?? true", "the whole is drawn"); const s = await p.shot(); if (pictures) await writeFile(join(pictures, `${name}.png`), s); return pixels(s); };
+  return p;
+}
+// how much of the picture is of this kind of colour
+const share = ({ step, out }, like) => { let n = 0; for (let i = 0; i < out.length; i += step) if (like(out[i], out[i + 1], out[i + 2])) n++; return (n * step) / out.length; };
+const BLUE = (r, g, bl) => bl > r + 60 && bl > g + 25, RED = (r, g) => r > g + 70, GREEN = (r, g) => g > r + 35, YELLOW = (r, g, bl) => r > 200 && g > 160 && bl < 90, GREY = (r, g, bl) => Math.abs(r - bl) < 25 && r > 120 && r < 225;
+
+for (const [width, height, coarse] of [[1100, 800, false], [390, 844, true]]) {
+  const at = `at ${width}x${height}`, p = await open({ width, height, coarse });
+  const tab = (t) => p.run(`[...document.querySelectorAll("c-preview [role=tab]")].find((b) => b.textContent === ${JSON.stringify(t)}).click()`);
+  await p.show("parts.3mf");
+  const first = await p.keep(`parts-${width}`);
+  hold(await p.run("p.dataset.state") === "done", `parts.3mf is drawn ${at}`);
+  hold(await p.run("p.querySelector('.size').textContent") === "60 × 40 × 20 mm", `its size ${at}`);
+  hold(share(first, BLUE) > 0.04 && share(first, RED) > 0.005, `the plate is blue and the knobs red ${at}`);
+  hold(await p.run("document.documentElement.scrollWidth <= innerWidth"), `nothing is wider than the window ${at}`);
+  // from below no knob is seen but through the hole
+  await p.run("p.view.from([0, 0, -1])");
+  await p.rest();
+  const below = await p.keep(`below-${width}`);
+  hold(share(below, RED) < share(first, RED) / 2 && share(below, BLUE) > 0.04, `from below the plate hides the knobs ${at}`);
+  await p.run("p.view.from([1, -1, 1])");
+  await p.rest();
+  const camera = await p.run("JSON.stringify(p.view.camera())");
+  await p.run("p.querySelector('canvas').focus()");
+  await p.key("ArrowLeft", 37);
+  hold(await p.run("JSON.stringify(p.view.camera())") !== camera, `the arrow keys turn it ${at}`);
+  await tab("Text");
+  hold(await p.run("p.querySelector('pre')?.textContent") === "the text of parts.3mf", `its text ${at}`);
+  await p.show("plate.stl", "plate2.stl");
+  hold(await p.run("p.querySelector('.size').textContent") === "60 × 40 × 6 mm → 60 × 40 × 14 mm", `both sizes ${at}`);
+  hold(share(await p.keep(`beside-${width}`), GREY) > 0.08, `both are drawn ${at}`);
+  await tab("Overlay");
+  await p.rest();
+  const over = await p.keep(`overlay-${width}`);
+  hold(share(over, GREEN) > 0.004 && share(over, RED) > 0.0005, `what came is green and what went red ${at}`);
+  await p.show("cut.stl");
+  hold(await p.run("p.innerText") === "This STL file ends before its last triangle.\nthe text of cut.stl", `a damaged file says so and shows its text ${at}: ${JSON.stringify(await p.run("p.innerText"))}`);
+  // pictures: seen through where they are clear, both ways of looking at a change
+  await p.show("board.png");
+  hold(await p.run("p.querySelector('.size').textContent") === "300 × 200", `a picture's size ${at}`);
+  const alone = await p.keep(`picture-${width}`);
+  hold(share(alone, GREEN) > 0.02 && share(alone, RED) > 0.005, `the picture is drawn ${at}`);
+  await p.show("board.png", "board2.png");
+  hold(share(await p.keep(`pictures-${width}`), RED) > 0.008, `both pictures are drawn ${at}`);
+  await tab("Swipe");
+  await p.rest();
+  const half = share(await p.keep(`swipe-${width}`), YELLOW);
+  await p.run("p.querySelector('.swipe').focus()");
+  await p.key("Home", 36);
+  await p.run("document.activeElement.blur()"); // the mark of the focus is yellow too
+  await p.rest();
+  hold(half > 0.002 && share(await p.keep(`swiped-${width}`), YELLOW) > 0.002, `the picture after is right of the divider ${at}`);
+  await p.run("p.querySelector('.swipe').focus()");
+  await p.key("End", 35);
+  await p.run("document.activeElement.blur()"); // the mark of the focus is yellow too
+  await p.rest();
+  hold(share(await p.keep(`swiped-back-${width}`), YELLOW) < 0.0005, `and the one before left of it ${at}`);
+  await tab("Overlay");
+  await p.rest();
+  await p.keep(`faded-${width}`);
+  await p.show("flower.svg", "flower2.svg");
+  await p.keep(`drawings-${width}`);
+  await p.show("flower.svg");
+  await p.run("p.view.closer(6, p.clientWidth / 2, 150)");
+  await p.rest();
+  await p.keep(`drawing-${width}`);
+  await p.show("script.svg");
+  hold(share(await p.keep(`script-${width}`), RED) > 0.05 && await p.run("window.ran === undefined && !p.querySelector('svg, script, image') && !performance.getEntriesByType('resource').some((r) => r.name.includes('fetched'))"), `an SVG runs and fetches nothing ${at}`);
+  for (const [name, why] of [["bomb.svg", "This drawing is too complex to be shown here."], ["page.svg", "This drawing holds parts that can't be shown safely."], ["bomb.png", "This picture is too large to be shown here."], ["cut.png", "This picture is damaged, or can't be shown safely."], ["empty.csv", "This table is empty."]]) {
+    await p.show(name);
+    hold(await p.run("p.innerText") === `${why}\nthe text of ${name}`, `${name} says why and shows its text ${at}: ${JSON.stringify(await p.run("p.innerText"))}`);
+  }
+  // none that can be checked first: no picture, and the file itself to keep
+  await p.show("photo.avif");
+  hold(await p.run("p.innerText.replace(/\\s+/g, ' ').trim()") === "This kind of picture can't be shown here. Download", `an AVIF is not shown ${at}: ${JSON.stringify(await p.run("p.innerText"))}`);
+  await p.keep(`avif-${width}`);
+  await p.run(`window.saved = null, window.realUrl = URL.createObjectURL, URL.createObjectURL = (b) => { URL.createObjectURL = realUrl; window.blob = b; return URL.createObjectURL(b); }, HTMLAnchorElement.prototype.click = function () { delete HTMLAnchorElement.prototype.click; blob.text().then((t) => { saved = this.download + ": " + t; }); }, (p.querySelector("c-button button") ?? p.querySelector("c-button")).click()`);
+  await p.until("saved", "the file is handed over to be saved");
+  hold(await p.run("saved") === "photo.avif: not looked at", `it can be saved ${at}: ${await p.run("saved")}`);
+  // tables
+  const rows = () => p.run("JSON.stringify([...p.querySelectorAll('.r:not(.top)')].map((r) => [r.className, ...[...r.children].map((c) => c.textContent)].join('|')))").then(JSON.parse);
+  const filled = (what) => p.until("p.querySelectorAll('.r:not(.top)').length && [...p.querySelectorAll('.r')].every((r) => r.children.length)", what);
+  await p.show("stock.csv");
+  await filled("the table's cells");
+  await p.keep(`table-${width}`);
+  hold(await p.run("p.querySelector('.size').textContent") === "5,000 rows, 5 columns", `a table's size ${at}`);
+  hold((await rows())[1].startsWith('r|2|2|Nut 1/4" hex|74|0.26'), `a table's cells ${at}: ${(await rows())[1]}`);
+  await p.run("p.querySelector('.pv-table').scrollTop = 1e9");
+  await p.rest();
+  await filled("the last rows");
+  hold((await rows()).at(-1).startsWith("r|5000|5000|"), `its last row ${at}: ${(await rows()).at(-1)}`);
+  hold(await p.run("p.querySelectorAll('.c').length") < 1300, `only the cells in view are on the page ${at}`);
+  await p.show("wide.csv");
+  await p.run("p.querySelector('.pv-table').scrollLeft = 1e9");
+  await p.rest();
+  await filled("the last columns");
+  hold((await rows())[1].endsWith("|798"), `its last column ${at}: ${(await rows())[1].slice(-40)}`);
+  await p.show("alike.csv", "alike2.csv");
+  await filled("the one change");
+  hold(await p.run("p.querySelector('.size').textContent") === "1 row changed" && (await rows()).some((r) => r.includes("3BU97C06") && r.includes("HZ84R7N4")), `a changed part number is seen ${at}: ${(await rows()).join("  ")}`);
+  await p.show("stock.csv", "stock2.csv");
+  await filled("the changes");
+  await p.keep(`changes-${width}`);
+  hold(await p.run("p.querySelector('.size').textContent") === "5 rows changed, 1 added, 2 removed", `what changed ${at}: ${await p.run("p.querySelector('.size').textContent")}`);
+  const changes = await rows();
+  // a phone has no room for the price without a move to the side
+  hold((coarse || changes.some((r) => /^r\|7\|.*\|0\.911\.82/.test(r))) && changes.some((r) => r.startsWith("r gone|40|")), `by cell ${at}: ${changes.slice(0, 14).join("  ")}`);
+  hold(await p.run("[...p.querySelectorAll('.num')].every((c) => c.scrollWidth <= c.clientWidth)"), `a number is seen whole ${at}: ${await p.run("[...p.querySelectorAll('.num')].filter((c) => c.scrollWidth > c.clientWidth).slice(0, 6).map((c) => [c.textContent, c.scrollWidth, c.clientWidth].join(' ')).join('; ')")}`);
+  hold(await p.run("[...p.querySelectorAll('.is')].every((c) => c.scrollWidth <= c.clientWidth)"), `a changed cell is seen whole ${at}`);
+  await tab("All rows");
+  await p.rest();
+  await filled("all rows");
+  hold((await rows())[0].startsWith("r|1|1|"), `all rows ${at}`);
+  hold(await p.run("document.documentElement.scrollWidth <= innerWidth"), `no table is wider than the window ${at}`);
+  // code
+  await p.show("clamp.fg");
+  await p.keep(`code-${width}`);
+  hold(await p.run("p.querySelector('.size').textContent") === "Assembly, 5 parameters", `what a .fg file is ${at}: ${await p.run("p.querySelector('.size').textContent")}`);
+  hold(await p.run("[...p.querySelectorAll('.line')].map((l) => l.lastChild.textContent).join('\\n')") === part.trimEnd(), `its text is whole ${at}`);
+  hold(await p.run("[...p.querySelectorAll('.code a')].map((a) => a.getAttribute('href')).join()") === "#blob/parts/arm.fg", `a file it names is a link, one outside is none ${at}`);
+  hold(await p.run("!p.querySelector('img') && window.ran === undefined"), `its markup is text ${at}`);
+  await p.show("long.fg");
+  await p.until("p.querySelectorAll('.line').length === 6400", "every line");
+  await p.run("[...p.querySelectorAll('.pv-params button')].at(-1).click()");
+  await p.rest();
+  hold(await p.run("(() => { const r = p.querySelector('.line.at').getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; })()"), `a parameter goes to its line ${at}`);
+  hold(await p.run("document.documentElement.scrollWidth <= innerWidth"), `no line is wider than the window ${at}`);
+  // KiCad's
+  const copper = (r, g, bl) => r > 150 && g < 90 && bl < 90, wire = (r, g, bl) => g > r + 60 && g > bl + 60, paper = (r, g, bl) => r > 235 && g > 235 && bl > 225, body = (r, g, bl) => r > 240 && g > 240 && bl > 170 && bl < 215;
+  await p.show("lamp.kicad_sch");
+  const sheet = await p.keep(`schematic-${width}`);
+  hold(share(sheet, paper) > 0.2 && share(sheet, body) > 0.002 && share(sheet, wire) > 0.00005, `a schematic is drawn ${at}: ${[paper, body, wire].map((c) => share(sheet, c))}`);
+  if (coarse) await p.run("p.querySelector('c-iconbutton[label=Sheets] button, c-iconbutton:last-child button').click()");
+  hold(await p.run("[...p.querySelectorAll('.pv-list a')].map((a) => a.textContent + a.getAttribute('href')).join()") === "power#blob/sub/power.kicad_sch", `its sheets are links ${at}: ${await p.run("p.querySelector('.pv-list').innerHTML")}`);
+  // closer, the letters are drawn sharp and not only stretched
+  await p.run("p.view.to([85, 80, 120, 115], 0)");
+  const near = await p.keep(`schematic-near-${width}`);
+  hold(share(near, body) > 0.05, `closer by ${at}`);
+  await p.show("lamp.kicad_pcb");
+  hold(await p.run("p.querySelector('.size').textContent") === "40 × 30 mm", `a board's size ${at}: ${await p.run("p.querySelector('.size').textContent")}`);
+  hold(share(await p.keep(`board-${width}`), copper) > 0.001, `a board is drawn ${at}`);
+  if (coarse) await p.run("p.querySelector('c-iconbutton:last-child button').click()");
+  await p.run("[...p.querySelectorAll('.pv-list button')].find((x) => x.textContent === 'F.Cu').click()");
+  await p.until("p.view.still", "the layer gone");
+  hold(share(await p.keep(`board-without-${width}`), copper) < 0.0003, `a layer is hidden ${at}`);
+  await p.show("lamp.kicad_mod");
+  await p.keep(`footprint-${width}`);
+  await p.show("lamp.kicad_sym");
+  hold(await p.run("p.querySelector('.size').textContent") === "30 symbols" && await p.run("p.querySelectorAll('.pv-list button').length") === 30, `a library's symbols ${at}`);
+  hold(share(await p.keep(`symbols-${width}`), body) > 0.02, `a library opens at its first symbol ${at}`);
+  for (const kind of ["sch", "pcb"]) {
+    await p.show(`lamp.kicad_${kind}`, `lamp2.kicad_${kind}`);
+    await p.keep(`${kind}-beside-${width}`);
+    await tab("Overlay");
+    await p.rest();
+    const o = await p.keep(`${kind}-over-${width}`);
+    hold(share(o, GREEN) > 0.0003 && (kind === "sch" || share(o, RED) > 0.0003), `what came and went of a ${kind} ${at}`);
+  }
+  await p.show("cut.kicad_sch");
+  hold(await p.run("p.dataset.state === 'plain' && p.innerText.endsWith('the text of cut.kicad_sch')"), `a damaged one gives way ${at}`);
+  hold(await p.run("document.documentElement.scrollWidth <= innerWidth"), `no drawing is wider than the window ${at}`);
+  // lost, and back
+  await p.show("large.stl");
+  await p.run("window.lost = p.view.lose(), lost.loseContext()");
+  await new Promise((r) => setTimeout(r, 200));
+  await p.run("lost.restoreContext()");
+  await p.rest();
+  hold(share(await p.keep(`back-${width}`), GREY) > 0.05, `a picture lost and given back is drawn again ${at}`);
+  await p.run("lost.loseContext()");
+  await p.until("p.dataset.state === 'plain'", `a picture lost for good leaves the text ${at}`);
+  await p.close();
+}
+{
+  // What is held of a file, by its reader, its picture and its element: none
+  // of it is there after a lock, nor after the file is left
+  const p = await open({ width: 1000, height: 700 }, `window.readers = new Set(); window.pictures = new Set(); window.addresses = new Set(); window.bitmaps = [];
+    { const real = Worker.prototype, on = Object.getOwnPropertyDescriptor(real, "onmessage"); Object.defineProperty(real, "onmessage", { set(f) { on.set.call(this, (m) => { for (const one of [m.data?.old, m.data?.now]) for (const b of [one?.whole, one?.small]) if (b) bitmaps.push(b); if (m.data?.picture) bitmaps.push(m.data.picture); return f(m); }); } }); }
+    { const real = Worker; window.Worker = class extends real { constructor(...a) { super(...a); readers.add(this); } terminate() { readers.delete(this); super.terminate(); } }; }
+    { const made = URL.createObjectURL, gone = URL.revokeObjectURL; URL.createObjectURL = (b) => { const u = made.call(URL, b); addresses.add(u); return u; }; URL.revokeObjectURL = (u) => { addresses.delete(u); gone.call(URL, u); }; }
+    HTMLCanvasElement.prototype.getContext = ((real) => function (kind, ...a) { const c = real.call(this, kind, ...a); if (c && kind.startsWith("webgl")) pictures.add(c); return c; })(HTMLCanvasElement.prototype.getContext);`);
+  const held = () => p.run("JSON.stringify([readers.size, [...pictures].filter((c) => !c.isContextLost()).length, addresses.size, bitmaps.filter((x) => x.width).length, p.childNodes.length, p.of ?? null, p.view ?? null, p.leave ?? null].map((v) => (v === null ? 0 : typeof v === 'number' ? v : 1)))");
+  const NONE = "[0,0,0,0,0,0,0,0]", lock = "window.dispatchEvent(new CustomEvent('commonty-locked'))";
+  for (const names of [["parts.3mf"], ["plate.stl", "plate2.stl"], ["board.png", "board2.png"], ["flower.svg"], ["stock.csv"], ["stock.csv", "stock2.csv"], ["clamp.fg"], ["lamp.kicad_sch"], ["lamp.kicad_pcb", "lamp2.kicad_pcb"]]) {
+    await p.show(...names);
+    hold(await held() !== NONE, `${names} is held while it is shown`);
+    await p.run(lock);
+    hold(await held() === NONE, `nothing of ${names} is held after a lock: ${await held()}`);
+    await p.show(...names);
+    hold(await p.run("p.dataset.state") === "done", `${names} opens again after an unlock`);
+    await p.run("p.remove()");
+    await p.until("p.over", `${names} is let go of once it is left`);
+    hold(await held() === NONE, `nothing of ${names} is held once it is left: ${await held()}`);
+  }
+  // locked while it is read
+  await p.run('window.show("large.stl").then(() => 0)');
+  await p.until("readers.size", "a file is being read");
+  await p.run(lock);
+  hold(await held() === NONE, `nothing is held of a file locked while it is read: ${await held()}`);
+  await new Promise((r) => setTimeout(r, 500));
+  hold(await held() === NONE, `nor does any of it come after the lock: ${await held()}`);
+  await p.close();
+}
+{
+  // made anew, an SVG looks as the file does: both drawn by the browser
+  const p = await open({ width: 1000, height: 700 });
+  for (const name of ["rich.svg", "flower.svg", "long.svg"]) {
+    const off = await p.run(`(async () => {
+      const { svg, address } = await import("/shared/preview/read/svg.js"), file = made[${JSON.stringify(name)}], b = Uint8Array.from(atob(file), (c) => c.charCodeAt(0)), { w, h, slices } = svg(b), k = 4;
+      const drawn = async (list) => { const c = Object.assign(document.createElement("canvas"), { width: w * k, height: h * k }), q = c.getContext("2d"); for (const src of list) { const i = new Image(); i.src = src; await i.decode(); q.drawImage(i, 0, 0, w * k, h * k); } return q.getImageData(0, 0, w * k, h * k).data; };
+      const text = new TextDecoder().decode(b).replace("<svg ", '<svg width="' + w + '" height="' + h + '" '), a = await drawn([address(text)]), z = await drawn(slices.map(address));
+      let off = 0, ink = 0; for (let i = 0; i < a.length; i += 4) { if (a[i + 3]) ink++; if (Math.max(...[0, 1, 2, 3].map((c) => Math.abs(a[i + c] - z[i + c]))) > 24) off++; }
+      return JSON.stringify({ slices: slices.length, ink: ink / (a.length / 4), off: off / (a.length / 4) });
+    })()`).then(JSON.parse);
+    hold(off.ink > 0.1 && off.off < 0.001 && (name !== "long.svg" || off.slices > 3), `${name} is drawn as the file is: ${JSON.stringify(off)}`);
+  }
+  await p.show("rich.svg");
+  await p.keep("rich");
+  await p.close();
+}
+{
+  // one that takes for ever is stopped, and its text shown
+  const p = await open({ width: 1000, height: 700 }, "CanvasRenderingContext2D.prototype.getImageData = ((real) => function (...a) { const t = performance.now(); while (performance.now() - t < 1500); return real.apply(this, a); })(CanvasRenderingContext2D.prototype.getImageData);");
+  await p.show("long.svg");
+  hold(await p.run("p.innerText") === "This drawing takes too long to be shown here.\nthe text of long.svg", `a drawing that takes too long gives way: ${JSON.stringify(await p.run("p.innerText"))}`);
+  await p.close();
+}
+{
+  // a worker that lives on after the picture has a time to answer in as well
+  const p = await open({ width: 1000, height: 700 }, `window.mute = false; window.due = new Set();
+    { const real = window.setTimeout, end = window.clearTimeout; window.setTimeout = (f, ms, ...a) => { const n = real(() => { due.delete(n); f(...a); }, mute && ms === 20000 ? 300 : ms); if (ms === 20000) due.add(n); return n; }; window.clearTimeout = (n) => { due.delete(n); end(n); }; }
+    window.readers = new Set();
+    { const real = Worker; window.Worker = class extends real { constructor(...a) { super(...a); readers.add(this); } postMessage(...a) { if (!mute) super.postMessage(...a); } terminate() { readers.delete(this); super.terminate(); } }; }`);
+  await p.show("stock.csv");
+  await p.until("p.querySelectorAll('.r:not(.top) .c').length", "the first cells");
+  await p.until("due.size === 0", "each answer ends its wait");
+  hold(await p.run("p.dataset.state === 'done' && readers.size === 1"), "a table that answers stays, and so does its reader");
+  await p.run("mute = true, p.querySelector('.pv-table').scrollTop = 90000");
+  await p.until("p.dataset.state === 'plain'", "a table that answers no more gives way");
+  hold(await p.run("p.innerText") === "This table takes too long to be shown.\nthe text of stock.csv" && await p.run("readers.size") === 0, `it says so, and its reader is ended: ${JSON.stringify(await p.run("p.innerText"))}`);
+  await p.run("mute = false, 0");
+  await p.show("lamp.kicad_pcb");
+  await p.until("p.view.still", "the board is drawn");
+  await p.until("due.size === 0", "each picture ends its wait");
+  hold(await p.run("p.dataset.state === 'done' && readers.size === 1"), "a drawing that answers stays, and so does its reader");
+  await p.run("mute = true, p.view.closer(9, 200, 200)");
+  await p.until("p.dataset.state === 'plain'", "a drawing that answers no more gives way");
+  hold(await p.run("p.innerText") === "This file takes too long to draw.\nthe text of lamp.kicad_pcb" && await p.run("readers.size") === 0, `it says so, and its reader is ended: ${JSON.stringify(await p.run("p.innerText"))}`);
+  await p.close();
+}
+{
+  // a reader's answer that comes once the text stands in its place
+  const p = await open({ width: 1000, height: 700 }, `window.told = [];
+    { const real = Worker; window.Worker = class extends real { constructor(...a) { super(...a); this.addEventListener("message", ({ data }) => { if (data.is === "done") told.push([this, data]); }); } }; }`);
+  await p.show("plate.stl");
+  await p.run("p.view.lose().loseContext()");
+  await p.until("p.dataset.state === 'plain'", "the text stands in the picture's place");
+  const shown = await p.run("p.innerHTML");
+  await p.run("told[0][0].dispatchEvent(new MessageEvent('message', { data: told[0][1] })), told[0][0].dispatchEvent(new ErrorEvent('error', { message: 'late' }))");
+  await p.rest();
+  hold(shown.includes("the text of plate.stl") && await p.run("p.innerHTML") === shown && await p.run("p.dataset.state") === "plain", "a late answer draws nothing over the text");
+  // an ending that is a word of the language is no kind of file
+  hold(await p.run(`import("/shared/preview/preview.js").then(({ preview, changed }) => ["a.constructor", "a.__proto__", "a.toString", "stl", "a.stl.txt"].every((name) => [preview, changed].every((f) => f({ id: name, name, bytes: 1, now: 1, plain: () => null }) === null)))`), "a file of no known kind has no viewer");
+  await p.close();
+}
+{
+  const p = await open({ width: 1000, height: 700 }, "HTMLCanvasElement.prototype.getContext = ((real) => function (kind, ...a) { return kind.startsWith('webgl') ? null : real.call(this, kind, ...a); })(HTMLCanvasElement.prototype.getContext);");
+  await p.show("plate.stl");
+  hold(await p.run("p.innerText") === "This device can't draw 3D here.\nthe text of plate.stl", "without WebGL the text is shown");
+  await p.close();
+}
+await b.close();
+site.close();
+if (failed.length) { console.error(`${failed.length} of the viewers' checks failed`); process.exit(1); }
+console.log("the viewers draw, compare and give way to the text");
