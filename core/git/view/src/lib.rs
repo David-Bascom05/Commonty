@@ -238,6 +238,9 @@ pub struct About {
     pub commits: usize,
     /// older commits were left uncounted
     pub cut: bool,
+    /// the days with commits, oldest first: days since 1970 in UTC by the
+    /// author's clock, and how many. A merge counts for none, as above
+    pub days: Vec<(i64, usize)>,
 }
 
 /// A count of a history, kept to count on from: what `About` says of the
@@ -251,6 +254,7 @@ pub struct Counted {
     by: BTreeMap<String, (i64, String, usize)>,
     cut: bool,
     languages: Vec<(String, u64)>,
+    days: BTreeMap<i64, usize>,
 }
 
 impl Counted {
@@ -258,7 +262,7 @@ impl Counted {
         let mut contributors: Vec<Contributor> = self.by.values().map(|(last, name, commits)| Contributor { name: name.clone(), commits: *commits, last: *last }).collect();
         contributors.sort_by(|a, b| b.commits.cmp(&a.commits).then(b.last.cmp(&a.last)).then(a.name.cmp(&b.name)));
         let languages = self.languages.iter().map(|(name, bytes)| Language { name: name.clone(), bytes: *bytes }).collect();
-        About { languages, contributors, commits: self.seen.len(), cut: self.cut }
+        About { languages, contributors, commits: self.seen.len(), cut: self.cut, days: self.days.iter().map(|(d, n)| (*d, *n)).collect() }
     }
 }
 
@@ -912,6 +916,7 @@ impl Repo {
                     (at.0, at.1) = (author.time, author.name.trim().to_string());
                 }
                 at.2 += 1;
+                *c.days.entry(author.time.div_euclid(86_400)).or_default() += 1;
             }
             c.seen.insert(id.to_string());
             for p in parents {
