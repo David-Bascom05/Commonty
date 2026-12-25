@@ -486,7 +486,11 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
             let some = world().space.is_none() && things().as_array().is_some_and(|t| !t.is_empty());
             Ok(if some { json!(["my-backups"]) } else { json!([]) })
         }
-        "buckets" if args["action"]["do"] == "files" => Ok(json!([{ "name": "2025/notes.txt", "size": 120, "time": 1_766_000_000u64 }])),
+        // as many objects as a bucket of caches holds, for the search's budget
+        "buckets" if args["action"]["do"] == "files" => Ok((0..50_000u32)
+            .map(|i| json!({ "name": format!("many/{i:05}.bin"), "size": 1, "time": 1_766_000_000u64 }))
+            .chain([json!({ "name": "2025/notes.txt", "size": 120, "time": 1_766_000_000u64 })])
+            .collect()),
         "buckets" if args["action"]["do"] == "open" => Ok(json!({ "name": "2025/notes.txt", "size": 120, "text": "notes" })),
         "buckets" => Ok(json!({ "address": "http://127.0.0.1:41731", "buckets": ["my-backups"], "made": null, "public": {}, "not_sent": null,
             "waiting": [{ "id": 1, "key": "Backups", "what": "Delete files in my-backups for 10 minutes, the first being old/2025.tar" }], "keys": [{
@@ -1612,6 +1616,9 @@ fn desktop() -> Vec<Step> {
         // a bucket is a folder of Files: opened, and a file in it read
         s("FilesBucket", "__w.click('.viewer-bar .back-link'); setTimeout(() => __w.click('.files-page .pick', 'my-backups'), 500)", "=document.querySelector('.files-top h1')?.textContent === 'Files/my-backups' && [...document.querySelectorAll('.files-page .pick')].some((e) => e.textContent.trim() === '2025')"),
         s("FilesBucketFile", "__w.click('.files-page .pick', '2025'); setTimeout(() => __w.click('.files-page .pick', 'notes.txt'), 500)", "=document.querySelector('.viewer .page')?.textContent === 'notes' && document.querySelector('.viewer-bar .back-link')?.textContent === '2025'"),
+        s("FilesSearchBucket", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Files'), 300); setTimeout(() => __w.type('.files-top c-search input', 'notes'), 900)", "=[...document.querySelectorAll('.files-page .pick')].some((e) => e.textContent.trim() === 'my-backups/2025/notes.txt')"),
+        // a letter typed over 50,000 objects: the middle of five, drawn and laid out
+        s("FilesSearchMany", "{ const i = document.querySelector('.files-top c-search input'); const took = ['b', 'bi', 'bin', 'bi', 'b'].map((q) => { const t = performance.now(); i.value = q; i.dispatchEvent(new Event('input')); document.querySelector('.files-page c-table').offsetHeight; return performance.now() - t; }).sort((a, b) => a - b); i.dataset.ms = took[2]; console.log('a letter over 50,000 objects, ms: ' + took.join(' ')); }", "=Number(document.querySelector('.files-top c-search input').dataset.ms) < 50 && document.querySelector('.files-page c-table').items.length >= 50000"),
         s("Search", "__w.type('c-header .search input', 'lake'); document.querySelector('c-header .search input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))", ".results .hit"),
         s("GitHome", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Git'), 300)", "=document.querySelector('.git-home .main-col .empty') && document.querySelectorAll('.git-home .member-row').length === 3 && document.querySelector('c-header .search input').placeholder === 'Search code and repositories'"),
         s("GitNew", "__w.click('.git-home .head a.gbtn', 'New')", "#repo-name"),

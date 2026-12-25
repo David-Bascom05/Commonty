@@ -144,7 +144,7 @@ crate::buckets: #[derive(Debug, Deserialize)] pub enum Action :: Forget { name: 
 crate::buckets: #[derive(Debug, Deserialize)] pub enum Action :: Key { bucket: String, name: String, under: String, may: May, asks: bool }
 crate::buckets: #[derive(Debug, Deserialize)] pub enum Action :: List {}
 crate::buckets: #[derive(Debug, Deserialize)] pub enum Action :: Make { name: String }
-crate::buckets: #[derive(Debug, Deserialize)] pub enum Action :: Names {}
+crate::buckets: #[derive(Debug, Deserialize)] pub enum Action :: Names { every: bool}
 crate::buckets: #[derive(Debug, Deserialize)] pub enum Action :: Open { name: String, file: String }
 crate::buckets: #[derive(Debug, Deserialize)] pub enum Action :: Publish { name: String, host: String, listing: bool }
 crate::buckets: #[derive(Debug, Deserialize)] pub enum Action :: Replace { id: String }

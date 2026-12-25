@@ -219,7 +219,9 @@ Built:
   to other devices yet, and a locked app forgets them.
 - Screens: Files, Buckets (make, remove, keys) and Settings, Programs. Files
   lists each bucket made on this device as a folder, marked, and opens its
-  objects; no folder becomes a bucket yet, and search does not look in them.
+  objects; no folder becomes a bucket yet. Search, in Files and across the app,
+  looks at object names in them: the first 200 matches are drawn, the rest
+  counted.
 - Tried in the running app on a virtual screen against a users service and
   three boxes on one machine: a bucket, a key that asks, the AWS CLI and
   rclone, a delete allowed, a lock during an upload (every upload that was
