@@ -283,10 +283,9 @@ pub fn hold_client(d: &Device) -> Held {
     let (let_go, gone) = std::sync::mpsc::channel::<()>();
     let d = d.clone();
     let t = std::thread::spawn(move || {
-        let held = d.with_client_lent(|_| {
+        let held = d.with_client_away(|_| {
             taken.send(()).unwrap();
             let _ = gone.recv();
-            Ok(())
         });
         held.unwrap();
     });
