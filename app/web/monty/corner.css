@@ -11,7 +11,7 @@
 :is(.home-page, .files-page, .games-page, .cp-page, .computers-page, .git-page, .mv-main, .addresses, .compose-form, .ph-info, .results, .flow, .licences),
 .settings > .page, .pages-screen .psearch,
 .ph-page:not(.ph-timeline, .ph-hidden-ask) .ph-main:not(.ph-main-map) { border-bottom: var(--corner-h) solid transparent; }
-:is(.items, .reader-in, .ph-scroll, .ph-edit-panel, .pw-view, .pw-set, .pj-main, .pages-screen .cpanel)::after,
+:is(.items, .reader-in, .ph-scroll, .ph-edit-panel, .pw-view, .pw-set, .pj-main, .pages-screen .cpanel, .doc-list, .doc-main)::after,
 .viewer .page::after { content: ""; display: block; flex: none; height: var(--corner-h); }
 
 /* Import, and Backup and Trash fill the window: too low for their cards, they
