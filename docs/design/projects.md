@@ -348,6 +348,10 @@ links         Git links, page links, attachments (Integrations)
   100 ms of the tap, from the device's copy; a board of 1,000 cards drawn in
   one frame on a laptop and four on a phone; a field change painted in the
   same frame, saved behind.
+- A project's page has its icon (one of the kit's, by name), its lead, its
+  members and a description. Each member is a field of their own, so two
+  people added at once both stay. Being a member gives no access: that is the
+  team's.
 
 ## People, roles and guests
 

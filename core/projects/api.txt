@@ -437,6 +437,7 @@ crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub
 crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Project :: pub icon: String
 crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Project :: pub id: String
 crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Project :: pub lead: Option<String>
+crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Project :: pub members: Vec<String>
 crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Project :: pub name: String
 crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Project :: pub order: String
 crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Project :: pub start: Option<Date>

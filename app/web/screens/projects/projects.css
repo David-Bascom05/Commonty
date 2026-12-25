@@ -191,6 +191,9 @@ c-tabs.pj-tabs { padding: 0 var(--s6); background: var(--paper); }
 .pj-cycle { grid-template-columns: 120px 220px 160px auto; }
 .pj-project-row:hover, .pj-cycle:hover { background: var(--bar); }
 .pj-project-row .name, .pj-cycle .name { font-weight: 600; color: var(--navy); }
+.pj-project-row .name { display: flex; align-items: center; gap: var(--s2); min-width: 0; } .pj-project-row .name > span:last-child { min-width: 0; overflow-wrap: anywhere; }
+.pj-icons { display: grid; grid-template-columns: repeat(auto-fill, minmax(44px, 1fr)); gap: var(--s2); }
+.pj-project-main, .pj-project-side { display: flex; flex-direction: column; gap: var(--s4); min-width: 0; } .pj-project-desc { box-sizing: border-box; width: 100%; min-height: 64px; } .pj-project-people { position: static; } .pj-member { display: inline-flex; align-items: center; gap: 6px; }
 .pj-cycle.now { background: var(--picked); }
 .pj-cycle.past { color: var(--ink-4); }
 .pj-cycle .dates, .pj-project-row .target, .pj-project-row .lead { color: var(--ink-4); font-size: 13px; }

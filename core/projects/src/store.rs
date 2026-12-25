@@ -1132,6 +1132,11 @@ impl Team {
                 name: self.text(Entity::Project, &id, "name"),
                 icon: self.text(Entity::Project, &id, "icon"),
                 lead: Some(self.text(Entity::Project, &id, "lead")).filter(|s| !s.is_empty()),
+                members: {
+                    let mut m: Vec<String> = self.fields(Entity::Project, &id).filter_map(|(f, r)| f.strip_prefix("member:").filter(|_| r.value.as_bool() == Some(true)).map(|a| a.to_string())).collect();
+                    m.sort();
+                    m
+                },
                 state: self.val(Entity::Project, &id, "state").and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default(),
                 start: self.val(Entity::Project, &id, "start").and_then(|v| v.as_str()).and_then(crate::date::Date::parse),
                 target: self.val(Entity::Project, &id, "target").and_then(|v| v.as_str()).and_then(crate::date::Date::parse),
