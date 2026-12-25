@@ -67,19 +67,24 @@ class Workflows(unittest.TestCase):
         checks = jobs((WORKFLOWS / "os.yml").read_text())["checks"]
         self.assertRegex(checks, r"VM_PLAN_NEEDS_NIX: 1\n +run: \|(\n.*)*?\.github/\$d")
 
-    def test_no_run_takes_store_paths_from_another_run(self):
-        """a path from an artifact is trusted as it comes: only the run's own build job may have made it"""
+    def test_only_the_vm_tests_take_what_another_run_built(self):
+        """the store any branch of ours writes: a release, a package or main's caches never read it"""
         for path in [*sorted(WORKFLOWS.glob("*.yml")), *sorted(GITHUB.glob("actions/*/action.yml"))]:
-            text = path.read_text()
-            if re.search(r"--import\b|vm-plan\.py|nix copy --from|substituters", text):
-                self.assertNotRegex(text, r"gh run download|\brun-id:|actions/artifacts|actions/runs/", path.name)
+            if path.name != "vm.yml":
+                self.assertNotRegex(path.read_text(), r"nix-store\.py|vm-plan\.py|ghcr\.io|--import\b|nix copy --from|substituters", path.name)
         vm = jobs((WORKFLOWS / "vm.yml").read_text())
-        self.assertNotRegex(vm["build"], r"actions: |GH_TOKEN|github\.token")
-        # a token that reads, for the step that fetches; the step that runs the test has none
-        fetch, run = vm["vm"].split("vm-plan.py fetch")
-        self.assertRegex(fetch, r"ARTIFACT: \$\{\{ needs\.build\.outputs\.artifact \}\}\n +GH_TOKEN: ")
-        self.assertEqual(vm["vm"].count("github.token"), 1)
-        self.assertNotRegex(run, r"GH_TOKEN|github\.token")
+        # a job that writes runs no test, and the test's job writes nothing
+        for writer in ("shared", "cache"):
+            self.assertNotIn("vm-plan.py run", vm[writer])
+        self.assertNotIn(": write", vm["vm"])
+        # which file is which path: from this run's jobs, or main's cache, which
+        # only main's own runs save
+        self.assertEqual(set(re.findall(r"\n +(?:restore-)?key(?:s)?: (.*)", vm["vm"] + vm["shared"])), {"nix-index-${{ github.run_id }}", "nix-index-"})
+        self.assertIn("github.ref == 'refs/heads/main'", vm["cache"].split("runs-on")[0])
+        self.assertNotIn("cache/save", vm["vm"] + vm["shared"])
+        # the step that runs the test has no token
+        test = vm["vm"].split("- name: The test")[1].split("- name:")[0]
+        self.assertNotRegex(test, r"GH_TOKEN|github\.token")
 
     def test_no_job_may_fail_unseen(self):
         for path in sorted(WORKFLOWS.glob("*.yml")):
@@ -90,8 +95,8 @@ class Workflows(unittest.TestCase):
     def test_a_change_s_own_code_meets_no_token_that_writes(self):
         writers = {(p.name, name) for p in WORKFLOWS.glob("*.yml") if p.name != "release.yml"
                    for name, job in jobs(p.read_text()).items() if re.search(r": write\b", job)}
-        # each on main alone, or checking nothing out
-        self.assertEqual(writers, {("again.yml", "again"), ("app.yml", "caches"), ("queue-label.yml", "start"), ("queue.yml", "queue")})
+        # each on main alone, or checking nothing out, or writing what only the VM tests read
+        self.assertEqual(writers, {("vm.yml", "shared"), ("vm.yml", "cache"), ("again.yml", "again"), ("app.yml", "caches"), ("queue-label.yml", "start"), ("queue.yml", "queue")})
         self.assertNotIn("checkout", (WORKFLOWS / "again.yml").read_text())
         self.assertNotIn("GH_TOKEN", (GITHUB / "actions/vm-test/action.yml").read_text())
 
@@ -120,6 +125,10 @@ class Workflows(unittest.TestCase):
         for path in sorted(WORKFLOWS.glob("*.yml")):
             text = path.read_text()
             for match in re.finditer(r"\n( *)- (?:if: (.*)\n\1  )?uses: actions/cache/save@", text):
+                if path.name == "vm.yml":
+                    # the store's index, from a job that runs no test
+                    self.assertIn("github.ref == 'refs/heads/main'", match.group(2) or "")
+                    continue
                 self.assertIn("needs.changes.outputs.mode == 'cache'", match.group(2) or "", path.name)
             for match in re.finditer(r"          save: true\n          keep: (.*)\n", text):
                 self.assertIn(match.group(1), ("false", "${{ needs.changes.outputs.mode == 'cache' }}"), path.name)

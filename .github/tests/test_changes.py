@@ -54,8 +54,10 @@ class Asked(Case):
         self.assertEqual((app["mode"], app["android"]), ("test", "true"))
         for wf in ("os", "storage", "proofs"):
             self.assertEqual(set(self.plan(wf).values()), {"test", "true"}, wf)
-        asked = [t["check"] for t in json.loads(self.plan("vm")["vm"])]
-        self.assertEqual(sorted(asked), sorted(n for n in changes.tests() if not n.startswith("ci-vm-windows") and n != changes.IMAGE))
+        vm = self.plan("vm")
+        asked = [t["check"] for t in json.loads(vm["vm"])]
+        self.assertEqual(json.loads(vm["shared"]), list(changes.SHARED))
+        self.assertEqual(sorted(set(asked)), sorted(n for n in changes.tests() if not n.startswith("ci-vm-windows") and n != changes.IMAGE))
         self.assertEqual(asked[0], "storage-mixed")
 
     def test_the_full_image_is_tested_for_what_it_is_made_from_alone(self):
@@ -130,7 +132,22 @@ class Asked(Case):
         asked = json.loads(self.plan("vm", ["core/git/src/lib.rs"])["vm"])
         self.assertEqual([t["same"] for t in asked], [[BASE]] * len(asked))
         # not where how a test runs changed
-        self.assertEqual(json.loads(self.plan("vm", ["tests/prebuilt.sh"])["vm"])[0]["same"], [])
+        self.assertEqual(json.loads(self.plan("vm", [".github/nix-store.py"])["vm"])[0]["same"], [])
+
+    def test_a_test_in_parts_is_a_job_a_part(self):
+        text = open(os.path.join(changes.ROOT, "tests/updates/releases-switch.py")).read()
+        parts = re.findall(r'"([\w-]+)": ', text[text.index("run_parts({"):])
+        got = changes.jobs_of([{"check": "releases-switch", "same": []}, {"check": "git-vm", "same": [BASE]}], changes.tests())
+        self.assertEqual(got, [{"check": "releases-switch", "same": [], "part": p} for p in parts] + [{"check": "git-vm", "same": [BASE], "part": ""}])
+
+    def test_what_tests_share_is_built_first_for_more_than_one(self):
+        def shared(*files):
+            return json.loads(self.plan("vm", list(files))["shared"])
+        self.assertEqual(shared("core/mail/box/src/lib.rs"), [])
+        self.assertEqual(shared("core/storage/store/src/lib.rs"), ["whole", "storage-protected"])
+        self.assertEqual(shared("app/web/index.html"), [])
+        self.assertLessEqual({f for some in changes.SHARED.values() for f in some}, set(changes.tests().values()))
+        self.assertLessEqual(set(changes.SHARED), set(changes.tests()))
 
     def test_every_area_is_a_folder_of_tests(self):
         for path, areas in changes.AREAS.items():
@@ -227,8 +244,26 @@ class Passed(Case):
         bases = {t["check"]: t["same"] for t in json.loads(self.plan("vm", since=["docs/design/ci.md"], **kw)["vm"])}
         self.assertNotIn("git-vm", bases)
         self.assertIn("mail-vm", bases)
-        bases = {t["check"]: t["same"] for t in json.loads(self.plan("vm", since=["tests/prebuilt.sh"], **kw)["vm"])}
+        bases = {t["check"]: t["same"] for t in json.loads(self.plan("vm", since=[".github/nix-store.py"], **kw)["vm"])}
         self.assertEqual(bases["git-vm"], [])
+
+    def test_a_vm_test_left_out_for_its_machines_did_not_pass(self):
+        for ran, base in (("success", [THEN]), ("skipped", [])):
+            with mock.patch.object(changes.Run, "jobs", [{"name": "vm (git-vm)", "conclusion": "success", "steps": [{"name": "The test", "conclusion": ran}]}]):
+                bases = {t["check"]: t["same"] for t in json.loads(self.plan("vm", since=["core/git/src/lib.rs"], runs=[run(1)])["vm"])}
+            self.assertEqual(bases["git-vm"], base, ran)
+        with open(os.path.join(changes.ROOT, ".github/workflows/vm.yml")) as f:
+            self.assertIn("- name: The test\n        if: steps.make.outputs.run\n", f.read())
+
+    def test_a_part_that_failed_before_its_test_is_a_failure(self):
+        """red though another part is green: broken as it was built is no test left out"""
+        def job(part, ended, ran):
+            return {"name": f"vm (git-vm) ({part})", "conclusion": ended, "steps": [{"name": "The test", "conclusion": ran}]}
+        for ended, ran, said in (("failure", "skipped", False), ("timed_out", "skipped", False), ("cancelled", "skipped", None),
+                                 ("success", "skipped", None), ("success", "success", True)):
+            r = changes.Run(run(1), "vm")
+            r.jobs = [job("a", "success", "success"), job("b", ended, ran)]
+            self.assertIs(r.said("vm (git-vm)"), said, (ended, ran))
 
     def test_a_test_in_parts_passed_only_if_each_did(self):
         for last, base in (("success", [THEN]), ("failure", [])):

@@ -7,17 +7,14 @@ they fail without it instead of being left out.
 """
 
 import importlib.util
-import io
 import json
 import os
 import pathlib
-import re
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
-import zipfile
 from unittest import mock
 
 GITHUB = pathlib.Path(__file__).resolve().parent.parent
@@ -44,89 +41,49 @@ class Plan(unittest.TestCase):
                 with mock.patch.object(m, "sh", lambda *a: json.dumps(shown)):
                     self.assertIs(m.only_runs_its_driver("/nix/store/x.drv", DRIVER), ok, cmd)
 
-    def test_only_the_same_machines_are_left_out(self):
-        m = load()
-
+    def make(self, m, check, same, **env):
+        """What `make` built and whether the test is to run"""
         def evaluated(ref, check):
             if ref == "broken":
                 raise subprocess.CalledProcessError(1, "nix")
-            return {"test": "", "driver": f"{check} at {ref}" if check == "changed" else check, "parts": ["a", "b"] if check == "first" else []}
+            return {"test": "", "drv": "x.drv", "driver": f"{check} at {ref}" if check == "changed" else check, "container": False}
 
-        asked = [{"check": "kept", "same": ["old"]}, {"check": "changed", "same": ["old", "older"]}, {"check": "first", "same": []},
-                 {"check": "unread", "same": ["broken"]}, {"check": "kept too", "same": ["broken", "old"]}]
-        with tempfile.NamedTemporaryFile("r") as out, mock.patch.dict(os.environ, GITHUB_OUTPUT=out.name), \
+        made = []
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, RUNNER_TEMP=d, GITHUB_OUTPUT=f"{d}/out", **env), \
                 mock.patch.object(m, "flake", lambda root=None, sha="new": sha), mock.patch.object(m, "evaluated", evaluated), \
-                mock.patch.object(m.subprocess, "run"), mock.patch.object(m, "only_runs_its_driver", lambda *a: True):
-            self.assertEqual(list(m.chosen(asked)), ["changed", "first", "unread"])
-            self.assertEqual(json.loads(out.read().removeprefix("vm=")), [
-                {"check": c, "part": p} for c, p in (("changed", ""), ("first", "a"), ("first", "b"), ("unread", ""))])
-            with mock.patch.object(m, "only_runs_its_driver", lambda *a: False), self.assertRaises(SystemExit):
-                m.chosen(asked)
+                mock.patch.object(m.subprocess, "run"), mock.patch.object(m, "built", made.append):
+            m.make(check, same)
+            return made, os.path.exists(f"{d}/test.json"), os.path.exists(f"{d}/out") and pathlib.Path(d, "out").read_text()
 
-    def test_the_full_image_is_built_by_its_own_test_alone(self):
+    def test_only_the_same_machines_are_left_out(self):
         m = load()
-        alone, made, held = "ci-vm-ubuntu-full", [], ["\n"]
-        with tempfile.TemporaryDirectory() as d, mock.patch.object(m, "chosen", lambda _: {alone: {"drv": "x"}}), \
-                mock.patch.object(m, "make", made.append), mock.patch.object(m, "flake", lambda: "new"), \
-                mock.patch.object(m, "sh", lambda *a: held[0]), \
-                mock.patch.object(m, "evaluated", lambda *a: {"drv": "x", "driver": "/d", "container": False, "parts": []}), \
-                mock.patch.dict(os.environ, RUNNER_TEMP=d), mock.patch.object(m.os, "chdir"), mock.patch.object(m.os, "execvp") as ran:
-            m.build(f"{d}/vm", [])
-            self.assertEqual((made, os.listdir(f"{d}/vm")), ([], ["tests.json"]))
-            m.run(f"{d}/vm", alone)
-            held[0] = "github.com=x\n"
-            with self.assertRaises(SystemExit):
-                m.run(f"{d}/vm", alone)
-        ran.assert_called_once()
-        self.assertEqual([t["drv"] for t in made[0]], ["x"])
-        self.assertIn("/d/bin/nixos-test-driver", ran.call_args.args[1])
+        with mock.patch.object(m, "only_runs_its_driver", lambda *a: True):
+            for check, same in (("kept", ["old"]), ("kept", ["broken", "old"])):
+                self.assertEqual(self.make(m, check, same), ([], False, False), same)
+            for check, same in (("changed", ["old", "older"]), ("first", []), ("unread", ["broken"])):
+                self.assertEqual(self.make(m, check, same), (["x.drv"], True, "run=true\n"), check)
+        with mock.patch.object(m, "only_runs_its_driver", lambda *a: False), self.assertRaises(SystemExit):
+            self.make(m, "kept", ["old"])
 
-    def test_a_test_takes_its_part_whole_or_fails(self):
+    def test_the_store_is_asked_only_when_it_is_on_and_a_build_sees_no_token(self):
         m = load()
-        made = io.BytesIO()
-        with zipfile.ZipFile(made, "w") as z:
-            for name, data in (("0.zst", b"shared" * 999), ("1.zst", b"another test's"), ("2.zst", b"own" * 999),
-                               ("a.json", b'{"shares": [0, 2]}'), ("b.json", b'{"shares": [0, 1]}')):
-                z.writestr(name, data)
-        data = made.getvalue()
-        about = json.dumps({"workflow_run": {"id": 7}, "size_in_bytes": len(data)}).encode()
+        for on in ("", "ghcr.io"):
+            with mock.patch.dict(os.environ, STORE=on, GH_TOKEN="secret", INDEX="/index"), mock.patch.object(m.subprocess, "run") as ran, \
+                    mock.patch.object(m.subprocess, "Popen") as served, mock.patch.object(m, "answers", lambda _: True):
+                m.built("x.drv")
+            self.assertEqual(served.called, bool(on))
+            self.assertEqual("extra-substituters" in ran.call_args.args[0], bool(on))
+            self.assertIn("--fallback", ran.call_args.args[0])
+            self.assertNotIn("GH_TOKEN", ran.call_args.kwargs["env"])
+            self.assertEqual(served.return_value.kill.called, bool(on))
 
-        def take(where, part, run="7"):
-            with mock.patch.object(m.Artifact, "api", lambda *a: io.BytesIO(about)), mock.patch.object(m.Artifact, "part", part), \
-                    mock.patch.dict(os.environ, GITHUB_RUN_ID=run), mock.patch.object(m.time, "sleep"):
-                m.fetch(where, "a", "1")
-
-        tries = []
-
-        def ends_early(self, start, end):
-            tries.append(start)
-            if len(tries) == 2:
-                raise ConnectionResetError
-            return data[start:end][:5 if len(tries) == 1 else None]
-
-        with tempfile.TemporaryDirectory() as d:
-            take(d, ends_early)
-            self.assertEqual(sorted(os.listdir(d)), ["0.zst", "2.zst", "a.json"])
-            self.assertEqual(pathlib.Path(d, "2.zst").read_bytes(), b"own" * 999)
-        spoilt = data.replace(b"ownown", b"ownowm", 1)
-        for part, run, error in ((lambda self, start, end: b"", "7", SystemExit),
-                                 (lambda self, start, end: data[start:end], "8", SystemExit),
-                                 (lambda self, start, end: spoilt[start:end], "7", zipfile.BadZipFile)):
-            with tempfile.TemporaryDirectory() as d, self.assertRaises(error):
-                take(d, part, run)
-
-    def test_every_path_is_handed_on_once_after_what_it_refers_to(self):
+    def test_a_test_that_would_see_the_token_does_not_run(self):
         m = load()
-        # b and a's own paths refer to shared ones: those stand first
-        got = m.groups({"a": ["shared", "a1", "a2"], "b": ["shared", "b1"], "c": ["shared"]})
-        self.assertEqual(got, [(("a", "b", "c"), ["shared"]), (("a",), ["a1", "a2"]), (("b",), ["b1"])])
-
-    def test_a_path_nixpkgs_cache_has_is_not_handed_on(self):
-        m = load()
-        shown = {"/nix/store/x": {"signatures": ["cache.nixos.org-1:abc"]}, "/nix/store/y": {"signatures": []},
-                 "/nix/store/z": {"signatures": ["other-1:cache.nixos.org-1:"]}}
-        with mock.patch.object(m, "sh", lambda *a: json.dumps(shown)):
-            self.assertEqual(m.closure("x"), {"/nix/store/x": True, "/nix/store/y": False, "/nix/store/z": False})
+        with mock.patch.object(m, "sh", lambda *a: "github.com=x\n"), mock.patch.object(m.os, "execvp") as ran, self.assertRaises(SystemExit):
+            m.run()
+        with mock.patch.dict(os.environ, GH_TOKEN="x"), self.assertRaises(SystemExit):
+            m.run()
+        ran.assert_not_called()
 
     def test_its_folder_hides_no_module_of_pythons(self):
         # .github/queue.py beside it

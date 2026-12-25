@@ -1,21 +1,23 @@
 #!/usr/bin/env python3
-# What the VM tests' jobs built, kept for the next ones: a Nix binary cache in
-# GitHub's own container registry (docs/design/ci.md, VM tests). A store path
-# is a tag, named by the hash of all that went into it; the manifest carries
-# its narinfo, whose hash Nix holds the file to. Only a job of this repository
-# may write (packages: write; a fork's pull request is never given that), and
-# nothing that ships reads it.
-#   nix-store.py serve <port>   the cache as Nix asks for it, on localhost
-#   nix-store.py push           what this machine built, and what it took marked as in use
-#   nix-store.py clean          out with what no run used for two weeks, and what is over the cap
+# What the VM tests' jobs built, kept for the next ones (docs/design/ci.md,
+# The store). The files lie in GitHub's container registry, each named by its
+# own hash, so it does not matter who wrote one. Which file is which store
+# path is told by an index of narinfos alone, and that never comes from the
+# registry: it is the run's own artifact, or main's cache, which GitHub lets
+# no branch write. Nothing that ships reads any of it.
+#   nix-store.py serve <port> <index>   the cache as Nix asks for it, on localhost
+#   nix-store.py push <index> <kept>    keep what this machine built; <kept> is the index of it
+#   nix-store.py clean                  out with what no run used for two weeks, and what is over the cap
 # Tests: .github/tests/test_nix_store.py
 import base64
 import concurrent.futures
+import contextlib
 import hashlib
 import http.client
 import http.server
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -102,19 +104,28 @@ class Registry:
         code, _, body = self.ask("GET", f"manifests/{tag}", Accept=MANIFEST)
         return json.loads(body) if code == 200 else None
 
-    def name_(self, tag, narinfo, what, size):
+    def name_(self, tag, what, size):
+        """A file under a name and a date, without which GitHub would drop it"""
         text = json.dumps({
             "schemaVersion": 2, "mediaType": MANIFEST,
             "config": {"mediaType": "application/vnd.oci.empty.v1+json", "digest": digest(EMPTY), "size": len(EMPTY)},
             "layers": [{"mediaType": "application/zstd", "digest": what, "size": size}],
-            "annotations": {"narinfo": narinfo, "used": str(int(time.time()))},
+            "annotations": {"used": str(int(time.time()))},
         }).encode()
         code, _, body = self.ask("PUT", f"manifests/{tag}", text, Content_Type=MANIFEST)
         if code != 201:
             raise RuntimeError(f"not named: {code} {body[:200]!r}")
 
 
-def answers(registry):
+def told(index, name):
+    """The index's narinfo of a store path's hash"""
+    if re.fullmatch(r"[0-9a-z]{32}", name):
+        with contextlib.suppress(FileNotFoundError), open(f"{index}/{name}.narinfo") as f:
+            return f.read()
+    return None
+
+
+def answers(registry, index):
     class Answer(http.server.BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
 
@@ -136,8 +147,8 @@ def answers(registry):
                 return self.say(200, b"StoreDir: /nix/store\nWantMassQuery: 1\nPriority: 50\n")
             try:
                 if what.endswith(".narinfo"):
-                    found = registry.entry(what.removesuffix(".narinfo"))
-                    return self.say(200, found["annotations"]["narinfo"].encode()) if found else self.say(404)
+                    found = told(index, what.removesuffix(".narinfo"))
+                    return self.say(200, found.encode()) if found else self.say(404)
                 if what.startswith("nar/"):
                     code, headers, _ = registry.ask("GET", "blobs/sha256:" + what.removeprefix("nar/").removesuffix(".nar.zst"))
                     return self.say(302, Location=headers["Location"]) if code in (302, 307) else self.say(404)
@@ -175,22 +186,41 @@ def narinfo(path, info, file_hash, file_size):
             f"NarHash: {info['narHash']}\nNarSize: {info['narSize']}\nReferences: {names}\nDeriver: {os.path.basename(info['deriver'])}\n")
 
 
-def push(registry):
+def private(registry):
+    """Whether a stranger is refused, asked of an empty entry before anything else is kept"""
+    if not registry.entry("empty"):
+        registry.blob(digest(EMPTY), EMPTY, len(EMPTY))
+        registry.name_("empty", digest(EMPTY), len(EMPTY))
+    try:
+        return Registry(registry.name, "", registry.url).ask("GET", "manifests/empty", Accept=MANIFEST)[0] != 200
+    except urllib.error.HTTPError as e:
+        # no token for a stranger
+        return e.code in (401, 403)
+
+
+def push(registry, index, kept):
+    if not private(registry):
+        raise SystemExit("::error::the store's package is not private: nothing more is kept (docs/design/ci.md, The store)")
     got = json.loads(subprocess.run(["nix", "path-info", "--all", "--json"], check=True, stdout=subprocess.PIPE).stdout)
     # a path taken from here has no derivation on this machine
     built = ours(got if isinstance(got, dict) else {i["path"]: i for i in got})
     found = {p: i for p, i in built.items() if not os.path.exists(i["deriver"])}
     found |= asked_for({p: i for p, i in built.items() if p not in found})
-    registry.blob(digest(EMPTY), EMPTY, len(EMPTY))
     done, bytes_ = [], []
+    os.makedirs(kept, exist_ok=True)
+
+    def keep(name, text):
+        with open(f"{kept}/{name}.narinfo", "w") as f:
+            f.write(text)
 
     def one(path):
-        tag = os.path.basename(path)[:32]
-        if old := registry.entry(tag):
+        name = os.path.basename(path)[:32]
+        text = told(index, name)
+        # its file may have been cleaned away since
+        if text and (old := registry.entry(sha := re.search(r"(?m)^FileHash: sha256:(\w+)$", text)[1])):
             if time.time() - int(old["annotations"]["used"]) > WEEK:
-                layer = old["layers"][0]
-                registry.name_(tag, old["annotations"]["narinfo"], layer["digest"], layer["size"])
-            return
+                registry.name_(sha, f"sha256:{sha}", old["layers"][0]["size"])
+            return keep(name, text)
         with tempfile.NamedTemporaryFile(dir=os.environ.get("RUNNER_TEMP")) as f:
             dump = subprocess.Popen(["nix-store", "--dump", path], stdout=subprocess.PIPE)
             subprocess.run(["zstd", "-q", "-3", "-T0"], stdin=dump.stdout, stdout=f, check=True)
@@ -200,7 +230,8 @@ def push(registry):
                 sha = hashlib.file_digest(g, "sha256").hexdigest()
             size = os.path.getsize(f.name)
             registry.blob(f"sha256:{sha}", f.name, size)
-            registry.name_(tag, narinfo(path, found[path], sha, size), f"sha256:{sha}", size)
+            registry.name_(sha, f"sha256:{sha}", size)
+        keep(name, narinfo(path, found[path], sha, size))
         done.append(path)
         bytes_.append(size)
 
@@ -250,10 +281,10 @@ def clean(registry, api="https://api.github.com"):
 if __name__ == "__main__":
     here = Registry(f"{os.environ['GITHUB_REPOSITORY']}/nix", os.environ.get("GH_TOKEN", ""))
     if sys.argv[1] == "serve":
-        server = http.server.ThreadingHTTPServer(("127.0.0.1", int(sys.argv[2])), answers(here))
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", int(sys.argv[2])), answers(here, sys.argv[3]))
         server.daemon_threads = True
         server.serve_forever()
     elif sys.argv[1] == "push":
-        push(here)
+        push(here, *sys.argv[2:4])
     else:
         clean(here)

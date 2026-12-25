@@ -1246,16 +1246,28 @@ queue-label.yml   actions: write, no secret
 
 ## VM tests of this repository
 
-One job (`build`) evaluates and builds every test the run needs, and hands on
-what nixpkgs' cache does not have as the run's own artifact, each path once.
-Then one job a test (`vm (<name>)`), sixteen at a time, the longest first,
-takes its part of it, held against its checksums, and runs it, away from the
-network: it evaluates and builds nothing (`.github/vm-plan.py`). A test whose
-cases need nothing of each other lists them (`passthru.parts`): each is a job,
-`vm (<name>) (<part>)`, on a machine of its own, and the test passed only if
-every one did. The artifact needs no secret, no other run reads it,
-and it is gone after a day. All on GitHub's own runners. What they need of a runner, and the builds they use, is
-in [repository-ci.md](repository-ci.md), VM tests.
+A test is a job, `vm (<name>)`, sixteen at a time, the longest first: it
+evaluates its test, builds what is not there yet, and runs it away from the
+network (`.github/vm-plan.py`). Where the test's machines are the same as at a
+commit where it passed, it runs nothing. A test whose cases need nothing of
+each other lists them (`parts`): each is a job, `vm (<name>) (<part>)`, and
+the test passed only if every one did. What several tests share is built
+first, by one job for each kind of machine (`shared`; changes.py, SHARED).
+All on GitHub's own runners; what they need of one is in
+[repository-ci.md](repository-ci.md), VM tests.
+
+**The store.** What the `shared` jobs built is kept for the next run in
+GitHub's container registry, as the private package `commonty/nix`
+(`.github/nix-store.py`); it is free only for now, and GitHub tells a month
+ahead. `STORE` in vm.yml, emptied, turns it off, and the tests then build
+everything themselves; to delete it, delete the package on GitHub. What no run
+used for two weeks goes, and the longest unused beyond 30 GB.
+
+Any branch's run may write to the registry, so nothing there is believed: a
+file is asked for by its hash. Which file is which store path is told by an
+index, from this run's own jobs or from the cache main's runs saved, which
+GitHub lets no branch write. The jobs that write run no test, and a test's job
+only reads.
 
 ## Units and their promises
 
