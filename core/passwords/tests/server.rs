@@ -723,6 +723,11 @@ fn what_an_older_version_does_in_trash_never_makes_it_go_sooner() {
     trashed(store.as_ref(), 1, Some(100));
     opened_again(&api);
     days_pass(store.as_ref(), 31);
+    // out of Trash and in again on a device whose clock is 90 days behind
+    trashed(store.as_ref(), 1, Some(90));
+    opened_again(&api);
+    assert_eq!(there(&api), ["1"], "the note was of the time before");
+    days_pass(store.as_ref(), 31);
     // out of Trash and in again, 5 days ago
     trashed(store.as_ref(), 1, Some(5));
     opened_again(&api);
