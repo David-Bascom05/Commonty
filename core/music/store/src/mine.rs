@@ -253,7 +253,7 @@ impl Queue {
 }
 
 /// Settings, Music (`music/p/settings`), the same on every device.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Settings {
     /// the original plays on mobile data too (Quality)
     #[serde(default)]
@@ -273,9 +273,6 @@ pub struct Settings {
     pub changed: i64,
 }
 
-impl Default for Settings {
-    fn default() -> Settings { Settings { original_on_data: false, download_cap: None, cache_cap: None, lookups: false, history_paused: false, changed: 0 } }
-}
 
 impl Settings {
     pub fn merge(&self, other: &Settings) -> Settings { later(self, self.changed, other, other.changed) }
