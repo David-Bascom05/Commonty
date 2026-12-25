@@ -144,6 +144,7 @@ const TESTS = {
     must(!box.textContent.includes("Refuse what does"), "still a box to refuse");
     chosen.value = "not startsWith"; chosen.dispatchEvent(new Event("change", { bubbles: true }));
     await press("Save");
+    await press("Save", document.querySelector(".c-popup"));
     const rule = p.asked("rulesetSave")[0]?.[2].rules[0];
     must(JSON.stringify(rule) === '{"type":"message","op":"startsWith","negate":true,"text":"wip"}', JSON.stringify(rule));
   },
@@ -157,6 +158,42 @@ const TESTS = {
       const said = box.querySelector(".rule-edit .said")?.textContent;
       must(said?.includes(field), `does not name ${field}: ${said}`);
     }
+  },
+  async "removing or loosening a rule asks first"() {
+    const set = { name: "main", tags: false, enforcement: "active", include: ["~DEFAULT_BRANCH"], exclude: [], rules: [{ type: "deletion" }, { type: "nonFastForward" }], bypass: [] };
+    const off = () => { const i = [...box.querySelectorAll(".rule-edit select")].find((s) => [...s.options].some((o) => o.value === "disabled")); i.value = "disabled"; i.dispatchEvent(new Event("change", { bubbles: true })); };
+    const without = async () => { box.querySelector('[label="Remove: Refuse deleting"] button, [aria-label="Remove: Refuse deleting"]').click(); await settle(); };
+    for (const [loosen, word] of [[without, "removed: Refuse deleting"], [off, "no longer enforced"],
+      [() => tick("The default branch", false), "covers less"], [() => press("Add who may bypass"), "may bypass"]]) {
+      const p = await rules([set]);
+      await press("Edit");
+      await loosen();
+      await press("Save");
+      const asked = document.querySelector(".c-popup");
+      must(p.asked("rulesetSave").length === 0 && asked?.textContent.includes(word), `${word}: ${asked?.textContent ?? "saved without asking"}`);
+      await press("Cancel", asked);
+      must(p.asked("rulesetSave").length === 0, `${word}: saved after Cancel`);
+      await press("Save");
+      await press("Save", document.querySelector(".c-popup"));
+      must(p.asked("rulesetSave").length === 1, `${word}: not saved after yes`);
+    }
+    // only adding refuses more: nothing to ask
+    const p = await rules([set]);
+    await press("Edit");
+    type_("Names that match", "release/*");
+    await press("Save");
+    must(!document.querySelector(".c-popup") && p.asked("rulesetSave").length === 1, "asked about a stricter rule");
+    // the whole set
+    const d = await rules([set]);
+    await press("Edit");
+    await press("Delete");
+    const asked = document.querySelector(".c-popup");
+    must(d.asked("rulesetDelete").length === 0 && asked?.textContent.includes("allowed again"), "deleted without asking");
+    await press("Cancel", asked);
+    must(d.asked("rulesetDelete").length === 0, "deleted after Cancel");
+    await press("Delete");
+    await press("Delete", document.querySelector(".c-popup"));
+    must(d.asked("rulesetDelete").length === 1, "not deleted after yes");
   },
   async "leaving an edited set asks first"() {
     const set = { name: "main", tags: false, enforcement: "active", include: ["~ALL"], exclude: [], rules: [], bypass: [] };

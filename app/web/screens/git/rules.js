@@ -169,6 +169,25 @@ function cover(title, values, tags) {
   } };
 }
 
+// what a saved set would let through that the one read refused. Only adding
+// (a name covered, a rule) loosens nothing; a changed rule is taken as looser
+export function loosened(was, now) {
+  const strength = (e) => ["disabled", "evaluate", "active"].indexOf(e);
+  const why = [];
+  if (strength(now.enforcement) < strength(was.enforcement)) why.push("it is no longer enforced");
+  if (now.tags !== was.tags || (!now.include.includes(ALL) && was.include.some((n) => !now.include.includes(n)))) why.push("it covers less");
+  if (now.exclude.some((n) => !was.exclude.includes(n))) why.push("more is left out");
+  const left = [...now.rules];
+  const gone = was.rules.filter((r) => {
+    const i = left.findIndex((x) => same(x, r));
+    if (i >= 0) left.splice(i, 1);
+    return i < 0;
+  });
+  for (const r of gone) why.push(`${left.some((x) => x.type === r.type) ? "changed" : "removed"}: ${RULES[r.type]?.[0] ?? r.type}`);
+  if ((now.bypass ?? []).some((b) => !(was.bypass ?? []).some((a) => same(a, b)))) why.push("more may bypass it");
+  return why;
+}
+
 const NEW = { name: "", tags: false, enforcement: "active", include: ["~DEFAULT_BRANCH"], exclude: [], rules: [], bypass: [] };
 const WAYS = [["active", "Enforced"], ["evaluate", "Reported only"], ["disabled", "Off"]];
 
@@ -215,9 +234,14 @@ function editor(host, repo, set, taken, done) {
     try { next = read(); } catch (err) { said.textContent = err.message; return; }
     if (!next.name) { said.textContent = "Give it a name"; return; }
     if (fresh && taken.includes(next.name)) { said.textContent = `There is already a rule called ${next.name}`; return; }
-    go.disabled = true;
-    said.textContent = "";
-    host.data.rulesetSave(repo, next).then(() => { form.unsaved = null; done("Saved"); }).catch((err) => { says(said, err); go.disabled = false; });
+    const send = async () => {
+      go.disabled = true;
+      said.textContent = "";
+      await host.data.rulesetSave(repo, next).then(() => { form.unsaved = null; done("Saved"); }).catch((err) => { says(said, err); go.disabled = false; });
+    };
+    const why = fresh ? [] : loosened(set, next);
+    if (!why.length) return void send();
+    confirmPopup({ title: `Loosen ${set.name}?`, text: `This may allow what the rule refused: ${why.join("; ")}.`, yes: "Save", onyes: send });
   } },
     name.node,
     el("div", { className: "rule-pair" }, el("span", {}, kind.node), el("span", {}, way.node)),

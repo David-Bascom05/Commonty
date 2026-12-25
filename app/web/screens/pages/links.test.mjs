@@ -1,0 +1,28 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { asked, linkOf, pageIn, pagesFor } from "./links.js";
+
+test("a page is asked for behind @ and [[, right before the cursor", () => {
+  const ask = (t, at = t.length) => asked(t, at);
+  assert.deepEqual(ask("@"), { from: 0, query: "" });
+  assert.deepEqual(ask("see @ti"), { from: 4, query: "ti" });
+  assert.deepEqual(ask("see @til now", 8), { from: 4, query: "til" });
+  assert.deepEqual(ask("(@two words"), { from: 1, query: "two words" });
+  assert.deepEqual(ask("see [["), { from: 4, query: "" });
+  assert.deepEqual(ask("see [[Tiles to"), { from: 4, query: "Tiles to" });
+  for (const t of ["", "ann@example.org", "milk @ 2", "[[done]]", "@a\nb", `@${"x".repeat(60)}`]) assert.equal(ask(t), null, t);
+});
+
+test("titles that begin with the words come first", () => {
+  const tree = ["Old tiles", "Tiles", ""].map((title, i) => ({ id: String(i), title }));
+  assert.deepEqual(pagesFor(tree, "til").map((n) => n.id), ["1", "0"]);
+  assert.deepEqual(pagesFor(tree, "untit").map((n) => n.id), ["2"]);
+  assert.equal(pagesFor(tree, "").length, 3);
+  assert.equal(pagesFor(tree, "", 2).length, 2);
+});
+
+test("a page's link is known when it is pasted, alone", () => {
+  const id = "ab".repeat(16);
+  assert.equal(pageIn(` ${linkOf(id)}\n`), id);
+  for (const t of [`see ${linkOf(id)}`, "commonty://ann/garden", linkOf("ab")]) assert.equal(pageIn(t), null);
+});

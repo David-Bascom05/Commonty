@@ -1,0 +1,64 @@
+// Initiatives (docs/design/projects.md, Screens): a goal and the projects,
+// of any team, that lead to it. Keeps nothing: drawn from the answer given
+"use strict";
+
+import { el, icon } from "../../kit/dom.js";
+import { popup } from "../../kit/popup.js";
+import { act, addLine, field } from "./parts.js";
+
+const writes = (rung) => ["write", "manage", "owner"].includes(rung);
+
+// `kit`: what projects.js shares, with its project rows and teams
+export function page(ans, kit) {
+  const box = el("div", { className: "pj-listwrap" }, el("div", { className: "pj-bar" }, el("h1", { className: "pj-title", text: "Initiatives" }),
+    el("c-button", { label: "New initiative", size: "small", onclick: () => edit(ans, kit) })));
+  if (!ans) { box.append(el("div", { className: "pj-loading", ariaBusy: "true" })); return box; }
+  if (!ans.initiatives.length) box.append(el("div", { className: "pj-none", text: "No initiatives yet" }));
+  for (const x of ans.initiatives) {
+    const mine = ans.projects.filter((p) => p.initiative === x.id);
+    const sum = (k) => mine.reduce((n, p) => n + p[k], 0);
+    box.append(el("section", { className: "pj-initiative" },
+      el("div", { className: "head" }, icon("globe", 18), el("h2", { text: x.name }), x.target ? el("span", { className: "date", text: kit.shortDate(x.target) }) : null, kit.progress(sum("done"), sum("issues")),
+        x.id !== "new" && writes(x.rung) ? act("Change", () => edit(ans, kit, x)) : null),
+      x.description ? el("p", { text: x.description }) : null,
+      ...mine.map((p) => kit.projectRow(p)),
+      x.id === "new" ? null : addLine("Projects", () => pick(ans, kit, x, mine))));
+  }
+  return box;
+}
+
+function pick(ans, kit, x, mine) {
+  const name = (p) => (kit.teams().length > 1 ? `${p.name} · ${p.teamName}` : p.name);
+  kit.picker("Projects", ans.projects.map((p) => ({ value: p.id, label: name(p) })), { multi: true, current: mine.map((p) => p.id), onpick: (id, on) => {
+    ans.projects.find((p) => p.id === id).initiative = on ? x.id : null;
+    kit.draw();
+    kit.behind(kit.ask({ do: "setProject", id, field: "initiative", value: on ? x.id : "" }));
+  } });
+}
+
+// `was`: one to change, or what was typed when a new one could not be saved
+function edit(ans, kit, was = {}) {
+  if (!ans) return;
+  const teams = kit.teams().filter((t) => writes(t.rung));
+  if (!teams.length) { kit.toast("Your role does not allow this"); return; }
+  const name = field("Name", { value: was.name ?? "", autofocus: true });
+  const target = field("Target", { type: "date", value: was.target ?? "" });
+  const what = field("Description", { lines: 4, value: was.description ?? "" });
+  // whose people see it; it can hold every team's projects
+  const team = el("c-select", { label: "Team", options: teams.map((t) => ({ value: t.id, label: t.name })), value: was.team ?? teams[0]?.id });
+  const send = (x) => {
+    p.close();
+    const kept = ans.initiatives;
+    const others = kept.filter((y) => y !== was);
+    ans.initiatives = x.deleted ? others : [...others, { id: "new", rung: "write", ...was, ...x }].sort((a, b) => a.name.localeCompare(b.name));
+    kit.draw();
+    kit.ask({ do: "initiative", id: was.id, ...x }).then(() => { if (x.deleted) kit.toast(`${was.name} deleted`, "", kit.undo); },
+      (e) => { ans.initiatives = kept; kit.draw(); kit.fail(e); if (!x.deleted) edit(ans, kit, was.id ? was : x); }).then(kit.refresh);
+  };
+  const p = popup({ title: was.id ? "Initiative" : "New initiative", className: "small", body: el("div", { className: "pj-form" }, name, what, target, was.id || teams.length < 2 ? null : team),
+    foot: [was.id ? el("c-button", { label: "Delete", variant: "danger", onclick: () => send({ team: was.team, deleted: true }) }) : null,
+      el("c-button", { label: was.id ? "Save" : "Create", onclick: () => {
+        if (!name.value.trim()) { name.focus(); return; }
+        send({ team: was.id ? was.team : team.value, name: name.value.trim(), description: what.value, target: target.value });
+      } })].filter(Boolean) });
+}
