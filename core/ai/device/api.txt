@@ -1,0 +1,37 @@
+# commonty-ai-device: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: pub mod models
+crate: pub mod worker
+crate::models: #[cfg(feature = "testing")] pub static INSTEAD: std::sync::OnceLock<Vec<Model>>
+crate::models: #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)] pub struct Hardware
+crate::models: #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)] pub struct Hardware :: pub gpu: Option<(String, u64)>
+crate::models: #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)] pub struct Hardware :: pub ram: u64
+crate::models: #[derive(Debug, Clone, PartialEq)] pub struct Model
+crate::models: #[derive(Debug, Clone, PartialEq)] pub struct Model :: pub file: ModelFile
+crate::models: #[derive(Debug, Clone, PartialEq)] pub struct Model :: pub gpu_memory: u64
+crate::models: #[derive(Debug, Clone, PartialEq)] pub struct Model :: pub id: &'static str
+crate::models: #[derive(Debug, Clone, PartialEq)] pub struct Model :: pub licence: &'static str
+crate::models: #[derive(Debug, Clone, PartialEq)] pub struct Model :: pub name: &'static str
+crate::models: #[derive(Debug, Clone, PartialEq)] pub struct Model :: pub ram: u64
+crate::models: #[derive(Debug, Clone, PartialEq)] pub struct Model :: pub rank: u32
+crate::models: #[derive(Debug, Clone, PartialEq)] pub struct Model :: pub temperature: f32
+crate::models: #[derive(Debug, Clone, PartialEq)] pub struct Model :: pub top_p: f32
+crate::models: pub fn all() -> Vec<Model>
+crate::models: pub fn by_id(id: &str) -> Option<Model>
+crate::models: pub fn cores() -> u32
+crate::models: pub fn ram() -> u64
+crate::models: pub fn suits(hw: &Hardware) -> Option<Model>
+crate::worker: #[cfg(feature = "testing")] pub static INSTEAD: std::sync::OnceLock<Program>
+crate::worker: impl Drop for Live
+crate::worker: impl Live
+crate::worker: impl Worker
+crate::worker: impl Worker :: pub fn end(&self)
+crate::worker: impl Worker :: pub fn hardware(&self) -> Result<Hardware, String>
+crate::worker: impl Worker :: pub fn load(&self, sha256: &str, path: &Path, gpu: bool) -> Result<bool, String>
+crate::worker: impl Worker :: pub fn new(program: Program) -> Worker
+crate::worker: impl Worker :: pub fn run(&self, job: &Job, out: &mut dyn FnMut(Event) -> Flow) -> Result<Done, String>
+crate::worker: impl Worker :: pub fn running(&self) -> bool
+crate::worker: pub const FLAG: &str
+crate::worker: pub fn serve() -> i32
+crate::worker: pub fn serve_to(out: &mut impl Write) -> i32
+crate::worker: pub fn this_program() -> Program
+crate::worker: pub struct Worker
