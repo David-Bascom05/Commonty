@@ -180,6 +180,7 @@ pub fn summary(t: &collab::Thread, names: &BTreeMap<Key, String>) -> Value {
 pub fn list(h: &Held, kind: &str, state: &str, names: &BTreeMap<Key, String>) -> Value {
     let mut v = list_of(&h.fold.threads, kind, state, names, 0, usize::MAX);
     v["verified"] = json!(h.verified);
+    v["takes"] = crate::ways::takes(&h.fold);
     v
 }
 
@@ -228,6 +229,9 @@ pub fn thread(c: &mut dyn Storage, local: &Local, h: &Held, repo: &str, number: 
     let mut v = thread_json(t, names);
     v["mine"] = json!(t.author == c.owner());
     v["canManage"] = json!(h.mine);
+    // not only what is asked for, but whether this member may write here
+    v["takes"] = crate::ways::takes(&h.fold);
+    v["mayComment"] = json!(crate::ways::may(h, &c.owner(), collab::speak(t.kind)).is_ok());
     v["verified"] = json!(h.verified);
     if t.kind == Kind::Pull {
         if let Some(l) = t.revisions.last() {

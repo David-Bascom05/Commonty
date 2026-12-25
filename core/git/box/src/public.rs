@@ -209,14 +209,10 @@ pub async fn user_stars(State(app): State<App>, Path(o): Path<String>) -> Respon
 
 // ---- issues and pull requests
 
-// what the repository takes from people who are not in it: a repository
-// without an id has no place for issues yet
-pub fn takes(e: &Entry) -> &'static str {
-    match (e.rid, e.talk.shown.posting) {
-        (None, _) => "none",
-        (_, 0) => "members",
-        _ => "people",
-    }
+// who may take part, way by way; null for a repository without an id, which
+// has no place for issues yet
+pub fn takes(e: &Entry) -> Value {
+    e.rid.map_or(Value::Null, |_| commonty_git::ways::takes(&e.talk.shown))
 }
 
 // a repository's card, with how many issues and pull requests are open
@@ -225,7 +221,7 @@ pub fn card(e: &Entry) -> Value {
     let open = |kind| collabapp::list_of(&e.talk.shown.threads, kind, "open", &BTreeMap::new(), 0, 0)["open"].clone();
     v["openIssues"] = open("issue");
     v["openPulls"] = open("pull");
-    v["takes"] = json!(takes(e));
+    v["takes"] = takes(e);
     v
 }
 
@@ -248,7 +244,7 @@ pub async fn issues(State(app): State<App>, Path((o, r)): Path<(String, String)>
     let mut v = collabapp::list_of(&e.talk.shown.threads, kind, state, &e.people, (page - 1) * PAGE, PAGE);
     v["page"] = json!(page);
     v["pages"] = json!(v[state].as_u64().unwrap_or(0).div_ceil(PAGE as u64).max(1));
-    v["takes"] = json!(takes(&e));
+    v["takes"] = takes(&e);
     json_out(StatusCode::OK, v)
 }
 
@@ -277,7 +273,7 @@ pub async fn issue(State(app): State<App>, Path((o, r, n)): Path<(String, String
     if let Some(last) = t.revisions.last() {
         v["checks"] = e.checks.get(&hex(&last.head)).cloned().unwrap_or(json!([]));
     }
-    v["takes"] = json!(takes(&e));
+    v["takes"] = takes(&e);
     json_out(StatusCode::OK, v)
 }
 

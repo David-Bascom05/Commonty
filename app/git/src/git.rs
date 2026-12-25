@@ -81,6 +81,7 @@ pub fn changes(a: &Action) -> bool {
         | Action::Notifications { .. }
         | Action::NotificationsRead { .. }
         | Action::Watch { .. }
+        | Action::Takes { .. }
         // a star is a record too
         | Action::Star { .. }
         | Action::Stars { .. }
@@ -171,6 +172,7 @@ pub fn writes(a: &Action) -> bool {
                 | Action::OnFailure { choice: Some(_), .. }
                 | Action::Star { on: Some(_), .. }
                 | Action::Stars { show: Some(_), .. }
+                | Action::Takes { set: Some(_), .. }
         )
 }
 
@@ -191,6 +193,7 @@ fn asks_first(a: &Action) -> Option<(&str, bool)> {
         | Action::Delete { repo }
         | Action::NewIssue { repo, .. }
         | Action::Star { repo, .. }
+        | Action::Takes { repo, .. }
         | Action::Merge { repo, .. }
         | Action::ReleaseNew { repo, .. }
         | Action::ReleaseSave { repo, .. }

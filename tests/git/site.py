@@ -52,7 +52,7 @@ REPOS = [
 ]
 REPOS[2]["stars"] = 1200
 REPOS[0]["stars"] = 3
-TAKES = "members"
+TAKES = {"openIssues": "members", "commentIssues": "off", "openPulls": "members", "commentPulls": "members", "react": "members"}
 ISSUE = thread(1, "issue", "It says <b>nothing</b>", "ann", DAY, labels=["bug"], comments=1)
 PULL = thread(2, "pull", "Say something", "ann", HOUR, head="louder", base="main", headRepo="ann/commonty")
 README = """# Commonty

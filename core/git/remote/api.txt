@@ -32,6 +32,7 @@ crate: pub mod signed
 crate: pub mod stars
 crate: pub mod storage
 crate: pub mod talk
+crate: pub mod ways
 crate::actions: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct ActionLock
 crate::actions: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct ActionLock :: pub lock: Lock
 crate::actions: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct ActionLock :: pub owner: Key
@@ -130,6 +131,7 @@ crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: S
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Star { owner: Option<String>, repo: String, on: Option<bool>}
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Stars { show: Option<bool>, tell: Option<bool>}
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Tags { repo: String }
+crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Takes { repo: String, set: Option<BTreeMap<String, String>>}
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Tree { repo: String, reference: Option<String>, path: Option<String>}
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Visibility { repo: String, public: bool }
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Watch { owner: Option<String>, repo: String, level: Option<String>}
@@ -949,3 +951,6 @@ crate::talk: pub fn ticket_ok(names_key: &Key, rid: &[u8; 16], author: &Key, o: 
 crate::talk: pub trait Counter
 crate::talk: pub trait Counter :: fn number(&self, rid: &[u8; 16], subject: &[u8; 32]) -> Result<(u64, [u8; 64]), String>
 crate::talk: pub use commonty_git_core::collab::number_message
+crate::ways: pub fn may(h: &Held, me: &crate::record::Key, way: Way) -> Result<(), String>
+crate::ways: pub fn set(c: &mut dyn Storage, local: &Local, repo: &str, change: Option<BTreeMap<String, String>>) -> Result<Value, String>
+crate::ways: pub fn takes(f: &Fold) -> Value

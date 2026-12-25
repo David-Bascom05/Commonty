@@ -116,6 +116,39 @@ the same 404, word for word.
   are named in the page's head, so they load side by side.
 - The box answers `/api/v1/home` from memory.
 
+## Who may take part
+
+Decided by David 2026-12-24: the owner sets it per repository, for each way
+in on its own.
+
+| Way in | Levels | Default (public) |
+| --- | --- | --- |
+| Open issues | Off · People of this repository · Commonty members | Commonty members |
+| Comment on issues | the same | Commonty members |
+| Open pull requests | the same | Commonty members |
+| Comment on and review pull requests | the same | Commonty members |
+| React | the same | Commonty members |
+
+A private repository keeps its own rule: those with Comment on it.
+
+The setting is a record signed by someone with Manage. It is enforced twice:
+a box takes nothing in that it does not allow, and every reader leaves out
+what it does not allow. It also names the last number given when it was
+written, so an issue or pull request opened after it is refused by every
+reader by its number, which the counter signs. A comment has no such number:
+a reader goes by the time in it, which its writer picks. So a writer who
+backdates a comment, **together with** a box that takes it, can still get it
+shown; the owner can delete it.
+
+A rule stops what comes later and takes away nothing that was here. Off holds
+for the owner too; closing or correcting one's own issue is always allowed.
+What a box turned away stays in its writer's space, so it comes in when the
+owner opens that way again. A clock ten minutes ahead loses nothing.
+
+An app or box from before this knows only "everyone" or "no one". When any
+way is narrower than Commonty members, the app also writes that old setting
+as "no one", so an older one is stricter, never looser.
+
 ## Stars
 
 - A star is one more register, per member and repository, signed by the

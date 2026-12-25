@@ -11,7 +11,7 @@
 
 use commonty_git::record::{hex, id_of, unhex32, Key};
 use commonty_git::talk;
-use commonty_git_core::collab::{self, Access, Body, Rung};
+use commonty_git_core::collab::{self, Access, Body, Rung, Way};
 use commonty_storage::boxes::PieceStore;
 use commonty_storage::keys::Signers;
 use commonty_storage_net::service::signers_in;
@@ -103,16 +103,35 @@ fn get_checked(space: &dyn PieceStore, name: &str, id: &str) -> Option<Vec<u8>> 
 // what a batch from someone other than the owner may not do, given the
 // repository's records so far: None if it may be taken
 pub fn refused(fold: &collab::Fold, writer: &Key, batch: &talk::Opened) -> Option<&'static str> {
-    // who may post: 0 any member; collaborators only (none but the owner
-    // here yet), members the owner follows (not known to boxes yet) and
-    // closed all refuse, failing closed
+    // who may take part, way by way, else one rule for all: a member who is
+    // not of the repository. None but the owner is, so far; members the
+    // owner follows are not known to boxes and count as none
     let star = commonty_git::stars::only(&batch.records);
     if star.is_none() {
         return Some("a star comes in a batch of its own");
     }
     // stars are anyone's who may read it, whoever may post
-    if fold.posting != 0 && star != Some(true) {
-        return Some("the repository takes posts only from some people");
+    if star == Some(false) {
+        let takes = fold.takes();
+        let last = fold.ways.map_or(0, |w| w.last);
+        let open = |w: Way| takes[w as usize] >= collab::MEMBERS;
+        for r in &batch.records {
+            let ok = match r {
+                // one that had its number before the rule is not late
+                Body::Open(o) => o.number <= last || open(if o.kind == collab::Kind::Pull { Way::OpenPull } else { Way::OpenIssue }),
+                Body::Comment { .. } | Body::Line { .. } | Body::Review { .. } => match fold.threads.binary_search_by_key(&r.thread(), |t| t.number) {
+                    Ok(i) => open(collab::speak(fold.threads[i].kind)),
+                    Err(_) => open(Way::SpeakIssue) && open(Way::SpeakPull),
+                },
+                Body::Set(s) if s.field == collab::Field::Reaction => open(Way::React),
+                // their own issue or pull request, closed or put right; under
+                // the one rule for all ways, nothing
+                _ => fold.ways.is_some() || fold.posting == 0,
+            };
+            if !ok {
+                return Some("the repository does not take that from everyone");
+            }
+        }
     }
     if fold.blocked.binary_search(writer).is_ok() {
         return Some("its writer is blocked here");
