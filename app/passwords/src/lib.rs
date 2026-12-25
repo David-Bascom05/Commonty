@@ -3,6 +3,8 @@
 //! unlock (the key store's PIN step) and its settings, built on the device
 //! (commonty-app-device) and told what it does through its hooks. The window
 //! gives it a `Shell` (events and bringing itself forward) when it starts
+#[cfg(all(test, unix))]
+mod e2e_nowait;
 pub mod icons;
 pub mod passwords;
 

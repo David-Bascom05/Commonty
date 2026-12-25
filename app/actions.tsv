@@ -361,19 +361,19 @@ pages	set_text	unproven	no test yet
 pages	set_title	unproven	no test yet
 pages	set_type	unproven	no test yet
 pages	split	unproven	no test yet
-passwords	approve	unproven	no test yet
-passwords	authorityFile	unproven	no test yet
-passwords	close	unproven	no test yet
-passwords	fingerprint	unproven	no test yet
-passwords	refuse	unproven	no test yet
-passwords	remove	unproven	no test yet
-passwords	setUp	unproven	no test yet
-passwords	signOut	unproven	no test yet
-passwords	start	unproven	no test yet
-passwords	status	unproven	no test yet
-passwords	trust	unproven	no test yet
-passwords	turn	unproven	no test yet
-passwords	unlock	unproven	no test yet
+passwords	approve	unproven	wants a Bitwarden app's sign-in waiting
+passwords	authorityFile	unproven	wants Passwords set up, which changes the system's trusted certificates
+passwords	close	ok
+passwords	fingerprint	unproven	wants a fingerprint reader
+passwords	refuse	ok
+passwords	remove	unproven	changes the system's trusted certificates
+passwords	setUp	unproven	changes the system's trusted certificates
+passwords	signOut	ok
+passwords	start	ok
+passwords	status	ok
+passwords	trust	unproven	changes the system's trusted certificates
+passwords	turn	ok
+passwords	unlock	ok
 photos	add	unproven	no test yet
 photos	ahead	ok
 photos	albumAdd	ok
