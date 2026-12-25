@@ -76,6 +76,19 @@
 .pages-screen .blk .mark { width: 22px; flex-shrink: 0; text-align: center; color: var(--ink-3); font-variant-numeric: tabular-nums; }
 .pages-screen .blk .tick { margin: 0 4px; align-self: center; }
 .pages-screen .blk.todo:has(.tick input:checked) .txt { color: var(--ink-4); text-decoration: line-through; }
+.pages-screen .blk[hidden] { display: none; }
+.pages-screen .blocks { --step: 26px; }
+.pages-screen .blk.in1 { margin-left: var(--step); }
+.pages-screen .blk.in2 { margin-left: calc(2 * var(--step)); }
+.pages-screen .blk.in3 { margin-left: calc(3 * var(--step)); }
+.pages-screen .blk.in4 { margin-left: calc(4 * var(--step)); }
+.pages-screen .blk.in5 { margin-left: calc(5 * var(--step)); }
+.pages-screen .blk.in6 { margin-left: calc(6 * var(--step)); }
+.pages-screen .blk.in7 { margin-left: calc(7 * var(--step)); }
+.pages-screen .blk.in8 { margin-left: calc(8 * var(--step)); }
+@media (max-width: 720px) { .pages-screen .blocks { --step: 16px; } }
+.pages-screen .blk .fold { align-self: flex-start; margin: -3px -4px 0 0; }
+.pages-screen .blk.shut .fold svg { transform: rotate(-90deg); }
 .pages-screen .blk.callout { align-items: flex-start; margin: 4px 0; padding: 10px 8px 10px 12px; border-radius: var(--r-sm); }
 .pages-screen .callout .picon-wrap { margin: 0; z-index: auto; }
 .pages-screen .callout .picon-wrap:has(.icopick) { z-index: 3; }

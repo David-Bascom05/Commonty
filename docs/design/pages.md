@@ -549,6 +549,13 @@ the document model in JavaScript).
   contents (`toc`) are drawn from the page's headings each time and hold
   nothing. A version without them shows a callout as a plain line and the
   contents as an empty one, and keeps both.
+- Lines inside lines (`nest.js`): Tab puts a line, with what stands in it, a
+  step in, Shift+Tab and Backspace a step out, at most eight. The lines stay
+  one list and each has its `depth`, shown at most one more than the line
+  before it: so a line whose parent went on another device stays in sight,
+  and a version without depths shows every line, one under the other. A
+  toggle hides the lines inside it. Which are shut is kept on each device, by
+  the ids of the lines, and is no edit.
 - A plain table (`/table`; `pages_table.rs`, `table.js`) is a block that
   holds `col` and `row` blocks, a row its `cell` blocks, each naming its
   column. So a cell is typed in, marked, undone and joined like a line, and

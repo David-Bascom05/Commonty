@@ -37,7 +37,11 @@ impl Pages {
         for b in self.page_doc(page)?.blocks() {
             if b.kind != LINE { out.push(block_json(&b)); continue; }
             if let Some(&i) = target(&b).and_then(|p| place.get(p)) {
-                if !std::mem::replace(&mut stands[i], true) { out.push(line_json(&node.children[i])); }
+                if !std::mem::replace(&mut stands[i], true) {
+                    let mut v = line_json(&node.children[i]);
+                    if let Some(d) = depth(&b) { v["depth"] = json!(d); }
+                    out.push(v);
+                }
             }
             if !b.text.is_empty() {
                 let mut v = block_json(&b);

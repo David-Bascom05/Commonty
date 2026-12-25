@@ -83,6 +83,7 @@ FILES = {
     "app/web/screens/pages/kinds.test.mjs": ("tests/default.nix", "${../app/web/screens/pages/kinds.test.mjs}"),
     "app/web/screens/pages/links.test.mjs": ("tests/default.nix", "${../app/web/screens/pages/links.test.mjs}"),
     "app/web/screens/pages/marks.test.mjs": ("tests/default.nix", "${../app/web/screens/pages/marks.test.mjs}"),
+    "app/web/screens/pages/nest.test.mjs": ("tests/default.nix", "${../app/web/screens/pages/nest.test.mjs}"),
     "app/web/screens/pages/table.test.mjs": ("tests/default.nix", "${../app/web/screens/pages/table.test.mjs}"),
     "app/web/screens/pages/take.test.mjs": ("tests/default.nix", "${../app/web/screens/pages/take.test.mjs}"),
     "app/web/screens/pages/undo.test.mjs": ("tests/default.nix", "${../app/web/screens/pages/undo.test.mjs}"),

@@ -926,10 +926,12 @@ impl Pages {
                 self.page_doc(page)?.set_block_type(&b, kind).map_err(err)?;
             }
             Some("set_prop") => {
-                let b = text_of(self, s("block")?)?;
                 let key = s("key")?;
+                // (a page's line can stand deeper too)
+                let b = if key == "depth" { self.block(page, id, s("block")?)? } else { text_of(self, s("block")?)? };
+                if key == "depth" && e["value"].as_u64().is_none_or(|d| d > DEEPEST) { return Err("not a depth".into()); }
                 if matches!(key, "header" | "side") && !e["value"].is_boolean() { return Err("on or off".into()); }
-                if !["checked", "language", "name", "namespace", "photo", "size", "header", "side", "icon", "tone"].contains(&key) { return Err("unknown property".into()); }
+                if !["checked", "language", "name", "namespace", "photo", "size", "header", "side", "icon", "tone", "depth"].contains(&key) { return Err("unknown property".into()); }
                 let of = |ok: fn(&str) -> bool| e["value"].is_null() || e["value"].as_str().is_some_and(ok);
                 if (key == "icon" && !of(an_icon)) || (key == "tone" && !of(|t| TONES.contains(&t))) { return Err("not an icon or a colour".into()); }
                 // one value goes in one object
@@ -1061,7 +1063,7 @@ pub(crate) use sync_::{JOURNAL, STATE};
 use sync_::Syncing;
 
 /// The block kinds the window draws
-pub const KINDS: &[&str] = &["text", "h1", "h2", "h3", "bullet", "number", "todo", "quote", "callout", "code", "divider", "toc", "file", "photo"];
+pub const KINDS: &[&str] = &["text", "h1", "h2", "h3", "bullet", "number", "todo", "quote", "callout", "toggle", "code", "divider", "toc", "file", "photo"];
 
 fn plain(b: &Block) -> String {
     b.text.iter().map(|s| s.text.as_str()).collect()
@@ -1101,10 +1103,21 @@ fn fits(key: &str, v: &str) -> bool {
     match key { "link" => web_address(v), "color" | "highlight" => TONES.contains(&v), _ => false }
 }
 
+/// How deep a line stands at most
+pub const DEEPEST: u64 = 8;
+
+fn depth(b: &Block) -> Option<u64> { b.props.get("depth")?.as_u64().filter(|d| (1..=DEEPEST).contains(d)) }
+
 fn block_json(b: &Block) -> Value {
+    let mut v = drawn_json(b);
+    if let Some(d) = depth(b) { v["depth"] = json!(d); }
+    v
+}
+
+fn drawn_json(b: &Block) -> Value {
     if table::is(b) {
         let text = words::part(&b.text, table::lead(b), usize::MAX);
-        let mut v = block_json(&Block { id: b.id.clone(), kind: "text".into(), props: Default::default(), text, children: vec![] });
+        let mut v = drawn_json(&Block { id: b.id.clone(), kind: "text".into(), props: Default::default(), text, children: vec![] });
         v["type"] = json!("table");
         v["table"] = table::json(b);
         return v;
@@ -3645,6 +3658,35 @@ pub(crate) mod tests {
         assert!(export(&mut p, true, "pdf")["base64"].as_str().unwrap().len() > export(&mut p, false, "pdf")["base64"].as_str().unwrap().len());
         // the last page looked at stays the one the person exported from, not a table inside it
         assert_eq!(p.handle(&json!({ "do": "open" })).unwrap()["last"], json!(page));
+    }
+
+    #[test]
+    fn a_line_stands_as_deep_as_it_was_put_in_copies_and_exports_too() {
+        let mut p = pages();
+        let (page, b) = first(&mut p);
+        let mut e = vec![json!({ "do": "set_type", "block": b, "type": "number" }), json!({ "do": "set_text", "block": b, "text": "one" })];
+        for (i, (kind, text, depth)) in [("number", "in one", 1), ("text", "words", 2), ("number", "in two", 1), ("number", "two", 0), ("toggle", "fold", 0), ("text", "inside", 1), ("text", "too deep", 7)].iter().enumerate() {
+            let (id, after) = (format!("n{i}"), if i == 0 { b.clone() } else { format!("n{}", i - 1) });
+            e.extend([json!({ "do": "add_block", "after": after, "new": id, "type": kind }), json!({ "do": "set_text", "block": id, "text": text }), json!({ "do": "set_prop", "block": id, "key": "depth", "value": depth })]);
+        }
+        edit(&mut p, &page, json!(e));
+        let sub = p.handle(&json!({ "do": "add_page", "parent": page, "section": "private" })).unwrap()["id"].as_str().unwrap().to_string();
+        edit(&mut p, &page, json!([{ "do": "set_prop", "block": format!("page:{sub}"), "key": "depth", "value": 1 }]));
+        let copy = p.handle(&json!({ "do": "duplicate", "page": page })).unwrap()["id"].as_str().unwrap().to_string();
+        for id in [&page, &copy] {
+            let r = p.handle(&json!({ "do": "read", "page": id })).unwrap()["blocks"].clone();
+            assert_eq!(r.as_array().unwrap().iter().map(|b| b["depth"].as_u64().unwrap_or(0)).collect::<Vec<_>>(), [0, 1, 2, 1, 0, 0, 1, 7, 1]);
+        }
+        for bad in [json!(9), json!(-1), json!("1"), Value::Null] {
+            assert!(p.handle(&json!({ "do": "edit", "page": page, "edits": [{ "do": "set_prop", "block": b, "key": "depth", "value": bad }] })).is_err(), "{bad}");
+        }
+        let mut export = |f: &str| p.handle(&json!({ "do": "export", "page": page, "format": f })).unwrap()["text"].as_str().unwrap().to_string();
+        let md = export("markdown");
+        assert!(md.contains("1. one\n   1. in one\n\n      words\n\n   2. in two\n2. two\n"), "{md}");
+        assert!(md.contains("- fold\n\n  inside\n\n  too deep\n"), "{md}");
+        let html = export("html");
+        assert!(html.contains("<ol>\n<li>one</li>\n</ol>\n<ol style=\"margin-left:26px\">\n<li>in one</li>\n</ol>\n<div style=\"margin-left:52px\"><p>words</p>\n</div>\n<ol start=\"2\" style=\"margin-left:26px\">"), "{html}");
+        p.handle(&json!({ "do": "export", "page": page, "format": "pdf" })).unwrap();
     }
 
     #[test]

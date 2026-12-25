@@ -11,14 +11,14 @@ test("a kind is found by the words people use for it", () => {
     bullet: ["bullet", "bulleted list", "points"], number: ["numbered", "ordered", "steps"],
     h1: ["h1", "heading", "title", "head", "header"], h2: ["h2", "heading 2", "subtitle"], h3: ["h3", "heading3"],
     divider: ["divider", "line", "rule", "separator"], photo: ["photo", "image", "picture", "img"],
-    attach: ["file", "attachment", "document"], file: ["insert"], callout: ["callout", "note", "tip"], toc: ["contents", "toc", "outline"], today: ["today", "date"], link: ["link", "mention"], quote: ["quote"], code: ["code", "snippet"], text: ["text", "paragraph"], page: ["page", "subpage", "sub-page"], table: ["table", "grid"], database: ["database", "spreadsheet", "board"],
+    attach: ["file", "attachment", "document"], file: ["insert"], toggle: ["toggle", "fold", "collapse"], callout: ["callout", "note", "tip"], toc: ["contents", "toc", "outline"], today: ["today", "date"], link: ["link", "mention"], quote: ["quote"], code: ["code", "snippet"], text: ["text", "paragraph"], page: ["page", "subpage", "sub-page"], table: ["table", "grid"], database: ["database", "spreadsheet", "board"],
   };
   for (const [type, words] of Object.entries(by)) for (const w of words) assert.equal(first(w), type, w);
 });
 
 test("a word for several kinds offers them all", () => {
   assert.deepEqual(all("head"), ["h1", "h2", "h3"]);
-  assert.deepEqual(all("list"), ["bullet", "number", "todo"]);
+  assert.deepEqual(all("list"), ["bullet", "number", "todo", "toggle"]);
   assert.deepEqual(all(""), KINDS.map((k) => k.type));
   assert.deepEqual(all("nothing like it"), []);
 });

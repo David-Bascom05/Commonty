@@ -63,21 +63,33 @@ fn tone(name: &str) -> Option<(&'static str, &'static str)> {
     })
 }
 
+/// How deep each line stands as it is shown, at most one more than the line
+/// before it, and what counts it in a numbered list (0 in none)
+pub fn outline(blocks: &[Value]) -> Vec<(usize, usize)> {
+    let mut at: Vec<usize> = vec![];
+    blocks.iter().map(|b| {
+        let d = (b["depth"].as_u64().unwrap_or(0) as usize).min(at.len());
+        at.resize(d + 1, 0);
+        at[d] = if s(b, "type") == "number" { at[d] + 1 } else { 0 };
+        (d, at[d])
+    }).collect()
+}
+
 /// A page as Markdown: the title, then its blocks
 pub fn export_markdown(title: &str, blocks: &[Value]) -> String {
     let mut out = format!("# {}\n\n", one_line(title));
-    let mut number = 0;
     let mut last = "";
-    for b in blocks {
+    // how far in what stands inside each line above begins: behind a list's sign
+    let mut far = vec![0];
+    for (b, (depth, number)) in blocks.iter().zip(outline(blocks)) {
         let kind = s(b, "type");
         let rich = if kind == "code" { None } else { runs(b, md_run) };
         let text = rich.as_deref().unwrap_or(s(b, "text"));
-        number = if kind == "number" { number + 1 } else { 0 };
         let line = match kind {
             "h1" => format!("# {text}"),
             "h2" => format!("## {text}"),
             "h3" => format!("### {text}"),
-            "bullet" => format!("- {text}"),
+            "bullet" | "toggle" => format!("- {text}"),
             "number" => format!("{number}. {text}"),
             "todo" => format!("- [{}] {text}", if b["checked"].as_bool().unwrap_or(false) { "x" } else { " " }),
             "toc" => headings(blocks).iter().map(|(d, t)| format!("{}- {}", "  ".repeat(*d), one_line(t))).chain((!text.is_empty()).then(|| format!("\n{text}"))).collect::<Vec<_>>().join("\n"),
@@ -92,7 +104,13 @@ pub fn export_markdown(title: &str, blocks: &[Value]) -> String {
             _ => text.to_string(),
         };
         // list items stay together; everything else has a blank line between
-        let together = matches!(kind, "bullet" | "number" | "todo") && last == kind;
+        let list = |k: &str| matches!(k, "bullet" | "number" | "todo" | "toggle");
+        let deep = far.len() > depth + 1 || far.get(depth).is_some_and(|f| *f > 0);
+        let together = list(kind) && (last == kind || (deep && list(last)));
+        far.truncate(depth + 1);
+        let from = far[depth];
+        far.push(from + match kind { "number" => number.to_string().len() + 2, k if list(k) => 2, _ => 0 });
+        let line = if from > 0 { line.lines().map(|l| if l.is_empty() { String::new() } else { format!("{}{l}", " ".repeat(from)) }).collect::<Vec<_>>().join("\n") } else { line };
         out.push_str(if together || last.is_empty() { "" } else { "\n" });
         out.push_str(&line);
         out.push('\n');
@@ -168,16 +186,18 @@ pub fn escape(t: &str) -> String {
 /// A page as a whole HTML document, with no script and nothing loaded
 pub fn export_html(title: &str, blocks: &[Value]) -> String {
     let mut body = String::new();
-    let mut open = "";
-    for b in blocks {
+    let mut open = ("", 0);
+    for (b, (depth, number)) in blocks.iter().zip(outline(blocks)) {
         let (kind, text) = (s(b, "type"), runs(b, html_run).unwrap_or_else(|| escape(s(b, "text"))));
         let list = match kind { "bullet" | "todo" => "ul", "number" => "ol", _ => "" };
-        if list != open {
-            if !open.is_empty() { body.push_str(&format!("</{open}>\n")); }
-            if !list.is_empty() { body.push_str(&format!("<{list}>\n")); }
-            open = list;
+        let deep = if depth > 0 { format!(" style=\"margin-left:{}px\"", depth * 26) } else { String::new() };
+        if (list, depth) != open {
+            if !open.0.is_empty() { body.push_str(&format!("</{}>\n", open.0)); }
+            let start = if number > 1 { format!(" start=\"{number}\"") } else { String::new() };
+            if !list.is_empty() { body.push_str(&format!("<{list}{start}{deep}>\n")); }
+            open = (list, depth);
         }
-        body.push_str(&match kind {
+        let line = match kind {
             "h1" => format!("<h2>{text}</h2>\n"),
             "h2" => format!("<h3>{text}</h3>\n"),
             "h3" => format!("<h4>{text}</h4>\n"),
@@ -197,10 +217,12 @@ pub fn export_html(title: &str, blocks: &[Value]) -> String {
             "divider" => "<hr>\n".to_string(),
             "table" => html_table(b, &text),
             "file" => format!("<p>File: {}</p>\n", escape(s(b, "name"))),
+            "toggle" => format!("<p>&#9662; {text}</p>\n"),
             _ => format!("<p>{text}</p>\n"),
-        });
+        };
+        body.push_str(&if depth > 0 && list.is_empty() { format!("<div{deep}>{line}</div>\n") } else { line });
     }
-    if !open.is_empty() { body.push_str(&format!("</{open}>\n")); }
+    if !open.0.is_empty() { body.push_str(&format!("</{}>\n", open.0)); }
     format!("<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'\"><title>{t}</title></head>\n<body>\n<h1>{t}</h1>\n{body}</body></html>\n", t = escape(title))
 }
 

@@ -109,18 +109,18 @@ pub fn export_pdf(title: &str, blocks: &[Value]) -> Vec<u8> {
         }
     };
     add(&mut lines, 22.0, true, 0.0, 0.0, title.to_string());
-    let mut n = 0;
-    for b in blocks {
+    for (b, (depth, n)) in blocks.iter().zip(crate::pages_md::outline(blocks)) {
         if b["type"] == "table" {
             for l in table(b) { lines.push(l); }
-            if b["text"].as_str().is_none_or(str::is_empty) { n = 0; continue; }
+            if b["text"].as_str().is_none_or(str::is_empty) { continue; }
         }
         let (kind, text) = (b["type"].as_str().unwrap_or("text"), b["text"].as_str().unwrap_or_default());
-        n = if kind == "number" { n + 1 } else { 0 };
+        let add = |lines: &mut Vec<Line>, size, bold, indent: f32, gap, text| add(lines, size, bold, indent + 14.0 * depth as f32, gap, text);
         match kind {
             "h1" => add(&mut lines, 18.0, true, 0.0, 10.0, text.into()),
             "h2" => add(&mut lines, 15.0, true, 0.0, 8.0, text.into()),
             "h3" => add(&mut lines, 13.0, true, 0.0, 6.0, text.into()),
+            "toggle" => add(&mut lines, 11.0, false, 0.0, 4.0, format!("- {text}")),
             "bullet" => add(&mut lines, 11.0, false, 14.0, 2.0, format!("\u{2022} {text}")),
             "number" => add(&mut lines, 11.0, false, 14.0, 2.0, format!("{n}. {text}")),
             "todo" => add(&mut lines, 11.0, false, 14.0, 2.0, format!("[{}] {text}", if b["checked"].as_bool().unwrap_or(false) { "x" } else { " " })),

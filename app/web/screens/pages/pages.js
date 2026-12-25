@@ -23,6 +23,7 @@ import { asked, linkOf, pageIn, pagesFor } from "./links.js";
 import { pageMenu } from "./menu.js";
 import { moved, parted, turns } from "./take.js";
 import { lines, place, step as cellStep, tableEl } from "./table.js";
+import { behind, depths, folded, numbers, over, shifted } from "./nest.js";
 import { steps } from "./undo.js";
 
 const ask = (action) => invoke("pages", { action });
@@ -156,7 +157,7 @@ function drawTaken({ mirror, title, icon: field }, data) {
   if (now !== mirror.title) repaint(title, mirror.title, now, () => { title.textContent = now; });
   field.show(data.icon ?? "");
   Object.assign(mirror, { title: now, icon: data.icon, drawn: data.drawn });
-  const shape = (b) => JSON.stringify([b.id, b.type, b.checked, b.name, b.namespace, b.photo, b.title, b.icon, b.tone, CARDS.includes(b.type) && Boolean(b.text),
+  const shape = (b) => JSON.stringify([b.id, b.type, b.checked, b.name, b.namespace, b.photo, b.title, b.icon, b.tone, b.depth, CARDS.includes(b.type) && Boolean(b.text),
     b.table && [b.table.header, b.table.side, b.table.cols, b.table.rows.map((r) => [r.id, r.cells.map((c) => c.id)])]]);
   const words = (b) => JSON.stringify([b.text ?? "", b.spans?.map((x) => [x.text, [...x.marks].sort(), x.color, x.highlight, x.link, x.page, x.title, x.icon, x.gone])]);
   const same = mirror.blocks.map(shape).join() === data.blocks.map(shape).join();
@@ -170,7 +171,7 @@ function drawTaken({ mirror, title, icon: field }, data) {
     const b = nb.id && had.get(nb.id);
     if (!b) return { ...nb };
     const was = b.text ?? "", changed = words(b) !== words(nb), text = rowOf(b.id);
-    Object.assign(b, { spans: undefined, checked: undefined, table: undefined, icon: undefined, tone: undefined }, nb);
+    Object.assign(b, { spans: undefined, checked: undefined, table: undefined, icon: undefined, tone: undefined, depth: undefined }, nb);
     if (same && changed && text) repaint(text, was, b.text ?? "", () => paintText(text, b), data.at);
     if (b.id === on && at) place = data.at ?? moved(at, was, b.text ?? "");
     return b;
@@ -876,6 +877,7 @@ async function pageInside(b, mirror, kind) {
   if (shown !== mirror.id) return;
   const at = mirror.blocks.indexOf(b), next = mirror.blocks[at + 1];
   send({ do: "move_block", block: `page:${id}`, after: b.id });
+  if (b.depth) send({ do: "set_prop", block: `page:${id}`, key: "depth", value: b.depth });
   // the line the command was typed in goes on under it when there is none
   if (next) send({ do: "delete_block", block: b.id });
   else { sendText(b, ""); send({ do: "set_type", block: b.id, type: "text" }); send({ do: "move_block", block: b.id, after: `page:${id}` }); }
@@ -961,7 +963,7 @@ function rowEl(b, mirror, index, focusAt) {
     return el("div", { className: "blk pline", dataset: { id: b.id } },
       el("button", { type: "button", className: "pinside", onclick: () => stepInto(b.page, mirror.id, b.id), onkeydown: (e) => { // the whole line opens it
         const to = { ArrowUp: -1, ArrowDown: 1 }[e.key];
-        if (to) { e.preventDefault(); const next = mirror.blocks[index + to]; if (next) focusAt(next.id, to < 0 ? "end" : 0); }
+        if (to) { e.preventDefault(); const next = mirror.blocks[near(mirror, index, to)]; if (next) focusAt(next.id, to < 0 ? "end" : 0); }
         // a key held down from the line below stops here
         if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); if (!e.repeat) removeLine(b, mirror); }
       } }, pageIcon(b, 18), el("span", { text: b.title || "Untitled" })),
@@ -969,13 +971,14 @@ function rowEl(b, mirror, index, focusAt) {
   }
   if (b.type === "divider") return el("hr", { className: "blk divider", dataset: { id: b.id }, tabIndex: 0 });
   const mark = b.type === "bullet" ? el("span", { className: "mark", text: "•", ariaHidden: "true" })
-    : b.type === "number" ? el("span", { className: "mark", text: `${numberAt(mirror, index)}.`, ariaHidden: "true" })
+    : b.type === "number" ? el("span", { className: "mark", text: `${numbers(mirror.blocks)[index]}.`, ariaHidden: "true" })
       : b.type === "todo" ? tickEl(b, focusAt)
+      : b.type === "toggle" ? foldEl(b, mirror)
         : null;
   if (b.type === "callout") {
     const set = (key, value) => { b[key] = value; send({ do: "set_prop", block: b.id, key, value }); };
     const row = el("div", { dataset: { id: b.id } });
-    const look = () => { row.className = `blk callout bg-${b.tone || "grey"}`; };
+    const look = () => { row.className = `blk callout bg-${b.tone || "grey"} ${/\bin\d/.exec(row.className) ?? ""}`; };
     look();
     const tone = el("c-iconbutton", { icon: "tone", size: "small", label: "Colour", popup: "dialog", onclick: async () => {
       const { popover } = await import("../../kit/popover.js");
@@ -1140,10 +1143,60 @@ function markKey(e, b, text) {
   e.stopPropagation();
 }
 
-function numberAt(mirror, i) {
-  let n = 1;
-  for (let j = i - 1; j >= 0 && mirror.blocks[j].type === "number"; j--) n++;
-  return n;
+
+// ---- lines inside lines (nest.js) ----
+
+// the toggles shut on this device, by the ids of their lines
+const SHUT = "pages-shut";
+const shut = new Set((() => { try { return JSON.parse(localStorage.getItem(SHUT)) ?? []; } catch { return []; } })());
+function foldEl(b, mirror) {
+  const open = !shut.has(b.id);
+  return el("span", { className: "fold" }, el("c-iconbutton", { icon: "down", size: "small", label: open ? "Close" : "Open", onclick: () => turnFold(b, mirror, open) }));
+}
+function turnFold(b, mirror, close) {
+  if (close) shut.add(b.id); else shut.delete(b.id);
+  // (one made in this window has its lasting name at the next read)
+  const kept = [...shut].filter((id) => !id.startsWith("new-")).slice(-500);
+  try { localStorage.setItem(SHUT, JSON.stringify(kept)); } catch { /* this run only */ }
+  const row = document.querySelector(`.pages-screen .blocks [data-id="${CSS.escape(b.id)}"]`);
+  const had = row?.querySelector(".fold")?.contains(document.activeElement);
+  row?.querySelector(".fold")?.replaceWith(foldEl(b, mirror));
+  nest(mirror);
+  if (had) row.querySelector(".fold button").focus();
+}
+// how far in each line stands, and which are out of sight
+function nest(mirror, body = document.querySelector(".pages-screen .blocks")) {
+  const rows = body?.children ?? [], d = depths(mirror.blocks), gone = folded(mirror.blocks, shut, d);
+  mirror.blocks.forEach((b, i) => {
+    const row = rows[i];
+    if (!row) return;
+    for (const c of [...row.classList]) if (/^in\d$/.test(c)) row.classList.remove(c);
+    if (d[i]) row.classList.add(`in${d[i]}`);
+    row.classList.toggle("shut", b.type === "toggle" && shut.has(b.id));
+    row.hidden = gone.has(i);
+  });
+}
+// the next line in sight, up or down
+function near(mirror, i, to) {
+  const gone = folded(mirror.blocks, shut);
+  for (i += to; gone.has(i); ) i += to;
+  return i;
+}
+// a line, with what stands in it, one step in or out
+function shift(b, mirror, by) {
+  const to = shifted(mirror.blocks, mirror.blocks.indexOf(b), by);
+  if (!to) return false;
+  const at = caret(rowOf(b.id));
+  for (const [i, depth] of to) setDepth(mirror.blocks[i], depth);
+  // (what it went into may be shut)
+  for (const t of over(mirror.blocks, mirror.blocks.indexOf(b))) shut.delete(t.id);
+  redrawBlocks(mirror, b.id, at);
+  return true;
+}
+function setDepth(b, depth) {
+  if ((b.depth ?? 0) === depth) return;
+  b.depth = depth || undefined;
+  send({ do: "set_prop", block: b.id, key: "depth", value: depth });
 }
 
 function plain(t) { return t.textContent.replace(/\u200b/g, ""); }
@@ -1198,17 +1251,24 @@ function caret(text) {
   return r.toString().length;
 }
 
+let leaving = false;
 function onKey(e, b, text, mirror, focusAt) {
   const i = mirror.blocks.indexOf(b);
   if ((e.ctrlKey || e.metaKey) && !e.altKey) return;
   if (menu && ["ArrowDown", "ArrowUp", "Enter", "Escape"].includes(e.key)) { menuKey(e); return; }
   if (b.type === "cell") { cellKey(e, b, text, mirror, focusAt); return; }
+  // Tab goes a step in, with Shift out; after Escape it leaves the page, as elsewhere
+  if (e.key === "Escape") leaving = true;
+  else if (e.key !== "Shift" && e.key !== "Tab") leaving = false;
+  if (e.key === "Tab" && !e.altKey && !leaving) { e.preventDefault(); closeSlash(); shift(b, mirror, e.shiftKey ? -1 : 1); return; }
   const card = CARDS.includes(b.type);
   const back = e.key === "Backspace" && caret(text) === 0 && !getSelection().toString();
   // under a card, Backspace at their start makes a line of the words
   if ((e.key === "Enter" && !e.shiftKey && !e.isComposing) || (back && card)) {
     e.preventDefault();
-    const at = caret(text);
+    const at = caret(text), d = depths(mirror.blocks), end = behind(d, i);
+    // an empty line that is the last where it stands goes a step out
+    if (!b.text && !card && b.type !== "code" && d[i] && end === i + 1 && (d[i + 1] ?? 0) < d[i]) { shift(b, mirror, -1); return; }
     // an empty list item or quote ends the list
     if (!b.text && !card && b.type !== "text" && b.type !== "code") {
       b.type = "text";
@@ -1218,13 +1278,20 @@ function onKey(e, b, text, mirror, focusAt) {
     }
     const rest = (b.text ?? "").slice(at);
     const keep = (b.text ?? "").slice(0, at);
-    const type = ["bullet", "number", "todo"].includes(b.type) ? b.type : "text";
+    // behind a toggle: inside it when it is open, else another below it
+    const holds = b.type === "toggle" && (!shut.has(b.id) || (rest && end > i + 1));
+    if (holds) shut.delete(b.id);
+    const type = !holds && ["bullet", "number", "todo", "toggle"].includes(b.type) ? b.type : "text";
+    const below = b.type === "toggle" && !holds && end > i + 1;
     const [left, right] = parted(b.spans, at);
     const nb = { id: `new-${crypto.randomUUID()}`, type, text: rest, spans: right };
+    const deep = d[i] + (holds || (!below && end > i + 1) ? 1 : 0);
     b.spans = left;
     b.text = keep;
-    mirror.blocks.splice(i + 1, 0, nb);
-    send({ do: "split", block: b.id, at, new: nb.id, type });
+    mirror.blocks.splice(below ? end : i + 1, 0, nb);
+    if (below) send({ do: "add_block", after: mirror.blocks[end - 1].id, new: nb.id, type });
+    else send({ do: "split", block: b.id, at, new: nb.id, type });
+    setDepth(nb, deep);
     redrawBlocks(mirror, nb.id, 0);
     // marks the window forgot as the person typed
     takeLater();
@@ -1234,8 +1301,11 @@ function onKey(e, b, text, mirror, focusAt) {
       b.type = "text";
       send({ do: "set_type", block: b.id, type: "text" });
       redrawBlocks(mirror, b.id, 0);
+    } else if (shift(b, mirror, -1)) {
+      e.preventDefault();
     } else if (i > 0 && !CARDS.includes(mirror.blocks[i - 1].type)) {
       e.preventDefault();
+      for (const t of over(mirror.blocks, i - 1)) shut.delete(t.id);
       const prev = mirror.blocks[i - 1];
       const at = (prev.text ?? "").length;
       const runs = (x) => x.spans ?? [{ text: x.text ?? "", marks: [] }];
@@ -1255,10 +1325,10 @@ function onKey(e, b, text, mirror, focusAt) {
     }
   } else if (e.key === "ArrowUp" && i > 0 && !text.previousSibling && caretOnFirstLine(text)) {
     e.preventDefault();
-    focusAt(mirror.blocks[i - 1].id, "end");
-  } else if (e.key === "ArrowDown" && i < mirror.blocks.length - 1 && caretOnLastLine(text)) {
+    focusAt(mirror.blocks[near(mirror, i, -1)].id, "end");
+  } else if (e.key === "ArrowDown" && mirror.blocks[near(mirror, i, 1)] && caretOnLastLine(text)) {
     e.preventDefault();
-    focusAt(mirror.blocks[i + 1].id, 0);
+    focusAt(mirror.blocks[near(mirror, i, 1)].id, 0);
   }
 }
 
@@ -1272,8 +1342,8 @@ function cellKey(e, cell, text, mirror, focusAt) {
   e.preventDefault();
   const i = mirror.blocks.indexOf(where.b);
   if (to === "row") shaped({ do: "add_row", block: where.b.id }, (t) => t.rows.at(-1).cells[0]);
-  else if (to === "before") { if (i > 0) focusAt(mirror.blocks[i - 1].id, "end"); else document.querySelector(".pages-screen .ptitle").focus(); } else if (to === "behind") {
-    const next = mirror.blocks[i + 1] ?? addLine(mirror, i + 1);
+  else if (to === "before") { if (i > 0) focusAt(mirror.blocks[near(mirror, i, -1)].id, "end"); else document.querySelector(".pages-screen .ptitle").focus(); } else if (to === "behind") {
+    const next = mirror.blocks[near(mirror, i, 1)] ?? addLine(mirror, mirror.blocks.length);
     focusAt(next.id, 0);
   } else focusAt(to.id, e.key === "ArrowRight" || e.key === "ArrowDown" ? 0 : "end");
 }
@@ -1436,6 +1506,9 @@ function pageView(page, data) {
     // (into a table from above: its first cell, from below its last line)
     const all = body.querySelectorAll(`[data-id="${CSS.escape(id)}"] .txt`);
     const t = typeof where === "object" ? rowOf(id) : where === "end" ? [...all].at(-1) : all[0];
+    // one inside a toggle that is shut is shown first
+    const i = mirror.blocks.findIndex((b) => b.id === id);
+    if (i > 0 && body.children[i]?.hidden) for (const o of over(mirror.blocks, i)) if (shut.has(o.id)) turnFold(o, mirror, false);
     if (!t) { body.querySelector(`[data-id="${CSS.escape(id)}"] .pinside`)?.focus(); return; }
     t.focus();
     if (where && typeof where === "object") { select(t, where); return; }
@@ -1444,6 +1517,7 @@ function pageView(page, data) {
   };
   drawBlocks = (m, focus, at) => {
     body.replaceChildren(...m.blocks.map((b, i) => blockEl(b, m, i, focusAt)));
+    nest(m, body);
     if (focus) focusAt(focus, at);
   };
   drawBlocks(mirror);

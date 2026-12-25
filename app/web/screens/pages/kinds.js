@@ -10,6 +10,7 @@ export const KINDS = [
   { type: "todo", label: "Checkbox", hint: "[] ", words: "check to-do todo task tick checklist list" },
   { type: "bullet", label: "Bulleted list", hint: "- ", words: "bullets points unordered ul" },
   { type: "number", label: "Numbered list", hint: "1. ", words: "ordered steps ol 1" },
+  { type: "toggle", label: "Toggle", hint: "", words: "fold collapse details expand list" },
   { type: "quote", label: "Quote", hint: "> ", words: "citation blockquote" },
   { type: "callout", label: "Callout", hint: "", words: "note tip info warning box aside" },
   { type: "code", label: "Code", hint: "```", words: "snippet monospace program" },
@@ -29,7 +30,7 @@ export const KINDS = [
 const letters = (t) => t.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
 
 // what a line with words can become, and stay a line
-export const LINES = KINDS.filter((k) => ["text", "h1", "h2", "h3", "todo", "bullet", "number", "quote", "callout", "code"].includes(k.type));
+export const LINES = KINDS.filter((k) => ["text", "h1", "h2", "h3", "todo", "bullet", "number", "toggle", "quote", "callout", "code"].includes(k.type));
 
 // the kinds for what is typed behind "/": those named so first, then those
 // known by another word
