@@ -12,7 +12,7 @@ use commonty_git_core::collab::{Body, Field, Kind, Method, Rung, Thread};
 use commonty_git_core::protect::{self, Enforcement, Rule, Ruleset, Target};
 use commonty_git_core::queue::{plan, Candidate, Entry, Step, Tested, MOST_DEPTH};
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 const PREFIX: &str = "refs/heads/queue/";
 /// The ruleset the queue's own setting writes
@@ -35,6 +35,59 @@ fn oid(s: &str) -> Vec<u8> {
 /// queue. A job whose check already passed on that very commit is not run
 /// again: what the queue proved, the base does not repeat
 pub fn raise(c: &mut dyn Storage, local: &Local, repo: &str, pushed: &[(String, String, String)], built: &[(String, u64, String, String)]) -> Result<(), String> {
+    jobs(c, local, repo, pushed, built, None).map(drop)
+}
+
+/// The workflows of `commit` once more (git.md, Programs): for the branches
+/// and tags at it, queued here and now; for open pull requests with it as
+/// head, at the next pass over them. What already passed on the commit is not
+/// run again, unless `all`. A new run's checks replace the old run's
+pub fn again(c: &mut dyn Storage, local: &Local, repo: &str, commit: &str, all: bool) -> Result<Value, String> {
+    let runs = crate::dispatch::Queue::at(&local.dir).runs();
+    if runs.live(repo).iter().any(|r| r.commit == commit) {
+        return Err("a run of this commit is still going".into());
+    }
+    let pulls = crate::pulls::again(c, local, repo, commit, all)?;
+    let (l, _) = local.fill(c, repo)?;
+    let (mut pushed, mut built) = (Vec::new(), Vec::new());
+    for name in l.refs.keys() {
+        let Some(target) = l.target(name) else { continue };
+        let branch = name.starts_with("refs/heads/");
+        if !(branch || name.starts_with("refs/tags/")) || Git::at(&local.bare(repo)).rev_parse(&format!("{target}^{{commit}}")).ok().as_deref() != Some(commit) {
+            continue;
+        }
+        match name.strip_prefix(PREFIX).and_then(|n| n.parse().ok()) {
+            Some(number) => built.push((name.clone(), number, String::new(), commit.to_string())),
+            None => pushed.push((name.clone(), commonty_ci_workflow::event::ZERO.to_string(), target.clone())),
+        }
+    }
+    if pushed.is_empty() && built.is_empty() && pulls.is_empty() {
+        return Err("no branch, tag or open pull request is at this commit".into());
+    }
+    runs.forget(repo, commit)?;
+    let jobs = jobs(c, local, repo, &pushed, &built, Some(all))?;
+    Ok(json!({ "queued": jobs, "pulls": pulls }))
+}
+
+/// The jobs of `specs` whose check passed on their commit are counted as
+/// passed, unless others need them
+pub(crate) fn prove(held: &[commonty_git_core::protect::CheckRun], specs: &[crate::dispatch::JobSpec], queue: &crate::dispatch::Queue) -> Result<BTreeSet<String>, String> {
+    // one run a workflow, proven by any of its legs
+    let mut runs: BTreeMap<_, _> = BTreeMap::new();
+    runs.extend(specs.iter().map(|s| (&s.workflow, s)));
+    let mut out = BTreeSet::new();
+    for (workflow, spec) in runs {
+        let names = held.iter().filter(|r| r.passed && r.workflow == workflow.as_bytes()).map(|r| String::from_utf8_lossy(&r.name).into_owned()).collect::<BTreeSet<_>>();
+        if !names.is_empty() {
+            out.extend(queue.runs().prove(spec, names, queue, repo::now())?.queued.into_iter().map(|s| s.job));
+        }
+    }
+    Ok(out)
+}
+
+/// The jobs of these events, queued; how many are left to run. `rerun`: asked
+/// for once more, `true` for all of them
+fn jobs(c: &mut dyn Storage, local: &Local, repo: &str, pushed: &[(String, String, String)], built: &[(String, u64, String, String)], rerun: Option<bool>) -> Result<usize, String> {
     use commonty_ci_workflow::event::{Event, Repo};
     let meta = repo::locate(c, repo).0.map(|(_, m)| m).ok_or("no such repository")?;
     let r = Repo { owner: local.username.clone(), name: repo.into(), default_branch: meta.default_branch.clone(), public: meta.public };
@@ -54,6 +107,7 @@ pub fn raise(c: &mut dyn Storage, local: &Local, repo: &str, pushed: &[(String, 
     for (gone, _, _) in pushed.iter().filter(|(_, _, after)| after == commonty_ci_workflow::event::ZERO) {
         queue.runs().looked(repo, gone, "", &[]);
     }
+    let mut queued = BTreeSet::new();
     for event in events {
         let files = crate::dispatch::workflow_files(&bare, &event.sha, &settings.folder)?;
         // every action the workflows use pinned, imported on first use; a
@@ -72,17 +126,10 @@ pub fn raise(c: &mut dyn Storage, local: &Local, repo: &str, pushed: &[(String, 
             actions: Some(&lock),
         };
         let (specs, invalid) = crate::dispatch::dispatch(&d, &files, &event, &queue)?;
-        if event.name == "push" {
-            let passed = held.runs(&event.sha, None);
-            // one run a workflow, proven by any of its legs
-            let mut runs: std::collections::BTreeMap<_, _> = Default::default();
-            runs.extend(specs.iter().map(|s| (&s.workflow, s)));
-            for (workflow, spec) in runs {
-                let names = passed.iter().filter(|r| r.passed && r.workflow == workflow.as_bytes()).map(|r| String::from_utf8_lossy(&r.name).into_owned()).collect::<std::collections::BTreeSet<_>>();
-                if !names.is_empty() {
-                    queue.runs().prove(spec, names, &queue, repo::now())?;
-                }
-            }
+        queued.extend(specs.iter().map(|s| s.job.clone()));
+        // a queue's candidate is new, so only a re-run has proof for it
+        if rerun.map_or(event.name == "push", |all| !all) {
+            queued.extend(prove(&held.runs(&event.sha, None), &specs, &queue)?);
         }
         let invalid: Vec<(String, String)> = failed.into_iter().chain(invalid).collect();
         queue.runs().looked(repo, &event.git_ref, &event.sha, &invalid);
@@ -90,7 +137,7 @@ pub fn raise(c: &mut dyn Storage, local: &Local, repo: &str, pushed: &[(String, 
             eprintln!("git: {repo}: {path}: {why}");
         }
     }
-    Ok(())
+    Ok(queue.list().iter().filter(|s| queued.contains(&s.job)).count())
 }
 
 /// A pass, and the jobs it raises

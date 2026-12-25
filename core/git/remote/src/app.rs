@@ -414,6 +414,7 @@ pub fn changed_here(repo: &str) {
 // the window told the repository moved (a push through another process
 // tells it too: the walk's stock git)
 pub fn tell_moved(repo: &str) {
+    crate::changes::tell();
     let mut m = MOVED.lock().unwrap_or_else(|e| e.into_inner());
     m.0 += 1;
     let n = m.0;
@@ -1141,14 +1142,14 @@ impl Local {
                 let fresh = Fresh::sync(c, Settings::seen(&self.dir, &repo)?);
                 let m = repo::rename(c, &repo, &to, &fresh)?;
                 self.forget(&repo);
-                crate::dispatch::Queue::at(&self.dir).runs().forget(&repo);
+                crate::dispatch::Queue::at(&self.dir).runs().gone(&repo);
                 Settings::remember(&self.dir, &to, m.seq)?;
                 to_json(self.mirror(c, &to)?.0)
             }
             Action::Delete { repo } => {
                 self.forget(&repo);
                 let deleted = repo::delete(c, &repo)?;
-                crate::dispatch::Queue::at(&self.dir).runs().forget(&repo);
+                crate::dispatch::Queue::at(&self.dir).runs().gone(&repo);
                 Index::forget(&self.username, &repo, &self.dir.join("index"));
                 Ok(json!({ "waiting": deleted.waiting, "boxes": c.boxes().len(), "finished": deleted.finished }))
             }

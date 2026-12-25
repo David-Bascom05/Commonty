@@ -474,7 +474,7 @@ impl Runs {
     }
 
     /// A repository deleted or renamed: nothing is said under its old name
-    pub fn forget(&self, repo: &str) {
+    pub fn gone(&self, repo: &str) {
         let kept = self.mistakes().and_then(|before| {
             let all: Vec<Mistake> = before.iter().filter(|m| m.repo != repo).cloned().collect();
             self.keep_mistakes(&before, &all)
@@ -490,6 +490,17 @@ impl Runs {
         }
         std::fs::create_dir_all(&self.dir).map_err(|e| e.to_string())?;
         commonty_storage::kept::write(&self.dir.with_file_name(MISTAKES), &serde_json::to_vec(all).map_err(|e| e.to_string())?).map_err(|e| e.to_string())
+    }
+
+    /// A commit's failures are to be said again: it runs once more
+    pub fn forget(&self, repo: &str, commit: &str) -> Result<(), String> {
+        let mut all = self.notices();
+        let before = all.len();
+        all.retain(|n| !(n.repo == repo && n.commit == commit));
+        if all.len() == before {
+            return Ok(());
+        }
+        std::fs::write(self.dir.with_file_name(NOTICES), serde_json::to_vec(&all).map_err(|e| e.to_string())?).map_err(|e| e.to_string())
     }
 
     fn noticed(&self, spec: &JobSpec) -> bool {
@@ -616,7 +627,7 @@ jobs:
         assert_eq!(listed("tool"), [at("c4", "release.yml"), at("c2", "ci.yml"), at("c1", "ci.yml")]);
         runs.looked("tool", "refs/heads/main", "c5", &[]);
         assert_eq!(listed("tool"), [at("c2", "ci.yml")]);
-        runs.forget("tool");
+        runs.gone("tool");
         assert!(listed("tool").is_empty());
         // kept short, however many and however long
         for n in 0..60 {
