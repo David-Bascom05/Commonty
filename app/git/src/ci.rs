@@ -690,17 +690,18 @@ impl Ci<'_> {
     }
 }
 
-/// The deployment a passed job may make: a push to a branch, or a pull request
+/// The deployment a passed job may make: a push to a branch, its build again
+/// on a schedule, or a pull request
 /// of the repository's own. A stranger's pages are not shown at a member's
 /// address
 fn built_for_site(spec: &commonty_git::dispatch::JobSpec) -> Option<commonty_git::sites::Built<'_>> {
     let git_ref = spec.context.github["ref"].as_str().unwrap_or("");
     let pull = match (spec.event.as_str(), spec.pull) {
-        ("push", None) if !git_ref.starts_with("refs/tags/") => None,
+        ("push" | "schedule", None) if !git_ref.starts_with("refs/tags/") => None,
         ("pull_request", Some(n)) => Some(n.try_into().ok()?),
         _ => return None,
     };
-    let built = commonty_git::sites::Built { commit: &spec.commit, branch: &spec.branch, pull, turn: spec.run_id, now: now() };
+    let built = commonty_git::sites::Built { commit: &spec.commit, branch: &spec.branch, pull, turn: spec.run_id, now: now(), again: spec.event == "schedule" };
     (!spec.fork).then_some(built)
 }
 
@@ -962,6 +963,9 @@ impl Ci<'_> {
             for repo in &repos {
                 if let Some(Err(e)) = self.git_behind(|c| commonty_git::siteapp::end_previews(c, &local, repo)) {
                     eprintln!("previews of {repo}: {e}");
+                }
+                if let Some(Err(e)) = self.git_behind(|c| commonty_git::siteapp::build_again(c, &local, repo, at)) {
+                    eprintln!("the schedule of {repo}'s site: {e}");
                 }
             }
             crate::sites::show_all(self, &repos);
@@ -1271,19 +1275,19 @@ mod sender_tests {
     }
 
     #[test]
-    fn only_the_repositorys_own_pushes_and_pull_requests_deploy_a_site() {
+    fn only_the_repositorys_own_pushes_schedule_and_pull_requests_deploy_a_site() {
         let of = |event: &str, git_ref: &str, pull: Option<u64>, fork: bool| {
             let mut s = spec(&["ubuntu-24.04"]);
             (s.event, s.pull, s.fork) = (event.into(), pull, fork);
             s.context.github = serde_json::json!({ "ref": git_ref });
-            built_for_site(&s).map(|b| b.pull)
+            built_for_site(&s).map(|b| (b.pull, b.again))
         };
-        assert_eq!(of("push", "refs/heads/main", None, false), Some(None));
-        assert_eq!(of("pull_request", "refs/pull/7/head", Some(7), false), Some(Some(7)));
+        assert_eq!(of("push", "refs/heads/main", None, false), Some((None, false)));
+        assert_eq!(of("pull_request", "refs/pull/7/head", Some(7), false), Some((Some(7), false)));
         assert_eq!(of("pull_request", "refs/pull/7/head", Some(7), true), None, "a fork's");
         assert_eq!(of("push", "refs/tags/main", None, false), None, "a tag named as the branch");
         assert_eq!(of("release", "refs/tags/v1", None, false), None);
-        assert_eq!(of("schedule", "refs/heads/main", None, false), None);
+        assert_eq!(of("schedule", "refs/heads/main", None, false), Some((None, true)));
     }
 
     #[test]

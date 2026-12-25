@@ -248,7 +248,7 @@ impl World {
         ordered(&c.owner());
         let _ = c.sync();
         let turn = commonty_git::sites::now(&mut c, repo)?.map_or(0, |n| n.deployments.len()) as u64 + 1;
-        let built = commonty_git::sites::Built { commit: commit.trim(), branch: "main", pull: None, turn, now: commonty_app_device::device::now() };
+        let built = commonty_git::sites::Built { commit: commit.trim(), branch: "main", pull: None, turn, now: commonty_app_device::device::now(), again: false };
         let mut left = std::fs::File::open(&left).map_err(|e| e.to_string())?;
         let fresh = commonty_git::repo::Fresh::sync(&mut c, 0);
         commonty_git::sites::deploy(&mut c, repo, &built, &mut left, commonty_sites::way::TUNNEL, &fresh)?.ok_or("nothing for the site")?;

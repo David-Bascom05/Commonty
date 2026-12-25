@@ -44,6 +44,7 @@ commonty site let-back <repo>   (boxes taken out for a wrong answer may hold it 
 commonty site forget <repo> <deployment>
 commonty site secret-set <repo> <NAME> [--for live | previews]   (the value on stdin; for both without --for)
 commonty site secret-delete <repo> <NAME>
+commonty site again <repo> never | hour | day | week   (built again without a push)
 commonty site remove <repo>
   every change to a site is asked in the app first
 commonty pr | issue | queue ...   (issues, pull requests and the merge queue, as JSON)
@@ -310,6 +311,10 @@ fn site_change(args: &[String], now: impl Fn(&str) -> Result<Value, String>, val
             }
             Some(json!({ "to": "setSecret", "name": name, "value": value()?, "production": on != Some("previews"), "preview": on != Some("live") }))
         }
+        "again" => match plain.get(1).map(String::as_str) {
+            Some(every @ ("never" | "hour" | "day" | "week")) => Some(json!({ "to": "again", "every": every })),
+            _ => return Err("never, hour, day or week?".into()),
+        },
         "secret-delete" => Some(json!({ "to": "dropSecret", "name": plain.get(1).ok_or("which secret?")? })),
         _ => return Err(USAGE.into()),
     };
@@ -332,6 +337,11 @@ fn site(args: &[String]) -> Result<(), String> {
     println!("{label}  from {}{}{}{}", s["branch"].as_str().unwrap_or(""), if s["held"] == true { "  pushes wait" } else { "" },
         if s["mineOnly"] == true { "  my hardware only" } else { "" },
         s["out"].as_u64().filter(|n| *n > 0).map(|n| format!("  {n} taken out (site let-back)")).unwrap_or_default());
+    match s["again"].as_str() {
+        Some(every @ ("hour" | "day" | "week")) => println!("built again every {every}"),
+        Some("own") => println!("built again as site.yml says"),
+        _ => {}
+    }
     for secret in s["secrets"].as_array().into_iter().flatten() {
         let on: Vec<&str> = [("production", "live"), ("preview", "previews")].into_iter().filter(|(k, _)| secret[*k] == true).map(|(_, n)| n).collect();
         println!("secret {}  {}", safe(secret["name"].as_str().unwrap_or("")), on.join(", "));
@@ -1294,10 +1304,11 @@ mod tests {
         assert_eq!(of("mine-only blog off").unwrap().1.unwrap(), json!({ "to": "mineOnly", "on": false }));
         assert_eq!(of("secret-set blog A_KEY --for live").unwrap().1.unwrap(),
             json!({ "to": "setSecret", "name": "A_KEY", "value": "the value", "production": true, "preview": false }));
-        for wrong in ["secret-set blog", "secret-set blog A --for all", "live blog ab", "live blog zz", "forget blog", "previews blog maybe", "nothing blog", "remove"] {
+        assert_eq!(of("again blog day").unwrap().1.unwrap(), json!({ "to": "again", "every": "day" }));
+        for wrong in ["again blog", "again blog often", "secret-set blog", "secret-set blog A --for all", "live blog ab", "live blog zz", "forget blog", "previews blog maybe", "nothing blog", "remove"] {
             assert!(of(wrong).is_err(), "{wrong}");
         }
-        for changes in ["set-up blog", "live blog ab1", "previews blog on", "mine-only blog on", "let-back blog", "forget blog ab3", "remove blog", "secret-set blog A_KEY", "secret-delete blog A_KEY"] {
+        for changes in ["set-up blog", "live blog ab1", "previews blog on", "mine-only blog on", "let-back blog", "forget blog ab3", "remove blog", "secret-set blog A_KEY", "secret-delete blog A_KEY", "again blog hour"] {
             let (repo, change) = of(changes).unwrap();
             let req = Request::GitSite { repo, change };
             assert!(req.check().is_ok() && req.writes() && req.risk().is_some(), "{changes}");

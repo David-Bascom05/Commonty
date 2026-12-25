@@ -18,7 +18,7 @@ pub fn built(storage: &Path, repo: &str, commit: &str, branch: &str, turn: u64, 
     c.sync().map_err(|e| e.to_string())?;
     let mut archive = std::fs::File::open(archive).map_err(|e| e.to_string())?;
     let fresh = Fresh::sync(&mut c, 0);
-    let built = Built { commit, branch, pull: None, turn, now: now() };
+    let built = Built { commit, branch, pull: None, turn, now: now(), again: false };
     let kept = sites::deploy(&mut c, repo, &built, &mut archive, commonty_sites::way::TUNNEL, &fresh)?;
     kept.map(|d| d.id).ok_or("the run left nothing for a site".into())
 }

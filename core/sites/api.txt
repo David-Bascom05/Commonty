@@ -11,9 +11,17 @@ crate: pub mod record
 crate: pub mod rules
 crate: pub mod serve
 crate: pub mod way
+crate::build: #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)] pub enum Every
+crate::build: #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)] pub enum Every :: Day
+crate::build: #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)] pub enum Every :: Hour
+crate::build: #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)] pub enum Every :: Never
+crate::build: #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)] pub enum Every :: Week
+crate::build: impl Every
+crate::build: impl Every :: pub fn cron(self, label: &str) -> Option<String>
 crate::build: pub const ARTIFACT: &str
 crate::build: pub const MINUTES: u32
 crate::build: pub fn exactly(branch: &str) -> String
+crate::build: pub fn with_schedule(text: &str, cron: Option<&str>) -> Option<String>
 crate::build: pub fn with_secrets(text: &str, names: &[String]) -> Option<String>
 crate::build: pub fn workflow(plan: &Plan, production: &str) -> Result<String, String>
 crate::bundle: impl Bundle

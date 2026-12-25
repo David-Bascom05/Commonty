@@ -1,6 +1,7 @@
 // A repository's site as the window and `commonty site` see it and change it
 // (docs/design/sites.md, From a push to a page): one answer for both.
 
+use crate::area::{Area, Private};
 use crate::app::Local;
 use crate::device::Settings;
 use crate::gitcli::Git;
@@ -9,7 +10,7 @@ use crate::repo::{self, Fresh, Update};
 use crate::sites::{self, Now};
 use crate::storage::Storage;
 use commonty_git_view::Repo;
-use commonty_sites::build::workflow;
+use commonty_sites::build::{with_schedule, workflow, Every};
 use commonty_sites::detect::{detect, Not, Plan};
 use commonty_sites::rules::Rules;
 use commonty_storage::kept;
@@ -44,6 +45,8 @@ pub enum Change {
     SetSecret { name: String, value: SecretValue, production: bool, preview: bool },
     /// The name's values are gone from both.
     DropSecret { name: String },
+    /// How often it is built again without a push.
+    Again { every: Every },
     /// Takes the site down. The repository stays, its build too.
     Remove,
 }
@@ -184,7 +187,7 @@ fn show(c: &mut dyn Storage, local: &Local, repo: &str, branch: &str, at: Option
     let s = at.site;
     Ok(json!({ "domain": local.sites, "site": {
         "label": s.label, "branch": s.branch, "openPreviews": s.open_previews, "mineOnly": s.mine_only, "held": s.choice.held, "deployments": kept,
-        "wrong": wrong(local, repo)?, "out": s.out.len(), "secrets": secrets, "suspended": suspended_file(local, repo).exists(),
+        "wrong": wrong(local, repo)?, "out": s.out.len(), "secrets": secrets, "again": again(local, repo, &s), "suspended": suspended_file(local, repo).exists(),
         "failed": failed.map(|r| json!({ "run": r.run, "commit": r.commit, "at": r.finished, "summary": titles.get(&r.commit), "passed": r.conclusion == "success" })),
     } }))
 }
@@ -387,6 +390,18 @@ pub fn run(c: &mut dyn Storage, local: &Local, repo: &str, change: Option<Change
                 }
             }
         }
+        Change::Again { every } => {
+            let site = sites::now(c, repo)?.ok_or("this repository has no site")?.site;
+            let tip = Tip::of(c, local, repo, &site.branch)?;
+            let old = tip.file()?.ok_or_else(|| format!("{FILE} is gone from {}: add it back first", site.branch))?;
+            let cron = every.cron(&site.label);
+            let ours = with_schedule(&old, cron.as_deref()).filter(|new| crons(new) == cron.iter().cloned().collect::<Vec<_>>());
+            let text = ours.ok_or_else(|| format!("{FILE} has a schedule of its own: change it there"))?;
+            // counted from now, not from when it was last looked at
+            looked(c, repo, crate::repo::now())?;
+            let said = if cron.is_some() { "Build the site again on a schedule" } else { "Build the site at pushes only" };
+            tip.push(c, local, repo, (&old, &text), said, &fresh)?;
+        }
         Change::Remove => {
             for (name, on) in secrets(c, repo)? {
                 for e in on {
@@ -399,6 +414,69 @@ pub fn run(c: &mut dyn Storage, local: &Local, repo: &str, change: Option<Change
     }
     let at = sites::now(c, repo)?;
     show(c, local, repo, &branch, at)
+}
+
+/// The cron lines of a site's workflow.
+fn crons(text: &str) -> Vec<String> {
+    let w = commonty_ci_workflow::workflow::parse(FILE, text.as_bytes());
+    w.ok().and_then(|w| w.trigger("schedule").map(|on| on.crons.clone())).unwrap_or_default()
+}
+
+// how often the file on the site's branch says: a word of ours, "own" for
+// lines the member wrote
+fn again(local: &Local, repo: &str, site: &sites::Site) -> &'static str {
+    let name = format!("refs/heads/{}:{FILE}", site.branch);
+    let o = Git::at(&local.bare(repo)).cmd().args(["cat-file", "blob", &name]).output();
+    let text = o.ok().filter(|o| o.status.success()).and_then(|o| String::from_utf8(o.stdout).ok()).unwrap_or_default();
+    let crons = crons(&text);
+    let is = |e: Every| e.cron(&site.label).into_iter().collect::<Vec<_>>() == crons;
+    [(Every::Never, "never"), (Every::Hour, "hour"), (Every::Day, "day"), (Every::Week, "week")].into_iter().find(|(e, _)| is(*e)).map_or("own", |(_, n)| n)
+}
+
+// until when the site's cron lines were looked at, by any of the member's
+// devices; written only when that matters, for each time is an upload
+const LOOKED: (&str, &str) = ("site-again", "looked");
+
+fn looked(c: &mut dyn Storage, repo: &str, at: u64) -> Result<(), String> {
+    let mut a = Private::new(c, repo);
+    a.put_all(None, &[(format!("{}/{}", LOOKED.0, LOOKED.1), at.to_string().into_bytes())])?;
+    a.done()
+}
+
+fn last_looked(c: &mut dyn Storage, repo: &str) -> Result<Option<u64>, String> {
+    let mut a = Private::new(c, repo);
+    if !a.names(LOOKED.0).iter().any(|n| n == LOOKED.1) {
+        return Ok(None);
+    }
+    let text = a.get(&format!("{}/{}", LOOKED.0, LOOKED.1))?;
+    Ok(std::str::from_utf8(&text).ok().and_then(|t| t.parse().ok()))
+}
+
+/// Builds the site again when a cron line of its workflow came due since a
+/// device of the member last raised one. One that came due while all were off
+/// is built once, when the first is on again. Two devices that look in the
+/// same moment may both build: the same commit, and a build that changes
+/// nothing is not kept twice.
+pub fn build_again(c: &mut dyn Storage, local: &Local, repo: &str, at: u64) -> Result<usize, String> {
+    let Some(now) = sites::now(c, repo)? else { return Ok(0) };
+    let Some(text) = Tip::of(c, local, repo, &now.site.branch)?.file()? else { return Ok(0) };
+    let crons = crons(&text);
+    if crons.is_empty() {
+        return Ok(0);
+    }
+    // lines first seen now, or a clock that was ahead: counted from now
+    let Some(since) = last_looked(c, repo)?.filter(|l| *l <= at) else { return looked(c, repo, at).map(|_| 0) };
+    let due = |line: &String| commonty_ci_workflow::cron::Cron::parse(line).ok().and_then(|cron| cron.next(since)).is_some_and(|t| t <= at);
+    if !crons.iter().any(due) {
+        return Ok(0);
+    }
+    // noted once it waits for a box: one that could not be raised (an action
+    // out of reach) is raised at a later look, not a week later
+    let waits = crate::queue::scheduled(c, local, repo, FILE, since, at)?;
+    if waits > 0 {
+        looked(c, repo, at)?;
+    }
+    Ok(waits)
 }
 
 /// The addresses the member's repositories have sites at.

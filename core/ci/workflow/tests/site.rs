@@ -40,3 +40,18 @@ fn a_sites_workflow_runs_here_with_no_secret_until_it_is_given_one() {
         assert_eq!((fires(&w, &push(live)), fires(&w, &push(other))), (Ok(true), Ok(false)), "{live}");
     }
 }
+
+#[test]
+fn a_site_built_again_fires_on_its_own_line_alone() {
+    use commonty_sites::build::{with_schedule, Every};
+    let plan = detect(&["index.html"], |_| None).unwrap();
+    let repo = Repo { owner: "ann".into(), name: "blog".into(), default_branch: "main".into(), public: true };
+    for every in [Every::Hour, Every::Day, Every::Week] {
+        let cron = every.cron("blog--ann").unwrap();
+        assert!(commonty_ci_workflow::cron::Cron::parse(&cron).unwrap().next(0).is_some());
+        let text = with_schedule(&workflow(&plan, "main").unwrap(), Some(&cron)).unwrap();
+        let w = parse(".commonty/workflows/site.yml", text.as_bytes()).unwrap();
+        assert!(fires(&w, &Event::schedule(&repo, &"a".repeat(40), &cron)).unwrap());
+        assert!(!fires(&w, &Event::schedule(&repo, &"a".repeat(40), "1 1 1 1 *")).unwrap());
+    }
+}

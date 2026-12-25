@@ -51,6 +51,26 @@ Rules that follow:
   fetch it: the app opens it on the member's device (Previews only for
   members).
 
+## Built again without a push
+
+For a site that fetches what it shows. The Site tab and `commonty site again`
+say how often: each hour, day or week. That is a `schedule` line in `site.yml`,
+written by a commit between two marks, at a minute that differs from site to
+site. A member can write lines of their own instead; the tab then leaves them.
+
+- The member's devices look for lines that came due with a sync, at most every
+  half hour (`build_again`, `core/git/remote/src/siteapp.rs`). With all of them
+  off nothing is built; what was missed is built once, when one is on again.
+- The time of the last one is kept in the member's private storage, so another
+  device does not build it too. Two that look in the same moment may: it is the
+  same commit.
+- While one still waits for a box, no other is added.
+- **A build that changes nothing is not kept**, or an hourly one would push out
+  within a day all that can be gone back to.
+- After a rollback these builds wait as pushes do. They get the live secrets.
+- Only `site.yml` is looked at. A `schedule` in another workflow does not run
+  yet.
+
 ## Secrets for the build
 
 A build may need a key, such as one to fetch posts. The Site tab and

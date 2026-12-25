@@ -741,3 +741,23 @@ fn a_sites_secrets_are_lines_of_their_own_in_what_the_member_wrote() {
     assert_eq!(build::with_secrets("jobs: {}\n", &names(&["A_KEY"])), None);
     assert_eq!(build::with_secrets(&two.replace("    # The end of the site's secrets", ""), &names(&["A_KEY"])), None, "a mark gone");
 }
+
+#[test]
+fn a_site_is_built_again_as_often_as_said_and_the_rest_of_its_workflow_stays() {
+    use commonty_sites::build::{self, Every};
+    let plan = commonty_sites::detect::detect(&["index.html"], |_| None).unwrap();
+    let first = build::workflow(&plan, "main").unwrap();
+    let day = Every::Day.cron("blog--ann").unwrap();
+    let two = build::with_schedule(&first, Some(&day)).unwrap();
+    assert!(two.contains(&format!("on:\n  # Built again without a push, kept by the Site tab\n  schedule:\n    - cron: '{day}'\n")), "{two}");
+    let hour = Every::Hour.cron("blog--ann").unwrap();
+    let three = build::with_schedule(&two.replace("name: ", "# mine\nname: "), Some(&hour)).unwrap();
+    assert!(three.contains("# mine") && three.contains(&hour) && !three.contains(&day), "{three}");
+    assert_eq!(build::with_schedule(&two, None).unwrap(), first);
+    // beside the secrets' lines, each in its own place
+    let both = build::with_secrets(&two, &["A_KEY".into()]).unwrap();
+    assert_eq!(build::with_schedule(&both, None), build::with_secrets(&first, &["A_KEY".into()]));
+    assert_eq!(build::with_schedule("jobs: {}\n", Some(&day)), None);
+    assert_eq!(Every::Never.cron("blog--ann"), None);
+    assert_ne!(Every::Day.cron("blog--ann"), Every::Day.cron("shop--ann"), "not all in one minute");
+}

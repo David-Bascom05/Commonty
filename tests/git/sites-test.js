@@ -2,6 +2,7 @@
 // made of the kit's parts, and each press asks for what it says. The app is
 // made up; the verdict is the page's text
 import { failure } from "./kit/failure.js";
+import "./kit/late.js";
 import { render, to } from "./screens/git/git.js";
 
 const bad = [], asked = [];
@@ -119,6 +120,18 @@ try {
   await press(".site-secrets button", "Delete");
   await press(".c-popup-foot button", "Delete");
   is(asked.at(-1), "dropSecret FEED_KEY", "a secret is deleted");
+
+  now = { ...base, site: { ...site, again: "day" } };
+  await page(to.site("david", "garden"));
+  const often = $(".site-again c-select");
+  is(often.value, "day", "how often it is built again");
+  often.value = "hour";
+  often.dispatchEvent(new Event("change"));
+  await settle();
+  is(asked.at(-1), "again hour", "it is built more often");
+  now = { ...base, site: { ...site, again: "own" } };
+  await page(to.site("david", "garden"));
+  is(`${$(".site-again c-select").value} ${$(".site-again c-select").disabled}`, "own true", "a schedule the member wrote is left to them");
 
   now = failure("no box answered");
   await page(to.site("david", "garden"));

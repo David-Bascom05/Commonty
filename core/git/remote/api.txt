@@ -615,6 +615,7 @@ crate::queue: pub fn branch(number: u64) -> String
 crate::queue: pub fn pass(c: &mut dyn Storage, local: &Local, repo: &str) -> Result<Passed, String>
 crate::queue: pub fn raise(c: &mut dyn Storage, local: &Local, repo: &str, pushed: &[(String, String, String)], built: &[(String, u64, String, String)]) -> Result<(), String>
 crate::queue: pub fn run(c: &mut dyn Storage, local: &Local, repo: &str) -> Result<Value, String>
+crate::queue: pub fn scheduled(c: &mut dyn Storage, local: &Local, repo: &str, file: &str, since: u64, until: u64) -> Result<usize, String>
 crate::queue: pub fn set_depth(c: &mut dyn Storage, local: &Local, repo: &str, depth: Option<u8>, checks: &[String]) -> Result<Value, String>
 crate::queue: pub fn set_queued(c: &mut dyn Storage, local: &Local, repo: &str, number: u64, on: bool) -> Result<Value, String>
 crate::record: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum OutputKind
@@ -898,6 +899,7 @@ crate::signed: pub trait Record: Serialize + DeserializeOwned + Clone :: fn seq(
 crate::signed: pub trait Record: Serialize + DeserializeOwned + Clone :: fn shape_ok(&self) -> bool
 crate::signed: pub type Moved = (Vec<(String, Vec<u8>)>, BTreeMap<String, u64>)
 crate::siteapp: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Change
+crate::siteapp: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Change :: Again { every: Every }
 crate::siteapp: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Change :: DropSecret { name: String }
 crate::siteapp: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Change :: Forget { id: String }
 crate::siteapp: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Change :: LetBack
@@ -915,6 +917,7 @@ crate::siteapp: impl Tip
 crate::siteapp: impl std::fmt::Debug for SecretValue
 crate::siteapp: pub const FILE: &str
 crate::siteapp: pub const REFUSED: &str
+crate::siteapp: pub fn build_again(c: &mut dyn Storage, local: &Local, repo: &str, at: u64) -> Result<usize, String>
 crate::siteapp: pub fn check(c: &mut dyn Storage, local: &Local, repo: &str, pick: u64, doubted: &dyn Fn(&str) -> Vec<String>) -> Result<Option<sites::Wrong>, String>
 crate::siteapp: pub fn end_previews(c: &mut dyn Storage, local: &Local, repo: &str) -> Result<(), String>
 crate::siteapp: pub fn labels(c: &mut dyn Storage) -> Vec<String>
@@ -976,6 +979,7 @@ crate::sites: pub fn set_up(c: &mut dyn Storage, repo: &str, label: &str, branch
 crate::sites: pub fn take_out(c: &mut dyn Storage, repo: &str, boxes: &[Key], fresh: &Fresh) -> Result<(), String>
 crate::sites: pub fn tell(c: &mut dyn Storage, repo: &str, host: &dyn Host) -> Result<Live, String>
 crate::sites: pub struct Built<'a>
+crate::sites: pub struct Built<'a> :: pub again: bool
 crate::sites: pub struct Built<'a> :: pub branch: &'a str
 crate::sites: pub struct Built<'a> :: pub commit: &'a str
 crate::sites: pub struct Built<'a> :: pub now: u64

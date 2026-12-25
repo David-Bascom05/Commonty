@@ -100,6 +100,7 @@ fn a_site_is_set_up_from_what_the_repository_is_and_taken_down_again() {
 
     secrets_of_a_site(&w);
     builds_and_their_logs(&w);
+    built_again_when_due(&w);
     assert_eq!(site("My_Blog", Some(json!({ "to": "remove" }))).unwrap()["site"], Value::Null);
     let mut c = open(&w.p("laptop")).unwrap();
     assert!(!c.list().iter().any(|l| l.path.contains("ci-secrets")), "its secrets went with it");
@@ -156,6 +157,81 @@ fn secrets_of_a_site(w: &World) {
     assert_eq!(file(), own);
 }
 
+// a site says how often it is built without a push; a line that came due is
+// raised once, by whichever device looks first, and only the site's own
+// workflow runs; a build that changed nothing is not one more to go back to
+fn built_again_when_due(w: &World) {
+    use commonty_git::{dispatch::Queue, repo::Fresh, siteapp};
+    let every = |e: &str| w.site("My_Blog", Some(json!({ "to": "again", "every": e })));
+    let put = |text: &str| {
+        std::fs::write(w.p("a").join(siteapp::FILE), text).unwrap();
+        w.git("a", &["add", "-A"]);
+        w.git("a", &["commit", "-q", "-m", "mine"]);
+        w.git("a", &["push", "-q", "origin", "main"]);
+    };
+    w.git("a", &["pull", "-q", "origin", "main"]);
+    // another workflow with the same line is not the site's to start
+    std::fs::write(w.p("a/.commonty/workflows/other.yml"), "on:\n  schedule:\n    - cron: '7 * * * *'\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps: [{run: make}]\n").unwrap();
+    let own = std::fs::read_to_string(w.p("a").join(siteapp::FILE)).unwrap();
+    assert_eq!(w.site("My_Blog", None).unwrap()["site"]["again"], "never");
+    // an action that cannot be had now: it is not counted as built
+    let line = "on:\n  schedule:\n    - cron: '7 * * * *'\njobs:\n  site:\n    runs-on: ubuntu-latest\n    steps:\n";
+    put(&format!("{line}      - uses: nobody/nothing@v1\n"));
+    assert_eq!(w.site("My_Blog", None).unwrap()["site"]["again"], "own");
+    assert!(every("day").unwrap_err().contains("a schedule of its own"));
+
+    let at = |device: &str, t: u64| {
+        let mut c = open(&w.p("laptop")).unwrap();
+        c.sync().unwrap();
+        let local = commonty_git::app::Local::new(&w.p(device), "ann");
+        siteapp::build_again(&mut c, &local, "My_Blog", t).unwrap();
+        let list = Queue::at(&local.dir).list();
+        assert!(list.iter().all(|s| s.workflow == siteapp::FILE && s.event == "schedule" && s.branch == "main"));
+        let n = list.len();
+        list.iter().for_each(|s| drop(Queue::at(&local.dir).take(&s.job)));
+        n
+    };
+    let hour = 3_600;
+    let t = 2_000_000_000 / hour * hour;
+    assert_eq!(at("one", t), 0, "counted from the first look");
+    assert_eq!(at("one", t + 60), 0, "not due yet");
+    assert_eq!(at("one", t + 8 * 60), 0);
+    put(&format!("{line}      - run: make\n"));
+    assert_eq!(at("one", t + 8 * 60 + 1), 1, "raised as soon as it can be");
+    assert_eq!(at("two", t + 9 * 60), 0, "the other device sees that it was raised");
+    assert_eq!(at("two", t + 9 * hour), 1, "one for all that was missed");
+    assert_eq!(at("one", t + 9 * hour + 60), 0);
+    assert_eq!(at("one", t), 0, "a clock that was ahead");
+    assert_eq!(at("one", t + hour), 1, "holds nothing up");
+
+    put(&own);
+    assert_eq!(every("hour").unwrap()["site"]["again"], "hour");
+    assert_eq!(every("never").unwrap()["site"]["again"], "never");
+    assert_eq!(at("one", t + 99 * hour), 0);
+
+    let archive = |page: &str| {
+        std::fs::write(w.p("built/index.html"), page).unwrap();
+        w.git("built", &["commit", "-q", "--allow-empty", "-am", page]);
+        let prefix = format!("--prefix={}/", commonty_sites::build::ARTIFACT);
+        w.git("built", &["archive", "--format=tar", &prefix, "--output=../again.tar", "HEAD"]);
+        std::fs::read(w.p("again.tar")).unwrap()
+    };
+    let mut c = open(&w.p("laptop")).unwrap();
+    c.sync().unwrap();
+    let mut built = |page: &str, turn: u64| {
+        let fresh = Fresh::sync(&mut c, 0);
+        let built = sites::Built { commit: &"e".repeat(40), branch: "main", pull: None, turn, now: turn, again: true };
+        let id = sites::deploy(&mut c, "My_Blog", &built, &mut &archive(page)[..], commonty_sites::way::TUNNEL, &fresh).unwrap().unwrap().id;
+        (id, sites::now(&mut c, "My_Blog").unwrap().unwrap())
+    };
+    let (new, before) = built("news of today", 3_000_000_000);
+    let (same, after) = built("news of today", 3_000_000_001);
+    assert_eq!((&same, after.deployments.len()), (&new, before.deployments.len()));
+    assert_eq!(after.live.production.as_ref(), Some(&new));
+    let (next, after) = built("news of tomorrow", 3_000_000_002);
+    assert_eq!((after.deployments.len(), after.live.production), (before.deployments.len() + 1, Some(next)));
+}
+
 // each deployment has the log of the build it came from; the last build says
 // so when it left nothing to show; a long log is given from a whole line on
 fn builds_and_their_logs(w: &World) {
@@ -188,7 +264,7 @@ fn builds_and_their_logs(w: &World) {
         let mut c = fresh_client();
         let fresh = Fresh::sync(&mut c, 0);
         let commit = commit.repeat(40);
-        let built = sites::Built { commit: &commit, branch: "main", pull: None, turn, now: turn };
+        let built = sites::Built { commit: &commit, branch: "main", pull: None, turn, now: turn, again: false };
         sites::deploy(&mut c, "My_Blog", &built, &mut &archive[..], commonty_sites::way::TUNNEL, &fresh).unwrap().unwrap();
     };
     kept("early", "a", siteapp::FILE, "success", 900, &[], "before it");

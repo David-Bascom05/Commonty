@@ -357,7 +357,7 @@ fn sites_in_storage() {
 
     let deploy = |c: &mut Client, turn: u64, branch: &str, pull: Option<u32>, files: &[(&str, &[u8])]| {
         let f = fresh(c);
-        let built = Built { commit: &"c".repeat(40), branch, pull, turn, now: 1_000 + turn };
+        let built = Built { commit: &"c".repeat(40), branch, pull, turn, now: 1_000 + turn, again: false };
         sites::deploy(c, "blog", &built, &mut &archive(files)[..], TUNNEL, &f)
     };
     let page = |text: &'static str| [("commonty-site/index.html", text.as_bytes()), ("logs/x.txt", b"not the site's")];

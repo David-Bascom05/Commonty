@@ -259,6 +259,8 @@ pub struct Built<'a> {
     pub pull: Option<u32>,
     pub turn: u64,
     pub now: u64,
+    /// Built again without a push: kept only if it is not as the newest.
+    pub again: bool,
 }
 
 struct Scratch(PathBuf);
@@ -344,6 +346,17 @@ pub fn deploy(c: &mut dyn Storage, repo: &str, built: &Built, archive: &mut dyn 
     };
     if !d.ok() {
         return Err("the build is not a site a box would serve".into());
+    }
+    // else a site built each hour would push out all that can be gone back to
+    if built.again {
+        if let Some(newest) = before.deployments.iter().filter(|n| n.pull.is_none()).max_by_key(|n| n.turn) {
+            let held = one(c, repo, &newest.id).map(|(held, _)| held);
+            // but for the times, which are each build's own
+            let what = |d: &Deployment| -> Vec<_> { d.files.iter().map(|(n, f)| (n.clone(), f.kind.clone(), f.etag.clone())).collect() };
+            if held.is_ok_and(|h| what(&h) == what(&d) && h.rules == d.rules) {
+                return Ok(Some(newest.clone()));
+            }
+        }
     }
     let key = c.device_key();
     let signed = d.signed_by(|m| key.sign(m));

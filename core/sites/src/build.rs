@@ -36,24 +36,68 @@ const SECRETS_END: &str = "    # The end of the site's secrets";
 /// Only the lines between two marks are written, so whatever else the member
 /// changed stays. None when there is no place for them.
 pub fn with_secrets(text: &str, names: &[String]) -> Option<String> {
+    let new = (!names.is_empty()).then(|| {
+        let environment = "    environment: ${{ github.event_name == 'pull_request' && 'preview' || 'production' }}";
+        let each = names.iter().map(|n| format!("      {n}: ${{{{ secrets.{n} }}}}"));
+        [environment.to_string(), "    env:".into()].into_iter().chain(each).collect()
+    });
+    between(text, (SECRETS, SECRETS_END), "  build:", new)
+}
+
+const AGAIN: &str = "  # Built again without a push, kept by the Site tab";
+const AGAIN_END: &str = "  # The end of that";
+
+/// How often a site is built again without a push.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Every {
+    Never,
+    Hour,
+    Day,
+    Week,
+}
+
+impl Every {
+    /// Its cron line for the site `label`: each site at a minute and an hour
+    /// of its own, so they do not all ask the boxes at once.
+    pub fn cron(self, label: &str) -> Option<String> {
+        let n = label.bytes().fold(7u32, |n, b| n.wrapping_mul(31).wrapping_add(b.into()));
+        let (minute, hour, day) = (n % 60, n / 60 % 24, n / 1_440 % 7);
+        match self {
+            Every::Never => None,
+            Every::Hour => Some(format!("{minute} * * * *")),
+            Every::Day => Some(format!("{minute} {hour} * * *")),
+            Every::Week => Some(format!("{minute} {hour} * * {day}")),
+        }
+    }
+}
+
+/// The workflow built again by `cron` too, or by no such line of ours. Only
+/// the lines between two marks are written. None when there is no place.
+pub fn with_schedule(text: &str, cron: Option<&str>) -> Option<String> {
+    let new = cron.map(|c| vec!["  schedule:".to_string(), format!("    - cron: '{c}'")]);
+    between(text, (AGAIN, AGAIN_END), "on:", new)
+}
+
+// `new` between two marks, in the place of what is there or after the line
+// `under`; every other line as it was
+fn between(text: &str, (start, end): (&str, &str), under: &str, new: Option<Vec<String>>) -> Option<String> {
     let lines: Vec<&str> = text.lines().collect();
     let at = |what: &str| {
         let mut found = lines.iter().enumerate().filter(|(_, l)| l.trim_end() == what).map(|(n, _)| n);
         found.next().filter(|_| found.next().is_none())
     };
-    let (from, to) = match (at(SECRETS), at(SECRETS_END)) {
+    let (from, to) = match (at(start), at(end)) {
         (Some(from), Some(end)) if from < end => (from, end + 1),
-        (None, None) if names.is_empty() => return Some(text.into()),
-        (None, None) => at("  build:").map(|n| (n + 1, n + 1))?,
+        (None, None) if new.is_none() => return Some(text.into()),
+        (None, None) => at(under).map(|n| (n + 1, n + 1))?,
         _ => return None,
     };
     let mut out: Vec<String> = lines[..from].iter().map(|l| l.to_string()).collect();
-    if !names.is_empty() {
-        out.push(SECRETS.into());
-        out.push("    environment: ${{ github.event_name == 'pull_request' && 'preview' || 'production' }}".into());
-        out.push("    env:".into());
-        out.extend(names.iter().map(|n| format!("      {n}: ${{{{ secrets.{n} }}}}")));
-        out.push(SECRETS_END.into());
+    if let Some(new) = new {
+        out.push(start.into());
+        out.extend(new);
+        out.push(end.into());
     }
     out.extend(lines[to..].iter().map(|l| l.to_string()));
     Some(out.join("\n") + "\n")
