@@ -19,6 +19,7 @@ pub mod pages_boxes;
 pub mod pages_md;
 pub mod pages_pdf;
 
+pub use crate::pages::{exported, web_address};
 use crate::pages::{Objects, Pages};
 use crate::pages_boxes::{restored, Boxes, Disk, Fetched};
 use commonty_app_device::device::Device;
@@ -59,6 +60,7 @@ fn read_prefs(p: &mut Pages, c: &Client) {
         if let Ok(v) = serde_json::from_slice::<Value>(&bytes) {
             p.prefs.resume = v["resume"].as_bool();
             p.prefs.shortcuts = v["shortcuts"].as_bool();
+            p.prefs.icons = v["icons"].as_array().into_iter().flatten().filter_map(|i| i.as_str().map(str::to_string)).take(18).collect();
         }
     }
 }
@@ -133,7 +135,7 @@ impl PagesExt for Device {
                     kept => kept.map_err(|e| format!("could not keep the change on this device: {e}"))?,
                 }
             }
-            Ok((out, json!({ "resume": o.pages.prefs.resume, "shortcuts": o.pages.prefs.shortcuts }).to_string()))
+            Ok((out, json!({ "resume": o.pages.prefs.resume, "shortcuts": o.pages.prefs.shortcuts, "icons": o.pages.prefs.icons }).to_string()))
         }).ok_or("locked")??;
         if writes(action) && out["wait"].is_null() && out["unwritten"].is_null() {
             let flush = |c: &mut Client| {

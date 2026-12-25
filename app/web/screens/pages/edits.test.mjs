@@ -235,3 +235,11 @@ test("a lock lets go of an answer that never came, or comes late", async () => {
   await after;
   assert.deepEqual([sent, s.pending()], [[["a"], ["b"], ["bc"]], false]);
 });
+
+test("in a line with marks each letter goes by itself", async () => {
+  const a = app();
+  a.s.push("p", text("b", "xa"), 1, "x", true);
+  a.s.push("p", text("b", "xab"), 1, "xa", true);
+  await a.s.flush();
+  assert.deepEqual(a.took, ["p set_text b xa", "p set_text b xab"]);
+});

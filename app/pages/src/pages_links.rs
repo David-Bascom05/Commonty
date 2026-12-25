@@ -27,11 +27,11 @@ impl Pages {
 
     /// What the pages linked to in these blocks are called now
     pub(super) fn name_links(&self, blocks: &mut [Value]) {
-        let mut spans: Vec<&mut Value> = blocks.iter_mut().filter_map(|b| b.get_mut("spans")?.as_array_mut()).flatten().filter(|s| s["link"].is_string()).collect();
+        let mut spans: Vec<&mut Value> = blocks.iter_mut().filter_map(|b| b.get_mut("spans")?.as_array_mut()).flatten().filter(|s| s["page"].is_string()).collect();
         if spans.is_empty() { return; }
         let names: HashMap<String, (String, String)> = self.all_nodes().into_iter().map(|(_, n, _)| (n.page, (n.title, n.icon))).collect();
         for s in &mut spans {
-            match s["link"].as_str().and_then(|p| names.get(p)) {
+            match s["page"].as_str().and_then(|p| names.get(p)) {
                 Some((title, icon)) => { s["title"] = json!(title); s["icon"] = json!(icon); }
                 None => s["gone"] = json!(true),
             }

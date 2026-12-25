@@ -24,6 +24,8 @@ const MAX_EDITS: usize = 2_000;
 pub struct Prefs {
     pub resume: Option<bool>,
     pub shortcuts: Option<bool>,
+    /// The icons chosen last, the newest first
+    pub icons: Vec<String>,
 }
 
 pub struct Pages {
@@ -221,6 +223,11 @@ impl Pages {
             Some("prefs") => {
                 if let Some(b) = action["resume"].as_bool() { self.prefs.resume = Some(b); }
                 if let Some(b) = action["shortcuts"].as_bool() { self.prefs.shortcuts = Some(b); }
+                if let Some(i) = action["icon"].as_str().filter(|i| !i.is_empty() && i.len() <= 64) {
+                    self.prefs.icons.retain(|x| x != i);
+                    self.prefs.icons.insert(0, i.to_string());
+                    self.prefs.icons.truncate(18);
+                }
                 Ok(json!({ "ok": true }))
             }
             _ => Err("unknown action".into()),
@@ -241,7 +248,7 @@ impl Pages {
             "spaces": self.spaces.iter().map(|(id, title)| json!({ "id": id, "title": title })).collect::<Vec<_>>(),
             "deleted": self.sidebars.iter().map(|(s, d)| (s.clone(), json!(d.deleted_pages().len()))).collect::<serde_json::Map<_, _>>(),
             "problems": self.problems(),
-            "prefs": { "resume": self.prefs.resume.unwrap_or(true), "shortcuts": self.prefs.shortcuts.unwrap_or(true) } })
+            "prefs": { "resume": self.prefs.resume.unwrap_or(true), "shortcuts": self.prefs.shortcuts.unwrap_or(true), "icons": self.prefs.icons } })
     }
 
     // `window`: the answer says as what it was `drawn`, and the window's edits
@@ -479,9 +486,17 @@ impl Pages {
         let read = self.read(page)?;
         let title = read["title"].as_str().unwrap_or_default().to_string();
         let mut blocks = read["blocks"].as_array().cloned().unwrap_or_default();
+        // the pages inside it, each below its own title, in the sidebar's order
+        if a["inside"] == true {
+            let (_, node) = self.find(page).ok_or("no such page")?;
+            self.inside(&node, &mut blocks)?;
+            // reading those is not looking at them
+            self.last = Some(page.to_string());
+        }
         // a page inside it goes by its name
         for b in blocks.iter_mut().filter(|b| b["type"] == LINE) {
-            let name = format!("{} {}", b["icon"].as_str().unwrap_or_default(), b["title"].as_str().unwrap_or_default());
+            let title = b["title"].as_str().filter(|t| !t.is_empty()).unwrap_or("Untitled");
+            let name = format!("{} {title}", b["icon"].as_str().unwrap_or_default());
             *b = json!({ "type": "text", "text": name.trim() });
         }
         // a file put into it by its own
@@ -502,6 +517,34 @@ impl Pages {
         };
         // a file name made of letters, digits, dashes and spaces only
         Ok(json!({ "name": format!("{}.{ext}", file_stem(&title)), "text": text }))
+    }
+
+    fn inside(&mut self, node: &PageNode, out: &mut Vec<Value>) -> Result<(), String> {
+        for n in &node.children {
+            let title = if n.title.is_empty() { "Untitled" } else { &n.title };
+            out.push(json!({ "type": "divider", "text": "" }));
+            out.push(json!({ "type": "h1", "text": title }));
+            if n.kind == "database" { self.rows_as_lines(&n.page, out)?; } else {
+                out.extend(self.read(&n.page)?["blocks"].as_array().cloned().unwrap_or_default());
+            }
+            self.inside(n, out)?;
+        }
+        Ok(())
+    }
+
+    // a table in a document that has none: a line for each row, what is in it named
+    fn rows_as_lines(&mut self, page: &str, out: &mut Vec<Value>) -> Result<(), String> {
+        let t = self.handle(&json!({ "do": "db_read", "page": page }))?;
+        let columns = t["columns"].as_array().cloned().unwrap_or_default();
+        for row in t["rows"].as_array().into_iter().flatten() {
+            let said: Vec<String> = columns.iter().filter_map(|c| {
+                let id = c["id"].as_str()?;
+                let v = db::said(&row["cells"][id], &t["options"][id])?;
+                Some(if c["id"] == "name" { v } else { format!("{}: {v}", c["name"].as_str().unwrap_or_default()) })
+            }).collect();
+            out.push(json!({ "type": "bullet", "text": if said.is_empty() { "Untitled".to_string() } else { said.join(", ") } }));
+        }
+        Ok(())
     }
 
     /// A folder of Markdown files (Obsidian, Logseq, an unzipped Notion
@@ -850,12 +893,17 @@ impl Pages {
             }
             Some("mark") => {
                 let key = s("key")?;
-                if !MARKS.contains(&key) { return Err("not a mark".into()); }
+                let on = e["on"].as_bool().unwrap_or(true);
+                let value = match e["value"].as_str() {
+                    None if MARKS.contains(&key) => json!(on),
+                    None if !on && VALUED.contains(&key) => Value::Null,
+                    Some(v) if on && fits(key, v) => json!(v),
+                    _ => return Err("not a mark".into()),
+                };
                 let (start, end) = (e["start"].as_u64().ok_or("no start")? as usize, e["end"].as_u64().ok_or("no end")? as usize);
                 if start > end { return Err("a range runs forward".into()); }
                 let b = text_of(self, s("block")?)?;
-                let on = e["on"].as_bool().unwrap_or(true);
-                self.page_doc(page)?.mark(&b, start, end, key, &json!(on)).map_err(err)?;
+                self.page_doc(page)?.mark(&b, start, end, key, &value).map_err(err)?;
             }
             Some("link") => {
                 let (start, end) = (e["start"].as_u64().ok_or("no start")? as usize, e["end"].as_u64().ok_or("no end")? as usize);
@@ -991,15 +1039,47 @@ fn plain(b: &Block) -> String {
 /// The marks the editor offers; the engine knows more (links, mentions) for later
 pub const MARKS: &[&str] = &["bold", "italic", "underline", "strike", "code"];
 
+/// Those that say more than that they are there: an address, or a colour's name
+pub const VALUED: &[&str] = &["color", "highlight", "link"];
+/// The colours of words and of what is behind them, each its own tone in the window
+pub const TONES: &[&str] = &["grey", "brown", "orange", "yellow", "green", "blue", "purple", "pink", "red"];
+
+/// An export's file name and its bytes, from the answer to `export`
+pub fn exported(out: &Value) -> Result<(String, Vec<u8>), String> {
+    use base64::Engine;
+    let name = out["name"].as_str().ok_or("no export")?.to_string();
+    let bytes = match (out["base64"].as_str(), out["text"].as_str()) {
+        (Some(b), _) => base64::engine::general_purpose::STANDARD.decode(b).map_err(err)?,
+        (None, Some(t)) => t.as_bytes().to_vec(),
+        _ => return Err("no export".into()),
+    };
+    Ok((name, bytes))
+}
+
+/// A web address a link may have: nothing that runs, and nothing on this device
+pub fn web_address(v: &str) -> bool {
+    let l = v.to_ascii_lowercase();
+    (l.starts_with("https://") || l.starts_with("http://")) && v.len() <= 2048 && !v.chars().any(|c| c.is_control() || c.is_whitespace())
+}
+
+fn fits(key: &str, v: &str) -> bool {
+    match key { "link" => web_address(v), "color" | "highlight" => TONES.contains(&v), _ => false }
+}
+
 fn block_json(b: &Block) -> Value {
     let mut v = json!({ "id": b.id, "type": b.kind, "text": plain(b) });
     // the runs of text with the offered marks on them, when there are any
+    let mut any = false;
     let spans: Vec<Value> = b.text.iter().map(|sp| {
-        let mut s = json!({ "text": sp.text, "marks": sp.marks.keys().filter(|k| MARKS.contains(&k.as_str())).collect::<Vec<_>>() });
-        if let Some(p) = sp.marks.get(links::LINK) { s["link"] = p.clone(); }
+        let marks: Vec<_> = sp.marks.keys().filter(|k| MARKS.contains(&k.as_str())).collect();
+        any |= !marks.is_empty();
+        let mut s = json!({ "text": sp.text, "marks": marks });
+        // (one another device wrote is looked at too: this one is what opens it)
+        for k in VALUED { if let Some(x) = sp.marks.get(*k).and_then(|x| x.as_str()).filter(|x| fits(k, x)) { any = true; s[*k] = json!(x); } }
+        if let Some(p) = sp.marks.get(links::LINK).filter(|p| p.is_string()) { any = true; s["page"] = p.clone(); }
         s
     }).collect();
-    if spans.iter().any(|s| s["link"].is_string() || !s["marks"].as_array().unwrap().is_empty()) { v["spans"] = json!(spans); }
+    if any { v["spans"] = json!(spans); }
     if let Some(c) = b.props.get("checked") { v["checked"] = c.clone(); }
     for k in ["name", "namespace", "photo", "size"] {
         if let Some(c) = b.props.get(k) { v[k] = c.clone(); }
@@ -3241,12 +3321,14 @@ pub(crate) mod tests {
         edit(&mut p, &page, json!([{ "do": "set_text", "block": b, "text": "saved" }, { "do": "set_icon", "icon": "🏠" }]));
         p.push(&mut ma).unwrap();
         p.prefs.resume = Some(false);
+        p.prefs.icons = vec!["🚀".into()];
         p.save(&mut ma, true).unwrap();
         let mut q = Pages::new(ma.device());
         assert!(q.restore(&ma).unwrap());
         let r = q.handle(&json!({ "do": "read", "page": page })).unwrap();
         assert_eq!((r["blocks"][0]["text"].as_str(), r["icon"].as_str()), (Some("saved"), Some("🏠")));
         assert_eq!(q.prefs.resume, Some(false));
+        assert_eq!(q.prefs.icons, ["🚀"]);
         // restored and nothing to send: nothing goes out
         assert_eq!(q.push(&mut ma).unwrap(), 0);
         assert!(!Pages::new(ma.device()).restore(&mem(&ma.w, 5, vec![])).unwrap(), "a device with nothing kept restores nothing");
@@ -3456,6 +3538,75 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn links_and_colours_are_marks_that_say_which() {
+        let mut p = pages();
+        let (page, b) = first(&mut p);
+        let mark = |start: u64, end: u64, key: &str, value: Value| json!({ "do": "mark", "block": b, "start": start, "end": end, "key": key, "on": !value.is_null(), "value": value });
+        edit(&mut p, &page, json!([{ "do": "set_text", "block": b, "text": "red site plain" }, mark(0, 3, "color", json!("red")), mark(4, 8, "link", json!("https://a.example/")), mark(4, 8, "highlight", json!("blue"))]));
+        let spans = |p: &mut Pages| p.handle(&json!({ "do": "read", "page": page })).unwrap()["blocks"][0]["spans"].clone();
+        assert_eq!(spans(&mut p), json!([{ "text": "red", "marks": [], "color": "red" }, { "text": " ", "marks": [] },
+            { "text": "site", "marks": [], "link": "https://a.example/", "highlight": "blue" }, { "text": " plain", "marks": [] }]));
+        // a colour is typed on, a link is not
+        edit(&mut p, &page, json!([{ "do": "set_text", "block": b, "text": "reds site plain" }, { "do": "set_text", "block": b, "text": "reds sites plain" }]));
+        let s = spans(&mut p);
+        assert_eq!((s[0]["text"].as_str(), s[2]["text"].as_str(), s[2].get("link").is_some()), (Some("reds"), Some("site"), true), "{s}");
+        assert_eq!((s[3]["text"].as_str(), s[3].get("link"), s[3]["highlight"].as_str()), (Some("s"), None, Some("blue")), "{s}");
+        edit(&mut p, &page, json!([mark(0, 16, "color", Value::Null), mark(0, 16, "link", Value::Null), mark(0, 16, "highlight", Value::Null)]));
+        assert_eq!(spans(&mut p), Value::Null);
+        for (key, v) in [("link", "javascript:alert(1)"), ("link", "file:///etc/passwd"), ("link", "commonty://x"), ("link", "https://a b"), ("link", ""), ("color", "#fff"), ("highlight", "url(x)"), ("bold", "red"), ("comment", "x")] {
+            assert!(p.handle(&json!({ "do": "edit", "page": page, "edits": [mark(0, 1, key, json!(v))] })).is_err(), "{key} {v}");
+        }
+        // one that another device's version wrote says nothing here
+        let id = unhex(&page).unwrap();
+        let real = p.pages.get(&id).unwrap().blocks()[0].id.clone();
+        for (key, v) in [("link", "javascript:alert(1)"), ("color", "expression(1)")] { p.pages.get_mut(&id).unwrap().mark(&real, 0, 3, key, &json!(v)).unwrap(); }
+        assert_eq!(spans(&mut p), Value::Null);
+    }
+
+    #[test]
+    fn a_page_is_exported_with_what_is_inside_it() {
+        let mut p = pages();
+        let (page, b) = first(&mut p);
+        edit(&mut p, &page, json!([{ "do": "set_title", "title": "Trip" }, { "do": "set_text", "block": b, "text": "hello" }]));
+        let inside = |p: &mut Pages, parent: &str, title: &str, kind: &str| {
+            let id = p.handle(&json!({ "do": "add_page", "parent": parent, "section": "private", "kind": kind })).unwrap()["id"].as_str().unwrap().to_string();
+            p.handle(&json!({ "do": "edit", "page": id, "edits": [{ "do": "set_title", "title": title }] })).unwrap();
+            id
+        };
+        let packing = inside(&mut p, &page, "Packing", "page");
+        inside(&mut p, &packing, "Shoes", "page");
+        let costs = inside(&mut p, &page, "Costs", "database");
+        inside(&mut p, &page, "", "page");
+        p.handle(&json!({ "do": "db_edit", "page": costs, "edits": [{ "do": "add_row", "row": "r1" }, { "do": "set_cell", "row": "r1", "prop": "name", "value": "Hotel" },
+            { "do": "add_column", "column": "c1", "def": { "name": "Price", "type": "number" } }, { "do": "set_cell", "row": "r1", "prop": "c1", "value": 120 },
+            { "do": "add_column", "column": "c2", "def": { "name": "Day", "type": "date" } }, { "do": "set_cell", "row": "r1", "prop": "c2", "value": { "date": 86_400_000 } }] })).unwrap();
+        let export = |p: &mut Pages, inside: bool, format: &str| p.handle(&json!({ "do": "export", "page": page, "format": format, "inside": inside })).unwrap();
+        // alone: the pages inside by their names
+        let alone = "# Trip\n\nhello\n\nPacking\n\nCosts\n\nUntitled\n";
+        assert_eq!(export(&mut p, false, "markdown")["text"], alone);
+        let all = export(&mut p, true, "markdown")["text"].as_str().unwrap().to_string();
+        let at = |t: &str| all.find(t).unwrap_or_else(|| panic!("no {t} in {all}"));
+        assert!(at("hello") < at("# Packing") && at("# Packing") < at("# Shoes") && at("# Shoes") < at("# Costs") && at("# Costs") < at("# Untitled"));
+        assert!(all.contains("- Hotel, Price: 120, Day: 1970-01-02\n"), "{all}");
+        let (name, bytes) = exported(&export(&mut p, true, "pdf")).unwrap();
+        assert!(name == "Trip.pdf" && bytes.starts_with(b"%PDF-1.4"));
+        assert_eq!(exported(&export(&mut p, false, "markdown")).unwrap(), ("Trip.md".into(), alone.as_bytes().to_vec()));
+        assert!(export(&mut p, true, "html")["text"].as_str().unwrap().contains("<h2>Shoes</h2>"));
+        assert!(export(&mut p, true, "pdf")["base64"].as_str().unwrap().len() > export(&mut p, false, "pdf")["base64"].as_str().unwrap().len());
+        // the last page looked at stays the one the person exported from, not a table inside it
+        assert_eq!(p.handle(&json!({ "do": "open" })).unwrap()["last"], json!(page));
+    }
+
+    #[test]
+    fn the_icons_chosen_last_come_first() {
+        let mut p = pages();
+        for i in ["🏠", "🚀", "🏠", ""] { p.handle(&json!({ "do": "prefs", "icon": i })).unwrap(); }
+        assert_eq!(p.handle(&json!({ "do": "open" })).unwrap()["prefs"]["icons"], json!(["🏠", "🚀"]));
+        for i in 0..40 { p.handle(&json!({ "do": "prefs", "icon": format!("i{i}") })).unwrap(); }
+        assert_eq!(p.handle(&json!({ "do": "open" })).unwrap()["prefs"]["icons"].as_array().unwrap().len(), 18);
+    }
+
+    #[test]
     fn a_photo_is_embedded_by_its_id() {
         let mut p = pages();
         let (page, b) = first(&mut p);
@@ -3662,7 +3813,7 @@ pub(crate) mod tests {
         edit(&mut p, &page, json!([{ "do": "set_text", "block": b, "text": "see @til" }, { "do": "link", "block": b, "start": 4, "end": 8, "page": to }]));
         let r = p.handle(&json!({ "do": "read", "page": page })).unwrap();
         assert_eq!(r["blocks"][0]["text"], "see Tiles ");
-        assert_eq!(r["blocks"][0]["spans"][1], json!({ "text": "Tiles", "marks": [], "link": to, "title": "Tiles", "icon": "🧱" }));
+        assert_eq!(r["blocks"][0]["spans"][1], json!({ "text": "Tiles", "marks": [], "page": to, "title": "Tiles", "icon": "🧱" }));
         // typed on behind it: outside the link
         edit(&mut p, &page, json!([{ "do": "set_text", "block": b, "text": "see Tiles now" }, { "do": "link", "block": b, "start": 0, "end": 0, "page": to }]));
         edit(&mut p, &to, json!([{ "do": "set_title", "title": "Floor" }]));
@@ -3699,7 +3850,7 @@ pub(crate) mod tests {
         b.pull(&mb).unwrap();
         let t = b.handle(&json!({ "do": "open" })).unwrap()["tree"].clone();
         let copied = t.as_array().unwrap().iter().find(|n| n["parent"] == json!(c)).unwrap()["id"].clone();
-        let to = |s: Value| s.as_array().unwrap().iter().filter_map(|s| s.get("link").cloned()).collect::<Vec<_>>();
+        let to = |s: Value| s.as_array().unwrap().iter().filter_map(|s| s.get("page").cloned()).collect::<Vec<_>>();
         assert_eq!(to(spans(&mut b, &c, 0)), [copied, json!(far)]);
         assert_eq!(to(spans(&mut b, &page, 0)), [json!(inner), json!(far)]);
     }

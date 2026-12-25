@@ -66,3 +66,17 @@ test("after a cut the same event goes on in a new step", () => {
   h.s.cut();
   assert.deepEqual([h.s.of("p", { do: "set_type", block: "b" }), h.s.of("p", { do: "set_text", block: "b", text: "" }, "- ")], [a + 1, a + 1]);
 });
+
+test("letters that say how they are marked are still typed as one step", () => {
+  let rest = [];
+  const s = steps(() => 0, (f) => rest.push(f));
+  const event = (...of) => { const out = of.map((x) => s.of("p", ...x)); for (const f of rest.splice(0)) f(); return new Set(out); };
+  const letter = (was, text) => [{ do: "set_text", block: "b", text }, was], mark = [{ do: "mark", block: "b" }];
+  const one = event(letter("", "x"), mark);
+  assert.equal(one.size, 1);
+  assert.deepEqual(event(letter("x", "xy"), mark), one);
+  // a mark by itself is a step of its own, and typing begins anew after it
+  const two = event(mark);
+  assert.notDeepEqual(two, one);
+  assert.notDeepEqual(event(letter("xy", "xyz")), two);
+});

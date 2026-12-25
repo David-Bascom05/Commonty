@@ -24,6 +24,8 @@ export function steps(clock = () => performance.now(), soon = queueMicrotask) {
       const typed = was !== undefined && now !== undefined;
       const more = typed && on(page, edit, was, now);
       if (!together && !more) n++;
+      // how the letter just typed is marked: the next one still goes on from it
+      if (together && edit.do === "mark" && at) return n;
       if (!together) { together = true; soon(() => { together = false; }); }
       if (typed) {
         const c = change(was, now);

@@ -9,6 +9,7 @@
 import { el, icon } from "../../kit/dom.js";
 import { confirmPopup, popup } from "../../kit/popup.js";
 import { ready as photosReady, screenUrl, tileUrl } from "../photos/photos.js";
+import "../../shared/kit/tick.js";
 import { invoke, go, here, fail, size, toast } from "../../app.js";
 import { currentSpace } from "../../space.js";
 import { hold, tell } from "../../leaving.js";
@@ -16,7 +17,8 @@ import { cell as cellOf } from "./cell.js";
 import { sender, unsaved } from "./edits.js";
 import { files, isOwn } from "./files.js";
 import { iconButton } from "./icons.js";
-import { KINDS, found, shortcut } from "./kinds.js";
+import { KINDS, LINES, found, shortcut } from "./kinds.js";
+import { carried, marked, runsOf, toTell, turned, typed } from "./marks.js";
 import { asked, linkOf, pageIn, pagesFor } from "./links.js";
 import { pageMenu } from "./menu.js";
 import { moved, parted, turns } from "./take.js";
@@ -63,8 +65,8 @@ window.addEventListener("commonty-locked", () => {
 });
 
 const step = steps();
-function send(edit, was) {
-  edits.push(shown, { ...edit, step: step.of(shown, edit, was) }, mirrors.get(shown)?.drawn, was);
+function send(edit, was, apart) {
+  edits.push(shown, { ...edit, step: step.of(shown, edit, was) }, mirrors.get(shown)?.drawn, was, apart);
   if (framed) return;
   framed = true;
   requestAnimationFrame(() => { framed = false; flush(); });
@@ -153,7 +155,7 @@ function drawTaken({ mirror, title, icon: field }, data) {
   field.show(data.icon ?? "");
   Object.assign(mirror, { title: now, icon: data.icon, drawn: data.drawn });
   const shape = (b) => JSON.stringify([b.id, b.type, b.checked, b.name, b.namespace, b.photo, b.title, b.icon, CARDS.includes(b.type) && Boolean(b.text)]);
-  const words = (b) => JSON.stringify([b.text ?? "", b.spans]);
+  const words = (b) => JSON.stringify([b.text ?? "", b.spans?.map((x) => [x.text, [...x.marks].sort(), x.color, x.highlight, x.link, x.page, x.title, x.icon, x.gone])]);
   const same = mirror.blocks.map(shape).join() === data.blocks.map(shape).join();
   // the block with the cursor, where it stands once the rest is redrawn
   const on = document.activeElement?.closest(".pages-screen .blocks .blk")?.dataset.id;
@@ -256,7 +258,7 @@ function cellInput(page, col, row, state) {
   }
   if (col.type === "formula") return el("span", { className: "dbval", text: cell == null ? "" : String(cell?.date != null ? dayOf(cell) : cell) });
   if (col.type === "checkbox") {
-    const c = el("input", { type: "checkbox", checked: Boolean(cell), ariaLabel: col.name, onchange: () => save(c.checked, `${col.name} ${c.checked ? "on" : "off"}`) });
+    const c = el("c-tick", { checked: Boolean(cell), label: col.name, onchange: () => save(c.checked, `${col.name} ${c.checked ? "on" : "off"}`) });
     put = (v) => { c.checked = Boolean(v); };
     return c;
   }
@@ -493,6 +495,8 @@ let problems = [];
 // how many deleted pages each section has
 let deleted = {};
 let shortcuts = true;
+// the icons chosen last on this device
+let recent = [];
 let open = new Set();
 
 function childrenOf(parent, section) {
@@ -572,20 +576,26 @@ function sidebar(page, spaces) {
   return nav;
 }
 
-// a page saved as a file: Markdown, the person's to keep
-async function exportPage(page, format = "markdown") {
-  try {
-    const r = await ask({ do: "export", page, format });
-    const blob = r.base64 !== undefined
-      ? new Blob([Uint8Array.from(atob(r.base64), (c) => c.charCodeAt(0))], { type: "application/pdf" })
-      : new Blob([r.text], { type: format === "html" ? "text/html" : "text/markdown" });
-    const url = URL.createObjectURL(blob);
-    const a = el("a", { href: url, download: r.name });
-    document.body.append(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 10_000);
-  } catch (e) { fail(e); }
+// a page saved as a file: its format, whether the pages inside it go along, and
+// then the system asks where
+function exportPopup(page) {
+  const under = (id) => tree.filter((n) => n.parent === id).reduce((n, k) => n + 1 + under(k.id), 0);
+  const count = under(page);
+  const format = el("c-choice", { cols: 1, value: "pdf", options: [{ value: "pdf", label: "PDF", line: "To read or print, the same everywhere" }, { value: "html", label: "HTML", line: "A web page, opened by any browser" },
+    { value: "markdown", label: "Markdown", line: "Plain text, for another app" }] });
+  let as = "pdf", inside = false;
+  format.onchange = (e) => { as = e.detail; };
+  const p = popup({ title: "Export", className: "pages-pop small", body: el("div", { className: "pexport" }, format,
+    count ? el("c-row", { title: "With the pages inside it", icon: "file", meta: `${count} page${count === 1 ? "" : "s"}, in the same file`, end: el("c-toggle", { label: "With the pages inside it", onchange: (e) => { inside = e.detail; } }) }) : null),
+    foot: [el("c-button", { label: "Cancel", variant: "quiet", onclick: () => p.close() }), el("c-button", { label: "Export", onclick: async (e) => {
+      const b = e.currentTarget;
+      b.disabled = true;
+      try {
+        await flush();
+        if ((await ask({ do: "export", page, format: as, inside })).ok) p.close();
+      } catch (err) { fail(err); }
+      b.disabled = false;
+    } })] });
 }
 
 async function copyPage(page) {
@@ -594,7 +604,8 @@ async function copyPage(page) {
 
 // the page's icon, kept with the page
 function iconPicker(page, current) {
-  return iconButton({ current, used: () => [...new Set(tree.map((n) => n.icon).filter(Boolean))], choose: (v) => {
+  return iconButton({ current, used: () => [...new Set([...recent, ...tree.map((n) => n.icon).filter(Boolean)])], choose: (v) => {
+    if (v) { recent = [v, ...recent.filter((x) => x !== v)]; ask({ do: "prefs", icon: v }).catch(() => { /* only the order of the picker */ }); }
     const n = tree.find((x) => x.id === page);
     if (n) n.icon = v;
     if (mirrors.has(page)) mirrors.get(page).icon = v;
@@ -680,7 +691,7 @@ function menuOf(page, spaces) {
     words && { label: "History", icon: "clock", run: () => historyPopup(page) },
     { label: "Duplicate", icon: "copy", run: () => copyPage(page) },
     { label: "Copy link", icon: "clip", run: () => navigator.clipboard.writeText(linkOf(page)).then(() => toast("Link copied"), () => fail("Could not copy")) },
-    words && { label: "Export", icon: "file", choices: [["PDF", () => exportPage(page, "pdf")], ["HTML", () => exportPage(page, "html")], ["Markdown", () => exportPage(page)]] },
+    words && { label: "Export", icon: "file", run: () => exportPopup(page) },
     node?.section === PRIVATE_SECTION && { label: "Import", icon: "upload", run: () => importPopup(PRIVATE_SECTION) },
     "-",
     { label: "Delete", icon: "trash", danger: true, run: () => deletePage(page) }]);
@@ -789,7 +800,27 @@ function textEl(b, mirror, focusAt) {
     dataset: { placeholder: b.type === "text" ? "Type / for commands" : "" } });
   paintText(text, b);
   text.addEventListener("input", () => onInput(b, text, mirror));
+  text.addEventListener("keydown", (e) => {
+    if ((e.ctrlKey || e.metaKey) && !e.altKey) markKey(e, b, text);
+    if (/^(Arrow|Home|End|Page|Enter|Backspace|Delete)/.test(e.key)) next = null;
+  });
   text.addEventListener("keydown", (e) => onKey(e, b, text, mirror, focusAt));
+  text.addEventListener("pointerdown", () => { next = null; });
+  text.addEventListener("click", (e) => { const to = e.target.closest("a")?.dataset.to; if (to && getSelection().isCollapsed) ask({ do: "open_link", url: to }).catch(fail); });
+  // from an Edit menu, or a keyboard that has the keys itself
+  text.addEventListener("beforeinput", (e) => {
+    const key = { formatBold: "bold", formatItalic: "italic", formatUnderline: "underline", formatStrikeThrough: "strike" }[e.inputType];
+    if (key) { e.preventDefault(); toggleMark(key, b, text); return; }
+    // over or behind marks WebKit writes the letters into an element with a look
+    // of its own: in such a line they are put in here
+    if (e.inputType !== "insertText" || !e.data || composing || e.isComposing || !styled.has(text)) return;
+    const at = selection(text), was = plain(text);
+    if (!at) return;
+    e.preventDefault();
+    text.textContent = was.slice(0, at.start) + e.data + was.slice(at.end);
+    select(text, { start: at.start + e.data.length, end: at.start + e.data.length });
+    onInput(b, text, mirror);
+  });
   return text;
 }
 const pageIcon = (n, size = 16) => (n.icon ? el("span", { className: "emoji", text: n.icon, ariaHidden: "true" }) : icon(n.kind === "database" ? "all" : "file", size));
@@ -893,22 +924,53 @@ function rowEl(b, mirror, index, focusAt) {
   if (b.type === "divider") return el("hr", { className: "blk divider", dataset: { id: b.id }, tabIndex: 0 });
   const mark = b.type === "bullet" ? el("span", { className: "mark", text: "•", ariaHidden: "true" })
     : b.type === "number" ? el("span", { className: "mark", text: `${numberAt(mirror, index)}.`, ariaHidden: "true" })
-      : b.type === "todo" ? el("input", { type: "checkbox", className: "tick", checked: Boolean(b.checked), ariaLabel: "Done",
-        onchange: (e) => { b.checked = e.target.checked; send({ do: "set_prop", block: b.id, key: "checked", value: b.checked }); } })
+      : b.type === "todo" ? tickEl(b, focusAt)
         : null;
   return el("div", { className: `blk ${b.type}`, dataset: { id: b.id } }, mark, textEl(b, mirror, focusAt));
 }
 
+// The box is part of its line: a click on it leaves the cursor in the line, and
+// Enter on it goes on as in the text. A finger's touch brings up no keyboard
+function tickEl(b, focusAt) {
+  const line = () => tick.closest(".blk").querySelector(".txt");
+  const tick = el("c-tick", { className: "tick", checked: Boolean(b.checked), label: "Done",
+    onpointerdown: (e) => { if (e.pointerType !== "touch" && document.activeElement !== line()) tick.addEventListener("click", () => focusAt(b.id, "end"), { once: true }); },
+    // (the box itself would take the cursor out of the text)
+    onmousedown: (e) => e.preventDefault(),
+    onkeydown: (e) => {
+      if (e.key !== "Enter") return;
+      e.preventDefault();
+      focusAt(b.id, "end");
+      line().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    },
+    onchange: (e) => { b.checked = e.detail; send({ do: "set_prop", block: b.id, key: "checked", value: b.checked }); } });
+  return tick;
+}
+
 // a block's text, its marked runs as elements (the mark's name a class)
 const MARK_TAGS = { bold: "b", italic: "i", underline: "u", strike: "s", code: "code" };
-function paintText(text, b) {
-  if (!b.spans) { text.textContent = b.text ?? ""; return; }
-  text.replaceChildren(...b.spans.map((sp) => {
+function painted(b) {
+  if (!b.spans) return [document.createTextNode(b.text ?? "")];
+  return b.spans.map((sp) => {
     let node = document.createTextNode(sp.text);
-    if (sp.link) node = linkEl(sp, node);
-    for (const m of sp.marks) { const w = document.createElement(MARK_TAGS[m] ?? "span"); w.append(node); node = w; }
-    return node;
-  }));
+    if (sp.page) node = linkEl(sp, node);
+    for (const m of sp.marks) node = el(MARK_TAGS[m] ?? "span", {}, node);
+    const tones = [sp.color && `t-${sp.color}`, sp.highlight && `bg-${sp.highlight}`].filter(Boolean).join(" ");
+    if (tones) node = el("span", { className: tones }, node);
+    return sp.link ? el("a", { dataset: { to: sp.link }, title: sp.link }, node) : node;
+  });
+}
+// the lines that have or had marks on the screen
+const styled = new WeakSet();
+function paintText(text, b) {
+  if (b.spans) { styled.add(text); text.replaceChildren(...painted(b)); } else text.textContent = b.text ?? "";
+}
+// the engine puts what is typed where it likes at the edge of a mark
+function asPainted(text, b) {
+  if (!b.spans && !text.querySelector("b, i, u, s, code, a, span")) return true;
+  const has = text.cloneNode(true), want = el("div", {}, ...painted(b));
+  has.normalize();
+  return has.childNodes.length === want.childNodes.length && [...has.childNodes].every((n, i) => n.isEqualNode(want.childNodes[i]));
 }
 
 // Its text is the one the page has, so that every position counts the same; what
@@ -918,7 +980,7 @@ function linkEl(sp, words) {
   const a = el("a", { className: `plink${sp.gone ? " gone" : ""}`, contentEditable: "false", role: "link", dataset: { now }, ariaLabel: now,
     title: sp.gone ? "This page is deleted" : "", onclick: (e) => {
       if (sp.gone) return;
-      stepInto(sp.link, shown, e.currentTarget.closest("[data-id]")?.dataset.id);
+      stepInto(sp.page, shown, e.currentTarget.closest("[data-id]")?.dataset.id);
     } }, el("span", {}, words));
   return a;
 }
@@ -933,7 +995,9 @@ function selection(text) {
 }
 
 function select(t, where) {
-  const find = (n) => { const w = document.createTreeWalker(t, NodeFilter.SHOW_TEXT); let left = n; for (let x = w.nextNode(); x; x = w.nextNode()) { if (left <= x.length) return [x, left]; left -= x.length; } return [t, t.childNodes.length]; };
+  // beside a link to a page, never in it: nothing can be typed there
+  const beside = (x, left) => { const a = x.parentElement.closest(".plink"); return a ? [a.parentNode, [...a.parentNode.childNodes].indexOf(a) + (left ? 1 : 0)] : [x, left]; };
+  const find = (n) => { const w = document.createTreeWalker(t, NodeFilter.SHOW_TEXT); let left = n; for (let x = w.nextNode(); x; x = w.nextNode()) { if (left <= x.length) return beside(x, left); left -= x.length; } return [t, t.childNodes.length]; };
   const r = document.createRange();
   r.setStart(...find(where.start));
   r.setEnd(...find(where.end));
@@ -942,33 +1006,69 @@ function select(t, where) {
   s.addRange(r);
 }
 
-// whether every character in start..end already carries `key`
-function covered(b, start, end, key) {
-  let at = 0;
-  for (const sp of b.spans ?? [{ text: b.text ?? "", marks: [] }]) {
-    const to = at + sp.text.length;
-    if (to > start && at < end && !sp.marks.includes(key)) return false;
-    at = to;
-  }
-  return end > start;
+const MARK_KEYS = { b: "bold", i: "italic", u: "underline", e: "code" };
+// what was turned on or off with nothing chosen, for what is typed at that place
+let next = null;
+// the colour given last
+let lastTone = ["highlight", "yellow"];
+
+function sendMark(b, start, end, key, to) {
+  send({ do: "mark", block: b.id, start, end, key, on: Boolean(to), ...(typeof to === "string" && to ? { value: to } : {}) });
+}
+// `to`: true or a value, or nothing to take the mark away. Shown at once, then sent
+function putMark(b, { start, end }, key, to) {
+  const text = rowOf(b.id);
+  if (!text || start === end) return;
+  if (to && (key === "color" || key === "highlight")) lastTone = [key, to];
+  b.spans = marked(runsOf(b), start, end, key, to);
+  paintText(text, b);
+  text.focus({ preventScroll: true });
+  select(text, { start, end });
+  sendMark(b, start, end, key, to);
+}
+function toggleMark(key, b, text) {
+  const at = composing ? null : selection(text);
+  if (!at) return;
+  if (at.start !== at.end) { putMark(b, at, key, !carried(runsOf(b), at.start, at.end, key)); return; }
+  const set = turned(runsOf(b), at.start, next?.block === b.id && next.at === at.start ? next.set : null, key);
+  next = set && { block: b.id, at: at.start, set };
 }
 
-const MARK_KEYS = { b: "bold", i: "italic", u: "underline", e: "code" };
+// (its parts of the kit are not read before a page is drawn)
+let shownBar = null;
+const bar = {
+  ready: () => (shownBar ??= import("./bar.js").then((m) => m.markBar(barOf))),
+  link: () => bar.ready().then((b) => b.link(), fail),
+  shut: () => shownBar?.then((b) => b.shut(), () => {}), // said when it was asked for
+};
+const barOf = {
+  chosen() {
+    const text = document.activeElement?.closest(".pages-screen .blocks .txt");
+    const b = text && view?.mirror.blocks.find((x) => x.id === text.closest("[data-id]")?.dataset.id);
+    const at = b && !composing && selection(text);
+    return at && at.start !== at.end ? { b, ...at } : null;
+  },
+  put: (on, key, to) => putMark(on.b, on, key, to),
+  kinds: (b) => (CARDS.includes(b.type) ? [] : LINES.map((k) => ({ label: k.label, checked: k.type === b.type, onpick: () => {
+    const at = selection(rowOf(b.id));
+    b.type = k.type;
+    send({ do: "set_type", block: b.id, type: k.type });
+    redrawBlocks(view.mirror, b.id, at ?? "end");
+  } }))),
+};
 
-// Ctrl or Cmd with B, I, U, E (code) or Shift+X (strike) on the selected text
-async function toggleMark(e, b, text, mirror) {
-  const key = e.shiftKey && e.key.toLowerCase() === "x" ? "strike" : e.shiftKey ? null : MARK_KEYS[e.key.toLowerCase()];
-  if (!key) return false;
+// Ctrl or Cmd with B, I, U, E (code), Shift+S or Shift+X (struck), K (a link), Shift+H (the last colour)
+function markKey(e, b, text) {
+  const k = e.key.toLowerCase();
+  const key = !e.shiftKey ? MARK_KEYS[k] : k === "s" || k === "x" ? "strike" : null;
+  if (key) toggleMark(key, b, text);
+  else if (k === "k" && !e.shiftKey) bar.link();
+  else if (k === "h" && e.shiftKey) {
+    const at = selection(text), [which, tone] = lastTone;
+    if (at) putMark(b, at, which, carried(runsOf(b), at.start, at.end, which) === tone ? "" : tone);
+  } else return;
   e.preventDefault();
-  // what the block carries now, with what came in: the selection moves along
-  const refresh = async () => { await flush(); await takeIn(); };
-  await refresh();
-  const now = rowOf(b.id);
-  const sel = now && selection(now);
-  if (!sel || sel.start === sel.end) return true;
-  send({ do: "mark", block: b.id, start: sel.start, end: sel.end, key, on: !covered(b, sel.start, sel.end, key) });
-  await refresh();
-  return true;
+  e.stopPropagation();
 }
 
 function numberAt(mirror, i) {
@@ -979,30 +1079,41 @@ function numberAt(mirror, i) {
 
 function plain(t) { return t.textContent.replace(/\u200b/g, ""); }
 
-function sendText(b, text) {
-  send({ do: "set_text", block: b.id, text }, b.text ?? "");
+// `spans`: how it is marked now. The app marks what is new by what stands
+// before it, as `typed` does; where that is not what is meant, it is told
+function sendText(b, text, spans) {
+  const was = b.text ?? "", runs = runsOf(b);
+  send({ do: "set_text", block: b.id, text }, was, Boolean(b.spans));
   b.text = text;
+  b.spans = spans;
+  for (const { start, end, key, to } of toTell(runs, was, text, spans)) sendMark(b, start, end, key, to);
 }
 
 function onInput(b, text, mirror) {
   let value = plain(text);
+  const was = b.text ?? "", runs = runsOf(b);
   const s = b.type === "text" && shortcuts ? shortcut(value) : null;
   if (s) {
     // as typed, first: one undo gives that back
-    sendText(b, value);
+    sendText(b, value, typed(runs, was, value).spans);
     step.cut();
     b.type = s.type;
     value = s.rest;
     send({ do: "set_type", block: b.id, type: s.type });
-    sendText(b, value);
+    sendText(b, value, typed(runsOf(b), b.text, value).spans);
     redrawBlocks(mirror, b.id, value.length);
     return;
   }
-  b.spans = undefined;
   const at = b.type === "code" ? null : asked(value, caret(text));
   // an engine may leave a line break behind in a line with nothing in it
   if (!value && text.firstChild) text.replaceChildren();
-  sendText(b, value);
+  const now = typed(runs, was, value, caret(text));
+  let { spans } = now;
+  if (next?.block === b.id && next.at === now.from && now.end > now.from) for (const [key, to] of Object.entries(next.set)) spans = marked(spans ?? [{ text: value, marks: [] }], now.from, now.end, key, to);
+  // (a word an input method is still making keeps it: the word is typed anew with each key)
+  if (!composing) next = null;
+  sendText(b, value, spans);
+  if (!composing && !asPainted(text, b)) { const at = selection(text); paintText(text, b); if (at) select(text, at); }
   if (b.type !== "code" && !CARDS.includes(b.type) && value.startsWith("/")) slash(text, b, mirror, value.slice(1));
   else if (at) offer(text, b, mirror, pagesFor(tree, at.query).map((n) => ({ link: n.id, label: `${n.icon ? `${n.icon} ` : ""}${n.title || "Untitled"}`, hint: "", from: at.from, to: at.from + at.query.length + (value.startsWith("[[", at.from) ? 2 : 1) })));
   else closeSlash();
@@ -1019,7 +1130,7 @@ function caret(text) {
 
 function onKey(e, b, text, mirror, focusAt) {
   const i = mirror.blocks.indexOf(b);
-  if ((e.ctrlKey || e.metaKey) && !e.altKey) { toggleMark(e, b, text, mirror); return; }
+  if ((e.ctrlKey || e.metaKey) && !e.altKey) return;
   if (menu && ["ArrowDown", "ArrowUp", "Enter", "Escape"].includes(e.key)) { menuKey(e); return; }
   const card = CARDS.includes(b.type);
   const back = e.key === "Backspace" && caret(text) === 0 && !getSelection().toString();
@@ -1215,14 +1326,8 @@ function pageView(page, data) {
     if (!t) { body.querySelector(`[data-id="${CSS.escape(id)}"] .pinside`)?.focus(); return; }
     t.focus();
     if (where && typeof where === "object") { select(t, where); return; }
-    const r = document.createRange();
-    r.selectNodeContents(t);
-    const n = where === "end" ? t.textContent.length : where;
-    const node = t.firstChild;
-    if (node) { r.setStart(node, Math.min(n, node.length)); r.collapse(true); } else r.collapse(true);
-    const sel = getSelection();
-    sel.removeAllRanges();
-    sel.addRange(r);
+    const n = where === "end" ? t.textContent.length : Math.min(where, t.textContent.length);
+    select(t, { start: n, end: n });
   };
   drawBlocks = (m, focus, at) => {
     body.replaceChildren(...m.blocks.map((b, i) => blockEl(b, m, i, focusAt)));
@@ -1266,6 +1371,7 @@ function hear(o) {
   held = o.behind ?? null;
   drawHeld();
   shortcuts = o.prefs?.shortcuts !== false;
+  recent = o.prefs?.icons ?? [];
   return o.spaces ?? [];
 }
 
@@ -1274,6 +1380,7 @@ export const pages = {
   service: "Pages",
   placeholder: "Search pages",
   render(p) {
+    bar.ready().catch(fail);
     const wrap = el("div", { className: "pages-screen" }, el("nav", { className: "side pages-side" }),
       el("div", { className: "pcol" }, heldLine(), el("div", { className: "pmain" }, el("div", { className: "empty", text: "Loading…" }))));
     view = redrawTable = null;
@@ -1286,7 +1393,13 @@ export const pages = {
     });
     wrap.addEventListener("compositionstart", () => { composing = true; });
     // its last input event comes with it: after that
-    wrap.addEventListener("compositionend", () => setTimeout(() => { composing = false; if (late) takeIn(); }));
+    wrap.addEventListener("compositionend", (e) => setTimeout(() => {
+      composing = false;
+      next = null;
+      const text = e.target.closest?.(".blocks .txt"), b = text && view?.mirror.blocks.find((x) => x.id === text.closest("[data-id]")?.dataset.id);
+      if (b && !asPainted(text, b)) { const at = selection(text); paintText(text, b); if (at) select(text, at); }
+      if (late) takeIn();
+    }));
     ask({ do: "open" }).then(async (o) => {
       // the person is on another page by now
       if (!wrap.isConnected) return;
@@ -1352,6 +1465,7 @@ export const pages = {
   back: stepBack,
   leave() {
     closeSlash();
+    bar.shut();
     saveCell();
     // on another screen too the person hears that something is not saved yet
     flush().then(() => { if (holds() && here() !== "pages") fail("Pages: something you typed is not saved yet, and is gone if you lock or close the app. Open Pages to see why."); });

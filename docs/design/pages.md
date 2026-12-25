@@ -533,6 +533,17 @@ the document model in JavaScript).
   it until a lock (sent twice, a split would double text), and after a lock
   the app made by itself, what is typed before the first answer that says so
   is not kept.
+- Marks (`marks.js`) are put on in the window's own copy and shown in the
+  same frame, then sent; they follow the typing there by the engine's rules.
+  With nothing chosen a key turns a mark on for what is typed next. The
+  engine places what is new by comparing texts, which cannot tell which of
+  three like letters it was: where its guess differs from the cursor, and in
+  or beside code and links, the window says the mark outright. Links are web
+  addresses only and colours are names (`app/web/shared/kit/tones.js`); the
+  core checks both when they are written and when they are read. A version
+  without links or colours shows the words and keeps the marks.
+- The bar over chosen words (`bar.js`) has the marks, a link, a colour and
+  what the line is. It does not take the text's focus.
 - Pages are read one at a time, and a read is waited for however long it
   takes. One that never answers holds up every read after it until a lock:
   the open page shows nothing new from other devices and another page does
@@ -682,6 +693,10 @@ the document model in JavaScript).
 
 ## Export and import
 
+- Built now: one entry in the page's menu, and a window that asks for PDF,
+  HTML or Markdown and whether the pages inside go along, in the same file;
+  a database is a list of its rows there. The system asks where to save.
+  Planned beyond that:
 - Export, from a page or a section: Markdown (a zip with a folder per
   sub-page, a CSV per database, attachments beside), self-contained HTML,
   and PDF through the system's print (the desktop webview's print, Android's
@@ -799,6 +814,11 @@ T22 Text undone or deleted stays       the steps are in memory only, dropped
     readable after a lock              with the documents at the lock, never
                                        written to disk or sent
     test: Pages opened anew has no step to take back
+T23 A link or a colour someone else    web addresses and names of colours only,
+    wrote runs or styles something     checked where they are written, read,
+                                       opened and exported; no `href`
+    test: a script's, a file's and an app's address, and a colour with
+    more than a name, are refused, not shown and not exported
 ```
 
 ## Build plan

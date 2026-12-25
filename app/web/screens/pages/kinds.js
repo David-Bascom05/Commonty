@@ -22,6 +22,9 @@ export const KINDS = [
 
 const letters = (t) => t.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
 
+// what a line with words can become, and stay a line
+export const LINES = KINDS.filter((k) => ["text", "h1", "h2", "h3", "todo", "bullet", "number", "quote", "code"].includes(k.type));
+
 // the kinds for what is typed behind "/": those named so first, then those
 // known by another word
 export function found(query) {

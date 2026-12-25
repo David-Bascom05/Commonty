@@ -13,6 +13,9 @@ static WORLD: Mutex<Option<Pages>> = Mutex::new(None);
 // what the window sent to edit: (page, how many edits, their kinds), in order
 static SENT: Mutex<Vec<Value>> = Mutex::new(Vec::new());
 
+// the export saved last
+static SAVED: Mutex<Value> = Mutex::new(Value::Null);
+
 /// The walk-world setting Pages reads: `pagesProblems` (Pages is on Home
 /// as every app is: `pages` in the world is no switch)
 pub fn set(world: &Value) {
@@ -84,6 +87,14 @@ pub fn pages(action: &Value, spaces: impl FnOnce() -> Value) -> Result<Value, St
             let kinds: Vec<&str> = action["edits"].as_array().into_iter().flatten().filter_map(|e| e["do"].as_str()).collect();
             SENT.lock().unwrap_or_else(|e| e.into_inner()).push(json!({ "page": action["page"], "edits": kinds.len(), "kinds": kinds }));
         }
+        // the browser and the system's dialog are not here: what would open, and what would be saved
+        "open_link" => { return Ok(json!({ "ok": commonty_app_pages::web_address(action["url"].as_str().unwrap_or_default()) })); }
+        "export" => {
+            let (name, bytes) = commonty_app_pages::exported(&p.handle(action)?)?;
+            *SAVED.lock().unwrap_or_else(|e| e.into_inner()) = json!({ "name": name, "size": bytes.len(), "text": String::from_utf8_lossy(&bytes) });
+            return Ok(json!({ "ok": true }));
+        }
+        "walk_saved" => return Ok(SAVED.lock().unwrap_or_else(|e| e.into_inner()).clone()),
         // a page's files, as attach.rs answers
         "file_put" => {
             let name = file_path(action["page"].as_str().unwrap_or_default(), action["name"].as_str().unwrap_or_default())?;

@@ -49,6 +49,24 @@ pub fn from_cell(c: &Cell) -> Value {
     }
 }
 
+/// A cell in words, for a document that has no table; nothing for an empty one
+pub fn said(v: &Value, options: &Value) -> Option<String> {
+    let t = match v {
+        Value::Bool(b) => if *b { "yes".into() } else { "no".into() },
+        Value::Array(l) => l.iter().filter_map(|x| {
+            // a relation holds ids: the name of what each points at
+            let named = options.as_array().into_iter().flatten().find(|o| o["id"] == *x);
+            named.map_or_else(|| said(x, &Value::Null), |o| o["name"].as_str().map(str::to_string))
+        }).collect::<Vec<_>>().join(", "),
+        Value::Object(_) => {
+            let (y, m, d) = formula::civil_from_days(v["date"].as_i64()?.div_euclid(86_400_000));
+            format!("{y:04}-{m:02}-{d:02}")
+        }
+        v => formula::text_of(&to_cell(v).ok()?),
+    };
+    (!t.is_empty()).then_some(t)
+}
+
 fn column_ok(def: &Value) -> Result<(), String> {
     let kind = def["type"].as_str().ok_or("a column has a type")?;
     if def.to_string().len() > crate::pages::MAX_TEXT { return Err("that column's settings are too long".into()); }
