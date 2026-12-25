@@ -271,6 +271,7 @@ function drawDrafts() {
 }
 
 async function open(id) {
+  shutPdf();
   screen.open = id;
   markOpen();
   let m;
