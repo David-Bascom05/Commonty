@@ -641,7 +641,7 @@ fn a_thief_who_strips_every_device_first_still_loses_to_the_owner() {
 // from its own chain wins every box
 #[test]
 fn a_thief_who_fills_the_chain_or_drops_this_device_still_loses_to_the_owner() {
-    for case in 0..3 {
+    let one = |case: usize| {
         let drop_me = case == 1;
         let fork = case == 2;
         let dir = TempDir::new().unwrap();
@@ -697,7 +697,9 @@ fn a_thief_who_fills_the_chain_or_drops_this_device_still_loses_to_the_owner() {
             assert!(now.links.len() < commonty_storage::account::MOST_LINKS);
         }
         assert_eq!(a.get("f").unwrap(), data(50_000, 6));
-    }
+    };
+    let one = &one;
+    std::thread::scope(|s| (0..3).for_each(|case| drop(s.spawn(move || one(case)))));
 }
 
 // Every device lost: the recovery key alone sets up a new device, which reads
