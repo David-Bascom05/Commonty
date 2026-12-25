@@ -1,14 +1,38 @@
 # commonty-app-backup: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
 crate: pub fn now() -> u64
+crate: pub mod computer
 crate: pub mod folders
 crate: pub mod phone
 crate: pub mod progress
 crate: pub mod restore
 crate: pub mod schedule
 crate: pub mod settings
+crate: pub mod staging
 crate: pub mod store
 crate: pub mod view
 crate: pub use commonty_backup as engine
+crate::computer: #[derive(Clone, PartialEq, Eq, Debug)] pub enum DiskWrite
+crate::computer: #[derive(Clone, PartialEq, Eq, Debug)] pub enum DiskWrite :: Freeze { mount: String, device: String, serial: String }
+crate::computer: #[derive(Clone, PartialEq, Eq, Debug)] pub enum DiskWrite :: LvmSnapshot { vg: String, lv: String, device: String, serial: String, bytes: u64 }
+crate::computer: #[derive(Debug)] pub struct ComputerOutcome
+crate::computer: #[derive(Debug)] pub struct ComputerOutcome :: pub snapshot: Snapshot
+crate::computer: #[derive(Debug)] pub struct ComputerOutcome :: pub used_bytes: u64
+crate::computer: #[derive(Debug)] pub struct Consent
+crate::computer: impl Consent
+crate::computer: impl Consent :: pub fn write(&self) -> &DiskWrite
+crate::computer: impl DiskWrite
+crate::computer: impl DiskWrite :: pub fn question(&self) -> String
+crate::computer: impl ReadAt for Counting<'_>
+crate::computer: pub fn ask(a: &mut dyn Asker, w: DiskWrite) -> Result<Consent>
+crate::computer: pub fn back_up_computer<S: Sink>(store: &mut S, device: &str, time: u64, system: &str, disks: &[DiskSource], opener: &mut dyn Opener, parent: Option<&Snapshot>, on_demand: bool, progress: &Progress) -> Result<ComputerOutcome>
+crate::computer: pub fn lvm_snapshot_bytes(volume: u64, group_free: u64) -> Option<u64>
+crate::computer: pub struct DiskSource<'a>
+crate::computer: pub struct DiskSource<'a> :: pub dev: &'a dyn ReadAt
+crate::computer: pub struct DiskSource<'a> :: pub model: String
+crate::computer: pub struct DiskSource<'a> :: pub sector: u32
+crate::computer: pub struct DiskSource<'a> :: pub serial: String
+crate::computer: pub trait Asker
+crate::computer: pub trait Asker :: fn ask(&mut self, question: &str) -> bool
 crate::folders: #[derive(Clone, Debug)] pub struct Node
 crate::folders: #[derive(Clone, Debug)] pub struct Node :: pub children: Vec<Node>
 crate::folders: #[derive(Clone, Debug)] pub struct Node :: pub entry: Entry
@@ -148,6 +172,19 @@ crate::settings: pub trait SettingsFile
 crate::settings: pub trait SettingsFile :: fn read(&self) -> std::result::Result<(Vec<u8>, Self::Ver), commonty_storage::Error>
 crate::settings: pub trait SettingsFile :: fn write_over(&mut self, data: &[u8], base: Option<Self::Ver>) -> std::result::Result<(), commonty_storage::Error>
 crate::settings: pub trait SettingsFile :: type Ver: Copy
+crate::staging: impl Drop for Staging<'_>
+crate::staging: impl ReadAt for Patched<'_, '_>
+crate::staging: impl<'a> Staging<'a>
+crate::staging: impl<'a> Staging<'a> :: pub fn covered(&self) -> RangeSet
+crate::staging: impl<'a> Staging<'a> :: pub fn held(&self) -> u64
+crate::staging: impl<'a> Staging<'a> :: pub fn open(dir: &Path, name: &str, limit: u64, seal: &'a dyn Seal) -> Result<Self>
+crate::staging: impl<'a> Staging<'a> :: pub fn patched<'b>(&'b self, live: &'b dyn ReadAt) -> Patched<'b, 'a>
+crate::staging: impl<'a> Staging<'a> :: pub fn put(&mut self, off: u64, plain: &[u8]) -> Result<()>
+crate::staging: pub struct Patched<'b, 'a>
+crate::staging: pub struct Staging<'a>
+crate::staging: pub trait Seal
+crate::staging: pub trait Seal :: fn open(&self, sealed: &[u8]) -> Option<Vec<u8>>
+crate::staging: pub trait Seal :: fn seal(&self, plain: &[u8]) -> Vec<u8>
 crate::store: impl BackupStore for ClientStore
 crate::store: impl BackupStore for MemSink
 crate::store: impl ClientStore
