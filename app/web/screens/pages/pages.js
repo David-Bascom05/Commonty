@@ -462,14 +462,16 @@ function calendarView(page, d, state, redraw) {
   const lead = (first.getUTCDay() + 6) % 7;
   const step = (n) => { const x = new Date(Date.UTC(yr, mo - 1 + n, 1)); state.month = x.toISOString().slice(0, 7); redraw(); };
   const on = (day) => d.rows.filter((r) => dayOf(r.cells[col.id]) === `${state.month}-${String(day).padStart(2, "0")}`);
-  const cells = [...Array(lead).fill(null), ...Array.from({ length: days }, (_, i) => i + 1)];
+  // whole weeks: the last one is filled too
+  const cells = [...Array(lead).fill(null), ...Array.from({ length: days }, (_, i) => i + 1), ...Array((7 - (lead + days) % 7) % 7).fill(null)];
+  const names = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
   return el("div", { className: "cal" },
     el("div", { className: "calbar" },
       el("button", { type: "button", className: "plain-btn", ariaLabel: "Previous month", onclick: () => step(-1) }, "‹"),
       el("b", { text: first.toLocaleString(undefined, { month: "long", year: "numeric", timeZone: "UTC" }) }),
       el("button", { type: "button", className: "plain-btn", ariaLabel: "Next month", onclick: () => step(1) }, "›")),
     el("div", { className: "calgrid" },
-      ...["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((n) => el("div", { className: "calh", text: n })),
+      ...names.map((n) => el("div", { className: "calh", text: n })),
       ...cells.map((day) => day === null ? el("div", { className: "calday blank" }) : el("div", { className: "calday" },
         el("button", { type: "button", className: "calnum", ariaLabel: `Add a row on day ${day}`, text: String(day),
           onclick: async () => {
@@ -477,7 +479,9 @@ function calendarView(page, d, state, redraw) {
             await dbEdit(page, [{ do: "add_row", row: id }, { do: "set_cell", row: id, prop: col.id, value: { date: Date.UTC(yr, mo - 1, day) } }]);
             redraw();
           } }),
-        ...on(day).map((r) => el("button", { type: "button", className: "calrow", text: r.cells.name || "Untitled", onclick: () => openRow(page, r) }))))));
+        // on a phone, where the month is a list
+        el("span", { className: "calwd", ariaHidden: "true", text: names[(lead + day - 1) % 7] }),
+        ...on(day).map((r) => el("button", { type: "button", className: "calrow", title: r.cells.name || "", text: r.cells.name || "Untitled", onclick: () => openRow(page, r) }))))));
 }
 
 // the timeline: a bar a row, from its first Date column to its second (or a day)
@@ -500,7 +504,8 @@ function timelineView(page, d, redraw) {
     el("div", { className: "tlhead", style: `width:${days * PX}px` },
       ...ticks.map((t) => el("span", { className: "tltick", style: `left:${Math.round((t.getTime() - lo) / DAY) * PX}px`, text: t.toLocaleDateString(undefined, { month: "short", year: "numeric", timeZone: "UTC" }) }))),
     ...dated.map(({ r, a, b }) => el("div", { className: "tlrow", style: `width:${days * PX}px` },
-      el("button", { type: "button", className: "tlbar", title: `${dayOf({ date: a })} to ${dayOf({ date: b })}`,
+      // a bar of a few days has no room for a name: beside it
+      el("button", { type: "button", className: `tlbar${b - a < 5 * DAY ? " short" : ""}`, title: `${dayOf({ date: a })} to ${dayOf({ date: b })}`,
         style: `left:${Math.round((a - lo) / DAY) * PX}px;width:${(Math.round((b - a) / DAY) + 1) * PX}px`, onclick: () => openRow(page, r) },
       el("span", { text: r.cells.name || "Untitled" })))),
     ...(spans.some((s) => s.none) ? [el("p", { className: "tlnone", text: `${spans.filter((s) => s.none).length} row(s) have no ${from.name} date and are not shown` })] : []));
