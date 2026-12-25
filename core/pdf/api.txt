@@ -14,6 +14,7 @@ crate: pub mod glyph
 crate: pub mod image
 crate: pub mod lexer
 crate: pub mod limits
+crate: pub mod links
 crate: pub mod object
 crate: pub mod page
 crate: pub mod parse
@@ -28,6 +29,7 @@ crate: pub use error::Error
 crate: pub use error::Result
 crate: pub use lexer::
 crate: pub use limits::Limits
+crate: pub use links::
 crate: pub use object::
 crate: pub use page::
 crate: pub use parse::
@@ -233,6 +235,22 @@ crate::limits: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Limits :: pub r
 crate::limits: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Limits :: pub stream_bytes: usize
 crate::limits: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Limits :: pub stream_ratio: usize
 crate::limits: impl Default for Limits
+crate::links: #[derive(Clone, Debug, Default)] pub struct Places
+crate::links: #[derive(Clone, Debug, PartialEq)] pub enum Goal
+crate::links: #[derive(Clone, Debug, PartialEq)] pub enum Goal :: Address(String)
+crate::links: #[derive(Clone, Debug, PartialEq)] pub enum Goal :: Page(usize, Option<f64>)
+crate::links: #[derive(Clone, Debug, PartialEq)] pub struct Heading
+crate::links: #[derive(Clone, Debug, PartialEq)] pub struct Heading :: pub depth: usize
+crate::links: #[derive(Clone, Debug, PartialEq)] pub struct Heading :: pub goal: Option<Goal>
+crate::links: #[derive(Clone, Debug, PartialEq)] pub struct Heading :: pub title: String
+crate::links: #[derive(Clone, Debug, PartialEq)] pub struct Link
+crate::links: #[derive(Clone, Debug, PartialEq)] pub struct Link :: pub bounds: [f64; 4]
+crate::links: #[derive(Clone, Debug, PartialEq)] pub struct Link :: pub goal: Goal
+crate::links: impl Document
+crate::links: impl Document :: pub fn has_outline(&self) -> bool
+crate::links: impl Document :: pub fn links(&self, page: &Page, pages: &[Page], places: &Places) -> Vec<Link>
+crate::links: impl Document :: pub fn outline(&self, pages: &[Page], places: &Places, cancel: &Cancel) -> Result<Vec<Heading>>
+crate::links: impl Document :: pub fn places(&self, pages: &[Page], cancel: &Cancel) -> Result<Places>
 crate::object: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)] pub struct ObjId
 crate::object: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)] pub struct ObjId :: pub gen: u16
 crate::object: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)] pub struct ObjId :: pub num: u32

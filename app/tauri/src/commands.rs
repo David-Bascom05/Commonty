@@ -816,6 +816,11 @@ pub fn pages(app: tauri::AppHandle, device: State<'_, Device>, action: serde_jso
 #[tauri::command(async)]
 pub fn pdf(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
     device.activity();
+    if action["do"] == "openLink" {
+        use tauri_plugin_opener::OpenerExt;
+        app.opener().open_url(crate::pdf::link(&device, &action)?, None::<&str>).map_err(|e| e.to_string())?;
+        return Ok(serde_json::json!({ "ok": true }));
+    }
     let out = crate::pdf::handle(&device, &action)?;
     if action["do"] == "save" {
         sync_soon(&app);

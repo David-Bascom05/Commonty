@@ -189,7 +189,7 @@ export function pdfForm(root, pages, { ask, onSaved, onDone }) {
     filling = true;
     wrong.replaceChildren();
     sums.replaceChildren(...(r.sums ? [el("c-notice", { text: "This form can work out some of its boxes by itself. Commonty does not do that, so fill in totals yourself." })] : []));
-    root.insertBefore(bars, pages);
+    pages.parentElement.before(bars);
     pages.classList.add("pdfv-fills");
     show();
     return true;

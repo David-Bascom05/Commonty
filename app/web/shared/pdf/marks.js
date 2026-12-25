@@ -520,7 +520,7 @@ export function pdfMarks(root, pages, { ask, onSaved, onDone }) {
   function open() {
     marking = true;
     wrong.replaceChildren();
-    root.insertBefore(bars, pages);
+    pages.parentElement.before(bars);
     near.forEach((_, page) => words(page));
     show();
   }

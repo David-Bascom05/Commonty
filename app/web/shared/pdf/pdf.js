@@ -27,6 +27,7 @@
 import { el } from "../../kit/dom.js";
 import "../../kit/iconbutton.js";
 import "../../kit/select.js";
+import { confirmPopup } from "../../kit/popup.js";
 import { arrangePages } from "./arrange.js";
 import { pdfForm } from "./fill.js";
 import { pdfMarks } from "./marks.js";
@@ -49,14 +50,17 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
   const hops = [hop("Previous match", "down", -1), hop("Next match", "down", 1)];
   const where = el("c-field", { label: "Page", bare: true, inputmode: "numeric", className: "pdfv-where" });
   const count = el("span", { className: "pdfv-count" });
-  const less = el("c-iconbutton", { label: "Zoom out", icon: "minus", size: "small", onclick: () => step(-1) });
-  const more = el("c-iconbutton", { label: "Zoom in", icon: "plus", size: "small", onclick: () => step(1) });
+  const less = el("c-iconbutton", { label: "Zoom out", icon: "minus", size: "small", className: "pdfv-by", onclick: () => step(-1) });
+  const more = el("c-iconbutton", { label: "Zoom in", icon: "plus", size: "small", className: "pdfv-by", onclick: () => step(1) });
   const size = el("c-select", { label: "Zoom", bare: true, size: "small", options: [...FITS, ...ZOOMS.map(percent)], value: "wide", onchange: () => zoomTo(size.value) });
   const fills = el("c-button", { label: "Fill in", variant: "secondary", size: "small", hidden: true, onclick: openForm });
+  const lists = el("c-iconbutton", { label: "Contents", icon: "menu", size: "small", hidden: true, onclick: () => listTo(side.hidden) });
+  const back = el("c-iconbutton", { label: "Back to where you were", icon: "back", size: "small", hidden: true, onclick: goBack });
+  const side = el("nav", { className: "pdfv-side", ariaLabel: "Contents", hidden: true });
   const searchbar = el("div", { className: "pdfv-search" }, find, found, hops);
   const bar = el("div", { className: "pdfv-bar" }, onClose ? name : null,
     el("div", { className: "pdfv-tools" },
-      el("span", { className: "pdfv-group" }, where, count),
+      el("span", { className: "pdfv-group" }, lists, where, count, back),
       el("span", { className: "pdfv-group" }, less, size, more),
       searchbar),
     el("span", { className: "pdfv-acts" },
@@ -67,7 +71,7 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
       ...actions.map((a) => el("c-button", { label: a.label, variant: "quiet", size: "small", onclick: a.onclick })),
       ...(onClose ? [el("c-button", { label: "Close", variant: "quiet", size: "small", onclick: () => { close(); onClose(); } })] : [])));
   const why = el("div", { className: "pdfv-wrong" });
-  const root = el("section", { className: "pdfv", ariaLabel: title || "PDF" }, bar, why, pages);
+  const root = el("section", { className: "pdfv", ariaLabel: title || "PDF" }, bar, why, el("div", { className: "pdfv-desk" }, side, pages));
   host.replaceChildren(root);
   pages.append(el("div", { className: "pdfv-note", text: "Opening…" }));
 
@@ -95,8 +99,12 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
 
   // the pages are another size: --tall for a whole page, and pictures as sharp as that, once it is still
   let still = 0;
+  let breadth = 0;
   const room = new ResizeObserver(() => {
     pages.style.setProperty("--tall", `${pages.clientHeight - 32}px`);
+    // what was at the top stays there
+    if (pages.clientWidth !== breadth && read && sizes.length && !pages.hidden) putBack(read);
+    breadth = pages.clientWidth;
     sharpen();
   });
   room.observe(pages);
@@ -112,6 +120,12 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
     while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (all[mid].offsetTop <= top) lo = mid; else hi = mid - 1; }
     const b = all[lo];
     return { i: lo, x, y, fx: (pages.scrollLeft + x - b.offsetLeft) / b.offsetWidth, fy: Math.min(1, (top - b.offsetTop) / b.offsetHeight) };
+  }
+
+  let read = null;   // the spot at the top of the view
+  function putBack(to) {
+    const b = pages.children[Math.min(to.i, sizes.length - 1)];
+    pages.scrollTo(pages.scrollLeft, b.offsetTop + to.fy * b.offsetHeight);
   }
 
   // "wide", "page", or how large: what is at (x, y) of the view stays there
@@ -147,6 +161,8 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
   function shown() {
     if (!sizes.length || pages.hidden) return;
     if (!where.contains(document.activeElement)) where.value = String(spot().i + 1);
+    read = spot(0);
+    headed();
     const is = large();
     less.disabled = is <= ZOOMS[0] + 0.01;
     more.disabled = is >= ZOOMS.at(-1) - 0.01;
@@ -161,6 +177,66 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
     const seen = left >= pages.scrollLeft && right <= pages.scrollLeft + pages.clientWidth;
     pages.scrollTo(seen ? pages.scrollLeft : left - 24, b.offsetTop + box[1] * pt - pages.clientHeight / 3);
   }
+  // to where a link or a heading leads, and back from there
+  let trail = [];
+  function follow(page, down) {
+    trail.push(spot(0));
+    back.hidden = false;
+    if (down === null || down === undefined) turnTo(page);
+    else {
+      const b = pages.children[page];
+      pages.scrollTo(pages.scrollLeft, b.offsetTop + down * b.offsetWidth / sizes[page].w - 16);
+    }
+  }
+  function goBack() {
+    const to = trail.pop();
+    if (to) putBack(to);
+    back.hidden = !trail.length;
+    if (back.hidden) rest();
+  }
+  // an address is the shell's to open, by the link's place, once the person has seen where it leads
+  let going = null;
+  function leaveFor(page, index, address) {
+    let host = address.replace(/^mailto:/i, "");
+    try { host = new URL(address).host || host; } catch { /* shown whole */ }
+    going = confirmPopup({ title: `Open ${host}?`, text: address, yes: "Open", danger: false, onclose: () => { going = null; }, onyes: async () => {
+      try { await ask({ do: "openLink", page, index }); why.replaceChildren(); }
+      catch (e) { if (!closed) why.replaceChildren(el("c-notice", { tone: "warn", text: String(e) })); }
+    } });
+  }
+
+  // the contents list, read when it is first shown
+  let headings = null;
+  async function listTo(show) {
+    if (show && !headings) {
+      try { headings = (await ask({ do: "contents" })).contents; }
+      catch (e) { if (!closed) why.replaceChildren(el("c-notice", { tone: "warn", text: String(e) })); return; }
+      if (closed) return;
+      side.replaceChildren(...headings.map((h) => h.page === undefined
+        ? el("span", { text: h.title, style: `--deep: ${Math.min(h.depth, 6)}` })
+        : el("button", { type: "button", text: h.title || `Page ${h.page + 1}`, title: h.title, style: `--deep: ${Math.min(h.depth, 6)}`, onclick: () => {
+          // on a phone it lies over the pages
+          if (getComputedStyle(side).position === "absolute") listTo(false);
+          follow(h.page, h.down);
+        } })));
+    }
+    side.hidden = !show;
+    lists.pressed = show;
+    headed();
+  }
+  // the heading being read under
+  function headed() {
+    if (side.hidden || !headings || !sizes.length) return;
+    const { i, fy } = spot(40), down = fy * sizes[i].h;
+    const now = headings.findLastIndex((h) => h.page < i || (h.page === i && (h.down ?? 0) <= down));
+    const was = side.querySelector("[aria-current]"), is = side.children[now];
+    if (was === is) return;
+    if (was) was.ariaCurrent = null;
+    if (!is) return;
+    is.ariaCurrent = "true";
+    if (is.offsetTop < side.scrollTop || is.offsetTop + is.offsetHeight > side.scrollTop + side.clientHeight) side.scrollTop = is.offsetTop - side.clientHeight / 2;
+  }
+
   where.addEventListener("keydown", (e) => {
     if (e.key !== "Enter" && e.key !== "Escape") return;
     e.preventDefault();
@@ -174,6 +250,7 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
 
   // a reader's keys, wherever the focus is: not under a popup, nor once the viewer has gone
   function keys(e) {
+    if (root.isConnected && !pages.hidden && !bar.hidden && e.altKey && e.key === "ArrowLeft" && trail.length) { e.preventDefault(); goBack(); return; }
     if (!root.isConnected || pages.hidden || !(e.ctrlKey || e.metaKey) || e.altKey || document.querySelector(".c-popup")) return;
     const does = { "f": bar.hidden ? null : () => { find.focus(); find.input.select(); }, "+": () => step(1), "=": () => step(1), "-": () => step(-1), "0": () => zoomTo("wide") }[e.key.toLowerCase()];
     if (!does) return;
@@ -212,8 +289,8 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
     const sc = scaleFor(box, i);
     let st = state.get(i);
     if (!st) {
-      st = { img: null, text: el("div", { className: "pdfv-text" }), scale: 0, texted: false };
-      box.append(st.text);
+      st = { img: null, text: el("div", { className: "pdfv-text" }), links: el("div", { className: "pdfv-links" }), scale: 0, texted: false };
+      box.append(st.text, st.links);
       widths.observe(box);
       state.set(i, st);
     }
@@ -231,6 +308,13 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
     }
     if (!st.texted) {
       st.texted = true;
+      ask({ do: "links", page: i }).then((r) => {
+        if (closed) return;
+        const { w, h } = sizes[i];
+        st.links.replaceChildren(...r.links.map((l, k) => el("button", { type: "button", title: l.address ?? `Page ${l.page + 1}`, ariaLabel: l.address ?? `To page ${l.page + 1}`,
+          style: `left:${l.box[0] / w * 100}%;top:${l.box[1] / h * 100}%;width:${(l.box[2] - l.box[0]) / w * 100}%;height:${(l.box[3] - l.box[1]) / h * 100}%`,
+          onclick: () => { if (l.address) leaveFor(i, k, l.address); else follow(l.page, l.down); } })));
+      }).catch(() => {}); // a page whose links cannot be read is read without them
       ask({ do: "text", page: i }).then((r) => {
         if (closed) return;
         st.text.replaceChildren(...r.lines.map((l, k) => {
@@ -257,6 +341,7 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
     if (!st) return;
     box.querySelectorAll(".pdfv-tile").forEach((t) => t.remove());
     st.text.remove();
+    st.links.remove();
     widths.unobserve(box);
     state.delete(i);
   }
@@ -333,6 +418,11 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
     find._last = null;
     state.clear();
     widths.disconnect();
+    // other pages, other places on them
+    headings = null;
+    trail = [];
+    back.hidden = true;
+    if (!side.hidden) listTo(true);
     marks.lay();
     pages.replaceChildren(...sizes.map((p, i) => el("div", { className: "pdfv-page", role: "listitem", ariaLabel: `Page ${i + 1}`,
       style: `aspect-ratio: ${p.w} / ${p.h}; --w: ${p.w}; --h: ${p.h}`, dataset: { page: String(i + 1) } })));
@@ -356,7 +446,7 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
     } finally { asking = false; }
   }
 
-  const reading = (is) => { bar.hidden = !is; };
+  const reading = (is) => { bar.hidden = !is; root.classList.toggle("pdfv-busy", !is); };
   const marks = pdfMarks(root, pages, {
     ask,
     onSaved: (id) => {
@@ -390,7 +480,7 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
   function openPages() {
     begin(() => {
       let changed = false;
-      const under = [bar, pages];
+      const under = [bar, pages.parentElement, pages];
       under.forEach((n) => { n.hidden = true; });
       arranging = arrangePages(root, {
         ask, sizes,
@@ -415,6 +505,7 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
     if (!title && info.title) { name.textContent = info.title; name.title = info.title; }
     sizes = info.pages;
     fills.hidden = !(arrange && info.form);
+    lists.hidden = !info.contents;
     lay();
     // so that the arrows, Page Down and End scroll it at once
     if (document.activeElement === document.body) rest();
@@ -428,6 +519,7 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
     room.disconnect();
     clearTimeout(still);
     document.removeEventListener("keydown", keys);
+    going?.close();
     arranging?.close();
     marks.close();
     form.close();

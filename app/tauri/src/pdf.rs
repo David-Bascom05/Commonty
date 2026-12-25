@@ -41,6 +41,14 @@ pub fn handle(device: &Device, action: &Value) -> Result<Value, String> {
     sessions(device, |s| s.handle(action))?
 }
 
+/// The address of a link in an open PDF, by the link's place on its page:
+/// the window names no address
+pub fn link(device: &Device, action: &Value) -> Result<String, String> {
+    let place = |k: &str| action[k].as_u64().and_then(|n| usize::try_from(n).ok());
+    let (Some(id), Some(page), Some(index)) = (action["session"].as_u64(), place("page"), place("index")) else { return Err("no such link".into()) };
+    sessions(device, |s| s.get(id))?.and_then(|v| v.address(page, index)).ok_or_else(|| "no such link".into())
+}
+
 /// What an app's own command does to show a PDF: the bytes it read its own
 /// way, the session id for the window code (`mountPdf`), or why it cannot be
 /// shown (the app then shows its file card)

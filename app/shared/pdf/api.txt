@@ -38,15 +38,18 @@ crate: impl Sessions :: pub fn open(&self, bytes: Vec<u8>, cancel: &Cancel) -> R
 crate: impl Sessions :: pub fn replace(&self, id: u64, v: Viewer) -> Option<u64>
 crate: impl Sessions :: pub fn tile(&self, id: u64, page: usize, scale: f64, stop: &Cancel) -> Result<Vec<u8>, Failure>
 crate: impl Viewer
+crate: impl Viewer :: pub fn address(&self, n: usize, index: usize) -> Option<String>
 crate: impl Viewer :: pub fn arranged(&self, pages: Vec<Placed>, cancel: &Cancel) -> Result<Viewer, Failure>
 crate: impl Viewer :: pub fn changed(&self, action: &Value, cancel: &Cancel) -> Result<Viewer, Failure>
 crate: impl Viewer :: pub fn document(&self) -> &Document
 crate: impl Viewer :: pub fn fields(&self) -> Result<Value, Failure>
 crate: impl Viewer :: pub fn info(&self) -> &Info
+crate: impl Viewer :: pub fn links(&self, n: usize, cancel: &Cancel) -> Result<Vec<Link>, Failure>
 crate: impl Viewer :: pub fn marks(&self, n: usize) -> Result<Value, Failure>
 crate: impl Viewer :: pub fn may_arrange(&self, cancel: &Cancel) -> Result<(), Failure>
 crate: impl Viewer :: pub fn may_delete(&self, cancel: &Cancel) -> Result<bool, Failure>
 crate: impl Viewer :: pub fn open(bytes: Vec<u8>, cancel: &Cancel) -> Result<Viewer, Failure>
+crate: impl Viewer :: pub fn outline(&self, cancel: &Cancel) -> Result<Value, Failure>
 crate: impl Viewer :: pub fn search(&self, query: &str, cancel: &Cancel) -> Result<Vec<Hit>, Failure>
 crate: impl Viewer :: pub fn text(&self, n: usize, cancel: &Cancel) -> Result<Vec<TextLine>, Failure>
 crate: impl Viewer :: pub fn tile(&self, n: usize, scale: f64, stop: &Cancel) -> Result<Vec<u8>, Failure>
