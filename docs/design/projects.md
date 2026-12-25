@@ -376,6 +376,8 @@ links         Git links, page links, attachments (Integrations)
   members and a description. Each member is a field of their own, so two
   people added at once both stay. Being a member gives no access: that is the
   team's.
+- A project deleted leaves its issues where they are, in no project; undone,
+  they are in it again with their milestones.
 - A project's milestones are made, renamed, dated and deleted on its page,
   and its issues grouped by them. An issue has a milestone of its own project
   only: moved to another project or the milestone deleted, it has none.
