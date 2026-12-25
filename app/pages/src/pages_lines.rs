@@ -7,7 +7,9 @@
 use super::*;
 
 pub(super) const LINE: &str = "page";
-const ID: &str = "page:";
+pub(super) const ID: &str = "page:";
+/// What undo knows the deletion of an inner page by its line as
+pub(super) const GONE: &str = "gone:";
 
 pub(super) fn target(b: &Block) -> Option<&str> {
     if b.kind == LINE { b.props.get(LINE)?.as_str() } else { None }
@@ -121,7 +123,9 @@ impl Pages {
         let (_, node) = self.find(page).ok_or("no such page")?;
         // gone, or moved elsewhere, since the window drew it
         if !node.children.iter().any(|n| n.page == sub) { return Ok(()); }
-        self.delete_page(sub).map(|_| ())
+        self.delete_page(sub)?;
+        self.page_doc(page)?.track_other(&format!("{GONE}{sub}"), "", "gone");
+        Ok(())
     }
 }
 

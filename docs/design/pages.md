@@ -545,8 +545,33 @@ the document model in JavaScript).
   `> `, three backticks).
 - Paste: HTML from the clipboard is parsed in an inert document
   (`DOMParser`) and walked into blocks; nothing pasted is inserted as HTML.
-- Undo is per device and undoes only that device's own edits (the
-  engine's undo manager with the local origin), grouped by 500 ms.
+- Undo (Ctrl+Z; Ctrl+Shift+Z or Ctrl+Y makes it again; both in the page's
+  menu too) is per device and takes back only that device's own edits,
+  over the whole page: its text, looks, links, blocks and where they stand,
+  title and icon, a version put back, and a page inside it deleted by its line.
+  - One undo takes back one step: all that one key, click or menu choice did,
+    or words typed on in one place. A second's pause, another place, or ten
+    seconds of typing begins a new step. A Markdown shortcut is undone to the
+    characters as they were typed. The window numbers the steps (`undo.js`),
+    each edit carries its number (`step`), and edits without one are one step
+    for each command.
+  - What each edit did is kept by the letters and the block it was made on,
+    not by a place in the text (`core/pages/engine/src/undo.rs`), so it holds
+    whatever came in since. Loro's own undo manager is not used: it sees only
+    edits made in the very document it watches, and the window's are made on
+    the page as it was drawn, then joined.
+  - What others did stays: words they wrote in a block this device added keep
+    that block; a kind, a look, a place or a title they changed since stays
+    theirs. A
+    step of which nothing is left to take back is passed over.
+  - An undo is an ordinary edit for every other device and for older versions
+    of the app: a deleted block comes back as the same block.
+  - The steps are in memory only and gone with a lock or the end of the app: at
+    most 200 for each page, and 4 MiB of text.
+  - Its limits: tables have no undo yet, and a page made inside this one stays
+    until it is deleted. A key pressed in the moment between an
+    undo and the page being drawn again, when another device has written since,
+    is put in a line of its own.
 
 ### Pages inside a page
 
@@ -766,6 +791,14 @@ T20 A revoked or lowered device       a device's claimed access position never
                                        taken before the revoke
     test: whatever position and sequence number a revoked device claims,
     nothing new of it is taken (a property test)
+T21 Undo takes back or brings back     only this device's own edits, by letter;
+    what is another person's           theirs since stays
+    test: others' words, kinds and titles are there after any run of undos
+    and redos, and both devices have the same page (a property test)
+T22 Text undone or deleted stays       the steps are in memory only, dropped
+    readable after a lock              with the documents at the lock, never
+                                       written to disk or sent
+    test: Pages opened anew has no step to take back
 ```
 
 ## Build plan
