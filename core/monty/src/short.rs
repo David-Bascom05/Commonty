@@ -18,15 +18,20 @@ use std::fmt::Write;
 /// Messages and what is written for them: a place, by its id, left out where it is not in the list, or an answer
 pub const EXAMPLES: &[(&str, Result<&str, &str>)] = &[
     ("meine passwörter", Ok("passwords.vault")),
-    ("Was heißt Gabel auf Englisch?", Err("Auf Englisch heißt Gabel „fork“.")),
     ("where do I change my PIN?", Ok("settings.account")),
-    ("how long does rice take?", Err("About 12 minutes for white rice, 30 for brown. Keep the lid on and let it stand for 5 minutes.")),
+    ("Was heißt Gabel auf Englisch?", Err("Auf Englisch heißt Gabel „fork“.")),
     ("how do I get my pictures out of Google?", Ok("photos.import")),
     ("Merci beaucoup !", Err("Avec plaisir.")),
     ("inbox", Ok("mail.inbox")),
+    ("did anyone write to me?", Ok("mail.inbox")),
+    ("how long are deleted pictures kept?", Ok("photos.trash")),
+    ("when do my passwords lock?", Ok("passwords.settings")),
+    ("is my box full?", Ok("settings.storage")),
     ("write a line to thank Ben for the lift", Err("Thanks for the lift, Ben. You saved my morning!")),
     ("repos", Ok("git.repos")),
     ("what can you do?", Err("I answer questions, write short texts, and take you to any page of Commonty. Just say what you need.")),
+    ("why is the sky blue?", Err("Air scatters blue light from the sun more than red, so blue reaches you from every side.")),
+    ("Wer schrieb Faust?", Err("Faust ist von Johann Wolfgang von Goethe. Der erste Teil erschien 1808, der zweite 1832.")),
 ];
 
 /// What was less likely than this is not offered as a button

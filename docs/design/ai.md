@@ -950,6 +950,11 @@ the app ── transport, ALPN commonty/ai-box/1 ── commonty-storage (core/s
   quickly. Whoever controls the box fully could read them. It is never sent
   the person's other chats, the chat's name or who asks, and it writes none of
   it to disk, swap, a log or a core dump.
+- Monty asks it too (monty.md, On the member's box). An ask can say `shape`: a
+  grammar the answer must follow, and where in it the likeliest choices are
+  told with their probabilities. And `start`: its first message is the same for
+  everybody, so what the model read of it is kept in memory after the model is
+  let go. Only Monty's asks say so; nothing of a chat is ever kept that way.
 - Speed, measured: see Built and not yet.
 
 ### What runs

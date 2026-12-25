@@ -494,7 +494,7 @@ what he needs.
   nothing of the member in it and is the same for every member of a version,
   so the places' codes are too. A place only opens a page. Items and actions
   are not in the short form: their codes must be drawn afresh for each message
-  (Threats 2). The box keeps what its model read of the start, some 38 MB, in
+  (Threats 2). The box keeps what its model read of the start, some 34 MB, in
   its service's memory after the model is let go, and drops it when the box
   needs memory. Nothing of a message is kept.
 - **Ready when the panel opens.** Opening it asks the box to load its model
@@ -506,7 +506,21 @@ what he needs.
   message, closing the panel and a lock each end the answer on the box too.
 
 Measured with gpt-oss-20b on four cores at 2.1 GHz without a graphics card
-(`core/ai/box/examples/monty.rs`): @@M@@
+(`core/ai/box/examples/monty.rs`):
+
+| | |
+|---|---|
+| First word of an answer, model ready | 1.3 s in the middle of 16 questions (1.2 to 1.4 s; up to 2 s while the computer was busy) |
+| Words after it | 5 to 10 a second |
+| A place opens or is offered | 1.6 s |
+| First message after five quiet minutes | 9.3 s, nearly all of it loading the model (34 MB of the start kept) |
+| First message after the box started | about 50 s, once: the start is read in 37 to 48 s |
+
+Every other of the evaluation's cases about these places (128): 104 opened the
+right page, 14 more offered it as a button, 10 went elsewhere. Known faults:
+the photo backup and Backups' photos are taken for each other, and as he
+answers at once, without thinking first, a fact can be wrong ("Sydney" for
+Australia's capital, asked in German).
 
 ## Latency budgets
 
