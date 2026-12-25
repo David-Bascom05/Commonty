@@ -1065,6 +1065,7 @@ in
         cp ${../app/web/screens/pages/fields.js} screens/fields.js
         cp ${../app/web/screens/pages/fields.test.mjs} screens/fields.test.mjs
         cp ${../app/web/screens/pages/history.js} screens/history.js
+        cp ${../app/web/screens/pages/filter.js} screens/filter.js
         cp ${../app/web/screens/pages/filter.test.mjs} screens/filter.test.mjs
         cp ${../app/web/screens/pages/history.test.mjs} screens/history.test.mjs
         cp ${../app/web/screens/pages/take.js} screens/take.js
