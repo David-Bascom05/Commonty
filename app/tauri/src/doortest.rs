@@ -323,6 +323,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         ("ai", &[
             "state", "set", "models", "get", "stop", "pause", "removeModel", "addKey", "removeKey", "addApp", "revokeApp", "endpoint", "voice", "warm",
             "chats", "open", "send", "rename", "pin", "delete", "draft", "drafted",
+            "boxOn", "boxOff", "boxGet", "boxStop", "boxRemove",
         ]),
         ("apps", &["read", "set", "order", "stop"]),
         ("crash", &["next", "send", "discard", "always"]),
