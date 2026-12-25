@@ -172,6 +172,8 @@ pub struct Keeps {
     arbiter: Arc<dyn Arbiter>,
     head: String,
     at: u64,
+    // with none due: when the oldest record is to be signed again
+    until: u64,
     due: Vec<Stripe>,
     receipts: Option<HashMap<u64, HashSet<String>>>,
     next: AtomicUsize,
@@ -210,6 +212,7 @@ impl Client {
                 })
             })
             .collect();
+        let until = marks.values().map(|m| m.at.saturating_add(AGAIN)).min().unwrap_or(at.saturating_add(AGAIN));
         // first those not done, or that failed, at the last pass
         due.sort_by_key(|st| marks.get(&keep_name(&st.bundle, st.k, st.m)).is_some_and(|m| m.at > 0 && m.refused == 0));
         let receipts = (due.len() >= LISTED).then(|| {
@@ -225,6 +228,7 @@ impl Client {
             arbiter: self.arbiter.clone(),
             head,
             at,
+            until,
             due,
             receipts,
             next: AtomicUsize::new(0),
@@ -260,6 +264,11 @@ impl Keeps {
     /// How many stripes got a new record so far
     pub fn signed(&self) -> usize {
         self.signed.load(SeqCst)
+    }
+
+    /// With no stripe due: until when that holds, as far as time goes
+    pub(crate) fn none_until(&self) -> Option<u64> {
+        self.due.is_empty().then_some(self.until)
     }
 
     /// How many stripes a box refused a second time in a row in this pass:
