@@ -305,7 +305,6 @@ crate::device: pub fn now() -> u64
 crate::device: pub struct By<'a>
 crate::device: pub struct Inner
 crate::device: pub struct Inner :: pub client: Option<Client>
-crate::device: pub struct Inner :: pub draft: Vec<commonty_app_core::message::Attached>
 crate::device: pub struct Inner :: pub lock: Lock
 crate::device: pub struct Inner :: pub synced: u64
 crate::device: pub struct Parts
@@ -637,6 +636,7 @@ crate::saves: impl Folder :: pub fn read(&self, c: &Client, app: &str, name: &st
 crate::saves: impl Folder :: pub fn remove(&self, app: &str, name: &str, upto: Stamp) -> Result<(), NotSaved>
 crate::saves: impl Folder :: pub fn remove_waiting(&self, app: &str, name: &str) -> Result<(), NotSaved>
 crate::saves: impl Folder :: pub fn save(&self, app: &str, name: &str, bytes: &[u8], on: Option<Stamp>, now: bool) -> Result<Stamp, NotSaved>
+crate::saves: impl Folder :: pub fn set_aside_damaged(&self, ring: Option<&Ring>) -> (usize, Option<String>)
 crate::saves: impl Folder :: pub fn settle(&self, most: Duration) -> bool
 crate::saves: impl Folder :: pub fn waiting(&self, ring: Option<&Ring>) -> Vec<Waiting>
 crate::saves: impl Kept
@@ -646,6 +646,7 @@ crate::saves: impl Saves :: pub fn read_other(&self, name: &str, stamp: Stamp) -
 crate::saves: impl Saves :: pub fn remove(&self, name: &str, upto: Stamp) -> Result<(), NotSaved>
 crate::saves: impl Saves :: pub fn save(&self, name: &str, bytes: &[u8], on: Option<Stamp>) -> Result<Stamp, NotSaved>
 crate::saves: impl Saves :: pub fn save_now(&self, name: &str, bytes: &[u8], on: Option<Stamp>) -> Result<Stamp, NotSaved>
+crate::saves: impl Saves :: pub fn set_aside_damaged(&self) -> (usize, Option<String>)
 crate::saves: impl Saves :: pub fn waiting(&self) -> Vec<Waiting>
 crate::saves: impl Stamp
 crate::saves: impl Stamp :: pub fn waits(&self) -> bool
