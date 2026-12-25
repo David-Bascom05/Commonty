@@ -13,6 +13,13 @@ import { lockCard } from "../signin/signin.js";
 import { passwordsSettings } from "./settings.js";
 import { popup } from "../../kit/popup.js";
 import { hold, tell } from "../../leaving.js";
+import "../../kit/sidenav.js";
+import "../../kit/listitem.js";
+import "../../kit/meter.js";
+import "../../kit/ring.js";
+import "../../kit/copyfield.js";
+import { strength, ageWords } from "../../kit/strength.js";
+import { sections, firstScreen, emptyList } from "./views.js";
 
 const ask = (action) => invoke("passwords", { action });
 
@@ -22,12 +29,10 @@ let kind = "all";
 let picked = null;
 let editing = null;
 let shown = new Set();
-// the tabs of the left pane (David's design): the items, Sends, Emergency access
-let tab = "items";
+// Shared links (Sends), only where the link page exists
 let sends = null;
 let sendPicked = null;
 let sendEditing = null;
-let emergency = null;
 // what an entry or a Send being typed was when it was opened: a change from it is unsaved
 let editBase = null;
 let sendBase = null;
@@ -59,19 +64,11 @@ const here = () => document.querySelector(".pw");
 
 // a lock: nothing read from the vault stays in the page
 export function forgetSession() {
-  data = null; kind = "all"; picked = null; shown = new Set(); tab = "items";
-  sends = null; sendPicked = null; emergency = null;
+  data = null; kind = "all"; picked = null; shown = new Set(); query = "";
+  sends = null; sendPicked = null;
   endEdit();
 }
 
-const KINDS = [
-  { key: "all", label: "All items", test: () => true },
-  { key: "login", label: "Logins", test: (r) => r.type === 1 },
-  { key: "card", label: "Cards", test: (r) => r.type === 3 },
-  { key: "note", label: "Notes", test: (r) => r.type === 2 },
-  { key: "identity", label: "Identities", test: (r) => r.type === 4 },
-  { key: "passkey", label: "Passkeys", test: (r) => (r.login?.fido2Credentials ?? []).length > 0 },
-];
 const TYPE_WORD = { 1: "Login", 2: "Note", 3: "Card", 4: "Identity", 5: "SSH key" };
 const TILES = ["#1D4470", "#1D5C42", "#8F3215", "#6B4510", "#2E6F8E", "#5B3E96", "#16304F"];
 const tileColour = (name) => TILES[[...(name || "?")].reduce((a, c) => a + c.charCodeAt(0), 0) % TILES.length];
@@ -117,16 +114,8 @@ async function totp(t, now = Date.now()) {
   return { code: String(n).padStart(p.digits, "0"), left: p.period - (Math.floor(now / 1000) % p.period), period: p.period };
 }
 
-// a password's strength in a word, by its length and kinds of characters
-function strength(pw) {
-  if (!pw) return null;
-  const sets = [/[a-z]/, /[A-Z]/, /\d/, /[^A-Za-z0-9]/].filter((r) => r.test(pw)).length;
-  const score = pw.length * (sets + 1);
-  return score >= 80 ? ["Strong", "green"] : score >= 40 ? ["Fair", "amber"] : ["Weak", "red"];
-}
-
-function generate(length = 20) {
-  const a = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%^&*-_=+";
+function generate(length = 20, symbols = true) {
+  const a = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789" + (symbols ? "!@#$%^&*-_=+" : "");
   const r = crypto.getRandomValues(new Uint32Array(length));
   return [...r].map((x) => a[x % a.length]).join("");
 }
@@ -145,40 +134,70 @@ function field(label, value, ...actions) {
     el("div", { className: "pw-acts" }, ...actions.filter(Boolean)));
 }
 
-// ---- the frame: navigation left, the view right (one place to reshape) ----
-function frame(nav, view) {
-  return el("div", { className: "pw-page" }, el("aside", { className: "pw-nav" }, ...nav), el("section", { className: "pw-view" }, view));
+// ---- the frame: the sidebar, the list, the view (one place to reshape; a phone shows one of the list and the view) ----
+function frame(side, list, view, showing) {
+  return el("div", { className: `pw-page${showing ? " showing" : ""}` }, el("aside", { className: "pw-side" }, side), el("section", { className: "pw-listcol" }, ...list), el("section", { className: "pw-view" }, view));
 }
 
 // every item the member can see: their own, and those of folders shared with them
 const everyItem = () => [...(data?.items ?? []), ...(data?.shared ?? []).flatMap((f) => f.items.map((r) => ({ ...r, editable: f.write, _shared: { folder: f.id, name: f.name, account: f.account, write: f.write } })))];
 
-const tabs = (page) => el("div", { className: "pw-tabs", role: "tablist" }, ...[["items", "Items"], ["sends", "Sends"], ["emergency", "Emergency"]].map(([k, label]) =>
-  el("button", { type: "button", role: "tab", className: `pw-tab${tab === k ? " on" : ""}`, ariaSelected: String(tab === k), text: label,
-    onclick: async () => { if (!(await settleEdits())) return; tab = k; endEdit(); redraw(page); try { if (k === "sends") sends = await ask({ do: "sends" }); if (k === "emergency") emergency = await ask({ do: "emergency" }); } catch (e) { fail(e); } redraw(page); } })));
+// what an item is of, for the sidebar's sections
+const inKind = (r) => ({
+  all: () => true,
+  login: () => r.type === 1,
+  passkey: () => (r.login?.fido2Credentials ?? []).length > 0,
+  card: () => r.type === 3,
+  note: () => r.type === 2,
+  identity: () => r.type === 4,
+})[kind]?.() ?? (kind.startsWith("folder:") ? r.folderId === kind.slice(7) : false);
+const live = () => everyItem().filter((r) => !r.deletedDate);
+const inView = () => (kind === "trash" ? everyItem().filter((r) => r.deletedDate) : live().filter(inKind)).sort((a, b) => a.name.localeCompare(b.name));
+let query = "";
 
-function navPane(page) {
-  if (tab === "sends") return sendsNav(page);
-  if (tab === "emergency") return [tabs(page), el("div", { className: "pw-list" }), el("button", { type: "button", className: "pw-settings link", text: "Passwords settings", onclick: () => go("passwordsSettings") })];
-  const items = everyItem().filter((r) => !r.deletedDate);
-  const counts = Object.fromEntries(KINDS.map((k) => [k.key, items.filter(k.test).length]));
-  const picker = el("div", { className: "pw-kinds", role: "tablist" }, ...KINDS.filter((k) => k.key === "all" || counts[k.key]).map((k) =>
-    el("button", { type: "button", role: "tab", className: `pw-kind${kind === k.key ? " on" : ""}`, ariaSelected: String(kind === k.key),
-      text: k.key === "all" ? `${k.label} · ${counts.all}` : k.label, onclick: () => { kind = k.key; redraw(page); } })));
-  const add = el("c-button", { label: "New item", size: "small", onclick: async () => { if (!(await settleEdits())) return; startEditing({ type: 1, name: "", login: { username: "", password: "", uris: [] } }); picked = null; redraw(page); } });
-  const list = el("div", { className: "pw-list" });
-  const shownItems = items.filter(KINDS.find((k) => k.key === kind).test).sort((a, b) => a.name.localeCompare(b.name));
-  if (!data) list.append(el("div", { className: "empty", text: "" }));
-  else if (!shownItems.length) list.append(el("div", { className: "empty", text: items.length ? "None here" : "No passwords yet" }));
-  for (const r of shownItems) {
-    const row = el("button", { type: "button", className: `pw-row${picked === r.id && !editing ? " on" : ""}`, onclick: async () => { if (!(await settleEdits())) return; picked = r.id; endEdit("item"); shown = new Set(); redraw(page); } },
-      tile(r),
-      el("span", { className: "pw-rt" }, el("span", { className: "pw-rn", text: r.name }), el("span", { className: "pw-ru", text: [r._shared ? `Shared · ${r._shared.name}` : null, r.login?.username || TYPE_WORD[r.type] || ""].filter(Boolean).join(" · ") })));
-    if (!r.editable) row.append(el("c-badge", { text: "Conflict", tone: "amber" }));
-    list.append(row);
+function sidebar(page) {
+  const items = live();
+  const counts = { all: items.length, login: items.filter((r) => r.type === 1).length, passkey: items.filter((r) => (r.login?.fido2Credentials ?? []).length).length,
+    card: items.filter((r) => r.type === 3).length, note: items.filter((r) => r.type === 2).length, identity: items.filter((r) => r.type === 4).length };
+  const folders = (data?.folders ?? []).map((f) => ({ id: f.id, name: f.name, count: items.filter((r) => r.folderId === f.id).length }));
+  const sects = sections({ counts, folders, trash: everyItem().filter((r) => r.deletedDate).length, links: sends?.available ? sends.sends.length : null });
+  const nav = el("c-sidenav", { className: "strong", label: "Passwords", tabs: sects.map((x) => ({ key: x.key, label: x.label, icon: x.icon, count: x.count })), active: kind });
+  nav.addEventListener("change", async (e) => { if (!(await settleEdits())) { redraw(page); return; } kind = e.detail; endEdit(); query = ""; picked = kind === "links" ? null : inView()[0]?.id ?? null; redraw(page); nav.focusActive?.(); });
+  const settings = el("c-button", { label: "Passwords settings", variant: "quiet", onclick: () => go("passwordsSettings") });
+  settings.classList.add("pw-settings");
+  return [nav, settings];
+}
+
+// the list: a search that is always on top, New, and the rows; or one line and its one action
+function listPane(page) {
+  const search = el("c-search", { id: "pw-search", label: "Search (press /)", value: query, wait: 0, size: "small" });
+  search.addEventListener("input", (e) => { query = e.detail ?? ""; picked = null; redrawList(page); });
+  const add = async () => { if (!(await settleEdits())) return; startEditing({ type: 1, name: "", login: { username: "", password: "", uris: [] } }); picked = null; redraw(page); };
+  // in Shared links the new thing is a link (a Send), everywhere else an entry
+  const addLink = async () => { if (!(await settleEdits())) return; startSend({ name: "", text: "", deleteInDays: 7, maxAccessCount: null, hidden: false }); redraw(page); };
+  const top = el("div", { className: "pw-top" }, search, el("c-button", { label: kind === "links" ? "New link" : "New", onclick: kind === "links" ? addLink : add }));
+  return [top, el("div", { className: "pw-list", id: "pw-list", role: "listbox", ariaLabel: "Passwords" }, ...listRows(page, add))];
+}
+
+function listRows(page, add) {
+  if (!data) return [];
+  if (kind === "links" && sends?.sends?.length) return sends.sends.map((x) => el("c-listitem", { title: x.name, meta: x.type === 1 ? "File" : "Text", selected: sendPicked === x.id, onpick: async () => { if (!(await settleEdits())) return; sendPicked = x.id; endEdit("send"); redraw(page); } }));
+  const q = query.trim().toLowerCase();
+  const rows = inView().filter((r) => !q || [r.name, r.login?.username, ...(r.login?.uris ?? []).map((u) => u.uri)].filter(Boolean).join(" ").toLowerCase().includes(q));
+  if (!live().length && !query && kind === "all") return [];
+  const none = emptyList({ category: kind, query, rows: kind === "links" ? 0 : rows.length });
+  if (none) {
+    const act = none.does === "clear" ? () => { query = ""; redraw(page); } : none.does === "add" ? add : none.does === "share" ? async () => { if (!(await settleEdits())) return; startSend({ name: "", text: "", deleteInDays: 7, maxAccessCount: null, hidden: false }); redraw(page); } : null;
+    return [el("c-empty", { className: "quiet", title: none.line, action: none.action && act ? el("c-button", { label: none.action, variant: "secondary", onclick: act }) : undefined, quiet: true })];
   }
-  const settings = el("button", { type: "button", className: "pw-settings link", text: "Passwords settings", onclick: () => go("passwordsSettings") });
-  return [tabs(page), el("div", { className: "pw-head" }, picker, add), list, settings];
+  return rows.map((r) => el("c-listitem", { title: r.name, meta: [r._shared ? `Shared · ${r._shared.name}` : null, r.login?.username || TYPE_WORD[r.type] || ""].filter(Boolean).join(" · "), badge: r.editable ? undefined : "Conflict", selected: picked === r.id && !editing,
+    onpick: async () => { if (!(await settleEdits())) return; picked = r.id; endEdit("item"); shown = new Set(); redraw(page); } }));
+}
+
+// only the list again, while typing in the search (the search keeps its focus)
+function redrawList(page) {
+  const list = page.querySelector("#pw-list");
+  if (list) list.replaceChildren(...listRows(page, async () => { if (!(await settleEdits())) return; startEditing({ type: 1, name: "", login: { username: "", password: "", uris: [] } }); picked = null; redraw(page); }));
 }
 
 // ---- attachments: a file kept with an item (own items; up to 50 MB) ----
@@ -304,53 +323,53 @@ async function doSaveSend(page, x) {
   return true;
 }
 
-// ---- the item ----
+// ---- the item: each value with its large Copy; the code with its countdown; the strength and age ----
 function detail(page, r) {
   const login = r.login ?? {};
   const pw = login.password ?? "";
-  const reveal = shown.has("pw");
-  const s = strength(pw);
   const rows = [];
-  if (login.username) rows.push(field("username", el("span", { className: "pw-value", text: login.username }), pill("Copy", () => copy(login.username, "Username"))));
-  if (pw) rows.push(field("password",
-    el("span", { className: "pw-value mono", text: reveal ? pw : "•".repeat(Math.min(pw.length, 16)) }, s ? el("c-badge", { text: s[0], tone: s[1] }) : null),
-    pill(reveal ? "Hide" : "Reveal", () => { reveal ? shown.delete("pw") : shown.add("pw"); redraw(page); }),
-    pill("Copy", () => copy(pw, "Password"))));
+  const months = r.revisionDate ? Math.max(0, Math.floor((Date.now() - Date.parse(r.revisionDate)) / (30.44 * 86400000))) : null;
+  const copying = (label, value) => ({ label, value, oncopy: (e) => copy(e.detail, label) });
+  const cf = (props, ...kids) => { const f = el("c-copyfield", props, ...kids); if (props.oncopy) f.addEventListener("copy", props.oncopy); f.addEventListener("open", (e) => ask({ do: "openSite", url: e.detail }).catch(fail)); return f; };
+  if (login.username) rows.push(cf(copying("Username", login.username)));
+  if (pw) {
+    const s = strength(pw);
+    rows.push(cf({ ...copying("Password", pw), secret: true, mono: true }, s ? el("c-meter", { percent: s.percent, tone: s.tone, text: s.word, note: months === null ? undefined : `changed ${ageWords(months)}` }) : null));
+  }
   if (login.totp) {
-    const code = el("span", { className: "pw-value mono pw-totp", text: "······" });
-    const ring = el("span", { className: "pw-ring" });
+    const code = el("span", { className: "pw-totp", text: "······" });
+    const ring = el("c-ring", { left: 30, period: 30 });
+    const field = cf({ label: "One-time code", value: "", oncopy: () => copy(code.textContent.replace(" ", ""), "Code") }, el("span", { className: "pw-otp" }, code, ring));
     const tick = async () => {
       if (!code.isConnected) return;
       const t = await totp(login.totp).catch(() => null);
       if (!t) { code.textContent = "Not a valid key"; return; }
       code.textContent = `${t.code.slice(0, 3)} ${t.code.slice(3)}`;
-      ring.style.setProperty("--p", `${(t.left / t.period) * 100}%`);
+      ring.update({ left: t.left, period: t.period });
       setTimeout(tick, 1000);
     };
     // the first read waits for the code to be on the page: the item is built before it is drawn
     let tries = 0;
     const begin = () => { if (code.isConnected) tick(); else if (++tries < 120) requestAnimationFrame(begin); };
     begin();
-    rows.push(field("one-time password", el("span", { className: "pw-otp" }, code, ring), pill("Copy", () => copy(code.textContent.replace(" ", ""), "Code"))));
+    rows.push(field);
   }
-  for (const p of login.fido2Credentials ?? []) rows.push(field("passkey", el("span", { className: "pw-value", text: `Saved on this item · ${p.rpId ?? ""}` })));
+  for (const p of login.fido2Credentials ?? []) rows.push(cf({ label: "Passkey", value: `Saved on this item · ${p.rpId ?? ""}`, copy: "" }));
   if (r.type === 3 && r.card) {
-    if (r.card.number) rows.push(field("number", el("span", { className: "pw-value mono", text: shown.has("cn") ? r.card.number : `•••• ${r.card.number.slice(-4)}` }), pill(shown.has("cn") ? "Hide" : "Reveal", () => { shown.has("cn") ? shown.delete("cn") : shown.add("cn"); redraw(page); }), pill("Copy", () => copy(r.card.number, "Number"))));
-    if (r.card.expMonth || r.card.expYear) rows.push(field("expires", el("span", { className: "pw-value", text: `${r.card.expMonth ?? ""}/${r.card.expYear ?? ""}` })));
-    if (r.card.code) rows.push(field("security code", el("span", { className: "pw-value mono", text: shown.has("cc") ? r.card.code : "•••" }), pill(shown.has("cc") ? "Hide" : "Reveal", () => { shown.has("cc") ? shown.delete("cc") : shown.add("cc"); redraw(page); })));
+    if (r.card.number) rows.push(cf({ ...copying("Number", r.card.number), secret: true, mono: true }));
+    if (r.card.expMonth || r.card.expYear) rows.push(cf({ label: "Expires", value: `${r.card.expMonth ?? ""}/${r.card.expYear ?? ""}`, copy: "" }));
+    if (r.card.code) rows.push(cf({ ...copying("Security code", r.card.code), secret: true, mono: true }));
   }
-  const more = [];
-  for (const u of login.uris ?? []) {
-    if (u.uri) more.push(field("website", el("span", { className: "pw-value", text: u.uri }), /^https?:\/\//.test(u.uri) ? pill("Open", () => ask({ do: "openSite", url: u.uri }).catch(fail)) : null));
-  }
-  if (r.notes) more.push(field("notes", el("span", { className: "pw-value pw-notes", text: r.notes })));
-  for (const f of r.fields ?? []) if (f.name) more.push(field(f.name, el("span", { className: "pw-value", text: f.type === 1 ? "••••••" : f.value ?? "" }), pill("Copy", () => copy(f.value ?? "", f.name))));
+  for (const u of login.uris ?? []) if (u.uri) rows.push(cf({ label: "Website", value: u.uri, copy: "", open: /^https?:\/\//.test(u.uri) ? "Open site" : undefined }));
+  if (r.notes) rows.push(cf({ label: "Notes", value: r.notes, copy: "" }));
+  for (const f of r.fields ?? []) if (f.name) rows.push(cf({ ...copying(f.name, f.value ?? ""), secret: f.type === 1 }));
   for (const att of r.commontyAttachments ?? []) {
-    more.push(field("attachment", el("span", { className: "pw-value", text: `${att.fileName} · ${sizeWords(att.size)}` }),
-      pill("Save", () => saveAttachment(r, att)),
-      r.editable && !r._shared ? pill("Remove", async () => { try { await ask({ do: "attachmentDelete", id: r.id, attachment: att.id }); await load(page); toast("Removed"); } catch (e) { fail(e); } }) : null));
+    const row = el("c-row", { icon: "clip", title: att.fileName, meta: sizeWords(att.size), action: "Save", action2: r.editable && !r._shared ? "Remove" : undefined });
+    row.onaction = () => saveAttachment(r, att);
+    row.onaction2 = async () => { try { await ask({ do: "attachmentDelete", id: r.id, attachment: att.id }); await load(page); toast("Removed"); } catch (e) { fail(e); } };
+    rows.push(row);
   }
-  const attach = r.editable && !r._shared ? el("label", { className: "pw-pill pw-attach" }, "Attach a file",
+  const attach = r.editable && !r._shared ? el("label", { className: "pw-attach" }, el("c-button", { label: "Attach a file", variant: "secondary", size: "small", onclick: (e) => e.currentTarget.parentElement.querySelector("input").click() }),
     el("input", { type: "file", hidden: true, onchange: async (e) => {
       const f = e.target.files?.[0];
       if (!f) return;
@@ -358,39 +377,63 @@ function detail(page, r) {
       try { await ask({ do: "attachmentAdd", id: r.id, name: f.name, data: await fileB64(f) }); await load(page); toast("Attached"); } catch (err) { fail(err); }
     } })) : null;
   const folder = r._shared ? `Shared by ${r._shared.account}${r._shared.write ? "" : " · view only"}` : data.folders.find((f) => f.id === r.folderId)?.name;
-  const edited = r.revisionDate ? new Date(r.revisionDate).toLocaleDateString(undefined, { day: "numeric", month: "short" }) : "";
   const history = (login.passwordHistory ?? r.passwordHistory ?? []).length;
-  return el("div", { className: "pw-item" },
+  const back = el("c-button", { label: "Back", variant: "quiet", size: "small", onclick: () => { picked = null; redraw(page); } });
+  back.classList.add("pw-tolist");
+  return el("div", { className: "pw-item" }, back,
     el("div", { className: "pw-ihead" }, tile(r, true),
       el("div", { className: "pw-it" }, el("h1", { text: r.name }), el("span", { className: "pw-sub", text: [TYPE_WORD[r.type], folder].filter(Boolean).join(" · ") })),
       attach,
-      r.editable ? el("c-button", { label: "Edit", size: "small", onclick: () => { startEditing(structuredClone(r)); redraw(page); } }) : null),
+      r.editable ? el("c-button", { label: "Edit", variant: "secondary", size: "small", onclick: () => { startEditing(structuredClone(r)); redraw(page); } }) : null),
     rows.length ? el("div", { className: "card pw-card" }, ...rows) : null,
-    more.length ? el("div", { className: "card pw-card" }, ...more) : null,
-    el("div", { className: "pw-foot" }, edited ? `Edited ${edited}` : "", history ? ` · ${history} older password${history > 1 ? "s" : ""}` : ""));
+    history ? el("div", { className: "pw-foot", text: `${history} older password${history > 1 ? "s" : ""} kept` }) : null);
 }
 
-// ---- new and edit: the same field cards, with inputs ----
+// ---- new and edit, in place: the same fields as inputs, the generator beside the password ----
 function editor(page, r) {
   const login = (r.login ??= { username: "", password: "", uris: [] });
-  const input = (value, onput, opts = {}) => el("input", { className: `pw-input${opts.mono ? " mono" : ""}`, value: value ?? "", placeholder: opts.placeholder ?? "", type: "text", autocomplete: "off", spellcheck: false, oninput: (e) => onput(e.target.value) });
-  const name = input(r.name, (v) => { r.name = v; }, { placeholder: "Name" });
+  const text = (label, value, onput, opts = {}) => {
+    const f = el("c-field", { label, mono: opts.mono, placeholder: opts.placeholder, lines: opts.lines });
+    f.value = value ?? "";
+    f.addEventListener("input", () => onput(f.value));
+    return f;
+  };
+  const name = text("Name", r.name, (v) => { r.name = v; }, { placeholder: "Name" });
   name.classList.add("pw-name-input");
-  const pwInput = input(login.password, (v) => { login.password = v; tag.replaceChildren(...badge(v)); }, { mono: true });
-  const badge = (v) => { const s = strength(v); return s ? [el("c-badge", { text: s[0], tone: s[1] })] : []; };
-  const tag = el("span", {}, ...badge(login.password));
+  const meter = el("c-meter", {});
+  const rate = (v) => { const s = strength(v); meter.hidden = !s; if (s) meter.update({ percent: s.percent, tone: s.tone, text: s.word }); };
+  const pw = text("Password", login.password, (v) => { login.password = v; rate(v); }, { mono: true });
+  rate(login.password);
   const uri = (login.uris ??= [])[0]?.uri ?? "";
-  const folders = r._shared ? el("span", { className: "pw-value", text: `Shared · ${r._shared.name}` }) : el("select", { className: "pw-input", onchange: (e) => { r.folderId = e.target.value || null; } },
-    el("option", { value: "", text: "None", selected: !r.folderId }), ...data.folders.map((f) => el("option", { value: f.id, text: f.name, selected: r.folderId === f.id })));
-  const card1 = el("div", { className: "card pw-card" },
-    field("username", input(login.username, (v) => { login.username = v; })),
-    field("password", el("span", { className: "pw-inrow" }, pwInput, tag), pill("New", () => { login.password = generate(); pwInput.value = login.password; tag.replaceChildren(...badge(login.password)); })),
-    field("one-time password key", input(login.totp, (v) => { login.totp = v || null; }, { mono: true })),
-    field("website", input(uri, (v) => { login.uris = v ? [{ uri: v, match: null }] : []; }, { placeholder: "https://" })));
-  const notes = el("textarea", { className: "pw-input pw-textarea", value: r.notes ?? "", oninput: (e) => { r.notes = e.target.value || null; } });
-  const card2 = el("div", { className: "card pw-card" }, field("folder", folders), field("notes", notes));
+  // the generator opens under the password, in the form: a length, symbols, the password it would make
+  const panel = el("div", { className: "pw-genslot" });
+  const generator = el("c-button", { label: "Generate", variant: "secondary" });
+  generator.onclick = () => {
+    if (panel.firstChild) { panel.replaceChildren(); return; }
+    const g = { len: 20, symbols: true, value: "" };
+    const shown = el("div", { className: "pw-gen mono" });
+    const bar = el("c-meter", {});
+    const again = () => { g.value = generate(g.len, g.symbols); shown.textContent = g.value; const s = strength(g.value); bar.update({ percent: s.percent, tone: s.tone, text: s.word }); };
+    const length = el("c-slider", { label: "Length", min: 8, max: 48, step: 1, value: g.len });
+    length.addEventListener("input", (e) => { g.len = e.detail; again(); });
+    const symbols = el("c-toggle", { label: "Symbols", checked: true });
+    symbols.addEventListener("change", (e) => { g.symbols = e.detail; again(); });
+    const use = el("c-button", { label: "Use this", onclick: () => { pw.value = g.value; login.password = g.value; rate(g.value); panel.replaceChildren(); } });
+    again();
+    panel.append(el("div", { className: "pw-genpanel", role: "group", ariaLabel: "Password generator" }, shown, bar, length, el("label", { className: "pw-line" }, el("span", { text: "Symbols" }), symbols),
+      el("div", { className: "pw-line" }, el("c-button", { label: "Another", variant: "secondary", onclick: again }), use)));
+  };
+  const folderChoice = r._shared ? el("c-empty", { quiet: true, title: `Shared · ${r._shared.name}` }) : el("c-select", { label: "Folder", options: [{ value: "", label: "None" }, ...data.folders.map((f) => ({ value: f.id, label: f.name }))], value: r.folderId ?? "" });
+  if (!r._shared) folderChoice.addEventListener("change", (e) => { r.folderId = e.detail || null; });
+  const card = el("div", { className: "card pw-form" },
+    text("Username", login.username, (v) => { login.username = v; }),
+    el("div", { className: "pw-pwrow" }, pw, generator), panel, meter,
+    text("One-time code key", login.totp, (v) => { login.totp = v || null; }, { mono: true }),
+    text("Website", uri, (v) => { login.uris = v ? [{ uri: v, match: null }] : []; }, { placeholder: "https://" }),
+    folderChoice,
+    text("Notes", r.notes, (v) => { r.notes = v || null; }, { lines: 4 }));
   const save = () => saveEntry(page, r);
-  const trash = r.id ? el("c-row", { icon: "trash", title: r._shared ? "Delete from the shared folder" : "Move to Trash", action: r._shared ? "Delete" : "Move to Trash", danger: true, confirm: r._shared ? "Delete it for everyone the folder is shared with?" : "Move to Trash?" }) : null;
+  const trash = r.id ? el("c-row", { icon: "trash", title: r._shared ? "Shared folder" : "Remove this item", action: r._shared ? "Delete" : "Move to Trash", danger: true, confirm: r._shared ? "Delete it for everyone the folder is shared with?" : "Move to Trash?" }) : null;
   if (trash) trash.onaction = async () => {
     try { if (r._shared) await ask({ do: "sharedDelete", folder: r._shared.folder, id: r.id }); else await ask({ do: "trash", id: r.id, on: true }); endEdit("item"); picked = null; await load(page); toast(r._shared ? "Deleted" : "Moved to Trash"); }
     catch (e) { fail(e); }
@@ -399,13 +442,31 @@ function editor(page, r) {
     el("div", { className: "pw-ihead" }, tile(r, true), el("div", { className: "pw-it" }, name),
       el("c-button", { label: "Cancel", variant: "secondary", size: "small", onclick: async () => { if (!(await settleEdits())) return; endEdit("item"); redraw(page); } }),
       el("c-button", { label: "Save", size: "small", onclick: save })),
-    card1, card2, trash ? el("div", { className: "card rows" }, trash) : null);
+    card, trash ? el("div", { className: "rows" }, trash) : null);
+}
+
+// the first screen, when Passwords holds nothing: three actions and what it does (views.js)
+function firstView(page) {
+  const f = firstScreen();
+  const card = (a) => el("div", { className: "pw-act card" }, el("h2", { text: a.title }),
+    a.text ? el("p", { text: a.text }) : null,
+    a.formats ? el("div", { className: "pw-formats" }, ...a.formats.map((x) => el("c-badge", { text: x, tone: "grey" }))) : null,
+    a.steps ? el("ol", {}, ...a.steps.map((t) => el("li", { text: t }))) : null,
+    el("c-button", { label: a.button, full: true, onclick: () => {
+      if (a.key === "add") { startEditing({ type: 1, name: "", login: { username: "", password: "", uris: [] } }); redraw(page); }
+      else if (a.key === "import") go("passwordsSettings", { page: "import" });
+      else ask({ do: "setUp" }).then(() => go("passwordsSettings", { page: "apps" })).catch(fail);
+    } }));
+  return el("div", { className: "pw-first" }, el("h1", { text: f.title }), el("p", { className: "pw-lead", text: f.lead }),
+    el("div", { className: "pw-three" }, ...f.actions.map(card)),
+    el("ul", { className: "pw-can" }, ...f.abilities.map((t) => el("li", { text: t }))));
 }
 
 function viewPane(page) {
-  if (tab === "sends") return sendsView(page);
-  if (tab === "emergency") return emergencyView(page);
+  if (kind === "links" && sends?.available) return sendEditing ? sendEditor(page, sendEditing) : sendsView(page);
+  // an entry kept while another app was shown is drawn when the vault is read again
   if (editing) return data ? editor(page, editing) : el("div", { className: "empty", text: "" });
+  if (data && !live().length && !query && kind === "all") return firstView(page);
   const r = everyItem().find((x) => x.id === picked);
   if (r) return detail(page, r);
   return el("div", { className: "empty", text: "" });
@@ -415,32 +476,23 @@ function redraw(page) {
   tell(invoke, fail);
   if (!page || (!page.isConnected && page.__drawn)) return;
   page.__drawn = true;
-  page.replaceChildren(frame(navPane(page), viewPane(page)));
+  // nothing picked and nothing being typed (a discard, a return from another app): the first entry is shown
+  if (data && !picked && !editing && !sendEditing && kind !== "links") picked = inView()[0]?.id ?? [...everyItem()].filter((r) => !r.deletedDate).sort((a, b) => a.name.localeCompare(b.name))[0]?.id ?? null;
+  const showing = Boolean(editing || sendEditing || picked || (kind === "links" && sendPicked));
+  page.replaceChildren(frame(sidebar(page), listPane(page), viewPane(page), showing));
 }
 
 async function load(page) {
   const d = await ask({ do: "items" });
   data = d;
+  // Shared links are in the sidebar only where the link page exists
+  sends = await ask({ do: "sends" }).catch(() => null); // Shared links are not there yet: the view shows none
   if (!picked && !editing) picked = [...everyItem()].filter((r) => !r.deletedDate).sort((a, b) => a.name.localeCompare(b.name))[0]?.id ?? null;
   redraw(page);
 }
 
 // ---- Sends: text shared by a link anyone can open ----
 const DAYS = [[1, "1 day"], [2, "2 days"], [7, "7 days"], [14, "14 days"], [30, "30 days"]];
-
-function sendsNav(page) {
-  const list = el("div", { className: "pw-list" });
-  const add = el("c-button", { label: "New Send", size: "small", onclick: async () => { if (!(await settleEdits())) return; startSend({ name: "", text: "", deleteInDays: 7, maxAccessCount: null, hidden: false }); sendPicked = null; redraw(page); } });
-  if (!sends) list.append(el("div", { className: "empty", text: "" }));
-  else if (!sends.available) list.append(el("div", { className: "empty", text: "Sends need Commonty's link page, which this device does not have yet" }));
-  else if (!sends.sends.length) list.append(el("div", { className: "empty", text: "No Sends yet" }));
-  for (const x of sends?.sends ?? []) {
-    list.append(el("button", { type: "button", className: `pw-row${sendPicked === x.id && !sendEditing ? " on" : ""}`, onclick: async () => { if (!(await settleEdits())) return; sendPicked = x.id; endEdit("send"); redraw(page); } },
-      tile(x),
-      el("span", { className: "pw-rt" }, el("span", { className: "pw-rn", text: x.name }), el("span", { className: "pw-ru", text: x.type === 1 ? "File" : "Text" }))));
-  }
-  return [tabs(page), el("div", { className: "pw-head" }, sends?.available ? add : null), list, el("button", { type: "button", className: "pw-settings link", text: "Passwords settings", onclick: () => go("passwordsSettings") })];
-}
 
 function sendsView(page) {
   if (sendEditing) return sendEditor(page, sendEditing);
@@ -482,38 +534,6 @@ function sendEditor(page, x) {
     card, el("p", { className: "meta", text: "The link holds the key after its #, which never reaches a server. Anyone with the whole link can read this until it is deleted." }));
 }
 
-// ---- Emergency access: who may ask, and the requests to refuse ----
-function emergencyView(page) {
-  if (!emergency) return el("div", { className: "empty", text: "" });
-  if (!emergency.available) return el("div", { className: "pw-item" }, el("div", { className: "pw-ihead" }, el("div", { className: "pw-it" }, el("h1", { text: "Emergency access" }))),
-    el("div", { className: "empty", text: "Emergency access needs the boxes and Commonty's account service, which this device does not reach yet" }));
-  const parts = [el("div", { className: "pw-ihead" }, el("div", { className: "pw-it" }, el("h1", { text: "Emergency access" }), el("span", { className: "pw-sub", text: "Someone you trust may see your passwords after a wait you choose, unless you refuse" })))];
-  if (emergency.requests.length) {
-    parts.push(el("div", { className: "card rows" }, ...emergency.requests.map((q) => {
-      const r = el("c-row", { icon: "warn", title: `${q.grantee} asked for emergency access to your passwords`, meta: new Date(q.at).toLocaleString(), action: "Refuse", danger: true });
-      r.onaction = async () => { try { await ask({ do: "emergencyRefuse", id: q.grant }); emergency = await ask({ do: "emergency" }); redraw(page); toast("Refused"); } catch (e) { fail(e); } };
-      return r;
-    })));
-  }
-  const waitDays = (g) => `${g.waitDays} day${g.waitDays > 1 ? "s" : ""}`;
-  parts.push(el("div", { className: "card rows" }, ...(emergency.grants.length ? emergency.grants.map((g) => {
-    const r = el("c-row", { icon: "person", title: g.grantee, meta: `May view after a wait of ${waitDays(g)}`, action: "End", danger: true, confirm: `End ${g.grantee}'s access? What they were given of your passwords stops working.` });
-    r.onaction = async () => { try { await ask({ do: "emergencyEnd", id: g.id }); emergency = await ask({ do: "emergency" }); redraw(page); toast("Ended"); } catch (e) { fail(e); } };
-    return r;
-  }) : [el("div", { className: "empty", text: "Nobody has emergency access" })])));
-  let who = "";
-  let wait = emergency.defaultWait;
-  const whoIn = el("input", { className: "pw-input", placeholder: "Their username", autocomplete: "off", spellcheck: false, oninput: (e) => { who = e.target.value.trim(); } });
-  const waitIn = el("select", { className: "pw-input", onchange: (e) => { wait = Number(e.target.value); } }, ...[1, 3, 7, 14, 30, 90].map((d) => el("option", { value: String(d), text: `${d} day${d > 1 ? "s" : ""}`, selected: d === wait })));
-  parts.push(el("div", { className: "card pw-card" }, field("who", whoIn), field("wait", waitIn),
-    el("div", { className: "pw-acts" }, el("c-button", { label: "Give access", size: "small", onclick: async () => {
-      if (!who) { toast("Say who", "error"); return; }
-      try { await ask({ do: "emergencyGrant", grantee: who, waitDays: wait }); emergency = await ask({ do: "emergency" }); redraw(page); toast("Access given, after the wait"); } catch (e) { fail(e); }
-    } }))));
-  parts.push(el("p", { className: "meta", text: "They can view and copy, not change. Skipping the wait would take them together with a box and Commonty's account service; neither alone can." }));
-  return el("div", { className: "pw-item" }, ...parts);
-}
-
 // Passwords closed: Commonty's lock card over the page; Cancel goes Home. Where it was never opened
 // on this device the same card sets it up, in one step: the PIN, then the list
 function unlockOver(page, first = false) {
@@ -532,15 +552,43 @@ function unlockOver(page, first = false) {
   document.body.append(veil);
 }
 
+// the keys: / the search, n a new item, the arrows along the list, Enter opens the first, c and u copy the
+// password and the username of the item shown. Only outside a field
+async function keys(e) {
+  if (e.metaKey || e.ctrlKey || e.altKey || document.querySelector(".locked.over")) return;
+  const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || e.target.closest?.("c-field");
+  const page = document.querySelector(".pw");
+  if (!page || !data) return;
+  if (e.key === "Escape" && typing) { e.target.blur?.(); return; }
+  if (typing) return;
+  const rows = kind === "links" ? [] : inView();
+  const at = rows.findIndex((r) => r.id === picked);
+  const r = rows[at];
+  if (e.key === "/") { e.preventDefault(); document.querySelector("#pw-search input")?.focus(); }
+  else if (e.key === "n") { if (!(await settleEdits())) return; startEditing({ type: 1, name: "", login: { username: "", password: "", uris: [] } }); picked = null; redraw(page); }
+  else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    if (!rows.length) return;
+    e.preventDefault();
+    if (!(await settleEdits())) return;
+    picked = rows[e.key === "ArrowDown" ? Math.min(rows.length - 1, at + 1) : Math.max(0, at < 0 ? 0 : at - 1)].id;
+    endEdit("item");
+    redraw(page);
+  } else if (e.key === "Enter" && !r && rows.length) { if (!(await settleEdits())) return; picked = rows[0].id; endEdit("item"); redraw(page); }
+  else if (e.key === "c" && r?.login?.password) copy(r.login.password, "Password");
+  else if (e.key === "u" && r?.login?.username) copy(r.login.username, "Username");
+}
+
 export const passwords = {
   frame: "app",
   service: "Passwords",
   render() {
     const page = el("div", { className: "pw" });
+    document.removeEventListener("keydown", keys);
+    document.addEventListener("keydown", keys);
     redraw(page);
     ask({ do: "status" }).then((s) => {
       // the Bitwarden apps are set up apart, in Passwords' settings, by those who want them
-      if (s.open) load(page).then(async () => { if (tab === "sends") { sends = await ask({ do: "sends" }); redraw(page); } }).catch(fail);
+      if (s.open) load(page).then(async () => { if (kind === "links") { sends = await ask({ do: "sends" }); redraw(page); } }).catch(fail);
       else unlockOver(page, !s.on);
     }).catch(fail);
     return page;
@@ -549,12 +597,12 @@ export const passwords = {
   // drawn in place; an item or a Send being edited is left alone
   changed(services) {
     const page = document.querySelector(".pw");
-    if (!services.includes("passwords") || !page || !data || editing || sendEditing || tab !== "items") return;
+    if (!services.includes("passwords") || !page || !data || editing || sendEditing) return;
     load(page).catch(fail);
   },
   // going to another screen keeps an entry or a Send being typed (it is asked about when it would be lost:
   // at a lock, a close or a quit, or closing it); everything else is dropped
-  leave() { document.querySelector(".locked.over")?.remove(); data = null; shown = new Set(); if (sendEditing?._typedPw) { sendEditing._typedPw = false; sendEditing._lostPw = true; } tab = sendEditing ? "sends" : "items"; if (!sendEditing) sends = null; emergency = null; },
+  leave() { document.querySelector(".locked.over")?.remove(); data = null; shown = new Set(); if (sendEditing?._typedPw) { sendEditing._typedPw = false; sendEditing._lostPw = true; } kind = sendEditing ? "links" : "all"; query = ""; picked = null; if (!sendEditing) sends = null; document.removeEventListener("keydown", keys); },
   holds,
   settleEdits,
   drop,
