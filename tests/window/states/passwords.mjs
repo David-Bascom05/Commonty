@@ -25,7 +25,8 @@ const APP = `(() => {
   window.__items = [
     entry("a", "Bank", {}, { uris: [{ uri: "https://bank.example", match: 3, uriChecksum: "one" }, { uri: "https://pay.bank.example", match: 1, uriChecksum: "two" }, { uri: "androidapp://org.example.bank", match: null }] }),
     entry("b", "Cafe"),
-    entry("c", "Old gym", { deletedDate: "2026-12-20T10:00:00.000Z" }),
+    entry("c", "Old gym", { deletedDate: "2026-09-20T10:00:00.000Z", goes: new Date(2027, 0, 24, 12).getTime() }),
+    entry("e", "Old club", { deletedDate: "2026-09-20T10:00:00.000Z", goes: null }),
     ...window.__codes.map(([name, totp], i) => entry("t" + i, name, {}, { totp })),
     entry("d", "Bank (conflict, phone, 2026-12-20)", { editable: false }, { password: "from the phone" }),
   ];
@@ -103,6 +104,16 @@ await step("an entry in Trash is restored", async (p, { pick, sent }) => {
   assert.equal(await p.run(`Boolean(window.__button("Edit"))`), false);
   await act(p, "Restore");
   assert.deepEqual(await sent("trash"), { do: "trash", id: "c", on: false });
+});
+
+await step("Trash says when each entry goes", async (p, { pick }) => {
+  await p.run(`${trash}.click()`);
+  const day = await p.run("new Date(2027, 0, 24, 12).toLocaleDateString()");
+  await pick("Old gym");
+  assert.ok((await p.run(`[...document.querySelectorAll(".pw c-listitem")].find((x) => x.textContent.includes("Old gym")).textContent`)).includes(`Goes ${day}`));
+  assert.ok((await p.run(`document.querySelector(".pw-item").innerText`)).includes(`Deleted for good on ${day}`));
+  await pick("Old club");
+  assert.ok((await p.run(`document.querySelector(".pw-item").innerText`)).includes("Stays until you delete it"));
 });
 
 await step("an entry in Trash is deleted for good, once that is said again", async (p, { pick, sent }) => {

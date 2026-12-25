@@ -453,10 +453,12 @@ crate::vault: impl Vault :: pub fn create(&mut self, store: &dyn Store, mut reco
 crate::vault: impl Vault :: pub fn delete_folder(&mut self, store: &dyn Store, id: &str) -> Result<(), VaultError>
 crate::vault: impl Vault :: pub fn delete_grant(&mut self, store: &dyn Store, id: &str) -> Result<(), VaultError>
 crate::vault: impl Vault :: pub fn delete_send(&mut self, store: &dyn Store, id: &str) -> Result<Value, VaultError>
+crate::vault: impl Vault :: pub fn goes_at(&self, id: &str) -> Option<i64>
 crate::vault: impl Vault :: pub fn item(&self, id: &str) -> Option<(Value, bool)>
 crate::vault: impl Vault :: pub fn key_fields(v: &Map<String, Value>) -> bool
 crate::vault: impl Vault :: pub fn load(store: &dyn Store) -> Result<Vault, String>
 crate::vault: impl Vault :: pub fn long_in_trash(&self) -> Vec<String>
+crate::vault: impl Vault :: pub fn note_trash(&mut self, store: &dyn Store) -> Result<(), VaultError>
 crate::vault: impl Vault :: pub fn partial(&mut self, store: &dyn Store, id: &str, folder: Option<String>, favorite: bool) -> Result<Value, VaultError>
 crate::vault: impl Vault :: pub fn purge(&mut self, store: &dyn Store, id: &str) -> Result<(), VaultError>
 crate::vault: impl Vault :: pub fn remove_attachment(&mut self, store: &dyn Store, item: &str, att: &str) -> Result<Value, VaultError>

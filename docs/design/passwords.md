@@ -264,6 +264,7 @@ passwords/vault/                     (and the same in each shared folder)
   folders/<uuid>.json     a personal folder (name); vault only
   settings.json           equivalent domains, generator defaults, timer
   sends/<uuid>.json       a Send: kind, name, options, link id (Sends)
+  trash/<uuid>.json       entries first seen in Trash, and when
   emergency/<grant>.json  a grant the member made (Emergency access)
   files/<item>/<att>      attachments, ordinary storage files
 ```
@@ -277,6 +278,14 @@ passwords/vault/                     (and the same in each shared folder)
 - Bitwarden's trash is the `deletedDate` field; purging (or 30 days in the
   trash) deletes the file, and storage keeps its history under its retention
   as for any deleted file.
+- The 30 days begin when a version that empties Trash first sees the entry
+  there, or when it was moved there, whichever is later, so an update never
+  deletes anything by itself. What is seen for the first time is noted with
+  its `revisionDate` in `trash/<uuid>.json`, a new file each time, so two
+  devices leave no conflict and all of them name the same day. Any change of
+  the entry, by an older version too, starts its days again. An entry that has
+  a conflict copy, and the copy itself, go only when a person deletes them.
+  Older versions ignore these files.
 - Conflicts: two devices changing one record both keep their version, as
   storage keeps both versions of a file (storage.md, Devices; in a shared
   folder, the change that lost the head's compare-and-swap rebases and
