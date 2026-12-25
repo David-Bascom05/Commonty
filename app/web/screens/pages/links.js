@@ -21,3 +21,12 @@ export function pagesFor(tree, query, most = 8) {
   const by = [tree.filter((n) => title(n).startsWith(q)), tree.filter((n) => title(n).includes(q))];
   return [...new Set(by.flat())].slice(0, most);
 }
+
+// every page inside a page, at any depth
+export const inside = (tree, page) => tree.filter((n) => n.parent === page).flatMap((n) => [n, ...inside(tree, n.id)]);
+
+// what is said once a page is deleted: the pages inside it went along
+export function goneWords(tree, page, title) {
+  const name = title || "Untitled", n = inside(tree, page).length;
+  return n ? `${name} and the ${n === 1 ? "page" : `${n} pages`} inside it are in Deleted` : `${name} is in Deleted`;
+}
