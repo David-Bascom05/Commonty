@@ -106,6 +106,8 @@ let
     ./games/build.rs
     ./passwords/build.rs
     ./updater/build.rs
+    # the ggml engine's: the workspace names it; no phone build links it
+    ../core/ai/engine/build.rs
     ./tauri/tauri.conf.json
     ./tauri/capabilities
     ./tauri/icons

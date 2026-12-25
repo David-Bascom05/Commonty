@@ -24,6 +24,9 @@ members = [
     "core/transport",
     "core/transport/testing",
     "core/feed",
+    "core/ai/runtime",
+    "core/ai/engine",
+    "core/ai/device",
     "core/monty/api",
     "core/monty/all",
 
@@ -102,6 +105,7 @@ members = [
     "app/pages",
     "app/mail",
     "app/projects",
+    "app/ai",
     "app/git",
     "app/computers",
     "app/passwords",
@@ -109,6 +113,7 @@ members = [
     "app/updater",
     "app/tauri",
     "app/agent",
+    "core/ai/core",
     "tests/monty",
     "tests/monty/bench",
 ]

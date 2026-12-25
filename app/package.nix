@@ -18,6 +18,15 @@
   # Music's player: the sound output (cpal) and the Opus decoder
   alsa-lib,
   libopus,
+  # models on this device: the ggml engine's CMake build, and Vulkan for the
+  # graphics card (headers and shader compiler; the loader is opened at run time)
+  cmake,
+  shaderc,
+  spirv-headers,
+  vulkan-headers,
+  vulkan-loader,
+  # the small model the AI tests answer with, by hash (core/ai/models.nix)
+  fetchurl,
   webkitgtk_4_1,
   libsoup_3,
   gtk3,
@@ -79,6 +88,14 @@ let
     ../docs/guide
     ./isolation
     ../fleet/fleet.json
+    # the ggml engine: its build script, C layer and vendored whisper.cpp and
+    # llama.cpp, and the tests that run it
+    ../core/ai/engine/build.rs
+    ../core/ai/engine/native
+    ../core/ai/engine/vendor
+    ../core/ai/engine/tests
+    ../core/ai/device/tests
+    ./ai/tests
     # the export renderer's font, compiled in (photos-render text.rs)
     ../core/photos/render/fonts
     # Passwords' two sign-in pages, compiled in (core/passwords api.rs)
@@ -96,6 +113,7 @@ let
     # optimised, stripped, without the public release's whole-program
     # optimisation (Cargo.toml, profile.quick)
     buildType = "quick";
+    buildFeatures = [ "vulkan" ];
     # with the commands Developer settings puts on PATH (docs/design/agent.md),
     # kept in lib/commonty: not on the system's PATH, and not wrapped (the
     # wrapper would wrap bin and libexec), so they are the bytes the app copies
@@ -128,6 +146,8 @@ let
       "-p"
       "commonty-app-projects"
       "-p"
+      "commonty-app-ai"
+      "-p"
       "commonty-app-mail"
       "-p"
       "commonty-app-git"
@@ -144,6 +164,7 @@ let
     # the updater's HTTP client wants the system's certificates even for the
     # tests' local server
     preCheck = ''
+      export COMMONTY_TEST_CHAT_MODEL=${(import ../core/ai/models.nix { inherit fetchurl; }).chat}
       export SSL_CERT_FILE=${cacert}/etc/ssl/certs/ca-bundle.crt
     ''
     + lib.optionalString (commonty != null) ''
@@ -167,13 +188,20 @@ let
       pkg-config
       wrapGAppsHook3
       copyDesktopItems
+      cmake
+      shaderc
     ];
+    # CMake is the engine's build tool alone
+    dontUseCmakeConfigure = true;
     buildInputs = [
       openssl
       tpm2-tss
       udev
       alsa-lib
       libopus
+      spirv-headers
+      vulkan-headers
+      vulkan-loader
       webkitgtk_4_1
       libsoup_3
       gtk3
@@ -205,10 +233,10 @@ let
         mv $out/bin/$c $out/lib/commonty/
       done
     '';
-    # the tray icon's library is opened at run time
+    # the tray icon's library and Vulkan's loader are opened at run time
     # and git after the system's own, for Git
     preFixup = ''
-      gappsWrapperArgs+=(--prefix LD_LIBRARY_PATH : ${lib.makeLibraryPath [ libayatana-appindicator ]})
+      gappsWrapperArgs+=(--prefix LD_LIBRARY_PATH : ${lib.makeLibraryPath [ libayatana-appindicator vulkan-loader ]})
       gappsWrapperArgs+=(--suffix PATH : ${lib.makeBinPath [ git ]})
     '';
     meta.mainProgram = "commonty-app";

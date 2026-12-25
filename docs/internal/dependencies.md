@@ -36,7 +36,7 @@ dependency, (t) target-specific.
 | ammonia | app-core | sanitising mail HTML before it is shown | **Keep**: untrusted-input parser, XSS |
 | anyhow | cli (24 files) | error context in the admin's command | **Keep** |
 | argon2 | accounts-worker, app-keystore, passwords | password hashing; Bitwarden's Argon2id for password-protected exports | **Keep**: crypto |
-| axum | git-box | the box's HTTP git service | **Keep**: parses untrusted HTTP; hyper underneath is the audited part |
+| axum | git-box, app | the box's HTTP git service; the app's loopback AI endpoint (app/ai) | **Keep**: parses untrusted HTTP; hyper underneath is the audited part |
 | base64 0.22 | 17 crates | standard and URL-safe base64 | **Keep** (0.21 and 0.23 come in through other crates) |
 | blake3 | 14 crates | content hashing, storage addressing | **Keep**: crypto, data integrity |
 | block2 | app, app-keystore (t macOS) | Objective-C blocks | **Keep**: platform binding |
@@ -78,7 +78,7 @@ dependency, (t) target-specific.
 | opaque-ke 4 | accounts-worker | OPAQUE password sign-in | **Keep**: crypto |
 | openmls, openmls_rust_crypto, openmls_traits | accounts-keys | MLS groups | **Keep**: MLS; at 0.9.2 / 0.6.0 (hpke-rs 0.7, libcrux fixed) |
 | opus 0.3 | music-play | libopus: decoding Opus files and small copies, encoding the small copy at import | **Keep**: approved by David for Music (2026-12-20); the reference codec. MIT/Apache-2.0, over `audiopus_sys` (ISC), which links the system's libopus through pkg-config (nixpkgs' `libopus`, `libopus-dev` in CI) and builds its bundled libopus (BSD-3-Clause) with CMake where there is none, as on Android's NDK. Chosen over 0.4, whose `opusic-sys` always builds its bundled copy |
-| p256 | feed, storage-net | ECDSA P-256, ECIES notify seal, TPM bindings | **Keep**: crypto; at 0.14 (crypto-bigint 0.7) |
+| p256 | feed, storage-net, ai-runtime | ECDSA P-256, ECIES notify seal, TPM bindings | **Keep**: crypto; at 0.14 (crypto-bigint 0.7) |
 | poly1305 0.8 | photos-import | libsodium secretstream | **Keep**: crypto |
 | proptest | 15 crates (d) | property tests | **Keep**: it guards storage |
 | qrcode | app | the sign-in QR code | **Keep** |
@@ -104,7 +104,7 @@ dependency, (t) target-specific.
 | sha2 0.10 / 0.11 | 19 crates; 0.11 in passwords | SHA-256/512 (0.11 is the generation hmac 0.13, hkdf 0.13 and rsa 0.10 take) | **Keep**: crypto |
 | smoltcp | network | userspace TCP/IP | **Keep**: network stack; at 0.14 (heapless 0.9) |
 | snow | storage-net | Noise handshake | **Keep**: crypto |
-| ssh-key | 12 crates | parsing and signing SSH keys, SSHSIG | **Keep**: key parser, signatures; at 0.7 (crypto-bigint 0.7, curve25519-dalek 5.1) |
+| ssh-key | 13 crates | parsing and signing SSH keys, SSHSIG (the signed model list, ai-runtime) | **Keep**: key parser, signatures; at 0.7 (crypto-bigint 0.7, curve25519-dalek 5.1) |
 | symphonia 0.5 | music-play | decoding the originals (FLAC, MP3, AAC in MP4, ALAC, Vorbis, WAV, AIFF), those codecs and containers only | **Keep**: approved by David for Music (2026-12-20); a memory-safe decoder of untrusted files. MPL-2.0. At 0.5.5, not 0.6: 0.5's gapless switch is off, so the player cuts the delay and padding our own tag reader found, once |
 | tar | ci-executor, ci-testing, git, git-box (d) | archives | **Keep**: untrusted archive parser |
 | tauri, tauri-build (b), tauri-plugin-autostart, -dialog, -opener, -updater | app | the app | **Keep**: unavoidable |
@@ -209,3 +209,17 @@ commonty-retention, commonty-ci-evidence, commonty-ci-source-guard and a
 hardware audit tool (serde, serde_json, hex, zeroize, tempfile, tokio
 `test-util`), and a vendored iroh under `vendor/iroh`. To be audited against
 this table when it lands.
+
+## The ggml engine (AI and Dictation)
+
+- whisper.cpp v1.9.6 and llama.cpp b9999 (MIT), vendored in
+  `core/ai/engine/vendor/` with one ggml (llama.cpp's, the newer): the
+  libraries, the processor and Vulkan backends, the headers and the licences.
+  Built from source by `core/ai/engine/build.rs` (CMake) and linked statically
+  behind our own C layer, as approved by David on 2026-12-20. Dictation's
+  branch carries the same files.
+- To build with the graphics card (`--features vulkan`): `glslc`, the Vulkan
+  headers and the SPIR-V headers, at build time only. The system's Vulkan
+  loader is opened at run time; without one the processor answers.
+- Its tests use `sha2` and `ureq` (already in the tree) to fetch the small
+  models they run, by hash; the Nix check hands them in.
