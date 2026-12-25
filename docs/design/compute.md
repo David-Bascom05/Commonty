@@ -132,16 +132,52 @@ accounts (accounts.md) for grants, organisations and moderation.
 - Placement knows each box's measured upload speed and places by spare
   upload, under the owner's upload cap (default about 20%).
 - Box owners can opt out of hosting for others (The box owner's view).
-- The 60% rule (decided 2026-12-08): an owner may pin at most 60% of each of
-  their boxes with My hardware only services. Past that, they cannot create
-  more pinned services there. Every box keeps at least 40% for the fleet.
-  The percentage is a fleet setting.
+- The half rule (David, 2026-12-23; it replaces 60%): with My hardware only
+  a member may reserve at most half of the whole cores and memory of all the
+  boxes they added, in total (not of the three quarters a box gives
+  computers). The limit is on the total alone: no even spread and no share of
+  each box. One computer may take all of it on one box that has the room, and
+  the others are then the fleet's. Which box takes how much is bounded only by
+  its room (three quarters of its cores, so none is ever taken whole, and of
+  its memory with 6 GiB at least kept): with two 24-core boxes, 24 cores in
+  all and at most 18 on one. Asked more than any box could take, the answer
+  says the most the largest can. What the controller
+  puts on the owner's box by itself (Any box) does not count against it, only
+  against the allowance. Past the half a new reservation is refused in words;
+  where the room is taken, the answer is "no room right now", and nothing
+  running is stopped for a reservation. One already above the half stays until
+  it is changed: it may shrink, not grow. Every active box of theirs counts
+  here, in the signed inventory or not, at its signed size. The number is a
+  fleet setting (`pinPercent`).
 
 ## Allowance
 
-- On your own hardware: unlimited.
-- On other people's boxes, each member picks one of two modes, for now:
-  - Always on, best for web hosting: a reserved 2 cores and 4 GB, and "we
+(David, 2026-12-23: at least one whole machine of their own, running
+somewhere, for everything a member has added.)
+
+- A member's allowance in all is the full cores and memory of every box they
+  have added, summed, and never less than 2 cores and 4 GB, box or none.
+- A box counts while the controller sees it working: in the signed inventory
+  (all that is genuine until boxes attest), active, and heard from within 7
+  days (proposed). Its size is its signed release's, never what it says: the
+  whole machine, or for an older release the share it gives computers (none
+  for a box that hosts none).
+  When it stops counting, nothing running is stopped; new things are refused
+  until what runs is under the allowance again.
+- What a member runs counts against it, on other people's boxes and on those
+  of their own that are counted. What may run on other people's boxes is the
+  allowance less that, and less what they chipped in. What runs on a box
+  that does not count is not held against the allowance, which it is no part
+  of.
+- On their own boxes only room limits them: My hardware only at the half rule,
+  Any box without a further limit. An organisation's sum of its own boxes is
+  not built, and a box whose owner opts out of hosting for others (not built)
+  is not to count.
+- The fleet gives three quarters of each box and promises whole ones, so it
+  can be full: a new thing is then refused, and nothing running is stopped.
+  Memory is never overbooked.
+- The two ways to use it on others' boxes (metered is not built):
+  - Always on, best for web hosting: reserved cores and memory, and "we
     promise this will not go down" (copies in different homes, automatic
     failover). Paid on others' boxes with anonymous one-time tokens, so no
     Worker sees which boxes hold one member's copies.
@@ -454,8 +490,8 @@ Every feature here is on by default, and each can be turned off.
 - Opting out of hosting for others is phrased as the reason, such as "My
   internet plan doesn't allow servers".
 - An upload cap, default about 20%.
-- The 60% rule (Where things run). David rejected a 50/50 split and a
-  reward for contributing.
+- The half rule (Where things run). David rejected a reward for
+  contributing.
 
 ## CLI, API and import
 
@@ -533,7 +569,7 @@ Built:
 - The placement and allowance rules (`core/compute/core`, placement):
   where a computer, site or database may run (My hardware only never
   leaves the member's boxes; another owner's box must be attested genuine
-  and hosting for others; a leaving box takes nothing), the 60% pin cap
+  and hosting for others; a leaving box takes nothing), the half-of-their-boxes cap
   per box, the two allowance modes and their charge (standby and own
   hardware free), and chip-in. The numbers are fleet.json's `compute`.
 - The egress rules (`core/compute/core`, egress; `os/services/compute`):
@@ -672,8 +708,10 @@ Built:
 
 - Which boxes host computers (`os/services/compute/capability.nix`,
   decided by David 2026-12-12: from a box's facts, never by hand): an x86
-  box with 12 GiB or more. Computers get a quarter of its cores and of its
-  memory. The release names it in the box's signed capabilities (`compute`,
+  box with 12 GiB or more. Computers get three quarters of its cores and of
+  its memory (David, 2026-12-23), less where that would leave under 6 GiB of
+  memory for storage and the system: of 12, 16, 32 and 64 GiB, 6, 10, 24 and
+  48. The release names it in the box's signed capabilities (`compute`,
   `compute-cpu:<thousandths>`, `compute-memory:<MiB>`). KVM and the OS images
   it has built the box reports as what it sees on itself
   (`Observed.compute_images`).
@@ -687,6 +725,15 @@ Built:
   goes once the next is in, since each computer's disk has its own copy.
   Move the pin when the image recipe or what the guest expects of the seed
   changes.
+- Who gives way (David, 2026-12-23). Computers and CI jobs share that room:
+  the controller places neither on what the other holds, so a job waits and
+  no computer is stopped for one, and a box's image builds wait while its
+  computers leave too little memory free. A box whose room shrinks, or that
+  updates later than others, keeps what runs; only new placements see its
+  room. Under pressure storage wins: each computer runs in
+  `commonty-computers.slice`, inside the services' slice, with less CPU and
+  IO than storage, and is what systemd-oomd and the kernel take before it (a
+  CI job before a computer).
 - The controller's placement (`core/control/worker`, compute.rs): a
   member's device asks `computer-create` (the app's settings, an id it
   made, a name on the private network, the login and SSH keys). The
@@ -888,8 +935,14 @@ stable, and changes are noted here.
     "sshKeys": the creating device's}`, answered with the server as
     `games` lists it.
   - `game-change`: `{"id", "do": "start" | "stop" | "restart" | "delete" |
-    "restore" | "purge" | "resize"}`, a resize with `"cpuMillis",
-    "memory", "disk"`; answered with the server.
+    "restore" | "purge" | "resize" | "move"}`, a resize with `"cpuMillis",
+    "memory", "disk"`; answered with the server. A `start` the server's own
+    box cannot run is refused in the words `its box has no room for it now`
+    or `its box is not running servers now`, which the app reads to offer
+    `move`: a stopped server placed again on another box with room (same id,
+    name and address), created there and started, the box it left putting
+    its disks in Trash (taken out again if it comes back; purged when the
+    server is deleted for good).
   - `game-chip-in`: `{"server": "game:<owner hex>:<name>", "cpuMillis",
     "memory", "invites": {"body", "by", "sig"}}`, the amount the asker
     gives it from now (0 and 0 takes it all back). Giving more needs the
@@ -904,7 +957,10 @@ stable, and changes are noted here.
     "boxKey", "ours", "unmade", "purging", "failed", "pending", "address":
     "<name>.<member>.internal", "thing", "chipIns": [{"account",
     "cpuMillis", "memory"}], "chipped"}], "chippedIn": [{"server", "name",
-    "owner", "running", "mine", "chipped"}], "room": {"any", "mine"},
+    "owner", "running", "mine", "chipped"}], "offered": a box can run a
+    game or the member has one (the app lists Games only then),
+    "room": {"any", "mine"}, "fits": {"any": [{"cpuMillis", "memory"}],
+    "mine"}: what each box that may run one has free,
     "elsewhere": {"running", "most", "free"}}`.
   Computers' requests never list or change a game server, nor Games' a
   computer. The box's order for one is a computer's, with OS `games`, the
@@ -977,201 +1033,44 @@ stable, and changes are noted here.
   `qemu::save_now`. A game server is a `Computer` whose image is the
   game's.
 
-## Internal notes
+## How it behaves
 
-Remote computers, 2026-12-10 (branch `compute-boot`, PR #136):
-
-- Architecture choices (how a computer is reached, what runs beside its
-  VM, what the box trusts) go to David before they are built. Vsock was
-  dropped by his decision after vhost-device-vsock 0.3.0 proved unreliable:
-  it drops a guest's packets over 32 KiB (Linux 6.18 sends them in pieces),
-  closes a connection whose CONNECT line arrives in two reads, and stalls
-  SSH when both ends send at once.
-- Found getting `compute-boot` green over the network (2026-12-11): QEMU's
-  `stream` netdev cannot use a getfd name (it looks the fd up on a worker
-  thread), so the NIC is a `socket` netdev; NixOS has no /bin/bash, and sshd
-  refused the seed's login until its shell was NixOS's; cloud-init's
-  networkd files drop `dhcp4-overrides`, so the image sets QEMU's NIC
-  itself; the NICs and `cont` go in one QMP session. And the guest line
-  (`pipe`) used `io::copy`, which splices between the VM's socket and the
-  pipe: in the test box an answer then sat unread until the line was
-  killed, so starts, saves and shutdowns waited out their deadlines. It
-  passes bytes with plain reads and writes now (save now 0.1 s, a stop
-  seconds, not 90).
-- Next: the changed blocks streamed into storage with the scoped save key,
-  then the controller's placement (orders carry each computer's networks
-  and its node names; games need the same for server records), always-on's
-  restart elsewhere, and a NIC put back when the box's network service
-  restarts (QEMU keeps its end; the router's end goes with the service).
-
-Remote computers on real boxes, 2026-12-12 (PRs #136, #236, #237):
-
-- Shipped: the controller's placement and orders (deployed from c545f592),
-  the compute service on boxes that qualify, and the box-built image (OS
-  0.36, the attach fix in 0.37). home3 built its NixOS image itself in 2
-  minutes (1.1 GiB peak, under its 3 GiB cap).
-- Verified on home3 (0.37): the controller placed two computers of the
-  testphone account (probe-a, probe-b), the agent handed on the signed
-  orders, and the box made and booted both. From probe-a,
-  `ssh tester@probe-b.testphone.internal` resolved on the network's
-  `.internal` DNS to its fd5b:... address and logged in over the private
-  network NIC. Both are in Trash now (purge is not offered to members yet).
-- 0.36 refused every start: the storage service could not give the attach
-  socket to `commonty-compute`, a group it was not in, and left nothing
-  listening (#237). No VM test runs the real storage service beside compute;
-  the `ci-windows-lean-capability` eval test now checks the group. A test
-  with both is owed.
-- Verifying needs a member's device. The testphone account's recovery key
-  (the account root, which speaks for it) signs controller requests from a
-  scratch tool outside the repo. The guest agent ran the SSH inside probe-a,
-  driven from the box as root. A laptop joins only once the app's network
-  side holds a device of the account; the installed app has no computer
-  pages or network forwards yet.
-- The guest agent runs commands with an empty PATH; its answers queue
-  across connections, so a caller syncs (`guest-sync` with a fresh id)
-  before reading.
-- Only home2 and home3 qualify (12 GiB or more); home2 hosts computers once
-  it runs 0.36 or later.
-
-Order outcomes, purge and the app's pages, 2026-12-12 (PRs #243, #244):
-
-- Shipped: the controller deployed from 226f81a8; box OS 0.38 carries the
-  agent that tells outcomes (home3 updated by hand, 0.38). The app's pages
-  are in main for app 0.13, which is held.
-- probe-a and probe-b are purged: home3 freed them (0.37's agent handed the
-  purges on), and 0.38's agent, asking again from 0 after its restart, had
-  the old orders answered stale and told them; the controller's list for
-  testphone is empty.
+- How a computer is reached, what runs beside its VM and what the box
+  trusts are architecture choices and go to David. There is no vsock:
+  vhost-device-vsock drops a guest's packets over 32 KiB and stalls when
+  both ends send at once.
+- QEMU's `stream` netdev cannot use a getfd name, so the NIC is a `socket`
+  netdev. Bytes to and from the guest and ssh are passed with plain reads
+  and writes: `io::copy` splices between a socket and a pipe and leaves
+  answers unread.
+- A computer runs on a box with 12 GiB of memory or more.
 - A stale order is judged from what the box holds now, so after an agent
-  restart an older order of a computer changed since (a start, then a stop)
-  can be told as "the box does not hold it as ordered" and show as failed
-  until the next order succeeds. Only orders handed on but not yet told are
+  restart an older order of a computer changed since can show as failed
+  until the next order succeeds. Only orders handed on and not yet told are
   sent again, and they wait a day at most.
-- The compute-storage test needs `usersUrl` set (the storage service will
-  not start without a users service or owners) and drives guests through
-  their agent with a full PATH; its test keys are allowlisted in
-  .gitleaks.toml.
-- Shipped later 2026-12-12: #246 (outcomes fail closed; controller
-  deployed from 46e18f10, the agent waits for the next box release, held
-  for a storage memory incident) and #247 (`commonty computer ssh`, in app
-  0.13). The laptop check: a new testphone device (recovery key, headless
-  under Xvfb with a software TPM) made verify1 on the Computers page
-  (running on home3), joined testphone's network in the app and ran ssh
-  through the app's forward; the login itself is still to be seen once the
-  hold is lifted. verify1 is left running for it.
-- The request flood of 2026-12-12 (the account's 100,000 Worker requests a
-  day spent by 18:20 UTC; the controller about 700 a minute from 16:45 to
-  18:16 UTC): the controller's client handler saved the engine, keeping a
-  copy in memory for the next request, before it took the boxes to hint
-  (`net-v2`, `compute-v1`). The copy kept naming home3, so every request
-  after hinted it again, and home3 answered each hint by asking at once, a
-  request that hinted it again, until the object restarted (the #246
-  deploy). The hints are now taken before the save; the controller paces
-  every asker (pace.rs: 12 client requests a minute, past it a 429 with
-  Retry-After, and a box hinted at most once a minute: a hint paced is kept,
-  coalesced in the object's storage, and sent by the alarm within a minute, never dropped); a box takes a hint
-  at most once a minute and backs off after a failed ask; the app asks for
-  the Computers list at most once a minute and backs off on failures.
-  The users Worker's burst after it (13,000 in five minutes from 18:17 UTC)
-  came once the account's Durable Object requests ran out: the users Worker
-  answered 500 and its callers asked again.
-- SSH through the app, decided by David 2026-12-12: (a) below, built as
-  `commonty computer ssh` (agent.md, What a program may ask). Proposed:
-  (a) `commonty computer ssh <name>` runs the system's ssh with a one-off
+- The controller paces every asker (pace.rs): 12 client requests a minute,
+  past it a 429 with Retry-After, and a box hinted at most once a minute. A
+  paced hint is a row in the object's `hints` table, written before the
+  alarm that sends it is set and deleted once sent, so a restart loses
+  none. A box takes a hint at most once a minute and backs off after a
+  failed ask, as the app does with the Computers list.
+- A computer left running is started again after its box boots, beside the
+  orders, waiting 5 s doubling to a minute, 30 tries: the storage service's
+  attach socket may come up after the compute service.
+- `commonty computer ssh <name>` runs the system's ssh with a one-off
   ssh-agent socket the command serves, each signature asked of the app over
-  the developer agent (the key never leaves it), and a ProxyCommand through
-  the app's own network stack when the device is not joined through the
-  system; (b) a long-lived ssh-agent socket from the app; (c) an SSH client
-  in the app. Until then the page shows the login and the key is the
-  creating device's only. The laptop check (a test account's device makes a
-  computer and SSHes to it by name) waits on it.
+  the developer agent (the key never leaves it), and a ProxyCommand,
+  `commonty computer connect <name>`, through the app's own network stack
+  when the device is not joined through the system. The app signs
+  `publickey-hostbound-v00@openssh.com` logins too. Nothing listens on
+  loopback: the agent connection itself (this user's socket, uid checked)
+  is carried to port 22. A first login asks twice in the window.
 
-Handoff, 2026-12-12 evening (agent near its limit):
+## The private network, as built
 
-- Open: the SSH check from the laptop. The headless test device is in
-  /home/david-bascom/data/verify-ssh-1797098533 (testphone, device PIN
-  482916; swtpm state in tpm/, start: swtpm on 2421/2422, Xvfb :91, then
-  the resume script beside the agent's scratch start.sh; the app binary
-  is a debug build of computers-ssh in data/cargo-targets/computers-ssh).
-  After the quota resets (00:00 UTC) and the controller with #251 runs:
-  unlock, Developer settings is on, run `commonty computer ssh verify1
-  whoami` with that HOME and XDG_RUNTIME_DIR, answer Allow in the window
-  (an unanswered question counts as Deny until the app locks), and see the
-  login; then purge verify1 (Computers page: Delete, then Trash, Purge).
-  The fixes the check found (recovery sign-in keeping mem: boxes, no
-  transport at sign-in, forwards without .internal) are in main (#247)
-  and in the test build; the full login was not yet seen.
-- verify1 (testphone, home3, 2 GB) is running, left for that check.
-- Held for the next box release: #246's agent (fail-closed outcomes,
-  `unknown`) and #251's agent pacing (a hint at most once a minute,
-  backoff after failed asks). The controller side of both is deployed.
-- The storage service's backoff on the users Worker's 500s (the 18:17
-  UTC burst) is in main (#249) and goes with the storage agent's release.
-- #251 (the request pacing) is merged and the controller uploaded from it
-  (007ec61b, version 3230d21aeff46b1f-1797107583). The deploy script could
-  not confirm the Durable Object runs it: the account's daily requests are
-  spent until 00:00 UTC, so /v2/version answered nothing. After the reset,
-  check that /v2/version names that version (run deploy.sh again if not,
-  which uploads the same build).
+(`core/network`, `tests/network`, `proofs/model/Network`)
 
-Restart race, 2026-12-14 (branch `compute-restore`):
-
-- home3 rebooted into 0.40 at 08:02 UTC 2026-12-13 and verify1 stayed off:
-  the compute service tried to start it once, before the storage service's
-  attach socket was up ("the box's private network: No such file or
-  directory"), and never again. A computer left running is now tried again
-  beside the orders, waiting 5 s doubling to a minute, 30 tries (about half
-  an hour); compute-storage's last subtest stops storage and compute and
-  starts compute first. Ships with the next box release; until then
-  `systemctl restart commonty-compute` after a box's boot brings them back.
-
-The laptop SSH check, 2026-12-14 (branch `ssh-pipe`):
-
-- Seen: a testphone device under Xvfb made verify2 on the Computers page
-  (home3) and `commonty computer ssh verify2 whoami` answered `testphone`
-  through the app's own stack, 0.4 s once allowed. verify1 could not be
-  the check: only the device that makes a computer is let in, and the
-  device that made it never joined the network (its sign-in predates #247).
-- Three fixes: (1) the ProxyCommand used `io::copy`, which splices between
-  the socket and ssh's pipes and held answers unread, so key exchange
-  stalled (as the guest line once did); both ends now pass bytes with plain
-  reads and writes. (2) OpenSSH 8.9 and later sign
-  `publickey-hostbound-v00@openssh.com` logins (the host key after the
-  key), which the app refused; it signs those now. (3) No loopback forward:
-  `computers.reach` made a forward on 127.0.0.1 that any local user could
-  reach and saved it in network.json; now `computer connect <name>` asks
-  `computers.connect` and the agent connection itself (this user's socket,
-  uid checked) is carried to port 22, nothing saved, gone with the session.
-  A first login asks twice in the window (the command, then ssh as the
-  ProxyCommand's program).
-- 2026-12-15: David's laptop (signed up 2026-12-04) answered "test1 is not
-  on a network this device is on". Its catalog kept each box as the house
-  and relay addresses from before boxes named their transport (udp)
-  addresses on 12-09, and learning the fleet's list again only added a
-  missing house address: the laptop never followed a box on the transport,
-  so the feed brought it no network records (the boxes held and would send
-  them). A known box now takes the transport addresses the list names, and
-  the router is given each box's address (`set_hints`, never called
-  before). Reaches David with the next app build; no box change.
-- Hints did not reach home3 reliably. verify2's create order waited 12
-  minutes, until home3's control agent was restarted. Its purge, given
-  within a minute of three other orders for home3, waited 45 minutes, for
-  the agent's hourly ask. verify1 was purged at once. Cause, confirmed in
-  the code: the controller kept a paced hint (pace.rs) only in the Durable
-  Object's memory, and an object evicted while its sockets hibernate (or
-  restarted by a deploy) started its alarm with nothing kept. Fixed: a
-  kept hint is a row in the object's `hints` table, written before the
-  alarm that sends it is set and deleted once sent; a fresh object reads
-  them at its alarm and counts each box as hinted in the minute its hints
-  were held in, so the brake holds across a restart (at most
-  `ROWS_PER_KEPT_HINT`, 3 rows, a kept hint; nothing for one sent at
-  once; no request added). Both computers are purged and home3 holds
-  nothing.
-
-Private network, built 2026-12-09 on branch `private-network`
-(`core/network`, `tests/network`, `proofs/model/Network`):
-
-- Box side, built 2026-12-10 (branch `network-box`): the storage box
+- Box side: the storage box
   service keeps the records (`network-records.json` beside its key, the
   hub's `Carry`), takes `commonty_network::ALPN` on its transport and hands
   those connections to the router (`link::serve_all`), and trusts a key
@@ -1186,7 +1085,7 @@ Private network, built 2026-12-09 on branch `private-network`
   Settings: `control_key` (fleet.json `controlKey`), `network_attach`
   (default `/run/commonty-network/attach.sock`), `network_attach_group`
   (the compute service's group, `commonty.storage.networkAttachGroup`).
-- Signers, built 2026-12-10 (branch `privnet-signers`):
+- Signers:
   - The controller (`core/control/worker`, network.rs) keeps each hosted
     thing's box and a count (`seq`, never below a thousand a second of the
     clock, so a lost update never gives one out twice); a move or a removal
@@ -1230,14 +1129,12 @@ Private network, built 2026-12-09 on branch `private-network`
     nobody else's out, and a list goes with its server's placement; its
     version stays as a high-water mark (on disk too), so an old list is
     stale when the server is placed again.
-  - Shipped 2026-12-10: #205 merged (e0f4f69); the users Worker and the
-    controller deployed from it; box OS release 0.33 carries the box side.
   - Limits: one record is at most 48 KiB, so the guests ledger signed whole
     holds about 150 grants before it needs pages.
 - The attach socket (`vm::serve_attach`) is what the compute service calls
   (Interfaces for other services); its file belongs to the compute
   service's group only.
-- App side, built 2026-12-10 (branch `privnet-app`, app/tauri/src/privnet.rs):
+- App side (app/device/src/privnet.rs):
   the app keeps a `kept::Keeper` (signers from fleet.json, file
   `network-records.json` beside its state), takes every `Event::Records`
   its `Follower` gets (feed.rs) and offers its box what it reads itself
@@ -1260,13 +1157,8 @@ Private network, built 2026-12-09 on branch `private-network`
 - On a VM: IPv4 only where the network's /16 does not clash on the node
   (100.64/10 has 64 of them); IPv6 always.
 
-Open in VS Code, 2026-12-15 (waits on David): VS Code's Remote-SSH runs
-the system's ssh from a config Host entry, so the ProxyCommand can be
-`commonty computer connect <name>` as it is for `computer ssh`; but the
-login's key is in the app, and ssh finds it only through an ssh-agent
-socket, which `computer ssh` serves only for its own run (choice (a)
-above). VS Code needs one that outlives a command: either the
-ProxyCommand also serves an agent socket for its connection's life (a
-fixed path per computer in the user's runtime folder, each signature still
-asked in the window), or choice (b), a long-lived agent from the app. Until
-David chooses, the page has no VS Code button.
+Open in VS Code (not built): VS Code's Remote-SSH needs an ssh-agent socket
+that outlives a command. Either the ProxyCommand also serves one for its
+connection's life (a fixed path per computer in the user's runtime folder,
+each signature still asked in the window), or a long-lived agent from the
+app. Until that is chosen, the page has no VS Code button.

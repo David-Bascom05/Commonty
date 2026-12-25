@@ -9,6 +9,15 @@ use commonty_games_runner::serve::Runner;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixListener;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+/// SIGTERM heard: the VM is going off, or the unit is stopped
+static STOP: AtomicBool = AtomicBool::new(false);
+
+extern "C" fn told_to_stop(_: libc::c_int) {
+    STOP.store(true, Ordering::SeqCst);
+}
 
 const USAGE: &str = "usage: commonty-game-runner [--spec FILE] [--channel PORT] <state dir> <server dir> <socket>";
 
@@ -36,6 +45,22 @@ fn main() {
         xvfb: std::env::var("COMMONTY_GAME_XVFB").ok(),
     };
     let runner = Runner::new(layout, spec);
+    // a handler, not a blocked mask, so the game's process starts with
+    // the signal as usual
+    // SAFETY: the handler only stores to an atomic
+    unsafe {
+        libc::signal(libc::SIGTERM, told_to_stop as extern "C" fn(libc::c_int) as libc::sighandler_t);
+    }
+    {
+        let r = runner.clone();
+        std::thread::spawn(move || {
+            while !STOP.load(Ordering::SeqCst) {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            r.shut_down();
+            std::process::exit(0);
+        });
+    }
     runner.begin().unwrap_or_else(|e| panic!("{e}"));
     if let Some(port) = channel {
         let r = runner.clone();

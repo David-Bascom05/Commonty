@@ -31,6 +31,17 @@ impl Service for Games {
     fn held(&self, device: &Device) -> u64 {
         games_covers::held(device)
     }
+
+    fn running(&self, device: &Device) -> Vec<serde_json::Value> {
+        games::live().running(&games::Live::new(device))
+    }
+
+    // as its page's Stop: each game saves and stops before its server does
+    fn stop(&self, device: &Device, ids: &[String]) -> Result<(), String> {
+        let src: std::sync::Arc<dyn games::Source> = std::sync::Arc::new(games::Live::new(device));
+        ids.iter().try_for_each(|id| games::live().handle(src.clone(), &serde_json::json!({ "do": "stop", "id": id })).map(|_| ()))
+    }
+
 }
 
 /// Games, told what the device does (commonty_app_device::hooks)

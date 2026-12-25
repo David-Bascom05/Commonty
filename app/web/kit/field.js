@@ -19,7 +19,7 @@ class Field extends Kit {
       disabled: Boolean(this._disabled),
     });
     if (this.opt("inputmode")) this.input.inputMode = this.opt("inputmode");
-    for (const k of ["min", "max", "maxlength"]) if (this.opt(k)) this.input.setAttribute(k, this.opt(k));
+    for (const [k, p] of [["min", "min"], ["max", "max"], ["maxlength", "maxLength"]]) if (this.opt(k)) this.input[p] = this.opt(k);
     if (this._initial !== undefined) this.input.value = this._initial;
     const bare = Boolean(this.opt("bare", false)), line = this.opt("line");
     if (bare) this.input.ariaLabel = this.opt("label", "");
