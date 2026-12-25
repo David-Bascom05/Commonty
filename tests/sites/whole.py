@@ -149,6 +149,21 @@ with subtest("the next push replaces the page"):
     for m in boxes.values():
         served(m, "the second page")
 
+with subtest("an admin suspends it: gone within the minute from both boxes, also from one that was off when the order came"):
+    order = "commonty-storage public {} blog--ann --key /etc/admin-key --fleet /etc/fleet.json"
+    gone = f"curl -s -o /dev/null -w '%{{http_code}}' -H 'Host: {HOST}' http://127.0.0.1:7495/ | grep -q 451"
+    a2.succeed("systemctl stop commonty-sites commonty-storage")
+    laptop.succeed(order.format("suspend") + " --full")
+    a1.wait_until_succeeds(gone, timeout=30)
+    a2.succeed("systemctl start commonty-storage commonty-sites")
+    a2.wait_for_open_port(7495)
+    a2.wait_until_succeeds(gone, timeout=40)
+    a1.succeed(gone)
+    assert "blog--ann" in laptop.succeed("commonty-storage public suspended --fleet /etc/fleet.json")
+    laptop.succeed(order.format("lift"))
+    for m in boxes.values():
+        served(m, "the second page")
+
 with subtest("taken down, no box keeps a file of it and the repository is whole"):
     laptop.succeed(f"{env} commonty-cli site remove blog")
     assert laptop.succeed(f"commonty-test-agent show {STORE} blog").strip() == "no site"

@@ -681,6 +681,8 @@ in
     assert settings.listen == "127.0.0.1:7497" && settings.listen == front.member_sites.local;
     assert front.member_sites.domain == settings.domain && front.member_sites.doors == settings.doors;
     assert front.front == "127.0.0.1:7495";
+    # a suspended site is gone within the minute (core/sites/box/tests/homes.rs)
+    assert settings.every == 5;
     assert settings.names_key == service.usersNamesKey && settings.users_owner == service.usersOwner;
     assert builtins.elem box.commonty.storage.dataDir unit.InaccessiblePaths && unit.User == "commonty-sites";
     assert box.systemd.services.commonty-retention.environment.COMMONTY_RETENTION_READERS == unit.User;

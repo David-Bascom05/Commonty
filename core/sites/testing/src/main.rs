@@ -41,7 +41,7 @@ async fn main() {
     let d = Deployment { site: SITE.into(), commit: String::new(), branch: String::new(), pull: None, built: 1, rules, files: pack.files, gzip: pack.gzip };
     let d = d.sign(&key);
     let live = Live::of(SITE, 1, &Choice::default(), &[Build { id: d.id(), turn: 1, pull: None }]);
-    let sites = Sites::new("test", vec![]);
+    let sites = Sites::new("test");
     sites.add(SITE, [1; 32], vec![key.verifying_key().to_bytes()]);
     assert_eq!(sites.switch(SITE, &live.sign(&key), &mut |_| Some(d.clone())), Taken::Yes);
     let app = router(Arc::new(sites), Arc::new(Bundle::open(&bundle).unwrap()));
