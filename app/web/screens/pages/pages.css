@@ -47,14 +47,10 @@
 .pages-screen .pmenu-item.danger .icon { color: var(--danger); }
 .pages-screen .plain-btn { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px; border: 0; border-radius: var(--r-sm); background: none; font: 13px var(--sans); color: var(--ink-3); cursor: pointer; }
 .pages-screen .plain-btn:hover { background: var(--panel); color: var(--navy); }
-.pages-pop .pimport { display: flex; flex-direction: column; gap: 6px; }
-.pages-pop .pimportway { display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 8px 12px; border: 1px solid var(--edge); border-radius: var(--r-sm); background: var(--paper); font: 14px var(--sans); color: var(--ink); text-align: left; cursor: pointer; }
-.pages-pop .pimportway:hover { background: var(--panel); }
-.pages-pop .pimportway > span:last-child { display: flex; flex-direction: column; }
-.pages-pop .pimportway b { font-weight: 600; }
-.pages-pop .pimportway b + span { font-size: 13px; color: var(--ink-3); }
 .pages-screen .ptitle { font-size: 38px; font-weight: 800; letter-spacing: -.02em; color: var(--navy); outline: 0; margin: 0 0 20px; overflow-wrap: anywhere; }
 .pages-screen [contenteditable][data-placeholder]:empty::before { content: attr(data-placeholder); color: var(--ink-5, var(--ink-4)); pointer-events: none; }
+/* what a line can take is said in the one being written in, not in every empty one */
+.pages-screen .txt[data-placeholder]:not(:focus)::before { content: none; }
 /* the hint is for the empty line the cursor is in, and for a page with nothing in it */
 .pages-screen .blk:not(:only-child) .txt:empty:not(:focus)::before { content: none; }
 .pages-screen .blocks { display: flex; flex-direction: column; }
