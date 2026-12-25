@@ -4,7 +4,7 @@ name: vm
 # the merge queue checks the base in a run's name (.github/queue.py); a run
 # without one is a complete run, which a release needs. A run of one test
 # by hand has a name of its own, and passes nothing
-run-name: ${{ inputs.check && format('{0} by hand {1}', github.workflow, inputs.check) || inputs.base && format('{0} queue/base {1}', github.workflow, inputs.base) || github.workflow }}
+run-name: vm by hand the store, ${{ inputs.store || 'off' }}
 
 on:
   workflow_dispatch:
@@ -13,8 +13,11 @@ on:
         description: the commit the change is measured against (the merge queue's runs)
         default: ""
       check:
-        description: this test alone, by hand
+        description: these tests, by hand
         default: ""
+      store:
+        description: ghcr.io, or off
+        default: ghcr.io
 
 permissions:
   contents: read
@@ -22,7 +25,7 @@ permissions:
 env:
   # what the jobs built, kept for the next run (.github/nix-store.py); empty
   # turns it off, and every job builds all it needs
-  STORE: ghcr.io
+  STORE: ${{ inputs.store != 'off' && inputs.store || '' }}
 
 # a queue branch built again replaces its older run; no other run waits for one
 concurrency:
@@ -168,7 +171,7 @@ jobs:
   # main's index for the runs after this one, and out with what is old
   cache:
     needs: [shared, vm]
-    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && needs.shared.result == 'success' }}
+    if: ${{ !cancelled() && github.ref == 'refs/heads/vm-store-measure' && needs.shared.result == 'success' }}
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -185,7 +188,7 @@ jobs:
           pattern: index-*
           path: ${{ runner.temp }}/index
           merge-multiple: true
-      - if: env.STORE != '' && github.ref == 'refs/heads/main'
+      - if: env.STORE != '' && github.ref == 'refs/heads/vm-store-measure'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/index

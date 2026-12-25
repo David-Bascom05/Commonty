@@ -322,7 +322,8 @@ def areas(files):
 
 def vm(base, head):
     if os.environ.get("ONLY"):
-        return {"vm": json.dumps(jobs_of([{"check": os.environ["ONLY"], "same": []}], tests())), "shared": "[]"}
+        some = os.environ["ONLY"].split()
+        return {"vm": json.dumps(jobs_of([{"check": n, "same": []} for n in some], tests())), "shared": '["whole"]'}
     files, past, all_tests = asked(base, head), History("vm", head), tests()
     names = [n for n in all_tests if not n.startswith("ci-vm-windows") and n != IMAGE]
     if files is not None:
