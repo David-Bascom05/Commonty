@@ -6,7 +6,7 @@ inputs:
     description: the check, a name under checks.x86_64-linux
     required: true
   base:
-    description: main's head, to leave the test out when its drv is the same there; empty runs it
+    description: a commit the test passed at, to leave it out when its drv is the same there; empty runs it
     required: false
     default: ""
 runs:
@@ -33,8 +33,8 @@ runs:
         extra_nix_config: |
           system-features = nixos-test benchmark big-parallel kvm
           http-connections = 32
-    # the one flake reference (.github/vm-plan.py flake). With a base, main's
-    # head is evaluated beside the change, by main's own copy of the script:
+    # the one flake reference (.github/vm-plan.py flake). With a base, that
+    # commit is evaluated beside this one, by its own copy of the script:
     # the same drv there is the same test, and nothing is built
     # A test whose box is a container (tests/lib/box-container.nix) runs
     # its driver as root here, so the box's VMs are two levels deep; the
@@ -64,10 +64,10 @@ runs:
         same=false
         if [ -n "$BASE" ]; then
           if ! wait "$main"; then
-            echo "::warning::main's head did not evaluate $CHECK: it runs"
+            echo "::warning::$BASE did not evaluate $CHECK: it runs"
           elif [ "$(cat "$RUNNER_TEMP/main-drv")" = "$drv" ]; then
             same=true
-            echo "same as main ($BASE): not run"
+            echo "same as at $BASE, where it passed: not run"
           fi
         fi
         { echo "ref=$ref"; echo "same=$same"; echo "container=$(jq -r .container <<<"$found")"; } >> "$GITHUB_OUTPUT"

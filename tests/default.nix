@@ -407,8 +407,8 @@ in
         ];
       }
       ''
-        # queue.py beside the rule it shares with the release gates (release/gate.py)
-        bash ${./ci/queue.sh} ${../.github}/queue.py ${./ci/queue-github.py} ${../.github}/proven.py > log
+        # queue.py beside gate.py, whose no-machine rule it uses
+        bash ${./ci/queue.sh} ${../.github}/queue.py ${./ci/queue-github.py} > log
         cat log
         mv log $out
       '';
