@@ -373,7 +373,11 @@ impl Runs {
         std::fs::create_dir_all(&self.dir).map_err(|e| e.to_string())?;
         // beside the runs, not among them: that folder is empty when none go on
         let file = self.dir.with_file_name("order");
-        let kept = std::fs::read_to_string(&file).ok().and_then(|t| t.trim().parse::<u64>().ok());
+        let kept = commonty_storage::kept::read(&file).unwrap_or_else(|e| {
+            eprintln!("git: CI: the order of groups cannot be read, counted again: {e}");
+            None
+        });
+        let kept = kept.and_then(|b| std::str::from_utf8(&b).ok()?.trim().parse::<u64>().ok());
         // none, or one that cannot be read: after every place there is
         let last = kept.unwrap_or_else(|| {
             let places = |r: &Run| r.groups.values().map(|(_, since)| *since).chain([r.since]).max().unwrap_or(0);
@@ -388,8 +392,19 @@ impl Runs {
     // every run that can be read, by key: one that cannot holds nothing of
     // the others (`cards` says it for its repository)
     fn all(&self) -> Vec<(String, Run)> {
-        let entries = std::fs::read_dir(&self.dir).into_iter().flatten().flatten();
+        let entries = match std::fs::read_dir(&self.dir) {
+            Ok(entries) => Some(entries),
+            Err(e) => {
+                if e.kind() != std::io::ErrorKind::NotFound {
+                    eprintln!("git: CI: the runs cannot be listed: {e}");
+                }
+                None
+            }
+        };
         entries
+            .into_iter()
+            .flatten()
+            .flatten()
             .filter_map(|entry| {
                 let name = entry.file_name();
                 let key = name.to_str()?.strip_suffix(".json")?;
