@@ -31,7 +31,7 @@ class Case(unittest.TestCase):
 
         def gh(path, key):
             if key == "workflow_runs":
-                return list(runs)
+                return [{**r, "display_title": r["display_title"] or workflow} for r in runs]
             return [{"name": n, "conclusion": c} for n, c in (jobs or {})[int(path.split("/")[2])].items()]
 
         units_of = changes.units_of.__wrapped__
@@ -197,9 +197,16 @@ class Passed(Case):
             self.assertEqual(bases.get("git-vm"), base, last)
 
     def test_a_run_by_hand_passes_nothing(self):
-        kw = {"runs": [run(1, title="vm by hand git-vm")], "jobs": {1: {"vm (git-vm)": "success"}}}
-        bases = {t["check"]: t["base"] for t in json.loads(self.plan("vm", **kw)["vm"])}
-        self.assertEqual(bases.get("git-vm"), "")
+        for title in ("vm by hand git-vm", "vm by hand, what it costs", "by hand: vm", "vm once", "vm queue/base main", "app"):
+            kw = {"runs": [run(1, title=title)], "jobs": {1: {"vm (git-vm)": "success"}}}
+            bases = {t["check"]: t["base"] for t in json.loads(self.plan("vm", **kw)["vm"])}
+            self.assertEqual(bases.get("git-vm"), "", title)
+
+    def test_the_app_s_jobs_changed_run_again(self):
+        for file in (".github/workflows/app.yml", ".github/app-build.sh", ".github/test-run.py"):
+            app = self.plan("app", runs=[run(1)], jobs={1: {"linux": "success", "platforms (windows-latest)": "success"}}, since=[file])
+            self.assertIn("commonty-app", app["linux"].split(), file)
+            self.assertIn("windows-latest", app["platforms"], file)
 
 
 class Desktops(unittest.TestCase):

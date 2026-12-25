@@ -31,6 +31,8 @@ COMMIT = re.compile(r"[0-9a-f]{40}")
 PLAN = [".github/changes.py", ".github/units.py"]
 SETUP = [".github/apt-update.sh", ".github/apt-install.sh", ".github/actions/apt", ".github/actions/cargo-cache",
          ".github/actions/cargo-unify"]
+# what the app's jobs are, beside the units they test
+APP = SETUP + [".github/workflows/app.yml", ".github/app-build.sh", ".github/test-run.py"]
 NOTES = ["*.md", "docs", "proofs"]
 
 NAMES, DEPS = units.graph()
@@ -158,11 +160,12 @@ def tests(text=None):
 class Run:
     """An earlier run of a workflow that tested something"""
 
-    def __init__(self, r):
+    def __init__(self, r, workflow):
         self.id, self.sha = r["id"], r["head_sha"]
         self.base = r["display_title"].partition(" queue/base ")[2]
-        # started by hand for one test: it passes nothing
-        self.by_hand = " by hand " in r["display_title"]
+        # a run that counts is named for its workflow alone, or with the commit
+        # it is measured against; any other title is one by hand: it passes nothing
+        self.counts = re.fullmatch(rf"{workflow}( queue/base [0-9a-f]{{40}})?", r["display_title"]) is not None
         # one for main after a merge built its caches and tested nothing
         self.cache = r["head_branch"] == "main" and self.base != ""
 
@@ -188,8 +191,8 @@ class History:
         since = datetime.date.today() - datetime.timedelta(days=DAYS)
         got = gh(f"actions/workflows/{self.workflow}.yml/runs?event=workflow_dispatch&created=%3E%3D{since}&per_page={RUNS}", "workflow_runs")
         # never a pull request's or a fork's
-        mine = [Run(r) for r in got if r["head_repository"]["id"] == r["repository"]["id"]]
-        return sorted((r for r in mine if not r.cache and not r.by_hand and str(r.id) != os.environ.get("GITHUB_RUN_ID")), key=lambda r: -r.id)
+        mine = [Run(r, self.workflow) for r in got if r["head_repository"]["id"] == r["repository"]["id"]]
+        return sorted((r for r in mine if not r.cache and r.counts and str(r.id) != os.environ.get("GITHUB_RUN_ID")), key=lambda r: -r.id)
 
     def last(self, job, reads, tested=lambda run: True):
         """The newest run that says how this job ends on what it reads now, and what it said"""
@@ -250,13 +253,13 @@ def app(base, head, mode, event):
         return name in units_of(run.base, run.sha)[what]
 
     def left(job, names):
-        return [n for n in names if not past.passed(job, units.reads(DIRS[n], DEPS) + SETUP, lambda run: held(run, "units", n))]
+        return [n for n in names if not past.passed(job, units.reads(DIRS[n], DEPS) + APP, lambda run: held(run, "units", n))]
 
     out["linux"] = left("linux", [n for n in plan["units"] if n in linux])
     # the window and the commands, which the app's and Git's tests run
     out["app_build"] = any(DIRS[n].startswith(("app/", "core/git", "core/cli", "core/loopback")) for n in out["linux"])
     out["linux"] = " ".join(out["linux"])
-    window = units.reads("app/tauri", DEPS) + ["tests/photos/samples.sh", "tests/movies/walk-film.sh"] + SETUP
+    window = units.reads("app/tauri", DEPS) + ["tests/photos/samples.sh", "tests/movies/walk-film.sh"] + APP
     sections = [s for s in (plan["sections"] if plan["walk"] else [])
                 if not past.passed("walk", window, lambda run: held(run, "sections", s))]
     out["walk"] = json.dumps(units.shards(sections))
