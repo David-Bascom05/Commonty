@@ -3,7 +3,8 @@ import { Kit, el, prop } from "./dom.js";
 // a labelled text field; `value` reads and writes its input, so take() can
 // empty a secret one as it reads it. `lines`: that many lines to write in;
 // `error`: what is wrong with it (words, or a failure), under it with Copy
-// details; `disabled`
+// details; `disabled`. `line`: a word of help over it; `min`, `max`,
+// `step`, `maxlength`: the input's own; `bare`: the label said and not shown
 class Field extends Kit {
   build() {
     this.classList.toggle("mono-input", Boolean(this.opt("mono", false)));
@@ -18,10 +19,13 @@ class Field extends Kit {
       disabled: Boolean(this._disabled),
     });
     if (this.opt("inputmode")) this.input.inputMode = this.opt("inputmode");
+    for (const k of ["min", "max", "step", "maxlength"]) if (this.opt(k)) this.input.setAttribute(k, this.opt(k));
     if (this._initial !== undefined) this.input.value = this._initial;
     // a secret is nowhere but in its input, which take() empties
     this._initial = undefined;
-    this.append(el("label", {}, el("span", { className: "label", text: this.opt("label", "") }), this.input));
+    const bare = Boolean(this.opt("bare", false)), line = this.opt("line");
+    if (bare) this.input.ariaLabel = this.opt("label", "");
+    this.append(el("label", {}, bare ? null : el("span", { className: "label", text: this.opt("label", "") }), line ? el("span", { className: "line", text: line }) : null, this.input));
     // beside the label: a press on it is not the field's, nor its words the name
     this.append(this.wrong = el("div", { className: "wrong", hidden: true }, el("span", { role: "alert" })));
     this.shows();
@@ -47,5 +51,5 @@ class Field extends Kit {
   set value(v) { if (this.input) this.input.value = v; else this._initial = v; }
   focus() { this.input?.focus(); }
 }
-prop(Field, "label", "type", "placeholder", "autocomplete", "mono", "inputmode", "required", "readonly", "lines");
+prop(Field, "label", "type", "placeholder", "autocomplete", "mono", "inputmode", "required", "readonly", "lines", "line", "min", "max", "step", "maxlength", "bare");
 customElements.define("c-field", Field);
