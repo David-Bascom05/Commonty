@@ -14,7 +14,10 @@ c-preview { display: block; min-width: 0; }
 
 // a name's ending, and how it is shown
 const KINDS = { stl: "stl", "3mf": "3mf" };
-export const kindOf = (name) => KINDS[/\.([a-z0-9_]+)$/i.exec(name)?.[1].toLowerCase()] ?? null;
+export function kindOf(name) {
+  const end = /\.([a-z0-9_]+)$/i.exec(name)?.[1].toLowerCase();
+  return Object.hasOwn(KINDS, end) ? KINDS[end] : null;
+}
 
 // The last few, by what they show: a page drawn again gets the same one back,
 // turned as it was left
