@@ -12,14 +12,14 @@ use serde_json::{json, Value};
 use std::io::{self, BufRead};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 struct StandIn {
     unlocked: AtomicBool,
     epoch: AtomicU64,
     allow: AtomicBool,
     open: AtomicBool,
-    items: Vec<Value>,
+    items: Mutex<Vec<Value>>,
 }
 
 impl Backend for StandIn {
@@ -41,17 +41,39 @@ impl Backend for StandIn {
         if !self.open.load(SeqCst) {
             return Err(PASSWORDS_CLOSED.into());
         }
+        let mut items = self.items.lock().map_err(|_| "broken")?;
         match req {
             Request::PasswordsFits { origin } => {
                 println!("fits {origin}");
                 let page = Site::origin(&origin).ok_or("not a site")?;
-                Ok(Reply::Json(json!({ "logins": fit::list(self.items.iter(), &page) })))
+                Ok(Reply::Json(json!({ "logins": fit::list(items.iter(), &page) })))
             }
             Request::PasswordsFill { origin, id, near } => {
                 println!("fill {origin} {id}");
                 let page = Site::origin(&origin).ok_or("not a site")?;
-                let r = self.items.iter().find(|r| r["id"] == id.as_str()).ok_or("no such login")?;
+                let r = items.iter().find(|r| r["id"] == id.as_str()).ok_or("no such login")?;
                 fit::values(r, &page, near).map(Reply::Json)
+            }
+            Request::PasswordsKnown { origin, user, password } => {
+                println!("known {origin} {user}");
+                let page = Site::origin(&origin).ok_or("not a site")?;
+                Ok(Reply::Json(fit::known(items.iter(), &page, &user, &password)))
+            }
+            Request::PasswordsKeep { origin, user, password, name, id } => {
+                println!("keep {origin} {user} {password} {name:?} {id:?}");
+                let page = Site::origin(&origin).ok_or("not a site")?;
+                match id {
+                    Some(id) => {
+                        let r = items.iter_mut().find(|r| r["id"] == id.as_str()).ok_or("no such login")?;
+                        *r = fit::changed(r, &page, &user, &password, "now")?;
+                    }
+                    None => {
+                        let mut r = fit::fresh(&page, &name, &user, &password);
+                        r["id"] = format!("new{}", items.len()).into();
+                        items.push(r);
+                    }
+                }
+                Ok(Reply::Json(Value::Null))
             }
             _ => Err("not in this stand-in".into()),
         }
@@ -71,11 +93,11 @@ fn main() -> io::Result<()> {
         epoch: AtomicU64::new(1),
         allow: AtomicBool::new(true),
         open: AtomicBool::new(true),
-        items: vec![
+        items: Mutex::new(vec![
             login("ana", "Library, Ana", "ana.moreno", "https://library.test"),
             login("family", "Library, family", "family@moreno.test", "https://www.library.test/login"),
             login("bank", "Bank", "4471", "https://bank.test"),
-        ],
+        ]),
     });
     let server = Server::start(b.clone(), Listener::bind(socket)?, &socket.with_extension("tmp"));
     println!("ready");

@@ -155,9 +155,114 @@ pub fn values(r: &Value, page: &Site, near: bool) -> Result<Value, String> {
     Ok(json!({ "username": r["login"]["username"], "password": r["login"]["password"] }))
 }
 
+/// What a login just sent on `page` is to the vault, for the question to save
+/// it: `same` (there already, or not to be changed from outside: nothing is
+/// asked), `new`, or `changed` with the logins it may be the new password of.
+/// A page that asks only for a new password sends no user name
+pub fn known<'a>(items: impl Iterator<Item = &'a Value>, page: &Site, user: &str, password: &str) -> Value {
+    let user = user.trim();
+    let mut of = Vec::new();
+    for r in items {
+        let Some(fit) = item(r, page) else { continue };
+        let (u, p) = (r["login"]["username"].as_str().unwrap_or_default(), r["login"]["password"].as_str().unwrap_or_default());
+        let mine = user.is_empty() || u.eq_ignore_ascii_case(user);
+        if mine && (p == password || (asks(r) && fit == Fit::Here && !user.is_empty())) {
+            return json!({ "state": "same" });
+        }
+        // a login kept without its user name may be this one's
+        if fit == Fit::Here && (mine || u.is_empty()) && !asks(r) {
+            of.push(json!({ "id": r["id"], "name": r["name"], "user": u }));
+        }
+    }
+    match of.is_empty() {
+        true => json!({ "state": "new" }),
+        false => json!({ "state": "changed", "logins": of }),
+    }
+}
+
+/// A new login for `page`, as the app's own screen would save it
+pub fn fresh(page: &Site, name: &str, user: &str, password: &str) -> Value {
+    let port = if page.port == if page.https { 443 } else { 80 } { String::new() } else { format!(":{}", page.port) };
+    let name = if name.trim().is_empty() { page.host.strip_prefix("www.").unwrap_or(&page.host) } else { name };
+    crate::import::login(name, &format!("http{}://{}{port}", if page.https { "s" } else { "" }, page.host), user.trim(), password, "", "")
+}
+
+/// A login with its new password; the one before goes on top of its older
+/// ones, so a change made in a browser never loses one
+pub fn changed(r: &Value, page: &Site, user: &str, password: &str, now: &str) -> Result<Value, String> {
+    if item(r, page) != Some(Fit::Here) {
+        return Err("this login is not saved for this site".into());
+    }
+    if asks(r) {
+        return Err("this login asks for the PIN each time: change it in Commonty".into());
+    }
+    let mut r = r.clone();
+    let old = r["login"]["password"].as_str().unwrap_or_default().to_string();
+    if !old.is_empty() && old != password {
+        let mut all = vec![json!({ "password": old, "lastUsedDate": now })];
+        all.extend(r["passwordHistory"].as_array().cloned().unwrap_or_default());
+        r["passwordHistory"] = all.into();
+        r["login"]["passwordRevisionDate"] = now.into();
+    }
+    r["login"]["password"] = password.into();
+    if r["login"]["username"].as_str().unwrap_or_default().is_empty() && !user.trim().is_empty() {
+        r["login"]["username"] = user.trim().into();
+    }
+    Ok(r)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn made(id: &str, user: &str, pw: &str, more: Value) -> Value {
+        let mut r = fresh(&Site::origin("https://shop.example").unwrap(), "Shop", user, pw);
+        r["id"] = id.into();
+        r.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        r
+    }
+
+    #[test]
+    fn a_login_sent_is_new_changed_or_there_already() {
+        let items = [made("a", "ana", "one", json!({})), made("b", "Bo@x.example", "two", json!({})), made("c", "cy", "three", json!({ "reprompt": 1 })), made("t", "tom", "four", json!({ "deletedDate": "2026-01-01T00:00:00.000Z" }))];
+        let k = |o: &str, u: &str, p: &str| known(items.iter(), &Site::origin(o).unwrap(), u, p);
+        let ids = |v: Value| v["logins"].as_array().unwrap().iter().map(|l| l["id"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+        assert_eq!(k("https://shop.example", "ana", "one")["state"], "same");
+        assert_eq!(k("https://shop.example", " ANA", "one")["state"], "same");
+        assert_eq!(ids(k("https://shop.example", "ana", "new")), ["a"]);
+        assert_eq!(ids(k("https://www.shop.example", "bo@x.example", "new")), ["b"]);
+        assert_eq!(k("https://shop.example", "dee", "one")["state"], "new", "another person's");
+        assert_eq!(k("https://shop.example", "tom", "four")["state"], "new", "the Trash does not count");
+        assert_eq!(k("https://shop.example", "cy", "new")["state"], "same", "one that asks for the PIN is changed in the app");
+        assert_eq!(ids(k("https://shop.example", "", "new")), ["a", "b"], "a page with no user name");
+        assert_eq!(k("https://login.shop.example", "ana", "one")["state"], "same", "known at the site's other host");
+        assert_eq!(k("https://login.shop.example", "ana", "new")["state"], "new", "and never changed from there");
+        assert_eq!(k("https://evil.example", "ana", "one")["state"], "new", "nothing said of another site");
+        assert!(!k("https://shop.example", "ana", "new").to_string().contains("one"), "without a secret");
+    }
+
+    #[test]
+    fn a_change_keeps_the_password_before() {
+        let page = Site::origin("https://shop.example").unwrap();
+        let r = made("a", "", "one", json!({ "notes": "n", "passwordHistory": [{ "password": "zero", "lastUsedDate": "x" }] }));
+        let c = changed(&r, &page, "ana", "two", "now").unwrap();
+        assert_eq!((&c["login"]["password"], &c["login"]["username"], &c["notes"], &c["id"]), (&json!("two"), &json!("ana"), &json!("n"), &json!("a")));
+        assert_eq!(c["passwordHistory"], json!([{ "password": "one", "lastUsedDate": "now" }, { "password": "zero", "lastUsedDate": "x" }]));
+        assert_eq!(changed(&c, &page, "", "two", "later").unwrap()["passwordHistory"].as_array().unwrap().len(), 2, "the same again: nothing old");
+        for o in ["https://evil.example", "https://login.shop.example", "http://shop.example"] {
+            assert!(changed(&r, &Site::origin(o).unwrap(), "", "x", "now").is_err(), "{o}");
+        }
+        assert!(changed(&made("a", "ana", "one", json!({ "reprompt": 1 })), &page, "", "x", "now").is_err());
+    }
+
+    #[test]
+    fn a_new_login_fits_where_it_was_made() {
+        for o in ["https://shop.example", "http://192.168.1.9:8080", "https://www.a.example"] {
+            let page = Site::origin(o).unwrap();
+            assert_eq!(item(&fresh(&page, "", "ana", "one"), &page), Some(Fit::Here), "{o}");
+        }
+        assert_eq!(fresh(&Site::origin("https://www.a.example").unwrap(), " ", "", "p")["name"], "a.example");
+    }
 
     fn fit(saved: &str, page: &str) -> Option<Fit> {
         Site::saved(saved)?.fits(&Site::origin(page).expect(page))

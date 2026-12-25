@@ -2,8 +2,8 @@
 // login field, and the values put in after they press one. It never holds a
 // secret before that press, and never reads what is typed
 if (!globalThis.commonty.page) {
-  const { find, read } = globalThis.commonty;
-  let open = null; // the menu up now: { host, field, token }
+  const { find, read, box } = globalThis.commonty;
+  let open = null; // the menu up now: { field, token, close }
   let tabbed = -Infinity;
 
   // only in a frame of the page's own site, all the way up: a frame of
@@ -22,43 +22,14 @@ if (!globalThis.commonty.page) {
     return null;
   };
 
-  const close = () => {
-    if (!open) return;
-    const { host, token } = open;
-    open = null;
-    host.remove();
-    chrome.runtime.sendMessage({ do: "closed", token }).catch(() => {});
-  };
+  const close = () => open?.close();
 
-  // the menu: the extension's own page, in a closed shadow root in the
-  // browser's top layer, so that nothing of the site lies over it
   const show = (field, token) => {
     const r = field.getBoundingClientRect();
-    const host = document.createElement("div");
     const width = Math.min(Math.max(r.width, 300), 400);
     const below = innerHeight - r.bottom > 220 || r.top < 220;
-    const left = Math.max(8, Math.min(r.left, innerWidth - width - 8));
-    const css = { all: "initial", position: "fixed", margin: "0", padding: "0", border: "0", background: "transparent", width: `${width}px`, height: "0", inset: "auto", left: `${left}px`, overflow: "visible", ...(below ? { top: `${r.bottom + 6}px` } : { bottom: `${innerHeight - r.top + 6}px` }) };
-    for (const [k, v] of Object.entries(css)) host.style.setProperty(k, v, "important");
-    const frame = document.createElement("iframe");
-    frame.title = "Commonty";
-    frame.src = `${chrome.runtime.getURL("menu.html")}#${token}`;
-    frame.style.cssText = "display:block;border:0;width:100%;height:100%;color-scheme:light";
-    host.popover = "manual";
-    host.attachShadow({ mode: "closed" }).append(frame);
-    document.documentElement.append(host);
-    host.showPopover();
-    open = { host, field, token };
-    // the page moved it, or took it away: gone, before it can lie under a
-    // press meant for something else
-    const put = host.getBoundingClientRect();
-    const still = () => {
-      if (open?.host !== host) return;
-      const now = host.getBoundingClientRect();
-      if (!host.isConnected || Math.abs(now.x - put.x) > 1 || Math.abs(now.width - put.width) > 1 || (below ? Math.abs(now.y - put.y) > 1 : Math.abs(now.bottom - put.bottom) > 1)) close();
-      else requestAnimationFrame(still);
-    };
-    requestAnimationFrame(still);
+    const css = { width: `${width}px`, left: `${Math.max(8, Math.min(r.left, innerWidth - width - 8))}px`, ...(below ? { top: `${r.bottom + 6}px` } : { bottom: `${innerHeight - r.top + 6}px` }) };
+    open = { field, ...box("menu.html", token, css, below ? "top" : "bottom", () => { open = null; }) };
   };
 
   const offer = async (field) => {
@@ -97,9 +68,7 @@ if (!globalThis.commonty.page) {
 
   chrome.runtime.onMessage.addListener((m, from, answer) => {
     if (from.id !== chrome.runtime.id || from.tab) return;
-    if (m.do === "size" && open?.token === m.token) open.host.style.setProperty("height", `${Math.min(m.height, 400)}px`, "important");
-    else if (m.do === "close" && open?.token === m.token) close();
-    else if (m.do === "fill") {
+    if (m.do === "fill") {
       // the fields as they are found now: a page may have changed since
       const f = m.token ? (open?.token === m.token ? form(open.field) : null) : form(null);
       close();
@@ -107,5 +76,5 @@ if (!globalThis.commonty.page) {
       answer(Boolean(f && own));
     }
   });
-  globalThis.commonty.page = true;
+  Object.assign(globalThis.commonty, { page: true, own });
 }

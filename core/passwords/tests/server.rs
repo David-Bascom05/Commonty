@@ -639,6 +639,37 @@ fn a_browser_gets_one_sites_login_and_a_rush_is_stopped() {
     assert!(fill("https://shop.example", &ids[2]).is_ok(), "one filled already goes on");
 }
 
+// a login sent in a browser (extension.md): kept once, its old password kept
+// with it, none for another site, and a rush of them stopped
+#[test]
+fn a_browser_keeps_a_login_and_never_loses_a_password() {
+    let d = device();
+    let api = d.p.api().unwrap().clone();
+    let ask = |what: &str, more: Value| {
+        let mut v = json!({ "do": what, "origin": "https://shop.example", "user": "ana", "password": "one" });
+        v.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        api.screen(&v)
+    };
+    assert!(ask("keep", json!({})).is_err(), "closed: nothing");
+    sign_in(&d, approve);
+    assert_eq!(ask("known", json!({})).unwrap()["state"], "new");
+    let made = ask("keep", json!({ "name": "Shop" })).unwrap();
+    let id = made["id"].as_str().unwrap();
+    assert_eq!(made, json!({ "id": id }), "nothing else is answered");
+    assert_eq!(ask("known", json!({})).unwrap()["state"], "same");
+    assert!(ask("keep", json!({})).is_err(), "no doubles");
+    assert_eq!(ask("known", json!({ "password": "two" })).unwrap()["logins"][0]["id"], id);
+    assert!(ask("keep", json!({ "password": "two", "id": id, "origin": "https://other.example" })).is_err());
+    ask("keep", json!({ "password": "two", "id": id })).unwrap();
+    let items = api.screen(&json!({ "do": "items" })).unwrap();
+    let r = items["items"].as_array().unwrap().iter().find(|r| r["id"] == id).unwrap().clone();
+    assert_eq!((&r["login"]["password"], &r["passwordHistory"][0]["password"], &r["name"]), (&json!("two"), &json!("one"), &json!("Shop")));
+    for i in 0..8 {
+        ask("keep", json!({ "user": format!("u{i}") })).unwrap();
+    }
+    assert!(ask("keep", json!({ "user": "last" })).unwrap_err().contains("wait"));
+}
+
 // Website icons (passwords.md, Website icons; threats: a site that sends the
 // device to its own network, an image that is a script, asking again and
 // again): fetched once over the device's own connection, cached, refused for

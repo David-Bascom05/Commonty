@@ -1,14 +1,21 @@
 // What the menu and the popup both draw: the logins that fit, or why there
 // are none to show, from the app's words alone
 const COLOURS = ["#1D4470", "#1D5C42", "#8F3215", "#6B4510", "#2E6F8E", "#5B3E96", "#16304F"];
-const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids.filter(Boolean)); return e; };
+export const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids.filter(Boolean)); return e; };
 const tile = (name) => {
   const s = el("span", { className: "tile", textContent: (name.trim()[0] ?? "?").toUpperCase(), ariaHidden: "true" });
   s.style.backgroundColor = COLOURS[[...name].reduce((n, c) => (n * 31 + c.codePointAt(0)) >>> 0, 0) % COLOURS.length];
   return s;
 };
 
-const note = (words, press, go) => el("div", { className: "note" }, el("span", { textContent: words }), press && el("button", { className: "go", textContent: press, onclick: go }));
+export const note = (words, press, go) => el("div", { className: "note" }, el("span", { textContent: words }), press && el("button", { className: "go", textContent: press, onclick: go }));
+
+// why there is nothing to show: words, a button, what it sends
+export const STATES = {
+  locked: ["Commonty is locked", "Unlock", { do: "unlock" }],
+  closed: ["Passwords is closed", "Open", { do: "open" }],
+  away: ["The Commonty app is not running"],
+};
 
 /** The app's answer drawn into `at`; `pressed(event, message)` sends what a person pressed */
 export function draw(at, v, pressed) {
@@ -26,10 +33,6 @@ export function draw(at, v, pressed) {
       return row;
     }));
   }
-  const say = {
-    locked: ["Commonty is locked", "Unlock", { do: "unlock" }],
-    closed: ["Passwords is closed", "Open", { do: "open" }],
-    away: ["The Commonty app is not running"],
-  }[v.why] ?? [v.error ?? "Something went wrong"];
+  const say = STATES[v.why] ?? [v.error ?? "Something went wrong"];
   at.replaceChildren(note(say[0], say[1], (e) => pressed(e, say[2])));
 }

@@ -406,6 +406,21 @@ pub enum Request {
         #[serde(default)]
         near: bool,
     },
+    /// whether a login just sent on that site is new, changed or kept already
+    #[serde(rename = "passwords.known")]
+    PasswordsKnown { origin: String, user: String, password: String },
+    /// that login kept, after a press: a new one, or the new password of
+    /// `id`, whose old one stays in its history
+    #[serde(rename = "passwords.keep")]
+    PasswordsKeep {
+        origin: String,
+        user: String,
+        password: String,
+        #[serde(default)]
+        name: String,
+        #[serde(default)]
+        id: Option<String>,
+    },
     /// the app's window brought up at Passwords
     #[serde(rename = "passwords.open")]
     PasswordsOpen,
@@ -723,7 +738,7 @@ impl Request {
             PhotosList { .. } | PhotosGet { .. } | PhotosImport { .. } | PhotosExport { .. } | PhotosAlbums
             | PhotosAlbumAdd { .. } | PhotosAlbumRemove { .. } | PhotosTrash { .. } => Service::Photos,
             ComputersList | ComputersReach { .. } | ComputersConnect { .. } | ComputersKey | ComputersSign { .. } => Service::Computers,
-            PasswordsFits { .. } | PasswordsFill { .. } | PasswordsOpen => Service::Passwords,
+            PasswordsFits { .. } | PasswordsFill { .. } | PasswordsKnown { .. } | PasswordsKeep { .. } | PasswordsOpen => Service::Passwords,
         }
     }
 
@@ -739,14 +754,14 @@ impl Request {
             | GitPackageDownload { .. } | GitCaches { .. } | GitSecrets { .. } | GitOnFailure { choice: None, .. } | GitActions { .. } | GitActionUpdates { .. }
             | FilesList { .. } | FilesGet { .. } | MailList { .. } | MailRead { .. } | PhotosList { .. }
             | PhotosGet { .. } | PhotosExport { .. } | PhotosAlbums | ComputersList | ComputersReach { .. }
-            | ComputersKey | PasswordsFits { .. } | PasswordsFill { .. } | PasswordsOpen => false,
+            | ComputersKey | PasswordsFits { .. } | PasswordsFill { .. } | PasswordsKnown { .. } | PasswordsOpen => false,
             GitTalk { action } => talk(action).map_or(true, |t| t.writes),
             GitPush { .. } | GitLfsUpload { .. } | GitPublic { .. } | GitPrivate { .. } | GitDescribe { .. }
             | GitDelete { .. } | GitRerun { .. } | GitRunDelete { .. } | GitReleasePublish { .. } | GitReleaseDelete { .. }
             | GitCacheDelete { .. } | GitSecretSet { .. } | GitSecretDelete { .. } | GitOnFailure { choice: Some(_), .. } | GitActionUpdate { .. } | GitActionAdd { .. } | GitPackagePublish { .. }
             | GitPackageDelete { .. } | FilesPut { .. } | FilesDelete { .. } | MailSend { .. }
             | PhotosImport { .. } | PhotosAlbumAdd { .. } | PhotosAlbumRemove { .. } | PhotosTrash { .. }
-            | ComputersConnect { .. } | ComputersSign { .. } => true,
+            | ComputersConnect { .. } | ComputersSign { .. } | PasswordsKeep { .. } => true,
         }
     }
 
@@ -812,6 +827,8 @@ impl Request {
             ComputersSign { .. } => "computers.sign",
             PasswordsFits { .. } => "passwords.fits",
             PasswordsFill { .. } => "passwords.fill",
+            PasswordsKnown { .. } => "passwords.known",
+            PasswordsKeep { .. } => "passwords.keep",
             PasswordsOpen => "passwords.open",
         }
     }
@@ -1144,10 +1161,19 @@ impl Request {
             PasswordsFits { origin } => site(origin),
             PasswordsFill { origin, id, .. } => {
                 site(origin)?;
-                if id.is_empty() || id.len() > 64 || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
-                    return Err("not a login's id".into());
+                login_id(id)
+            }
+            PasswordsKnown { origin, user, password } => {
+                site(origin)?;
+                typed(user, password)
+            }
+            PasswordsKeep { origin, user, password, name, id } => {
+                site(origin)?;
+                typed(user, password)?;
+                if name.len() > 1000 || name.chars().any(|c| hidden(c) || c.is_control()) {
+                    return Err("not a login's title".into());
                 }
-                Ok(())
+                id.as_deref().map_or(Ok(()), login_id)
             }
             ComputersReach { name } | ComputersConnect { name } => {
                 let ok = !name.is_empty() && name.len() <= 40 && !name.starts_with('-') && !name.ends_with('-') && !name.contains("--")
@@ -1189,6 +1215,17 @@ impl Request {
             }
         }
     }
+}
+
+fn login_id(id: &str) -> Result<(), String> {
+    let ok = !id.is_empty() && id.len() <= 64 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
+    ok.then_some(()).ok_or_else(|| "not a login's id".into())
+}
+
+// what a person typed in a login form
+fn typed(user: &str, password: &str) -> Result<(), String> {
+    let ok = user.len() <= 1000 && !user.chars().any(|c| hidden(c) || c.is_control()) && !password.is_empty() && password.len() <= 1000;
+    ok.then_some(()).ok_or_else(|| "not a login".into())
 }
 
 // a browser's origin: which site it is, the app reads (commonty_passwords::fit)

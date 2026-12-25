@@ -1,7 +1,8 @@
 # The browser extension
 
 Status: the first piece is built: choose a login field, press a login in the
-menu, and it is filled; the same from the popup. For Chrome, Chromium, Edge
+menu, and it is filled; the same from the popup. And a login sent is offered
+for saving, a changed password for updating. For Chrome, Chromium, Edge
 and Brave on Linux and Mac, tried on Linux in Chromium. The rest below is the
 plan. Passwords only. What 1Password's does and the rounds to match it: [extension-parity.md](extension-parity.md).
 
@@ -58,8 +59,10 @@ Each has a test of that name before the part ships: in
 | Hidden fields and frames | Only fields that are drawn; the menu names what it fills. In a frame of another site: nothing yet; later, that frame's own site only, after a question in the browser's own window naming both sites | `hidden_and_foreign_frames` |
 | Clickjacking: the page covers, moves or fades the menu | The menu is the extension's own page, in the top layer, takes only real presses, waits until it has been seen for a moment, takes none while covered or faded, and closes if moved. Cards and addresses always ask in the browser's window, as every site could try for them. A fooled press still gives a site only its own login | `covered_menu_takes_no_press` |
 | The page watches the extension | No file of ours can be fetched under a lasting address. A page can still notice the menu's box, and that passkey requests are answered by us; not what is in it, nor whether a login exists | `page_learns_no_item` |
-| Secrets lying about | None in a page's script before the press, none in the extension's storage or log, ever | `no_secret_before_press` |
+| Secrets lying about | None in a page's script before the press, none in the extension's storage or log, ever. A login just sent is held in the worker's memory, three minutes at most, until it is answered for; the question itself never gets the password | `no_secret_before_press` |
 | Another program poses as the browser | The app reads from the system who asks. The host must be started by the browser itself, with no shell between, for our extension's name | `only_the_browser_itself` |
+| A change made from a browser loses a password | The old one goes on top of the login's older ones first; only for the very site it is saved for; one that asks for the PIN is changed in the app alone | `a_browser_keeps_a_login_and_never_loses_a_password` |
+| A page gets a login saved | Only one that was sent with a person's press behind it, for its own site, and after a press on the question, which takes none while covered, faded or moved; ten a minute | `covered_question_takes_no_press`, `not every press is a login sent` |
 | The browser asks for everything | More than ten different logins in a minute: the app refuses until the minute is over | `a_rush_is_stopped` |
 | A bad update | Below | `package_is_the_source` |
 
@@ -69,9 +72,10 @@ app knows the browser, not what runs in it: such a program can start the
 allowed browser with an extension of its own under our id (the id comes from
 a public key) and gets what ours gets, without a new question. At most: the
 titles and user names for each site it names, and one login at a time for it,
-ten different ones a minute, only while the switch is on, the app unlocked
-and Passwords open; never a list of everything, nor a login that asks for the
-PIN. A program that only calls itself a browser is asked about, by its path.
+ten different ones a minute; and it can add logins, or change the password of
+one for a site it names, ten a minute, the old one kept. Only while the
+switch is on, the app unlocked and Passwords open; never a list of
+everything, nor a login that asks for the PIN. A program that only calls itself a browser is asked about, by its path.
 
 **Updates** come from each browser's store, signed by the store. Chrome's
 takes a second signature of ours, so a stolen store account is not enough: we
@@ -107,6 +111,9 @@ In `app/extension/`:
   and does nothing else.
 - **Finder** (`read.js`, `find.js`; only where there is one): says which field
   is what. It never reads what is typed.
+- **Sent** (`sent.js`; the same frames): reads the user name and password as
+  a person sends them, never while they are typed, and gives them to the
+  worker.
 - **Worker** (background): the one part that speaks to the app; adds the site
   as the browser knows it. Ends when idle.
 - **Menu, save question, popup, options, first start**: the extension's own

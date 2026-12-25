@@ -2,21 +2,10 @@
 // only when it is a real one on a menu that has been seen, still and
 // uncovered, for a moment (docs/design/extension.md, Clickjacking)
 import { draw } from "./list.js";
+import { watch } from "./seen.js";
 const list = document.getElementById("list");
 const port = chrome.runtime.connect({ name: location.hash.slice(1) });
-const LONG_ENOUGH = 250;
-let since = 0;
-
-// the browser's own word on whether all of this is drawn on the screen, not
-// covered, faded or filtered by the page
-new IntersectionObserver((all) => {
-  const e = all.at(-1);
-  const seen = e.isIntersecting && e.intersectionRatio > 0.99 && e.isVisible;
-  since = seen ? since || performance.now() : 0;
-  document.body.dataset.seen = String(seen);
-}, { threshold: [0, 0.5, 0.995, 1], trackVisibility: true, delay: 100 }).observe(list);
-
-const seen = () => since > 0 && performance.now() - since > LONG_ENOUGH;
+const seen = watch(list);
 const press = (m) => { if (seen()) port.postMessage(m); };
 const size = () => port.postMessage({ do: "size", height: document.body.offsetHeight });
 

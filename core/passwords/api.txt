@@ -204,7 +204,10 @@ crate::fit: impl Site :: pub fn fits(&self, page: &Site) -> Option<Fit>
 crate::fit: impl Site :: pub fn origin(s: &str) -> Option<Site>
 crate::fit: impl Site :: pub fn saved(s: &str) -> Option<Site>
 crate::fit: pub fn asks(r: &Value) -> bool
+crate::fit: pub fn changed(r: &Value, page: &Site, user: &str, password: &str, now: &str) -> Result<Value, String>
+crate::fit: pub fn fresh(page: &Site, name: &str, user: &str, password: &str) -> Value
 crate::fit: pub fn item(r: &Value, page: &Site) -> Option<Fit>
+crate::fit: pub fn known<'a>(items: impl Iterator<Item = &'a Value>, page: &Site, user: &str, password: &str) -> Value
 crate::fit: pub fn list<'a>(items: impl Iterator<Item = &'a Value>, page: &Site) -> Vec<Value>
 crate::fit: pub fn values(r: &Value, page: &Site, near: bool) -> Result<Value, String>
 crate::hub: #[derive(Debug, Clone, PartialEq)] pub enum Pack

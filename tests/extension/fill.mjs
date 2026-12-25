@@ -4,7 +4,7 @@
 // no real site: *.test names are answered here
 //   cargo build -p commonty-agent --bin commonty-cli
 //   cargo build -p commonty-app-passwords --example passwords_stand_in
-//   node tests/extension/fill.mjs [--shots <folder>]
+//   node tests/extension/fill.mjs [--shots <folder>] [--only <words of a test's name>]
 import { createRequire } from "node:module";
 import { spawn, spawnSync, execFileSync } from "node:child_process";
 import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -21,6 +21,7 @@ const cli = realpathSync(join(built, "commonty-cli")), app = realpathSync(join(b
 const extension = join(root, "app/extension");
 const rust = readFileSync(join(root, "app/agent/src/browser.rs"), "utf8");
 const [HOST, ID] = ["HOST", "CHROMIUM_ID"].map((n) => rust.match(new RegExp(`${n}: &str = "([^"]+)"`))[1]);
+const only = process.argv.includes("--only") ? process.argv[process.argv.indexOf("--only") + 1] : null;
 const shots = process.argv.includes("--shots") ? process.argv[process.argv.indexOf("--shots") + 1] : null;
 
 const dir = mkdtempSync(join(tmpdir(), "commonty-fill-"));
@@ -41,6 +42,12 @@ const PAGES = {
   "/later": page(`<button id="b" onclick='document.body.insertAdjacentHTML("beforeend", ${JSON.stringify(form)})'>Sign in</button>`),
   "/frame": page(`<iframe id="f" src="/" width="700" height="700"></iframe>`),
   "/foreign": page(`<iframe id="f" src="https://library.test:PORT/" width="700" height="700"></iframe>`),
+  "/go": page(form.replace(' onsubmit="return false"', ' action="/none"')),
+  "/auto": page(form.replace(' onsubmit="return false"', ' action="/none"') + `<script>setTimeout(() => { document.querySelector("#u").value = "gus"; document.querySelector("#p").value = "made-up"; document.querySelector("form").requestSubmit(); }, 900)</script>`),
+  "/show": page(form.replace("</form>", '</form><button id="s">Show</button>')),
+  "/script": page(`<div id="w"><input id="u" name="username"><input id="p" type="password"><button id="b" onclick="setTimeout(() => w.remove(), 100)">Sign in</button></div>`),
+  "/one": page(`<form action="/two"><label>User name <input id="u" name="username" autocomplete="username"></label><button>Next</button></form>`),
+  "/two": page(`<form action="/none"><label>Password <input id="p" type="password" autocomplete="current-password"></label><button>Sign in</button></form>`),
   "/focus": page(form.replace('id="u"', 'id="u" autofocus')),
 };
 let serverPort;
@@ -73,7 +80,7 @@ const test = (name, f) => tests.push([name, f]);
 const visit = async (path, host = "library.test") => { const p = await ctx.newPage(); await p.goto(`https://${host}${path}`); await wait(300); return p; }; // its scripts there
 const menuOf = (p) => p.frames().find((f) => f.url().includes("menu.html"));
 const menuUp = (p) => until(async () => { const m = menuOf(p); return m && await m.locator("button, .note").count().catch(() => 0) && await m.evaluate(() => document.body.dataset.seen === "true").catch(() => false) ? m : null; }, "the menu, seen");
-const noMenu = async (p) => { await wait(500); assert.equal(menuOf(p), undefined, "no menu"); };
+const noMenu = async (p) => { await wait(500); assert.ok(!menuOf(p), "no menu"); };
 // from the press in the field to the menu drawn, by the browser's own clock
 const pressToMenu = async (p) => {
   await p.evaluate(() => addEventListener("click", (e) => { window.pressed = performance.timeOrigin + e.timeStamp; }, { capture: true, once: true }));
@@ -86,7 +93,7 @@ const pressToMenu = async (p) => {
   return drawn - await p.evaluate(() => pressed);
 };
 const values = (p) => p.evaluate(() => [document.querySelector("#u")?.value, document.querySelector("#p")?.value]);
-const shot = async (p, name) => { if (shots) await p.screenshot({ path: join(shots, `${name}.png`), clip: { x: 0, y: 0, width: 700, height: 460 } }); };
+const shot = async (p, name, x = 0) => { if (shots) await p.screenshot({ path: join(shots, `${name}.png`), clip: { x, y: 0, width: 700, height: 460 } }); };
 
 test("nothing_before_a_press", async () => {
   seen = [];
@@ -194,6 +201,96 @@ test("other_site_gets_nothing", async () => {
   await until(async () => (await values(sub))[1], "filled on the second");
 });
 
+const barOf = (p) => p.frames().find((f) => f.url().includes("keep.html"));
+const barUp = (p) => until(async () => { const m = barOf(p); return m && await m.locator("button").count().catch(() => 0) && await m.evaluate(() => document.body.dataset.seen === "true").catch(() => false) ? m : null; }, "the question, seen").then(async (m) => { await wait(300); return m; });
+const noBar = async (p) => { await wait(900); assert.ok(!barOf(p), "no question"); };
+const type = async (p, user, password) => { if (user) await p.fill("#u", user); if (password) await p.fill("#p", password); };
+const kept = () => seen.filter((l) => l.startsWith("keep"));
+
+test("a new login is saved, after a press", async () => {
+  const p = await visit("/go");
+  seen = [];
+  await type(p, "dee", "made-up-dee");
+  assert.deepEqual(seen, [], "nothing is told while typing");
+  await p.click("button"); await p.waitForURL("**/none*");
+  let m = await barUp(p);
+  assert.equal(await m.locator("h1").textContent(), "Save this login?");
+  assert.deepEqual(await m.locator("input").evaluateAll((l) => l.map((i) => i.value)), ["library.test", "dee"]);
+  assert.ok(!(await m.content()).includes("made-up"), "the question never has the password");
+  assert.deepEqual(kept(), [], "nothing is saved before the press");
+  await shot(p, "save", 200);
+  await m.locator("input").first().fill("Library, Dee");
+  await m.locator(".go").click();
+  await until(() => kept().length);
+  assert.equal(kept()[0], 'keep https://library.test dee made-up-dee "Library, Dee" None');
+  await until(() => !barOf(p), "the question gone");
+  // known now: not asked about again
+  await p.goto("https://library.test/go"); await wait(300);
+  await type(p, "dee", "made-up-dee"); await p.click("button"); await p.waitForURL("**/none*"); await noBar(p);
+});
+
+test("a changed password, in two steps, and Not now", async () => {
+  const p = await visit("/one");
+  seen = [];
+  await type(p, "dee"); await p.click("button"); await p.waitForURL("**/two*"); await wait(300);
+  await type(p, null, "made-up-dee2"); await p.click("button"); await p.waitForURL("**/none*");
+  const m = await barUp(p);
+  assert.equal(await m.locator("h1").textContent(), "Save the new password?");
+  assert.equal(await m.locator("p").textContent(), "Library, Dee, dee");
+  await shot(p, "update", 200);
+  await m.locator(".go").click();
+  await until(() => kept().length);
+  assert.match(kept()[0], /^keep https:\/\/library.test dee made-up-dee2 "" Some\("new/);
+  await p.goto("https://library.test/script"); await wait(300);
+  await type(p, "eve", "made-up-eve"); await p.click("#b");
+  const n = await barUp(p);
+  await n.locator(".quiet").click();
+  await until(() => !barOf(p));
+  await p.reload(); await noBar(p);
+  assert.equal(kept().length, 1);
+});
+
+test("not every press is a login sent", async () => {
+  const p = await visit("/show");
+  seen = [];
+  await type(p, "fay", "made-up-fay"); await p.click("#s"); await noBar(p);
+  // a script that sends the form by itself
+  const q = await visit("/auto");
+  await q.waitForURL("**/none*"); await noBar(q);
+  assert.deepEqual(seen, [], "the app was not asked");
+});
+
+test("saved after the unlock", async () => {
+  await say("lock");
+  const p = await visit("/go");
+  await type(p, "hal", "made-up-hal"); await p.click("button"); await p.waitForURL("**/none*");
+  const m = await barUp(p);
+  seen = [];
+  await m.locator(".go").click();
+  await until(() => seen.includes("unlock window"));
+  await say("unlock");
+  await m.waitForSelector("input"); await wait(400);
+  await m.locator(".go").click();
+  await until(() => kept().length);
+  assert.match(kept()[0], / hal made-up-hal /);
+});
+
+test("covered_question_takes_no_press", async () => {
+  seen = [];
+  // (a page faded as a whole leaves the question as it is, in the top layer)
+  for (const how of ["covered", "faded itself", "moved"]) {
+    const p = await visit("/go");
+    await type(p, "ida", `made-up-${how}`); await p.click("button"); await p.waitForURL("**/none*");
+    const m = await barUp(p);
+    const box = await m.locator(".go").boundingBox();
+    await p.evaluate(COVERS[how]);
+    await wait(400);
+    for (let i = 0; i < 3; i++) { await p.mouse.click(box.x + 10, box.y + 10); await wait(120); }
+    await p.close();
+  }
+  assert.deepEqual(kept(), []);
+});
+
 const COVERS = {
   "faded": () => { document.documentElement.style.opacity = "0.05"; },
   "covered": () => { const d = document.createElement("div"); d.popover = "manual"; d.style.cssText = "position:fixed;inset:0;width:100vw;height:100vh;margin:0;pointer-events:none;background:#fff"; document.body.append(d); d.showPopover(); },
@@ -209,7 +306,7 @@ test("covered_menu_takes_no_press", async () => {
     const box = await (await m.frameElement()).boundingBox();
     await p.evaluate(cover);
     await wait(500);
-    if (how === "moved") assert.equal(menuOf(p), undefined, "a moved menu is gone");
+    if (how === "moved") assert.ok(!menuOf(p), "a moved menu is gone");
     for (let i = 0; i < 3; i++) { await p.mouse.click(box.x + 60, box.y + 30); await wait(120); }
     await wait(300);
     if ((await values(p))[1]) held.push(how);
@@ -270,7 +367,8 @@ test("the popup", async () => {
   // as the browser's bar opens it: over the page, whose tab stays the active one
   const [pop] = await Promise.all([ctx.waitForEvent("page"), p.bringToFront().then(() => w.evaluate(() => chrome.tabs.create({ url: "popup.html", active: false })))]);
   await pop.waitForSelector(".row");
-  assert.deepEqual(await pop.locator(".name").allTextContents(), ["Library, Ana", "Library, family"]);
+  const names = await pop.locator(".name").allTextContents();
+  assert.ok(names.includes("Library, Ana") && names.includes("Library, family") && !names.includes("Bank"), String(names));
   if (shots) await pop.screenshot({ path: join(shots, "popup.png") });
   await pop.locator(".row").first().click();
   await until(async () => (await values(p))[1], "filled from the popup");
@@ -319,6 +417,7 @@ try {
   await until(() => ctx.serviceWorkers().length, "the extension's worker");
   assert.ok(ctx.serviceWorkers()[0].url().includes(ID), "the id the app knows");
   for (const [name, f] of tests) {
+    if (only && !name.includes(only)) continue;
     try { const more = await f(); console.log(`ok   ${name}${more ? ` (${more})` : ""}`); }
     catch (e) { failed++; console.log(`FAIL ${name}\n     ${String(e.stack ?? e).split("\n").slice(0, 8).join("\n     ")}`); }
     for (const p of ctx.pages().slice(1)) await p.close();

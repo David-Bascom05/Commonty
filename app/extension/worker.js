@@ -1,6 +1,7 @@
 // The one part that speaks to the app (docs/design/extension.md, Where the
-// keys are): it carries questions and answers and keeps no item and no
-// secret. The site is always the browser's own record of who is asking
+// keys are): it carries questions and answers and keeps no item. A login just
+// sent is held in memory, never stored, until it is answered for or three
+// minutes are over. The site is always the browser's own record of who is asking
 const HOST = "org.commonty.passwords";
 let port = null, n = 0, idle = 0;
 const waiting = new Map();
@@ -20,21 +21,27 @@ function ask(what, person = false) {
     const id = ++n;
     waiting.set(id, done);
     clearTimeout(idle);
-    idle = setTimeout(() => { if (!waiting.size) { port?.disconnect(); port = null; } }, 25_000);
+    idle = setTimeout(rest, 25_000);
     port.postMessage({ n: id, person, ask: what });
   });
 }
 
+const rest = () => { if (!waiting.size && !sent.size) { port?.disconnect(); port = null; } };
+
+const FILES = ["find.js", "read.js", "box.js", "page.js", "sent.js"];
 const origin = (url) => { try { const o = new URL(url).origin; return /^https?:/.test(o) ? o : null; } catch { return null; } };
 // the menus up now, by the token their frame made: where each belongs
 const menus = new Map();
+// by tab: the login just sent there, { site, user, password, token }, and
+// the user name of a first step
+const sent = new Map(), names = new Map();
 
 // a page's frame, or the menu's own
 chrome.runtime.onMessage.addListener((m, from, answer) => {
   if (from.id !== chrome.runtime.id || !from.tab) return;
   const at = { tabId: from.tab.id, documentIds: [from.documentId] };
   if (m.do === "field") {
-    chrome.scripting.executeScript({ target: at, files: ["find.js", "read.js", "page.js"] }).catch(() => {});
+    chrome.scripting.executeScript({ target: at, files: FILES }).catch(() => {});
   } else if (m.do === "menu") {
     const site = from.origin;
     if (!origin(site) || site !== origin(from.tab.url)) { answer(false); return; }
@@ -48,6 +55,8 @@ chrome.runtime.onMessage.addListener((m, from, answer) => {
       answer(up);
     });
     return true;
+  } else if (m.do === "sent") {
+    if (origin(from.origin) && from.origin === origin(from.tab.url)) login(from.tab.id, from.origin, String(m.user), String(m.password));
   } else if (m.do === "closed") menus.delete(m.token);
   else if (m.do === "key") menus.get(m.token)?.port?.postMessage({ key: m.key });
 });
@@ -56,6 +65,7 @@ chrome.runtime.onMessage.addListener((m, from, answer) => {
 chrome.runtime.onConnect.addListener((p) => {
   if (p.sender.id !== chrome.runtime.id || p.sender.origin !== `chrome-extension://${chrome.runtime.id}`) return p.disconnect();
   if (p.name === "popup") popup(p);
+  else if (p.name.startsWith("keep:")) keep(p, p.name.slice(5));
   else menu(p, p.name);
 });
 
@@ -75,7 +85,7 @@ async function popup(p) {
   const site = origin(tab?.url);
   serve(p, () => site, async (values, id) => {
     // the document that is there now, and only if it is still that site
-    const [top] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ["find.js", "read.js", "page.js"] });
+    const [top] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: FILES });
     const now = await chrome.tabs.get(tab.id);
     if (origin(now.url) !== site) return false;
     return chrome.tabs.sendMessage(tab.id, { do: "fill", values, id }, { documentId: top.documentId }).catch(() => false);
@@ -94,4 +104,70 @@ function serve(p, site, fill) {
       else p.postMessage({ filled: await fill(v.ok) !== false });
     }
   });
+}
+
+// ---- a login just sent: is it new, and shall it be kept? ----
+
+const known = (s, person = false) => ask({ do: "passwords.known", origin: s.site, user: s.user, password: s.password }, person);
+const forget = (tab) => {
+  clearTimeout(sent.get(tab)?.end);
+  sent.delete(tab);
+  if (!sent.size) chrome.tabs.onUpdated.removeListener(loaded);
+};
+
+async function login(tab, site, user, password) {
+  // the first step of two: its user name is the second's
+  if (!password) return void names.set(tab, { site, user });
+  const first = names.get(tab);
+  names.delete(tab);
+  if (!user && first?.site === site) user = first.user;
+  if (sent.get(tab)?.password === password) return; // sent twice over
+  forget(tab);
+  const s = { site, user, password, token: crypto.randomUUID(), end: setTimeout(() => forget(tab), 180_000) };
+  sent.set(tab, s);
+  s.first = await known(s);
+  const asks = s.first.ok ? s.first.ok.state !== "same" : s.first.why === "locked" || s.first.why === "closed";
+  if (sent.get(tab) !== s) return;
+  if (!asks) return forget(tab);
+  // on the page as it is, and again on the one the sign-in leads to
+  chrome.tabs.onUpdated.addListener(loaded);
+  bar(tab);
+}
+
+function loaded(tab, change) { if (change.status === "complete" && sent.has(tab)) bar(tab); }
+chrome.tabs.onRemoved.addListener((tab) => { forget(tab); names.delete(tab); });
+
+async function bar(tab) {
+  const s = sent.get(tab);
+  if (!s?.first || s.port) return;
+  try {
+    const [top] = await chrome.scripting.executeScript({ target: { tabId: tab }, files: ["box.js"] });
+    s.document = top.documentId;
+    await chrome.tabs.sendMessage(tab, { do: "bar", token: s.token }, { documentId: top.documentId });
+  } catch { /* a page that no extension may touch: asked on the next */ }
+}
+
+function keep(p, token) {
+  const [tab, s] = [...sent].find(([, s]) => s.token === token) ?? [];
+  if (!s || s.port) return p.disconnect();
+  s.port = p;
+  const page = (m) => chrome.tabs.sendMessage(tab, { token, ...m }, { documentId: s.document }).catch(() => {});
+  p.onDisconnect.addListener(() => { if (s.port === p) s.port = null; });
+  const say = (v) => { s.first = v; p.postMessage({ ...v, user: s.user, host: new URL(s.site).hostname.replace(/^www\./, "") }); };
+  const end = () => { forget(tab); page({ do: "close" }); };
+  const look = async (person) => { const v = await known(s, person); if (v.ok?.state === "same") end(); else say(v); };
+  p.onMessage.addListener(async (m) => {
+    if (m.do === "size") page({ do: "size", height: m.height });
+    else if (m.do === "no") end();
+    else if (m.do === "unlock" || m.do === "again") look(true);
+    else if (m.do === "open") ask({ do: "passwords.open" }, true);
+    else if (m.do === "keep") {
+      const v = await ask({ do: "passwords.keep", origin: s.site, user: String(m.user ?? ""), password: s.password, name: String(m.name ?? ""), id: m.id ?? null }, true);
+      if (v.error) return say(v);
+      forget(tab);
+      p.postMessage({ done: true });
+      setTimeout(() => page({ do: "close" }), 1800);
+    }
+  });
+  say(s.first);
 }

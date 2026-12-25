@@ -534,6 +534,8 @@ fn passwords(app: &AppHandle, device: &Device, req: Request) -> Result<Reply, St
         }
         Request::PasswordsFits { origin } => json!({ "do": "fits", "origin": origin }),
         Request::PasswordsFill { origin, id, near } => json!({ "do": "fill", "origin": origin, "id": id, "near": near }),
+        Request::PasswordsKnown { origin, user, password } => json!({ "do": "known", "origin": origin, "user": user, "password": password }),
+        Request::PasswordsKeep { origin, user, password, name, id } => json!({ "do": "keep", "origin": origin, "user": user, "password": password, "name": name, "id": id }),
         _ => return Err("not a passwords request".into()),
     };
     if device.passwords(&json!({ "do": "status" }))?["open"] != true {

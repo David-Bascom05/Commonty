@@ -43,7 +43,7 @@ inductive Req where
   | photosList | photosGet | photosImport | photosExport | photosAlbums
   | photosAlbumAdd | photosAlbumRemove | photosTrash
   | computersList | computersReach | computersConnect | computersKey | computersSign
-  | passwordsFits | passwordsFill | passwordsOpen
+  | passwordsFits | passwordsFill | passwordsKnown | passwordsKeep | passwordsOpen
   deriving DecidableEq, Repr
 
 def Req.service : Req → Service
@@ -54,7 +54,7 @@ def Req.service : Req → Service
   | .photosList | .photosGet | .photosImport | .photosExport | .photosAlbums
   | .photosAlbumAdd | .photosAlbumRemove | .photosTrash => .photos
   | .computersList | .computersReach | .computersConnect | .computersKey | .computersSign => .computers
-  | .passwordsFits | .passwordsFill | .passwordsOpen => .passwords
+  | .passwordsFits | .passwordsFill | .passwordsKnown | .passwordsKeep | .passwordsOpen => .passwords
 
 /-- Asked every time (`Request::risk`); a force-push or a deleted ref inside a push is asked as
 the app finds it, by the same rule (`confirmed`), as are exporting the whole library (an export
@@ -79,6 +79,7 @@ def Req.name : Req → String
   | .computersConnect => "computers.connect"
   | .computersKey => "computers.key" | .computersSign => "computers.sign"
   | .passwordsFits => "passwords.fits" | .passwordsFill => "passwords.fill"
+  | .passwordsKnown => "passwords.known" | .passwordsKeep => "passwords.keep"
   | .passwordsOpen => "passwords.open"
 
 def listed : List Req :=
@@ -87,7 +88,7 @@ def listed : List Req :=
    .mailList, .mailRead, .mailSend, .photosList, .photosGet, .photosImport, .photosExport,
    .photosAlbums, .photosAlbumAdd, .photosAlbumRemove, .photosTrash,
    .computersList, .computersReach, .computersConnect, .computersKey, .computersSign,
-   .passwordsFits, .passwordsFill, .passwordsOpen]
+   .passwordsFits, .passwordsFill, .passwordsKnown, .passwordsKeep, .passwordsOpen]
 
 /-- The allow-list: a name is a request only if it is one of the listed requests' names. -/
 def parse (w : String) : Option Req := listed.find? (fun r => r.name == w)
