@@ -5,7 +5,6 @@ use crate::files::State;
 use crate::journal::Journal;
 use crate::seal::Keys;
 use commonty_records::codec::{Reader, Writer};
-use commonty_records::replica::head_pages;
 use commonty_records::{Access, Op, Refused, Replica, LogId};
 use commonty_storage::boxes::PieceStore;
 use std::collections::{BTreeMap, BTreeSet};
@@ -710,8 +709,8 @@ impl Store {
         }
         // the pages first, and again if a box lost or dropped one
         let there: BTreeSet<String> = names(b, &self.keys.page_dir())?.into_iter().collect();
-        for page in &cp.pages {
-            let name = self.keys.page_name(&commonty_records::hash(page));
+        for (hash, page) in cp.pages.iter() {
+            let name = self.keys.page_name(hash);
             if !there.contains(&name) {
                 let sealed = self.keys.seal_as(&name, page).ok_or(Error::Keys)?;
                 if let Err(e) = b.put(&name, &sealed) {
@@ -729,11 +728,15 @@ impl Store {
             b.put(&name, &sealed)?;
             // older ones, and pages only they name, are kept by the box for its 90 days
             if self.held_elsewhere() {
-                let used: BTreeSet<commonty_records::Hash> = cp.pages.iter().map(|p| commonty_records::hash(p)).collect();
                 for (_, _, old) in settled {
-                    let pages = get(b, &old)?.and_then(|bytes| self.keys.open_as(&old, &bytes)).and_then(|(plain, _)| head_pages(&plain));
+                    let keys = &self.keys;
+                    let page = |hash: &commonty_records::Hash| {
+                        let name = keys.page_name(hash);
+                        get(b, &name).ok()?.and_then(|bytes| keys.open_as(&name, &bytes)).map(|(plain, _)| plain)
+                    };
+                    let pages = get(b, &old)?.and_then(|bytes| self.keys.open_as(&old, &bytes)).and_then(|(plain, _)| self.replica.pages_under(&plain, page));
                     b.delete(&old)?;
-                    for page in pages.into_iter().flatten().filter(|p| !used.contains(p)) {
+                    for page in pages.into_iter().flatten().filter(|p| !cp.pages.contains_key(p)) {
                         let name = self.keys.page_name(&page);
                         if b.exists(&name)? {
                             b.delete(&name)?;
@@ -794,7 +797,7 @@ impl Store {
                 }
             }
         }
-        let manifest = self.replica.offer_checkpoint();
+        let manifest = self.replica.offer_checkpoint().ok_or(Error::Refused(Refused::TooBig))?;
         let sealed = self.keys.seal_as(&name, &manifest).ok_or(Error::Keys)?;
         for b in able {
             b.put(&name, &sealed)?;

@@ -141,7 +141,7 @@ impl World {
     /// has not seen deleted
     fn visible(&self, i: usize, slot: u64) -> Option<[u8; 16]> {
         let cells = self.people[i].replica.cells();
-        self.ids.get(&slot)?.iter().copied().find(|id| cells.record("t", id).next().is_some() && !cells.is_deleted("t", id))
+        self.ids.get(&slot)?.iter().copied().find(|id| !cells.record("t", id).is_empty() && !cells.is_deleted("t", id))
     }
 
     /// That record, or a new one with a random id, as an app makes
@@ -226,7 +226,7 @@ impl World {
         }
         let key = (p.replica.access().version, p.replica.settled().map(Checkpoint::id));
         if !self.boxes[b].candidates.contains_key(&key) {
-            let cp = p.replica.make_checkpoint();
+            let Some(cp) = p.replica.make_checkpoint() else { return };
             for bx in &mut self.boxes {
                 bx.candidates.entry(key).or_insert_with(|| cp.encode());
             }

@@ -44,8 +44,9 @@ fn exchange(a: &mut Device, b: &mut Device) {
 }
 fn value(d: &Device, field: &str) -> Option<String> {
     let cells = d.cells();
-    let (key, _) = cells.record("t", &R).find(|(k, _)| &*k.field == field)?;
-    cells.shown(key).map(|v| String::from_utf8_lossy(&v.bytes).into_owned())
+    let of_it = cells.record("t", &R);
+    let (key, values) = of_it.iter().find(|(k, _)| &*k.field == field)?;
+    commonty_records::state::shown(key.kind, values).map(|v| String::from_utf8_lossy(&v.bytes).into_owned())
 }
 fn remove(access: &mut Access, remover: &Device, log: LogId) {
     let head = remover.applied().get(&log).copied().unwrap_or_default();
@@ -113,16 +114,27 @@ fn lying_checkpoint() {
     let (mut a, mut b) = (device(A, &acc), device(B, &acc));
     put(&mut a, "f", "true");
     exchange(&mut a, &mut b);
-    let mut lie = a.make_checkpoint();
-    let at = lie.pages[0].windows(4).position(|w| w == b"true").unwrap();
-    lie.pages[0][at] = b'T';
+    let mut lie = a.make_checkpoint().unwrap();
+    // the same cells but for one byte of one value
+    let keys = commonty_records::ListKeys { seal: [3; 32], cut: [4; 32] };
+    let mut cells = lie.cells(&keys).unwrap();
+    let (mut key, mut at) = (None, None);
+    cells.each(|k, v| {
+        if let Some(v) = v.iter().find(|v| v.bytes == b"true") {
+            (key, at) = (Some(k.clone()), Some(v.at));
+        }
+    });
+    let (key, at) = (key.unwrap(), at.unwrap());
+    let op = Op { table: key.table.to_string(), record: key.record, field: key.field.to_string(), member: key.member.clone(), kind: key.kind, time: 0, creates: false, value: Some(b"True".to_vec()), replaces: vec![at] };
+    cells.apply(&op, 1_000, at);
+    (lie.root, lie.pages) = commonty_records::checkpoint::tree(&cells, &keys).unwrap();
     assert!(!b.verify(&lie));
     assert!(!b.owes_ack() && b.settled().is_none());
 }
 
 /// Makes a checkpoint on `a`, has `b` agree, and settles it on both
 fn settle(a: &mut Device, b: &mut Device) {
-    let cp = a.make_checkpoint();
+    let cp = a.make_checkpoint().unwrap();
     assert!(b.verify(&cp));
     a.write(Vec::new(), 0).unwrap();
     b.write(Vec::new(), 0).unwrap();
@@ -166,7 +178,7 @@ fn clean_up_forgets_deleted_records_and_shrinks() {
     assert!(a.cells().is_deleted("t", &R));
     exchange(&mut a, &mut b);
     settle(&mut b, &mut a);
-    assert!(a.cells().map.is_empty() && b.cells().map.is_empty());
+    assert!(a.cells() == &Default::default() && b.cells() == &Default::default());
     assert_eq!(a.cells(), b.cells());
 }
 
@@ -211,7 +223,7 @@ fn found_replay_of_a_creation_does_not_undo_a_forgotten_deletion() {
     settle(&mut a, &mut c);
     exchange(&mut a, &mut c);
     settle(&mut c, &mut a);
-    assert!(a.cells().map.is_empty(), "not forgotten");
+    assert!(a.cells() == &Default::default(), "not forgotten");
     let (safe, unsure) = b.unsent(0, &a);
     assert!(safe.is_empty(), "{safe:?}");
     assert_eq!(unsure.len(), 1);
@@ -252,7 +264,7 @@ fn found_nothing_is_forgotten_before_removed_logs_are_covered() {
     a.set_access(acc.clone());
     b.set_access(acc.clone());
     // the remover settles with b, and again: nothing may be forgotten yet
-    let cp = b.make_checkpoint();
+    let cp = b.make_checkpoint().unwrap();
     give(&b, &mut a);
     let agreed = a.verify(&cp);
     if agreed {
@@ -260,12 +272,12 @@ fn found_nothing_is_forgotten_before_removed_logs_are_covered() {
     }
     b.write(Vec::new(), 0).unwrap();
     exchange(&mut a, &mut b);
-    let next = b.make_checkpoint();
+    let next = b.make_checkpoint().unwrap();
     assert!(next.floor.is_empty(), "forgot while a counted batch was uncovered");
     // once it arrives it counts
     give(&c, &mut b);
     assert_eq!(value(&b, "deleted").as_deref(), Some("\u{1}"));
-    assert!(b.cells().record("t", &R).any(|(k, _)| &*k.field == "kept"));
+    assert!(b.cells().record("t", &R).iter().any(|(k, _)| &*k.field == "kept"));
 }
 
 /// A write is on disk when it returns, whatever a crash does after

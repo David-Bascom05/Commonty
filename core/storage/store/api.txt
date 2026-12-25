@@ -35,6 +35,7 @@ crate: pub mod inbox
 crate: pub mod keeps
 crate: pub mod kept
 crate: pub mod keys
+crate: pub mod lists
 crate: pub mod locate
 crate: pub mod merged
 crate: pub mod mine
@@ -1113,6 +1114,51 @@ crate::keys: pub trait KeySigner: Send + Sync
 crate::keys: pub trait KeySigner: Send + Sync :: fn public(&self) -> Key
 crate::keys: pub trait KeySigner: Send + Sync :: fn sign(&self, message: &[u8]) -> [u8; 64]
 crate::keys: pub type Key = [u8; 32]
+crate::lists: #[derive(Clone)] pub struct Keys
+crate::lists: #[derive(Clone)] pub struct Keys :: pub cut: [u8; 32]
+crate::lists: #[derive(Clone)] pub struct Keys :: pub seal: [u8; 32]
+crate::lists: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Root
+crate::lists: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Value
+crate::lists: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Value :: pub bytes: Vec<u8>
+crate::lists: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Value :: pub kind: u8
+crate::lists: #[derive(Debug)] pub enum Error
+crate::lists: #[derive(Debug)] pub enum Error :: Bad(&'static str)
+crate::lists: #[derive(Debug)] pub enum Error :: Io(io::Error)
+crate::lists: #[derive(Debug)] pub enum Error :: Missing { after: Vec<u8>, through: Vec<u8> }
+crate::lists: #[derive(Debug)] pub enum Error :: Newer
+crate::lists: #[derive(Debug)] pub enum Error :: TooLarge
+crate::lists: #[derive(Debug, Default, PartialEq, Eq)] pub struct Difference
+crate::lists: #[derive(Debug, Default, PartialEq, Eq)] pub struct Difference :: pub added: BTreeSet<Name>
+crate::lists: #[derive(Debug, Default, PartialEq, Eq)] pub struct Difference :: pub dropped: BTreeSet<Name>
+crate::lists: impl From<io::Error> for Error
+crate::lists: impl Line
+crate::lists: impl Root
+crate::lists: impl Root :: pub fn change(&mut self, keys: Option<&Keys>, changes: Changes, pages: &mut dyn Pages) -> Result<Difference, Error>
+crate::lists: impl Root :: pub fn count(&self) -> u64
+crate::lists: impl Root :: pub fn decode(bytes: &[u8]) -> Result<Root, Error>
+crate::lists: impl Root :: pub fn each(&self, keys: Option<&Keys>, pages: &dyn Pages, f: &mut dyn FnMut(&[u8], &Value)) -> Result<(), Error>
+crate::lists: impl Root :: pub fn encode(&self) -> Vec<u8>
+crate::lists: impl Root :: pub fn flush(&mut self, keys: Option<&Keys>, pages: &mut dyn Pages) -> Result<Difference, Error>
+crate::lists: impl Root :: pub fn get(&self, keys: Option<&Keys>, key: &[u8], pages: &dyn Pages) -> Result<Option<Value>, Error>
+crate::lists: impl Root :: pub fn of(keys: Option<&Keys>, items: impl IntoIterator<Item = (Vec<u8>, Value)>, pages: &mut dyn Pages) -> Result<Root, Error>
+crate::lists: impl Root :: pub fn pages(&self, keys: Option<&Keys>, pages: &dyn Pages) -> Result<BTreeSet<Name>, Error>
+crate::lists: impl Root :: pub fn scan(&self, keys: Option<&Keys>, from: &[u8], pages: &dyn Pages, f: &mut dyn FnMut(&[u8], &Value) -> bool) -> Result<(), Error>
+crate::lists: impl std::error::Error for Error
+crate::lists: impl std::fmt::Display for Error
+crate::lists: impl<'a> Cursor<'a>
+crate::lists: impl<'a> Cutter<'a>
+crate::lists: impl<'a> Read<'a>
+crate::lists: pub const ITEM_MOST: usize
+crate::lists: pub const KEY_MOST: usize
+crate::lists: pub const MOST: usize
+crate::lists: pub struct Page
+crate::lists: pub trait Pages
+crate::lists: pub trait Pages :: fn get(&self, name: &Name) -> io::Result<Option<Vec<u8>>>
+crate::lists: pub trait Pages :: fn keep(&self, _: &Name, _: Arc<Page>)
+crate::lists: pub trait Pages :: fn kept(&self, _: &Name) -> Option<Arc<Page>>
+crate::lists: pub trait Pages :: fn put(&mut self, name: &Name, bytes: &[u8]) -> io::Result<()>
+crate::lists: pub type Changes = BTreeMap<Vec<u8>, Option<Value>>
+crate::lists: pub type Name = [u8; 32]
 crate::locate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Named
 crate::locate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Named :: pub at: u64
 crate::locate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Named :: pub box_key: Key

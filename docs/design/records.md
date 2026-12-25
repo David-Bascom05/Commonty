@@ -179,8 +179,19 @@ Terms have to be in the link names before a release writes any.
 ### Checkpoints and clean-up
 
 A checkpoint is the folded state at a **frontier** (the last batch of each log
-it covers, with hash), in pages of sorted records, with page boundaries chosen
-from record ids so that equal states give equal pages.
+it covers, with hash), as a paged list (paged-lists.md): the small root of the
+list stands in the manifest, and the cells are in its 16 KiB pages, keyed by
+table, record, field and member. Equal states give equal pages whatever their
+history, so a change to few cells writes few pages, a page or two for each
+level of the tree. So that a cell's key fits a page, a table's or a field's
+name is at most 64 bytes and a set member at most 256; a larger value is cut
+into pieces of 8 KiB.
+
+A device keeps the pages of the checkpoint it stands on and only its changes
+since: a cell is read from its pages when asked for, and the next checkpoint
+is those pages with the changes put in, the same list another device builds
+from scratch. The pages themselves are still in memory, not left on disk, and
+so is the read copy the app sees.
 
 1. A device writes a checkpoint.
 2. Each other open writer folds the same batches, compares, and puts its
@@ -231,7 +242,7 @@ signer, sealed bytes, and the signer's signature over all of it and the name.
 | `<store>/l/<log>/<n>-<tag>` | a device's batch `n`; the tag is of its bytes |
 | `<store>/cp/<access>-<after>` | the manifest of the checkpoint being agreed |
 | `<store>/settled/<total>` | the newest agreed checkpoint: who agreed, and its manifest |
-| `<store>/p/<page>` | one page of a settled checkpoint, named by a keyed hash of its own |
+| `<store>/p/<page>` | one page of a settled checkpoint's list, named by a keyed hash of its own |
 
 A box checks a put with the public key alone. It writes each name once: a
 different second put is refused, except over a copy whose signature no longer

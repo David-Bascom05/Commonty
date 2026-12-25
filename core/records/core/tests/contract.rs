@@ -22,6 +22,10 @@ impl Disk for Mem {
 }
 struct Plain;
 impl Seal for Plain {
+    fn list_keys(&self) -> commonty_records::ListKeys {
+        commonty_records::ListKeys { seal: [3; 32], cut: [4; 32] }
+    }
+
     fn seal(&self, _: &LogId, _: u64, plain: &[u8]) -> Vec<u8> {
         plain.to_vec()
     }
@@ -52,7 +56,7 @@ fn a_write_reads_back_and_survives_reopening() {
     d.write(vec![set("t", R, "f", Kind::Latest, b"", Some(b"v"))], 0).unwrap();
     let again = Replica::open([1; 16], d.disk.clone(), Plain, access).unwrap();
     assert_eq!(d.cells(), again.cells());
-    assert_eq!(again.cells().record("t", &R).count(), 1);
+    assert_eq!(again.cells().record("t", &R).len(), 1);
 }
 
 #[test]
@@ -67,7 +71,7 @@ fn fields_merge_by_themselves_and_both_are_kept_where_asked() {
     give(&a, &mut b);
     give(&b, &mut a);
     assert_eq!(a.cells(), b.cells());
-    assert_eq!(a.cells().record("t", &R).map(|(_, v)| v.len()).sum::<usize>(), 4);
+    assert_eq!(a.cells().record("t", &R).iter().map(|(_, v)| v.len()).sum::<usize>(), 4);
 }
 
 #[test]

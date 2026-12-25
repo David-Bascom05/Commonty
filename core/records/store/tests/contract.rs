@@ -34,7 +34,7 @@ fn what_one_device_writes_another_reads() {
     a.sync(&boxes).unwrap();
     let mut b = open(&at_b, 12);
     b.sync(&boxes).unwrap();
-    let text = |s: &Store| s.replica.cells().record("notes", &[1; 16]).next().and_then(|(k, _)| s.replica.cells().shown(k)).map(|v| v.bytes.to_vec());
+    let text = |s: &Store| s.replica.cells().record("notes", &[1; 16]).first().and_then(|(k, v)| commonty_records::state::shown(k.kind, v)).map(|v| v.bytes.to_vec());
     assert_eq!(text(&b).as_deref(), Some(&b"hello"[..]));
     let log = b.log();
     drop(b);

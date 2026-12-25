@@ -4,7 +4,7 @@
 //! is which.
 use crate::envelope;
 use commonty_records::codec::Writer;
-use commonty_records::{LogId, Seal};
+use commonty_records::{LogId, Seal, ListKeys};
 use commonty_storage::crypto;
 use commonty_storage::keys::{KeySigner, Ring};
 use std::collections::BTreeMap;
@@ -93,6 +93,17 @@ impl Keys {
 }
 
 impl Seal for Keys {
+    fn list_keys(&self) -> ListKeys {
+        // from the naming key, which a change of keys keeps: a list cut or
+        // sealed otherwise would not be the one another device builds
+        let from = |what: &str| {
+            let mut h = blake3::Hasher::new_derive_key(what);
+            h.update(self.ring.naming()).update(self.store.as_bytes());
+            *h.finalize().as_bytes()
+        };
+        ListKeys { seal: from("commonty records list seal 1"), cut: from("commonty records list cut 1") }
+    }
+
     fn seal(&self, log: &LogId, n: u64, plain: &[u8]) -> Vec<u8> {
         // a failure (no randomness, no key) leaves bytes nothing will open
         self.seal_as(&self.batch_name(log, n), plain).unwrap_or_default()

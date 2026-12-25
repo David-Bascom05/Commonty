@@ -290,14 +290,16 @@ fn a_new_checkpoint_sends_only_the_pages_that_changed() {
     }
     a.sync(&boxes).unwrap();
     let first = settle(&mut a, &mut b, &boxes);
-    assert!(first.len() >= 3, "{} pages", first.len());
+    assert!(first.len() >= 100, "{} pages", first.len());
 
     a.edit(&SONGS, |e| e.put(songs[7], TITLE, "changed")).unwrap();
     a.sync(&boxes).unwrap();
     let second = settle(&mut a, &mut b, &boxes);
-    assert_eq!(second.difference(&first).count(), 1, "one page changed");
-    // the page it replaced is not kept
-    assert_eq!(second.len(), first.len());
+    // a page a level of the tree, now and then one more where a cut moved
+    let changed = second.difference(&first).count();
+    assert!((1..=8).contains(&changed), "{changed} of {} pages changed", second.len());
+    // the pages they replaced are not kept
+    assert!(second.len() <= first.len() + 2, "{} pages, {} before", second.len(), first.len());
 
     // a box that lost a page gets it back from a device that has it
     let lost = second.iter().next().unwrap().clone();

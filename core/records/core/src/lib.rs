@@ -18,6 +18,7 @@ pub mod view;
 pub mod words;
 
 pub use access::Access;
+pub use commonty_storage::lists::Keys as ListKeys;
 pub use batch::{Batch, Kind, Op, OpRef};
 pub use checkpoint::Checkpoint;
 pub use disk::Disk;
@@ -40,6 +41,9 @@ pub trait Seal {
     /// seals what stays on this device (checkpoints in the journal)
     fn seal_local(&self, plain: &[u8]) -> Vec<u8>;
     fn open_local(&self, sealed: &[u8]) -> Option<Vec<u8>>;
+    /// the keys of a checkpoint's paged list: the same for every writer of the
+    /// store, and for as long as it lives
+    fn list_keys(&self) -> ListKeys;
 }
 
 pub fn hash(bytes: &[u8]) -> Hash {

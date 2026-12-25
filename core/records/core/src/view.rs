@@ -3,6 +3,8 @@
 //! each column of each page sealed by itself and opened only when looked at.
 //! Declared indexes and the word index are sorted pages of (key, record).
 //! What changed since it was built is laid over it.
+use std::sync::Arc;
+use crate::{Key, Value};
 use crate::batch::Kind;
 use crate::codec::{Reader, Writer};
 use crate::state::Cells;
@@ -28,9 +30,15 @@ pub struct Declared {
 
 /// The record as an app sees it, or none if there is none or it is deleted
 pub fn record(cells: &Cells, table: &str, id: &RecordId) -> Option<Record> {
+    let of_it = cells.record(table, id);
+    shape(of_it.iter().map(|(k, v)| (k, &**v)))
+}
+
+/// What the cells of one record show
+fn shape<'a>(cells: impl Iterator<Item = (&'a Key, &'a [Value])> + Clone) -> Option<Record> {
     let mut out = Record::new();
-    for (key, _) in cells.record(table, id) {
-        let Some(value) = cells.shown(key) else { continue };
+    for (key, values) in cells.clone() {
+        let Some(value) = crate::state::shown(key.kind, values) else { continue };
         if key.kind == Kind::Member {
             let mut w = Writer::default();
             w.bytes(&key.member);
@@ -42,7 +50,7 @@ pub fn record(cells: &Cells, table: &str, id: &RecordId) -> Option<Record> {
             out.insert(key.field.to_string(), sum.to_le_bytes().to_vec());
         }
     }
-    (!out.is_empty() && !cells.is_deleted(table, id)).then_some(out)
+    (!out.is_empty() && !crate::state::marks_deleted(cells)).then_some(out)
 }
 
 fn number(b: &[u8]) -> u64 {
@@ -111,22 +119,30 @@ pub struct View<S: Seal> {
 pub fn build<S: Seal>(cells: &Cells, declared: &Declared, seal: &S) -> Vec<u8> {
     // ids and field names first; the records themselves a page at a time, so
     // that they are never all held a second time
-    let mut tables: BTreeMap<&str, (Vec<RecordId>, BTreeSet<String>)> = BTreeMap::new();
-    let mut last = None;
-    for key in cells.map.keys() {
-        if last != Some((&*key.table, key.record)) {
-            last = Some((&*key.table, key.record));
-            if let Some(r) = record(cells, &key.table, &key.record) {
-                let (ids, fields) = tables.entry(&key.table).or_default();
-                ids.push(key.record);
-                for name in r.into_keys() {
-                    if !fields.contains(&name) {
-                        fields.insert(name);
-                    }
+    let mut tables: BTreeMap<Arc<str>, (Vec<RecordId>, BTreeSet<String>)> = BTreeMap::new();
+    let mut last: Option<(Arc<str>, RecordId)> = None;
+    let mut of_one: Vec<(Key, Vec<Value>)> = Vec::new();
+    let mut note = |of_one: &[(Key, Vec<Value>)]| {
+        let Some((key, _)) = of_one.first() else { return };
+        if let Some(r) = shape(of_one.iter().map(|(k, v)| (k, v.as_slice()))) {
+            let (ids, fields) = tables.entry(key.table.clone()).or_default();
+            ids.push(key.record);
+            for name in r.into_keys() {
+                if !fields.contains(&name) {
+                    fields.insert(name);
                 }
             }
         }
-    }
+    };
+    cells.each(|key, values| {
+        if last.as_ref() != Some(&(key.table.clone(), key.record)) {
+            note(&of_one);
+            of_one.clear();
+            last = Some((key.table.clone(), key.record));
+        }
+        of_one.push((key.clone(), values.to_vec()));
+    });
+    note(&of_one);
     let mut blobs = Writer::default();
     let mut n = 0u64;
     let mut put = |dir: &mut Writer, plain: &[u8]| {
@@ -165,11 +181,11 @@ pub fn build<S: Seal>(cells: &Cells, declared: &Declared, seal: &S) -> Vec<u8> {
             }
             for (id, r) in &rows {
                 for ((table, field), entries) in declared.by_value.iter().zip(&mut by_value) {
-                    if table == name {
+                    if table.as_str() == &**name {
                         entries.extend(r.get(field).map(|v| (v.clone(), *id)));
                     }
                 }
-                if let Some(i) = searched.iter().position(|t| t == name) {
+                if let Some(i) = searched.iter().position(|t| **t == **name) {
                     by_word[i].extend(filed(declared, name, r).into_iter().map(|w| (w.into_bytes(), *id)));
                 }
             }

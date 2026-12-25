@@ -485,7 +485,7 @@ mod tests {
         let mut a = open();
         assert_ne!(a.log(), old);
         assert!(a.read_local("recovering").is_empty());
-        let held = |a: &Store| a.replica.cells().record("t", &[1; 16]).next().and_then(|(k, _)| a.replica.cells().shown(k).map(|v| v.bytes.clone()));
+        let held = |a: &Store| a.replica.cells().record("t", &[1; 16]).first().and_then(|(_, v)| v.last().map(|v| v.bytes.clone()));
         assert_eq!(held(&a).as_deref(), Some(&b"one"[..]));
         write(&mut a, b"two");
         assert_eq!(held(&a).as_deref(), Some(&b"two"[..]));

@@ -132,7 +132,8 @@ fn begin(dir: &Path, n: usize, gone: &Gone, logs: &Logs, recover: bool, first: O
 
 fn read(s: &Store, device: usize) -> Option<Vec<u8>> {
     let cells = s.replica.cells();
-    let shown = cells.record("mail", &[device as u8; 16]).find(|(k, _)| &*k.field == "title").and_then(|(k, _)| cells.shown(k));
+    let of_it = cells.record("mail", &[device as u8; 16]);
+    let shown = of_it.iter().find(|(k, _)| &*k.field == "title").and_then(|(k, v)| commonty_records::state::shown(k.kind, v));
     shown.map(|v| v.bytes.to_vec())
 }
 

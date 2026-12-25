@@ -93,7 +93,8 @@ fn title(text: &str) -> Vec<Op> {
 
 fn read(s: &Store) -> Option<String> {
     let cells = s.replica.cells();
-    let shown = cells.record("mail", &ID).find(|(k, _)| &*k.field == "title").and_then(|(k, _)| cells.shown(k));
+    let of_it = cells.record("mail", &ID);
+    let shown = of_it.iter().find(|(k, _)| &*k.field == "title").and_then(|(k, v)| commonty_records::state::shown(k.kind, v));
     shown.map(|v| String::from_utf8_lossy(&v.bytes).into_owned())
 }
 
@@ -318,7 +319,7 @@ fn a_device_away_half_a_year_is_set_aside_and_comes_back() {
     assert_eq!(waiting[0].value.as_deref(), Some(&b"changed away"[..]));
     a.sync_at(&w.all(), 201 * DAY).unwrap();
     for s in [&a, &b] {
-        assert!(s.replica.cells().record("mail", &[8; 16]).next().is_some(), "the offline record is lost");
+        assert!(!s.replica.cells().record("mail", &[8; 16]).is_empty(), "the offline record is lost");
     }
     // reopened, it is the new log
     let log = b.log();

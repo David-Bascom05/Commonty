@@ -25,6 +25,10 @@ impl Disk for Mem {
 /// No sealing: what the store's cipher costs is storage's to measure
 struct Plain;
 impl Seal for Plain {
+    fn list_keys(&self) -> commonty_records::ListKeys {
+        commonty_records::ListKeys { seal: [3; 32], cut: [4; 32] }
+    }
+
     fn seal(&self, _: &LogId, _: u64, plain: &[u8]) -> Vec<u8> {
         plain.to_vec()
     }
@@ -69,7 +73,9 @@ fn merging_ten_thousand_changes() {
         two.receive(*l, *n, b);
     }
     within("merging 10,000 changes", Duration::from_millis(25), start.elapsed());
-    assert_eq!(two.cells().map.len(), 10_000);
+    let mut n = 0;
+    two.cells().each(|_, _| n += 1);
+    assert_eq!(n, 10_000);
 }
 
 /// One small change sends about its own size: under 512 bytes

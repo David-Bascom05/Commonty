@@ -10966,6 +10966,10 @@ rec {
             name = "commonty-records-rules";
             packageId = "commonty-records-rules";
           }
+          {
+            name = "commonty-storage";
+            packageId = "commonty-storage";
+          }
         ];
 
       };

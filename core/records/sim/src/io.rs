@@ -74,6 +74,10 @@ fn tag(log: &LogId, n: u64, plain: &[u8]) -> [u8; 32] {
 }
 
 impl Seal for SimSeal {
+    fn list_keys(&self) -> commonty_records::ListKeys {
+        commonty_records::ListKeys { seal: [3; 32], cut: [4; 32] }
+    }
+
     fn seal(&self, log: &LogId, n: u64, plain: &[u8]) -> Vec<u8> {
         let mut out = plain.to_vec();
         out.extend_from_slice(&tag(log, n, plain));
