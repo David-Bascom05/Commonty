@@ -79,7 +79,7 @@ let held = 0;
 await Promise.all([[1280, 800], [1920, 1080], [900, 600], [390, 844], [844, 390]].map(async ([width, height]) => {
   const size = `${width}x${height}`;
   try {
-    const p = await page(b, { width, height, coarse: Math.min(width, height) < 500, still: true, script: APP });
+    const p = await page(b, { width, height, coarse: Math.min(width, height) < 500, still: true, script: `window.__errors = []; addEventListener("error", (e) => window.__errors.push(e.message)); ${APP}` });
     await p.open(site.url);
     await p.until("document.querySelector('#view')?.childElementCount > 0", "the app's first screen");
     const r = await p.run(TRY);
@@ -90,6 +90,10 @@ await Promise.all([[1280, 800], [1920, 1080], [900, 600], [390, 844], [844, 390]
       await p.run(`import("/kit/popup.js").then(({ popup }) => { popup({ title: "Name", className: "small", body: Object.assign(document.createElement("table"), { innerHTML: "<tr>" + "<td style='white-space:nowrap;padding:4px 10px'>Column number</td>".repeat(5) }) }); })`);
       await writeFile(join(pictures, `${size}.png`), await p.shot());
     }
+    // placed inside its own size's observer, a panel is told of as an error
+    const said = await p.run("window.__errors.join(', ')");
+    held++;
+    if (said) bad.push(`${size}, the page said: ${said}`);
     await p.close();
   } catch (e) { bad.push(`${size}, stopped: ${e.message}`); }
 }));

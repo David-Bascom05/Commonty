@@ -101,7 +101,12 @@ export function open(panel, { anchor = null, at = null, tabCloses = false, find 
   if (anchor?.closest?.(".c-dark")) panel.classList.add("c-dark");
   host(anchor).append(panel);
   // put right when what is in it comes later, or grows
-  const grown = new ResizeObserver(() => { if (at || l.anchor?.isConnected) place(panel, at ?? l.anchor, opts); });
+  // in the next frame: placed inside the observer it changes the size told of
+  let next = 0;
+  const grown = new ResizeObserver(() => {
+    cancelAnimationFrame(next);
+    next = requestAnimationFrame(() => { if (at || l.anchor?.isConnected) place(panel, at ?? l.anchor, opts); });
+  });
   place(panel, at ?? anchor, opts);
   grown.observe(panel);
   if (!stack.length) listen(true);
@@ -113,6 +118,7 @@ export function open(panel, { anchor = null, at = null, tabCloses = false, find 
     stack.splice(i, 1);
     if (!stack.length) listen(false);
     grown.disconnect();
+    cancelAnimationFrame(next);
     panel.remove();
     if (giveBack && back?.isConnected) back.focus({ preventScroll: true });
     onclose?.();
