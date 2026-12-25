@@ -35,6 +35,7 @@ pub fn files(action: &Value) -> Result<Value, String> {
     let texts = |k: &str| action[k].as_array().into_iter().flatten().filter_map(|n| n.as_str().map(String::from)).collect::<Vec<_>>();
     let act = text("do");
     if crate::walk::empty() { return Ok(if act == "trash" { json!([]) } else { json!({ "things": [], "folders": [], "apps": [] }) }); }
+    if matches!(act.as_str(), "uploads" | "pick" | "dropped" | "answer" | "retry" | "pause" | "stop") { return Ok(uploads(&act)); }
     // a change while a sync has the storage: answered once that lets go
     if act != "list" && act != "trash" { crate::walk::held_by_a_sync(); }
     let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
@@ -89,4 +90,20 @@ pub fn files(action: &Value) -> Result<Value, String> {
         }
         _ => Err("no such".into()),
     }
+}
+
+/// Three on their way once something is dropped: one half in, one that waits
+/// and one whose name is taken; none once stopped
+fn uploads(act: &str) -> Value {
+    static ON: Mutex<(bool, bool)> = Mutex::new((false, false));
+    let mut on = ON.lock().unwrap_or_else(|e| e.into_inner());
+    match act {
+        "dropped" => *on = (true, false),
+        "stop" => *on = (false, false),
+        "pause" => on.1 = !on.1,
+        _ => {}
+    }
+    let up = |id: u32, name: &str, size: u64, sent: u64, state: &str| json!({ "id": id, "name": name, "size": size, "sent": sent, "state": state });
+    let items = if on.0 { vec![up(1, "birthday.mp4", 2_400_000_000, 1_200_000_000, "sending"), up(2, "bread.jpg", 2_900_000, 0, "exists"), up(3, "harbour.jpg", 4_900_000, 0, "waiting")] } else { vec![] };
+    json!({ "active": on.0, "paused": on.1, "count": items.len(), "done": 0, "sent": if on.0 { 1_200_000_000u64 } else { 0 }, "total": 2_407_800_000u64, "left": if on.0 { json!(95) } else { Value::Null }, "asks": u8::from(on.0), "items": items })
 }

@@ -21,6 +21,7 @@ export { file } from "./view.js";
 // how the person last had it, for this opening of the app
 const look = { grid: false, by: "name", down: false, details: false, set: false };
 const appName = (app) => catalog.find((a) => a.key === app)?.name ?? "Commonty";
+const left = (s) => (s < 60 ? `${Math.max(1, Math.round(s))} s` : s < 3600 ? `${Math.round(s / 60)} min` : `${Math.round(s / 3600)} h`);
 const order = new Intl.Collator(undefined, { numeric: true });
 // the entries directly in `folder` ("" for the top)
 function inside(things, folders, folder) {
@@ -35,7 +36,7 @@ function inside(things, folders, folder) {
   for (const t of things) {
     if (!t.name.startsWith(pre)) continue;
     const cut = t.name.indexOf("/", pre.length);
-    if (cut < 0) files.push(t);
+    if (cut < 0) files.push({ ...t });
     else add(t.name.slice(0, cut), t.time, t.size, 1, t.app);
   }
   for (const f of folders) {
@@ -73,6 +74,7 @@ export const files = {
     let from = p.sel ?? null; // where a shift-click reaches from
     let naming = null; // { name, fresh }: a name typed in its row
     let moving = null; // { list, at }: picking where to
+    let drawnAs = "", drawn = 0; // how the body was last drawn whole, and with how many
     let busy = false; // the pointer holds something: nothing is drawn under it
     let shown = [];
 
@@ -80,7 +82,8 @@ export const files = {
     const top = el("div", { className: "fs-top" });
     const body = el("div", { className: "fs-body", tabIndex: -1 });
     const foot = el("div", { className: "fs-foot", role: "status", hidden: true });
-    const main = el("div", { className: "fs-main" }, top, body, foot);
+    const coming = el("div", { className: "fs-sending", hidden: true });
+    const main = el("div", { className: "fs-main" }, top, body, coming, foot);
     const pane = el("aside", { className: "fs-pane", ariaLabel: "Details", hidden: true });
     const page = el("div", { className: "fs" }, bar, main, pane);
     const list = el("div", { className: "fs-list", role: "listbox", ariaLabel: "Files", ariaMultiSelectable: "true", dataset: { monty: "files.table" } });
@@ -96,21 +99,34 @@ export const files = {
         return sorted([...l.things, ...l.apps].filter((t) => base(t.name).toLowerCase().includes(q)));
       }
       const all = view === "apps" ? inside(l.apps, [], folder) : inside(l.things, l.folders, folder);
+      // what is on its way here has its row already, and a folder of such has one
+      if (mine) {
+        const there = new Map(all.map((t) => [t.name, t]));
+        const pre = folder ? `${folder}/` : "";
+        for (const u of store.uploads()?.items ?? []) {
+          if (!u.name.startsWith(pre)) continue;
+          const cut = u.name.indexOf("/", pre.length), name = cut < 0 ? u.name : u.name.slice(0, cut);
+          const had = there.get(name);
+          if (had) { if (cut < 0) had.up = u; continue; }
+          const t = cut < 0 ? { name, size: u.size, time: 0, up: u, fresh: true } : { name, folder: true, size: 0, time: 0, count: 0 };
+          there.set(name, t); all.push(t);
+        }
+      }
       if (naming?.fresh) all.push({ name: naming.name, folder: true, time: 0, size: 0, count: 0 });
       return sorted(all);
     };
 
     const open = (t) => {
-      if (view === "trash") return;
+      if (view === "trash" || t.fresh) return;
       if (t.folder) go("files", { ...(view === "apps" ? { view } : {}), folder: t.name });
       else if (t.app) { if (view !== "apps") go("files", { view: "apps", folder: parent(t.name), sel: t.name }); }
       else go("file", { name: t.name, namespace: t.namespace, from: { view, folder, query: p.query }, among: shown.filter((x) => !x.folder && !x.app).map(({ name, namespace }) => ({ name, namespace })) });
     };
-    const pickedThings = () => shown.filter((t) => picked.has(idOf(t)));
+    const pickedThings = () => shown.filter((t) => picked.has(idOf(t)) && !t.fresh);
     const pick = (t, e) => {
       const id = idOf(t);
       if (e.shiftKey && from) {
-        const a = shown.findIndex((x) => idOf(x) === from), b = shown.indexOf(t);
+        const a = shown.findIndex((x) => idOf(x) === from), b = shown.findIndex((x) => idOf(x) === id);
         picked.clear();
         for (const x of shown.slice(Math.max(0, Math.min(a, b)), Math.max(a, b) + 1)) picked.add(idOf(x));
       } else if (e.ctrlKey || e.metaKey) {
@@ -120,10 +136,8 @@ export const files = {
       mark();
     };
     // the rows marked where they are, nothing drawn again
-    const mark = () => {
-      for (const r of body.querySelectorAll("[data-id]")) { const on = picked.has(r.dataset.id); r.classList.toggle("on", on); r.ariaSelected = String(on); }
-      drawTop(); drawPane();
-    };
+    const marked = (r) => { const on = picked.has(r.dataset.id); if (r.classList.contains("on") !== on) { r.classList.toggle("on", on); r.ariaSelected = String(on); } return r; };
+    const mark = () => { body.querySelectorAll("[data-id]").forEach(marked); drawTop(); drawPane(); };
 
     // what is done to the picked
     // the keyboard goes on from the row after what went, or the one before
@@ -201,9 +215,22 @@ export const files = {
     const rowOf = (id) => body.querySelector(`[data-id="${CSS.escape(id ?? "")}"]`);
     const focusRow = (id) => { const r = rowOf(id); r?.focus({ preventScroll: true }); r?.scrollIntoView({ block: "nearest" }); };
     const touch = (e) => e.pointerType === "touch";
+    // what an upload's row says in place of its date: how far it is, or what a
+    // name already there asks
+    const said = (u) => {
+      const ask = (action) => () => store.upload({ ...action, id: u.id });
+      if (u.state === "exists") return el("span", { className: "fs-ask" }, small("Keep both", ask({ do: "answer", how: "both" })), small("New version", ask({ do: "answer", how: "version" })), small("Skip", ask({ do: "answer", how: "skip" })));
+      if (u.state === "failed") return el("span", { className: "fs-ask" }, el("span", { className: "bad", text: u.why, title: u.why }), small("Retry", ask({ do: "retry" })), small("Skip", ask({ do: "stop" })));
+      return progress(base(u.name), u.size ? (u.sent / u.size) * 100 : 0);
+    };
+    const progress = (label, pct) => {
+      const fill = el("span", { className: "fill" });
+      fill.style.width = `${pct}%`;
+      return el("span", { className: "fs-bar", role: "progressbar", ariaLabel: label, ariaValueNow: String(Math.floor(pct)) }, fill);
+    };
     const attrs = (t, cls) => {
       const on = picked.has(idOf(t));
-      return { className: `${cls}${on ? " on" : ""}`, tabIndex: 0, role: "option", ariaSelected: String(on), dataset: { id: idOf(t), ...(t.folder && mine && view !== "trash" ? { into: t.name } : {}) },
+      return { className: `${cls}${on ? " on" : ""}${t.fresh ? " fresh" : ""}`, tabIndex: 0, role: "option", ariaSelected: String(on), dataset: { id: idOf(t), ...(t.folder && mine && view !== "trash" ? { into: t.name } : {}) },
         onclick: (e) => { if (!touch(e)) pick(t, e); else if (picked.size) pick(t, { ctrlKey: true }); else open(t); },
         ondblclick: () => open(t), oncontextmenu: (e) => contextMenu(e, t), onpointerdown: (e) => drag(e, t) };
     };
@@ -211,18 +238,36 @@ export const files = {
     const nameOf = (t) => (naming?.id === idOf(t) ? nameField(t) : null);
     const row = (t) => {
       const where = ["recent", "search", "trash"].includes(view) && parent(t.name) ? el("span", { className: "where", text: parent(t.name) }) : null;
-      const end = view === "trash" ? small("Put back", () => { picked.clear(); store.putBack([t]); }) : t.app && !t.folder ? el("span") : more(t);
+      const end = view === "trash" ? small("Put back", () => { picked.clear(); store.putBack([t]); }) : (t.app && !t.folder) || t.fresh ? el("span") : more(t);
       return el("div", attrs(t, "fs-row"),
         el("span", { className: "face" }, face(t, false)),
         nameOf(t) ?? el("span", { className: "nm" }, el("span", { className: "t", text: base(t.name), title: base(t.name) }), where, t.app && !folder ? el("span", { className: "of", text: appName(t.app) }) : null),
-        el("span", { className: "when", text: t.time ? when(t.time, false) : "" }),
+        t.up ? said(t.up) : el("span", { className: "when", text: t.time ? when(t.time, false) : "" }),
         el("span", { className: "sz", text: t.folder ? "" : size(t.size) }), end);
     };
     const card = (t) => el("div", attrs(t, `fs-card${t.folder ? " dir" : ""}`),
       t.folder ? null : face(t, true),
       el("span", { className: "cap" }, t.folder ? face(t, false) : null,
-        nameOf(t) ?? el("span", { className: "t", text: base(t.name), title: base(t.name) }), view === "trash" || (t.app && !t.folder) ? null : more(t)));
+        nameOf(t) ?? el("span", { className: "t", text: base(t.name), title: base(t.name) }), view === "trash" || t.fresh || (t.app && !t.folder) ? null : more(t)),
+      t.up ? said(t.up) : null);
 
+    // a row is made once and kept while what it says is the same: a list read
+    // again, or an upload's next step, makes only what is new
+    const made = new Map(); // by id: { says, e }
+    let now = new Map(); // by id: what is there
+    const saysOf = (t) => JSON.stringify([look.grid, t.name, t.size, t.time, t.folder, t.fresh, t.up && [t.up.id, t.up.state, t.up.why], naming?.id === idOf(t)]);
+    const kept = (make) => (old) => {
+      const t = now.get(idOf(old)) ?? old, says = saysOf(t);
+      let m = made.get(idOf(t));
+      if (m?.says !== says) made.set(idOf(t), m = { says, e: make(t) });
+      if (t.up) far(m.e, t.up);
+      return marked(m.e);
+    };
+    // how far an upload is, in the row or line that is there
+    const far = (e, v) => {
+      const p = e.querySelector(".fs-bar"), pct = (v.size ?? v.total) ? (v.sent / (v.size ?? v.total)) * 100 : 0;
+      if (p) { p.firstChild.style.width = `${pct}%`; p.ariaValueNow = String(Math.floor(pct)); }
+    };
     const act = (label, ic, f, on) => el("button", { type: "button", className: `fs-act${on ? " on" : ""}`, ariaLabel: label, title: label, onclick: f }, icon(ic, 18));
     const drawTop = () => {
       const l = pickedThings();
@@ -244,20 +289,58 @@ export const files = {
         act("Details", "info", () => { look.details = look.set || !look.details; look.set = false; moving = null; drawTop(); drawPane(); }, look.details && !look.set),
         act("Files settings", "gear", () => { look.set = !look.set; moving = null; drawTop(); drawPane(); }, look.set));
     };
+    // the rest of a long list is still being made (kit/rows.js)
+    const filling = () => list.isConnected && [...list.children].some((b) => b.matches(".rows-block") && !b.firstElementChild);
+    // the list from `before` to `ids` without moving a row; false if one moves
+    const weave = (before, ids, was, make) => {
+      const stay = ids.filter((n) => was.has(n)), left = before.filter((n) => now.has(n));
+      if (!stay.length || stay.some((n, i) => n !== left[i] || !made.get(n)?.e.isConnected)) return false;
+      const at = new Map([...list.querySelectorAll("[data-id]")].map((r) => [r.dataset.id, r]));
+      for (const n of before) if (!now.has(n)) at.get(n)?.remove();
+      let last = null;
+      for (const n of ids) {
+        if (was.has(n)) { last = at.get(n); continue; }
+        const e = make(now.get(n));
+        if (last) last.after(e); else at.get(stay[0]).before(e);
+        last = e;
+      }
+      return true;
+    };
     const drawBody = () => {
       shown = listing();
-      const ids = new Set(shown.map(idOf));
-      for (const n of picked) if (!ids.has(n)) picked.delete(n);
+      const was = now;
+      now = new Map(shown.map((t) => [idOf(t), t]));
+      for (const n of picked) if (!now.has(n)) picked.delete(n);
+      for (const n of made.keys()) if (!now.has(n)) made.delete(n);
       if (view === "trash" ? !store.trash() : !store.list()) { body.replaceChildren(); return; }
       if (!shown.length) {
         const none = { trash: "Trash is empty", search: "Nothing found" }[view] ?? (folder ? "Empty folder" : "No files yet");
         body.replaceChildren(el("div", { className: "fs-none", dataset: { monty: "files.table" } }, icon(view === "trash" ? "trash" : "folder", 40), el("b", { text: none })));
         return;
       }
+      const make = kept(look.grid ? card : row);
+      // the same rows in the same order: each that says something else is
+      // made again where it is
+      const ids = [...now.keys()], before = [...was.keys()], how = JSON.stringify([look.grid, look.by, look.down]);
+      const there = how === drawnAs && body.querySelector("[data-id]");
+      const same = there && before.length === ids.length && ids.every((n, i) => n === before[i]);
+      // in a list, new ones go in between and the others stay where they are
+      if (same || (there && !look.grid && ids.length < 2 * drawn + 50 && !filling() && weave(before, ids, was, make))) {
+        for (const t of shown) {
+          const e = made.get(idOf(t))?.e;
+          if (!e) continue;
+          const f = e.contains(document.activeElement), next = make(t);
+          if (next === e) continue;
+          e.replaceWith(next);
+          if (f) next.focus({ preventScroll: true });
+        }
+        return;
+      }
+      drawnAs = how; drawn = ids.length;
       if (look.grid) {
         const at = body.scrollTop, focus = document.activeElement?.dataset?.id;
         const [dirs, plain] = [shown.filter((t) => t.folder), shown.filter((t) => !t.folder)];
-        body.replaceChildren(...[dirs, plain].filter((x) => x.length).map((x) => el("div", { className: "fs-grid", role: "listbox", ariaLabel: "Files", ariaMultiSelectable: "true", dataset: { monty: "files.table" } }, ...x.map(card))));
+        body.replaceChildren(...[dirs, plain].filter((x) => x.length).map((x) => el("div", { className: "fs-grid", role: "listbox", ariaLabel: "Files", ariaMultiSelectable: "true", dataset: { monty: "files.table" } }, ...x.map(make))));
         body.scrollTop = at;
         if (focus !== undefined) rowOf(focus)?.focus({ preventScroll: true });
         return;
@@ -269,7 +352,7 @@ export const files = {
           el("span", { text: view === "trash" && k === "time" ? "Deleted" : label }), look.by === k && !fixed ? el("span", { className: look.down ? "dir down" : "dir" }, icon("down", 12)) : null)));
       if (list.parentElement === body && body.firstElementChild !== list) body.firstElementChild.replaceWith(head);
       else body.replaceChildren(head, list);
-      longList(list, shown, row);
+      longList(list, shown, make);
     };
     // the last delete or move, and its Undo
     const drawFoot = () => {
@@ -277,9 +360,31 @@ export const files = {
       foot.hidden = !u;
       foot.replaceChildren(...(u ? [icon(u.did === "moved" ? "folder" : "trash", 16), el("span", { className: "t", text: `${u.count === 1 ? u.name : u.count} ${u.did}` }), small("Undo", store.undo)] : []));
     };
+    // all that is on its way, wherever it goes
+    let comingAs = "";
+    const drawComing = () => {
+      const u = key ? null : store.uploads();
+      coming.hidden = !u || !(u.active || u.asks > 1);
+      const as = coming.hidden ? "" : JSON.stringify(u.active ? [u.paused] : [u.asks]);
+      const words = u && [`${u.done} of ${u.count}`, `${size(u.sent)} of ${size(u.total)}${u.left ? `, ${left(u.left)}` : ""}`];
+      if (as && as === comingAs && u.active) {
+        far(coming, { sent: u.sent, total: u.total });
+        coming.querySelector("b").textContent = words[0]; coming.querySelector(".q").textContent = words[1];
+      }
+      if (as === comingAs) return;
+      comingAs = as;
+      if (!as) { coming.replaceChildren(); return; }
+      const all = (how) => () => store.upload({ do: "answer", id: null, how });
+      coming.replaceChildren(...(u.active ? [icon("upload", 16), el("b", { text: words[0] }), progress("Uploading", u.total ? (u.sent / u.total) * 100 : 0),
+        el("span", { className: "q", text: words[1] }),
+        act(u.paused ? "Resume" : "Pause", u.paused ? "play" : "pause", () => store.upload({ do: "pause", on: !u.paused })), act("Stop", "x", () => store.upload({ do: "stop", id: null }))]
+        : [el("b", { className: "grow", text: `${u.asks} names are taken` }), small("Keep all", all("both")), small("New versions", all("version")), small("Skip all", all("skip"))]));
+    };
+    const pickFiles = (folders) => () => store.upload({ do: "pick", to: folder, folders });
     const drawBar = () => {
-      const newB = el("c-button", { label: "New folder", icon: "plus", full: true });
-      newB.addEventListener("click", newFolder);
+      const newB = el("c-button", { label: "New", icon: "plus", full: true });
+      newB.addEventListener("click", () => menu(newB, [{ label: "Folder", icon: "folder", onclick: newFolder }, "-",
+        { label: "Upload files", icon: "upload", onclick: pickFiles(false) }, ...(status?.canScan ? [] : [{ label: "Upload a folder", icon: "upload", onclick: pickFiles(true) }])]));
       const spaces = spaceList().filter((s) => s.id);
       bar.update({ top: mine && (view === "mine") ? newB : null, active: view === "mine" ? (key ? `space:${key}` : "mine") : view,
         items: [{ key: "mine", label: "My files", icon: "home" }, { key: "recent", label: "Recent", icon: "clock" },
@@ -328,7 +433,25 @@ export const files = {
       pane.replaceChildren(head(base(t.name), close),
         el("section", {}, fact("Kind", t.folder ? "Folder" : kindOf(t.name, true)), fact("Size", size(t.size)), fact("Files", t.folder ? String(t.count) : ""), fact(view === "trash" ? "Deleted" : "Changed", t.time ? when(t.time) : ""), fact("In", parent(t.name) || (view === "apps" ? "" : "My files"))));
     };
-    const draw = () => { if (busy) return; drawBody(); drawTop(); drawFoot(); drawBar(); drawPane(); };
+    // a press that began on something ends on it: what is drawn meanwhile
+    // waits for the pointer to go up
+    let held = false, late = false;
+    const letGo = new AbortController();
+    const upNow = () => { held = false; if (late) { late = false; setTimeout(draw, 0); } };
+    page.addEventListener("pointerdown", () => { held = true; }, { capture: true });
+    for (const k of ["pointerup", "pointercancel", "blur"]) addEventListener(k, upNow, { capture: true, signal: letGo.signal });
+    addEventListener("pointermove", (e) => { if (held && !e.buttons) upNow(); }, { capture: true, signal: letGo.signal });
+    // the uploads' next step: their rows and the line below, no more
+    let sentAs = "", behind = false;
+    const drawSent = () => {
+      if (busy || held) { late = true; return; }
+      drawComing();
+      const items = store.uploads()?.items ?? [], as = items.map((u) => `${u.id} ${u.state}`).join();
+      // a long list still being made is let finish first
+      if ((as !== sentAs || behind) && !(filling() && store.uploads()?.active)) { sentAs = as; behind = false; drawBody(); return; }
+      for (const u of items) { const m = made.get(u.name); if (m) far(m.e, u); }
+    };
+    const draw = () => { if (busy) return; if (held) { late = true; return; } drawBody(); drawTop(); drawComing(); drawFoot(); drawBar(); drawPane(); };
 
     // what was picked is carried to a folder: a row's, or one in the path
     const drag = (e, t) => {
@@ -415,7 +538,15 @@ export const files = {
     });
 
     // a name being typed is not drawn over: what was read shows once it is done
-    const unwatch = store.watch(() => { if (!naming) draw(); });
+    const unwatch = store.watch((sent) => { if (naming) return; if (sent === "list") behind = true; if (sent) drawSent(); else draw(); });
+    // files dropped on the window go into the folder that is open
+    const dropped = ({ detail }) => {
+      page.classList.toggle("over", detail === true && !key);
+      if (detail !== "dropped" || key) return;
+      store.upload({ do: "dropped", to: view === "mine" ? folder : "" });
+      if (view !== "mine") go("files");
+    };
+    addEventListener("commonty-drop", dropped);
     // named otherwise by the device: what is picked is still the same
     const unnamed = store.onNamed((to) => {
       const now = (id) => { const n = to(id ?? "", true); return n !== id ? n : to(id ?? ""); };
@@ -423,7 +554,7 @@ export const files = {
       picked.clear(); for (const id of l) picked.add(id);
       if (from) from = now(from);
     });
-    this.leave = () => { unwatch(); unnamed(); };
+    this.leave = () => { unwatch(); unnamed(); letGo.abort(); removeEventListener("commonty-drop", dropped); };
     this.changed = (services) => { if (services.includes("files")) { store.read(); if (view === "trash") store.readTrash(); } };
     this.backNow = () => {
       if (folder) go("files", { ...(view === "apps" ? { view } : {}), folder: parent(folder), sel: folder });
@@ -443,6 +574,7 @@ export const files = {
     });
     draw();
     store.read();
+    if (!key) store.look();
     if (view === "trash") store.readTrash();
     return page;
   },
