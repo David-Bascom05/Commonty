@@ -91,6 +91,7 @@ FILES = {
     "app/web/screens/photos/added.test.mjs": ("tests/default.nix", "${../app/web/screens/photos/added.test.mjs}"),
     "app/web/shared/photo/look.test.mjs": ("tests/default.nix", "${../app/web/shared/photo/look.test.mjs}"),
     "app/web/screens/passwords/draft.test.mjs": ("tests/default.nix", "${../app/web/screens/passwords/draft.test.mjs}"),
+    "app/web/screens/passwords/codes.test.mjs": ("tests/default.nix", "${../app/web/screens/passwords/codes.test.mjs}"),
     "app/web/screens/photos/steps.test.mjs": ("tests/default.nix", "${../app/web/screens/photos/steps.test.mjs}"),
     "app/web/screens/photos/edit.test.mjs": ("tests/default.nix", "${../app/web/screens/photos/edit.test.mjs}"),
     "app/web/screens/photos/frame.test.mjs": ("tests/default.nix", "${../app/web/screens/photos/frame.test.mjs}"),

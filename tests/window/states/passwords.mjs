@@ -4,10 +4,21 @@
 // The app's own page with made-up answers (corner.mjs); nothing is asked of
 // any network.
 import assert from "node:assert/strict";
+import { createHmac } from "node:crypto";
 import { browser, page, serve } from "../corner.mjs";
 
 // a vault of made-up entries; what the page sends is kept in window.__sent
+// RFC 6238's own test value, and the same in base32
+const TEN = "GEZDGNBVGY3TQOJQ", KEPT = TEN + TEN, KEY = Buffer.from("12345678901234567890");
+// a name, what an entry keeps for its codes, and how they are made
+const CODES = [
+  ["Code plain", KEPT, "sha1", 6, 30],
+  ["Code 256", `otpauth://totp/x?secret=${KEPT}&algorithm=SHA256`, "sha256", 6, 30],
+  ["Code 512", `otpauth://totp/x?secret=${KEPT}&algorithm=SHA512&digits=8&period=60`, "sha512", 8, 60],
+  ["Code eight", `otpauth://totp/x?secret=${KEPT}&digits=8&period=60`, "sha1", 8, 60],
+];
 const APP = `(() => {
+  window.__codes = ${JSON.stringify(CODES.map((c) => c.slice(0, 2)))};
   const entry = (id, name, more = {}, login = {}) => ({ id, type: 1, name, editable: true, favorite: false, folderId: null, notes: null, revisionDate: "2026-12-22T10:00:00.000Z", deletedDate: null,
     login: { username: "ana", password: "correct horse battery", totp: null, uris: [], ...login }, ...more });
   window.__sent = [];
@@ -15,6 +26,7 @@ const APP = `(() => {
     entry("a", "Bank", {}, { uris: [{ uri: "https://bank.example", match: 3, uriChecksum: "one" }, { uri: "https://pay.bank.example", match: 1, uriChecksum: "two" }, { uri: "androidapp://org.example.bank", match: null }] }),
     entry("b", "Cafe"),
     entry("c", "Old gym", { deletedDate: "2026-12-20T10:00:00.000Z" }),
+    ...window.__codes.map(([name, totp], i) => entry("t" + i, name, {}, { totp })),
     entry("d", "Bank (conflict, phone, 2026-12-20)", { editable: false }, { password: "from the phone" }),
   ];
   const answers = {
@@ -111,6 +123,17 @@ await step("another device's version of an entry is deleted, the entry stays", a
   await p.run(`[...document.querySelectorAll(".pw-item c-row .danger, .c-popup .danger")].filter((x) => x.checkVisibility()).pop().click()`);
   assert.deepEqual(await sent("purge"), { do: "purge", id: "d" });
 });
+
+for (const [name, , hash, digits, period] of CODES) {
+  await step(`a one-time code: ${name}`, async (p, { pick }) => {
+    const made = (at) => { const t = Buffer.alloc(8); t.writeBigUInt64BE(BigInt(at)); const h = createHmac(hash, KEY).update(t).digest(), o = h.at(-1) & 15; return String((h.readUInt32BE(o) & 0x7fffffff) % 10 ** digits).padStart(digits, "0"); };
+    await pick(name);
+    await p.until(`/\\d/.test(document.querySelector(".pw-otp code, .pw-otp .mono, .pw-otp span")?.textContent)`, "a code");
+    const now = Math.floor(Date.now() / 1000 / period), shown = await p.run(`document.querySelector(".pw-otp").firstElementChild.textContent.replace(/\\s/g, "")`);
+    // the one before too: the time may turn between the two
+    assert.ok([made(now), made(now - 1)].includes(shown), `${shown} is shown, ${made(now)} is right`);
+  });
+}
 
 await b.close();
 site.close();

@@ -21,6 +21,7 @@ import "../../kit/copyfield.js";
 import { strength, ageWords } from "../../kit/strength.js";
 import { sections, firstScreen, emptyList } from "./views.js";
 import { reconcile, toKeep, newName, inOrder } from "./draft.js";
+import { totp, halves } from "./codes.js";
 import { within } from "../../kit/within.js";
 
 const ask = (action) => invoke("passwords", { action });
@@ -89,46 +90,6 @@ const TYPE_WORD = { 1: "Login", 2: "Note", 3: "Card", 4: "Identity", 5: "SSH key
 const TILES = ["#1D4470", "#1D5C42", "#8F3215", "#6B4510", "#2E6F8E", "#5B3E96", "#16304F"];
 const tileColour = (name) => TILES[[...(name || "?")].reduce((a, c) => a + c.charCodeAt(0), 0) % TILES.length];
 const tile = (r, big) => el("span", { className: `pw-tile${big ? " big" : ""}`, style: `background:${tileColour(r.name)}`, text: (r.name || "?").slice(0, 1).toUpperCase(), ariaHidden: "true" });
-
-// ---- TOTP (RFC 6238), shown live: the key never leaves the page's memory ----
-function base32(s) {
-  const a = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
-  const clean = s.replace(/[\s=-]/g, "").toUpperCase();
-  let bits = 0, value = 0;
-  const out = [];
-  for (const c of clean) {
-    const v = a.indexOf(c);
-    if (v < 0) return null;
-    value = (value << 5) | v;
-    bits += 5;
-    if (bits >= 8) { out.push((value >>> (bits - 8)) & 255); bits -= 8; }
-  }
-  return new Uint8Array(out);
-}
-
-function totpParams(t) {
-  if (!t) return null;
-  if (t.startsWith("otpauth://")) {
-    const u = new URL(t);
-    return { secret: u.searchParams.get("secret") ?? "", digits: Number(u.searchParams.get("digits") ?? 6), period: Number(u.searchParams.get("period") ?? 30) };
-  }
-  return { secret: t, digits: 6, period: 30 };
-}
-
-async function totp(t, now = Date.now()) {
-  const p = totpParams(t);
-  const key = p && base32(p.secret);
-  if (!key?.length) return null;
-  const counter = Math.floor(now / 1000 / p.period);
-  const msg = new ArrayBuffer(8);
-  new DataView(msg).setUint32(4, counter);
-  new DataView(msg).setUint32(0, Math.floor(counter / 2 ** 32));
-  const k = await crypto.subtle.importKey("raw", key, { name: "HMAC", hash: "SHA-1" }, false, ["sign"]);
-  const h = new Uint8Array(await crypto.subtle.sign("HMAC", k, msg));
-  const o = h[h.length - 1] & 15;
-  const n = ((h[o] & 127) << 24 | h[o + 1] << 16 | h[o + 2] << 8 | h[o + 3]) % 10 ** p.digits;
-  return { code: String(n).padStart(p.digits, "0"), left: p.period - (Math.floor(now / 1000) % p.period), period: p.period };
-}
 
 function generate(length = 20, symbols = true) {
   const a = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789" + (symbols ? "!@#$%^&*-_=+" : "");
@@ -418,7 +379,7 @@ function detail(page, r) {
       if (!code.isConnected) return;
       const t = await totp(login.totp).catch(() => null);
       if (!t) { code.textContent = "Not a valid key"; return; }
-      code.textContent = `${t.code.slice(0, 3)} ${t.code.slice(3)}`;
+      code.textContent = halves(t.code);
       ring.update({ left: t.left, period: t.period });
       setTimeout(tick, 1000);
     };
