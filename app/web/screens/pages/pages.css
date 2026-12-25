@@ -208,6 +208,8 @@
 .pages-screen .dbtable td select { width: 100%; min-width: 120px; height: 36px; padding: 0 12px; border: 0; background: transparent; font: 14px var(--sans); color: var(--ink); outline: 0; }
 .pages-screen .dbtable td input:focus,
 .pages-screen .dbtable td select:focus { background: var(--panel); }
+.pages-screen .dbtable td input.nodate:not(:focus-within),
+.pages-screen .prow .rowfield input.nodate:not(:focus-within) { color: transparent; }
 .pages-screen .dbtable td c-tick { margin: 0 14px; vertical-align: middle; }
 .pages-screen .dbval,
 .pages-pop .dbval { display: block; padding: 8px 12px; color: var(--ink-2); }

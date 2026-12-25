@@ -338,9 +338,11 @@ function cellInput(page, col, row, state) {
     had = v;
     return save(v === "" ? null : kind === "number" ? Number(v) : kind === "date" ? { date: Date.parse(`${v}T00:00:00Z`) } : v, v);
   };
-  const i = el("input", { type: kind, ariaLabel: col.name, oninput: () => { cells.open = take; }, onchange: take });
+  const i = el("input", { type: kind, ariaLabel: col.name, oninput: () => { cells.open = take; bare(); }, onchange: take });
+  // WebKit writes today into a date field that has none
+  const bare = () => i.classList.toggle("nodate", kind === "date" && !i.value);
   // (not over what has been typed since)
-  put = (v) => { if (cells.open === take) { had = undefined; return; } i.value = kind === "date" ? dayOf(v) : (v ?? ""); had = i.value; };
+  put = (v) => { if (cells.open === take) { had = undefined; return; } i.value = kind === "date" ? dayOf(v) : (v ?? ""); had = i.value; bare(); };
   put(cell);
   return i;
 }
