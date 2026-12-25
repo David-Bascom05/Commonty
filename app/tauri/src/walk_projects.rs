@@ -214,6 +214,8 @@ pub fn projects(action: &Value) -> Result<Value, String> {
             extras(w);
             Ok(json!({}))
         }
+        // the walk opens no browser
+        Some("openSite") => Ok(json!({ "ok": true })),
         // the walk saves nowhere: it says what would be saved
         Some("save") => {
             let ans = w.handle(&action["action"], now())?;
