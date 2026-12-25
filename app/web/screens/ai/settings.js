@@ -18,7 +18,12 @@ function section(title, ...rows) {
   return el("section", { className: "sect" }, el("h2", { text: title }), el("div", { className: "card rows" }, ...rows));
 }
 
-const act2 = (text, onclick, props = {}) => el("button", { type: "button", className: "act", text, onclick, ...props });
+// a row of the kit's, and what its button does
+function rowOf({ onaction, ...is }) {
+  const row = el("c-row", is);
+  row.onaction = onaction;
+  return row;
+}
 
 // how it runs here, in the words a person choosing needs
 function runs(m) {
@@ -33,10 +38,12 @@ function modelRow(m) {
   const bar = el("progress", { className: "ai-progress", max: m.size, value: m.got, ariaLabel: `${m.name} downloaded` });
   const row = el("c-row", { icon: "spark", title: m.name });
   const facts = () => [m.got && !m.ready ? `${size(m.got)} of ${size(m.size)}` : size(m.size), m.licence, m.ready || getting ? "" : runs(m)].filter(Boolean).join(" · ");
-  row.update({ meta: facts(), ...(m.id === ai.state.local.suits ? { badge: "Suits this computer" } : {}),
-    end: m.ready ? act2("Remove", () => confirmPopup({ title: `Remove ${m.name}?`, text: `${size(m.size)} on this device is freed.`, yes: "Remove", onyes: () => ask({ do: "removeModel", model: m.id }).then(reload) }))
-      : getting ? act2("Pause", () => ask({ do: "pause" }).catch(fail))
-      : act2(m.got ? "Resume" : "Download", () => act(ask({ do: "get", model: m.id })), { disabled: Boolean(ai.state.local.getting) }) });
+  const [action, does] = m.ready ? ["Remove", () => confirmPopup({ title: `Remove ${m.name}?`, text: `${size(m.size)} on this device is freed.`, yes: "Remove", onyes: () => ask({ do: "removeModel", model: m.id }).then(reload) })]
+      : getting ? ["Pause", () => ask({ do: "pause" }).catch(fail)]
+      : ai.state.local.getting ? [] // one at a time
+      : [m.got ? "Resume" : "Download", () => act(ask({ do: "get", model: m.id }))];
+  row.onaction = does;
+  row.update({ action, meta: facts(), ...(m.id === ai.state.local.suits ? { badge: "Suits this computer" } : {}) });
   const item = el("div", { className: "ai-model" }, row, getting || (m.got && !m.ready) ? bar : null);
   item.progress = () => { bar.value = m.got; const t = row.querySelector(".meta"); if (t) t.textContent = facts(); };
   return item;
@@ -78,7 +85,7 @@ const cancel = (close) => el("c-button", { label: "Cancel", variant: "secondary"
 
 export function addKey() {
   const providers = ai.state?.providers ?? [];
-  const sel = el("select", { className: "ai-field", ariaLabel: "Provider" }, ...providers.map((p) => el("option", { value: p.id, text: p.name })));
+  const sel = el("c-select", { label: "Provider", value: providers[0]?.id, options: providers.map((p) => ({ value: p.id, label: p.name })) });
   const secret = el("c-field", { label: "Key", type: "password" });
   const base = el("c-field", { label: "Address", type: "url", placeholder: "https://…/v1", hidden: true });
   sel.onchange = () => { base.hidden = !providers.find((p) => p.id === sel.value)?.custom; };
@@ -99,9 +106,8 @@ export function addKey() {
 function addProgram() {
   const own = localModels().find((m) => m.ready);
   const name = el("c-field", { label: "Name" });
-  const from = el("select", { className: "ai-field", ariaLabel: "Answers come from" },
-    ...(own ? [el("option", { value: "", text: `${own.name} · this device` })] : []),
-    ...ai.state.keys.map((k) => el("option", { value: k.id, text: k.name })));
+  const from = el("c-select", { label: "Answers come from", value: own ? "" : ai.state.keys[0]?.id,
+    options: [...(own ? [{ value: "", label: `${own.name} · this device` }] : []), ...ai.state.keys.map((k) => ({ value: k.id, label: k.name }))] });
   const make = el("c-button", { label: "Make key", size: "small", onclick: async () => {
     make.disabled = true;
     try {
@@ -128,19 +134,19 @@ function toggle(label, on, change) {
 function sections() {
   const s = ai.state;
   const ask1 = (title, text, yes, onyes) => confirmPopup({ title, text, yes, onyes: () => onyes().then(reload) });
-  const keys = s.keys.map((k) => el("c-row", { icon: "key", title: k.name, meta: `${k.providerName} · …${k.last4}`,
-    end: act2("Remove", () => ask1(`Remove ${k.name}?`, "Chats that use it wait until another model is picked.", "Remove", () => ask({ do: "removeKey", id: k.id }))) }));
-  const programs = s.apps.map((a) => el("c-row", { icon: "code", title: a.name, meta: a.lastUsed ? `Used ${when(a.lastUsed)}` : "Not used yet",
-    end: act2("Revoke", () => ask1(`Revoke ${a.name}?`, "Its key stops working on every device.", "Revoke", () => ask({ do: "revokeApp", id: a.id }))) }));
+  const keys = s.keys.map((k) => rowOf({ icon: "key", title: k.name, meta: `${k.providerName} · …${k.last4}`,
+    action: "Remove", onaction: () => ask1(`Remove ${k.name}?`, "Chats that use it wait until another model is picked.", "Remove", () => ask({ do: "removeKey", id: k.id })) }));
+  const programs = s.apps.map((a) => rowOf({ icon: "code", title: a.name, meta: a.lastUsed ? `Used ${when(a.lastUsed)}` : "Not used yet",
+    action: "Revoke", onaction: () => ask1(`Revoke ${a.name}?`, "Its key stops working on every device.", "Revoke", () => ask({ do: "revokeApp", id: a.id })) }));
   return [
     section("AI", el("c-row", { icon: "power", title: "Use AI", end: toggle("Use AI", s.settings.on, (on) => act(setOn(on))) })),
     s.local.offered ? section("Models on this device", ...localModels().map(modelRow)) : null,
-    section("Provider keys", ...keys, el("c-row", { icon: "plus", title: "Add a key", end: act2("Add", addKey) })),
+    section("Provider keys", ...keys, rowOf({ icon: "plus", title: "Add a key", action: "Add", onaction: addKey })),
     s.endpoint.offered ? section("Programs on this computer",
       el("c-row", { icon: "laptop", title: "Let programs use AI", meta: s.endpoint.port ? `http://127.0.0.1:${s.endpoint.port}/v1` : "Off",
         end: toggle("Let programs use AI", Boolean(s.endpoint.port), (on) => act(ask({ do: "endpoint", on }))) }),
       ...programs,
-      el("c-row", { icon: "plus", title: "Add a program", end: act2("Add", addProgram, { disabled: !s.keys.length && !localModels().some((m) => m.ready) }) })) : null,
+      s.keys.length || localModels().some((m) => m.ready) ? rowOf({ icon: "plus", title: "Add a program", action: "Add", onaction: addProgram }) : null) : null,
   ].filter(Boolean);
 }
 

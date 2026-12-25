@@ -24,7 +24,7 @@
 .home-page .tile.sites { background: var(--picked); color: var(--navy); }
 .home-page .tile.movies { background: #2E6F8E; }
 .home-page .tile.projects { background: #6F7A2E; }
-.home-page .tile.ai { background: #1F9D8A; }
+.home-page .tile.ai { background: #1F9D8A; } /* the app's own, as each tile's */
 .home-page .tile.music { background: #8C4A6E; }
 .home-page .tile.pages { background: #56616F; }
 .home-page .tile.passwords { background: #5B3E96; }
