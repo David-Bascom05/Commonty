@@ -275,10 +275,14 @@ function popup(button, panel) {
   return wrap;
 }
 
-function problem(e, root) {
+// what did not load, in place of the page alone: the row at the top, and in a
+// repository its name and tabs (`at` its main part), still lead away
+function problem(e, at) {
   const { text } = failure(e);
-  root.replaceChildren(el("div", { className: "git-page narrow" }, el("div", { className: "card notfound" },
-    icon("warn", 34), el("b", { text: /not found|no such|404/i.test(text) ? "Not found" : "This did not load" }), says(el("span"), e))));
+  const card = el("div", { className: "card notfound" },
+    icon("warn", 34), el("b", { text: /not found|no such|404/i.test(text) ? "Not found" : "This did not load" }), says(el("span"), e));
+  if (at.localName === "main") at.replaceChildren(card);
+  else at.replaceChildren(...at.querySelectorAll(":scope > .git-row"), el("div", { className: "git-page narrow" }, card));
 }
 
 // ---- the screens
@@ -1136,7 +1140,7 @@ function commit(p, host, root) {
         checks,
         ...d.files.map((f) => el("c-diff", { file: f })),
         ...(d.truncated ? [el("c-notice", { text: "More files changed than are shown here." })] : []));
-    }).catch((e) => problem(e, root));
+    }).catch((e) => problem(e, main));
   });
 }
 
@@ -1247,7 +1251,7 @@ function tags(p, host, root) {
         el("span", { className: "when", text: ago(t.commit?.committer?.time) }),
         el("span", { className: "end" }, !host.web ? null : ["zip", "tar.gz"].map((k) => el("a", { href: at(t.name, k), download: "", rel: "nofollow", text: k })))))
         : [nothing("No tags yet")]));
-    }).catch((e) => problem(e, root));
+    }).catch((e) => problem(e, main));
   });
 }
 
@@ -1931,7 +1935,7 @@ function thread(p, host, root) {
     const load = () => host.data.issue(p.owner, p.repo, p.number).then((t) => {
       if ((t.kind === "pull") !== pull) { (host.redirect ?? host.go)((t.kind === "pull" ? to.pull : to.issue)(p.owner, p.repo, p.number)); return; }
       draw(t);
-    }).catch((e) => problem(e, root));
+    }).catch((e) => problem(e, main));
     const act = async (what, done) => {
       try { await what(); if (done) host.toast(done); await load(); }
       catch (e) { host.fail(e); }

@@ -1,5 +1,6 @@
 // The apps the crawl walks (crawl.js), each with made-up data
 import { render, to, up, parse } from "./screens/git/git.js";
+import { siteHost } from "./site/public.js";
 
 const id = "a".repeat(40);
 const who = { name: "ann" };
@@ -18,7 +19,7 @@ const ANSWERS = {
   activity: { days: [[20000, 1]], contributors: [{ name: "ann", commits: 1 }] }, accountActivity: { repos: [{ name: "garden", days: [[20000, 1]] }], elsewhere: 0 },
   actions: [], secrets: [], environments: [], environmentWaiting: [], jobTokens: [], workflows: { workflows: [] }, onFailure: {},
   notifications: { unread: 1, items: [{ owner: "ann", repo: "garden", number: 1, what: "commented", by: "bo", title: "Dry beds", time: 1, why: "yours" }] },
-  watch: { level: "all" }, keys: { address: "http://127.0.0.1:1/ann/", repos: ["garden"], keys: [] },
+  blame: { runs: [] }, contributors: { total: 1, contributors: [{ name: "ann", commits: 1, last: 1 }] }, watch: { level: "all" }, keys: { address: "http://127.0.0.1:1/ann/", repos: ["garden"], keys: [] },
   searchRepos: { hits: [repo], total: 1 }, searchCode: { hits: [], total: 0 },
 };
 const data = new Proxy({}, {
@@ -63,4 +64,14 @@ const phone = {
   pages: git.pages.filter((h) => !["settings", "new", "newPull", "keys"].includes(parse(h).view)),
 };
 
-export const APPS = [git, theirs, phone];
+// git.commonty.org, where nobody is signed in
+const APP_ONLY = ["new", "notifications", "keys", "settings", "activity", "images"];
+const site = {
+  ...git, name: "git.commonty.org",
+  render: (href) => render(href, siteHost({ ...host, web: true, me: () => "" })),
+  // its list of repositories is the search with no words
+  up: (href) => (href === to.search("") ? null : ["search", "profile"].includes(parse(href).view) ? to.search("") : up(href)),
+  pages: [...git.pages.filter((h) => !APP_ONLY.includes(parse(h).view) && !parse(h).files), to.contributors("ann", "garden"), to.blame("ann", "garden", "", "README.md")],
+};
+
+export const APPS = [git, theirs, phone, site];
