@@ -1458,6 +1458,14 @@ fn desktop() -> Vec<Step> {
         s("MusicKeys", "window.__key = (k, t) => (t ?? document.body).dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true })); const big = () => document.querySelector('.mu-ctl.big').ariaLabel, k = window.__key, r = window.__keys = [big()]; k(' '); r.push(big()); k(' '); r.push(big()); const find = document.querySelector('c-header input'); k(' ', find); r.push(big()); k('MediaPlay'); r.push(big()); k('MediaPlay'); r.push(big()); k('ArrowRight'); k('ArrowRight'); k('ArrowLeft'); r.push(document.querySelector('.mu-prog span').textContent); const rows = document.querySelectorAll('.mu-table tbody tr'); rows[0].focus(); k('ArrowDown', rows[0]); r.push(document.activeElement === rows[1])",
           "=window.__keys.join() === 'Pause,Play,Pause,Pause,Play,Pause,0:46,true' && document.querySelector('.mu-prog span').textContent === '0:46'"),
         s("MusicKeyNext", "window.__was = document.querySelector('.mu-now b').textContent; window.__key('MediaTrackNext')", "=document.querySelector('.mu-now b').textContent !== window.__was && document.querySelector('.mu-prog span').textContent === '0:41'"),
+        // the whole width is used, at 1280 as at 2560
+        s("MusicWideHome", "window.__wide = {}; window.__measure = () => { const main = document.querySelector('.mu-main'); new ResizeObserver(() => requestAnimationFrame(() => { if (!main.isConnected) return; \
+             const row = main.querySelector('.mu-cards'), c = [...row.querySelectorAll('.mu-card')], w = c[0].getBoundingClientRect().width, art = c[0].querySelector('.mu-art').getBoundingClientRect(), go = c[0].querySelector('.mu-go').getBoundingClientRect(), s = getComputedStyle(row); \
+             const fit = (row.clientWidth - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight) + 8) / (w + 8), h = main.querySelector('h1, h2'), text = h.getBoundingClientRect().left + parseFloat(getComputedStyle(h).paddingLeft); \
+             window.__wide[main.querySelector('.mu-home') ? 'home' : 'row'] ??= {}; window.__wide[main.querySelector('.mu-home') ? 'home' : 'row'][innerWidth] = { fit: innerWidth > 720 ? Math.abs(fit - Math.round(fit)) < .02 : true, n: Math.round(fit), w: Math.round(w), full: innerWidth - main.getBoundingClientRect().right <= 8, go: go.bottom <= art.bottom && go.right <= art.right, line: Math.abs(art.left - text) < 1 || innerWidth <= 720 }; })).observe(main); }; import('./app.js').then((m) => m.go('music', { view: { kind: 'home' } })); setTimeout(window.__measure, 400)", "=document.querySelectorAll('.mu-shelf').length > 4 && window.__wide.home"),
+        s("MusicWideRow", "import('./app.js').then((m) => m.go('music', { view: { kind: 'row', source: 'made', key: 'popular', title: 'Popular' } })); setTimeout(window.__measure, 400)", "=document.querySelectorAll('.mu-podcast .mu-card').length > 5 && window.__wide.row"),
+        s("MusicWideRecord", "import('./app.js').then((m) => m.go('music', { view: { kind: 'record', source: 'made', id: 'r3' } }))", "=document.querySelectorAll('.mu-table tbody tr').length > 1"),
+        s("MusicWideMeasured", "import('./app.js').then((m) => m.go('home'))", "=(window.__note = JSON.stringify(window.__wide)) && ['home', 'row'].every((k) => [1280, 1440, 1600, 1920, 2560].every((w) => window.__wide[k][w]) && Object.values(window.__wide[k]).every((x) => x.w >= 130 && x.fit && x.full && x.go && x.line))"),
         s("MusicLeft", "import('./app.js').then((m) => m.go('home'))", "=document.querySelector('.home-page')"),
         // Movies (movies.md, Instant): the library drawn from this device,
         // a show opened in the ribbon, Play on its next episode, a seek
@@ -2523,6 +2531,9 @@ const SIZES: [(u32, u32); 6] = [(1440, 900), (1024, 768), (800, 600), (640, 480)
 // field ran past its popup's side at widths between the ones above
 #[cfg(not(target_os = "android"))]
 const POPUP_SIZES: [(u32, u32); 3] = [(1600, 900), (900, 700), (411, 823)];
+// and three for Music's pages, which fill a big screen
+#[cfg(not(target_os = "android"))]
+const WIDE_SIZES: [(u32, u32); 3] = [(1600, 900), (1920, 1080), (2560, 1440)];
 #[cfg(not(target_os = "android"))]
 fn projects_popup(st: &Step) -> bool {
     st.name.starts_with("Projects") && (st.expect.contains("=__w.popped(") || st.expect.contains(".c-veil .c-popup"))
@@ -2683,7 +2694,7 @@ pub fn run(app: tauri::AppHandle) {
                 eprintln!("walk: {} ({} s)", st.name, began.elapsed().as_secs());
                 shot(st.name);
                 #[cfg(not(target_os = "android"))]
-                let more: &[(u32, u32)] = if projects_popup(&st) { &POPUP_SIZES } else { &[] };
+                let more: &[(u32, u32)] = if projects_popup(&st) { &POPUP_SIZES } else if matches!(st.name, "MusicWideHome" | "MusicWideRow" | "MusicWideRecord") { &WIDE_SIZES } else { &[] };
                 #[cfg(target_os = "android")]
                 let more: &[(u32, u32)] = &[];
                 for &(sw, sh) in sizes.iter().chain(more) {

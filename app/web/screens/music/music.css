@@ -62,19 +62,28 @@
 .mu-shelfhead h2, .mu-h2 { font-size: 22px; font-weight: 800; letter-spacing: -.01em; }
 .mu-link { border: 0; background: none; color: var(--mu-muted); font: 700 13px var(--sans); cursor: pointer; }
 .mu-link:hover { text-decoration: underline; color: var(--mu-ink); }
-.mu-cards { display: flex; gap: 8px; overflow-x: auto; padding: 8px 0 4px; scrollbar-width: none; }
+/* a whole number of cards shares the width, so a row ends where the page does; they grow with the window */
+.mu-cards { --n: 3; display: flex; gap: 8px; overflow-x: auto; padding: 8px 0 4px; scrollbar-width: none; }
 .mu-cards::-webkit-scrollbar { display: none; }
-.mu-card { flex: 0 0 192px; display: grid; gap: 4px; padding: 12px; border: 0; border-radius: 8px; background: transparent; color: var(--mu-ink); text-align: left; cursor: pointer; font: inherit; }
+.mu-card { flex: 0 0 calc((100% - (var(--n) - 1) * 8px) / var(--n)); min-width: 0; box-sizing: border-box; display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 4px; padding: 12px; border: 0; border-radius: 8px; background: transparent; color: var(--mu-ink); text-align: left; cursor: pointer; font: inherit; }
 .mu-card:hover { background: var(--mu-lift); }
-.mu-card .mu-art { width: 168px; height: 168px; border-radius: 6px; margin-bottom: 8px; box-shadow: 0 8px 24px rgba(0, 0, 0, .4); }
+.mu-card .mu-art { width: 100%; height: auto; aspect-ratio: 1; border-radius: 6px; margin-bottom: 8px; box-shadow: 0 8px 24px rgba(0, 0, 0, .4); }
 .mu-card .mu-art.round { border-radius: 50%; }
 .mu-card .mu-art b { font-size: 22px; padding: 12px; }
-.mu-card.plays { position: relative; padding: 0; }
-.mu-open { display: grid; gap: 4px; padding: 12px; border: 0; border-radius: 8px; background: none; color: inherit; text-align: left; cursor: pointer; font: inherit; min-width: 0; }
-.mu-go { position: absolute; top: 128px; right: 20px; width: 44px; height: 44px; border: 0; border-radius: 22px; display: grid; place-items: center; background: var(--mu-amber); color: var(--mu-dark); box-shadow: 0 6px 16px rgba(0, 0, 0, .4); cursor: pointer; }
+.mu-card.plays { padding: 0; }
+.mu-open { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; padding: 12px; border: 0; border-radius: 8px; background: none; color: inherit; text-align: left; cursor: pointer; font: inherit; min-width: 0; }
+/* in the cover's own place; a margin in parts of a whole is of the width, so it stands at the cover's foot whatever its size.
+   sticky with no edge to stick to: a layer over the cover, and in the row that scrolls, not a pop-up over the page */
+.mu-card.plays > * { grid-area: 1 / 1; }
+.mu-go { position: sticky; place-self: start end; margin: calc(100% - 64px) 20px 0 0; z-index: 1; width: 44px; height: 44px; border: 0; border-radius: 22px; display: grid; place-items: center; background: var(--mu-amber); color: var(--mu-dark); box-shadow: 0 6px 16px rgba(0, 0, 0, .4); cursor: pointer; }
 .mu-go:hover { filter: brightness(1.08); }
 @media (hover: hover) { .mu-go { opacity: 0; transition: opacity .12s; } .mu-card:hover .mu-go, .mu-card:focus-within .mu-go { opacity: 1; } }
 .mu-page button:focus-visible, .mu-table tr:focus-visible { outline: 2px solid var(--mu-amber); outline-offset: -2px; }
+@media (min-width: 944px) { .mu-cards { --n: 4; } }
+@media (min-width: 1184px) { .mu-cards { --n: 5; } }
+@media (min-width: 1484px) { .mu-cards { --n: 6; } }
+@media (min-width: 1824px) { .mu-cards { --n: 7; } }
+@media (min-width: 2224px) { .mu-cards { --n: 8; } .mu-quick { grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); } }
 .mu-ways { display: inline-flex; margin-left: 8px; }
 .mu-ways .on .icon { transform: scaleX(-1); }
 .mu-coming { padding: 48px 20px 0; display: grid; gap: 56px; }
@@ -202,8 +211,6 @@
   .mu-ways { display: none; }
   .mu-bar.open ~ .mu-panel-over { left: 8px; right: 8px; bottom: 8px; width: auto; max-height: 70%; }
   .mu-card { flex-basis: 164px; }
-  .mu-card .mu-art { width: 140px; height: 140px; }
-  .mu-go { top: 100px; }
   .mu-table th, .mu-table td { padding-left: 8px; padding-right: 8px; }
   .mu-hero { flex-direction: column; align-items: flex-start; }
 }
@@ -228,7 +235,7 @@
 .mu-line b, .mu-line small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mu-how { font-size: 13px; color: var(--mu-amber); white-space: nowrap; }
 .mu-line.none .mu-how { color: var(--mu-muted); }
-.mu-podcast .mu-cards { flex-wrap: wrap; overflow: visible; }
+.mu-podcast .mu-cards { flex-wrap: wrap; overflow: visible; padding: 8px 16px 4px; }
 .mu-podcast > .mu-name { margin: 12px 28px 0; max-width: 420px; display: block; box-sizing: border-box; width: calc(100% - 56px); }
 
 /* a row's number is a play button under the pointer or focus, a pause button on the song that sounds */

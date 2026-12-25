@@ -785,6 +785,10 @@ its licence and where it is from. A press shows in the bar at once, and the
 newest press is the one that plays. Not yet:
 Music's own settings.
 
+The page takes the window's whole width: a whole number of covers shares each
+row (three to eight, by the width of the page beside the sidebar), and they
+grow with it. A phone's row stays cut at its side, which says that it goes on.
+
 The page changes only where something changed (`fill` in music.js): a sync
 that ends, a song added or taken out, the next song and a dialog leave every
 other row, cover and scroll place as they are. What the app answers never
