@@ -14,7 +14,7 @@ If the server is asleep, click **Join** to wake it.
 
 ## Invite a member
 
-On the server's page, under **Who can join**, pick the member and click **Invite**.
+On the server's page, under **Who can join**, type their exact username and click **Invite**.
 
 ## Invite a friend
 

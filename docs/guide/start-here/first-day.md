@@ -11,7 +11,7 @@ After this you know where everything is, and losing one device will not lock you
 
 1. Home shows your apps. Click one to open it. The search box looks through your mail and files.
 2. Drag an app to move it. From the keyboard, press Alt with the left or right arrow.
-3. The menu at the top right has **Settings**, **Docs** and **Lock**.
+3. The menu at the top right has **Settings**, **Docs** and **Lock**. After something has gone wrong it also has **Recent errors**.
 4. To hide apps you do not use, open **Settings**, then **Apps**.
 
 ## Do these two things
