@@ -541,13 +541,16 @@ function play(t, v, resume, convert = false, burn = null, before = null) {
   // drawn, not only asked for: two frames of the page on (a hidden window
   // draws none, and one that stopped drawing holds no jump back for long)
   const drawn = () => new Promise((ok) => { if (document.hidden) { ok(); return; } const late = setTimeout(ok, 500); requestAnimationFrame(() => requestAnimationFrame(() => { clearTimeout(late); ok(); })); });
-  const holdPicture = async () => {
-    holding++;
-    if (!heldPicture.hidden || video.readyState < 2 || !video.videoWidth) return;
+  const copyPicture = () => {
     const scale = Math.min(1, (overlay.clientWidth * devicePixelRatio) / video.videoWidth, (overlay.clientHeight * devicePixelRatio) / video.videoHeight);
     heldPicture.width = Math.max(1, Math.round(video.videoWidth * scale));
     heldPicture.height = Math.max(1, Math.round(video.videoHeight * scale));
     heldPicture.getContext("2d").drawImage(video, 0, 0, heldPicture.width, heldPicture.height);
+  };
+  const holdPicture = async () => {
+    holding++;
+    if (!heldPicture.hidden || video.readyState < 2 || !video.videoWidth) return;
+    copyPicture();
     heldPicture.hidden = false;
     await drawn();
   };
@@ -558,18 +561,20 @@ function play(t, v, resume, convert = false, burn = null, before = null) {
     // One of this place: of two jumps on each other's heels the window can
     // still tell of the first one's picture after the second has landed. And
     // the one after it too, as the window tells of a picture before it is on
-    // the screen (paused, none follows: a moment later). None told of in ten
-    // seconds: what the window shows is shown
+    // the screen. Paused, none follows, and now and then the window showed
+    // black until it played on: the new picture is copied over the old one, and
+    // stands until then. None told of in ten seconds of playing: what the
+    // window shows is shown
     let one = false;
     const told = (_, frame) => {
       if (mine !== holding) return;
       if (one) { go(); return; }
       one = Math.abs(frame.mediaTime - video.currentTime) <= 1;
-      if (one) setTimeout(() => { if (mine === holding && video.paused) go(); }, 200);
+      if (one && video.paused && !heldPicture.hidden) copyPicture();
       video.requestVideoFrameCallback(told);
     };
     video.requestVideoFrameCallback(told);
-    setTimeout(() => { if (mine === holding) go(); }, 10_000);
+    setTimeout(() => { if (mine === holding && !video.paused) go(); }, 10_000);
   };
   video.addEventListener("seeked", () => {
     trace("seeked", video.currentTime.toFixed(1), `r${video.readyState}`, nextSeek ?? "");
