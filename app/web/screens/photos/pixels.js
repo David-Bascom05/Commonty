@@ -1,5 +1,6 @@
 // The original's pixels as the eyedropper reads them (dropper.js): squares of
-// them from the device, each asked for once.
+// them from the device, in the colours the photo is adjusted to, each asked
+// for once.
 "use strict";
 
 const SQUARE = 64; // the device's (photos-render, Deep::pixels)
@@ -7,6 +8,11 @@ const MOST = 64; // squares held
 
 export const hex = (c) => `#${[c.r, c.g, c.b].map((n) => n.toString(16).padStart(2, "0")).join("")}`.toUpperCase();
 
+// the pixels of the photo being edited, as it is seen now
+export function seenPixels(ed, invoke) {
+  const { brightness, contrast, warmth, saturation } = ed.recipe;
+  return pixelsOf((x, y) => invoke("photos", { action: { do: "pixels", id: ed.id, x, y, look: { brightness, contrast, warmth, saturation } } }));
+}
 // squares of one photo's pixels, asked for once each
 export function pixelsOf(ask) {
   const held = new Map();

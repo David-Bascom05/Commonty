@@ -85,6 +85,10 @@ fn photos_answer_only_unlocked_and_hidden_ones_ask_again() {
     for (x, y) in [(serde_json::json!(5), 0), (serde_json::json!(-1), 0), (serde_json::json!("a"), 0)] {
         assert!(ask(serde_json::json!({ "do": "pixels", "id": id, "x": x, "y": y })).is_err());
     }
+    // in the colours it is adjusted to
+    let bright = ask(serde_json::json!({ "do": "pixels", "id": id, "x": 4, "y": 3, "look": { "brightness": 0.5 } })).unwrap();
+    assert!(bright["w"] == 64 && bright["rgb"] != px["rgb"]);
+    assert!(ask(serde_json::json!({ "do": "pixels", "id": id, "x": 0, "y": 0, "look": { "brightness": 9 } })).is_err());
     // another photo's leaving does not let this one go; its own does
     ask(serde_json::json!({ "do": "deepDone", "id": secret })).unwrap();
     assert!(pic("d/0/0-0", &id).is_ok());

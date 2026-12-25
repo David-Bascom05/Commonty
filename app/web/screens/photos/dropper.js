@@ -1,13 +1,13 @@
-// The eyedropper (docs/design/photos.md, Editing): the colour of the
-// original's own pixel under the pointer, before any adjustment or mark. The
-// device answers with squares of pixels as they are in the file; a glass
-// beside the pointer shows them, the one that would be taken in its middle.
+// The eyedropper (docs/design/photos.md, Editing): the colour seen at the
+// original's own pixel under the pointer, the adjustments in it. The device
+// answers with squares of pixels at the photo's full size; a glass beside the
+// pointer shows them, the one that would be taken in its middle.
 "use strict";
 
 import { el } from "../../kit/dom.js";
 import { invoke } from "../../app.js";
 import { pixelAt } from "./frame.js";
-import { hex, pixelsOf, turnedBy } from "./pixels.js";
+import { hex, seenPixels, turnedBy } from "./pixels.js";
 
 const SEEN = 11, CELL = 12; // the glass: pixels across, and each one's size
 
@@ -18,7 +18,7 @@ export function dropper(ed, done) {
   const lens = el("div", { className: "ph-lens", hidden: true }, glass, name);
   ed.stage.append(lens);
   ed.stage.classList.add("picking");
-  const pixels = pixelsOf((x, y) => invoke("photos", { action: { do: "pixels", id: ed.id, x, y } }));
+  const pixels = seenPixels(ed, invoke);
   let size = null, last = null, over = false;
   const stop = (c) => {
     if (over) return;

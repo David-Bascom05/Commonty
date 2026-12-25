@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { plain } from "./steps.js";
 import { left, fromSource, pixelAt, placeIn } from "./frame.js";
-import { hex, pixelsOf, turnedBy } from "./pixels.js";
+import { hex, pixelsOf, seenPixels, turnedBy } from "./pixels.js";
 
 // a made-up photo whose every pixel has a colour of its own, answered in the
 // device's squares
@@ -37,6 +37,13 @@ test("the eyedropper takes exactly the clicked pixel: zoomed, moved, turned, fli
   }
   assert.ok(asked <= 6, `each square is asked for once: ${asked}`);
   assert.equal(hex({ r: 5, g: 171, b: 0 }), "#05AB00");
+});
+
+test("the device is asked for the colours as the photo is adjusted now", async () => {
+  const said = [];
+  const recipe = { ...plain(), brightness: 0.4, warmth: -0.1, turns: 1 };
+  await seenPixels({ id: "a", recipe }, async (_, { action }) => { said.push(action); return device(action.x, action.y); }).get(70, 5);
+  assert.deepEqual(said, [{ do: "pixels", id: "a", x: 1, y: 0, look: { brightness: 0.4, contrast: 0, warmth: -0.1, saturation: 0 } }]);
 });
 
 test("the glass is turned as the photo is", () => {
