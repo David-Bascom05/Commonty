@@ -1,0 +1,8 @@
+{
+  "manifest_version": 3,
+  "name": "Commonty native messaging proof",
+  "version": "0.0.1",
+  "description": "A test, not the product",
+  "permissions": ["nativeMessaging"],
+  "background": { "service_worker": "worker.js" }
+}

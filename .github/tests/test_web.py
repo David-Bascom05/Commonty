@@ -28,6 +28,9 @@ class Web(unittest.TestCase):
     def test_musics_late_answers(self):
         self.run_node("tests/web/music.test.mjs")
 
+    def test_the_extensions_finder_of_login_fields(self):
+        self.run_node("tests/extension/find.test.mjs")
+
 
 if __name__ == "__main__":
     unittest.main()
