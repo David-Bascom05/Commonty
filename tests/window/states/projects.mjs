@@ -178,11 +178,48 @@ async function symbols(p, width) {
     document.querySelector(".c-popup-x").click();
     return found; })()`);
 }
+// Picked issues: their properties in the panel an opened issue has, each once,
+// with what they agree on or that it is mixed; one change goes to all of them
+// and one Undo takes it back. No bar at the bottom
+async function picked(p, width) {
+  return p.run(`(async () => {
+    const m = await import("./app.js"), found = [], wait = (ms) => new Promise((r) => setTimeout(r, ms)), all = (q, e = document) => [...e.querySelectorAll(q)];
+    const key = (k, to = document) => to.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true }));
+    const no = (what, ok) => { if (!ok) found.push("picked: " + what); };
+    m.go("projects", { place: { kind: "list", team: "T", scope: "" } }); await wait(200);
+    const row = (id) => document.querySelector('.pj-list:not(.away) .pj-row[data-id="' + id + '"]'), panel = () => document.querySelector(".pj-picked");
+    const say = (name) => all('.pj-picked button[data-prop="' + name + '"]').map((b) => b.ariaLabel).join(" and ");
+    const top = row("i3").getBoundingClientRect().top;
+    row("i1").querySelector(".pj-pick-box").click(); await wait(30);
+    no("one is " + say("Priority"), say("Priority") === "Priority: High" && panel().querySelector("strong").textContent === "1 issue");
+    if (Math.abs(row("i3").getBoundingClientRect().top - top) > 1) found.push("picked: the next row moves " + (row("i3").getBoundingClientRect().top - top) + " px under the pointer");
+    row("i3").querySelector(".pj-pick-box").click(); await wait(30);
+    no("they agree: " + say("Status"), say("Status") === "Status: Todo");
+    no("they agree: " + say("Project"), say("Project") === "Project: Move");
+    no("mixed: " + say("Priority"), say("Priority") === "Priority: mixed: High, none" && document.querySelector('.pj-picked [data-prop="Priority"] .w').textContent === "Mixed" && all('.pj-picked [data-prop="Priority"] .pj-prio').length === 2);
+    no("some labels: " + say("Labels"), say("Labels") === "Labels: home (some)" && document.querySelector(".pj-picked .pj-label.some"));
+    const r = panel().getBoundingClientRect(), list = document.querySelector(".pj-list:not(.away)").getBoundingClientRect();
+    if (${width} > 1000) no("the panel lies over the list or not at the right", r.left >= list.right - 1 && r.right === innerWidth && r.top < 80);
+    else no("the sheet is not at the bottom, or covers the list", r.bottom === innerHeight && r.width === innerWidth && r.top > innerHeight / 2);
+    window.__sent.length = 0;
+    document.querySelector('.pj-picked [data-prop="Priority"]').click(); await wait(60);
+    no("a value is ticked that not all have", !document.querySelector(".c-picker .i-check"));
+    key("4", document.querySelector(".c-picker input")); await wait(150);
+    const sets = window.__sent.filter((a) => a.do === "set");
+    no("sends " + JSON.stringify(sets), sets.length === 1 && sets[0].ids.join() === "i1,i3" && sets[0].value === 4);
+    const said = all(".c-toast").filter((t) => t.textContent.includes("2 issues changed"));
+    no("the change has no Undo", said.length === 1);
+    [...(said[0]?.querySelectorAll("button") ?? [])].find((b) => b.textContent === "Undo")?.click(); await wait(100);
+    no("Undo is not one undo", window.__sent.filter((a) => a.do === "undo").length === 1);
+    key("Escape"); await wait(30);
+    no("Esc keeps the panel", !panel() && !document.querySelector(".pj-row.picked") && !document.querySelector(".pj-page.picking"));
+    return found; })()`);
+}
 await look({
   app: APP,
   views,
   also: async (p, mode, width) => {
-    if (mode === "full") return [...await board(p, mode), ...await symbols(p, width)];
+    if (mode === "full") return [...await board(p, mode), ...await symbols(p, width), ...await picked(p, width)];
     if (mode === "waiting") return board(p, mode);
     if (mode === "empty") return bare(p);
     const wait = "new Promise((r) => setTimeout(r, 200))", read = () => p.run("document.querySelector('.pj-main').innerText"), found = [];

@@ -80,10 +80,12 @@ export const itemsOf = (p, m, r) => digits(p.items(m, r));
 
 // The symbol of one property. `words`: "set" says a value beside the mark,
 // "always" the property's name where there is none, "" nothing. `still`: shown,
-// not pressed. Its name and its tooltip say both, whatever is seen
-export function symbol(name, m, value, { p = SYMBOLS[name], words = "set", still = false, onclick, cls = "" } = {}) {
+// not pressed. `of`: what several issues have ({ value }, or { values } where
+// they differ, or labels some have). Its name and its tooltip say all of it,
+// whatever is seen
+export function symbol(name, m, value, { p = SYMBOLS[name], words = "set", still = false, of = null, onclick, cls = "" } = {}) {
   const b = still ? el("span", { role: "img" }) : el("button", { type: "button", ariaHasPopup: "dialog", tabIndex: onclick ? 0 : -1, onclick }); // hundreds in a list, heard by it: a part of the kit each would be slow
-  dress(b, name, m, value, { p, words });
+  if (of?.values || of?.some?.length) dressMixed(b, name, m, of, p); else dress(b, name, m, of ? of.value : value, { p, words });
   if (cls) b.className += ` ${cls}`;
   return b;
 }
@@ -98,6 +100,24 @@ export function dress(b, name, m, value, { p = SYMBOLS[name], words = "set" } = 
   b.title = `${name}: ${word || "none"}${p.hot && b.matches("button") ? ` (${p.hot})` : ""}`;
   if (name === "Labels" && word) b.replaceChildren(...labelMarks(m, value, words));
   else b.replaceChildren(p.mark(m, value), ...(words && word ? [el("span", { className: "w", text: word })] : words === "always" ? [el("span", { className: "w", text: name })] : []));
+}
+
+// up to three that look different: a day's is a calendar, whichever day
+const marksOf = (all) => all.filter((x, i) => all.findIndex((y) => y.outerHTML === x.outerHTML) === i).slice(0, 3);
+
+// Issues that differ: up to three of the values' marks over each other and
+// "Mixed"; of labels, those only some have are dashed
+function dressMixed(b, name, m, { value, values, some }, p) {
+  const say = (v) => p.word(m, v) || "none";
+  const title = some ? [...value.map((l) => say([l])), ...some.map((l) => `${say([l])} (some)`)].join(", ") : `mixed: ${values.map(say).join(", ")}`;
+  b.className = "pj-sym mixed";
+  b.dataset.prop = name;
+  b.ariaLabel = `${name}: ${title}`;
+  b.title = `${name}: ${title}${p.hot ? ` (${p.hot})` : ""}`;
+  if (!some) { b.replaceChildren(el("span", { className: "pj-marks" }, ...marksOf(values.map((v) => p.mark(m, v)))), el("span", { className: "w", text: "Mixed" })); return; }
+  const part = labelMarks(m, some, "always");
+  for (const x of part) x.classList.add("some");
+  b.replaceChildren(...labelMarks(m, value, "always"), ...part);
 }
 
 // two labels by name; of more, their dots and how many

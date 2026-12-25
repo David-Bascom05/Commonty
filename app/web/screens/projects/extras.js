@@ -99,6 +99,18 @@ export function issueProps(v, prop, ids) {
   return out;
 }
 
+// the team's own fields of several picked issues: what they agree on, or mixed
+export function customProps(m, rows, prop) {
+  return (m.fields ?? []).map((f) => {
+    const all = new Map(rows.map((r) => [JSON.stringify(r.custom?.[f.id] ?? null), r.custom?.[f.id] ?? null]));
+    const mixed = all.size > 1, now = mixed ? undefined : [...all.values()][0];
+    const line = prop(f.name, mixed ? "Mixed" : customWords(f, now, m) || el("span", { className: "plain", text: "None" }),
+      () => customPick(f, { team: m.id, custom: { [f.id]: now } }, rows.map((r) => r.id)));
+    if (mixed) { line.classList.add("mixed"); line.querySelector(".v").title = `${f.name}: mixed: ${[...all.values()].map((v) => customWords(f, v, m) || "none").join(", ")}`; }
+    return line;
+  });
+}
+
 // loops, too-early starts and cross-team lateness, above the description
 export function issueNotes(v) {
   const e = v.extras;

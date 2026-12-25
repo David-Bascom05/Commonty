@@ -334,6 +334,11 @@ links         Git links, page links, attachments (Integrations)
   issue's page. In a row and on a card, what is not set is left out, but for
   priority, status and assignee; what the group or the page says already is
   not said again.
+- Picked issues have the panel an opened issue has: each property once, with
+  the value they agree on, or the different ones' marks and "Mixed"; a label
+  only some have is dashed. A change there goes to all of them, and one Undo
+  takes it back. Of issues of several teams, only what teams have in common is
+  there. Under 1000 px of width the panel is a sheet at the bottom.
 - New issue is a title, a text and one row of these symbols. What was typed
   and not made is kept until it is made, discarded or the app is locked, one
   for new issues and one under each parent.

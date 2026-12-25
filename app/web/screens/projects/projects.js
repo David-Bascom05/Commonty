@@ -53,7 +53,7 @@ const shapes = new Map();
 export function forgetSession() {
   home = null; broken = null; metas.clear(); lists.clear(); issues.clear(); roadmapAns = null; projectAns.clear(); cycleAns.clear();
   place = { kind: "mine" }; root = null; selected = new Set(); cursor = 0; anchor = null; shownRows = []; pendingG = 0;
-  views.clear(); held = null; seenAt.clear(); drafts.clear(); unmade.clear(); drawnAt = ""; dragged = [];
+  views.clear(); held = null; seenAt.clear(); drafts.clear(); unmade.clear(); saidMany = null; drawnAt = ""; dragged = [];
   inbox.forget(); links.forget(); ex.forget(); forgetCalendar(); settings.forget();
 }
 
@@ -197,6 +197,7 @@ function draw() {
   if (!drawnAt.startsWith(page)) seenAt.clear();
   const were = scrolled(at).map((q) => seenAt.get(at)?.find((s) => s[0] === q) ?? [q, 0, 0]);
   drawnAt = at;
+  const down = root.querySelector(":scope > .pj-picked")?.scrollTop ?? 0;
   const nav = drawNav();
   const main = el("section", { className: "pj-main", ariaLabel: "Issues" });
   if (!home) main.append(el("div", { className: "pj-empty", text: "" }));
@@ -222,7 +223,7 @@ function draw() {
   }
   held = null;
   for (const [q, x, y] of were) root.querySelector(q)?.scrollTo(x, y);
-  if (selected.size) root.append(pickedBar());
+  showPicked(pickedPanel(), down);
   liftToast();
 }
 
@@ -263,32 +264,83 @@ function around(live, stay, next, spot, before = []) {
   live.append(...all.slice(at + 1));
 }
 
-// the toasts over the bar, not on it. Set on their place itself: a rule that
-// asks whether the page has a bar costs a board 60 ms at every draw
+// on a phone the toasts stand over the sheet of the picked issues, not on it.
+// Set on their place itself: a rule that asks whether the page has a sheet
+// costs a board 60 ms at every draw
+const sheet = matchMedia("(max-width: 1000px)");
 function liftToast(on = selected.size > 0) {
-  document.querySelector(".c-toasts").style.bottom = !on ? "" : innerWidth <= 720 ? "230px" : "92px"; // measured, it would lay the page out
+  const up = on && sheet.matches ? root?.querySelector(":scope > .pj-picked")?.offsetHeight : 0;
+  document.querySelector(".c-toasts").style.bottom = up ? `${up + 12}px` : "";
 }
+sheet.addEventListener("change", () => { if (root?.isConnected) liftToast(); });
 
-// What can be done to issues, one or many: the bar's, the right click's and
-// Ctrl+K's. Each a name, what it does and its key
+// What can be done to issues, one or many: the right click's and Ctrl+K's.
+// Each a name, what it does and its key
 const issueActions = (ids) => ["Status", "Priority", "Assignee", "Labels", "Estimate", "Due date", "Cycle", "Project", ...(milestonesOf(ids).length ? ["Milestone"] : [])]
-  .map((name) => [name, () => pickSymbol(name, ids), SYMBOLS[name].hot]);
+  .filter((name) => settable(ids, name)).map((name) => [name, () => pickSymbol(name, ids), SYMBOLS[name].hot]);
 
 // the milestones these issues can take: their project's, when it is one
 function milestonesOf(ids) {
-  const own = new Set(ids.map((id) => rowOf(id)?.project ?? ""));
+  const own = new Set(ids.map((id) => shownRow(id)?.project ?? ""));
   return own.size === 1 ? (meta(teamOf(ids))?.milestones ?? []).filter((x) => own.has(x.project)) : [];
 }
 
-function pickedBar() {
-  const ids = [...selected];
-  if (place.scope === "deleted") return bar(ids, [act("Restore", () => restoreIssues(ids))]);
-  return bar(ids, [...issueActions(ids).map(([label, run, key]) => act(label, run, { title: key && `${label} (${key})` })), act("Delete", () => deleteIssues(ids), { variant: "danger" })]);
+// an issue as the page shows it now
+const shownRow = (id) => listNow()?.rows?.[id] ?? rowOf(id);
+
+// statuses, labels, projects and the rest are a team's own: issues of several
+// teams have these in common
+const ANY_TEAM = ["Priority", "Assignee", "Due date"];
+const oneTeam = (ids) => new Set(ids.map((id) => shownRow(id)?.team)).size < 2;
+const settable = (ids, name) => ANY_TEAM.includes(name) || oneTeam(ids);
+
+// What these issues have for a property: { value } when they agree, else
+// { values }, each once. Of labels, `value` is what all have and `some` the rest
+function common(ids, key, many = false) {
+  const rows = ids.map(shownRow).filter(Boolean), all = rows.map((r) => r[key] ?? (many ? [] : key === "priority" ? 0 : null));
+  if (many) {
+    const each = [...new Set(all.flat())], value = each.filter((v) => all.every((a) => a.includes(v)));
+    return { value, some: each.filter((v) => !value.includes(v)) };
+  }
+  const values = [...new Set(all)];
+  return values.length > 1 ? { values } : { value: values[0] };
 }
 
-function bar(ids, acts) {
-  return el("div", { className: "pj-picked", role: "toolbar", ariaLabel: "Picked issues" }, el("strong", { text: `${ids.length} picked` }), ...acts,
+// The panel put beside the page, or gone from it. The next row to pick stays
+// under the pointer: the bar over the list keeps its height, and where it
+// needs another line the list scrolls by as much
+function showPicked(panel, down) {
+  if (root.classList.contains("picking") !== Boolean(panel)) {
+    const bar = sheet.matches ? null : root.querySelector(":scope > .pj-main .pj-bar"), was = bar?.offsetHeight;
+    if (was) root.style.setProperty("--bar-was", `${was}px`);
+    root.classList.toggle("picking", Boolean(panel));
+    if (panel) root.append(panel);
+    if (bar && bar.offsetHeight !== was) bar.closest(".pj-main").scrollTop += bar.offsetHeight - was;
+  } else if (panel) root.append(panel);
+  if (panel && down) panel.scrollTop = down;
+}
+
+// The picked issues' properties, where an opened issue has its own: each
+// once, what they agree on or that it is mixed, and changed for all of them.
+// On a phone, a sheet at the bottom
+function pickedPanel() {
+  const ids = [...selected].filter(shownRow);
+  if (!ids.length) return null;
+  const head = el("div", { className: "head" }, el("strong", { text: ids.length === 1 ? "1 issue" : `${ids.length} issues` }),
     el("c-iconbutton", { icon: "x", label: "Pick none (Esc)", size: "small", onclick: () => { selected = new Set(); draw(); } }));
+  const panel = (...inside) => el("aside", { className: "pj-picked", ariaLabel: "Picked issues" }, head, ...inside);
+  if (place.scope === "deleted") return panel(act("Restore", () => restoreIssues(ids)));
+  const m = meta(teamOf(ids));
+  if (!m) return null;
+  const line = (name) => {
+    const p = SYMBOLS[name];
+    return el("div", { className: "pj-prop sym", dataset: { name } },
+      symbol(name, m, null, { of: common(ids, p.key, p.many), words: "always", onclick: () => pickSymbol(name, ids) }));
+  };
+  return panel(...["Status", "Priority", "Assignee", "Labels", m.scale.length ? "Estimate" : null, "Cycle", "Project", milestonesOf(ids).length ? "Milestone" : null, "Due date"]
+    .filter((name) => name && settable(ids, name)).map(line),
+  ...(oneTeam(ids) ? ex.customProps(m, ids.map(shownRow), prop) : []),
+  el("div", { className: "foot" }, act("Delete", () => deleteIssues(ids), { ic: "trash", variant: "quiet", cls: "pj-delete" })));
 }
 
 // a right click on an issue: for all picked when it is one of them
@@ -613,8 +665,7 @@ function rowEl(r, depth, triage) {
   const row = el("div", { className: `pj-row${on ? " picked" : ""}${r.clash ? " clash" : ""}`, role: "row", tabIndex: -1, dataset: { id: r.id }, ariaSelected: String(on), title: `${r.key} ${r.title}`,
     onclick: (e) => {
       if (pressed(e, r.id) || e.target.closest("button, c-button")) return;
-      if (e.shiftKey || e.metaKey || e.ctrlKey) { toggle(r.id, e.shiftKey); return; }
-      openIssue(r.id);
+      if (picks(e)) toggle(r.id, e.shiftKey); else openIssue(r.id);
     } },
   el("button", { type: "button", className: "pj-pick-box", tabIndex: -1, role: "checkbox", ariaChecked: String(on), ariaLabel: `Pick ${r.key}`, onclick: (e) => toggle(r.id, e.shiftKey) }, icon("check", 12)), // one in each of hundreds of rows: as little as can be
   symbol("Priority", m, r.priority, { words: "", still, cls: "prio" }),
@@ -863,7 +914,7 @@ function buildBoard(ans, s, had, used) {
     onclick: (e) => {
       const c = e.target.closest(".pj-card");
       if (!c || pressed(e, c.dataset.id)) return;
-      if (e.shiftKey || e.metaKey || e.ctrlKey) toggle(c.dataset.id, e.shiftKey); else openIssue(c.dataset.id);
+      if (picks(e)) toggle(c.dataset.id, e.shiftKey); else openIssue(c.dataset.id);
     },
     ondragstart: (e) => {
       const c = e.target.closest?.(".pj-card");
@@ -928,6 +979,10 @@ function dropCard(e, col, s, cell) {
 }
 
 // ---- picking and the keys ----
+
+// a press that picks and does not open: with a key held, or, by touch, once
+// one is picked (the first by its menu, held down)
+const picks = (e) => e.shiftKey || e.metaKey || e.ctrlKey || (selected.size > 0 && matchMedia("(pointer: coarse)").matches);
 
 function toggle(id, range) {
   if (range && anchor) {
@@ -1117,12 +1172,23 @@ function paintNew(r) {
   draw();
 }
 
+// many changed at once: said, with the way back. Gone at the next change,
+// which would be the one its Undo takes back
+let saidMany = null;
+function sayMany(ids) {
+  unsayMany();
+  saidMany = ids.length > 1 ? toast(`${ids.length} issues changed`, "", () => undoLast()) : null;
+}
+function unsayMany() { saidMany?.then((close) => close?.()); saidMany = null; }
+
 async function setField(ids, field, value) {
   if (!ids.length) return;
+  unsayMany();
   // another project: the milestone was the last one's
   paint(ids, field === "project" ? { project: value, milestone: null } : { [field]: value });
   try {
     await ask({ do: "set", ids, field, value });
+    sayMany(ids);
   } catch (e) { fail(e); }
   refresh();
 }
@@ -1179,14 +1245,14 @@ function picker(title, options, { multi = false, current = [], none = "", onpick
 const rowOf = (id) => issues.get(id)?.issue ?? [...lists.values()].map((a) => a.rows?.[id]).find(Boolean);
 
 // Where a list for `what` opens: at its symbol in the issue's row or card, or
-// in the properties, else at the bar of the picked issues, or beside what the
-// row shows. `row`: the issue whose symbol was pressed
+// in the properties, the picked issues' before any, or beside what the row
+// shows. `row`: the issue whose symbol was pressed
 function spot(ids, what, row) {
   const seen = (e) => (e?.getClientRects().length ? e : null);
   const own = (e) => seen([...(e?.querySelectorAll(`button.pj-sym[data-prop="${what}"]`) ?? [])].find(seen));
   // a list put away has the issue too (putAway)
   const line = [...root.querySelectorAll(`[data-id="${CSS.escape(row ?? ids[0])}"]`)].find((e) => seen(e) && !e.closest(".away"));
-  return (!row && [...root.querySelectorAll(".pj-picked .pj-act")].find((b) => b.label === what))
+  return (!row && own(root.querySelector(":scope > .pj-picked")))
     || own(line) || seen(line?.querySelector(".pj-syms, .foot")) || line
     || own(root.querySelector(".pj-props")) || root.querySelector(".pj-title") || root;
 }
@@ -1198,19 +1264,25 @@ const openList = (anchor, opts) => import("../../kit/picker.js").then((m) => { i
 function pickSymbol(name, ids, row) {
   const m = meta(teamOf(ids));
   if (!ids.length || !m) return;
+  if (!settable(ids, name)) { toast(`${name} is each team's own: pick issues of one team to change it`); return; }
   if (name === "Estimate" && !m.scale.length) { toast("Estimates are off for this team"); return; }
-  const p = SYMBOLS[name], first = rowOf(ids[0]), now = first?.[p.key] ?? (p.many ? [] : null);
-  openList(() => spot(ids, name, row), { label: name, items: itemsOf(p, m, first), value: now, many: p.many, none: p.many ? "No labels" : undefined,
+  const p = SYMBOLS[name], { value: now, some } = common(ids, p.key, p.many);
+  // people who are in the teams of all of them
+  const teams = [...new Set(ids.map((id) => meta(shownRow(id)?.team)).filter(Boolean))];
+  const of = name === "Assignee" && teams.length > 1 ? { ...m, people: m.people.filter((x) => teams.every((t) => t.people.some((y) => y.account === x.account))) } : m;
+  const like = { ...shownRow(ids[0]), [p.key]: now };
+  openList(() => spot(ids, name, row), { label: name, items: itemsOf(p, of, like), value: now, some, many: p.many, none: p.many ? "No labels" : undefined,
     onpick: (v, on) => {
       if (p.many) setLabel(ids, v, on);
-      else if (v === OTHER_DAY) askDay(now, (d) => setField(ids, p.key, d));
+      else if (v === OTHER_DAY) askDay(now ?? null, (d) => setField(ids, p.key, d));
       else setField(ids, p.key, v);
     } });
 }
 
 async function setLabel(ids, label, on) {
+  unsayMany();
   paintRows(ids, (r) => { r.labels = on ? [...new Set([...(r.labels ?? []), label])] : (r.labels ?? []).filter((x) => x !== label); });
-  try { await ask({ do: "label", ids, label, on }); } catch (e) { fail(e); }
+  try { await ask({ do: "label", ids, label, on }); sayMany(ids); } catch (e) { fail(e); }
   refresh();
 }
 

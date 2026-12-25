@@ -7,7 +7,8 @@
 // while nothing is typed, said at its end).
 // `items` can be a promise, or be asked for with what is typed: (text) => items.
 // `many`: `value` is a list, a pick turns one on or off and the list stays:
-// onpick(value, on). `onnew(text)`: offered when nothing is called that.
+// onpick(value, on). `some`: values part of what is changed has, shown with a
+// dash; a pick gives them to all. `onnew(text)`: offered when nothing is called that.
 // `find`: gives the anchor again when the page was drawn anew under the list.
 // Up, Down, Page Up, Page Down, Enter; Esc and Tab close it.
 // Only the rows in view are in the page: a thousand open as fast as ten
@@ -53,7 +54,7 @@ const plain = (s) => String(s).normalize("NFD").replace(/\p{M}/gu, "").toLowerCa
 let shown = null; // the one that is open
 let count = 0;
 
-export function picker(anchor, { label, items, value = null, many = false, none = "Nothing found", find = null, side, align, onpick, onnew = null, onclose = null }) {
+export function picker(anchor, { label, items, value = null, many = false, some = [], none = "Nothing found", find = null, side, align, onpick, onnew = null, onclose = null }) {
   // pressed again: closed, as a menu is
   const again = shown?.anchor() === anchor;
   shown?.close();
@@ -61,7 +62,7 @@ export function picker(anchor, { label, items, value = null, many = false, none 
 
   const touch = matchMedia("(pointer: coarse)").matches, high = touch ? 46 : 36;
   const id = `c-picker-${++count}`;
-  const chosen = new Set(many ? value : [value]);
+  const chosen = new Set(many ? value : [value]), partly = new Set(some);
   const asks = typeof items === "function";
   let all = [], lines = [], options = [], at = 0, made = new Map(), turn = 0, timer = 0, wrong = null, waits = true;
 
@@ -79,10 +80,12 @@ export function picker(anchor, { label, items, value = null, many = false, none 
     const o = l.item, words = l.make ? `New: ${l.make}` : o.label;
     e.role = "option";
     e.ariaSelected = String(!l.make && chosen.has(o.value));
+    const part = !l.make && partly.has(o.value);
+    if (part) e.ariaChecked = "mixed";
     e.ariaSetSize = String(options.length);
     e.ariaPosInSet = String(l.at + 1);
     if (o?.disabled) e.ariaDisabled = "true";
-    e.append(el("span", { className: "pick-tick" }, l.make ? icon("plus") : chosen.has(o.value) ? icon("check") : null));
+    e.append(el("span", { className: "pick-tick" }, l.make ? icon("plus") : chosen.has(o.value) ? icon("check") : part ? icon("minus") : null));
     if (o?.mark) e.append(o.mark()); else if (o?.icon) e.append(icon(o.icon));
     e.append(el("span", { className: "pick-words", text: words, title: words }));
     if (o?.hint) e.append(el("span", { className: "pick-hint", text: o.hint }));
@@ -161,6 +164,7 @@ export function picker(anchor, { label, items, value = null, many = false, none 
     const v = l.item.value;
     if (!many) { close(); onpick(v); return; }
     const on = !chosen.has(v);
+    partly.delete(v);
     if (on) chosen.add(v); else chosen.delete(v);
     go(n, false);
     const i = options[n], e = lineOf(l, i);

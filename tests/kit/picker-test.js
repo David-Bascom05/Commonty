@@ -103,6 +103,13 @@ async function several() {
   check("closed when the page was drawn anew", Boolean(panel()));
   press(b);
   check("a second press on what was drawn anew", !panel());
+  // what only some of them have is dashed, and picked for all with one press
+  press(button(20, 120, () => picker(document.activeElement, { label: "Labels", many: true, value: ["a"], some: ["b"], items: [{ value: "a", label: "A" }, { value: "b", label: "B" }], onpick: (v, on) => got.push(["part", v, on]) }))); await frame();
+  const part = [...panel().querySelectorAll("[role=option]")];
+  check("some of them is not told from all", part[1].ariaChecked === "mixed" && part[1].ariaSelected === "false" && !part[0].ariaChecked && part[1].querySelector(".pick-tick .i-minus"));
+  part[1].click(); await frame();
+  check("a pick does not give it to all", got.at(-1).join() === "part,b,true" && panel().querySelectorAll("[role=option]")[1].ariaSelected === "true" && !panel().querySelector(".i-minus"));
+  key("Escape");
   // a digit picks its entry while nothing is typed, and is a letter like any other after that
   const d = button(20, 120, () => picker(d, { label: "Of", items: [{ value: null, label: "None", key: "0" }, { value: "a", label: "A 1", key: "1" }, { value: "b", label: "B", key: "2" }], onpick: (v) => got.push(["digit", v]) }));
   press(d); await frame();
