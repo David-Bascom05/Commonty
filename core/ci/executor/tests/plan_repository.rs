@@ -49,6 +49,10 @@ fn declared_outputs(workflow: &[u8], job: &str, event: &str) -> BTreeMap<String,
 }
 
 fn plan(engine: &str, repository: &std::path::Path, workflow: &[u8], ready: &Ready, event: &str) -> Result<(), String> {
+    let mut input = input(&ready.job);
+    input.event = event.into();
+    // as a run has it; without a list of changed files the dispatcher's word on `paths:` stands
+    input.context = Some(Default::default());
     let mut document: yaml_serde::Value = yaml_serde::from_slice(workflow).map_err(|e| e.to_string())?;
     engine::check_actions(&document)?;
     resolve::job_document(&mut document, &ready.job, Some(&ready.resolved), &[])?;
@@ -58,7 +62,8 @@ fn plan(engine: &str, repository: &std::path::Path, workflow: &[u8], ready: &Rea
         .current_dir(repository)
         .env("HOME", repository)
         .env("WRKFLW_EVERY_MATRIX_LEG", "1")
-        .args(["--format", "json", "plan", "--runtime", "emulation", "--job", &ready.job, "--event", event, "--branch", "main"])
+        .args(["--format", "json", "plan", "--runtime", "emulation", "--job", &ready.job])
+        .args(engine::event_args(&input))
         .arg(&derived)
         .output()
         .map_err(|e| e.to_string())?;
@@ -71,8 +76,6 @@ fn plan(engine: &str, repository: &std::path::Path, workflow: &[u8], ready: &Rea
     if ready.runs_on.iter().any(|l| l.starts_with("windows")) {
         plan["unverified"] = json!([]);
     }
-    let mut input = input(&ready.job);
-    input.event = event.into();
     engine::check_plan(&plan, &input).map_err(|e| format!("{e}\n{plan:#}"))
 }
 
