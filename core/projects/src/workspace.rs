@@ -9,6 +9,7 @@ use crate::numbers::{self, Block, Keeper};
 use crate::rules;
 use crate::search::Index;
 use crate::store::{peer_of, Access, BlockCheck, Entity, Key, Log, MemoryLog, Person, Team};
+use crate::undo::Wrote;
 use crate::views::{self, Group, Names, Order};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
@@ -71,6 +72,8 @@ pub struct Workspace {
     pub outbox: Vec<crate::notify::Preview>,
     /// the extras' device-only state: money stores, the timer, imports
     pub extras: State,
+    /// what this sitting did, to be undone (undo.rs)
+    pub(crate) undo: crate::undo::Undo,
 }
 
 fn s(v: &Value, k: &str) -> String {
@@ -98,7 +101,7 @@ impl Workspace {
             me: me.into(), device: device.into(), teams: vec![], index: Index::default(), ids, access, blocks, give_block: Box::new(|_, _| None), block_ahead: true,
             new_log: Box::new(|_, _, _| Box::new(MemoryLog::default())),
             git: Arc::new(crate::links::NoGit), library: Arc::new(crate::links::NoLibrary), personal: Default::default(),
-            personal_file: Box::new(crate::notify::MemoryFile::default()), personal_unread: false, personal_unsaved: false, seen: HashMap::new(), outbox: vec![], extras: State::default(),
+            personal_file: Box::new(crate::notify::MemoryFile::default()), personal_unread: false, personal_unsaved: false, seen: HashMap::new(), outbox: vec![], extras: State::default(), undo: Default::default(),
         }
     }
 
@@ -118,7 +121,12 @@ impl Workspace {
     pub(crate) fn write(&mut self, t: usize, now: i64, w: Vec<(Key, Value)>) {
         let (me, dev) = (self.me.clone(), self.device.clone());
         let pos = 0;
+        let before = self.undo.now.is_some().then(|| w.iter().map(|(k, _)| self.teams[t].team.reg(k).map(|r| (r.value.clone(), r.stamp))).collect::<Vec<_>>());
         let cs = self.teams[t].team.write(&dev, &me, pos, now, w);
+        if let (Some(b), Some(held)) = (before, self.undo.now.as_mut()) {
+            let team = &self.teams[t].team.id;
+            held.extend(cs.iter().zip(b).map(|(c, before)| Wrote { team: team.clone(), money: false, key: c.key.clone(), was: before.as_ref().map(|b| b.1), before: before.map(|b| b.0), value: c.value.clone(), stamp: c.stamp }));
+        }
         // a phone preview for whom this assigns or mentions (notify.rs)
         let prefix = self.teams[t].team.settings().prefix;
         let label = |i: &Issue| format!("{}: {}", numbers::label(&prefix, i.number), i.title);
@@ -408,7 +416,7 @@ impl Workspace {
             "labels": i.labels, "estimate": i.estimate, "due": i.due, "project": i.project,
             "milestone": i.milestone, "cycle": cycle, "carried": carried, "parent": i.parent,
             "clash": team.yields(&i.id), "was": self.was(t, i), "order": i.order, "updated": i.updated, "created": i.created,
-            "subs": sub.0, "subsDone": sub.1, "archived": i.archived, "triage": i.from_triage && !i.accepted,
+            "subs": sub.0, "subsDone": sub.1, "archived": i.archived, "deleted": i.deleted, "triage": i.from_triage && !i.accepted,
             "custom": i.custom,
         })
     }
@@ -468,12 +476,14 @@ impl Workspace {
             fields: &fields,
         };
         let archived_wanted = f.terms.iter().any(|(_, term)| matches!(term, filter::Term::Field { field: filter::Field::Is, values, .. } if values.iter().any(|v| v == "archived")));
-        team.issues()
+        let deleted = scope == "deleted";
+        if deleted { team.deleted_issues() } else { team.issues() }
             .into_iter()
-            .filter(|i| archived_wanted || i.archived.is_none())
+            .filter(|i| deleted || archived_wanted || i.archived.is_none())
             .filter(|i| {
                 let kind = team.status_kind(&i.status);
                 match scope {
+                    "deleted" => true,
                     "triage" => kind == Some(StatusKind::Triage) && !i.snoozed.is_some_and(|d| d > day),
                     "mine" => i.assignee.as_deref() == Some(&self.me) && !kind.is_some_and(|k| k.closed()),
                     "backlog" => kind == Some(StatusKind::Backlog),
@@ -493,7 +503,7 @@ impl Workspace {
     /// One action of the window's. Its answer comes once what it wrote is
     /// kept; an Err may leave the change in what is shown, never said as saved
     pub fn handle(&mut self, a: &Value, now: i64) -> Result<Value, String> {
-        let out = self.act(a, now);
+        let out = self.held(a, |w| w.act(a, now));
         let kept = self.keep().map_err(|e| format!("not saved: {e}"));
         out.and_then(|v| kept.map(|()| v))
     }
@@ -534,6 +544,19 @@ impl Workspace {
                 }
                 Ok(json!({}))
             }
+            "restore" => {
+                for id in Self::ids(a)? {
+                    let t = self.find(&id)?;
+                    if self.teams[t].team.issue(&id).is_some_and(|i| i.deleted) {
+                        self.write(t, now, vec![(Key::new(Entity::Issue, &id, "deleted"), json!(false))]);
+                        if self.teams[t].team.issue(&id).is_some_and(|i| i.deleted) {
+                            return Err("Your role does not allow this".into());
+                        }
+                    }
+                }
+                Ok(json!({}))
+            }
+            "undo" | "redo" => self.step_back(what == "redo", now),
             "triage" => self.triage(a, now),
             "newProject" => self.new_project(a, now),
             "setProject" => self.set_project(a, now),

@@ -697,6 +697,20 @@ audit bans setting SVG attributes, so not SVG built by script).
   numbers.
 - Export: any view or report as CSV.
 
+## Undo
+
+- Ctrl+Z takes back the last change, of any kind, and Ctrl+Shift+Z does it
+  again: up to 100 actions, on the device that made them, until a lock
+  (`core/projects/src/undo.rs`). Making a team, timers and what Git moved are
+  not among them.
+- Undoing writes the values that stood before, as changes like any other:
+  they sync, they are judged, and nothing leaves the log. A field another
+  device changed since is left as it is there. What the action made is marked
+  deleted; an issue's number stays its own.
+- A deleted issue is only marked so. The team's Deleted issues (Settings, or
+  Ctrl+K) lists them, each with Restore: it comes back whole, comments,
+  relations and number with it.
+
 ## Search
 
 - On the device, over every team it holds: numbers, titles, labels,

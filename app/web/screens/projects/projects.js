@@ -62,7 +62,7 @@ function shape(p = place) {
     const v = p.view && home?.teams.find((t) => t.id === p.team)?.views.find((x) => x.id === p.view);
     shapes.set(k, v
       ? { layout: v.layout || "list", group: v.group || "status", lanes: v.swimlane || "", order: v.order || "manual", filter: v.filter || "", hide: v.hide ?? [] }
-      : { layout: p.scope === "cycle" ? "board" : "list", group: p.kind === "mine" ? "status" : "status", lanes: "", order: "manual", filter: "", hide: [] });
+      : { layout: p.scope === "cycle" ? "board" : "list", group: p.scope === "deleted" ? "none" : "status", lanes: "", order: p.scope === "deleted" ? "updated" : "manual", filter: "", hide: [] });
   }
   return shapes.get(k);
 }
@@ -234,7 +234,7 @@ function title() {
   if (place.view) return t?.views.find((v) => v.id === place.view)?.name ?? "View";
   const one = place.scope?.startsWith("cycle:") && meta(place.team)?.cycles.find((c) => `cycle:${c.id}` === place.scope);
   if (one) return `${t?.name ?? ""} · Cycle ${one.number}`;
-  const word = { triage: "Triage", cycle: `Cycle ${t?.cycle ?? ""}`, backlog: "Backlog", "": "Issues" }[place.scope ?? ""] ?? "Issues";
+  const word = { triage: "Triage", cycle: `Cycle ${t?.cycle ?? ""}`, backlog: "Backlog", deleted: "Deleted issues", "": "Issues" }[place.scope ?? ""] ?? "Issues";
   return `${t?.name ?? ""} · ${word}`;
 }
 
@@ -255,7 +255,7 @@ function toolbar(s, triage) {
     onkeydown: (e) => { if (e.key === "Enter") { s.filter = filter.value; refresh(); } if (e.key === "Escape") filter.blur(); } });
   const bar = el("div", { className: "pj-bar" },
     backTo(), el("h1", { className: "pj-title", text: title() }), filter);
-  if (!triage && place.kind !== "mine") {
+  if (!triage && place.kind !== "mine" && place.scope !== "deleted") {
     bar.append(seg("Layout", [["list", "List"], ["board", "Board"], ["calendar", "Calendar"]], s.layout, (v) => { s.layout = v; draw(); refresh(); }));
   }
   if (s.layout === "calendar" && place.kind !== "mine") {
@@ -267,7 +267,7 @@ function toolbar(s, triage) {
   if (s.layout === "board" && place.kind !== "mine") bar.append(select("Lanes", s.lanes, [["", "None"], ...groups.filter((g) => g[0] !== "none")], (v) => { s.lanes = v; draw(); refresh(); }));
   bar.append(select("Order", s.order, ORDERS, (v) => { s.order = v; draw(); refresh(); }));
   if (s.layout === "list") bar.append(act("Show", () => pickShown(s)));
-  if (place.team && place.kind === "list") bar.append(...viewButtons(s));
+  if (place.team && place.kind === "list" && place.scope !== "deleted") bar.append(...viewButtons(s));
   return bar;
 }
 
@@ -357,6 +357,7 @@ function rowEl(r, depth, triage) {
   el("span", { className: "pj-cell due", text: r.due ? shortDate(r.due) : "" }),
   el("span", { className: "pj-cell who", title: r.assignee ? personName(m, r.assignee) : "No assignee" },
     r.assignee ? el("span", { className: "pj-avatar", text: initials(personName(m, r.assignee)) }) : null));
+  if (r.deleted) row.append(el("span", { className: "pj-cell acts" }, act("Restore", () => restoreIssues([r.id]))));
   if (triage) {
     row.append(el("span", { className: "pj-cell acts" },
       act("Accept", () => triageDo(r, "accept"), { variant: "primary" }), act("Decline", () => triageDo(r, "decline")),
@@ -378,7 +379,7 @@ function drawRows(ans, triage) {
       frag.append(el("div", { className: `pj-group${g.over ? " over" : ""}`, role: "rowgroup" },
         el("span", { className: "name", text: g.name || "Issues" }), el("span", { className: "n", text: String(g.count) }),
         g.wip ? el("span", { className: "wip", text: `limit ${g.wip}` }) : null,
-        place.team ? el("button", { type: "button", className: "pj-add", ariaLabel: `New issue in ${g.name}`, onclick: () => createIssue(groupDefaults(g)) }, icon("plus", 14)) : null));
+        place.team && place.scope !== "deleted" ? el("button", { type: "button", className: "pj-add", ariaLabel: `New issue in ${g.name}`, onclick: () => createIssue(groupDefaults(g)) }, icon("plus", 14)) : null));
     }
     for (const [id, depth] of g.rows) {
       const r = ans.rows[id];
@@ -387,7 +388,7 @@ function drawRows(ans, triage) {
       frag.append(rowEl(r, depth, triage));
     }
   }
-  if (!shownRows.length) frag.append(el("div", { className: "pj-none", text: triage ? "Nothing to triage" : "No issues here" }));
+  if (!shownRows.length) frag.append(el("div", { className: "pj-none", text: triage ? "Nothing to triage" : place.scope === "deleted" ? "No deleted issues" : "No issues here" }));
   list.append(frag);
   cursor = Math.min(cursor, Math.max(0, shownRows.length - 1));
   queueMicrotask(() => markCursor(false));
@@ -577,6 +578,7 @@ function onKey(e) {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); commandMenu(); return; }
   if (document.querySelector(".c-veil")) return;
   if (typing(e)) return;
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "z") { e.preventDefault(); undoLast(e.shiftKey); return; }
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "b") { e.preventDefault(); copyBranch(); return; }
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   const k = e.key;
@@ -621,12 +623,13 @@ function behind(p = place) {
   if (p.kind === "issue") return p.from ?? { kind: "mine" };
   if (p.kind === "project") return p.from ?? (home?.guest ? null : { kind: "projects", team: p.team });
   if (p.kind === "list" && p.scope?.startsWith("cycle:")) return { kind: "cycles", team: p.team };
+  if (p.kind === "list" && p.scope === "deleted") return p.from ?? { kind: "list", team: p.team, scope: "" };
   if (p.kind === "notify") return { kind: "inbox" };
   if (p.kind === "settings") return p.from ?? { kind: "mine" };
   return null;
 }
 
-const BACK_WORD = { roadmap: "Roadmap", projects: "Projects", cycles: "Cycles", inbox: "Inbox", mine: "My issues", gantt: "Gantt", time: "Time and money" };
+const BACK_WORD = { settings: "Settings", roadmap: "Roadmap", projects: "Projects", cycles: "Cycles", inbox: "Inbox", mine: "My issues", gantt: "Gantt", time: "Time and money" };
 
 function backTo() {
   const to = behind();
@@ -636,7 +639,7 @@ function backTo() {
 const KEYS = [
   ["C", "New issue"], ["J / K", "Move down / up"], ["X", "Pick"], ["Shift X", "Pick a range"], ["Enter", "Open"], ["Esc", "Back"],
   ["S", "Status"], ["P", "Priority"], ["A", "Assign"], ["I", "Assign to me"], ["L", "Labels"], ["E", "Estimate"], ["Shift D", "Due date"],
-  ["Ctrl B", "Copy branch name"], ["G then I", "Inbox"], ["G then M", "My issues"], ["G then T", "Triage"], ["G then R", "Roadmap"], ["/", "Filter"], ["Ctrl K", "Commands"], ["?", "These keys"],
+  ["Ctrl B", "Copy branch name"], ["Ctrl Z", "Undo"], ["Ctrl Shift Z", "Do again"], ["G then I", "Inbox"], ["G then M", "My issues"], ["G then T", "Triage"], ["G then R", "Roadmap"], ["/", "Filter"], ["Ctrl K", "Commands"], ["?", "These keys"],
 ];
 
 function keyList() {
@@ -670,6 +673,37 @@ function paintGone(ids) {
     for (const g of ans.groups ?? []) g.rows = g.rows.filter(([id]) => !ids.includes(id));
     for (const l of ans.board?.lanes ?? []) l[2] = l[2].map((c) => c.filter((id) => !ids.includes(id)));
   }
+}
+
+// issues deleted, brought back with Undo or from the team's deleted ones
+function deleteIssues(ids) {
+  const r = listNow()?.rows?.[ids[0]] ?? issues.get(ids[0])?.issue;
+  paintGone(ids);
+  const gone = ask({ do: "delete", ids });
+  selected = new Set();
+  if (ids.includes(place.id)) moveTo(behind(), gone); else { draw(); behindPage(gone); }
+  gone.then(() => toast(ids.length > 1 ? `${ids.length} issues deleted` : `${r?.key ?? "Issue"} deleted`, "", () => undoLast()), () => {}); // behindPage says what went wrong
+}
+
+function restoreIssues(ids) {
+  const v = issues.get(place.id);
+  if (v && ids.includes(place.id)) v.issue.deleted = false;
+  if (place.scope === "deleted") paintGone(ids);
+  selected = new Set();
+  draw();
+  behindPage(ask({ do: "restore", ids }).then(() => toast("Restored")));
+}
+
+// the last change taken back, or done again: any kind of change, on this
+// device since it was unlocked (core's undo.rs)
+async function undoLast(redo = false) {
+  try {
+    const { keys } = await ask({ do: redo ? "redo" : "undo" });
+    const of = keys.length === 1 ? `: ${keys[0]}` : keys.length ? `: ${keys.length} issues` : "";
+    toast(`${redo ? "Done again" : "Undone"}${of}`);
+  } catch (e) { toast(String(e)); return; }
+  await refresh();
+  if (place.kind === "settings") settings.load();
 }
 
 // an issue just made, in the list it was made from until the app's answer
@@ -1054,6 +1088,7 @@ function drawIssue() {
     act(v.branch, () => copyBranch(), { ic: "branch", cls: "pj-branch", title: "Copy branch name (Ctrl B)" }),
     ...links.issueButtons(r.id));
   const notes = [];
+  if (r.deleted) notes.push(el("div", { className: "pj-gone" }, el("c-notice", { text: "This issue is deleted" }), act("Restore", () => restoreIssues(ids))));
   if (r.triage) notes.push(el("c-notice", { text: "In triage: someone with Write accepts it before it is planned." }));
   if (r.clash) notes.push(el("c-notice", { text: `Another issue made at the same time is ${r.key} too. This one gets a new number once the device it was made on syncs; ${r.key} will still find it.` }));
   if (r.was?.length) notes.push(el("p", { className: "pj-was", text: `Was ${r.was.join(", ")}. The old number still finds it.` }));
@@ -1118,6 +1153,7 @@ function activityWords(a, m) {
   if (a.field === "status") return `set the status to ${statusOf(m, a.to)?.name ?? a.to}`;
   if (a.field === "assignee") return a.to ? `assigned ${personName(m, a.to)}` : "took the assignee off";
   if (a.field === "priority") return `set the priority to ${PRIORITY[a.to] ?? "none"}`;
+  if (a.field === "deleted" && !a.to) return "brought it back";
   if (a.field === "number") return `gave it a new number, ${a.to}: another issue is ${a.from}`;
   return FIELD_WORD[a.field] ?? `changed ${a.field}`;
 }
@@ -1369,12 +1405,13 @@ function commandMenu() {
   if (document.querySelector(".c-veil")) return;
   const ids = targets();
   const cmds = [
-    ["New issue", () => createIssue()], ["New team", () => newTeam()], ["New project", () => place.team && newProject()],
+    ["New issue", () => createIssue()], ["Undo", () => undoLast()], ["Do again", () => undoLast(true)], ["New team", () => newTeam()], ["New project", () => place.team && newProject()],
     ["Go to Inbox", () => moveTo({ kind: "inbox" })], ["Notification settings", () => moveTo({ kind: "notify" })], ["Settings", () => openSettings()],
     ["Go to My issues", () => moveTo({ kind: "mine" })], ["Go to Roadmap", () => moveTo({ kind: "roadmap" })],
     ...(home?.teams ?? []).flatMap((t) => [
       [`Go to ${t.name} triage`, () => moveTo({ kind: "list", team: t.id, scope: "triage" })],
       [`Go to ${t.name} issues`, () => moveTo({ kind: "list", team: t.id, scope: "" })],
+      [`Go to ${t.name} deleted issues`, () => moveTo({ kind: "list", team: t.id, scope: "deleted" })],
       [`Go to ${t.name} projects`, () => moveTo({ kind: "projects", team: t.id })],
       [`Go to ${t.name} cycles`, () => moveTo({ kind: "cycles", team: t.id })],
       [`Go to ${t.name} Gantt`, () => moveTo({ kind: "gantt", team: t.id })],
@@ -1389,12 +1426,7 @@ function commandMenu() {
       ["Due date", () => pickDue(ids)], ["Move to cycle", () => pickCycle(ids)], ["Move to project", () => pickProject(ids)],
       ["Copy branch name", () => copyBranch()], ["Link pull request", () => links.linkPull(ids[0])],
       ["Start timer", () => { toast("Timer started"); behindPage(ask({ do: "timerStart", issue: ids[0] })); }],
-      ["Subscribe or unsubscribe", () => (place.kind === "issue" ? links.toggleSubscribe(ids[0]) : openIssue(ids[0]))], ["Delete", () => {
-        paintGone(ids);
-        const gone = ask({ do: "delete", ids });
-        selected = new Set();
-        if (place.kind === "issue") moveTo(behind(), gone); else { draw(); behindPage(gone); }
-      }]);
+      ["Subscribe or unsubscribe", () => (place.kind === "issue" ? links.toggleSubscribe(ids[0]) : openIssue(ids[0]))], ["Delete", () => deleteIssues(ids)]);
   }
   picker("Commands", cmds.map(([label, run], i) => ({ value: i, label })), { onpick: (i) => setTimeout(() => cmds[i][1](), 0) });
 }

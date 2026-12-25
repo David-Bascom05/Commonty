@@ -817,6 +817,7 @@ crate::store: impl Team :: pub fn changes(&self) -> &[Change]
 crate::store: impl Team :: pub fn comments(&self, issue: &str) -> Vec<Comment>
 crate::store: impl Team :: pub fn creator(&self, id: &str) -> Option<(String, u64)>
 crate::store: impl Team :: pub fn cycles(&self) -> Vec<Cycle>
+crate::store: impl Team :: pub fn deleted_issues(&self) -> Vec<Issue>
 crate::store: impl Team :: pub fn fields(&self, entity: Entity, id: &str) -> impl Iterator<Item = (&str, &Reg)>
 crate::store: impl Team :: pub fn git(&self) -> &Arc<dyn crate::links::GitView>
 crate::store: impl Team :: pub fn git_changed(&mut self)
@@ -897,6 +898,8 @@ crate::testing: pub fn change(lamport: u64, peer: u64, value: &str) -> Change
 crate::testing: pub fn changes_come_back_in_the_order_they_were_taken(mut log: Box<dyn Log>, me: u64)
 crate::testing: pub fn two_changes_under_one_stamp_leave_the_same_one_in_any_order(mut open: impl FnMut() -> Box<dyn Log>)
 crate::testing: pub fn what_is_kept_is_there_again(mut open: impl FnMut() -> Box<dyn Log>, me: u64)
+crate::undo: impl Undo
+crate::undo: impl Workspace
 crate::views: #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)] pub enum Order
 crate::views: #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)] pub enum Order :: Created
 crate::views: #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)] pub enum Order :: Due
