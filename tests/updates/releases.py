@@ -108,7 +108,7 @@ def run_parts(parts):
         parts[name]()
 
 
-restore(box, worker, laptop)
+restore(box, worker, laptop, boot=True)
 worker.wait_for_unit("nginx.service")
 worker.wait_for_open_port(5000)
 worker.wait_for_unit("alerts.service")
@@ -122,7 +122,6 @@ fleet["alertsUrl"] = "http://192.168.1.250:8001"
 laptop.succeed(f"echo {shlex.quote(json.dumps(fleet))} > /tmp/fleet/fleet/fleet.json")
 laptop.succeed("commonty alerts publish --repo /tmp/fleet --key /etc/admin-key")
 worker.succeed("mkdir -p /srv/release")
-box.start(allow_reboot=True)
 box.connect()
 settled()
 installed = running()
