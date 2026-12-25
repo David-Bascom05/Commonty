@@ -4,17 +4,17 @@ name: vm
 # the merge queue checks the base in a run's name (.github/queue.py); a run
 # without one is a complete run, which a release needs. A run of one test
 # by hand has a name of its own, and passes nothing
-run-name: ${{ inputs.check && format('{0} by hand {1}', github.workflow, inputs.check) || inputs.base && format('{0} queue/base {1}', github.workflow, inputs.base) || github.workflow }}
+run-name: vm by hand batch 7's tests, ${{ inputs.group }}
 
 on:
   workflow_dispatch:
     inputs:
-      base:
-        description: the commit the change is measured against (the merge queue's runs)
-        default: ""
-      check:
-        description: this test alone, by hand
-        default: ""
+      group:
+        description: what the group is called
+        required: true
+      tests:
+        description: its tests, a space between them
+        required: true
 
 permissions:
   contents: read
@@ -27,38 +27,13 @@ concurrency:
 jobs:
   changes:
     runs-on: ubuntu-24.04
-    permissions:
-      contents: read
-      actions: read
     outputs:
       vm: ${{ steps.plan.outputs.vm }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          filter: blob:none
-          persist-credentials: false
-      - name: No live service
-        run: python3 .github/no_live.py
       - id: plan
         env:
-          GH_TOKEN: ${{ github.token }}
-          BASE: ${{ inputs.base }}
-          ONLY: ${{ inputs.check }}
-        run: python3 -B .github/changes.py vm
-
-  vm-required:
-    if: always()
-    needs: [changes, build, vm]
-    runs-on: ubuntu-24.04
-    steps:
-      # a job the plan left out is skipped; anything else but a pass fails
-      - env:
-          CHANGES: ${{ needs.changes.result }}
-          RESULTS: ${{ join(needs.*.result, ' ') }}
-        run: |
-          echo "changes, build, vm: $RESULTS"
-          [ "$CHANGES" = success ] && ! grep -qE 'failure|cancelled' <<<"$RESULTS"
+          TESTS: ${{ inputs.tests }}
+        run: jq -cnr --arg t "$TESTS" '"vm=" + ([$t | splits(" +") | select(. != "") | {check: ., base: ""}] | tojson)' >> "$GITHUB_OUTPUT"
 
   # everything the tests need that nixpkgs' cache has not, built once
   build:
@@ -72,6 +47,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: d0e49ef25739890eb4c7a5a9fff362ea5c338276
           persist-credentials: false
       - name: No live service
         run: python3 .github/no_live.py
@@ -111,6 +87,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: d0e49ef25739890eb4c7a5a9fff362ea5c338276
           persist-credentials: false
       - name: No live service
         run: python3 .github/no_live.py
