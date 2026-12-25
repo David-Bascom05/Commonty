@@ -60,6 +60,7 @@ crate::games: pub const ASLEEP_META: &str
 crate::games: pub const FILES: [&str; 4]
 crate::games: pub const SETTINGS: &str
 crate::games: pub fn forget(disks: &std::path::Path) -> Result<(), String>
+crate::games: pub fn forget_copy(disks: &std::path::Path)
 crate::host: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct State
 crate::host: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct State :: pub boot: String
 crate::host: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct State :: pub computers: BTreeMap<String, Record>
@@ -112,6 +113,7 @@ crate::host: impl Host :: pub fn take(&mut self, envelope: &Envelope) -> Result<
 crate::host: impl Host :: pub fn to_tell(&self) -> Vec<(String, u32, Value)>
 crate::host: impl Host :: pub fn uid(&self, id: &str) -> Option<u32>
 crate::host: impl Host :: pub fn wanted(&self) -> Vec<String>
+crate::host: impl Host :: pub fn with_off(mut self, off: OffFn) -> Host
 crate::host: impl Host :: pub fn with_time(mut self, time: TimeFn) -> Host
 crate::host: impl Job
 crate::host: impl Job :: pub fn run(&self) -> Result<(Change, Value), String>
@@ -139,11 +141,13 @@ crate::host: pub struct Host :: pub config: Config
 crate::host: pub struct Host :: pub state: State
 crate::host: pub struct Job
 crate::host: pub struct Job :: pub config: Config
+crate::host: pub struct Job :: pub off: Option<OffFn>
 crate::host: pub struct Job :: pub order: Order
 crate::host: pub struct Job :: pub record: Option<Record>
 crate::host: pub struct Job :: pub sleep: bool
 crate::host: pub struct Job :: pub time: TimeFn
 crate::host: pub struct Job :: pub uid: Option<u32>
+crate::host: pub type OffFn = Arc<dyn Fn(&Config, &Record) + Send + Sync>
 crate::host: pub type TimeFn = Arc<dyn Fn(&Policy, &[u8; 32]) -> std::io::Result<Evidence> + Send + Sync>
 crate::now: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Event
 crate::now: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Event :: pub at: u64

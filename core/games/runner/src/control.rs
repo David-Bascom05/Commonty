@@ -274,10 +274,8 @@ impl Control {
                 json!({"files": world::restore(game, &s.folder, &self.saves, save).map_err(io)?})
             }
             Request::Stop => {
-                *self.want.lock().unwrap() = false;
                 self.asleep.store(false, Ordering::SeqCst);
-                let _ = self.save();
-                s.stop();
+                self.back_up_and_stop();
                 json!({"status": s.status()})
             }
             Request::Start => {
@@ -313,6 +311,23 @@ impl Control {
         let n = self.players().map(|p| p.len() as u32);
         let rule = *self.auto.lock().unwrap();
         self.watch.lock().unwrap().look(now(), n, rule) == Decision::BackUpAndStop
+    }
+
+    /// The world backed up, the game stopped the egg's way, and, if it was
+    /// up, the world backed up once more as the game left it on disk (the
+    /// newest backup is what a move to another box carries)
+    pub fn back_up_and_stop(&self) {
+        *self.want.lock().unwrap() = false;
+        let was_up = self.server.up();
+        if let Err(e) = self.save() {
+            self.server.console.push(&format!("== the backup failed: {e}"));
+        }
+        self.server.stop();
+        if was_up {
+            if let Err(e) = self.save() {
+                self.server.console.push(&format!("== the backup failed: {e}"));
+            }
+        }
     }
 
     /// The server's life: run while wanted, retry a few times, save on a period.
@@ -462,6 +477,26 @@ mod tests {
         std::fs::write(tmp.path().join("server/world/level.dat"), "v2").unwrap();
         c.handle(Request::Restore { save: saved["save"].as_u64().unwrap() }).unwrap();
         assert_eq!(std::fs::read_to_string(tmp.path().join("server/world/level.dat")).unwrap(), "v1\n");
+    }
+
+    #[test]
+    fn going_off_the_world_is_backed_up_as_the_game_left_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let c = control(tmp.path(), None);
+        let runner = c.clone();
+        std::thread::spawn(move || runner.run(Duration::from_secs(3600)));
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
+        while c.server.status() != Status::Running {
+            assert!(std::time::Instant::now() < deadline, "{:?}", c.server.status());
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        std::fs::write(tmp.path().join("server/world/level.dat"), "played").unwrap();
+        c.back_up_and_stop();
+        assert_eq!(c.server.status(), Status::Stopped);
+        std::fs::write(tmp.path().join("server/world/level.dat"), "lost").unwrap();
+        let newest = c.handle(Request::Backups).unwrap()["backups"].as_array().unwrap().last().unwrap()["save"].as_u64().unwrap();
+        c.handle(Request::Restore { save: newest }).unwrap();
+        assert_eq!(std::fs::read_to_string(tmp.path().join("server/world/level.dat")).unwrap(), "played");
     }
 
     #[test]

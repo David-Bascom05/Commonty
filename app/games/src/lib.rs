@@ -31,6 +31,7 @@ impl Service for Games {
     fn held(&self, device: &Device) -> u64 {
         games_covers::held(device)
     }
+
 }
 
 /// Games, told what the device does (commonty_app_device::hooks)
