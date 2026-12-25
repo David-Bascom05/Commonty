@@ -275,6 +275,9 @@ pub fn with_a_sync_out<T>(laptop: &Device, region: impl FnOnce() -> T) -> (T, st
     })
 }
 
+/// done as something of the name's kind is read next
+type Then = (String, Box<dyn FnOnce() + Send>);
+
 /// A box in memory whose every call waits while it is held
 #[derive(Default)]
 pub struct Slow {
@@ -284,7 +287,7 @@ pub struct Slow {
     files: std::sync::Mutex<std::collections::BTreeMap<String, Vec<u8>>>,
     refuses: std::sync::Mutex<Option<String>>,
     // done as something of the first name's kind is read next
-    then: std::sync::Mutex<Option<(String, Box<dyn FnOnce() + Send>)>>,
+    then: std::sync::Mutex<Option<Then>>,
 }
 
 /// `alone`, its account made on one box in memory, reached as a box on the

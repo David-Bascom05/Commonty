@@ -22,6 +22,9 @@ enum Lands {
     Later,
 }
 
+/// a write that lands after the pass: the box, the name, what is written
+type Late = (Arc<MemStore>, String, Option<Vec<u8>>);
+
 /// The calls of a pass, counted over all boxes: from `from` on none is asked
 #[derive(Default)]
 struct Turn {
@@ -29,7 +32,7 @@ struct Turn {
     from: AtomicUsize,
     // the write under way when it gave way lands after the pass, or never
     lands: AtomicUsize,
-    late: Mutex<Vec<(Arc<MemStore>, String, Option<Vec<u8>>)>>,
+    late: Mutex<Vec<Late>>,
 }
 
 impl Turn {

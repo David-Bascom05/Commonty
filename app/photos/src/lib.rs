@@ -9,7 +9,8 @@ mod e2e_album;
 #[cfg(all(test, unix))]
 mod e2e_used;
 pub mod map;
-#[cfg(test)]
+// they stand on the test device, which is unix-only
+#[cfg(all(test, unix))]
 mod no_wait;
 pub mod photos;
 pub mod photos_agent;

@@ -28,7 +28,8 @@ mod log;
 // the admin's command runs on Linux and Mac only
 #[cfg(all(test, unix))]
 mod e2e;
-#[cfg(test)]
+// they stand on the test device, which is unix-only
+#[cfg(all(test, unix))]
 mod tests;
 mod you;
 

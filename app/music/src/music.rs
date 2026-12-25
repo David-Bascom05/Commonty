@@ -922,6 +922,7 @@ mod tests {
     }
 
     // a person who had folders of these names before the app keeps them as they were
+    #[cfg(unix)]
     #[test]
     fn a_persons_own_music_folder_is_left_to_them() {
         let (tmp, src) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
