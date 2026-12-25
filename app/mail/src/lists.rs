@@ -250,24 +250,28 @@ fn show(c: &Client, file: &Path, read: Result<Arc<List>, String>) -> (Arc<List>,
     (list, behind, at)
 }
 
-/// Kept on this device until the list can be written: `keep` adds them then
-fn hold(c: &Client, file: &Path, entries: impl IntoIterator<Item = Entry>) {
+/// Kept on this device until the list can be written: `keep` adds them then.
+/// False when that failed too: they are in no list
+#[must_use]
+fn hold(c: &Client, file: &Path, entries: impl IntoIterator<Item = Entry>) -> bool {
     let mut last = load_last(c, file);
     for e in entries {
         if last.pending.iter().all(|p| p.id != e.id) {
             last.pending.push(e);
         }
     }
-    save_last(c, file, &last);
+    save_last(c, file, &last)
 }
 
 /// `hold`, and the next look at the list finds them
-pub(crate) fn hold_here(d: &Device, c: &Client, file: &Path, entries: impl IntoIterator<Item = Entry>) {
+#[must_use]
+pub(crate) fn hold_here(d: &Device, c: &Client, file: &Path, entries: impl IntoIterator<Item = Entry>) -> bool {
     let Some(s) = d.this_sitting() else { return hold(c, file, entries) };
     s.memory(|_: &mut Writing| {
-        hold(c, file, entries);
+        let kept = hold(c, file, entries);
         s.memory(|s: &mut Copied| s.at = None);
-    });
+        kept
+    }) == Some(true)
 }
 
 /// The list to write on, with what was taken in while it could not be read
