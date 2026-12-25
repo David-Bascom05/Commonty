@@ -11,6 +11,7 @@
 # in nothing the job reads. GitHub's own record of the runs says so, nothing is
 # stored; a doubt, or an answer GitHub does not give, runs the job.
 # Tests: .github/tests/test_changes.py
+import contextlib
 import datetime
 import functools
 import json
@@ -76,7 +77,7 @@ JOBS = {
 ASKED_BY = {("storage", "tests"): RUST + closure(STORAGE) + [".github/test-run.py", ".github/workflows/storage.yml"]}
 
 # what runs a VM test
-VM_JOB = [".github/actions/vm-test", ".github/vm-plan.py", ".github/workflows/vm.yml", ".github/apt-install.sh", "tests/prebuilt.sh", "tests/prebuilt.json"]
+VM_JOB = [".github/actions/vm-test", ".github/vm-plan.py", ".github/workflows/vm.yml", ".github/apt-install.sh"]
 # the VM tests (tests/default.nix, by folder) a change starts in the queue, by
 # the longest path that holds the file; a path that is not here starts all.
 # Of those, only the ones whose machines the change alters run (vm-plan.py)
@@ -109,7 +110,6 @@ IMAGE_READS = ["core/ci/images/ubuntu-full", "core/ci/images/ubuntu-fetch.nix", 
 LONG = ["storage-mixed", "releases-restart", "releases-switch"]
 NEXT = ["public-ci-vm", "releases-now", "rollout", "ci-vm-ubuntu", "ci-ubuntu-root", "memory-vm", "watchdog-vm", "unlock", "alerts",
         "storage-boxes"]
-
 # code for one desktop system: Windows and a Mac test a queued change that
 # touches a file with some, or what every system's build is made from. The
 # complete run tests every change on all of them
@@ -185,11 +185,13 @@ class Run:
 
     def said(self, job):
         """True, False, or None when it did not run: a matrix by its id, or one of its jobs by its name"""
-        ended = [j["conclusion"] for j in self.jobs if j["name"] == job or j["name"].startswith(f"{job} (")]
-        ended = [c for c in ended if c != "skipped"]
-        if "failure" in ended or "timed_out" in ended:
+        ran = [j for j in self.jobs if (j["name"] == job or j["name"].startswith(f"{job} (")) and j["conclusion"] != "skipped"]
+        ended = {j["conclusion"] for j in ran}
+        if ended & {"failure", "timed_out"}:
             return False
-        return True if ended and set(ended) == {"success"} else None
+        # a VM test left out for its machines ends well without its step
+        left_out = any(s["name"] == "The test" and s["conclusion"] == "skipped" for j in ran for s in j.get("steps") or [])
+        return True if ended == {"success"} and not left_out else None
 
 
 class History:
@@ -315,7 +317,7 @@ def areas(files):
 
 def vm(base, head):
     if os.environ.get("ONLY"):
-        return {"vm": json.dumps([{"check": os.environ["ONLY"], "same": []}])}
+        return {"vm": json.dumps(jobs_of([{"check": os.environ["ONLY"], "same": []}], tests()))}
     files, past, all_tests = asked(base, head), History("vm", head), tests()
     names = [n for n in all_tests if not n.startswith("ci-vm-windows") and n != IMAGE]
     if files is not None:
@@ -334,7 +336,19 @@ def vm(base, head):
         # the change, and where it passed
         same = [base] if base and not needs(files, VM_JOB) else []
         out.append({"check": n, "same": same + ([run.sha] if said else [])})
-    return {"vm": json.dumps(out)}
+    return {"vm": json.dumps(jobs_of(out, all_tests))}
+
+
+def jobs_of(asked, folders):
+    """A job a test, or one a part where its .nix lists `parts`"""
+    out = []
+    for t in asked:
+        name, text = t["check"], ""
+        with contextlib.suppress(OSError, KeyError), open(os.path.join(ROOT, f"tests/{folders[name]}/{name}.nix")) as f:
+            text = f.read()
+        parts = re.search(r"(?m)^  parts = \[([^\]]*)\];", text)
+        out += [{**t, "part": p} for p in (re.findall(r'"([\w-]+)"', parts[1]) if parts else [""])]
+    return out
 
 
 def plan(workflow, base, head, event="workflow_dispatch", ref="refs/heads/queue/1"):

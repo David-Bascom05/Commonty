@@ -67,19 +67,15 @@ class Workflows(unittest.TestCase):
         checks = jobs((WORKFLOWS / "os.yml").read_text())["checks"]
         self.assertRegex(checks, r"VM_PLAN_NEEDS_NIX: 1\n +run: \|(\n.*)*?\.github/\$d")
 
-    def test_no_run_takes_store_paths_from_another_run(self):
-        """a path from an artifact is trusted as it comes: only the run's own build job may have made it"""
+    def test_no_run_takes_what_another_run_built(self):
+        """but main's caches, for the tests alone (test_only_main_s_cache_builds_save_a_cache)"""
         for path in [*sorted(WORKFLOWS.glob("*.yml")), *sorted(GITHUB.glob("actions/*/action.yml"))]:
-            text = path.read_text()
-            if re.search(r"--import\b|vm-plan\.py|nix copy --from|substituters", text):
-                self.assertNotRegex(text, r"gh run download|\brun-id:|actions/artifacts|actions/runs/", path.name)
-        vm = jobs((WORKFLOWS / "vm.yml").read_text())
-        self.assertNotRegex(vm["build"], r"actions: |GH_TOKEN|github\.token")
-        # a token that reads, for the step that fetches; the step that runs the test has none
-        fetch, run = vm["vm"].split("vm-plan.py fetch")
-        self.assertRegex(fetch, r"ARTIFACT: \$\{\{ needs\.build\.outputs\.artifact \}\}\n +GH_TOKEN: ")
-        self.assertEqual(vm["vm"].count("github.token"), 1)
-        self.assertNotRegex(run, r"GH_TOKEN|github\.token")
+            self.assertNotRegex(path.read_text(), r"ghcr\.io|--import\b|nix copy --from|substituters", path.name)
+        self.assertNotRegex((GITHUB / "vm-plan.py").read_text(), r"--import\b|--from|substituters")
+        # nor does the step that runs a test have the job's token
+        vm = jobs((WORKFLOWS / "vm.yml").read_text())["vm"]
+        self.assertNotRegex(vm, r"GH_TOKEN|github\.token|: write|actions/cache")
+        self.assertIn("sudo sed -i '/^access-tokens/d' /etc/nix/nix.conf", vm.split("- name: The test")[0])
 
     def test_no_job_may_fail_unseen(self):
         for path in sorted(WORKFLOWS.glob("*.yml")):
