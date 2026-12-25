@@ -204,6 +204,15 @@ crate::names: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Lyri
 crate::names: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Original
 crate::names: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Small
 crate::names: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Track
+crate::names: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum PersonalKind
+crate::names: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum PersonalKind :: History
+crate::names: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum PersonalKind :: Marks
+crate::names: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum PersonalKind :: Playlist
+crate::names: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum PersonalKind :: Podcasts
+crate::names: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum PersonalKind :: Queue
+crate::names: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum PersonalKind :: Servers
+crate::names: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum PersonalKind :: Settings
+crate::names: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum PersonalKind :: Stations
 crate::names: #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)] pub struct Library(String)
 crate::names: #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)] pub struct Personal(String)
 crate::names: impl Library
@@ -221,6 +230,7 @@ crate::names: impl Personal
 crate::names: impl Personal :: pub fn as_str(&self) -> &str
 crate::names: impl Personal :: pub fn history(device: &str, month: &str) -> Option<Personal>
 crate::names: impl Personal :: pub fn marks(space: &str) -> Option<Personal>
+crate::names: impl Personal :: pub fn parse_copy(name: &str) -> Option<(PersonalKind, bool)>
 crate::names: impl Personal :: pub fn playlist(id: &str) -> Option<Personal>
 crate::names: impl Personal :: pub fn podcasts() -> Personal
 crate::names: impl Personal :: pub fn queue() -> Personal
@@ -230,6 +240,7 @@ crate::names: impl Personal :: pub fn stations() -> Personal
 crate::names: pub const PERSONAL_PREFIX: &str
 crate::names: pub fn ok_content(s: &str) -> bool
 crate::names: pub fn ok_id(s: &str) -> bool
+crate::names: pub fn ok_made(s: &str) -> bool
 crate::names: pub fn ok_month(m: &str) -> bool
 crate::names: pub fn parse_copy(name: &str) -> Option<(Kind, &str, bool)>
 crate::podcast: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Episode

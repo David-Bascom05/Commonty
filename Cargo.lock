@@ -1814,7 +1814,10 @@ name = "commonty-app-music"
 version = "0.1.0"
 dependencies = [
  "blake3",
+ "commonty-app-authn",
+ "commonty-app-core",
  "commonty-app-device",
+ "commonty-app-keystore",
  "commonty-loopback",
  "commonty-music-cast",
  "commonty-music-core",

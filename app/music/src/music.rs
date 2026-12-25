@@ -11,6 +11,7 @@
 //! (docs/design/music.md, Built and not yet): a family library, playing
 //! while locked (the player is stopped and its queue dropped at a lock),
 //! metered detection, downloads and the smart cache from the window, history.
+use commonty_app_core::apps::own_file;
 use commonty_app_device::device::{now, Device};
 use commonty_music_core::access::Library as Whose;
 use commonty_music_core::entry::{Track, TrackRef};
@@ -501,7 +502,9 @@ impl Blobs for Store<'_> {
         })
     }
     fn list(&self, prefix: &str) -> Result<Vec<(String, String)>, String> {
-        self.0.with_client(|c| Ok(c.list().into_iter().filter(|l| l.name.starts_with(prefix))
+        // the app's own names only: any other file under music/ is the person's,
+        // and is never read, joined or freed as Music's
+        self.0.with_client(|c| Ok(c.list().into_iter().filter(|l| l.name.starts_with(prefix) && own_file(&l.name))
             .map(|l| (l.name, format!("{}.{}", l.version.device, l.version.seq))).collect()))
     }
     fn put_reader(&self, name: &str, r: &mut dyn std::io::Read) -> Result<(), String> {
@@ -897,6 +900,51 @@ mod tests {
         // a folder that is not there is said, not skipped
         let (none, said) = walk_audio(&[d.path().join("no/such/folder")]);
         assert!(none.is_empty() && said.len() == 1 && said[0].0.ends_with("no/such/folder"), "{said:?}");
+    }
+
+    // every name Music makes is hidden from Files, and what Files shows Music does not take as its own
+    #[test]
+    fn files_and_music_agree_on_whose_a_file_is() {
+        use commonty_music_core::names::{Library, Personal};
+        let id = "0123456789abcdef0123456789abcdef";
+        let mbid = "01234567-89ab-cdef-0123-456789abcdef";
+        let lib = [Library::track(id), Library::lyrics(id), Library::looked_up(mbid), Library::art(&id[..24]), Library::original(id), Library::small(id), Library::gone(id), Some(Library::settings())];
+        let own = [Personal::playlist(id), Personal::marks(ME), Personal::history("desk", "2026-12"), Some(Personal::podcasts()), Some(Personal::servers()), Some(Personal::stations()), Some(Personal::settings()), Some(Personal::queue())];
+        assert!(lib.iter().all(Option::is_some) && own.iter().all(Option::is_some));
+        for n in lib.iter().flatten().map(|n| n.as_str()).chain(own.iter().flatten().map(|n| n.as_str())) {
+            assert!(own_file(n) && own_file(&format!("{n} (conflict from desk)")), "{n}");
+        }
+        for theirs in ["music/song.mp3", "music/t/notes.txt", "music/gone/list", "music/o/x", "music/p/party.mp3", "music/p/pl/party"] {
+            assert!(!own_file(theirs) && Library::parse(theirs).is_none() && Personal::parse_copy(theirs).is_none(), "{theirs}");
+        }
+    }
+
+    // a person who had folders of these names before the app keeps them as they were
+    #[test]
+    fn a_persons_own_music_folder_is_left_to_them() {
+        let (tmp, src) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let d = commonty_app_device::testing::alone(tmp.path());
+        d.unlock(Some(commonty_app_device::testing::PIN)).unwrap();
+        let theirs = ["music/gone/list", "music/o/x", "music/p/party.mp3", "music/p/pl/party", "music/song.mp3", "music/t/notes", "music/t/notes.txt"];
+        let put = |n: &str| d.with_client_mut(|c| { c.put(n, n.as_bytes()).map_err(|e| e.to_string())?; c.save().map_err(|e| e.to_string()) }).unwrap();
+        // one is made only once the app has been used
+        for n in &theirs[1..] { put(n); }
+        let seen = || { let mut v: Vec<String> = d.personal_things().unwrap().into_iter().map(|t| t.name).collect(); v.sort(); v };
+        assert_eq!(seen(), theirs[1..]);
+        std::fs::write(src.path().join("tone.wav"), wav(8000, 2, 0.05)).unwrap();
+        let mut lib = Music::open(&tmp.path().join("m"), [1; 32], [2; 32], [3; 32], ME, Whose::Personal(ME.into()), ME).unwrap();
+        let store = Store(&d);
+        let done = import_files(&mut lib, &store, &[src.path().join("tone.wav")], 100, &|_| {});
+        assert_eq!((done.added.len(), done.failed.len()), (1, 0), "{done:?}");
+        put(theirs[0]);
+        let standing = |_: &str, _: u64| Standing { role: None, rung: None, rights: Default::default() };
+        lib.refresh(&store, &Mine(&store), &standing, 100).unwrap();
+        assert!(d.with_client(|c| Ok(c.list().len())).unwrap() > theirs.len() + 1, "the song is in storage");
+        for p in ["music/", "music/p/", "music/gone/", "music/t/", "music/o/"] {
+            assert!(store.list(p).unwrap().iter().all(|(n, _)| !theirs.contains(&n.as_str())), "{p}");
+        }
+        assert_eq!(seen(), theirs, "theirs all listed, the app's own not");
+        for n in theirs { assert_eq!(d.with_client(|c| c.get(n).map_err(|e| e.to_string())).unwrap(), n.as_bytes(), "{n} unchanged"); }
     }
 
     #[test]

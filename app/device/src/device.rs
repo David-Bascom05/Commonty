@@ -1660,7 +1660,7 @@ impl Device {
                 .into_iter()
                 // the inbox's own files show in the inbox, the app's own
                 // settings nowhere
-                .filter(|l| !l.name.starts_with("mail/") && !l.name.starts_with(commonty_app_core::apps::FOLDER))
+                .filter(|l| !commonty_app_core::apps::hidden_from_files(&l.name))
                 .map(|l| Thing {
                     namespace: None,
                     name: l.name,

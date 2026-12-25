@@ -243,8 +243,8 @@ fn t3_no_read_of_a_family_library_returns_personal_records() {
     assert_eq!(mine.list("music/p/").unwrap().len(), 5);
     assert!(mine.list("music/t/").unwrap().is_empty());
     // a member plants records in the family library: never read, never taken
-    let planted = Playlist { id: "planted".into(), name: "Bo's secret".into(), picture: None, tracks: vec![], changed: 999, deleted: false };
-    fam.put("music/p/pl/planted", &serde_json::to_vec(&planted).unwrap()).unwrap();
+    let planted = Playlist { id: "0123456789abcdef00000000000000aa".into(), name: "Bo's secret".into(), picture: None, tracks: vec![], changed: 999, deleted: false };
+    fam.put("music/p/pl/0123456789abcdef00000000000000aa", &serde_json::to_vec(&planted).unwrap()).unwrap();
     fam.put("music/p/queue", b"{}").unwrap();
     // the kid's device: the family library, their own empty storage
     let kid_dir = tempfile::tempdir().unwrap();
@@ -318,11 +318,11 @@ fn shared_rights_fold_and_name_who_tried() {
     assert_eq!(viewer.tracks().count(), 1);
     // a guest's add is no add at all
     let mut e = viewer.entry(&id).unwrap().clone();
-    e.track.id = "guestadd".into();
+    e.track.id = "0123456789abcdef000000000000ffff".into();
     (e.writer, e.position) = ("gus".into(), 5);
-    fam.put("music/t/guestadd", &serde_json::to_vec(&e).unwrap()).unwrap();
+    fam.put("music/t/0123456789abcdef000000000000ffff", &serde_json::to_vec(&e).unwrap()).unwrap();
     viewer.refresh(&fam, &Mine(&Mem::default()), &standing, 1_000).unwrap();
-    assert!(viewer.track("guestadd").is_none());
+    assert!(viewer.track("0123456789abcdef000000000000ffff").is_none());
     assert_eq!(viewer.refused().last().map(|r| (r.writer.as_str(), r.action)), Some(("gus", Action::Add)));
     // a member freeing Trash: only an owner
     assert!(cy.purge(&fam, &Mine(&Mem::default()), 400 + 31 * 86_400, &standing).is_err());
@@ -352,7 +352,7 @@ fn an_own_library_takes_only_its_owner() {
 #[test]
 fn merges_are_the_same_whatever_order_devices_meet() {
     let r = |id: &str| TrackRef::new("me", id);
-    let a = Playlist { id: "p1".into(), name: "A".into(), picture: None, tracks: vec![r("x")], changed: 10, deleted: false };
+    let a = Playlist { id: "0123456789abcdef0000000000000001".into(), name: "A".into(), picture: None, tracks: vec![r("x")], changed: 10, deleted: false };
     let b = Playlist { name: "B".into(), tracks: vec![r("y"), r("x")], changed: 12, ..a.clone() };
     let c = Playlist { name: "C".into(), changed: 12, ..a.clone() };
     assert_eq!(a.merge(&b), b);
@@ -453,6 +453,42 @@ fn an_own_library_is_never_refused_for_an_old_view_but_freeing_is() {
     m.remove(&old, &id, 1_000).unwrap();
     let e = m.purge(&old, &Mine(&mem), 1_000 + 40 * 86_400, &none).unwrap_err();
     assert!(e.contains("catching up"), "{e}");
+}
+
+// A person's own files in a folder called music: never read, listed, changed
+// or freed as Music's, before the app is used and after
+#[test]
+fn a_persons_own_music_folder_is_never_read_changed_or_freed() {
+    let (d, lib0, mine0) = (tempfile::tempdir().unwrap(), Mem::default(), Mem::default());
+    let (lib, mine) = (Seen::new(&lib0), Seen::new(&mine0));
+    let theirs = ["music/song.mp3", "music/t/notes.txt", "music/gone/list", "music/o/x", "music/c/x", "music/p/party.mp3", "music/p/pl/party", "music/p/h/desk/june"];
+    for n in theirs { lib0.put(n, n.as_bytes()).unwrap(); mine0.put(n, n.as_bytes()).unwrap(); }
+    let check = |lib: &Seen, mine: &Seen, when: &str| {
+        // none was read, changed or freed, and each is as it was
+        for (which, s) in [("storage", lib), ("own", mine)] {
+            for (op, n, _, _) in s.take() {
+                assert!(!(theirs.contains(&n.as_str()) && op != "put" || ["get", "delete", "range"].contains(&op.as_str()) && theirs.contains(&n.as_str())), "{when}: {op} {n} in {which}");
+            }
+        }
+        for n in theirs {
+            assert_eq!(lib0.get(n).unwrap(), n.as_bytes(), "{when}: {n} in storage");
+            assert_eq!(mine0.get(n).unwrap(), n.as_bytes(), "{when}: {n} in the person's own");
+        }
+    };
+    let mut m = own(d.path(), 1);
+    m.refresh(&lib, &Mine(&mine), &none, 1_000).unwrap();
+    assert_eq!(m.tracks().count(), 0);
+    assert!(m.history().is_empty() && m.playlists().next().is_none());
+    check(&lib, &mine, "before use");
+    // used: a song, trashed and due; the clean-up marks, waits a week, frees
+    let id = add(&mut m, &lib, &bytes(3000, 9), None, "Mine");
+    m.remove(&lib, &id, 1_000).unwrap();
+    let day = 86_400;
+    m.purge(&lib, &Mine(&mine), 1_000 + 31 * day, &none).unwrap();
+    m.purge(&lib, &Mine(&mine), 1_000 + 39 * day, &none).unwrap();
+    m.refresh(&lib, &Mine(&mine), &none, 1_000 + 39 * day).unwrap();
+    check(&lib, &mine, "after use");
+    assert!(m.history().is_empty() && m.playlists().next().is_none());
 }
 
 #[test]
@@ -1041,11 +1077,11 @@ fn own_records_left_as_conflict_copies_are_joined_and_every_device_gets_them() {
     let (d1, d2) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let (mut a, mut b) = (own(d1.path(), 1), own(d2.path(), 2));
     let r = |id: &str| TrackRef::new("me", id);
-    a.save_playlist(&Mine(&mine), Playlist { id: "p1".into(), name: "A".into(), picture: None, tracks: vec![r("x")], changed: 10, deleted: false }).unwrap();
+    a.save_playlist(&Mine(&mine), Playlist { id: "0123456789abcdef0000000000000001".into(), name: "A".into(), picture: None, tracks: vec![r("x")], changed: 10, deleted: false }).unwrap();
     a.subscribe(&Mine(&mine), "https://f.example/one.xml", "One", 100).unwrap();
     // another device wrote the same records at the same time: storage kept its versions as copies
-    let later = Playlist { id: "p1".into(), name: "B".into(), picture: None, tracks: vec![r("y"), r("x")], changed: 12, deleted: false };
-    mine.leave("music/p/pl/p1", "phone", &serde_json::to_vec(&later).unwrap());
+    let later = Playlist { id: "0123456789abcdef0000000000000001".into(), name: "B".into(), picture: None, tracks: vec![r("y"), r("x")], changed: 12, deleted: false };
+    mine.leave("music/p/pl/0123456789abcdef0000000000000001", "phone", &serde_json::to_vec(&later).unwrap());
     let subs = br#"{"feeds":{"https://f.example/two.xml":{"title":"Two","added":150,"at":150}}}"#;
     mine.leave("music/p/podcasts", "phone", subs);
     // a device that has never looked
@@ -1090,8 +1126,8 @@ fn a_record_that_cannot_be_read_is_never_written_over() {
         ("music/p/podcasts", Box::new(|m, mi| m.subscribe(mi, "https://f.example/a.xml", "A", 10)), Box::new(|m, mi| m.subscribe(mi, "https://f.example/b.xml", "B", 20))),
         ("music/p/servers", Box::new(|m, mi| m.add_server(mi, "s1", commonty_music_store::mine::Source { name: "H".into(), base: "https://x.example".into(), user: "u".into(), password: "p".into(), added: 0, at: 10, removed: false })),
             Box::new(|m, mi| m.add_server(mi, "s2", commonty_music_store::mine::Source { name: "G".into(), base: "https://y.example".into(), user: "u".into(), password: "p".into(), added: 0, at: 20, removed: false }))),
-        ("music/p/pl/p1", Box::new(move |m, mi| m.save_playlist(mi, Playlist { id: "p1".into(), name: "A".into(), picture: None, tracks: vec![r("x")], changed: 10, deleted: false })),
-            Box::new(move |m, mi| m.save_playlist(mi, Playlist { id: "p1".into(), name: "B".into(), picture: None, tracks: vec![r("y")], changed: 20, deleted: false }))),
+        ("music/p/pl/0123456789abcdef0000000000000001", Box::new(move |m, mi| m.save_playlist(mi, Playlist { id: "0123456789abcdef0000000000000001".into(), name: "A".into(), picture: None, tracks: vec![r("x")], changed: 10, deleted: false })),
+            Box::new(move |m, mi| m.save_playlist(mi, Playlist { id: "0123456789abcdef0000000000000001".into(), name: "B".into(), picture: None, tracks: vec![r("y")], changed: 20, deleted: false }))),
         ("music/p/marks/me", Box::new(|m, mi| m.mark(mi, &Item::Track("t1".into()), true, None, 10)), Box::new(|m, mi| m.mark(mi, &Item::Track("t2".into()), true, Some(4), 20))),
         ("music/p/queue", Box::new(move |m, mi| m.set_queue(mi, Queue { tracks: vec![r("x")], index: 0, position_ms: 1, shuffle: false, repeat: Repeat::Off, changed: 10, device: "d".into() })),
             Box::new(move |m, mi| m.set_queue(mi, Queue { tracks: vec![r("y")], index: 0, position_ms: 2, shuffle: false, repeat: Repeat::Off, changed: 20, device: "d".into() }))),
