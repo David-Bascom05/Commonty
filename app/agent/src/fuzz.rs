@@ -236,10 +236,15 @@ fn whatever_comes_down_the_socket_only_what_may_be_is_served() {
         }
         let bytes = conversation(&mut random, locked);
         let mut socket = UnixStream::connect(&path).unwrap();
+        // before anything is sent, as macOS takes no limit on a socket the other
+        // end closed (EINVAL); a server with too many open closes unread, and
+        // the read below then ends at once
+        if let Err(e) = socket.set_read_timeout(Some(Duration::from_secs(20))) {
+            assert_eq!(e.kind(), std::io::ErrorKind::InvalidInput, "seed {seed}, round {round}: {e}");
+        }
         // the server may close before it has read everything
         let _ = socket.write_all(&bytes);
         let _ = socket.shutdown(Shutdown::Write);
-        socket.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
         let mut answers = Vec::new();
         if let Err(e) = socket.read_to_end(&mut answers) {
             assert!(e.kind() == std::io::ErrorKind::ConnectionReset, "seed {seed}, round {round}: the connection was not ended: {e}");

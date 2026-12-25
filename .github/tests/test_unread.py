@@ -115,7 +115,13 @@ HARMLESS = {
     "core/storage/net/src/disks.rs": 1,
     "core/storage/net/src/resource.rs": 1,
     "core/storage/net/src/status.rs": 2,
-    "core/storage/store/src/client.rs": 6,
+    # one of them the catalog read back after a save that failed (`on_disk`):
+    # not to be read, the save has failed, as it is said. To be read with a
+    # wait: next round
+    "core/storage/store/src/client.rs": 7,
+    # what was done of the keep records (`read_marks`): not to be read, every
+    # stripe is looked at again. To be read with a wait: next round
+    "core/storage/store/src/keeps.rs": 1,
     "core/storage/store/src/direct.rs": 1,
     "core/storage/store/src/public.rs": 2,
     "core/storage/store/src/recovery.rs": 1,

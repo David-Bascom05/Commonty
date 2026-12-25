@@ -55,7 +55,7 @@ fn a_guest_signs_up_by_link_joins_two_servers_leaves_one_and_is_taken_off() {
         let dir = tmp.path().join(name);
         Device::with_parts(
             &dir,
-            Box::new(FileStore::new(dir.join("keys"))),
+            Box::new(FileStore::with_cost(dir.join("keys"), 8 * 1024, 1)),
             Config {
                 transport: Arc::new(Http::new(&url)),
                 owner: Some(owner_key),
