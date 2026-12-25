@@ -212,6 +212,14 @@ Threats, each with its test:
 
 Not yet: the app's log, with the error's id in its line.
 
+## One look
+
+Every screen is built from `app/web/kit`: its parts, its colours and its font
+sizes (`kit.css`). `test_web.py` refuses a new control made by hand, a new
+colour, a new font size and a new error dropped without a word. A real
+exception says why in a comment on its line. What stood before is counted in
+`.github/tests/web_had.json`, and a count only falls.
+
 ## Crash reports
 
 Decided 2026-12-19 (David), for the privacy policy too: no usage data or
