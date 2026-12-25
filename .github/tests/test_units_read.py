@@ -17,6 +17,7 @@ LATER = {
     ("app/tauri", "core"): "the texts of every source, for an error's own words",
     ("app/core", "app"): "the texts of every source, for an error's own words",
     ("app/core", "app/device/src/devkey.rs"): "one of those sources",
+    ("app/core", "app/tauri/src"): "its commands.rs and lib.rs only, which are in TESTS_READ",
     ("app/core", "core"): "the texts of every source, for an error's own words",
     ("app/device", "app"): "every app crate's source, for its hooks",
     ("core/ci/executor", ".github/workflows"): "os.yml's engine job runs that test (changes.py, JOBS)",

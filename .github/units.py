@@ -96,6 +96,8 @@ TESTS_READ = {
     "app/isolation": ["app/core"],
     "app/tauri/tauri.conf.json": ["app/core", "core/monty/w9"],
     "app/tauri/capabilities": ["app/core"],
+    "app/tauri/src/commands.rs": ["app/core"],
+    "app/tauri/src/lib.rs": ["app/core"],
     "app/tauri/src/services.rs": ["app/device"],
     "app/device/tests/data/releases": ["app/updater"],
     "core/photos/import/tests": ["app/photos"],
