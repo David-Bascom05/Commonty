@@ -795,9 +795,9 @@ async function removeLine(b, mirror) {
 
 // the pages that link to this one
 async function linkedFrom(page, into) {
-  const r = await ask({ do: "links_to", page }).catch(() => null);
+  const r = await ask({ do: "links_to", page }).catch(() => null); // the page is whole without it
   if (!r?.pages.length || !into.isConnected && shown !== page) return;
-  into.replaceChildren(el("h2", { text: "Linked from" }), ...r.pages.map((n) => el("button", { type: "button", className: "phit", onclick: () => stepInto(n.id, page) },
+  into.replaceChildren(el("h2", { text: "Linked from" }), ...r.pages.map((n) => el("button", { type: "button", className: "phit", onclick: () => stepInto(n.id, page) }, // the whole row opens it
     pageIcon(n), el("span", { className: "what" }, el("b", { text: n.title || "Untitled" }), el("span", { text: n.text })))));
 }
 
@@ -806,7 +806,7 @@ function pathOf(page) {
   const up = [];
   for (let n = tree.find((x) => x.id === page); n?.parent; ) { n = tree.find((x) => x.id === n.parent); if (n) up.unshift(n); }
   return up.length ? el("nav", { className: "ppath", ariaLabel: "This page is in" }, ...up.flatMap((n) => [
-    el("button", { type: "button", onclick: () => go("pages", { page: n.id }) }, pageIcon(n), el("span", { text: n.title || "Untitled" })), el("i", { text: "/", ariaHidden: "true" })])) : null;
+    el("c-button", { variant: "quiet", icon: n.icon ? "" : n.kind === "database" ? "all" : "file", label: `${n.icon ? `${n.icon} ` : ""}${n.title || "Untitled"}`, onclick: () => go("pages", { page: n.id }) }), el("i", { text: "/", ariaHidden: "true" })])) : null;
 }
 
 function rowEl(b, mirror, index, focusAt) {
@@ -838,13 +838,13 @@ function rowEl(b, mirror, index, focusAt) {
   }
   if (b.type === "page") {
     return el("div", { className: "blk pline", dataset: { id: b.id } },
-      el("button", { type: "button", className: "pinside", onclick: () => stepInto(b.page, mirror.id, b.id), onkeydown: (e) => {
+      el("button", { type: "button", className: "pinside", onclick: () => stepInto(b.page, mirror.id, b.id), onkeydown: (e) => { // the whole line opens it
         const to = { ArrowUp: -1, ArrowDown: 1 }[e.key];
         if (to) { e.preventDefault(); const next = mirror.blocks[index + to]; if (next) focusAt(next.id, to < 0 ? "end" : 0); }
         // a key held down from the line below stops here
         if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); if (!e.repeat) removeLine(b, mirror); }
       } }, pageIcon(b, 18), el("span", { text: b.title || "Untitled" })),
-      el("button", { type: "button", className: "dbx", ariaLabel: `Delete ${b.title || "Untitled"}`, onclick: () => removeLine(b, mirror) }, icon("x", 12)));
+      el("c-iconbutton", { className: "dbx", size: "small", icon: "x", label: `Delete ${b.title || "Untitled"}`, onclick: () => removeLine(b, mirror) }));
   }
   if (b.type === "divider") return el("hr", { className: "blk divider", dataset: { id: b.id }, tabIndex: 0 });
   const mark = b.type === "bullet" ? el("span", { className: "mark", text: "•", ariaHidden: "true" })

@@ -55,22 +55,22 @@ export function files({ ask, fail, el, icon, size, open, put, remove }) {
     card(b, mirror) {
       const name = ownName(b.name);
       return el("div", { className: "blk filecard", dataset: { id: b.id, own: b.name } },
-        el("button", { type: "button", className: "fcard", ariaLabel: `Open ${name}`, onclick: () => open(b, mirror.id) },
+        el("button", { type: "button", className: "fcard", ariaLabel: `Open ${name}`, onclick: () => open(b, mirror.id) }, // the whole card opens it
           icon("file", 18), el("span", { className: "fname", text: name, title: name }),
           el("span", { className: "fmore", text: Number.isFinite(b.size) ? size(b.size) : "" })),
-        el("button", { type: "button", className: "plain-btn", text: "Save", ariaLabel: `Save ${name}`, onclick: () => ask({ do: "file_save", name: b.name }).catch(fail) }),
-        el("button", { type: "button", className: "dbx", ariaLabel: "Remove", onclick: () => remove(b, mirror) }, icon("x", 12)));
+        el("c-button", { variant: "quiet", label: "Save", onclick: () => ask({ do: "file_save", name: b.name }).catch(fail) }),
+        el("c-iconbutton", { className: "dbx", size: "small", icon: "x", label: "Remove", onclick: () => remove(b, mirror) }));
     },
     // a file that is not to be had now is said on its card
     async look(page, body) {
       if (!body.querySelector("[data-own]")) return;
-      const r = await ask({ do: "files", page }).catch(() => null);
+      const r = await ask({ do: "files", page }).catch(() => null); // the cards stay as they are: opening one says what is wrong
       for (const f of r?.files ?? []) {
         const why = said(f);
         if (!why) continue;
         for (const card of body.querySelectorAll(`[data-own="${CSS.escape(f.name)}"]`)) {
           card.querySelector(".fmore").textContent = why;
-          for (const b of card.querySelectorAll(".fcard, .plain-btn")) b.disabled = true;
+          for (const b of card.querySelectorAll(".fcard, c-button")) b.disabled = true;
         }
       }
     },
