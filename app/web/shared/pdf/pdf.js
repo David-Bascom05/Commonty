@@ -16,7 +16,7 @@
 //   in the bar (put it in a page...): the app's, not the viewer's. Save a copy and Print are the viewer's own
 // - arrange: true where the app can save the PDF changed (the shell's `save`
 //   action knows the file); the bar then has Mark (marks.js), Pages (arrange.js)
-//   and, for a PDF with a form, Fill in (fill.js)
+//   and, for a PDF with a form, Fill in (fill.js); More has Redact (redact.js)
 // - holds(): whether something was changed and not saved: the app asks before it leaves
 // - onClose: called when the person closes the viewer (the app leaves its screen)
 //
@@ -30,6 +30,7 @@ import { arrangePages } from "./arrange.js";
 import { pdfForm } from "./fill.js";
 import { pdfMarks } from "./marks.js";
 import { printPages } from "./print.js";
+import { pdfRedact } from "./redact.js";
 
 const NEAR = 1.5;        // screens either side of the view that keep their picture
 const STEP = 0.25;       // pictures are asked for at steps of this scale, so a resize does not ask again
@@ -60,6 +61,7 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
   import("../../kit/menu.js").then((m) => m.menuButton(also, () => [
     { label: "Save a copy", onpick: saveCopy },
     // a phone's window has no printing
+    ...(arrange ? [{ label: "Redact", disabled: !sizes.length, onpick: openRedact }] : []),
     ...(PHONE ? [] : [{ label: "Print", disabled: !sizes.length || !tileUrl, onpick: print }]),
   ], { label: "More", align: "end" })).catch(() => { also.hidden = true; }); // the rest works without it
   const side = el("nav", { className: "pdfv-side", ariaLabel: "Contents", hidden: true });
@@ -294,6 +296,7 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
   function load(box, i) {
     marks.load(box, i, sizes[i]);
     form.load(box, i, sizes[i]);
+    redact.load(box, i, sizes[i]);
     if (!tileUrl) return;
     const sc = scaleFor(box, i);
     let st = state.get(i);
@@ -348,6 +351,7 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
   function unload(box, i) {
     marks.unload(i);
     form.unload(i);
+    redact.unload(i);
     const st = state.get(i);
     if (!st) return;
     box.querySelectorAll(".pdfv-tile").forEach((t) => t.remove());
@@ -477,6 +481,14 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
     },
     onDone: () => reading(true),
   });
+  const redact = pdfRedact(root, pages, {
+    ask,
+    onReplaced: (id, now) => { session = id; sizes = now; lists.hidden = fills.hidden = side.hidden = true; lists.pressed = false; lay(); },
+    onDone: (says) => { reading(true); if (says) why.replaceChildren(el("c-notice", { tone: "ok", text: says })); },
+  });
+  function openRedact() {
+    begin(() => { reading(false); redact.open(); state.forEach((_, i) => redact.load(pages.children[i], i, sizes[i])); });
+  }
   function openForm() {
     begin(async () => {
       if (!await form.open()) { why.replaceChildren(el("c-notice", { text: "This PDF has no form that can be filled in here." })); return; }
@@ -551,9 +563,10 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
     arranging?.close();
     marks.close();
     form.close();
+    redact.close();
     state.clear();
     ask({ do: "close" }).catch(() => {}); // the viewer is leaving: a close that fails leaves the session to the lock, which drops every one
     root.remove();
   }
-  return { close, holds: () => Boolean(arranging?.holds() || marks.holds() || form.holds()) };
+  return { close, holds: () => Boolean(arranging?.holds() || marks.holds() || form.holds() || redact.holds()) };
 }
