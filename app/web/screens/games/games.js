@@ -469,7 +469,7 @@ function playersSection(s, again) {
   const name = can.invite ? el("c-field", { bare: true, label: "Username to invite", placeholder: "Their exact username", value: typed.get(s.id) ?? "" }) : null;
   name?.addEventListener("input", () => typed.set(s.id, name.value));
   return el("div", {},
-    el("h3", { text: s.unheard && ["running", "unknown"].includes(s.state.state) ? "Who is on is not known: its box has not answered" : s.online?.length ? `On now (${s.online.length})` : "Nobody on now" }), list,
+    s.unheard ? null : el("h3", { text: s.online?.length ? `On now (${s.online.length})` : "Nobody on now" }), list,
     can.say && s.state.state === "running" ? el("div", { className: "cmdline" }, say) : null,
     el("h3", { text: "Who can join" }), invited, empty,
     name ? el("form", { className: "addmember", onsubmit: (e) => { e.preventDefault(); if (name.value.trim()) invite(name.value.trim()); } },
@@ -562,7 +562,7 @@ function worldsSection(s, again) {
     s.rollFailed ? el("p", { className: "spec", text: `Roll back failed: ${s.rollFailed}` }) : null,
     s.backupFailed ? el("p", { className: "spec", text: `The last backup was not kept: ${s.backupFailed}` }) : null,
     el("h3", { text: "Kept" }),
-    w.kept.length ? el("ul", { className: "plist" }, ...w.kept.map((x) => worldRow(s, x, again))) : el("p", { className: "spec", text: s.unheard ? "Not known: its box has not answered." : "None yet." }),
+    w.kept.length ? el("ul", { className: "plist" }, ...w.kept.map((x) => worldRow(s, x, again))) : s.unheard && s.owner ? null : el("p", { className: "spec", text: "None yet." }),
     s.backups?.length ? el("h3", { text: "On the server" }) : null,
     s.backups?.length ? el("ul", { className: "plist" }, ...[...s.backups].reverse().map((b) => worldRow(s, b, again))) : null,
     ...w.others.flatMap((o) => [el("h3", { text: `From ${o.name}, deleted` }), el("ul", { className: "plist" }, ...o.worlds.map((x) => worldRow(s, x, again, true)))]));
@@ -598,8 +598,7 @@ function modsSection(s, again) {
   });
   return el("div", {},
     s.can.mods && g.mods !== "files" ? q : null, results, restart,
-    el("h3", { text: s.can.mods ? "On this server" : "Install these to play" }),
-    s.unheard ? el("p", { className: "spec", text: "Not known: its box has not answered." }) : null,
+    s.unheard && !s.mods.length ? null : el("h3", { text: s.can.mods ? "On this server" : "Install these to play" }),
     el("ul", { className: "plist" }, ...s.mods.map((m) => el("li", {}, el("span", { text: m.name }),
       s.can.mods ? doing(m.on ? "Turn off" : "Turn on", { do: "modSwitch", id: s.id, name: m.name, on: !m.on }, changed) : el("span", { className: "kind", text: m.on ? "" : "off" }),
       s.can.mods ? doing("Remove", { do: "modRemove", id: s.id, name: m.name }, changed) : null))));
@@ -681,10 +680,18 @@ function head(s, again) {
       el("h2", { text: s.name }),
       el("p", { className: "desc" }, stateWord(s.state), ` · ${g?.name ?? s.game}${s.owner ? ` · ${s.owner}'s` : ""}`),
       s.state.why ? el("p", { className: "spec", text: `What went wrong: ${s.state.why}` }) : null,
-      s.unheard && st === "running" ? el("p", { className: "spec", text: "This is the computer it runs on: its box has not answered, so whether the game itself is up is not known." }) : null,
       copyable(addr, "Address"),
       el("p", { className: "spec", text: `Needs the Commonty app's network on. ${g?.join ?? "Paste the address where the game asks for a server."}` }),
       ending.has(s.id) ? endingRow(s, again) : el("div", { className: "row" }, ...actions)));
+}
+
+// said once for the whole page, whatever the tab: what is shown is what the
+// box last said, and what needs no box works as ever
+function unheard(s, again) {
+  const why = s.why ?? "its box has not answered";
+  return el("div", { className: "unheard", role: "status", hidden: !s.unheard },
+    s.unheard ? el("p", { className: "spec", text: `${why[0].toUpperCase()}${why.slice(1)}, so who is on and whether the game is up are not known.` }) : null,
+    s.unheard ? btn("Try again", () => ask({ do: "server", id: s.id, again: true }).then(again, fail)) : null);
 }
 
 function serverPage(s, again, tab, pick) {
@@ -696,10 +703,11 @@ function serverPage(s, again, tab, pick) {
   tabs.addEventListener("change", (e) => { body.firstChild?.stop?.(); pick(e.detail); body.dataset.tab = e.detail; body.replaceChildren(bodies[e.detail](pages.get(s.id) ?? s, again)); });
   const page = el("div", { className: "server-page" },
     btn("Games", () => go("games"), { className: "back", icon: "back" }),
-    head(s, again), tabs, body);
+    head(s, again), unheard(s, again), tabs, body);
   // a newer word: the panel at once, the section unless it is being typed in
   page.update = (n) => {
     page.querySelector(".spanel").replaceWith(head(n, again));
+    page.querySelector(".unheard").replaceWith(unheard(n, again));
     const t = body.dataset.tab;
     const a = document.activeElement;
     const busy = body.contains(a) && a.matches("input, select, textarea");

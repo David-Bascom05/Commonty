@@ -311,6 +311,10 @@ stays instant.
   without Valve's written consent. For the games Steam has no cover for
   the app ships our own drawings (`screens/games/art/`), of no game's logo,
   character or texture.
+- A box that does not answer is said once, above the server page's tabs,
+  with why and Try again; the worlds kept in storage, the invites and what
+  the box last said of settings, mods and backups stay (test:
+  `what_a_silent_box_said_stays_and_try_again_asks_at_once`).
 - A server no box has room for is refused in numbers, by the controller: what
   it needs, the most a box that may run it has free, and whether something
   running there holds it. The card keeps the words by its button.
