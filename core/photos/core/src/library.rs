@@ -10,7 +10,7 @@
 //! from the entries just before freeing.
 use crate::fingerprint::Fingerprint;
 use crate::index::{self, Entry, Media};
-use crate::recipe::Recipe;
+use crate::recipe::{Opacity, Recipe};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -62,8 +62,11 @@ pub struct Item {
     // when it went to Trash
     #[serde(default)]
     pub trashed: Option<i64>,
+    // without its marks' opacities: `recipe` is the whole of it
     #[serde(default)]
     pub edits: Option<Recipe>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub opacities: Vec<Opacity>,
     // where it came from: a device's folder, an import
     #[serde(default)]
     pub from: Option<String>,
@@ -76,6 +79,11 @@ pub struct Item {
     // the file was copied, and a pass reads them again once (photos.md)
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub dated: bool,
+}
+
+impl Item {
+    /// What was done to it in the editor
+    pub fn recipe(&self) -> Option<Recipe> { self.edits.clone().map(|r| r.with(&self.opacities)) }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -188,7 +196,8 @@ impl Library {
     }
     pub fn edit(&mut self, id: &[u8; 32], recipe: Option<Recipe>) -> Result<(), String> {
         if let Some(r) = &recipe { r.check()?; }
-        self.with(id, |i| i.edits = recipe.filter(|r| !r.is_empty()))
+        let (edits, opacities) = recipe.filter(|r| !r.is_empty()).map(Recipe::apart).unzip();
+        self.with(id, |i| { i.edits = edits; i.opacities = opacities.unwrap_or_default(); })
     }
     pub fn trash(&mut self, id: &[u8; 32], now: i64) -> Result<(), String> { self.with(id, |i| { i.trashed.get_or_insert(now); }) }
     pub fn restore(&mut self, id: &[u8; 32]) -> Result<(), String> { self.with(id, |i| i.trashed = None) }
@@ -320,7 +329,7 @@ mod hex32s {
 pub(crate) fn item(i: u8, taken: i64) -> Item {
     Item { id: [i; 32], fp: [i; 32], content: hex::encode([i; 32]), taken, offset_minutes: 0, bytes: 10, width: 4, height: 3, media: 0, duration_ms: 0,
         name: format!("IMG_{i}.JPG"), kind: "jpeg".into(), camera: None, place: None, caption: None, screenshot: false,
-        favourite: false, hidden: false, trashed: None, edits: None, from: None, changed: 0, dated: false }
+        favourite: false, hidden: false, trashed: None, edits: None, opacities: Vec::new(), from: None, changed: 0, dated: false }
 }
 
 #[cfg(test)]

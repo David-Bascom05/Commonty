@@ -68,6 +68,26 @@ impl Mark {
     }
 }
 
+/// A mark's opacity as an entry keeps it, beside its recipe: a version that
+/// knows no opacity writes the recipe anew without it and keeps the fields it
+/// does not know. `of` says which mark: what it is without its opacity, so
+/// marks added, taken away or changed there mix nothing up.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Opacity {
+    pub of: String,
+    pub opacity: f32,
+}
+
+impl Mark {
+    fn opacity(&mut self) -> &mut Option<f32> {
+        match self {
+            Mark::Pen { opacity, .. } | Mark::Text { opacity, .. } | Mark::Arrow { opacity, .. } | Mark::Rect { opacity, .. } | Mark::Ellipse { opacity, .. } => opacity,
+        }
+    }
+    // it, once its opacity is taken out
+    fn name(&self) -> String { blake3::hash(&serde_json::to_vec(self).unwrap_or_default()).to_hex()[..16].into() }
+}
+
 const MOST_MARKS: usize = 500;
 const MOST_POINTS: usize = 20_000;
 
@@ -77,6 +97,23 @@ fn size(v: f32) -> bool { v.is_finite() && v > 0.0 && v <= 0.5 }
 
 impl Recipe {
     pub fn is_empty(&self) -> bool { *self == Recipe::default() }
+
+    /// As an entry keeps it: the recipe without its marks' opacities, and them
+    pub fn apart(mut self) -> (Self, Vec<Opacity>) {
+        let given = self.markup.iter_mut().filter_map(|m| m.opacity().take().map(|opacity| Opacity { of: m.name(), opacity })).collect();
+        (self, given)
+    }
+
+    /// Whole again
+    pub fn with(mut self, given: &[Opacity]) -> Self {
+        let mut left: Vec<&Opacity> = given.iter().filter(|o| unit(o.opacity)).collect();
+        for m in &mut self.markup {
+            if left.is_empty() { break; }
+            let name = m.name();
+            if let Some(i) = left.iter().position(|o| o.of == name) { *m.opacity() = Some(left.remove(i).opacity); }
+        }
+        self
+    }
 
     /// A recipe from the window is checked before it is kept.
     pub fn check(&self) -> Result<(), String> {

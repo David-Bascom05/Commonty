@@ -111,6 +111,7 @@ crate::library: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub s
 crate::library: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Item :: pub media: u8
 crate::library: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Item :: pub name: String
 crate::library: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Item :: pub offset_minutes: i16
+crate::library: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Item :: pub opacities: Vec<Opacity>
 crate::library: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Item :: pub place: Option<Place>
 crate::library: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Item :: pub screenshot: bool
 crate::library: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Item :: pub taken: i64
@@ -124,6 +125,8 @@ crate::library: #[derive(Debug, PartialEq, Eq)] pub enum Keep
 crate::library: #[derive(Debug, PartialEq, Eq)] pub enum Keep :: New(String)
 crate::library: #[derive(Debug, PartialEq, Eq)] pub enum Keep :: Same(String)
 crate::library: impl Default for Library
+crate::library: impl Item
+crate::library: impl Item :: pub fn recipe(&self) -> Option<Recipe>
 crate::library: impl Library
 crate::library: impl Library :: pub fn add(&mut self, item: Item) -> Result<(), String>
 crate::library: impl Library :: pub fn album_add(&mut self, id: &str, entries: &[[u8; 32]]) -> Result<(), String>
@@ -230,12 +233,17 @@ crate::recipe: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub en
 crate::recipe: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub enum Mark :: Pen { points: Vec<Point>, color: String, width: f32, highlighter: bool, opacity: Option<f32> }
 crate::recipe: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub enum Mark :: Rect { rect: Rect, color: String, width: f32, opacity: Option<f32> }
 crate::recipe: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub enum Mark :: Text { at: Point, text: String, color: String, size: f32, opacity: Option<f32> }
+crate::recipe: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Opacity
+crate::recipe: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Opacity :: pub of: String
+crate::recipe: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Opacity :: pub opacity: f32
 crate::recipe: impl Mark
 crate::recipe: impl Mark :: pub fn alpha(&self) -> f32
 crate::recipe: impl Recipe
 crate::recipe: impl Recipe :: pub fn adjust(&self, rgba: &mut[u8])
+crate::recipe: impl Recipe :: pub fn apart(mut self) -> (Self, Vec<Opacity>)
 crate::recipe: impl Recipe :: pub fn check(&self) -> Result<(), String>
 crate::recipe: impl Recipe :: pub fn is_empty(&self) -> bool
+crate::recipe: impl Recipe :: pub fn with(mut self, given: &[Opacity]) -> Self
 crate::takeout: #[derive(Clone, Debug, Default, PartialEq)] pub struct Sidecar
 crate::takeout: #[derive(Clone, Debug, Default, PartialEq)] pub struct Sidecar :: pub album: Option<String>
 crate::takeout: #[derive(Clone, Debug, Default, PartialEq)] pub struct Sidecar :: pub description: Option<String>

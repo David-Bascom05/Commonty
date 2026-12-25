@@ -36,7 +36,7 @@ fn item(i: u8, taken: i64) -> Item {
     Item {
         id: [i; 32], fp: [i; 32], content: fingerprint::text(&[i; 32]), taken, offset_minutes: 0, bytes: 10, width: 4, height: 3,
         media: 0, duration_ms: 0, name: format!("IMG_{i}.JPG"), kind: "jpeg".into(), camera: None, place: None, caption: None,
-        screenshot: false, favourite: false, hidden: false, trashed: None, edits: None, from: None, changed: 0, dated: false,
+        screenshot: false, favourite: false, hidden: false, trashed: None, edits: None, opacities: vec![], from: None, changed: 0, dated: false,
     }
 }
 
@@ -190,4 +190,35 @@ fn a_saved_library_reads_back_the_same() {
     let json = serde_json::to_vec(&lib).unwrap();
     let back: Library = serde_json::from_slice(&json).unwrap();
     assert_eq!(back, lib);
+}
+
+// an entry with marks seen through, as this version writes it, and the same
+// one after v0.14 made it a favourite (its own `joined::entry`)
+const WRITTEN: &str = r##"{"id":"0101010101010101010101010101010101010101010101010101010101010101","fp":"0101010101010101010101010101010101010101010101010101010101010101","content":"0101010101010101010101010101010101010101010101010101010101010101","taken":1,"offset_minutes":0,"bytes":10,"width":4,"height":3,"media":0,"duration_ms":0,"name":"IMG_1.JPG","kind":"jpeg","camera":null,"place":null,"caption":null,"screenshot":false,"favourite":false,"hidden":false,"trashed":null,"edits":{"turns":0,"flip":false,"straighten":0.0,"crop":null,"brightness":0.0,"contrast":0.0,"warmth":0.0,"saturation":0.0,"trim":null,"markup":[{"kind":"rect","rect":{"x":0.1,"y":0.1,"w":0.3,"h":0.7},"color":"#ff0000","width":0.01},{"kind":"rect","rect":{"x":0.2,"y":0.1,"w":0.3,"h":0.7},"color":"#ff0000","width":0.01},{"kind":"rect","rect":{"x":0.1,"y":0.1,"w":0.3,"h":0.7},"color":"#ff0000","width":0.01}]},"opacities":[{"of":"90c0ca123aec9858","opacity":0.3},{"of":"90c0ca123aec9858","opacity":0.6}],"from":null,"changed":0}"##;
+const BY_V0_14: &str = r##"{"bytes":10,"camera":null,"caption":null,"changed":1,"content":"0101010101010101010101010101010101010101010101010101010101010101","duration_ms":0,"edits":{"brightness":0.0,"contrast":0.0,"crop":null,"flip":false,"markup":[{"color":"#ff0000","kind":"rect","rect":{"h":0.699999988079071,"w":0.30000001192092896,"x":0.10000000149011612,"y":0.10000000149011612},"width":0.009999999776482582},{"color":"#ff0000","kind":"rect","rect":{"h":0.699999988079071,"w":0.30000001192092896,"x":0.20000000298023224,"y":0.10000000149011612},"width":0.009999999776482582},{"color":"#ff0000","kind":"rect","rect":{"h":0.699999988079071,"w":0.30000001192092896,"x":0.10000000149011612,"y":0.10000000149011612},"width":0.009999999776482582}],"saturation":0.0,"straighten":0.0,"trim":null,"turns":0,"warmth":0.0},"favourite":true,"fp":"0101010101010101010101010101010101010101010101010101010101010101","from":null,"height":3,"hidden":false,"id":"0101010101010101010101010101010101010101010101010101010101010101","kind":"jpeg","media":0,"name":"IMG_1.JPG","offset_minutes":0,"opacities":[{"of":"90c0ca123aec9858","opacity":0.3},{"of":"90c0ca123aec9858","opacity":0.6}],"place":null,"screenshot":false,"taken":1,"trashed":null,"width":4}"##;
+
+#[test]
+fn marks_stay_as_solid_as_they_were_when_v0_14_writes_the_entry() {
+    use commonty_photos_core::recipe::{Mark, Rect, Recipe};
+    let mark = |x, opacity| Mark::Rect { rect: Rect { x, y: 0.1, w: 0.3, h: 0.7 }, color: "#ff0000".into(), width: 0.01, opacity };
+    let recipe = Recipe { markup: vec![mark(0.1, Some(0.3)), mark(0.2, None), mark(0.1, Some(0.6))], ..Default::default() };
+    let mut lib = Library::default();
+    lib.items.insert(hex::encode([1; 32]), item(1, 1));
+    lib.edit(&[1; 32], Some(recipe.clone())).unwrap();
+    let mine = lib.get(&[1; 32]).unwrap();
+    assert_eq!(mine.recipe().unwrap(), recipe);
+    assert_eq!(serde_json::to_string(mine).unwrap(), WRITTEN);
+    let theirs: commonty_photos_core::library::Item = serde_json::from_str(BY_V0_14).unwrap();
+    assert!(theirs.favourite);
+    assert_eq!(theirs.recipe().unwrap(), recipe);
+    // a mark taken away there and another put in its place: the rest as they were
+    // (two alike in one place are told apart by their order alone)
+    let mut changed = theirs.clone();
+    let marks = &mut changed.edits.as_mut().unwrap().markup;
+    marks.remove(0);
+    marks.insert(0, mark(0.5, None));
+    assert_eq!(changed.recipe().unwrap().markup, [mark(0.5, None), mark(0.2, None), mark(0.1, Some(0.3))]);
+    // reverted: nothing of them is left
+    lib.edit(&[1; 32], None).unwrap();
+    assert!(!serde_json::to_string(lib.get(&[1; 32]).unwrap()).unwrap().contains("opacit"));
 }

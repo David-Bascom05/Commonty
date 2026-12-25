@@ -251,7 +251,7 @@ impl PhotosAgentExt for Device {
                     "grid" => lib.image(&b, Size::Grid2x, &i, false)?,
                     _ => {
                         let original = lib.original(&b, &i, false)?;
-                        match (&what[..], &item.edits) {
+                        match (&what[..], &item.recipe()) {
                             ("edited", Some(r)) if !r.is_empty() && item.media != 1 => commonty_photos_render::edited(&original, r)?,
                             _ => original,
                         }
