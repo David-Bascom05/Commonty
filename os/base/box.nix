@@ -56,6 +56,7 @@
         inputs.lanzaboote.nixosModules.lanzaboote
         ./options.nix
         ./system/base.nix
+        ./system/kernel.nix
         ./system/memory.nix
         ./system/watchdog.nix
         ./system/tpm.nix

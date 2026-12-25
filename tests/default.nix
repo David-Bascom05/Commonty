@@ -60,6 +60,7 @@ let
                 self;
           })
         ];
+        defaults.imports = [ ../os/base/system/kernel.nix ];
         # a test's VMs have no hardware for firmware or microcode, and no one
         # reads their manuals
         defaults.hardware.enableRedistributableFirmware = pkgs.lib.mkForce false;
@@ -302,6 +303,8 @@ in
     assert builtins.elem "amdgpu" box.boot.initrd.kernelModules;
     assert box.hardware.enableRedistributableFirmware;
     assert box.hardware.cpu.amd.updateMicrocode;
+    # evaluated whole: a box's own assertions too, such as its kernel's (kernel.nix)
+    assert box.system.build.toplevel.drvPath != "";
     pkgs.runCommand "early-boot" { } "touch $out";
 
   # every relative link in the docs and READMEs resolves
@@ -1233,18 +1236,20 @@ in
   ci-vm-ubuntu-full = vm "ci" "ci-vm-ubuntu-full" { helpers = [ ./ci/attempt.py ]; timeout = 2400; script = "ci-vm"; };
   # the runner images, built
   # the self-test guest (the ci-vm test's), as a box builds it
-  ci-image-nixos = pkgs.callPackage ../core/ci/image.nix { };
+  ci-image-nixos = pkgs.callPackage ../core/ci/image.nix { inherit inputs; };
   # the remote computers' NixOS image, as a box that hosts computers builds
   # it (os/services/compute/images.nix, from core/compute/images/pin.json)
-  compute-image-nixos = pkgs.callPackage ../core/compute/images { };
+  compute-image-nixos = pkgs.callPackage ../core/compute/images { inherit inputs; };
   # a game server's: the game guest on a computer's image
-  compute-image-games = pkgs.callPackage ../core/compute/images { os = "games"; };
+  compute-image-games = pkgs.callPackage ../core/compute/images { inherit inputs; os = "games"; };
   ci-image-commonty = pkgs.callPackage ../core/ci/image.nix {
+    inherit inputs;
     configuration = ../core/ci/images/commonty.nix;
     diskSize = 12288;
     name = "commonty-ci-commonty";
   };
   ci-image-ubuntu-slim = pkgs.callPackage ../core/ci/image.nix {
+    inherit inputs;
     configuration = ../core/ci/images/ubuntu.nix;
     diskSize = 20480;
     name = "commonty-ci-ubuntu-slim";
@@ -1271,6 +1276,7 @@ in
   # lean given: callPackage would otherwise fill it with pkgs.lean, a derivation
   ci-windows-full-record = (pkgs.callPackage ../core/ci/images/windows-full { lean = false; }).record;
   ci-image-android = pkgs.callPackage ../core/ci/image.nix {
+    inherit inputs;
     configuration = ../core/ci/images/android.nix;
     diskSize = 40960;
     name = "commonty-ci-android";

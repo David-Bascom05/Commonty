@@ -27,7 +27,7 @@ let
   executor = pkgs.callPackage ../../core/ci/package.nix { };
   fixture = pkgs.callPackage ../../core/ci/package.nix { testing = true; };
   image = if prebuilt != null then prebuilt
-    else pkgs.callPackage ../../core/ci/image.nix { configuration = imageConfig; inherit diskSize; };
+    else pkgs.callPackage ../../core/ci/image.nix { inherit inputs; configuration = imageConfig; inherit diskSize; };
   catalog = pkgs.runCommand "ci-test-image-catalog" { } ''
     mkdir $out
     find ${image} -name '*.qcow2' -print > $out/path

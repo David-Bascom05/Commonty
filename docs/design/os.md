@@ -90,6 +90,10 @@ Admin boxes need two halves to make the disk key:
 - one held by a Cloudflare Worker, released to that TPM only when the box
   appears to be at home, or after approval. A box marked stolen gets nothing.
 
+What the TPM asks for is the Secure Boot state and the key that signed the boot,
+not which kernel: a release with another kernel, signed on the box as every one
+is, opens the disks too, and so does the one before it.
+
 The signed boot is read from the TPM's SHA-256 measurements. Some older firmware
 keeps only SHA-1 ones and cannot switch; such a machine uses those, the install
 says so, and its file records it. Forging them would need a second preimage of
