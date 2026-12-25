@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# A film for the jumps check (jumps.py): two minutes, 24 pictures a second,
+# A film for the jumps check beside this: two minutes, 24 pictures a second,
 # each with its own number drawn across it as twelve bars (white is 1),
 # and no green anywhere, so a picture decoded without the ones it is made
 # from cannot pass for a whole one. Made at test time, no media file here.
