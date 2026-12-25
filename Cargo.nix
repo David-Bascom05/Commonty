@@ -11134,6 +11134,12 @@ rec {
             packageId = "ed25519-dalek 2.2.0";
           }
           {
+            name = "ssh-key";
+            packageId = "ssh-key";
+            usesDefaultFeatures = false;
+            features = [ "std" "ed25519" ];
+          }
+          {
             name = "tempfile";
             packageId = "tempfile";
           }

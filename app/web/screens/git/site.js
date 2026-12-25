@@ -98,6 +98,7 @@ export function sitePage(p, host, main, show) {
       return el("section", { className: "card set inline" }, el("div", { className: "grow-row site-switch" }, el("h2", { text: title }), note(text)), t);
     };
     return [
+      site.suspended ? el("c-notice", { tone: "warn", text: "Commonty's admins suspended this site after a report. Visitors get a page that says so. Your repository and deployments are not touched. Write to abuse@commonty.org if you think this is a mistake." }) : null,
       site.wrong ? el("c-notice", { tone: "warn", text: `A check ${show.ago(site.wrong.at)} got something at ${site.wrong.path} that you did not deploy. A box, or the way to it, changed it. Visitors may get it too: take the site down if you are not sure.` }) : null,
       site.held ? el("c-notice", { text: "You went back to an earlier deployment. New pushes wait until you put one live." }) : null,
       card(`${site.label}.${domain}`,

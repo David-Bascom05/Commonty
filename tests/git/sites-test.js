@@ -75,6 +75,11 @@ try {
   is(Boolean($(".site-form")), true, "it can be set up again");
   is(asked.join("; "), "setUp Gar den npm ci npm run build dist; setUp garden npm ci npm run build dist; open b; live a true; forget a; mineOnly true; remove", "what was asked for");
 
+  now = { ...base, site: { ...site, suspended: true } };
+  await page(to.site("david", "garden"));
+  is($("c-notice")?.textContent.includes("suspended this site"), true, "the owner is told of a suspension");
+  is(work.querySelectorAll(".site-row").length, 3, "and still has the deployments");
+
   now = failure("no box answered");
   await page(to.site("david", "garden"));
   is($("c-empty .said")?.firstChild.textContent, "no box answered", "a site that cannot be read");

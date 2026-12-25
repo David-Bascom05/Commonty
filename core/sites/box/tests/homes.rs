@@ -20,6 +20,7 @@ use commonty_storage_net::wire::now;
 use commonty_transport::mem::Hub;
 use commonty_transport::{Kind, NodeKey, Peer, Roster, Transport};
 use ed25519_dalek::SigningKey;
+use ssh_key::{private::Ed25519Keypair, HashAlg, LineEnding, PrivateKey};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -40,6 +41,10 @@ fn public(n: u8) -> [u8; 32] {
 
 fn members() -> Vec<(String, [u8; 32])> {
     vec![("ann".into(), public(ANN)), ("bob".into(), public(BOB))]
+}
+
+fn admin() -> PrivateKey {
+    PrivateKey::from(Ed25519Keypair::from_seed(&[40; 32]))
 }
 
 /// One box: its store, its program for sites and its front door.
@@ -83,7 +88,7 @@ async fn homes(dir: &Path, n: u8, hers: u8) -> Vec<Home> {
         let at = dir.join(format!("box{b}"));
         std::fs::create_dir_all(&at).unwrap();
         let store: Arc<dyn PieceStore> = Arc::new(DirStore::create(&at.join("data")).unwrap());
-        let shown = Arc::new(Shown::new(store.clone(), "sites.example", vec![]));
+        let shown = Arc::new(Shown::new(store.clone(), "sites.example", vec![admin().public_key().to_openssh().unwrap()]));
         let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let local = l.local_addr().unwrap().to_string();
         let app = router(shown.sites.clone(), shown.clone()).into_make_service_with_connect_info::<SocketAddr>();
@@ -223,6 +228,48 @@ async fn a_member_neither_takes_nor_breaks_anothers_site() {
         assert!(h.get("blog--ann.sites.example", "/").await.ends_with("Ann's"));
         assert!(!h.get("mine--bob.sites.example", "/").await.contains("Ann's"));
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_admin_suspends_a_site_and_a_box_that_starts_again_still_knows() {
+    use commonty_storage::public::{Signed as List, Suspended, SUSPENDED, SUSPENDED_NAMESPACE};
+    let dir = tempfile::tempdir().unwrap();
+    let all = homes(dir.path(), 1, 1).await;
+    let h = &all[0];
+    place(&[h], &all, SITE, 1, false);
+    show(&[h], 1, &make(dir.path(), ANN, SITE, "a trap"));
+    h.look();
+    let suspend = |version, sites: &[&str]| {
+        let l = Suspended { version, sites: sites.iter().map(|s| s.to_string()).collect(), ..Default::default() };
+        let record = serde_json::to_string(&l).unwrap();
+        let signature = admin().sign(SUSPENDED_NAMESPACE, HashAlg::Sha512, record.as_bytes()).unwrap().to_pem(LineEnding::LF).unwrap();
+        h.store.put(SUSPENDED, &serde_json::to_vec(&List { record, signature }).unwrap()).unwrap();
+        h.look();
+    };
+    suspend(1, &[SITE]);
+    assert!(h.get("blog--ann.sites.example", "/").await.starts_with("HTTP/1.1 451"));
+    // a list that is lost or does not open lifts nothing
+    let list = h.store.get(SUSPENDED).unwrap();
+    for broken in [None, Some(b"{")] {
+        h.store.delete(SUSPENDED).unwrap();
+        if let Some(b) = broken {
+            h.store.put(SUSPENDED, b).unwrap();
+        }
+        h.look();
+        assert!(h.get("blog--ann.sites.example", "/").await.starts_with("HTTP/1.1 451"));
+    }
+    // started again: nothing is served while the list does not open
+    let again = || Shown::new(h.store.clone(), "sites.example", vec![admin().public_key().to_openssh().unwrap()]);
+    let status = |s: &Shown| s.sites.serve(&commonty_buckets::public::Request { method: "GET", host: "blog--ann.sites.example", path: "/", query: "", headers: &[], address: [127, 0, 0, 1].into() }).status;
+    let new = again();
+    assert!(new.look(&members()).is_empty());
+    assert_eq!(status(&new), 404);
+    h.store.put(SUSPENDED, &list).unwrap();
+    new.look(&members());
+    assert_eq!(status(&new), 451);
+    // an admin lifts it
+    suspend(2, &[]);
+    assert!(h.get("blog--ann.sites.example", "/").await.ends_with("a trap"));
 }
 
 #[tokio::test(flavor = "multi_thread")]

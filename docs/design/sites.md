@@ -222,6 +222,27 @@ can lie there as well, and then both are taken out.
   send 1 GB on one box (`limits.rs`). Past that the answer is 429, "try again".
   Counted in memory and written nowhere.
 
+## Suspended
+
+An admin suspends a member's site by its label, or one file wherever it is by
+the hash of a chunk of it: `commonty-storage public suspend <name--member>
+--key <admin.pub>`; `lift` undoes it and `suspended` lists what is. The whole
+list is one record signed with an admin's SSH key (`fleet.json`, `adminKeys`),
+put on every box beside the fleet's public files and replaced only by a newer
+one.
+
+- A box looks every few seconds and answers 451 for what is on the list. It
+  touches nothing of the member's: lifted, the site is back as it was.
+- A box that was away takes the newest list from the others a minute after it
+  starts, and every six hours. Until then it may serve a suspended site.
+- A list that is lost or does not open lifts nothing while the box runs. A box
+  that starts and finds one it cannot open serves no site until it can; one that
+  finds none counts as a box that was away.
+- The owner reads it on the Site tab within half an hour, while a device of
+  theirs is on.
+- A box's owner can ignore the list, as they can change any page (A box is not
+  trusted). What stops that is not sending visitors to the box.
+
 ## Speed
 
 Measured 2026-12-24: a page of 750 KB (30 KB of HTML, a style sheet, a 300 KB
@@ -261,7 +282,8 @@ same as a VM test; its first run on a machine with KVM is still to come.
 | A withdrawn site comes back | the number of the withdrawal is kept | `a_withdrawn_site_is_gone_and_its_old_records_do_not_bring_it_back` |
 | A site's headers set a cookie for the sites beside it | refused when signed and when taken | `a_repository_sets_no_cookie_and_ends_no_header` |
 | A site's redirects used to send people elsewhere | targets are what the member wrote; a visitor's path cannot name a host | `a_redirect_leads_only_where_the_member_wrote` |
-| Phishing | reserved names (compute.md), an admin's signed takedown of a site or a file | `an_admin_suspends_a_site_or_a_file_and_nobody_else_does` |
+| Phishing | reserved names (compute.md), an admin's signed list of suspended sites and files (Suspended) | `an_admin_suspends_a_site_and_a_box_that_starts_again_still_knows` (`core/sites/box/tests/homes.rs`) |
+| Someone else suspends a site, or an old list lifts a suspension | an admin's SSH signature, versions only go up, a list that does not open lifts nothing | `what_is_suspended_is_an_admins_word_and_never_goes_back_to_an_older_one` (`core/storage/net/src/public.rs`) |
 | Bytes altered in storage | each chunk against its hash before it is sent | `over_http_an_altered_file_is_cut_off_and_never_sent` |
 | A script on one site sets a cookie for the whole domain | **not met**: only the domain being on the Public Suffix List stops it | |
 | A hostile box or door serves something else | **not stopped**: the member's devices check at random and say so; no box is taken out by itself yet (A box is not trusted) | `sites_in_storage` (`core/git/box/tests/releases.rs`) |
@@ -291,7 +313,7 @@ CI's VM.
 
 Not yet: checks by other boxes, taking a lying box out by itself, the tunnel's
 wildcard route, the users Worker's order for withdrawals, the check on the pull
-request, reports and automatic scanning, own domains, a
+request, a page to report a site on, automatic scanning, own domains, a
 list of all sites, and a build's log on the Site tab. Each deployment keeps all
 its files, also those the last one had, and a box's store keeps deleted ones as
 long as it keeps any.
