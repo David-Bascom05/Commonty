@@ -466,7 +466,8 @@ pub(crate) fn import_files(lib: &RwLock<Music>, b: &dyn Blobs, files: &[PathBuf]
         let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         let one = || -> Result<String, String> {
             let src = FileSource::new(path).map_err(|e| e.to_string())?;
-            let read = tags::read(&src).map_err(|e| match e { tags::Error::Unknown => "not a song file we play".to_string(), tags::Error::Broken => "a damaged file".to_string() })?;
+            let mut read = tags::read(&src).map_err(|e| match e { tags::Error::Unknown => "not a song file we play".to_string(), tags::Error::Broken => "a damaged file".to_string() })?;
+            read.tags.fill_from_name(&name);
             let want = Track::from_read("import", "0000000000000000", src.1, &read, now);
             let small = if held().library_settings().small_copies && want.wants_small() {
                 let mut bytes = Vec::new();
@@ -1170,7 +1171,7 @@ mod tests {
     fn an_imported_file_is_in_the_library_and_plays_through_the_player() {
         let d = tempfile::tempdir().unwrap();
         let src = tempfile::tempdir().unwrap();
-        std::fs::write(src.path().join("tone.wav"), wav(8000, 2, 0.05)).unwrap();
+        std::fs::write(src.path().join("03 - The Low Tide Choir - Harbour_Lights.wav"), wav(8000, 2, 0.05)).unwrap();
         std::fs::write(src.path().join("broken.mp3"), b"not music at all, not a bit of it").unwrap();
         let mem = Arc::new(Mem::default());
         let lib = Arc::new(RwLock::new(Music::open(d.path(), [1; 32], [2; 32], [3; 32], ME, Whose::Personal(ME.into()), ME).unwrap()));
@@ -1182,7 +1183,9 @@ mod tests {
         assert_eq!(done.failed[0].0, "broken.mp3");
         let v = library_json(&lib.read().unwrap(), "tok");
         assert_eq!(v["songs"].as_array().unwrap().len(), 1);
-        assert_eq!(v["songs"][0]["title"], "Untitled");
+        // no tags: what its name says, wherever the song is shown or looked for
+        assert_eq!((v["songs"][0]["title"].as_str(), v["songs"][0]["artist"].as_str()), (Some("Harbour Lights"), Some("The Low Tide Choir")));
+        assert!(own_names(&lib.read().unwrap()).iter().any(|n| n.text == "Harbour Lights"), "suggested by it");
         // the player reads it by range through the same path the app uses
         let backend: Arc<dyn Backend> = Arc::new(Through { lib: lib.clone(), mem: mem.clone() });
         let (out, clock) = NullOutput::new(OutFormat { rate: 8000, channels: 2 });

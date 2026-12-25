@@ -534,6 +534,12 @@ the tracks most likely next, downloads and the smart cache.
   Each file is read on the device: our own tag reader (ID3v1, ID3v2.3 and
   2.4, FLAC and Ogg Vorbis comments, Opus tags, MP4 `ilst`, APE), bounded
   and fuzzed, as Movies' probe. Embedded art and lyrics come with it.
+- A file without a title tag gets one from its name: the ending off,
+  underscores as spaces, and a leading track number and "Artist - Title"
+  taken apart where they are plain ("99 Problems" and a name with two
+  dashes stay whole). It is kept with the tags as read, so lists, the queue,
+  the player and search all show it. A song added before this kept no file
+  name: it stays "Untitled" until it is removed and added again.
 - The screen shows what was read, grouped into albums, with what
   MusicBrainz suggests (Metadata); the person can change it before adding.
 - Add streams the original in, makes the small copy, keeps the pictures

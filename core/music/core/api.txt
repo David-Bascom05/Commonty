@@ -414,6 +414,8 @@ crate::tags: pub fn read<S: Source + ?Sized>(src: &S) -> Result<Read, Error>
 crate::tags: pub trait Source
 crate::tags: pub trait Source :: fn read(&self, at: u64, len: usize) -> Option<Vec<u8>>
 crate::tags: pub trait Source :: fn size(&self) -> u64
+crate::tags::filename: impl Tags
+crate::tags::filename: impl Tags :: pub fn fill_from_name(&mut self, file: &str)
 crate::text: pub const MAX_TEXT: usize
 crate::text: pub fn bare_title(s: &str) -> String
 crate::text: pub fn base64(s: &str) -> Option<Vec<u8>>
