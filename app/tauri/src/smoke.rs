@@ -29,6 +29,7 @@ pub fn start() {
 }
 
 /// The web process ended once already (SMOKE_WEB_PROCESS_ENDS, Linux)
+#[cfg(target_os = "linux")]
 static ENDED: AtomicBool = AtomicBool::new(false);
 
 pub fn seen_status() {
