@@ -284,7 +284,12 @@ Decided 2026-12-08 (David).
 - One running server per member on other people's boxes, to start; more on
   their own hardware. The number is a fleet setting.
 - Players are counted from the game's own query or RCON where the game has
-  one, else from connections on the network.
+  one, else from connections on the network. Built: the game's own list (16
+  games), else the query Steam games answer, asked on the VM's loopback
+  (`query.rs`); its "nobody" counts towards auto-stop only once it has counted
+  somebody since the game came up, as some games answer it and always say
+  none. Where neither tells, the page says so and the server stays up.
+  Counting connections is not built.
 
 ## Chip in
 

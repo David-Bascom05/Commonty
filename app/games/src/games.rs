@@ -761,6 +761,8 @@ impl Games {
             (st.heard.get(id).cloned().unwrap_or_default(), st.joining.contains_key(id), st.list.clone().unwrap_or(Value::Null), st.rolling.get(id).cloned(), st.took.get(id).cloned())
         })?;
         let mut p = page(&k, &heard, joining, &list, &src.names(), &src.players_of(&k.thing));
+        // how many are on, where the game counts more than it names
+        p["on"] = heard.players["on"].clone();
         p["rolling"] = json!(rolling.as_ref().is_some_and(Option::is_none));
         p["rollFailed"] = json!(rolling.flatten());
         p["backupFailed"] = json!(took);

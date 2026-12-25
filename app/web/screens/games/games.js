@@ -475,7 +475,7 @@ function endingRow(s, again) {
 }
 
 // most games do not say who is on, which is not the same as nobody
-const onNow = (s) => (s.online?.length ? `On now (${s.online.length})` : s.online ? "Nobody on now" : "Who is on is not known");
+const onNow = (s) => (s.online && (s.on ?? s.online.length) ? `On now (${s.on ?? s.online.length})` : s.online ? "Nobody on now" : "Who is on is not known");
 
 function playersSection(s, again) {
   const can = s.can;
