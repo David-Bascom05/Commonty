@@ -29,6 +29,7 @@ function inline(text) {
     return escape(p)
       .replace(/\*\*(.+?)\*\*/g, "<b>$1</b>")
       .replace(/\*(.+?)\*/g, "<em>$1</em>")
+      .replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, '<img src="$2" alt="$1" loading="lazy">')
       .replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (_, t, u) => `<a href="${u.replace(/^https:\/\/commonty\.org\//, "/")}">${t}</a>`);
   }).join("");
 }
@@ -234,10 +235,16 @@ export function build(out, rel, { root = ROOT } = {}) {
       if (!written.includes(`${to.id}.md`)) throw new Error(`${file} links ${link}, which is not written`);
       return `href="${address(to.id)}${to.hash ? `#${to.hash}` : ""}"`;
     });
+    // pictures lie beside the guides and are served from the same folders
+    md.html = md.html.replace(/<img src="(?!https?:|\/)/g, `<img src="/docs/${id.slice(0, id.lastIndexOf("/") + 1)}`);
     return { id, file, ...meta, section: s.titles.join(" · "), md };
   }));
   const unlisted = written.filter((f) => !ordered.some((d) => d.file === f));
   if (unlisted.length) throw new Error(`not in order.json: ${unlisted.join(", ")}`);
+  for (const f of readdirSync(guideDir, { recursive: true }).map(String).filter((x) => x.endsWith(".png"))) {
+    mkdirSync(join(out, "docs", dirname(f)), { recursive: true });
+    copyFileSync(join(guideDir, f), join(out, "docs", f));
+  }
   const index = [];
   ordered.forEach((d, n) => {
     const href = address(d.id);

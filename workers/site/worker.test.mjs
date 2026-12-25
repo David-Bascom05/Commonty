@@ -355,5 +355,5 @@ test("the built site: every page, nothing inline, nothing from elsewhere, every 
   assert.deepEqual(JSON.parse(readFileSync(join(out, "version.json"), "utf8")), { version: "0.12" });
   const stripped = { ...rel, files: { ...rel.files, deb: { ...rel.files.deb, sha256: null } } };
   assert.throws(() => build(join(out, "..", "again"), stripped), /Commonty_0.12.0_amd64.deb is not signed/);
-  assert.match(readFileSync(join(out, "_redirects"), "utf8"), /^\/docs\/ \/docs\/start-here\/install\/ 302$/m);
+  assert.match(readFileSync(join(out, "_redirects"), "utf8"), /^\/docs\/ \/docs\/start-here\/what-commonty-is\/ 302$/m);
 });
