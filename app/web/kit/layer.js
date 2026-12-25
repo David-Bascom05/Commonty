@@ -89,6 +89,8 @@ function listen(on) {
 
 // open `panel`; answers its close(giveFocusBack = true)
 export function open(panel, { anchor = null, at = null, tabCloses = false, onclose = null, ...opts }) {
+  // its screen went while it was on its way (a lock)
+  if (!at && anchor?.isConnected === false) { if (onclose) queueMicrotask(onclose); return () => {}; }
   const back = document.activeElement;
   panel.classList.add("c-layer");
   if (anchor?.closest?.(".c-dark")) panel.classList.add("c-dark");
