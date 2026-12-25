@@ -6,7 +6,8 @@
 //   t.close();
 // send(bytes): what the person typed, for the machine; resized(cols, rows);
 // titled(name): what the machine calls the window, plain text to show with
-// care, as the machine is not trusted.
+// care, as the machine is not trusted. Without `send` it is for reading: no
+// keys, no cursor and no answers, and text() is all it holds.
 // write() is done when the bytes are read: who waits for it before the next
 // ones never holds more than it was given, and the page goes on meanwhile
 "use strict";
@@ -33,6 +34,7 @@ adopt("terminal", `
 .c-term:focus-within .cursor { background: ${hex(INK)}; color: ${hex(PAPER)}; }
 .c-term:focus-within .cursor.under { background: none; color: transparent; box-shadow: inset 0 -2px ${hex(INK)}; }
 .c-term:focus-within .cursor.bar { background: none; color: transparent; box-shadow: inset 2px 0 ${hex(INK)}; }
+.c-term.reads .cursor { visibility: hidden; }
 .c-term textarea { position: absolute; width: 1px; height: var(--row); padding: 0; border: 0; margin: 0; outline: 0; resize: none; opacity: 0; overflow: hidden; white-space: pre; font: inherit; }
 .c-term .size { position: absolute; visibility: hidden; white-space: pre; }
 `);
@@ -47,9 +49,10 @@ const MAC = /Mac|iPhone|iPad/.test(globalThis.navigator?.platform ?? "");
 const PICKED = { background: "#2f5a8a", color: "#ffffff" };
 
 export class Terminal {
-  constructor({ label = "Terminal", send, resized = null, titled = null, cols = 80, rows = 24 }) {
+  constructor({ label = "Terminal", send = null, resized = null, titled = null, cols = 80, rows = 24 }) {
     this.reader = new Reader(cols, rows);
-    this.send = (what) => send(typeof what === "string" ? new TextEncoder().encode(what) : what);
+    this.reads = !send;
+    this.send = (what) => send?.(typeof what === "string" ? new TextEncoder().encode(what) : what);
     this.resized = resized;
     this.titled = titled;
     this.queue = [];
@@ -65,12 +68,12 @@ export class Terminal {
     this.pick = null; // { from, to }, each { n, x }: what the person marked
     this.wheel = 0;
 
-    this.input = el("textarea", { ariaLabel: label, autocapitalize: "off", autocomplete: "off", autocorrect: false, spellcheck: false, rows: 1 }); // unseen: where the keys and other scripts' letters come in
+    this.input = el("textarea", { ariaLabel: label, autocapitalize: "off", autocomplete: "off", autocorrect: false, spellcheck: false, rows: 1, readOnly: this.reads }); // unseen: where the keys and other scripts' letters come in
     this.mark = el("div", { className: "cursor", ariaHidden: "true" });
     this.tall = el("div", { className: "tall" }, this.mark, this.input);
     this.view = el("div", { className: "view" }, this.tall);
     this.size = el("span", { className: "size", ariaHidden: "true", text: "0".repeat(100) });
-    this.el = el("div", { className: "c-term" }, this.size, this.view);
+    this.el = el("div", { className: `c-term${this.reads ? " reads" : ""}` }, this.size, this.view);
 
     this.input.addEventListener("keydown", (e) => this.key(e));
     this.input.addEventListener("input", (e) => { if (!e.isComposing) this.typed(); });
@@ -221,7 +224,7 @@ export class Terminal {
   // ---- keys and pasting ----
 
   say(text) {
-    if (!text) return;
+    if (!text || this.reads) return;
     this.follow = true;
     this.pick = null;
     this.send(text);
@@ -246,10 +249,23 @@ export class Terminal {
       this.view.scrollTop += (e.key === "PageUp" ? -1 : 1) * (this.reader.rows - 1) * this.row;
       return;
     }
+    if (this.reads) { if (this.moved(e, letter)) mine(); return; }
     const said = keyed(e, this.reader.mode, MAC);
     if (said === null) return;
     mine();
     this.say(said);
+  }
+
+  // one for reading has the page's own keys: none is a program's
+  moved(e, letter) {
+    if (MAC ? e.metaKey : e.ctrlKey) {
+      if (letter === "c") this.copy(); else if (letter === "a") this.all(); else return false;
+      return true;
+    }
+    const page = this.reader.rows - 1, by = { ArrowUp: -1, ArrowDown: 1, PageUp: -page, PageDown: page, Home: -Infinity, End: Infinity }[e.key];
+    if (!by) return false;
+    this.view.scrollTop = Math.min(this.tall.offsetHeight, Math.max(0, this.view.scrollTop + by * this.row));
+    return true;
   }
 
   paste(text) { this.say(text && pasted(text, this.reader.mode)); }
@@ -265,20 +281,20 @@ export class Terminal {
 
   line(n) { return this.reader.line(n - this.reader.gone); }
 
-  pickedOn(n, line) {
-    const p = this.pick, { cols } = this.reader;
+  pickedOn(n, line, p = this.pick) {
+    const { cols } = this.reader;
     if (!p || n < p.from.n || n > p.to.n) return [0, 0];
     const [from, to] = [n === p.from.n ? p.from.x : 0, n === p.to.n ? p.to.x : cols];
     return from < to ? whole(line, cols, from, to) : [0, 0];
   }
 
   // the marked text: one line where the terminal only wrapped it
-  picked() {
-    const { pick, reader } = this;
+  picked(pick = this.pick) {
+    const { reader } = this;
     if (!pick) return "";
     let out = "";
     for (let n = Math.max(pick.from.n, reader.gone); n <= pick.to.n && n < reader.gone + reader.length; n++) {
-      const line = this.line(n), text = textIn(line, ...this.pickedOn(n, line));
+      const line = this.line(n), text = textIn(line, ...this.pickedOn(n, line, pick));
       if (n === pick.to.n) out += pick.to.x >= reader.cols ? text.trimEnd() : text;
       else out += line.wrapped ? text : `${text.trimEnd()}\n`;
     }
@@ -291,30 +307,33 @@ export class Terminal {
     try { await navigator.clipboard.writeText(text); } catch { toast("Could not copy", { tone: "error" }); }
   }
 
-  all() {
-    const r = this.reader, first = r.gone + this.base;
-    this.pick = { from: { n: first, x: 0 }, to: { n: r.gone + r.length - 1, x: r.cols }, other: Boolean(r.other) };
-    this.soon();
+  get whole() {
+    const r = this.reader;
+    return { from: { n: r.gone + this.base, x: 0 }, to: { n: r.gone + r.length - 1, x: r.cols }, other: Boolean(r.other) };
   }
+
+  text() { return this.picked(this.whole).trimEnd(); }
+
+  all() { this.pick = this.whole; this.soon(); }
 
   asked(e) {
     e.preventDefault();
     menu(this.input, [
       { label: "Copy", disabled: !this.picked(), hint: MAC ? "⌘C" : "Ctrl+Shift+C", onpick: () => this.copy() },
-      { label: "Paste", hint: MAC ? "⌘V" : "Ctrl+Shift+V", onpick: async () => {
+      this.reads ? null : { label: "Paste", hint: MAC ? "⌘V" : "Ctrl+Shift+V", onpick: async () => {
         try { this.paste(await navigator.clipboard.readText()); } catch { toast(`Press ${MAC ? "⌘V" : "Ctrl+Shift+V"} to paste`); }
         this.focus();
       } },
       "-",
       { label: "Select all", onpick: () => { this.all(); this.focus(); } },
-    ], { label: "Terminal", at: { x: e.clientX, y: e.clientY } });
+    ].filter(Boolean), { label: "Terminal", at: { x: e.clientX, y: e.clientY } });
   }
 
   // ---- the mouse ----
 
   // told to a program that asked for it; Shift keeps it the person's
   told(what, button, e) {
-    if (!this.reader.mode.mouse || e.shiftKey) return false;
+    if (this.reads || !this.reader.mode.mouse || e.shiftKey) return false;
     const { x, y } = this.at(e);
     const cell = `${Math.floor(x)} ${y}`;
     if (y < 0 || (what === "move" && cell === this.over)) return true;
@@ -332,7 +351,8 @@ export class Terminal {
     this.focus();
     this.view.setPointerCapture(e.pointerId);
     if (this.told("down", e.button, e)) { this.holds = e.button; return; }
-    if (e.button !== 0) return;
+    // a finger scrolls
+    if (e.button !== 0 || e.pointerType === "touch") return;
     const p = this.at(e), again = e.timeStamp - (this.last?.time ?? -1e9) < 400 && Math.abs(e.clientX - this.last.x) + Math.abs(e.clientY - this.last.y) < 6;
     this.last = { time: e.timeStamp, x: e.clientX, y: e.clientY, times: again ? (this.last.times % 3) + 1 : 1 };
     if (e.shiftKey && this.start) { this.mode = 1; this.reach(p); return; }
@@ -374,7 +394,7 @@ export class Terminal {
 
   wheeled(e) {
     const { mode, other } = this.reader, mouse = mode.mouse && !e.shiftKey;
-    if (!mouse && !other) return; // the page scrolls it
+    if (this.reads || (!mouse && !other)) return; // the page scrolls it
     e.preventDefault();
     this.wheel += e.deltaMode === 1 ? e.deltaY : e.deltaY / this.row;
     const turns = Math.trunc(this.wheel);
