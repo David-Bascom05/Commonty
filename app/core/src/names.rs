@@ -8,7 +8,6 @@
 //!   called `photos` or `music` is an ordinary folder;
 //! - a person's file whose name would be an app's is kept under a reserved
 //!   one, a `~` before it (`mail/a.txt` at `~mail/a.txt`), and shown without.
-use std::collections::BTreeSet;
 
 /// Every name the apps keep in the account's storage: the one list of them.
 /// An app that keeps files adds its lines here. In a line, `{n}` is a number,
@@ -156,13 +155,14 @@ pub fn find(name: &str, path: impl Fn(&str) -> Option<String>) -> Option<String>
 
 /// The person's files among those stored, each with the name it is shown
 /// under: `files` as (stored name, path)
-pub fn persons<'a>(files: impl Iterator<Item = (&'a str, &'a str)>) -> impl Iterator<Item = Option<String>> {
+pub fn persons<'a, T: Iterator<Item = (&'a str, &'a str)>>(files: T) -> impl Iterator<Item = Option<String>> + use<'a, T> {
     files.map(|(name, path)| keeper(path).is_none().then(|| shown(name)))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeSet;
 
     fn all(stored: &[&str]) -> Vec<Option<String>> {
         persons(stored.iter().map(|n| (*n, *n))).collect()
