@@ -165,7 +165,7 @@ pub fn act<H: Holds>(held: &H, port: u16, action: Action) -> Result<Value, Strin
         .filter(|(_, g, _)| reaches_git(g))
         .map(|(id, g, last_used)| {
             let reaches = |rid: &[u8; 16]| g.reach.iter().any(|x| x.thing == thing(rid));
-            let of: Vec<&String> = mine.iter().filter(|(_, rid)| rid.as_ref().is_some_and(&reaches)).map(|(n, _)| n).collect();
+            let of: Vec<&String> = mine.iter().filter(|(_, rid)| rid.as_ref().is_some_and(reaches)).map(|(n, _)| n).collect();
             // `reach` counts the ones that are gone too: a deploy key is for one
             json!({ "id": id, "name": g.name, "repos": of, "reach": g.reach.len(), "actions": g.actions, "made": g.made, "ends": g.ends, "lastUsed": last_used })
         })
