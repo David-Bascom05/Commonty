@@ -682,6 +682,7 @@ crate::client: impl Ranker for Flat
 crate::client: impl Steps
 crate::client: impl SyncReport
 crate::client: impl SyncReport :: pub fn took_in(&self) -> bool
+crate::client: pub const ALLOWANCE_FULL: &str
 crate::client: pub const HAND_OVER_RETRY: u64
 crate::client: pub const HISTORY_ALERT_BYTES: u64
 crate::client: pub const HISTORY_ALERT_PERCENT: u64
@@ -877,6 +878,7 @@ crate::client::recovery_client: impl Client :: pub fn verify_recovery_synthetic(
 crate::client::recovery_client: impl Record
 crate::client::take: pub const STEP: usize
 crate::client::take: pub fn take_reader(path: &str, reader: impl Read, held: &mut Held<'_>) -> Result<VersionId, Error>
+crate::client::take: pub fn take_reader_on(path: &str, reader: impl Read, base: Option<VersionId>, held: &mut Held<'_>) -> Result<VersionId, Error>
 crate::client::take: pub type Held<'a> = dyn FnMut(&mut TakeStep<'_>) -> Result<(), Error> + 'a
 crate::client::take: pub type TakeStep<'a> = dyn FnMut(&mut Client) -> Result<(), Error> + 'a
 crate::client::upload: impl Client
