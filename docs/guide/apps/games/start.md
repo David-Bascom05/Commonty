@@ -10,28 +10,27 @@ description: Pick a game, set it up and start its server.
 1. Open **Games** and type part of the game's name in the search box.
 2. Click its picture.
 3. Fill in the settings shown, such as a password. The rest are under **More settings**. You can change them all later.
-4. Choose where it runs. **Any box** uses a box of yours if one has room, and otherwise someone else's. **My hardware only** uses only yours.
+4. Choose where it runs. **Any box** uses a box of yours if one has room, and otherwise someone else's. **My hardware only** uses only yours, up to a share of what they have.
 5. Click **Start a server**.
 
 The server's page opens. The first start downloads the game, which can take a while. It is ready when it says running.
 
-Commonty names the server after the game, such as `valheim`. The name is part of its address and cannot be changed.
+Commonty names the server after the game, with a random ending, such as `terraria-3fa9c1`. The name is part of its address and cannot be changed. Nobody else can join until you [invite them](invite.md).
 
 ## Will it fit?
 
-On your own boxes, a server can use what they have free. On other people's boxes you have a free allowance, and the number of servers you can run there at once is limited.
+Beside the button is the memory and the number of cores the game needs. You may run as much as all the boxes you added have together, on your own boxes or on others. Without a box of your own there is a free allowance, enough for a light game.
 
-- **Fits the free allowance**: no box of your own is needed.
-- **Runs on your hardware, or with chip-ins**: start it on a box of your own.
+On other people's boxes you can run one game server at a time.
 
 ## If something goes wrong
 
-The reason shows under the button, and nothing was made.
+What went wrong shows under the button, and nothing was made. It says what the game needs and what you can do:
 
-- It needs more memory or cores than a box has free: stop something that runs there, or pick a smaller game.
-- "none of your boxes hosts game servers": choose **Any box**.
-- "past your allowance on other people's boxes, with what was chipped in": stop another server of yours, or run this on your own box.
-- The page says failed, and what went wrong: correct what is wrong under **Settings** and save, then click **Start**. If it still fails, [the console](console.md) shows what the game said.
+- No box can take it: stop something on one of your boxes, choose **Any box**, or pick a smaller game.
+- It is more than **My hardware only** may use: choose **Any box**. It takes your own boxes first.
+- One game server already runs on other people's boxes: stop it first, or make room on a box of your own.
+- The server's page says failed, and what went wrong: correct it under **Settings** and save, then click **Start**. If it still fails, [the console](console.md) shows what the game said.
 
 ## Related
 
