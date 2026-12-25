@@ -71,8 +71,10 @@ trial=/sys/firmware/efi/efivars/LoaderBootCountPath-4a67b082-0a4c-41cf-b6c7-440b
 
 pause=$WAIT
 misses=0
+early=3
 while true; do
   slower=
+  soon=
   if [ -e "$trial" ] && [ "$SECONDS" -ge "$GIVE_UP" ] && [ -e "$files/half.priv" ]; then
     say "this release has waited long enough: restarting"
     systemctl --force reboot
@@ -96,7 +98,12 @@ while true; do
       404) waiting "the unlock service keeps no half for this box" ;;
       000)
         waiting "the unlock service cannot be reached"
-        slower=1
+        # just after power on the router has only not given an address yet
+        if [ "$early" -gt 0 ] && [ "$SECONDS" -lt 15 ]; then
+          early=$((early - 1)) soon=1
+        else
+          slower=1
+        fi
         ;;
       tpm)
         say "the TPM will not sign under this boot"
@@ -109,9 +116,13 @@ while true; do
   fi
   # asking again soon where an answer may come soon (the network may only just
   # be up); less and less often where nothing has answered for a while
-  if [ -n "$slower" ]; then misses=$((misses + 1)); else misses=0; fi
-  if [ "$misses" -le 4 ]; then pause=$WAIT; else pause=$((pause * 2 > 300 ? 300 : pause * 2)); fi
-  if typed=$(systemd-ask-password --timeout="$pause" "Disk key, or wait:" 2>/dev/null); then
+  rest=2
+  if [ -z "$soon" ]; then
+    if [ -n "$slower" ]; then misses=$((misses + 1)); else misses=0; fi
+    if [ "$misses" -le 4 ]; then pause=$WAIT; else pause=$((pause * 2 > 300 ? 300 : pause * 2)); fi
+    rest=$pause
+  fi
+  if typed=$(systemd-ask-password --timeout="$rest" "Disk key, or wait:" 2>/dev/null); then
     typed=$(printf '%s' "$typed" | tr -d ' -' | tr '[:upper:]' '[:lower:]')
     if [[ $typed =~ ^[0-9a-f]{64}$ ]] && opens "$typed"; then done_with "$typed" "typed"; fi
     say "that is not this box's disk key"
