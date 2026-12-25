@@ -42,6 +42,9 @@ export async function serve(web) {
   return { url: `http://127.0.0.1:${server.address().port}/`, close: () => server.close() };
 }
 
+// the longest one command to the browser may take, a page's own awaited work included
+const ANSWER = 90000;
+
 // a headless browser on its DevTools pipe, with a profile of its own
 export async function browser(chromium) {
   const profile = await mkdtemp(join(tmpdir(), "corner-"));
@@ -51,7 +54,12 @@ export async function browser(chromium) {
     "--disable-background-networking", "--disable-component-update", "--disable-sync", "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
     `--user-data-dir=${profile}`, "--remote-debugging-pipe", "about:blank"], { stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"] });
   const waiting = new Map();
-  let id = 0, rest = "";
+  let id = 0, rest = "", ended = null;
+  // a browser that crashed or stopped answering is an error at once, never a wait
+  const end = (why) => { ended ??= why; for (const w of waiting.values()) w.fail(new Error(`${w.method}: ${why}`)); waiting.clear(); };
+  child.once("exit", (code, signal) => end(`Chromium ended (${signal ?? `exit ${code}`})`));
+  child.once("error", (e) => end(`Chromium did not start: ${e.message}`));
+  child.stdio[3].on("error", (e) => end(`Chromium's pipe: ${e.message}`));
   child.stdio[4].setEncoding("utf8").on("data", (d) => {
     const parts = (rest + d).split("\0");
     rest = parts.pop();
@@ -64,10 +72,12 @@ export async function browser(chromium) {
     }
   });
   const send = (method, params = {}, sessionId) => new Promise((done, fail) => {
-    waiting.set(++id, { method, done, fail });
-    child.stdio[3].write(`${JSON.stringify({ id, method, params, sessionId })}\0`);
+    if (ended) return fail(new Error(`${method}: ${ended}`));
+    const n = ++id, timer = setTimeout(() => { waiting.delete(n); fail(new Error(`${method}: no answer from Chromium in ${ANSWER / 1000} s`)); }, ANSWER);
+    waiting.set(n, { method, done: (r) => { clearTimeout(timer); done(r); }, fail: (e) => { clearTimeout(timer); fail(e); } });
+    child.stdio[3].write(`${JSON.stringify({ id: n, method, params, sessionId })}\0`);
   });
-  return { send, close: async () => { const over = new Promise((done) => child.once("exit", done)); send("Browser.close").catch(() => {}); await over; } };
+  return { send, close: async () => { if (ended) return; const over = new Promise((done) => child.once("exit", done)); send("Browser.close").catch(() => {}); await over; } };
 }
 
 export async function page(b, { width = 1000, height = 700, scale = 1, coarse = false, dark = false, still = false, script = "" } = {}) {
