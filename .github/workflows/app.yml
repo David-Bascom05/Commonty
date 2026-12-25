@@ -144,7 +144,7 @@ jobs:
         if: env.CARGO_CACHE_FRESH != 'true'
         uses: ./.github/actions/apt
         with:
-          packages: ${{ env.LINUX_DEPS }} ${{ env.LINUX_MEDIA }} ffmpeg swtpm swtpm-tools gnome-keyring dbus xvfb libnss3 libnss3-tools nftables
+          packages: ${{ env.LINUX_DEPS }} ${{ env.LINUX_MEDIA }} ffmpeg swtpm swtpm-tools gnome-keyring dbus xvfb libnss3 libnss3-tools nftables fuse3
           save: "true"
       - name: Clippy, the units tested
         if: env.CARGO_CACHE_FRESH != 'true'
@@ -202,7 +202,8 @@ jobs:
             esac
           done
           if [ "$MODE$CARGO_CACHE_LIBS" = cachetrue ]; then
-            cargo build --profile test "${p[@]}" --lib --bins
+            # with the examples, the tests' features are on
+            cargo build --profile test "${p[@]}" --lib --bins --examples
             exit
           fi
           if [ ${#p[@]} -gt 0 ]; then cargo test --no-run "${p[@]}"; fi
@@ -228,6 +229,8 @@ jobs:
           # and their walls refusing another user (sudo -u nobody): required here
           COMMONTY_TRUST_TEST: "1"
           COMMONTY_OTHER_USER: "1"
+          # the Files folder mounted on the runner's own kernel: required here
+          COMMONTY_FUSE_TEST: "1"
           # Passwords' contract test against the pinned Bitwarden command line: required here
           COMMONTY_CLI_TEST: "1"
         run: |
@@ -383,7 +386,8 @@ jobs:
         run: |
           p=(); for u in $UNITS; do p+=(-p "$u"); done
           if [ "$MODE$CARGO_CACHE_LIBS" = cachetrue ]; then
-            cargo build --profile test "${p[@]}" --lib --bins
+            # with the examples, the tests' features are on
+            cargo build --profile test "${p[@]}" --lib --bins --examples
           else
             cargo test --no-run "${p[@]}"
           fi
@@ -509,7 +513,7 @@ jobs:
           cargo clippy --no-deps --target aarch64-linux-android --lib --keep-going \
             -p commonty-app -p commonty-app-keystore -p commonty-app-core -p commonty-app-authn \
             -p commonty-app-device -p commonty-app-org -p commonty-app-photos -p commonty-app-movies -p commonty-app-pages -p commonty-app-mail \
-            -p commonty-app-git -p commonty-app-computers -p commonty-app-passwords -p commonty-app-games -p commonty-app-updater -- $DENY
+            -p commonty-app-git -p commonty-app-computers -p commonty-app-passwords -p commonty-app-files -p commonty-app-games -p commonty-app-updater -- $DENY
       - uses: ./.github/actions/cargo-cache
         with:
           job: android

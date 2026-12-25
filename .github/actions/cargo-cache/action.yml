@@ -46,7 +46,7 @@ runs:
         # the toolchain, the lock file, the workspace's profiles and cargo
         # itself (cargo-unify's) decide what a cache can hold ("lock"
         # below is the last three); the
-        # Rust sources tell main's caches apart: a merge that changed none
+        # Rust sources, and what writes a cache, tell main's apart: a merge that changed none
         # saves none
         rustc=$(rustc -V | cut -d' ' -f2)
         py=$(command -v python3 || command -v python)
@@ -59,7 +59,7 @@ runs:
         prefix="cargo-$os-$RUNNER_ARCH-$JOB-$rustc-$lock-"
         echo "prefix=$prefix" >> "$GITHUB_OUTPUT"
         echo "family=cargo-$os-$RUNNER_ARCH-$JOB-" >> "$GITHUB_OUTPUT"
-        src=$(git ls-files -s -- '*.rs' '*Cargo.toml' Cargo.lock '*build.rs' rust-toolchain.toml app/web app/isolation | sha256sum | cut -c1-16)
+        src=$(git ls-files -s -- '*.rs' '*Cargo.toml' Cargo.lock '*build.rs' rust-toolchain.toml app/web app/isolation .github/actions/cargo-cache | sha256sum | cut -c1-16)
         echo "key=$prefix$src" >> "$GITHUB_OUTPUT"
     # main builds only for a cache it has not got: looked up, not restored
     # (not for a full run by hand, a dispatch on main with no base: it builds)
@@ -112,7 +112,7 @@ runs:
         PY: ${{ steps.key.outputs.py }}
       run: '"$PY" -B "$GITHUB_ACTION_PATH/cache.py" report "$TARGET"'
     # what the next run restores: the target without what no run reads
-    # (cache.py, prune) and the commit it was built at.
+    # (cache.py, prune).
     # The cache it replaces is deleted once the job ends (app.yml, caches)
     - if: inputs.save == 'true' && inputs.keep == 'true' && github.ref == 'refs/heads/main' && env.CARGO_CACHE_FRESH != 'true'
       shell: bash

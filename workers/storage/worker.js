@@ -1318,10 +1318,11 @@ export class Storage {
       if (Object.hasOwn(known, key) || (await this.signers()).has(key)) return json(await this.where(true));
       if ((await this.allSigners()).has(key)) return json(await this.where(false));
     }
-    if (['claim', 'commit', 'report'].includes(path)) {
+    if (['claim', 'commit', 'release', 'report'].includes(path)) {
       if (!Object.hasOwn(known, key)) return text(403, 'not a box this service knows');
       if (path === 'claim') return this.claim(key, msg);
       if (path === 'commit') return this.commit(key, msg);
+      if (path === 'release') return this.release(key, msg);
       return this.report(key, msg);
     }
     if (!(await this.allSigners()).has(key)) return text(403, 'only an owner may ask that');
@@ -2100,6 +2101,20 @@ export class Storage {
     const message = receiptMessage(o, l, BigInt(e.target), gen);
     const sig = await (await signer(this.env))(message);
     return json({ committed: true, receipt: hex(join(message, unhex(this.env.WORKER_KEY), sig)) });
+  }
+
+  // the holder's claim given back: its rebuild came to nothing
+  async release(key, { lease, owner }) {
+    const l = parseLease(lease);
+    const o = await this.leaseOwner(owner);
+    if (!l || !o) return text(400, 'not a lease');
+    const name = `lease:${o}:${l.key}`;
+    const e = await this.storage.get(name);
+    if (!e || e.holder !== key || now() >= e.until) return json({ released: false });
+    e.until = 0;
+    delete e.claimed;
+    await this.storage.put(name, e);
+    return json({ released: true });
   }
 
   async boxState(key) {

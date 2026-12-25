@@ -60,6 +60,8 @@ fn asked(group: &str, verb: &str) -> Value {
         ("git", "public" | "delete" | "private" | "describe" | "runs" | "releases" | "packages" | "caches" | "secrets" | "actions") => json!({ "do": format!("git.{verb}"), "repo": "tool" }),
         ("git", "action-updates") => json!({ "do": "git.actionUpdates", "repo": "tool" }),
         ("git", "checks") => json!({ "do": "git.checks", "repo": "tool", "commit": commit }),
+        ("git", "rerun") => json!({ "do": "git.rerun", "repo": "tool", "commit": commit, "all": false }),
+        ("git", "wait") => json!({ "do": "git.wait", "seconds": 60 }),
         ("git", "run-output") => json!({ "do": "git.runOutput", "repo": "tool", "run": "1", "name": "log" }),
         ("git", "run-delete") => json!({ "do": "git.runDelete", "repo": "tool", "run": "1" }),
         ("git", "release") => json!({ "do": "git.releasePublish", "repo": "tool", "tag": "v1" }),

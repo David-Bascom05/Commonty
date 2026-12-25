@@ -82,6 +82,21 @@ pub const COMMANDS: &[Command] = &[
         prints: "One check a line: conclusion, workflow, job, run, attempt and runner. Then `required check <name>: passes` or `does not pass`.",
     },
     Command {
+        group: "git", verb: "rerun", usage: "<repo> <commit> [--all]", note: "",
+        about: "Runs a commit's workflows once more: what did not pass, and the jobs those need. Name the commit by all 40 digits. A branch, a tag or an open pull request must be at it, and no run of it still going.",
+        opts: &[flag("all", "Run every job again, also those that passed.")], does: Does::Changes,
+        prints: "JSON: `queued`, how many jobs were queued now, and `pulls`, the pull requests whose jobs come with the next pass over them.",
+    },
+    Command {
+        group: "git", verb: "wait", usage: "[--since <at>] [--seconds <1-600>]", note: "",
+        about: "Waits until something in Git or CI changes, instead of asking again and again. Without `--since` it answers at once.",
+        opts: &[
+            opt("since", "<at>", "The `at` of the answer before: ends when something has changed since."),
+            opt("seconds", "<1-600>", "How long to wait at most. 60, unless you say."),
+        ],
+        does: Does::Reads, prints: "JSON: `at`, to wait on next, and `changed`. It says that something changed, not what.",
+    },
+    Command {
         group: "git", verb: "run-output", usage: "<repo> <run> [<output>]", note: "(the log, unless named; to standard output)",
         about: "Prints one output of a run. Without a name, it is the log.", opts: &[], does: Does::Reads, prints: "The output's bytes.",
     },
