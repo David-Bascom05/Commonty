@@ -10,6 +10,9 @@ use std::path::Path;
 use std::sync::Arc;
 use tempfile::TempDir;
 
+#[path = "support/first_past.rs"]
+mod first_past;
+
 fn data(len: usize, seed: u64) -> Vec<u8> {
     let mut s = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
     let mut out = Vec::with_capacity(len + 8);
@@ -507,11 +510,10 @@ fn crash_run(steps: u64) -> bool {
 
 #[test]
 fn a_crash_at_any_step_of_the_hand_over_leaves_one_key_that_opens_everything() {
-    let mut steps = 0;
-    while crash_run(steps) {
-        steps += 1;
-        assert!(steps < 2000, "the hand-over never finished");
-    }
+    let steps = first_past::first_past(0, |step| {
+        assert!(step < 2000, "the hand-over never finished");
+        crash_run(step as u64)
+    });
     assert!(
         steps > 20,
         "only {steps} write steps: the faults are not wired in"
