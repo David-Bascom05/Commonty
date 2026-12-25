@@ -14,7 +14,7 @@ You get to any file by folder or by name, and open it if it is text, a picture, 
 
 ![A text file open in Files](open.png)
 
-A text file shows its words. Pictures, videos and sound open too. Any other file shows its name and kind. To use it on this computer, [fetch it from a terminal](command-line.md).
+A text file shows its words. Pictures, videos and sound open too. Any other file shows its name and kind. To use it on this computer, [download it](download.md).
 
 ## If something goes wrong
 

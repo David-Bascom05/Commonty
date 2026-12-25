@@ -315,7 +315,9 @@ impl Device {
 
     /// What is on its way, for the screen
     pub fn uploads(&self) -> Result<Value, String> {
-        queue(self, Queue::view)
+        let mut v = queue(self, Queue::view)?;
+        v["down"] = self.downloads()?;
+        Ok(v)
     }
 
     /// Files and folders of this computer, picked or dropped by the person,
