@@ -43,7 +43,7 @@ const folderName = () => (view.to ? full(view.to) : null) ?? view.label ?? { inb
 
 const mailDo = (action) => invoke("mail", { action });
 // the window no longer has a draft open: Mail opens on its list
-const forgetOpen = () => mailDo({ do: "draftKeepOpen", open: null }).catch(() => {});
+const forgetOpen = () => mailDo({ do: "draftKeepOpen", open: null }).catch(() => {}); // Mail opens on it once more, nothing else
 
 const btn = (label, onclick, more) => el("c-button", { label, onclick, size: "tiny", variant: "secondary", ...more });
 
@@ -122,7 +122,7 @@ export const mail = {
 
 // a draft left open by a lock, a restart or another screen: back to it
 async function resume(mine) {
-  const at = await mailDo({ do: "draftLastOpen" }).catch(() => null);
+  const at = await mailDo({ do: "draftLastOpen" }).catch(() => null); // then Mail opens on its list
   if (at?.id && screen === mine) go("compose", { draft: at.id, at });
 }
 
@@ -180,7 +180,7 @@ async function read() {
 }
 
 async function readDrafts(mine) {
-  const drafts = await mailDo({ do: "drafts" }).catch(() => []);
+  const drafts = await mailDo({ do: "drafts" }).catch(() => []); // read again at the next change
   if (screen !== mine) return;
   mine.drafts = Array.isArray(drafts) ? drafts : [];
   drawFolders();
@@ -540,7 +540,7 @@ export const compose = {
     // the draft as it is now: what another device did with it
     const reload = async () => {
       if (keeper.waiting || mine.closed) return;
-      const d = await mailDo({ do: "draftOpen", id }).catch(() => undefined);
+      const d = await mailDo({ do: "draftOpen", id }).catch(() => undefined); // the text here stands, and the next change asks again
       if (d === undefined || keeper.waiting || mine.closed) return;
       if (d === null) {
         if (!stamp) return;
@@ -656,7 +656,7 @@ export const compose = {
     const at = mine.place();
     settling = mine.atOnce().then(async () => {
       if (mine.stamped()) await mailDo({ do: "draftKeepOpen", open: at });
-    }).catch(() => {});
+    }).catch(() => {}); // the draft is saved; Mail opens on its list
   },
   // the lock button: saved before the app locks
   flush: () => writing?.atOnce(),

@@ -14,7 +14,7 @@ export function keeps(read, write, { pause = 300, most = 1000 } = {}) {
     since = 0;
     last = Date.now();
     const text = read();
-    chain = chain.then(() => write(text)).catch(() => {});
+    chain = chain.then(() => write(text)).catch(() => {}); // `write` says itself what it could not save
     return chain;
   };
   return {
