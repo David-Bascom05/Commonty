@@ -67,7 +67,9 @@
 .fs-bar .fill { display: block; height: 100%; border-radius: 2px; background: var(--green); }
 .fs-card > .fs-bar { position: absolute; left: 0; right: 0; bottom: 0; border-radius: 0; }
 .fs-card > .fs-ask { padding: 0 10px 10px; flex-wrap: wrap; }
-.fs-sending { flex-shrink: 0; display: flex; align-items: center; gap: 12px; height: 48px; padding: 0 92px 0 24px; border-top: 1px solid var(--line); background: var(--bar); font-size: 14px; white-space: nowrap; }
+.fs-sending { flex-shrink: 0; }
+.fs-line { display: flex; align-items: center; gap: 12px; height: 48px; padding: 0 92px 0 24px; border-top: 1px solid var(--line); background: var(--bar); font-size: 14px; white-space: nowrap; }
+.fs-line .bad { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--warn-ink); }
 .fs-sending[hidden] { display: none; }
 .fs-sending .fs-bar { flex: 1; min-width: 40px; }
 .fs-sending .q { color: var(--ink-4); font-variant-numeric: tabular-nums; }
@@ -132,9 +134,9 @@
   .fs-more { opacity: 1; }
   .fs-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; padding: 4px 12px 10px; }
   .fs-card .pic { height: 116px; }
-  .fs-foot, .fs-sending { padding: 0 84px 0 16px; }
-  .fs-sending { gap: 6px; }
-  .fs-sending .q, .fs-sending > .icon { display: none; }
+  .fs-foot, .fs-line { padding: 0 84px 0 16px; }
+  .fs-line { gap: 6px; }
+  .fs-sending .q, .fs-line > .icon { display: none; }
   .fs-row .fs-bar { grid-column: 2; grid-row: 2; align-self: start; margin-top: 7px; }
   .fs-row .fs-ask { grid-column: 2 / 4; grid-row: 2; align-self: start; justify-self: start; }
   .fs-row:has(.fs-ask) { height: 76px; }
