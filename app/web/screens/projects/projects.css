@@ -233,7 +233,7 @@ c-tabs.pj-tabs { padding: 0 var(--s6); background: var(--paper); }
 .pj-progress .bar { width: 100px; height: 6px; background: var(--grey-bg); border-radius: 3px; overflow: hidden; }
 .pj-progress .fill { display: block; height: 100%; background: var(--green); }
 .pj-progress .n { font: 600 12px var(--mono); color: var(--ink-4); }
-.pj-project .pj-bar .pj-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pj-project .pj-bar .pj-title { flex: 1; min-width: 110px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pj-date { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--ink-4); }
 .pj-date input, .pj-project .pj-bar select { font: inherit; color: var(--ink); padding: 4px 8px; border: 1px solid var(--line); border-radius: var(--r-sm); }
 .pj-project-cols { display: grid; grid-template-columns: minmax(0, 2fr) minmax(280px, 1fr); gap: var(--s6); padding: var(--s3) var(--s6); }

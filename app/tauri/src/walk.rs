@@ -1868,7 +1868,7 @@ fn desktop() -> Vec<Step> {
         // thread, triage, a new issue numbered from the device's block, the
         // roadmap and a project page
         s("ProjectsMine", "import('./app.js').then((m) => m.go('projects'))", "=document.querySelector('.pj-page .pj-title')?.textContent === 'My issues' && document.querySelectorAll('.pj-page .pj-row').length > 40 && [...document.querySelectorAll('.pj-team')].map((t) => t.textContent).join() === 'Eng,Home'"),
-        s("ProjectsTeam", "__w.click('.pj-nav-item', 'Issues')", "=document.querySelector('.pj-title')?.textContent === 'Eng · Issues' && document.querySelectorAll('.pj-row').length > 150 && [...document.querySelectorAll('.pj-group .name')].map((g) => g.textContent).join() === 'Backlog,Todo,In progress,In review,Done,Cancelled'"),
+        s("ProjectsTeam", "__w.click('.pj-nav-item', 'Issues')", "=document.querySelector('.pj-title')?.textContent === 'Eng · Issues' && document.querySelectorAll('.pj-row').length > 150 && [...document.querySelectorAll('.pj-group .name')].map((g) => g.textContent).join() === 'Backlog,Todo,In progress,In review,Done'"), // no issue is cancelled
         // a team's column holds what is used every day; its tabs are its issues
         // by state, and the rest is in its menu
         s("ProjectsNav", "document.querySelector('.pj-team c-iconbutton button').click()", "=[...document.querySelectorAll('.pj-nav > .pj-nav-item, .pj-nav-rest > *')].map((x) => x.querySelector('.label').textContent).join() === 'Inbox,My issues,Projects,Eng,Triage,Issues,Cycles,Home,Issues,Settings' && [...document.querySelectorAll('.c-menu .words')].map((x) => x.textContent).join() === 'Gantt,Time and money,Reports,Import,Deleted issues,Team settings'"),
