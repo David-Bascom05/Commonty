@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # The window's own scripts, tested with node on a stand-in for the page.
 #   python3 -B .github/tests/test_web.py
+import json
 import re
 import subprocess
 import unittest
@@ -8,33 +9,34 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 
-# An error caught and dropped: `catch {}`, `.catch(() => {})`, `, () => null)`
-DROPPED = re.compile(r"catch\s*(\(\w*\))?\s*\{\s*\}|(\.catch\(|, )\(\w*\) => (\{\s*\}|null|undefined|\[\])\)")
-# How many each file had when this began (2026-12-24). The engine's own errors
-# are among the recent ones whoever drops them (app.js, invoke). Lower a
-# number when one goes; a new one says why in a comment on its line instead
-HAD = {
-    "app/web/app.js": 3,
-    "app/web/screens/computers/computers.js": 1,
-    "app/web/screens/games/games.js": 4,
-    "app/web/screens/git/git.js": 15,
-    "app/web/screens/home.js": 4,
-    "app/web/screens/mail/mail.js": 1,
-    "app/web/screens/movies/movies.js": 25,
-    "app/web/screens/pages/pages.js": 3,
-    "app/web/screens/pages/take.js": 1,
-    "app/web/screens/passwords/passwords.js": 1,
-    "app/web/screens/photos/map.js": 1,
-    "app/web/screens/photos/photos.js": 7,
-    "app/web/screens/photos/video.js": 4,
-    "app/web/screens/settings/apps.js": 3,
-    "app/web/screens/settings/movies.js": 1,
-    "app/web/screens/settings/settings.js": 4,
+# What a screen may not add, and what to do instead. A real exception says
+# why in a comment on its line. What stood when the kit came is counted, a file
+# each, in web_had.json: a count is lowered when it falls, never raised
+DECLARED = r":(?=[^;{}]*[;}])[^;{}]*?"
+RULES = {
+    # `catch {}`, `.catch(() => {})`, `, () => null)`. The engine's own are
+    # among the recent errors whoever drops them (app.js, invoke)
+    "dropped": ("*.js", re.compile(r"catch\s*(\(\w*\))?\s*\{\s*\}|(\.catch\(|, )\(\w*\) => (\{\s*\}|null|undefined|\[\])\)"),
+                "an error dropped without a word: show it"),
+    "made": ("*.js", re.compile(r"""el\("(button|input|select|textarea|dialog)\""""),
+             "a control made by hand: c-button, c-field, c-select, c-check, c-search or another of app/web/kit"),
+    "colour": ("*.css", re.compile(DECLARED + r"(#[0-9a-fA-F]{3,8}\b|\b(rgb|hsl)a?\()"), "a colour of its own: one of kit.css (var(--ink), var(--panel), ...)"),
+    "size": ("*.css", re.compile(r"\bfont(-size)?\s*" + DECLARED + r"\d(px|r?em)"), "a font size of its own: one of kit.css (var(--t), var(--t-sm), ...)"),
 }
+HAD = json.loads((ROOT / ".github/tests/web_had.json").read_text())
 
 
-def dropped(text):
-    return sum(1 for line in text.split("\n") for _ in DROPPED.finditer(line) if "//" not in re.sub(r"\w://", "", line))
+def count(rule, text):
+    return sum(1 for line in text.split("\n") if "/*" not in line and "//" not in re.sub(r"\w://", "", line) for _ in RULES[rule][1].finditer(line))
+
+
+# the screens' own files: not the kit, what others wrote, or the tests
+def screens(pattern):
+    for top in ("app/web", "app/site"):
+        for path in sorted((ROOT / top).rglob(pattern)):
+            name = path.relative_to(ROOT).as_posix()
+            if "/vendor/" not in name and "/kit/" not in name:
+                yield name, path.read_text()
 
 
 class Web(unittest.TestCase):
@@ -60,19 +62,27 @@ class Web(unittest.TestCase):
 
     def test_musics_late_answers(self):
         self.run_node("tests/web/music.test.mjs")
-    def test_no_error_is_dropped_without_a_reason(self):
-        for bad in ("try { a(); } catch {}", "try { a(); } catch (e) { }", "a().catch(() => {});", "a().catch(() => null);", "a().then(b, () => {});"):
-            self.assertEqual(dropped(bad), 1, bad)
-        for good in ("a().catch(fail);", "try { a(); } catch { /* no clipboard here */ }", "a().catch(() => {}); // the pointer is gone"):
-            self.assertEqual(dropped(good), 0, good)
+
+    def test_a_screen_adds_nothing_the_kit_has(self):
+        for rule, bad, good in (
+            ("dropped", ["try { a(); } catch {}", "try { a(); } catch (e) { }", "a().catch(() => {});", "a().catch(() => null);", "a().then(b, () => {});"],
+             ["a().catch(fail);", "try { a(); } catch { /* no clipboard here */ }", "a().catch(() => {}); // the pointer is gone"]),
+            ("made", ['el("button", { text: "Go" })', 'x(el("input", {}))'], ['el("c-button", { label: "Go" })', 'el("button", {}) // a whole card']),
+            ("colour", [".a { color: #E9EDF2; }", ".a { box-shadow: 0 1px 2px rgba(0, 0, 0, .3); }", "  background: #fff;"],
+             [".a { color: var(--ink); }", "#add:hover { color: var(--ink); }", ".a { color: #fff; } /* on a picture */"]),
+            ("size", [".a { font-size: 13px; }", ".a { font: 600 14px var(--sans); }"], [".a { font-size: var(--t-sm); }", ".a { font: 600 var(--t)/1.4 var(--sans); }", ".a { height: 14px; }"]),
+        ):
+            for line in bad:
+                self.assertEqual(count(rule, line), 1, line)
+            for line in good:
+                self.assertEqual(count(rule, line), 0, line)
         more = []
-        for top in ("app/web", "app/site"):
-            for path in sorted((ROOT / top).rglob("*.js")):
-                name = path.relative_to(ROOT).as_posix()
-                now, had = dropped(path.read_text()), HAD.get(name, 0)
-                if "/vendor/" not in name and now > had:
-                    more.append(f"{name}: {now} errors dropped without a word, {had} before: show it, or say why in a comment on its line")
-        self.assertEqual(more, [])
+        for rule, (pattern, _, instead) in RULES.items():
+            for name, text in screens(pattern):
+                now, had = count(rule, text), HAD[rule].get(name, 0)
+                if now > had:
+                    more.append(f"{name}: {now}, {had} before. {instead}, or say why in a comment on its line")
+        self.assertEqual(more, [], "\n" + "\n".join(more))
 
 
 if __name__ == "__main__":
