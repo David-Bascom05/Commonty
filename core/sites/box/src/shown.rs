@@ -378,7 +378,7 @@ fn key(s: &str) -> Result<Key, String> {
     Ok(out)
 }
 
-fn write(path: &Path, what: &impl serde::Serialize) -> std::io::Result<()> {
+pub(crate) fn write(path: &Path, what: &impl serde::Serialize) -> std::io::Result<()> {
     let new = path.with_extension("new");
     std::fs::write(&new, serde_json::to_vec(what)?)?;
     std::fs::rename(new, path)
@@ -410,6 +410,8 @@ pub async fn run(c: Config) -> Result<(), String> {
         suspending.suspend();
         std::thread::sleep(every);
     });
+    let (checking, domain, doors) = (shown.clone(), c.domain.clone(), c.doors.clone());
+    std::thread::spawn(move || crate::checks::run(&checking, &domain, &doors));
     let looking = shown.clone();
     std::thread::spawn(move || {
         let (mut known, mut told) = (Vec::new(), None);

@@ -4,6 +4,7 @@
 use crate::record::Deployment;
 use commonty_buckets::public::File;
 use sha2::{Digest, Sha256};
+use std::io::Read;
 
 /// Which box gave an answer and which door passed it on, as the door says
 /// (front.rs, `answerer`).
@@ -69,6 +70,32 @@ pub fn ask(d: &Deployment, pick: u64) -> Vec<(String, String)> {
     }
     out.retain(|(at, _)| d.rules.redirect(at).is_none());
     out
+}
+
+/// As [`ask`], for one file by its name.
+pub fn ask_for(d: &Deployment, name: &str) -> Option<(String, String)> {
+    let at = if name == "index.html" { "/".to_string() } else { address(name) };
+    (d.files.contains_key(name) && d.rules.redirect(&at).is_none()).then(|| (at, name.into()))
+}
+
+/// Fetches `url` as a visitor would, at most a little more than `most` of it.
+pub fn fetch(url: &str, most: u64) -> Result<Got, String> {
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .http_status_as_error(false)
+        .max_redirects(0)
+        .timeout_global(Some(std::time::Duration::from_secs(60)))
+        .build()
+        .into();
+    let mut r = agent.get(url).call().map_err(|e| e.to_string())?;
+    let kind = r.headers().get("content-type").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+    let status = r.status().as_u16();
+    // the first of each is the door's own
+    let said = |h: &str| r.headers().get(h).and_then(|v| v.to_str().ok()).map(String::from);
+    let by = said("commonty-box").zip(said("commonty-door")).map(|(by, door)| By { by, door });
+    // one byte past the most a site's file may be: longer is wrong as it is
+    let mut body = Vec::new();
+    r.body_mut().as_reader().take(most + 1).read_to_end(&mut body).map_err(|e| e.to_string())?;
+    Ok(Got { by, status, kind, body })
 }
 
 fn is(f: &File, body: &[u8]) -> bool {
