@@ -131,7 +131,7 @@
 .pages-screen .ptgrip .icon { width: 14px; height: 14px; }
 .pages-screen .ptgrip.col .icon { transform: rotate(90deg); }
 .pages-screen .ptgrip[hidden],
-.pages-screen .ptable:not(.on) .ptgrip:not(:focus-within, :has([aria-expanded="true"])) { display: none; }
+.pages-screen .ptable:not(.on) .ptgrip:not(:focus-within):not(:has([aria-expanded="true"])) { display: none; }
 .pages-screen .ptdrop { position: absolute; border-radius: 2px; background: var(--accent); pointer-events: none; }
 .pages-screen .ptdrop.row { left: 0; right: 28px; top: var(--at); height: 3px; }
 .pages-screen .ptdrop.col { top: 0; bottom: 28px; left: var(--at); width: 3px; }
