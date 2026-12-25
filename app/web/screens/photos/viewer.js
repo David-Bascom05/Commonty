@@ -105,7 +105,7 @@ export const photo = {
       step: (way) => { if (list[at + way]) show(at + way); },
       again: picture,
       original: (id) => invoke("photos", { action: { do: "deep", id } }).then((d) => ({ w: d.width, h: d.height, url: (level, c, r) => deepUrl(id, level, c, r) })),
-      letGo: (id) => { invoke("photos", { action: { do: "deepDone", id } }).catch(() => {}); },
+      letGo: (id) => { invoke("photos", { action: { do: "deepDone", id } }).catch(() => {}); }, // only tells the app its tiles may go
     });
     const { root, stage, info } = eye;
     const noBar = () => root.querySelector(".ph-controls")?.remove();

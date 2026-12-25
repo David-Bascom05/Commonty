@@ -32,7 +32,9 @@ window.__layoutCheck = () => {
     if (!e || e === document.body) return true;
     if (seen.has(e)) return seen.get(e);
     const s = css(e);
-    const ok = s.display !== "none" && s.visibility !== "hidden" && s.opacity !== "0" && shown(e.parentElement);
+    // a closed disclosure draws its summary alone, though the rest keeps boxes
+    const shut = e.parentElement?.localName === "details" && !e.parentElement.open && e.localName !== "summary";
+    const ok = !shut && s.display !== "none" && s.visibility !== "hidden" && s.opacity !== "0" && shown(e.parentElement);
     seen.set(e, ok);
     return ok;
   };
