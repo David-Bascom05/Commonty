@@ -109,6 +109,9 @@ class Web(unittest.TestCase):
                     more.append(f"{name}: {now}, {had} before. {instead}, or say why in a comment on its line")
         self.assertEqual(more, [], "\n" + "\n".join(more))
 
+    def test_what_a_computers_numbers_say(self):
+        self.run_node("tests/web/computers.test.mjs")
+
     def test_projects_filters(self):
         self.run_node("tests/web/projects_filters.test.mjs")
 

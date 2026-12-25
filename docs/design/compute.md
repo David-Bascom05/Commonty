@@ -819,7 +819,11 @@ Built:
   (the person's own terminal running the command: `$TERMINAL`, the
   system's default, then the usual ones; Terminal on a Mac), Open in
   VS Code (shown disabled: not built yet) and its `.internal` name; Now, its CPU, memory, system and home disk every four
-  seconds; and Activity. Each call to the controller is signed by the
+  seconds; and Activity. The last numbers are drawn at once with their age
+  (kept on the device, sealed to its key, written at most once a minute),
+  then each box's as it answers, waiting for neither the controller nor
+  another box. A share under 1 % is said as such, never 0, and a number
+  the box did not give is said to be unknown. Each call to the controller is signed by the
   device. The SSH key a computer lets in is the creating device's own,
   made in the app and kept sealed to the device key.
 - The room for a new computer (`compute::Computers::room`, in the
@@ -843,8 +847,9 @@ Built:
   service's `now.sock` (group `commonty-compute-now`, the storage
   service's only), which answers by that node: running, since when (its
   unit's start), CPU as a share of its cores (its cgroup's `cpu.stat`),
-  memory (its cgroup's `memory.current`, never past its size), / and
-  /home from the guest agent's `guest-get-fsinfo` (never beside an
+  memory (its cgroup's anonymous memory, `anon` in `memory.stat`, never
+  past its size: `memory.current` counts the box's page cache of its disks
+  too), / and /home from the guest agent's `guest-get-fsinfo` (never beside an
   order's own talk with the guest), and its last 20 events. Events are
   kept on the box's record: created, started, stopped, rebuilt, resized,
   trashed, restored, failed with the box's words, and a start after the
