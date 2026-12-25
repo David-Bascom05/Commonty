@@ -76,6 +76,24 @@ impl PhotosMendExt for Device {
         }
         if read > 0 { eprintln!("photos: {read} videos and HEIC dated from their own files, {moved} moved"); }
         if !self.photos_mend_raw(&p, &b) { return; }
+        // pictures a stopped emptying took, of one restored since
+        let ids: Vec<[u8; 32]> = p.read().unwrap_or_else(|e| e.into_inner()).unpictured();
+        for (n, id) in ids.into_iter().enumerate() {
+            if self.photos_unlocked().is_err() { return; }
+            if n > 0 && n % BATCH == 0 { std::thread::sleep(PAUSE); }
+            let got = p.read().unwrap_or_else(|e| e.into_inner()).original(&b, &id, true);
+            let bytes = match got {
+                Ok(bytes) => bytes,
+                Err(e) => { eprintln!("photos: pictures not made again: {e}"); continue; }
+            };
+            // a format this device does not draw never had one
+            if commonty_photos_render::make(&bytes).is_err() { continue; }
+            let _one = crate::photos::writer();
+            if let Err(e) = p.write().unwrap_or_else(|e| e.into_inner()).add_frame(&b, &id, &bytes) {
+                eprintln!("photos: pictures not made again: {e}");
+                return;
+            }
+        }
         if !commonty_storage_ffmpeg::still::available() { return; }
         let tried_at = self.dir.join("photos").join(TRIED);
         let mut tried: HashSet<String> = std::fs::read_to_string(&tried_at).unwrap_or_default().lines().map(String::from).collect();

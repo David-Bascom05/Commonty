@@ -2,7 +2,9 @@
 Several devices, each with a view of storage up to `lag` seconds old (photos.md, Duplicates;
 `core/photos/store/src/library.rs`). An original is freed only by a pass that re-reads storage,
 for a mark written at least `grace` before, and only if no entry it can see refers to it. A
-device writes an entry that refers to an original only while it sees no mark on it.
+device writes a new entry that refers to an original only while it sees no mark on it. It may
+change an entry it still sees, marked or not: emptying writes the mark just before that entry is
+deleted, so such a change is written less than `lag` after the mark, as a new entry unseen would be.
 
 - `written_before_seen`: an entry written while its writer could not yet see the mark was
   written less than `lag` after it.

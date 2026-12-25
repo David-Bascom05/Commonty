@@ -877,3 +877,37 @@ fn a_photo_restored_while_trash_is_emptied_is_kept_whole() {
         assert_eq!(p.original(&b, &back, false).unwrap(), jpeg(at as u32 + 1));
     }
 }
+
+// Restoring what an emptying stopped on, at whichever write: it is kept, with
+// its original unmarked and its pictures made again, and emptying later
+// leaves it. Nothing of it is gone before its entry says it is being emptied
+#[test]
+fn a_photo_restored_after_a_stopped_emptying_is_whole_wherever_the_disk_filled() {
+    for n in 0.. {
+        let b = Mem::default();
+        let d = tempfile::tempdir().unwrap();
+        let mut p = device(d.path());
+        let a = ids(&p.add(&b, vec![up("a.jpg", jpeg(1), T)], T).unwrap())[0];
+        p.change(&b, &a, T, |l| l.trash(&a, T)).unwrap();
+        let done = p.purge(&Fills::after(&b, n), T + 1, true, false).is_ok();
+        drop(p);
+        if done { break; }
+        let d = tempfile::tempdir().unwrap();
+        let mut p = device(d.path());
+        p.refresh(&b).unwrap();
+        let entry: Item = serde_json::from_slice(&b.get(&entry_name(&a)).unwrap()).unwrap();
+        if in_packs(&b, &a) < 2 || !has(&b, &screen_name(&a)) || !has(&b, &half_name(&a)) {
+            assert_eq!(entry.emptying, entry.trashed, "gone before the entry said so, write {n}");
+        }
+        p.change(&b, &a, T + 2, |l| l.restore(&a)).unwrap_or_else(|e| panic!("restore refused after write {n}: {e}"));
+        assert!(!has(&b, &mark(&entry.content)), "still marked, write {n}");
+        for id in p.unpictured() {
+            let original = p.original(&b, &id, false).unwrap();
+            p.add_frame(&b, &id, &original).unwrap();
+        }
+        assert_eq!(in_packs(&b, &a), 2, "no thumbnails, write {n}");
+        assert!(has(&b, &screen_name(&a)) && has(&b, &half_name(&a)), "no pictures, write {n}");
+        assert_eq!(p.purge(&b, T + 3, true, false).unwrap(), 0, "write {n}");
+        assert_eq!(p.original(&b, &a, false).unwrap(), jpeg(1));
+    }
+}

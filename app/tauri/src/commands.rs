@@ -616,6 +616,14 @@ pub fn photos(app: tauri::AppHandle, device: State<'_, Device>, action: serde_js
             }
             r
         }
+        // a restored photo's missing pictures are made again behind the answer
+        Some("restore") => {
+            let r = device.photos(&action);
+            if r.is_ok() {
+                device.behind("photos", |s| s.device().photos_mend());
+            }
+            r
+        }
         Some("ahead") => {
             let r = device.photos(&action);
             device.behind("photos", move |s| {

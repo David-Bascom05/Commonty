@@ -426,7 +426,7 @@ pub fn store(b: &dyn Blobs, m: Made, p: Placed) -> Result<Ready, String> {
             (Some((lat, lon)), _, _) | (None, Some(lat), Some(lon)) => Some(core::Place { lat, lon }),
             _ => None,
         },
-        caption: up.given.caption.clone(), screenshot: up.name.to_lowercase().contains("screenshot"), favourite: up.given.favourite, hidden: false, trashed: None, edits: None,
+        caption: up.given.caption.clone(), screenshot: up.name.to_lowercase().contains("screenshot"), favourite: up.given.favourite, hidden: false, trashed: None, emptying: None, edits: None,
         from: up.from.clone(), changed: 0,
         // read from the file itself by this version (videos, HEIC)
         dated: true,
@@ -613,8 +613,15 @@ impl Photos {
     // an entry is written only while its original is not marked to be
     // freed (and is there): never lean on bytes that may be going
     fn original_kept(b: &dyn Blobs, content: &str) -> Result<(), String> {
+        if b.get(&mark(content)).is_ok() {
+            return Err("this photo's original is no longer kept".into());
+        }
+        Self::original_listed(b, content)
+    }
+
+    fn original_listed(b: &dyn Blobs, content: &str) -> Result<(), String> {
         let kept_name = original(content);
-        if b.get(&mark(content)).is_ok() || !b.list(&kept_name)?.iter().any(|(n, _)| *n == kept_name) {
+        if !b.list(&kept_name)?.iter().any(|(n, _)| *n == kept_name) {
             return Err("this photo's original is no longer kept".into());
         }
         Ok(())
@@ -885,6 +892,15 @@ impl Photos {
         self.save()
     }
 
+    /// Other pictures the grid has no tile for, as one restored after an
+    /// emptying stopped part way: made again from the original (`add_frame`).
+    pub fn unpictured(&self) -> Vec<[u8; 32]> {
+        self.lib.items.values()
+            .filter(|i| i.trashed.is_none() && i.media != 1 && i.kind != "heic" && !is_raw_kind(&i.kind) && !raw_name(&i.name))
+            .filter(|i| [Size::Grid, Size::Grid2x].iter().any(|s| !self.packs.at.contains_key(&at_key(*s, &i.id))))
+            .map(|i| i.id).collect()
+    }
+
     /// Raw files the grid has no picture for: an earlier version kept them
     /// without one (a raw it did not know, or one too large to read whole),
     /// or its pictures were never stored. Known by their kind, or by their
@@ -1126,9 +1142,20 @@ impl Photos {
         // later than what it was made from, whatever this device's clock says
         mine.changed = now.max(before.changed.saturating_add(1));
         mine.place = mine.place.filter(on_earth);
-        let wrote = Self::original_kept(b, &mine.content).and_then(|_| self.write_over(b, &entry_name(id), joined::entry, &before, &mine));
+        // an entry that is here is changed even while its original is marked,
+        // as after an emptying stopped part way: it is wanted again, or
+        // still refers to it, and `gc` frees nothing an entry refers to
+        let wrote = Self::original_listed(b, &mine.content).and_then(|_| self.write_over(b, &entry_name(id), joined::entry, &before, &mine));
         match wrote {
-            Ok(item) => self.lib.take(item),
+            Ok(item) => {
+                // out of Trash: the mark an emptying left goes (or `gc`
+                // takes it back)
+                if item.trashed.is_none() {
+                    let marked = mark(&item.content);
+                    if b.get(&marked).is_ok() && b.delete(&marked).is_ok() { self.seen_marks.remove(&item.content); }
+                }
+                self.lib.take(item);
+            }
             Err(e) => { self.lib.take(before); return Err(e); }
         }
         self.save()
@@ -1180,13 +1207,21 @@ impl Photos {
         // Emptying Trash takes hidden photos only while Hidden is open; their
         // retention running out takes them whenever (checked on each fresh
         // entry below, not this view)
-        let leaves = |i: &Item| i.trashed.is_some_and(|t| (all && (open || !i.hidden)) || now.saturating_sub(t) >= keep);
+        // one an earlier pass began on leaves whatever this one was asked
+        let leaves = |i: &Item| i.trashed.is_some_and(|t| i.emptying == Some(t) || (all && (open || !i.hidden)) || now.saturating_sub(t) >= keep);
         let due: Vec<[u8; 32]> = self.lib.items.values().filter(|i| leaves(i)).map(|i| i.id).collect();
         let mut leaving = Vec::new();
         for id in due {
             let fresh: Item = match b.get(&entry_name(&id)).ok().and_then(|x| serde_json::from_slice(&x).ok()) { Some(i) => i, None => continue };
             if !leaves(&fresh) { self.lib.take(fresh); continue; }
-            leaving.push(fresh);
+            if fresh.emptying == fresh.trashed { leaving.push(fresh); continue; }
+            // the entry says it is being emptied before anything of it goes
+            let mut mine = fresh.clone();
+            mine.emptying = mine.trashed;
+            mine.changed = now.max(fresh.changed.saturating_add(1));
+            let said = self.write_over(b, &entry_name(&id), joined::entry, &fresh, &mine)?;
+            self.lib.take(said.clone());
+            if leaves(&said) { leaving.push(said); }
         }
         // Each step can be done again, and the entry goes last: stopped at any
         // write, the photo is still in Trash and the next pass finishes it.

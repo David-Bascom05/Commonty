@@ -36,7 +36,7 @@ fn item(i: u8, taken: i64) -> Item {
     Item {
         id: [i; 32], fp: [i; 32], content: fingerprint::text(&[i; 32]), taken, offset_minutes: 0, bytes: 10, width: 4, height: 3,
         media: 0, duration_ms: 0, name: format!("IMG_{i}.JPG"), kind: "jpeg".into(), camera: None, place: None, caption: None,
-        screenshot: false, favourite: false, hidden: false, trashed: None, edits: None, from: None, changed: 0, dated: false,
+        screenshot: false, favourite: false, hidden: false, trashed: None, emptying: None, edits: None, from: None, changed: 0, dated: false,
     }
 }
 

@@ -101,6 +101,7 @@ crate::library: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub s
 crate::library: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Item :: pub dated: bool
 crate::library: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Item :: pub duration_ms: u32
 crate::library: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Item :: pub edits: Option<Recipe>
+crate::library: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Item :: pub emptying: Option<i64>
 crate::library: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Item :: pub favourite: bool
 crate::library: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Item :: pub fp: Fingerprint
 crate::library: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Item :: pub from: Option<String>

@@ -77,8 +77,12 @@ lost to a bug.
   when that entry changes, so no device writes others' entries from a stale
   view. Emptying Trash re-reads each entry and only marks originals nothing
   refers to; a separate pass frees a marked original only a week after the
-  mark, after reading the whole library from storage again, and uploads and
-  restores never lean on a marked original. A device writes only when its
+  mark, after reading the whole library from storage again, and uploads
+  never lean on a marked original. An entry is marked as being emptied
+  before anything of it is deleted, so a pass stopped part way is finished by
+  the next; until the entry itself is gone it can be restored, which removes
+  the mark on its original and makes its missing pictures again. Each pass
+  marks the original again just before the entry goes. A device writes only when its
   view of storage is under a day old (`proofs/model/Photos/Devices.lean`).
 - The freeing pass runs by itself on each device that uses Photos, at most
   once a week, after an unlock has taken storage's state: Trash entries
