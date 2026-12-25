@@ -68,6 +68,7 @@
 .fs-line .bad { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--warn-ink); }
 .fs-sending[hidden] { display: none; }
 .fs-sending .fs-bar { flex: 1; min-width: 40px; }
+.fs-sending .t { overflow: hidden; text-overflow: ellipsis; }
 .fs-sending .q { color: var(--ink-4); font-variant-numeric: tabular-nums; }
 .fs-foot { flex-shrink: 0; display: flex; align-items: center; gap: 12px; height: 48px; padding: 0 92px 0 24px; border-top: 1px solid var(--line); background: var(--bar); font-size: var(--t-sm); }
 .fs-foot[hidden] { display: none; }
