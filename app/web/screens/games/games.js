@@ -1,8 +1,9 @@
 // Games (docs/design/games.md, The Games screen): the old Games page's look,
 // in the app and instant. The library is part of the app (library.json), so
-// the grid never waits on the network: each game is its name on a coloured
-// tile until its cover, fetched from Steam by the app (games_covers.rs), fades in
-// over it. The servers list is drawn from the last answer and refreshed behind it
+// the grid never waits on the network. A cover is Steam's, fetched by the app
+// (games_covers.rs) while Home is up and kept on the device, or, where Steam
+// has none, our own drawing (art/); until it is there, the game's name on a
+// coloured tile. The servers list is drawn from the last answer and refreshed behind it
 "use strict";
 
 import { el, icon } from "../../kit/dom.js";
@@ -18,7 +19,7 @@ const pages = new Map();
 // a lock: what was read of the person's servers and guests goes (the
 // catalogue is the app's own and stays)
 export function forgetSession() {
-  servers = null; pages.clear(); guestList = null; guestLists.clear(); modded.clear(); typed.clear(); came.clear(); drawnAt = 0; asked = null;
+  warming = null; held.clear(); came.clear(); servers = null; pages.clear(); guestList = null; guestLists.clear(); modded.clear(); typed.clear(); history.clear(); asked = null;
 }
 
 export function loadLibrary() {
@@ -40,11 +41,38 @@ const guests = (action) => invoke("guests", { action });
 const pictures = (() => {
   try { return window.__TAURI__.core.convertFileSrc("", "photo"); } catch { return "photo://localhost/"; }
 })();
-// covers that came this session, and when the screen was last drawn: a
-// cover there within a moment of it (kept on the device) is shown at once,
-// one that comes later fades in
+// covers that came this session, and the first screens' kept decoded
 const came = new Set();
-let drawnAt = 0;
+const held = new Map();
+const HELD = 40, AT_ONCE = 6;
+let warming = null;
+const source = (g) => g.cover ? `${pictures}games/gc/${g.cover}` : `screens/games/art/${g.id}.svg`;
+
+// every cover asked for ahead of the page that shows it, a few at a time: the
+// app keeps them on the device
+export function warm() {
+  warming ??= loadLibrary().then(async (l) => {
+    // in the grid's order, so the first screenful is there first
+    const all = l;
+    let n = 0;
+    const next = async () => {
+      while (n < all.length) {
+        const i = n++;
+        const img = el("img", { alt: "", src: source(all[i]) });
+        try {
+          await img.decode();
+          came.add(all[i].id);
+          if (i < HELD) held.set(all[i].id, img);
+        } catch { /* asked for again when it is shown */ }
+      }
+    };
+    await Promise.all(Array.from({ length: AT_ONCE }, next));
+  });
+  return warming;
+}
+// commands sent this session, by server, and how many lines a console keeps
+const history = new Map();
+const KEPT_LINES = 5000;
 const HUES = 8;
 function hue(id) {
   let h = 2166136261;
@@ -52,19 +80,28 @@ function hue(id) {
   return (h >>> 0) % HUES;
 }
 
-function cover(g, cls = "") {
+// `tile`: the grid's, which takes the picture decoded ahead as it is (one
+// element is in one place, so only the grid may)
+function cover(g, cls = "", tile = false, later = null) {
   // the name drawn by the style sheet, so the tile's text stays the caption's
   const box = el("div", { className: `cover ${cls}`, dataset: { hue: hue(g?.id ?? ""), name: g?.name ?? "" } });
-  if (!g?.cover) return box;
-  const img = el("img", { alt: "", decoding: "async", loading: "lazy", src: `${pictures}games/gc/${g.cover}` });
-  if (came.has(g.cover)) img.classList.add("now");
-  img.addEventListener("load", () => {
-    if (performance.now() - drawnAt < 100) img.classList.add("now");
-    came.add(g.cover);
-    img.classList.add("in");
-  }, { once: true });
-  img.addEventListener("error", () => img.remove(), { once: true });
-  box.append(img);
+  if (!g) return box;
+  // none waits until it is scrolled to (no tile blanks or pops in), and only
+  // the first screens' are decoded ahead: all of them at once would stall.
+  // Those below them are put in just after the page is drawn (`later`), so
+  // that opening it asks for no more than it shows
+  const put = (again = true) => {
+    const ready = tile ? held.get(g.id) : null;
+    const img = ready ?? el("img", { alt: "", decoding: "async", src: source(g) });
+    if (came.has(g.id)) img.classList.add("in");
+    if (!ready) {
+      img.addEventListener("load", () => { came.add(g.id); img.classList.add("in"); }, { once: true });
+      // asked for once more; after that its drawn name stays
+      img.addEventListener("error", () => { came.delete(g.id); img.remove(); if (again) setTimeout(() => put(false), 1000); }, { once: true });
+    }
+    box.append(img);
+  };
+  if (later) later.push(() => put()); else put();
   return box;
 }
 
@@ -113,6 +150,18 @@ function settingsFields(g, values) {
   return [grid(first), more.length ? el("details", {}, el("summary", { text: "More settings" }), grid(more)) : null];
 }
 
+// Search (home.js): the member's servers and the library's games by name
+export async function find(q) {
+  const s = q.trim().toLowerCase();
+  const [list, library] = await Promise.all([ask({ do: "servers" }), loadLibrary()]);
+  return {
+    servers: [...list.mine, ...list.invited].filter((x) => x.name.toLowerCase().includes(s))
+      .map((x) => ({ title: x.name, sub: byId.get(x.game)?.name ?? x.game, to: ["gameServer", { id: x.id }] })),
+    games: library.filter((g) => g.name.toLowerCase().includes(s)).slice(0, 10)
+      .map((g) => ({ title: g.name, sub: "Start a server", to: ["games", { open: g.id }] })),
+  };
+}
+
 // the game opened over the library: a ribbon the width of the window, the
 // cover standing proud of it on the left, the settings scrolling inside it,
 // Start at the far right
@@ -121,21 +170,24 @@ function ribbon(g, close) {
   const where = el("c-select", { className: "where", bare: true, label: "Where it runs",
     options: [{ value: "any", label: "Any box" }, { value: "mine", label: "My hardware only" }] });
   const start = el("c-button", { type: "submit", className: "start", label: "Start a server" });
+  // why it was not made stays by the button, not in a passing word
+  const refusal = el("p", { className: "spec refusal", role: "alert", hidden: true });
   const form = el("form", { className: "open", onsubmit: async (e) => {
     e.preventDefault();
     start.disabled = true;
+    refusal.hidden = true;
     try {
       const s = await ask({ do: "create", game: g.id, settings: formValues(fields), placement: where.value });
       servers = null;
       go("gameServer", { id: s.id });
-    } catch (err) { fail(err); start.disabled = false; }
+    } catch (err) { refusal.textContent = String(err?.message ?? err); refusal.hidden = false; start.disabled = false; }
   } },
     cover(g, "big"),
     el("div", { className: "body" },
       el("h2", { id: "game-name" }, g.name, g.wine ? el("span", { className: "tag", text: "Windows server, via Wine" }) : null),
       el("p", { className: "desc", tabIndex: 0, text: g.description }),
       fields),
-    el("div", { className: "actions" }, start, where,
+    el("div", { className: "actions" }, start, refusal, where,
       el("span", { className: "spec", text: `${gb(g.memory_mib)} of memory, ${g.cores} cores` }),
       el("span", { className: `spec fit ${g.free ? "free" : ""}`, text: g.free ? "Fits the free allowance" : "Runs on your hardware, or with chip-ins" })));
   // no fade over the last setting once it is in view
@@ -181,7 +233,6 @@ export const games = {
   search: false,
   render(p) {
     if (status?.guest) return guestGames();
-    drawnAt = performance.now();
     const page = el("div", { className: "games-page" });
     const q = el("c-search", { className: "gsearch", label: library ? `Search ${library.length} games` : "Search games", autofocus: true });
     const grid = el("ul", { className: "ggrid" });
@@ -190,10 +241,11 @@ export const games = {
     let open = null;
     // blur what is on screen behind the open game, each piece by itself
     const soften = () => {
-      for (const n of page.querySelectorAll(".gtop, .mine h2, .mine .server, .ggrid li")) {
-        const r = n.getBoundingClientRect();
-        n.classList.toggle("soft", r.height > 0 && r.bottom > 0 && r.top < innerHeight);
-      }
+      // all read before any is changed: one by one, the page is laid out again
+      // for every tile of the library
+      const all = [...page.querySelectorAll(".gtop, .mine h2, .mine .server, .ggrid li")];
+      const seen = all.map((n) => { const r = n.getBoundingClientRect(); return r.height > 0 && r.bottom > 0 && r.top < innerHeight; });
+      all.forEach((n, i) => n.classList.toggle("soft", seen[i]));
     };
     const close = () => {
       open?.forEach((n) => n.remove()); open = null;
@@ -216,13 +268,20 @@ export const games = {
     };
     const tiles = [];
     const draw = (l) => {
-      for (const g of l) {
+      const later = [];
+      for (const [i, g] of l.entries()) {
         const t = el("li", { dataset: { n: g.name.toLowerCase() } },
-          el("button", { type: "button", className: "tile", onclick: () => show(g) }, cover(g),
+          el("button", { type: "button", className: "tile", onclick: () => show(g) }, cover(g, "", true, i < HELD ? null : later),
             el("span", { className: "t" }, el("span", { className: "n", text: g.name }), g.wine ? el("span", { className: "tag", text: "Wine" }) : null)));
         tiles.push(t);
       }
       grid.replaceChildren(...tiles);
+      // the second frame, when the first screens are painted; or soon after
+      // without one (a hidden window or a busy machine may draw none)
+      let rest = false;
+      const putRest = () => { if (!rest) { rest = true; later.forEach((put) => put()); } };
+      requestAnimationFrame(() => requestAnimationFrame(putRest));
+      setTimeout(putRest, 200);
       if (p.open && byId.get(p.open)) show(byId.get(p.open));
     };
     q.addEventListener("input", () => {
@@ -496,7 +555,9 @@ function worldRow(s, w, again, from) {
 function worldsSection(s, again) {
   const w = s.worlds ?? { kept: [], others: [] };
   return el("div", {},
-    el("div", { className: "row" }, doing("Back up now", { do: "backupNow", id: s.id }, () => { toast("Backing up"); again(); }, false)),
+    el("div", { className: "row" }, doing("Back up now", { do: "backupNow", id: s.id }, () => { toast("Backing up"); again(); }, false),
+      s.can.upload ? doing("Upload a world", { do: "upload", id: s.id }, (r) => { if (r?.rolling) toast("Putting it on: the server restarts with that world"); again(); }) : null),
+    s.can.upload ? el("p", { className: "spec", text: "From another host: a zip of the world's folder or files, up to 2 GB. The world it has now is kept." }) : null,
     s.rolling ? el("p", { className: "spec", text: "Putting the world back…" }) : null,
     s.rollFailed ? el("p", { className: "spec", text: `Roll back failed: ${s.rollFailed}` }) : null,
     s.backupFailed ? el("p", { className: "spec", text: `The last backup was not kept: ${s.backupFailed}` }) : null,
@@ -546,27 +607,54 @@ function modsSection(s, again) {
 
 function consoleSection(s) {
   const pre = el("pre", { className: "log", tabIndex: 0, ariaLabel: "Console" });
+  const note = el("p", { className: "term-note", role: "status" });
+  const off = () => ["stopped", "asleep", "trash"].includes((pages.get(s.id) ?? s).state.state);
+  const wait = (text) => { note.textContent = text; note.hidden = !text; };
+  wait(off() ? "The server is off. Its console starts with it." : "Waiting for the server's box to answer…");
   let next = 0;
   let alive = true;
   const tick = async () => {
     if (!alive || !pre.isConnected) return;
     try {
       const r = await ask({ do: "console", id: s.id, after: next });
-      const atEnd = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 8;
-      for (const [, line] of r.lines) pre.append(line + "\n");
-      next = r.next;
-      if (atEnd) pre.scrollTop = pre.scrollHeight;
-    } catch { /* the next tick tries again */ }
+      // a server started again counts its lines from the beginning
+      if (r.next < next) { pre.textContent = ""; next = 0; } else {
+        const atEnd = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 8;
+        for (const [, line] of r.lines) pre.append(line + "\n");
+        while (pre.childNodes.length > KEPT_LINES) pre.firstChild.remove();
+        next = r.next;
+        if (atEnd) pre.scrollTop = pre.scrollHeight;
+      }
+      wait(pre.firstChild ? "" : "Nothing printed yet. Lines show here as the game prints them.");
+    } catch (e) {
+      // what was printed stays
+      wait(off() ? "The server is off. Its console starts with it." : `Waiting for the server's box: ${e?.message ?? e}. Trying again.`);
+    }
     setTimeout(tick, 1000);
   };
+  const past = history.get(s.id) ?? [];
+  history.set(s.id, past);
+  let at = past.length;
   const line = el("c-field", { bare: true, mono: true, label: "Command", placeholder: "A command for the game" });
   line.addEventListener("keydown", (e) => {
+    if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+      e.preventDefault();
+      at = Math.max(0, Math.min(past.length, at + (e.key === "ArrowUp" ? -1 : 1)));
+      line.value = past[at] ?? "";
+      return;
+    }
     if (e.key !== "Enter" || !line.value.trim()) return;
     const c = line.value; line.value = "";
+    if (past[past.length - 1] !== c) past.push(c);
+    at = past.length;
     ask({ do: "command", id: s.id, line: c }).catch(fail);
   });
-  queueMicrotask(tick);
-  const box = el("div", {}, pre, el("div", { className: "cmdline" }, el("span", { text: ">" }), line));
+  // the whole terminal in view, the command line with it
+  queueMicrotask(() => { box.scrollIntoView({ block: "nearest" }); tick(); });
+  const all = btn("Copy all", async () => {
+    try { await navigator.clipboard.writeText(pre.textContent); toast("Console copied"); } catch { getSelection().selectAllChildren(pre); }
+  });
+  const box = el("div", {}, el("div", { className: "term" }, pre, note), el("div", { className: "cmdline" }, el("span", { text: ">" }), line), el("div", { className: "row" }, all));
   box.stop = () => { alive = false; };
   return box;
 }
@@ -628,7 +716,6 @@ export const gameServer = {
   service: "Games",
   search: false,
   render(p) {
-    drawnAt = performance.now();
     const root = el("div", { className: "games-page" });
     let tab = p.tab ?? "players";
     const pick = (t) => { tab = t; };

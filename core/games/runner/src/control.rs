@@ -473,6 +473,31 @@ mod tests {
         assert_eq!(c.handle(Request::Ban { name: "a".into() }).unwrap()["answer"], "ran ban a");
     }
 
+    // cut short with the old world taken out and the new one not all in (here
+    // a file where the save wants a folder): the copy made first puts it back
+    #[test]
+    fn a_roll_back_cut_short_keeps_the_world_it_replaced() {
+        let tmp = tempfile::tempdir().unwrap();
+        let c = control(tmp.path(), None);
+        let level = tmp.path().join("server/world/level.dat");
+        std::fs::create_dir_all(level.parent().unwrap()).unwrap();
+        std::fs::write(&level, "v1").unwrap();
+        std::fs::write(tmp.path().join("server/blocker"), "a file").unwrap();
+        let mut z = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        for name in ["world/level.dat", "blocker/inside"] {
+            z.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+            std::io::Write::write_all(&mut z, b"v2").unwrap();
+        }
+        let bytes = z.finish().unwrap().into_inner();
+        let put = c.handle(Request::BackupWrite { offset: 0, bytes_b64: base64_encode(&bytes), end: true }).unwrap();
+        assert!(c.handle(Request::Rollback { save: put["save"].as_u64().unwrap() }).is_err());
+        assert_eq!(c.handle(Request::Status).unwrap()["want_running"], false, "not started on half a world");
+        let before = c.handle(Request::Backups).unwrap()["backups"].as_array().unwrap().iter().map(|b| b["save"].as_u64().unwrap()).max().unwrap();
+        assert!(before > put["save"].as_u64().unwrap());
+        c.handle(Request::Restore { save: before }).unwrap();
+        assert_eq!(std::fs::read_to_string(&level).unwrap(), "v1");
+    }
+
     #[test]
     fn backups_out_and_in_by_pieces_and_a_rollback() {
         let tmp = tempfile::tempdir().unwrap();
