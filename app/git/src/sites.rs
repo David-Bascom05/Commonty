@@ -4,10 +4,24 @@
 //! the client, so nothing a person does waits for an upload.
 
 use commonty_app_device::device::Device;
+use commonty_app_device::sitting::OfSitting;
 use commonty_git::sites;
 use commonty_sites_box::given::{bring_up, take_down, OnBox, Ways};
 use commonty_storage_net::remote::parse_spec;
+use commonty_sites::preview;
 use std::collections::HashMap;
+use std::sync::{Arc, Weak};
+
+/// Previews open on this device at once.
+const MOST_OPEN: usize = 20;
+
+/// Those open, by deployment: the address, and whether it still answers.
+#[derive(Default)]
+struct Previews(HashMap<String, (String, Weak<()>)>);
+
+impl OfSitting for Previews {
+    const APP: &'static str = "git";
+}
 
 /// Brings the boxes up to the site's records; what came of it, for a person.
 pub fn show(device: &Device, repo: &str) -> Result<String, String> {
@@ -44,6 +58,34 @@ pub fn show(device: &Device, repo: &str) -> Result<String, String> {
     let mut tell = |b: &OnBox| sites::tell(&mut c, repo, b).map(|_| ());
     let ways = Ways { there: &there, place: &mut place, tell: &mut tell };
     bring_up(label, at.site.mine_only, &signers, commonty_app_device::device::now(), &boxes, ways)
+}
+
+/// A kept deployment opened on this device for the member alone, and its
+/// address for their browser (docs/design/sites.md, Previews only for
+/// members). It closes when the app locks.
+pub fn open(device: &Device, repo: &str, id: &str) -> Result<String, String> {
+    let sitting = device.this_sitting().ok_or("locked")?;
+    // pressed again: the one there is
+    let there = sitting.memory(|Previews(open)| {
+        open.retain(|_, (_, there)| there.strong_count() > 0);
+        open.get(id).map(|(address, _)| address.clone()).ok_or(open.len())
+    });
+    match there.ok_or("locked")? {
+        Ok(address) => return Ok(address),
+        Err(n) if n >= MOST_OPEN => return Err("too many previews are open: each closes an hour after it was last looked at".into()),
+        Err(_) => {}
+    }
+    let (d, bundle) = sites::one(&mut device.read_copy()?.read_copy(), repo, id)?;
+    let mut secret = [0; 32];
+    getrandom::getrandom(&mut secret).map_err(|e| e.to_string())?;
+    // goes with the server
+    let there = Arc::new(());
+    let open = Arc::downgrade(&there);
+    let its = sitting.clone();
+    let stands = move || Arc::strong_count(&there) > 0 && its.now();
+    let address = preview::open(d, Arc::new(bundle), &secret, preview::UNUSED, stands).map_err(|e| format!("opening the preview: {e}"))?;
+    sitting.memory(|Previews(all)| all.insert(id.into(), (address.clone(), open))).ok_or("locked")?;
+    Ok(address)
 }
 
 /// After a change to a site here: the boxes told behind what the person does.

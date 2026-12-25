@@ -949,6 +949,7 @@ crate::sites: pub fn forget(c: &mut dyn Storage, repo: &str, id: &str, fresh: &F
 crate::sites: pub fn gone(c: &mut dyn Storage, repo: &str) -> Option<String>
 crate::sites: pub fn mine_only(c: &mut dyn Storage, repo: &str, only: bool, fresh: &Fresh) -> Result<(), String>
 crate::sites: pub fn now(c: &mut dyn Storage, repo: &str) -> Result<Option<Now>, String>
+crate::sites: pub fn one(c: &mut dyn Storage, repo: &str, id: &str) -> Result<(Deployment, Bundle), String>
 crate::sites: pub fn open_previews(c: &mut dyn Storage, repo: &str, open: bool, fresh: &Fresh) -> Result<(), String>
 crate::sites: pub fn put_live(c: &mut dyn Storage, repo: &str, id: &str, hold: bool, fresh: &Fresh) -> Result<Now, String>
 crate::sites: pub fn remove(c: &mut dyn Storage, repo: &str, fresh: &Fresh) -> Result<(), String>

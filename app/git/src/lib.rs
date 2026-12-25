@@ -5,6 +5,8 @@
 #[cfg(all(test, unix))]
 mod e2e_git;
 #[cfg(all(test, unix))]
+mod e2e_preview;
+#[cfg(all(test, unix))]
 mod e2e_queue;
 #[cfg(all(test, unix))]
 mod e2e_restore;
