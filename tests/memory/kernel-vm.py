@@ -5,10 +5,10 @@ with subtest("a box can run machines: KVM is there after boot"):
 
 with subtest("KVM loads beside other modules, again and again"):
     vendor = machine.succeed("lsmod | grep -oE '^kvm_(amd|intel)' | head -1").strip()
-    others = "btrfs xfs f2fs sctp vxlan nfsd i915 amdgpu"
+    others = "btrfs xfs f2fs sctp vxlan nfsd ppdev"
     machine.succeed(
-        "for i in $(seq 60); do "
-        f"modprobe -r {vendor}; modprobe -ra {others} 2>/dev/null; "
+        "for i in $(seq 100); do "
+        f"modprobe -ra {vendor} {others} 2>/dev/null || true; "
         f"for m in {vendor} {others}; do modprobe $m & done; wait; done",
         timeout=120,
     )
