@@ -146,7 +146,9 @@ impl Blobs for Store<'_> {
         self.0.by("photos").with_client_mut(|c| merged::update(c, name, join, change))
     }
     fn list(&self, prefix: &str) -> Result<Vec<(String, String)>, String> {
-        self.0.with_client(|c| Ok(c.list().into_iter().filter(|l| l.name.starts_with(prefix))
+        // its own names only: any other file there is the person's, never read,
+        // joined or freed as the app's
+        self.0.with_client(|c| Ok(c.list().into_iter().filter(|l| l.name.starts_with(prefix) && commonty_app_core::apps::own_file(&l.name))
             .map(|l| (l.name, format!("{}.{}", l.version.device, l.version.seq))).collect()))
     }
     fn put_reader(&self, name: &str, r: &mut dyn std::io::Read) -> Result<(), String> {
@@ -859,5 +861,26 @@ mod tests {
         assert!(r[1]["id"].is_string(), "{r}");
         // storage's own refusals begin with the name: said once
         assert_eq!(not_added("a.jpg", "a.jpg: busy"), json!({ "name": "a.jpg", "error": "busy" }));
+    }
+}
+
+#[cfg(all(test, unix, not(target_os = "android")))]
+mod whose {
+    use super::*;
+
+    // a person may have a folder called photos: what is in it is no concern of
+    // the app's, which reads, joins and frees what it lists
+    #[test]
+    fn an_app_lists_its_own_files_alone() {
+        crate::register();
+        let tmp = tempfile::tempdir().unwrap();
+        let d = commonty_app_device::testing::alone(tmp.path());
+        d.unlock(Some("654321")).unwrap();
+        let own = format!("photos/gone/{id}", id = "a".repeat(64));
+        for n in [own.as_str(), "photos/gone/list", "photos/gone/a.txt", "photos/cat.jpg"] {
+            d.save_file(n, b"1").unwrap();
+        }
+        let names: Vec<String> = Store(&d).list("photos/").unwrap().into_iter().map(|(n, _)| n).collect();
+        assert_eq!(names, [own]);
     }
 }

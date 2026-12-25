@@ -3715,6 +3715,16 @@ pub(crate) mod tests {
         c
     }
 
+    // a device, and the account's other one, on one box
+    pub(crate) fn with_a_second(dir: &Path) -> (Device, Client) {
+        let box_dir = dir.join("box");
+        let keys = old_device_with(dir, Some(&box_dir));
+        let d = device(dir);
+        d.unlock(Some("654321")).unwrap();
+        let b = second(dir, keys, &box_dir);
+        (d, b)
+    }
+
     // unlocked, its uploader running as the app runs it
     fn sending(dir: &Path) -> Arc<Device> {
         let d = Arc::new(device(dir));
@@ -3955,11 +3965,13 @@ pub(crate) mod tests {
             assert_eq!(d.get_file(n).unwrap(), b"the app's", "{n}");
         }
 
-        // the other device has them beside the apps' folders, not in them
-        arrives(&mut b, "~games/cat.txt", b"cat");
+        // the other device has them under their own names, but for those an
+        // app would take for its own
+        arrives(&mut b, "games/cat.txt", b"cat");
         for f in folders {
-            assert_eq!(b.get(&format!("~{f}/cat.txt")).unwrap(), b"cat", "{f}");
-            assert!(b.get(&format!("{f}/cat.txt")).is_err(), "{f}");
+            let (at, not) = if ["mail", "git", ".commonty"].contains(&f) { ("~", "") } else { ("", "~") };
+            assert_eq!(b.get(&format!("{at}{f}/cat.txt")).unwrap(), b"cat", "{f}");
+            assert!(b.get(&format!("{not}{f}/cat.txt")).is_err(), "{f}");
         }
 
         // it saves under the plain name: shown here, and one file for both
@@ -3968,14 +3980,13 @@ pub(crate) mod tests {
         b.sync().unwrap();
         d.with_client_mut(|c| c.sync().map(|_| ()).map_err(|e| e.to_string())).unwrap();
         assert_eq!(text("photos/2026/dog.txt").unwrap(), "dog");
-        assert_eq!(text("photos/cat.txt").unwrap(), "cat");
-        assert_eq!(text("photos/cat (2).txt").unwrap(), "another cat");
+        assert_eq!(text("photos/cat.txt").unwrap(), "another cat");
         save("photos/2026/dog.txt", b"old dog");
-        save("photos/cat (2).txt", b"older cat");
+        save("photos/cat.txt", b"older cat");
         arrives(&mut b, "photos/cat.txt", b"older cat");
         assert_eq!(b.get("photos/2026/dog.txt").unwrap(), b"old dog");
         assert_eq!(b.get("photos/state").unwrap(), b"the app's");
-        assert_eq!(shown().len(), want.len() + 2);
+        assert_eq!(shown().len(), want.len() + 1);
     }
 
     // told before the contents are up (as a sync, and older releases, do):

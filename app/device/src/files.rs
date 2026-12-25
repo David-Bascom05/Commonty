@@ -87,12 +87,12 @@ fn entries(c: &Client) -> Vec<Entry> {
         .zip(shown)
         .filter_map(|(l, shown)| {
             let shown = shown?;
-            let plain = if l.conflict { names::shown(&l.path, |_| false) } else { shown.clone() };
+            let plain = if l.conflict { names::shown(&l.path) } else { shown.clone() };
             Some(Entry { shown, stored: l.name, plain, size: l.size, time: l.time })
         })
         .collect();
     out.extend(c.folders().into_iter().map(|f| format!("{f}/")).filter(|f| names::keeper(f).is_none()).map(|f| {
-        let shown = names::shown(&f, |_| false);
+        let shown = names::shown(&f);
         Entry { plain: shown.clone(), shown, stored: f, size: 0, time: 0 }
     }));
     out
@@ -232,7 +232,7 @@ fn apps(c: &Client) -> Vec<Value> {
 
 // the person's deleted files, newest first: name shown, version, size, time
 fn gone(c: &Client) -> Vec<(String, commonty_storage::client::Listed)> {
-    c.deleted().into_iter().filter(|l| names::keeper(&l.path).is_none()).map(|l| (names::shown(&l.path, |_| false), l)).collect()
+    c.deleted().into_iter().filter(|l| names::keeper(&l.path).is_none()).map(|l| (names::shown(&l.path), l)).collect()
 }
 
 fn put_back(c: &mut Client, items: &[Gone], folders: &[String]) -> Result<Value, String> {
@@ -244,7 +244,7 @@ fn put_back(c: &mut Client, items: &[Gone], folders: &[String]) -> Result<Value,
         let versions = c.version(id).filter(|v| !v.deleted && names::keeper(&String::from_utf8_lossy(&v.path)).is_none());
         let was = versions.ok_or_else(|| none(&g.name))?;
         let stored = String::from_utf8_lossy(&was.path).into_owned();
-        let shown = names::shown(&stored, |_| false);
+        let shown = names::shown(&stored);
         let to = free(&shown, &taken);
         // at its own place again, if nothing took the name
         back.push((if to == shown { stored } else { names::place(&to) }, id));
@@ -437,7 +437,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let d = opened(tmp.path());
         let own = format!("photos/o/{}", "a".repeat(64));
-        put(&d, &["photos/state", &own, "photos/2026/old.txt", "~photos/new.txt"]);
+        put(&d, &["photos/state", &own, "photos/2026/old.txt", "photos/new.txt"]);
         let there = || for n in ["photos/state", &own] { assert_eq!(d.get_file(n).unwrap(), n.as_bytes(), "{n}"); };
         assert_eq!(all(&d), ["photos/2026/old.txt", "photos/new.txt"]);
         let undo = ask(&d, json!({ "do": "delete", "names": ["photos/"] })).unwrap()["undo"].clone();
@@ -449,7 +449,7 @@ mod tests {
         assert_eq!(all(&d), ["movies/", "movies/2026/old.txt", "movies/new.txt"]);
         there();
         let c = d.read_copy().unwrap();
-        assert_eq!(persons_file(&c, "movies/new.txt").unwrap(), "~movies/new.txt");
+        assert_eq!(persons_file(&c, "movies/new.txt").unwrap(), "movies/new.txt");
         // an app's version is not the person's to put back
         d.with_client_mut(|c| c.delete("photos/state").map_err(|e| e.to_string())).unwrap();
         assert!(!trash(&d).to_string().contains("photos/state"));
@@ -502,5 +502,94 @@ mod tests {
         d.lock(Why::Asked);
         assert!(ask(&d, json!({ "do": "list" })).is_err());
         assert!(ask(&d, json!({ "do": "delete", "names": ["b.txt"] })).is_err());
+    }
+
+    // One device changes folder d, not knowing yet that another has just made
+    // something called n where it comes to lie: a file where d has a folder
+    // n, and a folder where d has a file. All of both are there after, on
+    // both devices, byte for byte.
+    #[test]
+    fn a_file_and_a_folder_of_one_name_from_two_devices_are_both_kept_whole() {
+        let bytes = |who: &str, n: &str| format!("{who} {n} ").repeat(9000).into_bytes();
+        for change in ["rename", "move", "undo", "put back", "rename back"] {
+            for ours_is_folder in [true, false] {
+                let case = format!("{change}, {}", if ours_is_folder { "a folder meets a file" } else { "a file meets a folder" });
+                let tmp = tempfile::tempdir().unwrap();
+                let (d, mut b) = crate::device::tests::with_a_second(tmp.path());
+                let sync = |b: &mut Client| for _ in 0..3 {
+                    d.with_client_mut(|c| c.sync().map(|_| ()).map_err(|e| e.to_string())).unwrap();
+                    b.sync().unwrap();
+                };
+                let (ours, theirs): (&[&str], &[&str]) = if ours_is_folder { (&["n/a.txt", "n/deep/b.txt"], &["n"]) } else { (&["n"], &["n/a.txt", "n/deep/b.txt"]) };
+                let ours = [ours, &["other.txt"]].concat();
+                for n in &ours {
+                    d.save_file(&format!("d/{n}"), &bytes("ours", n)).unwrap();
+                }
+                sync(&mut b);
+                let mut undo = None;
+                let to = match change {
+                    "rename" => "x",
+                    "move" => "y/d",
+                    _ => "d",
+                };
+                // gone or renamed before the other device adds; it does not know
+                match change {
+                    "undo" | "put back" => undo = Some(ask(&d, json!({ "do": "delete", "names": ["d/"] })).unwrap()["undo"].clone()),
+                    "rename back" => drop(ask(&d, json!({ "do": "rename", "name": "d/", "to": "x" })).unwrap()),
+                    _ => {}
+                }
+                let theirs_too = |b: &mut Client| for n in theirs {
+                    // the folder is not there on its side: the name is all it has
+                    b.put(&format!("{to}/{n}"), &bytes("theirs", n)).unwrap();
+                };
+                match change {
+                    "rename" => drop(ask(&d, json!({ "do": "rename", "name": "d/", "to": "x" })).unwrap()),
+                    "move" => drop(ask(&d, json!({ "do": "move", "names": ["d/"], "to": "y" })).unwrap()),
+                    "rename back" => drop(ask(&d, json!({ "do": "rename", "name": "x/", "to": "d" })).unwrap()),
+                    // at once, and only once the other's is known
+                    "undo" => drop(ask(&d, undo.take().unwrap()).unwrap()),
+                    _ => {}
+                }
+                if change == "put back" {
+                    sync(&mut b);
+                    theirs_too(&mut b);
+                    sync(&mut b);
+                    let items: Vec<Value> = trash(&d).as_array().unwrap().iter().filter(|t| t["name"].as_str().unwrap().starts_with("d/")).map(|t| json!({ "name": t["name"], "version": t["version"] })).collect();
+                    assert_eq!(items.len(), ours.len(), "{case}");
+                    ask(&d, json!({ "do": "putBack", "items": items })).unwrap();
+                } else {
+                    if ["undo", "rename back"].contains(&change) {
+                        // over the other's own d: what differs only is new
+                        assert!(theirs.iter().all(|n| b.get(&format!("d/{n}")).is_err()), "{case}");
+                    }
+                    theirs_too(&mut b);
+                }
+                sync(&mut b);
+                let mut want: Vec<Vec<u8>> = ours.iter().map(|n| bytes("ours", n)).chain(theirs.iter().map(|n| bytes("theirs", n))).collect();
+                want.sort();
+                let whole = |c: &Client| {
+                    let all: Vec<Entry> = entries(c).into_iter().filter(|e| e.shown.starts_with(&format!("{to}/")) && !is_folder(&e.shown)).collect();
+                    let mut got: Vec<Vec<u8>> = all.iter().map(|e| c.get(&e.stored).unwrap()).collect();
+                    got.sort();
+                    assert!(got == want, "{case}: {:?}", all.iter().map(|e| &e.shown).collect::<Vec<_>>());
+                    let mut names: Vec<String> = all.into_iter().map(|e| e.shown).collect();
+                    names.sort();
+                    names
+                };
+                let names = whole(&d.read_copy().unwrap());
+                assert_eq!(whole(&b), names, "{case}");
+                assert_eq!(names.iter().collect::<BTreeSet<_>>().len(), names.len(), "{case}: one name for two");
+                println!("{case}: {names:?}");
+                // each by itself after: the folder n goes, the file n stays
+                if names.contains(&format!("{to}/n")) {
+                    ask(&d, json!({ "do": "delete", "names": [format!("{to}/n/")] })).unwrap();
+                    let file = if ours_is_folder { bytes("theirs", "n") } else { bytes("ours", "n") };
+                    assert!(d.get_file(&format!("{to}/n")).unwrap() == file, "{case}");
+                    ask(&d, json!({ "do": "rename", "name": format!("{to}/"), "to": "last" })).unwrap();
+                    sync(&mut b);
+                    assert!(b.get("last/n").unwrap() == file, "{case}");
+                }
+            }
+        }
     }
 }
