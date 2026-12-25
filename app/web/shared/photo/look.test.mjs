@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { fitted, whole, within, zoomed, swiped, pieces, PIECE, MOST, look, deep, HELD } from "./look.js";
+import { fitted, called, onPixel, whole, within, zoomed, swiped, pieces, PIECE, MOST, look, deep, HELD } from "./look.js";
 
 const box = { w: 1200, h: 800 }, original = { w: 8192, h: 6144 };
 const pic = fitted(box, original);
@@ -34,6 +34,31 @@ test("100 % is one pixel for one, 400 % and more can be reached, never past the 
   assert.equal(far.x, 0);
   assert.equal(far.y, box.h - pic.h * 4);
   assert.equal(zoomed(start, 0.2, 0, 0, box, pic, 8).s, 1);
+});
+
+test("the size is Fit while all of it is shown, and else its percentage", () => {
+  assert.deepEqual([called(1, 46), called(1, 100), called(2.17, 100), called(3, 138)], ["Fit", "100 %", "100 %", "138 %"]);
+});
+
+test("a photo is laid on the screen's own pixels", () => {
+  for (const dpr of [1, 1.25, 2]) for (const n of [-1033.37, 0.49, 212.5]) {
+    const at = onPixel(n, dpr) * dpr;
+    assert.ok(Math.abs(at - Math.round(at)) < 1e-9 && Math.abs(onPixel(n, dpr) - n) <= 0.5 / dpr + 1e-9);
+  }
+});
+
+test("the wheel and a pinch are heard where they are said to be, around the pointer", () => {
+  globalThis.devicePixelRatio ??= 1;
+  const place = () => ({ on: {}, addEventListener(k, f) { this.on[k] = f; }, clientWidth: 1200, clientHeight: 800, classList: { toggle() {} }, getBoundingClientRect: () => ({ left: 0, top: 0 }) });
+  const stage = place(), over = place();
+  const eye = look(stage, { drawn() {}, over });
+  eye.resize();
+  eye.show(pic, original);
+  assert.ok(!stage.on.wheel && stage.on.pointerdown);
+  let kept = 0;
+  over.on.wheel({ ctrlKey: true, deltaMode: 0, deltaX: 0, deltaY: -25, clientX: 600, clientY: 20, preventDefault: () => { kept++; } });
+  assert.ok(Math.abs(eye.view.s - Math.exp(0.25)) < 1e-9);
+  assert.equal(kept, 1, "the window does nothing with it itself");
 });
 
 test("a swipe is a quick finger mostly sideways", () => {

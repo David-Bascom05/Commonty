@@ -250,7 +250,7 @@ at the size it is shown. It is met by making loading and drawing fast:
   video starts under 300 ms.
 - Viewer (`app/web/shared/photo/`, which knows no app and is handed what it
   shows): the photo fills the window. Arrows at its sides, and zoom buttons
-  with the percentage, come as the pointer moves and go once it rests 2
+  with the size ("Fit", or the percentage once zoomed), come as the pointer moves and go once it rests 2
   seconds; there is none at the first and last photo. The arrow keys and a
   swipe go on too. The details are under the photo: scrolling down, the
   info button or "i" brings them up.
@@ -258,7 +258,13 @@ at the size it is shown. It is met by making loading and drawing fast:
   double click goes to 100 % (one of the photo's pixels to one of the
   screen's) at that point and back; 0 fits it again; at most 800 %. Zoomed,
   a drag or the plain wheel moves the photo, never past its edges, and
-  nothing goes to another photo.
+  nothing goes to another photo. At 100 % the photo lies on the screen's own
+  pixels, none of them mixed from two.
+- A pinch or Ctrl and the wheel zooms the photo wherever it is made over it,
+  its bar and buttons included, and never the app's window. WebKitGTK would
+  magnify the window itself for a touchpad's pinch: `app/tauri/src/pinch.rs`
+  gives it to the page instead, as the wheel with Ctrl. The plain wheel over
+  a photo that is not zoomed goes down to its details.
 - A zoomed photo shows its original's own pixels. The device decodes the
   original (photos-render, `Deep`), turned upright, and cuts it and halves
   of it into pieces of 512 pixels; the window decodes only those in sight,

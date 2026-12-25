@@ -15,6 +15,8 @@ mod livecheck;
 mod oslock;
 mod services;
 mod webprocess;
+#[cfg(target_os = "linux")]
+mod pinch;
 mod smoke;
 mod tell;
 mod testexit;
@@ -434,6 +436,9 @@ pub fn run() {
             background::apply(app.handle(), &settings);
             // the page's process ending: reported, and the page loaded again
             webprocess::watch(app.handle());
+            // a touchpad's pinch is the page's, never the whole window's
+            #[cfg(target_os = "linux")]
+            pinch::watch(app.handle());
             // the commit reports name (app/tauri/build.rs)
             crash::set_commit(env!("COMMONTY_COMMIT"));
             // crash reports: caught only while the setting is on, never in
