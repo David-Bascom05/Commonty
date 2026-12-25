@@ -431,8 +431,30 @@ pub fn guests(action: &Value) -> Result<Value, String> {
             Ok(json!({ "link": format!("https://commonty.org/guest#WALK0-{:05}", w.invites) }))
         }
         Some("list") | Some("revoke") => Ok(json!({ "guests": if action.to_string().contains("midgard") { gus() } else { json!([]) } })),
+        // what a guest's own app asks: the servers they reach, and one's page
+        Some("servers") => Ok(json!({ "servers": [guests_craft()] })),
+        Some("server") => {
+            let mut s = guests_craft();
+            s["state"] = json!({ "label": "Running", "tone": "ok" });
+            s["online"] = json!(["sam"]);
+            s["mods"] = json!([]);
+            Ok(s)
+        }
         _ => Err("not a guest step".into()),
     }
+}
+
+fn guests_craft() -> Value {
+    json!({ "thing": commonty_accounts_guests::game_thing(&SAM, "craft"), "name": "craft", "owner": "sam", "address": "craft.sam.internal" })
+}
+
+/// The private network's switch, off until someone turns it on
+pub fn network(action: &Value) -> Result<Value, String> {
+    static ON: AtomicBool = AtomicBool::new(false);
+    if action["do"] == "system" {
+        ON.store(action["on"] == true, Ordering::SeqCst);
+    }
+    Ok(json!({ "networks": [], "forwards": [], "system": ON.load(Ordering::SeqCst), "systemOffered": true }))
 }
 
 pub fn games(action: &Value) -> Result<Value, String> {

@@ -646,7 +646,8 @@ Built:
   already here pastes another link in Games to add that server. A guest's
   app has Games alone: the servers they reach with their owners and
   addresses, whether each is up, who plays and which mods, Join (a packet
-  to the address, which wakes an asleep server) and Leave. Refusals read in
+  to the address, which wakes an asleep server), Leave, and joining the
+  network through the system, which a member has in Settings. Refusals read in
   plain words: a used or taken-back link, an expired one, a name taken,
   sign-ups too fast. `e2e_guests.rs` runs it against the users Worker's
   logic over HTTP.

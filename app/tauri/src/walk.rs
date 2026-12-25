@@ -92,6 +92,8 @@ struct World {
     empty: bool,
     // no account known (the users service never heard from)
     no_account: bool,
+    // a guest is signed in here, not a member
+    guest: bool,
     password: bool,
     offline: bool,
     clock_wrong: bool,
@@ -122,6 +124,7 @@ static WORLD: Mutex<World> = Mutex::new(World {
     update_ready: false,
     empty: false,
     no_account: false,
+    guest: false,
     password: true,
     offline: false,
     clock_wrong: false,
@@ -188,6 +191,7 @@ fn status_now() -> Value {
         "unlocked": w.unlocked,
         "needsPin": w.needs_pin,
         "needsLock": w.needs_lock,
+        "guest": w.guest,
         "keyStore": "the TPM",
         "version": env!("CARGO_PKG_VERSION"),
         "signIn": ["recovery", "password", "securityKey", "nativePasskey"],
@@ -476,6 +480,7 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
         }
         "games" => crate::walk_games::games(&args["action"]),
         "guests" => crate::walk_games::guests(&args["action"]),
+        "network" => crate::walk_games::network(&args["action"]),
         "projects" => crate::walk_projects::projects(&args["action"]),
         "computers" => crate::walk_computers::computers(&args["action"]),
         "passwords" => crate::walk_passwords::passwords(&args["action"]),
@@ -993,6 +998,7 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
     if name == "walk-world" {
         let mut w = world();
         w.empty = value["empty"].as_bool().unwrap_or(w.empty);
+        w.guest = value["guest"].as_bool().unwrap_or(w.guest);
         w.no_account = value["noAccount"].as_bool().unwrap_or(w.no_account);
         w.needs_pin = value["needsPin"].as_bool().unwrap_or(w.needs_pin);
         w.needs_lock = value["needsLock"].as_bool().unwrap_or(w.needs_lock);
@@ -2028,6 +2034,11 @@ fn desktop() -> Vec<Step> {
         s("GameInvited", "__w.click('.server-page .back button'); setTimeout(() => __w.click('.games-page .server', 'craft'), 300)", "=document.querySelector('.server-page .spanel h2')?.textContent === 'craft' && document.querySelector('.server-page .spanel .desc')?.textContent.includes(\"sam's\") && ![...document.querySelectorAll('.server-page c-tabs button')].some((b) => b.textContent === 'Console' || b.textContent === 'Worlds') && !document.querySelector('.gsection button')?.textContent.includes('Invite')"),
         // a member invited chips in, and takes it back
         s("GameChipIn", "__w.click('.server-page c-tabs button', 'Chip in'); setTimeout(() => __w.click('.gsection button', 'Chip in'), 300)", "=[...document.querySelectorAll('.gsection button')].some((b) => b.textContent === 'Take back mine')"),
+        // a guest has Games and no Settings: joining through the system is there
+        s("GuestGames", "__w.world({ guest: true }).then(() => import('./app.js')).then((m) => m.refresh().then(() => m.go('settings')).then(() => { window.__noSettings = !document.querySelector('.settings'); return m.go('games'); }))", "=window.__noSettings && !!document.querySelector('.games-page form.row') && !document.querySelector('.ggrid') && document.querySelector('.network-tab c-row')?.textContent.includes('Off:')"),
+        s("GuestServer", "__w.click('.games-page .server', 'craft')", "=document.querySelector('.server-page .copy input')?.value === 'craft.sam.internal' && [...document.querySelectorAll('.server-page .network-tab button')].some((b) => b.textContent === 'Turn on')"),
+        s("GuestNetworkOn", "__w.click('.server-page .network-tab button', 'Turn on'); setTimeout(() => __w.click('.server-page .network-tab c-button button', 'Allow'), 100)", "=document.querySelector('.server-page .network-tab c-row')?.textContent.includes('On:')"),
+        s("GuestGone", "__w.world({ guest: false }).then(() => import('./app.js')).then((m) => m.refresh().then(() => m.go('games')))", "=!!document.querySelector('.ggrid')"),
         // Projects (docs/design/projects.md, Screens), on the real core with a
         // made-up world: My issues, a team's list grouped by status, the filter
         // language, keys on a picked issue painted in the same frame, the board
