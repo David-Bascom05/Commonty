@@ -769,3 +769,35 @@ fn text_modes_four_to_seven_paint_like_zero_to_three_and_clip() {
     assert_eq!(ink_of("BT /F1 60 Tf 10 20 Td 3 Tr (H) Tj ET"), 0);
     assert!(ink_of("BT /F1 60 Tf 10 20 Td 3 Tr (H) Tj ET 0 0 100 100 re f") > 9000);
 }
+
+#[test]
+fn annotations_are_drawn_by_their_appearance_stream_fitted_into_their_rectangle() {
+    let page = |annot: &str| {
+        let ap = "<< /Type /XObject /Subtype /Form /BBox [0 0 10 10] /Length 25 >>\nstream\n1 0 0 rg 0 0 10 10 re f\nendstream";
+        let off = "<< /Type /XObject /Subtype /Form /BBox [0 0 10 10] /Length 25 >>\nstream\n0 0 1 rg 0 0 10 10 re f\nendstream";
+        let objs: Vec<(u32, String)> = vec![
+            (1, "<< /Type /Catalog /Pages 2 0 R >>".into()),
+            (2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".into()),
+            (3, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Annots [6 0 R] >>".into()),
+            (5, ap.into()),
+            (6, annot.into()),
+            (7, off.into()),
+        ];
+        let refs: Vec<(u32, &str)> = objs.iter().map(|(n, s)| (*n, s.as_str())).collect();
+        draw(support::classic(&refs))
+    };
+    // a 10 x 10 form stretched into a 40 x 20 rectangle at (30, 60): page y runs up, the bitmap's down
+    let b = page("<< /Type /Annot /Subtype /Stamp /Rect [30 60 70 80] /AP << /N 5 0 R >> >>");
+    assert_eq!(b.pixel(50, 30), [255, 0, 0, 255]);
+    assert_eq!(b.pixel(32, 21), [255, 0, 0, 255]);
+    assert_eq!(b.pixel(75, 30), WHITE);
+    assert_eq!(b.pixel(50, 50), WHITE);
+    // states: the one /AS names
+    let on = page("<< /Type /Annot /Subtype /Widget /Rect [30 60 70 80] /AS /On /AP << /N << /On 5 0 R /Off 7 0 R >> >> >>");
+    assert_eq!(on.pixel(50, 30), [255, 0, 0, 255]);
+    let off = page("<< /Type /Annot /Subtype /Widget /Rect [30 60 70 80] /AS /Off /AP << /N << /On 5 0 R /Off 7 0 R >> >> >>");
+    assert_eq!(off.pixel(50, 30), [0, 0, 255, 255]);
+    // hidden, and with no appearance, they draw nothing
+    assert_eq!(page("<< /Type /Annot /Subtype /Stamp /F 2 /Rect [30 60 70 80] /AP << /N 5 0 R >> >>").pixel(50, 30), WHITE);
+    assert_eq!(page("<< /Type /Annot /Subtype /Link /Rect [30 60 70 80] >>").pixel(50, 30), WHITE);
+}

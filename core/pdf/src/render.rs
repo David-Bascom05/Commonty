@@ -11,9 +11,9 @@ use crate::function::Function;
 use crate::image::{space, Space};
 use crate::glyph::{outline, Cmd};
 use crate::object::{Dict, Name, ObjId, Object};
+use crate::page::Page;
 use std::collections::HashMap;
 use std::sync::Arc;
-use crate::page::Page;
 use crate::raster::{coverage, stroke, Bitmap, Blend, Cap, Join, Mask, Path, Poly, Rule, Stroke};
 use crate::text::Mat;
 
@@ -268,7 +268,8 @@ impl Document {
         let data = self.page_content(page, cancel)?;
         let res = self.dict_get(&page.dict, "Resources").and_then(|r| r.as_dict().cloned()).unwrap_or_default();
         let gs = Gs { ctm: base, fill: [0; 3], stroke: [0; 3], fa: 1.0, sa: 1.0, width: 1.0, cap: Cap::Butt, join: Join::Miter, miter: 10.0, dash: vec![], phase: 0.0, clip: None, font: None, size: 0.0, tc: 0.0, tw: 0.0, th: 1.0, tl: 0.0, rise: 0.0, mode: 0, pat: None, tile: None, fill_cs: Cs::Gray, stroke_cs: Cs::Gray, blend: Blend::Normal, smask_from: None };
-        r.run(&data, &res, gs, 0)?;
+        r.run(&data, &res, gs.clone(), 0)?;
+        r.annotations(page, &gs)?;
         Ok(r.bm)
     }
 }
@@ -580,6 +581,55 @@ impl R<'_> {
                 self.bm.put(o, [rgb[0] as f64, rgb[1] as f64, rgb[2] as f64], k);
             }
         }
+    }
+
+    /// What the page's annotations look like (12.5.5): each one's normal appearance stream, fitted into its rectangle
+    fn annotations(&mut self, page: &Page, gs: &Gs) -> Result<()> {
+        let Some(list) = self.doc.dict_get(&page.dict, "Annots") else { return Ok(()) };
+        let Some(list) = list.as_array() else { return Ok(()) };
+        for a in list.iter().take(5000) {
+            self.cancel.check()?;
+            let a = self.doc.resolve(a);
+            let Some(ad) = a.as_dict() else { continue };
+            let flags = self.doc.dict_get(ad, "F").and_then(|o| o.as_i64()).unwrap_or(0);
+            // hidden (2) and not for the screen (32); a popup is its parent's
+            if flags & (2 | 32) != 0 || self.doc.dict_get(ad, "Subtype").and_then(|o| o.as_name().map(|n| n == "Popup")) == Some(true) {
+                continue;
+            }
+            let nums = |o: Option<Arc<Object>>| -> Option<Vec<f64>> {
+                let v: Vec<f64> = o?.as_array()?.iter().take(6).filter_map(|x| self.doc.resolve(x).as_f64()).collect();
+                Some(v)
+            };
+            let Some(rect) = nums(self.doc.dict_get(ad, "Rect")).filter(|r| r.len() == 4 && r.iter().all(|x| x.is_finite())) else { continue };
+            let Some(ap) = self.doc.dict_get(ad, "AP") else { continue };
+            let Some(n) = ap.as_dict().and_then(|d| self.doc.dict_get(d, "N")) else { continue };
+            // a stream, or states of one: the one /AS names
+            let form = match &*n {
+                Object::Stream(_) => n.clone(),
+                Object::Dict(states) => {
+                    let Some(state) = self.doc.dict_get(ad, "AS").and_then(|o| o.as_name().cloned()) else { continue };
+                    let Some(f) = states.get(&state) else { continue };
+                    self.doc.resolve(f)
+                }
+                _ => continue,
+            };
+            let Object::Stream(st) = &*form else { continue };
+            let bbox = nums(self.doc.dict_get(&st.dict, "BBox")).filter(|b| b.len() == 4).unwrap_or_else(|| vec![0.0, 0.0, 1.0, 1.0]);
+            let m = nums(self.doc.dict_get(&st.dict, "Matrix")).filter(|m| m.len() == 6).map(|v| Mat([v[0], v[1], v[2], v[3], v[4], v[5]])).unwrap_or(Mat::ID);
+            // the box of the form's corners through its matrix, fitted into the rectangle (algorithm 8.1)
+            let corners = [m.apply(bbox[0], bbox[1]), m.apply(bbox[2], bbox[1]), m.apply(bbox[2], bbox[3]), m.apply(bbox[0], bbox[3])];
+            let (x0, x1) = (corners.iter().map(|c| c.0).fold(f64::MAX, f64::min), corners.iter().map(|c| c.0).fold(f64::MIN, f64::max));
+            let (y0, y1) = (corners.iter().map(|c| c.1).fold(f64::MAX, f64::min), corners.iter().map(|c| c.1).fold(f64::MIN, f64::max));
+            let (rx0, rx1, ry0, ry1) = (rect[0].min(rect[2]), rect[0].max(rect[2]), rect[1].min(rect[3]), rect[1].max(rect[3]));
+            let sx = if x1 - x0 > 1e-9 { (rx1 - rx0) / (x1 - x0) } else { 1.0 };
+            let sy = if y1 - y0 > 1e-9 { (ry1 - ry0) / (y1 - y0) } else { 1.0 };
+            let fit = Mat([sx, 0.0, 0.0, sy, rx0 - x0 * sx, ry0 - y0 * sy]);
+            let mut g = gs.clone();
+            g.ctm = fit.then(self.base);
+            let res = self.doc.dict_get(&page.dict, "Resources").and_then(|r| r.as_dict().cloned()).unwrap_or_default();
+            let _ = self.form_obj(&res, &form, &g, 0);
+        }
+        Ok(())
     }
 
     /// The colour space a `cs` names or an array gives (8.6.3 to 8.6.8)
