@@ -181,19 +181,11 @@ to members, the fleet's boxes and guests.
   never through the Cloudflare relay ([addresses.md](addresses.md), Copies
   across homes).
 
-## Internal notes
+## Not built
 
-- Built 2026-12-09 on branch `relay-addresses`: `RelaySpec` and the pinned
-  verifier in `core/transport` (`iroh::relay_tls`, `set_pinned`; dial tries
-  every relay of the set), `relay::{RelayCert, Mapping, probe,
-  Relay::spawn_public}`; the record in `arbiter.rs` (`relay_message`,
-  `relay_ok`, `FleetBox.relay`); guests in `relay_gate.rs` (`GuestPass`);
-  the Worker's `keepRelay`, `guestPass` and `relayOk`; the app takes the
-  passed relays from the list it already reads (`Net::take_relays`).
-- Not yet: the guest's own app flow (the pass is made, and made again each
-  day, by the inviter's device; nothing hands it over yet, as guest
-  accounts themselves are not built), and a `GuestLedger` reading the
-  guests ledger, which does not exist yet either.
+- The guest's own app flow (the pass is made, and made again each day, by
+  the inviter's device; nothing hands it over yet) and a `GuestLedger`
+  reading the guests ledger.
 - The tunnel relay (`transportRelay.url`, relay-<box>.<domain>) still works
   where set; nothing sets it.
 
