@@ -4,7 +4,7 @@
 use commonty_storage::boxes::{DirStore, PieceStore};
 use commonty_storage::client::Client;
 use commonty_storage::keys::Keys;
-use std::io::ErrorKind::StorageFull;
+use std::io::{self, ErrorKind::StorageFull};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
 use std::sync::Arc;
@@ -42,6 +42,50 @@ impl Disk {
     }
 }
 
+// and, as a real disk, takes nothing that does not fit: a file is written whole
+// beside the one it replaces
+struct Real(Arc<DirStore>, Arc<AtomicU64>, PathBuf);
+
+impl PieceStore for Real {
+    fn put(&self, n: &str, b: &[u8]) -> io::Result<()> {
+        if used(&self.2) + b.len() as u64 > self.1.load(SeqCst) {
+            return Err(StorageFull.into());
+        }
+        self.0.put(n, b)
+    }
+    fn get(&self, n: &str) -> io::Result<Vec<u8>> { self.0.get(n) }
+    fn get_range(&self, n: &str, o: u64, l: u64) -> io::Result<Vec<u8>> { self.0.get_range(n, o, l) }
+    fn exists(&self, n: &str) -> io::Result<bool> { self.0.exists(n) }
+    fn delete(&self, n: &str) -> io::Result<()> { self.0.delete(n) }
+    fn list(&self, p: &str) -> io::Result<Vec<String>> { self.0.list(p) }
+    fn list_page(&self, p: &str, a: &str, l: usize) -> io::Result<Vec<String>> { self.0.list_page(p, a, l) }
+    fn free(&self) -> io::Result<u64> { self.0.free() }
+    fn space(&self) -> io::Result<(u64, u64)> { self.0.space() }
+    fn disks(&self) -> io::Result<Vec<(u64, u64, u64, bool)>> { self.0.disks() }
+    fn takes_checkpoints(&self) -> io::Result<bool> { Ok(true) }
+    commonty_storage::no_retention!();
+}
+
+impl Disk {
+    fn real(&self) -> Arc<Real> {
+        Arc::new(Real(self.store.clone(), self.room.clone(), self.root.clone()))
+    }
+    // someone's files, until the disk takes not one byte more
+    fn fill(&self) {
+        let (real, mut size, mut n) = (self.real(), 1 << 20, 0);
+        while size > 0 {
+            n += 1;
+            match real.put(&format!("o/other/pieces/{n}"), &vec![0; size]) {
+                Ok(()) => {}
+                Err(e) => {
+                    assert_eq!(e.kind(), StorageFull);
+                    size /= 2;
+                }
+            }
+        }
+    }
+}
+
 fn has(c: &Client, path: &str) -> bool {
     c.list().iter().any(|l| l.path == path)
 }
@@ -53,7 +97,7 @@ fn a_deletion_reaches_the_other_device_though_the_boxes_are_full() {
     let attach = |c: &mut Client, now: u64| {
         c.clock = Some(now);
         for (i, d) in disks.iter().enumerate() {
-            c.attach(i as u64 + 1, "r", &format!("h{i}"), &format!("b{i}"), d.store.clone());
+            c.attach(i as u64 + 1, "r", &format!("h{i}"), &format!("b{i}"), d.real());
         }
     };
     let (mut laptop, recovery) = Client::init(&dir.path().join("laptop"), "laptop").unwrap();
@@ -65,8 +109,11 @@ fn a_deletion_reaches_the_other_device_though_the_boxes_are_full() {
     attach(&mut phone, 1_000_100);
     phone.sync().unwrap();
     assert!(has(&phone, "go"));
-    // full: only the reserve is left
-    disks.iter().for_each(|d| d.left(RESERVE));
+    // a disk of 6 MiB each, filled by file data
+    for d in &disks {
+        d.room.store(6 << 20, SeqCst);
+        d.fill();
+    }
     let data = used(&disks[0].root);
     laptop.clock = Some(1_000_200);
     laptop.delete("go").unwrap();
