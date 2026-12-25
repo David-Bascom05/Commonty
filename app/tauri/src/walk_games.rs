@@ -264,6 +264,8 @@ impl Source for Stand {
     fn members(&self) -> BTreeMap<String, String> {
         let mut m = self.names();
         m.insert(hex::encode([9u8; 32]), "kim".into());
+        // walk_people.rs's cleo
+        m.insert("cc".repeat(32), "cleo".into());
         m
     }
 

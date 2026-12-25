@@ -672,12 +672,21 @@ impl Games {
         p["rolling"] = json!(rolling.as_ref().is_some_and(Option::is_none));
         p["rollFailed"] = json!(rolling.flatten());
         p["backupFailed"] = json!(took);
-        // the members the owner can add: not themselves, not one who can join
+        // whom the owner may be offered: people of the servers this account
+        // plays on or runs, not themselves and not one who can join. Never a
+        // list of the fleet's members; anyone else goes by their username
+        // (docs/design/people.md)
         if k.entry.is_some() {
             let (_, account) = src.me()?;
             let out = |id: &str| id == hex::encode(account) || p["invited"].as_array().is_some_and(|all| all.iter().any(|x| x["id"] == id));
-            let more: Vec<Value> = src.members().iter().filter(|(id, _)| !out(id)).map(|(id, name)| json!({ "id": id, "name": name })).collect();
-            p["members"] = json!(more);
+            let mine = self.at(&**src, |st| st.games())?;
+            let theirs = src.invited();
+            let things = mine.iter().filter_map(|c| c["name"].as_str()).map(|n| commonty_accounts_guests::game_thing(&account, n));
+            let mut met: BTreeMap<String, String> = theirs.iter().map(|i| (hex::encode(i.owner_key), i.owner.clone())).collect();
+            for thing in things.chain(theirs.iter().map(|i| i.thing.clone())) {
+                met.extend(src.players_of(&thing).into_iter().filter(|(_, _, guest)| !guest).map(|(id, name, _)| (id, name)));
+            }
+            p["known"] = met.iter().filter(|(id, _)| !out(id)).map(|(id, name)| json!({ "id": id, "name": name })).collect();
             let managers = src.invites(&k.thing).and_then(|r| serde_json::from_str::<commonty_network::kept::Invites>(r["body"].as_str()?).ok()).map(|l| l.managers).unwrap_or_default();
             for x in p["invited"].as_array_mut().into_iter().flatten() {
                 x["manager"] = json!(managers.iter().any(|m| x["id"] == m.as_str()));
@@ -1846,6 +1855,10 @@ mod tests {
         let add = |who: [u8; 32]| g.invite(&*src, id, &hex::encode(who));
         g.load(&src, "ann");
         g.at(&*src, |st| st.list = Some(json!({ "games": [{ "id": id, "name": "craft", "game": "minecraft" }] }))).unwrap();
+        // the page names nobody met nowhere: members 3 and 4 are no list to pick from
+        let page = g.server(&src, id).unwrap();
+        assert_eq!(page["known"], json!([]));
+        assert!(!page.to_string().contains("m3") && page["members"].is_null());
         add([3; 32]).unwrap();
         add([4; 32]).unwrap();
         add([4; 32]).unwrap();

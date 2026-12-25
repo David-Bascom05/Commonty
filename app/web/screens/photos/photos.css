@@ -126,6 +126,7 @@
 .ph-person > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ph-person .act { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; overflow: visible; white-space: normal; }
 .ph-invite .ph-line { flex-wrap: wrap; }
+.ph-invite .people-picker { max-width: 420px; }
 @media (max-width: 720px) {
   .ph-person { grid-template-columns: minmax(0, 1fr) auto; }
   .ph-person .what, .ph-person .how { grid-column: 1; }

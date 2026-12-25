@@ -1,5 +1,5 @@
 // The walk's Friends (docs/design/people.md), made up: two friends, one who
-// asks, and people only an exact username finds
+// asks (the sam of walk_games.rs), and people only an exact username finds
 use serde_json::{json, Value};
 use std::sync::Mutex;
 
@@ -15,7 +15,7 @@ static WORLD: Mutex<Option<World>> = Mutex::new(None);
 
 fn with<T>(f: impl FnOnce(&mut World) -> T) -> T {
     f(WORLD.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(|| World {
-        people: vec![("aa", "ann", "friend"), ("cc", "cleo", "friend"), ("dd", "sam", "wants"), ("bb", "ben", "none"), ("ee", "lee", "none")],
+        people: vec![("aa", "ann", "friend"), ("cc", "cleo", "friend"), ("02", "sam", "wants"), ("bb", "ben", "none"), ("ee", "lee", "none"), ("11", "tom", "none")],
         who: "anyone".into(),
         links: vec![],
     }))

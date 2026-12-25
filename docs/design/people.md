@@ -3,7 +3,8 @@
 Status: decided 2026-12-25, being built. The list and what travels between two
 people: `core/people`; the inbox on the boxes: `core/storage/net/src/people.rs`; the
 stamps: `core/accounts/worker/src/allowance.rs`; on the device: `app/people`; the
-screen: `app/web/screens/people`. The picker follows. Asking works once the users
+screen: `app/web/screens/people`; picking a person: `app/web/shared/people` (Games'
+invites, shared albums, adding someone to an organisation). Asking works once the users
 Worker and the boxes run what this branch holds; until then it waits on the device.
 
 ## What it is

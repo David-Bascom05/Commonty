@@ -5,6 +5,7 @@
 // over it. The servers list is drawn from the last answer and refreshed behind it
 "use strict";
 
+import { picker } from "../../shared/people/picker.js";
 import { el, icon } from "../../kit/dom.js";
 import { invoke, go, fail, toast, status } from "../../app.js";
 
@@ -387,13 +388,15 @@ function playersSection(s, again) {
   if (guestLists.has(s.id)) drawGuests(guestLists.get(s.id));
   if (can.invite) guests({ do: "list", ...thingOf(s) }).then((r) => { guestLists.set(s.id, r.guests); drawGuests(r.guests); }).catch(() => {});
   const link = el("div", { className: "invite-link" });
-  const who = can.invite && s.members?.length ? el("select", { ariaLabel: "Member" }, ...s.members.map((m) => el("option", { value: m.id, text: m.name }))) : null;
+  const who = can.invite && s.known ? picker({ id: "game-who", label: "Invite someone", known: s.known, without: members.map((p) => p.id) }) : null;
   return el("div", {},
     el("h3", { text: s.unheard && ["running", "unknown"].includes(s.state.state) ? "Who is on is not known: its box has not answered" : s.online?.length ? `On now (${s.online.length})` : "Nobody on now" }), list,
     can.say && s.state.state === "running" ? el("label", { className: "cmdline" }, say) : null,
     el("h3", { text: "Who can join" }), invited, empty,
     who ? el("div", { className: "addmember" }, who,
-      el("button", { type: "button", text: "Invite", onclick: () => ask({ do: "invite", id: s.id, who: who.value }).then(again, fail) })) : null,
+      el("button", { type: "button", text: "Invite", onclick: async () => {
+        try { await ask({ do: "invite", id: s.id, who: (await who.pick()).id }); again(); } catch (e) { fail(e); }
+      } })) : null,
     can.invite ? el("button", { type: "button", text: "Invite a guest", onclick: async () => {
       try { const r = await guests({ do: "invite", ...thingOf(s) }); link.replaceChildren(el("p", { className: "spec", text: "Works once, for 7 days." }), copyable(r.link)); } catch (e) { fail(e); }
     } }) : null, link);

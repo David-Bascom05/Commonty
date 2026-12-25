@@ -183,6 +183,42 @@ fn a_photo_from_before_chunk_keys_goes_into_an_album() {
     on_boxes(true);
     let shown = add(&ann).unwrap();
     assert_eq!(shown["entries"].as_array().unwrap().len(), 1);
+    // a friend outside the family, let into this album alone
+    let (cleo, _) = signed_up("cleo");
+    cleo.with_client_mut(|c| {
+        for b in &boxes { c.know_box(b.place, &b.path, &b.name).map_err(|e| e.to_string())?; }
+        cleo.net.connect(c);
+        Ok(())
+    }).unwrap();
+    let look = || cleo.photos(&json!({ "do": "sharedSync", "album": album }));
+    assert!(look().is_err());
+    let who = hex::encode(cleo.account_key().unwrap());
+    let seen = ann.photos(&json!({ "do": "sharedInvite", "album": album, "person": who, "rung": "read", "pin": PIN })).unwrap();
+    let row = seen["members"].as_array().unwrap().iter().find(|m| m["username"] == "cleo").unwrap().clone();
+    assert_eq!((row["rung"].as_str(), row["invited"].as_bool()), (Some("read"), Some(true)));
+    // her device asks once, and gets the keys as both of them sync: ann's
+    // seals the album anew at its turn, one a minute (the file taken away
+    // here is what makes it wait that minute)
+    let until_seen = |d: &Device| {
+        for _ in 0..5 {
+            if let Ok(v) = d.photos(&json!({ "do": "sharedSync", "album": album })) { return Some(v); }
+            for d in [&ann, d] {
+                let _ = std::fs::remove_file(d.dir.join("shared/maintenance-cycle.json"));
+                let _ = d.shared_maintenance();
+            }
+        }
+        None
+    };
+    let seen = until_seen(&cleo);
+    assert_eq!(seen.unwrap()["entries"][0]["id"], id);
+    assert!(add(&cleo).is_err(), "she may look, not add");
+    let whole = json!({ "do": "sharedNew", "org": family, "name": "Mine" });
+    assert!(cleo.photos(&whole).is_err(), "nothing else of the family's");
+    ann.photos(&json!({ "do": "sharedUninvite", "album": album, "person": who, "pin": PIN })).unwrap();
+    assert!(look().is_err());
+    // the family's keys are new without her, and ravi has them
+    assert!(until_seen(&ravi).is_some());
+
     ann.with_client(|c| {
         let name = c.list().into_iter().map(|f| f.path).find(|p| p.starts_with("photos/o/")).unwrap();
         assert!(c.own_keys(&name, &mut Default::default()).unwrap().is_none());
