@@ -307,4 +307,20 @@ mod tests {
         assert_eq!(routes(Default::default(), &[c(Route::Own)]), None);
         assert_eq!(routes(own, &[c(Route::Device), c(Route::Own)]), Some(vec![Route::Own]));
     }
+
+    #[test]
+    fn a_program_gets_the_boxs_model_by_its_name_and_is_told_where_it_ran() {
+        let c = |route, model: &str| Candidate { route, name: String::new(), model: model.into(), rank: 1, good: true, wait: 0.0, speed: 1.0, proof: Proof::Own };
+        let both = [c(Route::Device, "small"), c(Route::Own, "large")];
+        let runs = |model: Option<&str>, all: &[Candidate]| {
+            let mut l = commonty_ai::route::Limit { model: model.map(String::from), ..Default::default() };
+            crate::here_first(&mut l, all);
+            crate::endpoint::runs_on(&Default::default(), &l, all)
+        };
+        assert_eq!(runs(Some("large"), &both).as_deref(), Some("own"));
+        assert_eq!(runs(Some("small"), &both).as_deref(), Some("device"));
+        assert_eq!(runs(None, &both).as_deref(), Some("device"));
+        assert_eq!(runs(None, &both[1..]).as_deref(), Some("own"));
+        assert_eq!(runs(Some("another"), &both), None);
+    }
 }

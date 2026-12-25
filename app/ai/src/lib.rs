@@ -260,9 +260,10 @@ pub fn candidates(d: &Device, keys: &[Key], model: Option<&str>) -> Vec<Candidat
 }
 
 /// Nothing chosen: this device's own model where it has one, as the page
-/// says, so a chat never goes to a box because one became ready
+/// says, so a chat never goes to a box because one became ready. A model asked
+/// for by its name is answered where it is
 fn here_first(limit: &mut Limit, all: &[Candidate]) {
-    if limit.routes.is_none() && limit.provider.is_none() && all.iter().any(|c| c.route == Route::Device) {
+    if limit.routes.is_none() && limit.provider.is_none() && all.iter().any(|c| c.route == Route::Device && limit.model.as_ref().is_none_or(|m| *m == c.model)) {
         limit.routes = Some(vec![Route::Device]);
     }
 }
