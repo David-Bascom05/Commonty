@@ -16,12 +16,16 @@ crate: #[derive(Clone, Debug, PartialEq)] pub struct TextLine :: pub text: Strin
 crate: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Failure
 crate: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Failure :: Crashed
 crate: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Failure :: Encrypted
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Failure :: Fixed(&'static str)
 crate: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Failure :: NotPdf
 crate: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Failure :: Stopped
 crate: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Failure :: TooMany
 crate: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Failure :: TooSlow
 crate: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Failure :: Unreadable(String)
 crate: #[derive(Default)] pub struct Sessions
+crate: impl From<Refused> for Failure
+crate: impl Info
+crate: impl Info :: pub fn sizes(&self) -> Value
 crate: impl Sessions
 crate: impl Sessions :: pub fn close(&self, id: u64)
 crate: impl Sessions :: pub fn close_all(&self)
@@ -29,10 +33,13 @@ crate: impl Sessions :: pub fn get(&self, id: u64) -> Option<Arc<Viewer>>
 crate: impl Sessions :: pub fn handle(&self, action: &Value) -> Result<Value, String>
 crate: impl Sessions :: pub fn new() -> Sessions
 crate: impl Sessions :: pub fn open(&self, bytes: Vec<u8>, cancel: &Cancel) -> Result<u64, Failure>
+crate: impl Sessions :: pub fn replace(&self, id: u64, v: Viewer) -> Option<u64>
 crate: impl Sessions :: pub fn tile(&self, id: u64, page: usize, scale: f64, stop: &Cancel) -> Result<Vec<u8>, Failure>
 crate: impl Viewer
+crate: impl Viewer :: pub fn arranged(&self, pages: Vec<Placed>, cancel: &Cancel) -> Result<Viewer, Failure>
 crate: impl Viewer :: pub fn document(&self) -> &Document
 crate: impl Viewer :: pub fn info(&self) -> &Info
+crate: impl Viewer :: pub fn may_arrange(&self, cancel: &Cancel) -> Result<(), Failure>
 crate: impl Viewer :: pub fn open(bytes: Vec<u8>, cancel: &Cancel) -> Result<Viewer, Failure>
 crate: impl Viewer :: pub fn search(&self, query: &str, cancel: &Cancel) -> Result<Vec<Hit>, Failure>
 crate: impl Viewer :: pub fn text(&self, n: usize, cancel: &Cancel) -> Result<Vec<TextLine>, Failure>
@@ -42,4 +49,5 @@ crate: impl std::fmt::Display for Failure
 crate: pub const MAX_HITS: usize
 crate: pub const MAX_OPEN: usize
 crate: pub const MAX_QUERY: usize
+crate: pub fn placed(pages: &Value) -> Option<Vec<Placed>>
 crate: pub struct Viewer

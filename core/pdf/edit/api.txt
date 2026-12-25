@@ -25,8 +25,10 @@ crate::arrange: impl Arrangement
 crate::arrange: impl Arrangement :: pub fn delete(&mut self, at: usize) -> bool
 crate::arrange: impl Arrangement :: pub fn of(count: usize) -> Arrangement
 crate::arrange: impl Arrangement :: pub fn pages(&self) -> &[Placed]
+crate::arrange: impl Arrangement :: pub fn placed(count: usize, pages: Vec<Placed>) -> Option<Arrangement>
 crate::arrange: impl Arrangement :: pub fn reorder(&mut self, from: usize, to: usize) -> bool
 crate::arrange: impl Arrangement :: pub fn rotate(&mut self, at: usize, quarters: i32) -> bool
+crate::arrange: pub fn may_save(doc: &Document, cancel: &Cancel) -> Result<(), Refused>
 crate::arrange: pub fn save(doc: &Document, to: &Arrangement, cancel: &Cancel) -> Result<Document, Refused>
 crate::write: pub fn dict(out: &mut Vec<u8>, d: &Dict)
 crate::write: pub fn object(out: &mut Vec<u8>, o: &Object)

@@ -11021,6 +11021,10 @@ rec {
             packageId = "commonty-pdf";
           }
           {
+            name = "commonty-pdf-edit";
+            packageId = "commonty-pdf-edit";
+          }
+          {
             name = "serde_json";
             packageId = "serde_json";
           }
