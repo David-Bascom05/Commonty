@@ -883,6 +883,16 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-pdf-edit" = rec {
+      packageId = "commonty-pdf-edit";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-pdf-edit";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-photos-codecs" = rec {
       packageId = "commonty-photos-codecs";
       build = internal.buildRustCrateWithFeatures {
@@ -10577,6 +10587,34 @@ rec {
         ];
 
       };
+      "commonty-pdf-edit" = rec {
+        crateName = "commonty-pdf-edit";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/pdf/edit; };
+        libName = "commonty_pdf_edit";
+        dependencies = [
+          {
+            name = "commonty-pdf";
+            packageId = "commonty-pdf";
+          }
+          {
+            name = "flate2";
+            packageId = "flate2";
+          }
+        ];
+        devDependencies = [
+          {
+            name = "commonty-storage";
+            packageId = "commonty-storage";
+          }
+          {
+            name = "tempfile";
+            packageId = "tempfile";
+          }
+        ];
+
+      };
       "commonty-photos-codecs" = rec {
         crateName = "commonty-photos-codecs";
         version = "0.1.0";
@@ -10990,6 +11028,10 @@ rec {
           {
             name = "commonty-pdf";
             packageId = "commonty-pdf";
+          }
+          {
+            name = "commonty-pdf-edit";
+            packageId = "commonty-pdf-edit";
           }
           {
             name = "serde_json";

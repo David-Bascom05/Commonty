@@ -14,6 +14,8 @@
 #![forbid(unsafe_code)]
 
 use commonty_pdf::{Cancel, Document, Error, Limits};
+use commonty_pdf_edit::lines::{lines, width, PAD};
+use commonty_pdf_edit::{laid, mark, marks, tall, may_delete, may_save, save, unmarked, words, Arrangement, Bounds, Change, Mark, Placed, Refused, Shape};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -36,8 +38,29 @@ pub enum Failure {
     Stopped,
     /// the page took longer than it may
     TooSlow,
+    /// a letter text on a page cannot have yet
+    Letter(char),
     /// the library failed on this file (a bug, caught at the edge): the window shows the file card
     Crashed,
+    /// it cannot be changed: why, for the person
+    Fixed(&'static str),
+}
+
+impl From<Refused> for Failure {
+    fn from(r: Refused) -> Failure {
+        match r {
+            Refused::Damaged(_) => Failure::Fixed("This PDF is damaged, so it cannot be changed safely."),
+            Refused::Encrypted => Failure::Fixed("This PDF is encrypted. It cannot be changed yet."),
+            Refused::Unchanged => Failure::Fixed("Nothing was changed."),
+            Refused::OtherFile => Failure::Fixed("These are not the pages of this PDF."),
+            Refused::TooMuch => Failure::Fixed("That is more than one save takes."),
+            Refused::OffPage => Failure::Fixed("A mark is not on its page."),
+            Refused::Letter(c) => Failure::Letter(c),
+            Refused::ReadBack(_) => Failure::Fixed("The changed PDF did not read back right, so it was not saved."),
+            Refused::Pdf(Error::Cancelled) => Failure::Stopped,
+            Refused::Pdf(e) => Failure::Unreadable(e.to_string()),
+        }
+    }
 }
 
 impl std::fmt::Display for Failure {
@@ -49,7 +72,9 @@ impl std::fmt::Display for Failure {
             Failure::TooMany => write!(f, "Too many PDFs are open."),
             Failure::Stopped => write!(f, "Stopped."),
             Failure::TooSlow => write!(f, "This page takes too long to draw."),
+            Failure::Letter(c) => write!(f, "“{c}” cannot be written on a page yet. Letters of Western Europe can."),
             Failure::Crashed => write!(f, "This PDF could not be shown."),
+            Failure::Fixed(why) => write!(f, "{why}"),
         }
     }
 }
@@ -68,6 +93,13 @@ pub struct Info {
     pub pages: Vec<PageInfo>,
     /// things in the file that were not as they should be and were read round
     pub warnings: usize,
+}
+
+impl Info {
+    /// The pages' sizes as the window reads them
+    pub fn sizes(&self) -> Value {
+        self.pages.iter().map(|p| json!({ "w": p.width, "h": p.height })).collect()
+    }
 }
 
 pub struct Viewer {
@@ -103,6 +135,10 @@ impl Viewer {
             Error::Cancelled => Failure::Stopped,
             e => Failure::Unreadable(e.to_string()),
         })?;
+        Viewer::of(doc, cancel)
+    }
+
+    fn of(doc: Document, cancel: &Cancel) -> Result<Viewer, Failure> {
         let pages = doc.pages(cancel).map_err(|e| if e == Error::Cancelled { Failure::Stopped } else { Failure::Unreadable(e.to_string()) })?;
         let info = Info {
             title: doc.title(),
@@ -181,7 +217,8 @@ impl Viewer {
             })
         };
         let out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            self.doc.render_page(page, scale, &work).and_then(|b| b.to_png())
+            // the marks the window draws over it are not in the picture too
+            self.doc.render_page(&unmarked(&self.doc, page), scale, &work).and_then(|b| b.to_png())
         }));
         let _ = done.send(());
         let _ = dog.join();
@@ -191,6 +228,67 @@ impl Viewer {
             Ok(Err(Error::Cancelled)) => Err(if timed_out.load(std::sync::atomic::Ordering::Relaxed) { Failure::TooSlow } else { Failure::Stopped }),
             Ok(Err(e)) => Err(Failure::Unreadable(e.to_string())),
         }
+    }
+
+    /// Whether its pages can be changed and saved, asked before the person begins
+    pub fn may_arrange(&self, cancel: &Cancel) -> Result<(), Failure> {
+        let ask = std::panic::AssertUnwindSafe(|| may_save(&self.doc, cancel));
+        Ok(std::panic::catch_unwind(ask).map_err(|_| Failure::Crashed)??)
+    }
+
+    /// Whether a page can be taken out of it, and whether that breaks a signature
+    pub fn may_delete(&self, cancel: &Cancel) -> Result<bool, Failure> {
+        let ask = std::panic::AssertUnwindSafe(|| may_delete(&self.doc, cancel));
+        Ok(std::panic::catch_unwind(ask).map_err(|_| Failure::Crashed)??)
+    }
+
+    /// This PDF with only `pages`, in their order and turned so: read back
+    /// already, its bytes in `document().data()`. This one stays as it is
+    pub fn arranged(&self, pages: Vec<Placed>, cancel: &Cancel) -> Result<Viewer, Failure> {
+        let to = Arrangement::placed(self.pages.len(), pages).ok_or(Refused::OtherFile)?;
+        let make = std::panic::AssertUnwindSafe(|| save(&self.doc, &to, cancel));
+        Viewer::of(std::panic::catch_unwind(make).map_err(|_| Failure::Crashed)??, cancel)
+    }
+
+    /// This PDF as the window asks to save it: its pages (`"pages"`, see
+    /// `placed`), or marks put on and taken off (`"marks"`, see `marked`)
+    pub fn changed(&self, action: &Value, cancel: &Cancel) -> Result<Viewer, Failure> {
+        if action["marks"].is_null() {
+            return self.arranged(placed(&action["pages"]).ok_or(Refused::OtherFile)?, cancel);
+        }
+        let changes = marked(&action["marks"]).ok_or(Refused::OtherFile)?;
+        let make = std::panic::AssertUnwindSafe(|| mark(&self.doc, &changes, cancel));
+        Viewer::of(std::panic::catch_unwind(make).map_err(|_| Failure::Crashed)??, cancel)
+    }
+
+    /// The marks page `n` has, as the window draws them; `at` names one to take off
+    pub fn marks(&self, n: usize) -> Result<Value, Failure> {
+        let page = self.pages.get(n).ok_or_else(|| Failure::Unreadable("no such page".into()))?;
+        let read = std::panic::AssertUnwindSafe(|| marks(&self.doc, page));
+        let there = std::panic::catch_unwind(read).map_err(|_| Failure::Crashed)?;
+        Ok(there.iter().map(|f| {
+            let [r, g, b] = f.mark.color;
+            let answers: Vec<Value> = f.answers.iter().map(|(by, text)| json!({ "by": by, "text": text })).collect();
+            let mut out = json!({ "at": f.at, "color": format!("#{r:02x}{g:02x}{b:02x}"), "text": f.mark.text, "by": f.by, "answers": answers });
+            match &f.mark.shape {
+                Shape::Text { at, size, wide } => {
+                    let rows = lines(&f.mark.text, *size, wide - 2.0 * PAD);
+                    (out["kind"], out["spot"], out["size"], out["wide"]) = (json!("text"), json!(at), json!(size), json!(wide));
+                    (out["tall"], out["rows"]) = (json!(tall(rows.len(), *size)), rowed(&rows, *size));
+                }
+                Shape::Highlight(boxes) => (out["kind"], out["boxes"]) = (json!("highlight"), json!(boxes)),
+                Shape::Note(spot) => (out["kind"], out["spot"]) = (json!("note"), json!(spot)),
+                Shape::Draw { lines, width } => (out["kind"], out["lines"], out["width"]) = (json!("draw"), json!(lines), json!(width)),
+            }
+            out
+        }).collect())
+    }
+
+    /// The words of page `n`, to be marked: `[left, top, right, bottom, run]`
+    pub fn words(&self, n: usize, cancel: &Cancel) -> Result<Value, Failure> {
+        let page = self.pages.get(n).ok_or_else(|| Failure::Unreadable("no such page".into()))?;
+        let text = self.doc.page_text(page, cancel).map_err(|e| Failure::from(Refused::Pdf(e)))?;
+        Ok(words(&text, page).iter().map(|w| json!([w.bounds[0], w.bounds[1], w.bounds[2], w.bounds[3], w.run])).collect())
     }
 
     pub fn info(&self) -> &Info {
@@ -229,6 +327,17 @@ impl Sessions {
         Ok(id)
     }
 
+    /// `v` in the place of the open PDF `id`, under an id of its own, so that
+    /// no picture of the old one is taken for the new. None: `id` is not open
+    pub fn replace(&self, id: u64, v: Viewer) -> Option<u64> {
+        let mut g = self.lock();
+        g.1.remove(&id)?;
+        g.0 += 1;
+        let new = g.0;
+        g.1.insert(new, Arc::new(v));
+        Some(new)
+    }
+
     pub fn close(&self, id: u64) {
         self.lock().1.remove(&id);
     }
@@ -251,7 +360,8 @@ impl Sessions {
         self.next.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// One action from the window (`{ "do": "info" | "text" | "search" | "close", "session": id }`)
+    /// One action from the window (`{ "do": "info" | "text" | "search" | "marks" | "words" | "arrange" | "delete" | "close", "session": id }`).
+    /// `save` is the shell's, which has the storage: it makes the new PDF with `Viewer::changed`
     pub fn handle(&self, action: &Value) -> Result<Value, String> {
         let id = action["session"].as_u64().ok_or("no session")?;
         match action["do"].as_str() {
@@ -260,7 +370,7 @@ impl Sessions {
                 let i = v.info();
                 Ok(json!({
                     "title": i.title,
-                    "pages": i.pages.iter().map(|p| json!({ "w": p.width, "h": p.height })).collect::<Vec<_>>(),
+                    "pages": i.sizes(),
                     "warnings": i.warnings,
                 }))
             }
@@ -276,6 +386,27 @@ impl Sessions {
                 let hits = v.search(q, &Cancel::new()).map_err(|e| e.to_string())?;
                 Ok(json!({ "hits": hits.iter().map(|h| json!({ "page": h.page, "line": h.line, "text": h.text })).collect::<Vec<_>>() }))
             }
+            Some(what @ ("marks" | "words")) => {
+                let v = self.get(id).ok_or("this PDF is not open")?;
+                let n = action["page"].as_u64().ok_or("no page")? as usize;
+                let out = if what == "marks" { v.marks(n) } else { v.words(n, &Cancel::new()) };
+                Ok(json!({ what: out.map_err(|e| e.to_string())? }))
+            }
+            Some("lay") => {
+                let v = self.get(id).ok_or("this PDF is not open")?;
+                lay(&v, action).map_err(|e| e.to_string())
+            }
+            // may the person change it? Refused here with why, or fine
+            Some("arrange") => {
+                let v = self.get(id).ok_or("this PDF is not open")?;
+                v.may_arrange(&Cancel::new()).map_err(|e| e.to_string())?;
+                Ok(json!({ "ok": true }))
+            }
+            // the same for taking pages out, asked at the first
+            Some("delete") => {
+                let v = self.get(id).ok_or("this PDF is not open")?;
+                Ok(json!({ "signed": v.may_delete(&Cancel::new()).map_err(|e| e.to_string())? }))
+            }
             Some("close") => {
                 self.close(id);
                 Ok(json!({ "ok": true }))
@@ -283,4 +414,62 @@ impl Sessions {
             _ => Err("unknown action".into()),
         }
     }
+}
+
+/// The pages the window asks to save: `[{ "page": n, "turn": quarters }]`
+pub fn placed(pages: &Value) -> Option<Vec<Placed>> {
+    let one = |p: &Value| Some(Placed { page: usize::try_from(p["page"].as_u64()?).ok()?, quarters: u8::try_from(p["turn"].as_u64()?).ok()? });
+    pages.as_array()?.iter().map(one).collect()
+}
+
+/// Text for a box on a page, before it is there: `{ "text", "size", "x" }` to its lines and size
+fn lay(v: &Viewer, action: &Value) -> Result<Value, Failure> {
+    let page = action["page"].as_u64().and_then(|n| v.pages.get(n as usize)).ok_or(Refused::OtherFile)?;
+    let (Some(text), Some(size), Some(x)) = (action["text"].as_str(), action["size"].as_f64(), action["x"].as_f64()) else { return Err(Refused::TooMuch.into()) };
+    let (rows, wide) = laid(text, size, x, page.size().0)?;
+    Ok(json!({ "wide": wide, "tall": tall(rows.len(), size), "rows": rowed(&rows, size) }))
+}
+
+// each line with how wide it is, for the window to draw it as wide
+fn rowed(rows: &[String], size: f64) -> Value {
+    rows.iter().map(|r| json!([r, width(r, size)])).collect()
+}
+
+/// The marks the window asks to save: `{ "gone": [[page, at]], "new": [{ "page", "kind", "color", "text", ... }] }`,
+/// a highlight with its `boxes`, a note with its `spot`, a
+/// drawing with its `lines` and `width`, a text box with its `spot`, `size` and how `wide` it is. One in `new` with `was` is the mark at that place, changed
+pub fn marked(marks: &Value) -> Option<Vec<(usize, Change)>> {
+    let int = |v: &Value| usize::try_from(v.as_u64()?).ok();
+    let gone = marks["gone"].as_array()?.iter().map(|g| Some((int(&g[0])?, Change::Off(int(&g[1])?))));
+    let new = marks["new"].as_array()?.iter().map(|m| {
+        let shape = match m["kind"].as_str()? {
+            "highlight" => Shape::Highlight(m["boxes"].as_array()?.iter().map(bounds).collect::<Option<_>>()?),
+            "draw" => Shape::Draw {
+                lines: serde_json::from_value(m["lines"].clone()).ok()?,
+                width: m["width"].as_f64()?,
+            },
+            "text" => Shape::Text {
+                at: [m["spot"][0].as_f64()?, m["spot"][1].as_f64()?],
+                size: m["size"].as_f64()?,
+                wide: m["wide"].as_f64()?,
+            },
+            "note" => Shape::Note([m["spot"][0].as_f64()?, m["spot"][1].as_f64()?]),
+            _ => return None,
+        };
+        let mark = Mark { color: color(&m["color"])?, shape, text: m["text"].as_str()?.to_string() };
+        Some((int(&m["page"])?, if m["was"].is_null() { Change::On(mark) } else { Change::To(int(&m["was"])?, mark) }))
+    });
+    gone.chain(new).collect()
+}
+
+fn bounds(b: &Value) -> Option<Bounds> {
+    let v = b.as_array()?.iter().map(Value::as_f64).collect::<Option<Vec<_>>>()?;
+    v.try_into().ok()
+}
+
+// "#rrggbb"
+fn color(c: &Value) -> Option<[u8; 3]> {
+    let hex = c.as_str()?.strip_prefix('#').filter(|h| h.len() == 6 && h.bytes().all(|b| b.is_ascii_hexdigit()))?;
+    let [_, r, g, b] = u32::from_str_radix(hex, 16).ok()?.to_be_bytes();
+    Some([r, g, b])
 }

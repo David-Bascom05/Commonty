@@ -1,0 +1,365 @@
+//! Marks put on a page and taken off, as other programs read them too
+mod support;
+use commonty_pdf::{Cancel, Document, Limits};
+use commonty_pdf_edit::{laid, mark, marks, save, words, Arrangement, Bounds, Change, Mark, Refused, Shape};
+use support::{objects, open, shown, stream, swap, table};
+
+const YELLOW: [u8; 3] = [255, 230, 109];
+
+fn over(b: &[Bounds]) -> Mark {
+    Mark { color: YELLOW, shape: Shape::Highlight(b.to_vec()), text: String::new() }
+}
+fn put(d: &Document, gone: &[(usize, usize)], new: &[(usize, Mark)]) -> Result<Document, Refused> {
+    let off = gone.iter().map(|(page, at)| (*page, Change::Off(*at)));
+    change(d, &off.chain(new.iter().map(|(page, m)| (*page, Change::On(m.clone())))).collect::<Vec<_>>())
+}
+fn change(d: &Document, changes: &[(usize, Change)]) -> Result<Document, Refused> {
+    let new = mark(d, changes, &Cancel::new())?;
+    assert!(new.data().starts_with(d.data()), "the original bytes are first, unchanged");
+    Ok(open(new.data().to_vec()))
+}
+fn on(d: &Document, page: usize) -> Vec<(usize, Mark)> {
+    marks(d, &d.pages(&Cancel::new()).unwrap()[page]).into_iter().map(|f| (f.at, f.mark)).collect()
+}
+fn near(a: &[Bounds], b: &[Bounds]) -> bool {
+    a.len() == b.len() && a.iter().flatten().zip(b.iter().flatten()).all(|(a, b)| (a - b).abs() < 0.02)
+}
+fn boxes(m: &Mark) -> &[Bounds] {
+    match &m.shape { Shape::Highlight(b) => b, _ => panic!("a highlight") }
+}
+
+#[test]
+fn a_highlight_is_where_it_was_drawn_however_the_page_is_turned() {
+    for f in [table(&objects(4)), stream(&objects(4))] {
+        for turn in 0..4 {
+            let mut d = open(f.clone());
+            let mut a = Arrangement::of(4);
+            a.rotate(1, turn);
+            if turn > 0 {
+                d = save(&d, &a, &Cancel::new()).unwrap();
+            }
+            let want = [[40.0, 80.0, 120.5, 100.0], [40.0, 110.25, 90.0, 130.0]];
+            let new = put(&d, &[], &[(1, over(&want))]).unwrap();
+            let got = on(&new, 1);
+            assert_eq!((got.len(), got[0].0, got[0].1.color), (1, 0, YELLOW));
+            assert!(near(boxes(&got[0].1), &want), "turn {turn}: {got:?}");
+            assert!(on(&new, 0).is_empty());
+            assert_eq!(shown(&new), shown(&d));
+            // turned with its page, it stays on the same words
+            let mut a = Arrangement::of(4);
+            a.rotate(1, 1);
+            let (_, h) = d.pages(&Cancel::new()).unwrap()[1].size();
+            let turned = save(&new, &a, &Cancel::new()).unwrap();
+            let there: Vec<Bounds> = want.iter().map(|[l, t, r, b]| [h - b, *l, h - t, *r]).collect();
+            assert!(near(boxes(&on(&turned, 1)[0].1), &there));
+        }
+    }
+}
+
+#[test]
+fn marks_are_added_to_those_there_and_taken_off_again() {
+    let d = open(table(&objects(3)));
+    let one = put(&d, &[], &[(0, over(&[[1.0, 1.0, 2.0, 2.0]])), (2, over(&[[3.0, 3.0, 4.0, 4.0]]))]).unwrap();
+    let two = put(&one, &[], &[(0, over(&[[5.0, 5.0, 6.0, 6.0]]))]).unwrap();
+    assert_eq!(on(&two, 0).len(), 2);
+    let three = put(&two, &[(0, 0)], &[(0, over(&[[7.0, 7.0, 8.0, 8.0]]))]).unwrap();
+    let left: Vec<_> = on(&three, 0).iter().map(|(_, m)| boxes(m)[0][0].round()).collect();
+    assert_eq!(left, [5.0, 7.0]);
+    assert_eq!(on(&three, 2).len(), 1);
+    // a page taken out takes its marks along
+    let mut a = Arrangement::of(3);
+    a.delete(0);
+    let without = save(&three, &a, &Cancel::new()).unwrap();
+    assert_eq!((on(&without, 0).len(), on(&without, 1).len()), (0, 1));
+    assert_eq!(String::from_utf8_lossy(without.data()).matches("/Highlight").count(), 1);
+}
+
+// the first page of one of ours with `annots` on it, and more objects from number 8
+fn with(annots: &str, more: &[&str]) -> Document {
+    let mut o = objects(1);
+    let n = o.len();
+    let page = o.iter_mut().find(|(_, b)| b.contains("/Type /Page ")).unwrap();
+    page.1 = page.1.replace(" >>", &format!(" /Annots {annots} >>"));
+    o.extend(more.iter().enumerate().map(|(i, b)| (n + 1 + i, b.to_string())));
+    open(table(&o))
+}
+
+#[test]
+fn marks_of_other_programs_are_read_and_the_rest_left_alone() {
+    // in the page itself; half as strong; with the window its words open in; one hidden, one a link
+    let d = with("8 0 R", &[
+        "[<< /Subtype /Link /Rect [0 0 9 9] >> 9 0 R 10 0 R << /Subtype /Highlight /F 2 /Rect [0 0 9 9] >> << /Subtype /Highlight /C [0.5] /Rect [9 8 1 2] >>]",
+        "<< /Subtype /Highlight /C [1 0 0] /CA 0.5 /QuadPoints [10 390 60 390 10 370 60 370] /Popup 10 0 R >>",
+        "<< /Subtype /Popup /Rect [0 0 9 9] /Parent 9 0 R >>",
+    ]);
+    let got = on(&d, 0);
+    assert_eq!(got.iter().map(|(i, m)| (*i, m.color)).collect::<Vec<_>>(), [(1, [255, 128, 128]), (4, [128; 3])]);
+    assert_eq!(boxes(&got[0].1), [[10.0, 10.0, 60.0, 30.0]]);
+    let new = put(&d, &[(0, 1)], &[]).unwrap();
+    let page = &new.pages(&Cancel::new()).unwrap()[0];
+    let left = new.dict_get(&page.dict, "Annots").unwrap().as_array().unwrap().len();
+    assert_eq!((left, on(&new, 0).len()), (3, 1), "the mark and its window went");
+}
+
+#[test]
+fn a_mark_changed_keeps_what_else_it_holds() {
+    let answer = "<< /Subtype /Text /Rect [0 0 9 9] /IRT 9 0 R /Contents (An answer) >>";
+    let d = with("[9 0 R << /Subtype /Highlight /T (Bo) /Rect [9 8 1 2] >> 10 0 R]", &["null", "<< /Subtype /Highlight /T (Anna) /Contents (A comment) /CA 0.5 /Rect [1 2 9 8] >>", answer]);
+    let green = Mark { color: [168, 230, 176], shape: Shape::Highlight(vec![[1.0, 392.0, 9.0, 398.0]]), text: "A comment".into() };
+    let new = change(&d, &[(0, Change::To(0, green.clone())), (0, Change::To(1, green.clone()))]).unwrap();
+    let got = on(&new, 0);
+    assert_eq!(got, [(0, green.clone()), (1, green.clone())]);
+    let page = &new.pages(&Cancel::new()).unwrap()[0];
+    let list = new.dict_get(&page.dict, "Annots").unwrap().as_array().unwrap().to_vec();
+    let says = |i: usize, k: &str| new.dict_get(new.resolve(&list[i]).as_dict().unwrap(), k);
+    for (i, k, want) in [(0, "T", "Anna"), (0, "Contents", "A comment"), (1, "T", "Bo"), (2, "Contents", "An answer")] {
+        assert!(matches!(says(i, k).as_deref(), Some(commonty_pdf::Object::String(s)) if s.bytes == want.as_bytes()), "{k}");
+    }
+    assert_eq!(says(2, "IRT"), says(0, "Nothing").or(Some(new.resolve(&list[0]))), "the answer is still to it");
+    // each once
+    assert_eq!(change(&d, &[(0, Change::Off(0)), (0, Change::To(0, green))]).err(), Some(Refused::OtherFile));
+}
+
+#[test]
+fn what_cannot_be_put_there_is_refused() {
+    let d = open(table(&objects(2)));
+    let b = over(&[[1.0, 1.0, 2.0, 2.0]]);
+    let why = |gone: &[(usize, usize)], new: &[(usize, Mark)]| put(&d, gone, new).err().unwrap();
+    assert_eq!(why(&[], &[]), Refused::Unchanged);
+    assert_eq!(why(&[], &[(2, b.clone())]), Refused::OtherFile);
+    assert_eq!(why(&[(0, 0)], &[]), Refused::OtherFile);
+    assert_eq!(why(&[], &[(0, over(&[]))]), Refused::OffPage);
+    assert_eq!(why(&[], &[(0, over(&[[900.0, 900.0, 990.0, 990.0]]))]), Refused::OffPage);
+    assert_eq!(why(&[], &[(0, over(&[[f64::NAN, 1.0, 2.0, 2.0]]))]), Refused::TooMuch);
+    assert_eq!(why(&[], &vec![(0, b); 10_001]), Refused::TooMuch);
+    // only marks can be taken off, nothing else a page has
+    let d = with("[<< /Subtype /Link /Rect [0 0 9 9] >>]", &[]);
+    assert_eq!(put(&d, &[(0, 0)], &[]).err(), Some(Refused::OtherFile));
+    // a list that is none could be one the reader lost
+    let d = with("(none)", &[]);
+    assert!(matches!(put(&d, &[], &[(0, over(&[[1.0, 1.0, 2.0, 2.0]]))]), Err(Refused::Damaged(_))));
+}
+
+#[test]
+fn words_are_apart_and_columns_too() {
+    let mut o = objects(1);
+    let text = "BT /F1 10 Tf 40 300 Td (Left one) Tj 0 -12 Td (two) Tj 160 12 Td (Right) Tj ET";
+    let n = o.len();
+    o[n - 1].1 = format!("<< /Length {} >>\nstream\n{text}\nendstream", text.len());
+    let d = open(table(&o));
+    let c = Cancel::new();
+    let page = &d.pages(&c).unwrap()[0];
+    let w = words(&d.page_text(page, &c).unwrap(), page);
+    assert_eq!(w.iter().map(|w| w.run).collect::<Vec<_>>(), [0, 0, 1, 2]);
+    assert!((w[0].bounds[0] - 40.0).abs() < 0.01 && w[0].bounds[2] < w[1].bounds[0]);
+    assert!((w[0].bounds[3] - 102.0).abs() < 0.01 && (w[3].bounds[0] - 200.0).abs() < 0.01);
+}
+
+#[test]
+fn a_file_changed_anywhere_is_marked_right_or_refused() {
+    let mut x = 0xface_u64;
+    let mut next = |n: usize| {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        (x % n as u64) as usize
+    };
+    let base = put(&open(stream(&objects(4))), &[], &[(0, over(&[[1.0, 1.0, 9.0, 9.0]]))]).unwrap().data().to_vec();
+    let mut saved = 0;
+    for _ in 0..3000 {
+        let mut f = base.clone();
+        for _ in 0..1 + next(3) {
+            let at = next(f.len());
+            f[at] = b"0123 <>[]/()R\xff"[next(14)];
+        }
+        let c = Cancel::new();
+        let Ok(d) = Document::open(f, Limits::default(), &c) else { continue };
+        let Ok(pages) = d.pages(&c) else { continue };
+        let Some(page) = pages.first() else { continue };
+        let was = marks(&d, page).len();
+        if let Ok(new) = put(&d, &[], &[(0, over(&[[20.0, 20.0, 30.0, 30.0]]))]) {
+            assert_eq!(on(&new, 0).len(), was + 1);
+            assert_eq!(new.pages(&c).unwrap().len(), pages.len());
+            saved += 1;
+        }
+    }
+    assert!(saved > 300, "the test saves some: {saved}");
+    // a list not closed
+    let d = open(swap(&base, "/Annots [", "/Annots  "));
+    assert!(put(&d, &[], &[(0, over(&[[20.0, 20.0, 30.0, 30.0]]))]).is_err());
+}
+
+fn note(at: [f64; 2], text: &str) -> Mark {
+    Mark { color: YELLOW, shape: Shape::Note(at), text: text.into() }
+}
+fn bytes_say(d: &Document, what: &str) -> bool {
+    d.data().windows(what.len()).any(|w| w == what.as_bytes())
+}
+
+#[test]
+fn a_note_says_what_was_typed_wherever_the_page_is_turned() {
+    let said = "Ask Zoë: 850 € (or less)?\n\\ второй line\t";
+    for turn in 0..4 {
+        let mut d = open(stream(&objects(2)));
+        if turn > 0 {
+            let mut a = Arrangement::of(2);
+            a.rotate(0, turn);
+            d = save(&d, &a, &Cancel::new()).unwrap();
+        }
+        let (w, h) = d.pages(&Cancel::new()).unwrap()[0].size();
+        let new = put(&d, &[], &[(0, note([30.0, 50.0], said)), (0, note([w - 3.0, h + 50.0], "Plain"))]).unwrap();
+        let got = on(&new, 0);
+        assert_eq!(got[0].1.text, said.trim_end(), "a tab is no part of it");
+        let spot = |m: &Mark| match m.shape { Shape::Note(at) => at.map(f64::round), _ => panic!("a note") };
+        assert_eq!((spot(&got[0].1), spot(&got[1].1)), ([30.0, 50.0], [(w - 20.0).round(), (h - 20.0).round()]), "turn {turn}");
+    }
+    let d = open(table(&objects(1)));
+    assert_eq!(put(&d, &[], &[(0, note([f64::INFINITY, 0.0], ""))]).err(), Some(Refused::TooMuch));
+    assert_eq!(put(&d, &[], &[(0, note([0.0, 0.0], &"é".repeat(20_001)))]).err(), Some(Refused::TooMuch));
+}
+
+#[test]
+fn words_taken_off_are_not_left_in_the_file() {
+    for f in [table(&objects(2)), stream(&objects(2))] {
+        let one = put(&open(f), &[], &[(0, note([30.0, 50.0], "First words")), (1, note([30.0, 50.0], "Others"))]).unwrap();
+        assert!(bytes_say(&one, "First words"));
+        // changed, then taken off: neither is in the bytes, and the rest is as it was
+        let two = mark(&one, &[(0, Change::To(0, note([30.0, 50.0], "Second words")))], &Cancel::new()).unwrap();
+        assert!(!bytes_say(&two, "First words"));
+        assert_eq!(on(&two, 0)[0].1.text, "Second words");
+        let three = mark(&two, &[(0, Change::Off(0))], &Cancel::new()).unwrap();
+        assert!(on(&three, 0).is_empty() && !bytes_say(&three, "Second words"));
+        assert_eq!((on(&three, 1)[0].1.text.as_str(), shown(&three)), ("Others", shown(&one)));
+        // a colour alone is added to the end, as nothing was taken off
+        let mut green = note([30.0, 50.0], "First words");
+        green.color = [1, 2, 3];
+        change(&one, &[(0, Change::To(0, green))]).unwrap();
+    }
+}
+
+#[test]
+fn answers_are_read_with_what_they_answer_and_go_with_it() {
+    let note = |more: &str| format!("<< /Subtype /Text /Rect [0 0 9 9] {more} >>");
+    let d = with("[9 0 R 10 0 R 11 0 R 12 0 R 13 0 R]", &[
+        "null",
+        &note("/T (Anna) /Contents (Rent went up)"),
+        &note("/T (Bo) /IRT 9 0 R /Contents (By how much)"),
+        &note("/T (Anna) /IRT 10 0 R /Contents (By fifty)"),
+        // in a ring, and to nothing here: notes of their own
+        &note("/IRT 12 0 R /Contents (Ring)"),
+        &note("/IRT 3 0 R /Contents (Stray)"),
+    ]);
+    let page = &d.pages(&Cancel::new()).unwrap()[0];
+    let got = marks(&d, page);
+    assert_eq!(got.iter().map(|f| f.mark.text.as_str()).collect::<Vec<_>>(), ["Rent went up", "Ring", "Stray"]);
+    let pair = |a: &str, b: &str| (a.to_string(), b.to_string());
+    assert_eq!((got[0].by.as_str(), &got[0].answers), ("Anna", &vec![pair("Bo", "By how much"), pair("Anna", "By fifty")]));
+    let new = mark(&d, &[(0, Change::Off(0))], &Cancel::new()).unwrap();
+    assert_eq!(on(&new, 0).len(), 2);
+    for gone in ["Rent went up", "By how much", "By fifty"] {
+        assert!(!bytes_say(&new, gone), "{gone}");
+    }
+}
+
+#[test]
+fn a_signed_file_is_only_added_to() {
+    let mut o = objects(1);
+    let page = o.iter_mut().find(|(_, b)| b.contains("/Type /Page ")).unwrap();
+    page.1 = page.1.replace(" >>", " /Annots [8 0 R << /Subtype /Widget /FT /Sig /V << /ByteRange [0 1 2 3] >> >>] >>");
+    o.push((8, "<< /Subtype /Text /Rect [0 0 9 9] /Contents (Signed over) >>".into()));
+    let new = put(&open(table(&o)), &[(0, 0)], &[]).unwrap();
+    assert!(on(&new, 0).is_empty());
+}
+
+#[test]
+fn a_drawing_is_where_it_was_drawn_however_the_page_is_turned() {
+    let blue = |lines: Vec<Vec<[f64; 2]>>, width| Mark { color: [29, 78, 216], shape: Shape::Draw { lines, width }, text: String::new() };
+    let one = blue(vec![vec![[10.0, 20.0], [30.0, 25.0], [31.0, 60.0]], vec![[50.0, 50.0]]], 2.0);
+    for turn in 0..4 {
+        let mut d = open(table(&objects(2)));
+        if turn > 0 {
+            let mut a = Arrangement::of(2);
+            a.rotate(0, turn);
+            d = save(&d, &a, &Cancel::new()).unwrap();
+        }
+        let new = put(&d, &[], &[(0, one.clone())]).unwrap();
+        assert_eq!(on(&new, 0), [(0, one.clone())], "turn {turn}");
+        assert!(put(&new, &[(0, 0)], &[]).is_ok_and(|n| on(&n, 0).is_empty()));
+    }
+    let d = open(table(&objects(1)));
+    for (lines, width, why) in [
+        (vec![], 2.0, Refused::OffPage),
+        (vec![vec![]], 2.0, Refused::OffPage),
+        (vec![vec![[f64::NAN, 0.0]]], 2.0, Refused::TooMuch),
+        (vec![vec![[0.0, 0.0]]], f64::NAN, Refused::TooMuch),
+        (vec![vec![[0.0, 0.0]; 50_001]], 2.0, Refused::TooMuch),
+    ] {
+        assert_eq!(put(&d, &[], &[(0, blue(lines, width))]).err(), Some(why));
+    }
+    // another program's: the width where older ones say it, a line of no use left out
+    let d = with("[<< /Subtype /Ink /Rect [0 0 9 9] /C [0 0 1] /Border [0 0 3] /InkList [[1 390 2 391 7] (x) [] [/A 4]] >> << /Subtype /Ink /Rect [0 0 9 9] /InkList [[]] >>]", &[]);
+    assert_eq!(on(&d, 0), [(0, Mark { color: [0, 0, 255], ..blue(vec![vec![[1.0, 10.0], [2.0, 9.0]]], 3.0) })]);
+}
+
+#[test]
+fn text_on_a_page_is_where_and_what_was_typed() {
+    let said = "Zoë paid 850 €\n(half) \\ in “March”";
+    let boxed = |at, wide| Mark { color: [29, 78, 216], shape: Shape::Text { at, size: 12.0, wide }, text: said.into() };
+    for turn in 0..4 {
+        let mut d = open(stream(&objects(2)));
+        if turn > 0 {
+            let mut a = Arrangement::of(2);
+            a.rotate(0, turn);
+            d = save(&d, &a, &Cancel::new()).unwrap();
+        }
+        let (rows, wide) = laid(said, 12.0, 20.0, d.pages(&Cancel::new()).unwrap()[0].size().0).unwrap();
+        assert_eq!(rows, ["Zoë paid 850 €", "(half) \\ in “March”"]);
+        let one = put(&d, &[], &[(0, boxed([20.0, 40.0], wide))]).unwrap();
+        let got = on(&one, 0);
+        let Shape::Text { at, size, wide: w } = got[0].1.shape else { panic!("text") };
+        assert!((at[0] - 20.0).abs() < 0.01 && (at[1] - 40.0).abs() < 0.01 && (w - wide).abs() < 0.02 && size == 12.0, "turn {turn}");
+        assert_eq!((got[0].1.text.as_str(), got[0].1.color), (said, [29, 78, 216]));
+        assert_eq!(commonty_pdf_edit::lines::lines(said, 12.0, w - 4.0), rows, "read, it breaks as it was written");
+        // deleted, its words are gone
+        let none = mark(&one, &[(0, Change::Off(0))], &Cancel::new()).unwrap();
+        assert!(on(&none, 0).is_empty() && !bytes_say(&none, "850") && !bytes_say(&none, "5a6feb"));
+    }
+    let d = open(table(&objects(1)));
+    let with = |text: &str, at, size, wide| put(&d, &[], &[(0, Mark { color: YELLOW, shape: Shape::Text { at, size, wide }, text: text.into() })]).err();
+    assert_eq!(with("да", [0.0, 0.0], 12.0, 50.0), Some(Refused::Letter('д')));
+    assert_eq!(with("a", [5000.0, 0.0], 12.0, 50.0), Some(Refused::OffPage));
+    for (text, at, size, wide) in [(" ", [0.0; 2], 12.0, 50.0), ("a", [0.0, f64::NAN], 12.0, 50.0), ("a", [0.0; 2], 0.0, 50.0), ("a", [0.0; 2], 12.0, f64::INFINITY), (&"a".repeat(20_001), [0.0; 2], 12.0, 50.0)] {
+        assert_eq!(with(text, at, size, wide), Some(Refused::TooMuch));
+    }
+}
+
+#[test]
+fn long_text_is_broken_between_words() {
+    let (rows, wide) = laid("The rent is paid on the first day of each month", 12.0, 100.0, 200.0).unwrap();
+    assert!(rows.len() > 2 && wide <= 100.0, "{rows:?} {wide}");
+    assert_eq!(rows.join(" "), "The rent is paid on the first day of each month");
+    let (rows, _) = laid(&"m".repeat(30), 12.0, 100.0, 200.0).unwrap();
+    assert_eq!((rows.len(), rows.concat().len()), (4, 30));
+    // no room at all: a letter a line, and no end of time
+    assert_eq!(laid("abc\n\nd", 12.0, 500.0, 200.0).unwrap().0, ["a", "b", "c", "", "d"]);
+}
+
+#[test]
+fn text_of_other_programs_is_read_as_far_as_it_says() {
+    let free = |more: &str| format!("<< /Subtype /FreeText /Rect [10 300 110 340] {more} >>");
+    let d = with("[9 0 R 10 0 R 11 0 R 12 0 R]", &[
+        "null",
+        &free("/Contents (Hello there) /C [1 1 0] /RC (<p>Hello</p>) /DA (1 0 0 rg /Arial 0 Tf /Arial 14 Tf)"),
+        &free("/Contents (Plain) /DA (nonsense 5 ] rg)"),
+        &free("/DA (0 g)"),
+        &free("/Contents (Framed) /BS << /W 2 >> /AP << /N 9 0 R >>"),
+    ]);
+    let got = on(&d, 0);
+    assert_eq!(got.len(), 2, "one without words is none, one with a look of its own stays in the picture");
+    assert_eq!((got[0].1.color, &got[0].1.shape), ([255, 0, 0], &Shape::Text { at: [10.0, 60.0], size: 14.0, wide: 100.0 }));
+    assert_eq!((got[1].1.color, &got[1].1.shape), ([0, 0, 0], &Shape::Text { at: [10.0, 60.0], size: 12.0, wide: 100.0 }));
+    // changed, nothing contradicts what it says now
+    let new = mark(&d, &[(0, Change::To(0, Mark { text: "Goodbye".into(), ..got[0].1.clone() }))], &Cancel::new()).unwrap();
+    assert_eq!(on(&new, 0)[0].1.text, "Goodbye");
+    assert!(!bytes_say(&new, "Hello"));
+}

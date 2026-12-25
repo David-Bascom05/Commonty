@@ -2762,6 +2762,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "commonty-pdf-edit"
+version = "0.1.0"
+dependencies = [
+ "commonty-pdf",
+ "commonty-storage",
+ "flate2",
+ "tempfile",
+]
+
+[[package]]
 name = "commonty-photos-codecs"
 version = "0.1.0"
 dependencies = [
@@ -2891,6 +2901,7 @@ name = "commonty-shared-pdf"
 version = "0.1.0"
 dependencies = [
  "commonty-pdf",
+ "commonty-pdf-edit",
  "serde_json",
 ]
 
