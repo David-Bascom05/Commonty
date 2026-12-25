@@ -230,3 +230,30 @@ fn a_keys_rights_beyond_git_are_each_asked_for() {
     // and a wrong secret is told nothing
     assert!(cli(&talks, "x").call(&issue).unwrap_err().contains("id and secret"));
 }
+
+// the front page is answered with what is kept and counted behind it, through
+// the device as the window asks
+#[test]
+fn a_front_pages_count_is_made_behind_it() {
+    let (w, a, _b, _service) = signed_in();
+    ask(&a, json!({ "do": "create", "repo": "garden" }));
+    let url = key_url(&a, "garden");
+    let work = w.tmp.path().join("work");
+    std::fs::create_dir_all(&work).unwrap();
+    ok(&work, &["init", "-q", "-b", "main"]);
+    std::fs::write(work.join("beds.rs"), "fn water() {}\n").unwrap();
+    ok(&work, &["add", "-A"]);
+    ok(&work, &["commit", "-qm", "first"]);
+    ok(&work, &["push", "-q", &url, "main"]);
+    let about = || a.git(action(json!({ "do": "about", "repo": "garden" })).unwrap()).unwrap();
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    let counted = loop {
+        let said = about();
+        if said["counting"] == false {
+            break said;
+        }
+        assert!(std::time::Instant::now() < until, "never counted: {said}");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    };
+    assert_eq!((&counted["commits"], &counted["languages"][0]["name"], &counted["cut"]), (&json!(1), &json!("rust"), &json!(false)));
+}

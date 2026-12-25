@@ -137,6 +137,7 @@ crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: V
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Watch { owner: Option<String>, repo: String, level: Option<String>}
 crate::app: impl Local
 crate::app: impl Local :: pub fn bare(&self, repo: &str) -> PathBuf
+crate::app: impl Local :: pub fn count_about(&self, repo: &str, reference: Option<&str>) -> Result<(), String>
 crate::app: impl Local :: pub fn fill(&self, c: &mut dyn Storage, repo: &str) -> Result<(Loaded, BTreeMap<String, String>), String>
 crate::app: impl Local :: pub fn forget(&self, repo: &str)
 crate::app: impl Local :: pub fn forget_cards(&self)

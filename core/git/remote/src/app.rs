@@ -624,6 +624,12 @@ impl Local {
         self.dir.join("kept").join(commonty_git_core::name::repo_key(repo))
     }
 
+    /// The count behind a front page that answered `counting` (about.rs)
+    pub fn count_about(&self, repo: &str, reference: Option<&str>) -> Result<(), String> {
+        let (card, _) = self.quick_card(repo).ok_or("no copy of it here")?;
+        crate::about::count(&self.bare(repo), &self.kept(repo), reference, &card.default_branch)
+    }
+
     // The repository brought up to date from storage or the boxes, as far
     // as they answer; offline, the copy as it was. Its card.
     pub fn mirror(&self, c: &mut dyn Storage, repo: &str) -> Result<(Card, BTreeMap<String, String>), String> {
