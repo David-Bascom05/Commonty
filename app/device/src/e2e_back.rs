@@ -146,3 +146,16 @@ fn a_save_is_there_whichever_step_the_app_ends_at() {
         crate::testing::ended_at_every_step(&before, change, &shows);
     }
 }
+
+// What the release and this version wrote in one folder is there, no file twice
+#[test]
+fn a_folder_two_versions_worked_in_has_every_file_once() {
+    crate::testing::between(|d| {
+        let all = d.with_client(|c| Ok(c.list())).unwrap();
+        for app in [".commonty/passwords/", "photos/", "movies/x/", ".commonty/games/", ".commonty/pages/"] {
+            assert!(all.iter().any(|l| l.path.starts_with(app)), "{app}: {:?}", all.iter().map(|l| &l.path).collect::<Vec<_>>());
+        }
+        assert!(all.iter().all(|l| !l.conflict));
+        assert_eq!(d.saves_waiting(), []);
+    });
+}

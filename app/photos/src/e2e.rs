@@ -516,6 +516,28 @@ fn photos_marks_and_albums_wait_for_no_sync() {
     assert_eq!(stored, 1);
 }
 
+// The release and this version changed photos and albums in turn in one folder
+#[test]
+fn photos_a_folder_two_versions_worked_in_has_every_change() {
+    crate::register();
+    commonty_app_device::testing::between(|d| {
+        let ask = |v: serde_json::Value| d.photos(&v).unwrap();
+        ask(serde_json::json!({ "do": "open", "view": "timeline" }));
+        let mut all = vec![];
+        for m in ask(serde_json::json!({ "do": "summary" })).as_array().unwrap() {
+            for e in ask(serde_json::json!({ "do": "month", "month": m["month"] })).as_array().unwrap() {
+                let one = ask(serde_json::json!({ "do": "details", "id": e["id"] }));
+                all.push(format!("{} {} {}", one["name"], one["favourite"], one["caption"]));
+            }
+        }
+        all.sort();
+        assert_eq!(all, [r#""0.png" false "the lake""#, r#""1.png" true "back""#]);
+        let mut albums: Vec<String> = ask(serde_json::json!({ "do": "albums" })).as_array().unwrap().iter().map(|a| format!("{} {}", a["name"], a["count"])).collect();
+        albums.sort();
+        assert_eq!(albums, [r#""Later" 0"#, r#""Trip" 2"#]);
+    });
+}
+
 // Each kind of change, by an app that ends at every step; a star also while
 // a sync has the storage
 #[test]
