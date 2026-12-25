@@ -90,17 +90,18 @@ function cover(g, cls = "", tile = false, later = null) {
   // the first screens' are decoded ahead: all of them at once would stall.
   // Those below them are put in just after the page is drawn (`later`), so
   // that opening it asks for no more than it shows
-  const put = () => {
+  const put = (again = true) => {
     const ready = tile ? held.get(g.id) : null;
     const img = ready ?? el("img", { alt: "", decoding: "async", src: source(g) });
     if (came.has(g.id)) img.classList.add("in");
     if (!ready) {
       img.addEventListener("load", () => { came.add(g.id); img.classList.add("in"); }, { once: true });
-      img.addEventListener("error", () => img.remove(), { once: true });
+      // asked for once more; after that its drawn name stays
+      img.addEventListener("error", () => { came.delete(g.id); img.remove(); if (again) setTimeout(() => put(false), 1000); }, { once: true });
     }
     box.append(img);
   };
-  if (later) later.push(put); else put();
+  if (later) later.push(() => put()); else put();
   return box;
 }
 
@@ -242,10 +243,11 @@ export const games = {
     let open = null;
     // blur what is on screen behind the open game, each piece by itself
     const soften = () => {
-      for (const n of page.querySelectorAll(".gtop, .mine h2, .mine .server, .ggrid li")) {
-        const r = n.getBoundingClientRect();
-        n.classList.toggle("soft", r.height > 0 && r.bottom > 0 && r.top < innerHeight);
-      }
+      // all read before any is changed: one by one, the page is laid out again
+      // for every tile of the library
+      const all = [...page.querySelectorAll(".gtop, .mine h2, .mine .server, .ggrid li")];
+      const seen = all.map((n) => { const r = n.getBoundingClientRect(); return r.height > 0 && r.bottom > 0 && r.top < innerHeight; });
+      all.forEach((n, i) => n.classList.toggle("soft", seen[i]));
     };
     const close = () => {
       open?.forEach((n) => n.remove()); open = null;
@@ -276,8 +278,12 @@ export const games = {
         tiles.push(t);
       }
       grid.replaceChildren(...tiles);
-      // the second frame: the first screens are painted by then
-      requestAnimationFrame(() => requestAnimationFrame(() => later.forEach((put) => put())));
+      // the second frame, when the first screens are painted; or soon after
+      // without one (a hidden window or a busy machine may draw none)
+      let rest = false;
+      const putRest = () => { if (!rest) { rest = true; later.forEach((put) => put()); } };
+      requestAnimationFrame(() => requestAnimationFrame(putRest));
+      setTimeout(putRest, 200);
       if (p.open && byId.get(p.open)) show(byId.get(p.open));
     };
     q.addEventListener("input", () => {
