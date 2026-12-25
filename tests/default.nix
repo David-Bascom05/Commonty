@@ -1034,6 +1034,8 @@ in
     pkgs.runCommand "previews-window"
       {
         nativeBuildInputs = [ pkgs.nodejs ];
+        # without a system font a file's text is there, but not drawn
+        FONTCONFIG_FILE = pkgs.makeFontsConf { fontDirectories = [ pkgs.dejavu_fonts.minimal ]; };
       }
       ''
         mkdir -p window web/preview
