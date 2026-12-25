@@ -105,6 +105,10 @@ KEEPS = {
     "app/passwords/src/passwords.rs": (["BIOMETRIC", "SERVER"], "Passwords' server, made once; what it holds goes in its `locked`"),
     "app/tauri/src/commands.rs": (["START"], "no: when the app started"),
     "app/tauri/src/monty.rs": (["LIVE"], "no: Monty's public pages"),
+    "app/git/src/git.rs": (["ONE"], "no: a turn, and nothing in it"),
+    "app/tauri/src/webprocess.rs": (["ENDS"], "no: when the page's own process ended, to load it again only so often"),
+    "core/git/remote/src/device.rs": (["ONE"], "no: a turn, and nothing in it"),
+    "core/git/remote/src/notify.rs": (["ONE"], "no: a turn, and nothing in it"),
     "app/tauri/src/oslock.rs": (["WINDOWS_ON_LOCK"], "no: what to call at the system's lock"),
     "core/git/remote/src/checks.rs": (["ASK", "PINS"], "no: the app's own functions and versions"),
     "core/git/remote/src/mirrors.rs": (["USE"], "no: a turn, and nothing in it"),
@@ -121,8 +125,8 @@ KEEPS = {
     "app/movies/src/movies_convert.rs": (["M"], "the numbers of the account's boxes"),
     "core/git/remote/src/order.rs": (["ORDER"], "the way to the users Worker"),
     # what stays after a lock
-    "core/git/remote/src/app.rs": (["LISTED", "MIRRORED", "MOVED", "MOVED_TOLD", "PUSHES"],
-                                   "yes: PUSHES and MOVED, the names of repositories pushed to; the others are emptied or hold no name"),
+    "core/git/remote/src/app.rs": (["LISTED", "LOCKS", "MIRRORED", "MOVED", "MOVED_TOLD", "PUSHES"],
+                                   "yes: PUSHES and MOVED, the names of repositories pushed to; LOCKS, turns by a number made anew at each start; the others are emptied or hold no name"),
 }
 # the walk and the checks the app runs on itself, in folders of their own; an
 # end-to-end test; and programs of their own

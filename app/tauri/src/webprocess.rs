@@ -77,7 +77,7 @@ fn name_and_parent(stat: &str) -> Option<(&str, u32)> {
 #[cfg(target_os = "linux")]
 fn web_processes() -> Vec<u32> {
     let me = std::process::id();
-    let Ok(dir) = std::fs::read_dir("/proc") else { return Vec::new() };
+    let Ok(dir) = std::fs::read_dir("/proc/") else { return Vec::new() };
     dir.flatten()
         .filter_map(|e| e.file_name().to_str()?.parse::<u32>().ok())
         .filter(|pid| {

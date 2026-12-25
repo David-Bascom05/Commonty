@@ -40,6 +40,7 @@ crate::ci: pub trait CiExt :: fn run_private_job(&self, repo: &str, branch: &str
 crate::ci: pub trait CiExt :: fn stop_private_job(&self, job: &str) -> Result<(), String>
 crate::git: impl GitExt for Device
 crate::git: impl NamesLog
+crate::git: impl OfSitting for Tidied
 crate::git: impl Ordering
 crate::git: impl commonty_accounts::Speaker for Way<'_>
 crate::git: impl commonty_git::collabapp::Names for NamesLog
