@@ -95,6 +95,9 @@ pub struct Store {
     /// that a history runs the same twice
     #[doc(hidden)]
     pub logs: Option<Box<dyn FnMut() -> LogId + Send>>,
+    /// sends a batch for each change, as versions before joining did: for tests
+    #[doc(hidden)]
+    pub one_by_one: bool,
     /// a sync is under way: what it fetched is not yet all stood on
     pub(crate) syncing: bool,
     /// held while the store is open: one program writes a journal
@@ -220,7 +223,7 @@ impl Store {
         let state = State::load(dir, &keys)?;
         keys.expect(&chain, log);
         let replica = Replica::open(log, Journal::new(journal_path(dir, &log))?, keys.clone(), own(&chain, log))?;
-        let mut store = Store { state, replica, keys, chain, dir: dir.to_path_buf(), links, links_file, accepts, examined: None, logs: None, syncing: false, _lock: lock };
+        let mut store = Store { state, replica, keys, chain, dir: dir.to_path_buf(), links, links_file, accepts, examined: None, logs: None, one_by_one: false, syncing: false, _lock: lock };
         let after = store.after();
         store.replica.raise(after);
         store.finish_recovery()?;
@@ -292,6 +295,27 @@ impl Store {
 
     pub(crate) fn object(&self, log: &LogId, n: u64, bytes: &[u8]) -> String {
         crate::envelope::tagged(&self.keys.batch_name(log, n), bytes)
+    }
+
+    /// Past every batch of this log that was ever sent towards a box, arrived
+    /// or not
+    fn tried(&self) -> u64 {
+        let plain = self.read_local("tried");
+        let mut r = Reader(&plain);
+        match r.array::<16>() {
+            Some(log) if log == self.replica.log => r.varint().unwrap_or(0),
+            _ => 0,
+        }
+    }
+
+    fn note_tried(&self, count: u64) -> Result<(), Error> {
+        if count <= self.tried() {
+            return Ok(());
+        }
+        let mut w = Writer::default();
+        w.raw(&self.replica.log);
+        w.varint(count);
+        self.keep_local("tried", &w.0)
     }
 
     /// How many of this log's batches are known to have reached a box
@@ -555,6 +579,8 @@ impl Syncing<'_> {
                 self.replica.rewrite_own().map_err(Error::Refused)?;
             }
         }
+        // before anything says how much of this log there is
+        self.gather(&able);
         if self.replica.batches().count() >= CHECKPOINT_BATCHES || self.replica.held_bytes() >= CHECKPOINT_BYTES {
             self.offer(&able)?;
         }
@@ -719,6 +745,10 @@ impl Syncing<'_> {
                 let joined = self.chain.signers.contains_key(&log);
                 let last = self.replica.batches().filter(|x| joined && x.0 == log && x.1 >= sent).map(|x| x.1 + 1).max();
                 own = last.map(|last| (log, last, self.replica.top()));
+                // noted before anything goes: it may arrive and not be answered
+                if let Some(most) = missing.iter().filter_map(|x| number(&x.0)).max() {
+                    self.note_tried(most + 1)?;
+                }
             }
             for (name, bytes) in missing {
                 self.away(|| b.put(&name, &bytes))?;
@@ -843,6 +873,26 @@ impl Syncing<'_> {
         Ok(())
     }
 
+    /// Joins what of this log has not left into as few batches as can be, so
+    /// that it goes up as few: never under a number that was ever sent towards
+    /// a box, or that a box holds. One that cannot say what it holds leaves
+    /// them as they are
+    fn gather(&mut self, able: &[&dyn PieceStore]) {
+        let log = self.replica.log;
+        let from = self.sent().max(self.tried());
+        if self.one_by_one || self.replica.applied().get(&log).map_or(0, |h| h.count) <= from.saturating_add(1) {
+            return;
+        }
+        let dir = self.keys.log_dir(&log);
+        let mut held = 0;
+        for b in able {
+            let Ok(there) = self.away(|| names(*b, &dir)) else { return };
+            held = there.iter().filter_map(|n| number(n)).max().map_or(held, |n| held.max(n + 1));
+        }
+        let from = held.max(self.sent()).max(self.tried());
+        self.replica.gather(from);
+    }
+
     /// Puts a checkpoint of everything applied on the boxes, to be agreed;
     /// false if one is there already or this device may not offer one
     fn offer(&mut self, able: &[&dyn PieceStore]) -> Result<bool, Error> {
@@ -867,6 +917,8 @@ impl Syncing<'_> {
         }
         let manifest = self.replica.make_checkpoint().map(|c| c.manifest()).ok_or(Error::Refused(Refused::TooBig))?;
         let sealed = self.keys.seal_as(&name, &manifest).ok_or(Error::Keys)?;
+        let own = self.replica.applied().get(&self.replica.log).map_or(0, |h| h.count);
+        self.note_tried(own)?;
         for b in able {
             self.away(|| b.put(&name, &sealed))?;
         }

@@ -20,6 +20,8 @@ const E_BATCH: u8 = 1;
 const FLUSH_AT: usize = 32 << 10;
 /// Pages no longer in use that are not worth clearing out
 const SPARE_PAGES: u64 = 8 << 20;
+// about the most the batches joined into one may take, sealed
+const GATHERED: usize = 1 << 20;
 const E_BASE: u8 = 2;
 const E_CANDIDATE: u8 = 3;
 /// a batch written here, not one read back or another writer's
@@ -603,6 +605,85 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         Ok(())
     }
 
+    /// Joins this log's batches from `from` on into as few as can be, so that
+    /// many changes go up as one. `from` is past every batch that has left this
+    /// device in any form: a number sent twice with two contents is a fork.
+    ///
+    /// A run is joined only if its writer had seen the same through all of it,
+    /// so that nothing is said to be seen by a change made before it was. The
+    /// batch is one any reader takes: it has the run's changes in order, under
+    /// the run's first order number. False where nothing was joined.
+    pub fn gather(&mut self, from: u64) -> bool {
+        let under = |c: &Checkpoint| count(&c.frontier, &self.log);
+        let from = from.max(under(&self.base.checkpoint)).max(self.candidate.as_ref().map_or(0, |c| under(&c.1)));
+        let applied = count(&self.fold.applied, &self.log);
+        if self.broken() || self.stuck() || applied <= from.saturating_add(1) || self.access.upto(&self.log) != u64::MAX {
+            return false;
+        }
+        let tail: Vec<&Held> = (from..applied).map_while(|n| self.held.get(&(self.log, n)).filter(|v| v.len() == 1 && v[0].own).map(|v| &v[0])).collect();
+        if tail.len() as u64 != applied - from {
+            return false;
+        }
+        // where each run starts
+        let mut starts = vec![0];
+        let mut bytes = tail[0].sealed.len();
+        for i in 1..tail.len() {
+            let (before, b) = (&tail[i - 1].batch, &tail[i].batch);
+            bytes += tail[i].sealed.len();
+            // an agreement ends its run: what follows it was not agreed with
+            if before.seen != b.seen || before.ack.is_some() || bytes > GATHERED {
+                starts.push(i);
+                bytes = tail[i].sealed.len();
+            }
+        }
+        if starts.len() == tail.len() {
+            return false;
+        }
+        let mut moved: BTreeMap<(u64, u32), (u64, u32)> = BTreeMap::new();
+        let mut prev = tail[0].batch.prev;
+        let mut made = Vec::new();
+        for (k, &start) in starts.iter().enumerate() {
+            let run = &tail[start..starts.get(k + 1).copied().unwrap_or(tail.len())];
+            let n = from + k as u64;
+            let mut ops = Vec::new();
+            for h in run {
+                for (index, mut op) in self.ops(&self.log, h.batch.n, h).iter().cloned().enumerate() {
+                    for r in op.replaces.iter_mut().filter(|r| r.log == self.log) {
+                        if let Some(&(n, index)) = moved.get(&(r.n, r.index)) {
+                            (r.n, r.index) = (n, index);
+                        }
+                    }
+                    moved.insert((h.batch.n, index as u32), (n, ops.len() as u32));
+                    ops.push(op);
+                }
+            }
+            let (first, last) = (&run[0].batch, &run[run.len() - 1].batch);
+            let batch = Batch { log: self.log, n, num: first.num, prev, seen: first.seen.clone(), ack: last.ack, ops };
+            let mut batch = batch;
+            let plain = batch.encode();
+            if plain.len() > MOST_BATCH || batch.num > self.most_num(&batch) {
+                return false;
+            }
+            prev = hash(&plain);
+            // sealed, and its changes let go, run by run: all of them
+            // decoded at once are many times their size
+            let shed = batch.ops.len() > SHED_OVER;
+            if shed {
+                batch.ops = Vec::new();
+            }
+            made.push(Held { shed, own: true, hash: prev, sealed: self.seal.seal(&self.log, n, &plain), batch });
+        }
+        let log = self.log;
+        self.held.retain(|(l, n), _| *l != log || *n < from);
+        for held in made {
+            self.held.insert((log, held.batch.n), vec![held]);
+        }
+        self.refold();
+        // as one: the old batches or the new, whenever it stops
+        self.rewrite_journal();
+        true
+    }
+
     /// The batch these changes make here and now
     fn next(&mut self, mut ops: Vec<Op>, time: u64) -> Result<(u64, Vec<u8>, Batch), Refused> {
         let head = self.fold.applied.get(&self.log).copied().unwrap_or_default();
@@ -773,7 +854,11 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         if self.pages.sync().is_err() {
             self.broken = true;
         }
-        let mut journal = frame(E_BASE, &self.seal.seal_local(&write_base(&self.base)));
+        // none where nothing has settled: written, it would read as one that had
+        let mut journal = match self.base.id {
+            Some(_) => frame(E_BASE, &self.seal.seal_local(&write_base(&self.base))),
+            None => Vec::new(),
+        };
         let under = self.base.checkpoint.frontier.clone();
         self.held.retain(|(log, n), _| *n >= count(&under, log));
         for ((log, n), variants) in &self.held {
@@ -814,7 +899,7 @@ impl<D: Disk, S: Seal> Replica<D, S> {
             // everything there now was seen when this was written
             // its own counts only before `from`, or as these changes made it:
             // past there a copy of this device may have written
-            let seen = |v: &[crate::state::Value]| v.iter().all(|v| v.at.n < h.batch.saw(&v.at.log) || (v.at.log == self.log && (v.at.n < from || (v.at.n <= n && self.held.get(&(self.log, v.at.n)).is_some_and(|mine| mine.iter().any(|m| m.batch.num == v.num))))));
+            let seen = |v: &[crate::state::Value]| v.iter().all(|v| (v.at.log != self.log && v.at.n < h.batch.saw(&v.at.log)) || (v.at.log == self.log && (v.at.n < from || (v.at.n <= n && self.held.get(&(self.log, v.at.n)).is_some_and(|mine| mine.iter().any(|m| m.batch.num == v.num && self.ops(&self.log, v.at.n, m).get(v.at.index as usize).is_some_and(|o| o.kind == Kind::Counter || o.value.as_ref() == Some(&v.bytes))))))));
             for op in self.ops(&self.log, n, h).iter() {
                 let mut op = op.clone();
                 if op.kind == Kind::Counter {
