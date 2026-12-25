@@ -314,6 +314,9 @@ stays instant.
   changed), the budget Photos, Movies, the map and Git share, least
   recently used first. A cover fades in over its tile when it arrives; one
   kept on the device shows at once. The ribbon's cover is the same.
+- A server no box has room for is refused in numbers, by the controller: what
+  it needs, the most a box that may run it has free, and whether something
+  running there holds it. The card keeps the words by its button.
 - Opening a game opens a card over the library (decided 2026-12-25, David:
   a popup, with the library behind it blurred and still recognisable): the
   cover on the left, the name, a description capped at three lines, the
