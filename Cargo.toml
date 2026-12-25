@@ -69,6 +69,8 @@ members = [
     "core/monty/w5",
 
     "core/pages/core",
+    "core/pdf",
+    "app/shared/pdf",
     "core/pages/engine",
     "core/games/core",
     "core/games/box",

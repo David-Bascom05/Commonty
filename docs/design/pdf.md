@@ -1,0 +1,114 @@
+# Commonty's own PDF library
+
+Commonty reads, draws and edits PDFs with its own code (`core/pdf`, crate `commonty-pdf`), for Pages first,
+then Files and Mail. No outside PDF library is used or read: not pdf.js, hayro, pdfium or mupdf. The
+specification is ISO 32000.
+
+## What it must be
+
+A PDF comes from outside: hostile input. Safe Rust only (`#![forbid(unsafe_code)]`), with limits on memory,
+time, nesting, object count and picture size (`Limits`), no scripts, no launching, no network; links are
+shown and opened on a click. A broken file shows what it can, or the file card, never a crash or a frozen
+window. It runs off the window's thread and can be stopped (`Cancel`). A page of a normal document is
+visible well under a second; only the visible pages are drawn.
+
+## The document model (the editor builds on it)
+
+The document is kept as it was read: each indirect object keeps its bytes (`Span`) and the revision that
+defined it, each revision its cross-reference section, trailer and `startxref`, and the bytes before,
+between and after are kept. An object nobody changed is written back by copying its bytes. `ObjId` is the
+file's own numbering; `Document::size` is the next number never used. The lexer is public.
+
+## Drawing
+
+Our own Rust rasteriser draws a page (or a tile) into a bitmap that the window shows through a `pdf:`
+scheme, only for the pages in view. Fonts never go to the web view: outlines are filled in Rust. The same
+pixels on WebKitGTK, WebView2, WKWebView and Android, and tests that compare pictures in plain Rust. Text
+for selecting, copying and searching comes from the parser, with positions.
+
+## First version, later
+
+First: cross-reference tables and streams, object streams, repair by scanning, Flate (with predictors), LZW,
+ASCII85/Hex, RunLength and DCT; text with embedded TrueType, CFF and Type 1 fonts and the 14 standard fonts;
+paths, colours, clipping, plain and JPEG pictures, simple transparency. Later: JBIG2, JPEG 2000, CCITT,
+shadings, encryption with an empty password, forms.
+
+## Fonts it carries
+
+When a file names a standard font and does not embed it: Public Sans for the sans fonts, IBM Plex Mono for
+Courier, and **Tinos** for Times (Regular, Bold, Italic, Bold Italic; SIL Open Font License 1.1, version
+1.340 from Google Fonts, cut to the letters the standard encodings need: about 111 KB for the four).
+`core/pdf/fonts/README.md` says where each file comes from, how it was cut, and holds the hashes. Symbol and
+ZapfDingbats draw nothing, and leave a visible place, until a font for them is chosen. No other font is added
+without asking.
+
+## Where the viewer lives, and its door
+
+Apps share viewers without depending on one another. A viewer that more than one app shows (the PDF viewer
+first: Files, Pages, Mail, later the editor) is not in any app. It is in a shared place below the apps and
+above core: `app/shared/<name>/` (Rust) and `app/web/shared/<name>/` (page code); no new top-level folder.
+The direction is app -> shared -> core and never back. A shared viewer uses the kit and core's public tools
+only, knows no app and not the device, and is handed what it shows and what it may do. `.github/layers.py`
+refuses a shared crate that uses an app or the device, and an app that uses another app;
+`.github/tests/test_web_layers.py` refuses the same in the page code (an app importing another app's screen,
+shared code importing anything but the kit, vendored libraries and itself).
+
+The library (`core/pdf`) is core: it reads, draws and writes PDFs and has no screen. The viewer (`app/shared/pdf`
+and `app/web/shared/pdf`) is the thing with a screen. The door is small:
+
+**In Rust** (`commonty-shared-pdf`), what an app does:
+- `Sessions::open(bytes, &Cancel) -> Result<u64, Failure>`: the app got the bytes its own way (Files from
+  storage, Mail from an attachment, Pages from an embed) and decides what may be opened. The id it gets back is what
+  it gives its window code. `Failure` says why a file cannot be shown (not a PDF, locked, past a limit, too many
+  open), and the app then shows its file card.
+- `Sessions::close(id)` and `close_all()` (a lock).
+- `Sessions::handle(&action)`: the one JSON action from the window, behind the shell's `pdf` command:
+  `{ do: "info" | "text" | "search" | "close", session }` (`text` with `page`: the lines of a page with their boxes as the page is shown, in points from the top left; `search` with `query`: the lines that hold every word, at most 500), later `tile`. The shell registers the command and the `pdf:`
+  scheme for tiles; it holds the `Sessions`.
+
+**In the page** (`app/web/shared/pdf/pdf.js`):
+
+    mountPdf(host, { session, call, title, actions, onClose }) -> { close() }
+
+- `session`: the id from `Sessions::open`.
+- `call(action)`: the app's way to the shell's `pdf` command, `(a) => invoke("pdf", { action: a })`; the viewer adds `session`.
+- `title`: the file's name (the file's own title when none).
+- `actions`: `[{ label, onclick }]`, buttons in the bar for what the person may do with this file here (save a
+  copy, put it in a page, download): the app's, not the viewer's.
+- `onClose`: called when the person closes the viewer.
+- It imports `../../kit/dom.js` and nothing else; CSS under `.pdfv`.
+
+Whoever builds on it (the editor included) adds actions to `Sessions::handle` and options to `mountPdf`, and keeps
+this page true.
+
+### Pages as pictures
+
+`Sessions::tile(id, page, scale, stop)` (and `Viewer::tile`) draws one page to a PNG on the caller's thread, which must
+be a worker and never the window's. A watchdog stops it after `Limits::page_ms` (`Failure::TooSlow`) or when `stop` is
+stopped (`Failure::Stopped`); a panic inside the library ends in `Failure::Crashed`. The scale is clamped to 0.05..8 and
+the bitmap against `raster_pixels` before it is allocated. The shell's `pdf:` scheme handler calls this from its own
+worker and answers with the bytes; it is not in the JSON door, which carries no pictures.
+
+### The window half
+
+`mountPdf(host, { session, call, tileUrl, title, actions, onClose })`: `tileUrl(session, page, scale)` is the app's address
+for a page's PNG (the shell's `pdf:` scheme). The viewer asks only for pages within one and a half screens of the view
+and lets go of the rest, at scales in steps of a quarter so a resize does not ask again. Over each picture sits an
+invisible text layer (one span per line, placed in percentages of the page, so it follows the picture) for selecting;
+the search field (Enter for the next hit, Shift+Enter for the one before) marks the hits there and scrolls to them.
+
+### Encrypted files
+
+The standard security handler with the empty user password opens without being asked: RC4 with 40 to 128 bits and AES
+with 128 bits (`AESV2`), through `core/pdf/src/crypt.rs`, whose MD5, RC4 and AES are written there and held to their
+published test vectors. Every string is opened where it lies at open, and a stream's bytes when they are asked for,
+by the key of the object that holds them (cross-reference streams and the encryption dictionary are not encrypted).
+A file that wants a password, or names a handler or a version this does not read (AES with 256 bits, public keys),
+stays `Encrypted` and the app shows its file card.
+
+### Where it opens
+
+- Files: the `file` screen asks `open_pdf` for a name ending in `.pdf` (a file of the person's own, not a shared
+  space's) and mounts the viewer; any failure shows the file card as before.
+- Pages: a file block opens the same `file` screen, so a PDF in a page shows in the viewer with no code of Pages'.
+- Mail: a PDF attachment has a View button beside Save (`open_mail_pdf`); the viewer fills the mail screen.
