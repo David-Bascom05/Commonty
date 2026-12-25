@@ -1,0 +1,268 @@
+# A box whose members' computers hold all the room it offers and use all of
+# it, while its storage serves four devices without a pause and rebuilds what
+# a lost box held. Beside computers the storage keeps at least
+# half the speed it has without them, every lost piece is back within a
+# rebuild's lease, and nothing of storage is killed or restarted.
+import json
+import os
+import time
+from typing import Any, cast
+
+# core/storage/net/src/resource.rs, FRAME_TIME; core/storage/store/src/repair.rs, LEASE_FOR
+REQUEST, REBUILD = 60, 600
+DEVICES = 2
+named = {"a1": a1, "a2": a2, "b1": b1, "b2": b2}
+boxes = cast(dict[str, dict[str, Any]], nix["boxes"])
+room = cast(dict[str, int], nix["room"])
+relay, owner = str(nix["relay"]), str(nix["owner"])
+units = ["commonty-storage", "commonty-retention", "commonty-retention-custodian"]
+pinned = {1: "NA-US-northeast", 2: "EU-DE"}
+tpm: dict[str, str] = {}
+
+
+def spec(name):
+    b = boxes[name]
+    direct = f"direct=http://{b['ip']}:7480&" if b["home"] == 1 else ""
+    vouch = tpm[name].replace("+", "-").replace("/", "_").rstrip("=")
+    return f"'net:{b['key']}?{direct}relay={relay}&tpm={vouch}'"
+
+
+def device(d):
+    env = f"COMMONTY_STORAGE_DIR={d}"
+    laptop.succeed(f"echo {nix['recovery']} | {env} commonty-storage init --recover -", f"{env} commonty-storage worker {nix['workerKey']}")
+    for name, b in boxes.items():
+        laptop.succeed(f"{env} commonty-storage boxes add {spec(name)} --region {b['region']} --home {b['homeName']} --name {name}")
+    laptop.succeed(f"{env} commonty-storage sync")
+    for name, b in boxes.items():
+        laptop.succeed(f"{env} commonty-storage protect-home {name} {pinned[b['home']]} house{b['home']}")
+
+
+def pieces(name):
+    # none yet: no folder
+    return set(named[name].succeed(f"cd /data/storage/o/{owner} 2>/dev/null && find pieces -type f 2>/dev/null || true").split())
+
+
+def alive():
+    return {u: a1.succeed(f"systemctl show -P MainPID -P NRestarts -P ActiveState {u}").split() for u in units}
+
+
+# of each load, the part of its time in which storage waited for a processor
+waited: dict[str, float] = {}
+
+
+def load(what, seconds, during=None):
+    laptop.succeed("systemctl reset-failed 'load*' 2>/dev/null || true", f"mkdir -p /tmp/logs/{what}")
+    for n in range(DEVICES):
+        laptop.succeed(f"systemd-run --unit=load{n} --setenv=PATH=$PATH sh -c 'exec python3 /etc/load.py {n} > /tmp/logs/{what}/{n}'")
+    at, had = time.time(), spent()
+    if during:
+        during()
+    time.sleep(max(0, seconds - (time.time() - at)))
+    now, for_ = spent(), time.time() - at
+    waited[what] = (now["storage cpu wait"] - had["storage cpu wait"]) / for_
+    print(f"{what}: {for_:.0f} s; " + "; ".join(f"{k} {(now[k] - had[k]):.1f}" for k in now))
+    laptop.succeed("touch /tmp/load-stop")
+    for n in range(DEVICES):
+        laptop.wait_until_fails(f"systemctl is-active --quiet load{n}", timeout=4 * REQUEST)
+    laptop.succeed("rm /tmp/load-stop")
+    lines = laptop.succeed(f"cat /tmp/logs/{what}/*").splitlines()
+    took: dict[str, list[float]] = {}
+    bad = [line for line in lines if line.startswith("#")]
+    for line in lines:
+        if not line.startswith("#"):
+            op, seconds_, code = line.split()
+            took.setdefault(op, []).append(float(seconds_))
+            if code != "0":
+                bad.append(line)
+    print(f"{what}: {cloud.succeed('cat /proc/sys/net/netfilter/nf_conntrack_count /proc/sys/net/netfilter/nf_conntrack_max').split()} connections at the relay")
+    # a relay that drops packets makes every time here meaningless
+    cloud.fail("journalctl -k | grep 'table full'")
+    for op, t in took.items():
+        t.sort()
+        print(f"{what}: {op} {len(t)} times, middle {t[len(t) // 2]:.2f} s, longest {t[-1]:.2f} s")
+    return took, bad
+
+
+
+# a1 has two of the host's cores to itself, whatever runs on it, and every
+# other machine the other two: what a1's computers take, they take from a1
+def cores(which, *machines):
+    os.sched_setaffinity(0, which)
+    for m in machines:
+        m.start()
+
+
+assert (os.cpu_count() or 0) >= 4
+cores({0, 1}, a1)
+cores({2, 3}, a2, b1, b2, cloud, laptop)
+
+SLICES = {"all": "", "system": "system.slice", "services": "commonty.slice", "storage": "commonty.slice/commonty-storage.slice", "computers": "commonty.slice/commonty-computers.slice"}
+
+
+# seconds so far: CPU and waits of each slice on a1, both machines' disks, the host's cores
+def spent():
+    out: dict[str, float] = {}
+    for name, path in SLICES.items():
+        here = f"/sys/fs/cgroup/{path}"
+        got = a1.execute(f"grep -h usage_usec {here}/cpu.stat; for r in cpu io memory; do cat {here}/$r.pressure 2>/dev/null || cat /proc/pressure/$r; done")[1]
+        kinds = iter(["cpu wait", "io wait", "memory wait"])
+        kind = ""
+        for line in got.splitlines():
+            if line.startswith("usage_usec"):
+                out[f"{name} cpu"] = int(line.split()[1]) / 1e6
+            elif line.startswith("some"):
+                kind = next(kinds)
+                out[f"{name} {kind}"] = int(line.split("total=")[1]) / 1e6
+    for name in ("a1", "b1"):
+        for line in named[name].succeed("cat /proc/diskstats").splitlines():
+            f = line.split()
+            if f[2] == "vdb":
+                out[f"{name} disk requests"] = int(f[3]) + int(f[7])
+                out[f"{name} disk waits"] = (int(f[6]) + int(f[10])) / 1e3
+        busy = named[name].succeed("head -1 /proc/stat").split()
+        out[f"{name} idle"], out[f"{name} stolen"] = int(busy[4]) / 100, int(busy[8]) / 100
+    with open("/proc/stat") as stat:
+        for line in stat:
+            if line[:3] == "cpu" and line[3:4].isdigit():
+                f = line.split()
+                side = "host a1's" if int(f[0][3:]) < 2 else "host others'"
+                out[f"{side} idle"] = out.get(f"{side} idle", 0) + int(f[4]) / 100
+    return out
+
+for name, m in named.items():
+    m.wait_for_unit("test-tpm-key.service")
+    m.wait_for_unit("test-pool.service")
+    tpm[name] = m.succeed("cat /var/lib/commonty/box-key.spki").strip()
+told = json.dumps({n: {"tpm": t} for n, t in tpm.items()})
+cloud.succeed(f"echo BOXES='{told}' > /run/storage-worker.env", "systemctl start storage-worker")
+cloud.wait_for_open_port(8787)
+for m in named.values():
+    m.succeed("systemctl start commonty-storage")
+    m.wait_for_open_port(7480)
+cloud.wait_until_succeeds("test $(journalctl -u storage-worker | grep -c 'connected ') -ge 4", timeout=120)
+device("/root/.local/share/commonty-storage")
+for n in range(DEVICES):
+    device(f"/tmp/writer{n}")
+    device(f"/tmp/reader{n}")
+
+rebuilt: dict[str, float] = {}
+
+
+def grants():
+    leases = json.loads(laptop.succeed(f"commonty-storage fleet status --worker {relay}"))["leases"]
+    return [g["box"] for lease in leases.values() for g in lease["grants"]]
+
+
+def lose(name):
+    others = [n for n in named if n != name]
+
+    def elsewhere():
+        return set().union(*(pieces(n) for n in others))
+
+    def lost_it():
+        # pieces of files whose upload has ended by the time the box goes
+        until = time.time() + 120
+        while len(held := pieces(name)) < 8:
+            assert time.time() < until, f"{name} was sent {len(held)} pieces in two minutes"
+            time.sleep(2)
+        time.sleep(20)
+        lost = (held & pieces(name)) - elsewhere()
+        assert lost
+        named[name].succeed("systemctl stop commonty-storage")
+        at = time.time()
+        while not lost <= elsewhere():
+            assert time.time() - at < REBUILD, "the lost box's pieces were not rebuilt within a rebuild's lease"
+            time.sleep(1)
+        rebuilt[name] = time.time() - at
+        print(f"{name} lost: {len(lost)} pieces rebuilt in {rebuilt[name]:.0f} s")
+
+    return lost_it
+
+
+# two computers holding all the room the box offers, each with QEMU's own
+# 256 MiB on top (core/compute/box, qemu.rs)
+def computers(cpu, disk):
+    mib, theirs = room["memoryMiB"] // 2 - 256, room["cpuMillis"] // 2000
+    a1.succeed("mkdir -p /data/computers", "systemctl stop 'commonty-computer-*' 2>/dev/null || true")
+    if not cpu and not disk:
+        return
+    for i in range(2):
+        a1.succeed(
+            f"systemd-run --collect --unit=commonty-computer-{i} --slice=commonty-computers.slice --property=OOMScoreAdjust=600 "
+            f"--property=MemoryMax={(mib + 256) << 20} --property=CPUQuota={theirs * 100}% "
+            f"/run/current-system/sw/bin/python3 /etc/computer.py {mib} {theirs if cpu else 0} {f'/data/computers/{i}' if disk else 'none'}"
+        )
+        a1.wait_until_succeeds(f"journalctl _SYSTEMD_INVOCATION_ID=$(systemctl show -P InvocationID commonty-computer-{i}) -o cat | grep -q 'holds all of it'", timeout=120)
+
+
+print(a1.succeed("free -m; systemctl show commonty.slice commonty-storage.slice commonty-computers.slice -p Id -p MemoryMin -p MemoryMax -p CPUWeight -p IOWeight; nproc; cat /sys/block/vdb/queue/scheduler"))
+
+
+# one device's whole round, a new file to its last byte on the other device
+def a_round(took):
+    return sum(t[len(t) // 2] for t in took.values())
+
+
+def slower(what, beside, *without):
+    ratio = beside / (sum(without) / len(without))
+    print(f"{what}: {beside:.1f} s beside computers, {'/'.join(f'{w:.1f}' for w in without)} s without: {ratio:.2f} times")
+    return ratio
+
+
+def weights(storage, theirs):
+    for which, weight in [("storage", storage), ("computers", theirs)]:
+        a1.succeed(f"systemctl set-property --runtime commonty-{which}.slice CPUWeight={weight} IOWeight={weight}")
+
+
+# each load with computers between two without: the devices have more files
+# with every round, and are slower for it. The storage keeps at least half
+# its speed, whatever the machine under this test
+load("first", 30)
+rounds: list[float] = []
+for what, full in [("without-1", False), ("with", True), ("without-2", False), ("computers-first", True), ("without-3", False)]:
+    with subtest(f"storage beside computers: {what}"):
+        computers(full, full)
+        # the fault this must show: computers before storage
+        if what == "computers-first":
+            weights(1, 10000)
+        took, bad = load(what, 60)
+        weights(50, 20)
+        assert not bad, bad
+        rounds.append(a_round(took))
+kept = slower("a round", rounds[1], rounds[0], rounds[2])
+slower("a round, computers first", rounds[3], rounds[2], rounds[4])
+
+with subtest("the same load and a lost box with no computers, for comparison"):
+    before, bad = load("alone", 60, lose("b1"))
+    assert not bad, bad
+    b1.succeed("systemctl reset-failed commonty-storage 2>/dev/null || true", "systemctl start commonty-storage")
+    b1.wait_for_open_port(7480)
+    cloud.wait_until_succeeds("test $(journalctl -u storage-worker | grep -c 'connected ') -ge 5", timeout=120)
+    laptop.succeed("commonty-storage sync")
+
+with subtest("computers hold all the room it offers"):
+    computers(True, True)
+    was = alive()
+
+with subtest("storage under full load and a repair beside them: in time, and nothing of it killed"):
+    earlier = grants()
+    after, bad = load("beside-computers", 60, lose("b2"))
+    print(a1.succeed("free -m; cat /proc/pressure/memory /proc/pressure/io; systemctl status 'commonty-computer-*' --no-pager -n 3 || true"))
+    events = a1.succeed("cat /sys/fs/cgroup/commonty.slice/commonty-storage.slice/memory.events")
+    print(events, a1.succeed("systemctl show commonty-storage.slice -p MemoryPeak -p MemoryMax"))
+    print(a1.execute("journalctl -k -u systemd-oomd -o cat --no-pager | grep -iE 'killed|out of memory'")[1])
+    print(a1.execute("journalctl -u commonty-storage -o cat --no-pager | grep -iE 'busy|unavailable|timed out' | sort | uniq -c | sort -rn | head")[1])
+    by = grants()
+    for g in earlier:
+        by.remove(g)
+    print("rebuilds by box:", {n: by.count(b["key"]) for n, b in boxes.items()})
+    assert slower("rebuild of a lost box", rebuilt["b2"], rebuilt["b1"]) <= 2
+    slower("a round while a box is rebuilt", a_round(after), a_round(before))
+    assert kept <= 2
+    assert alive() == was, (was, alive())
+    assert "oom_kill 0" in events.splitlines(), events
+    assert boxes["a1"]["key"] in by, "the full box rebuilt nothing: this proves nothing of it"
+    assert not bad, bad
+    print("storage waited for a processor, of the time:", {k: round(v, 2) for k, v in waited.items()})
+    assert max(waited["with"], waited["beside-computers"]) < 0.25, waited
+    assert waited["computers-first"] > 0.25, "computers before storage, and nothing here noticed"

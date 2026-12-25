@@ -1,0 +1,54 @@
+{
+  "old": {
+    "b16": [
+      "ci-image:nixos",
+      "ci-image:windows-lean",
+      "compute",
+      "compute-cpu:2000",
+      "compute-memory:3584",
+      "copies:boxes"
+    ],
+    "b32": [
+      "ci-image:nixos",
+      "ci-image:windows-lean",
+      "compute",
+      "compute-cpu:6000",
+      "compute-memory:7680",
+      "copies:boxes"
+    ],
+    "b8": [
+      "ci-image:nixos",
+      "copies:boxes"
+    ]
+  },
+  "new": {
+    "b16": [
+      "box-cpu:8000",
+      "box-memory:14336",
+      "ci-image:nixos",
+      "ci-image:windows-lean",
+      "compute",
+      "compute-cpu:16000",
+      "compute-memory:10240",
+      "compute-shared",
+      "copies:boxes"
+    ],
+    "b32": [
+      "box-cpu:24000",
+      "box-memory:30720",
+      "ci-image:nixos",
+      "ci-image:windows-lean",
+      "compute",
+      "compute-cpu:48000",
+      "compute-memory:26624",
+      "compute-shared",
+      "copies:boxes"
+    ],
+    "b8": [
+      "box-cpu:4000",
+      "box-memory:7168",
+      "ci-image:nixos",
+      "copies:boxes"
+    ]
+  }
+}
