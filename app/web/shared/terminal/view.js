@@ -65,8 +65,7 @@ export class Terminal {
     this.pick = null; // { from, to }, each { n, x }: what the person marked
     this.wheel = 0;
 
-    this.input = el("textarea", { ariaLabel: label, autocapitalize: "off", autocomplete: "off", spellcheck: false, rows: 1 }); // unseen: where the keys and other scripts' letters come in
-    this.input.setAttribute?.("autocorrect", "off");
+    this.input = el("textarea", { ariaLabel: label, autocapitalize: "off", autocomplete: "off", autocorrect: false, spellcheck: false, rows: 1 }); // unseen: where the keys and other scripts' letters come in
     this.mark = el("div", { className: "cursor", ariaHidden: "true" });
     this.tall = el("div", { className: "tall" }, this.mark, this.input);
     this.view = el("div", { className: "view" }, this.tall);
