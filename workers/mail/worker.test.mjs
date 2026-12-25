@@ -337,6 +337,34 @@ test('unknown addresses, switched-off aliases, other domains and large messages 
   assert.equal(await bounced('ann@commonty.org'), 'No such address here');
 });
 
+test('mail to abuse@ reaches each member the setting names, and bounces without one', async () => {
+  const report = async (to, opts) => {
+    const { env } = service(to === null ? {} : { ABUSE_TO: to });
+    await publish(env, opts?.table ?? ANN_AND_BOB());
+    const m = incoming('Abuse@commonty.org', bytes(3 * 1024 * 1024));
+    await worker.email(m, env);
+    const got = [];
+    for (const [who, id, mail] of [[annPhone, ANN, annMail], [bobPhone, BOB, bobMail]]) {
+      const [, list] = await call(env, who, 'list', { account: id });
+      for (const { id: message } of list) {
+        const parts = await messageOf(env, id, message);
+        const opened = await openSealed(mail.secret, encodeSealed(parts.head, parts.pieces));
+        assert.equal(JSON.parse(decoder.decode(opened.json)).to, 'abuse');
+        assert.ok(Buffer.from(opened.raw).equals(Buffer.from(bytes(3 * 1024 * 1024))));
+        got.push(id === ANN ? 'ann' : 'bob');
+      }
+    }
+    return [got.join(), m.rejected];
+  };
+  assert.deepEqual(await report(null), ['', 'No such address here']);
+  assert.deepEqual(await report(' , nobody'), ['', 'No such address here']);
+  assert.deepEqual(await report('ann'), ['ann', null]);
+  assert.deepEqual(await report('ann, Bob,ann'), ['ann,bob', null]);
+  // one who has no mail key yet stops no other
+  const half = table(1, [account(ANN, ['ann'], [annPhone], null), account(BOB, ['bob'], [bobPhone], { gen: 0, key: bobMail.public })]);
+  assert.deepEqual(await report('ann,bob', { table: half }), ['bob', null]);
+});
+
 test('a guest\'s name takes no mail, sends none and runs no hold', async () => {
   const { env } = service();
   const SAM = seed(0xc1);
