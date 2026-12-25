@@ -366,6 +366,24 @@ in
         mv log $out
       '';
 
+  # every page of the app's screens reached, and left to its parent, by the
+  # links that show (tests/ui/crawl.js)
+  ui-crawl =
+    pkgs.runCommand "ui-crawl"
+      {
+        # a screen with form fields needs a font to measure, or Chromium stops
+        FONTCONFIG_FILE = pkgs.makeFontsConf { fontDirectories = [ pkgs.dejavu_fonts ]; };
+        nativeBuildInputs = [
+          pkgs.python3
+          pkgs.curl
+        ];
+      }
+      ''
+        bash ${./ui/crawl-test.sh} ${./ui} ${../app/web} ${pkgs.chromium}/bin/chromium > log || { cat log; exit 1; }
+        cat log
+        mv log $out
+      '';
+
   # Photos' video player in a real Chromium, on phone-like samples made with
   # ffmpeg (tests/photos/video-test.sh)
   photos-video =

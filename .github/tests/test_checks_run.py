@@ -102,6 +102,7 @@ FILES = {
     "tests/firmware.sh": ("tests/default.nix", "${./firmware.sh}"),
     "tests/git/site-test.sh": ("tests/default.nix", "${./git/site-test.sh}"),
     "tests/photos/video-test.sh": ("tests/default.nix", "${./photos/video-test.sh}"),
+    "tests/ui/crawl-test.sh": ("tests/default.nix", "${./ui/crawl-test.sh}"),
     "tests/kit/icon-lines.sh": ("tests/default.nix", "${./kit/icon-lines.sh}"),
     "tests/errors/errors.sh": ("tests/default.nix", "${./errors/errors.sh}"),
     "tests/web/lists-test.sh": ("tests/default.nix", "${./web/lists-test.sh}"),

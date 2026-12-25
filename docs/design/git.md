@@ -982,6 +982,10 @@ of the GETs above.
 
 ## Pages
 
+Every kind of page is reached from Git's first page, and each has a link to its
+parent; `tests/ui/crawl.js` walks the screens with made-up data and fails
+when one does not, apart from those it lists as not yet so.
+
 The pages are one set of screens (`app/web/screens/git/`), drawn in the app
 from the `git` command and on `git.commonty.org` from the HTTP API. The kit
 pieces they add (repository header, file tree, code with line numbers, diff,
