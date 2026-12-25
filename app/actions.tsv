@@ -211,19 +211,19 @@ leave	close	unproven	no test yet
 leave	quit	unproven	no test yet
 list_things	-	ok
 lock	-	ok
-mail	aliases	unproven	no test yet
-mail	attach	unproven	no test yet
-mail	label	unproven	no test yet
-mail	list	unproven	no test yet
-mail	makeAlias	unproven	no test yet
-mail	mark	unproven	no test yet
-mail	open	unproven	no test yet
-mail	openLink	unproven	no test yet
-mail	save	unproven	no test yet
-mail	send	unproven	no test yet
-mail	switchAlias	unproven	no test yet
-mail	takeIn	unproven	no test yet
-mail	unattach	unproven	no test yet
+mail	aliases	unproven	asks the mail service, which this test has none of
+mail	attach	ok
+mail	label	ok
+mail	list	ok
+mail	makeAlias	unproven	asks the mail service, which this test has none of
+mail	mark	ok
+mail	open	ok
+mail	openLink	ok
+mail	save	ok
+mail	send	unproven	asks the mail service, which this test has none of
+mail	switchAlias	unproven	asks the mail service, which this test has none of
+mail	takeIn	unproven	asks the mail service, which this test has none of
+mail	unattach	ok
 manage	addPasskey	unproven	no test yet
 manage	addSecurityKey	unproven	no test yet
 manage	allow	unproven	no test yet
