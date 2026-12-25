@@ -1,7 +1,5 @@
 ---
 title: Join with an invite
-section: Getting started
-order: 2
 description: Make your Commonty account from a friend's invite, and save your recovery key.
 ---
 
