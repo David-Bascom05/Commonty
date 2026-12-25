@@ -180,8 +180,14 @@ function moveTo(p, saved = null) {
   if (saved) behindPage(saved); else refresh();
 }
 
+// what scrolls in the page: drawn again at the same place, it stays where it was
+const SCROLLED = [".pj-nav", ".pj-main", ".pj-board", ".pj-tl-scroll"];
+let drawnAt = "";
 function draw() {
   if (!root) return;
+  const at = JSON.stringify(place);
+  const were = at === drawnAt ? SCROLLED.map((q) => { const e = root.querySelector(q); return [q, e?.scrollLeft, e?.scrollTop]; }).filter(([, x, y]) => x || y) : [];
+  drawnAt = at;
   const nav = drawNav();
   const main = el("section", { className: "pj-main", ariaLabel: "Issues" });
   if (!home) main.append(el("div", { className: "pj-empty", text: "" }));
@@ -201,6 +207,7 @@ function draw() {
   else main.append(drawList());
   sayBroken(main);
   root.replaceChildren(nav, main);
+  for (const [q, x, y] of were) root.querySelector(q)?.scrollTo(x, y);
   if (selected.size) root.append(pickedBar());
   liftToast();
 }
@@ -562,11 +569,12 @@ function drawRows(ans, triage) {
         g.wip ? el("span", { className: "wip", text: `limit ${g.wip}` }) : null,
         place.team && place.scope !== "deleted" ? el("button", { type: "button", className: "pj-add", ariaLabel: `New issue in ${g.name}`, onclick: () => createIssue(groupDefaults(g)) }, icon("plus", 14)) : null));
     }
-    for (const [id, depth] of g.rows) {
-      const r = ans.rows[id];
-      if (!r) continue;
-      shownRows.push(id);
-      frag.append(rowEl(r, depth, triage));
+    // fifty at a time: of a long list only what is near the view is laid out and painted
+    const known = g.rows.filter(([id]) => ans.rows[id]);
+    for (let i = 0; i < known.length; i += 50) {
+      const part = known.slice(i, i + 50);
+      shownRows.push(...part.map(([id]) => id));
+      frag.append(el("div", { className: "rows-block", role: "presentation", style: `--rows:${part.length}` }, ...part.map(([id, depth]) => rowEl(ans.rows[id], depth, triage))));
     }
   }
   if (!shownRows.length) frag.append(el("div", { className: "pj-none", text: triage ? "Nothing to triage" : place.scope === "deleted" ? "No deleted issues" : "No issues here" }));
