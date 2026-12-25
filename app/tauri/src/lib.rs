@@ -22,6 +22,7 @@ mod walk;
 #[cfg(all(target_os = "linux", not(target_os = "android")))]
 mod webdata;
 mod walk_org;
+mod walk_files;
 mod walk_games;
 mod walk_projects;
 mod walk_computers;
@@ -110,6 +111,7 @@ fn handler() -> Handler {
         commands::buckets,
         commands::projects,
         commands::passwords,
+        commands::files,
     ]);
     let real = gated(real);
     // the phone's walk begins once the app's context is there (setup)

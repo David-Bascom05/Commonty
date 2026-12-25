@@ -41,6 +41,7 @@ const allowed = new Set([
   "buckets",
   "projects",
   "passwords",
+  "files",
 ]);
 window.__TAURI_ISOLATION_HOOK__ = (payload) => {
   if (!payload || !allowed.has(payload.cmd)) {

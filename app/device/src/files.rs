@@ -19,7 +19,8 @@ use std::collections::BTreeSet;
 #[derive(Deserialize)]
 #[serde(tag = "do", rename_all = "camelCase", deny_unknown_fields)]
 pub enum Action {
-    /// the files, and the folders with no file in them
+    /// the files, and the folders with no file in them; the apps' own files
+    /// apart from them, if Files' switch shows them. In a shared space, its files
     List {},
     Trash {},
     NewFolder { name: String },
@@ -27,6 +28,8 @@ pub enum Action {
     Rename { name: String, to: String },
     /// into the folder `to` ("" the top)
     Move { names: Vec<String>, to: String },
+    /// a move taken back: each `[now, before]`, whole names
+    MoveBack { names: Vec<(String, String)> },
     Delete { names: Vec<String> },
     PutBack { items: Vec<Gone>, #[serde(default)] folders: Vec<String> },
 }
@@ -210,6 +213,11 @@ fn delete(c: &mut Client, names: &[String]) -> Result<Value, String> {
     Ok(json!({ "undo": { "do": "putBack", "items": items, "folders": folders } }))
 }
 
+// the apps' own files, each with its app: to look at, never to change
+fn apps(c: &Client) -> Vec<Value> {
+    c.list().into_iter().filter_map(|l| names::keeper(&l.path).map(|app| json!({ "app": app, "name": l.name, "size": l.size, "time": l.time }))).collect()
+}
+
 // the person's deleted files, newest first: name shown, version, size, time
 fn gone(c: &Client) -> Vec<(String, commonty_storage::client::Listed)> {
     c.deleted().into_iter().filter(|l| names::keeper(&l.path).is_none()).map(|l| (names::shown(&l.path), l)).collect()
@@ -244,8 +252,12 @@ fn put_back(c: &mut Client, items: &[Gone], folders: &[String]) -> Result<Value,
 impl Device {
     /// What Files' screen asks for and changes, in the person's own files
     pub fn files(&self, action: &Action) -> Result<Value, String> {
-        if self.settings().space.is_some() {
-            return Err("Only in your own files".into());
+        let settings = self.settings();
+        if settings.space.is_some() {
+            return match action {
+                Action::List {} => Ok(json!({ "things": self.things()?, "folders": [] })),
+                _ => Err("Only in your own files".into()),
+            };
         }
         let change = |f: &dyn Fn(&mut Client) -> Result<Value, String>| self.by("files").with_client_mut(f);
         match action {
@@ -254,7 +266,7 @@ impl Device {
                 let (folders, files): (Vec<Entry>, Vec<Entry>) = entries(&c).into_iter().partition(|e| is_folder(&e.shown));
                 let things: Vec<Value> = files.iter().map(|e| json!({ "name": e.shown, "size": e.size, "time": e.time })).collect();
                 let folders: BTreeSet<&str> = folders.iter().map(|e| e.shown.as_str()).collect();
-                Ok(json!({ "things": things, "folders": folders }))
+                Ok(json!({ "things": things, "folders": folders, "apps": if settings.files_apps { apps(&c) } else { Vec::new() } }))
             }
             Action::Trash {} => {
                 let c = self.read_copy()?;
@@ -267,8 +279,13 @@ impl Device {
             }),
             Action::Move { names, to } => change(&|c| {
                 let to = if to.is_empty() || is_folder(to) { to.clone() } else { format!("{to}/") };
-                relocate(c, &names.iter().map(|n| (n.clone(), format!("{to}{}", last(n)))).collect::<Vec<_>>(), true)
+                let mut done = relocate(c, &names.iter().map(|n| (n.clone(), format!("{to}{}", last(n)))).collect::<Vec<_>>(), true)?;
+                // what takes it back: Undo hands it to MoveBack as it is
+                let back: Vec<_> = done["names"].as_array().into_iter().flatten().zip(names).map(|(now, before)| json!([now, before])).collect();
+                done["undo"] = json!({ "do": "moveBack", "names": back });
+                Ok(done)
             }),
+            Action::MoveBack { names } => change(&|c| relocate(c, names, true)),
             Action::Delete { names } => change(&|c| delete(c, names)),
             Action::PutBack { items, folders } => change(&|c| put_back(c, items, folders)),
         }
@@ -335,6 +352,46 @@ mod tests {
             assert!(ask(&d, bad.clone()).is_err(), "{bad}");
         }
         assert_eq!(all(&d), before);
+    }
+
+    // back at their own names, with their own bytes, whatever name a taken one
+    // made of them; and beside what took their place meanwhile
+    #[test]
+    fn a_move_is_taken_back() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = opened(tmp.path());
+        put(&d, &["a.txt", "In/a.txt", "In/sub/x.txt", "sub/y.txt"]);
+        let before = all(&d);
+        let moved = ask(&d, json!({ "do": "move", "names": ["a.txt", "sub/"], "to": "In" })).unwrap();
+        assert_eq!(moved["names"], json!(["In/a (2).txt", "In/sub (2)/"]));
+        ask(&d, moved["undo"].clone()).unwrap();
+        assert_eq!(all(&d), before);
+        for n in &before { assert_eq!(d.get_file(n).unwrap(), n.as_bytes(), "{n}"); }
+        let moved = ask(&d, json!({ "do": "move", "names": ["a.txt"], "to": "In" })).unwrap();
+        put(&d, &["a.txt"]);
+        assert_eq!(ask(&d, moved["undo"].clone()).unwrap()["names"], json!(["a (2).txt"]));
+        assert_eq!(all(&d), ["In/a.txt", "In/sub/x.txt", "a (2).txt", "a.txt", "sub/y.txt"]);
+        assert!(ask(&d, json!({ "do": "moveBack", "names": [["a.txt", "../a.txt"]] })).is_err());
+        assert!(ask(&d, json!({ "do": "moveBack", "names": [["photos/state", "x"]] })).is_err());
+    }
+
+    // only its size is looked at: here nothing of its bytes can be read
+    #[test]
+    fn a_file_too_large_to_show_is_not_read() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = opened(tmp.path());
+        let size = commonty_app_core::commands::VIEW_LIMIT + 1;
+        d.with_client_mut(|c| c.put("film.bin", &vec![b'a'; size]).map(|_| ()).map_err(|e| e.to_string())).unwrap();
+        fn empty(dir: &std::path::Path) {
+            for e in std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()) {
+                if e.is_dir() { empty(&e) } else { std::fs::write(e, b"").unwrap() }
+            }
+        }
+        let dir = d.read_copy().unwrap().dir().to_path_buf();
+        for e in std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()).filter(|e| e.is_dir()) { empty(&e); }
+        assert!(d.get_file("film.bin").is_err(), "its bytes are still there");
+        let v = d.view("film.bin").unwrap();
+        assert_eq!((v.size, v.text), (size as u64, None));
     }
 
     // a folder whose last file is moved or deleted is still there
@@ -419,6 +476,29 @@ mod tests {
         assert!(!trash(&d).to_string().contains("photos/state"));
         let version = d.with_client(|c| Ok(version_said(c.deleted().iter().find(|l| l.name == "photos/state").unwrap().version))).unwrap();
         assert!(ask(&d, json!({ "do": "putBack", "items": [{ "name": "x", "version": version }] })).is_err());
+    }
+
+    // the apps' files are listed apart, on Files' switch, which is remembered;
+    // naming one changes nothing
+    #[test]
+    fn the_apps_files_are_listed_on_the_switch_alone_and_never_changed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = opened(tmp.path());
+        put(&d, &["photos/state", "photos/cat.jpg"]);
+        let apps = |d: &Device| ask(d, json!({ "do": "list" })).unwrap()["apps"].clone();
+        assert_eq!(apps(&d), json!([]));
+        assert!(d.set_setting("filesApps", &json!("yes")).is_err());
+        d.set_setting("filesApps", &json!(true)).unwrap();
+        drop(d);
+        let d = device(tmp.path());
+        d.unlock(PIN).unwrap();
+        let shown = apps(&d);
+        assert!(shown.as_array().unwrap().iter().any(|t| t["name"] == "photos/state" && t["app"] == "photos"), "{shown}");
+        assert_eq!(all(&d), ["photos/cat.jpg"]);
+        for act in [json!({ "do": "delete", "names": ["photos/state"] }), json!({ "do": "rename", "name": "photos/state", "to": "x" }), json!({ "do": "move", "names": ["photos/state"], "to": "" })] {
+            assert!(ask(&d, act.clone()).is_err(), "{act}");
+        }
+        assert_eq!(d.get_file("photos/state").unwrap(), b"photos/state");
     }
 
     // a sync has the storage and is at a step it cannot leave: the change is

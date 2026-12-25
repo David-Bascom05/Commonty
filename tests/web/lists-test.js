@@ -14,7 +14,7 @@ const mail = {
 };
 const answers = {
   status: () => ({ setUp: true, unlocked: true, username: "sam", mailDomain: "example.com", settings: {}, account: { username: "sam" } }),
-  list_things: () => files,
+  files: () => ({ things: files, folders: [], apps: [] }),
   mail: ({ action }) => mail[action.do]?.(action) ?? { ok: true },
 };
 window.__TAURI__ = { core: { invoke: async (command, args) => answers[command]?.(args) ?? null }, event: { listen: async () => () => {} } };
@@ -96,23 +96,21 @@ async function list(name, { row, scroller, count, open, last, change }) {
 async function run() {
   const { go, phone } = await import("/app.js");
   await until("the app", () => document.body.className === "frame-app");
-  await list("Files", { row: ".frow", scroller: "#view", count: FILES, last: `Report ${pad(FILES - 1)}`, open: () => go("files", { folder: "Work" }),
+  await list("Files", { row: ".fs-row", scroller: ".fs-body", count: FILES, last: `Report ${pad(FILES - 1)}`, open: () => go("files", { folder: "Work" }),
     change: () => { files = [{ namespace: null, name: `Work/A new one ${files.length}.txt`, size: 5, time: now }, ...files]; changed("files"); } });
   // searched, changed meanwhile: still searched
-  const find = document.querySelector(".find input");
-  find.value = "0999";
-  find.dispatchEvent(new Event("input"));
-  const hits = all(".frow").length;
+  go("files", { view: "search", query: "0999" });
+  const hits = all(".fs-row").length;
   check(`Files: ${hits} rows for a search`, hits === 11);
   changed("files");
   await frame(); await frame();
-  check("Files: the search was lost by a change", find.isConnected && find.value === "0999" && all(".frow").length === hits);
+  check("Files: the search was lost by a change", document.querySelector(".fs-top h1")?.textContent.includes("0999") && all(".fs-row").length === hits);
   files = [];
   changed("files");
-  await until("Files: said to be empty", () => document.querySelector(".no-files"));
+  await until("Files: said to be empty", () => document.querySelector(".fs-none"));
   files = [{ namespace: null, name: "Work/0999.txt", size: 1, time: now }];
   changed("files");
-  await until("Files: a first file", () => all(".frow").length === 1);
+  await until("Files: a first file", () => all(".fs-row").length === 1);
 
   await list("Mail", { row: ".msg", scroller: ".items", count: MAILS, last: `Letter ${pad(MAILS - 1)}`, open: () => go("mail"),
     change: () => { mails = [{ ...mails[1], id: `new${mails.length}`, subject: "New" }, ...mails]; changed("mail"); } });
