@@ -89,7 +89,32 @@ half is `app/web/shared/pdf/fill.js`, opened with Fill in, which the bar has onl
   holds something not saved, or the file has a value and no look for it.
 - Making new fields, and fixing a form's answers into the page, are not built.
 
-## Threats, each with its test (`tests/safe.rs`, `gone.rs`, `marks.rs` and `forms.rs`; the last two in `app/tauri/src/pdf.rs`)
+## Signing
+
+`sign` and `signatures` (`core/pdf/edit/src/sign.rs`; `der.rs` has the little ASN.1 they need). The window's half is
+`app/web/shared/pdf/sign.js`: Sign in the viewer's bar, and what the signatures say over the pages.
+
+- The signature is the PDF's own kind (`adbe.pkcs7.detached`), over the whole file but itself, with ECDSA on P-256 and
+  SHA-256, in a field without a size on the first page. What is seen on the page is the drawn signature of Mark.
+- The key is made inside `sign` for the one signature, from the system's random numbers, and forgotten when it is
+  done. It is kept nowhere and has nothing to do with the device's key, so there is no PIN to ask for, and two signed
+  PDFs cannot be told to be of one person.
+- Its certificate is signed by itself and holds the typed name and nothing else. So it shows whether the PDF changed,
+  and not who signed. The screen says so where one signs and where a signature is shown, for everyone's signatures:
+  no authority is known here, and none is asked.
+- A signature is one of: unchanged since; unchanged, with something added after it; not matching; or not checkable
+  here. The bytes are compared with what was signed first: that they are others is known however it was signed. Then
+  the signature is checked, if it is of a kind that can be: RSA of 2048 to 8192 bits (PKCS #1, or PSS with one digest
+  and salt as long as it), P-256 and P-384, with SHA-256, 384 or 512. SHA-1 is not trusted.
+- The last 20 are read, and it is said when there are more. One over 1 MB, or with a number over 64 bytes, is not read.
+- The name stands in an element of its own, in one line and without letters that turn the writing round, apart from
+  our words about it. Every signature that does not match is named. The day is what the signer's clock said, if there
+  was such a day.
+- Signing and checking work outside the sitting's memory. They stop when the PDF is closed, when the person cancels,
+  and at a lock. A signed version is sent on as a saved one is.
+- What is saved after signing is added after it, so the signature still matches what it was over.
+
+## Threats, each with its test (`tests/safe.rs`, `gone.rs`, `marks.rs`, `forms.rs` and `sign.rs`; the last two in `app/tauri/src/pdf.rs`)
 
 | What could go wrong | What holds |
 |---|---|
@@ -105,6 +130,11 @@ half is `app/web/shared/pdf/fill.js`, opened with Fill in, which the bar has onl
 | A remaining page loses something with the deleted one | refused when what it draws with is among what goes; files damaged at random are saved right or refused |
 | A mark takes something else off a page | only a mark that was read can be taken off, by its place; a list of annotations not read whole is refused |
 | The window sends nonsense | places that are no number, off the page, or more than 10,000 are refused |
+| A signature leaves out what was changed | it has to be over all but its own bytes, from the first to its end, and the gap has to hold just that signature; a test changes a byte at a time |
+| Something is hidden in a later update | anything after the signed part is said to be added after signing |
+| A made-up signature harms the reader | 20 at most, of 1 MB at most, numbers of 64 bytes at most; damaged ones are tested, and it can be stopped (`tests/signed.rs`) |
+| A name passes for our words | one line, no letters that turn it round, an element of its own |
+| A good signature is called a changed file | what cannot be checked is said to be so |
 | The window is made to write another file | a save goes to the file the session was read from, or nowhere |
 | Another device's change is lost | saved on the version that was read: a newer one is kept beside it |
 

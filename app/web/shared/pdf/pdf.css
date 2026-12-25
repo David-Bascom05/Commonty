@@ -40,6 +40,12 @@
 .pdfv .pdfv-links button:hover { background: color-mix(in srgb, var(--navy) 10%, transparent); }
 .pdfv .pdfv-links button:focus-visible { outline: 2px solid var(--navy); }
 .pdfv.pdfv-busy .pdfv-links, .pdfv.pdfv-busy .pdfv-side { display: none; }
+/* what its signatures say (sign.js) */
+.pdfv .pdfv-seals:not(:empty) { padding: 8px 16px; border-bottom: 1px solid var(--line); background: var(--paper); }
+.pdfv .pdfv-seals c-notice { margin: 0; }
+.pdfv .pdfv-seals ul { max-height: 30vh; overflow: auto; margin: 8px 0 0; padding: 0; list-style: none; }
+.pdfv .pdfv-seals li { display: flex; flex-wrap: wrap; gap: 0 12px; padding: 4px 0; color: var(--ink-2); font-size: var(--t-sm); }
+.pdfv .pdfv-seals b { max-width: 100%; color: var(--ink); unicode-bidi: isolate; overflow-wrap: anywhere; }
 /* the contents list, beside the pages */
 .pdfv .pdfv-desk { position: relative; flex: 1; min-height: 0; display: flex; }
 .pdfv .pdfv-desk[hidden], .pdfv .pdfv-side[hidden] { display: none; }
@@ -69,6 +75,9 @@
 /* where a signature is drawn, in a popup: outside the viewer's own box */
 .pdfv-pad { position: relative; aspect-ratio: 390 / 150; margin-bottom: 12px; border: 1px solid var(--edge); border-radius: var(--r); background: linear-gradient(var(--line), var(--line)) 50% 80% / 88% 1px no-repeat var(--paper); cursor: crosshair; touch-action: none; }
 .pdfv-pad svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+/* signing (sign.js), in a popup */
+.pdfv-ask { display: flex; flex-direction: column; gap: 12px; }
+.pdfv-ask > :empty { display: none; }
 /* a form's fields (fill.js), over the page's picture: seen through until something in them is not in it yet */
 .pdfv .pdfv-fill { position: absolute; inset: 0; pointer-events: none; }
 .pdfv .pdfv-place { position: absolute; pointer-events: auto; --behind: color-mix(in srgb, var(--picked) 45%, transparent); --letters: transparent; --mix: multiply; }

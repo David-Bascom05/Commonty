@@ -60,12 +60,18 @@ pub fn handle(action: &Value) -> Result<Value, String> {
         let to = action["session"].as_u64().and_then(|id| sessions().get(id)?.address(n("page"), n("index")));
         return to.map(|to| json!({ "opened": to })).ok_or_else(|| "no such link".into());
     }
-    if action["do"] != "save" {
+    if !matches!(action["do"].as_str(), Some("save" | "sign")) {
         return sessions().handle(action);
     }
     let id = action["session"].as_u64().ok_or("no session")?;
     let viewer = sessions().get(id).ok_or("this PDF is not open")?;
-    let new = viewer.changed(action, &commonty_pdf::Cancel::new()).map_err(|e| e.to_string())?;
+    let stop = commonty_pdf::Cancel::new();
+    let new = if action["do"] == "sign" {
+        viewer.signed(action["name"].as_str().unwrap_or(""), 1_772_366_400, &stop)
+    } else {
+        viewer.changed(action, &stop)
+    }
+    .map_err(|e| e.to_string())?;
     let pages = new.info().sizes();
     Ok(json!({ "session": sessions().replace(id, new), "pages": pages, "beside": false }))
 }

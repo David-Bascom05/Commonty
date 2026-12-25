@@ -15,7 +15,7 @@
 // - actions: what the person may do here, `[{ label, onclick }]`, each a button
 //   in the bar (download, save a copy, put in a page...): the app's, not the viewer's
 // - arrange: true where the app can save the PDF changed (the shell's `save`
-//   action knows the file); the bar then has Mark (marks.js), Pages (arrange.js)
+//   action knows the file); the bar then has Mark (marks.js), Pages (arrange.js), Sign (sign.js)
 //   and, for a PDF with a form, Fill in (fill.js)
 // - holds(): whether something was changed and not saved: the app asks before it leaves
 // - onClose: called when the person closes the viewer (the app leaves its screen)
@@ -29,6 +29,7 @@ import { confirmPopup } from "../../kit/popup.js";
 import { arrangePages } from "./arrange.js";
 import { pdfForm } from "./fill.js";
 import { pdfMarks } from "./marks.js";
+import { signatureNotices, signPdf } from "./sign.js";
 
 const NEAR = 1.5;        // screens either side of the view that keep their picture
 const STEP = 0.25;       // pictures are asked for at steps of this scale, so a resize does not ask again
@@ -66,10 +67,12 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
       fills,
       ...(arrange ? [el("c-button", { label: "Mark", variant: "quiet", size: "small", onclick: openMarks })] : []),
       ...(arrange ? [el("c-button", { label: "Pages", variant: "quiet", size: "small", onclick: openPages })] : []),
+      ...(arrange ? [el("c-button", { label: "Sign", variant: "quiet", size: "small", onclick: openSign })] : []),
       ...actions.map((a) => el("c-button", { label: a.label, variant: "quiet", size: "small", onclick: a.onclick })),
       ...(onClose ? [el("c-button", { label: "Close", variant: "quiet", size: "small", onclick: () => { close(); onClose(); } })] : [])));
   const why = el("div", { className: "pdfv-wrong" });
-  const root = el("section", { className: "pdfv", ariaLabel: title || "PDF" }, bar, why, el("div", { className: "pdfv-desk" }, side, pages));
+  const seals = el("div", { className: "pdfv-seals" });
+  const root = el("section", { className: "pdfv", ariaLabel: title || "PDF" }, bar, why, seals, el("div", { className: "pdfv-desk" }, side, pages));
   host.replaceChildren(root);
   pages.append(el("div", { className: "pdfv-note", text: "Opening…" }));
 
@@ -445,16 +448,39 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
     } finally { asking = false; }
   }
 
-  const reading = (is) => { bar.hidden = !is; root.classList.toggle("pdfv-busy", !is); };
+  // what the signatures of the PDF say, read again after each change
+  let asked = 0;
+  async function signed() {
+    const n = ++asked;
+    let now;
+    try { now = signatureNotices(await ask({ do: "signatures" })); }
+    catch (e) { now = [el("c-notice", { tone: "warn", text: `The signatures could not be read. ${String(e)}` })]; }
+    // a change since has asked again
+    if (!closed && n === asked) seals.replaceChildren(...now);
+  }
+
+  const reading = (is) => { [bar, seals].forEach((n) => { n.hidden = !is; }); root.classList.toggle("pdfv-busy", !is); if (is) signed(); };
+  let signing = null;
+  function openSign() {
+    begin(() => {
+      signing = signPdf({ ask, onSigned: ({ session: id, beside }) => {
+        if (closed) return;
+        renew(id);
+        if (beside) why.replaceChildren(el("c-notice", { text: "Another device changed this file too. Both versions are kept in Files." }));
+        signed();
+      } });
+    });
+  }
+  // the same pages under another session: a picture asked of the one before is asked for again
+  function renew(id) {
+    session = id;
+    state.forEach((st, i) => {
+      if (st.img && !(st.img.complete && st.img.naturalWidth)) { st.scale = 0; load(pages.children[i], i); }
+    });
+  }
   const marks = pdfMarks(root, pages, {
     ask,
-    onSaved: (id) => {
-      session = id;
-      // a picture asked of the session before is asked for again
-      state.forEach((st, i) => {
-        if (st.img && !(st.img.complete && st.img.naturalWidth)) { st.scale = 0; load(pages.children[i], i); }
-      });
-    },
+    onSaved: renew,
     onDone: () => reading(true),
   });
   const form = pdfForm(root, pages, {
@@ -479,7 +505,7 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
   function openPages() {
     begin(() => {
       let changed = false;
-      const under = [bar, pages.parentElement, pages];
+      const under = [bar, seals, pages.parentElement, pages];
       under.forEach((n) => { n.hidden = true; });
       arranging = arrangePages(root, {
         ask, sizes,
@@ -493,7 +519,7 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
           arranging.close();
           arranging = null;
           under.forEach((n) => { n.hidden = false; });
-          if (changed) lay();
+          if (changed) { lay(); signed(); }
         },
       });
     });
@@ -506,6 +532,7 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
     fills.hidden = !(arrange && info.form);
     lists.hidden = !info.contents;
     lay();
+    signed();
     // so that the arrows, Page Down and End scroll it at once
     if (document.activeElement === document.body) rest();
   }).catch((e) => { if (root.isConnected) pages.replaceChildren(el("div", { className: "pdfv-note", role: "alert", text: String(e) })); });
@@ -522,6 +549,7 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
     arranging?.close();
     marks.close();
     form.close();
+    signing?.close();
     state.clear();
     ask({ do: "close" }).catch(() => {}); // the viewer is leaving: a close that fails leaves the session to the lock, which drops every one
     root.remove();

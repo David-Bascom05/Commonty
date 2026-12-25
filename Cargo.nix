@@ -10608,6 +10608,20 @@ rec {
             name = "flate2";
             packageId = "flate2";
           }
+          {
+            name = "p256";
+            packageId = "p256 0.13.2";
+            usesDefaultFeatures = false;
+            features = [ "ecdsa" "std" ];
+          }
+          {
+            name = "ring";
+            packageId = "ring";
+          }
+          {
+            name = "sha2";
+            packageId = "sha2 0.10.9";
+          }
         ];
         devDependencies = [
           {

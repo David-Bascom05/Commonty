@@ -15,7 +15,7 @@
 
 use commonty_pdf::{Cancel, Document, Error, Goal, Limits, Link, Places};
 use commonty_pdf_edit::lines::{lines, width, PAD};
-use commonty_pdf_edit::{fields, fill, has_form, has_sums, laid, mark, marks, tall, may_delete, may_save, save, unmarked, words, Arrangement, Bounds, Change, Field, Kind, Mark, Placed, Refused, Shape};
+use commonty_pdf_edit::{fields, fill, has_form, has_sums, laid, mark, marks, tall, may_delete, may_save, save, sign, signatures, unmarked, words, Arrangement, Bounds, Change, Field, Kind, Mark, Placed, Refused, Shape, State};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -271,6 +271,27 @@ impl Viewer {
         Viewer::of(std::panic::catch_unwind(make).map_err(|_| Failure::Crashed)??, cancel)
     }
 
+    /// This PDF signed as `who` at `when` (seconds since 1970)
+    pub fn signed(&self, who: &str, when: u64, cancel: &Cancel) -> Result<Viewer, Failure> {
+        let make = std::panic::AssertUnwindSafe(|| sign(&self.doc, who, when, cancel));
+        match std::panic::catch_unwind(make).map_err(|_| Failure::Crashed)? {
+            Err(Refused::TooMuch) => Err(Failure::Fixed("Write a name of at most 100 letters.")),
+            made => Viewer::of(made?, cancel),
+        }
+    }
+
+    /// What its signatures still say: `{ signatures: [{ name, day, state }], more }`. The names are
+    /// nobody's word but the signers'
+    pub fn signatures(&self, cancel: &Cancel) -> Result<Value, Failure> {
+        let read = std::panic::AssertUnwindSafe(|| signatures(&self.doc, cancel));
+        let all = std::panic::catch_unwind(read).map_err(|_| Failure::Crashed)??;
+        let list: Vec<Value> = all.list.iter().map(|s| {
+            let state = match s.state { State::Whole => "whole", State::Added => "added", State::Broken => "broken", State::Unknown => "unknown" };
+            json!({ "name": s.name, "day": s.day, "state": state })
+        }).collect();
+        Ok(json!({ "signatures": list, "more": all.more }))
+    }
+
     /// Where its form is filled in, page by page, and whether the form would
     /// work something out itself
     pub fn fields(&self) -> Result<Value, Failure> {
@@ -418,8 +439,9 @@ impl Sessions {
         self.next.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// One action from the window (`{ "do": "info" | "text" | "links" | "contents" | "search" | "marks" | "words" | "fields" | "arrange" | "delete" | "close", "session": id }`).
-    /// `save` is the shell's, which has the storage: it makes the new PDF with `Viewer::changed`
+    /// One action from the window (`{ "do": "info" | "text" | "links" | "contents" | "search" | "marks" | "words" | "fields" | "signatures" | "arrange" | "delete" | "close", "session": id }`).
+    /// `save` and `sign` are the shell's, which has the storage: it makes the new PDF with
+    /// `Viewer::changed` or `Viewer::signed`
     pub fn handle(&self, action: &Value) -> Result<Value, String> {
         let id = action["session"].as_u64().ok_or("no session")?;
         match action["do"].as_str() {
@@ -472,6 +494,10 @@ impl Sessions {
             Some("fields") => {
                 let v = self.get(id).ok_or("this PDF is not open")?;
                 v.fields().map_err(|e| e.to_string())
+            }
+            Some("signatures") => {
+                let v = self.get(id).ok_or("this PDF is not open")?;
+                v.signatures(&Cancel::new()).map_err(|e| e.to_string())
             }
             // may the person change it? Refused here with why, or fine
             Some("arrange") => {

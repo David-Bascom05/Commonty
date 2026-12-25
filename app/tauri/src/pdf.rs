@@ -4,16 +4,27 @@
 //! is drawn on a thread of the sitting, off the window's thread.
 use commonty_app_device::device::Device;
 use commonty_app_device::sitting::OfSitting;
-use commonty_shared_pdf::{Failure, Sessions};
+use commonty_pdf::Cancel;
+use commonty_shared_pdf::{Failure, Sessions, Viewer};
 use commonty_storage::VersionId;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
-/// The PDFs open in this sitting
+/// The PDFs open in this sitting, and what is being worked out of them
 #[derive(Default)]
-struct Open(Sessions, HashMap<u64, Kept>);
+struct Open(Sessions, HashMap<u64, Kept>, HashMap<(u64, &'static str), Work>);
+
+/// Work that takes a while, done outside the memory that holds this: whoever
+/// lets go of it stops it, and a lock lets go of all
+struct Work(Cancel);
+
+impl Drop for Work {
+    fn drop(&mut self) {
+        self.0.stop();
+    }
+}
 
 /// The person's own file an open PDF was read from. The window never names
 /// what is written: a save goes there and nowhere else
@@ -35,10 +46,41 @@ fn sessions<R>(device: &Device, f: impl FnOnce(&Sessions) -> R) -> Result<R, Str
 
 /// What the window asks of a PDF an app opened with `open`
 pub fn handle(device: &Device, action: &Value) -> Result<Value, String> {
-    if action["do"] == "save" {
-        return save(device, action);
+    match action["do"].as_str() {
+        Some("save") => return put(device, action, |v| v.changed(action, &Cancel::new()).map_err(|e| e.to_string())),
+        Some("sign") => return sign(device, action),
+        Some("signatures") => return working(device, action, "signatures", |v, stop| v.signatures(stop).map_err(|e| e.to_string())),
+        Some("stop") => {
+            let id = action["session"].as_u64().ok_or("no session")?;
+            let s = device.this_sitting().ok_or("locked")?;
+            s.memory(|o: &mut Open| o.2.retain(|(of, _), _| *of != id)).ok_or("locked")?;
+            return Ok(json!({ "ok": true }));
+        }
+        _ => {}
     }
-    sessions(device, |s| s.handle(action))?
+    let out = sessions(device, |s| s.handle(action))?;
+    if action["do"] == "close" {
+        let s = device.this_sitting().ok_or("locked")?;
+        s.memory(|o: &mut Open| { let Open(open, _, work) = o; work.retain(|(id, _), _| open.get(*id).is_some()) });
+    }
+    out
+}
+
+/// `what` worked out of an open PDF, outside the sitting's memory. It stops
+/// when the PDF is closed, when it is asked again, at "stop", and at a lock
+fn working<T>(device: &Device, action: &Value, what: &'static str, work: impl FnOnce(&Viewer, &Cancel) -> Result<T, String>) -> Result<T, String> {
+    let id = action["session"].as_u64().ok_or("no session")?;
+    let s = device.this_sitting().ok_or("locked")?;
+    let stop = Cancel::new();
+    let viewer = s.memory(|o: &mut Open| {
+        let v = o.0.get(id)?;
+        o.2.insert((id, what), Work(stop.clone()));
+        Some(v)
+    }).ok_or("locked")?.ok_or("this PDF is not open")?;
+    let out = work(&viewer, &stop);
+    // its own place is empty again, unless another has taken it: that one is not stopped
+    s.memory(|o: &mut Open| if !stop.stopped() { o.2.remove(&(id, what)); });
+    out
 }
 
 /// The address of a link in an open PDF, by the link's place on its page:
@@ -82,13 +124,13 @@ fn keep(device: &Device, id: u64, kept: Kept) -> Result<(), String> {
 /// file: made and read back first, then given to storage, which keeps the
 /// version before. `beside`: another device had changed the file meanwhile,
 /// and both are kept
-fn save(device: &Device, action: &Value) -> Result<Value, String> {
+fn put(device: &Device, action: &Value, make: impl FnOnce(&Viewer) -> Result<Viewer, String>) -> Result<Value, String> {
     let id = action["session"].as_u64().ok_or("no session")?;
     let s = device.this_sitting().ok_or("locked")?;
     let (viewer, kept) = s.memory(|o: &mut Open| (o.0.get(id), o.1.get(&id).cloned())).ok_or("locked")?;
     let viewer = viewer.ok_or("this PDF is not open")?;
     let Kept { name, base } = kept.ok_or("This PDF cannot be saved here.")?;
-    let new = viewer.changed(action, &commonty_pdf::Cancel::new()).map_err(|e| e.to_string())?;
+    let new = make(&viewer)?;
     let (version, beside) = device.by("pdf").with_client_mut(|c| {
         let beside = c.heads_of(&name).first().map(|v| v.id) != base;
         let v = c.put_on(&name, new.document().data(), base).map_err(|e| device.write_failed(e))?;
@@ -98,6 +140,14 @@ fn save(device: &Device, action: &Value) -> Result<Value, String> {
     let session = s.memory(|o: &mut Open| o.0.replace(id, new)).flatten().ok_or("locked")?;
     keep(device, session, Kept { name, base: Some(version) })?;
     Ok(json!({ "session": session, "pages": pages, "beside": beside }))
+}
+
+/// The PDF signed, as a new version of its file, with a key made for it alone
+fn sign(device: &Device, action: &Value) -> Result<Value, String> {
+    let name = action["name"].as_str().unwrap_or_default();
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |t| t.as_secs());
+    let new = working(device, action, "sign", |v, stop| v.signed(name, now, stop).map_err(|e| e.to_string()))?;
+    put(device, action, |_| Ok(new))
 }
 
 // pages being drawn at once: the rest wait their turn, so that scrolling a long
@@ -235,6 +285,54 @@ mod tests {
             assert!(c.versions_of(N).iter().any(|v| v.id == first) && !c.is_forgotten(first));
             Ok(())
         }).unwrap();
+    }
+
+    #[test]
+    fn a_pdf_is_signed_and_says_so() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (d, file) = device(tmp.path());
+        let id = open_file(&d, N.into()).unwrap();
+        let sign = |session: &Value, name: &str| handle(&d, &json!({ "do": "sign", "session": session, "name": name }));
+        let says = |session: &Value| handle(&d, &json!({ "do": "signatures", "session": session })).unwrap()["signatures"].clone();
+        assert!(sign(&json!(id), " ").is_err());
+        assert_eq!((says(&json!(id)), d.get_file(N).unwrap() == file), (json!([]), true));
+        let one = sign(&json!(id), "Zoë").unwrap();
+        assert!(d.get_file(N).unwrap().starts_with(&file));
+        let s = says(&one["session"]);
+        assert_eq!((&s[0]["name"], &s[0]["state"], s[0]["day"].as_str().map(str::len)), (&json!("Zoë"), &json!("whole"), Some(10)));
+        // turned afterwards: added to, and it says so
+        let pages = json!([{ "page": 0, "turn": 1 }, { "page": 1, "turn": 0 }, { "page": 2, "turn": 0 }]);
+        let two = handle(&d, &json!({ "do": "save", "session": one["session"], "pages": pages })).unwrap();
+        assert_eq!(says(&two["session"])[0]["state"], json!("added"));
+        // a mail's has no file to go to
+        let mail = open(&d, file).unwrap();
+        assert!(sign(&json!(mail), "Zoë").is_err());
+        d.lock(Why::Asked);
+        assert!(sign(&two["session"], "Zoë").is_err());
+    }
+
+    #[test]
+    fn work_on_a_pdf_stops_when_it_is_closed_asked_again_stopped_or_locked() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (d, file) = device(tmp.path());
+        let ways: [(&str, &dyn Fn(&Value)); 4] = [
+            ("stop", &|of| drop(handle(&d, &json!({ "do": "stop", "session": of["session"] })).unwrap())),
+            ("again", &|of| drop(working(&d, of, "signatures", |_, _| Ok(())).unwrap())),
+            ("close", &|of| drop(handle(&d, &json!({ "do": "close", "session": of["session"] })).unwrap())),
+            ("lock", &|_| d.lock(Why::Asked)),
+        ];
+        for (name, end) in ways {
+            let of = json!({ "session": open(&d, file.clone()).unwrap() });
+            let out = working(&d, &of, "signatures", |_, stop| {
+                assert!(!stop.stopped());
+                // other work, and other PDFs, go on
+                working(&d, &of, "sign", |_, _| Ok(())).unwrap();
+                assert!(!stop.stopped(), "{name}");
+                end(&of);
+                Ok(stop.stopped())
+            });
+            assert_eq!(out, Ok(true), "{name}");
+        }
     }
 
     #[test]
