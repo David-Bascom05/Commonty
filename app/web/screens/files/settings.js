@@ -31,7 +31,7 @@ export const filesSettings = {
     return el("div", { className: "files-page" },
       el("div", {}, el("c-button", { label: "Files", icon: "back", variant: "quiet", size: "small", onclick: () => go("files") })),
       el("h1", { text: "Files settings" }),
-      el("section", { className: "sect" }, el("h2", { text: "On this computer" }), el("div", { className: "card rows" }, row)));
+      el("c-sections", {}, el("section", { className: "sect" }, el("h2", { text: "On this computer" }), el("div", { className: "card rows" }, row))));
   },
   back() { go("files"); return true; },
 };

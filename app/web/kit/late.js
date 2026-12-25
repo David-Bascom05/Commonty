@@ -7,6 +7,7 @@ import "./check.js";
 import "./empty.js";
 import "./iconbutton.js";
 import "./search.js";
+import "./sections.js";
 import "./select.js";
 import "./slider.js";
 import "./tip.js";

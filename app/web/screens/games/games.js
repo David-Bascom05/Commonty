@@ -109,10 +109,8 @@ function settingsFields(g, values) {
   const seen = new Set();
   const first = ours.filter((s) => !seen.has(s.ours) && seen.add(s.ours));
   const more = g.settings.filter((s) => !first.includes(s));
-  return [
-    ...first.map((f) => field(f, values?.[f.var])),
-    more.length ? el("details", {}, el("summary", { text: "More settings" }), ...more.map((f) => field(f, values?.[f.var]))) : null,
-  ];
+  const grid = (list) => el("div", { className: "c-fields" }, ...list.map((f) => field(f, values?.[f.var])));
+  return [grid(first), more.length ? el("details", {}, el("summary", { text: "More settings" }), grid(more)) : null];
 }
 
 // the game opened over the library: a ribbon the width of the window, the

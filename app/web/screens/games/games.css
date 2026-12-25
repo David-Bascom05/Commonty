@@ -112,7 +112,6 @@
 .games-page .copy c-field { width: 330px; max-width: 100%; }
 .server-page c-tabs { margin-bottom: var(--s4); }
 .gsection { background: var(--paper); border-radius: var(--r-lg); box-shadow: var(--shadow-card); padding: 20px 24px; }
-.gsection .fields { max-width: 640px; }
 .games-page .plist { list-style: none; margin: 0; padding: 0; }
 .games-page .plist li { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--line-soft); }
 .games-page .plist li > span:first-child { flex: 1 1 9em; min-width: 0; overflow-wrap: anywhere; }

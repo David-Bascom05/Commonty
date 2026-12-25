@@ -466,3 +466,16 @@ c-chips input { flex: 1; min-width: 140px; height: 32px; border: 0; outline: 0; 
 @media (prefers-reduced-motion: reduce) { .c-spin { animation: none; border-right-color: currentColor; opacity: .6; } }
 .c-btn[aria-busy=true]:disabled { opacity: .8; }
 @media (max-width: 720px) { .c-veil { padding: var(--s3); align-items: end; } }
+
+/* a page of sections (kit/sections.js): floats, so each column runs down by
+   itself and a section that grows moves only what is under it */
+c-sections { display: flow-root; margin-bottom: calc(var(--sect-gap, var(--s6)) * -1); }
+c-sections > * { margin-bottom: var(--sect-gap, var(--s6)); }
+c-sections > :not(section) { display: block; clear: both; }
+c-sections > section { clear: both; }
+c-sections > .half { float: left; clear: left; width: calc(50% - 16px); }
+c-sections > .half.right { float: right; clear: right; }
+/* headings side by side on one line, where one of them has buttons */
+c-sections:has(> .half > .sect-head) > .half > h2:first-child { min-height: 38px; display: flex; align-items: center; }
+/* fields that fill a wide page side by side, each as wide as a field is */
+.c-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap: var(--s3) var(--s4); align-items: start; }

@@ -29,7 +29,7 @@ function toggle(label, on, change) {
 }
 
 export function moviesTab() {
-  const body = el("div", { className: "tab movies-tab" }, el("div", { className: "empty", text: "Loading…" }));
+  const body = el("c-sections", { className: "tab movies-tab" }, el("div", { className: "empty", text: "Loading…" }));
   ask({ do: "open" }).then((l) => {
     const p = { language: l.subtitles?.language ?? "", size: l.subtitles?.size || "medium", lookup: l.lookup !== false,
       autoRemove: Boolean(l.downloads?.autoRemove), ahead: l.downloads?.ahead || 2 };

@@ -310,7 +310,7 @@ function personPage(v, key) {
 
 // one organisation's page: from what was last read, then read again
 function orgTab(id, p) {
-  const box = el("div", { className: "tab org-tab" });
+  const box = el("c-sections", { className: "tab org-tab" });
   let shown = views.get(id);
   const draw = (v) => box.replaceChildren(...(p.person ? personPage(v, p.person) : orgPage(v)).filter(Boolean));
   if (shown) draw(shown);
@@ -329,7 +329,7 @@ function orgTab(id, p) {
 // it `p.person`
 export function orgsTab(p) {
   if (p.org) return orgTab(p.org, p);
-  const box = el("div", { className: "tab org-list" });
+  const box = el("c-sections", { className: "tab org-list" });
   const group = (title, l, kind) => section(title, rows(...l.map((o) => {
     const row = el("c-row", { icon: o.kind === "family" ? "team" : "all", title: o.title,
       badge: o.role ? roleLabel[o.role] : "Grants", badgeTone: roleTone[o.role] ?? "grey", action2: "Open" });

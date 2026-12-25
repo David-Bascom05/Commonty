@@ -66,7 +66,7 @@ function account() {
     row.onaction = () => go("password");
     ways.push(row);
   }
-  return el("div", { className: "tab" },
+  return el("c-sections", { className: "tab" },
     el("div", { className: "me-line" },
       el("span", { className: "avatar", text: a.username.slice(0, 1).toUpperCase() }),
       el("span", { className: "names" }, el("b", { text: a.username }), el("span", { text: `${a.username}@${status.mailDomain}` }))),
@@ -251,7 +251,7 @@ function admin() {
   };
   drawInvites();
   draw();
-  return el("div", { className: "tab" },
+  return el("c-sections", { className: "tab" },
     section("Invites", el("div", { className: "card" }, f, problem, open)),
     section("Members", members),
     fleetBoxes());
@@ -380,7 +380,7 @@ function hardware() {
   };
   draw();
   drawJoined();
-  return el("div", { className: "tab" }, section("Your boxes", boxes,
+  return el("c-sections", { className: "tab" }, section("Your boxes", boxes,
     el("c-button", { label: "Add a box", variant: "secondary", size: "small", dataset: { monty: "settings.add-box-button" }, onclick: () => go("addBox") })),
     section("In the fleet", joined));
 }
@@ -406,7 +406,7 @@ function storageTab() {
   const used = el("span", { className: "used" });
   const fill = el("div", { className: "fill" });
   const meter = el("div", { className: "meter", role: "meter", ariaLabel: "Storage used" }, fill);
-  const usage = el("section", { className: "card storage", hidden: true },
+  const usage = el("section", { className: "card storage wide", hidden: true },
     el("div", { className: "storage-head" }, el("h2", { text: "Used" }), used), meter);
   invoke("storage_usage").then((u) => {
     used.replaceChildren(size(u.used), el("span", { text: ` of ${size(u.limit)}` }));
@@ -476,7 +476,7 @@ function storageTab() {
     badge: "Kept here", badgeTone: "amber",
     meta: kept.count === 1 ? `Saved ${when(kept.oldest)}` : `The oldest saved ${when(kept.oldest)}`,
   }) : null;
-  return el("div", { className: "tab storage-tab" }, usage,
+  return el("c-sections", { className: "tab storage-tab" }, usage,
     section("On this device", rows(el("c-row", { icon: "file", title: "Keep recently viewed", end: keep }), uploads, unread, notOnBoxes, sharedRow, homes)));
 }
 
@@ -492,7 +492,7 @@ function device() {
   const words = (m) => (m % 60 ? `${m} minutes` : m === 60 ? "1 hour" : `${m / 60} hours`);
   const idle = el("c-select", { bare: true, size: "small", label: "Lock after", value: String(s.idleMinutes), onchange: () => setting("idleMinutes", Number(idle.value)),
     options: minutes.sort((a, b) => a - b).map((m) => ({ value: String(m), label: words(m) })) });
-  return el("div", { className: "tab" },
+  return el("c-sections", { className: "tab" },
     section("Running", rows(
       el("c-row", { icon: "power", title: "Start with the computer", end: toggle("Start with the computer", s.autostart, "autostart") }),
       el("c-row", { icon: "laptop", title: "Keep running in the background", end: toggle("Keep running in the background", s.background, "background") }))),
@@ -628,7 +628,7 @@ function developer() {
       toast(`Saved ${path}: commonty stick --claim ${path}`);
     } catch (e) { fail(e); }
   };
-  return el("div", { className: "tab developer" },
+  return el("c-sections", { className: "tab developer" },
     section("Developer settings", rows(el("c-row", { icon: "code", title: "Let programs on this computer use Commonty", end: toggle }))),
     services,
     section("Install sticks", rows(ticket)),

@@ -142,7 +142,7 @@ export function page(place, { title, names, mine, moveTo, issueForm }) {
   if (!place.team) { box.append(mine()); return box; }
   if (picked !== place.team || !root) {
     picked = place.team;
-    root = el("div", { className: "pj-settings" });
+    root = el("c-sections", { className: "pj-settings" });
     root.append(...body());
   }
   box.append(root);

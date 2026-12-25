@@ -285,8 +285,8 @@ c-tabs.pj-tabs { padding: 0 var(--s6); background: var(--paper); }
   .pj-project-row > :nth-child(n+3) { display: none; }
 }
 
-/* the app's own settings: one column, a team's or the person's */
-.pj-settings { max-width: 760px; padding: var(--s4) var(--s6) var(--s10); display: flex; flex-direction: column; gap: var(--s8); }
+/* the app's own settings: a team's or the person's */
+.pj-settings { margin: 0; padding: var(--s4) var(--s6) var(--s2); --sect-gap: var(--s8); }
 .pj-set { display: flex; flex-direction: column; gap: 2px; }
 .pj-set-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--s3); min-height: 40px; border-bottom: 1px solid var(--line-soft); font-size: 14px; }
 .pj-set-row input, .pj-set-row select { font: inherit; padding: 5px 8px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--paper); }

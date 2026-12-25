@@ -134,6 +134,7 @@ on GitHub's runners, and its `vm-required` job is a required check
 | `monty-ui`         | The screens' side: `data-monty` control marks and the state hook |
 | `monty-corner`     | Monty's button in Chromium: tucked, not a pixel of him; the strip brings him back |
 | `tips-window`      | A list in Chromium: a tooltip shows what is cut off, and a click where it lies reaches the row there |
+| `widths-window`    | Every app's settings in Chromium at five widths: they reach across the window, sections side by side where two fit |
 | `cargo-nix`        | `Cargo.nix` matches `Cargo.lock`              |
 | `proofs-current`   | The proofs were extracted from the Rust in this tree |
 | `storage-config`   | A box stores only when fleet, facts and secrets say so |

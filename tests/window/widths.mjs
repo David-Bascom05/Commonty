@@ -1,0 +1,142 @@
+// Every app's settings, Commonty's own and the other pages that were a narrow
+// strip, in a real window: what they hold reaches across the window at each
+// width, sections lie side by side where two fit, nothing lies over anything
+// else or runs out of it, and a section that grows under the pointer sends no
+// other to the other column (app/web/kit/sections.js).
+//   node widths.mjs <app/web> <chromium> [folder for pictures]
+// The app's own page with made-up answers; nothing is asked of any network.
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { browser, page, serve } from "./corner.mjs";
+
+const APP = `(() => {
+  const now = Math.floor(Date.now() / 1000);
+  const box = (k, more) => ({ key: k.repeat(16), lifecycle: "active", owner: "ann", seen: now - 60, ...more });
+  const team = { id: "t", name: "Eng", prefix: "ENG", rung: "owner", estimates: "points", cycleWeeks: 2, cycleStart: "2026-01-05", guestIssues: true, private: false, workload: true,
+    statuses: ["Triage", "Backlog", "To do", "In progress", "In review", "Done", "Cancelled"].map((name, i) => ({ id: "s" + i, name, kind: "backlog", wip: null })),
+    labels: ["Bug", "Feature", "Docs"].map((name) => ({ id: name, name, color: "" })), issueTemplates: [{ id: "i", name: "Fault", title: "Broken: " }], templates: [], fields: [{ id: "f", name: "Area", kind: "text", options: [] }],
+    roles: [{ name: "Member", rung: "write", limits: ["triage"] }, { name: "Guest", rung: "guest", limits: [] }], people: [], members: [], projects: [], cycles: [], calendar: { week: 31, holidays: ["2026-12-25"] } };
+  const org = { id: "o", title: "Bakery", kind: "work", role: "owner", owners: ["ann"], mine: [], can: { add: true, teams: true, configure: true, leave: true }, settings: { storage: "owners", leaving: "stay" },
+    people: [{ key: "1", username: "ann", me: true, role: "owner", teams: [] }, { key: "2", username: "bo", role: "member", teams: ["Ovens"], canChange: true, canRemove: true, roles: [], grants: [] }],
+    teams: [{ id: "1", name: "Ovens", people: [{ username: "bo" }], grants: [], canChange: true }] };
+  const answers = {
+    status: () => ({ setUp: true, unlocked: true, needsPin: false, keyStore: "the TPM", version: "1.0", username: "ann", mailDomain: "example.com", organisations: true,
+      signIn: ["recovery", "password", "securityKey", "nativePasskey"], developer: true, lockPreviews: true, homesShort: 0,
+      settings: { background: true, autostart: true, idleMinutes: 15, cacheMb: 200, crashReports: true, crashAlways: true, developer: true },
+      apps: ["mail", "files", "photos", "movies", "music", "pages", "git", "games", "computers", "projects", "passwords"], uploads: { waiting: 0, error: null }, notOnBoxes: [],
+      filesFolder: { path: "/home/ann/Commonty", mounted: true, problem: null },
+      account: { username: "ann", admin: true, vouched: true, deviceChangesLeft: 10, removals: [], ways: [{ key: "1", kind: "device", name: "Laptop", thisDevice: true }, { key: "2", kind: "passkey", name: "Phone" }, { key: "3", kind: "password", name: "password" }] } }),
+    agent: () => ({ on: true, left: [], services: ["Git", "Files", "Mail"].map((label) => ({ name: label.toLowerCase(), label, on: true, app: true })), programs: [{ key: "1", name: "kitty", path: "/usr/bin/kitty", services: ["Git"], last: now - 120, allowed: true }] }),
+    my_boxes: () => [{ id: "1", name: "Living room", up: true }, { id: "2", name: "Cellar", up: false }],
+    storage_usage: () => ({ used: 4e9, limit: 189e9 }),
+    control: (a) => ({ joined: [box("a1b2"), box("c3d4")], adminBoxes: { published: true, boxes: [box("a1b2")] } })[a.do],
+    admin: (a) => ({ members: [{ name: "ann", key: "1", owner: true, me: true }, { name: "bo", key: "2" }], invites: [{ key: "1", email: "bo@example.com", sent: now }] })[a.do],
+    monty: (a) => (a.do === "face" ? { tucked: true } : { on: true, notes: [{ id: 1, text: "Short answers" }] }),
+    network: () => ({ system: false, systemOffered: true, forwards: [{ local: 41001, name: "db.blog.internal", port: 5432, state: "up" }], networks: [{ label: "ann", kind: "member", me: "laptop.ann", v6: "fd7a::1", v4: "100.64.0.2", joined: "app", nodes: [{ name: "laptop", hosted: false }] }] }),
+    buckets: () => ({ keys: [{ id: "K", name: "Backups", bucket: "my-backups", ends: 1.9e9, last_used: null, actions: ["get"] }] }),
+    movies: (a) => (a.do === "downloads" ? { videos: [], bytes: 0 } : { downloads: { videos: {} }, subtitles: {} }),
+    music: (a) => (a.do === "prefs" ? { songs: 1204, trash: 0 } : { supported: true, on: false }),
+    pages: () => ({}), apps: () => ({ apps: {}, running: {} }),
+    org: (a) => (a.do === "read" ? org : a.do === "list" ? [{ id: "o", title: "Bakery", kind: "work", role: "owner" }, { id: "p", title: "Home", kind: "family", role: "owner" }] : []),
+    projects: (a) => ({ home: { me: "ann", unread: 0, mine: 0, favourites: [], teams: [{ id: "t", name: "Eng", prefix: "ENG", rung: "owner", triage: 0, views: [] }] }, team, gitFollow: { pushed: true, review: true, merged: false },
+      notifySettings: { kinds: ["assigned", "mentioned", "comments", "status"].map((kind) => ({ kind, reach: "inbox" })), muted: [], off: [], teams: [{ id: "t", name: "Eng", projects: [] }] } })[a.do] ?? {},
+    passwords: () => ({ on: true, open: true, setUp: true, supported: true, running: true, minutes: 60, icons: true, fingerprintAvailable: true, address: "https://127.0.0.1:1", waiting: [["1", "Desktop"]], signedIn: [["1", "Desktop", "Laptop"]], stores: [{ name: "Firefox", trust: { state: "trusted" } }] }),
+    git: (a) => ({ repo: { name: "blog", public: false, defaultBranch: "main", description: "" }, repos: [], secrets: [{ name: "TOKEN", branches: [], workflows: [] }], onFailure: { onFailure: "default" } })[a.do] ?? {},
+    photos: (a) => ({ session: { token: "t" }, backupView: { folders: [{ name: "Pictures", at: 0 }], running: false, last: now, lastSent: 3, failed: [], done: 0, total: 0 } })[a.do] ?? { ok: true },
+    games: (a) => ({ servers: { mine: [], invited: [] }, server: { id: "g", name: "midgard", game: "valheim", address: "midgard.ann.internal", port: 2456, state: { state: "stopped", label: "stopped", tone: "grey" }, can: { settings: true, startStop: true, delete: true }, settings: {}, autoStopMins: 30, backupMins: 60, needs: { memory_mib: 4096 }, chips: {} } })[a.do] ?? {},
+  };
+  window.__errors = [];
+  window.addEventListener("error", (e) => window.__errors.push(e.message));
+  window.__TAURI__ = { core: { convertFileSrc: () => "", invoke: (name, args) => Promise.resolve(structuredClone(answers[name]?.(args?.action ?? {}) ?? null)) } };
+})();`;
+
+const settings = (tab, more = {}) => ({ name: `Settings, ${tab}`, screen: "settings", params: { tab, ...more }, room: ".settings > .page", ready: ".settings .page > :nth-child(2)" });
+const PAGES = [
+  ...["account", "apps", "movies", "music", "pages", "admin", "storage", "hardware", "monty", "device", "network", "programs", "orgs", "developer"].map((t) => settings(t)),
+  { ...settings("orgs", { org: "o" }), name: "Settings, an organisation", ready: ".org-pair" },
+  { name: "Projects, for me", screen: "projects", params: { place: { kind: "settings" } }, room: ".pj-notify-cols", ready: ".pj-notify-cols" },
+  { name: "Projects, a team", screen: "projects", params: { place: { kind: "settings", team: "t" } }, room: ".pj-settings", ready: ".pj-settings .pj-wip" },
+  { name: "Passwords", screen: "passwordsSettings", params: {}, room: ".pw-set", ready: ".pw-set .pw-sec" },
+  { name: "Files", screen: "filesSettings", params: {}, room: ".files-page", ready: ".files-page c-row" },
+  { name: "Photos", screen: "photoSettings", params: {}, room: ".ph-main", ready: ".ph-cards" },
+  { name: "Git, a repository", screen: "git", params: { to: "/ann/blog/settings" }, room: ".settings-main", ready: ".settings-main .danger-zone" },
+  { name: "Git, a new issue", screen: "git", params: { to: "/ann/blog/issues/new" }, room: ".repo-main", ready: ".talk-form" },
+  { name: "Games, a server", screen: "gameServer", params: { id: "g", tab: "settings" }, room: ".games-page", ready: ".gsection .c-fields" },
+];
+const SIZES = [[1280, 800], [1440, 900], [1920, 1080], [2560, 1440], [390, 844]];
+
+// what is wrong with the page as it stands, in words. The room is what the
+// page has inside its padding, a menu beside it left out
+const WRONG = (room, wide) => `(() => {
+  const found = [], root = document.querySelector(${JSON.stringify(room)}), css = getComputedStyle(root), at = root.getBoundingClientRect();
+  const left = at.left + parseFloat(css.paddingLeft), right = at.left + root.clientLeft + root.clientWidth - parseFloat(css.paddingRight), room = right - left;
+  if (document.documentElement.scrollWidth > innerWidth) found.push("wider than the window");
+  const boxes = [...root.querySelectorAll("section, .card, form, .gsection, .rows")].filter((e) => e.checkVisibility() && e.offsetHeight);
+  const rects = boxes.map((e) => e.getBoundingClientRect());
+  if (!boxes.length) return [...found, "nothing on it"];
+  if (rects.some((r) => r.right > right + 1 || r.left < left - 1)) found.push("a part runs out of the page");
+  const from = Math.min(...rects.map((r) => r.left)), to = Math.max(...rects.map((r) => r.right));
+  if (from - left > room * 0.02 || right - to > room * 0.02) found.push("it takes " + Math.round((to - from) / room * 100) + " % of its room");
+  if (${wide} && room < innerWidth * 0.6) found.push("its room is " + Math.round(room) + " of " + innerWidth);
+  for (const s of root.querySelectorAll("c-sections")) {
+    const parts = [...s.children].filter((c) => c.offsetHeight), all = parts.map((c) => c.getBoundingClientRect());
+    all.forEach((a, i) => all.slice(i + 1).forEach((b) => {
+      if (Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1) found.push("two sections lie over each other");
+    }));
+    const beside = parts.filter((c) => c.localName === "section" && !c.classList.contains("wide"));
+    const next = beside.some((c) => beside.includes(c.nextElementSibling));
+    const columns = new Set(beside.map((c) => Math.round(c.getBoundingClientRect().left))).size;
+    if (next && s.clientWidth >= 992 && columns !== 2) found.push("its sections are in " + columns + " column");
+    if (s.clientWidth < 992 && columns > 1) found.push("two columns in " + s.clientWidth + " px");
+    if (columns === 1 && all.some((r, i) => i && r.top < all[i - 1].bottom - 1)) found.push("its sections are out of order");
+  }
+  return [...found, ...window.__errors.splice(0)];
+})()`;
+
+const [web, chromium, pictures] = process.argv.slice(2);
+if (pictures) await mkdir(pictures, { recursive: true });
+const failed = [];
+let looked = 0;
+const site = await serve(web), b = await browser(chromium);
+const open = async (p, { screen, params, ready }, what) => {
+  await p.run(`window.__went = import("./app.js").then((m) => m.go(${JSON.stringify(screen)}, ${JSON.stringify(params)}))`);
+  await p.until(`document.querySelector(${JSON.stringify(ready)})`, what);
+  // drawn, and what its answers made taller placed again
+  await p.rest();
+};
+await Promise.all(SIZES.map(async ([width, height]) => {
+  const p = await page(b, { width, height, still: true, script: APP });
+  await p.open(site.url);
+  await p.until("document.querySelector('.home-page .app')", "Home");
+  for (const at of PAGES) {
+    const what = `${at.name}, ${width}x${height}`;
+    try {
+      await open(p, at, what);
+      for (const w of await p.run(WRONG(at.room, width >= 1280))) failed.push(`${what}: ${w}`);
+    } catch (e) { failed.push(`${what}: ${e.message}`); }
+    looked++;
+    if (pictures) await writeFile(join(pictures, `${at.name.replace(/[^a-z]+/gi, "-")}-${width}.png`), await p.shot());
+  }
+  if (width === 1920) try {
+    // a section in use grows: each of the others stays in its column
+    await open(p, PAGES[0], "Settings, for a section that grows");
+    const columns = "[...document.querySelectorAll('c-sections > section')].map((c) => (c.getBoundingClientRect().left > 960 ? 'right' : 'left')).join()";
+    const before = await p.run(columns);
+    const { x, y } = await p.run("(({ x, y }) => ({ x: x + 4, y: y + 4 }))(document.querySelector('c-sections > section h2').getBoundingClientRect())");
+    await p.click(x, y);
+    await p.run("document.querySelector('c-sections > section').append(Object.assign(document.createElement('div'), { style: 'height: 900px' }))");
+    await p.rest();
+    const after = await p.run(columns);
+    if (after !== before) failed.push(`a section that grew moved others: ${before} to ${after}`);
+    // the same page in a window made narrow: one column, in order
+    await p.send("Emulation.setDeviceMetricsOverride", { width: 1000, height: 800, deviceScaleFactor: 1, mobile: false });
+    await p.rest();
+    for (const w of await p.run(WRONG(PAGES[0].room, false))) failed.push(`Settings made narrow: ${w}`);
+  } catch (e) { failed.push(`a section that grows: ${e.message}`); }
+  await p.close();
+}));
+await b.close();
+site.close();
+for (const f of failed) console.error(f);
+console.log(`${looked} pages looked at, ${failed.length} faults`);
+process.exit(failed.length ? 1 : 0);
