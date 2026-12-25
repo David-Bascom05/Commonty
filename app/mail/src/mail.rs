@@ -607,7 +607,7 @@ impl MailExt for Device {
                 crate::drafts::remove(self, &draft.id, &draft.stamp)?;
                 json!({ "ok": true })
             }
-            Mail::DraftLastOpen => crate::drafts::last_open(&self.dir),
+            Mail::DraftLastOpen => crate::drafts::last_open(&self.dir)?,
             Mail::DraftSave { .. } | Mail::DraftKeepOpen { .. } => return Err("kept above".into()),
             Mail::Attach { .. } | Mail::Save { .. } | Mail::OpenLink { .. } => {
                 return Err("this is asked through the app's own dialogs".into())

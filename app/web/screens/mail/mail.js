@@ -120,7 +120,7 @@ export const mail = {
 
 // a draft left open by a lock, a restart or another screen: back to it
 async function resume(mine) {
-  const at = await mailDo({ do: "draftLastOpen" }).catch(() => null); // then Mail opens on its list
+  const at = await mailDo({ do: "draftLastOpen" }).catch((e) => { toast(String(e), "error"); return null; });
   if (at?.id && screen === mine) go("compose", { draft: at.id, at });
 }
 
@@ -164,6 +164,8 @@ async function read() {
   // beside the list, never before it: a draft from another device may still
   // be on its way
   readDrafts(screen);
+  // never another folder's messages under this name
+  if (view.folder === "drafts") drawList();
   let l;
   try { l = await invoke("mail", { action: { do: "list", filter: asked } }); }
   catch (e) { if (now()) notRead(e, of); return; }
@@ -183,21 +185,40 @@ async function read() {
 // which list is looked at: Drafts asks for the inbox's beside its own
 const place = () => JSON.stringify([view.folder, filter(screen.query)]);
 
-// the list could not be read: the one that stands stays, if it is this one;
-// else what went wrong is said in its place. The drafts are read by themselves
+// what could not be read is said in its place
+function sayNotRead(e) {
+  rows(screen.items, [el("c-empty", { className: "nothing", failure: e, action: el("c-button", { label: "Try again", variant: "secondary", size: "small", onclick: load }) })], (x) => x);
+}
+
+// the list could not be read: the one that stands stays, if it is this one.
+// The drafts are read by themselves
 function notRead(e, of) {
   if (view.folder === "drafts") screen.shown = null;
   if (view.folder === "drafts" || screen.shown === of) { fail(e); return; }
   screen.shown = null;
   screen.entries = [];
-  rows(screen.items, [], () => el("span"));
-  screen.items.replaceChildren(el("c-empty", { className: "nothing", failure: e, action: el("c-button", { label: "Try again", variant: "secondary", size: "small", onclick: load }) }));
+  sayNotRead(e);
 }
 
 async function readDrafts(mine) {
-  const drafts = await mailDo({ do: "drafts" }).catch(() => []); // read again at the next change
+  let read;
+  try { read = await mailDo({ do: "drafts" }); }
+  catch (e) {
+    if (screen !== mine) return;
+    // the drafts that stand stay; else the Drafts list says what went wrong
+    if (!mine.draftsRead) mine.draftsFailed = e;
+    if (view.folder !== "drafts") return;
+    if (mine.draftsRead) fail(e); else drawList();
+    return;
+  }
   if (screen !== mine) return;
-  mine.drafts = Array.isArray(drafts) ? drafts : [];
+  mine.draftsRead = true;
+  mine.draftsFailed = null;
+  const all = Array.isArray(read) ? read : [];
+  mine.drafts = all.filter((d) => !d.problem);
+  mine.problems = all.flatMap((d) => d.problem ?? []);
+  // a damaged one is said by one look only: not left to the Drafts list
+  if (view.folder !== "drafts") mine.problems.forEach((p) => toast(p, "error"));
   drawFolders();
   if (view.folder === "drafts") drawList();
 }
@@ -248,10 +269,26 @@ function drawList() {
   });
 }
 
+// the open message's row marked, and no other
+function markOpen() {
+  for (const r of screen.items.querySelectorAll(".msg.on")) r.classList.remove("on");
+  if (screen.open) rowOf(screen.open)?.classList.add("on");
+}
+const rowOf = (id) => screen.items.querySelector(`.msg[data-id="${CSS.escape(id)}"]`);
+
 function drawDrafts() {
-  // (also ends the drawing of a longer list shown before)
-  rows(screen.items, screen.drafts, (d) => {
-    const row = el("button", { type: "button", className: "msg draft", onclick: () => go("compose", { draft: d.id }) }, // a row of the list, as a message is
+  if (screen.draftsFailed) { sayNotRead(screen.draftsFailed); return; }
+  // not answered yet: nothing is said of them
+  if (!screen.draftsRead) { rows(screen.items, [], (x) => x); return; }
+  const problems = (screen.problems ?? []).map((p) => el("c-notice", { tone: "warn", text: p }));
+  if (!screen.drafts.length && !problems.length) {
+    rows(screen.items, [el("c-empty", { className: "nothing", icon: "file", title: "No drafts" })], (e) => e);
+    return;
+  }
+  // (by `rows`, which stops a longer list still being drawn)
+  rows(screen.items, [...problems, ...screen.drafts], (d) => {
+    if (d instanceof Node) return d;
+    const row = el("button", { type: "button", className: "msg draft", onclick: () => go("compose", { draft: d.id }) }, // a list row, as a message's is
       el("span", { className: "top" }, el("span", { className: "who", text: d.to ? `To ${d.to}` : "To no one yet" }),
         el("span", { className: "time" }, d.files ? icon("clip", 14) : null, when(d.at))),
       el("span", { className: "subj", text: d.subject || "(no subject)", title: d.subject || "(no subject)" }),
@@ -260,17 +297,7 @@ function drawDrafts() {
     row.dataset.id = d.id;
     return row;
   });
-  if (!screen.drafts.length) {
-    screen.items.replaceChildren(el("c-empty", { className: "nothing", icon: "file", title: "No drafts" }));
-  }
 }
-
-// the open message's row marked, and no other
-function markOpen() {
-  for (const r of screen.items.querySelectorAll(".msg.on")) r.classList.remove("on");
-  if (screen.open) rowOf(screen.open)?.classList.add("on");
-}
-const rowOf = (id) => screen.items.querySelector(`.msg[data-id="${CSS.escape(id)}"]`);
 
 async function open(id) {
   screen.open = id;
@@ -511,6 +538,7 @@ export const compose = {
         stamp = r.stamp;
         mine.failed = false;
         unsaved(null);
+        if (r.warning) say(r.warning);
         await mailDo({ do: "draftKeepOpen", open: at });
       } catch (e) {
         mine.failed = true;
@@ -566,7 +594,8 @@ export const compose = {
       if (mine.closed) return;
       if (keeper.waiting) { again = true; return; }
       const was = [typed, stamp];
-      const d = await mailDo({ do: "draftOpen", id }).catch(() => undefined); // the text here stands, and the next change asks again
+      // (the text here stands, and the next change asks again)
+      const d = await mailDo({ do: "draftOpen", id }).catch((e) => { say(String(e)); return undefined; });
       if (d === undefined || mine.closed) return;
       if (keeper.waiting || typed !== was[0] || stamp !== was[1]) { await reload(); return; }
       if (d === null) {
@@ -658,6 +687,7 @@ export const compose = {
         drawOthers(d.others ?? []);
         // sent with no answer heard: the person decides, nothing is lost
         if (d.maybeSent) say("This may already have been sent: no answer was heard. Look in Sent before sending it again.");
+        if (d.problem) say(d.problem);
         const at = p.at?.id === id ? p.at : null;
         const field = { "compose-to": to, "compose-subject": subject }[at?.field] ?? body;
         field.focus();

@@ -12,7 +12,7 @@ const APP = `(() => {
     status: () => ({ setUp: true, unlocked: true, username: "ann", mailDomain: "example.com", apps: ["mail"], settings: {}, account: { username: "ann" } }),
     apps: () => ({ apps: {}, running: {} }), org: () => [],
     mail: (a) => ({ list: { entries: some(all), unread: full() ? 1234 : 0, addresses: some(["shopping.ab2c", "a-long-name-for-one-address.x7yz"]), protectionWarning: full() ? "3 messages could not be opened on this device" : null },
-      takeIn: { changed: false }, aliases: some([{ name: "shopping.ab2c", on: true }, { name: "a-long-name-for-one-address.x7yz", on: false }]),
+      takeIn: { changed: false }, drafts: some([{ id: "d1", to: "bob", subject: "Half a letter", at: now - 60, files: 1, versions: 2, maybeSent: true }, { problem: "a draft cannot be read now" }]), aliases: some([{ name: "shopping.ab2c", on: true }, { name: "a-long-name-for-one-address.x7yz", on: false }]),
       open: a.do === "open" && { entry: all.find((e) => e.id === a.id), html: null, links: ["https://example.com/a/long/way/to/somewhere?with=a&lot=of&words=in-it-that-never-end-and-never-break"], parts: [{ text: "Hello Ann, " }, { link: 0 }, { text: " and more.\\n\\nBob" }],
         attachments: a.id === "2" ? files : [], blocked: a.id === "2" ? 2 : 0, note: null, noReply: "Mail from outside cannot be answered" } })[a.do],
   };
@@ -26,6 +26,7 @@ const APP = `(() => {
 })();`;
 
 const why = "the disk does not answer";
+const PRESS = (name) => `[...document.querySelectorAll(".folder, .phone-tabs button")].find((b) => b.checkVisibility() && b.textContent.trim().startsWith("${name}")).click()`;
 await look({
   app: APP,
   views: [
@@ -33,13 +34,15 @@ await look({
     ["message", "mail", { open: "2" }],
     ["compose", "compose", { to: "bob", subject: "Re: About the boiler" }],
     ["addresses", "addresses", {}, "", { full: [["shopping.ab2c@example.com", true]], refused: [[why, true]] }],
+    ["drafts", "mail", {}, PRESS("Drafts"), { full: [["Half a letter", true], ["a draft cannot be read now", true]], empty: [["No drafts", true]], refused: [["No drafts", false], [why, true], ["Try again", true]], waiting: [["No drafts", false]] }],
   ],
   also: async (p, mode) => {
     // what must come is waited for, up to 10 s: a slow machine shows it later
     const items = () => p.run("document.querySelector('.items')?.innerText ?? ''"), found = [];
     const until = async (is) => { let said = await items(); for (let i = 0; i < 100 && !is(said); i++) { await p.run("new Promise((r) => setTimeout(r, 100))"); said = await items(); } return is(said) ? null : said; };
     const expect = async (is, words) => { const said = await until(is); if (said !== null) found.push(`${words}: ${JSON.stringify(said.slice(0, 60))}`); return said === null; };
-    const mail = () => p.run(`import("./app.js").then((m) => { m.go("mail"); })`);
+    const press = (name) => p.run(PRESS(name));
+    const mail = async () => { await p.run(`import("./app.js").then((m) => { m.go("mail"); })`); await press("Inbox"); };
     const list = (said) => said.includes("About the boiler");
     if (mode === "refused") {
       await mail();
@@ -56,13 +59,12 @@ await look({
       await p.until("window.__asked > 0", "the list read again").catch(() => found.push("a change does not read the list again"));
       await p.run("new Promise((r) => setTimeout(r, 200))");
       if (!list(await items())) found.push("the list that stood is gone");
-      const press = (name) => p.run(`[...document.querySelectorAll(".folder, .phone-tabs button")].find((b) => b.checkVisibility() && b.textContent.trim().startsWith("${name}")).click()`);
       // Drafts asks for the inbox's list beside its own: neither stands for the other
       await press("Drafts");
-      await expect((said) => said.includes("No drafts"), "Drafts shows");
+      await expect((d) => d.includes("Half a letter"), "Drafts, read before and refused now, shows");
       await p.run("new Promise((r) => setTimeout(r, 200))");
       await press("Inbox");
-      await expect((said) => said.includes(why) && !said.includes("No drafts"), "the inbox after Drafts, refused, shows");
+      await expect((said) => said.includes(why) && !said.includes("Half a letter"), "the inbox after Drafts, refused, shows");
       await press("Sent");
       await expect((said) => !list(said) && said.includes(why), "Sent, refused, shows");
     }

@@ -151,6 +151,13 @@ Threats, each with a test (`app/mail/src/drafts/tests.rs`,
 - the window names something outside the drafts: refused;
 - someone reads this device's disk: what is kept is sealed.
 
+A draft may be the only copy of what a person wrote, so what is kept of it
+(the save, the note of a send, which draft was open) is never taken for "not
+there" because it could not be read. No file is nothing. One that cannot be
+read now is said, nothing is written over it, and no attached file is removed
+while it might name one. One that does not open is set aside beside itself,
+never deleted, and said.
+
 ## Sending
 
 A draft's message has one id, made from the draft's own random id (which
