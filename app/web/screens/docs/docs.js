@@ -3,7 +3,9 @@
 import { el, link as anchor } from "../../kit/dom.js";
 import { markdown } from "../../kit/markdown.js";
 import { go } from "../../app.js";
-import { around, folders, resolve, search, slug, unpack } from "./guide.js";
+import { around, folders, resolve, slug, unpack } from "./guide.js";
+import { find as search, passages } from "./find.js";
+import "../../kit/search.js";
 import "../../kit/tree.js";
 
 let guides = null;
@@ -25,11 +27,21 @@ class Open extends Set {
 }
 let opened = null;
 
+// the download's file names, which the site fills from the release
+const NAMES = { appimage: "Commonty.AppImage", deb: "Commonty.deb", macArm: "the Apple silicon download" };
+
 function unpacked([order, bundle]) {
   if (!guides) {
     document.head.append(el("link", { rel: "stylesheet", href: "screens/docs/docs.css" }));
     const pages = unpack(bundle);
-    guides = { tree: folders(JSON.parse(order), pages), pages };
+    const tree = folders(JSON.parse(order), pages);
+    // where each is, as its result says it, and the names the site fills
+    for (const p of pages.values()) {
+      p.body = p.body.replace(/\{\{(\w+)_name\}\}/g, (_, k) => NAMES[k] ?? k);
+      p.place = around(tree, p.id).at(-1).replaceAll("/", " > ");
+      p.passages = passages(p.body);
+    }
+    guides = { tree, pages };
     opened = new Open();
   }
   return guides;
@@ -79,23 +91,49 @@ export function show(box, params, files) {
   const side = el("c-tree", { label: "Guides", items: tree, open: opened, pick: (e) => (e.kids ? side.toggle(e.path) : read(e.path)) });
   const heads = el("nav", { className: "doc-heads", ariaLabel: "On this page" });
   const article = el("article", { className: "doc-page" });
-  const query = el("c-field", { id: "docs-search", type: "search", label: "Search the guides" });
+  const query = el("c-search", { id: "docs-search", label: "Search the guides" });
 
   const open = (id, hash = "") => {
     if (trail.at(-1)?.id !== id || trail.at(-1)?.hash !== hash) trail.push({ id, hash });
     draw(trail.at(-1));
   };
-  const read = (id) => { box.classList.add("reading"); open(id); };
+  const read = (id, hash) => { box.classList.add("reading"); open(id, hash); };
+  // the guides found, the one the keyboard is at, and the search box saying so
+  let found = [], at = -1;
+  const pieces = (list) => list.map((p) => (p.hit ? el("mark", { text: p.text }) : p.text));
+  const stand = (n) => {
+    at = n;
+    const rows = [...list.querySelectorAll(".doc-found")];
+    rows.forEach((r, i) => { r.classList.toggle("at", i === at); r.ariaSelected = String(i === at); });
+    query.input.ariaActiveDescendantElement = rows[at] ?? null;
+    rows[at]?.scrollIntoView({ block: "nearest" });
+  };
+  const pick = (f) => read(f.page.id, slug(f.head));
   const listed = () => {
     if (query.value.trim()) {
-      const found = search(pages, query.value);
-      list.replaceChildren(...(found.length ? [el("div", { className: "card rows" }, ...found.map((f) =>
-        el("c-row", { icon: "file", title: f.title, meta: f.snippet, action: "Open", onaction: () => read(f.id) })))]
-        : [el("p", { className: "empty", text: "Nothing found" })]));
+      found = search(pages.values(), query.value);
+      list.replaceChildren(found.length ? el("div", { className: "doc-results", role: "listbox", ariaLabel: "Guides found" }, ...found.map((f, i) =>
+        anchor(`#${f.page.id}`, { className: "doc-found", role: "option", tabIndex: -1, dataset: { page: f.page.id }, ongo: () => { stand(i); pick(f); } },
+          el("span", { className: "title" }, ...pieces(f.title)),
+          el("span", { className: "place", text: f.page.place }),
+          el("span", { className: "text" }, ...pieces(f.text)))))
+        : el("p", { className: "empty", text: "Nothing found" }));
+      list.scrollTop = 0;
+      stand(-1);
+      shown();
     } else if (side.parentElement !== list) {
+      found = [];
       list.replaceChildren(side);
     }
   };
+  // the shown guide among those found
+  const shown = () => { for (const r of list.querySelectorAll(".doc-found")) r.classList.toggle("on", r.dataset.page === trail.at(-1)?.id); };
+  query.addEventListener("keydown", (e) => {
+    const to = { ArrowDown: at + 1, ArrowUp: at < 0 ? found.length - 1 : at - 1 }[e.key];
+    if (!found.length || e.isComposing) return;
+    if (to !== undefined) { e.preventDefault(); stand((to + found.length) % found.length); }
+    else if (e.key === "Enter") { e.preventDefault(); stand(Math.max(at, 0)); pick(found[at]); }
+  });
 
   const content = (id) => {
     const page = pages.get(id);
@@ -114,10 +152,7 @@ export function show(box, params, files) {
       } };
     };
     const image = (src, alt) => el("img", { src: `guide/${dir}/${src}`, alt, loading: "lazy" });
-    // the download's file names, which the site fills from the release
-    const names = { appimage: "Commonty.AppImage", deb: "Commonty.deb", macArm: "the Apple silicon download" };
-    const text = page.body.replace(/\{\{(\w+)_name\}\}/g, (_, k) => names[k] ?? k);
-    const md = el("div", { className: "md" }, markdown(text, { link, image }));
+    const md = el("div", { className: "md" }, markdown(page.body, { link, image }));
     for (const h of md.querySelectorAll("h2, h3")) h.id = `doc-${slug(h.textContent)}`;
     return [el("h1", { text: page.title }), md];
   };
@@ -130,7 +165,8 @@ export function show(box, params, files) {
     heads.replaceChildren(...parts.map((h) => anchor(`#${h.id}`, { className: h.localName, text: h.textContent, ongo: () => h.scrollIntoView() })));
     for (const p of around(tree, id)) if (!opened.has(p)) opened.add(p);
     side.current = id;
-    listed();
+    if (!list.firstChild) listed();
+    shown();
     side.querySelector(".leaf.on")?.scrollIntoView({ block: "nearest" });
   };
 
