@@ -3,7 +3,7 @@
 name: app
 # the merge queue checks the base in a run's name (.github/queue.py); a run
 # without one is a complete run, which a release needs
-run-name: ${{ inputs.base && format('{0} queue/base {1}', github.workflow, inputs.base) || github.workflow }}
+run-name: ${{ github.workflow && 'app by hand what the cache weighs without the static library' || inputs.base && format('{0} queue/base {1}', github.workflow, inputs.base) || github.workflow }}
 
 on:
   push:
@@ -202,50 +202,33 @@ jobs:
           job: linux-test
           save: true
           keep: ${{ needs.changes.outputs.mode == 'cache' }}
-      # The units' tests. The key store's, and getting back in, against a
-      # software TPM and a private keyring (keystore/test-session.sh); the
-      # inbox and mail tests run the mail Worker under node; Developer
-      # settings' tests (commonty-agent) refuse another user with sudo
-      - name: Tests, the units tested
-        if: env.MODE == 'test'
-        timeout-minutes: 90
-        shell: bash
-        env:
-          UNITS: ${{ needs.changes.outputs.linux }}
-          # the loopback servers' trust stores against NSS and a real Chrome,
-          # and their walls refusing another user (sudo -u nobody): required here
-          COMMONTY_TRUST_TEST: "1"
-          COMMONTY_OTHER_USER: "1"
-          # Passwords' contract test against the pinned Bitwarden command line: required here
-          COMMONTY_CLI_TEST: "1"
+      - name: What the cache weighs
+        working-directory: ${{ github.workspace }}
         run: |
-          export NODE COMMONTY_MAIL_WORKER="$GITHUB_WORKSPACE/workers/mail"
-          NODE=$(command -v node)
-          p=(); keystore=; device=
-          for u in $UNITS; do
-            case $u in
-              commonty-app-keystore) keystore=1 ;;
-              *) p+=(-p "$u"); [ "$u" = commonty-app-device ] && device=1 ;;
-            esac
+          cp .github/measure.py "$RUNNER_TEMP/measure.py"
+          python3 "$RUNNER_TEMP/measure.py" target
+          pack() { find target -type f -printf . | wc -c; du -sh target; /usr/bin/time -f "pack %es" sh -c 'tar -cf - ~/.cargo/registry/index ~/.cargo/registry/cache ~/.cargo/git/db target 2>/dev/null | zstd -q -T0 -3 -o "$RUNNER_TEMP/'$1'.zst" -f'; ls -l "$RUNNER_TEMP/$1.zst"; }
+          pack whole
+          python3 -B .github/actions/cargo-cache/cache.py prune target
+          python3 "$RUNNER_TEMP/measure.py" target
+          pack slim
+          mv target "$RUNNER_TEMP/old-target"
+          sync; echo 3 | sudo tee /proc/sys/vm/drop_caches >/dev/null
+          /usr/bin/time -f "unpack slim %es" sh -c 'zstd -dcq "$RUNNER_TEMP/slim.zst" | tar -xPf - -C "$GITHUB_WORKSPACE"'
+          python3 -B .github/actions/cargo-cache/cache.py restore target x x x
+          cd app
+          for f in app/web/screens/music/music.js app/music/src/lib.rs app/device/src/lib.rs core/mail/box/src/lib.rs; do
+            echo "== $f"; echo "// x" >> "$GITHUB_WORKSPACE/$f"
+            /usr/bin/time -f "app build %es" bash "$GITHUB_WORKSPACE/.github/app-build.sh" 2>&1 | grep -E 'Compiling|Finished|app build|error' || true
+            u=$(cd "$GITHUB_WORKSPACE" && d=$(dirname "$f"); while [ ! -f "$d/Cargo.toml" ]; do d=$(dirname "$d"); done; sed -n 's/^name = "\(.*\)"/\1/p' "$d/Cargo.toml" | head -1)
+            /usr/bin/time -f "tests of $u %es" cargo test --no-run -p "$u" 2>&1 | grep -E 'Compiling|Finished|tests of|error' || true
           done
-          # several test binaries at a time, not one after another
-          if [ ${#p[@]} -gt 0 ]; then python3 -B "$GITHUB_WORKSPACE/.github/test-run.py" "${p[@]}" -- --skip e2e_recovery; fi
-          if [ -n "$keystore" ]; then sh keystore/test-session.sh cargo test -p commonty-app-keystore; fi
-          # getting back in with the device keys in software TPMs of its own:
-          # the same packages as above, so the same features and nothing built
-          # again (-p commonty-app-device alone rebuilt 186 third-party crates);
-          # the filter matches no other library's tests
-          if [ -n "$device" ]; then sh keystore/test-session.sh cargo test "${p[@]}" --lib e2e_recovery; fi
-      # a fault at every step of a box's update (tests/updates/sim/sim.py)
-      - name: The updater, cut off at every step
-        if: needs.changes.outputs.mode == 'test' && contains(format(' {0} ', needs.changes.outputs.linux), ' commonty ')
-        run: sudo python3 -I ../tests/updates/sim/sim.py --agent ../target/debug/commonty-agent
 
   # the window, loaded and driven, its sections over up to three machines
   # (units.shards). It reads Linux's cache and writes none
   walk:
     needs: changes
-    if: needs.changes.outputs.walk != '[]'
+    if: false
     strategy:
       fail-fast: false
       matrix:
@@ -308,7 +291,7 @@ jobs:
   platforms:
     name: platforms (${{ matrix.os }})
     needs: changes
-    if: needs.changes.outputs.platforms != '[]'
+    if: false
     env:
       MODE: ${{ needs.changes.outputs.mode }}
       DENY: ${{ needs.changes.outputs.mode == 'cache' && '' || '-D warnings' }}
@@ -413,7 +396,7 @@ jobs:
   # dependencies' build scripts and macros, the registry) and saves none
   platforms-lint:
     needs: changes
-    if: needs.changes.outputs.lint != ''
+    if: false
     runs-on: windows-latest
     timeout-minutes: 90
     defaults:
@@ -451,7 +434,7 @@ jobs:
 
   android:
     needs: changes
-    if: needs.changes.outputs.android == 'true'
+    if: false
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     # line tables are enough for a test's backtrace; full debug info only made
