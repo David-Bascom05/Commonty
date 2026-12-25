@@ -120,9 +120,11 @@ fn many_changes_go_up_as_one() {
     b.sync(&[&place]).unwrap();
     assert_eq!(all(&b), all(&a));
     assert_eq!(b.text(&T, one, A).as_deref(), Some("again 49"));
-    // and as the store reads itself again
+    // and as the store reads itself again, with no checkpoint it never had
     drop(a);
-    assert_eq!(all(&open(&dir.path().join("a"), 11)), all(&b));
+    let a = open(&dir.path().join("a"), 11);
+    assert_eq!(all(&a), all(&b));
+    assert!(a.store().unwrap().replica.settled().is_none(), "joining made up a checkpoint");
 }
 
 /// What arrived without an answer is on the box: joining it to later changes

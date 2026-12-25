@@ -854,7 +854,11 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         if self.pages.sync().is_err() {
             self.broken = true;
         }
-        let mut journal = frame(E_BASE, &self.seal.seal_local(&write_base(&self.base)));
+        // none where nothing has settled: written, it would read as one that had
+        let mut journal = match self.base.id {
+            Some(_) => frame(E_BASE, &self.seal.seal_local(&write_base(&self.base))),
+            None => Vec::new(),
+        };
         let under = self.base.checkpoint.frontier.clone();
         self.held.retain(|(log, n), _| *n >= count(&under, log));
         for ((log, n), variants) in &self.held {
