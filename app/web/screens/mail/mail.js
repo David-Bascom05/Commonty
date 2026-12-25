@@ -468,6 +468,9 @@ export const compose = {
     const say = (text, tone = "warn") => { problem.tone = tone; problem.text = text; problem.hidden = false; };
     // the draft's files, and what of the draft this window has
     let files = [], stamp = null;
+    // how often the person changed it here, and whether to read it again once
+    // that is saved
+    let typed = 0, again = false;
 
     const text = () => ({ to: to.value, subject: subject.value, body: body.value, files });
     const blank = (t) => !t.to.trim() && !t.subject.trim() && !t.body.trim() && !t.files.length;
@@ -498,12 +501,13 @@ export const compose = {
         if (!mine.closed) keeper.changed();
       }
     };
-    const keeper = keeps(() => ({ draft: text(), at: place() }), write);
+    const idle = () => { if (again) { again = false; reload(); } };
+    const keeper = keeps(() => ({ draft: text(), at: place() }), write, { idle });
     // the screen goes: saved with no pause
     const atOnce = () => {
       return keeper.now();
     };
-    const changed = () => keeper.changed();
+    const changed = () => { typed++; keeper.changed(); };
     for (const f of [to, subject, body]) f.addEventListener("input", changed);
 
     const drawAttached = () => {
@@ -538,11 +542,16 @@ export const compose = {
       stamp = d.stamp;
       drawAttached();
     };
-    // the draft as it is now: what another device did with it
+    // the draft as it is now: what another device did with it. What is typed
+    // or saved here while it is read, which can take seconds, stands: the
+    // answer is of an older text then, and it is asked again after the save
     const reload = async () => {
-      if (keeper.waiting || mine.closed) return;
+      if (mine.closed) return;
+      if (keeper.waiting) { again = true; return; }
+      const was = [typed, stamp];
       const d = await mailDo({ do: "draftOpen", id }).catch(() => undefined); // the text here stands, and the next change asks again
-      if (d === undefined || keeper.waiting || mine.closed) return;
+      if (d === undefined || mine.closed) return;
+      if (keeper.waiting || typed !== was[0] || stamp !== was[1]) { await reload(); return; }
       if (d === null) {
         if (!stamp) return;
         toast("Sent or discarded on another device");
@@ -599,9 +608,11 @@ export const compose = {
     });
     const attach = btn("Attach", async () => {
       try {
+        const had = files.length;
         const all = await mailDo({ do: "attach", files });
         if (!Array.isArray(all)) return;
-        files = all;
+        // the new ones, beside those there are by now
+        files = [...files, ...all.slice(had)];
         drawAttached();
         changed();
         keeper.now();
@@ -622,10 +633,10 @@ export const compose = {
     if (p.draft) {
       settling.then(() => mailDo({ do: "draftOpen", id })).then(async (d) => {
         if (mine.closed || writing !== mine) return;
+        // typed before it was read: that is saved, and both are kept
+        if (typed) return;
         // sent or discarded since: nothing to come back to
         if (!d) { await done(); return; }
-        // typed before it was read: that is saved, and both are kept
-        if (keeper.waiting || stamp) return;
         show(d);
         drawOthers(d.others ?? []);
         // sent with no answer heard: the person decides, nothing is lost

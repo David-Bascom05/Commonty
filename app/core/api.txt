@@ -184,6 +184,7 @@ crate::commands: #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)] pub 
 crate::commands: #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)] pub struct Alias :: pub on: bool
 crate::commands: #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)] pub struct DraftFile
 crate::commands: #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)] pub struct DraftFile :: pub hash: String
+crate::commands: #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)] pub struct DraftFile :: pub id: String
 crate::commands: #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)] pub struct DraftFile :: pub mime: String
 crate::commands: #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)] pub struct DraftFile :: pub name: String
 crate::commands: #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)] pub struct DraftFile :: pub size: u64
