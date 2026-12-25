@@ -15,6 +15,7 @@ import * as inbox from "./inbox.js";
 import * as links from "./links.js";
 import * as filters from "./filters.js";
 import * as ex from "./extras.js";
+import * as initiatives from "./initiatives.js";
 import { act, addLine, backLink, drawIdle, field, note, seg } from "./parts.js";
 
 const ask = (action) => invoke("projects", { action });
@@ -116,7 +117,7 @@ async function refresh() {
   try {
     await loadHome();
     if (p.kind === "issue") issues.set(p.id, await ask({ do: "issue", id: p.id }));
-    else if (p.kind === "roadmap") roadmapAns = await ask({ do: "roadmap" });
+    else if (["roadmap", "initiatives"].includes(p.kind)) roadmapAns = await ask({ do: "roadmap" });
     else if (p.kind === "projects") await Promise.all((home?.teams ?? []).filter((t) => !p.team || t.id === p.team).map((t) => ask({ do: "team", team: t.id }).then((m) => metas.set(t.id, m))));
     else if (p.kind === "cycles") cycleAns.set(p.team, await ask({ do: "cycles", team: p.team }));
     if (p.kind === "project") projectAns.set(p.project, await ask({ do: "project", id: p.project }));
@@ -172,6 +173,8 @@ function draw() {
   else if (!home.teams.length) main.append(firstTeam());
   else if (place.kind === "issue") main.append(drawIssue());
   else if (place.kind === "roadmap") main.append(drawRoadmap());
+  else if (place.kind === "initiatives") main.append(initiatives.page(roadmapAns, { ...kit, teams: () => home.teams.map((t) => meta(t.id)).filter(Boolean), shortDate, progress, behind: behindPage, undo: () => undoLast(),
+    projectRow: (p) => projectRow(p, { kind: "initiatives" }) }));
   else if (place.kind === "projects") main.append(drawProjects());
   else if (place.kind === "project") main.append(drawProject());
   else if (place.kind === "cycles") main.append(drawCycles());
@@ -263,6 +266,7 @@ function drawNav() {
     navItem("Inbox", { kind: "inbox" }, { ic: "inbox", count: home?.unread }),
     navItem("My issues", { kind: "mine" }, { ic: "person", count: home?.mine }),
     navItem("Roadmap", { kind: "roadmap" }, { ic: "clock" }),
+    navItem("Initiatives", { kind: "initiatives" }, { ic: "globe" }),
   );
   if (home?.favourites.length) {
     nav.append(el("div", { className: "pj-team", text: "Favourites" }),
@@ -790,7 +794,7 @@ function behind(p = place) {
   return null;
 }
 
-const BACK_WORD = { settings: "Settings", roadmap: "Roadmap", projects: "Projects", cycles: "Cycles", inbox: "Inbox", mine: "My issues", gantt: "Gantt", time: "Time and money" };
+const BACK_WORD = { settings: "Settings", roadmap: "Roadmap", initiatives: "Initiatives", projects: "Projects", cycles: "Cycles", inbox: "Inbox", mine: "My issues", gantt: "Gantt", time: "Time and money" };
 
 function backTo() {
   const to = behind();
@@ -1430,6 +1434,15 @@ const HEALTH_WORD = { onTrack: "On track", atRisk: "At risk", offTrack: "Off tra
 
 const healthBadge = (h) => el("c-badge", { className: "pj-health", tone: HEALTH_TONE[h], text: HEALTH_WORD[h] });
 
+// a project as the lists of them show it; `from`: where Back leads
+function projectRow(p, from) {
+  return el("button", { type: "button", className: "pj-project-row", onclick: () => { if (p.id !== "new") moveTo({ kind: "project", team: p.team, project: p.id, from }); } },
+    el("span", { className: "name" }, icon(projectIcon(p), 16), el("span", { text: p.name })), el("c-badge", { className: "pj-state", tone: STATE_TONE[p.state] ?? "grey", text: STATE_WORD[p.state] }),
+    p.health ? healthBadge(p.health) : el("span"),
+    progress(p.done, p.issues), el("span", { className: "lead", text: p.lead ? personName(meta(p.team), p.lead) : "" }),
+    el("span", { className: "target", text: p.target ? shortDate(p.target) : "" }));
+}
+
 function drawProjects() {
   const m = meta(place.team);
   const box = el("div", { className: "pj-listwrap" }, el("div", { className: "pj-bar" }, el("h1", { className: "pj-title", text: `${m?.name ?? ""} · Projects` }),
@@ -1439,11 +1452,7 @@ function drawProjects() {
   const list = el("div", { className: "pj-projects" });
   for (const p of known) {
     const r = rows.find((x) => x.id === p.id) ?? { ...p, issues: 0, done: 0 };
-    list.append(el("button", { type: "button", className: "pj-project-row", onclick: () => { if (p.id !== "new") moveTo({ kind: "project", team: place.team, project: p.id }); } },
-      el("span", { className: "name" }, icon(projectIcon(p), 16), el("span", { text: p.name })), el("c-badge", { className: "pj-state", tone: STATE_TONE[p.state] ?? "grey", text: STATE_WORD[p.state] }),
-      r.health ? healthBadge(r.health) : el("span"),
-      progress(r.done, r.issues), el("span", { className: "lead", text: p.lead ? personName(m, p.lead) : "" }),
-      el("span", { className: "target", text: p.target ? shortDate(p.target) : "" })));
+    list.append(projectRow({ ...r, ...p, team: place.team }));
   }
   if (!known.length) list.append(el("div", { className: "pj-none", text: "No projects yet" }));
   if (!roadmapAns) ask({ do: "roadmap" }).then((a) => { roadmapAns = a; if (place.kind === "projects") draw(); }, fail);
@@ -1630,7 +1639,7 @@ function commandMenu() {
   const cmds = [
     ["New issue", () => createIssue()], ...(root.querySelector(".pj-filter") ? [["Filter", () => filterMenu(shape())]] : []), ["Undo", () => undoLast()], ["Do again", () => undoLast(true)], ["New team", () => newTeam()], ["New project", () => place.team && newProject()],
     ["Go to Inbox", () => moveTo({ kind: "inbox" })], ["Notification settings", () => moveTo({ kind: "notify" })], ["Settings", () => openSettings()],
-    ["Go to My issues", () => moveTo({ kind: "mine" })], ["Go to Roadmap", () => moveTo({ kind: "roadmap" })],
+    ["Go to My issues", () => moveTo({ kind: "mine" })], ["Go to Roadmap", () => moveTo({ kind: "roadmap" })], ["Go to Initiatives", () => moveTo({ kind: "initiatives" })],
     ...(home?.teams ?? []).flatMap((t) => [
       [`Go to ${t.name} triage`, () => moveTo({ kind: "list", team: t.id, scope: "triage" })],
       [`Go to ${t.name} issues`, () => moveTo({ kind: "list", team: t.id, scope: "" })],

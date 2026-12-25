@@ -359,6 +359,9 @@ links         Git links, page links, attachments (Integrations)
   Settings, chosen in New issue, where all they hold can still be changed.
   What a template leaves open stays as it was. A recurring issue is another
   thing: it makes issues by itself.
+- An initiative is a goal with the projects that lead to it, from any team,
+  one initiative a project. It belongs to the team it was made in, whose
+  people see it; its progress is its projects'.
 - Favourites are each person's own: issues, projects and views with their
   star on, listed in the sidebar by name. One deleted is left out while it is.
 - Issues are picked with X or the box beside each. A bar then holds what can

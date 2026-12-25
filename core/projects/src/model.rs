@@ -313,6 +313,7 @@ pub struct Project {
     pub target: Option<Date>,
     pub description: String,
     pub order: String,
+    pub initiative: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -376,6 +377,17 @@ pub struct View {
     /// what its rows leave out: "priority", "labels", "due", "assignee"
     #[serde(default)]
     pub hide: Vec<String>,
+}
+
+/// A goal and the projects that lead to it: a project of any team names it.
+/// Kept beside the views, in a field of its own
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Initiative {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub target: Option<Date>,
 }
 
 /// What a new issue can start from, saved by name for the team. Kept beside
