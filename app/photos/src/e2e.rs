@@ -155,6 +155,11 @@ fn photos_answer_only_unlocked_and_hidden_ones_ask_again() {
     assert!(!keep, "a hidden picture is no-store");
     let (_, _, keep) = pic("v/160x100", &secret).unwrap();
     assert!(!keep, "a hidden fitted picture is no-store");
+    // every name it keeps is one it declares (names.rs): Files shows none
+    laptop.with_client(|c| Ok(c.list().into_iter().filter(|l| l.path.starts_with("photos/")).for_each(|l| {
+        assert_eq!(commonty_app_core::names::keeper(&l.path), Some("photos"), "{}", l.path);
+    }))).unwrap();
+    assert!(laptop.personal_things().unwrap().is_empty());
     // a hidden photo zoomed into is let go as Hidden closes
     ask(serde_json::json!({ "do": "deep", "id": secret })).unwrap();
     assert!(pic("d/0/0-0", &secret).is_ok());

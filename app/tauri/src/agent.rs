@@ -6,7 +6,7 @@
 #[allow(unused_imports)]
 use crate::services::prelude::*;
 use crate::agent_kept;
-use commonty_app_device::device::Device;
+use commonty_app_device::device::{persons_file, persons_files, persons_place, Device};
 use commonty_agent::proto::{Grant, Request, Risk, Service};
 use commonty_agent::peer::Program;
 use commonty_agent::server::{Backend, Question, Reply, Server};
@@ -468,32 +468,20 @@ impl agent_kept::Keep for AppKeep<'_> {
     }
 }
 
-// what a program may name in Files: never the inbox's, the repositories',
-// Projects' or Music's own files
-fn listable(name: &str) -> bool {
-    !(name.starts_with("git/") || commonty_app_core::apps::hidden_from_files(name))
-}
-
 fn files(device: &Device, req: Request, input: Option<&Path>) -> Result<Reply, String> {
-    // the protocol took the name only in its clean form (proto.rs, `file_name`)
-    if let Request::FilesGet { name } | Request::FilesPut { name, .. } | Request::FilesDelete { name } = &req {
-        if !listable(name) {
-            return Err(format!("{name:?}: {}", commonty_agent::proto::IN_THE_APP));
-        }
-    }
     match req {
         Request::FilesList { prefix } => {
             let list = device.with_client(|c| {
-                Ok(c.list()
+                Ok(persons_files(c)
                     .into_iter()
-                    .filter(|l| listable(&l.path) && prefix.as_deref().is_none_or(|p| l.name.starts_with(p)))
+                    .filter(|l| prefix.as_deref().is_none_or(|p| l.name.starts_with(p)))
                     .map(|l| json!({ "name": l.name, "size": l.size, "time": l.time }))
                     .collect::<Vec<_>>())
             })?;
             Ok(Reply::Json(Value::Array(list)))
         }
         Request::FilesGet { name } => {
-            let bytes = device.with_client(|c| c.get(&name).map_err(|e| e.to_string()))?;
+            let bytes = device.with_client(|c| c.get(&persons_file(c, &name)?).map_err(|e| e.to_string()))?;
             let size = bytes.len();
             Ok(Reply::Then(json!({ "size": size }), vec![Box::new(std::io::Cursor::new(bytes)) as Box<dyn Read + Send>]))
         }
@@ -501,15 +489,15 @@ fn files(device: &Device, req: Request, input: Option<&Path>) -> Result<Reply, S
             let file = input.ok_or("no bytes came")?;
             device.with_client_mut(|c| {
                 let f = std::fs::File::open(file).map_err(|e| e.to_string())?;
-                c.put_reader(&name, f).map_err(|e| e.to_string())?;
+                c.put_reader(&persons_place(c, &name), f).map_err(|e| e.to_string())?;
                 c.save().map_err(|e| e.to_string())
             })?;
             Ok(Reply::Json(Value::Null))
         }
         Request::FilesDelete { name } => {
             device.with_client_mut(|c| {
-                c.resolve(&name).map_err(|_| format!("{name}: no such file"))?;
-                c.delete(&name).map_err(|e| e.to_string())?;
+                let at = persons_file(c, &name)?;
+                c.delete(&at).map_err(|e| e.to_string())?;
                 c.save().map_err(|e| e.to_string())
             })?;
             Ok(Reply::Json(Value::Null))
@@ -840,11 +828,18 @@ mod tests {
         for n in ["projects/you", team, "projects/you (conflict from desk)", "mail/index.json", "git/a/b", ".commonty/apps"] {
             // there, as the app left it
             d.with_client_mut(|c| c.put(n, b"the app's").map_err(|e| e.to_string())).unwrap();
-            for r in [get(n), put(n), delete(n)] {
+            let kept = || d.with_client(|c| c.get(n).map_err(|e| e.to_string())).unwrap();
+            for r in [get(n), delete(n)] {
                 let e = files(&d, r, Some(&bytes)).err().unwrap_or_else(|| panic!("{n} was given to a program"));
-                assert!(e.ends_with(commonty_agent::proto::IN_THE_APP), "{e}");
+                assert!(e.ends_with("no such file"), "{e}");
             }
-            assert_eq!(d.with_client(|c| c.get(n).map_err(|e| e.to_string())).unwrap(), b"the app's");
+            // a save under that name is the person's own file, beside the app's
+            files(&d, put(n), Some(&bytes)).unwrap();
+            assert_eq!(kept(), b"the app's");
+            let Ok(Reply::Then(said, _)) = files(&d, get(n), None) else { panic!("{n} was not kept") };
+            assert_eq!(said["size"], 6, "{n}: the person's six bytes, not the app's nine");
+            files(&d, delete(n), None).unwrap();
+            assert_eq!(kept(), b"the app's");
         }
         let plan = "projects/house/plan.pdf";
         files(&d, put(plan), Some(&bytes)).unwrap();
@@ -857,12 +852,13 @@ mod tests {
     // a program reaches a person's own music/ and projects/ folders, and never an app's files there
     #[test]
     fn programs_reach_a_persons_own_folders_and_no_apps_files() {
+        use commonty_app_core::apps::hidden_from_files;
         let id = "0123456789abcdef0123456789abcdef";
         for n in ["music/song.mp3", "music/t/notes.txt", "projects/house/plan.pdf", "photos/1"] {
-            assert!(listable(n), "{n}");
+            assert!(!hidden_from_files(n), "{n}");
         }
         for n in [format!("music/o/{id}"), format!("projects/teams/{id}/0123456789abcdef/0"), "projects/you".into(), "mail/index.json".into(), "git/a/b".into(), ".commonty/apps".into()] {
-            assert!(!listable(&n), "{n}");
+            assert!(hidden_from_files(&n), "{n}");
         }
     }
 
