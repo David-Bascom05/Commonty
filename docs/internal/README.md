@@ -131,6 +131,7 @@ on GitHub's runners, and its `vm-required` job is a required check
 | `photos-video`     | Photos' video player in Chromium, on phone-like samples |
 | `long-lists`       | Files' and Mail's long lists in Chromium: only the rows near the view laid out, all of them to find and focus |
 | `ai`               | AI: the runtime, routing, providers, chat, rules, allowance, the endpoint |
+| `app-states`       | An app's pages in Chromium, filled, empty, refused and not answered yet, at three sizes: nothing blank, cut off or over anything else |
 | `games`            | Game servers' rules, and the runner's unit tests |
 | `projects`         | Projects: merging, roles, guests' triage, numbers, timer rules, filters |
 | `games-guest`      | A game server's VM image evaluates            |
