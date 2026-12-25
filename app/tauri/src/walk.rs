@@ -1783,6 +1783,8 @@ fn desktop() -> Vec<Step> {
         s("GitHomeMembersLate", "", "=document.querySelectorAll('.git-home .member-row').length > 0"),
         s("GitHomeFast", "__w.world({ gitSlow: 0 })", ".git-home .repo-row"),
         s("GitNotifications", "__w.click('.git-row .place.bell')", "=document.querySelector('.notif-page h1')?.textContent === 'Notifications' && document.querySelector('.nrows .empty')?.textContent === 'Nothing yet'"),
+        s("GitAccountKeys", "__w.click('.git-row .place', 'Settings')", "=document.querySelector('.settings-side a[aria-current=page]')?.textContent === 'Keys' && document.querySelector('.settings-page.keys .key-form') !== null"),
+        s("GitAccountHeard", "__w.click('.settings-side a', 'Notifications')", "=[...document.querySelectorAll('.settings-page .setting')].some((r) => r.textContent.startsWith('garden') && r.querySelector('select:enabled')?.value === 'all')"),
         s("GitBackHome", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Git'), 300)", ".git-home .repo-row"),
         s("GitOpenAgain", "__w.click('.repo-row .rname', 'garden')", "=document.querySelector('c-repohead .repo')?.textContent === 'garden'"),
         s("GitSettingsAgain", "__w.click('c-repohead .tabs a', 'Settings'); setTimeout(() => __w.click('.settings-side a', 'Danger zone'), 300)", ".danger-zone"),
