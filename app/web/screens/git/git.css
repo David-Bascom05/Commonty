@@ -307,8 +307,10 @@ c-repohead .forked a { color: var(--link); }
 .git .setting .saved { color: var(--green); font-size: var(--t-sm); }
 .git .setting .saved.unsaved { color: var(--danger); }
 .git .setting .said:not(:empty) { width: 100%; }
-.git .setting .with { display: flex; gap: 8px; max-width: 100%; }
-.git .setting .with input { min-width: 0; flex-shrink: 1; }
+.git .setting .with { display: flex; gap: 8px; max-width: 100%; min-width: 0; }
+.git .setting .with c-field { flex: 0 1 320px; min-width: 0; }
+.git .setting .with input { width: 100%; min-width: 0; }
+.git .setting .with c-button { flex: none; }
 .git .setting input { width: 320px; max-width: 100%; }
 .git .set { padding: 22px 24px; display: flex; flex-direction: column; gap: 12px; }
 .git .set.inline { flex-direction: row; align-items: center; gap: 16px; }
