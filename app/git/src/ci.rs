@@ -266,7 +266,7 @@ impl Ci<'_> {
         let source = git_in(&local.bare(&spec.repo), &["show", &format!("{}:{}", spec.commit, spec.workflow)])?;
         let names = commonty_ci_workflow::secrets::referenced(&source, &spec.job_name)?;
         let git_ref = spec.context.github["ref"].as_str().unwrap_or_default();
-        let given = self.git_beside(|c| commonty_git::secrets::for_job(c, &spec.repo, &names, git_ref, &spec.workflow, spec.fork))?;
+        let given = self.git_beside(|c| commonty_git::secrets::for_job(c, &spec.repo, spec.environment.as_deref(), &names, git_ref, &spec.workflow, spec.fork))?;
         Ok(given.into_iter().map(|g| (g.name, g.value, g.reference)).collect())
     }
 
@@ -456,20 +456,20 @@ impl Ci<'_> {
         let name = p.spec.as_ref().and_then(|s| s.name.as_deref()).unwrap_or(&p.job_name);
         // the log is masked again here, before it is stored; an output that
         // holds a secret is not passed on (GitHub drops it too)
-        let held: Vec<String> = match &p.spec {
+        let held: Vec<(String, Vec<Zeroizing<String>>)> = match &p.spec {
             Some(spec) => {
                 let me = self.bound().filter(|b| !b.joining).map(|b| b.username).ok_or("not signed in")?;
                 let local = crate::local::local(self, &self.dir.join("git"), &me);
-                self.secrets_of(&local, spec)?.into_iter().map(|s| s.1.to_string()).collect()
+                self.secrets_of(&local, spec)?.into_iter().map(|s| (s.0, commonty_git::secrets::forms(&s.1))).collect()
             }
             None => vec![],
         };
         let mut masked = Vec::new();
-        commonty_git::ci::mask(&log[..], &mut masked, &held)?;
+        commonty_git::ci::mask(&log[..], &mut masked, &held.iter().flat_map(|(_, f)| f.iter().map(|f| f.to_string())).collect::<Vec<_>>())?;
         // a public repository's artifacts are public: ones that hold a
         // secret are not kept
-        let leaked = held.iter().any(|s| s.len() >= 4 && artifacts.windows(s.len()).any(|w| w == s.as_bytes()));
-        let kept_artifacts: &[u8] = if leaked {
+        let leaked = held.iter().find(|(_, forms)| commonty_git::secrets::holds(&artifacts, forms)).map(|(name, _)| name.clone());
+        let kept_artifacts: &[u8] = if leaked.is_some() {
             masked.extend_from_slice(b"\ncommonty: the job's artifacts and summaries held a secret and were not kept\n");
             &[]
         } else {
@@ -478,7 +478,13 @@ impl Ci<'_> {
         let passed = output.verdict == commonty_ci_client::Verdict::Verified;
         let mut refused = None;
         if let Some(spec) = p.spec.as_ref().filter(|_| passed) {
-            let (said, why) = self.deploy_site(spec, kept_artifacts);
+            let (said, why) = match leaked.filter(|_| spec.workflow == commonty_git::siteapp::FILE) {
+                Some(name) => {
+                    let why = format!("the build wrote the secret {name} into its files, which anyone could read");
+                    (format!("commonty: the site was not deployed: {why}\n"), Some(why))
+                }
+                None => self.deploy_site(spec, kept_artifacts),
+            };
             masked.extend_from_slice(said.as_bytes());
             refused = why;
         }
@@ -487,7 +493,7 @@ impl Ci<'_> {
             self.keep_check(&p.repo, &p.box_key, &get("check")?)?;
         }
         let mut outputs = commonty_git::runs::report_of(&artifacts).outputs;
-        outputs.retain(|_, v| !held.iter().any(|s| !s.is_empty() && v.contains(s.as_str())));
+        outputs.retain(|_, v| !held.iter().any(|(_, forms)| forms.iter().any(|f| v.contains(f.as_str()))));
         if let Some(spec) = &p.spec {
             self.keep_artifacts(spec, &artifacts)?;
         }

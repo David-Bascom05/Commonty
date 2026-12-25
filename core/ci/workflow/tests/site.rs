@@ -4,11 +4,11 @@
 
 use commonty_ci_workflow::event::{fires, Event, Repo};
 use commonty_ci_workflow::workflow::parse;
-use commonty_sites::build::workflow;
+use commonty_sites::build::{with_secrets, workflow};
 use commonty_sites::detect::detect;
 
 #[test]
-fn a_sites_workflow_runs_here_with_no_secret() {
+fn a_sites_workflow_runs_here_with_no_secret_until_it_is_given_one() {
     let package = r#"{"scripts":{"build":"astro build"},"dependencies":{"astro":"5"}}"#;
     let plans = [
         detect(&["package.json", "pnpm-lock.yaml"], |n| (n == "package.json").then(|| package.into())).unwrap(),
@@ -25,6 +25,11 @@ fn a_sites_workflow_runs_here_with_no_secret() {
         let Some(on) = w.trigger("push") else { panic!("no push\n{text}") };
         assert_eq!(on.branches.as_deref(), Some(&[branch.to_string()][..]));
         assert!(w.trigger("pull_request").is_some());
+        let text = with_secrets(&text, &["A_KEY".into()]).unwrap();
+        let w = parse(".commonty/workflows/site.yml", text.as_bytes()).unwrap_or_else(|e| panic!("{e}\n{text}"));
+        assert!(w.jobs[0].secrets && w.jobs[0].environment.is_some());
+        let read = commonty_ci_workflow::secrets::referenced(text.as_bytes(), "build").unwrap();
+        assert_eq!(read.into_iter().collect::<Vec<_>>(), ["A_KEY"]);
     }
     let plan = detect(&["index.html"], |_| None).unwrap();
     let repo = Repo { owner: "ann".into(), name: "blog".into(), default_branch: "main".into(), public: true };

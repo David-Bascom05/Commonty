@@ -24,8 +24,39 @@ fn text(s: &str) -> Result<String, String> {
 }
 
 /// A branch's name where the workflow takes a pattern: it matches itself only.
-fn exactly(branch: &str) -> String {
+pub fn exactly(branch: &str) -> String {
     branch.chars().flat_map(|c| "\\*?+[]!".contains(c).then_some('\\').into_iter().chain([c])).collect()
+}
+
+const SECRETS: &str = "    # The site's secrets, kept by its Site tab";
+const SECRETS_END: &str = "    # The end of the site's secrets";
+
+/// The workflow with its build given `names`, each from the environment the
+/// run is for: a pull request's from `preview`, a push's from `production`.
+/// Only the lines between two marks are written, so whatever else the member
+/// changed stays. None when there is no place for them.
+pub fn with_secrets(text: &str, names: &[String]) -> Option<String> {
+    let lines: Vec<&str> = text.lines().collect();
+    let at = |what: &str| {
+        let mut found = lines.iter().enumerate().filter(|(_, l)| l.trim_end() == what).map(|(n, _)| n);
+        found.next().filter(|_| found.next().is_none())
+    };
+    let (from, to) = match (at(SECRETS), at(SECRETS_END)) {
+        (Some(from), Some(end)) if from < end => (from, end + 1),
+        (None, None) if names.is_empty() => return Some(text.into()),
+        (None, None) => at("  build:").map(|n| (n + 1, n + 1))?,
+        _ => return None,
+    };
+    let mut out: Vec<String> = lines[..from].iter().map(|l| l.to_string()).collect();
+    if !names.is_empty() {
+        out.push(SECRETS.into());
+        out.push("    environment: ${{ github.event_name == 'pull_request' && 'preview' || 'production' }}".into());
+        out.push("    env:".into());
+        out.extend(names.iter().map(|n| format!("      {n}: ${{{{ secrets.{n} }}}}")));
+        out.push(SECRETS_END.into());
+    }
+    out.extend(lines[to..].iter().map(|l| l.to_string()));
+    Some(out.join("\n") + "\n")
 }
 
 /// `production` is the branch whose pushes go live.

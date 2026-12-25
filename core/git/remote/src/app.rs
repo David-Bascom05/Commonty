@@ -1417,14 +1417,14 @@ impl Local {
                 let (text, cut) = text?;
                 Ok(serde_json::json!({ "text": text, "cut": cut }))
             }
-            Action::Secrets { repo } => to_json(crate::secrets::list(c, &repo)?),
+            Action::Secrets { repo } => to_json(crate::secrets::list(c, &repo, None)?),
             Action::SecretSet { repo, name, value, branches, workflows } => {
                 let value = zeroize::Zeroizing::new(value);
-                crate::secrets::set(c, &repo, &name, &value, &branches, &workflows, repo::now())?;
+                crate::secrets::set(c, &repo, None, &name, &value, &branches, &workflows, repo::now())?;
                 Ok(Value::Null)
             }
             Action::SecretDelete { repo, name } => {
-                crate::secrets::delete(c, &repo, &name)?;
+                crate::secrets::delete(c, &repo, None, &name)?;
                 Ok(Value::Null)
             }
             Action::Site { repo, change } => crate::siteapp::run(c, self, &repo, change),

@@ -724,3 +724,20 @@ fn a_preview_answers_only_who_has_its_address_and_closes_when_the_app_locks() {
 fn a_preview_nobody_looks_at_closes() {
     closes(&previewed(std::time::Duration::from_millis(1), Arc::new(true.into())), "nobody");
 }
+
+#[test]
+fn a_sites_secrets_are_lines_of_their_own_in_what_the_member_wrote() {
+    use commonty_sites::build;
+    let plan = commonty_sites::detect::detect(&["index.html"], |_| None).unwrap();
+    let first = commonty_sites::build::workflow(&plan, "main").unwrap();
+    let names = |n: &[&str]| n.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+    let two = build::with_secrets(&first, &names(&["A_KEY", "B_KEY"])).unwrap();
+    assert!(two.contains("      A_KEY: ${{ secrets.A_KEY }}\n      B_KEY: ${{ secrets.B_KEY }}\n"), "{two}");
+    // what else is in the file stays, and none left gives it back as it was
+    let edited = two.replace("name: ", "# mine\nname: ");
+    let one = build::with_secrets(&edited, &names(&["B_KEY"])).unwrap();
+    assert!(one.contains("# mine") && !one.contains("A_KEY") && one.matches("environment:").count() == 1, "{one}");
+    assert_eq!(build::with_secrets(&two, &[]).unwrap(), first);
+    assert_eq!(build::with_secrets("jobs: {}\n", &names(&["A_KEY"])), None);
+    assert_eq!(build::with_secrets(&two.replace("    # The end of the site's secrets", ""), &names(&["A_KEY"])), None, "a mark gone");
+}

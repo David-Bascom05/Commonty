@@ -103,6 +103,23 @@ try {
   await page(to.site("david", "garden"));
   is($(".site-failed h2")?.textContent, "The last build was not deployed", "a build that passed and was refused");
 
+  now = { ...base, site: { ...site, secrets: [{ name: "FEED_KEY", production: true, preview: false }] } };
+  await page(to.site("david", "garden"));
+  const secrets = $(".site-secrets");
+  is(secrets.querySelector(".rrow").textContent.includes("FEED_KEYLive only"), true, "a secret says what it is for");
+  const [name2, value] = secrets.querySelectorAll("c-field");
+  name2.value = "MAP_KEY";
+  value.value = "a-long-value";
+  secrets.querySelectorAll("c-check input")[1].click();
+  await press(".site-secrets button", "Save secret");
+  is(asked.at(-1), "setSecret MAP_KEY a-long-value true true", "a secret is saved for both");
+  is(document.body.innerHTML.includes("a-long-value") || [...work.querySelectorAll("textarea")].some((t) => t.value), false, "and its value is nowhere after");
+  now = { ...base, site: { ...site, secrets: [{ name: "FEED_KEY", production: true, preview: false }] } };
+  await page(to.site("david", "garden"));
+  await press(".site-secrets button", "Delete");
+  await press(".c-popup-foot button", "Delete");
+  is(asked.at(-1), "dropSecret FEED_KEY", "a secret is deleted");
+
   now = failure("no box answered");
   await page(to.site("david", "garden"));
   is($("c-empty .said")?.firstChild.textContent, "no box answered", "a site that cannot be read");

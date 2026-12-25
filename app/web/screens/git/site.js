@@ -69,6 +69,29 @@ export function sitePage(p, host, main, show) {
       note("Anyone can read everything in the built folder, also when the repository is private. Hidden files such as .env are left out."));
   }
 
+  function secrets(all) {
+    const name = el("c-field", { label: "Name", placeholder: "API_KEY", mono: true });
+    const value = el("c-field", { label: "Value", lines: 2, mono: true });
+    const live = el("c-check", { label: "The live site's builds", checked: true });
+    const previews = el("c-check", { label: "Previews' builds" });
+    const said = el("div", { hidden: true });
+    const save = el("c-button", { type: "submit", size: "tiny", label: "Save secret" });
+    const form = el("form", { className: "site-form", onsubmit: async (e) => {
+      e.preventDefault();
+      said.hidden = true;
+      save.disabled = true;
+      try { draw(await host.data.changeSite(p.repo, { to: "setSecret", name: name.value.trim(), value: value.value, production: live.checked, preview: previews.checked })); host.toast("Saved. The next build gets it"); }
+      catch (err) { said.replaceChildren(el("c-notice", { failure: err })); said.hidden = false; save.disabled = false; }
+    } }, name, value, live, previews, el("div", { className: "buttons" }, save), said);
+    const row = (s) => el("div", { className: "rrow" }, el("div", { className: "what" }, el("span", { className: "head" }, el("b", { className: "mono", text: s.name })),
+      el("span", { className: "by" }, el("span", { text: s.production && s.preview ? "Live and previews" : s.production ? "Live only" : "Previews only" }))),
+    el("span", { className: "end" }, button("Delete", () => confirmPopup({ title: `Delete ${s.name}?`, text: "The next build runs without it. What is live stays.", yes: "Delete", onyes: () => change({ to: "dropSecret", name: s.name }, "Secret deleted") }))));
+    return el("section", { className: "card set ci-secrets site-secrets" }, el("h2", { text: "Secrets for the build" }),
+      note("For a key the build needs, such as one to fetch your posts. The build reads it as an environment variable. Its value cannot be read back, and is hidden in logs."),
+      note("Do not use it for a key your pages need: anyone can read a page. A build that writes a secret into its files is not deployed. The name stands in site.yml."),
+      all.length ? el("div", { className: "rrows" }, ...all.map(row)) : null, form);
+  }
+
   function theSite({ site, domain }) {
     const pushes = site.deployments.filter((d) => !d.pull);
     const previews = site.deployments.filter((d) => d.pull);
@@ -121,6 +144,7 @@ export function sitePage(p, host, main, show) {
         : [nothing("No deployments yet")])),
       previews.length ? el("div", { className: "tools" }, el("h1", { text: "Previews" })) : null,
       previews.length ? el("div", { className: "card rrows" }, ...previews.map((d) => row(d, open(d), link(show.pull(d.pull), { className: "gbtn", text: `Pull request ${d.pull}` })))) : null,
+      secrets(site.secrets ?? []),
       toggle("Anyone can open previews", "Each pull request of yours gets an address of its own until it is closed. Off, only you can open them, here in the app.", site.openPreviews, (open) => ({ to: "previews", open })),
       toggle("My hardware only", "Only your own boxes hold the site. When they are offline, so is the site.", site.mineOnly, (on) => ({ to: "mineOnly", on })),
       el("section", { className: "card set danger-zone" }, el("div", { className: "grow-row" }, el("h2", { text: "Take this site down" }),

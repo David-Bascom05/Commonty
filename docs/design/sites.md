@@ -17,8 +17,9 @@ yet). What a site is, where it runs and its addresses are decided in
    asked in the app first.
 2. **The build** is an ordinary CI workflow in the repository, `site.yml`
    (`build.rs`): same VM, firewall, queue and approval of strangers' pull
-   requests as any job ([ci.md](ci.md)). It has no secret and publishes
-   nothing: it leaves an artifact.
+   requests as any job ([ci.md](ci.md)). It publishes nothing: it leaves an
+   artifact. It has no secret until the member gives it one (Secrets for the
+   build).
 3. **Packing** (`pack.rs`), on the member's device, when a passed run's
    results are read: each file is checked, compressed ahead when that helps,
    and all of them are put in one object (`bundle.rs`). What the way in does
@@ -49,6 +50,33 @@ Rules that follow:
   it is not in the live record and no box is given it, since anyone could then
   fetch it: the app opens it on the member's device (Previews only for
   members).
+
+## Secrets for the build
+
+A build may need a key, such as one to fetch posts. The Site tab and
+`commonty site secret-set` keep it as CI's own secrets are kept: sealed on the
+device, in the member's private storage, never in the repository.
+
+- **One for each environment**: `production` for the builds that go live,
+  `preview` for pull requests' (`core/git/remote/src/secrets.rs`). A live value
+  is given only to a run of the site's branch and of `site.yml`, whatever a
+  pull request's own workflow says it is. A fork's pull request gets none.
+- **How the build gets it**: a commit adds the name, never the value, to
+  `site.yml` between two marked lines. A file changed so much that there is no
+  place for it is left alone and the member is told.
+- **Where it runs**: a job with secrets runs only on the owner's own hardware,
+  as any (ci.md).
+- **Never read back**: the app and the command list names only.
+- **In logs** a value is replaced by `***`, also in JSON, in an address, in
+  hex and in base64.
+- **In what the build leaves**, a value in one of those forms ends it: the site
+  is not deployed and the tab says which secret it was. So a value has at least
+  8 characters.
+
+What stays possible: a build that changes a value in another way first
+(compresses, splits or encrypts it) is not caught, and a workflow or package the
+member runs sees what it is given and can send it on. Files here are public, so a key a page
+needs in the browser is no secret.
 
 ## Previews only for members
 
@@ -296,7 +324,7 @@ same as a VM test; its first run on a machine with KVM is still to come.
 
 | Threat | Met by | Test (`core/sites/tests/contract.rs`) |
 | --- | --- | --- |
-| A repository's commands or names change the build job's rights | strings only, `${{ }}` refused, no secret in the job | `a_command_or_branch_cannot_become_another_part_of_the_workflow`; `core/ci/workflow/tests/site.rs` |
+| A repository's commands or names change the build job's rights | strings only, `${{ }}` refused, no secret in the job unless the member gave one | `a_command_or_branch_cannot_become_another_part_of_the_workflow`; `core/ci/workflow/tests/site.rs` |
 | A build leaves links, odd paths, or the repository's `.env` | files taken from the archive one by one, plain names, hidden ones left out | `only_plain_files_a_site_may_have_are_published` |
 | Someone else's record, an old one, or another site's | signed for one site and one kind of record, numbers only go up | `an_older_record_a_strangers_or_another_sites_is_never_served` |
 | A switch seen half done | the deployment is held before the record is taken | `a_switch_is_whole_and_a_rollback_needs_nothing_sent_again` |
@@ -307,6 +335,7 @@ same as a VM test; its first run on a machine with KVM is still to come.
 | A site's redirects used to send people elsewhere | targets are what the member wrote; a visitor's path cannot name a host | `a_redirect_leads_only_where_the_member_wrote` |
 | Phishing | reserved names (compute.md), an admin's signed list of suspended sites and files (Suspended) | `an_admin_suspends_a_site_and_a_box_that_starts_again_still_knows` (`core/sites/box/tests/homes.rs`) |
 | Someone else suspends a site, or an old list lifts a suspension | an admin's SSH signature, versions only go up, a list that does not open lifts nothing | `what_is_suspended_is_an_admins_word_and_never_goes_back_to_an_older_one` (`core/storage/net/src/public.rs`) |
+| A secret of the build in a page or a log | each value looked for in the forms it is commonly written in: masked in the log, a site with one is not deployed; the live value only for the live branch | `a_secret_is_known_however_it_is_commonly_written` (`core/git/remote/src/secrets.rs`), `a_site_is_set_up_from_what_the_repository_is_and_taken_down_again` (`core/git/testing/tests/site.rs`) |
 | Bytes altered in storage | each chunk against its hash before it is sent | `over_http_an_altered_file_is_cut_off_and_never_sent` |
 | A script on one site sets a cookie for the whole domain | **not met**: only the domain being on the Public Suffix List stops it | |
 | A hostile box or door serves something else | **not stopped, found by chance**: the member's devices check at random, take the box out of the site and say so (A box is not trusted) | `a_box_that_changes_a_site_is_named_and_taken_out` (`core/sites/box/tests/homes.rs`), `sites_in_storage` (`core/git/box/tests/releases.rs`) |

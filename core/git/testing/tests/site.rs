@@ -98,12 +98,62 @@ fn a_site_is_set_up_from_what_the_repository_is_and_taken_down_again() {
     assert_eq!(site("My_Blog", Some(json!({ "to": "mineOnly", "on": true }))).unwrap()["site"]["mineOnly"], true);
     assert!(site("My_Blog", Some(json!({ "to": "live", "id": "a".repeat(64), "hold": false }))).is_err());
 
+    secrets_of_a_site(&w);
     builds_and_their_logs(&w);
     assert_eq!(site("My_Blog", Some(json!({ "to": "remove" }))).unwrap()["site"], Value::Null);
     let mut c = open(&w.p("laptop")).unwrap();
+    assert!(!c.list().iter().any(|l| l.path.contains("ci-secrets")), "its secrets went with it");
     assert_eq!(sites::gone(&mut c, "My_Blog").as_deref(), Some("blog--ann"));
     // the address is free again
     assert_eq!(site("notes", set_up("blog")).unwrap()["site"]["label"], "blog--ann");
+}
+
+// a secret is given to the build by a commit of the site's own, for each
+// environment its own value, and goes with the site
+fn secrets_of_a_site(w: &World) {
+    let set = |name: &str, value: &str, production: bool| {
+        w.site("My_Blog", Some(json!({ "to": "setSecret", "name": name, "value": value, "production": production, "preview": !production })))
+    };
+    let live = "the-live-value-of-it";
+    let v = set("FEED_KEY", live, true).unwrap();
+    assert_eq!(v["site"]["secrets"], json!([{ "name": "FEED_KEY", "production": true, "preview": false }]));
+    let v = set("FEED_KEY", "the-previews-value", false).unwrap();
+    assert_eq!(v["site"]["secrets"], json!([{ "name": "FEED_KEY", "production": true, "preview": true }]));
+    set("MAP_KEY", "another-long-value", false).unwrap();
+    assert!(set("feed", "a-long-value", true).is_err() && set("SHORT", "abc", true).unwrap_err().contains("8 characters"));
+    assert!(!w.site("My_Blog", None).unwrap().to_string().contains(live));
+    let asked = w.agent.backend.asked.lock().unwrap().join("; ");
+    assert!(asked.contains("change a secret of the site of My_Blog") && !asked.contains(live), "{asked}");
+    let file = || {
+        w.git("a", &["pull", "-q", "origin", "main"]);
+        std::fs::read_to_string(w.p("a").join(commonty_git::siteapp::FILE)).unwrap()
+    };
+    let text = file();
+    assert!(text.contains("FEED_KEY: ${{ secrets.FEED_KEY }}") && text.contains("MAP_KEY:") && !text.contains(live), "{text}");
+
+    // what the job of each kind of run is given
+    let mut c = open(&w.p("laptop")).unwrap();
+    c.sync().unwrap();
+    let mut given = |environment: &str, git_ref: &str| {
+        let names = ["FEED_KEY".to_string(), "MAP_KEY".to_string()].into();
+        let given = commonty_git::secrets::for_job(&mut c, "My_Blog", Some(environment), &names, git_ref, commonty_git::siteapp::FILE, false).unwrap();
+        given.into_iter().map(|g| format!("{}={}", g.name, *g.value)).collect::<Vec<_>>()
+    };
+    assert_eq!(given("production", "refs/heads/main"), ["FEED_KEY=the-live-value-of-it"]);
+    assert_eq!(given("preview", "refs/pull/1/merge"), ["FEED_KEY=the-previews-value", "MAP_KEY=another-long-value"]);
+    assert_eq!(given("production", "refs/pull/1/merge"), [""; 0], "a pull request that says it is live");
+
+    // a file changed so that there is no place for one is left alone
+    let v = w.site("My_Blog", Some(json!({ "to": "dropSecret", "name": "MAP_KEY" }))).unwrap();
+    assert_eq!(v["site"]["secrets"].as_array().unwrap().len(), 1);
+    assert!(!file().contains("MAP_KEY"));
+    assert!(w.site("My_Blog", Some(json!({ "to": "dropSecret", "name": "MAP_KEY" }))).is_err());
+    let own = file().replace("  build:\n", "  mine:\n");
+    std::fs::write(w.p("a").join(commonty_git::siteapp::FILE), &own).unwrap();
+    w.git("a", &["commit", "-q", "-am", "mine"]);
+    w.git("a", &["push", "-q", "origin", "main"]);
+    assert!(set("NEW_KEY", "a-long-value", true).unwrap_err().contains("no place for a secret"));
+    assert_eq!(file(), own);
 }
 
 // each deployment has the log of the build it came from; the last build says

@@ -854,21 +854,24 @@ crate::secrets: #[derive(Clone, Debug, PartialEq, Eq, Serialize)] pub struct Nam
 crate::secrets: #[derive(Clone, Debug, PartialEq, Eq, Serialize)] pub struct Named :: pub name: String
 crate::secrets: #[derive(Clone, Debug, PartialEq, Eq, Serialize)] pub struct Named :: pub set: u64
 crate::secrets: #[derive(Clone, Debug, PartialEq, Eq, Serialize)] pub struct Named :: pub workflows: Vec<String>
+crate::secrets: pub const ENVIRONMENTS: [&str; 2]
 crate::secrets: pub const MOST: usize
 crate::secrets: pub fn choice(word: &str) -> Option<OnFailure>
-crate::secrets: pub fn delete(c: &mut dyn Storage, repo: &str, name: &str) -> Result<(), String>
-crate::secrets: pub fn for_job(c: &mut dyn Storage, repo: &str, names: &std::collections::BTreeSet<String>, git_ref: &str, workflow: &str, fork: bool) -> Result<Vec<Given>, String>
+crate::secrets: pub fn delete(c: &mut dyn Storage, repo: &str, environment: Option<&str>, name: &str) -> Result<(), String>
+crate::secrets: pub fn for_job(c: &mut dyn Storage, repo: &str, environment: Option<&str>, names: &std::collections::BTreeSet<String>, git_ref: &str, workflow: &str, fork: bool) -> Result<Vec<Given>, String>
+crate::secrets: pub fn forms(value: &str) -> Vec<Zeroizing<String>>
 crate::secrets: pub fn held(c: &mut dyn Storage, repo: &str) -> Result<Vec<Held>, String>
-crate::secrets: pub fn list(c: &mut dyn Storage, repo: &str) -> Result<Vec<Named>, String>
+crate::secrets: pub fn holds(bytes: &[u8], forms: &[Zeroizing<String>]) -> bool
+crate::secrets: pub fn list(c: &mut dyn Storage, repo: &str, environment: Option<&str>) -> Result<Vec<Named>, String>
 crate::secrets: pub fn on_failure(c: &mut dyn Storage, repo: &str) -> Option<OnFailure>
 crate::secrets: pub fn renamed(c: &mut dyn Storage, repo: &str, to: &str, held: Vec<Held>) -> Result<(), String>
-crate::secrets: pub fn set(c: &mut dyn Storage, repo: &str, name: &str, value: &str, branches: &[String], workflows: &[String], now: u64) -> Result<(), String>
+crate::secrets: pub fn set(c: &mut dyn Storage, repo: &str, environment: Option<&str>, name: &str, value: &str, branches: &[String], workflows: &[String], now: u64) -> Result<(), String>
 crate::secrets: pub fn set_on_failure(c: &mut dyn Storage, repo: &str, to: Option<OnFailure>) -> Result<(), String>
 crate::secrets: pub struct Given
 crate::secrets: pub struct Given :: pub name: String
 crate::secrets: pub struct Given :: pub reference: String
 crate::secrets: pub struct Given :: pub value: Zeroizing<String>
-crate::secrets: pub struct Held(Named, Zeroizing<String>)
+crate::secrets: pub struct Held(Named, Zeroizing<String>, Option<&'static str>)
 crate::serve: impl Drop for Scratch
 crate::serve: impl Read for Scratch
 crate::serve: pub fn handle(with: With, local: &Local, req: Request, input: Option<&Path>, confirm: &mut dyn FnMut(Risk) -> Result<bool, String>) -> Result<Reply, String>
@@ -895,15 +898,21 @@ crate::signed: pub trait Record: Serialize + DeserializeOwned + Clone :: fn seq(
 crate::signed: pub trait Record: Serialize + DeserializeOwned + Clone :: fn shape_ok(&self) -> bool
 crate::signed: pub type Moved = (Vec<(String, Vec<u8>)>, BTreeMap<String, u64>)
 crate::siteapp: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Change
+crate::siteapp: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Change :: DropSecret { name: String }
 crate::siteapp: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Change :: Forget { id: String }
 crate::siteapp: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Change :: LetBack
 crate::siteapp: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Change :: Live { id: String, hold: bool }
 crate::siteapp: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Change :: MineOnly { on: bool }
 crate::siteapp: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Change :: Previews { open: bool }
 crate::siteapp: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Change :: Remove
+crate::siteapp: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Change :: SetSecret { name: String, value: SecretValue, production: bool, preview: bool }
 crate::siteapp: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Change :: SetUp { name: String, install: String, build: String, output: String}
+crate::siteapp: #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct SecretValue(String)
 crate::siteapp: impl Change
 crate::siteapp: impl Change :: pub fn check(&self) -> Result<(), String>
+crate::siteapp: impl Drop for SecretValue
+crate::siteapp: impl Tip
+crate::siteapp: impl std::fmt::Debug for SecretValue
 crate::siteapp: pub const FILE: &str
 crate::siteapp: pub const REFUSED: &str
 crate::siteapp: pub fn check(c: &mut dyn Storage, local: &Local, repo: &str, pick: u64, doubted: &dyn Fn(&str) -> Vec<String>) -> Result<Option<sites::Wrong>, String>
