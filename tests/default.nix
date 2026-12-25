@@ -1040,6 +1040,18 @@ in
         cat log
         mv log $out
       '';
+  # the sidebar's tree in a real Chromium: keys, presses and drags, in Docs and
+  # in Git (tests/window/tree.mjs)
+  tree-window =
+    pkgs.runCommand "tree-window"
+      {
+        nativeBuildInputs = [ pkgs.nodejs ];
+      }
+      ''
+        HOME=$TMPDIR node ${./window}/tree.mjs ${../app/web} ${pkgs.chromium}/bin/chromium > log
+        cat log
+        mv log $out
+      '';
   # what Settings, Devices and the other W9 apps publish to Monty
   monty-w9 = pkgs.callPackage ../core/monty/w9/package.nix { runTests = true; };
   # the window's side of W9: where its places are, and the state Settings and Home share

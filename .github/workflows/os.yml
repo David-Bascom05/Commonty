@@ -125,6 +125,7 @@ jobs:
           .#checks.x86_64-linux.monty-corner
           .#checks.x86_64-linux.photos-window
           .#checks.x86_64-linux.tips-window
+          .#checks.x86_64-linux.tree-window
           .#checks.x86_64-linux.projects
           .#checks.x86_64-linux.monty-window
           .#checks.x86_64-linux.monty-w9-ui
