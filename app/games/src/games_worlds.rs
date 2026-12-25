@@ -675,6 +675,10 @@ const UPLOAD_FILES: usize = 100_000;
 /// `out`, the zip its box unpacks. `world` is the name the server plays,
 /// where its game goes by one. What is not the world is left behind
 pub fn repack<R: std::io::Read + std::io::Seek, W: Write + std::io::Seek>(kind: Uploads, world: &str, picked: R, out: W) -> Result<W, String> {
+    repack_within(UPLOAD_MOST, kind, world, picked, out)
+}
+
+fn repack_within<R: std::io::Read + std::io::Seek, W: Write + std::io::Seek>(most: u64, kind: Uploads, world: &str, picked: R, out: W) -> Result<W, String> {
     let odd = |e: zip::result::ZipError| format!("that zip does not read: {e}");
     let mut from = zip::ZipArchive::new(picked).map_err(odd)?;
     if from.len() > UPLOAD_FILES {
@@ -705,13 +709,13 @@ pub fn repack<R: std::io::Read + std::io::Seek, W: Write + std::io::Seek>(kind: 
     for (i, name) in put {
         to.start_file(name, opts).map_err(odd)?;
         let e = from.by_index(i).map_err(odd)?;
-        total += std::io::copy(&mut std::io::Read::take(e, UPLOAD_MOST - total + 1), &mut to).map_err(|e| format!("that zip does not read: {e}"))?;
-        if total > UPLOAD_MOST {
+        total += std::io::copy(&mut std::io::Read::take(e, most - total + 1), &mut to).map_err(|e| format!("that zip does not read: {e}"))?;
+        if total > most {
             return Err("that world is larger than 2 GB, the most a server takes".into());
         }
     }
     let mut out = to.finish().map_err(odd)?;
-    if out.seek(std::io::SeekFrom::End(0)).map_err(|e| e.to_string())? > UPLOAD_MOST {
+    if out.seek(std::io::SeekFrom::End(0)).map_err(|e| e.to_string())? > most {
         return Err("that world is larger than 2 GB, the most a server takes".into());
     }
     Ok(out)
@@ -914,11 +918,44 @@ mod tests {
         assert_eq!(to_take(&json!({ "backups": [{ "save": 7, "at": 400, "bytes": 3, "files": 2, "copy": true }] }), &index(&[(4, 200)])), Some((7, 400, 3)));
     }
 
+    // a small zip that unpacks past the most a server takes stops there
+    #[test]
+    fn a_zip_bomb_is_refused_as_it_unpacks() {
+        let mut z = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let packed = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+        z.start_file("level.dat", packed).unwrap();
+        z.write_all(&vec![0u8; 1 << 20]).unwrap();
+        let bomb = z.finish().unwrap().into_inner();
+        assert!(bomb.len() < 1 << 14, "{}", bomb.len());
+        let laid = |most| repack_within(most, Uploads::Java, "", std::io::Cursor::new(bomb.clone()), std::io::Cursor::new(Vec::new()));
+        assert!(laid((1 << 20) - 1).unwrap_err().contains("larger than"));
+        assert!(laid(1 << 20).is_ok());
+    }
+
+    // a box that stops answering while the world goes over: it is told why,
+    // and the server is never asked to roll to half a world
+    #[test]
+    fn a_box_gone_in_the_middle_is_never_rolled_to() {
+        let id = "00000000000000a1";
+        let store = Store { gone: true.into(), ..Store::default() };
+        let version = store.put(&world_path(id), b"a world");
+        let k = Known {
+            id: id.into(), name: "Ours".into(), game: "terraria".into(), owner: None, node: "n".into(),
+            carrier: Some([1; 32]), place: Place::Owner, thing: "terraria".into(), entry: None,
+        };
+        let e = Games::default().rolled(&store, &k, Ok((id.into(), version))).unwrap_err();
+        assert_eq!(e, "no answer from the box");
+        assert_eq!(*store.asked.lock().unwrap(), ["status", "backup-put"]);
+    }
+
     // storage with every version of every file, and one box with a backup
     #[derive(Default)]
     struct Store {
         files: std::sync::Mutex<BTreeMap<String, Vec<Vec<u8>>>>,
         dir: PathBuf,
+        /// the box stops answering once a world is on its way to it
+        gone: std::sync::atomic::AtomicBool,
+        asked: std::sync::Mutex<Vec<String>>,
     }
 
     impl Store {
@@ -938,6 +975,14 @@ mod tests {
             Err("no".into())
         }
         fn ask(&self, _: &[u8; 32], ask: &Value, _: Duration) -> Result<Value, String> {
+            if self.gone.load(std::sync::atomic::Ordering::SeqCst) {
+                let what = ask["box"]["do"].as_str().or(ask["req"]["do"].as_str()).unwrap_or_default();
+                self.asked.lock().unwrap().push(what.to_string());
+                return match what {
+                    "status" => Ok(json!({ "vm": true, "spec": true })),
+                    _ => Err("no answer from the box".into()),
+                };
+            }
             Ok(match ask["box"]["do"].as_str() {
                 Some("backups") => json!({ "backups": [{ "save": 9, "at": 900, "bytes": 3 }] }),
                 _ => json!({ "bytes_b64": "bmV3", "offset": 0, "total": 3, "end": true }),
@@ -996,8 +1041,10 @@ mod tests {
             let list = files.get(path).map(Vec::as_slice).unwrap_or_default();
             Ok(list.iter().enumerate().rev().map(|(i, b)| (format!("1:{}", i + 1), 10 * (i as u64 + 1), b.len() as u64)).collect())
         }
-        fn store_piece(&self, _: &str, _: &str, _: u64, _: usize) -> Result<(Vec<u8>, u64), String> {
-            Err("no".into())
+        fn store_piece(&self, path: &str, _: &str, _: u64, _: usize) -> Result<(Vec<u8>, u64), String> {
+            let b = self.files.lock().unwrap().get(path).and_then(|l| l.last().cloned()).ok_or("no")?;
+            let total = b.len() as u64;
+            Ok((b, total))
         }
         fn store_list(&self, prefix: &str) -> Vec<String> {
             self.files.lock().unwrap().keys().filter(|k| k.starts_with(prefix)).cloned().collect()
