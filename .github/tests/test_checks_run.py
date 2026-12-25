@@ -70,6 +70,8 @@ FILES = {
     ".github/storage/test_*.py": (".github/workflows/os.yml", "for d in tests release runner storage"),
     ".github/runner/test_*.py": (".github/workflows/os.yml", "for d in tests release runner storage"),
     "proofs/code/test_*.py": (".github/workflows/proofs.yml", "-p 'test_check_source.py'"),
+    # the listener's own: its check runs it on the library it builds
+    "core/listen/native/abi_test.py": ("core/listen/package.nix", "${./native/abi_test.py}"),
     # the window's Monty tests: the monty-ui and monty-w9-ui checks copy and run them
     "app/web/kit/monty.test.mjs": ("tests/default.nix", "${../app/web/kit/monty.test.mjs}"),
     "app/web/kit/within.test.mjs": ("tests/default.nix", "${../app/web/kit/within.test.mjs}"),
