@@ -9,7 +9,7 @@
 let
   rust = import ../rust.nix { inherit pkgs lib; };
   members =
-    lib.getAttrs [ "commonty-games-core" "commonty-games-mods" "commonty-games-runner" ]
+    lib.getAttrs [ "commonty-games-core" "commonty-games-box" "commonty-games-mods" "commonty-games-runner" ]
       (rust.workspace { }).workspaceMembers;
 in
 if runTests then

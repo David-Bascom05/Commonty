@@ -63,8 +63,8 @@ pub trait Service: Sync + Send {
     fn shared_changed(&self, _device: &Device, _ns: &Namespace) -> Option<Result<(), String>> {
         None
     }
-    /// Files of these services (by name) came from another device: what the
-    /// service keeps of its own beside the storage is read again, before the
+    /// Files of these services (by name) came from another device, or were
+    /// changed on this one by another app: what the service keeps of its own beside the storage is read again, before the
     /// window is told
     fn synced(&self, _device: &Device, _services: &std::collections::BTreeSet<&'static str>) {}
     /// A sync pass ended, or the member's own space changed (a feed signal):
@@ -90,20 +90,41 @@ pub struct BoxSeen {
     pub removed: bool,
 }
 
-static SERVICES: RwLock<Vec<(&'static str, &'static dyn Service)>> = RwLock::new(Vec::new());
+struct Registered {
+    name: &'static str,
+    service: &'static dyn Service,
+    // whose it is, to tell a second registration from another app's
+    of: std::any::TypeId,
+}
+static SERVICES: RwLock<Vec<Registered>> = RwLock::new(Vec::new());
 
-/// The service named `name`, once: a second registration of a name is
-/// ignored. The device calls services in the order they were registered
-pub fn register(name: &'static str, service: &'static dyn Service) {
+/// The service named `name`, once: registering it again changes nothing,
+/// and another app under its name is a mistake, which fails every test and
+/// is left out in a release. The device calls services in the order they
+/// were registered
+pub fn register<S: Service>(name: &'static str, service: &'static S) {
+    let of = std::any::TypeId::of::<S>();
     let mut all = SERVICES.write().unwrap_or_else(|e| e.into_inner());
-    if !all.iter().any(|(n, _)| *n == name) {
-        all.push((name, service));
+    match all.iter().find(|r| r.name == name) {
+        None => all.push(Registered { name, service, of }),
+        Some(r) if r.of == of => {}
+        Some(_) => {
+            drop(all);
+            eprintln!("two apps are named {name}: the second is left out");
+            #[cfg(debug_assertions)]
+            panic!("two apps are named {name}");
+        }
     }
+}
+
+// the name, if an app is registered under it
+pub(crate) fn registered(name: &str) -> Option<&'static str> {
+    SERVICES.read().unwrap_or_else(|e| e.into_inner()).iter().find(|r| r.name == name).map(|r| r.name)
 }
 
 /// Every registered service, in order (none held while they are called)
 pub fn services() -> Vec<(&'static str, &'static dyn Service)> {
-    SERVICES.read().unwrap_or_else(|e| e.into_inner()).clone()
+    SERVICES.read().unwrap_or_else(|e| e.into_inner()).iter().map(|r| (r.name, r.service)).collect()
 }
 
 /// The most the device waits for its services while a person waits for the
@@ -177,28 +198,35 @@ fn lanes() -> std::sync::MutexGuard<'static, Lanes> {
 }
 
 std::thread_local! {
-    static CLIENT_OUT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    // the devices whose client this thread has, each with the sitting it is of
+    static CLIENT_OUT: std::cell::RefCell<Vec<(usize, u64)>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 /// While it lives, this thread has the client: no service is waited for
 pub(crate) struct ClientOut(());
 
 impl ClientOut {
-    pub(crate) fn begin() -> ClientOut {
-        CLIENT_OUT.with(|c| c.set(c.get() + 1));
+    pub(crate) fn begin(device: usize, sitting: u64) -> ClientOut {
+        CLIENT_OUT.with(|c| c.borrow_mut().push((device, sitting)));
         ClientOut(())
     }
 }
 
 impl Drop for ClientOut {
     fn drop(&mut self) {
-        CLIENT_OUT.with(|c| c.set(c.get() - 1));
+        CLIENT_OUT.with(|c| c.borrow_mut().pop());
     }
+}
+
+/// Whether this thread has the client of this sitting: one of a sitting that
+/// ended comes back to nobody
+pub(crate) fn has_client(device: usize, sitting: u64) -> bool {
+    CLIENT_OUT.with(|c| c.borrow().contains(&(device, sitting)))
 }
 
 // `f` as this thread would run it, on another: the program it answers, and
 // whether it is background work to the relay
-fn as_here<T>(f: impl FnOnce() -> T) -> impl FnOnce() -> T {
+pub(crate) fn as_here<T>(f: impl FnOnce() -> T) -> impl FnOnce() -> T {
     use commonty_storage_net::relay_budget::{background, effective, Urgency};
     let behind = effective(Urgency::Urgent) == Urgency::Background;
     let f = commonty_agent::server::carry(f);
@@ -275,7 +303,7 @@ impl<T> Asked<T> {
         if self.busy.is_some_and(|b| b >= most) {
             return self.answer.try_recv().ok();
         }
-        if CLIENT_OUT.with(|c| c.get()) > 0 {
+        if CLIENT_OUT.with(|c| !c.borrow().is_empty()) {
             return None;
         }
         match self.answer.recv_timeout(end.saturating_duration_since(Instant::now())) {
@@ -580,6 +608,25 @@ pub fn synced(device: &Device, changed: &std::collections::BTreeSet<&'static str
     let changed = changed.clone();
     let what = format!("synced {changed:?}");
     tell_sitting(device, SYNC, &what, WAIT_BEHIND, move |s, d| s.synced(d, &changed));
+}
+
+/// The apps whose files changed, each with the app that changed them, if known
+pub(crate) type ChangedBy = std::collections::BTreeSet<(&'static str, Option<&'static str>)>;
+
+/// Files of these apps changed on this device: each app is told of what
+/// another changed, or nobody known, by the call a sync makes; never of what it
+/// changed itself
+pub(crate) fn changed_here(device: &Device, changed: &ChangedBy) {
+    let Some(sitting) = device.sitting() else { return };
+    let end = Instant::now() + WAIT_BEHIND;
+    for (name, s) in services() {
+        let others: std::collections::BTreeSet<_> = changed.iter().filter(|(_, by)| *by != Some(name)).map(|(of, _)| *of).collect();
+        if others.is_empty() {
+            continue;
+        }
+        let (what, d) = (format!("synced {others:?}"), device.clone());
+        ask(name, SYNC, &device.dir, what.clone(), &[&what], move || in_sitting(&d, sitting, name, s, || s.synced(&d, &others))).until(end, WAIT_BEHIND);
+    }
 }
 
 pub fn records_changed(device: &Device) {

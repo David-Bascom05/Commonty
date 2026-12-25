@@ -7,7 +7,7 @@
 let
   rust = import ../rust.nix { inherit pkgs lib; };
   members =
-    lib.getAttrs [ "commonty-accounts-core" "commonty-accounts-guests" "commonty-accounts-worker" "commonty-accounts" "commonty-accounts-keys" "commonty-accounts-mail-test" ]
+    lib.getAttrs [ "commonty-accounts-core" "commonty-accounts-limited" "commonty-accounts-guests" "commonty-accounts-order" "commonty-accounts-worker" "commonty-accounts" "commonty-accounts-keys" "commonty-accounts-mail-test" ]
       (rust.workspace { }).workspaceMembers;
 in
 if runTests then

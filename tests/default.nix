@@ -60,6 +60,7 @@ let
                 self;
           })
         ];
+        defaults.imports = [ ../os/base/system/kernel.nix ];
         # a test's VMs have no hardware for firmware or microcode, and no one
         # reads their manuals
         defaults.hardware.enableRedistributableFirmware = pkgs.lib.mkForce false;
@@ -278,6 +279,12 @@ in
     else
       pkgs.writeText "fleet-keys" (builtins.concatStringsSep "\n" releases);
 
+  # a box says when it runs on its battery (os/base/alerts)
+  power-report = pkgs.runCommand "power-report" { nativeBuildInputs = [ pkgs.jq ]; } ''
+    bash ${./alerts/power.sh} ${../os/base/alerts/report.sh}
+    touch $out
+  '';
+
   # what the box report says of the boxes storing with it: "ONE COPY ONLY"
   # only for a list that was read (commonty-storage-box peers checks each
   # entry), and a list that cannot be fetched as its own matter
@@ -296,6 +303,8 @@ in
     assert builtins.elem "amdgpu" box.boot.initrd.kernelModules;
     assert box.hardware.enableRedistributableFirmware;
     assert box.hardware.cpu.amd.updateMicrocode;
+    # evaluated whole: a box's own assertions too, such as its kernel's (kernel.nix)
+    assert box.system.build.toplevel.drvPath != "";
     pkgs.runCommand "early-boot" { } "touch $out";
 
   # every relative link in the docs and READMEs resolves
@@ -371,12 +380,44 @@ in
         mv log $out
       '';
 
+  # the kit's icons in the app's own engine at whole and fractional scales: no
+  # line beside one (tests/kit/icon-lines.sh)
+  icon-lines =
+    pkgs.runCommand "icon-lines"
+      {
+        nativeBuildInputs = [
+          pkgs.gobject-introspection
+          pkgs.sway-unwrapped
+          pkgs.grim
+          (pkgs.python3.withPackages (p: [
+            p.pygobject3
+            p.pillow
+          ]))
+        ];
+        buildInputs = [
+          pkgs.gtk3
+          pkgs.webkitgtk_4_1
+        ];
+        FONTCONFIG_FILE = pkgs.makeFontsConf { fontDirectories = [ pkgs.dejavu_fonts.minimal ]; };
+        # Mesa's EGL in software: there is no /run/opengl-driver in the build
+        __EGL_VENDOR_LIBRARY_FILENAMES = "${pkgs.mesa}/share/glvnd/egl_vendor.d/50_mesa.json";
+        LIBGL_DRIVERS_PATH = "${pkgs.mesa}/lib/dri";
+        # GTK's text scale is in these: without them every length is 0
+        XDG_DATA_DIRS = pkgs.lib.concatMapStringsSep ":" (p: "${p}/share/gsettings-schemas/${p.name}") [
+          pkgs.gsettings-desktop-schemas
+          pkgs.gtk3
+        ];
+      }
+      ''
+        bash ${./kit/icon-lines.sh} ${./kit} ${../app/web} | tee $out
+      '';
+
   # the scripts no build step already lints
   scripts = pkgs.runCommand "scripts" { nativeBuildInputs = [ pkgs.shellcheck ]; } ''
     cat ${../os/base/disks/unlock/lib.sh} ${../os/base/disks/unlock/boot.sh} > unlock-boot.sh
     shellcheck --shell=bash -e SC2154,SC2153 unlock-boot.sh
     shellcheck --shell=sh -e SC2012 ${../core/cli/src/install/probe.sh}
-    shellcheck --shell=bash ${./git/site-test.sh}
+    shellcheck --shell=bash ${./git/site-test.sh} ${./kit/icon-lines.sh}
     shellcheck --shell=sh ${../proofs/code/record-source.sh}
     shellcheck --shell=bash ${../core/accounts/worker/deploy.sh}
     shellcheck --shell=bash ${./no-addresses.sh}
@@ -503,6 +544,37 @@ in
       (builtins.head (builtins.filter (c: c.adapter == "SealedMail") placed.commonty.control.contracts)).mode
       == "Replicated";
     pkgs.writeText "mail-config" "ok";
+
+  # a box serves public buckets only once its facts name sites; it then reads
+  # nothing of its own store, and the tunnel runs only with its token
+  buckets-config =
+    let
+      service = {
+        usersOwner = "4444444444444444444444444444444444444444444444444444444444444444";
+        usersNamesKey = "5555555555555555555555555555555555555555555555555555555555555555";
+        usersUrl = "https://users.invalid";
+      };
+      key = "6666666666666666666666666666666666666666666666666666666666666666";
+      place.buckets = {
+        sites = [ { host = "files.example.invalid"; member = key; account = key; id = key; } ];
+        boxes = [ "net:${key}" ];
+      };
+      none = builtins.toFile "box.yaml" "sops:\n    age: []\n";
+      tunnel = builtins.toFile "box.yaml" "buckets-tunnel-token: ENC[AES256_GCM,data:x,type:str]\nsops:\n    age: []\n";
+      box = storageOf service place none;
+      reached = storageOf service place tunnel;
+      unit = box.systemd.services.commonty-buckets.serviceConfig;
+      settings = builtins.fromJSON box.environment.etc."commonty-buckets/box.json".source.text;
+    in
+    assert !(storageOf service { } none).commonty.buckets.enable;
+    assert box.commonty.buckets.enable;
+    assert settings.listen == "127.0.0.1:7495" && settings.tunnelled;
+    assert settings.fleet == service.usersOwner && settings.names_key == service.usersNamesKey;
+    assert (builtins.head settings.sites).host == "files.example.invalid" && (builtins.head settings.sites).cap == 0;
+    assert unit.DynamicUser && unit.StateDirectory == "commonty-buckets";
+    assert !(box.systemd.services ? commonty-buckets-tunnel);
+    assert reached.systemd.services ? commonty-buckets-tunnel;
+    pkgs.writeText "buckets-config" "ok";
 
   # the lean Windows image on every box that can run Windows VMs, never by
   # hand (os/services/ci/capability.nix): an x86 box with 16 GiB builds it,
@@ -664,7 +736,7 @@ in
         # Workers above run a synthetic day; the rates it reads from the source
         mkdir -p budget repo/core/control/worker/src repo/core/control/agent/src repo/core/storage/net/src \
           repo/core/accounts/worker/src repo/os/base/disks/unlock repo/os/base/alerts repo/os/services/mail \
-          repo/app/device/src repo/app/core/src repo/workers/storage repo/workers/alerts repo/workers/unlock \
+          repo/app/device/src repo/app/git/src repo/app/core/src repo/workers/storage repo/workers/alerts repo/workers/unlock \
           repo/fleet repo/docs/internal
         cp ${../workers/budget/budget.mjs} budget/budget.mjs
         cp ${../workers/budget/measure.mjs} budget/measure.mjs
@@ -682,7 +754,7 @@ in
         cp ${../os/base/alerts/default.nix} repo/os/base/alerts/default.nix
         cp ${../os/services/mail/default.nix} repo/os/services/mail/default.nix
         cp ${../app/device/src/online.rs} repo/app/device/src/online.rs
-        cp ${../app/device/src/control.rs} repo/app/device/src/control.rs
+        cp ${../app/git/src/ci.rs} repo/app/git/src/ci.rs
         cp ${../app/device/src/net.rs} repo/app/device/src/net.rs
         cp ${../app/core/src/sync.rs} repo/app/core/src/sync.rs
         cp ${../workers/storage/worker.js} repo/workers/storage/worker.js
@@ -742,6 +814,10 @@ in
   # the users Worker as Cloudflare runs it: the wasm builds
   accounts-worker = pkgs.callPackage ../core/accounts/worker.nix { };
 
+  # buckets: the S3 interface, and the AWS CLI, rclone and restic against it
+  # (docs/design/buckets.md)
+  buckets = pkgs.callPackage ../core/buckets/package.nix { runTests = true; };
+
   # mail: the rules' property tests, sealing and opening, the box's fetcher
   mail = pkgs.callPackage ../core/mail/package.nix { runTests = true; };
   # Photos' rules: fingerprints, kept originals, the timeline index (docs/design/photos.md)
@@ -749,6 +825,9 @@ in
   # Movies' rules: names, the library, TMDB's months, progress, who sees a
   # library and which boxes convert it (docs/design/movies.md)
   movies = pkgs.callPackage ../core/movies/package.nix { runTests = true; };
+  # Music's rules: the tag reader, albums and artists, rights in a shared
+  # library, history and playlist matching (docs/design/music.md)
+  music = pkgs.callPackage ../core/music/package.nix { runTests = true; };
   # Pages' rules without the merge engine: levels and permission boundaries,
   # the signed update header, gaps and snapshot checks, formulas and views
   # (docs/design/pages.md)
@@ -756,6 +835,10 @@ in
   # game servers' rules: the catalogue, the settings form, who may do what,
   # chipping in, auto-stop (docs/design/games.md)
   games = pkgs.callPackage ../core/games/package.nix { runTests = true; };
+  # Projects' core: the merge rule, role judging, guests' issues into
+  # triage, numbers from blocks, timer rules, the filter language
+  # (docs/design/projects.md, Threats and tests)
+  projects = pkgs.callPackage ../core/projects/package.nix { runTests = true; };
   # a game server's VM image evaluates: the runner, SteamCMD, Wine and the
   # runtimes eggs call (building it is the image's own job)
   games-guest = pkgs.writeText "games-guest" (
@@ -811,7 +894,8 @@ in
       }
       ''
         bash ${./android/walk.sh} ${android.check}/commonty.apk ${android.emulatorSdk} \
-          ${android.testDistributor}/distributor.apk ${../workers} ${./android/push.mjs} ${./android/feed-note.mjs} ${./android/signin.sh} > $out
+          ${android.testDistributor}/distributor.apk ${../workers} ${./android/push.mjs} ${./android/feed-note.mjs} ${./android/signin.sh} ${./android/after.sh} \
+          ${pkgs.callPackage ../core/accounts/package.nix { }}/bin/commonty-users-local > $out
       '';
   # clippy over the app's crates for the phone, as CI runs it for the others
   android-clippy = android.rustLib "arm64-v8a" { lint = true; };
@@ -854,8 +938,22 @@ in
       ''
         cp ${../app/web/monty/model.js} model.js
         cp ${../app/web/monty/model.test.mjs} model.test.mjs
-        HOME=$TMPDIR node --test model.test.mjs
+        cp ${../app/web/monty/place.js} place.js
+        cp ${../app/web/monty/place.test.mjs} place.test.mjs
+        HOME=$TMPDIR node --test model.test.mjs place.test.mjs
         touch $out
+      '';
+  # his corner in a real Chromium: tucked, not one pixel of him, and brought
+  # back by mouse, keyboard and touch (tests/window/corner.mjs)
+  monty-corner =
+    pkgs.runCommand "monty-corner"
+      {
+        nativeBuildInputs = [ pkgs.nodejs ];
+      }
+      ''
+        HOME=$TMPDIR node ${./window/corner.mjs} ${../app/web} ${pkgs.chromium}/bin/chromium > log
+        cat log
+        mv log $out
       '';
   # what Settings, Devices and the other W9 apps publish to Monty
   monty-w9 = pkgs.callPackage ../core/monty/w9/package.nix { runTests = true; };
@@ -874,15 +972,26 @@ in
         cp ${../app/web/screens/settings/about-text.test.mjs} screens/about-text.test.mjs
         cp ${../app/web/screens/photos/added.js} screens/added.js
         cp ${../app/web/screens/photos/added.test.mjs} screens/added.test.mjs
+        cp ${../app/web/screens/settings/box-meta.js} screens/box-meta.js
+        cp ${../app/web/screens/settings/box-meta.test.mjs} screens/box-meta.test.mjs
         cp ${../app/web/screens/pages/edits.js} screens/edits.js
         cp ${../app/web/screens/pages/edits.test.mjs} screens/edits.test.mjs
         cp ${../app/web/screens/pages/take.js} screens/take.js
         cp ${../app/web/screens/pages/take.test.mjs} screens/take.test.mjs
         cp ${../app/web/screens/pages/cell.js} screens/cell.js
         cp ${../app/web/screens/pages/cell.test.mjs} screens/cell.test.mjs
+        cp ${../app/web/screens/pages/kinds.js} screens/kinds.js
+        cp ${../app/web/screens/pages/kinds.test.mjs} screens/kinds.test.mjs
+        cp ${../app/web/screens/pages/emoji.js} screens/emoji.js
+        cp ${../app/web/screens/pages/iconsearch.js} screens/iconsearch.js
+        cp ${../app/web/screens/pages/icons.test.mjs} screens/icons.test.mjs
         cp ${../app/web/kit/within.js} screens/within.js
         cp ${../app/web/kit/within.test.mjs} screens/within.test.mjs
-        HOME=$TMPDIR node --test screens/monty-w9.test.mjs screens/about-text.test.mjs screens/added.test.mjs screens/edits.test.mjs screens/take.test.mjs screens/cell.test.mjs screens/within.test.mjs
+        cp ${../app/web/screens/photos/steps.js} screens/steps.js
+        cp ${../app/web/screens/photos/steps.test.mjs} screens/steps.test.mjs
+        cp ${../app/web/shared/photo/look.js} screens/look.js
+        cp ${../app/web/shared/photo/look.test.mjs} screens/look.test.mjs
+        HOME=$TMPDIR node --test screens/monty-w9.test.mjs screens/about-text.test.mjs screens/added.test.mjs screens/box-meta.test.mjs screens/edits.test.mjs screens/take.test.mjs screens/cell.test.mjs screens/kinds.test.mjs screens/icons.test.mjs screens/within.test.mjs screens/look.test.mjs screens/steps.test.mjs
         touch $out
       '';
   # Monty's docs knowledge: the help bundle, chunks, the on-device index, docs.search, its evaluation
@@ -976,7 +1085,7 @@ in
       shipped = [
         "commonty"
         "commonty-ci-executor"
-        "commonty-compute-box"
+        "commonty-compute-program"
         "commonty-control-agent"
         "commonty-git-box"
         "commonty-mail-box"
@@ -1127,18 +1236,20 @@ in
   ci-vm-ubuntu-full = vm "ci" "ci-vm-ubuntu-full" { helpers = [ ./ci/attempt.py ]; timeout = 2400; script = "ci-vm"; };
   # the runner images, built
   # the self-test guest (the ci-vm test's), as a box builds it
-  ci-image-nixos = pkgs.callPackage ../core/ci/image.nix { };
+  ci-image-nixos = pkgs.callPackage ../core/ci/image.nix { inherit inputs; };
   # the remote computers' NixOS image, as a box that hosts computers builds
   # it (os/services/compute/images.nix, from core/compute/images/pin.json)
-  compute-image-nixos = pkgs.callPackage ../core/compute/images { };
+  compute-image-nixos = pkgs.callPackage ../core/compute/images { inherit inputs; };
   # a game server's: the game guest on a computer's image
-  compute-image-games = pkgs.callPackage ../core/compute/images { os = "games"; };
+  compute-image-games = pkgs.callPackage ../core/compute/images { inherit inputs; os = "games"; };
   ci-image-commonty = pkgs.callPackage ../core/ci/image.nix {
+    inherit inputs;
     configuration = ../core/ci/images/commonty.nix;
     diskSize = 12288;
     name = "commonty-ci-commonty";
   };
   ci-image-ubuntu-slim = pkgs.callPackage ../core/ci/image.nix {
+    inherit inputs;
     configuration = ../core/ci/images/ubuntu.nix;
     diskSize = 20480;
     name = "commonty-ci-ubuntu-slim";
@@ -1165,6 +1276,7 @@ in
   # lean given: callPackage would otherwise fill it with pkgs.lean, a derivation
   ci-windows-full-record = (pkgs.callPackage ../core/ci/images/windows-full { lean = false; }).record;
   ci-image-android = pkgs.callPackage ../core/ci/image.nix {
+    inherit inputs;
     configuration = ../core/ci/images/android.nix;
     diskSize = 40960;
     name = "commonty-ci-android";

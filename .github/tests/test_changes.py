@@ -190,6 +190,11 @@ class Passed(Case):
         bases = {t["check"]: t["base"] for t in json.loads(self.plan("vm", since=["tests/prebuilt.sh"], **kw)["vm"])}
         self.assertEqual(bases["git-vm"], "")
 
+    def test_a_test_in_parts_passed_only_if_each_did(self):
+        for last, base in (("success", THEN), ("failure", "")):
+            kw = {"runs": [run(1)], "jobs": {1: {"vm (git-vm) (a)": "success", "vm (git-vm) (b)": last}}}
+            bases = {t["check"]: t["base"] for t in json.loads(self.plan("vm", since=["core/git/src/lib.rs"], **kw)["vm"])}
+            self.assertEqual(bases.get("git-vm"), base, last)
 
     def test_a_run_by_hand_passes_nothing(self):
         kw = {"runs": [run(1, title="vm by hand git-vm")], "jobs": {1: {"vm (git-vm)": "success"}}}

@@ -98,12 +98,13 @@ jobs:
       - name: Clippy
         if: "!matrix.protection"
         run: cargo clippy --locked --all-targets -p commonty-storage-core -p commonty-storage -p commonty-storage-net -p commonty-network -p commonty-transport -- -D warnings
-      # stock git over this storage; app.yml's linux job runs it as released
+      # Git's tests over this storage, stock git included; app.yml's linux job
+      # runs them as released
       - name: Git over this storage, protected
         if: matrix.protection
         run: |
           cargo build --locked -p commonty-git --bins --features commonty-storage/home-loss-protection
-          cargo test --locked -p commonty-git-testing --test e2e --features commonty-storage/home-loss-protection
+          cargo test --locked -p commonty-git -p commonty-git-testing --features commonty-storage/home-loss-protection
       # 1,000,000 accounted entries, and the protection's 1,000,000 pins where
       # it is on, peak heap and time bounded
       - name: Storage scale tests

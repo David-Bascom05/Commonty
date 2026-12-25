@@ -2,7 +2,7 @@
 //! again each time from its own seed. The sealed blob is useless off this
 //! TPM, and opening it takes the device PIN, whose wrong guesses the TPM
 //! counts and locks out (dictionary-attack protection)
-use crate::{check_name, read_if_there, write_private, Error, KeyStore, Result, Secret};
+use crate::{check_name, long, read_if_there, write_private, Error, KeyStore, Result, Secret};
 use std::path::PathBuf;
 use std::str::FromStr;
 use tss_esapi::attributes::ObjectAttributesBuilder;
@@ -170,24 +170,9 @@ impl TpmStore {
     fn path(&self, name: &str) -> PathBuf {
         self.dir.join(format!("{name}.tpm"))
     }
-}
 
-impl KeyStore for TpmStore {
-    fn id(&self) -> &'static str {
-        "tpm"
-    }
-
-    fn kind(&self) -> &'static str {
-        "the TPM"
-    }
-
-    fn needs_pin(&self) -> bool {
-        true
-    }
-
-    fn put(&self, name: &str, secret: &[u8], pin: Option<&str>) -> Result<()> {
-        check_name(name)?;
-        let auth = pin_auth(pin)?;
+    // at most long::MOST bytes, sealed by the TPM under the PIN
+    fn seal(&self, secret: &[u8], auth: Auth) -> Result<Vec<u8>> {
         let data = SensitiveData::try_from(secret.to_vec()).map_err(failed)?;
         let made = self.with_primary(|ctx, primary| {
             ctx.execute_with_nullauth_session(|c| {
@@ -196,16 +181,12 @@ impl KeyStore for TpmStore {
             .map_err(failed)
         })?;
         let public = made.out_public.marshall().map_err(failed)?;
-        write_private(&self.path(name), &frame(&public, made.out_private.value()))
+        Ok(frame(&public, made.out_private.value()))
     }
 
-    fn get(&self, name: &str, pin: Option<&str>) -> Result<Option<Secret>> {
-        check_name(name)?;
-        let Some(bytes) = read_if_there(&self.path(name))? else {
-            return Ok(None);
-        };
+    fn unseal(&self, name: &str, bytes: &[u8], pin: Option<&str>) -> Result<Secret> {
         let (public, private) =
-            unframe(&bytes).ok_or_else(|| Error::Failed(format!("{name}: not a TPM key file")))?;
+            unframe(bytes).ok_or_else(|| Error::Failed(format!("{name}: not a TPM key file")))?;
         let public = Public::unmarshall(public).map_err(failed)?;
         let private = Private::try_from(private.to_vec()).map_err(failed)?;
         let auth = pin_auth(pin)?;
@@ -224,11 +205,39 @@ impl KeyStore for TpmStore {
                 });
             let _ = ctx.flush_context(ObjectHandle::from(sealed));
             match opened {
-                Ok(data) => Ok(Some(Zeroizing::new(data.value().to_vec()))),
+                Ok(data) => Ok(Zeroizing::new(data.value().to_vec())),
                 Err(e) if is_auth_failure(&e) => Err(Error::Refused),
                 Err(e) => Err(failed(e)),
             }
         })
+    }
+}
+
+impl KeyStore for TpmStore {
+    fn id(&self) -> &'static str {
+        "tpm"
+    }
+
+    fn kind(&self) -> &'static str {
+        "the TPM"
+    }
+
+    fn needs_pin(&self) -> bool {
+        true
+    }
+
+    fn put(&self, name: &str, secret: &[u8], pin: Option<&str>) -> Result<()> {
+        check_name(name)?;
+        let auth = pin_auth(pin)?;
+        write_private(&self.path(name), &long::seal(name, secret, |s| self.seal(s, auth))?)
+    }
+
+    fn get(&self, name: &str, pin: Option<&str>) -> Result<Option<Secret>> {
+        check_name(name)?;
+        let Some(bytes) = read_if_there(&self.path(name))? else {
+            return Ok(None);
+        };
+        long::open(name, &bytes, |b| self.unseal(name, b, pin)).map(Some)
     }
 }
 
@@ -270,6 +279,12 @@ mod tests {
         let long = "a long passphrase that is well over thirty-two bytes";
         s.put("other", b"x", Some(long)).unwrap();
         assert_eq!(s.get("other", Some(long)).unwrap().unwrap().as_slice(), b"x");
+        // longer than the TPM seals: Passwords' keys are some 1,500 bytes
+        for n in [128, 129, 1500] {
+            s.put("passwords", &vec![9u8; n], Some("1234")).unwrap();
+            assert_eq!(s.get("passwords", Some("1234")).unwrap().unwrap().as_slice(), vec![9u8; n], "{n} bytes");
+        }
+        assert_eq!(s.get("passwords", Some("9999")).unwrap_err(), Error::Refused);
         let file = std::fs::read(dir.path().join("keys/device-key.tpm")).unwrap();
         assert!(!file.windows(32).any(|w| w == [7u8; 32]));
     }

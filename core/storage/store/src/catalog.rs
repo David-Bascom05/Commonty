@@ -2,12 +2,12 @@ use crate::codec::{Reader, Writer};
 use crate::stripe::Stripe;
 use crate::Error;
 use commonty_storage_core::history::Policy;
-use commonty_storage_core::index::{
-    compare_version, merge, sort_ids, sort_versions, Index, Version, VersionId,
-};
+use crate::pieces::{Files, Map};
+use commonty_storage_core::index::{sort_ids, Version, VersionId};
 use commonty_storage_core::order::Hash;
 use commonty_storage_core::ratio::Rule;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 // where a chunk's sealed bytes sit inside a bundle
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -74,6 +74,22 @@ pub struct Stray {
     pub place: u64,
 }
 
+fn put_strays(w: &mut Writer, strays: &[Stray]) {
+    w.u64(strays.len() as u64);
+    for x in strays {
+        w.raw(&x.bundle);
+        w.u32(x.k);
+        w.u32(x.m);
+        w.u32(x.piece);
+        w.u64(x.place);
+    }
+}
+
+fn get_strays(r: &mut Reader) -> Result<Vec<Stray>, Error> {
+    let n = r.count(52)?;
+    (0..n).map(|_| Ok(Stray { bundle: r.hash()?, k: r.u32()?, m: r.u32()?, piece: r.u32()?, place: r.u64()? })).collect()
+}
+
 // a folder setting and when it was made: the latest wins when devices merge
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Setting<T> {
@@ -90,10 +106,11 @@ pub struct Catalog {
     pub device: u64,
     pub device_name: String,
     pub seq: u64,
-    pub index: Index,
-    pub manifests: HashMap<Hash, Vec<ChunkRef>>,
-    pub chunks: HashMap<Hash, ChunkLoc>,
-    pub bundles: BTreeMap<Hash, BundleRec>,
+    // the long ones in pieces: a copy shares them (pieces.rs)
+    pub index: Files,
+    pub manifests: Map<Hash, Arc<[ChunkRef]>>,
+    pub chunks: Map<Hash, ChunkLoc>,
+    pub bundles: Map<Hash, BundleRec, Arc<BundleRec>>,
     pub ratios: Vec<Setting<(u64, u64)>>,
     pub keep: Vec<Setting<Policy>>,
     pub boxes: Vec<BoxRec>,
@@ -101,7 +118,7 @@ pub struct Catalog {
     // bundles marked for cleanup, and which devices have seen the mark
     pub condemned: BTreeMap<Hash, BTreeSet<u64>>,
     // bundles deleted for good, so an older copy of a catalog cannot bring them back
-    pub gone: BTreeSet<Hash>,
+    pub gone: Map<Hash, ()>,
     // when each place last answered
     pub seen: BTreeMap<u64, u64>,
     // chunks saves in progress use, and until when (see Client::pin)
@@ -119,20 +136,20 @@ pub struct Catalog {
     pub repair_rate: u64,
 }
 
-/// The client's catalog, shared with its read copies (`Client::read_copy`):
-/// a copy costs a pointer, and the catalog is copied only when the client
-/// first changes it while a read copy still holds the old one
+/// The client's catalog, shared with its read copies (`Client::read_copy`): a
+/// copy costs a pointer, and a change beside one copies the short lists and
+/// the pieces of the long ones it touches (pieces.rs)
 #[derive(Clone, Debug, Default)]
-pub struct Shared(std::sync::Arc<Catalog>);
+pub struct Shared(Arc<Catalog>);
 
 impl Shared {
     pub fn new(c: Catalog) -> Shared {
-        Shared(std::sync::Arc::new(c))
+        Shared(Arc::new(c))
     }
 
     /// Whether another holder (a read copy) shares this catalog now
     pub fn is_shared(&self) -> bool {
-        std::sync::Arc::strong_count(&self.0) > 1
+        Arc::strong_count(&self.0) > 1
     }
 }
 
@@ -151,7 +168,7 @@ impl std::ops::Deref for Shared {
 
 impl std::ops::DerefMut for Shared {
     fn deref_mut(&mut self) -> &mut Catalog {
-        std::sync::Arc::make_mut(&mut self.0)
+        Arc::make_mut(&mut self.0)
     }
 }
 
@@ -171,6 +188,36 @@ impl Catalog {
                 m: s.value.1,
             })
             .collect()
+    }
+
+    /// The notes of where uploads write, as the file beside the catalog has
+    /// them (client.rs, UPLOADS): of this catalog as it was last written whole
+    pub fn encode_notes(&self) -> Vec<u8> {
+        let mut w = Writer::default();
+        w.u64(self.snapshot);
+        put_strays(&mut w, &self.strays);
+        w.buf
+    }
+
+    /// Those notes taken in at opening, unless they are of another catalog than
+    /// this. A piece the catalog itself lists is no stray: its upload was done
+    pub fn take_notes(&mut self, bytes: &[u8]) {
+        let mut r = Reader::new(bytes);
+        let (Ok(of), Ok(mut strays)) = (r.u64(), get_strays(&mut r)) else { return };
+        if of != self.snapshot || !r.done() {
+            return;
+        }
+        strays.retain(|x| {
+            let stripes = self.bundles.get(&x.bundle).map(|b| [&b.stripe, &b.old]);
+            !stripes.into_iter().flatten().flatten().any(|st| (st.k, st.m) == (x.k, x.m) && st.holders.iter().any(|h| (h.piece, h.place) == (x.piece as u64, x.place)))
+        });
+        self.strays = strays;
+    }
+
+    /// The open bundles with anything in them take nothing more: what is
+    /// written next begins a new one. Whether there was one
+    pub fn close_open(&mut self) -> bool {
+        self.bundles.change(|b| b.state == BundleState::Open && b.len > 0, |b| b.state = BundleState::Sealed) > 0
     }
 
     pub fn next_id(&mut self) -> VersionId {
@@ -201,17 +248,15 @@ impl Catalog {
             put_version(&mut w, v);
         }
         w.u64(self.index.forgotten.len() as u64);
-        for id in &self.index.forgotten {
+        for id in self.index.forgotten.iter() {
             w.u64(id.device);
             w.u64(id.seq);
         }
-        let mut manifests: Vec<(&Hash, &Vec<ChunkRef>)> = self.manifests.iter().collect();
-        manifests.sort_by_key(|(h, _)| **h);
-        w.u64(manifests.len() as u64);
-        for (h, refs) in manifests {
+        w.u64(self.manifests.len() as u64);
+        for (h, refs) in &self.manifests {
             w.raw(h);
             w.u64(refs.len() as u64);
-            for r in refs {
+            for r in refs.iter() {
                 w.raw(&r.id);
                 w.u64(r.len);
             }
@@ -226,12 +271,11 @@ impl Catalog {
         for b in &bundles {
             put_bundle(&mut w, b);
         }
-        let mut chunks: Vec<(&Hash, &ChunkLoc)> = self
+        let chunks: Vec<(&Hash, &ChunkLoc)> = self
             .chunks
             .iter()
             .filter(|(_, l)| !shared || self.bundles.get(&l.bundle).is_some_and(|b| b.state == BundleState::Stored))
             .collect();
-        chunks.sort_by_key(|(h, _)| **h);
         w.u64(chunks.len() as u64);
         for (h, l) in chunks {
             w.raw(h);
@@ -270,7 +314,7 @@ impl Catalog {
             }
         }
         w.u64(self.gone.len() as u64);
-        for b in &self.gone {
+        for b in self.gone.keys() {
             w.raw(b);
         }
         w.u64(if quiet{0}else{self.seen.len() as u64});
@@ -294,15 +338,7 @@ impl Catalog {
         for d in &self.retired {
             w.u64(*d);
         }
-        let strays: &[Stray] = if shared { &[] } else { &self.strays };
-        w.u64(strays.len() as u64);
-        for x in strays {
-            w.raw(&x.bundle);
-            w.u32(x.k);
-            w.u32(x.m);
-            w.u32(x.piece);
-            w.u64(x.place);
-        }
+        put_strays(&mut w, if shared { &[] } else { &self.strays });
         w.u64(self.repair_rate);
         w
     }
@@ -322,9 +358,8 @@ impl Catalog {
             ..Catalog::default()
         };
         let n = r.count(8)?;
-        let mut versions = Vec::with_capacity(n);
         for _ in 0..n {
-            versions.push(get_version(&mut r)?);
+            c.index.versions.insert(get_version(&mut r)?);
         }
         let n = r.count(16)?;
         let mut forgotten = Vec::with_capacity(n);
@@ -334,19 +369,8 @@ impl Catalog {
                 seq: r.u64()?,
             });
         }
-        // canonical order is the core's; a file that breaks it is rebuilt, not trusted
-        c.index = Index {
-            versions: if commonty_storage_core::index::versions_canonical(&versions) {
-                versions
-            } else {
-                sort_versions(&versions)
-            },
-            forgotten: if commonty_storage_core::index::ids_canonical(&forgotten) {
-                forgotten
-            } else {
-                sort_ids(&forgotten)
-            },
-        };
+        // canonical order is the core's; a file that breaks it is put in order, not trusted
+        c.index.forgotten = Arc::new(if commonty_storage_core::index::ids_canonical(&forgotten) { forgotten } else { sort_ids(&forgotten) });
         let n = r.count(40)?;
         for _ in 0..n {
             let h = r.hash()?;
@@ -358,7 +382,7 @@ impl Catalog {
                     len: r.u64()?,
                 });
             }
-            c.manifests.insert(h, refs);
+            c.manifests.insert(h, refs.into());
         }
         let n = r.count(40)?;
         for _ in 0..n {
@@ -419,7 +443,7 @@ impl Catalog {
         }
         let n = r.count(32)?;
         for _ in 0..n {
-            c.gone.insert(r.hash()?);
+            c.gone.insert(r.hash()?, ());
         }
         let n = r.count(16)?;
         for _ in 0..n {
@@ -443,16 +467,7 @@ impl Catalog {
         for _ in 0..n {
             c.retired.insert(r.u64()?);
         }
-        let n = r.count(52)?;
-        for _ in 0..n {
-            c.strays.push(Stray {
-                bundle: r.hash()?,
-                k: r.u32()?,
-                m: r.u32()?,
-                piece: r.u32()?,
-                place: r.u64()?,
-            });
-        }
+        c.strays = get_strays(&mut r)?;
         c.repair_rate = r.u64()?;
         if !r.done() {
             return Err(Error::Corrupt("trailing bytes"));
@@ -463,17 +478,19 @@ impl Catalog {
     // Takes in what another device published. The index merges by the core's
     // rules; the rest is content-addressed or last-writer-wins per setting.
     pub fn absorb(&mut self, other: &Catalog) {
-        self.index = merge(&self.index, &other.index);
+        self.index.merge(&other.index);
         for (h, refs) in &other.manifests {
-            self.manifests.entry(*h).or_insert_with(|| refs.clone());
+            if !self.manifests.contains_key(h) {
+                self.manifests.insert(*h, refs.clone());
+            }
         }
-        self.gone.extend(other.gone.iter().copied());
-        for g in &self.gone {
+        self.gone.extend(other.gone.keys().map(|g| (*g, ())));
+        for g in self.gone.keys() {
             self.bundles.remove(g);
             self.condemned.remove(g);
         }
         for (id, b) in &other.bundles {
-            if b.state != BundleState::Stored || self.gone.contains(id) {
+            if b.state != BundleState::Stored || self.gone.contains_key(id) {
                 continue;
             }
             match self.bundles.get_mut(id) {
@@ -482,7 +499,8 @@ impl Catalog {
                 }
                 Some(mine) => {
                     let newer = match (&mine.stripe, &b.stripe) {
-                        (Some(a), Some(o)) => o.rev > a.rev,
+                        // (two cut at once: every device settles on the same one)
+                        (Some(a), Some(o)) => (o.rev, o.k, o.m) > (a.rev, a.k, a.m),
                         (None, Some(_)) => true,
                         _ => false,
                     };
@@ -493,7 +511,7 @@ impl Catalog {
             }
         }
         for (id, loc) in &other.chunks {
-            if self.gone.contains(&loc.bundle) {
+            if self.gone.contains_key(&loc.bundle) {
                 continue;
             }
             // a location in a bundle marked for cleanup (repacked away) loses,
@@ -529,7 +547,7 @@ impl Catalog {
             self.devices.entry(*d).or_insert_with(|| name.clone());
         }
         for (b, seen_by) in &other.condemned {
-            if self.gone.contains(b) {
+            if self.gone.contains_key(b) {
                 continue;
             }
             self.condemned
@@ -967,14 +985,10 @@ impl Catalog {
     pub fn apply(&mut self, e: Entry) {
         match e {
             Entry::Version(v) => {
-                let vs = &mut self.index.versions;
-                let at = vs.partition_point(|x| compare_version(x, &v) == std::cmp::Ordering::Less);
-                if vs.get(at) != Some(&v) {
-                    vs.insert(at, v);
-                }
+                self.index.versions.insert(v);
             }
             Entry::Manifest(h, refs) => {
-                self.manifests.insert(h, refs);
+                self.manifests.insert(h, refs.into());
             }
             Entry::Chunk(id, l) => {
                 // A chunk appended at the end of a still-open bundle extends

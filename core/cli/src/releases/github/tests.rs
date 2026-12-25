@@ -668,3 +668,11 @@ fn an_immutable_index_is_refused() {
     assert!(format!("{error:#}").contains("immutable"), "{error:#}");
     assert!(!fake.state().events().iter().any(|e| e.starts_with("upload")));
 }
+
+// github.com is asked a second apart (held above); a stand-in is not
+#[test]
+fn only_a_stand_in_on_this_machine_is_asked_without_a_gap() {
+    assert_eq!(super::Pace::default().gap, Duration::from_secs(1));
+    let stand_in = super::Pace::stand_in();
+    assert_eq!((stand_in.gap, stand_in.tries), (Duration::ZERO, super::Pace::default().tries));
+}

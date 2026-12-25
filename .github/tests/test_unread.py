@@ -21,7 +21,7 @@ STILL = {
     "app/mail/src/lists.rs": 1,
     "app/tauri/src/drive/bookmarks.rs": 2,
     "core/accounts/keys/src/content_recovery.rs": 1,
-    "core/compute/box/src/games.rs": 1,
+    "core/games/box/src/lib.rs": 1,
     "core/control/agent/src/feed.rs": 2,
     "core/control/agent/src/jobs.rs": 3,
     "core/control/agent/src/v2runtime.rs": 2,
@@ -33,7 +33,7 @@ STILL = {
     "core/git/remote/src/repo.rs": 2,
     "core/git/remote/src/runs.rs": 1,
     "core/loopback/src/kept.rs": 2,
-    "core/photos/store/src/cache.rs": 1,
+    "core/storage/media/src/cache.rs": 1,
     "core/storage/net/src/allowance.rs": 1,
     "core/storage/net/src/bin/commonty-storage.rs": 1,
     "core/storage/net/src/copies.rs": 1,
@@ -107,7 +107,7 @@ HARMLESS = {
     "core/loopback/src/kept.rs": 1,
     "core/loopback/src/owner.rs": 1,
     "core/loopback/src/trust.rs": 2,
-    "core/movies/convert/src/serve.rs": 2,
+    "core/storage/ffmpeg/src/serve.rs": 2,
     "core/passwords/src/icons.rs": 1,
     "core/photos/import/src/plan.rs": 2,
     "core/storage/net/src/bin/retention/custodian.rs": 2,
@@ -115,7 +115,13 @@ HARMLESS = {
     "core/storage/net/src/disks.rs": 1,
     "core/storage/net/src/resource.rs": 1,
     "core/storage/net/src/status.rs": 2,
-    "core/storage/store/src/client.rs": 6,
+    # one of them the catalog read back after a save that failed (`on_disk`):
+    # not to be read, the save has failed, as it is said. To be read with a
+    # wait: next round
+    "core/storage/store/src/client.rs": 7,
+    # what was done of the keep records (`read_marks`): not to be read, every
+    # stripe is looked at again. To be read with a wait: next round
+    "core/storage/store/src/keeps.rs": 1,
     "core/storage/store/src/direct.rs": 1,
     "core/storage/store/src/public.rs": 2,
     "core/storage/store/src/recovery.rs": 1,

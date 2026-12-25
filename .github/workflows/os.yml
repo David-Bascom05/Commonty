@@ -97,6 +97,8 @@ jobs:
           .#checks.x86_64-linux.public-facts
           .#checks.x86_64-linux.fleet-keys
           .#checks.x86_64-linux.storage-alone
+          .#checks.x86_64-linux.power-report
+          .#checks.x86_64-linux.icon-lines
           .#checks.x86_64-linux.docs-links
           .#checks.x86_64-linux.no-addresses
           .#checks.x86_64-linux.scripts
@@ -110,6 +112,7 @@ jobs:
           .#checks.x86_64-linux.arm
           .#checks.x86_64-linux.storage-config
           .#checks.x86_64-linux.mail-config
+          .#checks.x86_64-linux.buckets-config
           .#checks.x86_64-linux.games-guest
           .#checks.x86_64-linux.ci-images
           .#checks.x86_64-linux.cargo-nix
@@ -117,6 +120,8 @@ jobs:
           .#checks.x86_64-linux.logo
           .#checks.x86_64-linux.vm-builds
           .#checks.x86_64-linux.monty-ui
+          .#checks.x86_64-linux.monty-corner
+          .#checks.x86_64-linux.projects
           .#checks.x86_64-linux.monty-window
           .#checks.x86_64-linux.monty-w9-ui
           .#checks.x86_64-linux.ci-windows-lean-capability
@@ -164,8 +169,9 @@ jobs:
       - name: The disk keys, cut off at every step
         run: sudo python3 -I tests/disks/sim/sim.py
 
-  # what only Nix builds: the Workers' WebAssembly, and today's storage and
-  # control beside the released ones
+  # what only Nix builds: the Workers' WebAssembly, today's storage and control
+  # beside the released ones, and buckets against the real AWS, rclone, restic
+  # and Nix clients
   builds:
     needs: changes
     if: needs.changes.outputs.builds == 'true'
@@ -181,6 +187,7 @@ jobs:
       - run: >-
           nix build -L --no-link --keep-going
           .#checks.x86_64-linux.accounts-worker
+          .#checks.x86_64-linux.buckets
           .#checks.x86_64-linux.control-worker
           .#checks.x86_64-linux.control-way-back
           .#checks.x86_64-linux.storage-released

@@ -3,27 +3,19 @@
 //! database, a page in a shared space. Storage is not here: the walk is the
 //! window's own screens. A few walk-only actions say what the window sent
 //! (`walk_sent`), write as another device (`walk_other`) and make the sidebar's "could not be taken" notice appear
-use commonty_app_core::pages::Pages;
+use commonty_app_pages::pages::Pages;
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
-static ON: AtomicBool = AtomicBool::new(false);
 static PROBLEMS: AtomicBool = AtomicBool::new(false);
 static WORLD: Mutex<Option<Pages>> = Mutex::new(None);
 // what the window sent to edit: (page, how many edits, their kinds), in order
 static SENT: Mutex<Vec<Value>> = Mutex::new(Vec::new());
 
-/// Whether Pages is on in the walk's world (the apps the status lists)
-pub fn on() -> bool {
-    ON.load(Ordering::SeqCst)
-}
-
-/// The walk-world settings Pages reads: `pages` (the app on or off), `pagesProblems`
+/// The walk-world setting Pages reads: `pagesProblems` (Pages is on Home
+/// as every app is: `pages` in the world is no switch)
 pub fn set(world: &Value) {
-    if let Some(on) = world["pages"].as_bool() {
-        ON.store(on, Ordering::SeqCst);
-    }
     if let Some(on) = world["pagesProblems"].as_bool() {
         PROBLEMS.store(on, Ordering::SeqCst);
     }

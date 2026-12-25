@@ -19,6 +19,7 @@ if runTests then
         "commonty-control-core"
         "commonty-control-worker"
         "commonty-control-agent"
+        "commonty-control-jobs"
       ]
   )
 else

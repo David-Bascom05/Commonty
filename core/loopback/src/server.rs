@@ -114,6 +114,22 @@ pub trait Handler: Send + Sync + 'static {
     fn most_body(&self) -> usize {
         MOST_BODY
     }
+    /// Asked once a request is admitted, before its body is read: where to keep a body too big to
+    /// hold in memory, and the most it may be (`None`: in memory, at most `most_body`). The
+    /// request is answered by `handle_spooled`. Only what this handler has checked (that the
+    /// sender signed in) may be spooled: nothing is on the disk for a stranger
+    fn spool(&self, _req: &Request, _ctx: &Ctx) -> Option<Spooling> {
+        None
+    }
+    fn handle_spooled(&self, _req: &Request, _ctx: &Ctx, _body: http::Spool) -> Response {
+        Response::bare(501)
+    }
+}
+
+/// Where a body goes, and its limit
+pub struct Spooling {
+    pub dir: std::path::PathBuf,
+    pub most: u64,
 }
 
 /// The server's own answers, before anything of Bitwarden's: `/alive`
@@ -356,19 +372,22 @@ fn serve(conn: TcpStream, s: &Shared) {
         if s.stop.load(Ordering::SeqCst) {
             return;
         }
-        let req = match http::read(&mut stream, s.handler.most_body()) {
+        let (mut req, framing) = match http::read_head(&mut stream) {
             Ok(r) => r,
             Err(http::Error::Bad(_)) => {
-                let _ = http::write(stream.get_mut(), &Response::bare(400), true);
+                let _ = http::write(stream.get_mut(), &mut Response::bare(400), true);
                 return;
             }
             Err(http::Error::TooLarge) => {
-                let _ = http::write(stream.get_mut(), &Response::bare(413), true);
+                let _ = http::write(stream.get_mut(), &mut Response::bare(413), true);
                 return;
             }
             Err(_) => return,
         };
-        let (mut resp, close) = match admit(&req, &s.service.secret, s.service.port, s.origins) {
+        // the body is read only for what is admitted, and a refusal never reads it: such a
+        // connection is closed after the answer, as one with an unread body must be
+        let admitted = admit(&req, &s.service.secret, s.service.port, s.origins);
+        let (mut resp, close) = match admitted {
             Admit::No { guess } => {
                 if guess {
                     std::thread::sleep(s.guesses.wrong(Instant::now()));
@@ -379,18 +398,42 @@ fn serve(conn: TcpStream, s: &Shared) {
             Admit::Preflight(cors) => {
                 let mut r = Response::bare(204);
                 r.headers.extend(cors);
-                (r, req.close)
+                (r, req.close || framing.has_body())
             }
             Admit::Yes { path, cors } => {
                 let state = s.state.lock().unwrap_or_else(|e| e.into_inner()).now(Instant::now());
                 let ctx = Ctx { state, path, base: base.clone() };
-                let mut r = s.handler.handle(&req, &ctx);
-                r.headers.extend(cors);
-                (r, req.close)
+                let spooling = if framing.has_body() { s.handler.spool(&req, &ctx) } else { None };
+                let read = match spooling {
+                    Some(Spooling { dir, most }) => http::spool_body(&mut stream, framing, most, &dir).map(Err),
+                    None => http::read_body(&mut stream, framing, s.handler.most_body()).map(Ok),
+                };
+                match read {
+                    Ok(Ok(body)) => {
+                        req.body = body;
+                        let mut r = s.handler.handle(&req, &ctx);
+                        r.headers.extend(cors);
+                        (r, req.close)
+                    }
+                    Ok(Err(spool)) => {
+                        let mut r = s.handler.handle_spooled(&req, &ctx, spool);
+                        r.headers.extend(cors);
+                        (r, req.close)
+                    }
+                    Err(http::Error::Bad(_)) => {
+                        let _ = http::write(stream.get_mut(), &mut Response::bare(400), true);
+                        return;
+                    }
+                    Err(http::Error::TooLarge) => {
+                        let _ = http::write(stream.get_mut(), &mut Response::bare(413), true);
+                        return;
+                    }
+                    Err(_) => return,
+                }
             }
         };
         let takeover = resp.upgrade.0.take();
-        if http::write(stream.get_mut(), &resp, close).is_err() {
+        if http::write(stream.get_mut(), &mut resp, close).is_err() {
             return;
         }
         if let (101, Some(then)) = (resp.status, takeover) {

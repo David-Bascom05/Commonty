@@ -9,6 +9,7 @@ let
   members =
     lib.getAttrs [
       "commonty-photos-core"
+      "commonty-photos-monty"
       "commonty-photos-codecs"
       "commonty-photos-render"
       "commonty-photos-store"

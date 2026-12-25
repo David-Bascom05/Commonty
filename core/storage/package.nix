@@ -9,7 +9,7 @@
 let
   rust = import ../rust.nix { inherit pkgs lib; };
   members =
-    lib.getAttrs [ "commonty-storage-core" "commonty-storage" "commonty-storage-net" ]
+    lib.getAttrs [ "commonty-storage-core" "commonty-storage" "commonty-storage-convert" "commonty-storage-ffmpeg" "commonty-storage-media" "commonty-storage-net" ]
       (rust.workspace { }).workspaceMembers;
   net = members.commonty-storage-net;
 in

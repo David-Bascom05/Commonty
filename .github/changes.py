@@ -56,8 +56,8 @@ JOBS = {
     "app": {"android": RUST + closure(["commonty-app"]) + SETUP + [".github/workflows/app.yml"]},
     "os": {
         "builds": RUST + ["Cargo.nix", "flake.nix", "flake.lock", "core/rust.nix", "tests/default.nix", "tests/storage",
-                          "core/storage", "core/control", "core/accounts", ".github/workflows/os.yml"]
-        + closure(["commonty-storage-net", "commonty-control-worker", "commonty-accounts-worker"]),
+                          "core/storage", "core/control", "core/accounts", "core/buckets", ".github/workflows/os.yml"]
+        + closure(["commonty-storage-net", "commonty-control-worker", "commonty-accounts-worker", "commonty-buckets-files"]),
         "ci-windows": RUST + closure(CI_WINDOWS) + [".github/workflows/os.yml"],
         "engine": closure(["commonty-ci-executor"]) + ["core/ci", ".github/workflows", ".github/actions", "tests/ci/plan-repository.sh"],
     },

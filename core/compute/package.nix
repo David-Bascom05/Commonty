@@ -19,7 +19,8 @@ if runTests then
       [
         "commonty-compute-core"
         "commonty-compute-box"
+        "commonty-compute-program"
       ]
   )
 else
-  members.commonty-compute-box.build // { meta.mainProgram = "commonty-compute-box"; }
+  members.commonty-compute-program.build // { meta.mainProgram = "commonty-compute-box"; }

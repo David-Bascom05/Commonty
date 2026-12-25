@@ -30,6 +30,7 @@ const allowed = new Set([
   "agent",
   "photos",
   "movies",
+  "music",
   "pages",
   "apps",
   "games",
@@ -37,6 +38,8 @@ const allowed = new Set([
   "network",
   "computers",
   "crash",
+  "buckets",
+  "projects",
   "passwords",
 ]);
 window.__TAURI_ISOLATION_HOOK__ = (payload) => {

@@ -60,6 +60,19 @@ in
         // lib.genAttrs [ "reqwest" "rustls" "rustls-webpki" "tokio-rustls" "hyper-rustls" ] (
           _: attrs: { features = lib.filter (f: !(lib.hasInfix "aws" f)) (attrs.features or [ ]); }
         )
+        # the music player's libopus, found by pkg-config as under Cargo
+        # (alsa-sys, for cpal, is in nixpkgs' own overrides)
+        // {
+          audiopus_sys = _: {
+            nativeBuildInputs = [ pkgs.pkg-config ];
+            buildInputs = [ pkgs.libopus ];
+          };
+          # the key store's TPM library
+          tss-esapi-sys = _: {
+            nativeBuildInputs = [ pkgs.pkg-config ];
+            buildInputs = [ pkgs.tpm2-tss ];
+          };
+        }
         # n0-future (under iroh) asks for tokio's test-util in its ordinary
         # dependencies but uses it only in its own tests: a shipped binary
         # leaves it out (testOnly, the shipped-features check). A crate's

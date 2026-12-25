@@ -21,6 +21,7 @@ import * as signin from "./screens/signin/signin.js";
 import * as home from "./screens/home.js";
 import * as mail from "./screens/mail/mail.js";
 import * as files from "./screens/files/files.js";
+import * as buckets from "./screens/files/buckets.js";
 import * as settings from "./screens/settings/settings.js";
 import * as about from "./screens/settings/about.js";
 import * as git from "./screens/git/inapp.js";
@@ -30,6 +31,8 @@ import * as imageScreens from "./screens/images/images.js";
 import * as org from "./screens/settings/org.js";
 import * as photosScreens from "./screens/photos/photos.js";
 import * as moviesScreens from "./screens/movies/movies.js";
+import * as projectsScreens from "./screens/projects/projects.js";
+import * as musicScreens from "./screens/music/music.js";
 import * as pagesScreens from "./screens/pages/pages.js";
 import * as passwordsScreens from "./screens/passwords/passwords.js";
 import { spaceList, currentSpace, loadSpaces, onSpaces, pickSpace } from "./space.js";
@@ -72,7 +75,7 @@ const screens = {
   locked: signin.locked, screenLock: signin.screenLock,
   home: home.home, search: home.search,
   mail: mail.mail, compose: mail.compose, addresses: mail.addresses,
-  files: files.files, file: files.file,
+  files: files.files, file: files.file, buckets: buckets.buckets,
   settings: settings.settings, devOn: settings.devOn, addDevice: settings.addDevice, addPasskey: settings.addPasskey,
   addKey: settings.addKey, password: settings.password, changePin: settings.changePin, addBox: settings.addBox,
   closeAccount: settings.closeAccount, closedAccount: settings.closedAccount,
@@ -85,6 +88,8 @@ const screens = {
   ...org.screens,
   ...photosScreens.screens,
   ...moviesScreens.screens,
+  ...projectsScreens.screens,
+  ...musicScreens.screens,
   ...pagesScreens.screens,
   ...passwordsScreens.screens,
 };
@@ -168,12 +173,22 @@ onApps(() => {
 function settle() {
   const s = status;
   const at = current?.screen.frame;
+  // every app's page starts empty where no one is let in: Photos' picture
+  // addresses show nothing now
+  const forget = () => {
+    [photosScreens, moviesScreens, musicScreens, projectsScreens, passwordsScreens, games].forEach((p) => p.forgetSession());
+    // Pages hands over what it holds, and empties its own
+    window.dispatchEvent(new CustomEvent("commonty-locked"));
+  };
   // no key can be made or opened without one
   if (s.needsLock) {
+    forget();
     if (current?.name !== "screenLock") go("screenLock");
     return;
   }
   if (!s.setUp) {
+    // no account here now
+    forget();
     if (at === "gate") return;
     if (s.joining) go("approve");
     else if (s.holding) go("pickName", { name: s.holding.name });
@@ -182,10 +197,7 @@ function settle() {
     // signing in another way to set this device up again
     if (at === "gate" && current.params?.again) return;
     if (s.joining && current?.name === "approve") return;
-    // a lock ends Photos' session: its picture addresses show nothing now
-    photosScreens.forgetSession();
-    moviesScreens.forgetSession();
-    window.dispatchEvent(new CustomEvent("commonty-locked"));
+    forget();
     if (current?.name !== "locked") go("locked");
   } else if (s.account?.closed) {
     // a closed account restores or downloads, nothing else
@@ -223,15 +235,16 @@ async function readStatus() {
 
 export async function refresh() {
   const read = await readStatus();
-  const before = { apps: status?.settings?.apps, order: status?.settings?.homeOrder, passwords: status?.settings?.passwords };
+  const before = { apps: status?.settings?.apps, order: status?.settings?.homeOrder };
   const account = status?.unlocked ? JSON.stringify(status.account ?? null) : null;
   status = read;
-  settingsChanged(before, { apps: status.settings?.apps, order: status.settings?.homeOrder, passwords: status.settings?.passwords });
+  settingsChanged(before, { apps: status.settings?.apps, order: status.settings?.homeOrder });
   if (status.unlocked) loadSpaces();
   syncMonty();
   settle();
   renderBanner();
   offline = Boolean(status.offline);
+  clockWrong = Boolean(status.clockWrong);
   renderOffline();
   if (account !== null && status.unlocked) accountRead(account);
   if (current?.screen.frame === "app") askCrash(invoke, status, toast);
@@ -252,10 +265,17 @@ window.addEventListener("commonty-account", () => { refresh().catch(fail); });
 
 // a service does not answer: the app says when, and when it is back
 let offline = false;
+// a wrong clock says more than "offline": nothing else mends it
+let clockWrong = false;
 function renderOffline() {
   const b = $("offline");
-  b.hidden = !offline || current?.screen.frame !== "app";
-  if (b.hidden || b.firstChild) return;
+  b.hidden = !(offline || clockWrong) || current?.screen.frame !== "app";
+  if (b.hidden) return;
+  if (clockWrong) {
+    b.replaceChildren(el("span", { text: "This device's clock is wrong, so your boxes turn it away. Set the date and time." }));
+    return;
+  }
+  if (b.querySelector("c-button")) return;
   const again = el("c-button", { label: "Try now", variant: "quiet", size: "tiny" });
   again.onclick = async () => {
     again.disabled = true;
@@ -484,6 +504,7 @@ setInterval(async () => {
   const was = status?.unlocked;
   const now = await readStatus();
   if (now.unlocked !== was || now.updateReady !== status?.updateReady || Boolean(now.offline) !== offline
+    || Boolean(now.clockWrong) !== clockWrong
     || Boolean(now.account) !== Boolean(status?.account)
     || JSON.stringify(now.settings?.apps ?? {}) !== JSON.stringify(status?.settings?.apps ?? {})
     || JSON.stringify(now.settings?.homeOrder ?? {}) !== JSON.stringify(status?.settings?.homeOrder ?? {})) await refresh();

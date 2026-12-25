@@ -90,11 +90,15 @@ pub(super) fn without_drained(drained: &BTreeMap<u64, u64>, mut places: Vec<Plac
 // some box said how much it has; none answering is boxes away, never "no
 // room" (2026-12-20: every box asked at an app's start, before any was
 // reached, said "no room on the boxes for 3 pieces" with hundreds of GB free)
-pub(super) fn nowhere(places: &[Place], pieces: u64) -> Error {
+pub(super) fn nowhere<'a>(places: &[Place], pieces: u64, stores: impl IntoIterator<Item = &'a Arc<dyn PieceStore>>) -> Error {
     if places.iter().any(|p| p.up) {
-        Error::NoRoom { pieces }
-    } else {
-        Error::BoxesAway { asked: places.len() }
+        return Error::NoRoom { pieces };
+    }
+    let asked = places.len();
+    // asked once more, on this path only: a box that refuses is not away
+    match stores.into_iter().any(|s| s.space().is_err_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied)) {
+        true => Error::BoxesRefused { asked },
+        false => Error::BoxesAway { asked },
     }
 }
 
@@ -137,6 +141,13 @@ pub(super) fn put_stripe_records(stores: &HashMap<u64, Arc<dyn PieceStore>>, st:
         }
     }
     Ok(())
+}
+
+// The same past a box that does not take it; whether all did
+pub(super) fn put_stripe_records_each(stores: &HashMap<u64, Arc<dyn PieceStore>>, st: &Stripe) -> bool {
+    let places: BTreeSet<u64> = st.holders.iter().map(|h| h.place).collect();
+    let (name, bytes) = (stripe_name(&st.bundle, st.k, st.m), st.encode());
+    places.iter().filter_map(|p| stores.get(p)).filter(|s| s.put(&name, &bytes).is_err()).count() == 0
 }
 
 // The owner's record of where each piece is kept, signed, on every listed
@@ -277,7 +288,7 @@ impl Client {
             .collect();
         PlaceView {
             protected: !self.store_first && self.protection_established(),
-            protected_places: self.protection_places().unwrap_or_default(),
+            protected_places: self.protection_homes().unwrap_or_default(),
             all,
             located: self.located(),
             stores: self.stores.clone(),
@@ -314,23 +325,30 @@ impl Client {
     }
 
     /// The next sealed bundle to go up, if there is one and this device is
-    /// in the account. Quick: what it reads is in memory.
-    pub fn take_upload(&self) -> Option<Upload> {
+    /// in the account. A bundle taken for the first time gets its name here.
+    pub fn take_upload(&mut self) -> Option<Upload> {
         self.take_upload_after(None)
     }
 
     /// The same, the next after `after` (the one that last failed), so one
     /// bundle that cannot go up never holds the others back.
-    pub fn take_upload_after(&self, after: Option<&Hash>) -> Option<Upload> {
+    pub fn take_upload_after(&mut self, after: Option<&Hash>) -> Option<Upload> {
         if self.take_in_first {
             return None;
         }
         self.account.member(&self.device.public())?;
-        let sealed = || self.cat.bundles.values().filter(|b| b.state == BundleState::Sealed && !self.stays_here(b));
-        let rec = after
-            .and_then(|a| sealed().filter(|b| b.id > *a).min_by_key(|b| b.id))
-            .or_else(|| sealed().min_by_key(|b| b.id))?
-            .clone();
+        let waiting: Vec<Hash> = self.cat.bundles.values().filter(|b| b.state == BundleState::Sealed && !self.stays_here(b)).map(|b| b.id).collect();
+        // in turn by the names they go under, those after `after` first; with
+        // no box to ask, none gets its name yet
+        let mut turns: Vec<(Hash, Hash)> = waiting.into_iter().filter_map(|id| Some((self.name_ahead(&id).ok()?, id))).collect();
+        turns.sort_by_key(|(name, _)| (after.is_some_and(|a| name <= a), *name));
+        let id = turns.into_iter().find_map(|(_, id)| {
+            if self.stores.is_empty() {
+                return Some(id);
+            }
+            self.name_to_send(&id).inspect_err(|e| eprintln!("storage: a bundle to send got no name yet: {e}")).ok()
+        })?;
+        let rec = self.cat.bundles.get(&id)?.clone();
         let target = self.wanted_for(&rec.id).unwrap_or_else(|| ratio_for(&self.cat.rules(), b""));
         Some(Upload {
             large: self.own_home.is_some() && self.holds_large_file(&rec),
@@ -360,7 +378,7 @@ impl Client {
         for (i, &place) in p.chosen.iter().enumerate() {
             self.cat.strays.push(Stray { bundle: p.rec.id, k: p.k as u32, m: p.m as u32, piece: i as u32, place });
         }
-        self.save()?;
+        self.note_uploads()?;
         Ok(true)
     }
 
@@ -372,6 +390,9 @@ impl Client {
         }
         let id = p.rec.id;
         let kept = p.kept.take();
+        // the catalog on the disk has the notes too: written whole without
+        // them, so that no app finds them there once this is done
+        let noted = self.noted.iter().any(|x| p.wrote(x));
         // a note gone since `start_upload` is a piece deleted since: nothing
         // is recorded as stored then, and the bundle goes up again
         if self.cat.strays.iter().filter(|x| p.wrote(x)).count() != p.chosen.len() {
@@ -394,18 +415,25 @@ impl Client {
                 rec.stripe = Some(p.st);
                 rec.state = BundleState::Stored;
                 for (cid, loc) in chunks {
+                    self.pending.push(Entry::Chunk(cid, loc));
                     self.cat.chunks.insert(cid, loc);
                 }
+                self.pending.push(Entry::Bundle(Box::new(rec.clone())));
                 self.cat.bundles.insert(id, rec);
             }
             None => {
                 if let Some(r) = self.cat.bundles.get_mut(&id) {
                     r.stripe = Some(p.st);
                     r.state = BundleState::Stored;
+                    self.pending.push(Entry::Bundle(Box::new(r.clone())));
                 }
             }
         }
-        self.save()?;
+        if noted {
+            self.save()?;
+        } else {
+            self.append_log()?;
+        }
         let mut warnings = p.warnings;
         // A partially uploaded catalog cannot be acknowledged. Batch its
         // immutable admission at the last queued bundle instead of repeatedly
@@ -449,7 +477,7 @@ impl Upload {
         }
         let places = without_drained(&self.view.drained, places);
         let rec = self.rec;
-        let eff = effective_for(&places, self.target, rec.len).ok_or_else(|| nowhere(&places, self.target.0 + self.target.1))?;
+        let eff = effective_for(&places, self.target, rec.len).ok_or_else(|| nowhere(&places, self.target.0 + self.target.1, self.view.stores.values()))?;
         let mut warnings = Vec::new();
         if eff != self.target {
             warnings.push(shortfall(eff, self.target));
@@ -483,7 +511,7 @@ impl Upload {
         };
         st.sign(self.device.as_ref());
         let size = files.first().map_or(0, |f| f.file.len() as u64);
-        let mut chosen = choose(&places, &[], k + m, size).ok_or_else(|| nowhere(&places, k + m))?;
+        let mut chosen = choose(&places, &[], k + m, size).ok_or_else(|| nowhere(&places, k + m, self.view.stores.values()))?;
         // a large file keeps a data piece at home, when the spread allows it
         if self.large {
             let local = self.view.local_places(&places, &totals);

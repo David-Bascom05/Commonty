@@ -3,9 +3,7 @@
 //! proves the rebuild before it trusts the smaller form, and reading proves
 //! it again against the original's hash.
 
-const MAGIC: &[u8; 4] = b"CPK1";
-/// The kept form's header: magic, codec, original length, hash.
-pub const HEAD: usize = 4 + 1 + 8 + 32;
+pub use commonty_storage_media::kept::{head, stored_head, streamed_head, HEAD, STORED};
 
 /// What a file is, from its first bytes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -55,8 +53,6 @@ pub trait Codec: Send + Sync {
     fn restore(&self, shrunk: &[u8]) -> Result<Vec<u8>, String>;
 }
 
-pub const STORED: u8 = 0;
-
 /// The kept form of `original`: the smallest a codec for its kind makes
 /// whose rebuild is the original byte for byte, else the original itself.
 pub fn keep(original: &[u8], codecs: &[&dyn Codec]) -> Vec<u8> {
@@ -70,13 +66,7 @@ pub fn keep(original: &[u8], codecs: &[&dyn Codec]) -> Vec<u8> {
         if c.restore(&small).is_ok_and(|back| back == original) { best = Some((c.id(), small)); }
     }
     let (id, body) = best.unwrap_or((STORED, original.to_vec()));
-    let mut out = Vec::with_capacity(HEAD + body.len());
-    out.extend_from_slice(MAGIC);
-    out.push(id);
-    out.extend_from_slice(&(original.len() as u64).to_be_bytes());
-    out.extend_from_slice(&hash);
-    out.extend_from_slice(&body);
-    out
+    [&streamed_head(id, original.len() as u64, &hash)[..], &body].concat()
 }
 
 /// A video kept streamable (mp4.rs): its index first, when that rebuilds the
@@ -87,39 +77,7 @@ pub fn keep_streamable(original: &[u8], codec: &dyn Codec) -> Vec<u8> {
         Some(s) if codec.restore(&s).is_ok_and(|back| back == original) => (codec.id(), s),
         _ => (STORED, original.to_vec()),
     };
-    let mut out = Vec::with_capacity(HEAD + body.len());
-    out.extend_from_slice(MAGIC);
-    out.push(id);
-    out.extend_from_slice(&(original.len() as u64).to_be_bytes());
-    out.extend_from_slice(&hash);
-    out.extend_from_slice(&body);
-    out
-}
-
-/// The kept form's header for an original kept as it came, written before
-/// its bytes when it is too large to hold whole.
-pub fn stored_head(len: u64, hash: &[u8; 32]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(HEAD);
-    out.extend_from_slice(MAGIC);
-    out.push(STORED);
-    out.extend_from_slice(&len.to_be_bytes());
-    out.extend_from_slice(hash);
-    out
-}
-
-/// The same for a kept form a codec made while the original was streamed
-/// (`mp4::streamed`): its body follows.
-pub fn streamed_head(codec: u8, len: u64, hash: &[u8; 32]) -> Vec<u8> {
-    let mut out = stored_head(len, hash);
-    out[4] = codec;
-    out
-}
-
-/// The codec a kept form uses, and the original's length.
-pub fn head(kept: &[u8]) -> Result<(u8, u64), String> {
-    if kept.len() < HEAD || &kept[..4] != MAGIC { return Err("not a kept photo".into()); }
-    let len = u64::from_be_bytes(kept[5..13].try_into().map_err(|_| "short")?);
-    Ok((kept[4], len))
+    [&streamed_head(id, original.len() as u64, &hash)[..], &body].concat()
 }
 
 /// The original, byte for byte, or an error: never a near copy.

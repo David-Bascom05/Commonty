@@ -1,5 +1,5 @@
 //! Pages (docs/design/pages.md): the window's `pages` command. The rules are
-//! app-core's `pages.rs` (tested there against a map); this is storage and
+//! `pages.rs` (tested there against a map); this is storage and
 //! this device's disk under them.
 //!
 //! Every edit is made durable on this device before the window's call
@@ -13,8 +13,13 @@
 //! write one path; every sync reads what the others wrote, checking each
 //! before it is taken. Choices (Settings, Pages) are one small file, the
 //! later write standing
-use commonty_app_core::pages::{Objects, Pages};
-use commonty_app_core::pages_boxes::{restored, Boxes, Disk, Fetched};
+pub mod pages;
+pub mod pages_boxes;
+pub mod pages_md;
+pub mod pages_pdf;
+
+use crate::pages::{Objects, Pages};
+use crate::pages_boxes::{restored, Boxes, Disk, Fetched};
 use commonty_app_device::device::Device;
 use commonty_storage::keys::Key;
 use commonty_storage::Client;
@@ -59,7 +64,7 @@ fn read_prefs(p: &mut Pages, c: &Client) {
 
 /// What the window may change in Pages: kept at once, and written to storage within seconds
 pub fn writes(action: &Value) -> bool {
-    matches!(action["do"].as_str(), Some("edit" | "db_edit" | "comment_add" | "comment_reply" | "comment_resolve" | "add_page" | "duplicate" | "history_restore" | "import_folder" | "import_enex" | "move_page" | "delete_page" | "prefs" | "import"))
+    matches!(action["do"].as_str(), Some("edit" | "db_edit" | "comment_add" | "comment_reply" | "comment_resolve" | "add_page" | "duplicate" | "history_restore" | "import_folder" | "import_enex" | "move_page" | "delete_page" | "put_back" | "prefs" | "import"))
 }
 
 // what a lock does with open documents: kept whole on this device, then dropped
@@ -723,7 +728,24 @@ mod tests {
 
     #[test]
     fn both_devices_end_the_same_wherever_the_app_is_killed() {
-        let steps = (0..).find(|n| !killed_at(*n)).unwrap();
+        // each kill is a world of its own, several side by side; no step
+        // before the first that comes too late is passed over
+        use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
+        let (next, steps) = (AtomicU64::new(0), AtomicU64::new(u64::MAX));
+        std::thread::scope(|s| {
+            for _ in 0..std::thread::available_parallelism().map_or(1, |n| n.get()) {
+                s.spawn(|| loop {
+                    let n = next.fetch_add(1, SeqCst);
+                    if n >= steps.load(SeqCst) {
+                        break;
+                    }
+                    if !killed_at(n) {
+                        steps.fetch_min(n, SeqCst);
+                    }
+                });
+            }
+        });
+        let steps = steps.into_inner();
         eprintln!("== killed at each of {steps} steps");
         assert!(steps > 60, "{steps}");
     }

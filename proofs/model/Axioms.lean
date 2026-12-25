@@ -10,6 +10,7 @@ import Photos
 import Compute
 import Transport
 import Network
+import Projects
 import Passwords
 
 /-! Run `lake env lean Axioms.lean`: every theorem below must depend only on `propext`,
@@ -637,7 +638,24 @@ import Passwords
 #print axioms Storage.LocalRead.read_finishes
 #print axioms Storage.LocalRead.never_stuck
 #print axioms Storage.LocalRead.old_read_starves
+#print axioms Accounts.Limited.key_within_maker
+#print axioms Accounts.Limited.maker_holds
+#print axioms Accounts.Limited.maker_gone
+#print axioms Accounts.Limited.maker_cannot_widen
+#print axioms Accounts.Limited.ended
+#print axioms Accounts.Limited.narrower
+#print axioms Accounts.Limited.reads_only
+#print axioms Accounts.Limited.only_all_unasked
+#print axioms Accounts.Limited.no_change_widens
+#print axioms Accounts.Limited.cancelled_stays_gone
 
+#print axioms Projects.Schedule.setAside_ends
+#print axioms Projects.Schedule.loop_loses_one
+#print axioms Projects.Schedule.kept_sub
+#print axioms Projects.Schedule.pick_on_cycle
+#print axioms Projects.Schedule.pick_highest
+#print axioms Projects.Schedule.follower_after
+#print axioms Projects.Schedule.notBefore_kept
 #print axioms Passwords.Emergency.released_after_wait
 #print axioms Passwords.Emergency.asked_valid
 #print axioms Passwords.Emergency.refused_never_releases

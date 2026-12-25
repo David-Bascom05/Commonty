@@ -183,6 +183,30 @@ fn delete_one(c: &mut Client, name: &str, version: &str) -> Result<bool, String>
     Ok(gone)
 }
 
+fn write_from(c: &mut Client, name: &str, reader: &mut dyn std::io::Read) -> Result<(), String> {
+    c.put_reader(&path(name)?, reader).map_err(|e| e.to_string())?;
+    c.save().map_err(|e| e.to_string())
+}
+
+fn read_range(c: &Client, name: &str, from: u64, len: usize) -> Result<Vec<u8>, String> {
+    use std::io::{Read, Seek, SeekFrom};
+    let p = path(name)?;
+    let l = c.list().into_iter().find(|l| l.path == p && !l.conflict).ok_or("no such file")?;
+    let mut r = c.reader(&l.name).map_err(|e| e.to_string())?;
+    r.seek(SeekFrom::Start(from)).map_err(|e| e.to_string())?;
+    let mut out = vec![0u8; len];
+    let mut got = 0;
+    while got < len {
+        let n = r.read(&mut out[got..]).map_err(|e| e.to_string())?;
+        if n == 0 {
+            break;
+        }
+        got += n;
+    }
+    out.truncate(got);
+    Ok(out)
+}
+
 fn path(name: &str) -> Result<String, String> {
     let ok = !name.is_empty() && name.len() <= 200 && !name.contains("..") && name.bytes().all(|c| c.is_ascii_alphanumeric() || b"-_./".contains(&c));
     ok.then(|| format!("{FOLDER}{name}")).ok_or_else(|| format!("not a Passwords file: {name:?}"))
@@ -194,17 +218,17 @@ impl Store for DeviceStore {
     }
 
     fn put_on(&self, name: &str, bytes: &[u8], made_from: Option<&str>) -> Result<Option<String>, String> {
-        self.with(|d| d.with_client_lent(|c| write_on(c, name, bytes, made_from))).map(Some)
+        self.with(|d| d.by("passwords").with_client_lent(|c| write_on(c, name, bytes, made_from))).map(Some)
     }
 
     fn delete_version(&self, name: &str, version: &str) -> Result<bool, String> {
-        self.with(|d| d.with_client_lent(|c| delete_one(c, name, version)))
+        self.with(|d| d.by("passwords").with_client_lent(|c| delete_one(c, name, version)))
     }
 
     fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
         let p = path(name)?;
         self.with(|d| {
-            d.with_client_lent(|c| {
+            d.by("passwords").with_client_lent(|c| {
                 c.put(&p, bytes).map_err(|e| e.to_string())?;
                 c.save().map_err(|e| e.to_string())
             })
@@ -221,6 +245,16 @@ impl Store for DeviceStore {
         })
     }
 
+    // an attachment as it arrives: the member's storage takes it a piece at a time, one save at the end
+    fn put_from(&self, name: &str, reader: &mut dyn std::io::Read) -> Result<(), String> {
+        self.with(|d| d.with_client_lent(|c| write_from(c, name, reader)))
+    }
+
+    // a piece of a file: the storage is taken for that piece only, so a slow reader holds nothing up
+    fn get_range(&self, name: &str, from: u64, len: usize) -> Result<Vec<u8>, String> {
+        self.with(|d| d.with_client(|c| read_range(c, name, from, len)))
+    }
+
     // an import's every file at once: one save of the member's storage
     fn apply(&self, changes: &[(String, Option<Vec<u8>>)]) -> Result<(), String> {
         let mut todo = Vec::new();
@@ -228,18 +262,9 @@ impl Store for DeviceStore {
             todo.push((path(name)?, bytes.as_deref()));
         }
         self.with(|d| {
-            d.with_client_lent(|c| {
-                for (path, bytes) in &todo {
-                    match bytes {
-                        Some(b) => {
-                            c.put(path, b).map_err(|e| e.to_string())?;
-                        }
-                        None => {
-                            c.delete(path).map_err(|e| e.to_string())?;
-                        }
-                    }
-                }
-                c.save().map_err(|e| e.to_string())
+            d.by("passwords").with_client_lent(|c| {
+                let all: Vec<_> = todo.iter().map(|(path, bytes)| (path.as_str(), *bytes)).collect();
+                c.put_all(&all).map_err(|e| e.to_string())
             })
         })
     }
@@ -247,7 +272,7 @@ impl Store for DeviceStore {
     fn delete(&self, name: &str) -> Result<(), String> {
         let target = path(name)?;
         self.with(|d| {
-            d.with_client_lent(|c| {
+            d.by("passwords").with_client_lent(|c| {
                 c.delete(&target).map_err(|e| e.to_string())?;
                 c.save().map_err(|e| e.to_string())
             })
@@ -335,7 +360,26 @@ impl PasswordsExt for Device {
                 follow(p);
                 view(p, on)
             }
-            Some("setUp" | "trust" | "remove" | "approve" | "authorityFile" | "unlock") if !self.settings().passwords => Err("turn Passwords on first".into()),
+            // the first use of Passwords on this device, in the app itself: the PIN step as ever, and only
+            // when it passes is Passwords on here and open. A wrong PIN leaves it as it was, off, with
+            // nothing running
+            Some("start") => {
+                if self.settings().passwords {
+                    self.passwords_unlock(action["pin"].as_str())?;
+                    return view(p, true);
+                }
+                self.change_settings(|s| s.passwords = true)?;
+                p.start_if_set_up();
+                follow(p);
+                if let Err(e) = self.passwords_unlock(action["pin"].as_str()) {
+                    let _ = self.change_settings(|s| s.passwords = false);
+                    p.stop();
+                    follow(p);
+                    return Err(e);
+                }
+                view(p, true)
+            }
+            Some("setUp" | "trust" | "remove" | "approve" | "authorityFile" | "unlock") if !self.settings().passwords => Err("open Passwords first".into()),
             Some("setUp") => {
                 p.set_up()?;
                 follow(p);
@@ -434,7 +478,7 @@ mod tests {
     #[test]
     fn first_use_checks_the_pin() {
         let dir = tempfile::tempdir().unwrap();
-        let store = FileStore::new(dir.path().join("keys"));
+        let store = FileStore::with_cost(dir.path().join("keys"), 8 * 1024, 1);
         assert!(store.needs_pin());
         store.put(DEVICE_KEY, &[7u8; 32], Some("123456")).unwrap();
         assert!(super::check_in(&store, DEVICE_KEY, Some("654321")).is_err(), "a wrong PIN");
@@ -443,7 +487,7 @@ mod tests {
         store.put(commonty_passwords::KEY_NAME, b"keys", Some("123456")).unwrap();
         assert_eq!(super::check_in(&store, DEVICE_KEY, Some("123456")).unwrap().as_deref(), Some(&b"keys"[..]));
         // a device whose own key is gone is never taken as a first use
-        let empty = FileStore::new(dir.path().join("none"));
+        let empty = FileStore::with_cost(dir.path().join("none"), 8 * 1024, 1);
         assert!(super::check_in(&empty, DEVICE_KEY, Some("123456")).is_err());
     }
 
@@ -524,6 +568,33 @@ mod tests {
         fn get(&self, name: &str) -> Result<Vec<u8>, String> {
             self.c().get(&path(name)?).map_err(|e| e.to_string())
         }
+        fn put_from(&self, name: &str, reader: &mut dyn std::io::Read) -> Result<(), String> {
+            write_from(&mut self.c(), name, reader)
+        }
+        fn get_range(&self, name: &str, from: u64, len: usize) -> Result<Vec<u8>, String> {
+            read_range(&self.c(), name, from, len)
+        }
+    }
+
+    // a file written from a reader and read back by pieces, through the member's own storage client:
+    // across the storage's own segments (a file past 4 MiB), from any place, and to its end
+    #[test]
+    fn a_big_file_goes_into_the_storage_and_comes_out_by_pieces() {
+        use commonty_passwords::vault::StoredFile;
+        use std::io::Read;
+        let tmp = tempfile::tempdir().unwrap();
+        let (a, _) = two_devices(tmp.path());
+        let plain: Vec<u8> = (0..9 * 1024 * 1024u64 + 17).map(|i| (i * 31 % 251) as u8).collect();
+        a.put_from("files/x/y", &mut std::io::Cursor::new(plain.clone())).unwrap();
+        // what a person's storage holds is the file, whole
+        assert!(a.get("files/x/y").unwrap() == plain);
+        let mut back = Vec::new();
+        StoredFile::new(Arc::new(a), "files/x/y".into(), plain.len() as u64).read_to_end(&mut back).unwrap();
+        assert!(back == plain, "read by pieces");
+        let a = Mine(Mutex::new(Client::open(&tmp.path().join("laptop")).unwrap()));
+        assert_eq!(a.get_range("files/x/y", 4 * 1024 * 1024 - 3, 10).unwrap(), &plain[4 * 1024 * 1024 - 3..4 * 1024 * 1024 + 7]);
+        assert_eq!(a.get_range("files/x/y", plain.len() as u64 - 4, 100).unwrap(), &plain[plain.len() - 4..], "to its end, no further");
+        assert!(a.get_range("files/x/none", 0, 10).is_err());
     }
 
     // a laptop and a phone of one account, over the same boxes

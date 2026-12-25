@@ -50,7 +50,7 @@ class Plan(unittest.TestCase):
         def evaluated(ref, check):
             if ref == "broken":
                 raise subprocess.CalledProcessError(1, "nix")
-            return {"test": "", "driver": f"{check} at {ref}" if check == "changed" else check}
+            return {"test": "", "driver": f"{check} at {ref}" if check == "changed" else check, "parts": ["a", "b"] if check == "first" else []}
 
         asked = [{"check": "kept", "base": "old"}, {"check": "changed", "base": "old"}, {"check": "first", "base": ""},
                  {"check": "unread", "base": "broken"}]
@@ -58,7 +58,8 @@ class Plan(unittest.TestCase):
                 mock.patch.object(m, "flake", lambda root=None, sha="new": sha), mock.patch.object(m, "evaluated", evaluated), \
                 mock.patch.object(m.subprocess, "run"), mock.patch.object(m, "only_runs_its_driver", lambda *a: True):
             self.assertEqual(list(m.chosen(asked)), ["changed", "first", "unread"])
-            self.assertEqual(out.read(), 'vm=["changed", "first", "unread"]\n')
+            self.assertEqual(json.loads(out.read().removeprefix("vm=")), [
+                {"check": c, "part": p} for c, p in (("changed", ""), ("first", "a"), ("first", "b"), ("unread", ""))])
             with mock.patch.object(m, "only_runs_its_driver", lambda *a: False), self.assertRaises(SystemExit):
                 m.chosen(asked)
 

@@ -184,16 +184,13 @@ plan each one as written.
       with a new password each boot, given only the job's workspace and
       artifacts (`runas.rs`): no step reads the job's disks, the licence
       state or the registry's protected keys.
-    - Tested on a real box, one level of virtualization (home1, Intel,
-      2026-12-09: Windows 11 Home, activated with its own key, the key
-      nowhere in the image; the job's steps ran as `runner`, not an
-      administrator, read no raw disk and found no key), and on the laptop
-      (`ci-vm-windows-disks` keeps a job's disks from the test VM,
-      `ci-windows-one-level` runs them on the machine itself and checks the
-      output). Not inside the NixOS test VM: QEMU's AHCI crashed there
-      (`ahci_commit_buf` on a command already reset, once Windows, slowed
-      down by the nesting, reset the port), and once on the busy laptop
-      too, so Windows is installed on and given NVMe disks instead.
+    - Tested with one level of virtualization (`ci-vm-windows-disks` keeps a
+      job's disks from the test VM, `ci-windows-one-level` runs them on the
+      machine itself and checks the output). Not inside the NixOS test VM:
+      QEMU's AHCI crashes there (`ahci_commit_buf` on a command already
+      reset, once Windows, slowed down by the nesting, resets the port), and
+      can on a busy machine too,
+      so Windows is installed on and given NVMe disks instead.
     - `windows-latest` and `windows-2025` (David's decision, 2026-12-10:
       lean first): what Commonty's own Windows jobs use
       (`core/ci/images/windows-lean`): Visual Studio 2022 Build Tools'
@@ -372,7 +369,7 @@ engines).
   exists (`engines.windows`), and a Windows job on a box set to Cloud
   Hypervisor is refused, never run differently, until an image declares
   it.
-- Measured on the laptop (Ryzen, KVM, bare metal, 2026-12-22; medians):
+- Measured on a Ryzen machine (KVM, bare metal; medians):
   - a CI job's VM (the NixOS guest, 2 cores, 768 MiB, an outbound NIC):
     launch to its CI unit run and the VM gone, QEMU 5.6 s, Cloud Hypervisor
     6.0 s (5 runs each; UEFI firmware where QEMU boots SeaBIOS); the VMM's
@@ -518,6 +515,9 @@ failed", never cancelled or failed. A job whose `if:` uses `always()`,
 `failure()` or `cancelled()` still runs, and the failed job itself runs out.
 Within a matrix, GitHub's `fail-fast` alone says what happens to the other
 legs.
+
+A job sent to a box by hand has no run: its owner stops it (the app's
+`stopJob`), and nothing it made is collected.
 
 Threats: a box lies that a step failed (it could as well report the job
 failed; it changes only its own job's run); another account stops a job
@@ -784,7 +784,7 @@ Threats, and the test for each:
   runs on another. Fetching signed, hash-pinned images from a Commonty
   release is a new source, nothing else.
 - Builds are not yet bit-for-bit the same on two boxes: the same image
-  store path hashed differently on home1 and home2. NixOS's disk-image
+  store path can hash differently on two boxes. NixOS's disk-image
   builder (deterministic mode, already on) fixes the file system's UUID
   and last-check time but not mkfs's random directory hash seed, the times
   cptofs and the build VM's mount give files, the Nix database's
@@ -825,7 +825,7 @@ Threats, and the test for each:
   bundle (published as the `ci-inputs-ubuntu-full-20261208` release
   asset), and its layers take about 25 GiB. `ci-image-replay` checks the record, lock and replay
   path offline; `ci-vm-ubuntu-full` runs the VM test's job in it through
-  the executor (the laptop, its store on the data disk). The slim image
+  the executor (its store on a data disk). The slim image
   keeps the `ubuntu-slim` label.
 - The full image's test need not build GitHub's stages each time. Every
   stage but ours, flattened into one disk, may be published once as release
@@ -882,10 +882,6 @@ Threats, and the test for each:
   the steps' PATH through the guest's daemon. The slim image is
   declared per box (`fleet/boxes/*.json`), pinned (`images/pin.json`) and
   rebuilt from dated snapshots when the pin moves.
-- What boxes carry now: home1 (i5-7200U) the self-test `nixos`, `commonty`
-  and `ubuntu-slim`; home2 (16 GB Ryzen laptop) those, `android` and
-  `windows-lean`. Jobs get at most 2 cores and 4 GiB on home1, and 4 cores
-  and 8 GiB on home2.
 - `windows-lean` (David's decision, 2026-12-11): every box that can run
   Windows VMs builds it, never by hand. The release gives it to an x86 box
   with the memory for its build (7 GiB) and 4 GiB beside it
@@ -1165,7 +1161,8 @@ outside crate's features from the whole workspace (`.github/actions/cargo-unify`
 Cargo's `feature-unification`, which needs a pinned nightly cargo driving the
 stable rustc). What ships is built by stable cargo alone, with each package's
 own features. `.github/test-run.py` runs four test binaries at a time, the
-longest first, so a test keeps to folders and ports of its own.
+longest first, so a test keeps to folders and ports of its own. The folders
+are in memory where 4 GB are free: the tests waited mostly for the disk.
 
 ### Debug information and optimisation
 
@@ -1252,7 +1249,10 @@ One job (`build`) evaluates and builds every test the run needs, and hands on
 what nixpkgs' cache does not have as the run's own artifact, each path once.
 Then one job a test (`vm (<name>)`), sixteen at a time, the longest first,
 takes its part of it, held against its checksums, and runs it, away from the
-network: it evaluates and builds nothing (`.github/vm-plan.py`). The artifact needs no secret, no other run reads it,
+network: it evaluates and builds nothing (`.github/vm-plan.py`). A test whose
+cases need nothing of each other lists them (`passthru.parts`): each is a job,
+`vm (<name>) (<part>)`, on a machine of its own, and the test passed only if
+every one did. The artifact needs no secret, no other run reads it,
 and it is gone after a day. All on GitHub's own runners. What they need of a runner, and the builds they use, is
 in [repository-ci.md](repository-ci.md), VM tests.
 

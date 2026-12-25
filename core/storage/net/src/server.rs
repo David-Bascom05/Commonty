@@ -129,6 +129,34 @@ pub enum Role {
     Stranger,
 }
 
+// A stripe in an owner's space, at one box (every disk of it answers here)
+type Arriving = (Key, Key, Hash, u32, u32);
+// how long a rebuilt piece may be unknown to the other boxes: a round of
+// theirs, and the time the one that sent it takes to finish its own
+const UNHEARD_FOR: u64 = 20 * 60;
+// the piece last taken of each stripe: which, from which box, when
+static ARRIVED: Mutex<std::collections::BTreeMap<Arriving, (u32, Key, u64)>> = Mutex::new(std::collections::BTreeMap::new());
+
+// Whether piece `index` from box `from` may come: not beside another piece of
+// its stripe that another box sent just now. Noted before the piece is
+// written, so of two that come together one is refused
+fn arrives(set: Arriving, index: u32, from: Key, t: u64) -> bool {
+    let mut all = ARRIVED.lock().unwrap_or_else(|e| e.into_inner());
+    all.retain(|_, (_, _, at)| t.saturating_sub(*at) < UNHEARD_FOR);
+    match all.get(&set) {
+        Some((i, by, _)) if *i != index && *by != from => false,
+        _ => {
+            all.insert(set, (index, from, t));
+            true
+        }
+    }
+}
+
+// it was not written after all
+fn not_taken(set: &Arriving) {
+    ARRIVED.lock().unwrap_or_else(|e| e.into_inner()).remove(set);
+}
+
 // A box keeps any owner's encrypted pieces and signed records, each owner's
 // under its own prefix ("o/<owner>/", boxes::owner_prefix). It is set up with
 // no owner: it learns an owner's key from the owner's account record, which
@@ -158,9 +186,10 @@ pub struct PieceServer {
     // the copies this box places and holds (copies.rs), once they run
     pub copies: std::sync::OnceLock<Arc<crate::copies::Copies>>,
     nonces: Mutex<ReplayCache>,
-    // held from looking at a piece to putting it, so two puts under one name
-    // cannot both find it free; by the name, so other pieces do not wait
-    piece_puts: [Mutex<()>; 32],
+    // held from looking at what is under a name to putting it (`one_put`), so
+    // two puts of it cannot both find it free; by the name, so others do not
+    // wait. One at a time: two names may share a lock
+    name_puts: [Mutex<()>; 32],
     // the nonces seen before this server started are gone: nothing signed
     // at or before its first second is taken
     started: std::sync::atomic::AtomicU64,
@@ -215,6 +244,25 @@ pub fn own_fingerprint(file: &[u8]) -> Option<(Hash, piece::Header)> {
 fn other_piece(held: io::Result<Vec<u8>>, inner: &str, body: &[u8]) -> bool {
     let Some(named) = parse_piece_name(inner) else { return false };
     held.is_ok_and(|held| held != body && own_fingerprint(&held).is_some_and(|(_, h)| (h.bundle, h.k, h.m, h.index) == named))
+}
+
+// What a read found: None only when the disk says there is nothing
+fn read_or_none(read: io::Result<Vec<u8>>) -> io::Result<Option<Vec<u8>>> {
+    match read {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        r => r.map(Some),
+    }
+}
+
+// `held`, what is under `inner`, and the record `body`, when both are whole
+// stripe records and name other content. Who holds the pieces may change, and
+// who signed; a record that no longer matches its own signature can be replaced
+fn other_record(held: &io::Result<Vec<u8>>, inner: &str, body: &[u8]) -> Option<(Stripe, Stripe)> {
+    let (named, held) = (parse_stripe_name(inner)?, held.as_ref().ok()?);
+    let (held, new) = (Stripe::decode(held).ok()?, Stripe::decode(body).ok()?);
+    let itself = Signers { owner: held.signer, root: None, devices: vec![held.signer] };
+    let other = (held.bundle, held.k, held.m) == named && held.valid(&itself) && held.content_commitment() != new.content_commitment();
+    other.then_some((held, new))
 }
 
 fn staged_name(name: &str) -> String {
@@ -317,7 +365,7 @@ impl PieceServer {
             roles,
             listed: None,
             copies: std::sync::OnceLock::new(),
-            piece_puts: Default::default(),
+            name_puts: Default::default(),
             nonces: Mutex::new(ReplayCache::new(REQUEST_ROOM)),
             started: std::sync::atomic::AtomicU64::new(now()),
             staged_limit,
@@ -795,7 +843,7 @@ impl PieceServer {
             return Answer::status(Status::Bad, "not a usable name");
         }
         // a box's notes to itself (commonty_storage::repair::deliver)
-        let own_note = req.op == Op::Put && top(inner) == top(commonty_storage::repair::NOTES);
+        let own_note = req.op == Op::Put && [commonty_storage::repair::NOTES, commonty_storage::repair::EMPTIED].iter().any(|n| top(inner) == top(n));
         if reserved(&req.name) || own_note {
             return Answer::status(Status::Bad, "reserved name");
         }
@@ -1041,20 +1089,25 @@ impl PieceServer {
                 return self.put_keep(owner, &req.name, inner, &req.body)
             }
             // one name, one content: a device whose folder is older than
-            // the box may not put other bytes over a sound piece. Said as
+            // the box may not put other bytes over a sound piece, nor a
+            // record of other content over the one here. Said as
             // Refused with a text of its own: a status this version adds
             // would not open for a client that does not know it
             Op::Put if role == Role::Owner => {
-                let _one = parse_piece_name(inner).map(|_| {
-                    let at = blake3::hash(req.name.as_bytes()).as_bytes()[0] as usize % self.piece_puts.len();
-                    self.piece_puts[at].lock().unwrap_or_else(|e| e.into_inner())
-                });
-                if other_piece(s.get(&req.name), inner, &req.body) {
-                    return Answer::status(Status::Refused, OTHER_PIECE);
+                let record = parse_stripe_name(inner).is_some();
+                let one = (record || parse_piece_name(inner).is_some()).then(|| self.one_put(&req.name));
+                let held = match s.get(&req.name) {
+                    Err(e) if one.is_some() && e.kind() != io::ErrorKind::NotFound => return io_answer(e),
+                    held => held,
+                };
+                match if record { self.keeps_record(owner.as_ref(), &held, inner, &req.body) } else { Ok(other_piece(held, inner, &req.body)) } {
+                    Ok(false) => {}
+                    Ok(true) => return Answer::status(Status::Refused, OTHER_PIECE),
+                    Err(e) => return io_answer(e),
                 }
                 s.put(&req.name, &req.body).map(|_| vec![])
             }
-            Op::Put => return self.put_from_box(owner, &req.name, inner, &req.body),
+            Op::Put => return self.put_from_box(req.from, owner, &req.name, inner, &req.body),
             Op::Spot => return self.spot(owner, inner, req.a, req.b),
             Op::Binding | Op::Reach | Op::Home | Op::Place => return Answer::status(Status::Bad, "answered above"),
         };
@@ -1257,6 +1310,49 @@ impl PieceServer {
         Answer::ok(vec![])
     }
 
+    // Whether the stripe record held stays, `body` naming other content. One
+    // that counts now takes the place of a removed signer's, which nobody
+    // reads, unless a piece of it is here. A signer the account here never
+    // named may be a device this box has not heard of yet: its record stays
+    fn keeps_record(&self, owner: Option<&Key>, held: &io::Result<Vec<u8>>, inner: &str, body: &[u8]) -> io::Result<bool> {
+        let Some((held, new)) = other_record(held, inner, body) else { return Ok(false) };
+        match owner {
+            Some(o) if new.valid(&self.signers_now(o)) && self.signed_before(o, &held.signer) => self.holds_piece_of(o, &held, &new),
+            _ => Ok(true),
+        }
+    }
+
+    // Whether a piece here is one `held` names and `new` does not: what it was
+    // written for, and may not have been signed again yet. A damaged one counts
+    fn holds_piece_of(&self, owner: &Key, held: &Stripe, new: &Stripe) -> io::Result<bool> {
+        for (i, (theirs, ours)) in held.fingerprints.iter().zip(&new.fingerprints).enumerate() {
+            let name = format!("{}{}", owner_prefix(owner), piece_name(&held.bundle, held.k, held.m, i as u32));
+            if theirs != ours && read_or_none(self.store.get(&name))?.is_some_and(|p| own_fingerprint(&p).is_none_or(|(fp, _)| fp == *theirs)) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    // `key` was a device or the root of `owner`, by the account here, and is
+    // neither now
+    fn signed_before(&self, owner: &Key, key: &Key) -> bool {
+        let Ok(bytes) = self.store.get(&format!("{}{ACCOUNT}", owner_prefix(owner))) else { return false };
+        let Some(a) = Account::decode(&bytes).ok().filter(|a| a.owner == *owner && a.valid()) else { return false };
+        let ever = a.owner == *key
+            || a.links.iter().any(|l| {
+                l.devices.iter().any(|d| d.sign == *key)
+                    || l.hand_over.as_ref().is_some_and(|h| h.root == *key)
+                    || l.checkpoint.as_ref().is_some_and(|c| c.devices.contains(key) || c.roots.contains(key))
+            });
+        ever && !a.signers().accepts(key)
+    }
+
+    fn one_put(&self, name: &str) -> std::sync::MutexGuard<'_, ()> {
+        let at = blake3::hash(name.as_bytes()).as_bytes()[0] as usize % self.name_puts.len();
+        self.name_puts[at].lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     fn record(&self, owner: &Key, bundle: &Hash, k: u32, m: u32) -> Option<Stripe> {
         let name = format!("{}{}", owner_prefix(owner), stripe_name(bundle, k, m));
         let bytes = self.store.get(&name).ok()?;
@@ -1282,7 +1378,7 @@ impl PieceServer {
         false
     }
 
-    fn put_from_box(&self, owner: Option<Key>, name: &str, inner: &str, body: &[u8]) -> Answer {
+    fn put_from_box(&self, from: Key, owner: Option<Key>, name: &str, inner: &str, body: &[u8]) -> Answer {
         let Some(owner) = owner else {
             return Answer::status(Status::Refused, "not in an owner's space");
         };
@@ -1293,13 +1389,24 @@ impl PieceServer {
             if (h.bundle, h.k, h.m, h.index) != (bundle, k, m, index) {
                 return Answer::status(Status::Refused, "piece filed under another name");
             }
-            let r = match self.record(&owner, &bundle, k, m) {
-                Some(st) if st.fingerprints.get(index as usize) == Some(&fp) => {
+            // of two boxes that send two pieces of a stripe, the second waits
+            // until it may have heard of the first. A box told no picks again
+            // in its next round
+            let set = (self.me, owner, bundle, k, m);
+            let fits = |st: &Stripe| st.fingerprints.get(index as usize) == Some(&fp);
+            let held = self.record(&owner, &bundle, k, m);
+            if held.as_ref().is_none_or(fits) && !arrives(set, index, from, now()) {
+                return Answer::status(Status::Refused, "this box takes another piece of that stripe");
+            }
+            let r = match held {
+                Some(st) if fits(&st) => {
+                    let _one = self.one_put(name);
                     self.store.put(name, body)
                 }
                 Some(_) => return Answer::status(Status::Refused, "not the owner's piece"),
                 None => {
                     if self.staged_bytes().saturating_add(body.len() as u64) > self.staged_limit {
+                        not_taken(&set);
                         return Answer::status(Status::Refused, "too much waiting for records");
                     }
                     let staged = staged_name(name);
@@ -1310,7 +1417,10 @@ impl PieceServer {
             };
             return match r {
                 Ok(()) => Answer::ok(vec![]),
-                Err(e) => io_answer(e),
+                Err(e) => {
+                    not_taken(&set);
+                    io_answer(e)
+                }
             };
         }
         if let Some(named) = parse_stripe_name(inner) {
@@ -1320,13 +1430,30 @@ impl PieceServer {
             if !st.valid(&self.signers_now(&owner)) || (st.bundle, st.k, st.m) != named {
                 return Answer::status(Status::Refused, "not signed by the owner");
             }
-            if let Ok(old) = self.store.get(name) {
-                if Stripe::decode(&old).is_ok_and(|o| o.rev > st.rev) {
-                    return Answer::status(Status::Refused, "an older record");
-                }
+            let one = self.one_put(name);
+            let held = match self.store.get(name) {
+                Err(e) if e.kind() != io::ErrorKind::NotFound => return io_answer(e),
+                held => held,
+            };
+            match self.keeps_record(Some(&owner), &held, inner, body) {
+                Ok(false) => {}
+                Ok(true) => return Answer::status(Status::Refused, OTHER_PIECE),
+                Err(e) => return io_answer(e),
+            }
+            // the number and the holders of a record of other content say
+            // nothing of this one's
+            let old = held.ok().and_then(|b| Stripe::decode(&b).ok()).filter(|o| o.content_commitment() == st.content_commitment());
+            if old.as_ref().is_some_and(|o| o.rev > st.rev) {
+                return Answer::status(Status::Refused, "an older record");
             }
             if let Err(e) = self.store.put(name, body) {
                 return io_answer(e);
+            }
+            // `file_staged` takes the lock of each piece it files
+            drop(one);
+            // what the sender found: this box's next round asks for the rest
+            for place in old.iter().flat_map(|o| commonty_storage::repair::emptied(o, &st)) {
+                let _ = self.store.put(&format!("{}{}", owner_prefix(&owner), commonty_storage::repair::emptied_name(place)), b"1");
             }
             self.file_staged(&owner, &st);
             return Answer::ok(vec![]);
@@ -1354,6 +1481,7 @@ impl PieceServer {
         if keep_name(&kp.bundle, kp.k, kp.m) != inner || !kp.valid(&self.signers_now(&owner)) {
             return Answer::status(Status::Refused, "not signed by the owner");
         }
+        let _one = self.one_put(name);
         if let Ok(old) = self.store.get(name) {
             if Keep::decode(&old).is_ok_and(|o| o.rev > kp.rev) {
                 return Answer::status(Status::Refused, "an older keep record");
@@ -1408,6 +1536,7 @@ impl PieceServer {
                 return Answer::status(Status::Refused, "the receipt of another piece");
             }
         }
+        let _one = self.one_put(name);
         if let Ok(old) = self.store.get(name) {
             // the two kinds of receipt count apart (repair.rs, Receipt)
             if Receipt::decode(&old).is_ok_and(|o| o.stripe.is_some() == r.stripe.is_some() && o.gen > r.gen) {
@@ -1431,6 +1560,7 @@ impl PieceServer {
             let Ok(bytes) = self.store.get(&staged) else {
                 continue;
             };
+            let _one = self.one_put(&name);
             if own_fingerprint(&bytes)
                 .is_some_and(|(fp, _)| st.fingerprints.get(i as usize) == Some(&fp))
                 && self.store.put(&name, &bytes).is_err()
@@ -1644,10 +1774,13 @@ mod staged_tests {
 
     // rebuilt piece `i` of one stripe, sent to `s` by another box before its record
     fn send(s: &PieceServer, i: u32) -> Status {
+        send_from(s, [9; 32], i)
+    }
+    fn send_from(s: &PieceServer, from: Key, i: u32) -> Status {
         let owner = [3; 32];
         let (body, _) = piece::make(&[7; 32], i, 2, 1, &vec![i as u8; 4096]);
         let inner = piece_name(&[7; 32], 2, 1, i);
-        s.put_from_box(Some(owner), &format!("{}{inner}", owner_prefix(&owner)), &inner, &body).status
+        s.put_from_box(from, Some(owner), &format!("{}{inner}", owner_prefix(&owner)), &inner, &body).status
     }
     fn server(dir: &std::path::Path) -> PieceServer {
         let store = Arc::new(DirStore::create_local(dir).unwrap());
@@ -1676,6 +1809,18 @@ mod staged_tests {
         assert_eq!(send(&s, 1), Status::Ok);
     }
 
+    // a piece there was no room for keeps no other box's piece out
+    #[test]
+    fn a_piece_not_taken_holds_up_no_other_box() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(DirStore::create_local(dir.path()).unwrap());
+        let mut s = PieceServer::new(store, SigningKey::from_bytes(&[11; 32]), &[], &[], &[], 0);
+        assert_eq!(send_from(&s, [9; 32], 0), Status::Refused);
+        s.staged_limit = 1 << 20;
+        assert_eq!(send_from(&s, [10; 32], 1), Status::Ok);
+        assert_eq!(send_from(&s, [9; 32], 0), Status::Refused, "now another's is there");
+    }
+
     // after a restart its age is the file's; one sent again counts from then,
     // though the bytes the box kept from before are older
     #[test]
@@ -1691,6 +1836,48 @@ mod staged_tests {
         assert_eq!(send(&s, 0), Status::Ok);
         written_days_ago(dir.path(), &name, 2);
         assert_eq!(s.expire_staged(), 0, "it has just arrived");
+    }
+
+    // the owner's device puts other bytes under a waiting piece's name while it
+    // is filed, the disk busy: the piece its record names stays
+    #[test]
+    fn a_piece_being_filed_is_not_replaced() {
+        let dir = tempfile::tempdir().unwrap();
+        let key = SigningKey::from_bytes(&[3; 32]);
+        let owner = key.verifying_key().to_bytes();
+        let store = Arc::new(DirStore::create_local(dir.path()).unwrap());
+        let s = PieceServer::new(store, SigningKey::from_bytes(&[8; 32]), &[owner], &[], &[], 1 << 20);
+        let name = format!("{}{}", owner_prefix(&owner), piece_name(&[7; 32], 2, 1, 0));
+        let [right, other] = [1u8, 2].map(|byte| piece::make(&[7; 32], 0, 2, 1, &[byte; 4096]).0);
+        s.store.put(&staged_name(&name), &right).unwrap();
+        let st = Stripe {
+            bundle: [7; 32],
+            k: 2,
+            m: 1,
+            piece_len: 4096,
+            len: 8192,
+            fingerprints: vec![own_fingerprint(&right).unwrap().0; 3],
+            roots: vec![],
+            signer: owner,
+            signature: [0; 64],
+            rev: 1,
+            holders: vec![],
+        };
+        let marker = fs::File::options().read(true).write(true).open(dir.path().join("commonty-box")).unwrap();
+        let busy = commonty_storage::boxes::exclusive_file_lock(marker).unwrap();
+        let frame = Request::new(Op::Put, &name, 0, 0, s.key(), other).seal(&key, now() + 1).unwrap();
+        let said = std::thread::scope(|scope| {
+            scope.spawn(|| s.file_staged(&owner, &st));
+            std::thread::sleep(Duration::from_millis(300));
+            let put = scope.spawn(|| s.handle(&frame));
+            std::thread::sleep(Duration::from_millis(300));
+            drop(busy);
+            put.join().unwrap()
+        });
+        assert!(s.store.get(&name).unwrap() == right);
+        let id = crate::wire::request_id(&frame).unwrap();
+        assert_eq!(Answer::open(&said, &s.key(), &id).unwrap().status, Status::Refused);
+        assert!(waiting(&s).is_empty());
     }
 }
 
