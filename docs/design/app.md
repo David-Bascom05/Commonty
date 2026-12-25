@@ -275,6 +275,8 @@ menu under Recent errors until the lock. One way for all: `app/web/kit/failure.j
   gives the place an error comes from without a change where it is raised.
 - `explain` is refused while locked like every command, so an error on the
   sign-in or lock screen is copied without its message.
+- The app is asked for its words when an error is copied, not when it is
+  shown, and holds none of them after: reading them all is the slow part.
 - An error nothing on the page caught is under Recent errors too.
 
 Threats, each with its test:
@@ -283,7 +285,7 @@ Threats, each with its test:
 |---|---|
 | A file's, photo's or member's name in what is copied | only our own texts are answered: `nothing_of_a_persons_comes_through` puts awkward names in every hole; `app-errors` marks every field, presses every button of every screen and reads what is copied |
 | What was typed (a PIN, a password) in what is copied | a command's field names alone are kept; `app-errors` |
-| Names on the lock screen, from an error still showing | toasts and the kept errors go at the lock; `app-errors` |
+| Names on the lock screen, from an error still showing or one that comes late | toasts and the kept errors go when the app locks, is signed out, or has no account or screen lock; `app-errors` |
 | A long or hostile message (a server's) keeps the app busy | at most 2,000 characters and 200 looks; the same Rust test |
 
 Not yet: the app's log, with the error's id in its line.
