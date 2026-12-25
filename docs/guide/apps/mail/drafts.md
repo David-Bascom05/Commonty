@@ -1,0 +1,39 @@
+---
+title: Go back to a draft
+description: What you write is saved by itself. Find it, finish it or throw it away.
+---
+
+Mail saves what you write while you type. There is no save button.
+
+## Leave it for later
+
+Click **Close**. If you go to another screen or lock Commonty instead, Mail opens that draft again when you come back.
+
+## Finish it
+
+1. In **Mail**, click **Drafts**.
+2. Click the draft.
+3. Write on, then click **Send**.
+
+Your drafts are on your other devices too, once those are online.
+
+## Throw it away
+
+Open the draft and click **Discard**. It goes at once, without asking, on every device.
+
+## Two versions of one draft
+
+If you wrote in the same draft on two devices, both texts are kept. Open the draft: the other version is shown above your text.
+
+- **Open as its own draft** makes a separate draft of it.
+- **Delete** throws that version away.
+
+## If something goes wrong
+
+- It says the draft is not saved yet: Mail keeps trying. Leave the app open until the line goes.
+- **Sent or discarded on another device**: you finished it elsewhere. Look in **Sent**.
+- "an attached file has not reached this device yet": wait until the device you attached it on has been online, then try again.
+
+## Related
+
+- [Write to a member](write.md)
