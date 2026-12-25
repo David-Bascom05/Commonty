@@ -72,9 +72,11 @@ globalThis.document = {
   },
   createTextNode: (data) => new Text(data),
   querySelector: (q) => document.body.querySelector(q),
+  querySelectorAll: (q) => document.body.querySelectorAll(q),
   addEventListener() { /* the page's own listeners: none is told of here */ },
 };
-globalThis.window = { addEventListener() { /* as the document's */ } };
+globalThis.window = { addEventListener() { /* as the document's */ }, removeEventListener() { /* none was told of */ } };
+globalThis.MutationObserver = class { observe() { /* tells of nothing */ } disconnect() { /* nor before */ } };
 document.body = new HTMLElement();
 
 export const settled = () => new Promise((done) => { setTimeout(done, 5); });

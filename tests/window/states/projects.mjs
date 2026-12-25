@@ -11,7 +11,7 @@ const APP = `(() => {
   const issue = (n, more) => ({ id: "i" + n, key: "HM-" + n, team: "T", title: "Paint the door", status: "s2", kind: "unstarted", assignee: "ann", priority: 2, labels: ["l1"], estimate: null, due: day(3), project: "P", milestone: null, cycle: "c2", carried: false, parent: null, clash: false, was: [], updated: now, created: now - 9e5, subs: 0, subsDone: 0, custom: {}, ...more });
   const issues = [issue(1), issue(2, { title: "An issue with a title that is a good deal longer than the page of a phone is wide, and then some more", labels: ["l1", "l2"], carried: true, status: "s3" }), issue(3, { assignee: null, due: null, priority: 0, labels: [] })];
   const team = () => ({ id: "T", name: "House", prefix: "HM", estimates: "points", scale: [{ value: 1, word: "1" }], cycleWeeks: full() ? 2 : 0, cycleStart: day(-30), guestIssues: true, private: false, statuses, labels: some([{ id: "l1", name: "home", color: "#2a6" }, { id: "l2", name: "a longer label", color: "#a26" }]),
-    projects: some(projects), milestones: [], cycles: some([{ id: "c1", number: 1 }, { id: "c2", number: 2 }]), views: [], templates: [], issueTemplates: [], roles: [{ id: "owner", name: "Owner", rung: "owner", limits: [] }], people: [{ account: "ann", name: "Ann", kind: "member" }], rung: "owner", role: "owner", limits: [], version: 1, fields: [], money: true, projectExtras: {}, workload: true, calendar: { week: 31, holidays: [] }, capacity: {} });
+    projects: some(projects), milestones: [], cycles: some([{ id: "c1", number: 1, start: day(-28), end: day(-15) }, { id: "c2", number: 2, start: day(-14), end: day(0) }]), views: [], templates: [], issueTemplates: [], roles: [{ id: "owner", name: "Owner", rung: "owner", limits: [] }], people: [{ account: "ann", name: "Ann", kind: "member" }], rung: "owner", role: "owner", limits: [], version: 1, fields: [], money: true, projectExtras: {}, workload: true, calendar: { week: 31, holidays: [] }, capacity: {} });
   const home = () => ({ me: "ann", mine: some(issues).length, guest: false, unread: some([1, 2]).length, favourites: some([{ id: "P", kind: "project", team: "T", name: "Move" }]), teams: window.__mode === "empty" && !window.__bare ? [] : [{ id: "T", name: "House", prefix: "HM", triage: 2, open: 3, cycle: 2, views: [], version: 1 }] });
   // the parts of Projects under a team
   const chart = (names) => ({ x: [day(-14), day(-7), day(0)], series: names.map((name, i) => ({ name, values: [6 - i, 4, 2 + i], style: ["line", "dashed", "bar"][i % 3] })) });
@@ -44,6 +44,7 @@ const APP = `(() => {
       inbox: () => ({ notes: some([{ id: "n", issue: "i2", key: "HM-2", title: issues[1].title, what: "comment", detail: "Bought the paint", byName: "Ann", at: now - 60, read: false }]), unread: 1 }),
       alarms: () => ({ alarms: some([{ issue: "i1", key: "HM-1", title: "Paint the door", due: day(1), overdue: false }]) }),
       notifySettings: () => ({ kinds: [{ kind: "assigned", reach: "popup" }, { kind: "comments", reach: "inbox" }], muted: [], off: [], teams: some([{ id: "T", name: "House", projects: [{ id: "P", name: "Move", subscribed: true }] }]) }),
+      create: () => ({ id: "i4", key: "HM-4" }),
       gitFollow: () => ({ pushed: true, review: true, merged: true }),
     })[a.do]?.(),
   };
@@ -126,6 +127,16 @@ await look({
     await p.run(`window.__mode = "full"; window.__no = "cycle"; import("./app.js").then(async (m) => { (await import("./screens/projects/projects.js")).forgetSession(); m.go("projects", { place: { kind: "reports", team: "T" } }); return ${wait}; })`);
     const reports = await read();
     if (reports.includes("Cycles are off") || !reports.includes(why) || !reports.includes("PROGRESS")) found.push(`a refused cycle report says ${JSON.stringify(reports.slice(0, 200))}`);
+    // two issues made one after the other, each pressed where a finger would
+    await p.run(`window.__no = ""; import("./app.js").then((m) => m.go("projects", { place: { kind: "list", team: "T", scope: "" } })).then(() => ${wait}).then(() => { document.querySelector(".pj-new").click(); return ${wait}; })`);
+    for (const title of ["Oil the hinge", "Paint the gate", "Mend the fence"]) {
+      const at = await p.run(`(() => { document.querySelector(".pj-in-title").value = ${JSON.stringify(title)}; const r = [...document.querySelectorAll(".c-popup-foot button")].find((b) => b.textContent === "Create and another").getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()`);
+      await p.click(...at);
+      await p.run(wait);
+      const left = await p.run(`document.querySelector(".pj-in-title")?.value`);
+      if (left !== "") found.push(`Create and another left ${JSON.stringify(left)} in the title`);
+    }
+    await p.run(`document.querySelector(".c-popup-x").click(); [...document.querySelectorAll(".c-toast [aria-label=Dismiss]")].forEach((b) => b.click()); ${wait}`);
     // a long list of hours starts with the newest and shows the rest when asked
     const hours = await p.run(`window.__no = ""; window.__times = 700; import("./app.js").then(async (m) => {
       m.go("projects", { place: { kind: "time", team: "T" } }); await ${wait};
