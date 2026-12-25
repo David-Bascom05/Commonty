@@ -106,3 +106,19 @@ fn bytes_changed_at_random_never_panic_or_hang() {
         let _ = Document::open(b, Limits::default(), &Cancel::new());
     }
 }
+
+#[test]
+fn the_next_object_number_does_not_overflow_at_the_highest_number() {
+    // no table: the repair scan finds the objects, one of them numbered 4294967295
+    let f = b"%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n2 0 obj\n<< /Type /Pages /Kids [] /Count 0 >>\nendobj\n4294967295 0 obj\n<< >>\nendobj\ntrailer\n<< /Root 1 0 R /Size 3 >>\n".to_vec();
+    let d = Document::open(f, Limits::default(), &Cancel::new()).unwrap();
+    // there is no number after it: the sum stops at the top instead of wrapping (or panicking)
+    assert_eq!(d.size(), u32::MAX);
+}
+
+#[test]
+fn a_table_that_starts_at_the_top_of_the_numbers_does_not_overflow() {
+    let f = b"%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n2 0 obj\n<< /Type /Pages /Kids [] /Count 0 >>\nendobj\nxref\n9223372036854775807 3\n0000000000 65535 f \n0000000009 00000 n \n0000000009 00000 n \ntrailer\n<< /Root 1 0 R /Size 3 >>\nstartxref\n120\n%%EOF\n".to_vec();
+    // it may open by repair or refuse; it must not panic
+    let _ = Document::open(f, Limits::default(), &Cancel::new());
+}
