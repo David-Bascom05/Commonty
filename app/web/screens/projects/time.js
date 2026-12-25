@@ -10,6 +10,7 @@ import { popup } from "../../kit/popup.js";
 import { fail, toast } from "../../app.js";
 import { ask, x, again, bar, loading, save, keep } from "./extras.js";
 import { reportView } from "./charts.js";
+import { act, field } from "./parts.js";
 
 const TABS = [["time", "Time"], ["money", "Money"], ["workload", "Workload"]];
 
@@ -27,7 +28,7 @@ export function draw(p, ans) {
     : tab === "money" && ans && !ans.denied ? () => save({ do: "csv", of: "report", kind: "costs", team: p.team }) : null;
   const box = el("div", { className: "pj-listwrap pj-tm" }, bar(`${m?.name ?? ""} · Time and money`, el("span", { className: "pj-gap" }),
     csv ? el("c-button", { label: "Export CSV", variant: "secondary", size: "small", onclick: csv }) : null),
-  el("div", { className: "pj-tabs", role: "tablist" }, ...TABS.map(([k, t]) => el("button", { type: "button", role: "tab", text: t, ariaSelected: String(tab === k), onclick: () => x.moveTo({ kind: "time", team: p.team, tab: k }) }))));
+  el("c-tabs", { className: "pj-tabs", tabs: TABS.map(([key, label]) => ({ key, label })), active: tab, onchange: (e) => x.moveTo({ kind: "time", team: p.team, tab: e.detail }) }));
   if (!ans) { box.append(loading()); return box; }
   box.append(tab === "money" ? money(p, ans) : tab === "workload" ? workload(p, ans) : timeTab(p, ans));
   return box;
@@ -43,7 +44,7 @@ function timeTab(p, ans) {
     el("div", { className: "pj-tile" }, el("h3", {}, "Logged", timer(ans.timer, () => again(p))), el("div", { className: "pj-big", text: `${week} h` }),
       el("div", { className: "pj-quiet", text: `${ans.entries.length} entr${ans.entries.length === 1 ? "y" : "ies"} by ${new Set(ans.entries.map((e) => e.person)).size} people` })),
     el("div", { className: "pj-tile" }, el("h3", {}, "Hours by", by), reportView(ans.report, { bare: true })),
-    el("div", { className: "pj-tile wide" }, el("h3", {}, "Entries", el("c-button", { label: "Log time", size: "small", onclick: () => logTime(p.team, null, () => again(p)) })),
+    el("div", { className: "pj-tile wide" }, el("h3", {}, "Entries", el("c-button", { label: "Log time", size: "small", onclick: () => logTime(p.team, null, ans.entries, () => again(p)) })),
       entries(ans.entries, () => again(p), true)));
 }
 
@@ -53,10 +54,14 @@ export function timer(t, after) {
   const start = Date.now() - t.seconds * 1000;
   const tick = setInterval(() => { if (!secs.isConnected) { clearInterval(tick); return; } secs.textContent = clock(Math.floor((Date.now() - start) / 1000)); }, 1000);
   return el("span", { className: "pj-timer" }, el("span", { className: "dot", ariaHidden: "true" }), secs, el("span", { text: `on ${t.key ?? "an issue"}` }),
-    el("button", { type: "button", className: "pj-act", text: "Stop", onclick: async () => {
-      try { const r = await ask({ do: "timerStop" }); toast(r.logged ? `${r.hours} h logged` : "Under a minute: nothing logged"); } catch (e) { fail(e); }
-      after();
-    } }));
+    act("Stop", () => stop(t, after)));
+}
+
+async function stop(t, after) {
+  t.running = false;
+  x.draw();
+  try { const r = await ask({ do: "timerStop" }); toast(r.logged ? `${r.hours} h logged` : "Under a minute: nothing logged"); } catch (e) { fail(e); }
+  after();
 }
 
 const clock = (s) => `${Math.floor(s / 3600)}:${String(Math.floor(s / 60) % 60).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
@@ -69,19 +74,34 @@ function entries(list, after, withIssue) {
       el("td", { text: x.shortDate(e.date) }), el("td", { text: e.name }),
       withIssue ? el("td", {}, el("button", { type: "button", className: "pj-link", text: `${e.key ?? ""} ${e.title ?? ""}`, onclick: () => x.openIssue(e.issue) })) : null,
       el("td", { className: "note", text: e.note, title: e.note }), el("td", { className: "num", text: e.hours.toFixed(2) }),
-      el("td", {}, e.mine ? el("button", { type: "button", className: "pj-x", ariaLabel: "Remove entry", onclick: async () => { try { await ask({ do: "editTime", id: e.id, deleted: true }); } catch (err) { fail(err); } after(); } }, icon("trash", 12)) : null))))));
+      el("td", {}, e.mine ? el("button", { type: "button", className: "pj-x", ariaLabel: "Remove entry", onclick: async (ev) => { ev.target.closest("tr").remove(); try { await ask({ do: "editTime", id: e.id, deleted: true }); } catch (err) { fail(err); } after(); } }, icon("trash", 12)) : null))))));
 }
 
-export function logTime(team, issue, after) {
-  const today = new Date().toISOString().slice(0, 10);
-  const hours = el("input", { type: "number", min: "0.25", max: "24", step: "0.25", value: "1", ariaLabel: "Hours", autofocus: true });
-  const date = el("input", { type: "date", value: today, ariaLabel: "Day" });
-  const note = el("input", { placeholder: "What was done", ariaLabel: "Note", maxLength: 1000 });
+// `list`: the entries shown, which hold the new one at once
+export function logTime(team, issue, list, after, was = {}) {
+  const now = new Date();
+  const today = [now.getFullYear(), String(now.getMonth() + 1).padStart(2, "0"), String(now.getDate()).padStart(2, "0")].join("-");
+  const hours = field("Hours", { type: "number", value: String(was.hours ?? 1), autofocus: true });
+  const date = field("Day", { type: "date", value: was.date ?? today });
+  const note = field("What was done", { value: was.note ?? "" });
   const pick = el("select", { ariaLabel: "Issue" });
-  if (!issue) ask({ do: "list", team, scope: "active", filter: "" }).then((a) => pick.replaceChildren(...Object.values(a.rows).map((r) => el("option", { value: r.id, text: `${r.key} ${r.title}` }))), fail);
+  let rows = [];
+  if (!issue) {
+    ask({ do: "list", team, scope: "active", filter: "" }).then((a) => {
+      rows = Object.values(a.rows);
+      pick.replaceChildren(...rows.map((r) => el("option", { value: r.id, text: `${r.key} ${r.title}`, selected: r.id === was.issue })));
+    }, fail);
+  }
   const pp = popup({ title: "Log time", className: "small", body: el("div", { className: "pj-form" }, issue ? null : pick, el("div", { className: "pj-form row" }, hours, date), note),
     foot: el("c-button", { label: "Log", onclick: async () => {
-      try { await ask({ do: "logTime", issue: issue ?? pick.value, hours: Number(hours.value), date: date.value, note: note.value }); pp.close(); } catch (e) { fail(e); }
+      const e = { issue: issue ?? pick.value, hours: Number(hours.value), date: date.value, note: note.value };
+      if (!e.issue || !(e.hours > 0) || !e.date) { hours.focus(); return; }
+      pp.close();
+      const r = rows.find((q) => q.id === e.issue);
+      const m = x.meta(team);
+      list.unshift({ ...e, id: "new", mine: false, key: r?.key, title: r?.title, person: "", name: m?.people.length === 1 ? m.people[0].name : "You" });
+      x.draw();
+      try { await ask({ do: "logTime", ...e }); } catch (err) { fail(err); logTime(team, issue, list, after, e); }
       after();
     } }) });
 }
@@ -93,12 +113,12 @@ export function issueSection(v) {
   const running = e.timer?.running && e.timer.issue === r.id;
   return el("section", { className: "pj-issue-time" }, el("h3", { text: `Time · ${e.hours} h` }),
     el("div", { className: "pj-toolrow" },
-      el("c-button", { label: "Log time", size: "small", variant: "secondary", onclick: () => logTime(r.team, r.id, () => x.refresh()) }),
+      el("c-button", { label: "Log time", size: "small", variant: "secondary", onclick: () => logTime(r.team, r.id, e.time, () => x.refresh()) }),
       el("c-button", { label: running ? "Stop timer" : "Start timer", size: "small", variant: "secondary", onclick: async () => {
-        try {
-          const res = await ask(running ? { do: "timerStop" } : { do: "timerStart", issue: r.id });
-          if (running) toast(res.logged ? `${res.hours} h logged` : "Under a minute: nothing logged");
-        } catch (err) { fail(err); }
+        if (running) { stop(e.timer, () => x.refresh()); return; }
+        e.timer = { running: true, issue: r.id, key: r.key, seconds: 0 };
+        x.draw();
+        try { await ask({ do: "timerStart", issue: r.id }); } catch (err) { fail(err); }
         x.refresh();
       } }),
       running ? timer(e.timer, () => x.refresh()) : null),
@@ -113,8 +133,11 @@ function money(p, ans) {
   const people = (m?.people ?? []).filter((q) => q.kind !== "guest");
   const projects = m?.projects ?? [];
   const rows = ans.report.table.rows;
-  const set = async (a) => {
-    try { keep(p, await ask(a)); } catch (e) { fail(e); }
+  // `paint` shows the change in the answer held; the sums are the app's
+  const set = async (a, paint) => {
+    paint();
+    x.redraw(p);
+    try { keep(p, await ask(a)); } catch (e) { fail(e); await again(p); return; }
     x.redraw(p);
   };
   const budgets = projects.filter((q) => ans.budgets[q.id] || rows.some((r) => r[0] === q.name)).map((q) => {
@@ -123,34 +146,48 @@ function money(p, ans) {
     const spent = r ? Number(r[4]) : 0;
     const planned = b.labour + b.other;
     const pct = planned ? Math.min(100, Math.round((spent / planned) * 100)) : 0;
-    return el("div", { className: "pj-tile" }, el("h3", {}, q.name, ans.manage ? el("button", { type: "button", className: "pj-act", text: "Budget", onclick: () => budget(p, q, b, set) }) : null),
+    return el("div", { className: "pj-tile" }, el("h3", {}, q.name, ans.manage ? act("Budget", () => budget(p, q, b, (a, now) => set(a, () => { ans.budgets[q.id] = now; }))) : null),
       el("div", { className: "pj-big", text: spent.toFixed(2) }),
       el("div", { className: "pj-quiet", text: planned ? `of ${planned.toFixed(2)} planned · ${r?.[1] ?? 0} of ${b.hours} h` : `${r?.[1] ?? 0} h · no budget yet` }),
       el("span", { className: `pj-progress${spent > planned && planned ? " over" : ""}` }, el("span", { className: "bar" }, el("span", { className: "fill", style: `width:${pct}%` })), el("span", { className: "n", text: `${pct}%` })));
   });
   const who = el("select", { ariaLabel: "Person" }, ...people.map((q) => el("option", { value: q.account, text: q.name })));
-  const from = el("input", { type: "date", value: ans.today, ariaLabel: "From" });
-  const per = el("input", { type: "number", min: "0", step: "0.01", placeholder: "An hour", ariaLabel: "An hour" });
+  const from = field("From", { type: "date", value: ans.today });
+  const per = field("An hour", { type: "number" });
   const proj = el("select", { ariaLabel: "Project" }, ...projects.map((q) => el("option", { value: q.id, text: q.name })));
-  const amount = el("input", { type: "number", step: "0.01", placeholder: "Amount", ariaLabel: "Amount" });
-  const what = el("input", { placeholder: "What it was", ariaLabel: "What it was", maxLength: 300 });
+  const amount = field("Amount", { type: "number" });
+  const what = field("What it was");
+  const rate = () => {
+    if (!per.value || !from.value) { per.focus(); return; }
+    const a = { person: who.value, from: from.value, perHour: Number(per.value) };
+    set({ do: "setRate", team: p.team, ...a }, () => ans.rates.push({ ...a, name: people.find((q) => q.account === a.person)?.name ?? a.person }));
+  };
+  const cost = () => {
+    if (!Number(amount.value) || !proj.value) { amount.focus(); return; }
+    const a = { project: proj.value, amount: Number(amount.value), what: what.value };
+    set({ do: "addCost", team: p.team, ...a }, () => ans.costs.push({ ...a, id: "new", date: ans.today }));
+  };
   return el("div", { className: "pj-grid" }, ...budgets,
     el("div", { className: "pj-tile" }, el("h3", { text: "Rates" }),
       el("table", { className: "pj-table" }, el("tbody", {}, ...ans.rates.map((r) => el("tr", {}, el("td", { text: r.name }), el("td", { text: `from ${x.shortDate(r.from)}` }), el("td", { className: "num", text: `${r.perHour.toFixed(2)} an hour` }))))),
-      ans.manage ? el("div", { className: "pj-form row" }, who, from, per, el("c-button", { label: "Set rate", size: "small", variant: "secondary", onclick: () => set({ do: "setRate", team: p.team, person: who.value, from: from.value, perHour: Number(per.value) }) })) : null),
+      ans.manage ? el("div", { className: "pj-form row" }, who, from, per, el("c-button", { label: "Set rate", size: "small", variant: "secondary", onclick: rate })) : null),
     el("div", { className: "pj-tile" }, el("h3", { text: "Other costs" }),
       el("table", { className: "pj-table" }, el("tbody", {}, ...ans.costs.map((c) => el("tr", {}, el("td", { text: x.shortDate(c.date) }), el("td", { text: projects.find((q) => q.id === c.project)?.name ?? "" }),
         el("td", { className: "note", text: c.what, title: c.what }), el("td", { className: "num", text: c.amount.toFixed(2) }),
-        el("td", {}, el("button", { type: "button", className: "pj-x", ariaLabel: "Remove cost", onclick: () => set({ do: "deleteCost", team: p.team, id: c.id }) }, icon("trash", 12))))))),
-      el("div", { className: "pj-form row" }, proj, amount, what, el("c-button", { label: "Add", size: "small", variant: "secondary", onclick: () => set({ do: "addCost", team: p.team, project: proj.value, amount: Number(amount.value), what: what.value }) }))),
+        el("td", {}, el("button", { type: "button", className: "pj-x", ariaLabel: "Remove cost", onclick: () => set({ do: "deleteCost", team: p.team, id: c.id }, () => { ans.costs = ans.costs.filter((y) => y !== c); }) }, icon("trash", 12))))))),
+      el("div", { className: "pj-form row" }, proj, amount, what, el("c-button", { label: "Add", size: "small", variant: "secondary", onclick: cost }))),
     el("div", { className: "pj-tile wide" }, el("h3", { text: "By project" }), reportView(ans.report, { bare: true })));
 }
 
 function budget(p, q, b, set) {
-  const ins = ["hours", "labour", "other"].map((f) => el("input", { type: "number", min: "0", step: "0.01", value: String(b[f]), ariaLabel: f }));
+  const ins = [["hours", "Hours"], ["labour", "Labour"], ["other", "Other costs"]].map(([f, w]) => field(w, { type: "number", value: String(b[f]) }));
   const pp = popup({ title: `Budget for ${q.name}`, className: "small",
-    body: el("div", { className: "pj-form" }, ...ins.map((i, n) => el("label", { className: "pj-date" }, el("span", { text: ["Hours", "Labour", "Other costs"][n] }), i))),
-    foot: el("c-button", { label: "Save", onclick: () => { pp.close(); set({ do: "setBudget", team: p.team, project: q.id, hours: Number(ins[0].value), labour: Number(ins[1].value), other: Number(ins[2].value) }); } }) });
+    body: el("div", { className: "pj-form" }, ...ins),
+    foot: el("c-button", { label: "Save", onclick: () => {
+      const [hours, labour, other] = ins.map((i) => Number(i.value));
+      pp.close();
+      set({ do: "setBudget", team: p.team, project: q.id, hours, labour, other }, { hours, labour, other });
+    } }) });
 }
 
 // ---- workload ----
@@ -168,10 +205,10 @@ function workload(p, ans) {
       const pct = c.capacity ? Math.min(100, (c.load / c.capacity) * 100) : c.load ? 100 : 0;
       grid.append(el("div", { className: `pj-load-cell${c.over ? " over" : ""}`, title: c.issues.map(([id, a]) => `${ans.issues[id]?.key ?? ""} ${ans.issues[id]?.title ?? ""}: ${a}`).join("\n"), style: `--pct:${pct}%`, dataset: { person, week: g.weeks[wk] },
         ondragover: (e) => { e.preventDefault(); e.dataTransfer.dropEffect = "move"; },
-        ondrop: (e) => { e.preventDefault(); drop(p, e.dataTransfer.getData("text/plain"), person, g.weeks[wk]); } },
+        ondrop: (e) => { e.preventDefault(); drop(p, ans, e.dataTransfer.getData("text/plain"), person, g.weeks[wk]); } },
       el("span", { className: "n", text: `${c.load} / ${c.capacity}` }),
       el("div", { className: "issues" }, ...c.issues.slice(0, 4).map(([id]) => el("button", { type: "button", className: "pj-load-issue", draggable: true, text: ans.issues[id]?.key ?? "",
-        ondragstart: (e) => { e.dataTransfer.setData("text/plain", JSON.stringify({ id, from: g.weeks[wk] })); e.dataTransfer.effectAllowed = "move"; },
+        ondragstart: (e) => { e.dataTransfer.setData("text/plain", JSON.stringify({ id, from: g.weeks[wk], who: person })); e.dataTransfer.effectAllowed = "move"; },
         onclick: () => x.openIssue(id) })))));
     });
   }
@@ -181,10 +218,20 @@ function workload(p, ans) {
 }
 
 // an issue dropped on another person or week: its assignee or "not before"
-async function drop(p, data, person, week) {
+async function drop(p, ans, data, person, week) {
   let d;
   try { d = JSON.parse(data); } catch { return; }
   if (!d?.id) return;
+  const { weeks, people } = ans.grid;
+  const [was, to] = [people[d.who]?.[weeks.indexOf(d.from)], people[person]?.[weeks.indexOf(week)]];
+  const moved = was?.issues.find((i) => i[0] === d.id);
+  if (moved && to && was !== to) {
+    was.issues = was.issues.filter((i) => i !== moved);
+    was.load -= moved[1];
+    to.issues.push(moved);
+    to.load += moved[1];
+    x.redraw(p);
+  }
   try {
     await ask({ do: "set", ids: [d.id], field: "assignee", value: person });
     if (d.from !== week) await ask({ do: "schedule", id: d.id, notBefore: week });
@@ -194,11 +241,15 @@ async function drop(p, data, person, week) {
 
 function capacity(p, person, name, ans) {
   const c = ans.capacity[person] ?? { hours: 40, daysOff: [] };
-  const hours = el("input", { type: "number", min: "0", max: "168", value: String(c.hours), ariaLabel: "Hours a week", autofocus: true });
+  const hours = field("Hours a week", { type: "number", value: String(c.hours), autofocus: true });
   const off = el("textarea", { rows: 3, ariaLabel: "Days off, one a line", placeholder: "Days off, one a line: 2026-01-02", value: (c.daysOff ?? []).join("\n") });
-  const pp = popup({ title: name, className: "small", body: el("div", { className: "pj-form" }, el("label", { className: "pj-date" }, el("span", { text: "Hours a week" }), hours), off),
+  const pp = popup({ title: name, className: "small", body: el("div", { className: "pj-form" }, hours, off),
     foot: el("c-button", { label: "Save", onclick: async () => {
-      try { await ask({ do: "setCapacity", team: p.team, person, hours: Number(hours.value), daysOff: off.value.split(/\s+/u).filter(Boolean) }); pp.close(); } catch (e) { fail(e); }
+      const now = { hours: Number(hours.value), daysOff: off.value.split(/\s+/u).filter(Boolean) };
+      pp.close();
+      ans.capacity[person] = now;
+      x.redraw(p);
+      try { await ask({ do: "setCapacity", team: p.team, person, ...now }); } catch (e) { fail(e); capacity(p, person, name, ans); }
       again(p);
     } }) });
 }
