@@ -1094,6 +1094,7 @@ in
     pkgs.runCommand "app-states"
       {
         nativeBuildInputs = [ pkgs.nodejs ];
+        FONTCONFIG_FILE = pkgs.makeFontsConf { fontDirectories = [ pkgs.dejavu_fonts.minimal ]; };
       }
       ''
         for app in ${./window}/states/*.mjs; do
