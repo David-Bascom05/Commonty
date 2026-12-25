@@ -337,7 +337,6 @@ pub fn is_page_file(name: &str) -> bool { name.starts_with(ROOT) && file_parts(n
 #[cfg(test)]
 mod tests {
     use super::*;
-    use commonty_app_device::testing::{alone, PIN};
     use std::cell::RefCell;
 
     type Step = Box<dyn FnOnce()>;
@@ -349,65 +348,72 @@ mod tests {
     }
 
     // a page with a file kept here, not stored yet
-    fn waiting(dir: &Path) -> (Device, String, String) {
-        let d = alone(dir);
-        d.unlock(Some(PIN)).unwrap();
-        let page = d.pages(&json!({ "do": "add_page", "section": "private" })).unwrap()["id"].as_str().unwrap().to_string();
-        let path = file_path(&page, "a.png").unwrap();
-        keep(&dir_of(&d), &d.read_copy().unwrap().device_key().seal_public(), &path, &mut &b"x"[..]).unwrap();
-        d.pages(&json!({ "do": "edit", "page": page, "edits": [{ "do": "add_block", "after": null, "new": "n", "type": "file" }, { "do": "set_prop", "block": "n", "key": "name", "value": path }] })).unwrap();
-        (d, page, path)
-    }
-    // every way to read it
-    fn reads(d: &Device, page: &str, path: &str) {
-        let mut to = vec![];
-        d.page_file_to(path, &mut to).unwrap();
-        assert_eq!(to, b"x");
-        assert_eq!(d.page_file(path).unwrap(), b"x");
-        assert!(action(d, &json!({ "do": "file_show", "name": path })).unwrap().is_ok());
-        assert_eq!(files(d, page).unwrap()["files"][0]["state"], "here");
-    }
+    // the device stand-in is Unix-only (commonty_app_device::testing)
+    #[cfg(unix)]
+    mod with_a_device {
+        use super::*;
+        use commonty_app_device::testing::{alone, PIN};
 
-    // stored, and the client not back yet: reads do not see it in storage
-    #[test]
-    fn a_file_just_stored_can_be_read_while_the_client_is_out() {
-        let tmp = tempfile::tempdir().unwrap();
-        let (d, page, path) = waiting(tmp.path());
-        let stored = d.with_client_away(|c| { let s = store(c, &dir_of(&d)).unwrap(); reads(&d, &page, &path); s }).unwrap();
-        assert_eq!(stored.0.len(), 1);
-        leave(&d, stored).unwrap();
-        reads(&d, &page, &path);
-        assert!(kept_at(&dir_of(&d), &path).is_none(), "it left the folder");
-    }
+        fn waiting(dir: &Path) -> (Device, String, String) {
+            let d = alone(dir);
+            d.unlock(Some(PIN)).unwrap();
+            let page = d.pages(&json!({ "do": "add_page", "section": "private" })).unwrap()["id"].as_str().unwrap().to_string();
+            let path = file_path(&page, "a.png").unwrap();
+            keep(&dir_of(&d), &d.read_copy().unwrap().device_key().seal_public(), &path, &mut &b"x"[..]).unwrap();
+            d.pages(&json!({ "do": "edit", "page": page, "edits": [{ "do": "add_block", "after": null, "new": "n", "type": "file" }, { "do": "set_prop", "block": "n", "key": "name", "value": path }] })).unwrap();
+            (d, page, path)
+        }
+        // every way to read it
+        fn reads(d: &Device, page: &str, path: &str) {
+            let mut to = vec![];
+            d.page_file_to(path, &mut to).unwrap();
+            assert_eq!(to, b"x");
+            assert_eq!(d.page_file(path).unwrap(), b"x");
+            assert!(action(d, &json!({ "do": "file_show", "name": path })).unwrap().is_ok());
+            assert_eq!(files(d, page).unwrap()["files"][0]["state"], "here");
+        }
 
-    // the same in the pass a sync makes, which has the client out for longer
-    #[test]
-    fn a_file_a_sync_stores_can_be_read_while_the_sync_goes_on() {
-        let tmp = tempfile::tempdir().unwrap();
-        let (d, page, path) = waiting(tmp.path());
-        let s = d.this_sitting().unwrap();
-        d.with_client_away(|c| { crate::sync_pages(&s, c); reads(&d, &page, &path); }).unwrap();
-        commonty_app_device::hooks::Service::after_sync(&crate::PagesService, &d);
-        assert!(kept_at(&dir_of(&d), &path).is_none(), "it left the folder");
-        reads(&d, &page, &path);
-    }
+        // stored, and the client not back yet: reads do not see it in storage
+        #[test]
+        fn a_file_just_stored_can_be_read_while_the_client_is_out() {
+            let tmp = tempfile::tempdir().unwrap();
+            let (d, page, path) = waiting(tmp.path());
+            let stored = d.with_client_away(|c| { let s = store(c, &dir_of(&d)).unwrap(); reads(&d, &page, &path); s }).unwrap();
+            assert_eq!(stored.0.len(), 1);
+            leave(&d, stored).unwrap();
+            reads(&d, &page, &path);
+            assert!(kept_at(&dir_of(&d), &path).is_none(), "it left the folder");
+        }
 
-    // it is stored and leaves the folder in the middle of a read
-    #[test]
-    fn a_file_that_is_stored_in_the_middle_of_a_read_is_read() {
-        for when in ["before", "after"] {
-            for read in [
-                |d: &Device, _: &str, path: &str| assert_eq!(d.page_file(path).unwrap(), b"x"),
-                |d: &Device, _: &str, path: &str| { let mut to = vec![]; d.page_file_to(path, &mut to).unwrap(); assert_eq!(to, b"x"); },
-                |d: &Device, _: &str, path: &str| assert!(action(d, &json!({ "do": "file_show", "name": path })).unwrap().is_ok()),
-                |d: &Device, page: &str, _: &str| assert_eq!(files(d, page).unwrap()["files"][0]["state"], "here"),
-            ] {
-                let tmp = tempfile::tempdir().unwrap();
-                let (d, page, path) = waiting(tmp.path());
-                let other = d.clone();
-                MEANWHILE.with(|m| *m.borrow_mut() = Some((when, Box::new(move || { give_now(&other); assert!(folder(&dir_of(&other)).unwrap().is_empty()); }))));
-                read(&d, &page, &path);
-                assert!(MEANWHILE.with(|m| m.borrow().is_none()), "it was looked for");
+        // the same in the pass a sync makes, which has the client out for longer
+        #[test]
+        fn a_file_a_sync_stores_can_be_read_while_the_sync_goes_on() {
+            let tmp = tempfile::tempdir().unwrap();
+            let (d, page, path) = waiting(tmp.path());
+            let s = d.this_sitting().unwrap();
+            d.with_client_away(|c| { crate::sync_pages(&s, c); reads(&d, &page, &path); }).unwrap();
+            commonty_app_device::hooks::Service::after_sync(&crate::PagesService, &d);
+            assert!(kept_at(&dir_of(&d), &path).is_none(), "it left the folder");
+            reads(&d, &page, &path);
+        }
+
+        // it is stored and leaves the folder in the middle of a read
+        #[test]
+        fn a_file_that_is_stored_in_the_middle_of_a_read_is_read() {
+            for when in ["before", "after"] {
+                for read in [
+                    |d: &Device, _: &str, path: &str| assert_eq!(d.page_file(path).unwrap(), b"x"),
+                    |d: &Device, _: &str, path: &str| { let mut to = vec![]; d.page_file_to(path, &mut to).unwrap(); assert_eq!(to, b"x"); },
+                    |d: &Device, _: &str, path: &str| assert!(action(d, &json!({ "do": "file_show", "name": path })).unwrap().is_ok()),
+                    |d: &Device, page: &str, _: &str| assert_eq!(files(d, page).unwrap()["files"][0]["state"], "here"),
+                ] {
+                    let tmp = tempfile::tempdir().unwrap();
+                    let (d, page, path) = waiting(tmp.path());
+                    let other = d.clone();
+                    MEANWHILE.with(|m| *m.borrow_mut() = Some((when, Box::new(move || { give_now(&other); assert!(folder(&dir_of(&other)).unwrap().is_empty()); }))));
+                    read(&d, &page, &path);
+                    assert!(MEANWHILE.with(|m| m.borrow().is_none()), "it was looked for");
+                }
             }
         }
     }
