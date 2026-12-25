@@ -415,6 +415,56 @@ All three in version one:
 - Boxes do not learn who opens a shared album (shared-content.md, Who reads and writes). They
   can see that an album is busy, how much and when; hiding that is later.
 
+### A person's own albums
+
+An album has a name and its photos (`photos/a/<id>`), and beside them, in a
+file of its own (`photos/ad/<id>`), a description, the chosen cover and
+whether the person ordered it by hand: an app that does not know these
+rewrites the album and leaves them. Both are records saved through core's
+saves, as entries are: on the device when the change is made, with a sync
+running or no box in reach, and sent later. Two devices' changes are joined:
+a photo either added is in, one either took out is out, and the order is that
+of the side that reordered. Of two descriptions written at once the later is
+shown and the other is kept beside it. Deleting an album leaves its details
+file, so an album another device's change keeps, or Undo brings back, has
+them.
+
+Threats, each with its test:
+
+- A change lost because storage was busy or out of reach: made, named,
+  filled, ordered and deleted with the client away, then read again from a
+  closed library (`photos_albums_never_wait_for_a_sync_and_reach_the_other_device`).
+- A deleted album coming back from what storage still lists: the same test.
+- A change refused because another device's newer one is beside this
+  device's unsent one: both are taken in
+  (`photos_an_album_changed_on_two_devices_is_never_refused`).
+- A change made here and not yet sent undone by the other device's, or a
+  removed photo coming back
+  (`a_second_change_from_the_phone_undoes_nothing_not_yet_sent_here`).
+- A description or cover written on another device lost
+  (`a_description_written_on_one_device_and_a_cover_set_on_the_other_both_stay`,
+  `of_two_descriptions_written_at_once_both_devices_show_the_later_and_keep_the_other`).
+- An order made by hand lost to a photo added elsewhere
+  (`an_order_made_by_hand_stays_when_the_other_device_adds_a_photo`, core/photos/store).
+- A deleted album that comes back without its details, or an Undo that drops
+  what another device added
+  (`an_album_edited_while_the_other_device_deleted_it_comes_back_whole`,
+  `an_undo_keeps_the_photo_the_other_device_added_to_the_deleted_album`,
+  `an_undo_before_the_removal_is_sent_keeps_the_album_on_both`).
+- A very large album left unchangeable, or waiting for a sync
+  (`a_very_large_album_is_changed_without_waiting_for_a_sync`), or an Undo
+  lost to one that failed (`an_undo_that_failed_can_be_tried_again`).
+- An older app rewriting an album dropping its description, cover or order
+  (`an_older_app_rewriting_an_album_leaves_its_details`, core/photos/store).
+- A box that does not answer holding up the library while originals are
+  downloaded: the library is held only to look each one up; what was not
+  saved is named, and a download can be stopped
+  (`photos_a_download_holds_nothing_up_and_says_what_it_did_not_save`).
+- A photo's name writing outside the folder an album is downloaded to, or
+  over a file there (names come from imports and other devices): only the
+  name's last part, always a new file, Windows' device names marked
+  (`a_saved_original_stays_in_the_folder_and_writes_over_nothing`).
+
 ## Programs and services (the Photos API)
 
 Approved by David 2026-12-10. Photos is a service of Developer settings
