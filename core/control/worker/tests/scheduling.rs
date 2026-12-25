@@ -2550,6 +2550,18 @@ impl Day {
 #[test]
 fn controller_rows_written_a_day() {
     use commonty_control_worker::cost::*;
+    // the count itself: a record new, there already, gone; and the root
+    let mut meter = Rows { index: 2, ..Default::default() };
+    meter.stage("a", "x").unwrap();
+    meter.stage("a", "x").unwrap();
+    assert_eq!(meter.written, 2);
+    meter.publish("r").unwrap();
+    assert_eq!(meter.written, 3);
+    meter.remove("a").unwrap();
+    meter.remove("a").unwrap();
+    assert_eq!(meter.written, 5);
+    // the whole account's day, written by the controller alone
+    let over = |hourly: u64| hourly * 24 > 100_000;
     let run = |legacy: bool| {
         let (mut e, c) = setup();
         for id in 4..=40u64 {
@@ -2602,9 +2614,11 @@ fn controller_rows_written_a_day() {
         let hour = 3600;
         let clients = (40 * 48 + 100 * 12) / 24;
         // the first hour settles what a new state changes once (placement,
-        // the names log's count); the second is counted
-        for s in 1..=2 * hour {
-            if s == hour + 1 {
+        // the names log's count); the second is counted. The old code, there
+        // to show that this count finds it, settles in ten minutes
+        let settled = if legacy { 600 } else { hour };
+        for s in 1..=settled + hour {
+            if s == settled + 1 {
                 d.rows.collect();
                 d.by.clear();
                 written = d.rows.written;
@@ -2632,15 +2646,15 @@ fn controller_rows_written_a_day() {
                 d.net(s / (hour / 2) % 40 + 1, t);
             }
             // members' computers made (a call that changes state), six an hour
-            if s > hour && s % 600 == 300 {
+            if s > settled && s % 600 == 300 {
                 d.computer(s / 600, t);
             }
             // game servers made and chipped in to, six an hour
-            if s > hour && s % 600 == 100 {
+            if s > settled && s % 600 == 100 {
                 d.game(s / 600, t);
             }
             // members' CI jobs submitted (a call that changes state)
-            if s > hour && s % 360 == 0 {
+            if s > settled && s % 360 == 0 {
                 d.load();
                 submit(&mut d.e, &d.c, (s / 360) as u8 + 100, t);
                 d.save("job", false, None);
@@ -2648,6 +2662,11 @@ fn controller_rows_written_a_day() {
             if s % hour == hour / 2 {
                 d.load();
                 d.save("close", false, Some(7));
+            }
+            // the old code's hour is over the limit long before it ends, and
+            // rows are only ever added
+            if legacy && s > settled && over(d.rows.written - written) {
+                break;
             }
         }
         // what the hourly collection removes is this hour's too
@@ -2660,7 +2679,7 @@ fn controller_rows_written_a_day() {
     let (new, by) = run(false);
     eprintln!("rows written an hour at 100 members, 40 boxes: legacy {old} {old_by:?}; now {new} {by:?}");
     // the old code alone took the whole account's day (2026-12-09)
-    assert!(old * 24 > 100_000, "legacy {old} an hour");
+    assert!(over(old), "legacy {old} an hour");
     for (what, most) in [("alarm", ROWS_PER_ALARM), ("report", ROWS_PER_REPORT), ("client", ROWS_PER_CLIENT), ("renewal", ROWS_PER_RENEWAL), ("close", ROWS_PER_CLOSE), ("job", ROWS_PER_JOB_CALL), ("net", ROWS_PER_NET_ASK), ("computer", ROWS_PER_COMPUTER_CALL), ("compute-ask", ROWS_PER_COMPUTE_ASK), ("compute-report", ROWS_PER_COMPUTE_REPORT), ("game", ROWS_PER_GAME_CREATE), ("chip-in", ROWS_PER_CHIP_IN)] {
         let (n, rows) = by.get(what).copied().unwrap_or_default();
         assert!(n > 0, "{what}: never ran");

@@ -1,42 +1,121 @@
-#monty { position: fixed; right: 16px; bottom: calc(16px + env(safe-area-inset-bottom, 0px)); z-index: 40; font: inherit; }
-#monty .m-btn { width: 52px; height: 52px; border-radius: 50%; border: 0; background: var(--accent, #2457d6); color: #fff; display: grid; place-items: center; cursor: pointer; padding: 0; }
-#monty .m-btn:focus-visible, #monty .m-arrow:focus-visible { outline: 3px solid currentColor; outline-offset: 2px; }
-#monty .m-face { position: relative; display: block; width: 32px; height: 28px; }
-#monty .m-mark { position: absolute; inset: 0 0 5px 0; background: #fff; border-radius: 8px; }
-#monty .m-mark::after { content: ""; position: absolute; left: 5px; bottom: -5px; border: 5px solid transparent; border-top-color: #fff; border-bottom: 0; border-left-width: 2px; }
-#monty .m-eyes { position: absolute; left: 0; right: 0; top: 7px; display: flex; justify-content: center; gap: 8px; transition: transform .12s; }
-#monty .m-eyes[hidden], #monty .m-z[hidden], #monty .m-hat[hidden] { display: none; }
-#monty .m-eye { width: 6px; height: 6px; border-radius: 50%; background: var(--accent, #2457d6); }
-#monty .m-eyes[data-look="wink"] .m-eye:last-child { height: 2px; margin-top: 2px; }
-#monty .m-eyes[data-look="surprised"] .m-eye { width: 8px; height: 8px; margin-top: -1px; }
-#monty .m-eyes[data-look="happy"] .m-eye { height: 3px; border-radius: 6px 6px 0 0; }
-#monty .m-hat { position: absolute; left: 6px; top: -12px; border: 10px solid transparent; border-bottom: 14px solid #c0392b; border-top: 0; }
-#monty .m-hat[data-hat="witch"] { border-bottom-color: #3a2a5a; }
-#monty .m-hat[data-hat="party"] { border-bottom-color: #e6a700; }
-#monty .m-sleepy .m-eye { height: 2px; margin-top: 2px; }
-#monty .m-z { position: absolute; right: -6px; top: -6px; color: #fff; font-size: 11px; animation: m-z 2s ease-out infinite; }
-@keyframes m-z { from { opacity: 1; transform: translateY(0); } to { opacity: 0; transform: translateY(-8px); } }
-#monty .m-panel { position: absolute; right: 0; bottom: 64px; width: min(380px, calc(100vw - 32px)); height: min(520px, 70vh); display: flex; flex-direction: column; background: var(--surface, #fff); color: var(--text, #111); border: 1px solid var(--line, #ccd); border-radius: 12px; box-shadow: 0 8px 28px #0003; }
-#monty .m-panel[hidden] { display: none; }
-#monty .m-head { display: flex; gap: 4px; align-items: center; padding: 8px; border-bottom: 1px solid var(--line, #ccd); }
-#monty .m-chip { flex: 1; text-align: left; background: none; border: 0; font-size: 12px; opacity: .75; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#monty .m-x { background: none; border: 0; font-size: 18px; cursor: pointer; padding: 2px 8px; }
-#monty .m-log { flex: 1; overflow: auto; padding: 8px 12px; }
-#monty .m-line { margin: 6px 0; }
-#monty .m-member { text-align: right; }
-#monty .m-step { opacity: .65; font-size: 13px; }
-#monty .m-opt { display: block; margin: 4px 0; padding: 6px 10px; border: 1px solid var(--line, #ccd); border-radius: 8px; background: none; color: inherit; cursor: pointer; }
-#monty .m-card { border: 1px solid var(--line, #ccd); border-radius: 8px; padding: 8px; margin: 8px 0; }
-#monty .m-form { padding: 8px; border-top: 1px solid var(--line, #ccd); }
-#monty .m-in { width: 100%; box-sizing: border-box; padding: 8px; font: inherit; }
-/* the original hidden strip: 24 x 52 at the edge where he sits, its arrow invisible until hover or focus */
-#monty .m-arrow { position: absolute; right: -16px; bottom: 0; width: 24px; height: 52px; background: none; border: 0; color: inherit; cursor: pointer; opacity: 0; padding: 0; }
-#monty:hover .m-arrow, #monty .m-arrow:focus-visible { opacity: 1; }
-#monty .m-arrow-i { display: inline-block; }
-#monty.m-tucked .m-btn { transform: translateX(46px); }
-#monty.m-tucked .m-arrow { right: -16px; }
-#monty.m-tucked .m-arrow-i { transform: scaleX(-1); }
-#monty.m-tucked .m-panel { display: none; }
-#monty.m-tucked.m-peek .m-btn { transform: translateX(34px); transition: transform .3s; }
-@media (pointer: coarse) { #monty .m-arrow { opacity: .7; } #monty .m-panel { position: fixed; left: 0; right: 0; bottom: 0; width: auto; height: 70vh; border-radius: 12px 12px 0 0; } }
-@media (prefers-reduced-motion: reduce) { #monty *, #monty { animation: none !important; transition: none !important; } #monty.m-tucked.m-peek .m-btn { transform: translateX(34px); } }
+/* The round button, the strip at the window's edge that tucks him away and
+   brings him back, and the panel (docs/design/monty.md, Look). --m-lift and
+   --m-gutter are place.js's: up over a control, in past a scroll bar */
+#monty { --m-bar: var(--navy-2); --m-lift: 0px; --m-gutter: 0px; --m-up: calc(20px + var(--m-lift) + env(safe-area-inset-bottom, 0px)); }
+#monty button { margin: 0; font: inherit; cursor: pointer; }
+#monty .m-btn { position: fixed; right: calc(20px + var(--m-gutter)); bottom: var(--m-up); z-index: 38; width: 52px; height: 52px; padding: 0; border: 0; border-radius: 50%; background: var(--m-bar); box-shadow: 0 4px 14px rgba(15, 25, 40, .28); display: grid; place-items: center; transition: transform .25s ease, opacity .25s, bottom .25s ease; }
+#monty .m-btn:focus-visible { border-radius: 50%; }
+#monty .m-mark { width: 24px; height: 24px; background: url(mark.svg) center / contain no-repeat; transition: transform .35s ease; }
+
+/* the strip: his height, at the edge. It only tucks him or brings him back */
+#monty .m-arrow { position: fixed; right: var(--m-gutter); bottom: var(--m-up); z-index: 39; width: 24px; height: 52px; padding: 0; border: 0; background: none; display: grid; place-items: center; transition: bottom .25s ease; }
+#monty .m-arrow:focus-visible { outline-offset: -2px; }
+#monty .m-arrow-i { width: 12px; height: 20px; background: url(arrow.svg) center / contain no-repeat; opacity: 0; transition: opacity .15s, transform .2s; }
+#monty.m-tucked .m-arrow-i { transform: rotate(180deg); }
+#monty.m-tucked:is(.m-fresh, .m-near) .m-arrow-i { opacity: .5; transition: opacity .3s, transform .2s; }
+@media (hover: none), (pointer: coarse) { #monty .m-arrow .m-arrow-i { opacity: .7; } }
+#monty .m-arrow:is(:hover, :focus-visible) .m-arrow-i { opacity: 1; transition: opacity .15s, transform .2s; }
+
+/* never across his face as he peeks */
+#monty.m-tucked.m-peek .m-arrow .m-arrow-i { opacity: 0; transition: none; }
+
+/* tucked: past the edge, and not drawn at all once he is there */
+#monty.m-tucked .m-btn { transform: translateX(110px); opacity: 0; visibility: hidden; pointer-events: none; transition: transform .25s ease, opacity .25s, visibility 0s .25s; }
+
+/* his face: the mark, small, is the mouth under two eyes */
+#monty .m-eyes { position: absolute; inset: 0; top: -14px; display: flex; gap: 6px; align-items: center; justify-content: center; opacity: 0; pointer-events: none; transition: opacity .3s ease; }
+#monty .m-eye { position: relative; width: 13px; height: 15px; border-radius: 50%; background: #fff; overflow: hidden; }
+#monty .m-pupil { position: absolute; left: 3.5px; top: 4px; width: 6px; height: 7px; border-radius: 50%; background: var(--navy-deep); }
+#monty .m-lid { position: absolute; left: 0; right: 0; top: 0; height: 0; background: var(--m-bar); }
+#monty.m-look .m-mark { transform: translateY(9px) scale(.5); }
+#monty.m-look .m-eyes { opacity: 1; }
+#monty.m-look .m-pupil { transform: translate(var(--px, 0px), var(--py, 0px)); transition: transform .12s linear; }
+
+/* his looks: a wink, surprised, happy, and sleepy at night */
+#monty:is(.m-look, .m-peek) [data-face="wink"] .m-eye:last-child .m-lid { animation: m-wink 2.4s .6s both; }
+#monty:is(.m-look, .m-peek) [data-face="surprised"] .m-eye { transform: scale(1.18); }
+#monty:is(.m-look, .m-peek) [data-face="surprised"] .m-pupil { width: 4px; height: 5px; left: 4.5px; top: 5px; }
+#monty:is(.m-look, .m-peek) [data-face="surprised"] .m-mark { opacity: 0; }
+#monty .m-o { position: absolute; left: 50%; top: 50%; width: 8px; height: 9px; margin: 4px 0 0 -4px; border: 2px solid #9CC3EA; border-radius: 50%; opacity: 0; pointer-events: none; }
+#monty:is(.m-look, .m-peek) [data-face="surprised"] .m-o { opacity: 1; }
+#monty:is(.m-look, .m-peek) [data-face="happy"] .m-eye { background: none; height: 8px; margin-bottom: 5px; border: 3px solid #fff; border-bottom: 0; border-radius: 8px 8px 0 0; }
+#monty:is(.m-look, .m-peek) [data-face="happy"] :is(.m-pupil, .m-lid) { display: none; }
+#monty:is(.m-look, .m-peek) [data-face="sleepy"] .m-eye .m-lid { animation: m-doze 2.8s ease-in-out infinite; }
+#monty:is(.m-look, .m-peek) [data-face="sleepy"] .m-eye .m-pupil { animation: none; top: 6px; }
+#monty .m-z { position: absolute; right: -4px; top: -16px; font: 700 13px var(--sans); color: var(--ink-2); text-shadow: 0 0 2px #fff; opacity: 0; pointer-events: none; }
+#monty:is(.m-look, .m-peek) [data-face="sleepy"] .m-z { animation: m-z 2.2s ease-out .4s infinite; }
+
+/* a hat on its days, on while he looks up or peeks */
+#monty .m-hat { position: absolute; left: 12px; top: -21px; width: 30px; height: 24px; transform: rotate(-10deg); opacity: 0; transition: opacity .3s; pointer-events: none; background: center / contain no-repeat; }
+#monty [data-hat="party"] .m-hat { background-image: url(party.svg); }
+#monty [data-hat="witch"] .m-hat { background-image: url(witch.svg); }
+#monty [data-hat="santa"] .m-hat { background-image: url(santa.svg); }
+#monty.m-look .m-hat { opacity: 1; }
+
+/* the peek: he leans out, looks around, blinks, and ducks back */
+#monty.m-tucked.m-peek .m-btn { animation: m-peek 4.6s cubic-bezier(.35, .1, .25, 1) both; transition: none; visibility: visible; pointer-events: auto; }
+#monty.m-peek .m-mark { animation: m-mouth 4.6s ease-in-out both; }
+#monty.m-peek :is(.m-eyes, .m-hat) { animation: m-eyes 4.6s both; }
+#monty.m-peek .m-pupil { animation: m-glance 4.6s ease-in-out both; }
+#monty.m-peek .m-lid { animation: m-blink 4.6s both; }
+@keyframes m-peek {
+  0% { transform: translateX(110px) rotate(0); opacity: 1; }
+  12% { transform: translateX(28px) rotate(-14deg); }
+  18% { transform: translateX(32px) rotate(-10deg); }
+  34% { transform: translateX(30px) rotate(-10deg); }
+  42% { transform: translateX(24px) rotate(6deg); }
+  52% { transform: translateX(24px) rotate(6deg) translateY(-3px); }
+  58% { transform: translateX(26px) rotate(2deg) translateY(0); }
+  70% { transform: translateX(30px) rotate(-4deg); }
+  76% { transform: translateX(22px) rotate(0) translateY(-5px); }
+  82% { transform: translateX(26px) rotate(0) translateY(0); }
+  90% { transform: translateX(40px) rotate(8deg); }
+  100% { transform: translateX(110px) rotate(12deg); opacity: 1; }
+}
+@keyframes m-mouth {
+  0%, 8% { transform: none; }
+  12%, 40% { transform: translateY(9px) scale(.5); }
+  46% { transform: translateY(9px) scale(.5, .62); }
+  50% { transform: translateY(9px) scale(.5, .42); }
+  54%, 72% { transform: translateY(9px) scale(.5); }
+  76% { transform: translateY(9px) scale(.58, .5); }
+  80%, 90% { transform: translateY(9px) scale(.5); }
+  100% { transform: none; }
+}
+@keyframes m-eyes { 0%, 8% { opacity: 0; } 12%, 92% { opacity: 1; } 100% { opacity: 0; } }
+@keyframes m-glance {
+  0%, 20% { transform: translate(0, 0); }
+  26%, 36% { transform: translate(-3px, 0); }
+  44%, 54% { transform: translate(-2px, -3px); }
+  66%, 74% { transform: translate(3px, 1px); }
+  80%, 100% { transform: translate(0, 0); }
+}
+@keyframes m-blink { 0%, 56% { height: 0; } 58% { height: 100%; } 60%, 84% { height: 0; } 86% { height: 100%; } 88%, 100% { height: 0; } }
+@keyframes m-wink { 0%, 20% { height: 0; } 30%, 50% { height: 100%; } 60%, 100% { height: 0; } }
+@keyframes m-doze { 0%, 55% { height: 55%; } 72% { height: 100%; } 88%, 100% { height: 55%; } }
+@keyframes m-z { 0% { opacity: 0; transform: translate(0, 6px) scale(.7); } 30% { opacity: 1; } 100% { opacity: 0; transform: translate(8px, -14px) scale(1.15); } }
+
+/* the panel, over him */
+#monty .m-panel { position: fixed; right: calc(20px + var(--m-gutter)); bottom: calc(64px + var(--m-up)); z-index: 39; width: min(370px, calc(100% - 32px)); height: min(520px, calc(100% - 140px - var(--m-lift))); display: flex; flex-direction: column; overflow: hidden; background: var(--paper); color: var(--ink); border: 1px solid var(--line); border-radius: var(--r); box-shadow: 0 12px 40px rgba(15, 25, 40, .22); font-size: 15px; line-height: 1.55; }
+#monty .m-head { display: flex; align-items: center; gap: 4px; padding: 10px 10px 10px 14px; background: var(--m-bar); color: #fff; }
+#monty .m-head h2 { margin-right: auto; font-size: 15px; font-weight: 700; }
+#monty .m-x { width: 32px; height: 32px; padding: 0; display: grid; place-items: center; background: none; border: 0; border-radius: var(--r-sm); color: #fff; }
+#monty .m-x:hover { background: rgba(255, 255, 255, .12); }
+#monty .m-chip { flex-shrink: 0; padding: 6px 14px; border: 0; border-bottom: 1px solid var(--line-soft); background: var(--paper); color: var(--ink-3); font: 12.5px var(--sans); text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#monty .m-chip:focus-visible { outline-offset: -2px; }
+#monty .m-log { flex: 1; min-height: 0; overflow-y: auto; padding: 14px; display: flex; flex-direction: column; align-items: flex-start; gap: 10px; background: var(--panel); }
+#monty .m-line { max-width: 86%; margin: 0; padding: 8px 11px; border-radius: var(--r); font-size: 14px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
+#monty .m-monty { background: var(--paper); border: 1px solid var(--line); border-bottom-left-radius: 3px; }
+#monty .m-member { align-self: flex-end; background: var(--m-bar); color: #fff; border-bottom-right-radius: 3px; }
+#monty .m-step { padding: 0 2px; color: var(--ink-3); font-size: 13px; }
+#monty .m-opt { padding: 7px 12px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--paper); color: var(--ink); font: 13px var(--sans); text-align: left; }
+#monty .m-opt:hover { border-color: var(--m-bar); }
+#monty .m-card { width: 100%; padding: 10px 11px; display: flex; flex-wrap: wrap; gap: 8px; border: 1px solid var(--line); border-radius: var(--r); background: var(--paper); font-size: 14px; }
+#monty .m-card p { width: 100%; margin: 0; }
+#monty .m-form { display: flex; gap: 8px; padding: 10px; border-top: 1px solid var(--line-soft); }
+#monty .m-in { flex: 1; min-width: 0; height: 40px; padding: 0 11px; border: 1px solid var(--edge); border-radius: var(--r-sm); background: var(--paper); color: var(--ink); font: 14px var(--sans); }
+#monty .m-send { height: 40px; padding: 0 14px; border: 0; border-radius: var(--r-sm); background: var(--green); color: #fff; font: 600 14px var(--sans); }
+#monty .m-send:hover { background: var(--green-dark); }
+@media (max-width: 480px) { #monty .m-panel { right: 16px; } }
+
+@media (prefers-reduced-motion: reduce) { #monty, #monty * { animation: none !important; transition: none !important; } }

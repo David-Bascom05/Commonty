@@ -3,6 +3,9 @@
 // the admin's command runs on Linux and Mac only
 #[cfg(all(test, unix))]
 mod e2e;
+// they stand on the test device, which is unix-only
+#[cfg(all(test, unix))]
+mod no_wait;
 pub mod movies;
 pub mod movies_airplay;
 pub mod movies_cast;

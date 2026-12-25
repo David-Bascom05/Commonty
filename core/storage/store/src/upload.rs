@@ -143,6 +143,13 @@ pub(super) fn put_stripe_records(stores: &HashMap<u64, Arc<dyn PieceStore>>, st:
     Ok(())
 }
 
+// The same past a box that does not take it; whether all did
+pub(super) fn put_stripe_records_each(stores: &HashMap<u64, Arc<dyn PieceStore>>, st: &Stripe) -> bool {
+    let places: BTreeSet<u64> = st.holders.iter().map(|h| h.place).collect();
+    let (name, bytes) = (stripe_name(&st.bundle, st.k, st.m), st.encode());
+    places.iter().filter_map(|p| stores.get(p)).filter(|s| s.put(&name, &bytes).is_err()).count() == 0
+}
+
 // The owner's record of where each piece is kept, signed, on every listed
 // box that does not have this list already; whether any took it
 pub(super) fn put_keep(stores: &HashMap<u64, Arc<dyn PieceStore>>, device: &dyn DeviceKey, signers: &Signers,
@@ -318,23 +325,30 @@ impl Client {
     }
 
     /// The next sealed bundle to go up, if there is one and this device is
-    /// in the account. Quick: what it reads is in memory.
-    pub fn take_upload(&self) -> Option<Upload> {
+    /// in the account. A bundle taken for the first time gets its name here.
+    pub fn take_upload(&mut self) -> Option<Upload> {
         self.take_upload_after(None)
     }
 
     /// The same, the next after `after` (the one that last failed), so one
     /// bundle that cannot go up never holds the others back.
-    pub fn take_upload_after(&self, after: Option<&Hash>) -> Option<Upload> {
+    pub fn take_upload_after(&mut self, after: Option<&Hash>) -> Option<Upload> {
         if self.take_in_first {
             return None;
         }
         self.account.member(&self.device.public())?;
-        let sealed = || self.cat.bundles.values().filter(|b| b.state == BundleState::Sealed && !self.stays_here(b));
-        let rec = after
-            .and_then(|a| sealed().filter(|b| b.id > *a).min_by_key(|b| b.id))
-            .or_else(|| sealed().min_by_key(|b| b.id))?
-            .clone();
+        let waiting: Vec<Hash> = self.cat.bundles.values().filter(|b| b.state == BundleState::Sealed && !self.stays_here(b)).map(|b| b.id).collect();
+        // in turn by the names they go under, those after `after` first; with
+        // no box to ask, none gets its name yet
+        let mut turns: Vec<(Hash, Hash)> = waiting.into_iter().filter_map(|id| Some((self.name_ahead(&id).ok()?, id))).collect();
+        turns.sort_by_key(|(name, _)| (after.is_some_and(|a| name <= a), *name));
+        let id = turns.into_iter().find_map(|(_, id)| {
+            if self.stores.is_empty() {
+                return Some(id);
+            }
+            self.name_to_send(&id).inspect_err(|e| eprintln!("storage: a bundle to send got no name yet: {e}")).ok()
+        })?;
+        let rec = self.cat.bundles.get(&id)?.clone();
         let target = self.wanted_for(&rec.id).unwrap_or_else(|| ratio_for(&self.cat.rules(), b""));
         Some(Upload {
             large: self.own_home.is_some() && self.holds_large_file(&rec),

@@ -65,6 +65,11 @@ members = [
     "core/movies/monty",
     "core/movies/store",
     "core/movies/convert",
+    "core/music/core",
+    "core/music/play",
+    "core/music/store",
+    "core/music/subsonic",
+    "core/music/cast",
     "core/monty/w5",
 
     "core/pages/core",
@@ -73,6 +78,7 @@ members = [
     "core/games/box",
     "core/games/mods",
     "core/games/runner",
+    "core/projects",
     "core/mail/seal",
     "core/mail/box",
     "core/git/core",
@@ -95,8 +101,10 @@ members = [
     "app/org",
     "app/photos",
     "app/movies",
+    "app/music",
     "app/pages",
     "app/mail",
+    "app/projects",
     "app/git",
     "app/computers",
     "app/passwords",
@@ -261,6 +269,12 @@ opt-level = 3
 [profile.dev.package.brotli-decompressor]
 opt-level = 3
 [profile.dev.package.lepton_jpeg]
+opt-level = 3
+# pieces made and rebuilt, and where each goes: the storage simulations are
+# little else
+[profile.dev.package.reed-solomon-simd]
+opt-level = 3
+[profile.dev.package.commonty-storage-core]
 opt-level = 3
 
 # Photos' pictures are made on the device as it shows them: built fast in

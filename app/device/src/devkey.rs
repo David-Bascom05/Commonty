@@ -184,7 +184,7 @@ mod tests {
     #[test]
     fn made_once_kept_in_the_store_and_opened_with_the_pin_only() {
         let dir = tempfile::tempdir().unwrap();
-        let store = FileStore::new(dir.path().join("keys"));
+        let store = FileStore::with_cost(dir.path().join("keys"), 8 * 1024, 1);
         let a = HeldKey::load(&store, Some("246802")).unwrap();
         let b = HeldKey::load(&store, Some("246802")).unwrap();
         assert_eq!(a.public(), b.public());
@@ -199,7 +199,7 @@ mod tests {
     #[test]
     fn a_new_pin_is_exactly_six_digits() {
         let dir = tempfile::tempdir().unwrap();
-        let store = FileStore::new(dir.path().join("keys"));
+        let store = FileStore::with_cost(dir.path().join("keys"), 8 * 1024, 1);
         for bad in [None, Some(""), Some("12345"), Some("1234567"), Some("12345a"), Some("１２３４５６")] {
             let err = HeldKey::load(&store, bad).err().unwrap();
             assert_eq!(err, "the device PIN must be exactly 6 digits", "{bad:?}");
@@ -211,7 +211,7 @@ mod tests {
     #[test]
     fn a_new_pin_opens_the_same_key_and_the_old_one_no_longer_does() {
         let dir = tempfile::tempdir().unwrap();
-        let store = FileStore::new(dir.path().join("keys"));
+        let store = FileStore::with_cost(dir.path().join("keys"), 8 * 1024, 1);
         let a = HeldKey::load(&store, Some("246802")).unwrap();
         let me = a.public();
         assert_eq!(change_pin(&store, "111111", "135790", &me).unwrap_err(), "wrong PIN");
@@ -228,7 +228,7 @@ mod tests {
     #[test]
     fn an_existing_key_opens_with_its_pin_whatever_its_length() {
         let dir = tempfile::tempdir().unwrap();
-        let store = FileStore::new(dir.path().join("keys"));
+        let store = FileStore::with_cost(dir.path().join("keys"), 8 * 1024, 1);
         let k = vec![7u8; 32];
         store.put(DEVICE_KEY, &k, Some("4321")).unwrap();
         HeldKey::load(&store, Some("4321")).unwrap();
