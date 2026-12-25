@@ -6,6 +6,31 @@
 { pkgs, lib }:
 let
   members = (builtins.fromTOML (builtins.readFile ../Cargo.toml)).workspace.members;
+  # crate name -> its folder
+  dirs = lib.listToAttrs (
+    map (
+      m:
+      let
+        dir = ../. + "/${m}";
+      in
+      lib.nameValuePair (builtins.fromTOML (builtins.readFile (dir + "/Cargo.toml"))).package.name dir
+    ) members
+  );
+  # A crate's one source, whoever builds it: its folder without the files Nix
+  # and the reviewer read, other members under it, and `but`. A second source
+  # for a crate compiles it and everything on it a second time
+  source =
+    dir: but:
+    lib.fileset.toSource {
+      root = dir;
+      fileset = lib.fileset.difference dir (
+        lib.fileset.unions (
+          [ (lib.fileset.fileFilter (f: f.hasExt "nix" || f.name == "api.txt") dir) ]
+          ++ lib.filter (d: d != dir && lib.path.hasPrefix dir d) (lib.attrValues dirs)
+          ++ map (f: lib.fileset.maybeMissing (dir + "/${f}")) but
+        )
+      );
+    };
   # features for tests alone, never in a shipped binary (tests/default.nix,
   # shipped-features): crate name -> features
   testOnly = {
@@ -23,8 +48,7 @@ in
 {
   inherit testOnly;
 
-  # the workspace's members, each crate name -> its source, so files beside a
-  # crate (package.nix) do not rebuild it
+  # the workspace's members; `sources`: crate name -> another source than its own
   workspace =
     sources:
     let
@@ -36,6 +60,19 @@ in
         // lib.genAttrs [ "reqwest" "rustls" "rustls-webpki" "tokio-rustls" "hyper-rustls" ] (
           _: attrs: { features = lib.filter (f: !(lib.hasInfix "aws" f)) (attrs.features or [ ]); }
         )
+        # the music player's libopus, found by pkg-config as under Cargo
+        # (alsa-sys, for cpal, is in nixpkgs' own overrides)
+        // {
+          audiopus_sys = _: {
+            nativeBuildInputs = [ pkgs.pkg-config ];
+            buildInputs = [ pkgs.libopus ];
+          };
+          # the key store's TPM library
+          tss-esapi-sys = _: {
+            nativeBuildInputs = [ pkgs.pkg-config ];
+            buildInputs = [ pkgs.tpm2-tss ];
+          };
+        }
         # n0-future (under iroh) asks for tokio's test-util in its ordinary
         # dependencies but uses it only in its own tests: a shipped binary
         # leaves it out (testOnly, the shipped-features check). A crate's
@@ -43,24 +80,25 @@ in
         // {
           tokio = attrs: { features = lib.filter (f: !(lib.elem f testOnly.tokio)) (attrs.features or [ ]); };
         }
-        // lib.mapAttrs (_: src: _: { inherit src; }) sources;
+        // lib.mapAttrs (name: dir: _: {
+          src =
+            sources.${name} or (source dir [
+              "tests"
+              "benches"
+              "examples"
+            ]);
+        }) dirs;
       shipped = import ../Cargo.nix {
         inherit pkgs rootFeatures;
         defaultCrateOverrides = overrides;
       };
     in
-    # a VM test's machines, where the test may use a faster build
-    # (core/test-build)
-    if pkgs ? commontyTestBuild then
-      shipped
-      // {
-        workspaceMembers = lib.mapAttrs (
-          _: member:
-          member // { build = pkgs.commontyTestBuild.build shipped overrides rootFeatures member.packageId; }
-        ) shipped.workspaceMembers;
-      }
-    else
-      shipped;
+    shipped
+    // {
+      workspaceMembers = lib.mapAttrs (
+        name: member: member // { testSource = sources.${name} or (source dirs.${name} [ ]); }
+      ) shipped.workspaceMembers;
+    };
 
   # a member with its unit and integration tests run; pipefail, as crate2nix
   # pipes each test into tee and would otherwise pass a failing test. The
@@ -82,6 +120,7 @@ in
           in
           o
           // {
+            src = member.testSource;
             extraRustcOpts = (o.extraRustcOpts or attrs.extraRustcOpts or [ ]) ++ [ "-C overflow-checks=on" ];
           };
       };

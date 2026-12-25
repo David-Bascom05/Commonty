@@ -31,6 +31,8 @@ people's homes, so private things open only in code installed on the device.
 - The device's key is kept where the system allows: the TPM on Windows and
   Linux, the login keychain on Mac (the Secure Enclave needs a paid Apple
   account), the Android keystore.
+  A secret longer than 128 bytes (Passwords' keys) is sealed under a key of
+  its own in the same file, and the TPM seals that key (`keystore/src/long.rs`).
 - The app makes its own encrypted connections to the boxes, directly where it
   can (in the house now, through routers later) and through the relay where it
   cannot. No system VPN.
@@ -182,6 +184,80 @@ commonty://<owner>/<repo>`, `commonty files …`, `commonty mail …`. Off by
 default, turned on with the PIN, every program asked about the first time
 and every risky step asked about each time, all of it ending when the app
 locks. The design is agent.md.
+
+## The window's web process
+
+The page runs in WebKit's own process, which can end under the window (the
+system ends it for memory, WebKit or GStreamer fails in it).
+
+Until 2026-12-23 nothing was done about it: wry, which makes the window,
+ignores WebKit's `web-process-terminated`, and the window stayed a blank grey
+one, the app running behind it, until it was closed (shown on Linux by
+killing the process under the smoke check).
+
+- The app listens (Linux, `tauri/src/webprocess.rs`), says why in its log
+  (`web process terminated: Crashed`), and loads the page again. The page
+  asks the app for its status as at any start, so a locked app shows its
+  lock and an open one its home: the screen the person was on is lost, never
+  the session, and nothing is unlocked by this. The other systems' engines
+  name their own events (WKWebView's content process, WebView2's process
+  failure) and are not done.
+- A page that keeps dying (a film that kills it every time) is loaded again
+  three times in a minute, then left, and said in the log.
+- Threats: a loop of restarts (the limit, a unit test); the restart as a way
+  round the lock (the lock is the app's, not the page's: a fresh page asks
+  status and gets "locked"); a web process that is alive and does not answer
+  is not an end WebKit tells of (the walk's stacks say it, below).
+- Test: `smoke` kills the web process once the page has loaded and passes
+  only when a page asks again (`SMOKE_WEB_PROCESS_ENDS`, `check-native-ui.sh`).
+
+### The walk when the page stops answering
+
+`check-native-ui.sh` records, for each window it runs: the web process each
+second (`<case>-webprocess.log`: its pid, state, size; when it is gone, the
+kernel's line and its core's name `core.<thread>.<pid>.<signal>`), and when a
+page stops answering the web process's state first and its threads' stacks
+(`<case>-stacks.log`), with a core of it read as text
+(`<case>-hung-core-<pid>.log`). A web process that dies leaves a core, read
+as text at once (`<case>-core-<pid>.log`). The system libraries have symbols
+only where Ubuntu's ddebs hold the installed build (libwebkit2gtk
+2.52.6-0ubuntu0.24.04.1 has them, .2 did not on 2026-12-24).
+
+### A playing film hangs the window (found 2026-12-23)
+
+Run 51403854527 (walk 3, PlayerStop) was not a crash: its web process was
+alive, its main thread in a GStreamer state change, the video sink's thread
+parked in WebKit waiting for the page to draw a frame. In a web process with
+no threaded compositor WebKit's video sink waits for the main thread to draw
+each frame (`MediaPlayerPrivateGStreamer::triggerRepaint`, the "non AC"
+case), and a pause, a seek or a buffering stop on the main thread waits for
+the sink: both wait for good (WebKit's own comment on `cancelRepaint`, its
+bug 170003, says the compositor case cannot).
+
+The walk's `WEBKIT_DISABLE_DMABUF_RENDERER=1` leaves the web process
+without its compositor (no ThreadedCompositor thread in it); without that
+variable it has one, as in people's windows. `WALK_FAR_SEEKS=n` repeats far
+seeks and pauses of a playing film in one window and says if the page stops
+answering. Counts, in sessions of 400 far seeks under CPU load: with the
+variable, 3 sessions of 6 hung (after 225, 75 and 50 seeks; 1550 seeks);
+without it, 0 of 6 (2400 seeks), and again 0 of 6 with the final tree.
+
+The variable stays in the walk, because without it the walk, composited by
+software GL on a computer with no GPU, misses the Movies steps' budgets (100
+ms for the first paint and for a seek): first paint 182 to 243 ms and seek
+172 to 188 ms, against 36 to 49 and 83 to 90 ms with it (3 walks each, an
+idle 4-CPU VM; with the picture drawn on the CPU, `WEBKIT_SKIA_ENABLE_CPU_RENDERING=1`,
+first paint 41 to 51 but seek 188 ms; and one llvmpipe thread, 130 ms). A walk
+on a computer with a GPU, or a faster software path, drops the variable: it
+refuses nothing now, and `WALK_FAR_SEEKS` is how to prove the player there.
+
+With the variable, a walk's player hangs in far seeks about once in 500: the
+walk's price until then, and a hang there is this one (the stacks say it:
+main thread in `gst_element_change_state` or `gst_pad_push_event`, the
+video sink's thread parked in WebKit).
+
+Photos' tiles are decoded by the page, never in a worker (photos.md,
+Browsing), and the walk keeps the variable set.
 
 ## Crash reports
 

@@ -37,6 +37,13 @@ Code, tests and OS use the same areas.
     what, chipping in, auto-stop). `mods`: Modrinth and Thunderstore,
     read and fetched. `runner`: `commonty-game-runner`, what
     runs inside a game server's VM; `guest.nix` is that VM's image.
+  - `projects/`: Projects ([projects](../design/projects.md)), one crate,
+    `commonty-projects`: the engine-neutral store (registers merged by
+    stamp, role judging), numbers from signed blocks, cycles and the other
+    timer rules, the filter language and search, lists and boards, and the
+    window's `projects` actions (`workspace.rs`). What keeps it is behind two
+    interfaces (`Log`, `PersonalFile`): core's saves in the app
+    (`app/projects`), memory in the tests (`local.rs`).
   - `monty/`: `api` (`commonty-monty-api`: what an app publishes to Monty,
     the manifest, state and index shapes, the validators, the contract kit, the
     device's index and its shortlist; no model, no network).
@@ -116,6 +123,7 @@ on GitHub's runners, and its `vm-required` job is a required check
 | `app`              | The app's crates' tests, and its config audit |
 | `photos-video`     | Photos' video player in Chromium, on phone-like samples |
 | `games`            | Game servers' rules, and the runner's unit tests |
+| `projects`         | Projects: merging, roles, guests' triage, numbers, timer rules, filters |
 | `games-guest`      | A game server's VM image evaluates            |
 | `games-vm`         | The runner in a VM: a stand-in game installed, run, saved, stopped |
 | `transport-copies` | Copies in different homes with no Worker or controller, a site up through any front door while a copy's box is stopped, copies beating with the Cloudflare relay blocked |
@@ -123,6 +131,7 @@ on GitHub's runners, and its `vm-required` job is a required check
 | `network-vm`       | A member's network across two homes: VMs, a database standby, a guest, a stranger, a removed member |
 | `monty-api`        | Monty's registration crate: manifest, state, index, validators, contract kit |
 | `monty-ui`         | The screens' side: `data-monty` control marks and the state hook |
+| `monty-corner`     | Monty's button in Chromium: tucked, not a pixel of him; the strip brings him back |
 | `cargo-nix`        | `Cargo.nix` matches `Cargo.lock`              |
 | `proofs-current`   | The proofs were extracted from the Rust in this tree |
 | `storage-config`   | A box stores only when fleet, facts and secrets say so |

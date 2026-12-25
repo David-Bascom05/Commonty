@@ -39,7 +39,7 @@ impl Service for Games {
     // as its page's Stop: each game saves and stops before its server does
     fn stop(&self, device: &Device, ids: &[String]) -> Result<(), String> {
         let src: std::sync::Arc<dyn games::Source> = std::sync::Arc::new(games::Live::new(device));
-        ids.iter().try_for_each(|id| games::live().handle(src.clone(), &serde_json::json!({ "do": "stop", "id": id })).map(|_| ()))
+        games::live().stop_all(&src, ids)
     }
 
 }

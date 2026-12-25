@@ -69,47 +69,32 @@ impl Device {
         };
         match action["do"].as_str() {
             Some("read") => Ok(json!({ "apps": self.settings().apps, "homeOrder": self.settings().home_order, "running": self.running() })),
-            // Home's apps arranged: into storage now and kept here; here
-            // alone while a sync has the client, which stores it. Busy, and
-            // nothing changed, when another call does not give it back
+            // Home's apps arranged: kept here at once, into storage behind
             Some("order") => {
                 let keys: Vec<String> = serde_json::from_value(action["keys"].clone()).map_err(|_| "keys are the apps in order")?;
                 if keys.len() > apps::APPS.len() * 2 {
                     return Err("more apps than there are".into());
                 }
                 let mine = apps::merge_order(&self.settings().home_order, &apps::order_of(&keys, now()));
-                let kept = match self.with_client_away_soon(|c| store_order(c, &mine))? {
-                    Some(Ok(merged)) => merged,
-                    Some(Err(e)) => {
-                        eprintln!("Home's order: kept here, saved at the next sync: {e}");
-                        mine
-                    }
-                    None => {
-                        eprintln!("Home's order: kept here, saved at the next sync");
-                        mine
-                    }
-                };
-                // another change may have been kept while this one waited
-                self.keep_order(apps::merge_order(&self.settings().home_order, &kept))?;
+                self.keep_order(mine.clone())?;
+                match self.with_client_away(|c| store_order(c, &mine)) {
+                    Some(Ok(merged)) => self.keep_order(merged)?,
+                    Some(Err(e)) => eprintln!("Home's order: kept here, saved at the next sync: {e}"),
+                    None => eprintln!("Home's order: kept here, saved at the next sync"),
+                }
                 Ok(json!({ "homeOrder": self.settings().home_order }))
             }
             Some("set") => {
                 let (app, on) = (app()?, action["on"].as_bool().ok_or("on is yes or no")?);
                 let mine = apps::merge(&self.settings().apps, &[(app, Choice { on, at: now() })].into());
+                self.keep_apps(mine.clone())?;
                 // into storage now, the client out of the state so the
                 // window's status never waits; else the next sync does it
-                let kept = match self.with_client_away_soon(|c| store_apps(c, &mine))? {
-                    Some(Ok(merged)) => merged,
-                    Some(Err(e)) => {
-                        eprintln!("apps: kept here, saved at the next sync: {e}");
-                        mine
-                    }
-                    None => {
-                        eprintln!("apps: kept here, saved at the next sync");
-                        mine
-                    }
-                };
-                self.keep_apps(apps::merge(&self.settings().apps, &kept))?;
+                match self.with_client_away(|c| store_apps(c, &mine)) {
+                    Some(Ok(merged)) => self.keep_apps(merged)?,
+                    Some(Err(e)) => eprintln!("apps: kept here, saved at the next sync: {e}"),
+                    None => eprintln!("apps: kept here, saved at the next sync"),
+                }
                 Ok(json!({ "apps": self.settings().apps }))
             }
             Some("stop") => {

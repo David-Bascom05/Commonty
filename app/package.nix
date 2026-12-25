@@ -15,6 +15,9 @@
   tpm2-tss,
   # libudev: security keys over USB HID (app/authn, hidapi)
   udev,
+  # Music's player: the sound output (cpal) and the Opus decoder
+  alsa-lib,
+  libopus,
   webkitgtk_4_1,
   libsoup_3,
   gtk3,
@@ -47,27 +50,7 @@
 }:
 let
   rust = import ../core/rust.nix { inherit pkgs lib; };
-  crate =
-    dir:
-    lib.fileset.toSource {
-      root = dir;
-      fileset = lib.fileset.unions [
-        (dir + "/Cargo.toml")
-        (dir + "/src")
-      ];
-    };
-  pure =
-    (import ../Cargo.nix {
-      inherit pkgs;
-      defaultCrateOverrides = pkgs.defaultCrateOverrides // {
-        commonty-app-core = _: { src = crate ./core; };
-        commonty-app-keystore = _: { src = crate ./keystore; };
-        tss-esapi-sys = _: {
-          nativeBuildInputs = [ pkg-config ];
-          buildInputs = [ tpm2-tss ];
-        };
-      };
-    }).workspaceMembers;
+  pure = (rust.workspace { }).workspaceMembers;
 
   # the workspace, the window's build script, configuration and icons, its
   # pages and isolation frame, fleet.json and the export renderer's font
@@ -92,6 +75,8 @@ let
     ./photos/map
     # used folders as releases left them, which a photos test opens
     ./photos/tests/data
+    # data folders of the last releases, which the app's upgrade test opens
+    ./device/tests/data
     ./web
     ./isolation
     ../fleet/fleet.json
@@ -136,7 +121,11 @@ let
       "-p"
       "commonty-app-movies"
       "-p"
+      "commonty-app-music"
+      "-p"
       "commonty-app-pages"
+      "-p"
+      "commonty-app-projects"
       "-p"
       "commonty-app-mail"
       "-p"
@@ -182,6 +171,8 @@ let
       openssl
       tpm2-tss
       udev
+      alsa-lib
+      libopus
       webkitgtk_4_1
       libsoup_3
       gtk3
@@ -242,7 +233,15 @@ else if runTests then
   pkgs.linkFarm "commonty-app-tests" [
     {
       name = "core";
-      path = (rust.tested pure.commonty-app-core).test;
+      # its configuration test reads these beside the crate
+      path =
+        ((rust.tested pure.commonty-app-core).override {
+          testPreRun = ''
+            set -o pipefail
+            export COMMONTY_APP_TAURI=${./tauri} COMMONTY_APP_WEB=${./web}
+            export COMMONTY_APP_ISOLATION=${./isolation} COMMONTY_FLEET=${../fleet/fleet.json}
+          '';
+        }).test;
     }
     {
       name = "keystore";

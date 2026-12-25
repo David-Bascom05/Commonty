@@ -52,6 +52,14 @@ impl Kept {
     }
 }
 
+// Read, changed and written with no other change of this process between
+fn change(local: &Local, f: impl FnOnce(&mut Kept) -> bool) -> Result<(), String> {
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut k = Kept::load(local);
+    if f(&mut k) { k.save(local) } else { Ok(()) }
+}
+
 pub fn key_of(owner: &str, repo: &str) -> String {
     format!("{owner}/{}", commonty_git_core::name::repo_key(repo))
 }
@@ -61,10 +69,7 @@ pub fn took_part(local: &Local, owner: &str, repo: &str) {
     if owner == local.username {
         return;
     }
-    let mut k = Kept::load(local);
-    if k.took_part.insert(key_of(owner, repo)) {
-        let _ = k.save(local);
-    }
+    let _ = change(local, |k| k.took_part.insert(key_of(owner, repo)));
 }
 
 /// One thing that happened
@@ -247,12 +252,11 @@ pub fn list(c: &mut dyn Storage, local: &Local, most: usize) -> Value {
 
 /// Everything up to `upto` read
 pub fn read_up_to(local: &Local, upto: u64) -> Result<(), String> {
-    let mut k = Kept::load(local);
-    if upto > k.read {
-        k.read = upto;
-        k.save(local)?;
-    }
-    Ok(())
+    change(local, |k| {
+        let newer = upto > k.read;
+        k.read = upto.max(k.read);
+        newer
+    })
 }
 
 /// How a repository is watched, as the member set it or by default
@@ -262,9 +266,7 @@ pub fn watch_of(local: &Local, owner: &str, repo: &str) -> Watch {
 }
 
 pub fn set_watch(local: &Local, owner: &str, repo: &str, w: Watch) -> Result<(), String> {
-    let mut k = Kept::load(local);
-    k.watch.insert(key_of(owner, repo), w);
-    k.save(local)
+    change(local, |k| k.watch.insert(key_of(owner, repo), w) != Some(w))
 }
 
 #[cfg(test)]
