@@ -6,9 +6,9 @@
 use crate::date::Date;
 use crate::model::*;
 use crate::rules;
-use crate::store::Team;
+use crate::store::{Activity, Team};
 use serde::Serialize;
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Default)]
@@ -67,7 +67,9 @@ pub struct History {
 
 impl History {
     pub fn of(team: &Team, id: &str) -> History {
-        History { lines: team.activity(id).into_iter().map(|a| (a.at, a.field, a.to)).collect() }
+        // a status Git set carries what moved it: here the status alone
+        let held = |a: Activity| if a.field == "status" { json!(crate::links::status_of(&a.to)) } else { a.to };
+        History { lines: team.activity(id).into_iter().map(|a| (a.at, a.field.clone(), held(a))).collect() }
     }
     pub fn at(&self, field: &str, t: i64) -> Option<&Value> {
         self.lines.iter().rfind(|l| l.0 <= t && l.1 == field).map(|l| &l.2)
