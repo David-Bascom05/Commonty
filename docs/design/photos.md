@@ -371,9 +371,23 @@ Everything is searched on the device; boxes only hold encrypted indexes.
 - Version one: rotate, crop and straighten, brightness, contrast, warmth and
   saturation, trimming videos, and markup: pen and highlighter drawing, text,
   arrows and shapes, kept as layers in the recipe.
-- The editor opens on what was saved, and every step can be undone until
-  Save. "Revert to original" is a step too: it undoes every edit where it
-  stands, and saving then takes the recipe off the photo, on every device.
+- The editor opens on what was saved. Rotate turns by quarters, flips, and
+  turns by a free angle of up to 45 degrees either way, on a dial with a
+  grid over the photo; the photo is drawn larger so no corner shows, and
+  marks stay on what they mark. One that then stands outside the photo keeps
+  its place until Save, so turning back brings it back as it was. It zooms as
+  the viewer does.
+- Every step can be undone and done again until Save. "Revert to original"
+  is a step too: it undoes every edit where it stands, and saving then takes
+  the recipe off the photo, on every device.
+- Leaving the editor with something not saved asks first, on Close,
+  Escape or a phone's back arrow, on another screen, and before a lock, a close or a quit the person asked for:
+  Save, Discard or Keep editing (app/web/leaving.js).
+- The eyedropper takes the colour of the original's own pixel under the
+  pointer as it is seen, the adjustments in it and marks not: the device
+  answers with squares of the photo's pixels at its full size
+  (photos-render, `Deep::pixels`), under the same rules as a zoomed photo's
+  pieces. A glass shows the pixels around it and the HEX.
 - Exporting gives the edited photo, or the original if asked.
 - Later: filters, retouching, editing a motion photo's movement.
 

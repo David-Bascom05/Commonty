@@ -7,6 +7,7 @@
 //! In storage:
 //!   photos/lib/<month>     that month's entries (library::Item, JSON)
 //!   photos/albums          albums and the Trash setting (JSON)
+//!   photos/colours         the editor's colours (colours.rs)
 //!   photos/o/<content>     an original in its kept form (kept.rs)
 //!   photos/s/<id>          an entry's screen picture (JPEG, 2560 px)
 //!   photos/p/<size>/<month>-<n>  a pack of grid tiles (pack.rs)
@@ -14,6 +15,7 @@
 //! A shared album is a namespace of its own (album.rs).
 pub mod album;
 pub use commonty_storage_media::cache;
+pub mod colours;
 pub mod joined;
 pub mod library;
 pub mod pmtiles;
