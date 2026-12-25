@@ -186,3 +186,36 @@ fn a_lock_in_the_middle_of_typing_loses_nothing_told_as_kept() {
     }
     eprintln!("== {cut} of 16 locks came between an edit's save and its answer");
 }
+
+// An edit by an app that ends at every step, of the journal, of core's save,
+// of storage and of the box; also while a sync has the storage
+#[test]
+fn an_edit_is_there_whichever_step_the_app_ends_at() {
+    use commonty_app_device::device::Device;
+    use commonty_app_device::testing::{ended_at_every_step, hold_client};
+    crate::register();
+    let types = |d: &Device, text: &str| {
+        let list = d.pages(&json!({ "do": "open" }))?;
+        let id = list["tree"][0]["id"].clone();
+        let block = d.pages(&json!({ "do": "read", "page": id }))?["blocks"][0]["id"].clone();
+        d.pages(&json!({ "do": "edit", "page": id, "edits": [{ "do": "set_text", "block": block, "text": text }] })).map(drop)
+    };
+    let before = |d: &Device| {
+        a_page(d);
+        types(d, "one").unwrap();
+    };
+    let shows = |d: &Device| {
+        let list = d.pages(&json!({ "do": "open" })).unwrap();
+        let id = list["tree"][0]["id"].clone();
+        d.pages(&json!({ "do": "read", "page": id })).unwrap()["blocks"].as_array().unwrap().iter().map(|b| b["text"].to_string()).collect::<Vec<_>>().join(" ")
+    };
+    ended_at_every_step(&before, &|d| types(d, "one two"), &shows);
+    ended_at_every_step(
+        &before,
+        &|d| {
+            let _sync = hold_client(d);
+            types(d, "one two")
+        },
+        &shows,
+    );
+}
