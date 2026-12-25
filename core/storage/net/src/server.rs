@@ -1564,8 +1564,8 @@ impl PieceServer {
 
     // one catalog's writes and its marks' at a time
     fn one_catalog(&self, name: &str) -> std::sync::MutexGuard<'_, ()> {
-        let at = blake3::hash(name.as_bytes()).as_bytes()[0] as usize % self.piece_puts.len();
-        self.piece_puts[at].lock().unwrap_or_else(|e| e.into_inner())
+        let at = blake3::hash(name.as_bytes()).as_bytes()[0] as usize % self.name_puts.len();
+        self.name_puts[at].lock().unwrap_or_else(|e| e.into_inner())
     }
 
     // the hash of the catalog held, and the note that fits it

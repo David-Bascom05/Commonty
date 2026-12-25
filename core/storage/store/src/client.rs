@@ -6442,7 +6442,6 @@ impl Client {
         self.cat.absorb(held);
         // the save below adds one to the save number
         (self.cat.seq, self.cat.snapshot) = (version, save);
-        self.rebuild_parents();
         self.note_write()?;
         self.save()
     }
