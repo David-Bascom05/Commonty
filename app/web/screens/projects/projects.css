@@ -74,6 +74,7 @@ c-tabs.pj-tabs { padding: 0 var(--s6); background: var(--paper); }
 .pj-pick-box { position: absolute; left: 3px; top: 8px; display: grid; place-items: center; width: 19px; height: 19px; padding: 0; border: 1px solid var(--edge); border-radius: 5px; background: var(--paper); color: transparent; opacity: 0; cursor: pointer; }
 .pj-row:hover .pj-pick-box, .pj-row.cursor .pj-pick-box, .pj-row.picked .pj-pick-box, .pj-pick-box:focus-visible { opacity: 1; }
 .pj-row.picked .pj-pick-box { background: var(--navy); border-color: var(--navy); color: var(--paper); }
+.pj-star button[aria-pressed=true] { color: var(--amber); }
 .pj-picked { position: fixed; left: 50%; bottom: 24px; z-index: 30; transform: translateX(-50%); display: flex; flex-wrap: wrap; align-items: center; gap: 6px; box-sizing: border-box; width: max-content; max-width: calc(100vw - 180px); padding: var(--s2) var(--s3); border: 1px solid var(--line); border-radius: var(--r); background: var(--paper); box-shadow: var(--shadow-pop); }
 .pj-picked strong { margin-right: var(--s2); font-size: var(--t-sm); white-space: nowrap; }
 .pj-cell { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }

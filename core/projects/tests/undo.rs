@@ -181,6 +181,7 @@ fn every_action_is_undone_and_done_again() {
         json!({ "do": "mute", "scope": { "on": "team", "id": team }, "on": true }),
         json!({ "do": "subscribe", "issue": b, "on": false }),
         json!({ "do": "subscribeProject", "project": project, "on": true }),
+        json!({ "do": "favourite", "id": project, "on": true }),
     ];
     for action in &all {
         let was = seen(w, &team, &a, &b, &project);

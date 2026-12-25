@@ -52,7 +52,7 @@ fn passes(what: &str, a: &Value) -> bool {
 
 /// Actions that change the person's own file
 fn yours(what: &str) -> bool {
-    matches!(what, "note" | "readAll" | "subscribe" | "subscribeProject" | "mute" | "setReach" | "saveView" | "deleteView" | "undo" | "redo")
+    matches!(what, "note" | "readAll" | "subscribe" | "subscribeProject" | "favourite" | "mute" | "setReach" | "saveView" | "deleteView" | "undo" | "redo")
 }
 
 /// What undo puts back of the person's own file: not the notes themselves
