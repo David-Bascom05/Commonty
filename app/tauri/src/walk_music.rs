@@ -15,22 +15,41 @@ const SONGS: [(&str, &str, &str, &str, u64, bool); 5] = [
 // the player: its queue, where it is, whether it plays
 static PLAYER: Mutex<Option<(Vec<String>, usize, bool)>> = Mutex::new(None);
 
+// what the person did by hand: the songs in Trash, the playlists (id, name,
+// songs; deleted ones kept as such), the stars, how loud
+type Lists = Vec<(String, String, Vec<String>, bool)>;
+static TRASH: Mutex<Vec<String>> = Mutex::new(Vec::new());
+static LISTS: Mutex<Option<Lists>> = Mutex::new(None);
+static STARS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+static VOLUME: Mutex<u64> = Mutex::new(100);
+
+fn lists() -> std::sync::MutexGuard<'static, Option<Lists>> {
+    let mut g = LISTS.lock().unwrap_or_else(|e| e.into_inner());
+    g.get_or_insert_with(|| vec![("p1".into(), "Sunday morning".into(), vec!["s1".into(), "s4".into()], false)]);
+    g
+}
+
 fn library() -> Value {
-    let songs: Vec<Value> = SONGS.iter().enumerate().map(|(i, (id, title, artist, album, ms, lyrics))|
+    let trash = TRASH.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let here = |id: &str| !trash.iter().any(|t| t == id);
+    let songs: Vec<Value> = SONGS.iter().enumerate().filter(|(_, s)| here(s.0)).map(|(i, (id, title, artist, album, ms, lyrics))|
         json!({ "id": id, "title": title, "artist": artist, "album": album, "ms": ms, "art": null, "lyrics": lyrics, "added": 100 + i })).collect();
+    let ms = |ids: &[&str]| -> u64 { SONGS.iter().filter(|s| ids.contains(&s.0)).map(|s| s.4).sum() };
+    let kept = |ids: &[&'static str]| -> Vec<&'static str> { ids.iter().copied().filter(|i| here(i)).collect() };
+    let (a1, a2) = (kept(&["s1", "s2", "s3"]), kept(&["s4", "s5"]));
+    let albums: Vec<Value> = [("a1", "Night Ferry", "The Low Tide Choir", 2019, a1.clone(), 102), ("a2", "Small Hours", "Theo Brandt Trio", 2021, a2.clone(), 104)].into_iter()
+        .filter(|a| !a.4.is_empty()).map(|(id, title, artist, year, tracks, added)| json!({ "id": id, "title": title, "artist": artist, "year": year, "art": null, "ms": ms(&tracks), "tracks": tracks, "added": added })).collect();
+    let artists: Vec<Value> = [("n:low", "The Low Tide Choir", a1), ("n:theo", "Theo Brandt Trio", a2)].into_iter()
+        .filter(|a| !a.2.is_empty()).map(|(id, name, tracks)| json!({ "id": id, "name": name, "albums": 1, "tracks": tracks })).collect();
+    let playlists: Vec<Value> = lists().as_ref().unwrap().iter().filter(|p| !p.3).map(|p| json!({ "id": p.0, "name": p.1, "tracks": p.2 })).collect();
     json!({
         "token": "walk",
         "songs": songs,
-        "albums": [
-            { "id": "a1", "title": "Night Ferry", "artist": "The Low Tide Choir", "year": 2019, "art": null, "ms": 693_000, "tracks": ["s1", "s2", "s3"], "added": 102 },
-            { "id": "a2", "title": "Small Hours", "artist": "Theo Brandt Trio", "year": 2021, "art": null, "ms": 500_000, "tracks": ["s4", "s5"], "added": 104 },
-        ],
-        "artists": [
-            { "id": "n:low", "name": "The Low Tide Choir", "albums": 1, "tracks": ["s1", "s2", "s3"] },
-            { "id": "n:theo", "name": "Theo Brandt Trio", "albums": 1, "tracks": ["s4", "s5"] },
-        ],
-        "playlists": [{ "id": "p1", "name": "Sunday morning", "tracks": ["s1", "s4"] }],
-        "loose": [], "trash": 0,
+        "albums": albums,
+        "artists": artists,
+        "playlists": playlists,
+        "stars": STARS.lock().unwrap_or_else(|e| e.into_inner()).clone(),
+        "loose": [], "trash": trash.len(),
         "import": { "running": false, "done": 0, "total": 0, "added": 0, "failed": [] },
         "player": status(),
     })
@@ -42,6 +61,7 @@ fn status() -> Value {
         Some((queue, at, playing)) => json!({
             "track": queue.get(*at), "at": at, "ms": 41_000, "length": 232_000, "playing": playing, "locked": false,
             "shuffle": false, "repeat": "off", "queue": queue, "order": (0..queue.len()).collect::<Vec<_>>(), "error": null,
+            "volume": *VOLUME.lock().unwrap_or_else(|e| e.into_inner()),
         }),
     }
 }
@@ -49,7 +69,32 @@ fn status() -> Value {
 pub fn music(action: &Value) -> Result<Value, String> {
     match action["do"].as_str().unwrap_or("") {
         "open" => Ok(library()),
-        "refresh" | "remove" => Ok(json!({ "ok": true })),
+        "refresh" => Ok(json!({ "ok": true })),
+        "remove" | "restore" => {
+            let ids: Vec<String> = action["tracks"].as_array().ok_or("no tracks")?.iter().filter_map(|t| t.as_str().map(str::to_string)).collect();
+            let mut t = TRASH.lock().unwrap_or_else(|e| e.into_inner());
+            t.retain(|x| !ids.contains(x));
+            if action["do"] == "remove" { t.extend(ids); }
+            Ok(json!({ "ok": true, "failed": [] }))
+        }
+        "playlistSet" => {
+            let id = action["id"].as_str().ok_or("no id")?.to_string();
+            let tracks: Vec<String> = action["tracks"].as_array().map(|a| a.iter().filter_map(|t| t.as_str().map(str::to_string)).collect()).unwrap_or_default();
+            let name = action["name"].as_str().unwrap_or_default().trim().to_string();
+            if name.is_empty() { return Err("name the playlist".into()); }
+            let mut l = lists();
+            let l = l.as_mut().unwrap();
+            let entry = (id.clone(), name, tracks, action["deleted"].as_bool().unwrap_or(false));
+            match l.iter_mut().find(|p| p.0 == id) { Some(p) => *p = entry, None => l.push(entry) }
+            Ok(json!({ "id": id }))
+        }
+        "star" => {
+            let key = format!("{}:{}", match action["kind"].as_str() { Some("track") => "t", Some("album") => "al", Some("artist") => "ar", _ => return Err("not something to star".into()) }, action["id"].as_str().ok_or("no id")?);
+            let mut s = STARS.lock().unwrap_or_else(|e| e.into_inner());
+            s.retain(|x| *x != key);
+            if action["on"].as_bool().unwrap_or(false) { s.push(key); }
+            Ok(json!({ "ok": true }))
+        }
         "status" => Ok(status()),
         "importState" => Ok(library()["import"].clone()),
         "importPick" => Ok(library()["import"].clone()),
@@ -61,6 +106,7 @@ pub fn music(action: &Value) -> Result<Value, String> {
             Ok(status())
         }
         "control" => {
+            if action["op"] == "volume" { *VOLUME.lock().unwrap_or_else(|e| e.into_inner()) = action["value"].as_u64().unwrap_or(100).min(100); }
             if let Some(p) = PLAYER.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
                 match action["op"].as_str() {
                     Some("toggle") => p.2 = !p.2,

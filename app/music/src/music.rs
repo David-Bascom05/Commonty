@@ -19,6 +19,7 @@ use commonty_music_core::rights::Standing;
 use commonty_music_core::tags::{self, Tags};
 use crate::music_servers::Ask as _;
 use commonty_music_play::{Error as PlayError, FileHandle, Item, Library as Items, LockedQueue, Player, RangeSource, Refused, Repeat};
+use commonty_music_store::mine::{Item as Starred, Playlist};
 use commonty_music_store::{Blobs, CacheAsk, Mine, Music, OfflineFile, Quality};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -174,11 +175,22 @@ fn no_output(detail: &str) -> String {
     format!("Music could not open a sound output on this computer, so nothing can play.{how} ({detail})")
 }
 
+/// How loud this device plays (0 to 100): what the window last said, kept for
+/// a player that is opened later
+static VOLUME: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(100);
+
+fn set_volume(percent: u64) {
+    let v = percent.min(100) as u8;
+    VOLUME.store(v, std::sync::atomic::Ordering::Relaxed);
+    if let Some(p) = player_slot().lock().unwrap_or_else(|e| e.into_inner()).as_ref() { p.set_volume(v); }
+}
+
 fn player() -> Result<Arc<Player>, String> {
     let mut slot = player_slot().lock().unwrap_or_else(|e| e.into_inner());
     if let Some(p) = slot.as_ref() { return Ok(p.clone()); }
     let out = commonty_music_play::CpalOutput::open_default().map_err(|e| no_output(&e.to_string()))?;
     let p = Arc::new(Player::new(Box::new(out), now()).map_err(|e| no_output(&e.to_string()))?);
+    p.set_volume(VOLUME.load(std::sync::atomic::Ordering::Relaxed));
     *slot = Some(p.clone());
     Ok(p)
 }
@@ -269,7 +281,7 @@ fn status_json(p: &Player) -> Value {
         "track": s.track.map(|t| t.id), "at": s.at, "ms": s.position_ms, "length": s.length_ms, "playing": s.playing,
         "locked": s.locked, "shuffle": snap.shuffle, "repeat": format!("{:?}", snap.repeat).to_lowercase(),
         "queue": snap.queue.iter().map(|t| &t.id).collect::<Vec<_>>(), "order": snap.order,
-        "error": s.last_error.map(|(_, e)| e),
+        "error": s.last_error.map(|(_, e)| e), "volume": s.volume,
     })
 }
 
@@ -315,7 +327,43 @@ pub(crate) fn library_json(lib: &Music, token: &str) -> Value {
     let playlists: Vec<Value> = lib.playlists().map(|p| json!({
         "id": p.id, "name": p.name, "tracks": p.tracks.iter().filter(|t| t.space == lib.space()).map(|t| &t.id).collect::<Vec<_>>(),
     })).collect();
-    json!({ "token": token, "songs": songs, "albums": albums, "artists": artists, "playlists": playlists, "loose": g.loose, "trash": lib.trash().len() })
+    // what the person starred: "t:<song>", "al:<album>", "ar:<artist>"
+    let stars: Vec<&String> = lib.marks(lib.space()).map(|m| m.items.iter().filter(|(_, m)| m.star).map(|(k, _)| k).collect()).unwrap_or_default();
+    json!({ "token": token, "songs": songs, "albums": albums, "artists": artists, "playlists": playlists, "stars": stars, "loose": g.loose, "trash": lib.trash().len() })
+}
+
+/// A playlist made, renamed, given songs in an order, or deleted, as the
+/// window asks: `tracks` is the whole list wanted (songs this library has,
+/// repeats allowed), `deleted` kept as such. No `id` makes a new one; an id
+/// the library does not know (a deleted one the person took back) is made
+/// again under that id. Saved with a time after any earlier save of it, so
+/// two changes in one second both stand.
+pub(crate) fn edit_playlist(m: &mut Music, mine: &Mine, id: Option<&str>, name: Option<&str>, tracks: Option<&[&str]>, deleted: bool, now: i64) -> Result<Value, String> {
+    let mut p = match id {
+        Some(id) => m.playlist_entry(id).cloned().unwrap_or(Playlist { id: id.into(), name: String::new(), picture: None, tracks: Vec::new(), changed: 0, deleted: false }),
+        None => Music::new_playlist("", now)?,
+    };
+    if let Some(n) = name {
+        let n = n.trim();
+        if n.is_empty() || n.chars().count() > 100 { return Err("a playlist's name is 1 to 100 letters".into()); }
+        p.name = n.into();
+    }
+    if p.name.is_empty() { return Err("name the playlist".into()); }
+    if let Some(ids) = tracks { p.tracks = ids.iter().filter(|t| m.track(t).is_some()).map(|t| TrackRef::new(ME, t)).collect(); }
+    p.deleted = deleted;
+    p.changed = now.max(p.changed.saturating_add(1));
+    let (id, kept) = (p.id.clone(), p.tracks.len());
+    m.save_playlist(mine, p)?;
+    Ok(json!({ "id": id, "songs": kept }))
+}
+
+/// A star put on or taken off a song, an album or an artist, with a time
+/// after the one before it, so two taps in one second both stand.
+pub(crate) fn set_star(m: &mut Music, mine: &Mine, kind: &str, id: &str, on: bool, now: i64) -> Result<Value, String> {
+    let item = match kind { "track" => Starred::Track(id.into()), "album" => Starred::Album(id.into()), "artist" => Starred::Artist(id.into()), _ => return Err("not something to star".into()) };
+    let before = m.marks(m.space()).and_then(|k| k.items.get(&item.key())).map_or(0, |k| k.at);
+    m.mark(mine, &item, on, None, now.max(before.saturating_add(1)))?;
+    Ok(json!({ "ok": true }))
 }
 
 // ---- Import --------------------------------------------------------------
@@ -641,6 +689,8 @@ impl MusicExt for Device {
         let backend = || -> Arc<dyn Backend> { Arc::new(DeviceBackend { app: app.clone(), lib: o.lib.clone() }) };
         match action["do"].as_str() {
             Some("open") => {
+                // this device's own loudness, kept by the window and told when it opens
+                if let Some(v) = action["volume"].as_u64() { set_volume(v); }
                 let mut v = library_json(&o.lib.read().unwrap_or_else(|e| e.into_inner()), &o.token);
                 v["import"] = self.music_import_state();
                 v["player"] = player_slot().lock().unwrap_or_else(|e| e.into_inner()).as_ref().map_or(Value::Null, |p| status_json(p));
@@ -707,6 +757,11 @@ impl MusicExt for Device {
                 Ok(status_json(&p))
             }
             Some("control") => {
+                // loudness is this device's, and needs no player (none is opened for it)
+                if action["op"] == "volume" {
+                    set_volume(action["value"].as_u64().unwrap_or(100));
+                    return Ok(player_slot().lock().unwrap_or_else(|e| e.into_inner()).as_ref().map_or(Value::Null, |p| status_json(p)));
+                }
                 let p = player()?;
                 match action["op"].as_str() {
                     Some("play") => p.play(),
@@ -721,11 +776,30 @@ impl MusicExt for Device {
                 }.map_err(refused)?;
                 Ok(status_json(&p))
             }
-            Some("remove") => {
+            // songs to Trash (a song, or an album's), and back from it: each its own change, none waiting for a sync
+            Some("remove") | Some("restore") => {
                 let store = Store(self);
-                let id = action["track"].as_str().ok_or("no track")?;
-                o.lib.write().unwrap_or_else(|e| e.into_inner()).remove(&store, id, now() as i64)?;
-                Ok(json!({ "ok": true }))
+                let ids: Vec<&str> = match action["tracks"].as_array() {
+                    Some(a) => a.iter().filter_map(Value::as_str).collect(),
+                    None => vec![action["track"].as_str().ok_or("no track")?],
+                };
+                let mut m = o.lib.write().unwrap_or_else(|e| e.into_inner());
+                let mut failed = Vec::new();
+                for id in ids {
+                    let done = if action["do"] == "remove" { m.remove(&store, id, now() as i64) } else { m.restore(&store, id) };
+                    if let Err(e) = done { failed.push(json!({ "track": id, "why": e })); }
+                }
+                Ok(json!({ "ok": failed.is_empty(), "failed": failed }))
+            }
+            // a playlist by hand: made, named, its songs added, moved and taken out, deleted
+            Some("playlistSet") => {
+                let store = Store(self);
+                let ids: Option<Vec<&str>> = action["tracks"].as_array().map(|a| a.iter().filter_map(Value::as_str).collect());
+                edit_playlist(&mut o.lib.write().unwrap_or_else(|e| e.into_inner()), &Mine(&store), action["id"].as_str(), action["name"].as_str(), ids.as_deref(), action["deleted"].as_bool().unwrap_or(false), now() as i64)
+            }
+            Some("star") => {
+                let store = Store(self);
+                set_star(&mut o.lib.write().unwrap_or_else(|e| e.into_inner()), &Mine(&store), action["kind"].as_str().unwrap_or_default(), action["id"].as_str().ok_or("no id")?, action["on"].as_bool().unwrap_or(false), now() as i64)
             }
             // the library's own settings (the small copies Import makes) and what it holds
             Some("prefs") => {
@@ -1285,5 +1359,61 @@ mod tests {
         assert!(e.contains("cap"), "{e}");
         lib.write().unwrap().download_remove("album:a1").unwrap();
         assert_eq!(downloads_json(&lib.read().unwrap())["bytes"], 0);
+    }
+
+    // what a person does by hand, each a change of its own that stands: playlists
+    // made, named, given songs in an order and taken back out, deleted and put
+    // back; stars on and off, twice in one second; Trash and back; the library
+    // the window is told of
+    #[test]
+    fn playlists_stars_and_trash_by_hand_each_stand_at_once() {
+        let d = tempfile::tempdir().unwrap();
+        let mem = Mem::default();
+        let mine = Mine(&mem);
+        let mut lib = Music::open(d.path(), [1; 32], [2; 32], [3; 32], ME, Whose::Personal(ME.into()), ME).unwrap();
+        let mut add = |title: &str, seed: u8| {
+            let read = tags::Read {
+                container: tags::Container::Flac, codec: tags::Codec::Flac, rate: 44100, channels: 2, depth: Some(16), length_ms: Some(180_000),
+                bitrate: None, delay: 0, padding: 0, pictures: vec![], lyrics: Default::default(),
+                tags: Tags { title: Some(title.into()), artists: vec!["Choir".into()], album: Some("Night Ferry".into()), ..Default::default() },
+            };
+            let audio = vec![seed; 4000];
+            let open = || -> std::io::Result<Box<dyn Read>> { Ok(Box::new(Cursor::new(audio.clone()))) };
+            lib.add_file(&mem, &open, &read, Tags::default(), None, 100).unwrap()
+        };
+        let (a, b, c) = (add("One", 1), add("Two", 2), add("Three", 3));
+        // made with a name, then renamed, given songs, reordered, one taken out: each in the same second
+        let made = edit_playlist(&mut lib, &mine, None, Some("Road"), None, false, 500).unwrap();
+        let id = made["id"].as_str().unwrap().to_string();
+        let ids = |l: &Music| l.playlists().next().unwrap().tracks.iter().map(|t| t.id.clone()).collect::<Vec<_>>();
+        edit_playlist(&mut lib, &mine, Some(&id), Some(" Road trip "), None, false, 500).unwrap();
+        edit_playlist(&mut lib, &mine, Some(&id), None, Some(&[a.as_str(), b.as_str(), c.as_str(), "not a song"]), false, 500).unwrap();
+        assert_eq!((lib.playlists().next().unwrap().name.as_str(), ids(&lib)), ("Road trip", vec![a.clone(), b.clone(), c.clone()]));
+        edit_playlist(&mut lib, &mine, Some(&id), None, Some(&[c.as_str(), a.as_str(), b.as_str()]), false, 500).unwrap();
+        edit_playlist(&mut lib, &mine, Some(&id), None, Some(&[c.as_str(), b.as_str()]), false, 500).unwrap();
+        assert_eq!(ids(&lib), vec![c.clone(), b.clone()], "the later of two changes in a second stands");
+        assert!(edit_playlist(&mut lib, &mine, Some(&id), Some("  "), None, false, 501).is_err());
+        assert!(edit_playlist(&mut lib, &mine, None, None, None, false, 501).is_err(), "a new one is named");
+        // deleted, and taken back under the same id with what it held
+        edit_playlist(&mut lib, &mine, Some(&id), None, None, true, 600).unwrap();
+        assert_eq!(lib.playlists().count(), 0);
+        edit_playlist(&mut lib, &mine, Some(&id), Some("Road trip"), Some(&[c.as_str(), b.as_str()]), false, 600).unwrap();
+        assert_eq!((lib.playlists().count(), ids(&lib)), (1, vec![c.clone(), b.clone()]));
+        // stars, on and off and on in one second, on a song, an album and an artist
+        for on in [true, false, true] { set_star(&mut lib, &mine, "track", &a, on, 700).unwrap(); }
+        let g = lib.grouped();
+        let (album, artist) = (g.albums.values().next().unwrap().key.id(), g.artists.values().next().unwrap().key.clone());
+        set_star(&mut lib, &mine, "album", &album, true, 700).unwrap();
+        set_star(&mut lib, &mine, "artist", &artist, true, 700).unwrap();
+        let stars = |l: &Music| library_json(l, "t")["stars"].as_array().unwrap().iter().map(|s| s.as_str().unwrap().to_string()).collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(stars(&lib), [format!("t:{a}"), format!("al:{album}"), format!("ar:{artist}")].into_iter().collect());
+        set_star(&mut lib, &mine, "track", &a, false, 700).unwrap();
+        assert!(!stars(&lib).contains(&format!("t:{a}")));
+        assert!(set_star(&mut lib, &mine, "playlist", &a, true, 700).is_err());
+        // Trash and back
+        lib.remove(&mem, &b, 800).unwrap();
+        assert_eq!(library_json(&lib, "t")["songs"].as_array().unwrap().len(), 2);
+        lib.restore(&mem, &b).unwrap();
+        assert_eq!(library_json(&lib, "t")["songs"].as_array().unwrap().len(), 3);
     }
 }

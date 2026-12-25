@@ -52,6 +52,8 @@ pub struct Status {
     pub next_ready_ms: Option<u64>,
     /// the last track that ended on an error, and why
     pub last_error: Option<(TrackRef, String)>,
+    /// how loud, 0 to 100 (this device's own setting)
+    pub volume: u8,
 }
 
 enum Msg {
@@ -251,6 +253,7 @@ struct Inner {
     seed: u64,
     locked: bool,
     gain: Gain,
+    volume: u8,
     network: Network,
     original_on_data: bool,
     current: Option<Stream>,
@@ -372,6 +375,11 @@ impl Inner {
             }
         }
         out[i..].fill(0.0);
+        if self.volume < 100 {
+            // a person hears loudness by ratio: the square of the slider's place
+            let f = (f32::from(self.volume) / 100.0).powi(2);
+            for s in &mut out[..i] { *s *= f; }
+        }
         self.prefetch();
     }
 
@@ -474,6 +482,7 @@ impl Player {
             seed,
             locked: false,
             gain: Gain::default(),
+            volume: 100,
             network: Network::default(),
             original_on_data: false,
             current: None,
@@ -664,6 +673,13 @@ impl Player {
         Ok(())
     }
 
+    /// How loud this device plays, 0 to 100: heard at once, whatever the
+    /// state (also locked or stopped), and never part of what is carried to
+    /// another device.
+    pub fn set_volume(&self, percent: u8) {
+        self.inner().volume = percent.min(100);
+    }
+
     pub fn set_gain(&self, mode: Gain) -> Result<(), Refused> {
         let mut g = self.unlocked()?;
         g.gain = mode;
@@ -700,6 +716,7 @@ impl Player {
                 / u64::from(g.out.rate),
             next_ready_ms: g.next.as_ref().map(|s| s.queued_frames() * 1000 / u64::from(g.out.rate)),
             last_error: g.last_error.clone(),
+            volume: g.volume,
         }
     }
 

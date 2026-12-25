@@ -170,3 +170,20 @@
 .mu-line.none .mu-how { color: var(--mu-muted); }
 .mu-podcast .mu-cards { flex-wrap: wrap; overflow: visible; }
 .mu-podcast > .mu-name { margin: 12px 28px 0; max-width: 420px; display: block; }
+
+/* by hand: stars, a song's menu, the volume */
+.mu-star { width: 30px; height: 30px; border: 0; border-radius: 15px; background: none; color: var(--mu-muted); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; vertical-align: middle; }
+.mu-star:hover { color: #fff; background: rgba(255, 255, 255, .08); }
+.mu-star.on { color: var(--mu-amber); }
+.mu-star.big { width: 40px; height: 40px; border-radius: 20px; }
+.mu-table td.act { width: 72px; text-align: right; white-space: nowrap; }
+.mu-hov { opacity: 0; }
+.mu-table tr:hover .mu-hov, .mu-table tr:focus-within .mu-hov, .mu-hov.on, .mu-hov:focus-visible { opacity: 1; }
+@media (hover: none) { .mu-hov { opacity: 1; } }
+.mu-table tr:focus-visible { outline: 2px solid var(--mu-amber); outline-offset: -2px; }
+.mu-pop button:disabled { opacity: .4; cursor: default; }
+.mu-pop button:disabled:hover { background: none; }
+.mu-newlist { margin: 4px 8px 8px; align-self: flex-start; }
+.mu-volume { display: inline-flex; align-items: center; gap: 4px; }
+.mu-vol { flex: none; width: 96px; }
+body:has(.mu-page) #toast { bottom: 104px; }

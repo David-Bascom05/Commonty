@@ -1305,6 +1305,9 @@ impl Music {
     }
 
     pub fn playlists(&self) -> impl Iterator<Item = &Playlist> { self.local.own.playlists.values().filter(|p| !p.deleted) }
+    /// A playlist by id, also one that was deleted (kept as such, so a device
+    /// that has not heard cannot bring it back; a newer save restores it)
+    pub fn playlist_entry(&self, id: &str) -> Option<&Playlist> { self.local.own.playlists.get(id) }
     pub fn marks(&self, space: &str) -> Option<&Marks> { self.local.own.marks.get(space) }
     pub fn queue(&self) -> Option<&Queue> { self.local.own.queue.as_ref() }
     pub fn subscriptions(&self) -> &Subscriptions { &self.local.own.subscriptions }

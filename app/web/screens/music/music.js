@@ -8,7 +8,8 @@
 "use strict";
 
 import { el, icon } from "../../kit/dom.js";
-import { invoke, go, fail } from "../../app.js";
+import { invoke, go, fail, toast } from "../../app.js";
+import { popup } from "../../kit/popup.js";
 
 const scheme = (() => {
   try { return window.__TAURI__.core.convertFileSrc("", "photo"); } catch { return "photo://localhost/"; }
@@ -33,7 +34,7 @@ const art = (name) => (name && base ? `${base}mu/${name}` : null);
 // what timing the walk reads
 window.__music = { first: -1, play: -1, answered: 0, before: -1 };
 
-const nothing = () => ({ songs: [], albums: [], artists: [], playlists: [], loose: [], trash: 0, import: { running: false, failed: [] }, player: null });
+const nothing = () => ({ songs: [], albums: [], artists: [], playlists: [], stars: [], loose: [], trash: 0, import: { running: false, failed: [] }, player: null });
 const whole = (l) => ({ ...nothing(), ...l });
 
 const clock = (ms) => {
@@ -79,6 +80,8 @@ let servers = [];
 // whether covers and lyrics are looked up online: null until read
 let lookups = null;
 let ticks = 0;
+// how loud this device plays (0 to 100): its own, kept here and told to the app
+let volume = (() => { const v = Number(localStorage.getItem("commonty.music.volume")); return Number.isFinite(v) && v >= 0 && v <= 100 && localStorage.getItem("commonty.music.volume") !== null ? v : 100; })();
 
 const byId = (list) => new Map(list.map((x) => [x.id, x]));
 const songs = () => byId(lib.songs);
@@ -134,7 +137,7 @@ export const music = {
 };
 
 function load() {
-  ask({ do: "open" }).then((l) => {
+  ask({ do: "open", volume }).then((l) => {
     base = `${scheme}${l.token}/`;
     lib = l;
     status = l.player;
@@ -205,6 +208,7 @@ function importMenu() {
   const pop = el("div", { className: "mu-pop", role: "menu" },
     el("button", { type: "button", role: "menuitem", text: "Add songs…", onclick: () => { pop.remove(); run(false); } }),
     el("button", { type: "button", role: "menuitem", text: "Add a folder…", onclick: () => { pop.remove(); run(true); } }),
+    el("button", { type: "button", role: "menuitem", text: "New playlist…", onclick: () => { pop.remove(); newPlaylist(); } }),
     el("button", { type: "button", role: "menuitem", text: "Import a playlist…", onclick: () => { pop.remove(); playlistImport(); } }),
     el("button", { type: "button", role: "menuitem", text: "Follow a podcast…", onclick: () => { pop.remove(); podcastFollow(); } }),
     el("button", { type: "button", role: "menuitem", text: "Add a server…", onclick: () => { pop.remove(); serverAdd(); } }),
@@ -250,6 +254,252 @@ function drawNote() {
   else note.textContent = "";
 }
 
+// ---- changes by hand
+// Each shows at once in this page's copy of the library, then is written to the
+// app in the order it was made: nothing waits for the app, a sync or the boxes.
+// A change the app refuses is taken back, with what it said. When the last
+// write is done the app's own copy is read once, and drawn if it differs.
+
+let writes = 0;
+let chain = Promise.resolve();
+function write(action, takeBack) {
+  writes++;
+  const done = chain.then(() => ask(action));
+  chain = done.then(() => {}, () => {}).then(() => { if (--writes === 0) settle(); });
+  done.then((r) => {
+    if (r && r.ok === false) { takeBack?.(); fail(r.failed?.[0]?.why ?? "That did not work"); }
+  }, (e) => { takeBack?.(); fail(e); });
+}
+function settle() {
+  ask({ do: "open" }).then((l) => {
+    if (writes || !lib) return;
+    const bare = (x) => JSON.stringify({ ...x, player: 0, import: 0 });
+    if (bare(l) === bare(lib)) return;
+    lib = { ...l, import: lib.import ?? l.import };
+    if (page?.isConnected) redraw();
+  }, () => {});
+}
+// the page drawn again from the library, where it was scrolled to
+function redraw(keepPlace = true) {
+  if (!page?.isConnected || !lib) return;
+  const main = page.querySelector(".mu-main");
+  const top = main.scrollTop;
+  draw(whole(lib));
+  if (keepPlace) main.scrollTop = top;
+}
+
+// stars
+const starKey = (kind, id) => `${{ track: "t", album: "al", artist: "ar" }[kind]}:${id}`;
+const isStar = (kind, id) => (lib?.stars ?? []).includes(starKey(kind, id));
+function setStar(kind, id, on) {
+  const k = starKey(kind, id);
+  lib = { ...lib, stars: [...(lib.stars ?? []).filter((x) => x !== k), ...(on ? [k] : [])] };
+  syncStars();
+}
+function toggleStar(kind, id) {
+  const on = !isStar(kind, id);
+  setStar(kind, id, on);
+  write({ do: "star", kind, id, on }, () => setStar(kind, id, !on));
+}
+function starButton(kind, id, name, extra = "") {
+  const b = el("button", { type: "button", className: `mu-star ${extra}`.trim(), dataset: { kind, id, name }, onclick: (e) => { e.stopPropagation(); toggleStar(kind, id); } });
+  showStar(b);
+  return b;
+}
+function showStar(b) {
+  const on = isStar(b.dataset.kind, b.dataset.id);
+  b.classList.toggle("on", on);
+  b.ariaPressed = String(on);
+  b.ariaLabel = `${on ? "Unstar" : "Star"} ${b.dataset.name}`;
+  b.title = on ? "Starred" : "Star";
+  b.replaceChildren(icon(on ? "starred" : "star"));
+}
+const syncStars = () => { for (const b of page?.querySelectorAll(".mu-star[data-kind]") ?? []) showStar(b); };
+
+// Trash and back
+function takeOut(ids) {
+  const gone = new Set(ids);
+  const saved = { songs: lib.songs.filter((s) => gone.has(s.id)), albums: [], artists: [] };
+  if (!saved.songs.length) return null;
+  const ms = new Map(saved.songs.map((s) => [s.id, s.ms || 0]));
+  const cut = (list, bucket, fix) => list.flatMap((x) => {
+    if (!x.tracks.some((t) => gone.has(t))) return [x];
+    bucket.push(x);
+    const tracks = x.tracks.filter((t) => !gone.has(t));
+    return tracks.length ? [fix({ ...x, tracks }, x)] : [];
+  });
+  lib = { ...lib,
+    songs: lib.songs.filter((s) => !gone.has(s.id)),
+    albums: cut(lib.albums, saved.albums, (a, old) => ({ ...a, ms: Math.max(0, (old.ms || 0) - old.tracks.filter((t) => gone.has(t)).reduce((n, t) => n + (ms.get(t) || 0), 0)) })),
+    artists: cut(lib.artists, saved.artists, (a) => a) };
+  return saved;
+}
+function bringBack(saved) {
+  const have = new Set(lib.songs.map((s) => s.id));
+  const songs = [...lib.songs, ...saved.songs.filter((s) => !have.has(s.id))].sort((a, b) => (a.title || "").toLowerCase().localeCompare((b.title || "").toLowerCase()));
+  const put = (list, back) => [...new Map([...list, ...back].map((x) => [x.id, x])).values()];
+  lib = { ...lib, songs, albums: put(lib.albums, saved.albums), artists: put(lib.artists, saved.artists) };
+}
+// a view of something that is gone goes home
+function stillThere() {
+  const here = { album: lib.albums, artist: lib.artists, playlist: lib.playlists }[view.kind];
+  if (here && !here.some((x) => x.id === view.id)) { view = { kind: "home" }; return false; }
+  return true;
+}
+function removeSongs(ids, what) {
+  const saved = takeOut(ids);
+  if (!saved) return;
+  const there = stillThere();
+  redraw(there);
+  write({ do: "remove", tracks: ids }, () => { bringBack(saved); redraw(); });
+  toast(`${what} removed`, "long", { label: "Undo", run: () => { bringBack(saved); redraw(); write({ do: "restore", tracks: ids }); } });
+}
+
+// playlists by hand
+const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
+const playlist = (id) => lib.playlists.find((p) => p.id === id);
+const changeList = (id, f) => { lib = { ...lib, playlists: lib.playlists.map((p) => (p.id === id ? f({ ...p }) : p)) }; };
+const saveList = (p, deleted = false) => ({ do: "playlistSet", id: p.id, name: p.name, tracks: p.tracks, deleted });
+
+// a name asked for in the kit's popup
+function nameDialog({ title, name, yes }, done) {
+  const field = el("c-field", { label: "Name", placeholder: "Name of the playlist", value: name });
+  const ok = () => {
+    const v = field.value.trim();
+    if (!v) return;
+    if ([...v].length > 100) return fail("A name has 100 letters at most");
+    p.close();
+    done(v);
+  };
+  field.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); ok(); } });
+  const p = popup({ title, className: "small", body: field,
+    foot: [el("c-button", { label: "Cancel", variant: "secondary", onclick: () => p.close() }), el("c-button", { label: yes, onclick: ok })] });
+  field.input?.select();
+}
+function newPlaylist(first = []) {
+  const taken = new Set(lib.playlists.map((p) => p.name));
+  let n = lib.playlists.length + 1;
+  while (taken.has(`My playlist ${n}`)) n++;
+  nameDialog({ title: "New playlist", name: `My playlist ${n}`, yes: "Create" }, (name) => {
+    const p = { id: newId(), name, tracks: [...first] };
+    lib = { ...lib, playlists: [...lib.playlists, p] };
+    chip = "playlists";
+    show({ kind: "playlist", id: p.id });
+    write(saveList(p), () => { lib = { ...lib, playlists: lib.playlists.filter((x) => x.id !== p.id) }; stillThere(); redraw(false); });
+  });
+}
+function renamePlaylist(id) {
+  const p = playlist(id);
+  if (!p) return;
+  nameDialog({ title: "Rename playlist", name: p.name, yes: "Save" }, (name) => {
+    changeList(id, (x) => ({ ...x, name }));
+    redraw();
+    write(saveList(playlist(id)), () => { changeList(id, (x) => ({ ...x, name: p.name })); redraw(); });
+  });
+}
+// the songs of a playlist set to `tracks`
+function setTracks(id, tracks) {
+  const p = playlist(id);
+  if (!p) return;
+  const was = p.tracks;
+  changeList(id, (x) => ({ ...x, tracks }));
+  redraw();
+  write(saveList(playlist(id)), () => { changeList(id, (x) => ({ ...x, tracks: was })); redraw(); });
+}
+function addToPlaylist(id, ids) {
+  const p = playlist(id);
+  if (!p) return;
+  const fresh = ids.filter((t, i) => !p.tracks.includes(t) && ids.indexOf(t) === i);
+  if (!fresh.length) return toast(`Already in ${p.name}`);
+  const was = p.tracks;
+  setTracks(id, [...was, ...fresh]);
+  toast(`Added to ${p.name}`, "long", { label: "Undo", run: () => setTracks(id, was) });
+}
+function moveInPlaylist(id, at, by) {
+  const p = playlist(id);
+  const to = at + by;
+  if (!p || to < 0 || to >= p.tracks.length) return;
+  const tracks = [...p.tracks];
+  [tracks[at], tracks[to]] = [tracks[to], tracks[at]];
+  setTracks(id, tracks);
+  page.querySelector(`.mu-table tr[data-at="${to}"]`)?.focus();
+}
+function takeOutOfPlaylist(id, at) {
+  const p = playlist(id);
+  if (!p) return;
+  const was = p.tracks;
+  setTracks(id, was.filter((_, k) => k !== at));
+  toast("Taken out of the playlist", "long", { label: "Undo", run: () => setTracks(id, was) });
+}
+function deletePlaylist(id) {
+  const p = playlist(id);
+  if (!p) return;
+  lib = { ...lib, playlists: lib.playlists.filter((x) => x.id !== id) };
+  const there = stillThere();
+  redraw(there);
+  const back = () => { lib = { ...lib, playlists: [...lib.playlists, p] }; redraw(); };
+  write(saveList(p, true), back);
+  toast(`${p.name} deleted`, "long", { label: "Undo", run: () => { back(); write(saveList(p, false)); } });
+}
+
+// a menu at a button: items [{ text, run, disabled }]
+function popMenu(button, items) {
+  document.querySelector(".mu-pop")?.remove();
+  const pop = el("div", { className: "mu-pop", role: "menu" },
+    ...items.filter(Boolean).map((i) => el("button", { type: "button", role: "menuitem", text: i.text, disabled: i.disabled, onclick: () => { pop.remove(); i.run(); } })));
+  page.append(pop);
+  const r = button.getBoundingClientRect();
+  pop.style.left = `${Math.max(8, Math.min(r.left, window.innerWidth - pop.offsetWidth - 8))}px`;
+  pop.style.top = `${Math.max(8, Math.min(r.bottom + 4, window.innerHeight - pop.offsetHeight - 8))}px`;
+  const away = (e) => { if (!pop.contains(e.target)) { pop.remove(); document.removeEventListener("click", away, true); } };
+  setTimeout(() => document.addEventListener("click", away, true));
+  pop.addEventListener("keydown", (e) => { if (e.key === "Escape") { pop.remove(); button.focus(); } });
+  pop.querySelector("button:not(:disabled)")?.focus();
+  return pop;
+}
+function playlistMenu(button, ids) {
+  popMenu(button, [...lib.playlists.map((p) => ({ text: p.name, run: () => addToPlaylist(p.id, ids) })), { text: "New playlist…", run: () => newPlaylist(ids) }]);
+}
+function songMenu(button, s, ctx) {
+  popMenu(button, [
+    { text: "Add to playlist…", run: () => playlistMenu(button, [s.id]) },
+    ctx.list ? { text: "Move up", disabled: ctx.at === 0, run: () => moveInPlaylist(ctx.list, ctx.at, -1) } : null,
+    ctx.list ? { text: "Move down", disabled: ctx.at >= playlist(ctx.list).tracks.length - 1, run: () => moveInPlaylist(ctx.list, ctx.at, 1) } : null,
+    ctx.list ? { text: "Take out of this playlist", run: () => takeOutOfPlaylist(ctx.list, ctx.at) } : null,
+    { text: "Remove from your music", run: () => removeSongs([s.id], `“${s.title}”`) },
+  ]);
+}
+
+// how loud, on this device: shown and heard at once, the app told behind it
+let volDrag = false;
+let loud = 60;
+let volSending = false;
+let volAgain = false;
+const volButton = el("button", { type: "button", className: "mu-ctl", onclick: () => setVolume(volume === 0 ? loud : 0) });
+const volRange = el("input", { type: "range", className: "mu-seek mu-vol", min: 0, max: 100, step: 1, ariaLabel: "Volume", oninput: () => setVolume(Number(volRange.value)) });
+const volBox = el("span", { className: "mu-volume" }, volButton, volRange);
+volRange.addEventListener("pointerdown", () => { volDrag = true; });
+window.addEventListener("pointerup", () => { volDrag = false; });
+function showVolume() {
+  volRange.value = String(volume);
+  volRange.style.setProperty("--p", `${volume}%`);
+  volButton.replaceChildren(icon(volume === 0 ? "mute" : "sound"));
+  volButton.ariaLabel = volume === 0 ? "Unmute" : "Mute";
+  volRange.disabled = volButton.disabled = Boolean(castTo);
+  volBox.title = castTo ? "The volume is set on the speaker" : "";
+}
+function setVolume(v) {
+  volume = Math.max(0, Math.min(100, Math.round(v)));
+  if (volume > 0) loud = volume;
+  localStorage.setItem("commonty.music.volume", String(volume));
+  showVolume();
+  const send = () => {
+    volSending = true;
+    ask({ do: "control", op: "volume", value: volume }).catch(() => {}).then(() => { volSending = false; if (volAgain) { volAgain = false; send(); } });
+  };
+  if (volSending) volAgain = true; else send();
+}
+
 // ---- the sidebar
 
 function savedItems(l) {
@@ -265,8 +515,8 @@ function savedItems(l) {
 
 function drawSide(l) {
   const side = page.querySelector(".mu-side");
-  const nav = (name, on, text, onclick, disabled) => el("button", { type: "button", className: `mu-nav${on ? " on" : ""}`, disabled, onclick, title: disabled ? "Coming in a later update" : undefined },
-    icon(name), el("span", { text }), disabled ? el("em", { text: "Soon" }) : null);
+  const nav = (name, on, text, onclick) => el("button", { type: "button", className: `mu-nav${on ? " on" : ""}`, onclick },
+    icon(name), el("span", { text }));
   const chips = ["playlists", "albums", "artists", "podcasts", "servers"].map((c) => el("button", { type: "button", className: `mu-chip${chip === c ? " on" : ""}`, ariaPressed: String(chip === c),
     text: c[0].toUpperCase() + c.slice(1), onclick: () => { chip = c; drawSide(lib ? whole(lib) : l); } }));
   const items = savedItems(l).map((i) => el("button", { type: "button", className: `mu-item${view.kind === i.to.kind && view.id === i.to.id ? " on" : ""}`, onclick: () => show(i.to) },
@@ -275,11 +525,13 @@ function drawSide(l) {
     el("div", { className: "mu-panel" },
       nav("all", view.kind === "home", "Home", () => show({ kind: "home" })),
       nav("sound", view.kind === "radio", "Radio", () => show({ kind: "radio" })),
+      nav("star", view.kind === "starred", "Starred", () => show({ kind: "starred" })),
       nav("clock", view.kind === "history", "Listening", () => show({ kind: "history" }))),
     el("div", { className: "mu-panel mu-lib" },
       el("div", { className: "mu-libhead" }, el("span", { text: "Your library" }),
         el("button", { type: "button", className: "mu-plus", ariaLabel: "Add music", text: "+", onclick: (e) => openMenu(e.currentTarget) })),
       el("div", { className: "mu-chips" }, ...chips),
+      chip === "playlists" ? el("button", { type: "button", className: "mu-btn mu-newlist", text: "New playlist", onclick: () => newPlaylist() }) : null,
       el("div", { className: "mu-items" }, ...items, items.length ? null : el("p", { className: "mu-empty small", text: "Nothing saved here yet." })),
       el("button", { type: "button", className: "mu-settings", onclick: () => go("settings", { tab: "music" }) }, icon("gear"), "Music settings")));
 }
@@ -321,7 +573,7 @@ const albumItem = (a) => ({ id: a.id, name: a.title, sub: [a.year, a.artist].fil
 function drawMain(l = lib ? whole(lib) : nothing()) {
   const main = page.querySelector(".mu-main");
   const note = el("p", { className: "mu-note", role: "status" });
-  const body = { home: homeView, radio: radioView, history: historyView, archive: archiveView, archiveitem: archiveItemView, podcast: podcastView, server: serverView, serveralbum: serverAlbumView, album: albumView, playlist: playlistView, artist: artistView, songs: songsView, search: searchView }[view.kind] ?? homeView;
+  const body = { home: homeView, radio: radioView, history: historyView, archive: archiveView, archiveitem: archiveItemView, podcast: podcastView, server: serverView, serveralbum: serverAlbumView, album: albumView, playlist: playlistView, artist: artistView, songs: songsView, starred: starredView, search: searchView }[view.kind] ?? homeView;
   main.replaceChildren(note, ...[body(l)].flat().filter(Boolean));
   if (lib?.import) drawNote();
   main.scrollTop = 0;
@@ -386,25 +638,38 @@ function keepButton(group, ids) {
   return el("span", { className: "mu-keepbox" }, b, note);
 }
 
-function listing({ kind, title, byline, art_, ids, hueOf, group }) {
+// `group` is what Keep on this device keeps; `list` the playlist the rows are the songs of (they can be moved and taken out); `actions` what the header adds to Play
+function listing({ kind, title, byline, art_, ids, hueOf, group, list = null, actions = [] }) {
   const all = songs();
-  const rows = ids.map((id) => all.get(id)).filter(Boolean);
+  const entries = ids.map((id, at) => ({ s: all.get(id), at })).filter((e) => e.s);
+  const rows = entries.map((e) => e.s);
   const head = el("div", { className: "mu-hero" }, cover(hueOf ?? title, art_, ""),
     el("div", {}, el("span", { className: "kind", text: kind }), el("h1", { text: title }), el("span", { className: "by" }, ...byline)));
   head.style.setProperty("--h", hue(hueOf ?? title));
   const playing = status?.track;
+  const playAt = (i) => play(rows.map((r) => r.id), i);
   return [head,
     el("div", { className: "mu-actions" },
-      el("button", { type: "button", className: "mu-play", ariaLabel: "Play", disabled: !rows.length, onclick: () => play(rows.map((r) => r.id), 0) }, icon("play")),
+      el("button", { type: "button", className: "mu-play", ariaLabel: "Play", disabled: !rows.length, onclick: () => playAt(0) }, icon("play")), ...actions,
       ...(group ? [keepButton(group, rows.map((r) => r.id))] : [])),
     el("table", { className: "mu-table" },
-      el("thead", {}, el("tr", {}, el("th", { text: "#" }), el("th", { text: "Title" }), el("th", { className: "r", text: "Time" }))),
-      el("tbody", {}, ...rows.map((s, i) => el("tr", { className: s.id === playing ? "now" : "", dataset: { id: s.id }, tabIndex: 0, onclick: () => play(rows.map((r) => r.id), i),
-        onkeydown: (e) => { if (e.key === "Enter") play(rows.map((r) => r.id), i); } },
-        el("td", { className: "n", text: String(i + 1) }),
-        el("td", {}, el("b", { text: s.title }), el("small", { text: s.artist || "Unknown artist" })),
-        el("td", { className: "r", text: clock(s.ms) }))))),
-    rows.length ? null : el("p", { className: "mu-empty", text: "Nothing in here yet." })];
+      el("thead", {}, el("tr", {}, el("th", { text: "#" }), el("th", { text: "Title" }), el("th", {}), el("th", { className: "r", text: "Time" }))),
+      el("tbody", {}, ...entries.map(({ s, at }, i) => {
+        const more = el("button", { type: "button", className: "mu-star mu-more mu-hov", ariaLabel: `More for ${s.title}`, title: "More", onclick: (e) => { e.stopPropagation(); songMenu(e.currentTarget, s, { list, at }); } }, icon("more"));
+        const star = starButton("track", s.id, s.title, "mu-hov");
+        return el("tr", { className: s.id === playing ? "now" : "", dataset: { id: s.id, at }, tabIndex: 0, onclick: () => playAt(i),
+          onkeydown: (e) => {
+            if (e.target !== e.currentTarget) return;
+            if (e.key === "Enter") playAt(i);
+            else if (list && e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) { e.preventDefault(); moveInPlaylist(list, at, e.key === "ArrowUp" ? -1 : 1); }
+            else if (e.key === "Delete" && list) takeOutOfPlaylist(list, at);
+          } },
+          el("td", { className: "n", text: String(i + 1) }),
+          el("td", {}, el("b", { text: s.title }), el("small", { text: s.artist || "Unknown artist" })),
+          el("td", { className: "act" }, star, more),
+          el("td", { className: "r", text: clock(s.ms) }));
+      }))),
+    rows.length ? null : el("p", { className: "mu-empty", text: list ? "No songs in this playlist yet. Add some from a song's “…” menu." : "Nothing in here yet." })];
 }
 
 // a podcast: its episodes newest first, where the person got to, Play from there
@@ -608,18 +873,29 @@ function podcastFollow() {
 function albumView(l) {
   const a = l.albums.find((x) => x.id === view.id);
   if (!a) return el("p", { className: "mu-empty", text: "That album is not here any more." });
-  return listing({ kind: "Album", group: `album:${a.id}`, title: a.title, art_: a.art, ids: a.tracks,
+  const add = el("button", { type: "button", className: "mu-btn", text: "Add to playlist", onclick: (e) => playlistMenu(e.currentTarget, a.tracks) });
+  const remove = el("button", { type: "button", className: "mu-btn", text: "Remove album", onclick: () => removeSongs(a.tracks, `“${a.title}”`) });
+  return listing({ kind: "Album", group: `album:${a.id}`, title: a.title, art_: a.art, ids: a.tracks, actions: [starButton("album", a.id, a.title, "big"), add, remove],
     byline: [el("b", { text: a.artist || "Unknown artist" }), ` · ${[a.year, plural(a.tracks.length, "song"), minutes(a.ms)].filter(Boolean).join(" · ")}`] });
 }
 function playlistView(l) {
   const p = l.playlists.find((x) => x.id === view.id);
   if (!p) return el("p", { className: "mu-empty", text: "That playlist is not here any more." });
-  return listing({ kind: "Playlist", group: `playlist:${p.id}`, title: p.name, ids: p.tracks, byline: [plural(p.tracks.length, "song")] });
+  return listing({ kind: "Playlist", group: `playlist:${p.id}`, title: p.name, ids: p.tracks, list: p.id, byline: [plural(p.tracks.length, "song")],
+    actions: [el("button", { type: "button", className: "mu-btn", text: "Rename", onclick: () => renamePlaylist(p.id) }),
+      el("button", { type: "button", className: "mu-btn", text: "Delete playlist", onclick: () => deletePlaylist(p.id) })] });
 }
 function artistView(l) {
   const a = l.artists.find((x) => x.id === view.id);
   if (!a) return el("p", { className: "mu-empty", text: "That artist is not here any more." });
-  return listing({ kind: "Artist", title: a.name, ids: a.tracks, byline: [`${plural(a.albums, "album")} · ${plural(a.tracks.length, "song")}`] });
+  return listing({ kind: "Artist", title: a.name, ids: a.tracks, actions: [starButton("artist", a.id, a.name, "big")], byline: [`${plural(a.albums, "album")} · ${plural(a.tracks.length, "song")}`] });
+}
+function starredView(l) {
+  const mine = new Set(l.stars ?? []);
+  const ids = l.songs.filter((s) => mine.has(`t:${s.id}`)).map((s) => s.id);
+  const albums = l.albums.filter((a) => mine.has(`al:${a.id}`));
+  return [...listing({ kind: "Playlist", title: "Starred", ids, byline: [plural(ids.length, "song")] }),
+    shelf("Starred albums", albums.map((a) => tile(albumItem(a), () => show({ kind: "album", id: a.id }))))];
 }
 function songsView(l) {
   return listing({ kind: "Library", title: "Songs", ids: l.songs.map((s) => s.id), byline: [plural(l.songs.length, "song")] });
@@ -650,6 +926,8 @@ function drawBar() {
   const bar = page?.querySelector(".mu-bar");
   if (!bar) return;
   markNow();
+  // the volume is being dragged: the bar is left as it is until it is let go
+  if (volDrag) return;
   const s = status;
   const cur = s?.podcast ? { title: s.podcast.title, artist: s.podcast.show, art: null, lyrics: false } : s?.track ? songs().get(s.track) : null;
   const playing = Boolean(s?.playing);
@@ -685,8 +963,10 @@ function drawBar() {
     el("div", { className: "mu-right" },
       el("button", { type: "button", className: `mu-tab${panel === "lyrics" ? " on" : ""}`, text: "Lyrics", disabled: !cur?.lyrics, onclick: () => { panel = panel === "lyrics" ? null : "lyrics"; drawPanel(); } }),
       el("button", { type: "button", className: `mu-tab${panel === "queue" ? " on" : ""}`, text: "Queue", disabled: !on || !s.queue?.length, onclick: () => { panel = panel === "queue" ? null : "queue"; drawPanel(); } }),
+      volBox,
       el("button", { type: "button", className: "mu-out", title: "Where it plays", ariaLabel: "Choose where it plays", text: castTo ? `On ${castTo}` : "This device", onclick: (e) => speakerMenu(e.currentTarget) })),
     ...(s?.error || outputError ? [el("p", { className: "mu-error", role: "alert", text: s?.error || outputError })] : []));
+  showVolume();
   drawPanel();
 }
 

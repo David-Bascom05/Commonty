@@ -78,6 +78,7 @@ crate: impl Music :: pub fn new_playlist(name: &str, now: i64) -> Result<Playlis
 crate: impl Music :: pub fn offline_file(&self, track: &str, q: Quality) -> Option<OfflineFile>
 crate: impl Music :: pub fn open(dir: &Path, key: [u8; 32], cache_key: [u8; 32], fp_key: [u8; 32], space: &str, lib: access::Library, me: &str) -> Result<Music, String>
 crate: impl Music :: pub fn played(&mut self, mine: &Mine, device: &str, track: &str, at: i64, secs: u32) -> Result<bool, String>
+crate: impl Music :: pub fn playlist_entry(&self, id: &str) -> Option<&Playlist>
 crate: impl Music :: pub fn playlists(&self) -> impl Iterator<Item = &Playlist>
 crate: impl Music :: pub fn purge(&mut self, b: &dyn Blobs, mine: &Mine, now: i64, standing: &dyn Fn(&str, u64) -> Standing) -> Result<usize, String>
 crate: impl Music :: pub fn put_art(&self, b: &dyn Blobs, bytes: &[u8]) -> Result<String, String>
