@@ -446,19 +446,21 @@ async function askLeaving(what, go) {
     onyes: async () => { gone = true; try { await go(); } catch (e) { gone = false; fail(e); throw e; } },
     onclose: () => { if (!gone) invoke("leave", { holds: holdsAny() }).catch(fail); } });
 }
-// what was typed is with the app, or 2 s have passed: a lock never hangs on it
-const sent = () => within(pagesScreens.sendNow(), 2000).catch(() => {});
-// closing, quitting or locking from outside the window waits for this
+// what was typed is with the app, or `ms` have passed
+const sent = (ms) => within(Promise.all([pagesScreens.sendNow(), current?.screen.flush?.()]), ms).catch(() => {});
+// closing, quitting and every lock from outside the window wait for this (a lock 300 ms, leaving.rs)
 window.addEventListener("commonty-ending", async () => {
-  await sent();
+  await sent(2000);
   invoke("leave", { holds: holdsAny(), go: "sent" }).catch(fail);
 });
 async function lockNow() {
   await invoke("lock");
   await refresh();
 }
+// the person's lock: what was typed is saved, 300 ms at most, and what could
+// not be is asked about
 export async function lock() {
-  await sent();
+  await sent(300);
   if (holdsAny()) await askLeaving("lock", lockNow);
   else await lockNow();
 }

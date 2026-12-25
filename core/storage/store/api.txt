@@ -592,6 +592,7 @@ crate::client: impl Client :: pub fn know_box(&mut self, place: u64, spec: &str,
 crate::client: impl Client :: pub fn knows_boxes(&self) -> bool
 crate::client: impl Client :: pub fn left_out(&self) -> Option<String>
 crate::client: impl Client :: pub fn list(&self) -> Vec<Listed>
+crate::client: impl Client :: pub fn list_under(&self, prefix: &str) -> Vec<Listed>
 crate::client: impl Client :: pub fn located(&self) -> HashMap<u64, (String, String)>
 crate::client: impl Client :: pub fn manifest(&self, v: &Version) -> Result<&[ChunkRef], Error>
 crate::client: impl Client :: pub fn mine_kept(&self) -> String
@@ -1137,15 +1138,25 @@ crate::locate: pub fn locate_with(seen: &[Seen], named: &[Named], worker: &Key, 
 crate::locate: pub fn where_message(box_key: &Key, region: &str, home: &str, at: u64) -> String
 crate::locate: pub type Key = [u8; 32]
 crate::merged: impl History
+crate::merged: impl Rules<'_, Vec<u8>>
+crate::merged: impl Rules<'_, Vec<u8>> :: pub fn joined(join: Join) -> Self
+crate::merged: impl<'a, T: Mergeable + 'a> Rules<'a, T>
+crate::merged: impl<'a, T: Mergeable + 'a> Rules<'a, T> :: pub fn typed() -> Self
 crate::merged: impl<T> Merged<T>
 crate::merged: impl<T> Merged<T> :: pub fn conflicted(&self) -> bool
+crate::merged: impl<T> Merged<T> :: pub fn versions(&self) -> (Option<VersionId>, &[VersionId])
 crate::merged: pub fn read<T: Mergeable>(c: &Client, path: &str) -> Result<Merged<T>, Error>
+crate::merged: pub fn read_by<T: Clone>(c: &Client, path: &str, rules: &Rules<T>, gone: &[VersionId]) -> Result<Merged<T>, Error>
 crate::merged: pub fn settle<T: Mergeable>(c: &mut Client, path: &str) -> Result<bool, Error>
 crate::merged: pub fn update(c: &mut Client, path: &str, join: Join, change: &mut Change) -> Result<Option<Vec<u8>>, String>
 crate::merged: pub fn write<T: Mergeable>(c: &mut Client, path: &str, read: &Merged<T>, value: &T) -> Result<VersionId, Error>
 crate::merged: pub struct Merged<T>
 crate::merged: pub struct Merged<T> :: pub unread: usize
 crate::merged: pub struct Merged<T> :: pub value: Option<T>
+crate::merged: pub struct Rules<'a, T>
+crate::merged: pub struct Rules<'a, T> :: pub decode: Decode<'a, T>
+crate::merged: pub struct Rules<'a, T> :: pub encode: Encode<'a, T>
+crate::merged: pub struct Rules<'a, T> :: pub merge: Merge<'a, T>
 crate::merged: pub trait Mergeable: Sized + Clone
 crate::merged: pub trait Mergeable: Sized + Clone :: fn decode(bytes: &[u8]) -> Option<Self>
 crate::merged: pub trait Mergeable: Sized + Clone :: fn encode(&self) -> Vec<u8>
@@ -1337,6 +1348,7 @@ crate::pieces: #[derive(Clone, Debug, Default, PartialEq)] pub struct Files :: p
 crate::pieces: impl Files
 crate::pieces: impl Files :: pub fn forget(&mut self, ids: &[VersionId])
 crate::pieces: impl Files :: pub fn listing(&self, without: &BTreeSet<VersionId>) -> Vec<(&Version, bool)>
+crate::pieces: impl Files :: pub fn listing_under(&self, prefix: &[u8], live: impl Fn(&Version) -> bool) -> Vec<(&Version, bool)>
 crate::pieces: impl Files :: pub fn merge(&mut self, other: &Files)
 crate::pieces: impl FromIterator<Version> for Versions
 crate::pieces: impl Key for Hash

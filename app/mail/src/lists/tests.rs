@@ -215,10 +215,11 @@ fn a_deleted_message_does_not_come_back_by_a_merge() {
 fn the_filter_keeps_both_devices_marks() {
     let (_dir, mut d) = devices(2);
     let train = |c: &mut Client, text: &str, is: bool| {
-        let (mut f, from) = read_filter(c).unwrap();
+        let from: Merged<Training> = merged::read(c, FILTER).unwrap();
+        let mut f = from.value.clone().map(|f| f.0).unwrap_or_default();
         f.train(text, is);
         tick(c);
-        write_filter(c, &from, &f).unwrap();
+        merged::write(c, FILTER, &from, &Training(f.clone())).unwrap();
     };
     train(&mut d[0], "free prize", true);
     sync(&mut d);
@@ -311,4 +312,82 @@ fn an_unreadable_newest_list_shows_the_last_one_and_holds_new_mail() {
     assert_eq!(caught_up(&mut d[0], &file).unwrap().0.entries.len(), 2);
     assert_eq!(index_at(&d[0]).unwrap().entries.len(), 2);
     assert!(load_last(&d[0], &file).pending.is_empty());
+}
+
+// what came in while the list could not be read shows at the next look, also
+// after looks that found nothing waiting
+#[cfg(unix)]
+#[test]
+fn what_is_held_shows_though_the_list_is_in_memory() {
+    crate::register();
+    let tmp = TempDir::new().unwrap();
+    let d = commonty_app_device::testing::alone(tmp.path());
+    d.unlock(Some(commonty_app_device::testing::PIN)).unwrap();
+    let file = tmp.path().join("last");
+    let entry = |n: u32| rebuilt(format!("{n:032x}"), format!("{n:064x}"), 5, &raw(n), "ann@commonty.org", &spam::Filter::default());
+    let ids = || here(&d, &file).unwrap().0.0.entries.iter().map(|e| e.id.clone()).collect::<Vec<_>>().len();
+    change(&d, |i| { i.add(entry(1)); Ok(()) }).unwrap();
+    assert_eq!((ids(), ids()), (1, 1));
+    assert!(Arc::ptr_eq(&here(&d, &file).unwrap().0, &here(&d, &file).unwrap().0), "read again with nothing changed");
+    d.with_client(|c| { hold_here(&d, c, &file, [entry(2)]); Ok(()) }).unwrap();
+    assert_eq!((ids(), ids()), (2, 2));
+    change(&d, |i| { i.get_mut(&format!("{:032x}", 1)).unwrap().read = true; Ok(()) }).unwrap();
+    let list = here(&d, &file).unwrap().0;
+    assert_eq!((list.0.entries.len(), list.0.entries.iter().filter(|e| e.read).count()), (2, 2));
+    d.lock(commonty_app_core::lock::Why::Asked);
+    assert!(here(&d, &file).is_err());
+}
+
+// a look says which versions the sealed copy holds, and nothing where the next
+// look must open it again: it could not be written, something is held in it, or
+// the list shown is the copy itself
+#[test]
+fn a_look_says_what_the_sealed_copy_holds() {
+    let (dir, mut d) = devices(1);
+    let entry = take(&mut d[0], 1);
+    let c = &d[0];
+    let file = dir.path().join("last");
+    let look = |file: &Path| show(c, file, read_index(c).map(|r| Arc::new(List(r.0)))).2;
+    assert_eq!(look(&dir.path().join("no folder/last")), None);
+    for _ in 0..2 {
+        assert_eq!(look(&file), Some(heads(c)));
+        assert_eq!(load_last(c, &file).at, heads(c));
+    }
+    assert_eq!(show(c, &file, Err(BEHIND.into())).2, None);
+    let mut last = load_last(c, &file);
+    last.pending.push(entry);
+    save_last(c, &file, &last);
+    assert_eq!(look(&file), None);
+}
+
+// the sealed copy, shown while the list cannot be read, follows it behind the
+// window, and what is held in it stays
+#[cfg(unix)]
+#[test]
+fn the_sealed_copy_follows_the_list() {
+    crate::register();
+    let tmp = TempDir::new().unwrap();
+    let d = commonty_app_device::testing::alone(tmp.path());
+    d.unlock(Some(commonty_app_device::testing::PIN)).unwrap();
+    let file = tmp.path().join("last");
+    let entry = |n: u32| rebuilt(format!("{n:032x}"), format!("{n:064x}"), 5, &raw(n), "ann@commonty.org", &spam::Filter::default());
+    let copy = || d.with_client(|c| Ok(load_last(c, &file))).unwrap();
+    for n in 1..6 {
+        change(&d, |i| { i.add(entry(n)); Ok(()) }).unwrap();
+        here(&d, &file).unwrap();
+    }
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while copy().index.entries.len() < 5 {
+        assert!(std::time::Instant::now() < end, "{} of 5 in the copy", copy().index.entries.len());
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        here(&d, &file).unwrap();
+    }
+    // held while copies are written: never lost to one
+    for n in 6..12 {
+        change(&d, |i| { i.get_mut(&format!("{:032x}", 1)).unwrap().read = n % 2 == 0; Ok(()) }).unwrap();
+        here(&d, &file).unwrap();
+        d.with_client(|c| { hold_here(&d, c, &file, [entry(n)]); Ok(()) }).unwrap();
+        assert_eq!(here(&d, &file).unwrap().0.0.entries.len(), n as usize);
+    }
+    assert_eq!(copy().pending.len(), 6);
 }

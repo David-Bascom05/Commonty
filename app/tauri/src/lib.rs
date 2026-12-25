@@ -121,6 +121,9 @@ fn handler() -> Handler {
     real
 }
 
+/// How often the idle lock is looked at
+const IDLE_ROUND: Duration = Duration::from_secs(15);
+
 /// Locked, only `WHILE_LOCKED` runs: every call of the window passes here
 /// first, so no command has to remember to ask
 fn gated(real: Handler) -> Handler {
@@ -193,6 +196,10 @@ fn window_event(window: &tauri::Window, event: &WindowEvent) {
             }
             #[cfg(not(desktop))]
             let _ = api;
+            // the page saves what it has not (Mail's draft)
+            if let Some(page) = app.get_webview_window("main") {
+                let _ = page.eval("window.dispatchEvent(new Event('commonty-closing'))");
+            }
             let window = window.clone();
             // off the main thread: a program's request under way may
             // hold the state
@@ -204,6 +211,9 @@ fn window_event(window: &tauri::Window, event: &WindowEvent) {
                     }
                     let _ = window.hide();
                 }
+                // the save is on disk before anything is let go (on computers `asks` waits for it)
+                #[cfg(not(desktop))]
+                std::thread::sleep(std::time::Duration::from_millis(200));
                 let d = app.state::<Device>();
                 d.send_before_close(commonty_app_device::send::BEFORE_CLOSE);
                 d.locking.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -220,7 +230,10 @@ fn window_event(window: &tauri::Window, event: &WindowEvent) {
         // other phones: off the screen is closed, as far as the lock goes
         // (Android keeps it for the idle window while the phone is unlocked)
         #[cfg(all(mobile, not(target_os = "android")))]
-        WindowEvent::Focused(false) => window.state::<Device>().lock(Why::WindowClosed),
+        WindowEvent::Focused(false) => {
+            let app = window.app_handle().clone();
+            std::thread::spawn(move || leaving::lock(&app, Why::WindowClosed));
+        }
         // behind other windows, nothing reads storage on a timer
         #[cfg(desktop)]
         WindowEvent::Focused(front) => window.state::<Device>().in_front.store(*front, std::sync::atomic::Ordering::SeqCst),
@@ -467,9 +480,7 @@ pub fn run() {
             }
 
             let handle = app.handle().clone();
-            oslock::watch(Arc::new(move || {
-                handle.state::<Device>().lock(Why::SystemLocked)
-            }));
+            oslock::watch(Arc::new(move || leaving::lock(&handle, Why::SystemLocked)));
             frametest::run(app.handle().clone());
             #[cfg(target_os = "android")]
             {
@@ -508,7 +519,7 @@ pub fn run() {
                             let device = handle.state::<Device>();
                             if device.is_unlocked() {
                                 if let Some(why) = off.check(android::in_front(), android::phone_locked(), device::now()) {
-                                    device.lock(why);
+                                    leaving::lock(&handle, why);
                                 }
                             } else {
                                 off = Default::default();
@@ -572,12 +583,17 @@ pub fn run() {
             let serves_s3 = !walk::on() && !agenttest::on() && !livecheck::on() && !frametest::on();
             let handle = app.handle().clone();
             std::thread::spawn(move || loop {
-                std::thread::sleep(Duration::from_secs(15));
+                std::thread::sleep(IDLE_ROUND);
                 // an ending app takes no new work here (testexit.rs)
                 if testexit::stopping() {
                     return;
                 }
                 let device = handle.state::<Device>();
+                // idle by the next round: what the window holds is saved
+                // while it still can be
+                if device.idle_within(IDLE_ROUND) {
+                    leaving::hand_over(&handle, leaving::HAND_OVER);
+                }
                 device.tick();
                 // buckets' S3 address (buckets.rs): up while unlocked, so a
                 // program's key works with no screen open

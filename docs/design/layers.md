@@ -23,10 +23,10 @@ tests are in `app/device`: `src/device.rs` where nothing else is said.
 | hold a call open: a long change to storage | reads, saves and memory go on for every app | `reads_and_saves_wait_for_no_change_under_way` (`tests/gate.rs`) |
 | the same, for the others' changes, a sync and the lock | they wait until it ends | not covered yet |
 | hang in `behind` past a lock | asks it to forget once more when it ends; until then it runs on | not covered yet |
-| loop on `save` | writes a name once a second, the newest text | `typing_writes_once_a_second_and_the_last_text_is_kept` (`src/saves.rs`) |
+| loop on `save` | writes each, one at a time; with `later`, the newest text only | `typing_never_waits_and_what_is_typed_meanwhile_is_one_write` (`src/saves.rs`) |
 | loop until a hook's line is full | drops the oldest call, never the `forget` | `a_full_line_never_loses_what_the_lock_asked` |
 | loop on `behind` | starts a thread each time | not covered yet |
-| save far too much, or under a wrong name | refuses past 1 MiB a text, 64 MiB or 1,000 names an app, outside `<app>/`, and for a name no app has | `an_app_has_its_own_names_and_a_bound`, `removals_wait_within_the_bound_too` (`src/saves.rs`); `a_name_no_app_has_saves_nothing` (`tests/gate.rs`) |
+| save far too much, or under a wrong name | refuses past 32 MiB a text, 256 MiB or 100,000 names an app, outside `<app>/`, and for a name no app has | `an_app_has_its_own_names_and_a_bound`, `removals_wait_within_the_bound_too` (`src/saves.rs`); `a_name_no_app_has_saves_nothing` (`tests/gate.rs`) |
 | write far too much by `with_client_mut` | takes it | not covered yet |
 | take another app's name | fails every test of the two; in a release leaves the second out | `services_are_called_once_each_in_the_order_registered` (`tests/contract.rs`) |
 | forget to give something back | nothing to give back: the client and the memory are lent for one closure | by its form |
@@ -46,6 +46,14 @@ screen.
 - **Whatever can hold the only copy of a person's data is core.** An app
   never does: it hands text to core, and says "saved" when core has it. The
   Files screen is an app; the Files drive's files not yet sent are core.
+- A large file, streamed (a film, an attachment of Passwords'), goes from the
+  app to core's storage client (`put_reader`), a piece at a time, and not
+  through `saves`. Storage is core too, and has the file on this device's disk
+  when it returns; until then whoever sent it still has it. `saves` seals a
+  text in one piece, and so holds it whole in memory. To stream, it would need
+  a sealed form in pieces, a way of its own into storage, and a second copy of
+  the file on the disk meanwhile. What it gives, saving while locked or during
+  a sync, a file that is still at its source can wait for.
 - Core never depends on an app, and one app never on another. What two of
   them need goes down, into core or a crate below both.
 - So apps can change fast, and a mistake in one costs that app's screen, not
@@ -77,9 +85,9 @@ is using it ever waits for anything but this device's own disk.
 | `hooks::register(name, &service)` | each call comes on a thread of its own | register once, from `app/tauri/src/services.rs` | never |
 | `Service::forget` | called at every lock, however it came | end what it runs and drop what it holds outside `memory` before returning | the lock waits for the app, 10 s at most |
 | the other `Service` hooks: `keep_keys`, `after_unlock`, `synced`, `shared_changed`, ... | called only within a sitting where they give keys or content; `synced` also for what another app changed here; the defaults do nothing | not count on being waited for | the device waits for the app, 2 s or 10 s at most |
-| `saves(app).save` (`saves.rs`) | on this device's disk, sealed, when it returns | see Saving | the disk, and up to 1 s after the last save of the same name |
-| `save_now`, `remove` | the same | | the disk |
-| `saves(app).read`, `waiting` | the newest text, sent or not | show `Text::others` | the disk; `read` of a text that is not on this device: the boxes, 15 s at most |
+| `saves(app)`: `save`, `update`, `remove` (`saves.rs`) | on this device's disk, sealed, when it returns | see Saving | the disk |
+| `later`, `grow` | the same, once the outcome is told | show "saved" only then | never |
+| `read`, `record`, `names`, `waiting` | the newest text, sent or not | show `Text::others` | the disk; `read` of a text that is not on this device: the boxes, 15 s at most |
 | `this_sitting`, `Sitting::now` | the time from an unlock to a lock; false from the first moment of a lock | ask `now` before each step of long work | never |
 | `device.behind(app, f)` (`sitting.rs`) | a thread for this sitting; not begun while locked | start every thread this way | never |
 | `sitting.memory(\|t: &mut T\| ..)` | emptied by the lock; nothing is put back after it | hold everything of a person's there, never in a `static` | only for the app's own other use of the same `T`: do no slow work inside |
@@ -100,12 +108,15 @@ times. A small save copies nothing of the list of files, however many there are:
 there is one list, in pieces (`core/storage/store/src/pieces.rs`), and a change
 copies the few pieces on its way that a reader still holds. `tests/memory.rs`
 holds the memory of each call at 100,000 files against that at 1,000.
+`tests/wall.rs` holds that a save, a read and a notice cost about the same with
+1 and 100,000 saves waiting and files in the library, and that an app slow to
+take a notice in holds up no other's.
 
 An app that is a library of `core/`, used by boxes too, holds what it keeps
 of a sitting in a `Held` (`core/held`), and empties it in its `forget`.
 
-`saves` is new: Mail, Pages and the other apps still save in ways of their
-own, and are being moved to it. A new app starts with it.
+`saves` is new: Mail uses it; the other apps still
+save in ways of their own, and are being moved to it. A new app starts with it.
 
 ## Using it
 
@@ -244,7 +255,7 @@ fn a_note_is_typed_locked_and_still_there() {
 
 On the page (`app/web/screens/<app>/`): call the command after each pause in
 typing, keep the stamp it returns for the next call, and leave the text in
-the field, with the error beside it, when the call fails. Call `save_now` when
+the field, with the error beside it, when the call fails. Call it at once when
 the screen is left.
 
 [example_screen.js](example_screen.js) is Notes' screen, with a test: what a
@@ -254,30 +265,10 @@ save is refused after the screen was left.
 ## Saving
 
 An app saves through `device.saves("<app>")`, and keeps no journal, queue or
-draft file of its own.
-
-- **Which call.** Typed text: `save`, as often as the window likes. The screen
-  is left, the app hides, locks or quits: `save_now`. Opened again: `read`. Sent
-  or discarded: `remove`, with the stamp. Things that belong together are one
-  name that holds them all: a crash can fall between two saves. What is only of
-  this device (a path, a window's place) is not a save.
-- **What is promised.** When it returns, the text is on this device's disk,
-  sealed: a crash, a lock or a sync under way does not lose it. It is not on the
-  boxes yet: the device sends it after 3 s without a newer one, or after a
-  minute of typing.
-- **While locked.** `save`, `save_now` and `remove` work, on a device unlocked
-  once before; `read` does not. What was saved is sent after the next unlock.
-- **Conflicts.** Each save says what it was typed on, by the stamp of the last
-  save or read. Typed on another device meanwhile: both are kept, `read` gives
-  the newest and lists the `others`, `read_other` opens one; `remove` only what
-  the person lets go. Typed in another window of this device: `save` answers
-  `Changed` and writes nothing; read again, never save over it.
-- **What still waits.** `saves(app).waiting()`, or `device.saves_waiting()` for
-  all: the app, when, how large, and the name while unlocked.
-- **Refused.** A refused save wrote nothing and dropped nothing. The window
-  keeps the text, shows the reason, and tries again at the next change.
-- **Over 1 MiB:** not yet. A large file goes to storage itself (`put_reader`),
-  which is refused while locked.
+draft file of its own. Which call, what each promises, conflicts and limits:
+[layers-saving.md](layers-saving.md). CI counts where an app still writes by
+itself (`WRITES` in `.github/tests/test_layers.py`), a list that only gets
+shorter.
 
 ## Connecting apps
 

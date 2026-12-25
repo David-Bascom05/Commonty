@@ -56,7 +56,14 @@ await look({
       await p.until("window.__asked > 0", "the list read again").catch(() => found.push("a change does not read the list again"));
       await p.run("new Promise((r) => setTimeout(r, 200))");
       if (!list(await items())) found.push("the list that stood is gone");
-      await p.run(`[...document.querySelectorAll(".folder, .phone-tabs button")].find((b) => b.checkVisibility() && b.textContent.trim().startsWith("Sent")).click()`);
+      const press = (name) => p.run(`[...document.querySelectorAll(".folder, .phone-tabs button")].find((b) => b.checkVisibility() && b.textContent.trim().startsWith("${name}")).click()`);
+      // Drafts asks for the inbox's list beside its own: neither stands for the other
+      await press("Drafts");
+      await expect((said) => said.includes("No drafts"), "Drafts shows");
+      await p.run("new Promise((r) => setTimeout(r, 200))");
+      await press("Inbox");
+      await expect((said) => said.includes(why) && !said.includes("No drafts"), "the inbox after Drafts, refused, shows");
+      await press("Sent");
       await expect((said) => !list(said) && said.includes(why), "Sent, refused, shows");
     }
     return found;
