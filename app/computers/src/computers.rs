@@ -524,7 +524,7 @@ impl ComputersExt for Device {
         let c = self.computer_by_id(sitting, username, id)?;
         let name = c["name"].as_str().unwrap_or_default().to_string();
         let mine = connects(&self.dir).remove(&format!("{username}/{name}")).unwrap_or_default();
-        let key: [u8; 32] = hex::decode(c["boxKey"].as_str().unwrap_or_default()).ok().and_then(|k| k.try_into().ok())
+        let key = self.computer_box(&name)
             .ok_or("its box is not known yet")?;
         let node = format!("{name}.{}", commonty_control_worker::compute::label(username));
         let (addr, t, rt) = self.with_client(|cl| self.net.box_dial_key(cl, &key).ok_or_else(|| "not connected to the fleet".to_string()))?;

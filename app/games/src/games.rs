@@ -72,6 +72,8 @@ pub trait Source: Send + Sync {
     fn me(&self) -> Result<(String, [u8; 32]), String>;
     /// a call to the controller, signed by this device
     fn controller(&self, op: &str, payload: &Value) -> Result<Value, String>;
+    /// the key the box of the member's own server `name` answers on
+    fn hosting(&self, name: &str) -> Option<[u8; 32]>;
     /// one ask of the box `carrier` over commonty/game/1: its `ok`, or why not
     fn ask(&self, carrier: &[u8; 32], ask: &Value, wait: Duration) -> Result<Value, String>;
     /// the servers others invited this account to
@@ -582,10 +584,10 @@ impl Games {
             id: id.into(),
             node: format!("{name}.{}", label(&me)),
             thing: commonty_accounts_guests::game_thing(&account, &name),
+            carrier: src.hosting(&name),
             name,
             game: c["game"].as_str().unwrap_or_default().into(),
             owner: None,
-            carrier: c["boxKey"].as_str().and_then(key32),
             place: Place::Owner,
             entry: Some(c),
         })
@@ -1472,6 +1474,10 @@ impl Source for Live {
         serde_json::from_str(&answer).map_err(|e| e.to_string())
     }
 
+    fn hosting(&self, name: &str) -> Option<[u8; 32]> {
+        self.on().ok()?.game_box(name)
+    }
+
     fn ask(&self, carrier: &[u8; 32], ask: &Value, wait: Duration) -> Result<Value, String> {
         let d = self.on()?;
         let (addr, t, rt) = d.with_client(|cl| d.net.box_dial_key(cl, carrier).ok_or_else(|| "not connected to the fleet".to_string()))?;
@@ -1676,6 +1682,8 @@ mod tests {
     // A source for one sitting: a lock ends it wherever a test says
     #[derive(Default)]
     struct Fake {
+        // the keys asks went to
+        asked: Mutex<Vec<[u8; 32]>>,
         over: std::sync::atomic::AtomicBool,
         kept: Mutex<Option<Vec<u8>>>,
         // what the box says to a form, and the forms it was given
@@ -1735,7 +1743,9 @@ mod tests {
             }
             Ok(json!({ "games": [{ "id": "00000000000000a1", "name": "craft", "game": "minecraft", "boxKey": hex::encode([2u8; 32]) }] }))
         }
-        fn ask(&self, _: &[u8; 32], ask: &Value, wait: Duration) -> Result<Value, String> {
+        fn hosting(&self, _: &str) -> Option<[u8; 32]> { Some([9; 32]) }
+        fn ask(&self, to: &[u8; 32], ask: &Value, wait: Duration) -> Result<Value, String> {
+            self.asked.lock().unwrap().push(*to);
             self.at("ask");
             if let Some(what) = ask["req"]["do"].as_str() {
                 self.waited.lock().unwrap().push((what.into(), wait));
@@ -1830,6 +1840,20 @@ mod tests {
 
     fn empty(g: &Games) -> bool {
         g.state.with(|| Some(1), |st| !st.loaded && !st.taking && st.list.is_none() && st.heard.is_empty() && st.took.is_empty() && st.configuring.is_empty()).unwrap()
+    }
+
+    // the controller's boxKey is the box's control key, which nothing answers
+    // on and no signed record names: the box is asked by the key its signed
+    // placement gives
+    #[test]
+    fn the_box_is_asked_by_the_key_it_answers_on() {
+        let (g, f, src) = fake(1_000);
+        let id = "00000000000000a1";
+        g.load(&src, "ann");
+        g.at(&*src, |st| st.list = Some(json!({ "games": [{ "id": id, "name": "craft", "game": "minecraft", "running": true, "boxKey": hex::encode([2u8; 32]) }] }))).unwrap();
+        let k = g.known(&*src, id).unwrap();
+        let _ = g.ask(&*src, &k, json!({ "node": k.node, "req": { "do": "status" } }), Duration::from_secs(1));
+        assert_eq!(*f.asked.lock().unwrap(), [[9u8; 32]]);
     }
 
     // A running server's game saves and stops before its VM is told to go

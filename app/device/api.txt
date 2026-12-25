@@ -242,7 +242,9 @@ crate::device: impl Device :: pub fn change_pin(&self, now: &str, new: &str) -> 
 crate::device: impl Device :: pub fn change_settings(&self, change: impl FnOnce(&mut Settings)) -> Result<(), String>
 crate::device: impl Device :: pub fn check_online(&self) -> Option<bool>
 crate::device: impl Device :: pub fn client_inner(&self, first: bool) -> Result<std::sync::MutexGuard<'_, Inner>, String>
+crate::device: impl Device :: pub fn computer_box(&self, name: &str) -> Option<[u8; 32]>
 crate::device: impl Device :: pub fn file_exists(&self, name: &str) -> Result<bool, String>
+crate::device: impl Device :: pub fn game_box(&self, name: &str) -> Option<[u8; 32]>
 crate::device: impl Device :: pub fn get_file(&self, name: &str) -> Result<Vec<u8>, String>
 crate::device: impl Device :: pub fn inner(&self) -> std::sync::MutexGuard<'_, Inner>
 crate::device: impl Device :: pub fn keep_apps(&self, apps: commonty_app_core::apps::Choices) -> Result<(), String>
