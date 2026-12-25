@@ -21,7 +21,7 @@
 .git .said:empty { display: none; }
 .git .label { font-size: 14px; font-weight: 600; }
 .git form label, .git .confirm label { display: flex; flex-direction: column; gap: 8px; }
-.git input:not([type]), .git form input:not([type="radio"], [type="checkbox"], [type="search"]), .git .set input:not([type="radio"], [type="checkbox"]) {
+.git input:not([type]), .git form input:not([type="radio"]):not([type="checkbox"]):not([type="search"]), .git .set input:not([type="radio"]):not([type="checkbox"]) {
   height: 46px; padding: 0 14px; border: 1px solid var(--edge); border-radius: var(--r); background: var(--paper); font: 15px var(--sans); color: var(--ink); outline-color: var(--amber);
 }
 .git .buttons { display: flex; gap: 12px; flex-wrap: wrap; }
@@ -355,7 +355,7 @@ c-repohead .forked a { color: var(--link); }
 .git .set.inline { flex-direction: row; align-items: center; gap: 16px; }
 .git .set h2 { font-size: 17px; font-weight: 700; }
 .git .set .row { display: flex; gap: 12px; flex-wrap: wrap; }
-.git .set input:not([type="radio"], [type="checkbox"]) { width: 360px; max-width: 100%; }
+.git .set input:not([type="radio"]):not([type="checkbox"]) { width: 360px; max-width: 100%; }
 .git .set .grow-row { flex: 1; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .git .danger-zone { border-color: #E2B8B0; gap: 14px; }
 .git .danger-zone .grow-row h2 { flex: 1; }
