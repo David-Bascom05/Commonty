@@ -14,7 +14,7 @@
 #![forbid(unsafe_code)]
 
 use commonty_pdf::{Cancel, Document, Error, Limits};
-use commonty_pdf_edit::{may_save, save, Arrangement, Placed, Refused};
+use commonty_pdf_edit::{may_delete, may_save, save, Arrangement, Placed, Refused};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -228,6 +228,12 @@ impl Viewer {
         Ok(std::panic::catch_unwind(ask).map_err(|_| Failure::Crashed)??)
     }
 
+    /// Whether a page can be taken out of it, and whether that breaks a signature
+    pub fn may_delete(&self, cancel: &Cancel) -> Result<bool, Failure> {
+        let ask = std::panic::AssertUnwindSafe(|| may_delete(&self.doc, cancel));
+        Ok(std::panic::catch_unwind(ask).map_err(|_| Failure::Crashed)??)
+    }
+
     /// This PDF with only `pages`, in their order and turned so: read back
     /// already, its bytes in `document().data()`. This one stays as it is
     pub fn arranged(&self, pages: Vec<Placed>, cancel: &Cancel) -> Result<Viewer, Failure> {
@@ -305,7 +311,7 @@ impl Sessions {
         self.next.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// One action from the window (`{ "do": "info" | "text" | "search" | "arrange" | "close", "session": id }`).
+    /// One action from the window (`{ "do": "info" | "text" | "search" | "arrange" | "delete" | "close", "session": id }`).
     /// `save` is the shell's, which has the storage: it reads the pages with `placed`
     pub fn handle(&self, action: &Value) -> Result<Value, String> {
         let id = action["session"].as_u64().ok_or("no session")?;
@@ -336,6 +342,11 @@ impl Sessions {
                 let v = self.get(id).ok_or("this PDF is not open")?;
                 v.may_arrange(&Cancel::new()).map_err(|e| e.to_string())?;
                 Ok(json!({ "ok": true }))
+            }
+            // the same for taking pages out, asked at the first
+            Some("delete") => {
+                let v = self.get(id).ok_or("this PDF is not open")?;
+                Ok(json!({ "signed": v.may_delete(&Cancel::new()).map_err(|e| e.to_string())? }))
             }
             Some("close") => {
                 self.close(id);

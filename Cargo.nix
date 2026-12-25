@@ -10593,6 +10593,10 @@ rec {
             name = "commonty-pdf";
             packageId = "commonty-pdf";
           }
+          {
+            name = "flate2";
+            packageId = "flate2";
+          }
         ];
         devDependencies = [
           {

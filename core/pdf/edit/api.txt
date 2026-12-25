@@ -10,9 +10,12 @@ crate: impl From<commonty_pdf::Error> for Refused
 crate: impl fmt::Display for Refused
 crate: impl std::error::Error for Refused
 crate: pub use arrange::
+crate: pub use rewrite::may_delete
 crate::append: impl<'a> Clean<'a>
 crate::append: impl<'a> Clean<'a> :: pub fn is(&mut self, num: u32) -> bool
 crate::append: impl<'a> Clean<'a> :: pub fn new(doc: &'a Document, cancel: &'a Cancel) -> Clean<'a>
+crate::append: pub const MOST_NUMBER: u32
+crate::append: pub const OF_ITS_SECTION: [&str; 14]
 crate::append: pub fn append(doc: &Document, changed: &BTreeMap<u32, Dict>) -> Vec<u8>
 crate::append: pub fn check(old: &Document, new: &Document, changed: &BTreeMap<u32, Dict>) -> Result<(), Refused>
 crate::append: pub fn may_append(doc: &Document) -> Result<(), Refused>
@@ -30,5 +33,11 @@ crate::arrange: impl Arrangement :: pub fn reorder(&mut self, from: usize, to: u
 crate::arrange: impl Arrangement :: pub fn rotate(&mut self, at: usize, quarters: i32) -> bool
 crate::arrange: pub fn may_save(doc: &Document, cancel: &Cancel) -> Result<(), Refused>
 crate::arrange: pub fn save(doc: &Document, to: &Arrangement, cancel: &Cancel) -> Result<Document, Refused>
+crate::arrange: pub fn turned(page: &Page, quarters: u8) -> i32
+crate::arrange: pub fn whole_tree(doc: &Document, cancel: &Cancel) -> Result<(ObjId, Vec<Page>), Refused>
+crate::rewrite: impl Numbers
+crate::rewrite: impl Rewrite<'_>
+crate::rewrite: pub fn may_delete(doc: &Document, cancel: &Cancel) -> Result<bool, Refused>
+crate::rewrite: pub fn rewrite(doc: &Document, root: ObjId, pages: &[Page], to: &[Placed], cancel: &Cancel) -> Result<Document, Refused>
 crate::write: pub fn dict(out: &mut Vec<u8>, d: &Dict)
 crate::write: pub fn object(out: &mut Vec<u8>, o: &Object)

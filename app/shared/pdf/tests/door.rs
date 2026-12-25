@@ -133,6 +133,7 @@ fn a_pdf_arranged_is_another_one_in_its_place() {
     let s = Sessions::new();
     let id = s.open(file(), &Cancel::new()).unwrap();
     s.handle(&json!({ "do": "arrange", "session": id })).unwrap();
+    assert_eq!(s.handle(&json!({ "do": "delete", "session": id })), Ok(json!({ "signed": false })));
     let v = s.get(id).unwrap();
     let new = v.arranged(placed(&json!([{ "page": 0, "turn": 1 }])).unwrap(), &Cancel::new()).unwrap();
     assert!(new.document().data().starts_with(&file()));
@@ -155,4 +156,5 @@ fn pages_that_are_not_the_files_are_refused() {
     let broken = String::from_utf8(file()).unwrap().replace("startxref", "startxxxx").into_bytes();
     let v = commonty_shared_pdf::Viewer::open(broken, &Cancel::new()).unwrap();
     assert!(matches!(v.may_arrange(&Cancel::new()), Err(Failure::Fixed(_))));
+    assert!(matches!(v.may_delete(&Cancel::new()), Err(Failure::Fixed(_))));
 }
