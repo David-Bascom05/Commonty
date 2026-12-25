@@ -187,11 +187,15 @@ function settle() {
     // signing in another way to set this device up again
     if (at === "gate" && current.params?.again) return;
     if (s.joining && current?.name === "approve") return;
-    // a lock ends Photos' session: its picture addresses show nothing now
+    // a lock ends Photos' session: its picture addresses show nothing now;
+    // no other app's page keeps what it read either
     photosScreens.forgetSession();
     moviesScreens.forgetSession();
     window.dispatchEvent(new CustomEvent("commonty-locked"));
     musicScreens.forgetSession();
+    projectsScreens.forgetSession();
+    passwordsScreens.forgetSession();
+    games.forgetSession();
     if (current?.name !== "locked") go("locked");
   } else if (s.account?.closed) {
     // a closed account restores or downloads, nothing else

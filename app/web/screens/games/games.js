@@ -15,6 +15,12 @@ let loading = null;
 let servers = null;
 const pages = new Map();
 
+// a lock: what was read of the person's servers and guests goes (the
+// catalogue is the app's own and stays)
+export function forgetSession() {
+  servers = null; pages.clear(); guestList = null; guestLists.clear(); modded.clear(); came.clear(); drawnAt = 0;
+}
+
 export function loadLibrary() {
   if (library) return Promise.resolve(library);
   loading ??= fetch("screens/games/library.json").then((r) => r.json()).then((l) => {

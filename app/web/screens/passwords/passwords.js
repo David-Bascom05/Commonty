@@ -27,6 +27,12 @@ let sendPicked = null;
 let sendEditing = null;
 let emergency = null;
 
+// a lock: nothing read from the vault stays in the page
+export function forgetSession() {
+  data = null; kind = "all"; picked = null; editing = null; shown = new Set(); tab = "items";
+  sends = null; sendPicked = null; sendEditing = null; emergency = null;
+}
+
 const KINDS = [
   { key: "all", label: "All items", test: () => true },
   { key: "login", label: "Logins", test: (r) => r.type === 1 },

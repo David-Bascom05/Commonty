@@ -15,6 +15,8 @@ let archivedAns = null;
 let alarmsAns = null;
 let settingsAns = null;
 let showArchived = false;
+// a lock: what was read goes
+export function forget() { inboxAns = null; archivedAns = null; alarmsAns = null; settingsAns = null; showArchived = false; }
 
 export function init(c) { ctx = c; }
 

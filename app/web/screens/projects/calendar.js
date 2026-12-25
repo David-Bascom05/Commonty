@@ -16,6 +16,7 @@ const now = new Date();
 const today = iso(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()));
 let month = today.slice(0, 7);
 const opened = new Set(); // days showing all they have
+export function forgetCalendar() { opened.clear(); month = today.slice(0, 7); }
 
 /** The days a month's page shows, whole weeks from Monday */
 export function daysOf(m) {

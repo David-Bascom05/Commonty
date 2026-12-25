@@ -9,7 +9,7 @@ import { el, icon } from "../../kit/dom.js";
 import { popup } from "../../kit/popup.js";
 import { invoke, go, fail, toast, when } from "../../app.js";
 import { timeline } from "./timeline.js";
-import { drawCalendar } from "./calendar.js";
+import { drawCalendar, forgetCalendar } from "./calendar.js";
 import * as inbox from "./inbox.js";
 import * as links from "./links.js";
 import * as ex from "./extras.js";
@@ -36,6 +36,15 @@ let keysOn = false;
 let pendingG = 0;
 // each list's layout, grouping, order and filter, by place key
 const shapes = new Map();
+
+// a lock: nothing the device said stays in the page (each list's shape is
+// how the person lays it out, and stays)
+export function forgetSession() {
+  home = null; metas.clear(); lists.clear(); issues.clear(); roadmapAns = null; projectAns.clear(); cycleAns.clear();
+  place = { kind: "mine" }; root = null; selected = new Set(); cursor = 0; anchor = null; shownRows = []; pendingG = 0;
+  boardMemo = null; cards = new Map();
+  inbox.forget(); links.forget(); ex.forget(); forgetCalendar();
+}
 
 const PRIORITY = ["No priority", "Urgent", "High", "Medium", "Low"];
 const PRIORITY_MARK = ["–", "!!!", "▮▮▮", "▮▮", "▮"];

@@ -13,6 +13,8 @@ import { ask, x, bar } from "./extras.js";
 const SOURCES = [["linear", "Linear", "its CSV or JSON export"], ["github", "GitHub", "issues JSON, or a token"], ["gitlab", "GitLab", "issues JSON, or a token"],
   ["jira", "Jira", "its CSV export"], ["trello", "Trello", "the board's JSON"], ["asana", "Asana", "its JSON export"], ["csv", "CSV", "any file, columns mapped by hand"]];
 const state = new Map(); // team -> { source, found, map }
+// a lock: what was found to import goes
+export function forget() { state.clear(); }
 
 export async function load(p) {
   return { ready: true, team: p.team };

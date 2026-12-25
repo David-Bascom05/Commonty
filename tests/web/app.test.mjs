@@ -19,7 +19,10 @@ const FRAMES = { locked: "locked", welcome: "gate", login: "gate", approve: "gat
 
 const settleCode = cut("function settle() {", "function settle() {");
 // the page is told of a lock (Pages hands over what it holds): a window that takes the event
-const settle = new Function("status", "current", "go", "photosScreens", "moviesScreens", "window", `${settleCode}; settle(); return current;`);
+const settle = new Function("status", "current", "go", "photosScreens", "moviesScreens", "musicScreens", "projectsScreens", "passwordsScreens", "games", "window",
+  `${settleCode}; settle(); return current;`);
+// every app whose page keeps what it read, forgotten at a lock
+const APPS = ["photos", "movies", "music", "projects", "passwords", "games"];
 const page = { dispatchEvent: () => true };
 
 test("no state leaves what the app holds on a locked screen", () => {
@@ -37,7 +40,7 @@ test("no state leaves what the app holds on a locked screen", () => {
           now = { name: to, screen: { frame: FRAMES[to] }, params };
         };
         const session = (app) => ({ forgetSession: () => forgot.push(app) });
-        settle(status, name ? current : undefined, go, session("photos"), session("movies"), page);
+        settle(status, name ? current : undefined, go, ...APPS.map(session), page);
         const what = `${JSON.stringify(has)} on ${name}${again ? " again" : ""}: ${now?.name}`;
         if (has.needsLock) assert.equal(now.name, "screenLock", what);
         else if (!has.setUp) assert.equal(now.screen.frame, "gate", what);
@@ -45,7 +48,7 @@ test("no state leaves what the app holds on a locked screen", () => {
           assert.notEqual(now.screen.frame, "app", what);
           // signing in once more, and approving a join, are left where they are
           if (!(frame === "gate" && (again || (has.joining && name === "approve")))) {
-            assert.deepEqual(forgot, ["photos", "movies"], what);
+            assert.deepEqual(forgot.sort(), [...APPS].sort(), what);
           }
         } else if (has.closed) assert.equal(now.name, "closedAccount", what);
         else assert.ok(now.screen.frame === "app" && now.name !== "closedAccount", what);

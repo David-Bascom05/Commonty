@@ -18,6 +18,8 @@ const pages = { gantt, time, reports, import: importer };
 export const EXTRA_KINDS = Object.keys(pages);
 const answers = new Map(); // place key -> the app's last answer
 export let x = null; // what the main page lends: moveTo, meta, picker, openIssue, redraw, refresh, shortDate
+// a lock: what was read goes
+export function forget() { answers.clear(); importer.forget(); }
 
 export function lend(ctx) { x = ctx; }
 

@@ -9,6 +9,8 @@ import { el, icon } from "../../kit/dom.js";
 let ctx = null; // { ask, picker, draw, refresh, fail, toast }
 const issueLinks = new Map();
 const projectLinks = new Map();
+// a lock: what was read goes
+export function forget() { issueLinks.clear(); projectLinks.clear(); }
 
 export function init(c) { ctx = c; }
 
