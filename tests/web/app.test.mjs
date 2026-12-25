@@ -23,7 +23,9 @@ const settle = new Function("status", "current", "go", "photosScreens", "moviesS
   `${settleCode}; settle(); return current;`);
 // every app whose page keeps what it read, forgotten at a lock
 const APPS = ["photos", "movies", "music", "projects", "passwords", "games"];
-const page = { dispatchEvent: () => true };
+// counts the events it is told (Pages forgets on "commonty-locked")
+const told = [];
+const page = { dispatchEvent: (e) => told.push(e.type) };
 
 test("no state leaves what the app holds on a locked screen", () => {
   const flags = ["needsLock", "setUp", "unlocked", "joining", "holding", "canScan", "closed"];
@@ -33,6 +35,7 @@ test("no state leaves what the app holds on a locked screen", () => {
     for (const [name, frame] of [[null, null], ...Object.entries(FRAMES)]) {
       for (const again of [false, true]) {
         const forgot = [];
+        told.length = 0;
         let now = name && { name, screen: { frame }, params: { again } };
         const current = new Proxy({}, { get: (_, k) => now?.[k] });
         const go = (to, params = {}) => {
@@ -45,16 +48,19 @@ test("no state leaves what the app holds on a locked screen", () => {
         if (has.needsLock) {
           assert.equal(now.name, "screenLock", what);
           assert.deepEqual(forgot.sort(), [...APPS].sort(), what);
+          assert.deepEqual(told, ["commonty-locked"], what);
         } else if (!has.setUp) {
           // no account here: the next one to sign in sees nothing of the last
           assert.equal(now.screen.frame, "gate", what);
           assert.deepEqual(forgot.sort(), [...APPS].sort(), what);
+          assert.deepEqual(told, ["commonty-locked"], what);
         }
         else if (!has.unlocked) {
           assert.notEqual(now.screen.frame, "app", what);
           // signing in once more, and approving a join, are left where they are
           if (!(frame === "gate" && (again || (has.joining && name === "approve")))) {
             assert.deepEqual(forgot.sort(), [...APPS].sort(), what);
+            assert.deepEqual(told, ["commonty-locked"], what);
           }
         } else if (has.closed) assert.equal(now.name, "closedAccount", what);
         else assert.ok(now.screen.frame === "app" && now.name !== "closedAccount", what);

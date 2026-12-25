@@ -175,7 +175,11 @@ function settle() {
   const at = current?.screen.frame;
   // what each app's page read goes where no one is let in: Photos' picture
   // addresses show nothing now, and the next one in sees none of it
-  const forget = () => [photosScreens, moviesScreens, musicScreens, projectsScreens, passwordsScreens, games].forEach((p) => p.forgetSession());
+  const forget = () => {
+    [photosScreens, moviesScreens, musicScreens, projectsScreens, passwordsScreens, games].forEach((p) => p.forgetSession());
+    // Pages hands over what it holds, and empties its own
+    window.dispatchEvent(new CustomEvent("commonty-locked"));
+  };
   // no key can be made or opened without one
   if (s.needsLock) {
     forget();
@@ -194,7 +198,6 @@ function settle() {
     if (at === "gate" && current.params?.again) return;
     if (s.joining && current?.name === "approve") return;
     forget();
-    window.dispatchEvent(new CustomEvent("commonty-locked"));
     if (current?.name !== "locked") go("locked");
   } else if (s.account?.closed) {
     // a closed account restores or downloads, nothing else
