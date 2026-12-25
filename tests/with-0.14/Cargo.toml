@@ -1,0 +1,16 @@
+# 0.14's storage and this one's on one account. Needs 0.14 beside the repository:
+#   git worktree add ../commonty-0.14 302794400
+#   cargo test --manifest-path tests/with-0.14/Cargo.toml
+[package]
+name = "with-0-14"
+version = "0.0.0"
+edition = "2021"
+[workspace]
+[dependencies]
+old-storage = { package = "commonty-storage", path = "../../../commonty-0.14/core/storage/store" }
+new-storage = { package = "commonty-storage", path = "../../core/storage/store" }
+new-device = { package = "commonty-app-device", path = "../../app/device", features = ["testing"] }
+serde_json = "1"
+tempfile = "3"
+[profile.dev]
+debug = "line-tables-only"
