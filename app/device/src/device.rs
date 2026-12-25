@@ -1779,6 +1779,7 @@ impl Device {
         // dropped by the client itself: a copy may be older than it
         unsure.retain(|_, at| at.elapsed() < AGAIN);
         let todo: Vec<_> = cached.into_iter().filter(|c| !unsure.contains_key(&c.bundle) && !kept.contains(&c.bundle)).take(32).collect();
+        let mut gone = false;
         for c in todo {
             if crate::hooks::stopping() || self.session().is_none() { return; }
             if !c.stored_safely() {
@@ -1786,10 +1787,15 @@ impl Device {
                 continue;
             }
             match self.with_client(|cl| Ok(cl.reads_here(&c.bundle))) {
-                Ok(true) => drop(self.with_client_home(|cl| Ok(cl.drop_cached(&c)))),
+                Ok(true) => gone |= self.with_client_home(|cl| Ok(cl.drop_cached(&c))).unwrap_or(false),
                 Ok(false) => drop(kept.insert(c.bundle)),
                 Err(_) => return,
             }
+        }
+        // what this device wrote and draws from stays on it, now and not at
+        // the next sync: the network may be gone by then
+        if let (true, Ok(copy)) = (gone, self.read_copy()) {
+            keep_missing(&copy);
         }
     }
 
@@ -1944,9 +1950,9 @@ impl Device {
         self.with_client(|c| {
             Ok(c.list()
                 .into_iter()
-                // the inbox's own files show in the inbox, the app's own
+                // the inbox's, Projects' and Music's own files show there, the app's own
                 // settings nowhere
-                .filter(|l| !l.name.starts_with("mail/") && !l.name.starts_with(commonty_app_core::apps::FOLDER))
+                .filter(|l| !commonty_app_core::apps::hidden_from_files(&l.name))
                 .map(|l| Thing {
                     namespace: None,
                     name: l.name,

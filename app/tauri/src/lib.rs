@@ -23,11 +23,14 @@ mod walk;
 mod webdata;
 mod walk_org;
 mod walk_games;
+mod walk_projects;
 mod walk_computers;
 mod walk_passwords;
 mod walk_pages;
 mod walk_crash;
+mod projects;
 mod walk_movies;
+mod walk_music;
 #[cfg(all(test, target_os = "linux"))]
 mod nsstest;
 
@@ -98,6 +101,7 @@ fn handler() -> Handler {
         commands::guests,
         commands::photos,
         commands::movies,
+        commands::music,
         commands::pages,
         commands::apps,
         commands::agent,
@@ -105,6 +109,7 @@ fn handler() -> Handler {
         commands::computers,
         commands::crash,
         commands::buckets,
+        commands::projects,
         commands::passwords,
     ]);
     let real = gated(real);
@@ -356,6 +361,8 @@ pub fn run() {
                 let found = if kind == "gc" { if walk::on() { crate::walk_games::cover(&path) } else { crate::games_covers::cover(&device, &path) } }
                     else if walk::on() { walk::photo(&path) }
                     else if kind == "ma" { device.movie_art(&path).map(|b| (b, "image/jpeg", true)) }
+                    // Music's covers (commonty-app-music)
+                    else if kind == "mu" { device.music_art(&path).map(|b| (b, "image/jpeg", true)) }
                     else { device.photo_bytes(&path) };
                 // the map's tiles and glyphs are read with fetch, by the page
                 // alone (photos::app_origin): without these headers WebKit

@@ -902,6 +902,9 @@ in
   # Movies' rules: names, the library, TMDB's months, progress, who sees a
   # library and which boxes convert it (docs/design/movies.md)
   movies = pkgs.callPackage ../core/movies/package.nix { runTests = true; };
+  # Music's rules: the tag reader, albums and artists, rights in a shared
+  # library, history and playlist matching (docs/design/music.md)
+  music = pkgs.callPackage ../core/music/package.nix { runTests = true; };
   # Pages' rules without the merge engine: levels and permission boundaries,
   # the signed update header, gaps and snapshot checks, formulas and views
   # (docs/design/pages.md)
@@ -909,6 +912,10 @@ in
   # game servers' rules: the catalogue, the settings form, who may do what,
   # chipping in, auto-stop (docs/design/games.md)
   games = pkgs.callPackage ../core/games/package.nix { runTests = true; };
+  # Projects' core: the merge rule, role judging, guests' issues into
+  # triage, numbers from blocks, timer rules, the filter language
+  # (docs/design/projects.md, Threats and tests)
+  projects = pkgs.callPackage ../core/projects/package.nix { runTests = true; };
   # a game server's VM image evaluates: the runner, SteamCMD, Wine and the
   # runtimes eggs call (building it is the image's own job)
   games-guest = pkgs.writeText "games-guest" (

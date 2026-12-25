@@ -274,7 +274,7 @@ function doing(label, action, done, quiet = true) {
 function confirmed(label, sure, action, done) {
   const wrap = el("span", { className: "row confirm" });
   const first = el("button", { type: "button", className: "quiet", text: label, onclick: () => wrap.replaceChildren(
-    doing(sure, action, done, false), el("button", { type: "button", className: "quiet", text: "Keep it", onclick: () => wrap.replaceChildren(first) })) });
+    typeof action === "function" ? el("button", { type: "button", text: sure, onclick: action }) : doing(sure, action, done, false), el("button", { type: "button", className: "quiet", text: "Keep it", onclick: () => wrap.replaceChildren(first) })) });
   wrap.append(first);
   return wrap;
 }
@@ -284,6 +284,64 @@ const guestLists = new Map();
 
 // a server's thing as the guests command names it
 const thingOf = (s) => (s.thing ? { thing: s.thing } : { name: s.name });
+
+// a server on its way to end, by server id: the game waited for to say it
+// saved, or the person asked, as it has not (docs/design/games.md)
+const ending = new Map();
+const HOW = { stop: ["Stop", "Stop anyway"], restart: ["Restart", "Restart anyway"], delete: ["Delete", "Delete anyway"] };
+
+function redrawHead(id, again) {
+  const at = [...document.querySelectorAll(".server-page .spanel")].find((p) => p.dataset.id === id);
+  const s = pages.get(id);
+  if (at && s) at.replaceWith(head(s, again));
+}
+
+async function end(s, what, again, anyway = false) {
+  const mine = { what, waits: true, anyway };
+  ending.set(s.id, mine);
+  redrawHead(s.id, again);
+  try {
+    const r = await ask({ do: what, id: s.id, anyway });
+    const now = ending.get(s.id);
+    // let go of meanwhile: the question stands, with what the game now says
+    if (now !== mine) {
+      if (now?.of === mine && r.late) { now.late = true; redrawHead(s.id, again); }
+      return;
+    }
+    if (r.unsaved) ending.set(s.id, { what, may: r.anyway, late: r.late }); else ending.delete(s.id);
+  } catch (e) {
+    if (ending.get(s.id) !== mine) return;
+    ending.delete(s.id);
+    fail(e);
+  }
+  redrawHead(s.id, again);
+  if (!ending.has(s.id)) again();
+}
+
+// in place of the buttons: what is waited for, or the question
+function endingRow(s, again) {
+  const e = ending.get(s.id);
+  if (e.waits) {
+    return el("div", { className: "ending", role: "status" }, el("p", { text: e.anyway ? "On its way…" : "Saving the world…" }),
+      el("div", { className: "row" }, el("button", { type: "button", className: "quiet", disabled: true, text: HOW[e.what][0] }),
+        e.anyway ? null : el("button", { type: "button", className: "quiet", text: "Don't wait", onclick: async () => {
+          try {
+            const r = await ask({ do: "dont-wait", id: s.id });
+            if (r.let && ending.get(s.id) === e) { ending.set(s.id, { what: e.what, may: s.can.delete, of: e }); redrawHead(s.id, again); }
+          } catch (x) { fail(x); }
+        } })));
+  }
+  return el("div", { className: "ending", role: "alert" },
+    el("p", {}, el("b", { text: e.late ? "The game has saved now, and stopped." : "The game has not confirmed that it saved." })),
+    e.late ? null : el("p", { className: "spec", text: e.what === "delete" ? "If you delete it now, the last kept world is what stays." : "What was played since its last save may be lost." }),
+    el("div", { className: "row" },
+      e.may ? el("button", { type: "button", className: "quiet", text: HOW[e.what][e.late ? 0 : 1], onclick: () => end(s, e.what, again, true) }) : null,
+      el("button", { type: "button", text: "Keep it running", onclick: () => {
+        ending.delete(s.id);
+        redrawHead(s.id, again);
+        ask({ do: "keep", id: s.id }).catch(fail);
+      } })));
+}
 
 function playersSection(s, again) {
   const can = s.can;
@@ -343,8 +401,8 @@ function settingsSection(s, again) {
     try {
       const r = await ask({ do: "configure", id: s.id, settings: formValues(box), autoStop: auto.checked, autoStopMins: Number(after.value),
         backupMins: Number(every.value), updateOnStart: update.checked });
-      toast(r.restarted ? "Saved: the server restarts, world kept" : "Saved");
-      again();
+      toast(r.restart ? "Saved: the server restarts, world kept" : "Saved");
+      if (r.restart) { document.querySelector(".server-page .spanel")?.scrollIntoView({ block: "nearest" }); end(s, "restart", again); } else again();
     } catch (err) { fail(err); }
   } }, box,
   el("label", { className: "check" }, auto, el("span", { text: "Stop when nobody has played for" }), after, el("span", { text: "minutes" })),
@@ -390,21 +448,30 @@ function worldsSection(s, again) {
     ...w.others.flatMap((o) => [el("h3", { text: `From ${o.name}, deleted` }), el("ul", { className: "plist" }, ...o.worlds.map((x) => worldRow(s, x, again, true)))]));
 }
 
+// what was searched, found and is to be restarted for on a server's Mods, by
+// server id: the section is drawn again whenever its box says something new
+const modded = new Map();
+
 function modsSection(s, again) {
   const g = byId.get(s.game);
   if (!g?.mods) return el("p", { className: "spec", text: "This game takes no mods here." });
+  const kept = modded.get(s.id) ?? { q: "", found: [], restart: false };
+  modded.set(s.id, kept);
   const results = el("ul", { className: "plist" });
-  const restart = el("div", { className: "row restart", hidden: true },
+  const restart = el("div", { className: "row restart", hidden: !kept.restart },
     el("span", { text: "Restart the server to use the change." }),
-    doing("Restart", { do: "restart", id: s.id }, () => { restart.hidden = true; again(); }, false));
-  const changed = () => { if (s.state.state === "running") restart.hidden = false; again(); };
-  const q = el("input", { type: "search", placeholder: `Search ${g.mods === "modrinth" ? "Modrinth" : g.mods === "thunderstore" ? "Thunderstore" : "mods"}`, ariaLabel: "Search mods" });
+    el("button", { type: "button", text: "Restart", onclick: () => { kept.restart = false; restart.hidden = true; end(s, "restart", again); document.querySelector(".server-page .spanel")?.scrollIntoView({ block: "nearest" }); } }));
+  const changed = () => { if (s.state.state === "running") { kept.restart = true; restart.hidden = false; } again(); };
+  const q = el("input", { type: "search", placeholder: `Search ${g.mods === "modrinth" ? "Modrinth" : g.mods === "thunderstore" ? "Thunderstore" : "mods"}`, ariaLabel: "Search mods", value: kept.q, oninput: () => { kept.q = q.value; } });
+  const showFound = () => results.replaceChildren(...kept.found.map((m) => el("li", {}, el("span", { text: m.name }), el("span", { className: "kind", text: m.summary ?? "" }),
+    doing("Add", { do: "modInstall", id: s.id, mod: m }, changed))));
+  kept.show = showFound;
+  showFound();
   q.addEventListener("keydown", async (e) => {
     if (e.key !== "Enter") return;
     try {
-      const r = await ask({ do: "modSearch", id: s.id, q: q.value });
-      results.replaceChildren(...r.map((m) => el("li", {}, el("span", { text: m.name }), el("span", { className: "kind", text: m.summary ?? "" }),
-        doing("Add", { do: "modInstall", id: s.id, mod: m }, changed))));
+      kept.found = await ask({ do: "modSearch", id: s.id, q: q.value });
+      kept.show();
     } catch (err) { fail(err); }
   });
   return el("div", {},
@@ -455,12 +522,12 @@ function head(s, again) {
   const actions = st === "trash"
     ? [doing("Restore", { do: "restore", id: s.id }, again, false), confirmed("Delete forever", "Delete forever", { do: "purge", id: s.id }, () => go("games"))]
     : [
-      s.can.startStop ? (up ? doing("Stop", { do: "stop", id: s.id }, again) : doing("Start", { do: "start", id: s.id }, again, false)) : null,
-      s.can.startStop && st === "running" ? doing("Restart", { do: "restart", id: s.id }, again) : null,
+      s.can.startStop ? (up ? el("button", { type: "button", className: "quiet", text: "Stop", onclick: () => end(s, "stop", again) }) : doing("Start", { do: "start", id: s.id }, again, false)) : null,
+      s.can.startStop && st === "running" ? el("button", { type: "button", className: "quiet", text: "Restart", onclick: () => end(s, "restart", again) }) : null,
       join,
-      owner ? confirmed("Delete", "Delete it", { do: "delete", id: s.id }, again) : null,
+      owner ? confirmed("Delete", "Delete it", () => end(s, "delete", again)) : null,
     ];
-  return el("div", { className: "spanel" }, cover(g),
+  return el("div", { className: "spanel", dataset: { id: s.id } }, cover(g),
     el("div", { className: "body" },
       el("h2", { text: s.name }),
       el("p", { className: "desc" }, stateWord(s.state), ` · ${g?.name ?? s.game}${s.owner ? ` · ${s.owner}'s` : ""}`),
@@ -468,7 +535,7 @@ function head(s, again) {
       s.unheard && st === "running" ? el("p", { className: "spec", text: "This is the computer it runs on: its box has not answered, so whether the game itself is up is not known." }) : null,
       el("div", { className: "join" }, el("label", {}, el("span", { className: "lab", text: "Address" }), copyable(addr))),
       el("p", { className: "spec", text: `Needs the Commonty app's network on. ${g?.join ?? "Paste the address where the game asks for a server."}` }),
-      el("div", { className: "row" }, ...actions)));
+      ending.has(s.id) ? endingRow(s, again) : el("div", { className: "row" }, ...actions)));
 }
 
 function serverPage(s, again, tab, pick) {
