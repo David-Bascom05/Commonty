@@ -155,7 +155,7 @@ fn read_table(data: &[u8], start: usize, after_keyword: usize, limits: &Limits, 
                     let (Some(a), Some(b), Some(Token { kind: TokenKind::Keyword(k), .. })) = (int_of(lx.next_token()), int_of(lx.next_token()), lx.next_token()) else {
                         return Err(Error::Syntax { at: lx.pos, what: "a cross-reference entry is cut short" });
                     };
-                    let num = (first + i).min(u32::MAX as i64) as u32;
+                    let num = first.saturating_add(i).min(u32::MAX as i64) as u32;
                     let gen = b.clamp(0, u16::MAX as i64) as u16;
                     let e = match k.as_slice() {
                         b"n" => Entry::InUse { offset: usize::try_from(a).unwrap_or(usize::MAX), gen },
@@ -233,7 +233,7 @@ fn read_stream_section(data: &[u8], at: usize, limits: &Limits, cancel: &Cancel)
             // a width of 0 for the type means type 1
             let kind = if w[0] == 0 { 1 } else { field(&r[..w[0]]) };
             let (a, b) = (field(&r[w[0]..w[0] + w[1]]), field(&r[w[0] + w[1]..]));
-            let num = (first + i).min(u32::MAX as i64) as u32;
+            let num = first.saturating_add(i).min(u32::MAX as i64) as u32;
             let e = match kind {
                 0 => Entry::Free { next: a.min(u32::MAX as u64) as u32, gen: b.min(u16::MAX as u64) as u16 },
                 1 => Entry::InUse { offset: usize::try_from(a).unwrap_or(usize::MAX), gen: b.min(u16::MAX as u64) as u16 },

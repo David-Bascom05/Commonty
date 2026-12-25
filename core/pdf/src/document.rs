@@ -523,10 +523,11 @@ impl Document {
         self.trailing
     }
     /// The next object number never used: the trailer's `/Size`, raised to
-    /// one past the highest number any revision names. A new object takes this
+    /// one past the highest number any revision names (at the very top, 4294967295,
+    /// there is none past it and this stays there). A new object takes this
     pub fn size(&self) -> u32 {
-        let named = self.index.keys().next_back().map_or(0, |n| n + 1);
-        let all = self.revisions.iter().flat_map(|r| r.entries.keys()).next_back().map_or(0, |n| n + 1);
+        let named = self.index.keys().next_back().map_or(0, |n| n.saturating_add(1));
+        let all = self.revisions.iter().flat_map(|r| r.entries.keys()).next_back().map_or(0, |n| n.saturating_add(1));
         let declared = self.trailer.get(&crate::Name::new("Size")).and_then(Object::as_i64).unwrap_or(0).clamp(0, u32::MAX as i64) as u32;
         named.max(all).max(declared)
     }

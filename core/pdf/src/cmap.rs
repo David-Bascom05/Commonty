@@ -112,7 +112,7 @@ impl CMap {
             if (*lo..=*hi).contains(&c) {
                 let mut chars: Vec<char> = base.chars().collect();
                 if let Some(last) = chars.last_mut() {
-                    *last = char::from_u32(*last as u32 + (c - lo)).unwrap_or('\u{fffd}');
+                    *last = char::from_u32((*last as u32).saturating_add(c - lo)).unwrap_or('\u{fffd}');
                 }
                 return Some(chars.into_iter().collect());
             }

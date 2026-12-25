@@ -233,13 +233,13 @@ impl Font {
             match w.get(i + 1).map(|o| doc.resolve(o)) {
                 Some(a) if a.as_array().is_some() => {
                     for (k, x) in a.as_array().unwrap_or(&[]).iter().enumerate().take(1 << 16) {
-                        self.cid_widths.insert(first as u32 + k as u32, num(doc, x).unwrap_or(self.dw));
+                        self.cid_widths.insert((first as u32).saturating_add(k as u32), num(doc, x).unwrap_or(self.dw));
                     }
                     i += 2;
                 }
                 Some(last) => {
                     let (Some(last), Some(width)) = (last.as_f64(), w.get(i + 2).and_then(|o| num(doc, o))) else { break };
-                    let (lo, hi) = (first as u32, (last as u32).min(first as u32 + (1 << 16)));
+                    let (lo, hi) = (first as u32, (last as u32).min((first as u32).saturating_add(1 << 16)));
                     for c in lo..=hi {
                         self.cid_widths.insert(c, width);
                     }
