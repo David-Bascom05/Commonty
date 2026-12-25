@@ -18,7 +18,9 @@ use commonty_storage::Client;
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
 use std::io::Read;
-use std::sync::Arc;
+use std::io;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
 
 const UPLOAD_EVERY: u64 = 16;
 
@@ -46,9 +48,145 @@ impl Real {
     }
 }
 
+/// A box as a device reaches it, over a network that may hold what is sent: a
+/// write held is answered as not done, and lands on the box later
+pub struct Reached {
+    pub inner: Arc<MemStore>,
+    // writes still to hold, and those held, in the order sent
+    hold: AtomicU32,
+    held: Mutex<Vec<(String, Option<Vec<u8>>)>>,
+    // whether what names a device's files is held too
+    lists: bool,
+}
+
+impl Reached {
+    fn new(lists: bool) -> Reached {
+        Reached { inner: Arc::new(MemStore::retaining(1 << 32)), hold: AtomicU32::new(0), held: Mutex::default(), lists }
+    }
+
+    /// The next `n` writes land only when `land` is called
+    pub fn hold(&self, n: u32) {
+        self.hold.store(n, Ordering::SeqCst);
+    }
+
+    /// No more writes are held; those held still wait
+    pub fn stop_holding(&self) {
+        self.hold.store(0, Ordering::SeqCst);
+    }
+
+    /// Every write held now lands, and no more are held; how many landed
+    pub fn land(&self) -> u64 {
+        self.hold.store(0, Ordering::SeqCst);
+        let held = std::mem::take(&mut *self.held.lock().unwrap_or_else(|e| e.into_inner()));
+        let n = held.len() as u64;
+        for (name, bytes) in held {
+            // the box may refuse it, as it may any write
+            let _ = match bytes {
+                Some(bytes) => self.inner.put(&name, &bytes),
+                None => self.inner.delete(&name),
+            };
+        }
+        n
+    }
+
+    fn held_back(&self, name: &str, bytes: Option<&[u8]>) -> io::Result<()> {
+        // index/ is what names a device's files: its list, and the mark beside it
+        let list = name.starts_with("index/");
+        let up = !self.inner.offline.load(Ordering::SeqCst);
+        if up && (self.lists || !list) && self.hold.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1)).is_ok() {
+            self.held.lock().unwrap_or_else(|e| e.into_inner()).push((name.into(), bytes.map(<[u8]>::to_vec)));
+            return Err(io::Error::new(io::ErrorKind::TimedOut, "no answer"));
+        }
+        Ok(())
+    }
+}
+
+impl PieceStore for Reached {
+    fn put(&self, name: &str, bytes: &[u8]) -> io::Result<()> {
+        self.held_back(name, Some(bytes))?;
+        self.inner.put(name, bytes)
+    }
+    fn delete(&self, name: &str) -> io::Result<()> {
+        self.held_back(name, None)?;
+        self.inner.delete(name)
+    }
+    fn protection_receipt(&self, namespace:&str) -> io::Result<Vec<u8>> {
+        self.inner.protection_receipt(namespace)
+    }
+    fn shared_challenge(&self, namespace: &str) -> io::Result<[u8; 32]> {
+        self.inner.shared_challenge(namespace)
+    }
+    fn authorize_shared(&self, namespace: &str, commit: [u8; 32], authorization: &[u8]) -> io::Result<()> {
+        self.inner.authorize_shared(namespace, commit, authorization)
+    }
+    fn get(&self, name: &str) -> io::Result<Vec<u8>> {
+        self.inner.get(name)
+    }
+    fn get_range(&self, name: &str, offset: u64, len: u64) -> io::Result<Vec<u8>> {
+        self.inner.get_range(name, offset, len)
+    }
+    fn exists(&self, name: &str) -> io::Result<bool> {
+        self.inner.exists(name)
+    }
+    fn retention_capability(&self) -> io::Result<bool> {
+        self.inner.retention_capability()
+    }
+    fn retention_protected(&self, namespace: &str) -> io::Result<bool> {
+        self.inner.retention_protected(namespace)
+    }
+    fn latch_protection(&self, namespace: &str) -> io::Result<()> {
+        self.inner.latch_protection(namespace)
+    }
+    fn commit_recovery(&self, name: &str, bytes: &[u8], dependencies: &[(String, [u8; 32])]) -> io::Result<()> {
+        self.inner.commit_recovery(name, bytes, dependencies)
+    }
+    fn commit_recovery_listed(&self, name: &str, bytes: &[u8], list: &commonty_storage::recovery_list::ListRef) -> io::Result<()> {
+        self.inner.commit_recovery_listed(name, bytes, list)
+    }
+    fn authority_key(&self) -> io::Result<[u8; 32]> {
+        self.inner.authority_key()
+    }
+    fn recovery_receipt(&self, name: &str, epoch: u64) -> io::Result<Vec<u8>> {
+        self.inner.recovery_receipt(name, epoch)
+    }
+    fn admit_recovery_certificate(&self, name: &str, bytes: &[u8]) -> io::Result<()> {
+        self.inner.admit_recovery_certificate(name, bytes)
+    }
+    fn reserve_capacity(&self, namespace: &str, desired_total_bytes: u64) -> io::Result<u64> {
+        self.inner.reserve_capacity(namespace, desired_total_bytes)
+    }
+    fn capacity_grant(&self, namespace: &str) -> io::Result<u64> {
+        self.inner.capacity_grant(namespace)
+    }
+    fn charged_usage(&self, namespace: &str) -> io::Result<u64> {
+        self.inner.charged_usage(namespace)
+    }
+    fn list(&self, prefix: &str) -> io::Result<Vec<String>> {
+        self.inner.list(prefix)
+    }
+    fn free(&self) -> io::Result<u64> {
+        self.inner.free()
+    }
+    fn space(&self) -> io::Result<(u64, u64)> {
+        self.inner.space()
+    }
+    fn list_page(&self,prefix:&str,after:&str,limit:usize) -> io::Result<Vec<String>> {
+        self.inner.list_page(prefix, after, limit)
+    }
+    fn disks(&self) -> io::Result<Vec<(u64, u64, u64, bool)>> {
+        self.inner.disks()
+    }
+    fn takes_checkpoints(&self) -> io::Result<bool> {
+        self.inner.takes_checkpoints()
+    }
+    fn retirement_proof(&self, name: &str) -> io::Result<Vec<u8>> {
+        self.inner.retirement_proof(name)
+    }
+}
+
 /// One account and its boxes, which its devices share
 pub struct Account {
-    pub boxes: Vec<Arc<MemStore>>,
+    pub boxes: Vec<Arc<Reached>>,
     // the first device's, for the next ones
     recovery: Option<String>,
     whole: bool,
@@ -56,12 +194,17 @@ pub struct Account {
 
 impl Account {
     pub fn new(whole: bool) -> Account {
-        Account { boxes: (0..3).map(|_| Arc::new(MemStore::retaining(1 << 32))).collect(), recovery: None, whole }
+        Account::holding(whole, false)
+    }
+
+    /// `lists`: a box that holds writes holds what names a device's files too
+    pub fn holding(whole: bool, lists: bool) -> Account {
+        Account { boxes: (0..3).map(|_| Arc::new(Reached::new(lists))).collect(), recovery: None, whole }
     }
 
     /// Harm to one box: everything on it gone, or a byte of every piece
     pub fn harm(&self, on: usize, wipe: bool, at: usize) {
-        let store = &self.boxes[on];
+        let store = &self.boxes[on].inner;
         if wipe {
             store.wipe();
         } else {

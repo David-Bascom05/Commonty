@@ -323,15 +323,21 @@ The client's ids and keys come from the seed (`seeded-chance`, a feature for
 tests, `core/rust.nix`): which of two files made at one name in one second
 keeps it is told by them.
 
-In these walks a box is wiped, has a byte of every piece flipped, or is off
-for a while. Its pieces are two of three, so one box may be harmed at a time:
-before another is, every device syncs and repairs, or the harm is passed over.
+In these walks a box is wiped, has a byte of every piece flipped, is off for
+a while, or has the next writes to it held on the way, to land later. A held
+write is answered as not done, and may be held on every box at once. Pieces
+are two of three, so one box may be wiped, rotted or off at a time: before
+another is, and before any after writes were held, every device syncs and
+repairs, or the harm is passed over. Held writes land before that repair, or
+after every device's last sync.
+
 Each walk ends with a device that joins then and reads every file from the
 boxes, which must be what the first device lists. A wiped or rotted box must
 change nothing: the gate and the long run compare each walk with its `sham`,
-which repairs at the same steps and harms nothing.
+which repairs at the same steps and harms nothing. Writes of what names a
+device's files are held only where asked (`late_lists`, by hand).
 
-10,000 walks of up to 200 steps with up to three devices take about 150 s on 4
+10,000 walks of up to 200 steps with up to three devices take about 145 s on 4
 cores, and the rate rises with the cores (3.8 times from 1 to 4). Run by hand:
 `cargo test --release -p commonty-storage-sim --test speed -- --ignored --nocapture`.
 

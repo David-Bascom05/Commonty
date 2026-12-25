@@ -125,12 +125,35 @@ fn a_wiped_or_rotted_box_changes_nothing_on_the_real_client() {
     for range in gate_seeds(150) {
         for seed in range {
             assert_eq!(end(&real, seed), end(&sham, seed), "SIM_SEED={seed}");
+            assert_reads(&real, seed);
         }
     }
     let seen = measure(&real, 0..150).coverage;
-    for what in ["box_wipes", "box_rots", "repairs"] {
+    for what in ["box_wipes", "box_rots", "repairs", "landed_late"] {
         let n = seen.get(what).copied().unwrap_or(0);
         assert!(n >= 20, "{what}: only {n} in 150 runs: {seen:?}");
+    }
+}
+
+// a device that joins at a walk's end reads from the boxes what the first
+// lists, whatever else went wrong in the walk
+fn assert_reads(m: &Storage, seed: u64) {
+    let o = run_seed(m, seed, true);
+    let wrong = o.failure.as_ref().filter(|f| f.1.detail.contains("a new device reads"));
+    assert!(wrong.is_none(), "SIM_SEED={seed}\n{}", story(seed, &[] as &[commonty_storage_sim::Step], &o));
+}
+
+/// Writes held on the way may be what names a device's files too, landing
+/// over newer ones
+#[test]
+#[ignore = "by hand: cargo test --release -p commonty-storage-sim --test gate late -- --ignored"]
+fn a_new_device_reads_the_newest_with_late_lists_too() {
+    let real = Storage { real: true, together: true, late_lists: true, ..of(Config::default()) };
+    let sham = Storage { sham: true, ..real };
+    let differs = 30168081846239451;
+    assert_eq!(run_seed(&real, differs, false).kind(), run_seed(&sham, differs, false).kind(), "SIM_SEED={differs}");
+    for seed in [200, 330, 337, 360].into_iter().chain(0..2000) {
+        assert_reads(&real, seed);
     }
 }
 

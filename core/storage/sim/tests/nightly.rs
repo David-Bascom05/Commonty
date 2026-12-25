@@ -103,8 +103,9 @@ fn nightly() {
         ];
         for (name, a, b) in pairs {
             let parted = Mutex::new(None::<u64>);
-            run_many(&a, next..next + 1000, |seed, _| {
-                if end(&a, seed) != end(&b, seed) {
+            run_many(&a, next..next + 1000, |seed, o| {
+                let unread = o.failure.as_ref().is_some_and(|f| f.1.detail.contains("a new device reads"));
+                if unread || end(&a, seed) != end(&b, seed) {
                     let mut first = parted.lock().unwrap_or_else(|e| e.into_inner());
                     *first = Some(first.map_or(seed, |s| s.min(seed)));
                 }
