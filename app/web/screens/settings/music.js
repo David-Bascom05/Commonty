@@ -4,6 +4,7 @@
 "use strict";
 
 import { el } from "../../kit/dom.js";
+import { says } from "../../kit/failure.js";
 import { invoke, go, fail, take } from "../../app.js";
 
 const ask = (action, pin) => invoke("music", { action, pin: pin ?? null });
@@ -34,7 +35,7 @@ export function musicTab() {
       section("In your library", el("div", { className: "card rows" },
         el("c-row", { icon: "folder", title: "Songs", meta: `${p.songs} song${p.songs === 1 ? "" : "s"}${p.trash ? `, ${p.trash} in Trash for 30 days` : ""}` }))),
       serverSection());
-  }).catch((e) => { body.replaceChildren(el("div", { className: "empty", text: "Music could not be read" })); fail(e); });
+  }).catch((e) => { body.replaceChildren(says(el("div", { className: "empty" }), `Music could not be read: ${e}`)); });
   return body;
 }
 
@@ -56,7 +57,7 @@ function serverSection() {
           el("button", { type: "button", className: "link-back", text: "Turn on", onclick: () => act("enable", draw) })) })));
       return;
     }
-    const copy = (text) => el("button", { type: "button", className: "link-back", text: "Copy", onclick: () => navigator.clipboard?.writeText(text).catch(() => {}) });
+    const copy = (text) => el("button", { type: "button", className: "link-back", text: "Copy", onclick: () => navigator.clipboard.writeText(text).catch(() => fail("Could not copy")) });
     const row = (title, value) => el("c-row", { icon: "key", title, meta: value, end: copy(value) });
     const button = (text, op) => el("button", { type: "button", className: "link-back", text, onclick: () => act(op, draw) });
     const trusted = st.trust?.some((t) => t.trust === "trusted");
