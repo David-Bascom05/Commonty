@@ -1,0 +1,93 @@
+# The translator in the app
+
+The screen and the phone's side of the live translator, first version. The
+engine is `core/translate` (translator.md, translator-live.md); this is what
+`app/translate` puts around it. Android first.
+
+## The screen
+
+Its own tile on Home, until Dictation is built and it becomes one of its
+modes. The tile is there only on a phone with 11 GB of reported memory or
+more; a computer has none until the translator works there. Until the model
+files are published (`apps::TRANSLATE_FILES` is empty) no phone has it.
+
+- **Before a talk.** Your language and theirs, with one button to swap them;
+  Listen only; Speak; Start. The choices are remembered. The first time, a
+  line says to tell the other person.
+- **Talking.** While a talk runs the screen is the talk's: no header and no
+  bar above it, only the panes and the row between them; they are back after
+  Stop. Stop answers at once: what was not yet translated is dropped. Two panes, theirs turned to face them. Committed words are
+  solid, what is still being heard or drafted is grey, a tap shows the
+  original. Listen only has one pane. Stop, text size, Speak; once stopped,
+  Save and Close.
+- **Save** writes the text, never sound, to `Translations/<time>.txt` in the
+  person's own files, only when pressed.
+  It waits for no sync: while one has the storage, the text is kept sealed on
+  the phone and taken in when it ends
+  (`a_saved_talk_waits_for_no_sync` in `app/device/src/device.rs`).
+- **The files.** Before the first download the screen says how much it is. A
+  phone with under 11 GB of reported memory is told before it. Wi-Fi only unless mobile
+  data is chosen; a cut download goes on from where it stopped; a lock cuts it,
+  and it goes on by itself when Translate is next opened; each file is
+  checked against the pack's sha256 before it is used. Settings, Translate,
+  deletes them. The address is one constant, `apps::TRANSLATE_FILES`
+  (app/core), still empty.
+- **The other way in.** Choose folder takes the files from a folder the person
+  picks, and holds each to the same sha256. It needs no address.
+
+Pictures, from the walk with scripted words and two small made-up files (so
+the size shown is not the real one, about 1.2 GB): [before a talk](translate/main.png),
+[talking](translate/talking.png), [listen only](translate/listen-only.png),
+[download](translate/download.png).
+
+## On the phone
+
+A foreground service of the microphone type, with its notification and Stop.
+The permission is asked at the first Start; the service starts only while the
+app is in front; the screen stays awake. A lock closes the microphone, drops
+the engine and wipes every word.
+
+While a talk runs and the app is on the screen, the talk counts as use: the
+idle time does not end it. With the screen off or the app left, the lock's
+rules are as they are everywhere else
+(`contract::a_running_talk_counts_as_use_and_nothing_else_of_it_does`).
+
+A release carries no scripted words: the engine's stand-in is in the
+emulator's build alone (the `stand-in` feature).
+
+## Speaking
+
+Android's own text to speech, behind one interface (`voice::Voice`) so that
+our own voice can take its place. Off until the person turns Speak on.
+
+- Only voices that work without a network. A language with none is named,
+  with a button to Android's voice settings.
+- Committed words only, in the pieces the engine gives, queued, none twice.
+- Your language goes to your earbuds, theirs to the phone's speaker. Without
+  earbuds, yours is text only unless you allow the speaker. Listen only never
+  uses the speaker.
+- Earbuds gone: their voice stops and does not move to the speaker.
+- Falling behind: text only, and the screen says so.
+- While the phone's speaker talks the engine does not listen, and the
+  microphone runs with Android's echo canceller.
+
+## Threats
+
+| Threat | Met by | Test |
+| --- | --- | --- |
+| Sound or words written to the phone | One sound buffer, wiped after use; words only in memory until Save | `contract::a_talk_shows_both_sides_and_nothing_is_written`; the emulator walk searches the app's folder |
+| Words outlive a lock | The translator is kept in the device's memory of the sitting (`Sitting::memory`): a lock drops it, which stops the microphone and wipes the talk. The engine's two threads, and all other work, are the device's `behind` | `contract::a_lock_closes_the_microphone_and_leaves_no_word`; the walk; the emulator walk |
+| Work of an old unlock ending late wipes a new talk, or writes into it | Each sitting has a translator of its own; an old one starts nothing any more | `contract::work_of_an_old_sitting_ending_late_leaves_the_new_talk_alone` |
+| A swapped or damaged model file, downloaded or picked | HTTPS only; size and sha256 before the file takes its name | `models` tests; `contract::files_picked_from_a_folder_are_checked_before_they_count` |
+| A locked app is asked to translate or save | The command refuses | `doortest` |
+| The phone listens without the person seeing | A foreground service with its notification; started only from the front | The emulator walk |
+| The voice sends words to a server | Only voices that need no network are used | On a phone; not yet tested |
+| The voice is translated back, in a loop | The engine is muted while the speaker talks; the echo canceller | On a phone; not yet tested |
+
+The words that are spoken are handed to the phone's text-to-speech app, which
+is another app. It is asked for offline voices, but what it does with the text
+is its own.
+
+## Not settled
+
+- Where the files are downloaded from.
