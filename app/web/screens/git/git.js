@@ -15,7 +15,6 @@ import "../../kit/repohead.js";
 import "../../kit/tree.js";
 import "../../kit/code.js";
 import "../../kit/diff.js";
-import "../../kit/select.js";
 import { ciData, ciSettings, liveRun, summaryOf } from "./ci.js";
 
 // ---- addresses
