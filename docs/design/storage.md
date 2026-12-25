@@ -1616,6 +1616,10 @@ Not yet:
   removed member until then.
 - Holder lists are not signed per box: a lying box can cost availability,
   not data, until the owner's next keep record.
+- A box that gives no answer to reads of keep records is left out of the next
+  passes, however it answers for its room: asked for one record after a minute,
+  then after twice as long each time up to an hour, and back at its first
+  answer.
 - Device keys in secure hardware for the storage command: the app's are
   (app.md), the command's are in a file.
 - Packing git objects; sharing, a friend's box, moving the old system's

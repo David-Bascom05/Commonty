@@ -848,6 +848,8 @@ in
         cp -r ${../docs/guide} site/docs/guide
         cp -r ${../docs/policies} site/docs/policies
         cp -r ${../app/web/fonts} site/app/web/fonts
+        mkdir -p site/app/web/screens/docs
+        cp ${../app/web/screens/docs/guide.js} site/app/web/screens/docs/guide.js
         mkdir -p site/app/tauri site/app/android
         cp ${../app/sign-sums.sh} site/app/sign-sums.sh
         # /add leads into the app: the Android links file, one copy
@@ -1035,6 +1037,18 @@ in
       }
       ''
         HOME=$TMPDIR node ${./window}/photos.mjs ${../app/web} ${pkgs.chromium}/bin/chromium > log
+        cat log
+        mv log $out
+      '';
+  # a tooltip in a real Chromium: only of what is cut off, never the system's
+  # own, and in the way of no click (tests/window/tips.mjs)
+  tips-window =
+    pkgs.runCommand "tips-window"
+      {
+        nativeBuildInputs = [ pkgs.nodejs ];
+      }
+      ''
+        HOME=$TMPDIR node ${./window}/tips.mjs ${../app/web} ${pkgs.chromium}/bin/chromium > log
         cat log
         mv log $out
       '';
