@@ -26,7 +26,7 @@ mod based;
 mod listed;
 #[path = "last_word.rs"]
 mod last_word;
-pub use based::safe_name;
+pub use based::{safe_name, Saved};
 use based::Base;
 use crate::account::{newer_anchored, Account, Member, ACCOUNT};
 
