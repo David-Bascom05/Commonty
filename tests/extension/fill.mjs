@@ -9,6 +9,7 @@ import { createRequire } from "node:module";
 import { spawn, spawnSync, execFileSync } from "node:child_process";
 import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:https";
+import { createServer as createPlain } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -51,11 +52,14 @@ const PAGES = {
   "/focus": page(form.replace('id="u"', 'id="u" autofocus')),
 };
 let serverPort;
-const server = createServer({ key: readFileSync(join(dir, "k.pem")), cert: readFileSync(join(dir, "c.pem")) }, (q, a) => {
+const served = (q, a) => {
   const body = PAGES[new URL(q.url, "https://x").pathname];
   a.writeHead(body ? 200 : 404, { "content-type": "text/html" });
   a.end((body ?? "").replaceAll(":PORT", ""));
-});
+};
+const server = createServer({ key: readFileSync(join(dir, "k.pem")), cert: readFileSync(join(dir, "c.pem")) }, served);
+const plain = createPlain(served); // the same over http, for a site without encryption
+await new Promise((done) => plain.listen(0, "127.0.0.1", done));
 await new Promise((done) => server.listen(0, "127.0.0.1", done));
 serverPort = server.address().port;
 
@@ -77,7 +81,7 @@ let ctx, failed = 0;
 const tests = [];
 const test = (name, f) => tests.push([name, f]);
 
-const visit = async (path, host = "library.test") => { const p = await ctx.newPage(); await p.goto(`https://${host}${path}`); await wait(300); return p; }; // its scripts there
+const visit = async (path, host = "library.test") => { const p = await ctx.newPage(); await p.goto(host.includes("//") ? host + path : `https://${host}${path}`); await wait(300); return p; }; // its scripts there
 const menuOf = (p) => p.frames().find((f) => f.url().includes("menu.html"));
 const menuUp = (p) => until(async () => { const m = menuOf(p); return m && await m.locator("button, .note").count().catch(() => 0) && await m.evaluate(() => document.body.dataset.seen === "true").catch(() => false) ? m : null; }, "the menu, seen");
 const noMenu = async (p) => { await wait(500); assert.ok(!menuOf(p), "no menu"); };
@@ -375,7 +379,74 @@ test("the popup", async () => {
   assert.deepEqual(await values(p), ["ana.moreno", "made-up-ana"]);
 });
 
-test("only_the_browser_itself", async () => {
+test("a site without encryption is pressed twice", async () => {
+  const p = await visit("/", "http://plain.test");
+  await p.click("#u");
+  const m = await menuUp(p); await wait(300);
+  assert.equal(await m.locator(".sub").first().textContent(), "Not encrypted");
+  await m.locator(".row").first().click(); await wait(300);
+  assert.deepEqual(await values(p), ["", ""], "one press only says so");
+  assert.equal(await m.locator(".sub").first().textContent(), "Press again. Not encrypted");
+  await shot(p, "plain");
+  await m.locator(".row").first().click();
+  await until(async () => (await values(p))[1], "filled on the second");
+});
+
+test("a_pin_login_asks_in_the_app", async () => {
+  const p = await visit("/", "safe.test");
+  await p.click("#u");
+  let m = await menuUp(p); await wait(300);
+  assert.equal(await m.locator(".sub").first().textContent(), "sam · Asks for your PIN");
+  await shot(p, "pin");
+  await say("deny"); seen = [];
+  await m.locator(".row").first().click();
+  await until(async () => /you said no/.test(await m.locator(".note").textContent().catch(() => "")), "the no, said");
+  assert.deepEqual(await values(p), ["", ""]);
+  assert.equal(JSON.parse(seen.find((l) => l.startsWith("asked")).slice(6)).words.split(" wants to ")[1], "fill “Safe” on safe.test");
+  await say("allow");
+  await p.keyboard.press("Escape");
+  await p.click("#p"); m = await menuUp(p); await wait(300);
+  await m.locator(".row").first().click();
+  await until(async () => (await values(p))[1], "filled after the PIN");
+  // from the popup, which the browser closes when the app's window comes up
+  const q = await visit("/", "safe.test"), w = ctx.serviceWorkers()[0], faults = [];
+  const [pop] = await Promise.all([ctx.waitForEvent("page"), q.bringToFront().then(() => w.evaluate(() => chrome.tabs.create({ url: "popup.html", active: false })))]);
+  await pop.waitForSelector(".row");
+  await w.evaluate(() => { globalThis.faults = []; addEventListener("unhandledrejection", (e) => faults.push(String(e.reason))); });
+  await say("wait");
+  await pop.locator(".row").first().click();
+  await until(() => seen.some((l) => l === "waiting"), "the app asks");
+  await pop.close();
+  await say("allow");
+  await until(async () => (await values(q))[1], "filled with the popup gone");
+  await wait(200);
+  assert.deepEqual(await w.evaluate(() => globalThis.faults), faults, "nothing posted to a popup that is gone");
+});
+
+// fifty tabs that come back at once ask the app nothing: only a press does
+test("fifty tabs at once", async () => {
+  seen = [];
+  const pages = await Promise.all(Array.from({ length: 50 }, (_, i) => visit("/focus", `shop${i}.test`)));
+  await wait(500);
+  assert.deepEqual(seen, []);
+  await Promise.all(pages.map((p) => p.close()));
+});
+
+test("a_rush_is_stopped", async () => {
+  // the extension's own way to the app, from site to site as a program would
+  await say("deny"); seen = [];
+  const w = ctx.serviceWorkers()[0];
+  const got = await w.evaluate(async () => { const out = []; for (let i = 0; i < 45; i++) out.push(await ask({ do: "passwords.fits", origin: `https://s${i}.test` })); return out; });
+  await say("allow");
+  const at = got.findIndex((v) => v.error);
+  assert.ok(at > 10 && at <= 30, `held at the ${at + 1}th`);
+  assert.match(got[at].error, /you said no/);
+  assert.ok(got.slice(at + 1).every((v) => /wait a minute/.test(v.error)), "and nobody is asked again at once");
+  const words = seen.filter((l) => l.startsWith("asked")).map((l) => JSON.parse(l.slice(6)).words.split(" wants to ")[1]);
+  assert.deepEqual(words, ["see your logins for more than 30 sites in a minute"]);
+});
+
+test("started_by_the_browser", async () => {
   // any program can start the command with our extension's name
   seen = [];
   const m = Buffer.from(JSON.stringify({ n: 1, person: true, ask: { do: "passwords.fits", origin: "https://library.test" } })), n = Buffer.alloc(4);
@@ -405,6 +476,16 @@ test("only_the_browser_itself", async () => {
   }), JSON.parse(m));
   assert.equal(got.error, "Do this in the Commonty app", JSON.stringify(got));
   assert.deepEqual(seen, [], "nobody was asked, nothing was served");
+  // what cannot be told apart (extension.md, Safety): a script that the
+  // browser starts and that becomes our command is, to the system, our
+  // command started by the browser. Here so that a change of it is seen
+  writeFileSync(script, `#!/bin/sh\nexec ${cli} chrome-extension://${ID}/\n`, { mode: 0o755 });
+  const became = await ctx.serviceWorkers()[0].evaluate((m) => new Promise((done) => {
+    const p = chrome.runtime.connectNative("org.commonty.script");
+    p.onMessage.addListener(done); p.onDisconnect.addListener(() => done({ gone: chrome.runtime.lastError?.message }));
+    p.postMessage(m);
+  }), { ...JSON.parse(m), ask: { do: "passwords.fits", origin: "https://library.test" } });
+  assert.ok(became.ok || /minute/.test(became.error), JSON.stringify(became));
 });
 
 try {
@@ -412,7 +493,7 @@ try {
   await say("unlock");
   ctx = await chromium.launchPersistentContext(profile, {
     channel: "chromium", headless: true, env, ignoreHTTPSErrors: true, viewport: null,
-    args: [`--disable-extensions-except=${extension}`, `--load-extension=${extension}`, `--host-resolver-rules=MAP *.test:443 127.0.0.1:${serverPort}`, "--no-proxy-server", "--window-size=900,800", `--force-device-scale-factor=${shots ? 2 : 1}`],
+    args: [`--disable-extensions-except=${extension}`, `--load-extension=${extension}`, `--host-resolver-rules=MAP *.test:443 127.0.0.1:${serverPort}, MAP *.test:80 127.0.0.1:${plain.address().port}`, "--disable-features=HttpsUpgrades,HttpsFirstBalancedMode", "--no-proxy-server", "--window-size=900,800", `--force-device-scale-factor=${shots ? 2 : 1}`],
   });
   await until(() => ctx.serviceWorkers().length, "the extension's worker");
   assert.ok(ctx.serviceWorkers()[0].url().includes(ID), "the id the app knows");
@@ -427,6 +508,7 @@ try {
   await ctx?.close();
   child?.stdin.end("end\n");
   server.close();
+  plain.close();
   rmSync(dir, { recursive: true, force: true });
 }
 process.exit(failed ? 1 : 0);

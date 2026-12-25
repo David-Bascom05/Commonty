@@ -54,28 +54,33 @@ Each has a test of that name before the part ships: in
 | Threat | What holds | Test |
 | --- | --- | --- |
 | Another site gets a login | The site comes from the browser's own record of the frame, never from the page, and **the app** compares it: scheme, host and port as saved. Another host of the same site is offered below, marked, with one more press | `other_site_gets_nothing` |
+| Someone on the way reads what is filled | On a site without encryption (http) a login is marked and takes one more press. Not in the house: this computer, private addresses, names like `printer.local` | `an_unencrypted_site_is_pressed_twice_but_not_one_in_the_house` |
+| A login that asks for its PIN is given without it | It is listed and marked. A press brings Commonty's own window with the PIN question, which names the login and the site; the PIN gives that login to that site, once. The browser never sees a PIN, and is never told whether a password it sends is that login's | `a_pin_login_asks_in_the_app`, `a_pin_login_is_given_once_after_the_pin`, `a_pin_logins_password_is_never_compared` |
 | Look-alike names | Compared letter for letter; a name in mixed alphabets is shown in its plain `xn--` form. Nothing fits, so nothing is offered | `look_alike_is_not_offered` |
 | Filling unasked | Never without a press: a script in a page, an advert's too, can read a field once filled, so filling at load would hand over logins nobody meant to use | `nothing_before_a_press` |
 | Hidden fields and frames | Only fields that are drawn; the menu names what it fills. In a frame of another site: nothing yet; later, that frame's own site only, after a question in the browser's own window naming both sites | `hidden_and_foreign_frames` |
 | Clickjacking: the page covers, moves or fades the menu | The menu is the extension's own page, in the top layer, takes only real presses, waits until it has been seen for a moment, takes none while covered or faded, and closes if moved. Cards and addresses always ask in the browser's window, as every site could try for them. A fooled press still gives a site only its own login | `covered_menu_takes_no_press` |
 | The page watches the extension | No file of ours can be fetched under a lasting address. A page can still notice the menu's box, and that passkey requests are answered by us; not what is in it, nor whether a login exists | `page_learns_no_item` |
 | Secrets lying about | None in a page's script before the press, none in the extension's storage or log, ever. A login just sent is held in the worker's memory, three minutes at most, until it is answered for; the question itself never gets the password | `no_secret_before_press` |
-| Another program poses as the browser | The app reads from the system who asks. The host must be started by the browser itself, with no shell between, for our extension's name | `only_the_browser_itself` |
+| Another program poses as the browser | The app reads from the system who asks. The command must be started by the browser, with no other program between, for our extension's name. Not told apart: a script the browser starts that turns into our command (`exec`), see below | `started_by_the_browser` |
 | A change made from a browser loses a password | The old one goes on top of the login's older ones first; only for the very site it is saved for; one that asks for the PIN is changed in the app alone | `a_browser_keeps_a_login_and_never_loses_a_password` |
 | A page gets a login saved | Only one that was sent with a person's press behind it, for its own site, and after a press on the question, which takes none while covered, faded or moved; ten a minute | `covered_question_takes_no_press`, `not every press is a login sent` |
-| The browser asks for everything | More than ten different logins in a minute: the app refuses until the minute is over | `a_rush_is_stopped` |
+| The browser asks for everything | More than 30 different sites in a minute, or 30 different logins in an hour: the app's own window asks, also at "Allow everything"; after a no, nothing new for a minute. More than ten different logins in a minute are refused without a question. Tabs that come back ask nothing: only a press does | `a_rush_is_stopped`, `many_logins_in_an_hour_are_asked_about`, `a_browsers_questions_are_asked_at_every_level`, `fifty tabs at once` |
 | A bad update | Below | `package_is_the_source` |
 
 What it cannot hold off: a site that is itself broken into, which reads what
 is typed, or a program that already runs as you and uses your browser. The
 app knows the browser, not what runs in it: such a program can start the
 allowed browser with an extension of its own under our id (the id comes from
-a public key) and gets what ours gets, without a new question. At most: the
-titles and user names for each site it names, and one login at a time for it,
-ten different ones a minute; and it can add logins, or change the password of
-one for a site it names, ten a minute, the old one kept. Only while the
-switch is on, the app unlocked and Passwords open; never a list of
-everything, nor a login that asks for the PIN. A program that only calls itself a browser is asked about, by its path.
+a public key) and gets what ours gets, without a new question; so does one
+that puts a script in the browser's folder of hosts, for the browser to start
+and to turn into our command. At most: the titles and user names for 30 sites
+a minute that it names, and one login at a time for them, ten different ones a
+minute and 30 an hour, before the app's window asks; and it can add logins, or
+change the password of one for a site it names, ten a minute, the old one
+kept. Only while the switch is on, the app unlocked and Passwords open; never
+a list of everything, nor a login that asks for the PIN, nor whether a
+password tried on such a one is right. A program that only calls itself a browser is asked about, by its path.
 
 **Updates** come from each browser's store, signed by the store. Chrome's
 takes a second signature of ours, so a stolen store account is not enough: we

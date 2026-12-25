@@ -70,6 +70,22 @@ impl Site {
         host_port(host, https)
     }
 
+    /// An address in the house: this computer, a private IPv4 address, or a
+    /// name no public site can have
+    fn in_the_house(&self) -> bool {
+        if let Ok(ip) = self.host.parse::<std::net::Ipv4Addr>() {
+            return ip.is_private() || ip.is_loopback() || ip.is_link_local();
+        }
+        let ends = [".localhost", ".local", ".lan", ".internal", ".home.arpa"];
+        !self.numbers() && (!self.host.contains('.') || ends.iter().any(|e| self.host.ends_with(e)))
+    }
+
+    /// Whether what is sent to this site can be read on the way: http,
+    /// outside the house. The person is told, and presses again
+    pub fn open(&self) -> bool {
+        !self.https && !self.in_the_house()
+    }
+
     fn numbers(&self) -> bool {
         self.host.rsplit('.').next().is_some_and(|l| l.bytes().all(|b| b.is_ascii_digit()))
     }
@@ -117,7 +133,8 @@ pub fn item(r: &Value, page: &Site) -> Option<Fit> {
     near
 }
 
-/// "Ask for the PIN again" on an item: never filled from outside the app
+/// "Ask for the PIN again" on an item: filled from outside the app only once
+/// the person has given the PIN in Commonty's own window, for this one time
 pub fn asks(r: &Value) -> bool {
     r["reprompt"].as_i64().unwrap_or(0) != 0
 }
@@ -133,7 +150,7 @@ pub fn list<'a>(items: impl Iterator<Item = &'a Value>, page: &Site) -> Vec<Valu
                 Fit::Near(h) => Some(h),
             };
             let name = r["name"].as_str().unwrap_or_default().to_string();
-            let v = json!({ "id": r["id"], "name": name, "user": r["login"]["username"].as_str().unwrap_or_default(), "near": near, "asks": asks(r) });
+            let v = json!({ "id": r["id"], "name": name, "user": r["login"]["username"].as_str().unwrap_or_default(), "near": near, "open": page.open(), "asks": asks(r) });
             Some((near.is_some(), r["favorite"] != true, name.to_lowercase(), v))
         })
         .collect();
@@ -141,24 +158,33 @@ pub fn list<'a>(items: impl Iterator<Item = &'a Value>, page: &Site) -> Vec<Valu
     out.into_iter().map(|x| x.3).collect()
 }
 
-/// One login's user name and password for `page`. The fit is looked at
-/// again here; `near`: the person was shown the other host and pressed again
-pub fn values(r: &Value, page: &Site, near: bool) -> Result<Value, String> {
-    match item(r, page) {
-        Some(Fit::Here) => {}
-        Some(Fit::Near(_)) if near => {}
-        _ => return Err("this login is not saved for this site".into()),
-    }
-    if asks(r) {
+/// One login's user name and password for `page`. `proved`: the PIN was given
+/// for it just now, in the app
+pub fn values(r: &Value, page: &Site, sure: bool, proved: bool) -> Result<Value, String> {
+    may(r, page, sure)?;
+    if asks(r) && !proved {
         return Err("this login asks for the PIN each time: open it in Commonty".into());
     }
     Ok(json!({ "username": r["login"]["username"], "password": r["login"]["password"] }))
 }
 
+/// Whether a login may be filled on `page`, looked at again before anything
+/// is given; `sure`: the person was shown the other host, or that the site is
+/// not encrypted, and pressed again
+pub fn may(r: &Value, page: &Site, sure: bool) -> Result<(), String> {
+    match item(r, page) {
+        Some(Fit::Here) if sure || !page.open() => Ok(()),
+        Some(Fit::Near(_)) if sure => Ok(()),
+        Some(Fit::Here) => Err("this site is not encrypted: press again to fill it".into()),
+        _ => Err("this login is not saved for this site".into()),
+    }
+}
+
 /// What a login just sent on `page` is to the vault, for the question to save
 /// it: `same` (there already, or not to be changed from outside: nothing is
 /// asked), `new`, or `changed` with the logins it may be the new password of.
-/// A page that asks only for a new password sends no user name
+/// A page that asks only for a new password sends no user name. A login that
+/// asks for the PIN is never compared by its password: only that it is there
 pub fn known<'a>(items: impl Iterator<Item = &'a Value>, page: &Site, user: &str, password: &str) -> Value {
     let user = user.trim();
     let mut of = Vec::new();
@@ -166,11 +192,17 @@ pub fn known<'a>(items: impl Iterator<Item = &'a Value>, page: &Site, user: &str
         let Some(fit) = item(r, page) else { continue };
         let (u, p) = (r["login"]["username"].as_str().unwrap_or_default(), r["login"]["password"].as_str().unwrap_or_default());
         let mine = user.is_empty() || u.eq_ignore_ascii_case(user);
-        if mine && (p == password || (asks(r) && fit == Fit::Here && !user.is_empty())) {
+        if asks(r) {
+            if mine && !user.is_empty() {
+                return json!({ "state": "same" });
+            }
+            continue;
+        }
+        if mine && p == password {
             return json!({ "state": "same" });
         }
         // a login kept without its user name may be this one's
-        if fit == Fit::Here && (mine || u.is_empty()) && !asks(r) {
+        if fit == Fit::Here && (mine || u.is_empty()) {
             of.push(json!({ "id": r["id"], "name": r["name"], "user": u }));
         }
     }
@@ -239,6 +271,20 @@ mod tests {
         assert_eq!(k("https://login.shop.example", "ana", "new")["state"], "new", "and never changed from there");
         assert_eq!(k("https://evil.example", "ana", "one")["state"], "new", "nothing said of another site");
         assert!(!k("https://shop.example", "ana", "new").to_string().contains("one"), "without a secret");
+    }
+
+    // whatever is sent as the password, the answer is the same: nobody can
+    // try passwords on a login that asks for the PIN
+    #[test]
+    fn a_pin_logins_password_is_never_compared() {
+        let items = [made("c", "cy", "three", json!({ "reprompt": 1 }))];
+        for o in ["https://shop.example", "https://login.shop.example"] {
+            for user in ["cy", "", "dee"] {
+                let k = |p: &str| known(items.iter(), &Site::origin(o).unwrap(), user, p);
+                assert_eq!(k("three"), k("another"), "{o} {user:?}");
+                assert_eq!(k("three")["state"], if user == "cy" { "same" } else { "new" }, "{o} {user:?}");
+            }
+        }
     }
 
     #[test]
@@ -327,9 +373,9 @@ mod tests {
         assert_eq!(fit("https://a.example.com", "https://b.example.com"), None);
         let r = json!({ "id": "1", "type": 1, "name": "E", "login": { "username": "u", "password": "p", "uris": [{ "uri": "https://example.com" }] } });
         let page = Site::origin("https://login.example.com").unwrap();
-        assert!(values(&r, &page, false).is_err());
-        assert_eq!(values(&r, &page, true).unwrap(), json!({ "username": "u", "password": "p" }));
-        assert!(values(&r, &Site::origin("https://evil.example").unwrap(), true).is_err(), "near is no way to another site");
+        assert!(values(&r, &page, false, false).is_err());
+        assert_eq!(values(&r, &page, true, false).unwrap(), json!({ "username": "u", "password": "p" }));
+        assert!(values(&r, &Site::origin("https://evil.example").unwrap(), true, false).is_err(), "near is no way to another site");
     }
 
     #[test]
@@ -358,7 +404,35 @@ mod tests {
         let text = Value::from(got.clone()).to_string();
         assert!(!text.contains("s3cret") && !text.contains("SEED"));
         assert_eq!(got[4]["near"], "example.com");
-        assert!(values(&items[5], &page, false).unwrap_err().contains("PIN"));
-        assert!(values(&items[4], &page, false).is_err(), "in the Trash");
+        assert!(values(&items[5], &page, false, false).unwrap_err().contains("PIN"));
+        assert!(values(&items[4], &page, false, false).is_err(), "in the Trash");
+    }
+
+    #[test]
+    fn an_unencrypted_site_is_pressed_twice_but_not_one_in_the_house() {
+        let r = |uri: &str| json!({ "id": "1", "type": 1, "name": "E", "login": { "username": "u", "password": "p", "uris": [{ "uri": uri }] } });
+        for (o, open) in [
+            ("http://example.com", true), ("http://example.com:8080", true), ("http://8.8.8.8", true), ("http://172.32.0.1", true), ("http://local.example.com", true),
+            ("http://10.example", true), ("http://notlocal", false), ("http://192.168.1.9:8080", false), ("http://10.0.0.1", false), ("http://172.16.4.1", false),
+            ("http://127.0.0.1:3000", false), ("http://localhost:3000", false), ("http://printer.local", false), ("http://nas.home.arpa", false), ("https://example.com", false),
+            // numbers a browser would have written as an address, or not at all
+            ("http://1.9", true), ("http://999", true),
+        ] {
+            let page = Site::origin(o).unwrap();
+            assert_eq!(page.open(), open, "{o}");
+            assert_eq!(list([&r(o)].into_iter(), &page)[0]["open"], open, "{o}");
+            assert_eq!(values(&r(o), &page, false, false).is_err(), open, "{o}");
+            assert!(values(&r(o), &page, true, false).is_ok(), "{o}");
+        }
+    }
+
+    #[test]
+    fn a_login_that_asks_for_the_pin_is_filled_only_with_it() {
+        let r = json!({ "id": "1", "type": 1, "name": "E", "reprompt": 1, "login": { "username": "u", "password": "p", "uris": [{ "uri": "https://example.com" }] } });
+        let page = Site::origin("https://example.com").unwrap();
+        assert!(values(&r, &page, true, false).unwrap_err().contains("PIN"));
+        assert!(values(&r, &page, false, true).is_ok());
+        assert!(values(&r, &Site::origin("https://evil.example").unwrap(), true, true).is_err(), "no PIN opens it to another site");
+        assert!(values(&r, &Site::origin("https://login.example.com").unwrap(), false, true).is_err(), "nor skips the second press");
     }
 }
