@@ -4,10 +4,10 @@
 // view, and the team's export. Drawn by settings/projects.js
 "use strict";
 
-import { el, icon } from "../../kit/dom.js";
+import { el } from "../../kit/dom.js";
 import { invoke, fail, toast } from "../../app.js";
 
-import { field } from "./parts.js";
+import { choose, field, only } from "./parts.js";
 
 const ask = (action) => invoke("projects", { action });
 const KINDS = [["text", "Text"], ["number", "Number"], ["select", "Select"], ["multiSelect", "Multi-select"], ["date", "Date"], ["person", "Person"], ["checkbox", "Checkbox"], ["url", "Link"]];
@@ -27,7 +27,7 @@ export function repeatWords(r) {
 // author or a manager stops it
 function recurring(m, manage, section, run) {
   const writes = manage || m.rung === "write";
-  const pick = (label, options) => el("select", { ariaLabel: label, disabled: !writes }, ...options.map(([v, t]) => el("option", { value: v, text: t })));
+  const pick = (label, options) => choose(label, options[0][0], options, null, { disabled: !writes });
   const title = field("Issue title", { className: "pj-rec", readonly: !writes });
   const every = pick("Repeats", [["1", "Every week"], ["2", "Every 2 weeks"], ["4", "Every 4 weeks"], ["nth", "Every month, on a weekday"], ["day", "Every month, on a day"]]);
   const nth = pick("Which", NTH);
@@ -62,7 +62,7 @@ export function extraSections(m, manage, section, row, draw, after) {
     after();
   };
   const name = field("Field name", { readonly: !manage });
-  const kind = el("select", { ariaLabel: "Kind", disabled: !manage }, ...KINDS.map(([v, t]) => el("option", { value: v, text: t })));
+  const kind = choose("Kind", "text", KINDS, null, { disabled: !manage });
   const opts = field("Options, comma between", { readonly: !manage });
   const addField = () => {
     if (!name.value.trim()) { name.focus(); return; }
@@ -84,7 +84,7 @@ export function extraSections(m, manage, section, row, draw, after) {
       row("Days worked", el("div", { className: "pj-days", role: "group", ariaLabel: "Days worked" }, ...DAYS.map((d, i) => el("span", { className: "pj-day" }, el("span", { text: d }),
         toggle(WEEKDAYS[i], Boolean(week & (1 << i)), () => (manage ? setCalendar({ week: week ^ (1 << i) }) : draw())))))),
       row("Holidays", el("div", { className: "pj-holidays" }, ...holidays.map((h) => el("span", { className: "pj-label" }, h,
-        manage ? el("button", { type: "button", className: "pj-x", ariaLabel: `Remove ${h}`, onclick: () => setCalendar({ holidays: holidays.filter((x) => x !== h) }) }, icon("x", 10)) : null)),
+        manage ? only("x", `Remove ${h}`, () => setCalendar({ holidays: holidays.filter((x) => x !== h) })) : null)),
       hol, el("c-button", { label: "Add", size: "small", variant: "secondary", disabled: !manage, onclick: () => hol.value && setCalendar({ holidays: [...holidays, hol.value] }) })))),
     section("Workload",
       row("Show each person's load against their hours", toggle("Workload", m.workload, (on) => run({ do: "setCalendar", team: m.id, workload: on }, () => { m.workload = on; })))),

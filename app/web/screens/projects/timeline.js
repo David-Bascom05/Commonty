@@ -4,6 +4,7 @@
 "use strict";
 
 import { el } from "../../kit/dom.js";
+import { act } from "./parts.js";
 
 const DAY = 86_400_000;
 export const toDays = (s) => Math.floor(Date.parse(`${s}T00:00:00Z`) / DAY);
@@ -77,7 +78,7 @@ export function timeline(items, today, { px = 6 } = {}) {
     names.append(el("div", { className: "pj-tl-group", text: g, title: g }));
     body.append(el("div", { className: "pj-tl-grouprow" }));
     for (const i of items.filter((x) => x.group === g)) {
-      names.append(el("button", { type: "button", className: "pj-tl-name", text: i.label, title: i.label, onclick: () => i.open?.() }));
+      names.append(el("button", { type: "button", className: "pj-tl-name", text: i.label, title: i.label, onclick: () => i.open?.() })); // a whole row
       const row = el("div", { className: "pj-tl-row" });
       if (i.start && i.end) {
         const s = toDays(i.start);
@@ -88,8 +89,9 @@ export function timeline(items, today, { px = 6 } = {}) {
         dragBar(bar, i, lo, px);
         row.append(bar);
       } else {
-        row.append(el("button", { type: "button", className: "pj-tl-place", style: `margin-left:${(toDays(today) - lo) * px}px`, text: "Set dates",
-          onclick: () => i.move?.(today, fromDays(toDays(today) + 30)) }));
+        const set = act("Set dates", () => i.move?.(today, fromDays(toDays(today) + 30)), { cls: "pj-tl-place" });
+        set.style.marginLeft = `${(toDays(today) - lo) * px}px`;
+        row.append(set);
       }
       body.append(row);
     }

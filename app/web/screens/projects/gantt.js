@@ -12,7 +12,7 @@ import { popup } from "../../kit/popup.js";
 import { fail, toast } from "../../app.js";
 import { ask, x, again, bar, loading, crossNote } from "./extras.js";
 import { span, ruler, toDays, fromDays } from "./timeline.js";
-import { field, note } from "./parts.js";
+import { act, choose, field, note } from "./parts.js";
 
 const ROW = 36;
 
@@ -30,9 +30,7 @@ export async function load(p) {
 export function draw(p, ans) {
   const m = x.meta(p.team);
   const project = projectOf(p);
-  const pick = el("label", { className: "pj-select" }, el("span", { text: "Project" }),
-    el("select", { ariaLabel: "Project", onchange: (e) => x.moveTo({ ...p, project: e.target.value }) },
-      ...(m?.projects ?? []).map((q) => el("option", { value: q.id, text: q.name, selected: q.id === project }))));
+  const pick = choose("Project", project, (m?.projects ?? []).map((q) => [q.id, q.name]), (id) => x.moveTo({ ...p, project: id }), { shown: true });
   const box = el("div", { className: "pj-listwrap pj-gantt" }, bar(`${m?.name ?? ""} · Gantt`, pick, el("span", { className: "pj-gap" }),
     ans && !ans.none && ans.extras?.gantt ? el("c-button", { label: "Add dependency", variant: "secondary", size: "small", onclick: () => addFollows(p, ans) }) : null));
   if (!ans) { box.append(loading()); return box; }
@@ -80,9 +78,9 @@ async function send(p, r, change, paint) {
 }
 
 function addFollows(p, ans) {
-  const opts = () => ans.rows.map((r) => el("option", { value: r.id, text: `${r.key} ${r.title}` }));
-  const from = el("select", { ariaLabel: "This issue" }, ...opts());
-  const to = el("select", { ariaLabel: "Follows" }, ...opts());
+  const opts = ans.rows.map((r) => [r.id, `${r.key} ${r.title}`]);
+  const from = choose("This issue", ans.rows[0]?.id, opts);
+  const to = choose("Follows", ans.rows[0]?.id, opts);
   const lag = field("Lag in working days", { type: "number", value: "0" });
   const pp = popup({ title: "Add dependency", className: "small",
     body: el("div", { className: "pj-form" }, from, el("span", { className: "pj-hint", text: "starts after" }), to, lag),
@@ -111,7 +109,7 @@ export function chart(rows, relations, today, on, { px = 18, late = new Set() } 
   const y = new Map();
   rows.forEach((r, n) => {
     y.set(r.id, n * ROW + ROW / 2);
-    names.append(el("button", { type: "button", className: `pj-tl-name pj-gt-name${r.spans ? " parent" : ""}`, title: `${r.key} ${r.title}`, style: `padding-left:${16 + (r.depth ?? 0) * 18}px`, onclick: () => on.open(r) },
+    names.append(el("button", { type: "button", className: `pj-tl-name pj-gt-name${r.spans ? " parent" : ""}`, title: `${r.key} ${r.title}`, style: `padding-left:${16 + (r.depth ?? 0) * 18}px`, onclick: () => on.open(r) }, // a whole row
       el("span", { className: "key", text: r.key }), el("span", { className: "t", text: r.title })));
     const row = el("div", { className: "pj-tl-row" });
     if (r.start && r.finish) {
@@ -126,7 +124,9 @@ export function chart(rows, relations, today, on, { px = 18, late = new Set() } 
       else drag(b, r, lo, px, on);
       row.append(b);
     } else {
-      row.append(el("button", { type: "button", className: "pj-tl-place", style: `margin-left:${(toDays(today) - lo) * px}px`, text: "Set a start", onclick: () => on.place(r) }));
+      const set = act("Set a start", () => on.place(r), { cls: "pj-tl-place" });
+      set.style.marginLeft = `${(toDays(today) - lo) * px}px`;
+      row.append(set);
     }
     lines.append(row);
   });

@@ -5,7 +5,7 @@
 "use strict";
 
 import { el, icon } from "../../kit/dom.js";
-import { act, addLine } from "./parts.js";
+import { act, addLine, only } from "./parts.js";
 
 let ctx = null; // { ask, picker, draw, refresh, fail, toast }
 const issueLinks = new Map();
@@ -34,12 +34,12 @@ function chip(l, canEdit) {
     l.kind === "pull" && canEdit
       ? act(l.closes ? "closes" : "links", async () => { l.closes = !l.closes; ctx.draw(); try { await ctx.ask({ do: "setCloses", id: l.id, closes: l.closes }); } catch (e) { ctx.fail(e); } ctx.refresh(); }, { variant: "quiet", cls: "closes", title: "Whether merging closes the issue" })
       : (l.kind === "pull" && l.closes ? el("span", { className: "closes", text: "closes" }) : null),
-    canEdit ? el("button", { type: "button", className: "x", ariaLabel: "Remove link", onclick: async () => {
+    canEdit ? only("x", "Remove link", async () => {
       for (const m of [issueLinks, projectLinks]) for (const v of m.values()) v.links = v.links.filter((x) => x.id !== l.id);
       ctx.draw();
       try { await ctx.ask({ do: "unlink", id: l.id }); } catch (e) { ctx.fail(e); }
       ctx.refresh();
-    } }, icon("x", 10)) : null);
+    }, "x") : null);
 }
 
 // the link among the others at once, saved behind

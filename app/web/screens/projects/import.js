@@ -9,7 +9,7 @@
 import { el } from "../../kit/dom.js";
 import { fail, toast } from "../../app.js";
 import { ask, x, bar } from "./extras.js";
-import { field } from "./parts.js";
+import { choose, field } from "./parts.js";
 
 const SOURCES = [["linear", "Linear", "its CSV or JSON export"], ["github", "GitHub", "issues JSON, or a token"], ["gitlab", "GitLab", "issues JSON, or a token"],
   ["jira", "Jira", "its CSV export"], ["trello", "Trello", "the board's JSON"], ["asana", "Asana", "its JSON export"], ["csv", "CSV", "any file, columns mapped by hand"]];
@@ -30,14 +30,14 @@ export function draw(p) {
   const box = el("div", { className: "pj-listwrap pj-import" }, bar(`${m?.name ?? ""} · Import`));
   const sources = el("c-choice", { ariaLabel: "From", cols: 3, options: SOURCES.map(([value, label, line]) => ({ value, label, line })), value: s.source,
     onchange: (e) => { s.source = e.detail; s.found = null; x.redraw(p); } });
-  const file = el("input", { type: "file", className: "pj-file", ariaLabel: "Export file", accept: ".csv,.json,.txt" });
+  const file = el("input", { type: "file", className: "pj-file", ariaLabel: "Export file", accept: ".csv,.json,.txt" }); // the system's own file picker, which no part of the kit is
   file.addEventListener("change", () => readFile(p, file.files?.[0]));
   const drop = el("div", { className: "pj-drop",
     ondragover: (e) => { e.preventDefault(); e.currentTarget.classList.add("on"); },
     ondragleave: (e) => e.currentTarget.classList.remove("on"),
     ondrop: (e) => { e.preventDefault(); e.currentTarget.classList.remove("on"); readFile(p, e.dataTransfer.files?.[0]); } },
   el("span", { text: `Drop ${SOURCES.find((x2) => x2[0] === s.source)[1]}'s export here, or ` }),
-  el("label", { className: "pj-act" }, "Choose file", file));
+  el("label", { }, "Choose file", file));
   const from = el("div", { className: "pj-tile" }, el("h3", { text: "From" }), sources, drop);
   if (s.source === "github" || s.source === "gitlab") {
     const repo = field("Repository", { value: s.repo ?? "", placeholder: s.source === "github" ? "owner/repository" : "group/project" });
@@ -81,9 +81,8 @@ function mapping(p, s) {
   const m = x.meta(p.team);
   const f = s.found;
   const map = s.map;
-  const sel = (label, value, options, onchange) => el("select", { ariaLabel: label, onchange: (e) => onchange(e.target.value) }, ...options.map(([v, t]) => el("option", { value: v, text: t, selected: v === value })));
   const part = (title, names, opts, obj) => names.length ? [el("div", { className: "pj-map-head", text: title }),
-    ...names.flatMap((n) => [el("span", { className: "theirs", text: n, title: n }), el("span", { className: "arrow", ariaHidden: "true", text: "→" }), sel(`${title}: ${n}`, obj[n] ?? "", opts, (v) => { obj[n] = v; })])] : [];
+    ...names.flatMap((n) => [el("span", { className: "theirs", text: n, title: n }), el("span", { className: "arrow", ariaHidden: "true", text: "→" }), choose(`${title}: ${n}`, obj[n] ?? "", opts, (v) => { obj[n] = v; })])] : [];
   const people = [["", "Keep the name as text"], ...m.people.filter((q) => q.kind !== "guest").map((q) => [q.account, q.name])];
   const statuses = [["", "The team's first Todo status"], ...m.statuses.map((q) => [q.id, q.name])];
   const labels = [["new", "Make it"], ["", "Leave it out"], ...m.labels.map((l) => [l.id, l.name])];

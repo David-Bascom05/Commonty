@@ -3,8 +3,8 @@
 // dragged to another day is due then
 "use strict";
 
-import { el, icon } from "../../kit/dom.js";
-import { act } from "./parts.js";
+import { el } from "../../kit/dom.js";
+import { act, only } from "./parts.js";
 
 const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
@@ -39,7 +39,7 @@ export function drawCalendar(rows, { openIssue, setDue, draw, create, kindOf }) 
   }
   const [y, mo] = month.split("-").map(Number);
   const move = (by_) => { month = iso(Date.UTC(y, mo - 1 + by_, 1)).slice(0, 7); draw(); };
-  const chip = (r) => el("button", { type: "button", className: `pj-day-issue k-${kindOf(r)}`, draggable: true, title: `${r.key} ${r.title}`, dataset: { id: r.id },
+  const chip = (r) => el("button", { type: "button", className: `pj-day-issue k-${kindOf(r)}`, draggable: true, title: `${r.key} ${r.title}`, dataset: { id: r.id }, // a card, dragged to another day
     onclick: () => openIssue(r.id),
     ondragstart: (e) => { e.dataTransfer.setData("text/plain", r.id); e.dataTransfer.effectAllowed = "move"; } },
   el("span", { className: `pj-dot k-${kindOf(r)}` }), el("span", { className: "t", text: r.title }));
@@ -50,9 +50,9 @@ export function drawCalendar(rows, { openIssue, setDue, draw, create, kindOf }) 
       ondragover: (e) => { e.preventDefault(); e.dataTransfer.dropEffect = "move"; },
       ondrop: (e) => { e.preventDefault(); const id = e.dataTransfer.getData("text/plain"); if (id) setDue(id, d); } },
     el("div", { className: "head" }, el("span", { className: "n", text: String(Number(d.slice(8))) }),
-      el("button", { type: "button", className: "pj-add", ariaLabel: `New issue due ${d}`, onclick: () => create(d) }, icon("plus", 12))),
+      only("plus", `New issue due ${d}`, () => create(d), "pj-add")),
     ...few.map(chip),
-    few.length < all.length ? el("button", { type: "button", className: "pj-day-more", text: `${all.length - few.length} more`, onclick: () => { opened.add(d); draw(); } }) : null);
+    few.length < all.length ? act(`${all.length - few.length} more`, () => { opened.add(d); draw(); }, { variant: "quiet", cls: "pj-day-more" }) : null);
   };
   return el("div", { className: "pj-cal" },
     el("div", { className: "pj-cal-bar" },

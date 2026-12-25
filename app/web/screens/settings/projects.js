@@ -6,7 +6,7 @@
 import { el } from "../../kit/dom.js";
 import { invoke, go, fail } from "../../app.js";
 import { extraSections } from "../projects/settings-extras.js";
-import { backLink, drawIdle, field } from "../projects/parts.js";
+import { backLink, choose, drawIdle, field } from "../projects/parts.js";
 
 const ask = (action) => invoke("projects", { action });
 let teams = null;
@@ -44,19 +44,15 @@ function body() {
   if (!teams) return [...out, el("div", { className: "pj-loading", ariaBusy: "true" })];
   if (!teams.length) return [...out, el("p", { className: "pj-set-none", text: "No teams yet" })];
   if (teams.length > 1) {
-    out.push(el("label", { className: "pj-set-row" }, el("span", { text: "Team" }),
-      el("select", { ariaLabel: "Team", onchange: (e) => { picked = e.target.value; load(); draw(); } },
-        ...teams.map((t) => el("option", { value: t.id, text: t.name, selected: t.id === picked })))));
+    out.push(row("Team", choose("Team", picked, teams.map((t) => [t.id, t.name]), (id) => { picked = id; load(); draw(); })));
   }
   if (!m) return [...out, el("div", { className: "pj-loading", ariaBusy: "true" })];
   const manage = ["manage", "owner"].includes(m.rung);
-  const name = el("input", { value: m.name, ariaLabel: "Name", maxLength: 100, disabled: !manage,
+  const name = field("Name", { bare: true, value: m.name, maxlength: 100, disabled: !manage,
     onchange: (e) => set(m.id, "name", e.target.value) });
-  const scale = el("select", { ariaLabel: "Estimates", disabled: !manage, onchange: (e) => set(m.id, "estimates", e.target.value) },
-    ...SCALES.map(([v, t]) => el("option", { value: v, text: t, selected: v === m.estimates })));
-  const weeks = el("select", { ariaLabel: "Cycle length", disabled: !manage, onchange: (e) => set(m.id, "cycleWeeks", Number(e.target.value)) },
-    ...[[0, "Off"], [1, "One week"], [2, "Two weeks"], [3, "Three weeks"], [4, "Four weeks"]].map(([v, t]) => el("option", { value: v, text: t, selected: v === m.cycleWeeks })));
-  const start = el("input", { type: "date", value: m.cycleStart ?? "", ariaLabel: "First cycle starts", disabled: !manage,
+  const scale = choose("Estimates", m.estimates, SCALES, (v) => set(m.id, "estimates", v), { disabled: !manage });
+  const weeks = choose("Cycle length", m.cycleWeeks ?? 0, [[0, "Off"], [1, "One week"], [2, "Two weeks"], [3, "Three weeks"], [4, "Four weeks"]], (v) => set(m.id, "cycleWeeks", Number(v)), { disabled: !manage });
+  const start = field("First cycle starts", { type: "date", bare: true, value: m.cycleStart ?? "", disabled: !manage,
     onchange: (e) => e.target.value && set(m.id, "cycleStart", e.target.value) });
   const newLabel = field("New label", { readonly: !manage,
     onkeydown: async (e) => {
@@ -85,7 +81,7 @@ function body() {
       draw();
     }))) : [])),
     section("Statuses", ...m.statuses.map((s) => row(s.name,
-      el("input", { type: "number", min: 0, max: 999, value: s.wip ?? "", placeholder: "No limit", ariaLabel: `Limit for ${s.name}`, className: "pj-wip", disabled: !manage,
+      field(`Limit for ${s.name}`, { type: "number", bare: true, min: 0, max: 999, value: String(s.wip ?? ""), placeholder: "No limit", className: "pj-wip", disabled: !manage,
         onchange: (e) => set(m.id, "wip", e.target.value === "" ? null : Number(e.target.value), { status: s.id }) })))),
     section("Labels", ...m.labels.map((l) => el("c-row", { icon: "label", title: l.name, action: manage ? "Remove" : "", danger: true, confirm: `Remove ${l.name} from every issue?`,
       onaction: () => { m.labels = m.labels.filter((x) => x !== l); draw(); set(m.id, "removeLabel", l.id); } })), newLabel),

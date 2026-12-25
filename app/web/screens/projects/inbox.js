@@ -7,7 +7,7 @@
 
 import { el, icon } from "../../kit/dom.js";
 import { when } from "../../app.js";
-import { act, addLine, seg } from "./parts.js";
+import { act, addLine, choose, seg } from "./parts.js";
 
 let ctx = null; // { ask, picker, moveTo, openIssue, draw, refresh, fail, toast }
 
@@ -153,8 +153,7 @@ export function drawSettings() {
   const kinds = el("section", { className: "pj-box pj-notify-kinds" }, el("h3", { text: "What reaches you" }),
     ...s.kinds.map((k) => el("div", { className: "pj-notify-row", dataset: { kind: k.kind }, title: KIND_WORD[k.kind] ?? k.kind },
       el("span", { className: "name", text: KIND_WORD[k.kind] ?? k.kind }),
-      el("select", { ariaLabel: KIND_WORD[k.kind], onchange: (e) => { const reach = e.target.value; settingsDo({ do: "setReach", kind: k.kind, reach }, () => { k.reach = reach; }); } },
-        ...REACH.map(([v, t]) => el("option", { value: v, text: t, selected: k.reach === v }))))));
+      choose(KIND_WORD[k.kind] ?? k.kind, k.reach, REACH, (reach) => settingsDo({ do: "setReach", kind: k.kind, reach }, () => { k.reach = reach; })))));
   const off = [
     ...s.muted.map((m) => ({ text: `${m.name} · every kind`, on: { do: "mute", scope: m.scope, on: false }, gone: () => { s.muted = s.muted.filter((x) => x !== m); }, word: m.scope.on === "issue" ? "Unmute" : "Turn on" })),
     ...s.off.map((o) => ({ text: `${o.name} · ${(KIND_WORD[o.kind] ?? o.kind).toLowerCase()}`, on: { do: "mute", scope: o.scope, kind: o.kind, on: false }, gone: () => { s.off = s.off.filter((x) => x !== o); }, word: "Turn on" })),

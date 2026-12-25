@@ -14,13 +14,24 @@ export const addLine = (label, onclick) => act(label, onclick, { variant: "quiet
 
 // the way back, as on every other app's pages
 export function backLink(label, onclick) {
-  return el("button", { type: "button", className: "back-link", onclick }, icon("back"), el("span", { text: label }));
+  return el("button", { type: "button", className: "back-link", onclick }, icon("back"), el("span", { text: label })); // app.css's own, on every app's pages
 }
 
 // one of a few ways to look at the same thing
 export function seg(ariaLabel, options, active, onpick) {
   return el("c-tabs", { className: "pj-seg", ariaLabel, tabs: options.map(([key, label]) => ({ key, label })), active, onchange: (e) => onpick(e.detail) });
 }
+
+// one of a list: `options` [[value, label]], or [{ title, options }] for groups.
+// `label` is said, and shown before it with `shown`
+export function choose(label, value, options, onchange, { shown = false, disabled = false, cls = "" } = {}) {
+  const pick = el("c-select", { className: cls, bare: true, size: "small", label, value: String(value ?? ""), disabled,
+    options: options.map(([v, t]) => ({ value: String(v), label: t })), onchange: (e) => onchange?.(e.detail) });
+  return shown ? el("span", { className: "pj-select" }, el("span", { className: "k", ariaHidden: "true", text: label }), pick) : pick;
+}
+
+// a button that is only an icon
+export const only = (ic, label, onclick, cls = "") => el("c-iconbutton", { className: `pj-only ${cls}`.trim(), icon: ic, label, size: "small", onclick });
 
 export const field = (label, props = {}) => el("c-field", { label, ...props });
 

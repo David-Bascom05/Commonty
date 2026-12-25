@@ -325,7 +325,9 @@ links         Git links, page links, attachments (Integrations)
   shown fields; a view is personal until shared with the team.
 - The issue view: title, description, sub-issues, relations, links, the
   thread (comments and activity together), and its properties in a narrow
-  column on the right, as Linear has them (David, 2026-12-20).
+  column on the right, as Linear has them (David, 2026-12-20). `Space` shows
+  the issue under the cursor beside its list, which keeps its place; `J` and
+  `K` go on through the list in it, `Enter` opens the page, `Esc` closes it.
 - Projects: the list of a team's projects with progress, lead and target;
   a project page with its issues, milestones, updates and linked pages.
 - Roadmap: the space's projects on a time line, grouped by team, dragged to
@@ -339,8 +341,9 @@ links         Git links, page links, attachments (Integrations)
 - Keys, Linear's: `C` new issue, `A` assign, `I` assign to me, `S` status,
   `P` priority, `L` labels, `E` estimate, `Shift+D` due date, `Ctrl+B`
   copy branch name, `J`/`K` move, `X` select, `Shift+X` select range,
+  `Shift` with the arrows select and move, `Space` show beside the list,
   `Enter` open, `Esc` back, `G` then `I` inbox, `G` then `M` my issues,
-  `G` then `T` triage, `/` filter, `?` the list of keys. Every one works on
+  `G` then `T` triage, `/` or `F` filter, `?` the list of keys. Every one works on
   a selection of many issues.
 - On Android the same views; a board scrolls sideways one column per swipe,
   and a long press drags a card (app.md, Home's dragging).
