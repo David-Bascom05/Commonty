@@ -289,7 +289,7 @@ export function render(href, outer) {
   const asked = (leave) => { if (!mayLeave(root, leave)) leave(); };
   const host = Object.create(outer, { go: { value: (to) => asked(() => outer.go(to)) }, back: { value: outer.back && (() => asked(() => outer.back())) } });
   root.addEventListener("go", (e) => { e.stopPropagation(); host.go(e.detail); });
-  const views = { home, search, profile, new: newRepo, code, file, commits, commit, branches, activity, settings, actions, releases, packages, images, threads, thread, newIssue, newPull, notifications, keys };
+  const views = { home, search, profile, new: newRepo, code, file, commits, commit, branches, tags, activity, settings, actions, releases, packages, images, threads, thread, newIssue, newPull, notifications, keys };
   // the site brings screens of its own (site/public.js)
   const view = host.screens?.[p.view] ?? views[p.view];
   // the site's front page leads on by itself
@@ -301,6 +301,15 @@ export function render(href, outer) {
   }
   try { view(p, host, root); } catch (e) { problem(e, root); }
   return root;
+}
+
+// a member by name, leading to their page; one whose name is not known here
+// ("member 1a2b3c4d") has none to lead to
+const person = (name) => (/^[a-z0-9-]+$/.test(name ?? "") ? link(to.profile(name), { className: "by-name", text: name }) : el("b", { text: name ?? "" }));
+
+// what a commit says, with each #12 leading to that issue or pull request
+function withNumbers(p, text) {
+  return text.split(/(?<![\w#&/])(#[1-9][0-9]{0,8})(?!\w)/).map((part, i) => (i % 2 ? link(to.issue(p.owner, p.repo, part.slice(1)), { text: part }) : part));
 }
 
 function repoRow(r, showOwner) {
@@ -536,7 +545,7 @@ function repoPage(p, host, root, active, fill) {
       { key: "pulls", label: "Pull requests", href: to.pulls(p.owner, p.repo) },
       { key: "commits", label: "Commits", href: to.commits(p.owner, p.repo, p.ref) },
       { key: "branches", label: "Branches", href: to.branches(p.owner, p.repo) },
-      ...(host.web ? [{ key: "tags", label: "Tags", href: to.tags(p.owner, p.repo) }] : []),
+      { key: "tags", label: "Tags", href: to.tags(p.owner, p.repo) },
       { key: "releases", label: "Releases", href: to.releases(p.owner, p.repo) },
       { key: "packages", label: "Packages", href: to.packages(p.owner, p.repo) },
       { key: "actions", label: "Actions", href: to.actions(p.owner, p.repo) },
@@ -784,7 +793,7 @@ function checkState(p, host, commit, into) {
 }
 
 function tagCount(p, host) {
-  const at = el("span", { className: "count-link tag-count" });
+  const at = link(to.tags(p.owner, p.repo), { className: "count-link tag-count" });
   host.data.tags(p.owner, p.repo).then((t) => at.replaceChildren(icon("label", 15), el("span", { text: plural(t.length, "tag") }))).catch(() => {}); // an extra beside the files: left out if it cannot be read
   return at;
 }
@@ -1113,8 +1122,8 @@ function commit(p, host, root) {
       const dels = d.files.reduce((n, f) => n + (f.deletions ?? 0), 0);
       main.replaceChildren(
         el("div", { className: "card commit-card" },
-          el("h1", { text: c.summary }),
-          body ? el("pre", { className: "body", text: body }) : null,
+          el("h1", {}, withNumbers(p, c.summary ?? "")),
+          body ? el("pre", { className: "body" }, withNumbers(p, body)) : null,
           el("div", { className: "meta" }, avatar(c.author?.name ?? "?", 22), el("b", { text: c.author?.name ?? "" }),
             el("span", { className: "when", text: timeOf(c.author?.time) }),
             el("span", { className: "grow" }),
@@ -1221,6 +1230,22 @@ function branches(p, host, root) {
       form.fillFrom?.();
       draw();
     }).catch((e) => list.replaceChildren(wrong(e)));
+  });
+}
+
+function tags(p, host, root) {
+  repoPage(p, host, root, "tags", (main) => {
+    const list = el("div", { className: "card" }, loading());
+    main.append(el("div", { className: "tools" }, el("h1", { text: "Tags" })), list);
+    host.data.tags(p.owner, p.repo).then((all) => {
+      const at = (t, kind) => `/${enc(p.owner)}/${enc(p.repo)}/archive/${encPath(t)}.${kind}`;
+      list.replaceChildren(...(all.length ? all.map((t) => el("div", { className: "brow tag" },
+        el("span", { className: "bname" }, link(to.tree(p.owner, p.repo, t.name, ""), { className: "mono", text: t.name, title: t.name })),
+        t.commit ? link(to.commit(p.owner, p.repo, t.commit.id), { className: "cmsg", text: t.commit.summary, title: t.commit.summary }) : el("span"),
+        el("span", { className: "when", text: ago(t.commit?.committer?.time) }),
+        el("span", { className: "end" }, !host.web ? null : ["zip", "tar.gz"].map((k) => el("a", { href: at(t.name, k), download: "", rel: "nofollow", text: k })))))
+        : [nothing("No tags yet")]));
+    }).catch((e) => problem(e, root));
   });
 }
 
@@ -1730,7 +1755,7 @@ function threads(p, host, root) {
   const pull = p.kind === "pull";
   repoPage(p, host, root, pull ? "pulls" : "issues", (main) => {
     const [find, input] = findField(pull ? "Find a pull request" : "Find an issue", () => draw(), 260);
-    const canNew = pull ? !host.readOnly && (host.web || p.owner === host.me()) : true;
+    const canNew = pull ? !host.readOnly : true;
     const states = el("nav", { className: "states" });
     const newOne = canNew ? linkBtn(pull ? to.newPull(p.owner, p.repo) : to.newIssue(p.owner, p.repo), pull ? "New pull request" : "New issue", "plus", "primary") : null;
     const tools = el("div", { className: "tools" }, states, el("span", { className: "grow" }), find, newOne);
@@ -1753,7 +1778,7 @@ function threads(p, host, root) {
             link((pull ? to.pull : to.issue)(p.owner, p.repo, t.number), { className: "ttitle", text: t.title }),
             t.draft ? el("c-badge", { text: "Draft", tone: "grey" }) : null,
             ...labelChips(t.labels)),
-          el("span", { className: "by" }, el("span", { text: `#${t.number} opened ${ago(t.created)} by ${t.author}` }),
+          el("span", { className: "by" }, el("span", {}, `#${t.number} opened ${ago(t.created)} by `, person(t.author)),
             pull && t.head ? el("span", { className: "mono", text: `${t.head} → ${t.base}` }) : null)),
         t.comments ? el("span", { className: "ncomments", title: plural(t.comments, "comment") }, icon("reply", 14), el("span", { text: String(t.comments) })) : el("span")))
         : [nothing(q ? "Nothing matches" : p.state === "open" ? (pull ? "No open pull requests" : "No open issues") : (pull ? "No closed pull requests" : "No closed issues"))]));
@@ -1793,8 +1818,23 @@ function newIssue(p, host, root) {
   });
 }
 
+// a pull request to someone else's repository starts in one's own fork of it
+function fromFork(p, host, root) {
+  repoPage(p, host, root, "pulls", (main, repo) => {
+    const forks = el("div", { className: "talk-form" }, loading());
+    main.append(el("div", { className: "tools" }, el("h1", { text: "New pull request" }), el("span", { className: "grow" }), linkBtn(to.pulls(p.owner, p.repo), "Cancel", "")),
+      el("section", { className: "card talk-form" }, forks));
+    host.data.mine().then((all) => {
+      const its = all.filter((r) => r.forkOf?.toLowerCase() === `${p.owner}/${p.repo}`.toLowerCase());
+      forks.replaceChildren(...(its.length
+        ? [el("p", { text: "Open it from your fork:" }), ...its.map((r) => link(to.newPull(r.owner, r.name), { className: "about-line" }, icon("fork", 16), el("span", { text: `${r.owner}/${r.name}` })))]
+        : [el("p", { text: `Fork ${p.owner}/${repo.name}, push a branch to your fork, and open it from there.` }), forkBox(p, host, repo) ?? ""]));
+    }).catch((e) => forks.replaceChildren(wrong(e)));
+  });
+}
+
 function newPull(p, host, root) {
-  if (p.owner !== host.me()) { problem("Not found", root); return; }
+  if (p.owner !== host.me()) { fromFork(p, host, root); return; }
   repoPage(p, host, root, "pulls", (main, repo) => {
     const base = el("c-select", { id: "pull-base", label: "Into" });
     const head = el("c-select", { id: "pull-head", label: "From" });
@@ -1857,7 +1897,7 @@ function thread(p, host, root) {
     main.classList.add("thread-main");
     main.append(el("div", { className: "card" }, loading()));
     const load = () => host.data.issue(p.owner, p.repo, p.number).then((t) => {
-      if ((t.kind === "pull") !== pull) { host.go((t.kind === "pull" ? to.pull : to.issue)(p.owner, p.repo, p.number)); return; }
+      if ((t.kind === "pull") !== pull) { (host.redirect ?? host.go)((t.kind === "pull" ? to.pull : to.issue)(p.owner, p.repo, p.number)); return; }
       draw(t);
     }).catch((e) => problem(e, root));
     const act = async (what, done) => {
@@ -1893,7 +1933,7 @@ function thread(p, host, root) {
         el("c-badge", { text: word, tone }), t.draft ? el("c-badge", { text: "Draft", tone: "grey" }) : null,
         t.locked ? el("c-badge", { text: "Locked", tone: "amber", icon: "lock" }) : null,
         t.verified === false ? unverified() : null,
-        el("span", {}, el("b", { text: t.author }), ` opened this ${ago(t.created)}`),
+        el("span", {}, person(t.author), ` opened this ${ago(t.created)}`),
         pull && t.head ? el("span", { className: "branches" }, "· ",
           t.headRepo
             ? link(to.tree(t.headRepo.split("/")[0], t.headRepo.split("/")[1], t.head, ""), { className: "mono", text: `${t.headRepo}:${t.head}` })
@@ -1912,12 +1952,12 @@ function thread(p, host, root) {
       for (const r of t.reviews ?? []) events.push({ time: r.time, card: review(r) });
       for (const r of t.revisions ?? []) {
         events.push({ time: r.time, card: el("div", { className: "tevent" }, icon("commit", 16),
-          el("span", {}, el("b", { text: r.by }), r.n === 1 ? " opened revision 1 at " : ` pushed revision ${r.n}: `,
+          el("span", {}, person(r.by), r.n === 1 ? " opened revision 1 at " : ` pushed revision ${r.n}: `,
             link(to.commit(...(t.headRepo?.split("/") ?? [p.owner, p.repo]), r.head), { className: "mono id", text: short(r.head) })), el("span", { className: "when", text: ago(r.time) })) });
       }
       if (t.merged) {
         events.push({ time: t.merged.time, card: el("div", { className: "tevent merged" }, icon("merge", 16),
-          el("span", {}, el("b", { text: t.merged.by }), " merged ", link(to.commit(p.owner, p.repo, t.merged.commit), { className: "mono id", text: short(t.merged.commit) }), ` into ${t.base}`),
+          el("span", {}, person(t.merged.by), " merged ", link(to.commit(p.owner, p.repo, t.merged.commit), { className: "mono id", text: short(t.merged.commit) }), ` into ${t.base}`),
           el("span", { className: "when", text: ago(t.merged.time) })) });
       }
       events.sort((a, b) => a.time - b.time);
@@ -1925,7 +1965,7 @@ function thread(p, host, root) {
       function comment(c, first) {
         const card = el("div", { className: `tcomment${first ? " first" : ""}` });
         const mine = first ? t.mine : Boolean(me) && c.author === me;
-        const top = el("div", { className: "chead" }, avatar(c.author, 22), el("b", { text: c.author }),
+        const top = el("div", { className: "chead" }, avatar(c.author, 22), person(c.author),
           el("span", { className: "when", text: `${first ? "opened" : "commented"} ${ago(c.time)}` }),
           c.edited ? el("span", { className: "when", text: "· edited" }) : null,
           c.line?.path && !p.files ? (tabbed ? link(to.pullFiles(p.owner, p.repo, p.number, c.line.path), { className: "mono where", text: `${c.line.path}:${c.line.line} · revision ${c.line.rev}` }) : el("span", { className: "mono where", text: `${c.line.path}:${c.line.line} · revision ${c.line.rev}` })) : null,
@@ -1950,7 +1990,7 @@ function thread(p, host, root) {
       function review(r) {
         const [vw, vt] = VERDICT[r.verdict] ?? VERDICT.comment;
         return el("div", { className: "tcomment review" },
-          el("div", { className: "chead" }, avatar(r.author, 22), el("b", { text: r.author }), el("c-badge", { text: vw, tone: vt }),
+          el("div", { className: "chead" }, avatar(r.author, 22), person(r.author), el("c-badge", { text: vw, tone: vt }),
             el("span", { className: "when", text: `on revision ${r.rev} · ${ago(r.time)}` }),
             r.current ? null : el("c-badge", { text: "Outdated", tone: "grey" }),
             r.dismissed ? el("c-badge", { text: "Dismissed", tone: "grey" }) : null),

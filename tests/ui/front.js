@@ -104,6 +104,21 @@ const TESTS = {
     const p = await page({ userRepos: [], accountActivity: all }, to.profile("bo"));
     must(!box.querySelector(".year-card") && !p.asked("accountActivity").length, "shown on another member's profile");
   },
+  async "a pull request to someone else's repository starts from one's fork"() {
+    const theirs = { owner: "bo", name: "shed", public: true, defaultBranch: "main", commits: 1, branches: 1 };
+    await page({ repo: theirs, mine: [{ owner: "ann", name: "garden" }, { owner: "ann", name: "my-shed", forkOf: "bo/shed" }] }, to.newPull("bo", "shed"));
+    const links = [...box.querySelectorAll("main a")].map((a) => a.getAttribute("href"));
+    must(links.join() === `${to.pulls("bo", "shed")},${to.newPull("ann", "my-shed")}`, links.join());
+    await page({ repo: theirs, mine: [] }, to.newPull("bo", "shed"));
+    must([...box.querySelectorAll("main button")].some((b) => b.textContent === "Fork"), "no fork, and no way to make one");
+  },
+  async "a commit leads to what it names by number, and to nothing else"() {
+    const c = { ...commit, summary: "Dry beds (#2)", message: "Dry beds (#2)\n\nSee #14, a#3, x/#5 and #0 <i>#6b</i>" };
+    await page({ commit: { commit: c, files: [] } }, to.commit("ann", "garden", id));
+    const links = [...box.querySelectorAll(".commit-card h1 a, .commit-card pre a")].map((a) => a.getAttribute("href"));
+    must(links.join() === `${to.issue("ann", "garden", 2)},${to.issue("ann", "garden", 14)}`, links.join());
+    must(box.querySelector(".commit-card pre").textContent === "See #14, a#3, x/#5 and #0 <i>#6b</i>", box.querySelector(".commit-card pre").textContent);
+  },
 };
 
 const lines = [];
