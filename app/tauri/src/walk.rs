@@ -2180,6 +2180,8 @@ fn desktop() -> Vec<Step> {
         s("PagesLinkBack", "window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', altKey: true, cancelable: true }))", "=document.querySelector('.ptitle')?.textContent === 'Welcome'"),
         s("PagesCommentsOpen", "document.querySelector('.pages-screen .pmenu-open').click(); __w.click('.pmenu button', 'Comments')", ".cpanel textarea[aria-label='New comment']"),
         s("PagesCommentAdd", "(() => { document.querySelector(\".cpanel textarea[aria-label='New comment']\").value = 'Looks good'; __w.click('.cpanel .cnew button'); })()", "=document.querySelector('.cthread .ctext')?.textContent === 'Looks good' && document.querySelector('.cthread .cmsg b')?.textContent === 'You'"),
+        // in a window too narrow for both it lies over the page, which keeps its width
+        s("PagesCommentsOver", "0", "=(() => { const c = document.querySelector('.cpanel').getBoundingClientRect(), m = document.querySelector('.pmain').getBoundingClientRect(); return innerWidth > 1100 ? m.right <= c.left + 1 : c.right <= innerWidth + 1 && m.right >= innerWidth - 20; })()"),
         s("PagesCommentsClose", "__w.click('.cpanel .dbx')", "=!document.querySelector('.cpanel')"),
         s("PagesHistory", "document.querySelector('.pages-screen .pmenu-open').click(); __w.click('.pmenu button', 'History')", "=document.querySelectorAll('.pages-pop .hitem').length >= 1"),
         s("PagesHistoryView", "__w.click('.pages-pop .hitem')", "=document.querySelectorAll('.pages-pop .hblock').length >= 1 && !document.querySelector('.pages-pop .c-btn.primary')?.disabled"),
@@ -2337,6 +2339,12 @@ fn phone() -> Vec<Step> {
         s("PhoneSettingsBack", "__w.click('c-header .home')", "=document.querySelector('.settings:not(.open) c-sidenav') && !document.querySelector('c-header').classList.contains('sub')"),
         s("PhoneApps", "__w.click('c-sidenav button', 'Apps')", "=document.querySelector('.settings.open .apps-tab') && document.querySelector('.settings .page-title').textContent === 'Apps' && document.querySelector('.apps-tab c-row[data-app=git] c-toggle').getBoundingClientRect().right <= 390"),
         s("PhoneAppsBack", "__w.click('c-header .home')", "=document.querySelector('.settings:not(.open) c-sidenav')"),
+        // Pages: the list, a page in its place, and back; the comments all of the screen
+        s("PhonePages", "__w.click('c-header .home'); setTimeout(() => { __w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Pages'), 300); }, 300)", "=document.querySelector('.pages-side .pt') && getComputedStyle(document.querySelector('.pmain')).display === 'none' && !document.querySelector('c-header').classList.contains('sub')"),
+        s("PhonePagesOpen", "__w.click('.pages-side .pt .ptname', 'Welcome')", "=document.querySelector('.ptitle')?.textContent === 'Welcome' && getComputedStyle(document.querySelector('.pages-side')).display === 'none' && document.querySelector('.ptitle').getBoundingClientRect().top < innerHeight / 2 && document.querySelector('c-header').classList.contains('sub')"),
+        s("PhonePagesComments", "document.querySelector('.pages-screen .pmenu-open').click(); __w.click('.pmenu button', 'Comments')", "=(() => { const r = document.querySelector('.cpanel textarea')?.closest('.cpanel').getBoundingClientRect(); return r && r.left === 0 && Math.abs(r.right - innerWidth) < 2 && Math.abs(r.bottom - innerHeight) < 2; })()"),
+        s("PhonePagesCommentsClose", "__w.click('.cpanel .dbx')", "=!document.querySelector('.cpanel')"),
+        s("PhonePagesBack", "__w.click('c-header .home')", "=document.querySelector('.pages-side .pt').checkVisibility() && getComputedStyle(document.querySelector('.pmain')).display === 'none' && !document.querySelector('c-header').classList.contains('sub')"),
         s("PhoneLocked", "__w.menu('Lock')", ".locked c-button"),
         s("PhoneUnlocked", "__w.click('.locked c-button button')", ".home-page .apps"),
     ]
@@ -2432,6 +2440,7 @@ const PHONE_SECTIONS: &[(&str, &str)] = &[
     ("PhoneFiles", "files"),
     ("PhoneGit", "git"),
     ("PhoneSettings", "settings"),
+    ("PhonePages", "pages"),
     ("PhoneLocked", "shell"),
 ];
 

@@ -596,7 +596,8 @@ async function historyPopup(page) {
 // the page's comment threads, in a panel beside the page
 async function commentsPanel(page) {
   document.querySelector(".cpanel")?.remove();
-  const panel = el("aside", { className: "cpanel", ariaLabel: "Comments" });
+  const panel = el("aside", { className: "cpanel", ariaLabel: "Comments",
+    onkeydown: (e) => { if (e.key === "Escape") { e.stopPropagation(); panel.remove(); } } });
   const draw = async () => {
     let l;
     try { l = await ask({ do: "comment_list", page }); } catch (e) { fail(e); return; }
@@ -1223,12 +1224,27 @@ function hear(o) {
   return o.spaces ?? [];
 }
 
+// whether these parameters are of a page, or of a search: not the list alone
+function deeper(p) { return Boolean(p?.page || p?.query); }
+// what a narrow window shows: the page, and not the list. One that stood beside
+// the list in a wide window stays when the window gets narrow
+let inPage = false;
+const narrow = matchMedia("(max-width: 720px)");
+narrow.addEventListener("change", () => {
+  if (narrow.matches || here() !== "pages") return;
+  inPage = true;
+  document.querySelector(".pages-screen")?.classList.add("open");
+});
+
 export const pages = {
   frame: "app",
   service: "Pages",
   placeholder: "Search pages",
+  // on a phone the list and a page are a screen each: the page when one is asked for
+  sub: deeper,
   render(p) {
-    const wrap = el("div", { className: "pages-screen" }, el("nav", { className: "side pages-side" }),
+    inPage = deeper(p) || !narrow.matches;
+    const wrap = el("div", { className: `pages-screen${inPage ? " open" : ""}` }, el("nav", { className: "side pages-side" }),
       el("div", { className: "pcol" }, heldLine(), el("div", { className: "pmain" }, el("div", { className: "empty", text: "Loading…" }))));
     view = redrawTable = null;
     composing = late = false;
@@ -1258,6 +1274,7 @@ export const pages = {
       wrap.firstChild.replaceWith(sidebar(page, spaces));
       const main = wrap.querySelector(".pmain");
       if (!page) {
+        wrap.classList.add("none");
         main.replaceChildren(inSpace
           ? el("div", { className: "none-yet" }, icon("file", 40), el("b", { text: `No pages in ${currentSpace().title} yet` }), el("span", { text: "Pages in a shared space are not available yet." }))
           : held ? el("div", { className: "none-yet" }, icon("file", 40), el("b", { text: "Your pages are still to be read from your boxes" }))
@@ -1297,7 +1314,12 @@ export const pages = {
     });
     return wrap;
   },
-  back: stepBack,
+  back() {
+    if (stepBack()) return true;
+    if (!inPage || !narrow.matches) return false;
+    go("pages");
+    return true;
+  },
   leave() {
     closeSlash();
     saveCell();
