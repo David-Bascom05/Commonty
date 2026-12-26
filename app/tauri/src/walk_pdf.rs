@@ -91,7 +91,7 @@ const LOCKED: &str = "255044462d312e370a25bff7a2fe0a312030206f626a0a3c3c202f4578
 // a picture, 300 by 200: a sky, a sun and the sand
 fn beach() -> Result<Vec<u8>, String> {
     let mut b = commonty_pdf::raster::Bitmap::new(300, 200, 1 << 20).map_err(|e| e.to_string())?;
-    for (i, dot) in b.data.chunks_exact_mut(4).enumerate() {
+    for (i, dot) in b.data.as_chunks_mut::<4>().0.iter_mut().enumerate() {
         let (x, y) = ((i % 300) as i32, (i / 300) as i32);
         let sun = (x - 220).pow(2) + (y - 50).pow(2) < 900;
         dot[..3].copy_from_slice(&if sun { [250, 210, 60] } else if y > 140 { [225, 195, 140] } else { [90, 160 + (y / 4) as u8, 230] });
