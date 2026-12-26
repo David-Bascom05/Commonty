@@ -88,7 +88,7 @@ THREADS = {
     # a queue kept whole on this device plays on after a lock (music.md, T19): decoded and sent to the speaker
     "app/music/src/music_cast_serve.rs": (2, "yes: the song to the one speaker cast to, until the cast ends, which every lock and `revoked` do"),
     "core/music/play/src/output.rs": (1, "no: samples, to the sound output"),
-    "core/music/play/src/player.rs": (1, "yes: the queue kept whole, decoded; nothing outside it opens, its keys go when it plays out, is cleared, at `revoked` or a day after the lock"),
+    "core/music/play/src/player.rs": (1, "yes: the queue kept whole, decoded; nothing outside it opens, its keys go when it plays out, is cleared, at `revoked` or a day after the lock. One let go of while a web server owes it an answer ends with that, within a minute: it has no key"),
     # the device's own work, begun by the window
     "app/tauri/src/commands.rs": (5, "no: the unlock's own steps, and a sync, which has no client while locked"),
     "app/tauri/src/lib.rs": (8, "a picture's answer may finish; the loops ask the device each round, and get nothing while locked"),

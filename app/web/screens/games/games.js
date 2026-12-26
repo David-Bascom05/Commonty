@@ -881,15 +881,15 @@ export const guestServer = {
             el("h2", { text: s.name }),
             el("p", { className: "desc" }, s.state ? stateWord(s.state) : "", ` · ${s.owner}'s`),
             copyable(s.address, "Address"),
+            s.state?.state === "stopped" ? stopped(s.owner, s.up) : null,
             el("p", { className: "spec", text: "Needs this device on the server's network." }),
             net,
-            s.state?.state === "stopped" ? stopped(s.owner, s.up) : null,
             el("div", { className: "row" }, ["stopped", "failed"].includes(s.state?.state) ? null : join,
               btn("Leave", async () => {
                 try { guestList = (await guests({ do: "leave", thing: p.thing })).servers; go("games"); } catch (e) { fail(e); }
               })))),
         el("div", { className: "gsection" },
-          el("h3", { text: onNow(s) }),
+          el("h3", { text: s.unheard && ["running", "unknown"].includes(s.state.state) ? "Who is on is not known: its box has not answered" : onNow(s) }),
           el("ul", { className: "plist" }, ...(s.online ?? []).map((n) => el("li", {}, el("span", { text: n })))),
           s.mods?.length ? el("h3", { text: "Install these to play" }) : null,
           el("ul", { className: "plist" }, ...(s.mods ?? []).map((m) => el("li", {}, el("span", { text: m.name }), el("span", { className: "kind", text: m.version ?? "" })))))));
