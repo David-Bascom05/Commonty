@@ -9,7 +9,7 @@
 import { el, icon } from "../../kit/dom.js";
 import "../../kit/codebox.js";
 import "../../kit/pin.js";
-import { popup } from "../../kit/popup.js";
+import { popup, confirmPopup } from "../../kit/popup.js";
 import { invoke, fail, toast, take, go, isOpen } from "../../app.js";
 import { settleEdits } from "./passwords.js";
 import { lockCard } from "../signin/signin.js";
@@ -22,6 +22,20 @@ function section(title, body, ...buttons) {
 
 const rows = (...children) => el("div", { className: "rows" }, ...children);
 const sets = section;
+
+// the Bitwarden apps' server, and Commonty's certificate put into this computer's browsers: said first
+// and done only on a yes. Set up already, there is nothing to ask, and nothing is made anew: a new
+// address would sign the apps out
+export async function setUpApps(then) {
+  const s = await ask({ do: "status" });
+  if (s.setUp) return then(s);
+  const run = async () => then(await ask({ do: "setUp" }));
+  // not on this system: its own words say so, and nothing is done
+  if (!s.supported) return run();
+  confirmPopup({ title: "Set up the Bitwarden apps?", yes: "Set up", danger: false, safe: true, // Enter held down is no yes
+    text: "Commonty will run a small server that only this computer can reach, and add its own certificate to the browsers here, such as Chrome and Firefox, so that they accept it. The certificate is good for this computer's own address and nothing else. You can remove both in Passwords settings.",
+    onyes: () => run().catch((e) => { fail(e); throw e; }) });
+}
 
 // entries that could not be saved before Passwords is turned off: it stays on unless the person says otherwise
 function wouldLose(n, lose) {
@@ -121,7 +135,7 @@ export const passwordsSettings = {
       // the Bitwarden apps are apart from keeping passwords: set up only by those who want them
       if (s.supported && !s.setUp) {
         const setUp = el("c-row", { icon: "laptop", title: "Bitwarden apps", action: "Set up" });
-        setUp.onaction = () => act({ do: "setUp" });
+        setUp.onaction = () => setUpApps(draw).catch(fail);
         list.push(setUp);
       } else if (s.setUp) {
         const n = s.signedIn.length;

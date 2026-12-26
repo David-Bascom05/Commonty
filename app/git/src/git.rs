@@ -84,6 +84,9 @@ pub fn changes(a: &Action) -> bool {
         | Action::Notifications { .. }
         | Action::NotificationsRead { .. }
         | Action::Watch { .. }
+        // a star is a record too
+        | Action::Star { .. }
+        | Action::Stars { .. }
         | Action::Issue { .. }
         | Action::NewIssue { .. }
         | Action::Comment { .. }
@@ -104,6 +107,7 @@ pub fn changes(a: &Action) -> bool {
         | Action::Tags { .. }
         | Action::Tree { .. }
         | Action::Blob { .. }
+        | Action::Archive { .. }
         | Action::Bytes { .. }
         | Action::Commits { .. }
         | Action::Commit { .. }
@@ -182,6 +186,8 @@ pub fn writes(a: &Action) -> bool {
                 | Action::SecretSet { .. }
                 | Action::SecretDelete { .. }
                 | Action::OnFailure { choice: Some(_), .. }
+                | Action::Star { on: Some(_), .. }
+                | Action::Stars { show: Some(_), .. }
         )
 }
 
@@ -201,6 +207,7 @@ fn asks_first(a: &Action) -> Option<(&str, bool)> {
         | Action::DeleteBranch { repo, .. }
         | Action::Delete { repo }
         | Action::NewIssue { repo, .. }
+        | Action::Star { repo, .. }
         | Action::Merge { repo, .. }
         | Action::ReleaseNew { repo, .. }
         | Action::ReleaseSave { repo, .. }
@@ -208,6 +215,76 @@ fn asks_first(a: &Action) -> Option<(&str, bool)> {
         | Action::SetIssue { repo, .. } => (repo, false),
         _ => return None,
     })
+}
+
+// The repositories whose first copy is being fetched
+#[derive(Default)]
+struct Fetching(std::collections::BTreeSet<String>);
+impl OfSitting for Fetching {
+    const APP: &'static str = "git";
+}
+
+// Fetches a repository's first copy behind, once however many ask, and
+// answers from what has come of it; None when it cannot, for the usual way
+fn first_copy(device: &Device, me: &str, repo: &str, action: &Action) -> Option<Result<Value, String>> {
+    let local = local(device, &device.dir.join("git"), me);
+    let sitting = device.this_sitting()?;
+    let going = local.beginning(repo);
+    if sitting.memory(|Fetching(f)| f.insert(repo.to_string())) == Some(true) {
+        let (me, repo) = (me.to_string(), repo.to_string());
+        device.behind("git", move |sitting| {
+            let _going = going;
+            let d = sitting.device();
+            let local = crate::git::local(d, &d.dir.join("git"), &me);
+            let got = d.git_beside(|c| local.run(c, Action::Repo { repo: repo.clone() }));
+            sitting.memory(|Fetching(f)| f.remove(&repo));
+            match got {
+                // the page again, now with what only the whole copy tells
+                Ok(_) => d.tell_page("git"),
+                Err(e) => eprintln!("git: {repo} not fetched: {e}"),
+            }
+        });
+    } else {
+        drop(going);
+    }
+    local.early(action)
+}
+
+// The first copies a fresh look left out, made behind its answer one after
+// another; one opened meanwhile has its own (`first_copy`) and is passed over
+fn copies_behind(device: &Device, me: &str) {
+    // no repository is named so: the one turn there is
+    const TURN: &str = "";
+    let Some(sitting) = device.this_sitting() else { return };
+    if local(device, &device.dir.join("git"), me).uncopied().is_empty() || sitting.memory(|Fetching(f)| f.insert(TURN.into())) != Some(true) {
+        return;
+    }
+    let me = me.to_string();
+    device.behind("git", move |sitting| {
+        let d = sitting.device();
+        let local = local(d, &d.dir.join("git"), &me);
+        let mut copied = false;
+        for repo in local.uncopied() {
+            // a page opened from here on reads what has come of it
+            let _going = local.beginning(&repo);
+            match sitting.memory(|Fetching(f)| f.insert(repo.clone())) {
+                Some(true) => {}
+                Some(false) => continue,
+                // locked
+                None => return,
+            }
+            match d.git_beside(|c| local.run(c, Action::Repo { repo: repo.clone() })) {
+                Ok(_) => copied = true,
+                Err(e) => eprintln!("git: {repo} not fetched: {e}"),
+            }
+            sitting.memory(|Fetching(f)| f.remove(&repo));
+        }
+        sitting.memory(|Fetching(f)| f.remove(TURN));
+        // the list again, now with all that their copies tell
+        if copied {
+            d.tell_page("git");
+        }
+    });
 }
 
 // The repositories being counted for their front pages
@@ -243,6 +320,31 @@ fn count_behind(device: &Device, me: &str, action: &Action, answer: &Result<Valu
     });
 }
 
+// The stars given before the member chose to show or hide their list, each
+// read from the site and written again: one after another, the client let go
+// between them. What the site did not answer for stays for the next fresh look
+fn stars_follow(d: &Device, me: &str) {
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut local = local(d, &d.dir.join("git"), me);
+    let left = match commonty_git::stars::left(&local) {
+        Ok(l) if l.is_empty() => return,
+        Ok(l) => l,
+        Err(e) => return eprintln!("git: which stars do not say yet whether the list shows: {e}"),
+    };
+    if let Ok(users) = d.users() {
+        local = local.with_names(std::sync::Arc::new(NamesLog { users, state: std::sync::OnceLock::new() }));
+    }
+    for (owner, repo) in left {
+        match d.git_behind(|c| commonty_git::stars::go_on(c, &local, &owner, &repo)) {
+            Some(Ok(())) => {}
+            Some(Err(e)) => eprintln!("git: the star of {owner}/{repo} does not say yet whether the list shows: {e}"),
+            // locked meanwhile
+            None => return,
+        }
+    }
+}
+
 /// What git.rs adds to the device (an extension: the device itself is commonty-app-device's)
 pub trait GitExt {
     fn git(&self, action: Action) -> Result<Value, String>;
@@ -274,6 +376,11 @@ impl GitExt for Device {
         self.unlocked_now()?;
         if let Some(answer) = before_client(&local, &action) {
             count_behind(self, &me, &action, &answer);
+            return answer;
+        }
+        // the first time a repository is opened here its copy is fetched
+        // behind the page, which draws from what has come (commonty_git's early)
+        if let Some(answer) = commonty_git::app::front(&action).filter(|r| local.cold(r)).and_then(|r| first_copy(self, &me, r, &action)) {
             return answer;
         }
         if changes(&action) {
@@ -319,9 +426,16 @@ impl GitExt for Device {
             self.git_beside(run)
         };
         count_behind(self, &me, &action, &answer);
+        if matches!(action, Action::Stars { show: Some(_), .. }) && answer.is_ok() {
+            let me = me.clone();
+            self.behind("git", move |sitting| stars_follow(sitting.device(), &me));
+        }
         if let Action::Refresh { repo } = &action {
             self.sync_behind();
             self.git_tidy(&me, repo.clone());
+            if repo.is_none() {
+                copies_behind(self, &me);
+            }
         }
         answer
     }
@@ -357,6 +471,9 @@ impl GitExt for Device {
             });
             if let Err(e) = done {
                 eprintln!("git: not finished at the boxes: {e}");
+            }
+            if repo.is_none() {
+                stars_follow(d, &me);
             }
         });
     }

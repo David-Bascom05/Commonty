@@ -33,6 +33,12 @@ pub enum Git {
         at: Option<String>,
         path: String,
     },
+    Archive {
+        repo: String,
+        #[serde(rename = "ref", default)]
+        at: Option<String>,
+        format: String,
+    },
     Bytes {
         repo: String,
         #[serde(rename = "ref", default)]
@@ -40,6 +46,8 @@ pub enum Git {
         path: String,
         #[serde(default)]
         from: u64,
+        #[serde(default)]
+        shapes: bool,
     },
     Readme {
         repo: String,
@@ -341,6 +349,21 @@ pub enum Git {
         #[serde(default)]
         level: Option<String>,
     },
+    /// a repository's stars; `on` gives or takes back this member's
+    Star {
+        #[serde(default)]
+        owner: Option<String>,
+        repo: String,
+        #[serde(default)]
+        on: Option<bool>,
+    },
+    /// what this member starred, and the settings about stars
+    Stars {
+        #[serde(default)]
+        show: Option<bool>,
+        #[serde(default)]
+        tell: Option<bool>,
+    },
     /// a pull request from this fork into its original
     NewForkPull {
         repo: String,
@@ -480,14 +503,14 @@ pub fn public_ok(path: &str, query: &BTreeMap<String, String>) -> bool {
         }
         ["repos", o, r, "commit", id] => owner_ok(o) && repo_ok(r) && id_ok(id),
         ["repos", o, r, "issues", n, "diff"] => owner_ok(o) && repo_ok(r) && n.len() <= 13 && n.parse::<u64>().is_ok_and(|n| n > 0),
-        ["users", o, "repos"] => owner_ok(o),
+        ["users", o, "repos" | "stars"] => owner_ok(o),
         ["search", "repos" | "code"] => true,
         _ => false,
     };
     shape
         && query.len() <= 8
         && query.iter().all(|(k, v)| {
-            matches!(k.as_str(), "ref" | "path" | "limit" | "after" | "q" | "page" | "owner" | "repo") && v.len() <= 4096
+            matches!(k.as_str(), "ref" | "path" | "limit" | "after" | "q" | "page" | "owner" | "repo" | "sort") && v.len() <= 4096
         })
 }
 
@@ -596,6 +619,7 @@ impl Git {
                 if name.len() > 1024 || notes.len() > 125_000 { Err("the release's name or notes are too long".into()) } else { Ok(()) },
             ),
             Git::ReleaseDelete { repo: r, tag } => repo(r).and(at(&Some(tag.clone()))),
+            Git::Archive { repo: r, at: a, format } => repo(r).and(at(a)).and(if matches!(format.as_str(), "zip" | "tar.gz") { Ok(()) } else { Err("zip or tar.gz".into()) }),
             Git::ReleaseSave { repo: r, tag, name } => repo(r).and(at(&Some(tag.clone()))).and(
                 if !name.is_empty() && name.len() <= 255 && !name.contains(['/', '\\']) && !name.chars().any(char::is_control) { Ok(()) } else { Err("not a release file's name".into()) },
             ),
@@ -644,6 +668,8 @@ impl Git {
                 None | Some("all" | "participating" | "ignore") => Ok(()),
                 _ => Err("watch all, participating or ignore".into()),
             }),
+            Git::Star { owner, repo: r, .. } => owner_opt(owner).and(repo(r)),
+            Git::Stars { .. } => Ok(()),
             Git::NewForkPull { repo: r, title, body, base, head, .. } => repo(r).and(title_ok(title)).and(text_ok(body)).and(at(&Some(base.clone()))).and(at(&Some(head.clone()))),
             Git::Fork { owner, repo: r, name } => (if owner_ok(owner) { Ok(()) } else { Err(format!("{owner} is not a username")) })
                 .and(repo(r))
@@ -753,6 +779,10 @@ mod tests {
         let r: Git = serde_json::from_str(r#"{"do":"releaseSave","repo":"a","tag":"v1","name":"a.tar.gz"}"#).unwrap();
         assert!(r.check().is_ok());
         let bad: Git = serde_json::from_str(r#"{"do":"releaseSave","repo":"a","tag":"v1","name":"../x"}"#).unwrap();
+        assert!(bad.check().is_err());
+        let a: Git = serde_json::from_str(r#"{"do":"archive","repo":"a","ref":null,"format":"tar.gz"}"#).unwrap();
+        assert!(a.check().is_ok());
+        let bad: Git = serde_json::from_str(r#"{"do":"archive","repo":"a","format":"tar --exec=x"}"#).unwrap();
         assert!(bad.check().is_err());
         let d: Git = serde_json::from_str(r#"{"do":"cacheDelete","repo":"a"}"#).unwrap();
         assert!(d.check().is_ok());

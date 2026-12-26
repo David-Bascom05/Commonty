@@ -6,8 +6,10 @@ import { Bad } from "../../app/web/shared/preview/read/bytes.js";
 import { pictureOf } from "../../app/web/shared/preview/read/image.js";
 import { svg } from "../../app/web/shared/preview/read/svg.js";
 import { Sheet, compared, same, shape } from "../../app/web/shared/preview/read/csv.js";
-import { fg, named, words } from "../../app/web/shared/preview/read/fg.js";
+import { fg, named, solid, words } from "../../app/web/shared/preview/read/fg.js";
+import * as avif from "./preview/avif.mjs";
 import { png, rich, svgOf, wrapped } from "./preview/pictures.mjs";
+import { worked } from "./preview/soon.mjs";
 
 function dice(seed) { let s = seed; return () => { s = (s + 0x6d2b79f5) | 0; let t = Math.imul(s ^ (s >>> 15), 1 | s); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 2 ** 32; }; }
 const refused = (f, why, what) => assert.throws(f, (e) => { assert.ok(e instanceof Bad, e.stack); if (why) assert.match(e.message, why); return true; }, what);
@@ -52,9 +54,41 @@ test("a picture that could be read in two ways is refused", () => {
   // a small icon that holds a huge picture says so, and one past every screen is refused
   assert.equal(pictureOf(icon(16, 16, inside)).w, 30000);
   refused(() => pictureOf(wrapped(60000, 60000, Buffer.from("x"))), /too large/);
-  // AVIF hides a second size in its own stream: not shown at all
-  refused(() => pictureOf(bytes(0, 0, 0, 24, chars("ftypavif"), Array(40).fill(0))), /kind of picture/);
   refused(() => pictureOf(Buffer.from("not a picture at all")), /kind of picture/);
+});
+
+// its size is said twice, and what decodes it believes the one in the stream
+test("an AVIF is one still picture of one size, and is written anew", () => {
+  const find = (b, s) => { const at = Buffer.from(b).indexOf(s, 0, "latin1"); assert.ok(at > 0, s); return at; };
+  const but = (b, at, v) => { const c = new Uint8Array(b); c[at] = v; return c; };
+  const all = [avif.plain(), avif.clear(), avif.turned()].map((b) => new Uint8Array(b));
+  for (const b of all) {
+    const p = pictureOf(b);
+    assert.deepEqual([p.type, p.w, p.h], ["image/avif", 48, 32]);
+    // nothing of the file but what was read, and read again it is the same
+    const more = Buffer.concat([b, Buffer.from([0, 0, 0, 12]), Buffer.from("freeSECR")]);
+    assert.deepEqual(pictureOf(more).bytes, p.bytes);
+    assert.deepEqual(pictureOf(p.bytes).bytes, p.bytes);
+  }
+  assert.ok(Buffer.from(pictureOf(all[1]).bytes).includes("alpha") && Buffer.from(pictureOf(all[2]).bytes).includes("irot"));
+  const b = all[0], size = find(b, "ispe") + 8, data = find(b, "mdat") + 4;
+  // the box file says 49, or the stream does: its width is six bits after a few
+  refused(() => pictureOf(but(b, size + 3, 49)), /safely/);
+  let hidden = 0;
+  for (let i = data; i < data + 12; i++) for (let k = 0; k < 8; k++) { try { const p = pictureOf(but(b, i, b[i] ^ (1 << k))); assert.deepEqual([p.w, p.h], [48, 32]); } catch (e) { assert.ok(e instanceof Bad, e.stack); hidden++; } }
+  assert.ok(hidden > 25, `${hidden}`);
+  // the same stream twice, one after the other in one item: two pictures
+  const long = b.length - data, twice = new Uint8Array(Buffer.concat([b, b.subarray(data)])), place = Buffer.from(b).indexOf(Buffer.from([long >> 24, long >> 16, long >> 8, long]), find(b, "iloc"));
+  twice.set([0, 0, (long * 2) >> 8, (long * 2) & 255], place); twice.set([0, 0, (long * 2 + 8) >> 8, (long * 2 + 8) & 255], data - 8);
+  refused(() => pictureOf(twice), /safely/);
+  refused(() => pictureOf(bytes(0, 0, 0, 24, chars("ftypavif"), Array(40).fill(0))), /safely/);
+  refused(() => pictureOf(bytes(0, 0, 0, 24, chars("ftypavis"), Array(40).fill(0))), /kind of picture/);
+  const roll = dice(5);
+  for (let n = 0; n < 6000; n++) {
+    const c = new Uint8Array(all[n % 3]);
+    for (let k = 0; k <= n % 4; k++) c[Math.floor(roll() * (n % 2 ? c.length : 300))] = Math.floor(roll() * 256);
+    try { const p = pictureOf(n % 9 ? c : c.subarray(0, Math.floor(roll() * c.length))); assert.deepEqual([p.w, p.h], [48, 32]); } catch (e) { assert.ok(e instanceof Bad, e.stack); }
+  }
 });
 
 test("an SVG gets the size it says, or its drawing's", () => {
@@ -121,7 +155,7 @@ test("a drawing that repeats itself into billions is refused, however it says so
     "growing entities": Buffer.from('<!DOCTYPE svg [<!ENTITY a "aaaa"><!ENTITY b "&a;&a;">]><svg>&b;</svg>'), "an unknown entity": svgOf("<text>&b;</text>"),
     "an attribute twice": svgOf('<use href="#a" href="#b"/>'), "a picture of an element": svgOf('<filter id="f"><feImage href="#f"/></filter>'), "a page inside": svgOf("<foreignObject/>"),
   };
-  for (const [what, b] of Object.entries(hostile)) { const from = performance.now(); assert.throws(() => svg(b), (e) => e instanceof Bad || assert.fail(`${what}: ${e.stack}`), what); assert.ok(performance.now() - from < 5000, what); }
+  for (const [what, b] of Object.entries(hostile)) { const ms = worked(); assert.throws(() => svg(b), (e) => e instanceof Bad || assert.fail(`${what}: ${e.stack}`), what); assert.ok(ms() < 5000, what); }
   // an animation could put a name there; none is in the new drawing
   assert.ok(!/animate|<set/.test(svg(svgOf('<g id="b"/><use><set attributeName="href" to="#b"/><animate values="#b"/></use>')).slices.join("")));
   // what real drawings do
@@ -154,6 +188,11 @@ test("CSV: quotes, line ends, what parts the cells", () => {
   assert.deepEqual(all(sheet('"never closed,1\n2')), [["never closed,1\n2"]]);
   assert.deepEqual(all(new Sheet(new Uint8Array(Buffer.from("\ufeffä,b\n1,2", "utf16le")), "csv"))[0], ["ä", "b"]);
   refused(() => sheet("\n\n"), /empty/);
+  // lines of notes before a table are none of its rows; one that names the columns is
+  const noted = sheet("# rings, for bores\r\n# units: mm\nsize,d1\n8,8.4\n");
+  assert.deepEqual([noted.notes, all(noted)], [["# rings, for bores", "# units: mm"], [["size", "d1"], ["8", "8.4"]]]);
+  assert.deepEqual(sheet("# one, two, three\na,b\n1,2\n").notes, ["# one, two, three"]);
+  for (const s of ["#,name\n1,a\n", "# id\n5\n", "# all\n# of it", "a,b\n# c,d\n"]) assert.deepEqual(sheet(s).notes, [], s);
   const { number } = shape([{ sheet: sheet("name,price,share\na,$1.50,3%\nb,2,4%\n") }], 3);
   assert.deepEqual(number, [false, true, true]);
 });
@@ -233,9 +272,9 @@ test("CSV: what is called the same is, whatever the tables", () => {
 test("CSV: a table made so that every quick number is the same is still quick", () => {
   // 2^17 rows of 17 cells, each one of two that are alike by their number
   const [p, q] = ALIKE[0], make = (flip) => sheet(`${Array.from({ length: 17 }, (_, c) => `c${c}`).join()}\n${Array.from({ length: 1 << 17 }, (_, r) => Array.from({ length: 17 }, (_, c) => (((r ^ flip) >> c) & 1 ? p : q)).join()).join("\n")}`);
-  const a = make(0), b = make(5), at = performance.now(), { rows, said, differs } = compared(a, b);
+  const a = make(0), b = make(5), ms = worked(), { rows, said, differs } = compared(a, b);
   for (const r of rows) if (r[0] >= 0 && r[1] >= 0) assert.equal(said(r) === "changed", r[0] !== 0 && ((r[0] - 1) ^ 5) !== r[1] - 1);
-  assert.ok(performance.now() - at < 10_000, `${performance.now() - at} ms`);
+  assert.ok(ms() < 10_000, `${ms()} ms`);
   assert.equal(typeof differs(rows[1], 0), "boolean");
 });
 
@@ -245,9 +284,9 @@ test("two lists side by side: pairs hold the same, in order, and a large one is 
     const make = () => Array.from({ length: roll() * 40 }, () => Math.floor(roll() * 6)), a = make(), b = make(), p = same(a, b);
     p.forEach(([x, y], k) => { assert.equal(a[x], b[y]); if (k) assert.ok(x > p[k - 1][0] && y > p[k - 1][1]); });
   }
-  const a = Array.from({ length: 400_000 }, (_, i) => i), b = a.filter((i) => i % 1000).map((i) => (i % 777 ? i : -i - 1)), at = performance.now(), p = same(a, b);
+  const a = Array.from({ length: 400_000 }, (_, i) => i), b = a.filter((i) => i % 1000).map((i) => (i % 777 ? i : -i - 1)), ms = worked(), p = same(a, b);
   assert.equal(p.length, a.filter((i) => i % 1000 && i % 777).length);
-  assert.ok(performance.now() - at < 5000);
+  assert.ok(ms() < 5000);
   // nothing alike, and all alike
   same(a, a.map((i) => -i - 1));
   same(new Array(400_000).fill(1), new Array(399_000).fill(1));
@@ -270,6 +309,12 @@ test(".fg: what kind of file, and its parameters", () => {
   for (const [s, k] of [["assembly\n", "Assembly"], ['shared a = 1\nbase = part("base.fg", ground: true)\n', "Assembly"], ["pcb {\n", "Board"], ["harness(a, b)\n", "Harness"], ["robot = 3\n", "Part"], ["", "Part"]]) assert.equal(read(s).kind, k, s);
   refused(() => read("\n".repeat(60_000)), /too long/);
   refused(() => read("a".repeat(30_000)), /too long/);
+});
+
+test(".fg: which have a solid, by their start", () => {
+  const of = (s) => solid(new Uint8Array(Buffer.from(s)));
+  for (const s of ["", "a = 1\n", "assembly\nb = 2\n", "# drawing\nh = 4", "drawing_w = 3\n", "\u0000\u0001"]) assert.equal(of(s), true, s);
+  for (const s of ["drawing\n", "# an A3\r\n\r\nschematic # x\r\n", "pcb\n", "machining", "symbol_library\n", "urdf\n"]) assert.equal(of(s), false, s);
 });
 
 test(".fg: a file it names is one of the repository's, or none", () => {
