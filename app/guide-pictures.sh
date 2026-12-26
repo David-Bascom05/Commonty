@@ -49,6 +49,9 @@ picture() {
     PhotoTrashSettings) echo apps/photos/backup ;;
     GitCommit) echo apps/git/commit ;;
     GitBranches) echo apps/git/branches ;;
+    GitPartDrawn) echo apps/git/part ;;
+    GitPartOverlay) echo apps/git/part-changed ;;
+    GitBoardDrawn) echo apps/git/board ;;
     GitSearchCode) echo apps/git/search ;;
     GitIssueLabel) echo apps/git/issue ;;
     ProjectsTeam) echo apps/projects/list ;;
