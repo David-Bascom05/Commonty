@@ -46,15 +46,26 @@ device key, and the device key is not derived from it.
 
 The unlocked app signs a record (`kept::Rec::NetKey`):
 
-- the account, the device key, the network key or none, and a number;
+- the account, the device key, the network key or none, a number, and an end;
 - signed by the device key, over a domain of its own;
 - signed by the network key too, so that nobody can claim a key they do not
   hold.
 
-A node takes it by the rules invite lists already follow: both signatures
-strict, no weak key, the highest number wins and is kept as a mark on disk. A
-key that is any account's device key, any box's key, or another device's
-network key is refused.
+**It ends after 30 days.** Every unlock signs a new one with a new end, so a
+device in use never meets it. A laptop not unlocked for 30 days is off the
+network, on every box and device, without anybody doing anything.
+
+**An old one never beats a newer one.** The number is the time it was signed,
+in seconds, and always above the device's last. A node takes only a higher
+number than any it took for that device, keeps that mark on disk, and keeps it
+after the record itself has ended. It refuses one numbered more than a day
+ahead of its clock, or ending more than 30 days after its number. A node that
+lost its marks can be told an old record at most until that one's own end,
+and only while no box or device tells it the newer.
+
+A node takes a record only with both signatures strict and no weak key. A key
+that is any account's device key, any box's key, or another device's network
+key is refused.
 
 **It counts only while the device is in its account's newest chain**, at the
 root the users log holds, and the account is live there. Nothing else is asked
@@ -118,18 +129,41 @@ since no program has the key.
 A computer that is on both an organisation's network and a person's does not
 join them: a node sends and is heard on each of its networks apart, as now.
 
-## Two carriers for one node
+## The change-over
 
-On those two kinds of network a device's node has two carriers: its network
-key and its device key. A packet is taken from either and from no third. It is
-sent to the network key where the far side knows it, else to the device key.
+An older box or device knows only device keys, and the service does not have
+the device's. So the service does not start until everyone it must talk to
+knows the new record. Until then **the app carries everything with the device
+key, exactly as today**, to old and new alike: the network ends at a lock, and
+nothing else is different. There is never a time when a device's node has two
+carriers, or when a sender has to choose.
 
-This is for the change-over. A box or device of an earlier release does not
-know the record and keeps the device key, which answers while the app is
-unlocked, as today. Nothing stops working; what is new works once both ends
-have the release. The rule and its proof (`rules::admit`,
-`proofs/model/Network/Admission.lean`) change from one carrier to a set of
-two.
+- **Who must know it**: the account's own devices, and each box that carries
+  one of the person's nodes or a game server they join. Nobody else speaks to
+  the device on these networks.
+- **How a device says so**: the new app signs its record at its first unlock,
+  with no network key in it. A device with a record knows the record.
+- **How a box says so**: it answers on `commonty/net-records/1`. An older box
+  does not have that protocol, and the dial fails.
+- **The change**: once all of them do, the app makes its network key, signs it
+  into its record, waits until its boxes answer that they hold that number,
+  starts the service, and stops carrying those networks itself. A sender goes
+  by the record it holds: with a network key in it, that key; without, the
+  device key. One that has not heard yet sends to the device key for some
+  seconds more. Those packets are lost and sent again, so a connection pauses
+  once and does not end.
+- **Back**: the app looks again at every sync. When one of them no longer knows
+  the record (a box went back to the release before, a device was added with an
+  older app), the app stops the service, signs a record without a network key
+  and carries everything itself again. While Commonty is locked it cannot do
+  that, and the device does not reach that one box or device until the next
+  unlock.
+- **What is waited for is said**: the switch in Devices reads "Starts when Old
+  phone has updated". A device that never will is removed there.
+
+With four boxes and a few devices this lasts the days they take to update. The
+rule that a node has one carrier, and its proof, stay as they are. The
+organisations' networks stay with the device key for good.
 
 ## Where the key lies
 
@@ -173,7 +207,7 @@ or not, so nothing changes hands at a lock.
 - **The app talks to it over a local socket** that takes the same user only
   (checked by the kernel's word on the peer). It can ask: the state; a forward
   added or ended; a connection to a name and port, which the app's own SSH
-  uses; end. It cannot ask for the key.
+  uses and which ends with the app's side of it, so at a lock; end. It cannot ask for the key.
 - Linux: from login to logout. Making the interface still asks once, through
   polkit. Android: a foreground service with the system's own notice, and
   "always-on" if the person sets that in Android. Windows and Mac: the
@@ -198,13 +232,20 @@ network on while locked"**, on.
 - **The Lock menu item** says what stays: "Lock. Your private network stays
   on." With the switch off, or no network, it is "Lock".
 - **The lock screen** says "Private network on" with "Turn off". Turning it
-  off needs no PIN: it only takes away. It is off until the next unlock.
+  off needs no PIN: it only takes away. The service stops and the key is
+  deleted at once, but **the other side is told only at the next unlock**: the
+  record without a key needs the device key, which is locked. Until then, or
+  until the record's 30 days end, a copy of the key that somebody already took
+  still works. Removing the device ends that within minutes.
+- **SSH.** Sessions the app opened itself (its terminal, and programs that log
+  in through it) end at a lock: they are logged in with Commonty's SSH key.
+  A program with a key of its own, over a forward or the interface, goes on.
 - **Sign out.** I found no such action for the account in the app today, only
   Lock and removing a device. If one is made it ends the network: it signs a
   higher number with no key, deletes the key, and stops the service, and its
   words say so. A device is removed from another one, never from itself; once
   it hears that it was, it deletes the key too.
-- **Turned off**: the service stops and the key is deleted at once, and the
+- **The switch turned off**, which is done unlocked: the service stops and the key is deleted at once, and the
   app signs a higher number with no key.
 
 ### Forwards while locked
@@ -213,9 +254,21 @@ A forward on 127.0.0.1 stays, as the network does. The Devices page names
 each: "127.0.0.1:53211 to dev.ann.internal, port 22", with "Stays open while
 locked" and a way to end it.
 
-Any program on that computer can use a forward, and so can another person
-logged in to it, since 127.0.0.1 belongs to the whole computer. That is so
-today while Commonty is unlocked; now it is so while it is locked.
+### Other people on the same computer
+
+Whoever else is logged in to that computer, and every program of theirs,
+reaches the network too, whether it is locked or not:
+
+- **joined through the system: the whole network**, every name and every open
+  port on it, not only the forwards. An interface belongs to the whole
+  computer, not to one person's login.
+- in the app only: the forwards, since 127.0.0.1 belongs to the whole computer
+  too.
+
+That is so today while Commonty is unlocked. Now it is so while it is locked,
+until the person logs out of the computer. The switch in Devices says it when
+the network is joined through the system: "Everyone who uses this computer
+reaches your network."
 
 ## Removing a device ends it within minutes
 
@@ -247,7 +300,10 @@ chain, so it does not wait.
 | the network key used at the storage, users and control Workers, or Git | they know device keys | a signed request to each, refused |
 | a removed device's key, while its sign-in still waits its day | its device is not in the chain | refused when it dials, and an open connection with a running transfer ends |
 | the laptop off while it is removed, then back | the others hold the newer chain | the same, with the laptop stopped first |
-| an old record said again, after the switch was turned off or the key replaced | the mark on disk | refused, also after a restart |
+| an old record said again, after the switch was turned off or the key replaced | the mark on disk | refused, also after a restart, and after the newer one has ended |
+| a laptop kept locked for good, never reported | the record's end | off every node after 30 days, open connections too |
+| a record that would last for ever | number and end checked against the clock | one from the future, and one with a longer life, refused |
+| an older box or device during the change-over | the app carries with the device key | a network of old and new nodes: all reach each other before, during and after, and again when one box goes back |
 | a record signed by another device, another account, or without the network key's own word | both signatures | each refused, nothing changed |
 | a network key claimed that is a device's, a box's or another device's | refused | each |
 | the key on an organisation's network while locked | the rule gives it no node there | a peer refuses its packets, with the laptop's software changed to send them |
@@ -266,8 +322,8 @@ whatever we do here.
 
 1. A box release: the record, the records' protocol, the relay's check, the
    two refusals in `link.rs`. Harmless alone.
-2. The app, Linux and Android first. It makes a network key only once one of
-   the person's boxes says it knows the record.
+2. The app, Linux and Android first. It says with its first record that it
+   knows it, and changes over by itself (The change-over).
 3. Windows and Mac, with their network driver.
 
 No Worker release that I found.
