@@ -7,7 +7,6 @@
 import { el, icon } from "../../kit/dom.js";
 import { popup } from "../../kit/popup.js";
 import { to as gitTo } from "../git/git.js";
-import { picker } from "../../kit/picker.js";
 import { act, addLine, field } from "./parts.js";
 import { PROJECT_ICONS } from "./symbols.js";
 
@@ -117,7 +116,7 @@ function webPage(project, was = {}) {
   const url = field("Address", { type: "url", value: was.url ?? "", placeholder: "https://", autofocus: true }), title = field("Title", { value: was.title ?? "" });
   // its symbol, beside its title; one this app has not stays as it is
   let sign = PROJECT_ICONS.includes(was.icon) ? was.icon : "globe";
-  const mark = el("c-iconbutton", { className: "pj-link-icon", icon: sign, label: "Symbol", variant: "edge", onclick: () => picker(mark, { label: "Symbol", value: sign, items: PROJECT_ICONS.map((n) => ({ value: n, label: n[0].toUpperCase() + n.slice(1), icon: n })), onpick: (n) => { sign = n; mark.icon = n; } }) });
+  const mark = el("c-iconbutton", { className: "pj-link-icon", icon: sign, label: "Symbol", variant: "edge", onclick: () => import("../../kit/picker.js").then(({ picker }) => picker(mark, { label: "Symbol", value: sign, items: PROJECT_ICONS.map((n) => ({ value: n, label: n[0].toUpperCase() + n.slice(1), icon: n })), onpick: (n) => { sign = n; mark.icon = n; } }), ctx.fail) });
   const save = async () => {
     const at = url.value.trim();
     if (!at) { url.focus(); return; }

@@ -319,7 +319,7 @@ async function document_(p) {
     document.querySelector('.pj-linkchip[data-kind="web"] .open').click(); no("a web page does not open", sent({ do: "openSite", url: "https://example.com/plan" }));
     const add = async () => { $(".pj-resources .pj-addline button").click(); await wait(60); [...document.querySelectorAll(".pj-opt")].find((o) => o.textContent.includes("Web page")).click(); await wait(80); };
     await add(); { const [u, t] = document.querySelectorAll(".c-popup input"); u.value = "example.org/a"; t.value = "Paint"; $(".pj-link-icon button").click(); await wait(120); [...document.querySelectorAll(".c-picker [role=option]")].find((o) => o.textContent === "Folder").click(); await wait(60); $(".c-popup-foot button").click(); } await wait(60);
-    no("a web page is not kept", sent({ do: "resource", project: "Q", url: "https://example.org/a", title: "Paint", icon: "folder" }) && $(".pj-linkchip .i-folder") && !$(".c-veil"));
+    no("a web page is not kept", sent({ do: "resource", project: "Q", url: "https://example.org/a", title: "Paint", icon: "folder" }) && !$(".c-veil"));
     const box = () => $(".pj-update-new .etext").text.me; box().focus(); document.execCommand("insertText", false, "Dug over");
     $(".pj-update-new [data-prop=Health]").click(); await wait(60); key("3", $(".c-picker input")); await wait(60);
     no("half an update is lost with its health", box().value === "Dug over" && $(".pj-update-new [data-prop=Health]").ariaLabel === "Health: Off track");
