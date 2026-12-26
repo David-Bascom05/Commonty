@@ -147,6 +147,7 @@ crate::games_worlds: pub const TAKE_MOST: u64
 crate::games_worlds: pub fn index_path(id: &str) -> String
 crate::games_worlds: pub fn repack<R: std::io::Read + std::io::Seek, W: Write + std::io::Seek>(kind: Uploads, world: &str, picked: R, out: W) -> Result<W, String>
 crate::games_worlds: pub fn to_take(backups: &Value, index: &Index) -> Option<(u64, u64, u64)>
+crate::games_worlds: pub fn too_large(backups: &Value) -> Option<u64>
 crate::games_worlds: pub fn world_path(id: &str) -> String
 crate::guests: impl GuestsExt for Device
 crate::guests: pub trait GuestsExt

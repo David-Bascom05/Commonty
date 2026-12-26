@@ -280,7 +280,7 @@ impl Source for Stand {
                     Ok(shown(s))
                 }
                 Some("settings") => Ok(shown(s)),
-                Some("backups") => Ok(json!({ "backups": [{ "save": 3, "at": 1_797_000_000, "bytes": 14, "files": 1 }] })),
+                Some("backups") => Ok(json!({ "backups": [{ "save": 3, "at": 1_797_000_000, "bytes": if node == "county.david" { 3_200_000_000u64 } else { 14 }, "files": 1 }] })),
                 Some("backup-get") => Ok(json!({ "save": v["save"], "offset": 0, "total": 14, "end": true, "bytes_b64": "UEsFBndhbGsgd29ybGQ=" })),
                 Some("rebuild") if s.old => {
                     s.old = false;
