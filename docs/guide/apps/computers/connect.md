@@ -13,7 +13,7 @@ To have it in the app instead, on macOS and Linux, click **Computers settings** 
 
 ## From your terminal
 
-On macOS and Linux, turn the command on as for [Files](../files/command-line.md), switching on **Computers** under **Services**. Then:
+On macOS and Linux, turn the command on as for [Files](../files/command-line.md), switching on **Computers** in **Settings**, under **Services**. Then:
 
 ```
 commonty computer list
