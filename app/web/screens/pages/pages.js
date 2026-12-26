@@ -6,6 +6,7 @@
 // animation frame. Nothing here holds a key or a document: the app does
 "use strict";
 
+import "../../kit/tree.js";
 import { el, icon } from "../../kit/dom.js";
 import { confirmPopup, popup } from "../../kit/popup.js";
 import { ready as photosReady, screenUrl, tileUrl } from "../photos/photos.js";
@@ -308,7 +309,7 @@ async function databaseView(page, wrap) {
   // the person may be on another page by now
   if (wrap.isConnected) redrawTable = () => { if (holder.isConnected) draw(); };
   const title = el("h1", { className: "ptitle", contentEditable: "plaintext-only", role: "textbox", ariaLabel: "Title", dataset: { placeholder: "Untitled" }, textContent: d.title,
-    oninput: () => { send({ do: "set_title", page, title: plain(title) }); const n = tree.find((x) => x.id === page); if (n) { n.title = plain(title); document.querySelector(".pt.on .label").textContent = n.title || "Untitled"; } } });
+    oninput: () => { send({ do: "set_title", page, title: plain(title) }); const n = tree.find((x) => x.id === page); if (n) { n.title = plain(title); inSide(page, { name: n.title || "Untitled" }); } } });
   return el("article", { className: "pbody pwide" }, iconPicker(page, d.icon ?? ""), title, holder);
 }
 
@@ -458,29 +459,19 @@ function childrenOf(parent, section) {
   return tree.filter((n) => (n.parent ?? null) === parent && (parent !== null || n.section === section));
 }
 
-function sideRow(n, depth, page, redraw) {
-  const kids = childrenOf(n.id, n.section);
-  const isOpen = open.has(n.id);
-  const row = el("div", { className: `pt${n.id === page ? " on" : ""}`, role: "treeitem", draggable: n.section !== "shared",
-    ondragstart: (e) => { e.dataTransfer.setData("text/x-commonty-page", n.id); e.dataTransfer.effectAllowed = "move"; },
-    ondragover: (e) => { if (e.dataTransfer.types.includes("text/x-commonty-page")) { e.preventDefault(); row.classList.add("over"); } },
-    ondragleave: () => row.classList.remove("over"),
-    ondrop: async (e) => {
-      row.classList.remove("over");
-      const id = e.dataTransfer.getData("text/x-commonty-page");
-      if (!id || id === n.id) return;
-      e.preventDefault();
-      try { await ask({ do: "move_page", page: id, parent: n.id }); open.add(n.id); go("pages", { page }); } catch (err) { fail(err); }
-    }, ariaLevel: String(depth + 1),
-    ariaExpanded: kids.length ? String(isOpen) : undefined, ariaCurrent: n.id === page ? "page" : undefined },
-  el("button", { type: "button", className: "twist", ariaLabel: isOpen ? "Collapse" : "Expand", hidden: !kids.length,
-    onclick: () => { isOpen ? open.delete(n.id) : open.add(n.id); redraw(); } }, icon("back", 14)),
-  el("button", { type: "button", className: "ptname", style: `--depth:${depth}`, onclick: () => go("pages", { page: n.id }) },
-    n.icon ? el("span", { className: "emoji", text: n.icon, ariaHidden: "true" }) : icon(n.kind === "database" ? "all" : "file", 16), el("span", { className: "label", text: n.title || "Untitled", title: n.title || "Untitled" })),
-  el("button", { type: "button", className: "ptadd", ariaLabel: `Add a page inside ${n.title || "Untitled"}`,
-    onclick: () => newPage(n.id, n.section) }, icon("plus", 14)));
-  return [row, ...(isOpen ? kids.flatMap((k) => sideRow(k, depth + 1, page, redraw)) : [])];
+// a section's pages, each with those inside it
+function sideTree(section, title, page) {
+  const entry = (n) => ({ name: n.title || "Untitled", path: n.id, mark: n.icon, icon: n.kind === "database" ? "all" : "file", fixed: n.section === "shared", kids: childrenOf(n.id, n.section).map(entry) });
+  return el("c-tree", { label: title, items: childrenOf(null, section).map(entry), open, current: page, drag: "text/x-commonty-page",
+    pick: (e) => go("pages", { page: e.path }),
+    acts: (e) => el("button", { type: "button", className: "ptadd", ariaLabel: `Add a page inside ${e.name}`, onclick: () => newPage(e.path, section) }, icon("plus", 14)),
+    move: async (id, into) => {
+      try { await ask({ do: "move_page", page: id, parent: into.path }); open.add(into.path); go("pages", { page }); } catch (err) { fail(err); }
+    } });
 }
+
+// the open page's row, as its name or icon is changed
+const inSide = (page, now) => { for (const t of document.querySelectorAll(".pages-side c-tree")) t.change(page, now); };
 
 async function newPage(parent, section, kind = "page") {
   try {
@@ -513,12 +504,11 @@ function sidebar(page, spaces) {
               try { await ask({ do: "move_page", page: id }); go("pages", { page }); } catch (err) { fail(err); }
             } }, el("span", { text: title }),
             key === "shared" || inSpace ? null : el("span", { className: "pgacts" },
-              el("button", { type: "button", className: "ptadd shown", ariaLabel: `New database in ${title}`, title: "New database",
+              el("button", { type: "button", className: "ptadd", ariaLabel: `New database in ${title}`, title: "New database",
                 onclick: () => newPage(null, section, "database") }, icon("all", 14)),
-              el("button", { type: "button", className: "ptadd shown", ariaLabel: `New page in ${title}`, title: "New page",
+              el("button", { type: "button", className: "ptadd", ariaLabel: `New page in ${title}`, title: "New page",
                 onclick: () => newPage(null, section) }, icon("plus", 14)))),
-          el("div", { role: "tree", ariaLabel: title },
-            ...(top.length ? top.flatMap((n) => sideRow(n, 0, page, draw)) : [el("span", { className: "none", text: inSpace ? "Pages in a shared space are not available yet" : held ? "Not read yet" : "No pages yet" })])),
+          top.length ? sideTree(section, title, page) : el("span", { className: "none", text: inSpace ? "Pages in a shared space are not available yet" : held ? "Not read yet" : "No pages yet" }),
           deleted[section] ? el("button", { type: "button", className: "plain-btn", onclick: () => deletedPages(section) }, icon("trash", 14), "Deleted") : null));
       }
     }
@@ -558,8 +548,7 @@ function iconPicker(page, current) {
     if (n) n.icon = v;
     if (mirrors.has(page)) mirrors.get(page).icon = v;
     send({ do: "set_icon", icon: v });
-    const row = document.querySelector(".pt.on .ptname");
-    if (row) row.firstChild.replaceWith(v ? el("span", { className: "emoji", text: v, ariaHidden: "true" }) : icon(n?.kind === "database" ? "all" : "file", 16));
+    inSide(page, { mark: v });
   } });
 }
 
@@ -1161,7 +1150,7 @@ function pageView(page, data) {
   const title = el("h1", { className: "ptitle", contentEditable: "plaintext-only", role: "textbox", ariaLabel: "Title",
     dataset: { placeholder: "Untitled" }, textContent: mirror.title,
     oninput: () => { mirror.title = plain(title); send({ do: "set_title", page, title: mirror.title });
-      const n = tree.find((x) => x.id === page); if (n) { n.title = mirror.title; document.querySelector(".pt.on .label").textContent = mirror.title || "Untitled"; } },
+      const n = tree.find((x) => x.id === page); if (n) { n.title = mirror.title; inSide(page, { name: n.title || "Untitled" }); } },
     onkeydown: (e) => { if (e.key === "Enter") { e.preventDefault(); body.querySelector(".txt")?.focus(); } } });
   const body = el("div", { className: "blocks", ariaLabel: "Page" });
   const focusAt = (id, where) => {
