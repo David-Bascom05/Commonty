@@ -1200,14 +1200,24 @@ in
         cp ${../app/web/screens/photos/facts.js} screens/facts.js
         cp ${../app/web/screens/photos/facts.test.mjs} screens/facts.test.mjs
         cp ${../app/web/screens/photos/steps.test.mjs} screens/steps.test.mjs
+        cp ${../app/web/screens/passwords/draft.js} screens/draft.js
+        cp ${../app/web/screens/passwords/draft.test.mjs} screens/draft.test.mjs
+        cp ${../app/web/screens/passwords/codes.js} screens/codes.js
+        cp ${../app/web/screens/passwords/codes.test.mjs} screens/codes.test.mjs
         cp ${../app/web/shared/photo/look.js} screens/look.js
         cp ${../app/web/shared/photo/look.test.mjs} screens/look.test.mjs
         cp ${../app/web/screens/photos/frame.js} screens/frame.js
         cp ${../app/web/screens/photos/pixels.js} screens/pixels.js
         cp ${../app/web/screens/photos/frame.test.mjs} screens/frame.test.mjs
         cp ${../app/web/screens/photos/edit.test.mjs} screens/edit.test.mjs
+        cp ${../app/web/kit/strength.js} screens/strength.js
+        cp ${../app/web/kit/strength.test.mjs} screens/strength.test.mjs
+        cp ${../app/web/screens/passwords/views.js} screens/views.js
+        cp ${../app/web/screens/passwords/views.test.mjs} screens/views.test.mjs
+        cp ${../app/web/kit/kit.css} screens/kit.css
+        cp ${../app/web/kit/sidenav.test.mjs} screens/sidenav.test.mjs
         HOME=$TMPDIR node --test screens/frame.test.mjs screens/edit.test.mjs
-        HOME=$TMPDIR node --test screens/monty-w9.test.mjs screens/about-text.test.mjs screens/added.test.mjs screens/box-meta.test.mjs screens/pages/edits.test.mjs screens/pages/fields.test.mjs screens/pages/filter.test.mjs screens/pages/history.test.mjs screens/pages/cell.test.mjs screens/pages/files.test.mjs screens/pages/links.test.mjs screens/search.test.mjs screens/within.test.mjs screens/look.test.mjs screens/steps.test.mjs screens/facts.test.mjs
+        HOME=$TMPDIR node --test screens/monty-w9.test.mjs screens/about-text.test.mjs screens/added.test.mjs screens/box-meta.test.mjs screens/pages/edits.test.mjs screens/pages/fields.test.mjs screens/pages/filter.test.mjs screens/pages/history.test.mjs screens/pages/cell.test.mjs screens/pages/files.test.mjs screens/pages/links.test.mjs screens/search.test.mjs screens/within.test.mjs screens/look.test.mjs screens/steps.test.mjs screens/facts.test.mjs screens/strength.test.mjs screens/sidenav.test.mjs screens/views.test.mjs screens/draft.test.mjs screens/codes.test.mjs
         touch $out
       '';
   # the apps' pages in a real Chromium, filled, empty, refused and not answered
