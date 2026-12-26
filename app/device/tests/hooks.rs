@@ -50,6 +50,9 @@ impl Service for Ear {
     fn take_staged(&self, _: &Device) {
         heard("take_staged");
     }
+    fn closing(&self, _: &Device) {
+        heard("closing");
+    }
     fn revoked(&self) {
         heard("revoked");
     }
@@ -178,6 +181,7 @@ fn every_call_reaches_a_registered_service() {
     assert_eq!(hooks::update_ready(), None);
     assert_eq!(hooks::running(&device)["ear"], serde_json::json!([7]));
     assert_eq!(hooks::stop_running(&device, "ear", &[]), Ok(()));
+    hooks::closing(&device);
     hooks::revoked(&device);
     device.lock(Why::Asked);
 

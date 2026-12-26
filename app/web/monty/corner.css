@@ -7,13 +7,17 @@
 
 /* the ends of pages and lists: room to scroll the last row clear of him. A
    page that scrolls with the window gets it under its own padding, a box that
-   scrolls by itself after its last row. That is never what the scroll holds on
-   to: rows added above it would carry the view past all of them */
+   scrolls by itself after its last row */
 :is(.home-page, .files-page, .games-page, .cp-page, .computers-page, .git-page, .mv-main, .compose-form, .ph-info, .results, .flow, .licences),
 :is(c-settings, .settings) > .page, .pages-screen :is(.psearch, .phist),
 .ph-page:not(.ph-timeline, .ph-hidden-ask) .ph-main:not(.ph-main-map) { border-bottom: var(--corner-h) solid transparent; }
-:is(.items, .fs-body, .reader-in, .ph-scroll, .ph-edit-panel, .pw-view, .pw-set, .pj-main, .pages-screen .cpanel, .doc-list, .doc-main, .pdfv-sheet)::after,
-.viewer .page::after { content: ""; display: block; flex: none; height: var(--corner-h); overflow-anchor: none; }
+:is(.items, .pdfv-sheet, .fs-body, .reader-in, .ph-scroll, .ph-edit-panel, .pw-view, .pw-set, .pj-main:not(:has(> .pj-listwrap)), .pj-main:has(> .pj-listwrap > .pj-board:not(.away)), .pages-screen .cpanel, .doc-list, .doc-main)::after,
+.viewer .page::after { content: ""; display: block; flex: none; height: var(--corner-h);
+  /* the view is held by what is in the list, never by the room under it: more rows would come in over the reader */
+  overflow-anchor: none; }
+/* a list in Projects is as high as its box already: the room is inside that,
+   or the box would always scroll. A board goes on to the window's end */
+.pj-listwrap:not(:has(> .pj-board:not(.away))) { box-sizing: border-box; border-bottom: var(--corner-h) solid transparent; }
 
 /* Import, and Backup and Trash fill the window: too low for their cards, they
    scroll above him */
@@ -40,6 +44,7 @@
 /* its controls stand in the middle, so go half the way */
 .mu-bar :is(.mu-ctls, .mu-prog) { --corner-x: calc(var(--corner) / 2); }
 .ph-left .ph-controls { padding-right: calc(16px + var(--corner-w)); }
+.ph-page .ph-shared-mid .ph-controls { padding-right: calc(16px + var(--corner-w)); }
 /* (the window's own bar is the video's lower edge) */
 .ph-left .ph-stage:has(> .ph-video[controls]) { padding-bottom: var(--corner-h); }
 .ph-map-credit { right: calc(8px + var(--corner-w)); }

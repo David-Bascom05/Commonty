@@ -32,9 +32,9 @@ function maplibre() {
       if (path.startsWith("tiles/")) return { data: (await get(`${tileBase()}t/${path.slice(6)}`)) ?? empty() };
       // the world built into the app, while the fleet has no planet
       if (path.startsWith("world/")) {
-        phase("tile asked");
+        if (made) phase("tile asked");
         const data = (await get(`${tileBase()}w/${path.slice(6)}`)) ?? empty();
-        phase("tile here");
+        if (made) phase("tile here");
         return { data };
       }
       // glyphs: Latin, Greek and Cyrillic ship with the app; every other script from the fleet's glyph pack
@@ -78,8 +78,26 @@ function load() {
 export function readyMap() {
   if (parts || made) return;
   styles(false);
-  load().catch(() => {}); // opening the map asks again, and says why it cannot
+  load().then(warm).catch(() => {}); // opening the map asks again, and says why it cannot
   status().then((st) => { planet = Boolean(st.planet); }, () => {}); // asked again when the map opens
+}
+
+// The first look of all at the graphics card holds the page up for longer than
+// any after it: the driver starts, and what draws the land is built. Done
+// now, on a map of a few pixels nobody sees, in two parts with room between
+// for the person; the map itself then only has to draw.
+let warmed = false;
+async function warm([m, s]) {
+  if (warmed || made) return;
+  warmed = true;
+  document.createElement("canvas").getContext("webgl2")?.getExtension("WEBGL_lose_context")?.loseContext();
+  await new Promise((done) => setTimeout(done, 50));
+  if (made) return;
+  const box = el("div", { className: "ph-map-away", ariaHidden: "true" });
+  box.style.width = box.style.height = "64px";
+  document.body.append(box);
+  const map = new m.Map({ container: box, style: land(s), center: [0, 20], zoom: 1.5, trackResize: false, attributionControl: false, interactive: false });
+  map.once("idle", () => { map.remove(); box.remove(); phase("warm"); });
 }
 
 // The map there is: { map, box, places }. It outlives its page while Photos

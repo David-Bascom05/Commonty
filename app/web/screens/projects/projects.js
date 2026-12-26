@@ -55,7 +55,7 @@ const shapes = new Map();
 export function forgetSession() {
   home = null; broken = null; metas.clear(); lists.clear(); shapes.clear(); kept.clear(); issues.clear(); roadmapAns = null; projectAns.clear(); cycleAns.clear();
   place = { kind: "mine" }; root = null; selected = new Set(); cursor = 0; anchor = null; shownRows = []; pendingG = 0; trail = []; recent = [];
-  forgetWritten(); views.clear(); changedAt.clear(); whole = 0; held = null; seenAt.clear(); drafts.clear(); halfUpdates.clear(); unmade.clear(); saidMany = null; displayButton = null; shownFor = null; drawnAt = ""; dragged = [];
+  forgetWritten(); views.clear(); changedAt.clear(); whole = 0; held = null; seenAt.clear(); drafts.clear(); answering.clear(); gave = EMOJI; halfUpdates.clear(); unmade.clear(); saidMany = null; displayButton = null; shownFor = null; drawnAt = ""; dragged = [];
   inbox.forget(); links.forget(); ex.forget(); forgetCalendar(); settings.forget();
 }
 
@@ -1508,7 +1508,7 @@ function createIssue(given = {}, tpl = null) {
   for (const k of ["team", "status", "priority", "assignee", "project", "milestone", "cycle", "estimate", "due", "parent", "template"]) d[k] = start[k] ?? null;
   d.labels = [...(start.labels ?? [])];
   const titleIn = el("input", { className: "pj-in-title", placeholder: "Issue title", ariaLabel: "Title", autofocus: !tpl, maxLength: 500, value: start.title ?? "" });
-  const desc = longText({ cls: "pj-in-desc", value: start.description ?? "", hint: "Add a description, or press / for commands", label: "Description", open: openSite, fail,
+  const desc = longText({ cls: "pj-in-desc", value: start.description ?? "", hint: "Add a description, or press / for commands", label: "Description", open: openSite, fail, people: () => meta(d.team)?.people ?? [], team: () => d.team,
     onchange: () => { typed = true; keep(); } });
   const nameIn = tpl ? field("Template name", { value: tpl.name ?? "", autofocus: true }) : null;
 
@@ -1709,7 +1709,7 @@ function drawIssue() {
   const titleIn = growing(el("textarea", { className: "pj-issue-title", value: r.title, ariaLabel: "Title", maxLength: 500, rows: 1,
     onkeydown: (e) => { if (e.key === "Enter") { e.preventDefault(); e.target.blur(); } if (e.key === "Escape") { e.target.value = r.title; e.target.blur(); } },
     onblur: (e) => { const t = e.target.value.replace(/\s+/gu, " ").trim(); if (t && t !== r.title) setField(ids, "title", t); } }));
-  const desc = description({ text: v.description, open: openSite, fail, save: (text) => { v.description = text; return ask({ do: "set", ids, field: "description", value: text }).catch(fail); } });
+  const desc = description({ text: v.description, open: openSite, fail, people: () => m.people, team: () => m.id, save: (text) => { v.description = text; return ask({ do: "set", ids, field: "description", value: text }).catch(fail); } });
   const bar = el("aside", { className: "pj-props", ariaLabel: "Properties" },
     line("Status"), line("Priority"), line("Assignee"), line("Labels"), m.scale.length ? line("Estimate") : null,
     line("Cycle", r.carried ? el("c-badge", { className: "pj-tag", tone: "amber", text: "Carried over" }) : null),
@@ -1822,7 +1822,7 @@ function movedBy(g) {
 // a comment's text in a field where it stood; it stays there when it could
 // not be saved
 function editComment(issue, c, item) {
-  const box = longText({ cls: "pj-comment-in", label: "Edit comment", hint: "", value: c.text, open: openSite, fail });
+  const box = longText({ cls: "pj-comment-in", label: "Edit comment", hint: "", value: c.text, open: openSite, fail, people: () => issues.get(issue)?.team.people ?? [], team: () => issues.get(issue)?.team.id });
   const save = async () => {
     const text = box.value.trim();
     if (!text) return;
@@ -1849,38 +1849,83 @@ function editComment(issue, c, item) {
   box.focus();
 }
 
-const drafts = new Map(); // issue id -> a comment not sent yet
+const drafts = new Map(); // issue id -> a comment not sent yet; "issue comment" -> an answer
+const answering = new Set(); // comments an answer is being written to
+
+// one more emoji on a comment, or taken back; shown at once
+function react(v, c, emoji) {
+  const has = c.reactions.find((r) => r.emoji === emoji), on = !has?.mine, me = personName(v.team, home.me);
+  const was = c.reactions;
+  c.reactions = has ? was.map((r) => (r === has ? { emoji, mine: on, names: on ? [...r.names, me] : r.names.filter((n) => n !== me) } : r)).filter((r) => r.names.length)
+    : [...was, { emoji, mine: true, names: [me] }];
+  draw();
+  ask({ do: "react", issue: v.issue.id, id: c.id, emoji, on }).then(refresh, (e) => { c.reactions = was; draw(); fail(e); });
+}
+
+// used last, for the picker: this window's only
+const EMOJI = ["👍", "❤️", "🎉", "😄", "👀", "🚀", "✅", "🙏"];
+let gave = EMOJI;
+async function chooseReaction(v, c) {
+  const { pickEmoji } = await import("../../shared/emoji/picker.js");
+  // (drawn anew since, or gone)
+  const anchor = root?.querySelector(`.pj-comment[data-id="${c.id}"] > .who .pj-react`);
+  if (anchor) pickEmoji({ anchor, used: () => gave, what: "Reaction", choose: (e) => { if (!e) return; gave = [e, ...gave.filter((x) => x !== e)].slice(0, 18); react(v, c, e); } });
+}
+const reactions = (v, c) => (c.reactions?.length ? el("div", { className: "pj-reacts", role: "group", ariaLabel: "Reactions" }, ...c.reactions.map((r) =>
+  // (an emoji and a count, pressed or not: no control of the kit is one)
+  el("button", { type: "button", ariaPressed: String(r.mine), title: r.names.join(", "), ariaLabel: `${r.emoji} ${r.names.join(", ")}`, onclick: () => react(v, c, r.emoji) }, el("span", { text: r.emoji }), el("span", { text: String(r.names.length) })))) : null);
 const halfUpdates = new Map(); // project id -> an update not posted yet
 
 function drawThread(v) {
   const m = v.team;
   const items = [
     ...v.activity.map((a) => ({ at: a.at, el: el("li", { className: "pj-act-line" }, el("strong", { text: a.name }), ` ${activityWords(a, m)}`, a.git ? movedBy(a.git) : null, " ", el("time", { text: when(a.at) })) })),
-    ...v.comments.map((c) => ({ at: c.at, el: el("li", { className: "pj-comment", dataset: { id: c.id } },
+    ...v.comments.filter((c) => !c.to).map((c) => ({ at: c.at, el: one(c, v.comments.filter((a) => a.to === c.id)) })),
+  ].sort((a, b) => a.at - b.at);
+  return el("section", { className: "pj-thread" }, el("h3", { text: "Activity" }), el("ol", {}, ...items.map((i) => i.el)), writeComment(v));
+
+  function one(c, answers = null) {
+    const saved = c.id !== "new" && !c.deleted;
+    return el("li", { className: "pj-comment", dataset: { id: c.id } },
       el("div", { className: "who" }, face(c.name), el("strong", { text: c.name }), el("time", { text: when(c.at) }), c.edited ? el("span", { className: "edited", text: "edited" }) : null,
+        el("span", { className: "gap" }),
+        saved ? el("c-iconbutton", { className: "pj-react", icon: "smile", label: "React", size: "small", onclick: () => chooseReaction(v, c).catch(fail) }) : null,
+        saved && answers ? el("c-iconbutton", { className: "pj-answer", icon: "reply", label: "Reply", size: "small", onclick: () => { answering.add(c.id); draw(); root.querySelector(`.pj-comment[data-id="${c.id}"] .pj-comment-box .etext`)?.text.me.focus(); } }) : null,
         c.mine && !c.deleted ? act("Edit", (e) => editComment(v.issue.id, c, e.target.closest(".pj-comment")), { variant: "quiet", cls: "pj-edit" }) : null,
         c.mine && !c.deleted ? el("button", { type: "button", className: "pj-x", ariaLabel: "Delete comment", onclick: () => { c.deleted = true; draw(); behindPage(ask({ do: "deleteComment", issue: v.issue.id, id: c.id })); } }, icon("trash", 12)) : null),
-      c.deleted ? el("p", { className: "gone", text: "Comment deleted" }) : written(c.text, { open: openSite })) })),
-  ].sort((a, b) => a.at - b.at);
+      c.deleted ? el("p", { className: "gone", text: "Comment deleted" }) : written(c.text, { open: openSite, people: m.people }),
+      c.deleted ? null : reactions(v, c),
+      answers?.length ? el("ol", { className: "pj-answers" }, ...answers.map((a) => one(a))) : null,
+      answers && answering.has(c.id) ? writeComment(v, c.id) : null);
+  }
+}
+
+// a comment not sent yet, or with `to` an answer to one
+function writeComment(v, to = null) {
+  const m = v.team, half = to ? `${v.issue.id} ${to}` : v.issue.id;
+  const shut = () => { answering.delete(to); drafts.delete(half); draw(); };
   // half a comment stays while the page is drawn again around it
-  const box = longText({ cls: "pj-comment-in", hint: "Leave a comment", label: "Comment", value: drafts.get(v.issue.id) ?? "", open: openSite, fail,
-    onchange: (text) => drafts.set(v.issue.id, text) });
+  const box = longText({ cls: "pj-comment-in", hint: to ? "Leave a reply" : "Leave a comment", label: to ? "Reply" : "Comment", value: drafts.get(half) ?? "", open: openSite, fail, people: () => m.people, team: () => m.id,
+    onchange: (text) => drafts.set(half, text) });
   const send = async () => {
     const t = box.value.trim();
     if (!t) return;
-    v.comments.push({ id: "new", text: t, by: home.me, name: personName(m, home.me), at: Math.floor(Date.now() / 1000), mine: true });
-    drafts.delete(v.issue.id);
+    v.comments.push({ id: "new", text: t, by: home.me, name: personName(m, home.me), at: Math.floor(Date.now() / 1000), mine: true, to, reactions: [] });
+    drafts.delete(half);
+    answering.delete(to);
     draw();
-    try { await ask({ do: "comment", id: v.issue.id, text: t }); } catch (e) {
+    try { await ask({ do: "comment", id: v.issue.id, text: t, ...(to ? { to } : {}) }); } catch (e) {
       // refused: what they wrote is in the field again
       fail(e);
-      if (!drafts.get(v.issue.id)) drafts.set(v.issue.id, t);
+      if (!drafts.get(half)) drafts.set(half, t);
+      if (to) answering.add(to);
     }
     refresh();
   };
-  box.el.addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); send(); } });
-  return el("section", { className: "pj-thread" }, el("h3", { text: "Activity" }), el("ol", {}, ...items.map((i) => i.el)),
-    el("div", { className: "pj-comment-box" }, box.el, el("c-button", { label: "Comment", size: "small", onclick: send })));
+  box.el.addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); send(); }
+    if (to && e.key === "Escape" && !box.value.trim()) { e.stopPropagation(); shut(); } });
+  return el("div", { className: "pj-comment-box" }, box.el, el("div", { className: "foot" },
+    to ? el("c-button", { label: "Cancel", size: "small", variant: "quiet", onclick: shut }) : null, el("c-button", { label: to ? "Reply" : "Comment", size: "small", onclick: send })));
 }
 
 // ---- projects, the roadmap, cycles ----
@@ -1974,7 +2019,7 @@ function drawProject() {
     inPlace("h1", { cls: "pj-title", text: p.name, label: "Name", needed: true, save: (t) => setProject("name", t) }),
     inPlace("p", { cls: "pj-summary", text: p.summary ?? "", label: "Summary", hint: "Add a short summary", save: (t) => setProject("summary", t) }),
     el("div", { className: "pj-doc-syms", role: "group", ariaLabel: "Properties" }, ...syms, progress(p.done, p.issues)));
-  const desc = description({ text: p.description, cls: "pj-project-desc", open: openSite, fail, save: (text) => {
+  const desc = description({ text: p.description, cls: "pj-project-desc", open: openSite, fail, team: () => m.id, save: (text) => {
     p.description = text;
     return ask({ do: "setProject", id: p.id, field: "description", value: text }).then(refresh, fail);
   } });
@@ -2009,7 +2054,7 @@ function pickForProject(name, p, m, at) {
 function writeUpdate(v) {
   const id = v.project.id, half = halfUpdates.get(id) ?? { health: v.updates[0]?.health ?? "onTrack", text: "" };
   const keep = (x) => { Object.assign(half, x); halfUpdates.set(id, half); };
-  const text = longText({ cls: "pj-comment-in", hint: "Write an update", label: "Update", value: half.text, open: openSite, fail, onchange: (words) => keep({ text: words }) });
+  const text = longText({ cls: "pj-comment-in", hint: "Write an update", label: "Update", value: half.text, open: openSite, fail, team: () => v.team.id, onchange: (words) => keep({ text: words }) });
   const health = symbol("Health", v.team, half.health, { p: HEALTH, onclick: () => openList(() => (health.isConnected ? health : root.querySelector(".pj-update-new [data-prop=Health]")), { label: "Health", value: half.health,
     items: Object.entries(HEALTH_WORD).map(([value, label], n) => ({ value, label, key: String(n + 1), mark: () => healthMark(value) })), onpick: (h) => { keep({ health: h }); draw(); } }) });
   const post = async () => {
