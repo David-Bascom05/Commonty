@@ -16,6 +16,7 @@ pub mod collabapp;
 pub mod ci;
 pub mod device;
 pub mod early;
+pub mod front;
 pub mod dispatch;
 pub mod pulls;
 pub mod queue;

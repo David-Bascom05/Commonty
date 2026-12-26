@@ -1340,6 +1340,10 @@ impl Local {
         (card, conflicts)
     }
 
+    pub(crate) fn shown_branch(&self, repo: &str) -> Option<String> {
+        self.quick_card(repo).map(|(card, _)| card.default_branch)
+    }
+
     /// Whether this device has no whole copy of it yet
     pub fn cold(&self, repo: &str) -> bool {
         !self.kept(repo).join("packs").exists() || !self.bare(repo).join("HEAD").exists()
