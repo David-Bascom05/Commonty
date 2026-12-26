@@ -433,11 +433,22 @@ function issueMenu(e) {
   const ids = selected.has(id) ? [...selected] : [id];
   if (place.scope === "deleted") return [{ label: "Restore", onpick: () => restoreIssues(ids) }];
   const one = ids.length === 1;
-  return [...(one ? [{ label: "Open", hint: "Enter", onpick: () => openIssue(id) }] : []),
-    ...issueActions(ids).map(([label, onpick, hint]) => ({ label, onpick, hint })),
-    ...(one ? [{ label: "Copy branch name", hint: "Ctrl B", onpick: () => copyBranch(id) }] : []),
-    { label: selected.has(id) ? "Do not pick" : "Pick", hint: "X", onpick: () => toggle(id, false) },
-    { label: "Delete", danger: true, onpick: () => deleteIssues(ids) }];
+  return [...(one ? [{ label: "Open", icon: "issue", hint: "Enter", onpick: () => openIssue(id) }] : []),
+    ...issueActions(ids).map(([label, onpick, hint]) => ({ label, icon: PROPERTY_ICON[label], onpick, hint })), "-",
+    ...(one ? copies(id) : [{ label: "Copy as a list", icon: "list", hint: "Ctrl .", onpick: () => copyKeys(ids) }]),
+    { label: selected.has(id) ? "Do not pick" : "Pick", icon: "check", hint: "X", onpick: () => toggle(id, false) },
+    { label: "Delete", icon: "trash", danger: true, onpick: () => deleteIssues(ids) }];
+}
+
+// what can be taken of one issue: another like it, its key, its branch's name
+const copies = (id) => [{ label: "Make a copy", icon: "copy", onpick: () => copyIssue(id) }, { label: "Copy key", icon: "text", hint: "Ctrl .", onpick: () => copyKeys([id]) },
+  { label: "Copy branch name", icon: "branch", hint: "Ctrl B", onpick: () => copyBranch(id) }];
+
+// what an open issue's page has no symbol of its own for
+function pageMenu(button, r) {
+  import("../../kit/menu.js").then(({ menu }) => menu(button, [...copies(r.id), "-",
+    { label: "Relation", icon: "link", hint: "M", onpick: () => addRelation(r) }, { label: "Parent issue", icon: "issue", hint: "Shift P", onpick: () => pickParent(r) }, "-",
+    { label: "Delete", icon: "trash", danger: true, onpick: () => deleteIssues([r.id]) }], { label: r.key, align: "end" }), fail);
 }
 
 function navItem(label, p, { count, ic, sub } = {}) {
@@ -1239,6 +1250,7 @@ function onKey(e) {
   if (typing(e)) return;
   if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "z") { e.preventDefault(); undoLast(e.shiftKey); return; }
   if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "a" && shownRows.length) { e.preventDefault(); selected = new Set(shownRows); draw(); return; }
+  if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key === ".") { e.preventDefault(); copyKeys(); return; }
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "b") { e.preventDefault(); copyBranch(); return; }
   if (e.altKey && e.shiftKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) { e.preventDefault(); stepRow(e.key === "ArrowUp" ? -1 : 1); return; }
   if (e.ctrlKey || e.metaKey || e.altKey) return;
@@ -1370,7 +1382,7 @@ function backTo() {
 const KEYS = [
   ["C", "New issue"], ["↑ / ↓ or J / K", "Up / down, or the previous / next issue"], ["← / →", "The column beside, on a board"], ["Alt Shift ↑ / ↓", "Move the issue up / down"], ["X", "Pick"], ["Shift X", "Pick a range"], ["Shift ↑ / ↓", "Pick on from here"], ["Ctrl A", "Pick all"], ["T", "Fold the group, or unfold it"], ["Enter", "Open"], ["Esc", "Back"],
   ["S", "Status"], ["P", "Priority"], ["A", "Assign"], ["I", "Assign to me"], ["L", "Labels"], ["E", "Estimate"], ["Shift D", "Due date"], ["M", "Relation"], ["Shift P", "Parent issue"],
-  ["Ctrl B", "Copy branch name"], ["Ctrl Z", "Undo"], ["Ctrl Shift Z", "Do again"], ["G then I", "Inbox"], ["G then M", "My issues"], ["G then T", "Triage"], ["G then R", "Roadmap"], ["Shift V", "Display"], ["U / H / Backspace", "In the inbox: unread / snooze / archive"], ["F", "Filter"], ["/", "Find in this list"], ["Ctrl K", "Find anything"], ["?", "These keys"],
+  ["Ctrl .", "Copy the key"], ["Ctrl B", "Copy branch name"], ["Ctrl Z", "Undo"], ["Ctrl Shift Z", "Do again"], ["G then I", "Inbox"], ["G then M", "My issues"], ["G then T", "Triage"], ["G then R", "Roadmap"], ["Shift V", "Display"], ["U / H / Backspace", "In the inbox: unread / snooze / archive"], ["F", "Filter"], ["/", "Find in this list"], ["Ctrl K", "Find anything"], ["?", "These keys"],
 ];
 
 function keyList() {
@@ -1578,11 +1590,31 @@ function askDay(now, then, title = "Due date") {
   input.addEventListener("keydown", (e) => { if (e.key === "Enter") set(); });
 }
 
+async function copied(text, said = text) {
+  try { await navigator.clipboard.writeText(text); toast(`Copied ${said}`); } catch { fail("Could not copy"); }
+}
+
 async function copyBranch(id = targets()[0]) {
   if (!id) return;
   const v = issues.get(id) ?? await ask({ do: "issue", id }).catch(fail);
-  if (!v) return;
-  try { await navigator.clipboard.writeText(v.branch); toast(`Copied ${v.branch}`); } catch { fail("Could not copy"); }
+  if (v) copied(v.branch);
+}
+
+// one issue's key; of several, a list of them with their titles
+function copyKeys(ids = targets()) {
+  const rows = ids.map(shownRow).filter((r) => r?.key);
+  if (rows.length === 1) copied(rows[0].key);
+  else if (rows.length) copied(rows.map((r) => `- ${r.key} ${r.title}`).join("\n"), `${rows.length} issues`);
+}
+
+// New issue, filled in as this one is
+async function copyIssue(id) {
+  const v = issues.get(id) ?? await ask({ do: "issue", id }).catch(fail);
+  if (!v || !root?.isConnected) return;
+  metas.set(v.team.id, v.team);
+  const { team, title, status, priority, assignee, labels, project, milestone, cycle, estimate, due, parent } = v.issue;
+  const waits = v.team.statuses.find((s) => s.id === status)?.kind === "triage" || ["completed", "cancelled"].includes(statusOf(v.team, status)?.kind);
+  createIssue({ team, title, description: v.description, status: waits ? null : status, priority, assignee, labels, project, milestone, cycle: v.issue.carried ? null : cycle, estimate, due, parent });
 }
 
 // ---- making things ----
@@ -1869,7 +1901,8 @@ function drawIssue() {
     v.parentIssue ? act(`Sub-issue of ${v.parentIssue.key} ${v.parentIssue.title}`, () => openIssue(v.parentIssue.id), { cls: "pj-parent" }) : null,
     starButton("issue", r.id, m.id, `${r.key} ${r.title}`),
     el("c-iconbutton", { className: "pj-branch", icon: "branch", label: `Copy branch name ${v.branch} (Ctrl B)`, size: "small", onclick: () => copyBranch() }),
-    ...links.issueButtons(r.id));
+    ...links.issueButtons(r.id),
+    r.deleted ? null : el("c-iconbutton", { className: "pj-issue-more", icon: "more", label: "More", size: "small", onclick: (e) => pageMenu(e.currentTarget, r) }));
   const notes = [];
   if (r.deleted) notes.push(el("div", { className: "pj-gone" }, el("c-notice", { text: "This issue is deleted" }), act("Restore", () => restoreIssues(ids))));
   if (r.triage) notes.push(el("div", { className: "pj-gone" }, el("c-notice", { text: "In triage: someone with Write accepts it before it is planned." }), ...(["write", "manage", "owner"].includes(m.rung) ? triageButtons(r) : [])));
@@ -2366,7 +2399,7 @@ function find(text, first) {
   const c = (label, run, hint, ic = "arrow") => ({ label, run, hint, mark: () => icon(ic, 16) });
   const to = (label, p, hint, ic) => c(`Go to ${label}`, () => moveTo(p), hint, ic);
   const these = ids.length ? [...issueActions(ids).map(([label, run, hint]) => c(`Set ${label.toLowerCase()}`, run, hint, PROPERTY_ICON[label])), c("Assign to me", () => setField(ids, "assignee", home?.me), "I", "person"),
-    c("Copy branch name", () => copyBranch(), "Ctrl B", "branch"), ...(home?.links?.git ? [c("Link pull request", () => links.linkPull(ids[0]), undefined, "pull")] : []),
+    ...(ids.length === 1 ? [c("Make a copy", () => copyIssue(ids[0]), undefined, "copy")] : []), c(ids.length > 1 ? "Copy as a list" : "Copy key", () => copyKeys(ids), "Ctrl .", "text"), c("Copy branch name", () => copyBranch(), "Ctrl B", "branch"), ...(home?.links?.git ? [c("Link pull request", () => links.linkPull(ids[0]), undefined, "pull")] : []),
     c("Add relation", () => addRelation(rowOf(ids[0])), "M", "link"), c("Set parent issue", () => pickParent(rowOf(ids[0])), "Shift P", "issue"), c("Start timer", () => ex.startTimer(ids[0], refresh), undefined, "clock"),
     c("Subscribe or unsubscribe", () => (place.kind === "issue" ? links.toggleSubscribe(ids[0]) : openIssue(ids[0])), undefined, "bell"), c("Delete", () => deleteIssues(ids), undefined, "trash")] : [];
   finder({ text, first,

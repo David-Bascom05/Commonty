@@ -159,8 +159,9 @@ built in; a line goes when it is.
 List and board      grouped, lanes, order, shown symbols, groups staying folded after a lock
                     parts (All, Active, Backlog), drag,
                     groups that fold
-An issue            title, text, symbols, comments with   copying its key or text, making a
-                    answers and reactions, activity       copy, deleting it from its own page
+An issue            title, text, symbols, comments with   -
+                    answers and reactions, activity,
+                    its key copied, a copy made
 Sub-issues          under their parent, progress, made    typed in place one after another,
                     in a popup, an issue made one         several from pasted lines
 Quick filters       by symbols, typed, find in the list   -
@@ -392,6 +393,9 @@ links         Git links, page links, attachments (Integrations)
 - A team's issues are shown all, those planned or under way (Active) or those
   in the backlog, a press apart in the list's bar; a part never shown before is
   shown as the one it was pressed on. The layouts are symbols beside it.
+- A right click on an issue, and the last symbol of its page, hold what else can
+  be done to it: a copy of it opens New issue filled in as it is, its text too,
+  with a closed one's status left to choose.
 - A list's group folds to its head by a press on it, or `T` at one of its
   issues, and is as it was left until the app is locked.
 - Projects: the list of a team's projects with progress, lead and target;
@@ -434,8 +438,8 @@ links         Git links, page links, attachments (Integrations)
   index and never move the row the keyboard is at. An issue's number typed
   whole comes first. What was opened last is forgotten at a lock.
 - Keys, Linear's: `C` new issue, `A` assign, `I` assign to me, `S` status,
-  `P` priority, `L` labels, `E` estimate, `Shift+D` due date, `Ctrl+B`
-  copy branch name, `J`/`K` or the arrows move (left and right between a board's columns, and
+  `P` priority, `L` labels, `E` estimate, `Shift+D` due date, `Ctrl+.` copy
+  its key (of several, a list of them), `Ctrl+B` copy branch name, `J`/`K` or the arrows move (left and right between a board's columns, and
   from project to project where projects are listed), `X` select, `Shift+X` select range,
   `Shift` and an arrow select on, `Ctrl+A` select all,
   `Enter` open, `Esc` back (to the issue's row, the list where it was), `G` then `I` inbox, `G` then `M` my issues,
