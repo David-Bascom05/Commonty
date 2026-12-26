@@ -62,8 +62,13 @@ fn a_browsers_request_is_one_site_and_one_login() {
 
 #[test]
 fn paths_and_hidden_characters_never_pass_the_edge() {
-    for name in ["../keys", "/etc/passwd", "a//b", "a\\b", "mail/inbox", "git/x", ".commonty/apps", "a\u{202e}b"] {
+    for name in ["../keys", "/etc/passwd", "a//b", "a\\b", "a\u{202e}b"] {
         assert!(parse(json!({ "do": "files.get", "name": name })).is_err(), "{name:?}");
+    }
+    // these say the person's own folders, never an app's files: the app looks
+    // each up among the person's alone (names.rs, `find`)
+    for name in ["mail/inbox", "git/x", ".commonty/apps"] {
+        assert!(parse(json!({ "do": "files.get", "name": name })).is_ok(), "{name:?}");
     }
     assert!(proto::hidden('\u{200b}') && !proto::hidden('a'));
 }

@@ -706,9 +706,6 @@ pub fn file_name(n: &str) -> Result<(), String> {
     {
         return Err(format!("{n:?}: not a file name (a/b/c, no empty, . or .. parts)"));
     }
-    if matches!(parts[0], "mail" | "git" | ".commonty") && parts.len() > 1 {
-        return Err(format!("{n:?}: {IN_THE_APP}"));
-    }
     Ok(())
 }
 
@@ -1379,11 +1376,15 @@ mod tests {
         assert!(p(json!({ "do": "git.lfsUpload", "repo": "notes", "oid": "ab", "size": 1 })).is_err());
         assert!(p(json!({ "do": "git.lfsUpload", "repo": "notes", "oid": "a".repeat(64), "size": MOST_LFS + 1 })).is_err());
         assert!(p(json!({ "do": "git.lfsUpload", "repo": "notes", "oid": "a".repeat(64), "size": 5 })).is_ok());
-        for bad in ["", "/etc/passwd", "a/../b", "a//b", "./a", "mail/index.json", "git/notes/tips/x", ".commonty/agent/x", ".commonty/apps", "a\\b", "a\nb"] {
+        for bad in ["", "/etc/passwd", "a/../b", "a//b", "./a", "a\\b", "a\nb"] {
             assert!(p(json!({ "do": "files.get", "name": bad })).is_err(), "{bad:?}");
         }
         assert!(p(json!({ "do": "files.get", "name": "photos/2026/a.jpg" })).is_ok());
-        assert!(p(json!({ "do": "files.get", "name": "mail" })).is_ok(), "a file named mail is a file");
+        // a name is the person's, whatever folder it says: the app never reads
+        // an app's own file for it (names.rs in the app's core)
+        for name in ["mail", "mail/index.json", ".commonty/apps"] {
+            assert!(p(json!({ "do": "files.get", "name": name })).is_ok(), "{name}");
+        }
         assert!(p(json!({ "do": "mail.read", "id": "zz" })).is_err());
         assert!(p(json!({ "do": "mail.read", "id": "0123456789abcdef0123456789abcdef" })).is_ok());
         assert!(p(json!({ "do": "mail.send", "to": "a b", "subject": "s", "body": "" })).is_err());
