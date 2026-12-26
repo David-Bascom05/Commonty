@@ -186,14 +186,14 @@ pub(crate) fn register_stream(p: Playing, remote: Arc<Remote>, ready: &dyn Ready
 }
 
 
-struct Web1(Arc<Remote>);
+struct Web1(Arc<Remote>, crate::music_remote::Up);
 impl FileHandle for Web1 {
-    fn open(&self) -> std::io::Result<Arc<dyn RangeSource>> { Ok(Arc::new(crate::music_remote::Reading::new(self.0.for_playing()))) }
+    fn open(&self) -> std::io::Result<Arc<dyn RangeSource>> { Ok(Arc::new(crate::music_remote::Reading::new(self.0.for_playing(), self.1.clone()))) }
 }
 
 /// The player's item for an episode prepared: its look made up from the feed,
 /// its audio the server's, read by ranges.
-pub(crate) fn item(r: &TrackRef, ready: &dyn Ready) -> Option<Item> {
+pub(crate) fn item(r: &TrackRef, ready: &dyn Ready, up: &crate::music_remote::Up) -> Option<Item> {
     let (p, src) = ready.get(&r.id)?;
     let (container, codec) = match p.mime.as_deref().or(Some("audio/mpeg")) {
         Some(m) if m.contains("mp4") || m.contains("m4a") || m.contains("aac") => (Container::Mp4, Codec::Aac),
@@ -205,7 +205,7 @@ pub(crate) fn item(r: &TrackRef, ready: &dyn Ready) -> Option<Item> {
     let read = Read { container, codec, rate: 44_100, channels: 2, depth: None, length_ms: p.seconds.map(|s| s * 1000), bitrate: None, delay: 0, padding: 0,
         tags: Tags { title: Some(p.title.clone()), artists: vec![p.show.clone()], album: Some(p.show.clone()), ..Default::default() }, pictures: vec![], lyrics: Default::default() };
     let track = Track::from_read(&r.id, "00000000000000000000000000000000", src.size(), &read, 0);
-    Some(Item { track_ref: r.clone(), original: Arc::new(Web1(src)), small: None, track })
+    Some(Item { track_ref: r.clone(), original: Arc::new(Web1(src, up.clone())), small: None, track })
 }
 
 /// Who is playing, for the place to be kept.
@@ -275,7 +275,7 @@ pub(crate) mod tests {
         assert!(prepare("f", &show, "g1", &open, &kept).is_err());
         assert!(prepare("f", &show, "none", &open, &kept).is_err());
         // an episode that was prepared is playable as an item; one that was not, is not
-        assert!(item(&TrackRef::new(SPACE, "pnothing"), &kept).is_none());
+        assert!(item(&TrackRef::new(SPACE, "pnothing"), &kept, &(Arc::new(|| true) as crate::music_remote::Up)).is_none());
         assert!(Web.text("http://localhost/feed").is_err() && Web.text("file:///etc/passwd").is_err());
     }
 }
