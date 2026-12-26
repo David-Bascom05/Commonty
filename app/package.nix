@@ -10,7 +10,6 @@
   wrapGAppsHook3,
   makeDesktopItem,
   copyDesktopItems,
-  cmake,
   pkg-config,
   openssl,
   tpm2-tss,
@@ -70,9 +69,6 @@ let
   src = rust.cargoSource (
     import ./sources.nix
     ++ [
-      # the speech engine, built with CMake from its vendored source
-      ../core/ai/engine/native
-      ../core/ai/engine/vendor
       # used folders as releases left them, which a photos test opens
       ./photos/tests/data
       # pages and databases as earlier versions left them, which Pages' tests open
@@ -171,10 +167,7 @@ let
       git
       ffmpeg-headless
     ];
-    # CMake is the speech engine's build script's, not this package's
-    dontUseCmakeConfigure = true;
     nativeBuildInputs = [
-      cmake
       pkg-config
       wrapGAppsHook3
       copyDesktopItems
