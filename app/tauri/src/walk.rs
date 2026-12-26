@@ -2819,7 +2819,7 @@ fn desktop() -> Vec<Step> {
         // editing); nothing changed asks nothing; another app and back keeps it, the Passwords closing drops it
         s("PasswordsPickBank", "__w.click('c-listitem', 'Bank')", "=document.querySelector('.pw-it h1')?.textContent === 'Bank'"),
         // an item's file goes where the person says
-        s("PasswordsAttachment", "__w.kept('key.txt'); [...document.querySelectorAll('.pw c-row')].find((r) => r.querySelector('.title').textContent === 'key.txt').querySelector('.act').click()", "=window.__kept?.text === 'the spare key'"),
+        s("PasswordsAttachment", "__w.kept('key.txt'); [...document.querySelectorAll('.pw c-row')].find((r) => r.querySelector('.title').textContent === 'key.txt').querySelectorAll('.act').forEach((b) => { if (b.textContent === 'Save') b.click(); })", "=window.__kept?.text === 'the spare key'"),
         s("PasswordsCleanEdit", "__w.click('.pw-ihead c-button', 'Edit')", "=!!document.querySelector('.pw-name-input')"),
         s("PasswordsCleanCancel", "__w.click('.pw-ihead c-button', 'Cancel')", "=!document.querySelector('.pw-name-input') && !document.querySelector('.c-popup')"),
         s("PasswordsTyped", "__w.click('.pw-ihead c-button', 'Edit'); __w.type('.pw-name-input', 'Bank 2')", "=document.querySelector('.pw-name-input')?.value === 'Bank 2'"),
