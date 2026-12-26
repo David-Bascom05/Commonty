@@ -19,7 +19,9 @@ use commonty_passwords::sharing::Shared;
 use commonty_storage::catalog::BoxRec;
 use ed25519_dalek::SigningKey;
 use serde_json::{json, Value};
-use std::sync::Arc;
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 struct Window(Device);
 impl commonty_app_passwords::passwords::Shell for Window {
@@ -32,6 +34,22 @@ impl commonty_app_passwords::passwords::Shell for Window {
 
 fn login(id: u8, name: &str, password: &str) -> Value {
     json!({ "id": format!("8a9b0c1d-0000-4000-8000-{id:012}"), "type": 1, "name": name, "login": { "username": "ann", "password": password } })
+}
+
+// the way to the users service, where one path can stop answering
+struct Way(Http, Arc<Mutex<Option<&'static str>>>);
+impl commonty_accounts::transport::Transport for Way {
+    fn call(&self, method: &str, path: &str, body: &[u8]) -> Result<commonty_accounts::transport::Answer, String> {
+        if self.1.lock().unwrap().is_some_and(|p| path == p) {
+            return Err("made to fail".into());
+        }
+        self.0.call(method, path, body)
+    }
+}
+
+// every file of the boxes
+fn files(at: &Path) -> BTreeSet<PathBuf> {
+    std::fs::read_dir(at).into_iter().flatten().flatten().flat_map(|e| if e.path().is_dir() { files(&e.path()) } else { [e.path()].into() }).collect()
 }
 
 fn entries(d: &Device) -> Vec<String> {
@@ -59,10 +77,11 @@ fn a_folder_shared_in_a_family_is_read_written_and_taken_away() {
     users.hold(&first, "david").unwrap();
     let laptop = SigningKey::from_bytes(&[6; 32]);
     let david = users.sign_up(&first, "david", &SigningKey::from_bytes(&[4; 32]), &laptop, None).unwrap();
+    let silent = Arc::new(Mutex::new(None));
     let device = |name: &str, boxes: &[BoxRec]| {
         let dir = tmp.path().join(name);
         Device::with_parts(&dir, Box::new(FileStore::with_cost(dir.join("keys"), 8 * 1024, 1)), Config {
-            transport: Arc::new(Http::new(&url)),
+            transport: Arc::new(Way(Http::new(&url), silent.clone())),
             owner: Some(owner_key),
             admins: vec![admin_public.clone()],
             boxes: boxes.to_vec(),
@@ -122,7 +141,7 @@ fn a_folder_shared_in_a_family_is_read_written_and_taken_away() {
 
     let folder = say(&ann, json!({ "do": "sharedNew", "org": family, "name": " House " })).unwrap()["id"].as_str().unwrap().to_string();
     let (of_ann, of_ravi) = (commonty_app_passwords::folders::Folders(Arc::new(Window(ann.clone()))), commonty_app_passwords::folders::Folders(Arc::new(Window(ravi.clone()))));
-    of_ann.put(&folder, &login(1, "Broadband", "made-up")).unwrap();
+    of_ann.put(&folder, &login(1, "Broadband", "made-up"), None).unwrap();
     let _ = ravi.shared_maintenance();
     let _ = ann.shared_maintenance();
     assert!(refresh(&ravi).unwrap(), "something new");
@@ -130,23 +149,86 @@ fn a_folder_shared_in_a_family_is_read_written_and_taken_away() {
     let seen = of_ravi.folders();
     assert_eq!((seen.len(), seen[0].name.as_str(), seen[0].account_name.as_str(), seen[0].items[0]["login"]["password"].as_str()), (1, "House", "family", Some("made-up")));
 
-    // both change the same entry, neither having seen the other's: both are kept
-    of_ravi.put(&folder, &login(1, "Broadband", "from-ravi")).unwrap();
-    of_ann.put(&folder, &login(1, "Broadband", "from-ann")).unwrap();
+    // both opened the same version; ravi saves first, and ann's device has read that by the
+    // time ann saves: ravi's stays, ann's goes beside it, and ann cannot delete what ann never saw
+    let first = json!("2026-12-01T10:00:00.000Z");
+    let at = |r: Value, day: u8| { let mut r = r; r["revisionDate"] = format!("2026-12-{day:02}T10:00:00.000Z").into(); r };
+    of_ann.put(&folder, &at(login(1, "Broadband", "made-up"), 1), Some(&Value::Null)).unwrap();
+    refresh(&ravi).unwrap();
+    of_ravi.put(&folder, &at(login(1, "Broadband", "from-ravi"), 2), Some(&first)).unwrap();
     refresh(&ann).unwrap();
+    let written = of_ann.put(&folder, &at(login(1, "Broadband", "from-ann"), 3), Some(&first)).unwrap();
+    assert_eq!(written["name"], "Broadband (changed at the same time)");
     assert_eq!(entries(&ann), ["Broadband", "Broadband (changed at the same time)"]);
+    let one = "8a9b0c1d-0000-4000-8000-000000000001";
+    let password = |d: &Device| kept(d)[0]["items"].as_array().unwrap().iter().find(|i| i["item"]["id"] == one).unwrap()["item"]["login"]["password"].clone();
+    assert_eq!(password(&ann), "from-ravi");
+    assert!(of_ann.delete(&folder, one, &first).unwrap_err().contains("changed it meanwhile"));
+    assert_eq!(entries(&ann).len(), 2);
 
-    // nothing of it is on the disk as it reads, and it is there again after a start with no box in reach
-    let on_disk = std::fs::read(ravi.dir.join("passwords-shared/folders.sealed")).unwrap();
-    assert!(!on_disk.windows(9).any(|w| w == b"Broadband" || w == b"from-ravi"));
+    // what somebody's device writes that is no entry: left out alone, said, and never written over
+    let ns = commonty_accounts_worker::content::Namespace { record: folder[..64].into(), service: commonty_accounts_worker::orgs::service_name(commonty_accounts_worker::orgs::PASSWORDS).into(), thing: folder[64..].into() };
+    let bad = "8a9b0c1d-0000-4000-8000-000000000009";
+    ravi.with_shared(ns.clone(), true, |c| {
+        c.put(&format!("items/{bad}.json"), json!({ "id": bad, "type": 1, "login": { "password": "no name" } }).to_string().as_bytes(), 1_700_000_000)?;
+        c.put("items/8a9b0c1d-0000-4000-8000-000000000008.json", b"{ half", 1_700_000_000)?;
+        c.commit().map(|_| ())
+    }).unwrap();
+    refresh(&ann).unwrap();
+    assert_eq!((entries(&ann).len(), of_ann.folders()[0].unread), (2, 2));
+    assert!(!refresh(&ann).unwrap(), "said once");
+    assert!(of_ann.put(&folder, &login(9, "Mine", "made-up"), Some(&Value::Null)).unwrap_err().contains("nothing was changed"));
+    assert!(of_ann.put(&folder, &login(8, "Mine", "made-up"), None).is_err() && of_ann.delete(&folder, bad, &Value::Null).is_err());
+    ravi.with_shared(ns.clone(), true, |c| {
+        c.remove(&format!("items/{bad}.json"))?;
+        c.remove("items/8a9b0c1d-0000-4000-8000-000000000008.json")?;
+        c.commit().map(|_| ())
+    }).unwrap();
+    refresh(&ann).unwrap();
+    assert_eq!((entries(&ann).len(), of_ann.folders()[0].unread), (2, 0));
+
+    // an entry the boxes do not give just now stays as it was read; a new one is said to be missing
+    refresh(&ravi).unwrap();
+    let on_boxes = || (1..=3).flat_map(|n| files(&tmp.path().join(format!("box{n}")))).collect::<BTreeSet<_>>();
+    let before = on_boxes();
+    let newer = at(login(1, "Broadband", "newer"), 4);
+    of_ann.put(&folder, &newer, Some(&json!("2026-12-02T10:00:00.000Z"))).unwrap();
+    let mut away: Vec<(PathBuf, Vec<u8>)> = Vec::new();
+    for f in on_boxes().difference(&before).filter(|f| f.parent().is_some_and(|p| p.ends_with("pieces"))) {
+        away.push((f.clone(), std::fs::read(f).unwrap()));
+        std::fs::remove_file(f).unwrap();
+    }
+    assert!(!away.is_empty(), "the pieces of the entry");
+    refresh(&ravi).unwrap();
+    assert_eq!((entries(&ravi).len(), password(&ravi)), (2, json!("from-ravi")), "kept as it was read");
+    assert!(of_ravi.put(&folder, &at(login(1, "Broadband", "blind"), 5), Some(&json!("2026-12-02T10:00:00.000Z"))).is_err());
+    for (f, bytes) in &away {
+        std::fs::write(f, bytes).unwrap();
+    }
+    refresh(&ravi).unwrap();
+    assert_eq!(password(&ravi), "newer", "read as soon as it can be");
+
+    // an organisation whose record does not read just now keeps its folders here
     let dir = ravi.dir.clone();
     drop((of_ravi, ravi));
     let ravi = device("ravi", &boxes);
     ravi.unlock(Some(PIN)).unwrap();
-    assert_eq!(entries(&ravi).len(), 1);
+    *silent.lock().unwrap() = Some("/v1/access/read");
+    let _ = refresh(&ravi);
+    *silent.lock().unwrap() = None;
+    assert_eq!(entries(&ravi).len(), 2);
+    let of_ravi = commonty_app_passwords::folders::Folders(Arc::new(Window(ravi.clone())));
+
+    // nothing of it is on the disk as it reads, and it is there again after a start with no box in reach
+    let on_disk = std::fs::read(ravi.dir.join("passwords-shared/folders.sealed")).unwrap();
+    assert!(!on_disk.windows(9).any(|w| w == b"Broadband" || w == b"from-ravi"));
+    drop((of_ravi, ravi));
+    let ravi = device("ravi", &boxes);
+    ravi.unlock(Some(PIN)).unwrap();
+    assert_eq!(entries(&ravi).len(), 2);
 
     // an entry taken out is gone for both
-    of_ann.delete(&folder, "8a9b0c1d-0000-4000-8000-000000000001").unwrap();
+    of_ann.delete(&folder, one, &json!("2026-12-04T10:00:00.000Z")).unwrap();
     refresh(&ravi).unwrap();
     assert_eq!(entries(&ravi), ["Broadband (changed at the same time)"]);
 
@@ -156,7 +238,7 @@ fn a_folder_shared_in_a_family_is_read_written_and_taken_away() {
     org(json!({ "do": "remove", "id": family, "person": ravi_key, "pin": PIN }));
     refresh(&ravi).unwrap();
     assert!(kept(&ravi).is_empty());
-    assert!(commonty_app_passwords::folders::Folders(Arc::new(Window(ravi.clone()))).put(&folder, &login(3, "Late", "made-up")).is_err());
+    assert!(commonty_app_passwords::folders::Folders(Arc::new(Window(ravi.clone()))).put(&folder, &login(3, "Late", "made-up"), None).is_err());
 
     // Passwords turned off: the copy goes
     commonty_app_passwords::folders::forget(&ann);

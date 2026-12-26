@@ -336,7 +336,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         ("pdf", &["info", "text", "links", "contents", "openLink", "search", "marks", "words", "lay", "fields", "typed", "retype", "arrange", "delete", "save", "redact", "redacted", "extract", "addable", "add", "copy", "close"]),
         ("passwords", &[
             "status", "turn", "setUp", "fingerprint", "trust", "unlock", "approve", "refuse", "signOut", "close", "authorityFile", "remove",
-            "openSite", "items", "save", "trash", "purge", "importPreview", "importRun", "export", "exportZip", "sharedSave", "sharedDelete",
+            "openSite", "items", "save", "trash", "purge", "importPreview", "importRun", "export", "exportZip", "sharedSave", "sharedTrash", "sharedDelete",
             "sharedMove", "sharedPlaces", "sharedRefresh", "sharedNew", "sharedPeople", "sharedInvite", "sharedUninvite",
             "attachmentAdd", "attachmentGet", "attachmentDelete", "sends", "sendSave", "sendDelete", "emergency", "emergencyGrant",
             "emergencyRefuse", "emergencyEnd", "folder", "deleteFolder", "draftKeep", "draftRead", "draftDrop", "madeKeep", "madeUsed", "madeRead", "madeClear", "copy",

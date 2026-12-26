@@ -576,12 +576,12 @@ pub fn pin(pins: &mut Pins, whose: &Key, record: &Key) -> Result<(), String> {
     }
 }
 
-// an organisation the Worker now lists only under another record
-fn other_record(pinned: &Key, name: &str) -> Value {
+// an organisation listed for this account whose record is not shown, and why
+fn not_shown(record: &Key, name: &str, why: &str) -> Value {
     json!({
-        "id": hex::encode(pinned), "name": name, "kind": "work", "title": name, "role": null,
+        "id": hex::encode(record), "name": name, "kind": "work", "title": name, "role": null,
         "grantsOnly": true, "sections": [], "manage": false,
-        "error": "The users service shows another record than before",
+        "error": why,
     })
 }
 
@@ -737,7 +737,7 @@ impl OrgExt for Device {
                 for l in &listed {
                     if let Some(r) = pins.get(&l.whose) {
                         if *r != l.record && !wanted.iter().any(|(_, w)| *w == l.whose) && !refused.iter().any(|x| x["id"] == hex::encode(r)) {
-                            refused.push(other_record(r, &named(&l.whose)));
+                            refused.push(not_shown(r, &named(&l.whose), "The users service shows another record than before"));
                         }
                     }
                 }
@@ -761,7 +761,8 @@ impl OrgExt for Device {
                     .iter()
                     .zip(read)
                     .filter_map(|((id, whose), r)| {
-                        let r = r?;
+                        // said, not passed over: what is kept of it here stays
+                        let Some(r) = r else { return Some(not_shown(id, &named(whose), "Its record could not be read just now")) };
                         let shown = r.whose == *whose && r.access.kind != Kind::Personal && belongs(&r.access, &account) && !r.access.closed;
                         if r.whose == *whose && pin(&mut pins, whose, id).is_err() {
                             return None;

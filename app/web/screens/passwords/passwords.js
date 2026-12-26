@@ -20,7 +20,7 @@ import "../../kit/ring.js";
 import "../../kit/copyfield.js";
 import "../../kit/field.js";
 import { strength, ageWords, tileTone } from "../../kit/strength.js";
-import { sections, firstScreen, emptyList, passwordCheck } from "./views.js";
+import { unreadLine, sections, firstScreen, emptyList, passwordCheck } from "./views.js";
 import { KINDS, typeOf, fresh, asKind, fields, filled, under } from "./kinds.js";
 import { reconcile, toKeep, newName, inOrder } from "./draft.js";
 import { totp, halves } from "./codes.js";
@@ -241,7 +241,8 @@ function listPane(page) {
   const search = el("c-search", { id: "pw-search", label: kind !== "all" && sectionName ? `Search ${sectionName}` : wide() ? "Search (press /)" : "Search", value: query, wait: 0, size: "small" });
   search.addEventListener("input", (e) => { query = e.detail ?? ""; picked = null; redrawList(page); });
   const top = el("div", { className: "pw-top" }, search, openShared() ? el("c-button", { label: "People", variant: "secondary", onclick: () => people(openShared()) }) : null, kind === "trash" || (openShared() && !openShared().write) ? null : el("c-button", { label: kind === "links" ? "New link" : "New", onclick: () => addNew(page) }));
-  return [top, el("div", { className: "pw-list", id: "pw-list", role: "listbox", ariaLabel: "Passwords" }, ...listRows(page))];
+  const left = openShared()?.unread ?? 0;
+  return [top, left ? el("c-notice", { className: "pw-unread", tone: "warn", text: unreadLine(left) }) : null, el("div", { className: "pw-list", id: "pw-list", role: "listbox", ariaLabel: "Passwords" }, ...listRows(page))].filter(Boolean);
 }
 
 function listRows(page) {
@@ -388,7 +389,7 @@ async function doSaveEntry(page, r) {
   let saved;
   try {
     const { _shared, _was, _gone, ...plain } = sent;
-    saved = _shared ? await ask({ do: "sharedSave", folder: _shared.folder, item: plain }) : await ask({ do: "save", item: plain, revisionDate: plain.revisionDate ?? null });
+    saved = _shared ? await ask({ do: "sharedSave", folder: _shared.folder, item: plain, revisionDate: plain.revisionDate ?? null }) : await ask({ do: "save", item: plain, revisionDate: plain.revisionDate ?? null });
   } catch (e) { fail(e); return false; }
   picked = saved.id;
   if (editing === r && snap(r) !== snap(sent)) {
@@ -399,7 +400,8 @@ async function doSaveEntry(page, r) {
     r.revisionDate = saved.revisionDate ?? r.revisionDate;
     editBase = snap({ ...sent, id: r.id, revisionDate: r.revisionDate });
   } else if (editing === r) endEdit("item");
-  toast("Saved");
+  // somebody else changed it since it was opened: theirs stayed, and this one stands beside it
+  toast(sent._shared && sent.id && saved.id !== sent.id ? "Somebody else changed it meanwhile: yours is kept beside it" : "Saved");
   try { await load(page); } catch (e) { fail(e); }
   return true;
 }
@@ -507,13 +509,19 @@ const day = (at) => (at ? new Date(at).toLocaleDateString() : "");
 // of it is there too). A second version of an entry, which another device wrote meanwhile: deleted by a person only,
 // once what is wanted of it is taken over
 function leaving(page, r) {
-  if (r._shared || (r.editable && !r.deletedDate)) return null;
+  if (!r.deletedDate && (r._shared || r.editable)) return null;
   const does = (action, said) => async () => {
     // refused as it changed elsewhere meanwhile: said, and shown as it is now
     try { await ask(action); picked = null; toast(said); } catch (e) { fail(e); }
     try { await load(page); } catch (e) { fail(e); }
   };
-  const gone = (title, meta, action, confirm) => { const row = el("c-row", { icon: "trash", title, meta, action, danger: true, confirm }); row.onaction = does({ do: "purge", id: r.id }, "Deleted"); return row; };
+  const gone = (title, meta, action, confirm) => { const row = el("c-row", { icon: "trash", title, meta, action, danger: true, confirm }); row.onaction = does(r._shared ? { do: "sharedDelete", folder: r._shared.folder, id: r.id, revisionDate: r.revisionDate ?? null } : { do: "purge", id: r.id }, "Deleted"); return row; };
+  // a shared folder's Trash is everybody's: whoever may change the folder brings back or deletes
+  if (r._shared) {
+    const kept = el("c-row", { icon: "clock", title: `In Trash · ${r._shared.name}`, meta: "Stays until somebody deletes it", action: r.editable ? "Restore" : undefined });
+    kept.onaction = does({ do: "sharedTrash", folder: r._shared.folder, id: r.id, on: false, revisionDate: r.revisionDate ?? null }, "Restored");
+    return el("div", { className: "rows" }, kept, r.editable ? gone("Delete now", "For everyone in the folder", "Delete forever", "It cannot be brought back.") : null);
+  }
   if (!r.editable) return el("div", { className: "rows" }, gone("Two devices changed this entry", "Copy what you need into the other one first", "Delete this version", "Delete this version? The other one stays."));
   const back = el("c-row", { icon: "clock", title: "In Trash", meta: r.goes ? `Deleted for good on ${day(r.goes)}` : "Stays until you delete it", action: "Restore" });
   back.onaction = does({ do: "trash", id: r.id, on: false }, "Restored");
@@ -591,9 +599,9 @@ function editor(page, r) {
     folderChoice,
     notes);
   const save = () => saveEntry(page, r);
-  const trash = r.id ? el("c-row", { icon: "trash", title: r._shared ? "Shared folder" : "Remove this item", action: r._shared ? "Delete" : "Move to Trash", danger: true, confirm: r._shared ? "Delete it for everyone the folder is shared with?" : "Move to Trash?" }) : null;
+  const trash = r.id ? el("c-row", { icon: "trash", title: r._shared ? "Remove it from the shared folder" : "Remove this item", action: "Move to Trash", danger: true, confirm: r._shared ? "Move to Trash for everyone in the folder?" : "Move to Trash?" }) : null;
   if (trash) trash.onaction = async () => {
-    try { if (r._shared) await ask({ do: "sharedDelete", folder: r._shared.folder, id: r.id }); else await ask({ do: "trash", id: r.id, on: true }); endEdit("item"); picked = null; await load(page); toast(r._shared ? "Deleted" : "Moved to Trash"); }
+    try { if (r._shared) await ask({ do: "sharedTrash", folder: r._shared.folder, id: r.id, on: true, revisionDate: r.revisionDate ?? null }); else await ask({ do: "trash", id: r.id, on: true }); endEdit("item"); picked = null; await load(page); toast("Moved to Trash"); }
     catch (e) { fail(e); }
   };
   const unsaved = el("span", { className: "pw-unsaved", text: "Not saved yet", hidden: !dirtyItem() });

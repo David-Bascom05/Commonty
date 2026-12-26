@@ -12,15 +12,18 @@ const APP = `(() => {
   window.__places = [];
   window.__pin = true;
   window.__data = { items: [entry("a", "Bank"), entry("b", "Cafe")], folders: [], revision: 1, shared: [
-    { id: "f-view", name: "Aunt", account: "k2", accountName: "oaks", write: false, items: [entry("v", "Alarm")] } ] };
+    { id: "f-view", name: "Aunt", account: "k2", accountName: "oaks", write: false, items: [entry("v", "Alarm")] },
+    { id: "f-ours", name: "Ours", account: "k1", accountName: "family", write: true, unread: 2, items: [entry("o", "Heating"), entry("t", "Old gate", { deletedDate: "2026-12-23T10:00:00.000Z" })] } ] };
   const people = { me: "ann", canManage: true, members: [{ key: "k-ann", username: "ann", me: true, rung: "write", invited: false }, { key: "k-ravi", username: "ravi", rung: "read", invited: true, canRemove: true }], others: [{ key: "k-mia", username: "mia" }] };
   const answers = {
     status: () => ({ on: true, open: true, setUp: true, signedIn: [], running: true }), items: () => window.__data, sends: () => ({ available: false, sends: [] }),
     draftRead: () => ({ drafts: [] }), checks: () => ({ weak: [], reused: [] }), sharedPlaces: () => window.__places,
     sharedNew: (a) => { window.__data.shared.push({ id: "f-new", name: a.name, account: a.org, accountName: "family", write: true, items: [] }); return { id: "f-new", name: a.name }; },
-    sharedSave: (a) => { const f = window.__data.shared.find((x) => x.id === a.folder); const r = { ...a.item, id: a.item.id ?? "n1" }; f.items.push(r); return r; },
+    sharedSave: (a) => { if (window.__beside) { const r = { ...a.item, id: "beside", name: a.item.name + " (changed at the same time)" }; window.__data.shared.find((x) => x.id === a.folder).items.push(r); return r; } const f = window.__data.shared.find((x) => x.id === a.folder); const r = { ...a.item, id: a.item.id ?? "n1" }; f.items.push(r); return r; },
     sharedMove: (a) => { const i = window.__data.items.findIndex((r) => r.id === a.id); window.__data.shared.find((x) => x.id === a.folder).items.push(...window.__data.items.splice(i, 1)); return {}; },
     sharedPeople: () => people, sharedInvite: () => ({ ...people, members: [...people.members, { key: "k-mia", username: "mia", rung: "write", invited: true, canRemove: true }], others: [] }),
+    sharedTrash: (a) => { const r = window.__data.shared.find((x) => x.id === a.folder).items.find((x) => x.id === a.id); r.deletedDate = a.on ? "2026-12-24T10:00:00.000Z" : null; return r; },
+    sharedDelete: (a) => { const f = window.__data.shared.find((x) => x.id === a.folder); f.items = f.items.filter((x) => x.id !== a.id); return null; },
     sharedUninvite: () => ({ ...people, members: people.members.slice(0, 1) }),
   };
   window.__TAURI__ = { core: { convertFileSrc: () => "", invoke: (name, args) => {
@@ -101,8 +104,46 @@ await step("who sees it, somebody added with the PIN, somebody taken off", FAMIL
   await press("Remove ravi");
   const off = await sent("sharedUninvite");
   assert.deepEqual([off.person, off.pin], ["k-ravi", "654321"]);
+  // whoever was taken off may have kept what they saw: which, and what to do
+  await until(`document.querySelector(".c-popup .pw-off")`, "what they could see");
+  assert.match(await p.run(`document.querySelector(".c-popup .pw-off").textContent`), /ravi could see this entry.*Change the passwords where they are used.*Alarm/s);
+});
+await step("what is left out is said, a change made on an older version is said to stand beside", FAMILY, async (p, { section, press, sent, until }) => {
+  await section("Ours");
+  await until(`document.querySelector(".pw-it h1")?.textContent === "Heating"`, "its entry");
+  assert.match(await p.run(`document.querySelector(".pw-unread").textContent`), /2 entries in this folder are left out/);
+  await p.run(`window.__beside = true`);
+  await press("Edit");
+  await until("document.querySelector('.pw-name-input')", "the form");
+  await p.run(`window.__type(document.querySelector(".pw-name-input"), "Heating 2")`);
+  await press("Save");
+  const s = await sent("sharedSave");
+  assert.deepEqual([s.item.id, s.revisionDate], ["o", "2026-12-22T10:00:00.000Z"]);
+  await until(`document.body.textContent.includes("Somebody else changed it meanwhile: yours is kept beside it")`, "said");
+});
+await step("a shared entry goes to Trash first, comes back, and is deleted for good only there", FAMILY, async (p, { section, press, sent, until }) => {
+  const row = (l) => `[...document.querySelectorAll(".pw-item c-row button")].find((x) => x.textContent.trim() === ${JSON.stringify(l)})`;
+  const act = async (l) => { await until(row(l), l); await p.run(`${row(l)}.click()`); };
+  await section("Trash");
+  await until(`document.querySelector(".pw-it h1")?.textContent === "Old gate"`, "what is in Trash");
+  assert.match(await p.run(`document.querySelector(".pw-item").textContent`), /In Trash · Ours.*Stays until somebody deletes it/s);
+  await act("Restore");
+  const back = await sent("sharedTrash");
+  assert.deepEqual(back, { do: "sharedTrash", folder: "f-ours", id: "t", on: false, revisionDate: "2026-12-22T10:00:00.000Z" });
+  await section("Ours");
+  await p.run(`[...document.querySelectorAll(".pw c-listitem")].find((x) => x.textContent.includes("Old gate")).click()`);
+  await press("Edit");
+  const form = `[...document.querySelectorAll(".pw c-row button")].find((x) => x.textContent.trim() === "Move to Trash")`;
+  await until(form, "Move to Trash");
+  await p.run(`${form}.click()`);
+  assert.equal(await p.run(`window.__sent.filter((a) => a.do === "sharedTrash").length`), 1, "asked first");
+  await until(`document.querySelector(".pw").textContent.includes("Move to Trash for everyone in the folder?")`, "the question");
+  await p.run(`${form}.click()`);
+  await until(`window.__sent.filter((a) => a.do === "sharedTrash").pop().on === true`, "moved");
+  assert.equal(await p.run(`window.__sent.some((a) => a.do === "sharedDelete")`), false);
 });
 await step("one's own entry put into a shared folder", FAMILY, async (p, { press, sent, until }) => {
+  await p.run(`window.__data.shared = window.__data.shared.filter((f) => f.id !== "f-ours")`);
   await press("New shared folder");
   await p.run(`window.__type(document.querySelector(".c-popup c-field"), "House")`);
   await press("Create");

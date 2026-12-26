@@ -15,7 +15,7 @@ use commonty_app_core::org::Org;
 use commonty_app_device::device::{now, Device};
 use commonty_app_device::sitting::OfSitting;
 use commonty_app_org::prelude::*;
-use commonty_passwords::sharing::{Folder, Rung as May, Shared};
+use commonty_passwords::sharing::{check, Folder, Rung as May, Shared};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -123,37 +123,69 @@ fn keep(d: &Device, folders: Vec<Kept>, since: u64) -> Result<(), String> {
     std::fs::rename(&tmp, path(d)).map_err(|e| e.to_string())
 }
 
+// An entry as its file says it: its file names it, so one under another's name is
+// nobody's, and it has the shape Passwords reads
+fn entry(file: &str, bytes: &[u8]) -> Result<Value, String> {
+    let r = serde_json::from_slice::<Value>(bytes).map_err(|_| "not an entry")?;
+    if r["id"].as_str().and_then(|i| file_of(i).ok()).as_deref() != Some(file) {
+        return Err("not the entry its file names".into());
+    }
+    check(&r).map(|_| r)
+}
+
 // One folder read from its boxes. An entry read before is taken again by its
 // size and time, unless it was written about when it was read: within two
-// seconds another could have the same
+// seconds another could have the same. One that cannot be fetched just now stays
+// as it was read before; one that is no entry is left out, and counted
 fn read(d: &Device, ns: &Namespace, before: Option<&Kept>) -> Result<Kept, String> {
     let (access, account, whose) = d.thing_access(ns)?;
     let thing = Where::Thing(PASSWORDS, ns.parsed().map_err(|e| e.message())?.2);
     let owner = d.fresh_state()?.username(&whose).unwrap_or_else(|| hex_short(&whose));
-    let (name, items) = d.with_shared(ns.clone(), false, |c| {
+    let (name, items, bad, missing) = d.with_shared(ns.clone(), false, |c| {
         let name = c.get(NAME).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()).and_then(|v| v["name"].as_str().map(|n| n.chars().take(200).collect::<String>()));
-        let mut items = Vec::new();
+        let (mut items, mut bad, mut missing) = (Vec::new(), Vec::new(), 0usize);
         for e in c.entries().into_iter().filter(|e| e.name.starts_with(ITEMS)) {
             if e.size > MOST_BYTES || items.len() >= MOST {
                 eprintln!("passwords: an entry of a shared folder is passed over: too large, or too many");
+                missing += 1;
                 continue;
             }
-            let old = before.and_then(|b| b["items"].as_array()).and_then(|l| l.iter().find(|o| o["file"] == e.name.as_str() && o["size"] == e.size && o["time"] == e.time));
-            if let Some(o) = old.filter(|o| o["read"].as_u64().is_some_and(|r| r > e.time + 2)) {
+            let old = |list: &str| before.and_then(|b| b[list].as_array()).and_then(|l| l.iter().find(|o| o["file"] == e.name.as_str()));
+            let same = |o: &&Value| o["size"] == e.size && o["time"] == e.time && o["read"].as_u64().is_some_and(|r| r > e.time + 2);
+            if let Some(o) = old("items").filter(same) {
                 items.push(o.clone());
                 continue;
             }
-            let r = c.get(&e.name).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok());
-            // its file names it: an entry under another's name is nobody's
-            match r.filter(|r| r["id"].as_str().and_then(|i| file_of(i).ok()).as_deref() == Some(e.name.as_str())) {
-                Some(r) => items.push(json!({ "file": e.name, "size": e.size, "time": e.time, "read": now(), "item": r })),
-                None => eprintln!("passwords: an entry of a shared folder could not be read"),
+            if let Some(o) = old("bad").filter(same) {
+                bad.push(o.clone());
+                continue;
+            }
+            match c.get(&e.name) {
+                Ok(b) => match entry(&e.name, &b) {
+                    Ok(r) => items.push(json!({ "file": e.name, "size": e.size, "time": e.time, "read": now(), "item": r })),
+                    Err(why) => {
+                        eprintln!("passwords: an entry of a shared folder is left out: {why}");
+                        bad.push(json!({ "file": e.name, "size": e.size, "time": e.time, "read": now() }));
+                    }
+                },
+                Err(why) => {
+                    eprintln!("passwords: an entry of a shared folder was not fetched: {why}");
+                    match old("items") {
+                        Some(o) => items.push(o.clone()),
+                        None => missing += 1,
+                    }
+                }
             }
         }
-        Ok((name, items))
+        Ok((name, items, bad, missing))
     })?;
+    let name = name.or_else(|| before.and_then(|b| b["name"].as_str().map(str::to_string)));
     Ok(json!({ "id": id_of(ns), "name": name.unwrap_or_else(|| "Shared folder".into()), "account": ns.record, "accountName": owner,
-        "write": allows(&access, &account, &thing, Rung::Write), "manage": allows(&access, &account, &thing, Rung::Manage), "items": items }))
+        "write": allows(&access, &account, &thing, Rung::Write), "manage": allows(&access, &account, &thing, Rung::Manage), "items": items, "bad": bad, "missing": missing }))
+}
+
+fn unread(f: &Kept) -> usize {
+    f["bad"].as_array().map_or(0, Vec::len) + f["missing"].as_u64().unwrap_or(0) as usize
 }
 
 fn hex_short(k: &[u8; 32]) -> String {
@@ -214,7 +246,7 @@ pub fn refresh_one(d: &Device, ns: &Namespace) -> Result<bool, String> {
 
 // what a person sees of them, without when each was read
 fn seen(folders: &[Kept]) -> Vec<Value> {
-    folders.iter().map(|f| json!([f["id"], f["name"], f["accountName"], f["write"], f["manage"], f["items"].as_array().map(|l| l.iter().map(|i| &i["item"]).collect::<Vec<_>>())])).collect()
+    folders.iter().map(|f| json!([f["id"], f["name"], f["accountName"], f["write"], f["manage"], unread(f), f["items"].as_array().map(|l| l.iter().map(|i| &i["item"]).collect::<Vec<_>>())])).collect()
 }
 
 /// The organisations in which a new folder can be made now: this account may
@@ -272,32 +304,48 @@ fn change(d: &Device, ns: &Namespace, f: &dyn Fn(&mut Content<'_>) -> Result<(),
     go().or_else(|_| go())
 }
 
-fn put(d: &Device, folder: &str, record: &Value) -> Result<(), String> {
+// what is in a file now, for a change that is made on it: one that cannot be read
+// is not written over, nor taken out
+fn there(c: &Content<'_>, file: &str) -> Result<Option<Value>, String> {
+    if !c.entries().iter().any(|e| e.name == file) {
+        return Ok(None);
+    }
+    let bytes = c.get(file).map_err(|e| format!("what is there now could not be read, so nothing was changed: {e}"))?;
+    entry(file, &bytes).map(Some).map_err(|_| "what is there now is not an entry this app understands, so nothing was changed".into())
+}
+
+fn put(d: &Device, folder: &str, record: &Value, opened: Option<&Value>) -> Result<Value, String> {
     let ns = space_of(folder)?;
     let id = record["id"].as_str().ok_or("an item has an id")?;
     let file = file_of(id)?;
-    // what this change was made on: another's since then stays, and this one
+    // where somebody else changed it since it was opened, theirs stays, and this one
     // goes beside it under a name that says so
-    let known = kept(d).iter().find(|f| f["id"] == folder).and_then(|f| f["items"].as_array()?.iter().find(|i| i["file"] == file.as_str()).map(|i| i["item"].clone()));
+    let mut beside = record.clone();
+    let id = commonty_passwords::keys::uuid();
+    beside["name"] = format!("{} (changed at the same time)", record["name"].as_str().unwrap_or("Item")).into();
+    let beside_file = file_of(&id)?;
+    beside["id"] = id.into();
+    let aside = std::cell::Cell::new(false);
     change(d, &ns, &|c| {
-        let there = c.entries().iter().any(|e| e.name == file).then(|| c.get(&file)).transpose()?;
-        let there = there.and_then(|b| serde_json::from_slice::<Value>(&b).ok());
-        if there.is_some() && there != known && there.as_ref() != Some(record) {
-            let mut beside = record.clone();
-            let id = commonty_passwords::keys::uuid();
-            beside["name"] = format!("{} (changed at the same time)", record["name"].as_str().unwrap_or("Item")).into();
-            beside["id"] = id.clone().into();
-            return c.put(&file_of(&id)?, beside.to_string().as_bytes(), now());
-        }
-        c.put(&file, record.to_string().as_bytes(), now())
+        aside.set(there(c, &file)?.is_some_and(|t| opened != Some(&t["revisionDate"]) && t != *record));
+        let (file, r) = if aside.get() { (&beside_file, &beside) } else { (&file, record) };
+        c.put(file, r.to_string().as_bytes(), now())
     })?;
-    refresh_one(d, &ns).map(|_| ())
+    // written: what cannot be read back now is not its failure
+    if let Err(e) = refresh_one(d, &ns) {
+        eprintln!("passwords: a shared folder was changed and not read again: {e}");
+    }
+    Ok(if aside.get() { beside } else { record.clone() })
 }
 
 // an entry taken out of its folder, as a person asked
-fn take_out(d: &Device, folder: &str, item: &str) -> Result<(), String> {
+fn take_out(d: &Device, folder: &str, item: &str, opened: &Value) -> Result<(), String> {
     let (ns, file) = (space_of(folder)?, file_of(item)?);
-    change(d, &ns, &|c| if c.entries().iter().any(|e| e.name == file) { c.remove(&file) } else { Ok(()) })?;
+    change(d, &ns, &|c| match there(c, &file)? {
+        Some(t) if t["revisionDate"] != *opened => Err("somebody else changed it meanwhile: look at it again first".into()),
+        Some(_) => c.remove(&file),
+        None => Ok(()),
+    })?;
     refresh_one(d, &ns).map(|_| ())
 }
 
@@ -343,12 +391,13 @@ impl Shared for Folders {
             account_name: f["accountName"].as_str().unwrap_or_default().into(),
             rung: if f["write"] == true { May::Write } else { May::Read },
             items: f["items"].as_array().map(|l| l.iter().map(|i| i["item"].clone()).collect()).unwrap_or_default(),
+            unread: unread(f),
         }).collect()
     }
-    fn put(&self, folder: &str, record: &Value) -> Result<(), String> {
-        self.with(|d| put(d, folder, record)).unwrap_or(Err("locked".into()))
+    fn put(&self, folder: &str, record: &Value, opened: Option<&Value>) -> Result<Value, String> {
+        self.with(|d| put(d, folder, record, opened)).unwrap_or(Err("locked".into()))
     }
-    fn delete(&self, folder: &str, item: &str) -> Result<(), String> {
-        self.with(|d| take_out(d, folder, item)).unwrap_or(Err("locked".into()))
+    fn delete(&self, folder: &str, item: &str, opened: &Value) -> Result<(), String> {
+        self.with(|d| take_out(d, folder, item, opened)).unwrap_or(Err("locked".into()))
     }
 }

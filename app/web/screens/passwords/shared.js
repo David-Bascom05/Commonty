@@ -5,6 +5,7 @@
 import { el } from "../../kit/dom.js";
 import { invoke, fail, toast, take, status } from "../../app.js";
 import { popup } from "../../kit/popup.js";
+import { movesAlong } from "./views.js";
 import "../../kit/field.js";
 import "../../kit/row.js";
 
@@ -34,23 +35,29 @@ export function people(folder) {
   const body = el("div", { className: "pw-sharing" }, el("c-empty", { quiet: true, title: "Looking up who sees it" }));
   const p = popup({ title: `People in ${folder.name}`, body });
   const pin = (id) => (status?.needsPin ? el("c-pin", { id, label: "Device PIN" }) : null);
-  const send = async (what, person, id, rung) => {
+  const send = async (what, person, id, rung, name) => {
     const v = await ask({ do: what, folder: folder.id, person, rung, pin: status?.needsPin ? take(id) : null });
     if (v.unkept) fail(`Changed, but not everything could be read again: ${v.unkept}`);
-    if (v.members) draw(v);
+    if (what === "sharedUninvite") off.push(name);
+    if (v.members) draw(v); else if (off.length && folder.items.length) body.prepend(change());
   };
+  // whoever was taken off keeps what they saw: those passwords are changed where they are used
+  const off = [];
+  const change = () => el("div", { className: "pw-off" },
+    el("c-notice", { tone: "warn", text: `${off.join(" and ")} could see ${folder.items.length === 1 ? "this entry" : "these entries"}, and may have kept ${folder.items.length === 1 ? "it" : "them"}. Change the passwords where they are used:` }),
+    el("div", { className: "rows" }, ...folder.items.map((r) => el("c-row", { title: r.name, meta: r.login?.username || "" }))));
   const draw = (v) => {
     const row = (x) => {
       const r = el("c-row", { icon: "person", title: x.me ? `${x.username} (you)` : x.username, meta: `${may(x.rung)} · ${x.invited ? "added to this folder" : `in ${folder.accountName}`}`, action: x.canRemove ? "Remove" : undefined });
       r.onaction = () => {
-        const line = el("div", { className: "pw-line" }, pin("folder-pin-off"), button("Keep", () => line.replaceWith(row(x)), "quiet"), once(el("c-button", { label: `Remove ${x.username}`, variant: "danger" }), () => send("sharedUninvite", x.key, "folder-pin-off")));
+        const line = el("div", { className: "pw-line" }, pin("folder-pin-off"), button("Keep", () => line.replaceWith(row(x)), "quiet"), once(el("c-button", { label: `Remove ${x.username}`, variant: "danger" }), () => send("sharedUninvite", x.key, "folder-pin-off", undefined, x.username)));
         r.replaceWith(line);
       };
       return r;
     };
     const who = el("c-select", { label: "Person", options: v.others.map((o) => ({ value: o.key, label: o.username })), value: v.others[0]?.key });
     const rung = el("c-select", { label: "They", options: [{ value: "read", label: may("read") }, { value: "write", label: may("write") }], value: "read" });
-    body.replaceChildren(...[...v.members.map(row),
+    body.replaceChildren(...[off.length && folder.items.length ? change() : null, ...v.members.map(row),
       v.canManage && v.others.length ? el("div", { className: "pw-sharing-add" }, who, rung, pin("folder-pin"), once(el("c-button", { label: "Add" }), () => send("sharedInvite", who.value, "folder-pin", rung.value))) : null].filter(Boolean));
   };
   ask({ do: "sharedPeople", folder: folder.id }).then(draw).catch((e) => body.replaceChildren(el("c-empty", { failure: e })));
@@ -60,7 +67,7 @@ export function people(folder) {
 export function moveInto(item, folders, done) {
   const to = el("c-select", { label: "Folder", options: folders.map((f) => ({ value: f.id, label: f.name })), value: folders[0].id });
   const p = popup({ title: `Share ${item.name}`, className: "small",
-    body: el("div", { className: "pw-sharing" }, to, el("p", { className: "c-popup-text", text: "Everyone in the folder sees it, with its password. It moves there from your own entries." })),
+    body: el("div", { className: "pw-sharing" }, to, el("p", { className: "c-popup-text", text: `Everyone in the folder sees it, ${movesAlong(item)}, and can use them. It moves there from your own entries.` })),
     foot: [button("Cancel", () => p.close(), "quiet"), once(el("c-button", { label: "Move it there" }), async () => {
       await ask({ do: "sharedMove", id: item.id, folder: to.value });
       p.close();

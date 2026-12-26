@@ -55,6 +55,16 @@ export function passwordCheck(checks, id, names) {
     text: [leaked ? "This password is in a known leak: choose another one." : null, weak ? "This password is easy to guess." : null, same.length ? `The same password is on ${list}.` : null].filter(Boolean).join(" ") };
 }
 
+// entries of a shared folder that are not in the list, and why
+export const unreadLine = (n) => `${n === 1 ? "1 entry in this folder is" : `${n} entries in this folder are`} left out: ${n === 1 ? "it" : "they"} could not be read just now, or not by this version of the app.`;
+
+// what goes with an entry into a shared folder, by name: whoever is in it can use each of them
+export function movesAlong(r) {
+  const l = r.login ?? {};
+  const has = [l.password ? "password" : null, l.totp ? "one-time code" : null, l.fido2Credentials?.length ? "passkey" : null, (l.passwordHistory ?? r.passwordHistory)?.length ? "older passwords" : null].filter(Boolean);
+  return has.length ? `with its ${has.join(", ").replace(/, (?=[^,]*$)/, " and ")}` : "with everything in it";
+}
+
 const WORD = { login: "login", passkey: "passkey", card: "card", note: "note", identity: "identity" };
 const ADD = { login: "Add a login", passkey: "Add a login", card: "Add a card", note: "Add a note", identity: "Add an identity" };
 

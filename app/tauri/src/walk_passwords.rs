@@ -146,6 +146,18 @@ pub fn passwords(action: &Value) -> Result<Value, String> {
             SHARED.lock().map_err(|e| e.to_string())?.iter_mut().for_each(|f| if let Some(l) = f["items"].as_array_mut() { l.push(item.clone()) });
             Ok(item)
         }
+        "sharedTrash" | "sharedDelete" => {
+            for f in SHARED.lock().map_err(|e| e.to_string())?.iter_mut() {
+                let Some(l) = f["items"].as_array_mut() else { continue };
+                if action["do"] == "sharedDelete" {
+                    l.retain(|i| i["id"] != action["id"]);
+                } else if let Some(i) = l.iter_mut().find(|i| i["id"] == action["id"]) {
+                    i["deletedDate"] = if action["on"] == true { json!("2026-12-24T10:00:00.000Z") } else { json!(null) };
+                }
+            }
+            Ok(json!({}))
+        }
+        "sharedUninvite" => Ok(json!({ "me": "ana", "canManage": true, "members": [{ "key": "a", "username": "ana", "me": true, "rung": "write", "invited": false }], "others": [{ "key": "b", "username": "ben" }, { "key": "c", "username": "cleo" }] })),
         "sharedPeople" => Ok(json!({ "me": "ana", "canManage": true, "members": [{ "key": "a", "username": "ana", "me": true, "rung": "write", "invited": false }, { "key": "b", "username": "ben", "rung": "read", "invited": true, "canRemove": true }], "others": [{ "key": "c", "username": "cleo" }] })),
         "fifty" => {
             FIFTY.store(action["on"].as_bool().unwrap_or(false), Ordering::SeqCst);
