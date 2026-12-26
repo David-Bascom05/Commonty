@@ -163,6 +163,17 @@ crate::oslock: #[cfg(target_os = "macos")] pub fn watch(on_lock: OnLock)
 crate::oslock: #[cfg(windows)] pub fn watch(on_lock: OnLock)
 crate::oslock: #[cfg(windows)] pub fn windows_locking(msg: u32, wparam: usize) -> bool
 crate::oslock: pub type OnLock = Arc<dyn Fn() + Send + Sync>
+crate::page_export: #[cfg(not(target_os = "android"))] pub fn ask(app: &tauri::AppHandle, name: &str, folder: Option<PathBuf>) -> Result<Option<PathBuf>, String>
+crate::page_export: #[cfg(not(target_os = "android"))] pub fn open(app: &tauri::AppHandle, file: &Path, in_folder: bool) -> Result<Value, String>
+crate::page_export: #[derive(Default)] pub struct Export
+crate::page_export: impl Export
+crate::page_export: impl Export :: #[cfg(any(test, not(target_os = "android")))] pub fn folder(&self) -> Option<PathBuf>
+crate::page_export: impl Export :: pub fn choose(&mut self, place: Option<PathBuf>) -> Value
+crate::page_export: impl Export :: pub fn saved(&self) -> Result<PathBuf, String>
+crate::page_export: impl Export :: pub fn take(&mut self, at: &Value) -> Result<PathBuf, String>
+crate::page_export: impl Export :: pub fn wrote(&mut self, place: PathBuf) -> Value
+crate::page_export: impl commonty_app_device::sitting::OfSitting for Export
+crate::page_export: pub fn write(place: &Path, bytes: &[u8]) -> Result<(), String>
 crate::projects: pub fn file_of(ans: &Value) -> Result<(String, Vec<u8>), String>
 crate::projects: pub fn save(app: &tauri::AppHandle, device: &Device, inner: &Value) -> Result<Value, String>
 crate::services: impl commonty_app_passwords::passwords::Shell for PasswordsShell
@@ -207,6 +218,7 @@ crate::walk_crash: pub fn set(name: &str, value: &Value) -> Option<Result<Value,
 crate::walk_crash: pub fn settings() -> (bool, bool)
 crate::walk_crash: pub fn waiting() -> usize
 crate::walk_crash: pub fn world(v: &Value)
+crate::walk_dialog: pub fn answer(folder: Option<PathBuf>, name: &'static str)
 crate::walk_emoji: pub fn emoji(action: &Value) -> Result<Value, String>
 crate::walk_emoji: pub fn picture(id: &str) -> Option<(String, String)>
 crate::walk_files: pub fn files(action: &Value) -> Result<Value, String>
@@ -226,6 +238,7 @@ crate::walk_movies: pub fn set(v: &Value)
 crate::walk_music: pub fn music(action: &Value) -> Result<Value, String>
 crate::walk_music: pub fn set(value: &Value)
 crate::walk_org: impl Records for Mem
+crate::walk_pages: pub fn export(app: &tauri::AppHandle, action: &Value, spaces: impl FnOnce() -> Value) -> Result<Value, String>
 crate::walk_pages: pub fn pages(action: &Value, spaces: impl FnOnce() -> Value) -> Result<Value, String>
 crate::walk_pages: pub fn set(world: &Value)
 crate::walk_passwords: pub fn on() -> bool

@@ -3,6 +3,7 @@
 //! database, a page in a shared space. Storage is not here: the walk is the
 //! window's own screens. A few walk-only actions say what the window sent
 //! (`walk_sent`), write as another device (`walk_other`) and make the sidebar's "could not be taken" notice appear
+use crate::page_export::{self, Export};
 use commonty_app_pages::pages::{file_path, Pages};
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -13,8 +14,11 @@ static WORLD: Mutex<Option<Pages>> = Mutex::new(None);
 // what the window sent to edit: (page, how many edits, their kinds), in order
 static SENT: Mutex<Vec<Value>> = Mutex::new(Vec::new());
 
-// the export saved last
-static SAVED: Mutex<Value> = Mutex::new(Value::Null);
+// what the next export does, and what was opened of the last
+static EXPORT: Mutex<Value> = Mutex::new(Value::Null);
+static OPENED: Mutex<Value> = Mutex::new(Value::Null);
+static PLACES: Mutex<Option<Export>> = Mutex::new(None);
+fn places<R>(f: impl FnOnce(&mut Export) -> R) -> R { f(PLACES.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_default()) }
 
 /// The walk-world setting Pages reads: `pagesProblems` (Pages is on Home
 /// as every app is: `pages` in the world is no switch)
@@ -71,6 +75,31 @@ fn seed(spaces: &Value) -> Pages {
     p
 }
 
+/// An export in the walk, as commands.rs has it: the same dialog, the same file
+pub fn export(app: &tauri::AppHandle, action: &Value, spaces: impl FnOnce() -> Value) -> Result<Value, String> {
+    let how = EXPORT.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let dir = std::env::temp_dir().join("walk-exports").join(how["to"].as_str().unwrap_or("here"));
+    let made = pages(action, spaces)?;
+    if action["do"] == "export_place" {
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let name = made["name"].as_str().ok_or("no name")?;
+        #[cfg(target_os = "linux")]
+        let place = {
+            crate::walk_dialog::answer((how["to"] != "cancel").then_some(dir), "PagesExportDialog");
+            page_export::ask(app, name, places(|e| e.folder()))?
+        };
+        // (nobody presses anything in another system's dialog here)
+        #[cfg(not(target_os = "linux"))]
+        let place = { let _ = app; (how["to"] != "cancel").then(|| dir.join(name)) };
+        return Ok(places(|e| e.choose(place)));
+    }
+    std::thread::sleep(std::time::Duration::from_millis(how["wait"].as_u64().unwrap_or(0)));
+    if how["to"] == "gone" { std::fs::remove_dir_all(&dir).map_err(|e| e.to_string())?; }
+    let place = places(|e| e.take(&action["at"]))?;
+    page_export::write(&place, &commonty_app_pages::exported(&made)?.1)?;
+    Ok(places(|e| e.wrote(place)))
+}
+
 /// The window's `pages` command in the walk. `spaces`: what the walk's `org` says of the spaces
 pub fn pages(action: &Value, spaces: impl FnOnce() -> Value) -> Result<Value, String> {
     let mut guard = WORLD.lock().unwrap_or_else(|e| e.into_inner());
@@ -89,12 +118,19 @@ pub fn pages(action: &Value, spaces: impl FnOnce() -> Value) -> Result<Value, St
         }
         // the browser and the system's dialog are not here: what would open, and what would be saved
         "open_link" => { return Ok(json!({ "ok": commonty_app_pages::web_address(action["url"].as_str().unwrap_or_default()) })); }
-        "export" => {
-            let (name, bytes) = commonty_app_pages::exported(&p.handle(action)?)?;
-            *SAVED.lock().unwrap_or_else(|e| e.into_inner()) = json!({ "name": name, "size": bytes.len(), "text": String::from_utf8_lossy(&bytes) });
+        // the system's dialog is a real one on Linux, answered as the step before it said
+        // (`walk_export`: `to` a folder, "gone" one that goes meanwhile, "cancel"; `wait`: ms the work takes)
+        "walk_export" => { *EXPORT.lock().unwrap_or_else(|e| e.into_inner()) = action.clone(); return Ok(json!({})); }
+        "export_open" | "export_show" => {
+            let file = places(|e| e.saved())?;
+            *OPENED.lock().unwrap_or_else(|e| e.into_inner()) = json!({ "how": action["do"], "name": file.file_name().map(|n| n.to_string_lossy()) });
             return Ok(json!({ "ok": true }));
         }
-        "walk_saved" => return Ok(SAVED.lock().unwrap_or_else(|e| e.into_inner()).clone()),
+        "walk_opened" => return Ok(OPENED.lock().unwrap_or_else(|e| e.into_inner()).clone()),
+        "walk_saved" => {
+            let bytes = std::fs::read(places(|e| e.saved())?).map_err(|e| e.to_string())?;
+            return Ok(json!({ "size": bytes.len(), "text": String::from_utf8_lossy(&bytes) }));
+        }
         // a page's files, as attach.rs answers
         "file_put" => {
             let name = file_path(action["page"].as_str().unwrap_or_default(), action["name"].as_str().unwrap_or_default())?;

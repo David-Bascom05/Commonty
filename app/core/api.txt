@@ -405,6 +405,7 @@ crate::emoji: pub fn bytes(l: &List) -> Vec<u8>
 crate::emoji: pub fn merge(base: Option<&List>, a: &List, b: &List) -> List
 crate::emoji: pub fn parse(bytes: &[u8]) -> Option<List>
 crate::emoji: pub fn picture_file(id: &str) -> Option<String>
+crate::files: pub fn plain(e: &std::io::Error) -> String
 crate::files: pub fn replace_file<T>(to: &Path, fill: impl FnOnce(&mut std::fs::File) -> Result<T, String>) -> Result<T, String>
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: ActionAdd { repo: String, uses: String }

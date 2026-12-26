@@ -781,8 +781,20 @@ the document model in JavaScript).
 
 - Built now: one entry in the page's menu, and a window that asks for PDF,
   HTML or Markdown and whether the pages inside go along, in the same file;
-  a database is a list of its rows there. The system asks where to save.
-  Planned beyond that:
+  a database is a list of its rows there.
+  - The system's own dialog asks where to save, each time, in the folder of
+    the last one or the person's documents; closed, the choice is still
+    there. Then the file is made and written whole or not at all, with a
+    sign on the button once that takes over half a second.
+  - "Saved", with the file's name, Open and Show in folder (Open alone on a
+    phone, whose dialog tells no folder). What went wrong is said in the
+    window, and the choice stays.
+  - The window learns the file's name and never its place, and asks for it
+    with the number the place was given (`app/tauri/src/page_export.rs`). A
+    lock drops that. Before 2026-12-25 the window made a download of it,
+    which on Linux went, without a word, to the folder the app was started
+    in (seen in the WebKitGTK window; not tried on a Mac or on Windows).
+  - Planned beyond that:
 - Export, from a page or a section: Markdown (a zip with a folder per
   sub-page, a CSV per database, attachments beside), self-contained HTML,
   and PDF through the system's print (the desktop webview's print, Android's
