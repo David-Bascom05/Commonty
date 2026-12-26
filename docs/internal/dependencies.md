@@ -220,7 +220,8 @@ this table when it lands.
   libraries, the processor and Vulkan backends, the headers and the licences.
   Built from source by `core/ai/engine/build.rs` (CMake) and linked statically
   behind our own C layer, as approved by David on 2026-12-20. Dictation's
-  branch carries the same files.
+  branch carries the same files. Our changes to them are listed in
+  `core/ai/engine/vendor/VENDOR`.
 - To build with the graphics card (`--features vulkan`): `glslc`, the Vulkan
   headers and the SPIR-V headers, at build time only. The system's Vulkan
   loader is opened at run time; without one the processor answers.
