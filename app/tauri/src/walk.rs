@@ -3673,6 +3673,7 @@ const HANDS_ON: &[(&str, &str, &str)] = &[
     ("PhotoEscape", "window.__h = null; window.__hands.escape(1).then((w) => { window.__h = w; }, (e) => { window.__h = [String(e)]; })", HELD),
     ("PhotoEscapeFocus", "window.__h = null; window.__hands.escape(2).then((w) => { window.__h = w; }, (e) => { window.__h = [String(e)]; })", HELD),
     ("PhotoEscapeVideo", "window.__h = null; window.__hands.escape(3).then((w) => { window.__h = w; }, (e) => { window.__h = [String(e)]; })", HELD),
+    ("PhotoByHand", "window.__h = null; window.__hands.list().then((w) => { window.__h = w; }, (e) => { window.__h = [String(e)]; })", HELD),
     ("PhotosManyOpen", MANY_OPEN, MANY_OPEN_OK),
     ("PhotosBarNormal", "window.__bar = null; __w.world({ photosMany: true }).then(() => window.__hands.many()).then(() => window.__hands.bar('normal')).then((b) => { window.__bar = b; }, (e) => { window.__bar = { shown: -1, why: String(e) }; })", BAR_NORMAL),
     ("PhotosBarFast", "window.__bar = null; window.__hands.bar('fast').then((b) => { window.__bar = b; }, (e) => { window.__bar = { shown: -1, why: String(e) }; })", BAR_FAST),
@@ -4242,11 +4243,14 @@ fn photos(action: &Value) -> Result<Value, String> {
             let ((width, height), (w, h, rgb)) = (d.size(), d.pixels(n("x"), n("y"), &serde_json::from_value(action["look"].clone()).unwrap_or_default())?);
             Ok(json!({ "width": width, "height": height, "w": w, "h": h, "rgb": base64::engine::general_purpose::STANDARD.encode(rgb) }))
         }
-        // the account's colours, as photos-store answers them, none kept
-        "colours" => Ok(json!({ "recent": [], "saved": [] })),
-        "colourUsed" => Ok(json!({ "recent": [action["color"]], "saved": [] })),
-        "colourForget" => Ok(json!({ "recent": [], "saved": [] })),
-        "colourSave" => Ok(json!({ "recent": [], "saved": [{ "name": action["name"], "color": action["color"] }] })),
+        // the account's colours, as photos-store answers them: the saved ones
+        // are kept, so they are there in an editor opened again
+        c if c.starts_with("colour") => {
+            let mut saved = COLOURS.lock().unwrap_or_else(|e| e.into_inner());
+            if c != "colours" && c != "colourUsed" { saved.retain(|s| s["color"] != action["color"]); }
+            if c == "colourSave" { saved.push(json!({ "name": action["name"], "color": action["color"] })); }
+            Ok(json!({ "recent": if c == "colourUsed" { vec![&action["color"]] } else { vec![] }, "saved": *saved }))
+        }
         // the editor's save, kept for the export below
         "edit" => {
             *LAST_EDIT.lock().unwrap_or_else(|e| e.into_inner()) = Some(action["recipe"].clone());
@@ -4313,6 +4317,7 @@ fn photos(action: &Value) -> Result<Value, String> {
     }
 }
 
+static COLOURS: Mutex<Vec<Value>> = Mutex::new(Vec::new());
 static LAST_EDIT: Mutex<Option<Value>> = Mutex::new(None);
 // with the world's `photosEdited`, the photo saved last shows with its edits,
 // drawn as the device draws them (photos.rs, with_edits): its id, which edit
