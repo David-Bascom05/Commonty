@@ -33,7 +33,7 @@ picture() {
     OrgAcme) echo sharing/organisation ;;
     SettingsHardware) echo your-boxes/boxes ;;
     AddBox) echo your-boxes/add ;;
-    PasswordsStarted) echo apps/passwords/item ;;
+    PasswordsPickBank) echo apps/passwords/item ;;
     PasswordsSettings) echo apps/passwords/settings ;;
     PagesOpen) echo apps/pages/page ;;
     PagesDatabase) echo apps/pages/database ;;
@@ -86,9 +86,10 @@ picture() {
 if [ "${1:-}" = --shot ]; then
   p=$(picture "$2")
   [ -z "$p" ] && exit 0
-  sleep 3 # painted, and any passing notice gone
-  # a photo has more colours than a palette holds
-  case $p in apps/photos/*) set -- PNG24 ;; *) set -- PNG8 +dither -colors 256 ;; esac
+  # painted, and any passing notice gone: one with Undo stays longer
+  case $2 in MailAddresses) sleep 12 ;; *) sleep 3 ;; esac
+  # a photo or a poster has more colours than a palette holds
+  case $p in apps/photos/*|apps/movies/*) set -- PNG24 ;; *) set -- PNG8 +dither -colors 256 ;; esac
   to=$1; shift
   import -window root -crop 1280x800+0+0 +repage -resize 960x -strip "$@" "$to:$guide/$p.png"
   exit 0
