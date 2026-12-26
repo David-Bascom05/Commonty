@@ -21,13 +21,12 @@ export function mark(element, id) {
 }
 
 // the control marked with this id on the page, or null: what the app's own
-// highlight code draws a box around
+// highlight code draws a box around. Of several, the first that is shown: a
+// phone has the header's search behind a button
 export function findControl(root, id) {
   if (!validId(id)) return null;
-  for (const e of root.querySelectorAll("[data-monty]")) {
-    if (e.dataset.monty === id) return e;
-  }
-  return null;
+  const all = [...root.querySelectorAll("[data-monty]")].filter((e) => e.dataset.monty === id);
+  return all.find((e) => e.getClientRects?.().length !== 0) ?? all[0] ?? null;
 }
 
 // every id marked on the page, for the app's test that they are all in the manifest
