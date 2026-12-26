@@ -174,11 +174,17 @@ fn no_output(detail: &str) -> String {
     format!("Music could not open a sound output on this computer, so nothing can play.{how} ({detail})")
 }
 
+/// How loud the person has it, in hundredths, for a player opened later too.
+static VOLUME: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(100);
+/// The samples' part for a slider's place: an ear hears the half of it as about half.
+fn loudness(hundredths: u8) -> f32 { (f32::from(hundredths.min(100)) / 100.0).powi(2) }
+
 fn player() -> Result<Arc<Player>, String> {
     let mut slot = player_slot().lock().unwrap_or_else(|e| e.into_inner());
     if let Some(p) = slot.as_ref() { return Ok(p.clone()); }
     let out = commonty_music_play::CpalOutput::open_default().map_err(|e| no_output(&e.to_string()))?;
     let p = Arc::new(Player::new(Box::new(out), now()).map_err(|e| no_output(&e.to_string()))?);
+    p.set_volume(loudness(VOLUME.load(std::sync::atomic::Ordering::Relaxed)));
     *slot = Some(p.clone());
     Ok(p)
 }
@@ -276,6 +282,7 @@ fn status_json(p: &Player, ready: Option<&commonty_app_device::sitting::Sitting>
         "podcast": podcast,
         "track": s.track.map(|t| t.id), "at": s.at, "ms": s.position_ms, "length": s.length_ms, "playing": s.playing,
         "radio": ready.and_then(|s| s.memory(|r: &mut Going| r.0.as_ref().is_some_and(|r| r.of.is()))).unwrap_or(false),
+        "from": ready.and_then(|s| s.memory(|f: &mut PlayingFrom| f.0.as_ref().filter(|(of, _)| of.is()).map(|(_, v)| v.clone()))).flatten(),
         "locked": s.locked, "shuffle": snap.shuffle, "repeat": format!("{:?}", snap.repeat).to_lowercase(),
         "queue": snap.queue.iter().map(|t| &t.id).collect::<Vec<_>>(), "order": snap.order,
         "error": s.last_error.map(|(_, e)| e),
@@ -624,6 +631,31 @@ struct Going(Option<Arc<Radio>>);
 impl commonty_app_device::sitting::OfSitting for Going {
     const APP: &'static str = "music";
 }
+/// Files are being stored again: one at a time on this device.
+static STORING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Store again what a freeing took and a song still names, with the library free for the screens.
+fn store_lost(lib: &RwLock<Music>, b: &dyn Blobs) {
+    let lost = lib.read().unwrap_or_else(|e| e.into_inner()).lost_files();
+    for f in lost {
+        // tried again at the next look; until then the song is not shown
+        if let Err(e) = f.store(b).and_then(|_| lib.write().unwrap_or_else(|e| e.into_inner()).found(b, &f)) { eprintln!("music: a file is stored again later: {e}"); }
+    }
+}
+
+/// Where the queue that plays was started from, as the page named it.
+#[derive(Default)]
+struct PlayingFrom(Option<(commonty_music_play::Alive, Value)>);
+impl commonty_app_device::sitting::OfSitting for PlayingFrom {
+    const APP: &'static str = "music";
+}
+const FROM_MOST: usize = 2048;
+/// Keep `from` with the queue just started, whose status is `v`; not with one
+/// that another press has started since: that one has its own.
+fn started_from(p: &Player, sitting: &commonty_app_device::sitting::Sitting, from: &Value, v: &mut Value) {
+    if !from.is_object() || from.to_string().len() > FROM_MOST || p.status().track.is_none_or(|t| v["track"] != t.id) { return; }
+    sitting.memory(|f: &mut PlayingFrom| f.0 = Some((p.alive(), from.clone())));
+    v["from"] = from.clone();
+}
 /// Songs are added when fewer than this are left, this many at a time
 const RADIO_LEFT: usize = 3;
 const RADIO_MORE: usize = 5;
@@ -694,6 +726,7 @@ fn nobody(_: &str, _: u64) -> Standing { Standing { role: None, rung: None, righ
 pub trait MusicExt {
     fn music_unlocked(&self) -> Result<(), String>;
     fn music(&self, app: &tauri::AppHandle, action: &Value, pin: &Option<zeroize::Zeroizing<String>>) -> Result<Value, String>;
+    fn music_does(&self, app: &tauri::AppHandle, action: &Value, pin: &Option<zeroize::Zeroizing<String>>) -> Result<Value, String>;
     fn music_import_picked(&self, _app: &tauri::AppHandle, picked: Vec<PathBuf>) -> Result<Value, String>;
     fn music_import_state(&self) -> Value;
     fn music_art(&self, path: &str) -> Result<Vec<u8>, String>;
@@ -762,9 +795,18 @@ fn cache_key(dir: &Path, device_key: &dyn commonty_storage::keys::DeviceKey) -> 
 impl MusicExt for Device {
     fn music_unlocked(&self) -> Result<(), String> { self.with_client(|_| Ok(())) }
 
-    /// What the window asks of Music. Never waits for a client out on the
-    /// network: the library's first screen is this device's copy.
+    /// What the window asks of Music. What starts a queue says where it is
+    /// from (`from`: the page's own words and view); it is kept with that queue.
     fn music(&self, app: &tauri::AppHandle, action: &Value, pin: &Option<zeroize::Zeroizing<String>>) -> Result<Value, String> {
+        let mut v = self.music_does(app, action, pin)?;
+        let player = player_slot().lock().unwrap_or_else(|e| e.into_inner()).clone();
+        if let (Some(p), Some(sitting)) = (player, self.this_sitting()) { started_from(&p, &sitting, &action["from"], &mut v); }
+        Ok(v)
+    }
+
+    /// Never waits for a client out on the
+    /// network: the library's first screen is this device's copy.
+    fn music_does(&self, app: &tauri::AppHandle, action: &Value, pin: &Option<zeroize::Zeroizing<String>>) -> Result<Value, String> {
         let pressed = std::time::Instant::now();
         self.unlocked_here()?;
         let o = opened(self)?;
@@ -794,8 +836,16 @@ impl MusicExt for Device {
                 let store = Store(self);
                 let mine = Mine(&store);
                 refresh_library(&o.lib, &store, &mine, now() as i64)?;
-                // what was emptied from Trash a week ago is freed; while that cannot be, it waits, and nobody is told
+                // what was emptied from Trash a month ago is freed; while that cannot be, it waits, and nobody is told
                 if let Err(e) = o.lib.write().unwrap_or_else(|e| e.into_inner()).finish_emptied(&store, &mine, now() as i64, &nobody) { eprintln!("music: Trash is emptied later: {e}"); }
+                // a song brought back after its file was freed, and the file is here: stored again, behind
+                if !o.lib.read().unwrap_or_else(|e| e.into_inner()).lost_files().is_empty() && !STORING.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                    let lib = o.lib.clone();
+                    if !self.behind("music", move |s| {
+                        store_lost(&lib, &Store(s.device()));
+                        STORING.store(false, std::sync::atomic::Ordering::SeqCst);
+                    }) { STORING.store(false, std::sync::atomic::Ordering::SeqCst); } // locked: the next look
+                }
                 Ok(json!({ "ok": true }))
             }
             Some("status") => {
@@ -826,6 +876,13 @@ impl MusicExt for Device {
                 // for the mix; one that cannot be written does not stop the song
                 if let Some(id) = ids.get(start).filter(|id| free_parts(id).is_none() && !o.lib.read().unwrap_or_else(|e| e.into_inner()).settings().history_paused) { let _ = shelf.own_played(id); }
                 Ok(status_json(&p, Some(&sitting)))
+            }
+            // opens no output: the page says it before anything plays
+            Some("control") if action["op"] == "volume" => {
+                let to = action["to"].as_u64().ok_or("no volume")?.min(100) as u8;
+                VOLUME.store(to, std::sync::atomic::Ordering::Relaxed);
+                if let Some(p) = player_slot().lock().unwrap_or_else(|e| e.into_inner()).as_ref() { p.set_volume(loudness(to)); }
+                Ok(json!({ "ok": true }))
             }
             Some("control") => {
                 let p = player()?;
@@ -1361,6 +1418,14 @@ mod tests {
         let p = Arc::new(Player::new(Box::new(out), 7).unwrap());
         let first = done.added[0].clone();
         p.set_queue(queue(&first), 0).unwrap();
+        // where it was started from stays with this queue, more songs in it or not
+        let from = json!({ "name": "Night Ferry", "to": { "kind": "album", "id": "a1" } });
+        let mut v = status_json(&p, Some(&sitting));
+        assert!(v["from"].is_null());
+        started_from(&p, &sitting, &json!({ "name": "x".repeat(FROM_MOST) }), &mut v);
+        assert!(v["from"].is_null(), "too long to keep");
+        started_from(&p, &sitting, &from, &mut v);
+        assert_eq!(v["from"], from);
         // no names on them: nothing is near, and the pool is the rest of the music
         assert!(near(&first, lib.read().unwrap().tracks(), &mut Dice(1)).0.is_empty());
         let pool = Pool::new(done.added.iter().cloned().map(Pick::Own).collect(), Some((&Pick::Own(first.clone()), "")), Dice(2));
@@ -1372,6 +1437,7 @@ mod tests {
         drop(radio.pool.lock().unwrap());
         more();
         until(8);
+        assert_eq!(status_json(&p, Some(&sitting))["from"], from);
         let ids: std::collections::HashSet<String> = p.snapshot().queue.into_iter().map(|r| r.id).collect();
         assert_eq!((ids.len(), p.snapshot().at), (8, 0), "each once, and the first still plays");
         // all played: it is not looked at every second any more
@@ -1384,6 +1450,7 @@ mod tests {
         assert!(!radio.of.is());
         assert_eq!(p.add(&radio.of, queue(&done.added[1])), Ok(false));
         assert_eq!(p.snapshot().queue.len(), 1);
+        assert!(status_json(&p, Some(&sitting))["from"].is_null(), "nor said to be where it is from");
     }
 
     #[test]

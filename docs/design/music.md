@@ -461,19 +461,28 @@ Under `music/` in its space's storage, every object sealed by storage
   by itself: its button Empty Trash asks first, and takes the songs that
   are on the page. They are gone from Trash at once on every device, also
   offline, because the click only marks them (`music/gone/<id>` ending in
-  "emptied"); a week later any of the person's devices frees them, and only
+  "emptied"); 30 days later any of the person's devices frees them, and only
   them. The store can also free what has been in Trash for 30 days; nothing
   in the app runs that. Both free in
   Photos' safe way, not a delete on what a device last read: it reads
   storage again first, then MARKS each track whose time is up
   (`music/gone/<id>`, the day and the Trash time it was marked for), and
-  frees it only when the mark is a week old by its own date and by when this
-  device first saw it, and a read then still has the track in that same
+  frees it only when the mark is a week old (30 days, when a person emptied
+  Trash) by its own date and by when this device first saw it, and a read then still has the track in that same
   Trash. A track brought back, edited or put in Trash again by any device
   in between loses its mark and stays; a mark dated from the future (a
   clock that disagrees) stops the pass. Freed: its lyrics, the entry's last
   version a signed tombstone, and the original and small copy only when no
-  entry refers to them.
+  entry refers to them. An entry that cannot be fetched or read stops the
+  pass, since it may name any file; it is read again each time.
+- A device away for longer than that may have put a song back, or added its
+  file again, before it heard of the freeing. Its word stands: a version
+  whose Trash was changed since the one that was freed wins over the
+  tombstone. If the file is gone from storage, the song is shown on no
+  device until one that holds the file whole (a download, the cache) has
+  stored it again, which it does behind the screens. And a device whose view
+  of storage is more than a day old stores an added file anew, whatever it
+  thinks is there.
 - Two devices changing one entry at once: storage keeps both, the second as
   "music/t/<id> (conflict from <device>)". Every device reads those copies
   too and merges them field by field, never by taking one: each version
@@ -795,7 +804,8 @@ fewer than three are left, so a record is asked for when it is about to play.
 A source that does not answer is left alone for a minute. The own songs
 pressed are kept as the records played are (sealed, on this device, 100),
 forgotten with them, and not kept while history is paused. Home shows the mix,
-radios of the makers played and of the person's artists, and a song of each
+radios of the makers played and of the person's artists, from the first visit
+on too, when they are those of the popular records, and a song of each
 of the 12 most popular records; those records are asked for once and kept.
 
 **How long it took** is a line in `music.log` beside the device's files:
@@ -843,10 +853,29 @@ other row, cover and scroll place as they are. What the app answers never
 puts back what the person did after it was asked.
 
 On a phone the sidebar is the Library tab, beside Home and Search at the
-foot. On both, a press on the cover or the title in the bar opens the player
-over the page, with the order, the lyrics, the queue and where it plays; a
-second press, Esc or its button closes it. The artist's and the record's
-names in it lead to their pages.
+foot. A press in the bar beside the names opens the player over the page, on a
+phone a press anywhere in the bar but its buttons; a second press, Esc or its
+button closes it. In both the bar and the player the title and the cover lead
+to the album or the record, the artist's name to the artist, and "Playing
+from" to the playlist, album, artist, mix or radio the song was started from.
+The page says that at the press and the app keeps it with that queue, for as
+long as the queue plays and in memory only.
+
+The player shows what is known of the song (`hub.js`): its cover, title,
+artist, album and where it plays from, the next five songs of the queue, its
+lyrics with the line sung now, five more songs of its album, and more albums
+or records by who made it. A part nothing is known for is not there. The
+bar stays under it with its controls.
+
+The bar's controls are symbols of the kit, each with its name and a tooltip:
+shuffle, previous, play, next and repeat over the position, and at the right
+lyrics, queue, where it plays, volume and full screen. One that is on is amber
+with a dot under it, repeat one has a 1. The volume is this device's alone,
+kept in the page's own storage; it moves in steps too small to hear and is
+not shown while another speaker plays. In a window under 1000 px the volume
+is its mute button, and on a phone, which has its own buttons for it, it is
+not there, nor is full screen; there shuffle, repeat and the buttons at the
+right are in the open player.
 
 **Keys**, inside the app: on Music's page Space plays and pauses, the left and
 right arrows go 5 seconds back and on (several are one jump), and up and down
@@ -1242,7 +1271,7 @@ Not yet, and what each waits for:
   sources, sharing a playlist as a list, the family library.
 - **Metered detection, downloads and the cache from the window,** history
   (`played`), playlists and stars written from the window, the speaker
-  picker beyond "This device", volume, Radio and Podcasts (part 2),
+  picker beyond "This device", Radio and Podcasts (part 2),
   casting and media controls (part 3). Their places on the screens are
   drawn and say "Soon" or are left out; nothing claims them.
 - **The walk's timing steps** (first paint under 100 ms, play under 200
