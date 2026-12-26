@@ -227,7 +227,7 @@ c-notice.mail-unsaved { position: fixed; left: 50%; bottom: 20px; transform: tra
   .mail.reading .fab { display: none; }
   .ask-open { padding-left: 18px; flex-wrap: wrap; }
   .compose-bar { padding: 0 16px; }
-  .compose-bar h1 { font-size: 18px; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .compose-bar h1 { font-size: var(--t-md); min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .compose-bar .buttons { gap: 6px; flex-shrink: 0; }
   /* a phone's width holds their icons: the names stay for a screen reader */
   .compose-bar c-button:not(.send) button > span:not(.icon), .reply-acts .sign button > span:not(.icon) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
