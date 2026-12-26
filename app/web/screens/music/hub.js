@@ -42,7 +42,7 @@ export function hub(music) {
   }
 
   const row = (key, x, press) => ({ name: key, of: [x.title, x.by, x.art], draw: () => {
-    const n = el("button", { type: "button", className: "mu-q", onclick: () => n.__press() }, el("span", { className: "mu-qp" }, icon("play")), cover(x.title, x.art),
+    const n = el("button", { type: "button", className: "mu-q", onclick: () => n.__press() }, el("span", { className: "mu-qp" }, icon("play")), cover(x.title, x.art), // a row of songs as in the queue, not a button's look
       el("span", {}, el("b", { text: x.title }), el("small", { text: x.by || "Unknown artist" })));
     return n;
   }, again: (n) => { n.__press = press; } });
@@ -99,7 +99,9 @@ export function hub(music) {
       { name: "all", draw: () => el("div", { className: "mu-hubin" }, el("div", { className: "mu-hubwhat" }), el("div", { className: "mu-hubmore" })), again: (n) => {
         n.classList.toggle("alone", !more.length);
         fill(n.firstChild, [
-          { name: "cover", of: [cur?.art ?? null, cur?.art ? "" : cur?.title, at], draw: () => { const pic = cover(cur?.title ?? "", cur?.art ?? null); return at ? el("button", { type: "button", className: "mu-hubcover", ariaLabel: `Open ${at.name}`, onclick: () => music.open(at.to) }, pic) : el("div", { className: "mu-hubcover" }, pic); } },
+          { name: "cover", of: [cur?.art ?? null, cur?.art ? "" : cur?.title, at], draw: () => { const pic = cover(cur?.title ?? "", cur?.art ?? null); return at
+            ? el("button", { type: "button", className: "mu-hubcover", ariaLabel: `Open ${at.name}`, onclick: () => music.open(at.to) }, pic) // the picture itself, not a button's look
+            : el("div", { className: "mu-hubcover" }, pic); } },
           { name: "names", of: [cur?.title, cur?.artist, by, of, at, s.track], draw: () => el("div", { className: "mu-hubnames" },
             el("div", {}, el("h1", {}, at && cur ? lead({ name: cur.title, to: at.to }, "title") : cur?.title ?? "A song no longer in your music"),
               by?.name ? lead(by, "by") : cur?.artist ? el("span", { text: cur.artist }) : null, of ? lead(of, "of") : null),
