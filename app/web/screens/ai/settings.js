@@ -168,7 +168,7 @@ function sections() {
     action: "Revoke", onaction: () => ask1(`Revoke ${a.name}?`, "Its key stops working on every device.", "Revoke", () => ask({ do: "revokeApp", id: a.id })) }));
   return [
     section("AI", el("c-row", { icon: "power", title: "Use AI", end: toggle("Use AI", s.settings.on, (on) => act(setOn(on))) })),
-    s.local.offered ? section("Models on this device", ...[...localModels()].sort((a, b) => (b.id === s.local.suits) - (a.id === s.local.suits)).map(modelRow)) : null,
+    s.local.offered ? section("Models on this device", ...[...localModels()].sort((a, b) => (b.id === s.local.suits) - (a.id === s.local.suits)).map((m) => modelRow(m))) : null,
     section("Provider keys", ...keys, rowOf({ icon: "plus", title: "Add a key", action: "Add", onaction: () => addKey() })),
     s.endpoint.offered ? section("Programs on this computer",
       el("c-row", { icon: "laptop", title: "Let programs use AI", meta: s.endpoint.port ? `http://127.0.0.1:${s.endpoint.port}/v1` : "Off",
