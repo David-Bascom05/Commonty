@@ -26,7 +26,7 @@ function trash() {
   ask({ space, do: "trashed" }).then(({ titles }) => {
     if (!titles.length) { none(); return; }
     rows.replaceChildren(...titles.map((t) => {
-      const back = el("button", { type: "button", className: "act", text: "Restore", ariaLabel: `Restore ${t.name}` });
+      const back = el("c-button", { label: "Restore", variant: "secondary", size: "small" });
       const row = el("c-row", { icon: "film", title: t.year ? `${t.name} (${t.year})` : t.name, meta: `Removed ${day(t.trashed)}`, end: back });
       back.addEventListener("click", () => {
         back.disabled = true;

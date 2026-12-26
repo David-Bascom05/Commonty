@@ -203,7 +203,7 @@
 .mv-menu .item.unread { color: #AEB9C6; cursor: default; font-size: 13px; max-width: 300px; }
 .mv-menu .item.unread::before { border-style: dashed; }
 .mv-menu .item.unread:hover { background: none; }
-.mv-menu .none { padding: 8px 12px; color: #fff; font: 500 14px var(--sans); }
+.mv-menu .none { padding: 8px 12px; font: 500 var(--t-sm)/1.4 var(--sans); }
 .mv-menu .sizes { display: flex; align-items: center; gap: 4px; margin-top: 4px; padding: 8px 12px 4px; border-top: 1px solid rgba(255, 255, 255, .12); font-size: 13px; color: #AEB9C6; }
 .mv-menu .sizes span { flex: 1; }
 .mv-menu .sizes button { width: 30px; height: 28px; border: 1px solid rgba(255, 255, 255, .25); border-radius: var(--r-sm); background: none; color: #fff; font: 600 12px var(--mono); cursor: pointer; }
