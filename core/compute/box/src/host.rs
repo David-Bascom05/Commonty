@@ -509,10 +509,12 @@ pub fn work_as(host: &std::sync::Mutex<Host>, what: Option<&'static str>, begin:
     };
     // written down: only now is the disk a rebuild replaced no longer needed
     if let (Ok(_), Some(generation)) = (&r, generation) {
-        for (old, _) in set_aside(&disks).into_iter().filter(|(_, made)| made.is_some_and(|m| m <= generation)) {
-            if let Err(e) = gone(fs::remove_file(&old)) {
-                eprintln!("{}: {e}", old.display());
-            }
+        // one that stays is only room: it goes after the next order
+        let left = set_aside(&disks).and_then(|all| {
+            all.into_iter().filter(|(_, made)| made.is_some_and(|m| m <= generation)).try_for_each(|(old, _)| gone(fs::remove_file(old)))
+        });
+        if let Err(e) = left {
+            eprintln!("{id}: the system disk replaced: {e}");
         }
     }
     r
@@ -697,7 +699,7 @@ impl Job {
         let d = self.dirs();
         // still set aside for a system disk the record does not know: a rebuild
         // that never ended. The one set aside is the computer's
-        for (old, _) in set_aside(&d.disks).into_iter().filter(|(_, made)| made.is_none_or(|m| m > generation)) {
+        for (old, _) in set_aside(&d.disks)?.into_iter().filter(|(_, made)| made.is_none_or(|m| m > generation)) {
             fs::rename(old, d.root()).map_err(|e| e.to_string())?;
         }
         root_dir(&d.run, 0o711)?;
@@ -951,13 +953,19 @@ const SET_ASIDE: &str = "root.qcow2.old";
 const KEPT_FREE: u64 = 1 << 30;
 
 /// The system disks set aside among a computer's, and what takes their place
-fn set_aside(disks: &Path) -> Vec<(PathBuf, Option<u64>)> {
-    let all = fs::read_dir(disks).into_iter().flatten().flatten();
-    all.filter_map(|e| {
+fn set_aside(disks: &Path) -> Result<Vec<(PathBuf, Option<u64>)>, String> {
+    let all = match fs::read_dir(disks) {
+        Ok(d) => d.collect::<Result<Vec<_>, _>>(),
+        // gone with its computer (a purge)
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => Err(e),
+    }
+    .map_err(|e| format!("{}: {e}", disks.display()))?;
+    let one = |e: &fs::DirEntry| {
         let made = e.file_name().to_str()?.strip_prefix(SET_ASIDE)?.to_string();
         Some((e.path(), if made.is_empty() { None } else { Some(made.strip_prefix('-')?.parse().ok()?) }))
-    })
-    .collect()
+    };
+    Ok(all.iter().filter_map(one).collect())
 }
 
 /// A file's name in its folder on the disk

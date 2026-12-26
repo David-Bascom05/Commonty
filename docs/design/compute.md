@@ -611,8 +611,10 @@ Built:
   purge (64 users by default, so at most 64 computers a box); its disk key
   is root's, copied to its tmpfs only while it runs. An order cut short (a
   power cut between the disks and the record) ends when it is asked again:
-  a step already done counts as done, and a rebuild starts from the system
-  disk it had set aside, whatever lies beside it, and so does a start.
+  a step already done counts as done. A rebuild keeps the system disk it
+  replaces beside the new one until the record names the new one, so a start
+  after a cut has the one the record names, whole; one whose new system does
+  not start, or that finds the disk full, goes back to the old one at once.
 - One lock over the record, held only to check an order and to write down
   what it did; the work runs outside it, one order at a time per computer,
   so a slow or hostile guest holds up only its own computer. Every talk

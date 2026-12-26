@@ -38,6 +38,7 @@
  "secrets": 4,
  "games-vm": 2,
  "games-mods-vm": 3,
+ "games-rebuild-vm": 35,
  "movies-convert-vm": 2,
  "dead-disk": 1,
  "disk-back": 1,

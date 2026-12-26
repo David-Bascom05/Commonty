@@ -1036,7 +1036,7 @@ impl Games {
                         return Ok(json!({ "unsaved": true, "late": late, "anyway": true }));
                     }
                 }
-                self.ask(&*src, &k, box_ask(&k.node, json!({ "do": "rebuild" })), LOOK_WAIT).inspect_err(|_| {
+                self.ask(&*src, &k, box_ask(&k.node, json!({ "do": "rebuild", "again": running })), LOOK_WAIT).inspect_err(|_| {
                     // it stays as it was, and so does its game
                     if running {
                         let _ = self.ask(&*src, &k, node_ask(&k.node, json!({ "do": "start" })), CHANGE_WAIT);

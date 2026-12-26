@@ -129,6 +129,7 @@ on GitHub's runners, and its `vm-required` job is a required check
 | `games-guest`      | A game server's VM image evaluates            |
 | `games-vm`         | The runner in a VM: a stand-in game installed, run, saved, stopped |
 | `games-mods-vm`    | Mods in a game server's VM, by file and by id: in, ordered, off, out, and never outside the game's folder |
+| `games-rebuild-vm` | A game server made by box release 0.48 rebuilt: its world, settings, mod and backups kept, also with the power cut at each step and the disk full |
 | `transport-copies` | Copies in different homes with no Worker or controller, a site up through any front door while a copy's box is stopped, copies beating with the Cloudflare relay blocked |
 | `network`          | Private networks: rules, names, router, in-app stack |
 | `network-vm`       | A member's network across two homes: VMs, a database standby, a guest, a stranger, a removed member |

@@ -627,8 +627,13 @@ pub enum Verb {
     BackupGet { save: u64, offset: u64 },
     BackupPut { offset: u64, bytes_b64: String, end: bool },
     /// a new system disk from the box's games image, with its runner; the
-    /// game, its world, its backups and its settings stay
-    Rebuild,
+    /// game, its world, its backups and its settings stay. `again`: the game
+    /// ran before its owner's app stopped it for this, so it runs again too
+    /// if nothing comes of it
+    Rebuild {
+        #[serde(default)]
+        again: bool,
+    },
 }
 
 /// One ask on `game.sock`: `{"node":"name.owner","req":<runner request>}`
@@ -696,14 +701,18 @@ pub fn game(host: &Arc<Mutex<Host>>, games: &Games, line: &str) -> Value {
                 ask(&c, &r, &req, deadline(&req), LINE_MAX)
             }
             (Some(Verb::BackupPut { .. }), _) => Err("start the server to put a backup back".into()),
-            (Some(Verb::Rebuild), _) if busy => Err("the server is busy with an order".into()),
-            (Some(Verb::Rebuild), _) if !host::behind(&c.images, &r) => Err("this server's system is its box's newest already".into()),
-            (Some(Verb::Rebuild), _) => {
+            (Some(Verb::Rebuild { .. }), _) if busy => Err("the server is busy with an order".into()),
+            (Some(Verb::Rebuild { .. }), _) if !host::behind(&c.images, &r) => Err("this server's system is its box's newest already".into()),
+            (Some(Verb::Rebuild { again }), _) => {
                 let (host, id) = (host.clone(), id.clone());
                 // its VM is shut down first, which takes longer than an ask may
                 std::thread::spawn(move || {
                     if let Err(e) = host::work_as(&host, None, |h| h.begin(Order::Rebuild { id: id.clone(), os: None, wipe: false })) {
                         eprintln!("game server {id}: not rebuilt: {e}");
+                        // a VM started again runs its game by itself
+                        if again && host::running(&c, &id) {
+                            let _ = ask(&c, &r, &json!({"do": "start"}), STATUS_WAIT, LINE_MAX);
+                        }
                     }
                 });
                 Ok(json!({"rebuilding": true}))

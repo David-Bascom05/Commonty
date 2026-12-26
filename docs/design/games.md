@@ -522,7 +522,10 @@ Built:
   box puts the server on its newest games image, /home kept, so the game, its
   world, backups and settings stay. Only the owner may ask, and only while
   the box has a newer image (`renew` in the status). It does this itself:
-  the controller takes no rebuild of a game server.
+  the controller takes no rebuild of a game server. The game runs again too
+  if nothing came of it. The `container` user has one number in every image,
+  since the files on /home carry it. `games-rebuild-vm` rebuilds a server
+  made from 0.48's image, with the power cut at each step and the disk full.
 - Mods from their sources (`core/games/mods`, `commonty-games-mods`):
   Modrinth search by loader and game version, the newest matching version's
   primary file and its required dependencies; Thunderstore search by

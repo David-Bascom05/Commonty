@@ -4,7 +4,7 @@ crate: #[derive(Debug, Deserialize)] pub enum Verb :: BackupGet { save: u64, off
 crate: #[derive(Debug, Deserialize)] pub enum Verb :: BackupPut { offset: u64, bytes_b64: String, end: bool }
 crate: #[derive(Debug, Deserialize)] pub enum Verb :: Backups
 crate: #[derive(Debug, Deserialize)] pub enum Verb :: Configure { settings: Settings, number: Option<u64>}
-crate: #[derive(Debug, Deserialize)] pub enum Verb :: Rebuild
+crate: #[derive(Debug, Deserialize)] pub enum Verb :: Rebuild { again: bool}
 crate: #[derive(Debug, Deserialize)] pub enum Verb :: Settings
 crate: #[derive(Debug, Deserialize)] pub struct Ask
 crate: #[derive(Debug, Deserialize)] pub struct Ask :: pub node: String

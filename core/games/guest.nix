@@ -96,13 +96,16 @@ in
   services.openssh.enable = false;
   services.getty.autologinUser = null;
 
+  # its number is the one every image so far gave it: the files on /home are
+  # that number's, and outlive the image
   users.users.container = {
+    uid = 999;
     isSystemUser = true;
     group = "container";
     home = "/home/container";
     createHome = true;
   };
-  users.groups.container = { };
+  users.groups.container.gid = 999;
   # the eggs' own paths
   systemd.tmpfiles.rules = [
     "d /home/container 0750 container container -"

@@ -1422,6 +1422,9 @@ in
   games-vm = vm "games" "games-vm" { };
   # mods in a server's VM: files and ids, and nothing out of the game's folder
   games-mods-vm = vm "games" "games-mods-vm" { };
+  # a server made by box release 0.48 rebuilt with this one's image, the power
+  # cut at each step and the disk full: some 20 starts of a VM, about a minute each
+  games-rebuild-vm = vm "games" "games-rebuild-vm" { timeout = 3600; };
 
   # a box serving a public repository, cloned over HTTP from another machine
   git-vm = vm "git" "git-vm" { };
