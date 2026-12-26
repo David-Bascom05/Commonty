@@ -14,7 +14,7 @@ import tomllib
 ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 
 # The walk's sections (app/tauri/src/walk.rs, SECTIONS); "shell" always walks
-SECTIONS = ["shell", "mail", "photos", "music", "movies", "files", "git", "settings", "games", "projects", "computers", "pages", "passwords", "org"]
+SECTIONS = ["shell", "mail", "photos", "music", "movies", "files", "git", "settings", "ai", "games", "projects", "computers", "pages", "passwords", "org"]
 
 # what each app crate's code is walked by. The device's settings and files
 # screens are its own; app-core's commands are every screen's. The window's
@@ -36,6 +36,7 @@ WALKED = {
     "commonty-app-pages": ["pages"],
     "commonty-app-music": ["music"],
     "commonty-app-projects": ["projects"],
+    "commonty-app-ai": ["ai"],
     # the viewer the apps share: every app that shows a PDF walks when it changes
     "commonty-shared-pdf": ["files", "pages", "mail"],
     # casting: the player's TV button
@@ -46,6 +47,7 @@ WALKED = {
 # the window's pages: a service's screens are its section's; the rest of
 # the pages (app.js, the kit, styles, fonts) are every section's
 SCREENS = {
+    "app/web/screens/ai": ["ai"],
     "app/web/screens/computers": ["computers"],
     "app/web/screens/images": ["computers"],
     "app/web/screens/files": ["files"],
@@ -76,6 +78,7 @@ PAGES = ["app/web", "app/isolation"]
 
 # the walk's own files: its fixtures of one service, else every section
 WALK_FILES = {
+    "app/tauri/src/walk_ai.rs": ["ai"],
     "app/tauri/src/walk_movies.rs": ["movies"],
     "app/tauri/src/walk_games.rs": ["games"],
     "app/tauri/src/walk_pages.rs": ["pages"],
@@ -275,10 +278,11 @@ def plan(files, names, deps, walked=None):
 # The walk over up to SHARDS machines side by side: seconds each section took
 # in one whole walk, to share them out evenly; only the balance depends on
 # these. Measured on GitHub's machines, 2026-12-26 (Movies with its player's
-# own window)
+# own window); ai's in a cloud session
 SHARDS = 5
 SECONDS = {"mail": 65, "photos": 330, "movies": 325, "files": 220, "git": 290, "settings": 230, "games": 165,
-           "computers": 145, "org": 100, "passwords": 375, "pages": 520, "projects": 370, "music": 375}
+           "computers": 145, "org": 100, "passwords": 375, "pages": 520, "projects": 370, "music": 375,
+           "ai": 90}
 # the agent, locked-app and mail-frame tests, on the first machine
 AGENT = 130
 # organisations' steps start from Settings (walk.rs, NEEDS)
