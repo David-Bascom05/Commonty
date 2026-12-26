@@ -165,7 +165,7 @@ export function gathered({ parts, placed }) {
   const welded = parts.map(weld);
   const all = [];
   const b = box();
-  for (const p of placed ?? parts.map((q, part) => ({ part, m: HERE, name: q.name }))) {
+  for (const [k, p] of (placed ?? parts.map((q, part) => ({ part, m: HERE, name: q.name }))).entries()) {
     const w = welded[p.part];
     if (!w) continue;
     const { m } = p, c = w.middle;
@@ -182,7 +182,7 @@ export function gathered({ parts, placed }) {
         if (v > b.max[k]) b.max[k] = v;
       }
     }
-    all.push({ part: p.part, name: p.name ?? "", m, move });
+    all.push({ part: p.part, name: p.name ?? "", m, move, of: k });
   }
   if (!all.length) throw new Bad("This file holds nothing that can be drawn.");
   return { welded, all, ...b };

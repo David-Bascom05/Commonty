@@ -16,7 +16,7 @@ const picture = [() => import("./picture.js"), () => new Worker(new URL("./pictu
 const table = [() => import("./table.js"), () => new Worker(new URL("./table-worker.js", import.meta.url), { type: "module" })];
 const fg = [() => import("./fg.js"), () => new Worker(new URL("./fg-worker.js", import.meta.url), { type: "module" })];
 const plan = [() => import("./plan.js"), () => new Worker(new URL("./plan-worker.js", import.meta.url), { type: "module" })];
-const VIEWERS = { stl: solid, "3mf": solid, image: picture, svg: picture, csv: table, tsv: table, fg, kicad_pcb: plan, kicad_mod: plan, kicad_sch: plan, kicad_sym: plan };
+const VIEWERS = { stl: solid, "3mf": solid, step: solid, urdf: solid, image: picture, svg: picture, csv: table, tsv: table, fg, kicad_pcb: plan, kicad_mod: plan, gerber: plan, drill: plan, dxf: plan, kicad_sch: plan, kicad_sym: plan };
 
 adopt("preview", `
 .pv { background: var(--paper); border: 1px solid var(--line); border-radius: var(--r-lg); overflow: hidden; }
@@ -39,11 +39,13 @@ adopt("preview", `
 .pv-plain:empty { display: none; }
 .pv-plain { margin-top: var(--s4); }
 .pv .pv-plain { margin: 0; } .pv .pv-plain > * { border: 0; border-radius: 0; }
+.pv .pv .pv-head { display: none; } .pv .pv { border: 0; border-radius: 0; }
 @media (max-width: 640px) {
   .pv-head { flex-wrap: wrap; gap: 0 var(--s2); padding: 0 var(--s2) 0 var(--s3); }
   .pv-ways:not([hidden]) { width: 100%; min-height: 44px; border-bottom: 1px solid var(--line-soft); }
   .pv-path { padding-left: var(--s3); }
-  .pv-tools { gap: 0; min-height: 44px; }
+  .pv-tools { gap: 0; min-height: 44px; flex-wrap: wrap; }
+  .pv-keys { flex-wrap: wrap; white-space: normal; }
   .pv-names { flex-direction: column; }
   .pv-names span + span { border-left: 0; border-top: 1px solid var(--line); }
 }
@@ -73,7 +75,7 @@ export function open(root, of) {
     over = true;
     viewer?.leave();
     root.dataset.state = "plain";
-    const said = el("div", { className: "pv-said", role: "status" }, el("span", { text: why }), of.text || !(of.now ?? of.old) ? null : el("c-button", { label: "Download", size: "small", onclick: save }));
+    const said = el("div", { className: "pv-said", role: "status" }, el("span", { text: why }), of.text || !of.file ? null : el("c-button", { label: "Download", size: "small", onclick: save }));
     root.replaceChildren(...[el("div", { className: "pv" }, said), of.text ? el("div", { className: "pv-plain" }, of.plain?.() ?? null) : null].filter(Boolean));
   }
 
@@ -83,7 +85,7 @@ export function open(root, of) {
   async function save({ currentTarget: button }) {
     button.disabled = true;
     try {
-      const got = await (of.now ?? of.old)();
+      const got = await of.file();
       if (left) return;
       drop();
       held = URL.createObjectURL(new Blob([got].flat().map((b) => (typeof b === "string" ? Uint8Array.from(atob(b), (c) => c.charCodeAt(0)) : b)), { type: "application/octet-stream" }));
@@ -102,11 +104,12 @@ export function open(root, of) {
     const drawn = way !== "text";
     if (!drawn && !text.firstChild) text.append(of.plain());
     body.hidden = tools.hidden = size.hidden = !drawn;
-    if (drawn) { text.remove(); viewer.show(way); } else box.append(text);
+    if (drawn) { text.remove(); if (way) viewer?.show(way); } else box.append(text);
   }
+  const words = typeof of.text === "string" ? of.text : "Text";
   // the ways there are now, [[key, label]]; the first is shown, or stays
   function offer(list) {
-    const all = [...list, ...(of.text ? [["text", "Text"]] : [])];
+    const all = [...list, ...(of.text ? [["text", words]] : [])];
     ways.tabs = all.map(([key, label]) => ({ key, label }));
     ways.hidden = all.length < 2;
     show(all.some(([key]) => key === way) ? way : all[0][0]);
@@ -118,6 +121,7 @@ export function open(root, of) {
   async function heard({ data }) {
     if (over) return;
     try {
+      if (data.is === "wants") { await fetched(data); return; }
       if (data.is === "bad") { plainly(data.why); return; }
       const all = await viewer.heard(data);
       if (!all || over) return;
@@ -131,8 +135,21 @@ export function open(root, of) {
     }
   }
 
+  // a file its reader wants beside this one, from the first place it is in
+  async function fetched({ of: side, paths }) {
+    let got = null;
+    for (const path of paths) { if (over || got) break; got = await of.beside?.(path, side).catch(() => null) ?? null; } // not there: the next
+    if (!over) frame.ask({ got });
+  }
+
   delete root.took;
   root.replaceChildren(box);
+  // the app may take seconds to draw it: its text is there meanwhile
+  if (of.made && of.text) {
+    ways.tabs = [{ key: "", label: "3D" }, { key: "text", label: words }];
+    ways.active = "";
+    ways.hidden = false;
+  }
   (async () => {
     if (of.size > MOST_BYTES) { plainly("This file is too large to be shown here."); return; }
     if (!Object.hasOwn(VIEWERS, of.kind)) { plainly("This kind of picture can't be shown here."); return; }
@@ -141,7 +158,7 @@ export function open(root, of) {
     const coming = viewers().then(({ make }) => { if (!over) viewer = make(frame); });
     coming.catch(() => { /* said below */ });
     let old, now;
-    try { [old, now] = await Promise.all([of.old?.(), of.now?.()]); } catch (e) { console.error("preview:", e); plainly(`This file can't be fetched: ${e.message ?? e}`); return; }
+    try { [old, now] = await Promise.all([of.old?.(), of.now?.()]); } catch (e) { if (!of.made) console.error("preview:", e); plainly(of.made ? `${e.message ?? e}` : `This file can't be fetched: ${e.message ?? e}`); return; }
     if (over) return;
     try {
       worker = reads();
@@ -158,7 +175,7 @@ export function open(root, of) {
       all[to] = [];
       for (const piece of bytes) { worker?.postMessage({ of: to, piece }); await new Promise((done) => setTimeout(done, 0)); }
     }
-    worker?.postMessage({ kind: of.kind, ...all }, [...new Set(Object.values(all).filter((b) => b instanceof ArrayBuffer))]);
+    worker?.postMessage({ kind: of.kind, name: of.name, from: of.from, ...all }, [...new Set(Object.values(all).filter((b) => b instanceof ArrayBuffer))]);
     try { await coming; } catch (e) { console.error("preview:", e); plainly(e.said ?? "This device can't show this file."); }
   })();
 
