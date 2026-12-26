@@ -444,44 +444,33 @@ David decided the questions this page left open:
    auto-stop per game and per server, wake on first packet, backups at a
    per-server interval, chip in.
 
-## Still open beside other hosts
+## Next
 
-From a comparison with Pterodactyl and Pelican, AMP, Realms and rented servers
-(2026-12-26), in the order they are built:
+Decided 2026-12-26 (David), built in this order:
 
-1. A guest reaching the server they were invited to, and the invite link
-   opening in the app (Built and not yet, Not yet).
-2. Mods: the pack players need on their side, a mod by its link, more games.
-3. Players warned before their server stops, scheduled restarts, a server
-   moved to a box with room, and players counted by the query Steam games
-   answer.
-4. A world uploaded from another host, for more games than Minecraft and
-   Valheim.
-5. A custom server from an egg: the design first.
+1. A guest really reaching the server they were invited to, and the invite
+   link opening in the app. Everyone who joins has Commonty, as a member or as
+   a guest: there is no other way in.
+2. A schedule: the owner or a manager sets restarts (every day or on chosen
+   weekdays, at a time) and downtime (from, until, a short reason). Players are
+   warned before, 30, 10 and 1 minutes unless the owner sets otherwise: in the
+   game where it takes a message from its console or RCON, and on the server's
+   page. The world is saved and backed up before the stop. One mechanism for
+   every planned stop.
+3. Commonty's own planned downtime told the same way: when a box is going to
+   update or restart, the owner and the players of each server on it hear the
+   time before.
+4. Mods for many more games, most played first, larger files, dropped files,
+   and the pack players need on their side.
+5. A world from elsewhere uploaded for every game whose world folder the
+   catalogue knows: checked to be a world of that game, and the one it replaces
+   kept as a backup first.
 
-### Consoles
+After these: a server moved to a box with room, players counted by the query
+Steam games answer, and a custom server from an egg (the design first).
 
-PlayStation, Xbox and Switch do not run the app, so they have no key and are
-not on the private network: a console cannot join. For David to decide;
-nothing is built.
-
-What would make it possible at home without opening a router port: a Commonty
-box or a computer with the app, in the same home as the console, answers on the
-home network in the server's place and passes the game's packets on over the
-private network. The player types that device's home address into the game, or
-the game finds it by itself where it looks for games on the home network.
-
-- Only for games whose console version joins a dedicated server by address, or
-  finds one on the home network, and plays together with that server's version.
-  Which of the catalogue's games do has not been looked up.
-- A console proves nothing about who holds it, so whoever is on that home
-  network could join while it is on. It would need a member of that home to turn
-  it on for one server, and to turn it off; the game's own whitelist still
-  counts. Packets would reach the server as that member's.
-- A friend's console needs such a device in the friend's home.
-- It would be the first thing of the private network that a device without a key
-  can reach, which "Nobody reaches a server they were not invited to" (Goals)
-  rules out today.
+Consoles (PlayStation, Xbox, Switch) are not supported: they do not run the
+app.
 
 ## Built and not yet
 
