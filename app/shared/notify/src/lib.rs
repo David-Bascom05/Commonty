@@ -178,8 +178,18 @@ impl Board {
 
     /// An app is looked at: its notes have said what they had to
     pub fn seen(&self, app: &str) {
+        self.gone(|of, _| of == app);
+    }
+
+    /// What `ids` of an app were said for is no more: answered elsewhere, or
+    /// taken back. Several said as one ("12 new") stay as they are
+    pub fn unsay(&self, app: &str, ids: &[String]) {
+        self.gone(|of, id| of == app && ids.iter().any(|i| i == id));
+    }
+
+    fn gone(&self, is: impl Fn(&str, &str) -> bool) {
         let mut k = held(&self.kept);
-        let (gone, stay): (VecDeque<_>, VecDeque<_>) = std::mem::take(&mut k.notes).into_iter().partition(|n| n.1 == app);
+        let (gone, stay): (VecDeque<_>, VecDeque<_>) = std::mem::take(&mut k.notes).into_iter().partition(|n| is(n.1, &n.2));
         k.notes = stay;
         drop(k);
         if !gone.is_empty() {
@@ -319,6 +329,18 @@ mod tests {
         b.clear();
         b.seen("projects");
         assert!(rx.recv_timeout(Duration::from_millis(50)).is_err(), "nothing left to take away");
+    }
+
+    #[test]
+    fn what_is_no_more_is_taken_away_alone() {
+        let (b, rx) = board();
+        b.say(vec![note("people", "a"), note("people", "b"), note("git", "a")], true);
+        let keys: Vec<String> = (0..3).map(|_| shown(&rx).key).collect();
+        b.unsay("people", &["a".into(), "never said".into()]);
+        assert_eq!(rx.recv_timeout(Duration::from_secs(10)).unwrap(), Did::Take(vec![keys[0].clone()]));
+        assert!(!b.press(&keys[0]) && b.press(&keys[1]) && b.press(&keys[2]));
+        b.unsay("people", &["a".into()]);
+        assert!(rx.recv_timeout(Duration::from_millis(50)).is_err());
     }
 
     #[test]

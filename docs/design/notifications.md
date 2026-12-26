@@ -24,7 +24,11 @@ device.say(vec![Note {
 
 An app says what it has just learned from a change it took in, once. All that
 one change brought goes in one call: more than three of an app become one, "12
-new".
+new". What it has said before is the app's to remember; a note not shown, as
+its app was looked at or turned off, is not said later.
+
+What is answered elsewhere or taken back is taken off the screen by its ids:
+`device.unsay("git", &[pull_id])`. Notes that became one stay.
 
 In the app's own settings, its switches:
 

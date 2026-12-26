@@ -589,6 +589,7 @@ crate::notes: impl Device
 crate::notes: impl Device :: pub fn local_now(&self) -> Option<i64>
 crate::notes: impl Device :: pub fn notices(&self, action: &Value) -> Result<Value, String>
 crate::notes: impl Device :: pub fn say(&self, notes: Vec<Note>)
+crate::notes: impl Device :: pub fn unsay(&self, app: &str, ids: &[String])
 crate::notify: #[cfg(target_os = "android")] pub use phone::
 crate::notify: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Names
 crate::notify: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Names :: pub authors: BTreeMap<String, String>
