@@ -166,7 +166,7 @@ pub fn set(value: &Value) {
         if let Some(s) = world().boxes.get_mut("craft.sam") { s.vm = !off; s.asleep = false; }
     }
     if let Some(on) = value["gamesNoImage"].as_bool() { NO_IMAGE.store(on, Ordering::SeqCst); }
-    // Midgard started, and its system never answering
+    // Midgard started, and its system never answering (`gamesStuck`)
     if value["gamesStuck"] == true {
         if let Some(s) = world().boxes.get_mut("midgard.david") { s.stuck = true; }
         // as after any start, what was heard of it before is gone

@@ -824,6 +824,9 @@ pub fn game(host: &Arc<Mutex<Host>>, games: &Arc<Games>, line: &str) -> Value {
         let id = r.settings.id.clone();
         let up = !busy && host::running(&c, &id);
         // not up yet: said from what the box knows, nothing waited for
+        if up {
+            boots(&c, games, std::slice::from_ref(&r));
+        }
         if let (Some(req), true, Some((since, printed))) = (&a.req, up, games.silent(&id, Instant::now())) {
             return match req["do"].as_str() {
                 Some("status") => {
