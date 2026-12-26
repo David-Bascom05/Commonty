@@ -703,6 +703,46 @@ tests["a space's file says who has it, and only what one gave is taken back"] = 
   } finally { doing.list = list; delete device.more.who; delete device.more.takeBack; await pickSpace(null); go("files"); }
 };
 
+tests["a save whose file somebody deleted or renamed is shown, and goes where the person says"] = async () => {
+  const store = await import("/screens/files/store.js"), { go } = await import("/app.js");
+  await fresh(["a.txt"]);
+  const idle = { active: false, count: 0, done: 0, items: [] };
+  let waits = [{ id: "s1", space: "b1", name: "Trip/plan.txt", now: null }, { id: "s2", space: "b1", name: "Trip/list.txt", now: "Trip/packing.txt" }];
+  device.more.uploads = () => ({ ...idle, waits });
+  device.more.place = ({ id }) => { waits = waits.filter((w) => w.id !== id); return { ...idle, waits }; };
+  const lines = () => all(".fs-line b").map((b) => b.textContent);
+  const press = (text) => all(".c-popup button").find((b) => b.textContent === text).click();
+  const choose = async (at) => { all(".fs-line .fs-small button")[at].click(); await until("the choice", () => document.querySelector(".c-popup")); };
+  try {
+    await store.look();
+    const both = ["plan.txt was deleted in ourfamily. Your change waits.", "list.txt in ourfamily is now called packing.txt. Your change waits."];
+    for (const view of ["mine", "recent", "trash"]) { go("files", { view }); await until(`shown in ${view}`, () => lines().join("|") === both.join("|")); }
+    go("files");
+    await until("shown", () => lines().length === 2);
+    device.asked = []; await choose(0);
+    const ways = () => all(".fs-ways button").map((b) => b.textContent).join("|");
+    check("where a deleted one can go", ways() === "Save in ourfamily as plan.txt|Save in My files|Throw away", ways());
+    document.querySelector(".c-popup-x").click(); await frame();
+    check("closed without a choice it still waits", lines().length === 2 && !device.asked.some((a) => a.do === "place"), device.asked);
+    await choose(1);
+    check("where a renamed one can go", ways() === "Save to packing.txt|Save in ourfamily as list.txt|Save in My files|Throw away", ways());
+    press("Save to packing.txt"); await until("gone from the lines", () => lines().length === 1);
+    check("exactly that save, there", JSON.stringify(device.asked.find((a) => a.do === "place")) === '{"do":"place","id":"s2","to":"now"}', device.asked);
+    device.asked = []; await choose(0); press("Throw away");
+    await until("asked again", () => document.querySelector(".c-popup .c-btn.danger"));
+    check("nothing is thrown away before that", !device.asked.some((a) => a.do === "place") && document.activeElement.textContent === "Cancel", device.asked);
+    document.querySelector(".c-popup .c-btn.quiet").click(); await frame();
+    check("let be, it waits", lines().length === 1);
+    // a choice that fails leaves it waiting, and says so
+    const place = device.more.place; device.more.place = () => { throw new Error("no room there"); };
+    await choose(0); press("Save in My files");
+    await until("why", () => document.body.textContent.includes("no room there"));
+    check("still there", lines().length === 1);
+    device.more.place = place;
+    await choose(0); press("Save in ourfamily as plan.txt"); await until("none left", () => !lines().length);
+  } finally { delete device.more.uploads; delete device.more.place; await store.look(); }
+};
+
 tests["what is added in a shared space names that space, and its rows are that space's"] = async () => {
   const { pickSpace } = await import("/space.js");
   const store = await import("/screens/files/store.js");

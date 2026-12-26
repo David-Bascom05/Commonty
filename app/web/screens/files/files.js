@@ -245,6 +245,18 @@ export const files = {
           onyes: () => { picked.clear(); store.takeBack(files, s.id); } });
       }).catch(fail);
     };
+    // a change to a space's file that somebody else deleted or renamed before it
+    // could go there. It waits, seen wherever one is in Files, until it is told where to go
+    const spaceOf = (w) => spaceList().find((s) => s.id === w.space)?.title ?? "a shared space";
+    const lost = (w) => (w.now ? `${base(w.name)} in ${spaceOf(w)} is now called ${base(w.now)}` : `${base(w.name)} was deleted in ${spaceOf(w)}`);
+    const choose = async (w) => {
+      const { popup, confirmPopup } = await import("../../kit/popup.js");
+      const place = (to) => store.upload({ do: "place", id: w.id, to });
+      const way = (label, to, first) => el("button", { type: "button", className: `c-btn ${first ? "primary" : "quiet"}`, text: label, onclick: () => { p.close(); place(to); } });
+      const p = popup({ title: lost(w), className: "small", body: el("div", {}, el("p", { className: "c-popup-text", text: "Your change was not saved there. It is kept on this device until you choose." }),
+        el("div", { className: "fs-ways" }, w.now ? way(`Save to ${base(w.now)}`, "now", true) : null, way(`Save in ${spaceOf(w)} as ${base(w.name)}`, "again", !w.now), way("Save in My files", "mine"),
+          el("button", { type: "button", className: "c-btn quiet", text: "Throw away", onclick: () => { p.close(); confirmPopup({ title: "Throw your change away?", text: `What you changed in ${base(w.name)} is gone for good.`, yes: "Throw away", safe: true, onyes: () => place("none") }); } }))) });
+    };
     const doing = (l) => [
       l.length === 1 ? { label: "Open", icon: l[0].folder ? "folder" : iconOf(l[0].name), onpick: () => open(l[0]) } : null,
       ...(mine && !l.some((t) => t.app) ? ["-",
@@ -478,7 +490,7 @@ export const files = {
     const words = (v) => [`${v.done} of ${v.count}`, `${size(v.sent)} of ${size(v.total)}${v.left ? `, ${left(v.left)}` : ""}`];
     const drawComing = () => {
       const u = store.uploads(), d = u?.down, cut = key ? null : store.cutOff();
-      const as = JSON.stringify([u?.active ? [Boolean(u.paused), u.full] : u?.asks > 1 ? u.asks : u?.giving ? "sending" : u && cut, d?.active ? true : d?.missing ? d.failed : null]);
+      const as = JSON.stringify([u?.waits, u?.active ? [Boolean(u.paused), u.full] : u?.asks > 1 ? u.asks : u?.giving ? "sending" : u && cut, d?.active ? true : d?.missing ? d.failed : null]);
       if (as === comingAs) {
         for (const [cls, v] of [["in", u], ["out", d]]) {
           const e = v?.active && coming.querySelector(`.fs-line.${cls}`);
@@ -496,6 +508,7 @@ export const files = {
       const said = (text) => el("b", { className: "grow t", text, title: text });
       const stop = () => act("Stop", "x", () => store.upload({ do: "stop", id: null }));
       const lines = [
+        ...(u?.waits ?? []).map((w) => line(said(`${lost(w)}. Your change waits.`), small("Choose", () => choose(w).catch(fail)))),
         u?.active && u.full ? line(said(noRoom(u.full)), act("Resume", "play", () => store.upload({ do: "pause", on: false })), stop())
           : u?.active ? going("in", "upload", "Uploading", u, act(u.paused ? "Resume" : "Pause", u.paused ? "play" : "pause", () => store.upload({ do: "pause", on: !u.paused })), stop())
           : u?.asks > 1 ? line(el("b", { className: "grow", text: `${u.asks} names are taken` }), small("Keep all", all("both")), small("New versions", all("version")), small("Skip all", all("skip")))

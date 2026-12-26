@@ -250,6 +250,16 @@ goes with the space's next round, also after a restart.
 - Nothing new is stored in a space: a file given or taken back is the same
   edit of its list as in app 0.14. That version shows a given file and opens
   it, and no longer shows one that was taken back. It offers neither itself.
+- A change saved offline whose file somebody else deleted or renamed by then
+  waits, and a line in Files says so in every list, whichever space is open,
+  until the person chooses. The device's queue holds it and tells the page:
+  `uploads` has `waits: [{ id, space, name, now }]`, `now` the name the file
+  has since, null when it is deleted. The page answers with
+  `{ do: "place", id, to }`: `now` a new version of the renamed one, `again`
+  a file of its old name there, `mine` My files, `none` thrown away (asked
+  twice). The answer is what `uploads` answers, without that save once it is
+  placed. One that cannot be placed stays in `waits`. It holds up no other,
+  and is there again after a restart.
 - One the space refuses keeps its row, with why, to try again or let go. It
   holds up no other, and is tried once more in the next sitting.
 
