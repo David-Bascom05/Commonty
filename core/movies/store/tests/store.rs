@@ -151,9 +151,16 @@ fn a_subtitle_made_later_joins_the_video_once_per_language() {
     let v = m.add_file(&lib, &open, a, &t, 100).unwrap();
     assert_eq!(m.add_subtitle(&lib, &v, "fr", "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nSalut\n").unwrap(), 1);
     assert_eq!(m.subtitle(&lib, &v, 1).unwrap().0, "fr");
+    // another device has read it, and kept it
+    let there = tempfile::tempdir().unwrap();
+    let mut other = Movies::open(there.path(), [1; 32], [2; 32], "me").unwrap();
+    other.refresh(&lib, &Mine(&Mem::default())).unwrap();
+    assert!(other.subtitle(&lib, &v, 1).unwrap().1.contains("Salut"));
     // again for the same language: replaced, not added
     assert_eq!(m.add_subtitle(&lib, &v, "fr", "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nBonjour\n").unwrap(), 1);
     assert!(m.subtitle(&lib, &v, 1).unwrap().1.contains("Bonjour"));
+    other.refresh(&lib, &Mine(&Mem::default())).unwrap();
+    assert!(other.subtitle(&lib, &v, 1).unwrap().1.contains("Bonjour"), "not the words it kept");
     assert!(m.subtitle(&lib, &v, 2).is_err());
     assert_eq!(lib.list("movies/s/").unwrap().len(), 2);
     for bad in ["", "../x", "fr/../x", "a b"] {

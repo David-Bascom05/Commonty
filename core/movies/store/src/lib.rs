@@ -583,12 +583,19 @@ impl Movies {
             None if v.subtitles.len() < 32 => v.subtitles.len(),
             None => return Err("this video has the most subtitles it can hold".into()),
         };
-        // a free object name: replaced ones keep theirs
-        let name = if n < v.subtitles.len() { v.subtitles[n].1.clone() } else { subtitle_name(video, (0..).find(|k| !v.subtitles.iter().any(|(_, x)| *x == subtitle_name(video, *k))).unwrap_or(n)) };
+        // named by what is in it: devices keep the subtitles they read under their names, so a name never gets other words
+        let hash = blake3::keyed_hash(&self.fp_key, format!("movies subtitle {lang} {vtt}").as_bytes());
+        let name = format!("movies/s/{video}/{}", hex_of(&hash.as_bytes()[..12]));
         b.put(&name, vtt.as_bytes())?;
-        if n < v.subtitles.len() { v.subtitles[n] = (lang.to_string(), name); } else { v.subtitles.push((lang.to_string(), name)); }
+        let entry = (lang.to_string(), name);
+        let before = if n < v.subtitles.len() { Some(std::mem::replace(&mut v.subtitles[n], entry.clone())) } else { v.subtitles.push(entry.clone()); None };
         Self::put_json(b, &video_name(video), &v)?;
         self.local.lib.videos.insert(video.to_string(), v);
+        // the one it takes the place of goes once nothing names it
+        if let Some((_, old)) = before.filter(|(_, old)| *old != entry.1) {
+            let _ = b.delete(&old);
+            self.disk.remove(&old);
+        }
         self.save()?;
         Ok(n)
     }
