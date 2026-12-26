@@ -317,6 +317,8 @@ jobs:
           for c in commonty-cli git-remote-commonty git-lfs-commonty; do
             cp "../target/app/$c" "tauri/binaries/$c-$triple"
           done
+      - name: The reader of 3D files
+        run: bash ../core/shapes/build.sh tauri/binaries
       - name: Build, with a key made for this run only
         # Tauri makes no updater packages without a key; these signatures are
         # thrown away: the laptop installs the AppImage itself
@@ -326,7 +328,7 @@ jobs:
           key=$(mktemp -d)/throwaway.key
           cargo tauri signer generate --ci -w "$key" -p ''
           TAURI_SIGNING_PRIVATE_KEY=$(cat "$key") TAURI_SIGNING_PRIVATE_KEY_PASSWORD='' \
-            cargo tauri build --bundles appimage --config '{"bundle":{"externalBin":["binaries/commonty-cli","binaries/git-remote-commonty","binaries/git-lfs-commonty"]}}' -- --profile app
+            cargo tauri build --bundles appimage --config '{"bundle":{"externalBin":["binaries/commonty-cli","binaries/git-remote-commonty","binaries/git-lfs-commonty","binaries/commonty-shapes"]}}' -- --profile app
           img=$(find ../target/app/bundle -name 'Commonty_*.AppImage' -not -path '*/tools/*')
           [ "$(echo "$img" | wc -l)" = 1 ] && [ -n "$img" ] || { echo "not one AppImage: $img" >&2; exit 1; }
           mkdir -p ../nightly

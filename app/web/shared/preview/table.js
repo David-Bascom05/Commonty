@@ -23,6 +23,8 @@ adopt("preview-table", `
 .pv-table .gone, .pv-table .gone .n { background: var(--del-bg); color: var(--del-ink); }
 .pv-table .is { background: var(--add-bg); color: var(--add-ink); }
 .pv-table .was { color: var(--del); margin-right: 8px; }
+.pv-notes { margin: 0; padding: 8px 14px; max-height: 118px; overflow: auto; border-bottom: 1px solid var(--line); color: var(--ink-3); font-size: var(--t-sm); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.pv-notes div { min-height: 1.5em; } .pv-notes .new { background: var(--add-bg); color: var(--add-ink); } .pv-notes .gone { background: var(--del-bg); color: var(--del-ink); }
 .pv-table .left-out { background: var(--panel); color: var(--ink-4); }
 `);
 
@@ -115,7 +117,8 @@ export function make({ of, root, body, size, offer, ask, plainly }) {
       first = String(all.shown).length * 8 + 22;
       lefts = [first];
       for (const w of all.wide) lefts.push(lefts[lefts.length - 1] + Math.round(w * 9.6 + 26));
-      body.replaceChildren(box);
+      const notes = all.notes.length ? [el("div", { className: "pv-notes", tabIndex: 0, role: "note" }, ...all.notes.map(([said, text]) => el("div", { className: said, text })))] : [];
+      body.replaceChildren(...notes, box);
       looks = new ResizeObserver(later);
       looks.observe(box);
       const whole = count(all.rows, "row", "rows") + (all.shown < all.rows ? `, the first ${all.shown.toLocaleString("en")} shown` : "");
@@ -126,7 +129,7 @@ export function make({ of, root, body, size, offer, ask, plainly }) {
         const { changed, new: added, gone } = all.count, cols = all.columns.filter((c) => c.said);
         const said = [changed && `${count(changed, "row", "rows")} changed`, added && `${added.toLocaleString("en")} added`, gone && `${gone.toLocaleString("en")} removed`,
           cols.length && `${count(cols.length, "column", "columns")} added or removed`].filter(Boolean).join(", ");
-        size.textContent = said || "The same cells";
+        size.textContent = [said || "The same cells", all.notes.some(([s]) => s) && "notes changed"].filter(Boolean).join(", ");
         offer(changed || added || gone ? [["changes", "Changes"], ["all", "All rows"]] : [["all", "All rows"]]);
       }
       root.view = { box };
