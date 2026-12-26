@@ -93,6 +93,7 @@ export function hub(music) {
   function draw() {
     if (!box || box.hidden || !now || !status()) return;
     const { cur, by, of, from, at } = now, s = status();
+    const named = (s.podcast?.feed ? by : of)?.name ?? cur?.title ?? ""; // the initials of a song without a picture, as in the bar
     const after = next(), more = [after.length > 0 && part("next", "Next", after), lyrics(), album(after), maker()].filter(Boolean);
     fill(box, [
       { name: "top", draw: () => el("div", { className: "mu-hubtop" }, round("Close the player", "down", music.close, "mu-down"), el("span", { className: "mu-hubfrom" })),
@@ -100,7 +101,7 @@ export function hub(music) {
       { name: "all", draw: () => el("div", { className: "mu-hubin" }, el("div", { className: "mu-hubwhat" }), el("div", { className: "mu-hubmore" })), again: (n) => {
         n.classList.toggle("alone", !more.length);
         fill(n.firstChild, [
-          { name: "cover", of: [cur?.art ?? null, cur?.art ? "" : cur?.title, at], draw: () => { const pic = cover(cur?.title ?? "", cur?.art ?? null); return at
+          { name: "cover", of: [cur?.art ?? null, cur?.art ? "" : named, at], draw: () => { const pic = cover(named, cur?.art ?? null); return at
             ? el("button", { type: "button", className: "mu-hubcover", ariaLabel: `Open ${at.name}`, onclick: () => music.open(at.to) }, pic) // the picture itself, not a button's look
             : el("div", { className: "mu-hubcover" }, pic); } },
           { name: "names", of: [cur?.title, cur?.artist, by, of, at, s.track], draw: () => el("div", { className: "mu-hubnames" },
