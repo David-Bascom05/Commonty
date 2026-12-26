@@ -345,8 +345,7 @@ impl Remote {
                 let (coming, told) = &*self.coming;
                 let on = |part| { coming.lock().unwrap_or_else(|e| e.into_inner()).ahead = part; told.notify_all(); };
                 on(Some(sound / BLOCK));
-                let ask = move || { let _ = self.ask(sound / BLOCK, sound % BLOCK > BLOCK / 2, wanted); on(None); };
-                if std::thread::Builder::new().name("music-sound".into()).spawn_scoped(s, ask).is_err() { on(None); }
+                s.spawn(move || { let _ = self.ask(sound / BLOCK, sound % BLOCK > BLOCK / 2, wanted); on(None); });
             }
             b.append(&mut taken(&mut body, most - b.len(), wanted)?);
             if b.len() < most { return Err(io::Error::new(io::ErrorKind::NotConnected, "it broke off")); }

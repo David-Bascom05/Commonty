@@ -34,6 +34,8 @@ pub(crate) trait Ready {
     fn keep_show(&self, url: &str, s: Arc<Show>);
     fn album(&self, key: &str) -> Option<ServerAlbum>;
     fn keep_album(&self, key: &str, a: ServerAlbum);
+    /// Whose turn it is to open the file `id`: a press while it is being opened ahead waits for that, and opens no second
+    fn turn(&self, id: &str) -> Arc<std::sync::Mutex<()>>;
     fn picture(&self, name: &str) -> Option<Arc<Vec<u8>>>;
     fn keep_picture(&self, name: &str, bytes: Arc<Vec<u8>>);
 }
@@ -55,7 +57,9 @@ impl<T: Clone> Lately<T> {
     pub(crate) fn put(&mut self, key: &str, x: T) { if self.0.len() >= 64 { self.0.clear(); } self.0.insert(key.into(), (std::time::Instant::now(), x)); }
 }
 #[derive(Default)]
-struct Told(Lately<Arc<Show>>, Lately<ServerAlbum>);
+struct Told(Lately<Arc<Show>>, Lately<ServerAlbum>, Lately<Turn>);
+type Turn = Arc<std::sync::Mutex<()>>;
+impl Told { fn turn(&mut self, id: &str) -> Turn { self.2.get(id).unwrap_or_else(|| { let t = Turn::default(); self.2.put(id, t.clone()); t }) } }
 impl commonty_app_device::sitting::OfSitting for Told {
     const APP: &'static str = "music";
 }
@@ -100,6 +104,7 @@ impl Ready for commonty_app_device::sitting::Sitting {
     fn keep_show(&self, url: &str, s: Arc<Show>) { self.memory(|t: &mut Told| t.0.put(url, s)); }
     fn album(&self, key: &str) -> Option<ServerAlbum> { self.memory(|t: &mut Told| t.1.get(key)).flatten() }
     fn keep_album(&self, key: &str, a: ServerAlbum) { self.memory(|t: &mut Told| t.1.put(key, a)); }
+    fn turn(&self, id: &str) -> Turn { self.memory(|t: &mut Told| t.turn(id)).unwrap_or_default() }
     fn picture(&self, name: &str) -> Option<Arc<Vec<u8>>> { self.memory(|r: &mut Readied| r.2.get(name).cloned()).flatten() }
     fn keep_picture(&self, name: &str, bytes: Arc<Vec<u8>>) {
         self.memory(|r: &mut Readied| { if r.2.len() >= 300 || r.2.values().map(|p| p.len()).sum::<usize>() + bytes.len() > PICTURES { r.2.clear(); } r.2.insert(name.to_string(), bytes); });
@@ -192,17 +197,6 @@ pub(crate) fn read_anew(feeds: &dyn Feeds, hold: &dyn Ready, url: &str) -> Resul
 /// The feed as it was read a while ago, else read now.
 pub(crate) fn lately(feeds: &dyn Feeds, hold: &dyn Ready, url: &str) -> Result<Arc<Show>, String> { hold.show(url).map_or_else(|| read_anew(feeds, hold, url), Ok) }
 
-/// One at a time for each `id`: a press while its file is being opened ahead waits for that, and opens no second.
-fn one_by_one<T>(id: &str, f: impl FnOnce() -> T) -> T {
-    static AT_IT: std::sync::Mutex<Option<HashMap<String, Arc<std::sync::Mutex<()>>>>> = std::sync::Mutex::new(None);
-    let all = || AT_IT.lock().unwrap_or_else(|e| e.into_inner());
-    let mine = all().get_or_insert_default().entry(id.into()).or_default().clone();
-    let out = { let _one = mine.lock().unwrap_or_else(|e| e.into_inner()); f() };
-    // the last one here lets it go: the table's own, and this
-    if let Some(t) = all().as_mut() { if Arc::strong_count(&mine) == 2 { t.remove(id); } }
-    out
-}
-
 /// The most a podcast's picture may be: they are made for a shop's window
 const MOST_PICTURE: u64 = 4 << 20;
 
@@ -224,7 +218,8 @@ pub(crate) fn cover(feeds: &dyn Feeds, hold: &dyn Ready, feed: &str, image: Opti
 pub(crate) fn prepare(feed: &str, show: &Show, episode: &str, open: &dyn Fn(&str) -> std::io::Result<Remote>, ready: &dyn Ready) -> Result<(TrackRef, Arc<Remote>), String> {
     let e = show.episodes.iter().find(|e| e.id == episode).ok_or("no such episode")?;
     let id = id_of(feed, episode);
-    one_by_one(&id, || {
+    let turn = ready.turn(&id);
+    let _mine = turn.lock().unwrap_or_else(|e| e.into_inner());
     // opened ahead, or played before: nothing is asked again
     if let Some((_, remote)) = ready.get(&id) { return Ok((TrackRef::new(SPACE, &id), remote)); }
     let remote = Arc::new(open(&e.audio).map_err(|x| x.to_string())?);
@@ -233,7 +228,6 @@ pub(crate) fn prepare(feed: &str, show: &Show, episode: &str, open: &dyn Fn(&str
         feed: feed.into(), episode: episode.into(), key: String::new(), art: show.image.as_ref().map(|_| format!("pc:{feed}")), title: e.title.clone(), show: show.title.clone(), seconds: e.seconds, mime: e.mime.clone(), record: None,
     }), remote.clone());
     Ok((TrackRef::new(SPACE, &id), remote))
-    })
 }
 
 /// An episode made ready before it is pressed: opened, and its first seconds fetched.
@@ -312,6 +306,7 @@ pub(crate) mod tests {
         fn keep_show(&self, url: &str, s: Arc<Show>) { self.3.lock().unwrap().0.put(url, s); }
         fn album(&self, key: &str) -> Option<ServerAlbum> { self.3.lock().unwrap().1.get(key) }
         fn keep_album(&self, key: &str, a: ServerAlbum) { self.3.lock().unwrap().1.put(key, a); }
+        fn turn(&self, id: &str) -> Turn { self.3.lock().unwrap().turn(id) }
         fn put(&self, id: &str, playing: Arc<Playing>, source: Arc<Remote>) { self.0.lock().unwrap().insert(id.into(), (playing, source)); }
         fn get(&self, id: &str) -> Option<Pair> { self.0.lock().unwrap().get(id).cloned() }
         fn files(&self, id: &str) -> Option<(std::time::Instant, ArchiveFiles)> { self.1.lock().unwrap().get(id).cloned() }

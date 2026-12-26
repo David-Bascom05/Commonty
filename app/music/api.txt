@@ -113,6 +113,7 @@ crate::music_podcast: impl Feeds for Web
 crate::music_podcast: impl FileHandle for Web1
 crate::music_podcast: impl Readied
 crate::music_podcast: impl Ready for commonty_app_device::sitting::Sitting
+crate::music_podcast: impl Told
 crate::music_podcast: impl commonty_app_device::sitting::OfSitting for Readied
 crate::music_podcast: impl commonty_app_device::sitting::OfSitting for Told
 crate::music_podcast: impl<T: Clone> Lately<T>
