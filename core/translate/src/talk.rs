@@ -275,9 +275,16 @@ fn translate(phrases: &Phrases, events: &Sender<Event>, mut translator: Box<dyn 
             let solid = line.committer.committed();
             let made = translator.translate(lang, to, &phrase.text, &solid, phrase.last)?;
             line.committer.offer(&made, phrase.last);
+            let had = solid.len();
             let solid = line.committer.committed();
+            let since = *line.since.get_or_insert(fed);
+            let mut after_ms = 0;
+            if solid.len() > had {
+                after_ms = since.elapsed().as_millis() as u64;
+                line.since = None;
+            }
             let open = made.strip_prefix(&solid).unwrap_or_default().to_string();
-            send(Event::Translated { line: n, lang: to, solid, open });
+            send(Event::Translated { line: n, lang: to, solid, open, after_ms });
         }
         if line.committer.committed().is_empty() {
             line.lang = None; // nothing is written yet: the next words may still say otherwise
@@ -298,4 +305,6 @@ fn translate(phrases: &Phrases, events: &Sender<Event>, mut translator: Box<dyn 
 struct Line {
     lang: Option<Lang>,
     committer: Committer,
+    /// when the first sound not yet in solid words was fed
+    since: Option<Instant>,
 }

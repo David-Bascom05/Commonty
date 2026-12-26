@@ -10,8 +10,12 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
 /// Where the files are: each at this followed by its name. The one place it
-/// is named. Not decided yet: empty, and the screen says so
+/// is named. It may send on to another host, never out of https
 pub const ADDRESS: &str = commonty_app_core::apps::TRANSLATE_FILES;
+
+/// One answer is read for so long, then the rest is asked for anew: a
+/// connection that went silent is noticed, and so is Cancel
+const ANSWER: Duration = if cfg!(test) { Duration::from_millis(500) } else { Duration::from_secs(20) };
 
 #[derive(Clone, Debug, Default)]
 pub struct Manifest {
@@ -149,13 +153,15 @@ impl Fetch<'_> {
             fs::remove_file(&part).map_err(|e| failed(&e))?;
             have = 0;
         }
-        if have < file.size {
+        while have < file.size {
             self.stop_here()?;
+            let before = have;
             let agent: ureq::Agent = ureq::Agent::config_builder()
                 // never in the clear, except from this machine itself (the tests' server)
                 .https_only(!self.manifest.address.starts_with("http://127.0.0.1:"))
                 .timeout_connect(Some(Duration::from_secs(20)))
                 .timeout_recv_response(Some(Duration::from_secs(30)))
+                .timeout_recv_body(Some(ANSWER))
                 .build()
                 .into();
             let mut ask = agent.get(format!("{}{}", self.manifest.address, file.name));
@@ -179,7 +185,12 @@ impl Fetch<'_> {
             let mut chunk = vec![0; 64 * 1024];
             let mut looked = 0;
             while have < file.size {
-                let n = body.read(&mut chunk).map_err(|_| Stopped::Offline)?;
+                let n = match body.read(&mut chunk) {
+                    Ok(n) => n,
+                    // its time is over, and it brought something: on with the next
+                    Err(e) if have > before && e.get_ref().and_then(|e| e.downcast_ref()).is_some_and(|e| matches!(e, ureq::Error::Timeout(_))) => break,
+                    Err(_) => return Err(Stopped::Offline),
+                };
                 if self.cancel.load(Ordering::SeqCst) {
                     return Err(Stopped::Asked);
                 }
@@ -231,12 +242,17 @@ mod tests {
     use commonty_translate::pack::Part;
     use sha2::{Digest, Sha256};
     use std::io::{BufRead, BufReader};
-    use std::net::TcpListener;
+    use std::net::{TcpListener, TcpStream};
     use std::sync::{Arc, Mutex};
 
     /// A server on this machine for one file: each connection is served
     /// `cut` bytes at most and closed; the Range asked for is kept
     fn serve(bytes: Vec<u8>, cuts: Vec<usize>, ranges: bool) -> (String, Arc<Mutex<Vec<u64>>>) {
+        serve_and(bytes, cuts, ranges, drop)
+    }
+
+    /// `then`: what becomes of a connection served
+    fn serve_and(bytes: Vec<u8>, cuts: Vec<usize>, ranges: bool, then: fn(TcpStream)) -> (String, Arc<Mutex<Vec<u64>>>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = format!("http://{}/", listener.local_addr().unwrap());
         let asked = Arc::new(Mutex::new(Vec::new()));
@@ -262,6 +278,7 @@ mod tests {
                 let _ = write!(stream, "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", rest.len());
                 let send = cuts.next().unwrap_or(rest.len()).min(rest.len());
                 let _ = stream.write_all(&rest[..send]);
+                then(stream);
             }
         });
         (address, asked)
@@ -292,6 +309,49 @@ mod tests {
         assert_eq!(m.here(dir.path()), 100_000);
         run(&m, dir.path(), false).unwrap();
         assert!(m.ready(dir.path()));
+        assert_eq!(fs::read(dir.path().join("model.gguf")).unwrap(), bytes);
+        assert_eq!(*asked.lock().unwrap(), [0, 100_000]);
+    }
+
+    // a phone that left its Wi-Fi: nothing comes, and nothing says so
+    #[test]
+    fn a_connection_that_goes_silent_is_asked_anew_and_then_given_up() {
+        let bytes = sample();
+        let (address, asked) = serve_and(bytes.clone(), vec![100_000, 50_000, 0], true, std::mem::forget);
+        let m = manifest(&address, &bytes);
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(run(&m, dir.path(), false), Err(Stopped::Offline));
+        assert_eq!(m.here(dir.path()), 150_000);
+        run(&m, dir.path(), false).unwrap();
+        assert_eq!(fs::read(dir.path().join("model.gguf")).unwrap(), bytes);
+        assert_eq!(*asked.lock().unwrap(), [0, 100_000, 150_000, 150_000]);
+    }
+
+    /// A server that only sends on, each request to `to` with its name
+    fn sends_on(to: String) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("http://{}/", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                let mut lines = BufReader::new(stream.try_clone().unwrap()).lines().map(|l| l.unwrap());
+                let name = lines.next().unwrap().split(' ').nth(1).unwrap().trim_start_matches('/').to_string();
+                lines.find(|l| l.is_empty());
+                write!(stream, "HTTP/1.1 302 Found\r\nLocation: {to}{name}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
+            }
+        });
+        address
+    }
+
+    // as the published address does, to a new one each time
+    #[test]
+    fn a_download_sent_on_to_another_host_goes_on_there_too() {
+        let bytes = sample();
+        let (there, asked) = serve(bytes.clone(), vec![100_000], true);
+        let m = manifest(&sends_on(there), &bytes);
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(run(&m, dir.path(), false), Err(Stopped::Offline));
+        run(&m, dir.path(), false).unwrap();
         assert_eq!(fs::read(dir.path().join("model.gguf")).unwrap(), bytes);
         assert_eq!(*asked.lock().unwrap(), [0, 100_000]);
     }
@@ -337,12 +397,12 @@ mod tests {
     }
 
     #[test]
-    fn the_shipped_pack_is_the_engines_and_asks_nothing_until_it_has_an_address() {
+    fn the_shipped_pack_is_the_engines_and_has_an_address() {
         let m = shipped();
         assert_eq!(m.files, pack::pack().files);
         // a little over 1 GB, as the screen says before the download
         assert!((1_000_000_000..1_500_000_000).contains(&m.size()), "{}", m.size());
-        assert!(!m.published() || m.address.starts_with("https://"));
+        assert!(m.published() && m.address.starts_with("https://") && m.address.ends_with('/'));
     }
 
     #[test]

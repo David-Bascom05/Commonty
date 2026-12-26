@@ -2592,7 +2592,7 @@ fn desktop() -> Vec<Step> {
         s("TranslateOriginal", "__w.click('.tr-pane.yours .tr-line')", "=document.querySelector('.tr-pane.yours .tr-original')?.textContent === '你好，请问附近有没有地铁站？'"),
         s("TranslateBigger", "__w.click('.tr-size')", ".tr-screen.size-2 .tr-original"),
         s("TranslateStop", "__w.click('.tr-bar c-button button', 'Stop')", "=[...document.querySelectorAll('.tr-bar button')].map((b) => b.textContent).join() === 'Start,Aa,Save,Speak,Close' && getComputedStyle(document.querySelector('#header')).display !== 'none'"),
-        s("TranslateSave", "__w.click('.tr-bar c-button button', 'Save')", "=document.querySelector('.c-toast:last-child')?.textContent.startsWith('Saved to Files: Translations/')"),
+        s("TranslateSave", "__w.click('.tr-bar c-button button', 'Save')", "=/^Saved to Files: Translations\\/\\d{4}-\\d\\d-\\d\\d \\d\\d\\.\\d\\d\\.\\d\\d\\.txt/.test(document.querySelector('.c-toast:last-child')?.textContent)"),
         s("TranslateClose", "__w.click('.tr-bar c-button button', 'Close')", ".tr-screen .tr-langs"),
         s("TranslateSpeak", "__w.click('.tr-switch c-toggle button[aria-label=\"Speak\"]')", "=document.querySelector('.tr-screen c-notice')?.textContent.includes('No offline voice for 中文.') && [...document.querySelectorAll('.tr-switch span')].some((s) => s.textContent === 'Without earbuds, speak theirs on this phone')"),
         s("TranslateListenOnly", "__w.click('.tr-switch c-toggle button[aria-label=\"Listen only\"]'); setTimeout(() => __w.click('.tr-screen c-button button', 'Start'), 400)", "=!document.querySelector('.tr-pane.theirs') && document.querySelector('.tr-pane.yours')?.textContent.includes('About how long is the walk?')"),

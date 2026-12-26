@@ -43,14 +43,14 @@
       "name": "X-ASR zh-en 480 ms",
       "source": "https://github.com/Gilgamesh-J/X-ASR",
       "licence": "Apache-2.0",
-      "changed": "Its authors' own weights in 8 bits, as published for sherpa-onnx."
+      "changed": "ONNX files as published by the sherpa-onnx project (https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models), renamed, otherwise unchanged."
     },
     {
       "name": "Hy-MT2-1.8B",
       "source": "https://huggingface.co/tencent/Hy-MT2-1.8B",
       "licence": "Apache-2.0",
       "notice": "Tencent is pleased to support the open-source community by making Hy-MT2-1.8B available.\nCopyright (C) 2026 Tencent. All rights reserved.\nHy-MT2-1.8B is licensed under the Apache License, Version 2.0.",
-      "changed": "Changed by Commonty: all weights in 4 bits."
+      "changed": "Changed by Commonty: converted to GGUF and reduced to 4 bits."
     }
   ]
 }

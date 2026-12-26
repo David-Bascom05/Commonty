@@ -8,8 +8,8 @@ engine is `core/translate` (translator.md, translator-live.md); this is what
 
 Its own tile on Home, until Dictation is built and it becomes one of its
 modes. The tile is there only on a phone with 11 GB of reported memory or
-more; a computer has none until the translator works there. Until the model
-files are published (`apps::TRANSLATE_FILES` is empty) no phone has it.
+more; a computer has none until the translator works there. On a phone with
+less it is neither on Home nor in Settings, and nothing is downloaded.
 
 - **Before a talk.** Your language and theirs, with one button to swap them;
   Listen only; Speak; Start. The choices are remembered. The first time, a
@@ -31,7 +31,10 @@ files are published (`apps::TRANSLATE_FILES` is empty) no phone has it.
   and it goes on by itself when Translate is next opened; each file is
   checked against the pack's sha256 before it is used. Translate settings,
   deletes them. The address is one constant, `apps::TRANSLATE_FILES`
-  (app/core), still empty.
+  (app/core): a release of this repository, which sends on to another host, so
+  a cut download asks anew and goes on there by a Range request. No answer is
+  read for more than 20 s: a connection that went silent is asked anew by
+  itself.
 - **The other way in.** Choose folder takes the files from a folder the person
   picks, and holds each to the same sha256. It needs no address.
 
@@ -63,6 +66,12 @@ our own voice can take its place. Off until the person turns Speak on.
 - Only voices that work without a network. A language with none is named,
   with a button to Android's voice settings.
 - Committed words only, in the pieces the engine gives, queued, none twice.
+- Played as it is made: the first sound of a piece is heard while the rest of
+  it is still spoken by the engine. The silence at a piece's ends is cut to
+  0.04 s (`VoiceEnds.kt`).
+- Each piece leaves two lines in the phone's log, numbers only: how long after
+  the first of its sound its words were final and how long they waited, and how
+  long the voice took to be heard, the output's own delay in it.
 - Your language goes to your earbuds, theirs to the phone's speaker. Without
   earbuds, yours is text only unless you allow the speaker. Listen only never
   uses the speaker.
