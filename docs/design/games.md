@@ -512,6 +512,17 @@ Built:
   out again. A change is used after a restart, when the game fetches it: the
   tab says so. Neither the app nor the box downloads these mods. None has been
   tried with a real game yet. Not built: sources that need an account or key.
+- A server keeps the runner it was made with, and its box may be many
+  releases newer. The runner refuses a description it can't read, and then
+  its server does not start, so `game` in a spec stays in the words of the
+  oldest runner in use, and what came later goes beside it (`spec.rs`,
+  `Told`). `core/games/core/tests/runner_v0_48.rs` reads today's description
+  of every game with 0.48's own code. Where that runner knows no mods for a
+  game, the Mods tab says that a rebuild brings them, with the button: the
+  box puts the server on its newest games image, /home kept, so the game, its
+  world, backups and settings stay. Only the owner may ask, and only while
+  the box has a newer image (`renew` in the status). It does this itself:
+  the controller takes no rebuild of a game server.
 - Mods from their sources (`core/games/mods`, `commonty-games-mods`):
   Modrinth search by loader and game version, the newest matching version's
   primary file and its required dependencies; Thunderstore search by

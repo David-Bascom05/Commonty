@@ -22,6 +22,8 @@ struct Server {
     settings: Value,
     vm: bool,
     asleep: bool,
+    // its runner is of box release 0.48, and its box has a newer one
+    old: bool,
     console: Vec<String>,
     mods: Vec<Value>,
     players: Vec<String>,
@@ -48,6 +50,7 @@ fn server(game: &str, players: &[&str], mods: Vec<Value>) -> Server {
         settings: json!({ "SERVER_NAME": "Midgard", "WORLD": "Midgard" }),
         vm: true,
         asleep: false,
+        old: false,
         console: vec!["Game server connected".into(), "Got connection SteamID 7656".into()],
         mods,
         players: players.iter().map(|p| p.to_string()).collect(),
@@ -129,6 +132,7 @@ pub fn set(value: &Value) {
             w.games.push(entry("00000000000000f6", "knox", "project-zomboid", 6144));
             let mut s = server("project-zomboid", &[], vec![]);
             s.settings = json!({});
+            s.old = true;
             w.boxes.insert("knox.david".into(), s);
         } else {
             let mut s = server("valheim-bepinex", &[], vec![]);
@@ -272,6 +276,10 @@ impl Source for Stand {
                 Some("settings") => Ok(shown(s)),
                 Some("backups") => Ok(json!({ "backups": [{ "save": 3, "at": 1_797_000_000, "bytes": 14, "files": 1 }] })),
                 Some("backup-get") => Ok(json!({ "save": v["save"], "offset": 0, "total": 14, "end": true, "bytes_b64": "UEsFBndhbGsgd29ybGQ=" })),
+                Some("rebuild") if s.old => {
+                    s.old = false;
+                    Ok(json!({ "rebuilding": true }))
+                }
                 Some("backup-put") => Ok(json!({ "save": 9, "files": 1 })),
                 _ => Err("not something a server is asked".into()),
             };
@@ -283,10 +291,11 @@ impl Source for Stand {
             "status" if MUTE.load(Ordering::SeqCst) => return Err("its box did not answer".into()),
             "start" => json!({ "status": { "status": "starting" } }),
             "status" if !s.vm => json!({ "vm": false, "spec": false, "status": null, "want_running": s.asleep, "asleep": s.asleep, "game": s.game }),
-            "status" => json!({ "vm": true, "spec": true, "status": { "status": "running" }, "want_running": true, "asleep": false, "game": s.game }),
+            "status" => json!({ "vm": true, "spec": true, "status": { "status": "running" }, "want_running": true, "asleep": false, "game": s.game, "renew": s.old }),
             // a game that does not say who is on
             "players" if node == "quiet.david" => json!({ "players": null }),
             "players" => json!({ "players": s.players }),
+            "mods" if s.old => return Err("this game takes no mods".into()),
             "mods" => json!({ "mods": s.mods, "build": "520140", "pieces": true, "files": true, "ids": true }),
             "console" => {
                 let after = req["after"].as_u64().unwrap_or(0) as usize;

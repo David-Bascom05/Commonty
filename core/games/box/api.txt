@@ -4,6 +4,7 @@ crate: #[derive(Debug, Deserialize)] pub enum Verb :: BackupGet { save: u64, off
 crate: #[derive(Debug, Deserialize)] pub enum Verb :: BackupPut { offset: u64, bytes_b64: String, end: bool }
 crate: #[derive(Debug, Deserialize)] pub enum Verb :: Backups
 crate: #[derive(Debug, Deserialize)] pub enum Verb :: Configure { settings: Settings, number: Option<u64>}
+crate: #[derive(Debug, Deserialize)] pub enum Verb :: Rebuild
 crate: #[derive(Debug, Deserialize)] pub enum Verb :: Settings
 crate: #[derive(Debug, Deserialize)] pub struct Ask
 crate: #[derive(Debug, Deserialize)] pub struct Ask :: pub node: String
@@ -27,7 +28,7 @@ crate: pub const WATCH_EVERY: Duration
 crate: pub fn ask(c: &Config, r: &Record, req: &Value, limit: Duration, cap: u64) -> Result<Value, String>
 crate: pub fn check_piece(p: &Value, offset: u64, total: &mut Option<u64>) -> Result<(Vec<u8>, bool), String>
 crate: pub fn deadline(req: &Value) -> Duration
-crate: pub fn game(host: &Mutex<Host>, games: &Games, line: &str) -> Value
+crate: pub fn game(host: &Arc<Mutex<Host>>, games: &Games, line: &str) -> Value
 crate: pub fn game_of(k: Option<&Kept>) -> Value
 crate: pub fn kept(c: &Config, id: &str) -> Result<Option<Kept>, String>
 crate: pub fn look(host: &Arc<Mutex<Host>>, games: &Arc<Games>)

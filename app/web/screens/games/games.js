@@ -427,7 +427,7 @@ const thingOf = (s) => (s.thing ? { thing: s.thing } : { name: s.name });
 // a server on its way to end, by server id: the game waited for to say it
 // saved, or the person asked, as it has not (docs/design/games.md)
 const ending = new Map();
-const HOW = { stop: ["Stop", "Stop anyway"], restart: ["Restart", "Restart anyway"], delete: ["Delete", "Delete anyway"], resize: ["Resize", "Resize anyway"] };
+const HOW = { stop: ["Stop", "Stop anyway"], restart: ["Restart", "Restart anyway"], delete: ["Delete", "Delete anyway"], resize: ["Resize", "Resize anyway"], rebuild: ["Rebuild", "Rebuild anyway"] };
 
 function redrawHead(id, again) {
   const at = [...document.querySelectorAll(".server-page .spanel")].find((p) => p.dataset.id === id);
@@ -703,7 +703,10 @@ function modById(s, g, kept, changed) {
 function modsSection(s, again) {
   const g = byId.get(s.game);
   if (!g?.mods) return el("p", { className: "spec", text: g?.noMods ? `This game's server takes no mods. ${g.noMods}` : g?.modSay ?? "Mods for this game can't be added here yet." });
-  if (s.modsOlder) return el("p", { className: "spec", text: "This server's box takes mods for this game after its update." });
+  if (s.modsOlder) return el("div", {},
+    el("p", { className: "spec", text: !s.renew ? "This server can take mods for this game once its box is updated and it is rebuilt."
+      : `A rebuild brings mods to this server. Its world, settings and backups stay.${s.can.delete ? "" : " Its owner can do that here."}` }),
+    s.renew && s.can.delete ? el("div", { className: "row" }, main("Rebuild", () => end(s, "rebuild", again))) : null);
   const kept = modded.get(s.id) ?? { q: "", found: [], restart: false };
   modded.set(s.id, kept);
   const results = el("ul", { className: "plist" });

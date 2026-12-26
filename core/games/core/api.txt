@@ -235,6 +235,8 @@ crate::spec: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub stru
 crate::spec: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Spec :: pub game: Game
 crate::spec: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Spec :: pub memory_mib: u32
 crate::spec: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Spec :: pub update_on_start: bool
+crate::spec: impl From<Spec> for Told
+crate::spec: impl From<Told> for Spec
 crate::spec: pub const AUTO_STOP_MAX: u64
 crate::spec: pub const AUTO_STOP_MIN: u64
 crate::spec: pub const BACKUP_EVERY: u64

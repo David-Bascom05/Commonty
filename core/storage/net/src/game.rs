@@ -53,6 +53,8 @@ pub fn needs(ask: &Value) -> Option<Action> {
     Some(match ask.get("box")?["do"].as_str()? {
         "configure" | "settings" => Action::Settings,
         "backups" | "backup-get" | "backup-put" => Action::Worlds,
+        // its VM is its owner's
+        "rebuild" => Action::Delete,
         _ => return None,
     })
 }
@@ -213,6 +215,12 @@ mod tests {
 
     fn ask(s: &str) -> Value {
         serde_json::from_str(s).unwrap()
+    }
+
+    #[test]
+    fn only_its_owner_has_a_server_rebuilt() {
+        let action = needs(&ask(r#"{"node":"craft.alice","box":{"do":"rebuild"}}"#)).unwrap();
+        assert!(may(Owner, action) && ![Manager, Player, Guest].iter().any(|p| may(*p, action)));
     }
 
     #[test]
