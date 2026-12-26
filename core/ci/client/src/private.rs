@@ -171,6 +171,42 @@ pub fn prepare(
     })
 }
 
+/// The end of a running job's log, as its sender follows it
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Live {
+    pub text: String,
+    /// its start is left out
+    pub cut: bool,
+}
+/// The most a sealed `Live` is (the guest keeps 64 KB of text, which its JSON
+/// may make longer)
+pub const MOST_LIVE: usize = 512 << 10;
+
+/// Sealed in the job's guest with the key only the sender has
+pub fn seal_live(output_key: &[u8; 32], job: &str, text: &str, cut: bool) -> Result<Vec<u8>, String> {
+    let plain = Zeroizing::new(serde_json::to_vec(&Live { text: text.into(), cut }).map_err(|e| e.to_string())?);
+    let mut sealed = Vec::new();
+    crate::blob::seal(&plain[..], &mut sealed, output_key, &output_scope(job, "live"))?;
+    if sealed.len() > MOST_LIVE {
+        return Err("live log bounds".into());
+    }
+    Ok(sealed)
+}
+
+pub fn open_live(kept: &Kept, sealed: &[u8]) -> Result<Live, String> {
+    open_live_with(&kept.output_key, &kept.job, sealed)
+}
+
+pub fn open_live_with(output_key: &[u8; 32], job: &str, sealed: &[u8]) -> Result<Live, String> {
+    if sealed.len() > MOST_LIVE {
+        return Err("live log bounds".into());
+    }
+    let mut plain = Zeroizing::new(Vec::new());
+    crate::blob::open(sealed, &mut *plain, output_key, &output_scope(job, "live"))?;
+    serde_json::from_slice(&plain).map_err(|e| e.to_string())
+}
+
 /// The job's report (`result` from the box: the executor's Output, signed
 /// by nobody but checked here against what the app sent), and its log and
 /// artifacts opened with the output key

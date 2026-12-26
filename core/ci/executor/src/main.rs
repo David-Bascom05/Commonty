@@ -17,7 +17,7 @@ fn run() -> Result<(), String> {
         [command]
             if matches!(
                 command.as_str(),
-                "transport-init" | "transport-info" | "secure-stage" | "blob-store" | "blob-read" | "local-store" | "local-read" | "local-bundle"
+                "transport-init" | "transport-info" | "secure-stage" | "blob-store" | "blob-read" | "local-store" | "local-read" | "local-live" | "local-bundle"
             ) =>
         {
             let config = adapter::load_config(Path::new("/etc/commonty-ci/config.json"))?;
@@ -75,6 +75,10 @@ fn run() -> Result<(), String> {
                         &config,
                         &serde_json::from_slice(&bytes).map_err(|e| e.to_string())?,
                         now,
+                    )?),
+                    "local-live" => serde_json::to_value(transport::live_local(
+                        &config,
+                        &serde_json::from_slice::<String>(&bytes).map_err(|e| e.to_string())?,
                     )?),
                     "local-read" => serde_json::to_value(transport::read_local(
                         &config,

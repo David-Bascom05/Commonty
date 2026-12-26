@@ -492,6 +492,12 @@ pub fn failing_mark(config: &Config, id: &str) -> PathBuf {
     config.spool.join(format!("{id}.failing"))
 }
 
+/// Where the host keeps the end of a running attempt's log, sealed for the
+/// one who sent the job; gone when it ends
+pub fn live_log(config: &Config, id: &str) -> PathBuf {
+    config.spool.join(format!("{id}.live"))
+}
+
 /// The key of this box's owner and its version (when the box joined), which
 /// the control agent writes once the box has joined and clears when it
 /// leaves: a private job's permit must be signed with it.

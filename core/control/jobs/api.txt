@@ -88,4 +88,5 @@ crate::objects: pub const BASE: &str
 crate::objects: pub const MOST: u64
 crate::objects: pub const PART: usize
 crate::objects: pub fn get(store: &dyn PieceStore, object: &ObjectRef) -> Result<Vec<u8>, String>
+crate::objects: pub fn live(job: &str) -> String
 crate::objects: pub fn put(stores: &[&dyn PieceStore], bytes: &[u8]) -> Result<ObjectRef, String>

@@ -120,6 +120,7 @@ pub fn changes(a: &Action) -> bool {
         | Action::RunSave { .. }
         | Action::RunSummary { .. }
         | Action::RunLog { .. }
+        | Action::RunLive { .. }
         | Action::Site { change: None, .. }
         | Action::Secrets { .. }
         | Action::SecretSet { .. }
@@ -307,6 +308,9 @@ impl GitExt for Device {
             return local.public(path, query);
         }
         self.unlocked_now()?;
+        if let Action::RunLive { repo, commit, workflow } = &action {
+            return self.follow_run(repo, commit, workflow);
+        }
         if let Some(answer) = before_client(&local, &action) {
             count_behind(self, &me, &action, &answer);
             return answer;

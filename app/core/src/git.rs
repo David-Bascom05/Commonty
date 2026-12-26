@@ -138,6 +138,8 @@ pub enum Git {
     RunSave { repo: String, run: String, name: String },
     RunSummary { repo: String, run: String },
     RunLog { repo: String, run: String },
+    /// the log so far of a workflow's job still running for a commit
+    RunLive { repo: String, commit: String, workflow: String },
     /// the repository's CI secrets and what a failed job does to the others
     Secrets { repo: String },
     SecretSet {
@@ -584,6 +586,9 @@ impl Git {
                 },
             ),
             Git::RunDelete { repo: r, run } | Git::RunSummary { repo: r, run } | Git::RunLog { repo: r, run } => repo(r).and(run_ok(run)),
+            Git::RunLive { repo: r, commit, workflow } => repo(r).and(at(&Some(commit.clone()))).and(
+                if workflow.is_empty() || workflow.len() > 255 || workflow.chars().any(char::is_control) { Err("not a workflow".into()) } else { Ok(()) },
+            ),
             Git::Secrets { repo: r } => repo(r),
             Git::SecretDelete { repo: r, name, environment } => repo(r).and(secret_name(name)).and(environment.as_deref().map_or(Ok(()), environment_name)),
             Git::SecretSet { repo: r, name, value, branches, workflows, environment } => repo(r).and(secret_name(name)).and(environment.as_deref().map_or(Ok(()), environment_name)).and(
@@ -765,6 +770,9 @@ mod tests {
         assert!(!ok(r#"{"do":"runSummary","repo":"a","run":"../x"}"#));
         assert!(ok(r#"{"do":"runLog","repo":"a","run":"1f"}"#));
         assert!(!ok(r#"{"do":"runLog","repo":"a","run":"../x"}"#));
+        assert!(ok(r#"{"do":"runLive","repo":"a","commit":"1f","workflow":"site.yml"}"#));
+        assert!(!ok(r#"{"do":"runLive","repo":"../a","commit":"1f","workflow":"site.yml"}"#));
+        assert!(!ok(r#"{"do":"runLive","repo":"a","commit":"1f","workflow":""}"#));
     }
 
     #[test]

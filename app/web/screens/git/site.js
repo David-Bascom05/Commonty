@@ -9,7 +9,7 @@ import "../../kit/button.js";
 import "../../kit/field.js";
 import "../../kit/notice.js";
 import "../../kit/toggle.js";
-import { logOf } from "./ci.js";
+import { followLog, logOf } from "./ci.js";
 
 export function siteData(call, k, at, me) {
   const key = (r) => at(me(), r, "site");
@@ -120,11 +120,8 @@ export function sitePage(p, host, main, show) {
         text: back ? "New pushes are built, but wait until you put one live." : "New pushes go live again.",
         onyes: () => change({ to: "live", id: d.id, hold: back }, back ? "Went back" : "Live") });
     };
-    const log = (run) => {
-      if (!run) return [];
-      const [press, body] = logOf(p, host, run);
-      return [el("div", { className: "outs" }, press), body];
-    };
+    const under = ([press, body]) => [el("div", { className: "outs" }, press), body];
+    const log = (run) => (run ? under(logOf(p, host, run)) : []);
     const row = (d, ...end) => el("div", { className: "rrow site-row" }, el("div", { className: "what" },
       el("span", { className: "head" }, el("b", { text: d.summary || "A commit" }), d.live ? el("c-badge", { text: "Live", tone: "green" }) : null), about(d), ...log(d.run)), el("span", { className: "end" }, ...end));
     const open = (d) => asks("Open", () => host.data.openDeployment(p.repo, d.id), host);
@@ -156,7 +153,8 @@ export function sitePage(p, host, main, show) {
       el("div", { className: "tools" }, el("h1", { text: "Deployments" }), el("span", { className: "grow" }), el("span", { className: "note", text: "The last 10 are kept" })),
       el("div", { className: "card rrows" }, now ? el("div", { className: "rrow site-building" }, el("div", { className: "what" },
         el("span", { className: "head" }, el("b", { text: now.summary || "A commit" }), el("c-badge", { text: now.waits ? "Queued" : "Building", tone: "blue" })),
-        el("span", { className: "by" }, show.commit(now.commit), now.waits ? el("span", { text: "Starts when a box is free" }) : null)),
+        el("span", { className: "by" }, show.commit(now.commit), now.waits ? el("span", { text: "Starts when a box is free" }) : null),
+        ...(now.waits ? [] : under(followLog(p, host, now)))),
       el("span", { className: "end" }, link(show.actions, { className: "gbtn", text: "See the run" }))) : null, ...(pushes.length ? pushes.map((d) => row(d, open(d), ...(d.live ? [] : [button(d === newest ? "Put live" : "Go back to this", () => putLive(d)), drop(d)])))
         : now ? [] : [nothing("No deployments yet")])),
       previews.length ? el("div", { className: "tools" }, el("h1", { text: "Previews" })) : null,

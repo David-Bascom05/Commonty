@@ -82,15 +82,22 @@ crate::oidc: pub struct GrantFor<'a> :: pub expires: u64
 crate::oidc: pub struct GrantFor<'a> :: pub job: &'a str
 crate::oidc: pub struct GrantFor<'a> :: pub now: u64
 crate::oidc: pub struct GrantFor<'a> :: pub placed: bool
+crate::private: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Live
+crate::private: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Live :: pub cut: bool
+crate::private: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Live :: pub text: String
 crate::private: #[derive(Clone, Serialize, Deserialize)] pub struct Kept
 crate::private: #[derive(Clone, Serialize, Deserialize)] pub struct Kept :: pub assignment: JobAssignment
 crate::private: #[derive(Clone, Serialize, Deserialize)] pub struct Kept :: pub input: Input
 crate::private: #[derive(Clone, Serialize, Deserialize)] pub struct Kept :: pub job: String
 crate::private: #[derive(Clone, Serialize, Deserialize)] pub struct Kept :: pub output_key: [u8; 32]
+crate::private: pub const MOST_LIVE: usize
 crate::private: pub const PERMIT_SECONDS: u64
+crate::private: pub fn open_live(kept: &Kept, sealed: &[u8]) -> Result<Live, String>
+crate::private: pub fn open_live_with(output_key: &[u8; 32], job: &str, sealed: &[u8]) -> Result<Live, String>
 crate::private: pub fn open_results(kept: &Kept, result: &[u8], log: &[u8], artifacts: &[u8]) -> Result<(Output, Vec<u8>, Vec<u8>), String>
 crate::private: pub fn output_scope(job: &str, purpose: &str) -> [u8; 32]
 crate::private: pub fn prepare(mut input: Input, bundle: &[u8], subject: &dyn crate::subject::Subject, owner: &SigningKey, info: &TransportInfo, pins: &Pins, sequence: u64, now: u64, secrets: &[(String, zeroize::Zeroizing<String>, String)]) -> Result<Prepared, String>
+crate::private: pub fn seal_live(output_key: &[u8; 32], job: &str, text: &str, cut: bool) -> Result<Vec<u8>, String>
 crate::private: pub struct Prepared
 crate::private: pub struct Prepared :: pub deliveries: Vec<u8>
 crate::private: pub struct Prepared :: pub kept: Kept

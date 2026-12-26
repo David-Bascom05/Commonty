@@ -39,6 +39,11 @@ const press = async (all, words) => {
   b.click();
   await settle();
 };
+// what comes of the page's own asking, every few seconds
+const until = async (ready, what) => {
+  for (let i = 0; i < 100 && !ready(); i++) await settle();
+  is(Boolean(ready()), true, what);
+};
 const tabs = () => [...work.querySelectorAll("c-repohead .tabs a")].map((t) => t.textContent.trim());
 
 try {
@@ -76,15 +81,32 @@ try {
   is(Boolean($(".site-form")), true, "it can be set up again");
   is(asked.join("; "), "setUp Gar den npm ci npm run build dist; setUp garden npm ci npm run build dist; open b; live a true; forget a; mineOnly true; remove", "what was asked for");
 
-  now = { ...base, site: { ...site, deployments: [], building: { commit: "e".repeat(40), summary: "First page", waits: true } } };
+  now = { ...base, site: { ...site, deployments: [], building: { commit: "e".repeat(40), summary: "First page", waits: true, workflow: "site.yml" } } };
   await page(to.site("david", "garden"));
   is($(".site-building .head").textContent, "First pageQueued", "a build that waits for a box");
   is(Boolean($(".site-address c-button")), false, "nothing to visit before it is live");
   is([...work.querySelectorAll("c-empty")].some((e) => e.textContent === "No deployments yet"), false, "a build is no empty list");
+  is(Boolean($(".site-building button")), false, "no log before a box has it");
   now.site.building.waits = false;
   now.site.deployments = site.deployments;
   await page(to.site("david", "garden"));
   is($(".site-building .head").textContent, "First pageBuilding", "a build going on");
+  let said = { here: true, text: null, cut: false };
+  answers.runLive = async (r, commit, workflow) => { asked.push(`live ${commit[0]} ${workflow}`); return said; };
+  await press(".site-building button", "Build log");
+  is(asked.at(-1), "live e site.yml", "its log is asked for as it is built");
+  is($(".site-building .run-log").textContent, "Nothing yet.", "which says when there is none yet");
+  said = { here: true, text: "> Build\n\x1b[32mone\x1b[0m\n", cut: true };
+  await until(() => $(".site-building pre")?.textContent === "> Build\none", "the log so far comes by itself, without its colours");
+  is($(".site-building .run-log .note").textContent, "The start is left out until the build ends.", "a long one says it is cut");
+  await page(to.site("david", "garden"));
+  is($(".site-building .run-log").hidden, false, "a log that was open stays open when the page is drawn anew");
+  said = { here: false, text: null, cut: false };
+  await until(() => $(".site-building .run-log").textContent.includes("Another of your devices"), "a build another device sent says so");
+  const askedOnce = asked.length;
+  await press(".site-building button", "Build log");
+  is($(".site-building .run-log").hidden, true, "and it is hidden again");
+  is(asked.length, askedOnce, "then nothing more is asked");
   is($(".site-address .note").textContent.startsWith("Shows “Second”"), true, "what is live stays");
   await press(".site-address button", "Visit");
   is(asked.at(-1), "visit ", "the live site opens");

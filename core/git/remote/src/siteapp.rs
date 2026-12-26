@@ -161,7 +161,7 @@ fn show(local: &Local, repo: &str, branch: &str, at: Option<Now>, builds: &[RunR
         "wrong": wrong(local, repo)?,
         "refused": refused,
         "unbuilt": unbuilt.as_ref().map(|u| json!({ "summary": titles.get(&u.commit), "why": u.why })),
-        "building": building.as_ref().map(|(commit, waits)| json!({ "commit": commit, "summary": titles.get(commit), "waits": waits })),
+        "building": building.as_ref().map(|(commit, waits)| json!({ "commit": commit, "summary": titles.get(commit), "waits": waits, "workflow": FILE })),
         "failed": failed.map(|r| json!({ "run": r.run, "commit": r.commit, "at": r.finished, "summary": titles.get(&r.commit), "passed": r.conclusion == "success" })),
     } }))
 }

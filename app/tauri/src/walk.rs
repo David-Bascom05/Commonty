@@ -868,6 +868,7 @@ fn git(action: Value, space: Option<&str>) -> Result<Value, String> {
     match a {
         commonty_git::app::Action::Public { path, query } => site(&path, &query),
         commonty_git::app::Action::PublicSave { name, .. } => crate::walk_save::save(&name, b"%PDF- soups", "GitSaveDialog"),
+        commonty_git::app::Action::RunLive { commit, .. } => walk_git()?.follow_site(&commit),
         a => walk_git()?.run(a),
     }
 }
@@ -2124,6 +2125,7 @@ fn desktop() -> Vec<Step> {
         // the page stays open: the build shows on it, and what it leaves goes live
         s("GitSiteQueued", "__w.world({ gitQueued: 'garden', page: 'The first page' })", "=[...document.querySelectorAll('.site-building')].map((r) => `${r.querySelector('b').textContent}/${r.querySelector('c-badge').textContent}`).join() === 'The first page/Queued' && !document.querySelector('.site-address c-button')"),
         s("GitSiteBuilding", "__w.world({ gitBuilds: true })", "=[...document.querySelectorAll('.site-building')].map((r) => `${r.querySelector('b').textContent}/${r.querySelector('c-badge').textContent}`).join() === 'The first page/Building'"),
+        s("GitSiteFollowed", "__w.click('.site-building .outs button', 'Build log')", "=document.querySelector('.site-building .run-log pre')?.textContent === '> Build\nbuilding the pages'"),
         s("GitSiteLive", "__w.world({ gitSite: 'garden' })", "=!document.querySelector('.site-building') && document.querySelector('.site-address c-button')?.label === 'Visit' && [...document.querySelectorAll('.site-row')].map((r) => `${r.querySelector('b').textContent}/${r.querySelector('c-badge')?.textContent ?? ''}`).join() === 'The first page/Live'"),
         s("GitSiteNext", "__w.world({ gitSite: 'garden', page: 'The second page' }).then(() => { __w.click('c-repohead .tabs a', 'Issues'); setTimeout(() => __w.click('c-repohead .tabs a', 'Site'), 300); })", "=[...document.querySelectorAll('.site-row')].map((r) => `${r.querySelector('b').textContent}/${r.querySelector('c-badge')?.textContent ?? ''}`).join() === 'The second page/Live,The first page/'"),
         s("GitSiteLog", "__w.click('.site-row .outs button', 'Build log')", "=document.querySelector('.site-row .run-log pre')?.textContent === 'built: The second page'"),

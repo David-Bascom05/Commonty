@@ -473,8 +473,16 @@ pub fn run(config: &Config, id: &str, credentials: &Path, runtime: &Path) -> Res
                 DeadlineStream { stream, deadline },
                 &config.spool.join("outputs").join(id),
                 output_capacity,
-                &mut || {
-                    let _ = fs::write(crate::adapter::failing_mark(config, id), b"");
+                &mut |ahead| {
+                    let _ = match ahead {
+                        guest::Ahead::Failing => fs::write(crate::adapter::failing_mark(config, id), b""),
+                        // whole or not at all, for the agent reading it meanwhile
+                        guest::Ahead::Live(sealed) => {
+                            let live = crate::adapter::live_log(config, id);
+                            let partial = live.with_extension("live-partial");
+                            fs::write(&partial, sealed).and_then(|_| fs::rename(&partial, &live))
+                        }
+                    };
                 },
             ),
             write_cap,
@@ -493,6 +501,7 @@ pub fn run(config: &Config, id: &str, credentials: &Path, runtime: &Path) -> Res
         }
         store.candidate(output, &authorized)
     })();
+    let _ = fs::remove_file(crate::adapter::live_log(config, id));
     if result.is_err() {
         store.lost()?;
     }

@@ -27,6 +27,7 @@ crate::ci: impl Ci<'_>
 crate::ci: impl Ci<'_> :: pub fn ask_runner_owners(&self)
 crate::ci: impl Ci<'_> :: pub fn ci_tick(&self, scan: bool) -> Result<(), String>
 crate::ci: impl Ci<'_> :: pub fn collect_private_jobs(&self) -> Result<serde_json::Value, String>
+crate::ci: impl Ci<'_> :: pub fn follow_run(&self, repo: &str, commit: &str, workflow: &str) -> Result<serde_json::Value, String>
 crate::ci: impl Ci<'_> :: pub fn run_private_job(&self, repo: &str, branch: &str, workflow: &str, job_name: &str, box_key: &str) -> Result<String, String>
 crate::ci: impl Ci<'_> :: pub fn stop_private_job(&self, job: &str) -> Result<(), String>
 crate::ci: impl CiExt for Device
@@ -38,6 +39,7 @@ crate::ci: pub trait CiExt
 crate::ci: pub trait CiExt :: fn ask_runner_owners(&self)
 crate::ci: pub trait CiExt :: fn ci_tick(&self, scan: bool) -> Result<(), String>
 crate::ci: pub trait CiExt :: fn collect_private_jobs(&self) -> Result<serde_json::Value, String>
+crate::ci: pub trait CiExt :: fn follow_run(&self, repo: &str, commit: &str, workflow: &str) -> Result<serde_json::Value, String>
 crate::ci: pub trait CiExt :: fn run_private_job(&self, repo: &str, branch: &str, workflow: &str, job_name: &str, box_key: &str) -> Result<String, String>
 crate::ci: pub trait CiExt :: fn stop_private_job(&self, job: &str) -> Result<(), String>
 crate::git: impl GitExt for Device
@@ -73,6 +75,7 @@ crate::gitworld: impl World
 crate::gitworld: impl World :: pub fn agent(&self) -> Result<PathBuf, String>
 crate::gitworld: impl World :: pub fn at(root: &Path, username: &str) -> Result<World, String>
 crate::gitworld: impl World :: pub fn build_site(&self) -> Result<(), String>
+crate::gitworld: impl World :: pub fn follow_site(&self, commit: &str) -> Result<Value, String>
 crate::gitworld: impl World :: pub fn local(&self) -> commonty_git::app::Local
 crate::gitworld: impl World :: pub fn preview(&self, repo: &str, of: Option<(u32, &str)>) -> Result<(), String>
 crate::gitworld: impl World :: pub fn push_branch(&self, repo: &str, branch: &str) -> Result<(), String>

@@ -16,6 +16,7 @@ export function ciData(call, wrote) {
     runWorkflow: (r, workflow, ref, inputs) => wrote(call({ do: "runWorkflow", repo: r, workflow, ref: ref ?? null, inputs })),
     runSummary: (r, run) => call({ do: "runSummary", repo: r, run }),
     runLog: (r, run) => call({ do: "runLog", repo: r, run }),
+    runLive: (r, commit, workflow) => call({ do: "runLive", repo: r, commit, workflow }),
     secrets: (r) => call({ do: "secrets", repo: r }),
     setSecret: (r, name, value, branches, workflows) => wrote(call({ do: "secretSet", repo: r, name, value, branches, workflows })),
     deleteSecret: (r, name, environment) => wrote(call({ do: "secretDelete", repo: r, name, environment: environment ?? null })),
@@ -61,6 +62,47 @@ export const logOf = (p, host, run, label = "Build log") => shown(label, "run-lo
   const lines = text.replace(COLOURS, "").trimEnd();
   return el("pre", { tabIndex: 0, ariaLabel: label, text: `${cut ? "The start is left out: the whole log is under Actions.\n\n" : ""}${lines || "The build said nothing."}` });
 });
+
+// the log of a build still going on, followed while it is shown. The page is
+// drawn anew when the build moves on: a log that was open is open again
+let followed = "";
+export function followLog(p, host, { commit, workflow }) {
+  const its = `${p.owner}/${p.repo} ${commit}`;
+  const label = "Build log";
+  const says = el("p", { className: "note" });
+  const pre = el("pre", { tabIndex: 0, ariaLabel: label, hidden: true });
+  const body = el("div", { className: "run-log", hidden: true }, says, pre);
+  const button = el("button", { type: "button", className: "out", text: label, onclick: () => show(body.hidden) });
+  let timer = 0;
+  const say = (text) => { says.textContent = text; says.hidden = !text; };
+  const look = async () => {
+    if (body.hidden || !body.isConnected) return;
+    let again = true;
+    try {
+      const { here, text, cut } = await host.data.runLive(p.repo, commit, workflow);
+      again = here;
+      if (text !== null) {
+        // left where it is when someone reads further up
+        const end = pre.hidden || pre.scrollHeight - pre.scrollTop - pre.clientHeight < 24;
+        pre.textContent = text.replace(COLOURS, "").trimEnd();
+        pre.hidden = false;
+        if (end) pre.scrollTop = pre.scrollHeight;
+      }
+      say(!here ? "Another of your devices follows this build. The log is here once it ends." : text === null ? "Nothing yet." : cut ? "The start is left out until the build ends." : "");
+    } catch { if (pre.hidden) say("Your box did not answer yet."); } // what is shown stays, and it is asked again
+    if (again) timer = setTimeout(look, 3000);
+  };
+  const show = (on) => {
+    clearTimeout(timer);
+    body.hidden = !on;
+    button.ariaExpanded = String(on);
+    followed = on ? its : "";
+    if (on) { if (pre.hidden) say("Nothing yet."); look(); }
+  };
+  button.ariaExpanded = "false";
+  if (followed === its) queueMicrotask(() => show(true));
+  return [button, body];
+}
 
 // a button, and what it shows under itself once asked for, and hides again
 function shown(label, className, host, load) {

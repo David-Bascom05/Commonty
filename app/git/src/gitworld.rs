@@ -317,6 +317,16 @@ impl World {
         Ok(())
     }
 
+    /// The log so far of the build going on, sealed and opened as a box's
+    /// guest and the device that sent it do
+    pub fn follow_site(&self, commit: &str) -> Result<Value, String> {
+        use commonty_ci_client::private::{open_live_with, seal_live};
+        let Some(spec) = self.site_build()?.filter(|s| s.commit == commit) else { return Ok(serde_json::json!({ "here": false, "text": null, "cut": false })) };
+        let sealed = seal_live(&[7; 32], &spec.job, "> Build\nbuilding the pages\n", false)?;
+        let live = open_live_with(&[7; 32], &spec.job, &sealed)?;
+        Ok(serde_json::json!({ "here": true, "text": live.text, "cut": live.cut }))
+    }
+
     fn site_build(&self) -> Result<Option<commonty_git::dispatch::JobSpec>, String> {
         let kept = commonty_storage::kept::read(&self.root.join("site-build.json")).map_err(|e| e.to_string())?;
         let Some(b) = kept else { return Ok(None) };

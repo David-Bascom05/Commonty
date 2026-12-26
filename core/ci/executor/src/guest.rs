@@ -241,7 +241,7 @@ pub fn execute(
     tools: &Tools,
     source: &Path,
     root: &Path,
-    mut wire: impl Write,
+    mut wire: impl Write + Send,
 ) -> Result<(), String> {
     if tools.artifacts != root.join("artifacts") {
         return Err("guest artifact path is not the installed output directory".into());
@@ -352,10 +352,37 @@ pub fn execute(
         git(tools, &workspace, &["config", "user.name", &context.actor])?;
     }
     let log = root.join("engine.log");
-    let verdict = engine::run(tools, &workspace, &input, &request.secrets, &log, &mut || {
-        // the host hears at once; one that does not is told by the result
-        let _ = wire.write_all(FAILING).and_then(|_| wire.flush());
+    // the host hears of a failed step, and of what the job prints, at once; one
+    // that does not is told by the result. A Windows guest's wire is a disk
+    // the host reads once the job is over
+    let live = std::sync::Mutex::new((&mut wire, Tail::default()));
+    let verdict = std::thread::scope(|threads| {
+        let (over, waits) = std::sync::mpsc::channel::<()>();
+        if !cfg!(windows) {
+            let (live, job) = (&live, &input.job);
+            threads.spawn(move || {
+                while waits.recv_timeout(LIVE_EVERY) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
+                    let mut held = live.lock().unwrap_or_else(|e| e.into_inner());
+                    let (wire, tail) = &mut *held;
+                    if let Some(bytes) = tail.sealed(&request.output_key, job) {
+                        let _ = send_live(wire, &bytes);
+                    }
+                }
+            });
+        }
+        let verdict = engine::run(tools, &workspace, &input, &request.secrets, &log, &mut |early| {
+            let mut held = live.lock().unwrap_or_else(|e| e.into_inner());
+            match early {
+                engine::Early::Failing => {
+                    let _ = held.0.write_all(FAILING).and_then(|_| held.0.flush());
+                }
+                engine::Early::Printed(text) => held.1.push(text),
+            }
+        });
+        drop(over);
+        verdict
     })?;
+    drop(live);
     if input.cache.as_ref().is_some_and(|c| c.write) {
         cache_script("save");
         #[cfg(unix)]
@@ -479,22 +506,92 @@ fn write_report(artifacts: &Path, folder: &str, file: &str, bytes: &[u8]) -> Res
     fs::write(folder.join(file), bytes).map_err(|e| e.to_string())
 }
 
+/// The end of a running job's log, as it is followed: at most `LIVE_TEXT`
+/// bytes of it, from the start of a line
+#[derive(Default)]
+struct Tail {
+    text: String,
+    cut: bool,
+    changed: bool,
+}
+/// How often what a job prints goes to the host, when it printed anything
+const LIVE_EVERY: std::time::Duration = std::time::Duration::from_secs(2);
+const LIVE_TEXT: usize = 64 << 10;
+
+impl Tail {
+    fn push(&mut self, more: &str) {
+        if more.is_empty() {
+            return;
+        }
+        self.changed = true;
+        self.text.push_str(more);
+        if self.text.len() > LIVE_TEXT {
+            let mut from = self.text.len() - LIVE_TEXT;
+            while !self.text.is_char_boundary(from) {
+                from += 1;
+            }
+            from += self.text[from..].find('\n').map_or(0, |n| n + 1);
+            self.text.drain(..from);
+            self.cut = true;
+        }
+    }
+
+    /// Sealed with the job's own output key, once for each change
+    fn sealed(&mut self, key: &[u8; 32], job: &str) -> Option<Vec<u8>> {
+        if !std::mem::take(&mut self.changed) {
+            return None;
+        }
+        commonty_ci_client::private::seal_live(key, job, &self.text, self.cut).ok()
+    }
+}
+
+fn send_live(wire: &mut impl Write, sealed: &[u8]) -> std::io::Result<()> {
+    wire.write_all(LIVE)?;
+    wire.write_all(&(sealed.len() as u32).to_le_bytes())?;
+    wire.write_all(sealed)?;
+    wire.flush()
+}
+
 /// Receives ciphertext only, with bounded buffers and the admitted local spool
 /// capacity. It never extracts a guest archive on the execution host.
 pub fn receive(wire: impl Read, directory: &Path, capacity: u64) -> Result<Output, String> {
-    receive_telling(wire, directory, capacity, &mut || {})
+    receive_telling(wire, directory, capacity, &mut |_| {})
 }
 
 /// Sent before the result, when a step has already failed the job
 pub const FAILING: &[u8; 8] = b"CMTCIF01";
+/// Sent before the result, any number of times: the end of the log so far,
+/// sealed, its length before it
+pub const LIVE: &[u8; 8] = b"CMTCIL01";
 
-/// `receive`, saying when the guest reports a failed step ahead of its result
-pub fn receive_telling(mut wire: impl Read, directory: &Path, capacity: u64, failing: &mut dyn FnMut()) -> Result<Output, String> {
+/// What a host hears ahead of a job's result
+pub enum Ahead<'a> {
+    Failing,
+    Live(&'a [u8]),
+}
+
+/// `receive`, saying what the guest reports ahead of its result
+pub fn receive_telling(mut wire: impl Read, directory: &Path, capacity: u64, ahead: &mut dyn FnMut(Ahead)) -> Result<Output, String> {
     let mut magic = [0; 8];
-    wire.read_exact(&mut magic).map_err(|e| e.to_string())?;
-    if &magic == FAILING {
-        failing();
+    let mut failed = false;
+    loop {
         wire.read_exact(&mut magic).map_err(|e| e.to_string())?;
+        if &magic == FAILING && !failed {
+            failed = true;
+            ahead(Ahead::Failing);
+        } else if &magic == LIVE {
+            let mut bytes = [0; 4];
+            wire.read_exact(&mut bytes).map_err(|e| e.to_string())?;
+            let length = u32::from_le_bytes(bytes) as usize;
+            if length > commonty_ci_client::private::MOST_LIVE {
+                return Err("oversized live log".into());
+            }
+            let mut sealed = vec![0; length];
+            wire.read_exact(&mut sealed).map_err(|e| e.to_string())?;
+            ahead(Ahead::Live(&sealed));
+        } else {
+            break;
+        }
     }
     if &magic != b"CMTCIO01" {
         return Err("invalid guest result stream".into());
@@ -813,5 +910,41 @@ mod tests {
         fs::create_dir(&image).unwrap();
         std::os::unix::fs::symlink("/etc", image.join("out")).unwrap();
         assert!(seed_home(&image, &dir.path().join("home")).is_err());
+    }
+}
+
+#[cfg(test)]
+mod live {
+    use super::*;
+
+    #[test]
+    fn the_end_of_a_log_goes_to_the_host_sealed_and_once_for_each_change() {
+        let mut tail = Tail::default();
+        assert!(tail.sealed(&[7; 32], "a").is_none(), "nothing printed");
+        tail.push("one\n");
+        let sealed = tail.sealed(&[7; 32], "a").unwrap();
+        assert!(tail.sealed(&[7; 32], "a").is_none(), "sent already");
+        let mut wire = Vec::new();
+        send_live(&mut wire, &sealed).unwrap();
+        // the wire ends before a result: what came ahead was heard all the same
+        let mut heard = Vec::new();
+        let dir = tempfile::tempdir().unwrap();
+        assert!(receive_telling(&wire[..], dir.path(), 1 << 20, &mut |a| {
+            if let Ahead::Live(b) = a {
+                heard.push(commonty_ci_client::private::open_live_with(&[7; 32], "a", b).unwrap());
+            }
+        })
+        .is_err());
+        assert_eq!((heard.len(), heard[0].text.as_str(), heard[0].cut), (1, "one\n", false));
+    }
+
+    #[test]
+    fn a_long_log_keeps_whole_lines_of_its_end() {
+        let mut tail = Tail::default();
+        for n in 0..20_000 {
+            tail.push(&format!("línea {n}\n"));
+        }
+        assert!(tail.cut && tail.text.len() <= LIVE_TEXT);
+        assert!(tail.text.starts_with("línea ") && tail.text.ends_with("línea 19999\n"));
     }
 }

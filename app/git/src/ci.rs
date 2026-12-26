@@ -27,6 +27,7 @@ pub trait CiExt {
     fn run_private_job(&self, repo: &str, branch: &str, workflow: &str, job_name: &str, box_key: &str) -> Result<String, String>;
     fn stop_private_job(&self, job: &str) -> Result<(), String>;
     fn collect_private_jobs(&self) -> Result<serde_json::Value, String>;
+    fn follow_run(&self, repo: &str, commit: &str, workflow: &str) -> Result<serde_json::Value, String>;
     fn ci_tick(&self, scan: bool) -> Result<(), String>;
 }
 
@@ -39,6 +40,9 @@ impl CiExt for Device {
     }
     fn stop_private_job(&self, job: &str) -> Result<(), String> {
         Ci(self).stop_private_job(job)
+    }
+    fn follow_run(&self, repo: &str, commit: &str, workflow: &str) -> Result<serde_json::Value, String> {
+        Ci(self).follow_run(repo, commit, workflow)
     }
     fn collect_private_jobs(&self) -> Result<serde_json::Value, String> {
         Ci(self).collect_private_jobs()
@@ -393,6 +397,35 @@ impl Ci<'_> {
             }
         }
         Ok(())
+    }
+
+    /// The log so far of a job this device sent and still waits on, read from
+    /// the box running it and opened with the job's own key. `text` is null
+    /// while there is none: it waits for a box, printed nothing yet, or its
+    /// box is of a release that does not say; `here` is false for a job
+    /// another device sent, whose key only that device has
+    pub fn follow_run(&self, repo: &str, commit: &str, workflow: &str) -> Result<serde_json::Value, String> {
+        let its = |s: &commonty_git::dispatch::JobSpec| s.repo == repo && s.commit == commit && s.workflow == workflow;
+        let private = self.pending()?.into_iter().find(|p| p.spec.as_ref().is_some_and(its)).map(|p| (p.kept, None));
+        let job = match private {
+            Some(j) => Some(j),
+            None => self.public_pending()?.into_iter().find(|p| its(&p.spec)).and_then(|p| {
+                let (assignment, _, name) = p.placed?;
+                Some((p.made.kept(&assignment), Some(name)))
+            }),
+        };
+        let Some((kept, name)) = job else { return Ok(serde_json::json!({ "here": false, "text": null, "cut": false })) };
+        // a public job's box is known by name; one's own may be any of one's
+        // boxes. The client is let go before they are asked
+        let stores: Vec<_> = self.with_client(|c| {
+            Ok(c.cat.boxes.iter().filter(|b| name.as_ref().is_none_or(|n| *n == b.name)).filter_map(|b| c.store(b.place).cloned()).collect())
+        })?;
+        let at = commonty_ci_client::objects::live(&kept.job);
+        let live = stores.iter().find_map(|s| commonty_ci_client::private::open_live(&kept, &s.get(&at).ok()?).ok());
+        Ok(match live {
+            Some(l) => serde_json::json!({ "here": true, "text": l.text, "cut": l.cut }),
+            None => serde_json::json!({ "here": true, "text": null, "cut": false }),
+        })
     }
 
     /// The private jobs this device waits on: each one the box reported done

@@ -156,8 +156,21 @@ fn a_guest_result_is_taken_only_whole_within_capacity_and_matching_its_digests()
     // a failed step is told ahead of the result, once
     let early = [&guest::FAILING[..], &wire].concat();
     let mut told = 0;
-    assert_eq!(guest::receive_telling(&early[..], scratch().path(), 1 << 20, &mut || told += 1).unwrap(), report);
+    assert_eq!(guest::receive_telling(&early[..], scratch().path(), 1 << 20, &mut |a| told += usize::from(matches!(a, guest::Ahead::Failing))).unwrap(), report);
     assert_eq!(told, 1);
+    // what the job prints comes ahead of it too, any number of times
+    let live = |b: &[u8]| [&guest::LIVE[..], &(b.len() as u32).to_le_bytes(), b].concat();
+    let followed = [&live(b"one")[..], &guest::FAILING[..], &live(b"two"), &wire].concat();
+    let mut heard = Vec::new();
+    let got = guest::receive_telling(&followed[..], scratch().path(), 1 << 20, &mut |a| {
+        if let guest::Ahead::Live(b) = a {
+            heard.push(b.to_vec());
+        }
+    });
+    assert_eq!((got.unwrap(), heard), (report.clone(), vec![b"one".to_vec(), b"two".to_vec()]));
+    let endless = [&guest::LIVE[..], &u32::MAX.to_le_bytes(), &wire].concat();
+    assert!(guest::receive(&endless[..], scratch().path(), 1 << 20).is_err());
+
     let twice = [&guest::FAILING[..], &early].concat();
     assert!(guest::receive(&twice[..], scratch().path(), 1 << 20).is_err());
 }

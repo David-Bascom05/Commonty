@@ -25,7 +25,7 @@ pub mod cache;
 /// machine is set up on every system the executor builds for, while the
 /// caches themselves are Linux's (cache.rs)
 pub const CACHE_SERIAL: &str = "commonty-cache";
-pub const GUEST_PROTOCOL: u32 = 4;
+pub const GUEST_PROTOCOL: u32 = 5;
 
 use commonty_ci_client::{Grant, Input, Output, Signed};
 use commonty_ci_core::{transition, Event, Phase};

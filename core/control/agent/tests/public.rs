@@ -37,9 +37,24 @@ impl Executor for Exec {
                 let b = &self.blobs[v["digest"].as_str().unwrap()];
                 serde_json::json!({ "bytes": base64::engine::general_purpose::STANDARD.encode(b), "eof": true })
             }
+            "local-live" => self.blobs.get("live").map_or(serde_json::Value::Null, |b| base64::engine::general_purpose::STANDARD.encode(b).into()),
             _ => serde_json::json!({}),
         })
     }
+}
+
+#[test]
+fn a_running_jobs_log_is_put_where_its_sender_reads_it_and_goes_with_the_job() {
+    let (store, mut exec, a, mut last) = (MemStore::new(1 << 30), Exec::default(), assignment(&"77".repeat(32)), String::new());
+    assert!(!private::follow(&a, &mut last, &store, &mut exec).unwrap(), "it printed nothing yet");
+    for sealed in [b"one".to_vec(), b"one two".to_vec()] {
+        exec.blobs.insert("live".into(), sealed.clone());
+        assert!(private::follow(&a, &mut last, &store, &mut exec).unwrap());
+        assert!(!private::follow(&a, &mut last, &store, &mut exec).unwrap(), "put once");
+        assert_eq!(store.get(&objects::live(&a.job)).unwrap(), sealed);
+    }
+    private::unfollow(&a.job, &store);
+    assert!(store.get(&objects::live(&a.job)).is_err());
 }
 
 struct Maker(Vec<(String, String, String)>, bool);

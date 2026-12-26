@@ -98,12 +98,77 @@ pub fn running(journal_path: &Path) -> bool {
     })
 }
 
+/// Held while running jobs' logs are put in their senders' spaces, and while
+/// those of jobs that ended are taken out: none is put back after it
+static FOLLOWING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+/// Whether a thread follows the jobs running now
+static FOLLOWED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+const FOLLOW_EVERY: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// Each running job's assignment and its sender's space
+fn assignments(journal_path: &Path) -> Vec<(commonty_control_worker::protocol::JobAssignment, String)> {
+    let read = |f: &str| std::fs::read(journal_path.with_file_name(f)).ok();
+    let private: Vec<private::Running> = read("private-jobs.json").and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    let public: Vec<private::PublicRunning> = read("public-jobs.json").and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    private.into_iter().map(|r| (r.assignment, r.notice.space)).chain(public.into_iter().map(|r| (r.assignment, r.notice.space))).collect()
+}
+
+/// While jobs run here, the end of each one's log is put where its sender
+/// reads it, sealed as the guest sent it: on a thread of its own, as the
+/// agent's own rounds are minutes apart
+pub fn follow(config: &Config, journal_path: &Path) {
+    use std::sync::atomic::Ordering::SeqCst;
+    if config.storage_dir.is_empty() || !running(journal_path) || FOLLOWED.swap(true, SeqCst) {
+        return;
+    }
+    let (config, journal_path) = (config.clone(), journal_path.to_path_buf());
+    std::thread::spawn(move || {
+        let mut exec = super::Installed(EXECUTOR.into());
+        let mut last = std::collections::BTreeMap::<String, String>::new();
+        while running(&journal_path) {
+            let held = FOLLOWING.lock().unwrap_or_else(|e| e.into_inner());
+            for (a, space) in assignments(&journal_path) {
+                let put = store(&config, &space).and_then(|s| private::follow(&a, last.entry(a.job.clone()).or_default(), &s, &mut exec));
+                match put {
+                    Ok(true) => live_to_storage(&config, &space, &a.job),
+                    Ok(false) => {}
+                    Err(e) => eprintln!("the log of job {} not followed: {e}", &a.job[..12]),
+                }
+            }
+            drop(held);
+            std::thread::sleep(FOLLOW_EVERY);
+        }
+        FOLLOWED.store(false, SeqCst);
+    });
+}
+
+/// That one file, and the folders it is in, the storage service's
+fn live_to_storage(config: &Config, space: &str, job: &str) {
+    let ci = Path::new(&config.storage_dir).join("o").join(space).join("ci");
+    let _ = std::process::Command::new("chown")
+        .args(["--from=root:root", "commonty-storage:commonty-storage"])
+        .args([ci.clone(), ci.join("live"), ci.join("live").join(job)])
+        .status();
+}
+
+/// Takes out the logs so far of the jobs that ended since `before`
+fn unfollow(config: &Config, journal_path: &Path, before: &[(commonty_control_worker::protocol::JobAssignment, String)]) {
+    let _held = FOLLOWING.lock().unwrap_or_else(|e| e.into_inner());
+    let now = assignments(journal_path);
+    for (a, space) in before.iter().filter(|(a, _)| now.iter().all(|(n, _)| n.job != a.job)) {
+        if let Ok(s) = store(config, space) {
+            private::unfollow(&a.job, &s);
+        }
+    }
+}
+
 pub fn tick(config: &Config, journal: &Journal, journal_path: &Path, key: &SigningKey) -> Result<(), String> {
     if config.storage_dir.is_empty() || !Path::new(EXECUTOR).exists() {
         return Ok(());
     }
     // an unclaimed box (never joined, or left) takes public jobs only
     let claimed = private::claimed(journal.owner.is_some(), journal.left);
+    let before = assignments(journal_path);
     let running_path = journal_path.with_file_name("private-jobs.json");
     let mut running: Vec<private::Running> = std::fs::read(&running_path)
         .ok()
@@ -236,7 +301,9 @@ pub fn tick(config: &Config, journal: &Journal, journal_path: &Path, key: &Signi
             }
         }
     }
-    commonty_control_agent::save_value(&public_path, &still)
+    commonty_control_agent::save_value(&public_path, &still)?;
+    unfollow(config, journal_path, &before);
+    Ok(())
 }
 
 /// The box's CI transport record, signed with the box's key, for its owner's

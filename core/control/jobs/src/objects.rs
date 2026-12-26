@@ -14,6 +14,12 @@ pub const PART: usize = 16 << 20;
 /// An object read whole into memory, at most
 pub const MOST: u64 = 4 << 30;
 
+/// Where a running job's sealed log so far is, in the space of the one who
+/// sent it: written over as it grows, deleted when the job is over
+pub fn live(job: &str) -> String {
+    format!("ci/live/{job}")
+}
+
 fn name(oid: &str, total: usize, i: usize, part: &[u8]) -> String {
     format!("{BASE}{oid}/{total}.{i}.{}", blake3::hash(part).to_hex())
 }

@@ -1392,6 +1392,21 @@ itself (`commonty-control-agent`'s private jobs; `private-run` does one
 without the controller). The app opens them with `private::open_results`. The app reads them, opens them, and stores the run's logs and
 artifacts (`commonty_git::ci::store`, Logs above).
 
+### Following a job
+
+The log of a private or public job can be read while it runs. The guest has
+the engine say what each step prints (`--stream-output`), keeps the last
+64 KB, masks it as the log is, and sends it at most every two seconds, sealed
+with the delivery's output key (`private::seal_live`), ahead of its result
+(guest protocol 5). The host keeps the newest and `commonty-ci-executor
+local-live` gives it to the box's agent, which looks every three seconds
+while jobs run and writes it to `ci/live/<job>` in the sender's space on this
+box. One name, written over, deleted when the job is over: the whole log is
+in the result. The sender's device reads it from there while its page shows
+it (`runLive`); the control Worker is not asked. The box and the storage see
+only sealed bytes, and only the device that sent the job has its key. A
+Windows guest does not say: its result is a disk read when the job is over.
+
 Notices, through the control Worker (`POST /v2/client`, each a signed
 `ClientRequest` under a challenge, types in `core/control/worker/src/jobs.rs`):
 

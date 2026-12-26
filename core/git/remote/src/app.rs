@@ -156,6 +156,8 @@ pub enum Action {
     RunSummary { repo: String, run: String },
     // the end of a run's log, to show
     RunLog { repo: String, run: String },
+    // the log so far of a workflow's job still running for a commit, to follow
+    RunLive { repo: String, commit: String, workflow: String },
     // the repository's CI secrets (values are set, never read back) and what
     // a failed job does to the others (ci.md, Failing at once)
     Secrets { repo: String },
@@ -1833,6 +1835,8 @@ impl Local {
                 let (text, cut) = text?;
                 Ok(serde_json::json!({ "text": text, "cut": cut }))
             }
+            // followed by the device that sent the job (commonty-app-git, ci.rs)
+            Action::RunLive { .. } => Err("only the device that sent the job can follow it".into()),
             Action::Secrets { repo } => to_json(crate::secrets::list(c, &repo)?),
             Action::SecretSet { repo, name, value, branches, workflows, environment } => {
                 let value = zeroize::Zeroizing::new(value);
