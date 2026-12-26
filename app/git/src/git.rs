@@ -496,6 +496,19 @@ impl GitExt for Device {
     }
 }
 
+/// A change of who can see a repository that waited for a sync, gone on with
+pub(crate) fn go_on(d: &Device) {
+    let Some(me) = d.bound().filter(|b| !b.joining).map(|b| b.username) else { return };
+    if !d.read_copy().is_ok_and(|c| commonty_git::repo::changing(c.as_ref())) {
+        return;
+    }
+    let local = local(d, &d.dir.join("git"), &me);
+    let _ = d.git_away(false, |c| {
+        local.go_on(c);
+        Ok(())
+    });
+}
+
 // The repositories finished at the boxes lately, and when (`git_tidy`)
 #[derive(Default)]
 struct Tidied(std::collections::BTreeMap<Option<String>, std::time::Instant>);

@@ -1227,6 +1227,8 @@ impl Local {
             std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
             git.init()?;
         }
+        // gone private on another device, whose copy has not come here yet
+        let public = public || repo::read_in_public(c, repo);
         let mut area = repo::area(c, repo, public);
         let l = Loaded::load_seen(area.as_mut(), &owner, repo, &signers, Some(&kept)).with_kept(&kept, &owner, repo, &signers);
         if let Some((_, m)) = &l.meta {
@@ -2298,6 +2300,14 @@ impl Local {
         match repo::locate(c, repo).0 {
             Some((_, m)) => self.catch_up(c, repo, m.public),
             None => Ok(()),
+        }
+    }
+
+    /// After a sync: a change of who can see a repository that waited for it
+    /// goes on
+    pub fn go_on(&self, c: &mut dyn Storage) {
+        if repo::changing(c) {
+            repo::retry_purges(c, &|r| Settings::seen(&self.dir, r));
         }
     }
 

@@ -1140,14 +1140,17 @@ pub fn move_to_with(
     next.seq += 1;
     next.time = now();
     if !public {
-        let next = fresh.record(c, next)?;
+        // written down too: closed part way, it goes on at the next look
+        let next = fresh.record_noted(c, next, &mut |n| {
+            write_going(c, &Going { repo: repo.to_string(), public: Vec::new(), sent: false, private: n.encode(), here: false })
+        })?;
         others_done(c, fresh)?;
         return moved(c, repo, was_public, next, lose_missing, fresh);
     }
     // written down before it begins: a change that fails, or that the app
     // was closed in, is finished or undone (`settle`)
     let next = fresh.record_noted(c, next, &mut |n| {
-        write_going(c, &Going { repo: repo.to_string(), public: n.encode(), sent: false, private: Vec::new() })
+        write_going(c, &Going { repo: repo.to_string(), public: n.encode(), sent: false, private: Vec::new(), here: false })
     });
     let r = next.and_then(|n| moved(c, repo, was_public, n, lose_missing, fresh));
     if let Err(e) = &r {
@@ -1284,22 +1287,52 @@ fn moved(c: &mut dyn Storage, repo: &str, was_public: bool, m: Meta, lose_missin
         to.put_all(None, std::slice::from_ref(&meta))?;
         to.done()?;
     }
-    // the public copy goes, whole, with the newer record left on the boxes
-    // saying private
-    let mut old = area(c, repo, true);
-    old.put_all(None, &[meta])?;
-    for d in ["packs", "lfs"] {
-        for p in old.names(d) {
-            old.delete(&format!("{d}/{p}"))?;
-        }
-    }
-    for (name, _) in &k.tips {
-        old.delete(name)?;
-    }
-    old.done()?;
-    drop(old);
-    purge_public(c, repo, &m, fresh.seen_meta);
+    // private from here for everyone, the newer record left on the boxes
+    // saying so; its files there go once the private copy is on the boxes, so
+    // another device reads them in the one place or the other
+    area(c, repo, true).put_all(None, &[meta])?;
+    clear_public(c, repo, &m, fresh);
     Ok(m)
+}
+
+// The public files of a repository that is private and whole on this device,
+// cleared now or, written down, at a look after a sync
+fn clear_public(c: &mut dyn Storage, repo: &str, m: &Meta, fresh: &Fresh) {
+    let waits = write_going(c, &Going { repo: repo.to_string(), public: Vec::new(), sent: false, private: m.encode(), here: true });
+    purge_noted(c, repo, m);
+    match waits.and_then(|()| clean_public(c, repo, m, fresh)) {
+        Ok(true) => going_done(c, repo),
+        Ok(false) => {}
+        Err(e) => eprintln!("git {repo}: private; its public files are not all gone yet: {e}"),
+    }
+}
+
+// Whether the private copy is on the boxes and not only on this device
+fn private_there(c: &mut dyn Storage, repo: &str) -> bool {
+    let private = format!("git/{}/", commonty_git_core::name::repo_key(repo));
+    if c.on_boxes(&private) {
+        return true;
+    }
+    if let Err(e) = c.sync() {
+        eprintln!("git {repo}: not synced: {e}");
+    }
+    c.on_boxes(&private)
+}
+
+/// Whether a private repository's files are still read where they were in the
+/// clear: its private copy, made on another device, has not come here yet
+pub fn read_in_public(c: &mut dyn Storage, repo: &str) -> bool {
+    let (Some((id, m)), public) = locate(c, repo) else { return false };
+    public || (!m.public && !Private::new(c, repo).names("meta").contains(&hex(&id)) && Public::of(c, repo).names("meta").contains(&hex(&id)))
+}
+
+/// Whether a change of who can see a repository waits to be finished; one
+/// that cannot be read may
+pub fn changing(c: &dyn Storage) -> bool {
+    match std::fs::read_dir(c.dir().join("git-moves")) {
+        Ok(mut d) => d.next().is_some(),
+        Err(e) => e.kind() != std::io::ErrorKind::NotFound,
+    }
 }
 
 // Storage's copy of what went public, deleted as a file is: what was copied
@@ -1338,8 +1371,12 @@ struct Going {
     public: Vec<u8>,
     // whether a box may have it
     sent: bool,
-    // the signed record that takes it back, before it is ordered
+    // the signed record that says private or takes it back, before it is
+    // ordered
     private: Vec<u8>,
+    // private, and whole on this device: only the public files wait to go
+    #[serde(default)]
+    here: bool,
 }
 
 fn going_at(c: &dyn Storage, repo: &str) -> std::path::PathBuf {
@@ -1374,6 +1411,14 @@ fn settle(c: &mut dyn Storage, repo: &str, fresh: &Fresh) -> Result<Option<Meta>
         }
         return Ok(None);
     };
+    if g.here {
+        // public again since, or private by a later record: that one's to do
+        if !m.public && Some(id_of(&m.encode())) == Some(id_of(&g.private)) && !clean_public(c, repo, &m, fresh)? {
+            return Ok(None);
+        }
+        going_done(c, repo);
+        return Ok(None);
+    }
     let ours = Meta::decode(&g.public);
     if let Some(ours) = &ours {
         if m.public && m.seq >= ours.seq {
@@ -1450,9 +1495,7 @@ fn private_now(c: &mut dyn Storage, repo: &str, m: &Meta, fresh: &Fresh) -> Resu
     // it went public after all, and private copies may be gone: all of it
     // comes back, as from any public repository
     if locate(c, repo).1 {
-        moved(c, repo, true, m.clone(), false, fresh)?;
-        going_done(c, repo);
-        return Ok(());
+        return moved(c, repo, true, m.clone(), false, fresh).map(|_| ());
     }
     let b = m.encode();
     let mut a = area(c, repo, false);
@@ -1460,8 +1503,8 @@ fn private_now(c: &mut dyn Storage, repo: &str, m: &Meta, fresh: &Fresh) -> Resu
     // nothing is cleared before the boxes have it; the next look goes on
     a.done()?;
     drop(a);
-    going_done(c, repo);
-    clean_public(c, repo, m, fresh)
+    clear_public(c, repo, m, fresh);
+    Ok(())
 }
 
 // Private chosen for a repository the boxes say is private, `m`. The users
@@ -1478,7 +1521,7 @@ fn stay_private(c: &mut dyn Storage, repo: &str, m: Meta, fresh: &Fresh) -> Resu
             if !(fresh.whole(c) && lists(c, repo)) {
                 return Err("a box that does not answer may hold this repository's public files: it goes private once every box answers".into());
             }
-            take_back(c, repo, &m, Going { repo: repo.to_string(), public: Vec::new(), sent: false, private: Vec::new() }, fresh)
+            take_back(c, repo, &m, Going { repo: repo.to_string(), public: Vec::new(), sent: false, private: Vec::new(), here: false }, fresh)
         }
         Ok(_) => clean_public(c, repo, &m, fresh).map(|_| m),
         // nothing said, and nothing in the clear: as it was
@@ -1596,16 +1639,22 @@ fn left_public(c: &dyn Storage, repo: &str) -> Vec<String> {
 //
 // Asked first, then cleared: only while the users service says this private
 // record is the current one (`Fresh::may_purge`). Another device making the
-// repository public sends its files before the record that says so.
-pub fn clean_public(c: &mut dyn Storage, repo: &str, m: &Meta, fresh: &Fresh) -> Result<(), String> {
+// repository public sends its files before the record that says so. And only
+// once the private copy is on the boxes: until then the public one may be all
+// another device can read. Whether it is all done.
+pub fn clean_public(c: &mut dyn Storage, repo: &str, m: &Meta, fresh: &Fresh) -> Result<bool, String> {
     let b = m.encode();
     // what there is, listed before the question: nothing sent after the
     // answer is among it
     let leftover = left_public(c, repo);
+    if !leftover.is_empty() && !private_there(c, repo) {
+        eprintln!("git {repo}: the private copy is not on the boxes yet: the public files go when it is");
+        return Ok(false);
+    }
     let mut asked = Asked::now();
     if let Err(e) = fresh.may_purge(c, m) {
         eprintln!("git {repo}: the public copy is not cleared now: {e}");
-        return Ok(());
+        return Ok(false);
     }
     if !leftover.is_empty() {
         let mut p = Public::of(c, repo);
@@ -1616,14 +1665,14 @@ pub fn clean_public(c: &mut dyn Storage, repo: &str, m: &Meta, fresh: &Fresh) ->
                 asked = Asked::now();
                 if let Err(e) = fresh.may_purge(c, m) {
                     eprintln!("git {repo}: the rest of the public copy is not cleared now: {e}");
-                    return Ok(());
+                    return Ok(false);
                 }
             }
             p.delete(&n)?;
         }
     }
     purge_public(c, repo, m, fresh.seen_meta);
-    Ok(())
+    Ok(true)
 }
 
 // Public plaintext is outside the boxes' 90-day keep (git.md, Purging the
@@ -1681,13 +1730,21 @@ fn write_pending(c: &dyn Storage, p: &Pending) -> Result<(), String> {
 // order, every box answered). `seen`: the newest record number this device
 // has seen of the repository
 fn purge_public(c: &mut dyn Storage, repo: &str, m: &Meta, seen: u64) {
+    if let Some(p) = purge_noted(c, repo, m) {
+        try_purge(c, p, seen);
+    }
+}
+
+// that purge, written down; none where a later one is, or the record says
+// public
+fn purge_noted(c: &dyn Storage, repo: &str, m: &Meta) -> Option<Pending> {
     if m.public {
-        return;
+        return None;
     }
     let at = purges_dir(c).join(commonty_git_core::name::repo_key(repo));
     let held: Option<Pending> = std::fs::read(&at).ok().and_then(|b| serde_json::from_slice(&b).ok());
     if held.as_ref().is_some_and(|h| h.seq > m.seq) {
-        return;
+        return None;
     }
     let p = match held {
         Some(h) if h.seq == m.seq => h,
@@ -1696,7 +1753,7 @@ fn purge_public(c: &mut dyn Storage, repo: &str, m: &Meta, seen: u64) {
     if let Err(e) = write_pending(c, &p) {
         eprintln!("git {repo}: the public copy's purge not written down ({e}): going private again purges it");
     }
-    try_purge(c, p, seen);
+    Some(p)
 }
 
 // one written-down purge, tried now; `seen` as for `purge_public`
@@ -1718,15 +1775,9 @@ fn try_purge(c: &mut dyn Storage, p: Pending, seen: u64) {
         }
         return;
     }
-    let private = format!("git/{}/", commonty_git_core::name::repo_key(&repo));
-    if !c.on_boxes(&private) {
-        if let Err(e) = c.sync() {
-            eprintln!("git {repo}: not synced: {e}");
-        }
-        if !c.on_boxes(&private) {
-            eprintln!("git {repo}: the private copy is not on the boxes yet: the public copy is purged when it is");
-            return;
-        }
+    if !private_there(c, &repo) {
+        eprintln!("git {repo}: the private copy is not on the boxes yet: the public copy is purged when it is");
+        return;
     }
     let prefix = format!("git/pub/{}/", commonty_git_core::name::repo_key(&repo));
     // asked last: getting the private copy to the boxes may take long

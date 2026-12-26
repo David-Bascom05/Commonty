@@ -411,6 +411,22 @@ fn a_record_taken_without_a_word_leaves_the_repository_whole() {
     assert!(r.is_ok(), "{r:?}");
 }
 
+// The app closed once the private record is ordered and before anything
+// moved: the next look makes it private, every file there and none in the clear
+#[test]
+fn going_private_goes_on_after_the_app_was_closed() {
+    let w = world();
+    w.public(true).unwrap();
+    *w.order.private.lock().unwrap() = Some(Box::new(|| std::panic::resume_unwind(Box::new("the app was closed"))));
+    assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| w.public(false))).is_err(), "not closed");
+    w.all_there("phone");
+    looked(w.tmp.path(), "laptop");
+    assert!(!w.is_public("laptop") && !w.is_public("phone"));
+    assert_eq!(w.left(), [0; 3]);
+    w.all_there("laptop");
+    w.all_there("phone");
+}
+
 // A repository named as a file is: a look finds what waits of it too
 #[test]
 fn a_name_with_a_dot_is_undone_as_any_other() {
