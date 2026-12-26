@@ -85,7 +85,7 @@ impl Games {
         }
         let (k, m, on) = self.mods_open(src, id)?;
         if m.source == ModSource::Files && on["files"] != true {
-            return Err("this server takes mods for this game once it is rebuilt: its Mods tab says how".into());
+            return Err("this server was made before mods for this game: they come with a new server, once its box is up to date".into());
         }
         // all of them are read before any of them goes
         let mut whole = vec![];
