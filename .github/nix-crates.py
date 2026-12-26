@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# The outside crates of os.yml's checks, each its own derivation
+# The outside crates of the flake's checks (nixchecks.py), each its own derivation
 # (core/rust.nix) that only a lock file changes: main keeps them for every
 # run, as a folder Nix takes them from by store path (kept.yml).
 #   nix-crates.py key          what it would hold, as the cache's key
@@ -14,6 +14,7 @@ import subprocess
 import sys
 
 import kept
+import nixchecks
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 # what decides which crates there are, and how they are built
@@ -21,7 +22,7 @@ READS = ["Cargo.nix", "flake.lock", "core/rust.nix", ".github/nix-crates.py", ".
 
 
 def checks():
-    return sorted(set(re.findall(r"\.#(checks\.x86_64-linux\.[\w-]+)", (ROOT / ".github/workflows/os.yml").read_text())))
+    return [f"checks.x86_64-linux.{n}" for n in sorted(nixchecks.CHECKS)]
 
 
 def key():

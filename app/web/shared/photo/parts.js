@@ -8,3 +8,10 @@ import { el, icon } from "../../kit/dom.js";
 export function iconButton(label, name, onclick, { key, className = "" } = {}) {
   return el("button", { type: "button", className: `ph-act ${className}`.trim(), ariaLabel: label, title: key ? `${label} (${key})` : label, onclick }, icon(name, 20));
 }
+
+// the arrows to the photo before and the one after, in every photo view: laid
+// over the photo, dark under white so they are seen on any ground (viewer.css)
+export const arrows = (step) => [
+  iconButton("Previous", "back", () => step(-1), { className: "ph-step" }),
+  iconButton("Next", "back", () => step(1), { className: "ph-step ph-next" }),
+];

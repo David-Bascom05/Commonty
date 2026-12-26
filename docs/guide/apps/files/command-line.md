@@ -9,7 +9,7 @@ You get files from your computer into Files, and back, with one command each. Th
 
 Do this once on each computer.
 
-1. Open the menu at the top right and choose **Settings**, then **Developer settings**.
+1. Open the menu at the top right, choose **Settings**, then **Developer settings**.
 2. Switch on **Let programs on this computer use Commonty**.
 3. Type your PIN if asked, and click **Turn on**.
 4. Under **Services**, switch on **Files**.
@@ -50,7 +50,7 @@ The first form writes `report.pdf` in the folder you are in, over any file of th
 commonty files delete Work/2026/report.pdf
 ```
 
-The app asks you before it deletes, unless you allowed the program everything.
+The app asks you before it deletes, unless you allowed the program everything. The file goes to **Trash** in Files, where you can [put it back](arrange.md).
 
 ## If something goes wrong
 
@@ -62,3 +62,4 @@ The app asks you before it deletes, unless you allowed the program everything.
 
 - [Find and open a file](find-and-open.md)
 - [Give a program storage with a bucket](buckets.md)
+- [Your files as a folder on Linux](file-manager.md)

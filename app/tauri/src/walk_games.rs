@@ -102,12 +102,39 @@ pub struct Stand;
 
 // the box says nothing when a game is to stop (`gamesSilent`)
 static SILENT: AtomicBool = AtomicBool::new(false);
+// or nothing to anyone, not even how it is (`gamesMute`)
+static MUTE: AtomicBool = AtomicBool::new(false);
 // or only after a while (`gamesSlow`)
 static SLOW: AtomicBool = AtomicBool::new(false);
+// the controller answers as those up to 0.48 do (`gamesOld`)
+static OLD: AtomicBool = AtomicBool::new(false);
+static MANAGER: AtomicBool = AtomicBool::new(false);
 
 pub fn set(value: &Value) {
+    // a server of the member's whose box has never answered, then does (`gamesQuiet`)
+    if let Some(quiet) = value["gamesQuiet"].as_bool() {
+        let mut w = world();
+        if quiet {
+            w.games.push(entry("00000000000000c3", "quiet", "valheim-bepinex", 4096));
+        } else {
+            let mut s = server("valheim-bepinex", &[], vec![]);
+            s.settings = json!({ "SERVER_NAME": "Quiet hall" });
+            w.boxes.insert("quiet.david".into(), s);
+        }
+    }
+    // sam's craft is this member's to manage, and its owner turned it off
+    if let Some(on) = value["gamesManager"].as_bool() { MANAGER.store(on, Ordering::SeqCst); }
+    if let Some(off) = value["gamesOff"].as_bool() {
+        if let Some(s) = world().boxes.get_mut("craft.sam") { s.vm = !off; s.asleep = false; }
+    }
+    if let Some(on) = value["gamesOld"].as_bool() { OLD.store(on, Ordering::SeqCst); }
     if let Some(on) = value["gamesSilent"].as_bool() { SILENT.store(on, Ordering::SeqCst); }
+    if let Some(on) = value["gamesMute"].as_bool() { MUTE.store(on, Ordering::SeqCst); }
     if let Some(on) = value["gamesSlow"].as_bool() { SLOW.store(on, Ordering::SeqCst); }
+    // Sam's server is stopped (`gamesOff`), or asleep (`gamesAsleep`)
+    let craft = |vm: bool, asleep: bool| if let Some(s) = world().boxes.get_mut("craft.sam") { (s.vm, s.asleep) = (vm, asleep); };
+    if let Some(off) = value["gamesOff"].as_bool() { craft(!off, false); }
+    if value["gamesAsleep"] == true { craft(false, true); }
 }
 
 fn shown(s: &Server) -> Value {
@@ -129,8 +156,13 @@ impl Source for Stand {
     fn controller(&self, op: &str, p: &Value) -> Result<Value, String> {
         let mut w = world();
         match op {
-            "games" => Ok(json!({ "games": w.games, "chippedIn": w.chips, "elsewhere": { "running": 1, "most": 1, "free": { "cpuMillis": 2000, "memory": 4096u64 << 20 } } })),
-            "game-create" if p["game"] == "satisfactory" => Err("refused no-box: this server needs 12 GB of memory and 4 cores; the most free on one of your boxes is 3 GB and 2 cores. Nothing else runs there: it gives no more than that.".into()),
+            "games" => Ok(json!({ "games": w.games, "chippedIn": w.chips,
+                // three boxes of one's own that offer a quarter of themselves
+                "room": { "any": { "cpuMillis": 4000, "memory": 8_321_499_136u64, "box": "home1" }, "mine": { "cpuMillis": 2250, "memory": 5_153_751_040u64, "box": "home1" } },
+                "elsewhere": { "running": 1, "most": 1, "free": { "cpuMillis": 2000, "memory": 4096u64 << 20 } } })),
+            // as the controllers up to 0.48 say it (`gamesOld`)
+            "game-create" if p["game"] == "satisfactory" && OLD.load(Ordering::SeqCst) => Err("409: no-box: no box that may run it has room for it now".into()),
+            "game-create" if p["game"] == "satisfactory" => Err("refused no-box: this server needs 12 GB of memory and 4 cores. The most free on one box is 3 GB of memory and 2 cores on your boxes, and 6 GB of memory and 8 cores on other people's. No box is large enough: it needs a larger one added.".into()),
             "game-create" => {
                 let id = p["id"].as_str().unwrap_or_default();
                 let name = p["name"].as_str().unwrap_or_default();
@@ -148,6 +180,10 @@ impl Source for Stand {
             "game-change" => {
                 let id = p["id"].as_str().unwrap_or_default();
                 let what = p["do"].as_str().unwrap_or_default();
+                if what == "purge" {
+                    let at = w.games.iter().position(|g| g["id"] == id).ok_or("no game server of yours by that id")?;
+                    return Ok(w.games.remove(at));
+                }
                 let e = w.games.iter_mut().find(|g| g["id"] == id).ok_or("no game server of yours by that id")?;
                 match what {
                     "resize" => e["memory"] = p["memory"].clone(),
@@ -191,7 +227,18 @@ impl Source for Stand {
         }
         let mut w = world();
         let node = ask["node"].as_str().unwrap_or_default().to_string();
+        // the box's own rule for who may ask what
+        if node == "craft.sam" {
+            let place = if MANAGER.load(Ordering::SeqCst) { Place::Manager } else { Place::Player };
+            let action = commonty_storage_net::game::needs(ask).ok_or("not something a server is asked")?;
+            if !commonty_accounts_guests::access::may(place, action) {
+                return Err("only the server's owner and managers may".into());
+            }
+        }
         let s = w.boxes.get_mut(&node).ok_or("no game server by that node on this box")?;
+        if !s.vm && ask["req"].is_object() && ask["req"]["do"] != "status" {
+            return Err(if s.asleep { "the server is asleep" } else { "the server is not running" }.into());
+        }
         if let Some(v) = ask.get("box") {
             return match v["do"].as_str() {
                 Some("configure") => {
@@ -213,9 +260,12 @@ impl Source for Stand {
         Ok(match req["do"].as_str().unwrap_or_default() {
             "stop" if SILENT.load(Ordering::SeqCst) => return Err("its box did not answer".into()),
             "stop" => json!({ "status": { "status": "stopped" } }),
+            "status" if MUTE.load(Ordering::SeqCst) => return Err("its box did not answer".into()),
             "start" => json!({ "status": { "status": "starting" } }),
-            "status" if !s.vm => json!({ "vm": false, "spec": false, "status": null, "want_running": !s.asleep, "asleep": s.asleep, "game": s.game }),
+            "status" if !s.vm => json!({ "vm": false, "spec": false, "status": null, "want_running": s.asleep, "asleep": s.asleep, "game": s.game }),
             "status" => json!({ "vm": true, "spec": true, "status": { "status": "running" }, "want_running": true, "asleep": false, "game": s.game }),
+            // a game that does not say who is on
+            "players" if node == "quiet.david" => json!({ "players": null }),
             "players" => json!({ "players": s.players }),
             "mods" => json!({ "mods": s.mods }),
             "console" => {
@@ -252,7 +302,8 @@ impl Source for Stand {
     }
 
     fn invited(&self) -> Vec<Invited> {
-        vec![Invited { node: "craft.sam".into(), name: "craft".into(), owner: "sam".into(), owner_key: SAM, carrier: HOME, thing: commonty_accounts_guests::game_thing(&SAM, "craft"), place: Place::Player }]
+        let place = if MANAGER.load(Ordering::SeqCst) { Place::Manager } else { Place::Player };
+        vec![Invited { node: "craft.sam".into(), name: "craft".into(), owner: "sam".into(), owner_key: SAM, carrier: HOME, thing: commonty_accounts_guests::game_thing(&SAM, "craft"), place }]
     }
 
     fn players_of(&self, thing: &str) -> Vec<(String, String, bool)> {
@@ -260,8 +311,6 @@ impl Source for Stand {
             let names = self.members();
             let added = world().added.iter().map(|k| (hex::encode(k), names.get(&hex::encode(k)).cloned().unwrap_or_default(), false)).collect::<Vec<_>>();
             [vec![("g-sam".into(), "Sam".into(), true), (hex::encode(ANA), "ana".into(), false)], added].concat()
-        } else if there(thing) {
-            vec![(hex::encode(ME), "david".into(), false)]
         } else {
             vec![]
         }
@@ -408,17 +457,33 @@ pub fn guests(action: &Value) -> Result<Value, String> {
             w.invites += 1;
             Ok(json!({ "link": format!("https://commonty.org/guest#WALK0-{:05}", w.invites) }))
         }
-        Some("list") | Some("revoke") => Ok(json!({ "guests": gus() })),
+        Some("server") => {
+            let status = Stand.ask(&HOME, &json!({ "node": "craft.sam", "req": { "do": "status" } }), Duration::ZERO).ok();
+            Ok(json!({ "thing": action["thing"], "name": "craft", "owner": "sam", "address": "craft.sam.internal", "online": ["sam"], "mods": [],
+                "state": commonty_app_games::games::guests_state(status.as_ref()), "up": status.is_some_and(|v| v["vm"] == true) }))
+        }
+        Some("list") | Some("revoke") => Ok(json!({ "guests": if action.to_string().contains("midgard") { gus() } else { json!([]) } })),
+        // what a guest's own app asks: the servers they reach, and one's page
+        Some("servers") => Ok(json!({ "servers": [guests_craft()] })),
         _ => Err("not a guest step".into()),
     }
 }
 
-pub fn games(action: &Value) -> Result<Value, String> {
-    let mut v = games_of_walk().handle(Arc::new(Stand), action)?;
-    if action["do"] == "server" && v["owner"].is_null() {
-        v["can"]["invite"] = json!(true);
+fn guests_craft() -> Value {
+    json!({ "thing": commonty_accounts_guests::game_thing(&SAM, "craft"), "name": "craft", "owner": "sam", "address": "craft.sam.internal" })
+}
+
+/// The private network's switch, off until someone turns it on
+pub fn network(action: &Value) -> Result<Value, String> {
+    static ON: AtomicBool = AtomicBool::new(false);
+    if action["do"] == "system" {
+        ON.store(action["on"] == true, Ordering::SeqCst);
     }
-    Ok(v)
+    Ok(json!({ "networks": [], "forwards": [], "system": ON.load(Ordering::SeqCst), "systemOffered": true }))
+}
+
+pub fn games(action: &Value) -> Result<Value, String> {
+    games_of_walk().handle(Arc::new(Stand), action)
 }
 
 #[cfg(test)]
@@ -455,10 +520,11 @@ mod tests {
         games(&json!({ "do": "rollBack", "id": "00000000000000a1", "version": v, "from": "00000000000000b2" })).unwrap();
         assert_eq!(games(&json!({ "do": "server", "id": "00000000000000a1" })).unwrap()["rollFailed"], Value::Null);
         let s = games(&json!({ "do": "create", "game": "terraria", "settings": {} })).unwrap();
-        assert_eq!(s["name"], "terraria");
+        let name = s["name"].as_str().unwrap();
+        assert!(name.starts_with("terraria-") && name.len() == "terraria-".len() + 6, "{name}");
         let full = games(&json!({ "do": "server", "id": s["id"] })).unwrap();
         assert_eq!(full["state"]["state"], "running", "{full}");
-        assert_eq!((full["address"].as_str().unwrap(), full["port"].as_u64().unwrap()), ("terraria.david.internal", 7777));
+        assert_eq!((full["address"].as_str().unwrap(), full["port"].as_u64().unwrap()), (format!("{name}.david.internal").as_str(), 7777));
         let c = games(&json!({ "do": "console", "id": "00000000000000a1", "after": 0 })).unwrap();
         assert_eq!(c["lines"].as_array().unwrap().len(), 2);
     }

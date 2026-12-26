@@ -21,6 +21,8 @@ const ASKED: usize = 150;
 const ASKED_NEW: usize = 600;
 const MOST_ROW: usize = 40;
 const MOST_FOUND: usize = 25;
+/// Letters in a word that may have two of them wrong, as the suggestions count it.
+const LONG: usize = 7;
 const MOST_SONGS: usize = 300;
 const DAY: u64 = 86_400;
 
@@ -198,16 +200,21 @@ impl Catalogue for Archive {
         let words = plain(words);
         let list: Vec<&str> = words.split(' ').filter(|w| !w.is_empty()).take(8).collect();
         if list.is_empty() { return Ok(Vec::new()); }
-        let of: String = list.iter().enumerate().map(|(i, w)| {
+        // a word of four letters or more may have one wrong
+        let of = |wrong: usize| -> String { list.iter().enumerate().map(|(i, w)| {
             let w: String = w.chars().take(40).collect();
             let mut any = w.clone();
             if i + 1 == list.len() { any.push_str(&format!(" OR {w}*")); }
-            if w.chars().count() >= 4 { any.push_str(&format!(" OR {w}~1")); }
+            let long = w.chars().count();
+            if long >= 4 { any.push_str(&format!(" OR {w}~{}", if long >= LONG { wrong } else { 1 })); }
             format!(" AND (title:({any}) OR creator:({any}))")
-        }).collect();
+        }).collect() };
         // no date is needed to put these in order: how well they match does (`fits`), then the plays
-        let mut hits: Vec<(u32, Doc)> = self.docs(ask.get(&self.address(&of, "downloads desc", 50), super::MOST_ANSWER)?, 0)?.into_iter()
-            .map(|d| (super::suggest::fits(&words, &d.found.title, &d.found.by), d)).collect();
+        let find = |wrong| -> Result<Vec<Doc>, Trouble> { self.docs(ask.get(&self.address(&of(wrong), "downloads desc", 50), super::MOST_ANSWER)?, 0) };
+        let mut docs = find(1)?;
+        // a long word may have two, as in the suggestions: asked only when nothing else is found
+        if docs.is_empty() && list.iter().any(|w| w.chars().count() >= LONG) { docs = find(2)?; }
+        let mut hits: Vec<(u32, Doc)> = docs.into_iter().map(|d| (super::suggest::fits(&words, &d.found.title, &d.found.by), d)).collect();
         hits.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.score.total_cmp(&a.1.score)));
         Ok(hits.into_iter().map(|(_, d)| d.found).take(MOST_FOUND).collect())
     }
@@ -245,7 +252,12 @@ impl Catalogue for Archive {
         songs.sort_by(|a, b| (a.0, &a.1.id).cmp(&(b.0, &b.1.id)));
         songs.truncate(MOST_SONGS);
         if songs.is_empty() { return Err(Trouble::Missing); }
-        Ok(Page { found, songs: songs.into_iter().map(|s| s.1).collect() })
+        // the server that has the item, as the Archive says with it: only one of its own, and a plain path
+        let (host, dir) = (text(&v["d1"]), text(&v["dir"]));
+        let plain_path = |s: &str| !s.contains("..") && s.chars().all(|c| c.is_ascii_alphanumeric() || "-_./".contains(c));
+        let near = (host.ends_with(".archive.org") && !host.contains('/') && plain_path(&host) && dir.starts_with('/') && plain_path(&dir) && dir.ends_with(&format!("/{id}")))
+            .then(|| format!("https://{host}{dir}"));
+        Ok(Page { found, songs: songs.into_iter().map(|s| s.1).collect(), near })
     }
 
     fn artist(&self, ask: &dyn Ask, name: &str) -> Result<Vec<Found>, Trouble> {
@@ -256,7 +268,11 @@ impl Catalogue for Archive {
         Ok(docs.into_iter().map(|d| d.found).filter(|f| plain(&f.by) == who).collect())
     }
 
-    fn stream(&self, page: &Page, song: &Song) -> Option<Stream> { Some(Stream::File { url: file_url(&page.found.id, &song.id)?, bytes: song.bytes }) }
+    fn stream(&self, page: &Page, song: &Song) -> Option<Stream> {
+        let url = file_url(&page.found.id, &song.id)?;
+        let file = url.strip_prefix(&format!("https://archive.org/download/{}", page.found.id))?;
+        Some(Stream::File { near: page.near.as_ref().map(|n| format!("{n}{file}")), bytes: song.bytes, url })
+    }
 
     fn cover(&self, id: &str) -> Option<String> { ok_id(id).then(|| format!("https://archive.org/services/img/{id}")) }
 }
@@ -327,6 +343,15 @@ mod tests {
     }
 
     #[test]
+    fn a_long_word_that_finds_nothing_is_asked_again_with_two_letters_wrong() {
+        let t = Table::new([("bethofen~2", answer(vec![doc("b", "Beethoven", "Godalni Kvartet", "a", 1)])), ("advancedsearch", answer(vec![]))]);
+        assert_eq!(ON.search(&t, "bethofen").unwrap()[0].id, "b");
+        assert_eq!(t.asked().len(), 2);
+        assert!(ON.search(&t, "nigt").unwrap().is_empty());
+        assert_eq!(t.asked().len(), 3, "a short word is asked for once");
+    }
+
+    #[test]
     fn a_search_asks_for_the_word_half_typed_and_the_word_mistyped() {
         let t = Table::new([("advancedsearch", answer(vec![doc("x", "Killing Camper", "Van Beethoven Fans", "a", 9), doc("b", "Beethoven", "Godalni Kvartet", "a", 1)]))]);
         let got = ON.search(&t, "  Bethoven) OR mediatype:(movies ").unwrap();
@@ -355,7 +380,7 @@ mod tests {
         let p = page(&m).unwrap();
         assert_eq!(p.songs.iter().map(|s| (s.title.as_str(), s.by.as_str(), s.seconds, s.id.as_str())).collect::<Vec<_>>(),
             [("First", "Ben", Some(61), "01.mp3"), ("second", "Anna", Some(269), "02_second.mp3")]);
-        assert_eq!(ON.stream(&p, &p.songs[0]), Some(Stream::File { url: "https://archive.org/download/a1/01.mp3".into(), bytes: 5000 }));
+        assert_eq!(ON.stream(&p, &p.songs[0]), Some(Stream::File { url: "https://archive.org/download/a1/01.mp3".into(), near: None, bytes: 5000 }));
         // lent, not given; or its licence closed since the search: not played
         m["access-restricted-item"] = json!("true");
         assert_eq!(page(&m), Err(Trouble::Missing));

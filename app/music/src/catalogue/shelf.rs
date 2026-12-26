@@ -4,12 +4,13 @@
 //! down is left alone for a while and its rows stay as they were; nothing here
 //! ever says so on the page.
 use super::keep::{Keep, What};
+use super::mix::Dice;
 use super::suggest::{Index, Name};
 use super::{picture, Answer, Ask, Catalogue, Found, Kind, Page, Song, Stream, Trouble, MOST_COVER};
 use commonty_music_core::text::{clean_to, plain};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::SeqCst};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -21,12 +22,20 @@ const SEARCH_OLD: u64 = DAY;
 const PAGE_OLD: u64 = 30 * DAY;
 /// A record without a cover is not asked for one again before this.
 const NO_COVER: u64 = 7 * DAY;
+/// A source that did not answer; the page asks again by itself (`kept` in music.js).
+const NOT_NOW: &str = "that could not be opened just now";
 /// How long a source that did not answer is left alone.
 const REST: u64 = 20;
 /// The pause in typing before a source is asked.
 pub(crate) const PAUSE: Duration = Duration::from_millis(250);
+/// Most records of this device shown for words the source has nothing for.
+const MOST_LIKE: usize = 25;
 const MOST_RECENT: usize = 30;
 const MOST_PLAYED: usize = 100;
+/// What the mix is made from: this many of what was played last.
+const LATELY: usize = 10;
+/// The popular records Home shows a song of.
+const SONGS: usize = 12;
 /// Fewer than this are not a row of Home.
 const LEAST_ROW: usize = 4;
 /// The most of a row Home draws; the rest is behind the row's title.
@@ -37,14 +46,20 @@ pub(crate) struct Shelf {
     sources: Vec<Box<dyn Catalogue>>,
     ask: Box<dyn Ask>,
     clock: Box<dyn Fn() -> u64 + Send + Sync>,
-    // a source is asked one question at a time, its covers four
+    // a source is asked one question at a time, its covers four; a record the person points at,
+    // opens or plays does not wait behind the rows of Home
     gates: Vec<Mutex<()>>,
+    // the records being asked for: who wants the same one waits for that answer
+    opening: (Mutex<std::collections::HashSet<String>>, std::sync::Condvar),
     covers: [Mutex<()>; 4],
-    // until when a source is left alone
-    rest: Mutex<HashMap<&'static str, u64>>,
+    // until when a source is left alone, and whether it asked for that itself: one that did not answer
+    // is still asked for what a person opens or plays
+    rest: Mutex<HashMap<&'static str, (u64, bool)>>,
     // the newest search typed
     turn: AtomicU64,
     refreshing: AtomicBool,
+    // how many are filling Home now (`filling`)
+    filling: AtomicUsize,
     // the newest thing pressed to play
     pressed: AtomicU64,
     // the recent searches and what was played are read, changed and written by one at a time
@@ -56,6 +71,22 @@ pub(crate) struct Shelf {
 }
 
 fn held<T>(m: &Mutex<T>) -> MutexGuard<'_, T> { m.lock().unwrap_or_else(|e| e.into_inner()) }
+
+// one record being asked for, until the answer is kept or did not come
+struct Opening<'a> { shelf: &'a Shelf, name: String }
+impl Drop for Opening<'_> {
+    fn drop(&mut self) { held(&self.shelf.opening.0).remove(&self.name); self.shelf.opening.1.notify_all(); }
+}
+
+// one source, asked at once: for a record the person waits for
+struct AtOnce<'a> { shelf: &'a Shelf, at: usize }
+impl Ask for AtOnce<'_> {
+    fn get(&self, url: &str, most: u64) -> Result<Answer, Trouble> {
+        let source = self.shelf.sources[self.at].key();
+        { let mut rest = held(&self.shelf.rest); if rest.get(source).is_some_and(|r| !r.1) { rest.remove(source); } }
+        self.shelf.asked(source, url, most, true)
+    }
+}
 
 // one source, asked in its turn and only while somebody waits for the answer
 struct Through<'a> { shelf: &'a Shelf, at: usize, still: &'a (dyn Fn() -> bool + Sync) }
@@ -78,7 +109,7 @@ fn list(all: &[Found]) -> Vec<Value> { all.iter().map(found_json).collect() }
 impl Shelf {
     pub fn new(keep: Keep, sources: Vec<Box<dyn Catalogue>>, ask: Box<dyn Ask>, clock: Box<dyn Fn() -> u64 + Send + Sync>) -> Shelf {
         let gates = sources.iter().map(|_| Mutex::new(())).collect();
-        Shelf { keep, sources, ask, clock, gates, covers: Default::default(), rest: Default::default(), turn: AtomicU64::new(0), pressed: AtomicU64::new(0), refreshing: AtomicBool::new(false),
+        Shelf { keep, sources, ask, clock, gates, opening: Default::default(), covers: Default::default(), rest: Default::default(), turn: AtomicU64::new(0), pressed: AtomicU64::new(0), refreshing: AtomicBool::new(false), filling: AtomicUsize::new(0),
             mine: Mutex::new(()), known: Mutex::new(None), index: Mutex::new(None), made: AtomicU64::new(0) }
     }
 
@@ -92,10 +123,10 @@ impl Shelf {
         if self.resting(source, now) { return Err(Trouble::Down("left alone for a while".into())); }
         let got = self.ask.get(url, most);
         let rest = match &got { Err(Trouble::Wait(d)) => d.as_secs(), Err(Trouble::Down(_)) if rests => REST, _ => 0 };
-        if rest > 0 { held(&self.rest).insert(source, self.now() + rest); }
+        if rest > 0 { held(&self.rest).insert(source, (self.now() + rest, matches!(got, Err(Trouble::Wait(_))))); }
         got
     }
-    fn resting(&self, source: &str, now: u64) -> bool { held(&self.rest).get(source).is_some_and(|until| *until > now) }
+    fn resting(&self, source: &str, now: u64) -> bool { held(&self.rest).get(source).is_some_and(|(until, _)| *until > now) }
 
     /// What is kept, if it is young or nothing may be asked; else the
     /// source's answer, kept; else what is kept, however old. With whether it
@@ -142,6 +173,16 @@ impl Shelf {
         json!({ "played": list(&self.played().unwrap_or_default()), "rows": rows, "old": old })
     }
 
+    /// Home is being filled until what this gives is dropped: a row not there
+    /// yet may still come (`is_filling`).
+    pub fn filling(&self) -> impl Drop + '_ {
+        struct Over<'a>(&'a AtomicUsize);
+        impl Drop for Over<'_> { fn drop(&mut self) { self.0.fetch_sub(1, SeqCst); } }
+        self.filling.fetch_add(1, SeqCst);
+        Over(&self.filling)
+    }
+    pub fn is_filling(&self) -> bool { self.filling.load(SeqCst) > 0 }
+
     /// The rows that are old asked for again, a source after the other;
     /// `told` after each that came. One at a time; `still` says whether to go on.
     pub fn refresh(&self, still: &(dyn Fn() -> bool + Sync), told: &dyn Fn()) {
@@ -168,6 +209,84 @@ impl Shelf {
         Ok(json!({ "items": items.map(|i| list(&i)), "old": old }))
     }
 
+    // ---- what plays on (mix.rs) -------------------------------------------
+
+    /// Records near to `f`: the maker's others, and those of the rows and genres it stands in; of
+    /// neither, the popular ones. `kept`: only what is on this device.
+    pub fn near(&self, f: &Found, kept: bool, dice: &mut Dice) -> Vec<Found> {
+        let Ok(at) = self.source(&f.source) else { return Vec::new() };
+        let mut theirs = if f.by.is_empty() || f.by == "Various Artists" { Vec::new() } else { self.artist_of(at, &f.by, kept).ok().and_then(|r| r.0).unwrap_or_default() };
+        theirs.retain(|x| x.id != f.id);
+        let s = &self.sources[at];
+        let keys: HashSet<&str> = s.rows().iter().chain(s.genres()).map(|r| r.0).filter(|k| !["popular", "new"].contains(k)).collect();
+        let mut like: Vec<Found> = Vec::new();
+        for key in keys {
+            let row = self.row_of(at, key, true, &|| true).ok().and_then(|r| r.0).unwrap_or_default();
+            if row.iter().any(|x| x.id == f.id) { like.extend(row); }
+        }
+        if like.is_empty() { like = self.popular(at, kept); }
+        like.retain(|x| x.id != f.id && x.kind == Kind::Album);
+        super::mix::weave(vec![dice.mix(like), dice.mix(theirs)])
+    }
+    fn popular(&self, at: usize, kept: bool) -> Vec<Found> { self.row_of(at, "popular", kept, &|| true).ok().and_then(|r| r.0).unwrap_or_default() }
+
+    /// The records of the genres named, as far as a source has them.
+    pub fn of_genres(&self, names: &[String], dice: &mut Dice) -> Vec<Found> {
+        let names: HashSet<String> = names.iter().map(|n| plain(n)).collect();
+        let mut all = Vec::new();
+        for (at, s) in self.sources.iter().enumerate() {
+            for (key, _) in s.genres().iter().filter(|(_, t)| names.contains(&plain(t))) { all.extend(self.row_of(at, key, false, &|| true).ok().and_then(|r| r.0).unwrap_or_default()); }
+        }
+        all.retain(|x| x.kind == Kind::Album);
+        dice.mix(all)
+    }
+
+    /// From what was played lately on this device: those records and the ones near to them, from this
+    /// device alone; and the songs of the person's own, by their ids. Nothing played: what is popular.
+    pub fn after_played(&self, dice: &mut Dice) -> (Vec<Found>, Vec<String>) {
+        let own: Vec<String> = self.mine("own").unwrap_or_default().into_iter().take(LATELY).collect();
+        let lately: Vec<Found> = self.played().unwrap_or_default().into_iter().filter(|f| f.kind == Kind::Album).take(LATELY).collect();
+        if lately.is_empty() { let all = (0..self.sources.len()).flat_map(|at| self.popular(at, false)).filter(|f| f.kind == Kind::Album).collect(); return (dice.mix(all), dice.mix(own)); }
+        let near = lately.iter().flat_map(|f| self.near(f, true, dice).into_iter().take(4)).collect::<Vec<_>>();
+        (super::mix::weave(vec![dice.mix(lately), dice.mix(near)]), dice.mix(own))
+    }
+
+    /// A song of one's own was pressed to play.
+    pub fn own_played(&self, id: &str) -> Result<(), String> {
+        let _one = held(&self.mine);
+        let mut all: Vec<String> = self.mine("own")?;
+        all.retain(|x| x != id);
+        all.insert(0, id.into());
+        all.truncate(MOST_PLAYED);
+        self.keep.put(What::Mine, "own", self.now(), &all)
+    }
+
+    /// Songs for Home, one of each popular record that is here with its songs; and whether more of
+    /// those records are to be asked for (`refresh_songs`).
+    pub fn songs(&self) -> (Vec<Value>, bool) {
+        let (mut all, mut old) = (Vec::new(), false);
+        for (at, s) in self.sources.iter().enumerate() {
+            for f in self.popular(at, true).iter().take(SONGS) {
+                match self.page_of(s.key(), &f.id, true) {
+                    Ok((Some(p), _)) => if let Some(x) = p.songs.iter().find(|x| super::mix::whole(x)).or(p.songs.first()) { all.push(json!({ "id": x.id, "title": x.title, "by": if x.by.is_empty() { &p.found.by } else { &x.by }, "seconds": x.seconds, "found": found_json(&p.found) })); },
+                    _ => old |= !self.resting(s.key(), self.now()),
+                }
+            }
+        }
+        if all.len() < LEAST_ROW { all.clear(); }
+        (all, old)
+    }
+    /// `told` once the row is as wide as most windows show: the others are put after it.
+    pub fn refresh_songs(&self, still: &(dyn Fn() -> bool + Sync), told: &dyn Fn()) {
+        let mut came = 0;
+        for (at, s) in self.sources.iter().enumerate() {
+            for f in self.popular(at, true).iter().take(SONGS) {
+                if !still() || self.resting(s.key(), self.now()) { break; }
+                if !matches!(self.page_of(s.key(), &f.id, true), Ok((Some(_), _))) && self.page_of(s.key(), &f.id, false).is_ok() { came += 1; if came == 5 { told(); } } // not there: Home has a song less
+            }
+        }
+    }
+
     // ---- search --------------------------------------------------------
 
     /// What one source has for `words`. `turn` grows with every letter typed
@@ -189,24 +308,40 @@ impl Shelf {
             s.search(&Through { shelf: self, at, still: &still }, &typed)
         }, Clone::clone);
         Ok(match got {
-            Ok((items, _)) if still() => answer(list(&items.unwrap_or_default()), false),
-            Err(Trouble::Missing) if still() => answer(Vec::new(), false),
+            Ok((items, _)) if still() => answer(list(&items.filter(|i| !i.is_empty()).unwrap_or_else(|| self.like(source, &typed))), false),
+            Err(Trouble::Missing) if still() => answer(list(&self.like(source, &typed)), false),
             _ => answer(Vec::new(), true),
         })
+    }
+
+    /// The records of `source` this device has seen that nearly have these words, the best first: what
+    /// the suggestions name is found below them too, where the source itself finds nothing.
+    fn like(&self, source: &str, typed: &str) -> Vec<Found> {
+        let mut known = held(&self.known);
+        if known.is_none() { *known = self.on_disk().ok(); }
+        let mut all: Vec<(u32, &Found)> = known.iter().flat_map(|k| k.values()).filter(|f| f.source == source)
+            .map(|f| (super::suggest::fits(typed, &f.title, &f.by), f)).filter(|(fit, _)| *fit > 0).collect();
+        all.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| (&a.1.title, &a.1.id).cmp(&(&b.1.title, &b.1.id))));
+        all.into_iter().map(|(_, f)| f.clone()).take(MOST_LIKE).collect()
     }
 
     // ---- albums, artists, playing ---------------------------------------
 
     fn page_of(&self, source: &str, id: &str, kept: bool) -> Result<(Option<Page>, bool), String> {
         let at = self.source(source)?;
-        let s = &self.sources[at];
-        self.answer(What::Pages, &format!("{source} {id}"), PAGE_OLD, kept, || s.album(&Through { shelf: self, at, still: &|| true }, id), |p: &Page| vec![p.found.clone()])
+        let (s, name) = (&self.sources[at], format!("{source} {id}"));
+        let _one = (!kept).then(|| {
+            let (all, told) = &self.opening;
+            told.wait_while(held(all), |all| all.contains(&name)).unwrap_or_else(|e| e.into_inner()).insert(name.clone());
+            Opening { shelf: self, name: name.clone() }
+        });
+        self.answer(What::Pages, &name, PAGE_OLD, kept, || s.album(&AtOnce { shelf: self, at }, id), |p: &Page| vec![p.found.clone()])
             .map_err(|_| "that is not there any more".into())
     }
 
     pub fn album(&self, source: &str, id: &str, kept: bool) -> Result<Value, String> {
         let (page, old) = self.page_of(source, id, kept)?;
-        if page.is_none() && !kept { return Err("that could not be opened just now".into()); }
+        if page.is_none() && !kept { return Err(NOT_NOW.into()); }
         let songs = |p: &Page| p.songs.iter().map(|s| json!({ "id": s.id, "title": s.title, "by": s.by, "seconds": s.seconds })).collect::<Vec<_>>();
         Ok(json!({ "found": page.as_ref().map(|p| found_json(&p.found)), "songs": page.as_ref().map(songs), "old": old }))
     }
@@ -215,14 +350,15 @@ impl Shelf {
     pub fn found(&self, source: &str, id: &str) -> Result<Found, String> {
         let kept = self.page_of(source, id, true)?.0;
         let page = match kept { Some(p) => Some(p), None => self.page_of(source, id, false)?.0 };
-        page.map(|p| p.found).ok_or_else(|| "that could not be opened just now".into())
+        page.map(|p| p.found).ok_or_else(|| NOT_NOW.into())
     }
 
-    pub fn artist(&self, source: &str, name: &str, kept: bool) -> Result<Value, String> {
-        let at = self.source(source)?;
+    fn artist_of(&self, at: usize, name: &str, kept: bool) -> Result<(Option<Vec<Found>>, bool), Trouble> {
         let s = &self.sources[at];
-        let (items, old) = self.answer(What::Pages, &format!("{source} by {}", plain(name)), ROW_OLD, kept, || s.artist(&Through { shelf: self, at, still: &|| true }, name), Clone::clone)
-            .map_err(|_| "that is not there any more")?;
+        self.answer(What::Pages, &format!("{} by {}", s.key(), plain(name)), ROW_OLD, kept, || s.artist(&Through { shelf: self, at, still: &|| true }, name), Clone::clone)
+    }
+    pub fn artist(&self, source: &str, name: &str, kept: bool) -> Result<Value, String> {
+        let (items, old) = self.artist_of(self.source(source)?, name, kept).map_err(|_| "that is not there any more")?;
         Ok(json!({ "items": items.map(|i| list(&i)), "old": old }))
     }
 
@@ -232,10 +368,33 @@ impl Shelf {
 
     /// Every song of an album and where each is read, for the queue.
     pub fn streams(&self, source: &str, id: &str) -> Result<(Page, Vec<(Song, Stream)>), String> {
-        let page = self.page_of(source, id, false)?.0.ok_or("that could not be opened just now")?;
+        let page = self.page_of(source, id, false)?.0.ok_or(NOT_NOW)?;
         let s = &self.sources[self.source(source)?];
         let songs = page.songs.iter().filter_map(|x| Some((x.clone(), s.stream(&page, x)?))).collect();
         Ok((page, songs))
+    }
+
+    /// The same for a press: with the network away (`up` says so) it is asked for until it is back, as
+    /// long as somebody waits for it (`wanted`): a press is not lost, nor to be made again.
+    pub fn streams_when_back(&self, source: &str, id: &str, up: &dyn Fn() -> bool, wanted: &dyn Fn() -> bool) -> Result<(Page, Vec<(Song, Stream)>), String> {
+        loop {
+            let got = self.streams(source, id);
+            if !got.as_ref().is_err_and(|e| e == NOT_NOW) || !wanted() { return got; }
+            // there after all: it may just have come back
+            if up() { return self.streams(source, id); }
+            std::thread::sleep(Duration::from_secs(1));
+        }
+    }
+
+    /// Where a song is read from, when what it is was kept outside this shelf (a playlist's).
+    pub fn stream(&self, page: &Page, song: &Song) -> Option<Stream> { self.sources[self.source(&page.found.source).ok()?].stream(page, song) }
+
+    /// One song of a record, with the record: from this device when it is here, else asked for.
+    pub fn song(&self, source: &str, id: &str, song: &str) -> Result<(Found, Song), String> {
+        let kept = self.page_of(source, id, true)?.0;
+        let page = match kept { Some(p) => p, None => self.page_of(source, id, false)?.0.ok_or(NOT_NOW)? };
+        let song = page.songs.into_iter().find(|s| s.id == song).ok_or("that song is not there any more")?;
+        Ok((page.found, song))
     }
 
     /// A cover, from this device or asked for once. A record without one is remembered.
@@ -373,6 +532,7 @@ impl Shelf {
     pub fn forget_played(&self) -> Result<(), String> {
         let _one = held(&self.mine);
         self.keep.remove(What::Mine, "played")?;
+        self.keep.remove(What::Mine, "own")?;
         held(&self.index).take();
         Ok(())
     }
@@ -403,10 +563,10 @@ mod tests {
         fn search(&self, ask: &dyn Ask, words: &str) -> Result<Vec<Found>, Trouble> { self.titles(ask, &format!("search/{words}")) }
         fn album(&self, ask: &dyn Ask, id: &str) -> Result<Page, Trouble> {
             let found = self.titles(ask, &format!("album/{id}"))?.remove(0);
-            Ok(Page { songs: vec![Song { id: "1".into(), title: "S".into(), by: "Anna".into(), seconds: Some(9), bytes: 5, mime: "audio/mpeg".into() }], found })
+            Ok(Page { songs: vec![Song { id: "1".into(), title: "S".into(), by: "Anna".into(), seconds: Some(9), bytes: 5, mime: "audio/mpeg".into() }], found, near: None })
         }
         fn artist(&self, ask: &dyn Ask, name: &str) -> Result<Vec<Found>, Trouble> { self.titles(ask, &format!("by/{name}")) }
-        fn stream(&self, p: &Page, s: &Song) -> Option<Stream> { Some(Stream::File { url: format!("https://{}.test/{}/{}", self.0, p.found.id, s.id), bytes: s.bytes }) }
+        fn stream(&self, p: &Page, s: &Song) -> Option<Stream> { Some(Stream::File { url: format!("https://{}.test/{}/{}", self.0, p.found.id, s.id), near: None, bytes: s.bytes }) }
         fn cover(&self, id: &str) -> Option<String> { Some(format!("https://{}.test/cover/{id}", self.0)) }
     }
 
@@ -445,6 +605,74 @@ mod tests {
         assert_eq!((titles(&next.home()).len(), next.home()["old"].as_bool()), (3, Some(true)), "old, and still drawn");
     }
 
+    // a press on a record the pointer has just asked for waits for that answer, and not behind a row of Home
+    #[test]
+    fn a_record_is_asked_for_once_however_many_want_it_and_not_behind_home() {
+        // a row's answer comes only after a record was asked for; a record's a while after
+        struct Held(Arc<Table>);
+        impl Ask for Held {
+            fn get(&self, url: &str, most: u64) -> Result<Answer, Trouble> {
+                let got = self.0.get(url, most);
+                if url.contains("album") { std::thread::sleep(Duration::from_millis(100)); return got; }
+                let t = std::time::Instant::now();
+                while !self.0.asked().iter().any(|u| u.contains("album")) { assert!(t.elapsed().as_secs() < 20, "the record waits behind the row"); std::thread::sleep(Duration::from_millis(2)); }
+                got
+            }
+        }
+        let (dir, table) = (tempfile::tempdir().unwrap(), Arc::new(Table::new([("a.test/popular", "One,Two,Three,Four".to_string()), ("a.test/album/one", "One".to_string())])));
+        let shelf = Shelf::new(Keep::new(dir.path().into(), [3; 32]), vec![Box::new(Made("a"))], Box::new(Held(table.clone())), Box::new(|| 1_000_000));
+        std::thread::scope(|s| {
+            s.spawn(|| shelf.row("a", "popular", false).unwrap());
+            while table.asked().is_empty() { std::thread::sleep(Duration::from_millis(2)); }
+            for _ in 0..3 { s.spawn(|| assert_eq!(shelf.streams("a", "one").unwrap().0.songs.len(), 1)); }
+        });
+        assert_eq!(table.asked().iter().filter(|u| u.contains("album")).count(), 1);
+        // one that did not come is asked for again
+        assert!(shelf.streams("a", "two").is_err());
+    }
+
+    #[test]
+    fn a_radio_goes_to_the_same_maker_and_the_same_genre_and_the_mix_to_what_was_played() {
+        let s = set(&[("a.test/popular", "One,Two,Three,Four"), ("a.test/jazz", "Two,Sax,Horn"), ("a.test/by/Anna", "Two,Solo"), ("a.test/album/one", "One"), ("a.test/album/two", "Two"), ("a.test/album/three", "Three"), ("a.test/album/four", "Four")]);
+        let ids = |all: &[Found]| { let mut v: Vec<String> = all.iter().map(|f| f.id.clone()).collect(); v.sort(); v };
+        let two = made("a", "two", "Two");
+        // no genre of it is here yet: what is popular beside the maker's own
+        assert_eq!(ids(&s.shelf.near(&two, false, &mut Dice(1))), ["four", "one", "solo", "three"]);
+        s.shelf.row("a", "jazz", false).unwrap();
+        assert_eq!(ids(&s.shelf.near(&two, false, &mut Dice(1))), ["horn", "sax", "solo"]);
+        assert_eq!(ids(&s.shelf.of_genres(&["JAZZ".into(), "Polka".into()], &mut Dice(1))), ["horn", "sax", "two"]);
+        // the mix: nothing played, the popular ones; then what was played and what is near, asking nobody
+        assert_eq!(s.shelf.after_played(&mut Dice(1)).0.len(), 4);
+        s.shelf.has_played(&two).unwrap();
+        s.shelf.own_played("s1").unwrap();
+        let before = s.table.asked().len();
+        let (records, own) = s.shelf.after_played(&mut Dice(1));
+        assert_eq!((ids(&records), own), (vec!["horn".to_string(), "sax".into(), "solo".into(), "two".into()], vec!["s1".to_string()]));
+        assert_eq!(s.table.asked().len(), before);
+        s.shelf.forget_played().unwrap();
+        assert!(s.shelf.after_played(&mut Dice(1)).1.is_empty(), "forgotten with the rest");
+    }
+
+    #[test]
+    fn home_has_a_song_of_each_popular_record_once_they_are_here() {
+        let s = set(&[("a.test/popular", "One,Two,Three,Four"), ("a.test/album/one", "One"), ("a.test/album/two", "Two"), ("a.test/album/three", "Three"), ("a.test/album/four", "Four")]);
+        assert_eq!(s.shelf.songs(), (vec![], false), "no row yet: nothing to ask for");
+        s.shelf.row("a", "popular", false).unwrap();
+        assert_eq!(s.shelf.songs(), (vec![], true));
+        s.shelf.refresh_songs(&|| false, &|| {});
+        assert!(s.shelf.songs().1, "locked meanwhile: nobody is asked");
+        let filling = s.shelf.filling();
+        s.shelf.refresh_songs(&|| true, &|| {});
+        assert!(s.shelf.is_filling());
+        drop(filling);
+        assert!(!s.shelf.is_filling(), "nothing more comes: Home keeps no place for it");
+        let (songs, old) = s.shelf.songs();
+        assert_eq!((songs.len(), old, songs[1]["found"]["id"].as_str(), songs[1]["by"].as_str()), (4, false, Some("two"), Some("Anna")));
+        let before = s.table.asked().len();
+        s.shelf.refresh_songs(&|| true, &|| {});
+        assert_eq!(s.table.asked().len(), before, "each once");
+    }
+
     #[test]
     fn a_source_that_is_down_leaves_its_rows_out_and_is_left_alone_for_a_while() {
         let s = set(&FULL[2..]);
@@ -471,6 +699,27 @@ mod tests {
         s.clock.fetch_add(101, SeqCst);
         s.shelf.search("a", "night", 2, false, &|| {}).unwrap();
         assert_eq!(s.table.asked().len(), before + 1);
+    }
+
+    #[test]
+    fn a_search_the_source_has_nothing_for_shows_what_the_suggestions_name() {
+        let s = set(&[("a.test/popular", "Beethoven Street,Two,Three,Four"), ("a.test/search/bethofen", ""), ("a.test/search/two", "Other")]);
+        s.shelf.row("a", "popular", false).unwrap();
+        let found = |source: &str, words: &str, turn, kept| {
+            let v = s.shelf.search(source, words, turn, kept, &|| {}).unwrap();
+            assert_eq!(v["late"], false, "{v}");
+            v["items"].as_array().unwrap().iter().map(|i| i["title"].as_str().unwrap().to_string()).collect::<Vec<_>>()
+        };
+        // two letters wrong, and half typed: at once from this device, and still there once the source has said "nothing"
+        assert_eq!(s.shelf.suggest("Bethofen", 0, Vec::new)["names"][0]["title"], "Beethoven Street");
+        for (turn, kept) in [(1, true), (2, false), (3, true)] { assert_eq!(found("a", "Bethofen", turn, kept), ["Beethoven Street"]); }
+        // what the source did find stands alone, and another source's records are not this one's
+        assert_eq!(found("a", "two", 4, false), ["Other"]);
+        assert!(found("b", "Bethofen", 5, true).is_empty());
+        assert!(found("a", "zzqx", 6, true).is_empty());
+        // an answer overtaken by a newer letter still carries nothing
+        let v = s.shelf.search("a", "Bethofen", 5, true, &|| {}).unwrap();
+        assert_eq!((v["late"].as_bool(), v["items"].as_array().unwrap().len()), (Some(true), 0));
     }
 
     #[test]
@@ -609,10 +858,25 @@ mod tests {
         assert_eq!(s.shelf.album("a", "one", false).unwrap()["songs"][0]["seconds"], 9);
         s.table.set("a.test/album/one", Err(Trouble::Down("off".into())));
         s.clock.fetch_add(PAGE_OLD + 1, SeqCst);
-        assert_eq!(s.shelf.streams("a", "one").unwrap().1[0].1, Stream::File { url: "https://a.test/one/1".into(), bytes: 5 }, "off the network: what is kept");
+        assert_eq!(s.shelf.streams("a", "one").unwrap().1[0].1, Stream::File { url: "https://a.test/one/1".into(), near: None, bytes: 5 }, "off the network: what is kept");
         s.table.set("a.test/album/one", Err(Trouble::Missing));
         s.clock.fetch_add(REST + 1, SeqCst);
         assert!(s.shelf.album("a", "one", false).is_err());
         assert!(s.shelf.album("a", "one", true).unwrap()["found"].is_null(), "taken down there, gone here");
+    }
+
+    // pressed with the network away: it is asked for until it is back, and only as long as somebody waits;
+    // the source's own rest does not hold it up. With the network there it is said, after one more try
+    #[test]
+    fn a_record_pressed_while_the_network_is_away_comes_when_it_is_back() {
+        let s = set(&[("a.test/album/one", "One")]);
+        s.table.set("a.test/album/one", Err(Trouble::Down("off".into())));
+        let asked = AtomicU64::new(0);
+        let got = s.shelf.streams_when_back("a", "one", &|| { if asked.fetch_add(1, SeqCst) == 1 { s.table.set("a.test/album/one", Ok("One".into())); } asked.load(SeqCst) > 1 }, &|| true);
+        assert_eq!((got.unwrap().0.found.title.as_str(), asked.load(SeqCst)), ("One", 2));
+        let s = set(&[]);
+        s.table.set("a.test/album/one", Err(Trouble::Down("off".into())));
+        assert_eq!(s.shelf.streams_when_back("a", "one", &|| false, &|| false).unwrap_err(), NOT_NOW, "something else was pressed");
+        assert_eq!(s.shelf.streams_when_back("a", "one", &|| true, &|| true).unwrap_err(), NOT_NOW, "its own server is gone");
     }
 }

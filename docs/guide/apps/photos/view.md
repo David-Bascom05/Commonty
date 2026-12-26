@@ -11,7 +11,7 @@ description: Open a picture, read its details, mark favourites and add a caption
 2. Zoom with **Zoom in** and **Zoom out**, or the `+` and `-` keys. `0` fits it to the window again.
 3. The details are under the photo: scroll down, click **Details** or press `i`. They show when it was taken and, if the file says so, the camera and place.
 4. Type in **Caption** to describe it. It is saved when you leave the box.
-5. Click **Back** to return to where you were.
+5. Click **Back** or press Escape to return to where you were.
 
 A video plays when you open it.
 
@@ -20,6 +20,15 @@ A video plays when you open it.
 1. Open the photo.
 2. Click **Favourite** at the top. Point at a button to see its name.
 3. All your favourites are under **Favourites**.
+
+## Save a photo to your computer
+
+1. Open the photo.
+2. Click **Download** at the top.
+3. If you edited the photo, choose **With your edits** or **Original, without them**.
+4. Pick where to save it.
+
+With your edits it is saved as a new JPEG, without the camera and place the original has. A phone has no **Download** yet.
 
 ## If something goes wrong
 

@@ -32,7 +32,7 @@ await p.until("performance.getEntriesByType('resource').some((r) => r.name.endsW
 await p.rest();
 
 const row = (i) => p.run(`(() => { const r = document.querySelectorAll('.pages-side .label')[${i}].getBoundingClientRect(); return [r.x + 12, r.y + r.height / 2]; })()`);
-const on = () => p.run("document.querySelector('.pt.on .label').textContent");
+const on = () => p.run("document.querySelector('.pages-side .leaf.on .label').textContent");
 const tip = () => p.run("document.querySelector('.c-tip')?.textContent ?? null");
 // what the system would draw a tooltip of: a title at the mouse or around it
 const system = (x, y) => p.run(`(() => { for (let e = document.elementFromPoint(${x}, ${y}); e; e = e.parentElement) if (e.getAttribute("title")) return e.getAttribute("title"); return null; })()`);

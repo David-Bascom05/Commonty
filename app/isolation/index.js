@@ -5,6 +5,8 @@ const allowed = new Set([
   "status",
   "list_things",
   "open_thing",
+  "open_pdf",
+  "open_mail_pdf",
   "unlock",
   "lock",
   "leave",
@@ -32,6 +34,7 @@ const allowed = new Set([
   "movies",
   "music",
   "pages",
+  "pdf",
   "apps",
   "games",
   "guests",
@@ -39,9 +42,13 @@ const allowed = new Set([
   "computers",
   "crash",
   "buckets",
+  "git_keys",
+  "git_save",
   "projects",
   "passwords",
   "explain",
+  "emoji",
+  "files",
 ]);
 // Tauri's own, no screen's: on Android an answer of 8 KB or more waits in the
 // app, and Tauri's script in the page fetches it by this call

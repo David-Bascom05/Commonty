@@ -80,13 +80,14 @@ function docs() {
   if (!form) return;
   const input = form.querySelector("input");
   const list = form.querySelector(".results");
-  let index = null, active = -1;
+  let active = -1;
 
-  const load = async () => {
-    if (index) return index;
-    const r = await fetch("/docs/search.json");
-    index = r.ok ? await r.json() : [];
-    return index;
+  // the guides' words and the app's own search over them (screens/docs/find.js)
+  let ready = null;
+  const load = () => {
+    ready ??= Promise.all([import(form.dataset.search), fetch("/docs/search.json").then((r) => (r.ok ? r.json() : []))]);
+    ready.catch(() => { ready = null; });
+    return ready;
   };
   const close = () => { list.hidden = true; active = -1; input.setAttribute("aria-expanded", "false"); };
   const links = () => [...list.querySelectorAll("a")];
@@ -97,28 +98,29 @@ function docs() {
     if (all[n]) all[n].scrollIntoView({ block: "nearest" });
   };
 
+  const span = (cls, pieces) => {
+    const e = document.createElement("span");
+    e.className = cls;
+    e.append(...pieces.map((p) => {
+      if (!p.hit) return p.text;
+      const m = document.createElement("mark");
+      m.textContent = p.text;
+      return m;
+    }));
+    return e;
+  };
   const search = async () => {
-    const q = input.value.trim().toLowerCase();
-    if (!q) { close(); return; }
-    const words = q.split(/\s+/);
-    const hits = [];
-    for (const d of await load()) {
-      const hay = `${d.title} ${d.summary} ${d.text}`.toLowerCase();
-      if (!words.every((w) => hay.includes(w))) continue;
-      const head = d.headings.find((h) => words.some((w) => h.text.toLowerCase().includes(w)));
-      const score = words.filter((w) => d.title.toLowerCase().includes(w)).length * 10 + (head ? 5 : 0);
-      hits.push({ d, head, score });
-    }
-    hits.sort((a, b) => b.score - a.score);
-    const items = hits.slice(0, 8).map(({ d, head }) => {
+    const asked = input.value;
+    if (!asked.trim()) { close(); return; }
+    const [{ find }, pages] = await load();
+    // typed on while they were read
+    if (input.value !== asked) return;
+    const items = find(pages, asked).map((f) => {
       const li = document.createElement("li");
       const a = document.createElement("a");
-      a.href = head ? `${d.url}#${head.id}` : d.url;
-      const b = document.createElement("b");
-      b.textContent = head ? `${d.title} › ${head.text}` : d.title;
-      const s = document.createElement("span");
-      s.textContent = d.summary;
-      a.append(b, s);
+      const id = f.page.ids[f.head];
+      a.href = id ? `${f.page.url}#${id}` : f.page.url;
+      a.append(span("title", f.title), span("place", [{ text: f.page.place }]), span("text", f.text));
       li.append(a);
       return li;
     });
@@ -130,6 +132,7 @@ function docs() {
     }
     list.replaceChildren(...items);
     list.hidden = false;
+    list.scrollTop = 0;
     input.setAttribute("aria-expanded", "true");
     active = -1;
   };
@@ -147,9 +150,11 @@ function docs() {
     e.preventDefault();
     const all = links();
     const go = all[active >= 0 ? active : 0];
-    if (go) location.href = go.href;
+    if (go) go.click();
   });
   document.addEventListener("click", (e) => { if (!form.contains(e.target)) close(); });
+  // a place on this very page: nothing else would take the list away
+  list.addEventListener("click", (e) => { if (e.target.closest("a")) close(); });
   document.addEventListener("keydown", (e) => {
     if (e.key !== "/" || e.ctrlKey || e.metaKey || e.altKey) return;
     const t = e.target;
@@ -159,6 +164,19 @@ function docs() {
   });
   const q = new URLSearchParams(location.search).get("q");
   if (q) { input.value = q; search(); }
+
+  // the folders opened and closed stay so from page to page, in this tab; the
+  // shown page's are open
+  const KEY = "docs-folders";
+  let was = {};
+  try { was = JSON.parse(sessionStorage.getItem(KEY)) ?? {}; } catch { /* none kept */ }
+  for (const d of document.querySelectorAll(".dnav details")) {
+    if (!d.open && was[d.dataset.folder]) d.open = true;
+    d.addEventListener("toggle", () => {
+      was[d.dataset.folder] = d.open;
+      try { sessionStorage.setItem(KEY, JSON.stringify(was)); } catch { /* this page only */ }
+    });
+  }
 
   // "On this page": the section being read
   const toc = [...document.querySelectorAll(".toc a")];
