@@ -5,6 +5,10 @@ crate: pub mod mail
 crate: pub mod prelude
 crate::arrived: impl OfSitting for Arrived
 crate::arrived: impl Seen
+crate::asked: impl Asked
+crate::asked: impl Asked :: pub fn bits(&self, is: impl Fn(&str) -> bool) -> u32
+crate::asked: impl Asked :: pub fn left(&self, e: &Entry) -> Option<u32>
+crate::asked: impl Asked :: pub fn of(text: &str) -> Asked
 crate::fetchers: pub fn name(d: &Device, boxes: &[BoxSeen])
 crate::lists: impl Mergeable for List
 crate::lists: impl Mergeable for Training
