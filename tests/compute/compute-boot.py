@@ -176,6 +176,12 @@ with subtest("a second computer gets its own user"):
     refused(dict(do="start", id=two))  # the box has no room for both
 
 with subtest("a save, everything the box has of the computer lost, and a new one from the save"):
+    # a save goes by now.sock, which a box has beside a storage service: this
+    # one has none, so its service is told here
+    conf = json.loads(box.succeed(f"cat {CONF}"))
+    conf["now_gid"] = conf["orders_gid"] - 1
+    box.succeed(f"rm {CONF} && echo {shlex.quote(json.dumps(conf))} > {CONF} && systemctl restart commonty-compute.service")
+    box.wait_until_succeeds("test -S /run/commonty-compute/now.sock", timeout=60)
     internet.succeed(ssh("echo saved > /home/dana/saved && sudo sh -c 'echo system > /etc/saved-marker' && sync"))
     machine_id = internet.succeed(ssh("cat /etc/machine-id"))
     box.succeed("save-tool out craft.alice /var/tmp/save", timeout=600)
