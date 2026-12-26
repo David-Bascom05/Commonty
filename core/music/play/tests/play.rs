@@ -384,7 +384,7 @@ fn volume_goes_there_without_a_click_and_stays() {
     let file = wav(R, 2, &tone(R, 2, 88_200, 440.0, 0.5));
     let a = lib.add_entry(entry("a", &file), file, None);
     let (p, clock) = player(R, 2);
-    p.set_queue(LockedQueue::build(&lib, &[a.clone()]).unwrap(), 0).unwrap();
+    p.set_queue(LockedQueue::build(&lib, std::slice::from_ref(&a)).unwrap(), 0).unwrap();
     assert_eq!(clock.take(4410), whole[..8820], "full volume leaves the samples as they are");
     p.set_volume(0.25);
     let got = clock.take(8820);
