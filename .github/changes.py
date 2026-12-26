@@ -358,8 +358,12 @@ def jobs_of(asked, folders):
     out = []
     for t in asked:
         name, text = t["check"], ""
-        with contextlib.suppress(OSError, KeyError), open(os.path.join(ROOT, f"tests/{folders[name]}/{name}.nix")) as f:
-            text = f.read()
+        folder = folders.get(name, "")
+        # a test may leave its folder's name out of its file's
+        for stem in (name, name.removeprefix(f"{folder}-")):
+            with contextlib.suppress(OSError), open(os.path.join(ROOT, f"tests/{folder}/{stem}.nix")) as f:
+                text = f.read()
+                break
         parts = re.search(r"(?m)^  parts = \[([^\]]*)\];", text)
         out += [{**t, "part": p} for p in (re.findall(r'"([\w-]+)"', parts[1]) if parts else [""])]
     return out
