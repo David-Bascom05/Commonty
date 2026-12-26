@@ -59,6 +59,8 @@ let
     ++ [
       # used folders as releases left them, which a photos test opens
       ./photos/tests/data
+      # pages and databases as earlier versions left them, which Pages' tests open
+      ./pages/tests
       # data folders of the last releases, which the app's upgrade test opens
       ./device/tests/data
       # the Ente fixtures the Photos import's end-to-end test reads
