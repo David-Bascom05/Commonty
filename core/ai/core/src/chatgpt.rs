@@ -493,7 +493,7 @@ mod tests {
     }
 
     fn asked(f: &Fake, messages: Vec<Message>) -> (String, Result<Finish, Fail>) {
-        let job = Job::Generate { messages, tools: vec![], limits: Limits { max_output: 10, temperature: Some(0.5), ..Default::default() }, slot: None };
+        let job = Job::Generate { messages, tools: vec![], limits: Limits { max_output: 10, temperature: Some(0.5), ..Default::default() }, slot: None, shape: None, start: false };
         let mut text = String::new();
         let r = run(f, &reach(), "at", "gpt-x", &job, &mut |e| { if let Event::Text { text: t } = e { text.push_str(&t); } Flow::Go });
         (text, r.map(|(d, _)| d.finish))
