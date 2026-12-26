@@ -529,7 +529,7 @@ function play(t, v, resume, convert = false, burn = null) {
     markEl = el("div", { className: `mv-mark ${d > 0 ? "fwd" : "back"}`, ariaHidden: "true" }, icon(d > 0 ? "skip-fwd" : "skip-back"));
     overlay.append(markEl);
     clearTimeout(markTimer);
-    markTimer = setTimeout(() => { markEl?.remove(); markEl = null; }, 900);
+    markTimer = setTimeout(() => { markEl?.remove(); markEl = null; }, 700);
   };
   const skip = (d) => {
     mark(d);
@@ -736,8 +736,8 @@ function play(t, v, resume, convert = false, burn = null) {
       time, el("span", { className: "grow" }),
       subsBtn, speedBtn, castBtn, smallBtn,
       fullBtn));
-  // what plays, over the bar: its name and what is known of it. The words
-  // about it only while it is paused
+  // what plays, over the bar: its name, what is known of it and what it is about, while
+  // it is paused
   const isShow = t.kind === "show";
   const facts = [t.year, isShow ? epLabel(v) : null, v.ms ? minutes(v.ms / 1000) : v.runtime ? `${v.runtime} m` : null, v.quality].filter(Boolean);
   const about = (isShow ? v.overview : t.overview) || "";
@@ -833,7 +833,8 @@ function play(t, v, resume, convert = false, burn = null) {
     // all of it on hover where a phone's width cuts it short
     if (!cast) time.textContent = time.title = len ? `${clock(video.currentTime)} / ${clock(len)}` : clock(video.currentTime);
     const paused = cast ? cast.paused : want === "pause";
-    playBtn.replaceChildren(icon(paused ? "play" : "pause"));
+    // (drawn anew only when it changes: this runs with every tick of the clock)
+    if (playBtn.ariaLabel !== (paused ? "Play" : "Pause")) playBtn.replaceChildren(icon(paused ? "play" : "pause"));
     playBtn.ariaLabel = paused ? "Play" : "Pause";
     overlay.classList.toggle("paused", paused);
     if (paused) { overlay.classList.remove("idle"); clearTimeout(idleTimer); idleTimer = 0; } else if (!overlay.classList.contains("idle") && !idleTimer) awake();
