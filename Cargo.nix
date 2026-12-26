@@ -11961,6 +11961,10 @@ rec {
             packageId = "commonty-voice";
           }
           {
+            name = "libloading";
+            packageId = "libloading 0.8.9";
+          }
+          {
             name = "serde";
             packageId = "serde";
             features = [ "derive" ];

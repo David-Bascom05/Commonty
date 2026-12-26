@@ -20,6 +20,12 @@ pub enum Role {
     Brain,
     /// where speech is
     Voice,
+    /// words while the person speaks: the streaming recogniser (X-ASR, the one of the live translator), four files fetched and kept
+    /// together under `Hearing`; the computer dictates without it, only later
+    Hearing,
+    HearingDecoder,
+    HearingJoiner,
+    HearingTokens,
 }
 
 pub struct Wanted {
@@ -91,7 +97,16 @@ pub fn built_in() -> Vec<Wanted> {
                 1_280_835_840,
             ),
         },
+        // the streaming recogniser: X-ASR zh-en, chunks of 480 ms, in 8 bits as the sherpa-onnx project published it (docs/design/listen.md)
+        Wanted { role: Role::Hearing, name: "X-ASR, words while you speak", licence: "Apache-2.0", file: file("INT8", &hear("encoder.int8.onnx"), "908596dcc137a73b95be908ca55e88caa1b3dbbe8027c171615f4b0609c5eb1e", 155_278_641) },
+        Wanted { role: Role::HearingDecoder, name: "X-ASR, its decoder", licence: "Apache-2.0", file: file("F32", &hear("decoder.onnx"), "a1cbc9eac2d5e3fb6617a218c67ad6daaa7f4e0fd225f08b2c22ab0413c8c257", 11_309_084) },
+        Wanted { role: Role::HearingJoiner, name: "X-ASR, its joiner", licence: "Apache-2.0", file: file("INT8", &hear("joiner.int8.onnx"), "aedb7fa697b2ab43f20499826fff7c997eea7d67db77be97769aeeeb726e63b3", 2_581_422) },
+        Wanted { role: Role::HearingTokens, name: "X-ASR, its words", licence: "Apache-2.0", file: file("-", &hear("tokens.txt"), "b818a60878b9aae978cbb8ad594acbd403d76d1af2e31ef4197c84e2dbdba27c", 58_806) },
     ]
+}
+
+fn hear(name: &str) -> String {
+    format!("https://huggingface.co/lorneluo/sherpa-onnx-x-asr-480ms-streaming-zipformer-transducer-zh-en-punct-int8-2026-06-05/resolve/4b86b17a5b96dcf6026a73e2239271faa9d6f5df/{name}")
 }
 
 pub fn wanted(role: Role) -> Wanted {
@@ -102,6 +117,7 @@ pub fn wanted(role: Role) -> Wanted {
 pub fn files(role: Role) -> Vec<Wanted> {
     match role {
         Role::Ears => vec![wanted(Role::Ears), wanted(Role::Projector)],
+        Role::Hearing => vec![wanted(Role::Hearing), wanted(Role::HearingDecoder), wanted(Role::HearingJoiner), wanted(Role::HearingTokens)],
         other => vec![wanted(other)],
     }
 }
@@ -115,6 +131,11 @@ pub fn needs_whisper(languages: &[String]) -> bool {
 /// The speech model and its audio part, checked, if the store holds both.
 pub fn ears_ready(store: &Store) -> Option<(PathBuf, PathBuf)> {
     Some((ready(store, Role::Ears)?, ready(store, Role::Projector)?))
+}
+
+/// The streaming recogniser's four files (encoder, decoder, joiner, words), checked, if the store holds all of them.
+pub fn hearing_ready(store: &Store) -> Option<[PathBuf; 4]> {
+    Some([ready(store, Role::Hearing)?, ready(store, Role::HearingDecoder)?, ready(store, Role::HearingJoiner)?, ready(store, Role::HearingTokens)?])
 }
 
 /// The checked path of a role's model, if the store holds it (hashed again now).
@@ -152,18 +173,18 @@ mod tests {
             let rest = f.url.strip_prefix("https://huggingface.co/").unwrap();
             let commit = rest.split("/resolve/").nth(1).unwrap().split('/').next().unwrap();
             assert!(commit.len() == 40 && commit.bytes().all(|b| b.is_ascii_hexdigit()), "{} is not pinned: {}", w.name, f.url);
-            assert!(f.size > 100_000 && f.projector.is_none());
+            assert!(f.size > 50_000 && f.projector.is_none());
             assert!(!w.licence.is_empty());
         }
         let roles: Vec<Role> = built_in().iter().map(|w| w.role).collect();
-        assert_eq!(roles, [Role::Ears, Role::Projector, Role::Whisper, Role::Voice, Role::Brain]);
+        assert_eq!(roles, [Role::Ears, Role::Projector, Role::Whisper, Role::Voice, Role::Brain, Role::Hearing, Role::HearingDecoder, Role::HearingJoiner, Role::HearingTokens]);
     }
 
     #[test]
     fn a_missing_model_is_not_ready_and_a_wrong_download_is_refused() {
         let dir = tmp("a");
         let store = Store::new(&dir).unwrap();
-        assert_eq!(missing(&store), [Role::Ears, Role::Projector, Role::Whisper, Role::Voice, Role::Brain]);
+        assert_eq!(missing(&store), [Role::Ears, Role::Projector, Role::Whisper, Role::Voice, Role::Brain, Role::Hearing, Role::HearingDecoder, Role::HearingJoiner, Role::HearingTokens]);
         assert!(ready(&store, Role::Voice).is_none());
         // a source that sends other bytes than the pinned file: refused, nothing kept
         let lie = FromFn(|_: &str| Ok(vec![7u8; 885_098]));

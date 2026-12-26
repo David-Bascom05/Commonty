@@ -143,7 +143,8 @@ fn transcribe_a_folder_of_recordings() {
         let took = t.elapsed().as_secs_f32();
         audio += pcm.len() as f32 / 16_000.0;
         spent += took;
-        println!("RESULT\t{}\t{:.2}\t{}", p.file_stem().unwrap().to_string_lossy(), took, got.iter().map(|g| g.2.as_str()).collect::<Vec<_>>().join(" "));
+        let lang = got.iter().find_map(|g| g.3.as_deref()).unwrap_or("-");
+        println!("RESULT\t{}\t{:.2}\t{}\t{lang}", p.file_stem().unwrap().to_string_lossy(), took, got.iter().map(|g| g.2.as_str()).collect::<Vec<_>>().join(" "));
     }
     println!("TOTAL\t{audio:.1}\t{spent:.1}\t{:.3}", spent / audio);
 }

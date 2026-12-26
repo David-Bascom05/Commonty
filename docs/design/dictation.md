@@ -986,9 +986,69 @@ One recogniser, in `core/ai/engine`, for both the speech (Qwen3-ASR) and the cha
 - **Text at once, clean-up behind it.** The text is typed as the recogniser wrote it, with the spoken punctuation and the vocabulary applied; a sentence that has a
   capital, a stop and no filler is final. Otherwise the clean-up model runs behind the typing, and what it makes of the text (if the guard passes it) replaces it
   **in history only**: what is typed is never overwritten, because the person may have written on.
-- **Words while speaking.** Once a second the recorder asks the engine for the words of the last stretch said, and the bar shows them. A computer where one pass
-  takes more than 1.1 s shows none (and keeps the engine for the sentence itself): on this processor a pass of the whole is 1.4 s, so none; on a graphics card
-  (0.17 s measured on the RTX) they come. The streaming recogniser of Translate (above) is the way to words while speaking without a card; it is not shared yet.
+- **Words while speaking: the streaming recogniser** (X-ASR zh-en, chunks of 480 ms, the one of the live translator, `libcommonty_listen`
+  over ONNX Runtime; one library for both apps, opened at run time, never copied here). The recorder feeds it the sound as it comes, a few
+  tenths of a second at a time; the words are shown as they are written, and when the person stops the sentence is final in a sixth of a
+  second: the recogniser only has to give what it held back. Qwen3-ASR then hears the whole sentence again **behind**, in memory only (the
+  sound is zeroed after), and the clean-up model after it; what they make **replaces the history entry**, never what was typed: the person
+  may have written on, and an app that cannot be asked cannot be corrected. A second look that is not about as long as the first (it ran on,
+  or heard something else) is not believed.
+  - **Measured through the recorder** (2026-12-25; recordings played in real time, 4 virtual CPUs of an Intel Xeon with AVX-512, no graphics
+    card, our own ONNX Runtime, 20 sentences: the 10 shortest, 1.6 to 2.7 s, and the 10 longest; word errors and work on all 73, 481 s):
+
+    | set | first words after the speech began (median / worst) | final text after the end (median / worst) | word errors | work | download |
+    |---|---|---|---|---|---|
+    | **8-bit, used** | 0.83 / 1.33 s | 0.16 / 0.21 s | 6.09 % (70 of 1,150) | 50 s | 169 MB |
+    | 32-bit, before | 0.87 / 1.29 s | 0.27 / 0.29 s | 5.74 % (66 of 1,150) | 93 s | 615 MB |
+
+    A sentence of 1.6 s shows no words before its end. Four words in 1,150 are inside the noise. Qwen3-ASR, which hears it again behind: 4.17 %.
+    The first words are not under a second for every sentence: the recogniser writes in chunks of 480 ms and the first needs the sound after it.
+  - **Chunks of 160 ms, measured earlier** (four cores of a 2.1 GHz Xeon; the 8-bit files were our own quantisation, not the published ones):
+
+    | set | word errors | first words (median / worst) | final text after the end (median / worst) | download |
+    |---|---|---|---|---|
+    | fp32, 480 ms | 6.17 % | 0.85 / 1.84 s | 0.26 / 0.36 s | 617 MB |
+    | 8-bit, 480 ms | 5.65 % | 0.79 / 1.77 s | 0.11 / 0.14 s | 168 MB |
+    | fp32, 160 ms | 6.96 % | 0.80 / 1.29 s | 0.66 / 0.91 s | 617 MB |
+    | 8-bit, 160 ms | 7.04 % | 0.76 / 1.07 s | 0.30 / 0.41 s | 168 MB |
+
+    The 160 ms chunks cost 1.4 points of word errors on the 8-bit set for 0.03 s of the median first words (the
+    worst falls from 1.77 to 1.07 s, one sentence in a hundred): not worth it. A first chunk shorter than the others alone, 240 ms, is not a model
+    anyone has published; the network is trained for its one chunk size.
+  - **Time from a spoken word to its text, and from the end of the sentence to the finished text** (the 8-bit set, four cores of a 2.1 GHz
+    Xeon, no graphics chip, 73 sentences, sound given a tenth of a second at a time; a word's time is the model's own for its last piece, which
+    is its start, so the lag to the word's true end is no longer than this): a word is written **0.55 s** after it was spoken (90 % within 0.73 s,
+    worst 0.83 s); the sentence is final **0.09 s** after its end (worst 0.20 s). fp32: 0.58 / 0.76 / 0.89 s and 0.12 s (worst 0.26 s). Both are
+    under the goal of a second. Work is 0.04 s for each tenth of a second of sound on this processor (worst 0.07 s): a processor several times
+    slower still keeps up. **A graphics chip does not help this recogniser:** our ONNX Runtime has the processor's kernels only, and a chunk of
+    480 ms is too small for a chip's start-up to pay. (Qwen3-ASR's second look is the part that may use it, above.)
+  - **Only English and Chinese, and any other language is told apart.** A language set in Settings that is another, or a computer without
+    the library or the four files (0.17 GB, an optional download, "words while you speak"): Qwen3-ASR hears the sentence after the end. With
+    **no language set** ("Detect") Qwen3-ASR also hears 3.5 seconds of the recording once, behind, and names the language. If it is another,
+    the streamed words go away, Qwen3-ASR shows the words from then on where it is fast enough, and the sentence is its own. What it last heard is remembered in memory only: the next dictation starts
+    as that language, so a short sentence is right too. Before anything was heard since the unlock, a sentence too short to tell is Qwen3-ASR's.
+    A short sentence in another language straight after an English one is still written by the streaming recogniser: the second look puts
+    history right, and the sentence after it is right from the start.
+
+    How much sound tells it (FLEURS, 20 recordings each of German, French, Spanish, Chinese and English, cut from their start, silence and all):
+
+    | sound | another language taken for English or Chinese | English or Chinese taken for another | nothing said yet: asked again on later sound | one pass |
+    |---|---|---|---|---|
+    | 1.5 s | 11 of 60 | 1 of 40 | 28 of 100 | 0.44 s |
+    | 2.5 s | 3 of 60 | 0 of 40 | 14 of 100 | 0.63 s |
+    | **3.5 s** | 0 of 60 | 0 of 40 | 5 of 100 | 0.79 s |
+
+    Through the recorder in real time with no language set, the published 8-bit files and Qwen3-ASR (the same 4 virtual CPUs): 20 German, French and
+    Spanish sentences of 5 to 17 s all came out in their own language, 3.09 s after the end (worst 4.27; a pass for the words shown may be on its
+    way when the person stops, and is waited for); 20 English ones 0.14 s after the end (worst 0.66, the first since the unlock, too short to tell): asking for the language costs English nothing.
+  - **Where the files come from.** The four are the sherpa-onnx project's published 8-bit conversion, by a fixed revision and our own SHA-256
+    (`core/voice/src/models.rs`), the same files as the live translator's pack (docs/design/listen.md): nothing of it is hosted by us.
+  - **Where the library comes from.** `libcommonty_listen` (core/listen). It is looked for beside the app first (`lib/commonty` on Linux,
+    `Frameworks` on a Mac, the program's own folder on Windows), then on Linux by its name, where the Nix package says where it is. **The Nix
+    package has it; the deb, the rpm, the AppImage, Windows and the Macs do not carry it yet**, and dictate without it.
+  - **When it does not answer.** Each call is a tenth of a second of work; the end waits for it three seconds, then gives it up for the
+    sentence (Qwen3-ASR does it) and loads it again for the next. One that fails is dropped and loaded again.
+  - Where a graphics card is there and the recogniser is not, the recorder asks Qwen3-ASR once a second instead (a pass under 1.1 s).
 - **Graphics cards.** The engine is built with ggml's Vulkan backend when the build has Vulkan's headers and `glslc` (Nix: `shaderc`, `vulkan-headers`), and opens the
   system's Vulkan loader at run time (`native/vk_shim.cpp`), so that a computer without a loader or a card starts and uses the processor. The device is the strongest by
   memory of its own (a discrete card before an integrated one), chosen before anything is loaded, for the speech model, its audio part, Whisper and the chat model alike.

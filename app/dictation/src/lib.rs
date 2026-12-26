@@ -154,11 +154,15 @@ fn role_name(r: Role) -> &'static str {
         Role::Whisper => "whisper",
         Role::Brain => "brain",
         Role::Voice => "voice",
+        Role::Hearing => "hearing",
+        Role::HearingDecoder => "hearing-decoder",
+        Role::HearingJoiner => "hearing-joiner",
+        Role::HearingTokens => "hearing-tokens",
     }
 }
 
 fn role_of(s: &str) -> Option<Role> {
-    [Role::Ears, Role::Whisper, Role::Brain, Role::Voice].into_iter().find(|r| role_name(*r) == s)
+    [Role::Ears, Role::Whisper, Role::Brain, Role::Voice, Role::Hearing].into_iter().find(|r| role_name(*r) == s)
 }
 
 fn new_id(device: &str) -> String {
@@ -250,6 +254,15 @@ fn sitting(device: &Device) -> Result<Sitting, String> {
     device.this_sitting().ok_or_else(|| "locked".to_string())
 }
 
+/// Words while the person speaks: the streaming recogniser is loaded now (a dozen seconds, behind), where its files are here, so that
+/// the first dictation has it. Called when Dictation begins and when its download is done.
+fn prepare_hearing(device: &Device) {
+    let Ok(rec) = recorder(device) else { return };
+    if let Some(files) = Store::new(&models_dir(device)).ok().and_then(|st| models::hearing_ready(&st)) {
+        rec.hear_with(files, None);
+    }
+}
+
 /// The recorder of this sitting, made when first asked for, and never while Dictation is off: what still ran when it
 /// was turned off makes none again
 fn recorder(device: &Device) -> Result<Arc<Recorder>, String> {
@@ -264,6 +277,10 @@ fn recorder(device: &Device) -> Result<Arc<Recorder>, String> {
                 let r = Recorder::new(Arc::new(mic::Microphone::new(d.clone())));
                 // the models run in a process of their own, which is ended and started again if it stops answering
                 r.supervise(&models_dir(&d), worker_command());
+                // words while the person speaks, where the streaming recogniser is downloaded (and its library is here)
+                if let Some(files) = Store::new(&models_dir(&d)).ok().and_then(|st| models::hearing_ready(&st)) {
+                    r.hear_with(files, None);
+                }
                 // another of the member's devices recognises a dictation this one cannot (no speech model here)
                 r.use_helper(Arc::new(helper::Remote { device: d }));
                 Arc::new(r)
@@ -285,7 +302,7 @@ fn model_state(device: &Device) -> Result<Value, String> {
     let id = device_id(device)?;
     let languages = Api { files: &own, now: now(), device: &id, mac: cfg!(target_os = "macos") }.current().1.languages;
     let wants_whisper = models::needs_whisper(&languages);
-    let models: Vec<Value> = [Role::Ears, Role::Whisper, Role::Voice, Role::Brain].into_iter().filter(|r| *r != Role::Whisper || wants_whisper).map(|role| {
+    let models: Vec<Value> = [Role::Ears, Role::Whisper, Role::Hearing, Role::Voice, Role::Brain].into_iter().filter(|r| *r != Role::Whisper || wants_whisper).map(|role| {
         // a role is one or more files (the speech model and its audio part): shown as one, sizes and bytes together
         let files = models::files(role);
         let first = &files[0];
@@ -298,7 +315,7 @@ fn model_state(device: &Device) -> Result<Value, String> {
             "ready": ready,
             // the speech model is the one thing dictation cannot do without (Whisper, where the language needs it); the others make it better
             "required": role == Role::Ears || role == Role::Whisper,
-            "note": match role { Role::Whisper => "for the language you chose, which Qwen3-ASR does not have", Role::Ears => "speech, in 30 languages and 22 Chinese dialects", Role::Voice => "finds where the speech is", _ => "tidies what you said" },
+            "note": match role { Role::Whisper => "for the language you chose, which Qwen3-ASR does not have", Role::Ears => "speech, in 30 languages and 22 Chinese dialects", Role::Voice => "finds where the speech is", Role::Hearing => "shows your words while you speak, and the sentence is final a moment after you stop", _ => "tidies what you said" },
             "from": first.file.url.split('/').nth(2).unwrap_or(""),
             "got": active,
             "kept": kept,
@@ -369,6 +386,9 @@ fn model_download(device: &Device, role: Role) -> Result<Value, String> {
             }
         }
         let _ = sitting.memory(|l: &mut Live| l.download = None);
+        if role == Role::Hearing {
+            prepare_hearing(sitting.device());
+        }
     });
     Ok(json!({ "started": true }))
 }
@@ -418,8 +438,12 @@ fn finish_recording(device: &Device, api: &Api, id: &str, app: Option<&str>, as_
                 let rec = recorder(device)?;
                 let dir = models_dir(device);
                 let id = id.to_string();
+                let (settings, vocab) = (settings.clone(), vocab.clone());
                 device.behind(APP, move |sitting| {
-                    let Some(cleaned) = rec.tidy(&dir, &t) else { return };
+                    // the heavier recogniser hears the sound again (kept in memory until now, zeroed by it), then the clean-up model: only
+                    // what history keeps is replaced, never what was typed
+                    let better = rec.second_look(&dir, &settings, &vocab).and_then(|b| rec.second_text(&dir, &t, &b));
+                    let Some(cleaned) = better.or_else(|| rec.tidy(&dir, &t)) else { return };
                     if !working(sitting) {
                         return;
                     }
@@ -549,9 +573,10 @@ impl hooks::Service for Dictation {
 }
 
 /// What Dictation does without being asked, begun at an unlock with it on, or when it is turned on: helping the
-/// member's other devices, and the shortcut
+/// member's other devices, the recogniser for the words while speaking, and the shortcut
 fn begin(device: &Device) {
     helper::begin(device);
+    prepare_hearing(device);
     #[cfg(all(target_os = "linux", not(target_os = "android")))]
     {
         x11::start_hotkey(device);

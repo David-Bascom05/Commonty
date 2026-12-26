@@ -29,6 +29,8 @@ jobs:
     outputs:
       ci_windows: ${{ steps.plan.outputs.ci_windows }}
       engine: ${{ steps.plan.outputs.engine }}
+      listen: ${{ steps.plan.outputs.listen }}
+      mode: ${{ steps.plan.outputs.mode }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -45,7 +47,7 @@ jobs:
 
   os-required:
     if: ${{ !cancelled() }}
-    needs: [changes, checks, ci-windows, engine]
+    needs: [changes, checks, ci-windows, engine, listen]
     runs-on: ubuntu-24.04
     steps:
       # a job the plan left out is skipped; anything else but a pass fails
@@ -53,7 +55,7 @@ jobs:
           CHANGES: ${{ needs.changes.result }}
           RESULTS: ${{ join(needs.*.result, ' ') }}
         run: |
-          echo "changes, checks, ci-windows, engine: $RESULTS"
+          echo "changes, checks, ci-windows, engine, listen: $RESULTS"
           [ "$CHANGES" = success ] && ! grep -qE 'failure|cancelled' <<<"$RESULTS"
 
   checks:
@@ -158,6 +160,49 @@ jobs:
       - name: The disk keys, cut off at every step
         if: steps.steps.outputs.disks == 'true'
         run: sudo python3 -I tests/disks/sim/sim.py
+
+  # the speech listener (core/listen), only when it changes. Its ONNX Runtime
+  # takes over 20 minutes to build: built once per recipe and kept, the
+  # runtime's own library and headers alone (not what built it), saved by
+  # main's runs and read by every run
+  listen:
+    needs: changes
+    if: needs.changes.outputs.listen == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: No live service
+        run: python3 .github/no_live.py
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+      - id: runtime
+        name: ONNX Runtime's store path, which names its recipe
+        run: |
+          path=$(nix eval --raw .#checks.x86_64-linux.listen.onnxruntime.outPath)
+          echo "path=$path" >> "$GITHUB_OUTPUT"
+          echo "name=$(basename "$path")" >> "$GITHUB_OUTPUT"
+      - id: kept
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/onnxruntime
+          key: onnxruntime-${{ steps.runtime.outputs.name }}
+      # its references, if any, come from the public cache
+      - if: steps.kept.outputs.cache-hit == 'true'
+        run: nix copy --no-check-sigs --substitute-on-destination --from "file://$RUNNER_TEMP/onnxruntime" "${{ steps.runtime.outputs.path }}"
+      - run: nix build -L --no-link .#checks.x86_64-linux.listen
+      - name: What would be kept
+        if: steps.kept.outputs.cache-hit != 'true'
+        run: |
+          nix copy --no-recursive --to "file://$RUNNER_TEMP/onnxruntime" "${{ steps.runtime.outputs.path }}"
+          nix path-info -Sh "${{ steps.runtime.outputs.path }}" | tee -a "$GITHUB_STEP_SUMMARY"
+          du -sh "$RUNNER_TEMP/onnxruntime" | tee -a "$GITHUB_STEP_SUMMARY"
+      - if: needs.changes.outputs.mode == 'cache' && steps.kept.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/onnxruntime
+          key: ${{ steps.kept.outputs.cache-primary-key }}
 
   # Commonty's own CI must take these workflows as they are written: a job
   # its planner or engine refuses fails here
