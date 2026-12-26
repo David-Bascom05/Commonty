@@ -1387,6 +1387,59 @@ mod tests {
         }
     }
 
+    // Entries that are only on a box which says nothing: a save waits for none
+    // of them, the file stays, and goes once they can be read
+    #[cfg(unix)]
+    #[test]
+    fn a_save_waits_for_no_entry_read_to_let_a_file_go() {
+        use commonty_app_device::testing::{let_go, until_whole, with_slow_box};
+        use std::time::Duration;
+        let tmp = tempfile::tempdir().unwrap();
+        let (d, slow) = with_slow_box(tmp.path());
+        let s = super::DeviceStore(Arc::new(One(d.clone())));
+        let mut v = Vault::load(&s).unwrap();
+        v.create(&s, login("stays")).unwrap();
+        let id = v.create(&s, login("goes")).unwrap()["id"].as_str().unwrap().to_string();
+        let att = "ab".repeat(16);
+        v.add_attachment(&s, &id, &att, "deed.pdf", b"the deed").unwrap();
+        let file = format!("{}files/{id}/{att}", super::FOLDER);
+        let there = || d.with_client(|c| Ok(c.list_under(&file).len())).unwrap() == 1;
+        v.purge(&s, &id).unwrap();
+        until_whole(&d);
+        super::let_files_go(&d);
+        let noted = || d.this_sitting().unwrap().memory(|u: &mut super::Unnamed| !u.0.is_empty()) == Some(true);
+        let t = Instant::now();
+        while !noted() {
+            assert!(t.elapsed() < Duration::from_secs(20), "the file is not noted");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        until_whole(&d);
+        assert!(let_go(&d.dir) > 0 && there());
+        slow.hold();
+        super::let_files_go(&d);
+        let t = Instant::now();
+        while slow.waiting() == 0 {
+            assert!(t.elapsed() < Duration::from_secs(20), "no entry was asked for");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let (tell, told) = std::sync::mpsc::channel();
+        let saver = d.clone();
+        std::thread::spawn(move || tell.send(saver.by("passwords").save_file(&format!("{}items/00000002-0000-4000-8000-000000000000.json", super::FOLDER), b"{}")));
+        // less than the 2 s after which a call to the box is given up
+        let saved = told.recv_timeout(Duration::from_millis(1500));
+        let stayed = there();
+        slow.release();
+        saved.expect("a save waits for the box").unwrap();
+        assert!(stayed);
+        let t = Instant::now();
+        while there() {
+            assert!(t.elapsed() < Duration::from_secs(20), "it never went");
+            until_whole(&d);
+            super::let_files_go(&d);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
     #[test]
     fn the_device_that_wrote_a_copy_is_named() {
         assert_eq!(written_by("items/x (conflict from phone).json"), "phone");
