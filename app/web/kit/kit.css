@@ -228,7 +228,7 @@ c-toggle button[aria-checked="true"] .knob { left: 21px; }
 /* c-tabs */
 c-tabs { display: flex; gap: 28px; border-bottom: 1px solid var(--line); width: 100%; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
 c-tabs button { padding: 10px 0 12px; margin-bottom: -1px; border: 0; background: none; font: 500 15px var(--sans); color: var(--ink-4); border-bottom: 2px solid transparent; cursor: pointer; white-space: nowrap; }
-c-tabs button[aria-selected="true"] { color: var(--navy); font-weight: 600; border-bottom-color: var(--green); }
+c-tabs button[aria-selected="true"] { color: var(--head); font-weight: 600; border-bottom-color: var(--accent); }
 
 /* c-sidenav: a column of sections; on a phone a list of rows that open them */
 c-sidenav { display: flex; flex-direction: column; gap: 2px; }
