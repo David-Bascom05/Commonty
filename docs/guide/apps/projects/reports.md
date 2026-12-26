@@ -21,7 +21,7 @@ Press **Project** at the top and choose one. The report shows how much is done, 
 
 ## Save the numbers
 
-Press **CSV** on a report to save its table as a file for a spreadsheet.
+Press **Export CSV**, the arrow beside a report's name, to save its table as a file for a spreadsheet.
 
 ## If something goes wrong
 

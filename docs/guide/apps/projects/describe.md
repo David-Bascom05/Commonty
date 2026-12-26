@@ -29,10 +29,10 @@ It can be a PNG, JPEG, GIF or WebP file of up to 20 MB. A picture that is on a w
 
 ## Comment
 
-1. Type in **Leave a comment**, under **Activity**.
+1. Click the field at the end of **Activity** and type.
 2. Press **Comment**, or `Ctrl Enter`.
 
-**Edit** changes one of your comments; press **Save** when done. The bin deletes it at once, and **Comment deleted** stays in its place.
+**Edit**, the pen, changes one of your comments; press **Save** when done. **Delete comment**, the bin, deletes it at once, and **Comment deleted** stays in its place.
 
 To answer a comment, press **Reply** on it. Write, then press the button **Reply**. The answer stands under the comment.
 

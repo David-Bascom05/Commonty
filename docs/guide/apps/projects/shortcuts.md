@@ -25,9 +25,14 @@ On a Mac, use Command where it says `Ctrl`. The keys do nothing while you type i
 - `Alt Shift` with the up or down arrow: move the issue, when **Order** is **Manual**
 - `X`: select it, or let it go
 - `Shift X`: select everything from the last one you selected
+- `Shift` with the up or down arrow: select on, one at a time
+- `Ctrl A`: select all
+- Left or right arrow: the next column, on a board
 - `F`: filter, by choosing
 - `/`: filter, by typing
 - `Shift V`: **Display**, how the list is shown
+
+In the lists of projects, initiatives and cycles, and on the roadmap, the up and down arrows go from one to the next and `Enter` opens it.
 
 ## On an issue
 

@@ -8,7 +8,7 @@ A project holds the issues that lead to one result, such as a new kitchen.
 ## Make a project
 
 1. Press **Projects** under the team, then **New project**.
-2. Type a **Name**, and a **Start** and **Target** date if you know them.
+2. Type its name in **Project name**. Under it, press **Start** and **Target** to choose dates if you know them. You are the lead; press your name to change that.
 3. Press **Create project**.
 
 ## Put issues in it
@@ -32,7 +32,7 @@ Click a milestone to change or delete it.
 
 ## Say how it goes
 
-1. Under **Updates**, write a few words in **Write an update**.
+1. Under **Updates**, write a few words.
 2. Beside **Post**, choose **On track**, **At risk** or **Off track**.
 3. Press **Post**.
 

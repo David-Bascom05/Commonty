@@ -8,15 +8,16 @@ Costs are counted for each project: the hours logged on its issues, times your r
 ## Set your rate
 
 1. Press **Time and money** under the team, then **Money**.
-2. Under **Rates**, choose the day it starts in **From** and type the amount in **An hour**.
-3. Press **Set rate**.
+2. Beside **Rates**, press the plus (**New rate**).
+3. Type the amount in **An hour**, and choose the day it starts in **From**.
+4. Press **Set rate**.
 
 When your rate changes, set a new one with a later day. Hours before that day keep the old rate.
 
 ## Add another cost
 
-1. Under **Other costs**, choose the project.
-2. Fill in **Amount** and **What it was**, and press **Add**.
+1. Beside **Other costs**, press the plus (**New cost**). It is there once the team has a project.
+2. Choose the **Project**, fill in **Amount** and **What it was**, and press **Add**.
 
 The bin beside a cost removes it.
 

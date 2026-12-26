@@ -20,7 +20,7 @@ Open an issue, press **Cycle** and choose one. The current cycle is in the side 
 
 ## When a cycle ends
 
-Issues that are not finished show in the current cycle, marked **Carried over**. **Cycles** shows the dates and progress of each one; press one to see its issues.
+Issues that are not finished show in the current cycle with a round arrow. Point at it to read **Carried over**. **Cycles** shows the dates and progress of each one; press one to see its issues.
 
 ## If something goes wrong
 

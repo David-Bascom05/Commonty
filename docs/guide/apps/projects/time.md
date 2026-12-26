@@ -22,7 +22,7 @@ The timer belongs to the device you started it on, and goes on while Commonty is
 
 ## See where the time went
 
-On **Time**, choose **Person**, **Issue**, **Project** or **Week** beside the hours. **Export CSV** saves the totals as a file.
+On **Time**, the hours are added up by **Person**. Press that word to choose **Issue**, **Project** or **Week** instead. **Export CSV**, the arrow at the top, saves the totals as a file.
 
 ## If something goes wrong
 

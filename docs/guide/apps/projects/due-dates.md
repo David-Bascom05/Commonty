@@ -11,7 +11,7 @@ description: Give an issue a day, move it on the calendar, and see what is due s
 ## Use the calendar
 
 1. Open **Issues** under the team and choose **Calendar**.
-2. Press **Earlier** or **Later** to change month, and **Today** to come back.
+2. Press **Earlier** or **Later**, the arrows beside the month, to change it, and **Today** to come back.
 3. Drag an issue to another day to change its due date.
 4. Press the plus on a day to make an issue due then.
 
