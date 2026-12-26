@@ -238,6 +238,19 @@ pub fn music(action: &Value) -> Result<Value, String> {
             *PLAYER.lock().unwrap_or_else(|e| e.into_inner()) = Some((vec!["pending".into()], 0, true));
             Ok(status())
         }
+        "enqueue" => {
+            let ids: Vec<String> = match action["id"].as_str() {
+                Some(id) => (1..=3).map(|n| format!("{id}/{n}.mp3")).collect(),
+                None => action["tracks"].as_array().ok_or("no tracks")?.iter().filter_map(|t| t.as_str().map(|t| t.strip_prefix("made/").unwrap_or(t).to_string())).collect(),
+            };
+            let mut player = PLAYER.lock().unwrap_or_else(|e| e.into_inner());
+            match player.as_mut() {
+                Some(p) => { let at = if action["next"] == true { p.1 + 1 } else { p.0.len() }; p.0.splice(at..at, ids); }
+                None => *player = Some((ids, 0, true)),
+            }
+            drop(player);
+            Ok(status())
+        }
         "control" if action["op"] == "volume" => Ok(json!({ "ok": true })),
         "control" => {
             PLACE.store(if action["op"] == "seek" { action["ms"].as_u64().unwrap_or(0) } else if action["op"] == "next" || action["op"] == "previous" { 41_000 } else { PLACE.load(Ordering::SeqCst) }, Ordering::SeqCst);
@@ -249,6 +262,17 @@ pub fn music(action: &Value) -> Result<Value, String> {
                     Some("next") => p.1 = (p.1 + 1).min(p.0.len() - 1),
                     Some("jump") => { p.1 = (action["at"].as_u64().unwrap_or(0) as usize).min(p.0.len() - 1); p.2 = true; }
                     Some("previous") => p.1 = p.1.saturating_sub(1),
+                    Some(op @ ("take" | "move")) => {
+                        let (at, id) = (action["at"].as_u64().unwrap_or(0) as usize, action["track"].as_str().unwrap_or_default());
+                        if p.0.get(at).is_none_or(|x| x != id) { return Err(format!("{id} is not at {at}")); }
+                        let song = p.0.remove(at);
+                        if at < p.1 { p.1 -= 1; }
+                        if op == "move" {
+                            let to = action["to"].as_u64().unwrap_or(0) as usize;
+                            p.0.insert(to, song);
+                            if at == p.1 && to != at { p.1 = to; } else if to <= p.1 { p.1 += 1; }
+                        }
+                    }
                     _ => {}
                 }
             }
