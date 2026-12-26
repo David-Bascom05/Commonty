@@ -1,6 +1,8 @@
 # A NAS
 
-Status: design, not built. Two ways, one flow in the app: an app on the NAS
+Status: agreed 2026-12-26, being built: the app on the NAS first, and of that
+opening its folders before storing for the network. Nothing merges before a
+second reader has read The NAS's key. Two ways, one flow in the app: an app on the NAS
 itself (first), or through a box in the same house with nothing installed.
 A NAS stores for the network by one of the two, never both: the app refuses
 the second for a NAS it knows by its hardware address.
@@ -19,6 +21,8 @@ it gives, and its state. Its folders open with Files' own list and viewer.
   as may be lost: one at 2+1. So every NAS gone at once loses no file. The
   home rule counts it with the boxes of its house. A record kept in whole
   copies (catalogs, chains) counts none that lies on a NAS.
+- **Counted only when proved.** A piece on a NAS counts towards a file's
+  protection only after the usual proof that it is there.
 - **Never a retained copy.** It says no to `retention_capability`, so a save
   that needs protection never counts on it: its owner can delete anything.
 - **The same checks**: each piece read in full weekly, against the signed
@@ -53,23 +57,7 @@ it gives, and its state. Its folders open with Files' own list and viewer.
   Docker socket, a read-only image, no capabilities, a user of its own. It is
   given one folder for its pieces and the chosen folders, read-only unless
   changing was allowed: the NAS holds that, not only our program. It dials out.
-- **Joining**: the app shows one text to paste into the NAS (a compose file
-  with the folders and a code that works once, for ten minutes). The code only
-  asks. The app then shows the NAS's name and key, and a device of the owner
-  approves it. It joins as a box does (os.md, Joining), so no Worker learns
-  whose it is. It is never in the account's chain of devices.
-- **No TPM.** The storage Worker lists only boxes a TPM vouched for. A NAS
-  needs a second kind of entry: vouched for by the join its owner approved,
-  marked `nas`, so nobody takes it for a box. In plain words:
-  - *The key can be copied*, by whoever runs the NAS or takes its disk. The
-    copy can say it is that NAS: withhold pieces, and see or change what the
-    owner opens in its folders. It reads no member's files. Removing the NAS
-    ends the key.
-  - *It can be set back* by a snapshot. Old pieces are still true or fail their
-    fingerprint; what is missing is rebuilt. It must take the newest list of
-    folders from a device before it answers for one, so a folder taken away
-    stays away.
-  - *It can be lost*, disk and all: one piece of a stripe at most.
+- **Joining**, the key and what no TPM means: The NAS's key, below.
 - **Updates.** The image is a small launcher. It fetches a version from our
   release address, checks the release key's signature and that it is not older
   than the newest it ran, and starts it. One that does not answer within five
@@ -84,6 +72,73 @@ it gives, and its state. Its folders open with Files' own list and viewer.
 | Unraid, OpenMediaVault | Docker; the compose plugin | to be checked when built |
 | Others with Docker compose | expected to work, not promised | |
 | Without containers | no: through a box | |
+
+The image is a file the person downloads and loads into the NAS by hand, with
+a short text for each NAS on how. It is in no registry; that comes later.
+
+## The NAS's key
+
+A NAS has one key of its own (Ed25519), made inside the container at its first
+start and kept in a file in its folder. There is no TPM to keep it in. It is
+none of the account's keys, is not made from one, and is never in the
+account's chain of devices.
+
+**How it is let in.** The app makes the text to paste. In it is a joining key
+that works once and for one hour, signed by the owner's device. With it the
+NAS can only wait at our boxes' relays for the owner's app. The app calls it
+there, is given the NAS's name and real key, and shows both; the person
+allows it. The device then signs a **NAS record**: the account, the NAS's key,
+its name, its folders, which of them may be changed, and a number. No Worker
+takes part or learns that there is a NAS.
+
+**What the key can do**
+
+| Where | What it gets |
+|---|---|
+| a relay on our boxes | carried, while the account's newest chain and the NAS record it shows both hold |
+| the owner's devices | they call it, by the key in the record. It cannot call them |
+| storage, the feed, records of the networks, Git, mail, computers, homes | refused: it is no device and no box |
+| the private network | no place on it: it reaches nothing there |
+| the Workers | refused: they do not know it |
+
+Once a NAS also stores for the network it gets one right more: to be asked for
+pieces, and to store those that signed records give it. That is written here
+before it is built.
+
+**What its loss gives away.** Whoever runs the NAS, or takes its disk or a
+backup of that folder, can copy the key. With the copy they can
+
+- be that NAS to the owner's devices: show false files in its folders, see
+  which are opened, and receive what is written to them;
+- keep the owner from reaching the real one.
+
+They cannot read a file, photo, mail or password of the owner, see that the
+owner has other devices, get into the account or the network, or reach another
+NAS. The files *on* the NAS are open to whoever holds the NAS in any case:
+Commonty does not encrypt what is in its folders. The app says this where
+changing files is switched on: "Whoever can get into this NAS can see and
+replace what you save there."
+
+**How it is taken away.** Settings, the NAS, Remove. The device signs a record
+with a higher number that says it is gone, and the owner's devices and boxes
+keep that:
+
+- no device of the owner calls it again, from its next sync;
+- each relay drops it, by the record a device gives the boxes at once and they
+  pass on; a relay that has not heard refuses it within a day at the latest,
+  since what a NAS shows a relay must be signed anew every day;
+- the container, told so or no longer let in, closes its folders.
+
+A key taken away never comes back: joining again makes a new one. If the
+device that signed the record is itself removed, the record ends with it, and
+another device of the owner signs it anew at its next sync.
+
+**Who may open its folders** is decided on the NAS: only a device in the
+account's newest chain it has seen, whose number it keeps on disk. Each device
+brings the chain at its sync. So a removed device is refused as soon as any
+other has called. A NAS set back by a snapshot could take an older chain or
+record again; it therefore opens nothing after a start until a device has
+called and both are at least as new as what that device brings.
 
 ## B. Through a box
 
@@ -132,22 +187,25 @@ thing, and the page that offers them says so until someone has.
 
 A box from before must never meet what it cannot read, so in this order:
 
-1. Storage Worker: the `nas` entry in the boxes list, listed only to those who
-   ask for it. Control Worker: a join marked `nas`.
-2. Box release: placement's rule for a NAS, its spot checks and room; for B
-   also `commonty-nas`.
-3. App release: Add a NAS, folders, room, state.
-4. The container image, and its versions in the release index.
+1. Box release: the relay takes a NAS's pass.
+2. App release: Add a NAS, its folders.
+3. The container image, as a file beside the app's downloads, and its versions
+   in the release index.
 
-A needs 1 to 4; B then a second box release and app release.
+That is opening folders. Storing for the network after it:
 
-## For David
+4. Storage Worker: the `nas` entry in the boxes list, listed only to those who
+   ask for it.
+5. Box release: placement's rule for a NAS, its spot checks and room.
+6. App release: the room it gives.
 
-1. **Where people get the image.** A public registry needs an account and is
-   what every NAS expects. Without one, people load a file by hand, on some
-   NASes only by command line. Suggested: a registry. Nothing is published
-   before you say so.
-2. **What a NAS counts for**: at most twice what it was shown to hold, as
-   above. Simpler is its stated room, which anyone can overstate.
-3. **Its folders over a key that can be copied.** Suggested: allowed, and said
-   when changing files is switched on.
+B then a box release (`commonty-nas`) and an app release.
+
+## Decided (David, 2026-12-26)
+
+- No registry, no account, nothing published: a file loaded by hand.
+- A NAS counts for at most twice what it was shown to hold.
+- Its folders open for reading. Changing files is off until switched on, with
+  the warning above at the switch.
+- No protection of anybody's files counts a piece on a NAS before the usual
+  proof that the piece is there.
