@@ -275,17 +275,19 @@ at the size it is shown. It is met by making loading and drawing fast:
   focus; an open menu or question, and a video's full screen, take it first. The arrow keys and a
   swipe go on too. The details are under the photo: scrolling down, the
   info button or "i" brings them up.
-- Zoom: Ctrl and the wheel, or a pinch, around the pointer; + and -; a
+- Zoom: the wheel, or a pinch, around the pointer; + and -; a
   double click goes to 100 % (one of the photo's pixels to one of the
   screen's) at that point and back; 0 fits it again; at most 800 %. Zoomed,
-  a drag or the plain wheel moves the photo, never past its edges, and
+  a drag or two fingers on a touchpad move the photo, never past its edges, and
   nothing goes to another photo. At 100 % the photo lies on the screen's own
   pixels, none of them mixed from two.
-- A pinch or Ctrl and the wheel zooms the photo wherever it is made over it,
+- A pinch or the wheel zooms the photo wherever it is made over it,
   its bar and buttons included, and never the app's window. WebKitGTK would
   magnify the window itself for a touchpad's pinch: `app/tauri/src/pinch.rs`
-  gives it to the page instead, as the wheel with Ctrl. The plain wheel over
-  a photo that is not zoomed goes down to its details.
+  gives it to the page instead, as the wheel with Ctrl. Over a photo that is
+  not zoomed, the wheel turned down goes to its details and turned up comes
+  back from them. One turn of the wheel does one thing: zooming out stops at
+  "Fit" and runs on into the details only after a rest of a quarter second.
 - A zoomed photo shows its original's own pixels. The device decodes the
   original (photos-render, `Deep`), turned upright, and cuts it and halves
   of it into pieces of 512 pixels; the window decodes only those in sight,

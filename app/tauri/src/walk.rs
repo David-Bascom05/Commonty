@@ -2464,6 +2464,7 @@ fn phone_all() -> Vec<Step> {
 const HANDS_ON: &[(&str, &str, &str)] = &[
     ("PhotoButtonsStay", "window.__h = null; window.__hands.buttons(1).then((w) => { window.__h = w; }, (e) => { window.__h = [String(e)]; })", HELD),
     ("PhotoButtonsStayZoomed", "window.__h = null; window.__hands.buttons(2).then((w) => { window.__h = w; }, (e) => { window.__h = [String(e)]; })", HELD),
+    ("PhotoWheel", "window.__h = null; window.__hands.wheel().then((w) => { window.__h = w; }, (e) => { window.__h = [String(e)]; })", HELD),
     ("PhotoEscape", "window.__h = null; window.__hands.escape(1).then((w) => { window.__h = w; }, (e) => { window.__h = [String(e)]; })", HELD),
     ("PhotoEscapeFocus", "window.__h = null; window.__hands.escape(2).then((w) => { window.__h = w; }, (e) => { window.__h = [String(e)]; })", HELD),
     ("PhotoEscapeVideo", "window.__h = null; window.__hands.escape(3).then((w) => { window.__h = w; }, (e) => { window.__h = [String(e)]; })", HELD),

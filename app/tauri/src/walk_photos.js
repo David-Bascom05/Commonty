@@ -96,6 +96,35 @@ window.__hands = (() => {
       await key("0"); await until(() => !zoomed());
       return wrong;
     },
+    // the plain wheel: up zooms in at the pointer, down out again as far as
+    // "Fit", and only a turn of its own goes on to the details and back
+    async wheel() {
+      await place();
+      const wrong = [], must = (ok, what) => { if (!ok) wrong.push(what); };
+      if (!viewer()) await opened();
+      await key("0"); await until(() => !zoomed());
+      viewer().scrollTop = 0; await wait(300);
+      const turn = (way, n) => hand("click", "--repeat", n, "--delay", 40, way === "up" ? 4 : 5), down = () => viewer().scrollTop;
+      const pic = () => $(".ph-pic").getBoundingClientRect(), st = $(".ph-stage").getBoundingClientRect();
+      const [x, y] = [st.left + st.width * 0.4, st.top + st.height * 0.6];
+      const at = () => { const r = pic(); return [(x - r.left) / r.width, (y - r.top) / r.height]; };
+      await to(x, y);
+      const was = at(), wide = size();
+      await turn("up", 3); await wait(400);
+      must(size() > wide * 1.5, `turned up: ${(size() / wide).toFixed(2)} times as large`);
+      must(Math.hypot(at()[0] - was[0], at()[1] - was[1]) < 0.01, `what was under the pointer moved: ${was.map((n) => n.toFixed(3))} to ${at().map((n) => n.toFixed(3))}`);
+      must(down() === 0 && window.visualViewport.scale === 1 && scrollY === 0, "turned up: the page moved");
+      await wait(LONG); must(buttons(), "+ and - went, zoomed by the wheel");
+      await turn("down", 12); await wait(400);
+      must(!zoomed(), "turned down: not fitted"); must(down() === 0, "turned down: ran on into the details");
+      await turn("down", 4); await wait(600);
+      must(down() > 8 && !zoomed(), "turned down on the fitted photo: no details");
+      await turn("up", 12); await wait(600);
+      must(down() === 0 && !zoomed(), "turned up from the details: not the fitted photo");
+      await turn("up", 2); await wait(400); must(zoomed(), "turned up again: not zoomed");
+      await key("0"); await until(() => !zoomed());
+      return wrong;
+    },
     // Escape leaves the photo for the grid it was opened from
     async escape(part) {
       await place();

@@ -37,6 +37,9 @@ export function viewer({ actions, step, close, again, original, letGo }) {
     swipe: (way) => step(way),
     // its bar and buttons are over the photo: a pinch on them is the photo's
     over: left,
+    there: () => Boolean(shown),
+    // its details are under it: the wheel goes down to them, and up again
+    below: (down) => down || root.scrollTop > 0,
     drawn(l) {
       if (!shown) return;
       const v = l.view;

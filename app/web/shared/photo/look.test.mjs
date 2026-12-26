@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { fitted, called, onPixel, whole, within, zoomed, swiped, pieces, PIECE, MOST, look, deep, HELD } from "./look.js";
+import { fitted, called, onPixel, whole, within, zoomed, swiped, pieces, PIECE, MOST, look, deep, HELD, notched, TURN } from "./look.js";
 
 const box = { w: 1200, h: 800 }, original = { w: 8192, h: 6144 };
 const pic = fitted(box, original);
@@ -59,6 +59,46 @@ test("the wheel and a pinch are heard where they are said to be, around the poin
   over.on.wheel({ ctrlKey: true, deltaMode: 0, deltaX: 0, deltaY: -25, clientX: 600, clientY: 20, preventDefault: () => { kept++; } });
   assert.ok(Math.abs(eye.view.s - Math.exp(0.25)) < 1e-9);
   assert.equal(kept, 1, "the window does nothing with it itself");
+});
+
+test("the wheel zooms, one turn does one thing, and two fingers move the photo", () => {
+  const stage = { on: {}, addEventListener(k, f) { this.on[k] = f; }, clientWidth: 1200, clientHeight: 800, classList: { toggle() {} }, getBoundingClientRect: () => ({ left: 0, top: 0 }) };
+  let scrolled = 0, there = true, now = 1000;
+  const eye = look(stage, { drawn() {}, there: () => there, below: (down) => down || scrolled > 0 });
+  eye.resize();
+  eye.show(pic, original);
+  // whether the page was left to do what it does with the wheel
+  const wheel = (delta, after = 40, more = {}) => {
+    let own = true;
+    stage.on.wheel({ deltaMode: 0, deltaX: 0, deltaY: delta, wheelDeltaY: -Math.sign(delta) * 120, clientX: 600, clientY: 400, timeStamp: (now += after), preventDefault: () => { own = false; }, ...more });
+    return own;
+  };
+  assert.equal(wheel(-53), false);
+  assert.equal(wheel(-53), false);
+  assert.ok(eye.view.s > 1.5);
+  // out to Fit, and no further in the same turn
+  for (let i = 0; i < 9; i++) assert.equal(wheel(53), false);
+  assert.equal(eye.view.s, 1);
+  // a turn of its own is the page's, all of it, back up too
+  assert.equal(wheel(53, TURN + 1), true);
+  scrolled = 300;
+  assert.equal(wheel(53), true);
+  assert.equal(wheel(-53, TURN + 1), true);
+  scrolled = 0;
+  assert.equal(wheel(-53), true);
+  assert.equal(eye.view.s, 1);
+  assert.equal(wheel(-53, TURN + 1), false);
+  assert.ok(eye.view.s > 1);
+  // two fingers: the photo moves and is as large as it was
+  const { s, y } = eye.view;
+  assert.equal(wheel(12, 40, { wheelDeltaY: -27 }), false);
+  assert.equal(eye.view.s, s);
+  assert.ok(eye.view.y < y);
+  assert.ok(!notched({ deltaX: 3, wheelDeltaY: 120 }) && !notched({ deltaX: 0, wheelDeltaY: 0 }));
+  // a video, or no picture: nothing to zoom
+  there = false;
+  assert.equal(wheel(-53, TURN + 1), true);
+  assert.equal(eye.view.s, s);
 });
 
 test("a swipe is a quick finger mostly sideways", () => {

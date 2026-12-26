@@ -33,13 +33,22 @@ export function swiped(dx, dy, ms) {
   return dx < 0 ? 1 : -1;
 }
 
-// The hands on `stage`: Ctrl and the wheel or a pinch zooms around the
-// pointer, a drag or the plain wheel moves a zoomed picture. `drawn(view)`
+// A mouse's wheel turns by whole notches, 120 each; two fingers on a touchpad
+// come as whatever they moved
+export const notched = (e) => !e.deltaX && Boolean(e.wheelDeltaY) && e.wheelDeltaY % 120 === 0;
+// The wheel's turns closer together than this are one, and do one thing: out
+// to "Fit" does not run on into the page, nor the page's way up into zooming
+export const TURN = 250;
+
+// The hands on `stage`: the wheel or a pinch zooms around the pointer, a drag
+// or two fingers on a touchpad move a zoomed picture. `drawn(view)`
 // is called for each change, `swipe(way)` for a finger's swipe over a picture
 // that is not zoomed; `mine(e)` says whether a press moves the picture (the
 // editor's tools take the others), `twice` whether a double click zooms, `over`
-// what the wheel and a pinch are heard on, where more than the stage.
-export function look(stage, { drawn, swipe = null, mine = () => true, twice = true, over = stage, room = () => ({ l: 0, t: 0, r: 0, b: 0 }) }) {
+// what the wheel and a pinch are heard on, where more than the stage; `there`
+// says whether there is a picture to zoom, `below(down)` whether the page has
+// somewhere to go that way with the picture fitted: the wheel is then its own.
+export function look(stage, { drawn, swipe = null, mine = () => true, twice = true, over = stage, there = () => true, below = () => false, room = () => ({ l: 0, t: 0, r: 0, b: 0 }) }) {
   let v = { s: 1, x: 0, y: 0 }, box = { w: 1, h: 1 }, pic = { w: 1, h: 1 }, original = { w: 1, h: 1 }, off = { l: 0, t: 0 };
   const downs = new Map();
   let was = null, from = null, held = 0;
@@ -86,10 +95,17 @@ export function look(stage, { drawn, swipe = null, mine = () => true, twice = tr
     },
     point,
   };
+  let turned = -Infinity, page = false; // the wheel's last turn, and whether it is the page's
   over.addEventListener("wheel", (e) => {
+    if (!there()) return;
     const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? box.h : 1;
     const [dx, dy] = [e.deltaX * unit, e.deltaY * unit];
-    if (e.ctrlKey || e.metaKey) {
+    const wheel = notched(e) && !e.shiftKey;
+    if (wheel) {
+      if (e.timeStamp - turned > TURN) page = v.s === 1 && below(dy > 0);
+      turned = e.timeStamp;
+    }
+    if (e.ctrlKey || e.metaKey || (wheel && !page)) {
       e.preventDefault();
       api.by(Math.exp(-Math.max(-30, Math.min(30, dy)) / 100), point(e));
     } else if (v.s > 1) {
@@ -99,8 +115,8 @@ export function look(stage, { drawn, swipe = null, mine = () => true, twice = tr
   }, { passive: false });
   // a Mac's touchpad pinch comes as WebKit's own gesture events
   let pinched = 1;
-  over.addEventListener("gesturestart", (e) => { e.preventDefault(); pinched = v.s; });
-  over.addEventListener("gesturechange", (e) => { e.preventDefault(); api.by((pinched * e.scale) / v.s, point(e)); });
+  over.addEventListener("gesturestart", (e) => { e.preventDefault(); if (!there()) return; pinched = v.s; });
+  over.addEventListener("gesturechange", (e) => { e.preventDefault(); if (!there()) return; api.by((pinched * e.scale) / v.s, point(e)); });
   const spread = () => {
     const [a, b] = [...downs.values()];
     return { d: Math.max(1, Math.hypot(a[0] - b[0], a[1] - b[1])), at: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2] };
