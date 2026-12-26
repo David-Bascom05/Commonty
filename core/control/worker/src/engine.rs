@@ -353,6 +353,7 @@ impl Engine {
                             // a refused resize put an old size back: a game
                             // server whose pool no longer covers it stops
                             let policy = engine.compute_policy.clone();
+                            engine.set_allowances(None, now, &tagger(signer));
                             engine.compute.settle_games(&policy, now);
                         }
                         let node = &engine.state.nodes[&id];
@@ -418,6 +419,7 @@ impl Engine {
                             .map(|w| w.account)
                             .ok_or_else(|| refuse(403, "not-member", "only members' devices ask this"))?;
                         let owner = hex::encode(account);
+                        engine.set_allowances(Some(&account), now, &tagger(signer));
                         // chip-ins of givers no longer members go before any
                         // admission (and with each renewal of the names log)
                         if matches!(req.operation.as_str(), "game-create" | "game-change" | "game-chip-in") {
@@ -489,9 +491,7 @@ impl Engine {
                                     _ => return Err(refuse(400, "bad-request", "a resize names cores, memory and disk")),
                                 };
                                 let policy = engine.compute_policy.clone();
-                                if matches!(c.what.as_str(), "start" | "restart") {
-                                    engine.compute.may_start(&c.id, &boxes).map_err(|e| refuse(409, "not-changed", &e))?;
-                                }
+                                engine.compute.may_change(&hex::encode(account), &c.id, &c.what, &boxes, &policy).map_err(|e| refuse(409, "not-changed", &e))?;
                                 let k = engine.compute.change_game(&account, &member, &c.id, &c.what, size, &boxes, &policy, now).map_err(|e| refuse(409, "not-changed", &e))?;
                                 // in Trash it is off the networks; back, on them again
                                 match c.what.as_str() {
@@ -567,9 +567,7 @@ impl Engine {
                             }
                             "computer-change" => {
                                 let c = change.ok_or("a change")?;
-                                if matches!(c.what.as_str(), "start" | "restart") {
-                                    engine.compute.may_start(&c.id, &boxes).map_err(|e| refuse(409, "not-changed", &e))?;
-                                }
+                                engine.compute.may_change(&hex::encode(account), &c.id, &c.what, &boxes, &engine.compute_policy).map_err(|e| refuse(409, "not-changed", &e))?;
                                 let k = engine.compute.change(&account, &c.id, &c.what, now).map_err(|e| refuse(409, "not-changed", &e))?;
                                 // in Trash it is off the network; back, on it again
                                 match c.what.as_str() {
@@ -1510,6 +1508,41 @@ impl Engine {
     }
     /// A joined box that is no longer active in the registry (paused,
     /// retired or removed) gets no work and loses what it has, at once.
+    /// Each member's allowance in all (compute.md, Allowance), for those with
+    /// computers or servers, and `asking`: the whole of every box they added
+    /// that is in the signed inventory, active and heard from within
+    /// `BOX_GRACE`, sized by its signed release, never by what it reports
+    fn set_allowances(&mut self, asking: Option<&[u8; 32]>, now: u64, tag: &crate::fleet::Tagger) {
+        let mut members: std::collections::BTreeSet<[u8; 32]> =
+            self.compute.kept.values().flat_map(|k| std::iter::once(&k.owner).chain(k.chips.keys())).filter_map(|o| hex::decode(o).ok()?.try_into().ok()).collect();
+        members.extend(asking.copied());
+        let counted: Vec<(&str, &str, commonty_compute_core::placement::Res, u64, bool)> = self
+            .state
+            .nodes
+            .values()
+            .filter(|n| n.lifecycle == crate::scheduler::Lifecycle::Active)
+            .filter(|n| n.seen != 0 && now.saturating_sub(n.seen) < BOX_GRACE)
+            .filter_map(|n| {
+                let joined = self.fleet.boxes.get(&n.key).filter(|j| j.lifecycle == crate::fleet::Lifecycle::Active)?;
+                let size = crate::compute::size_of(&n.capabilities)?.core();
+                Some((n.key.as_str(), joined.owner_tag.as_str(), size, n.id, self.pinned.contains(&n.key)))
+            })
+            .collect();
+        let least = self.compute_policy.always_on.core();
+        self.compute.allowances = members
+            .iter()
+            .map(|m| {
+                let all_theirs: Vec<_> = counted.iter().filter(|c| tag.tag(c.0, m) == c.1).collect();
+                let sizes: Vec<_> = all_theirs.iter().map(|c| c.2).collect();
+                let own = crate::compute::Res::of(commonty_compute_core::placement::whole(&sizes, Default::default()));
+                let genuine: Vec<_> = all_theirs.iter().filter(|c| c.4).collect();
+                let sizes: Vec<_> = genuine.iter().map(|c| c.2).collect();
+                let all = crate::compute::Res::of(commonty_compute_core::placement::whole(&sizes, least));
+                (hex::encode(m), crate::compute::Counted { all, boxes: genuine.iter().map(|c| c.3).collect(), own })
+            })
+            .collect();
+    }
+
     pub fn apply_registry(&mut self, box_key: &str) -> Result<(), String> {
         if self.fleet.participating(box_key) {
             return Ok(());
@@ -1560,6 +1593,7 @@ impl Engine {
             // what a member who is one no more chipped in to game servers
             // goes; it cannot fail, so it never undoes the steps around it
             let policy = e.compute_policy.clone();
+            e.set_allowances(None, now, &tagger(signer));
             e.compute.drop_chips(|g| authority::key(g).is_ok_and(|k| accounts.access(&k, Purpose::JobSubmit, now)), &policy, now);
             e.state.authority_until = e.state.authority_until.max(until);
             let canceled: Vec<_> = e.state.jobs.iter()
@@ -2095,6 +2129,10 @@ impl Engine {
     }
 }
 
+/// How long a box not heard from still counts in its owner's allowance
+/// (proposed, compute.md, Allowance)
+pub const BOX_GRACE: u64 = 7 * 86400;
+
 /// The owner tagger, keyed from this controller's signing seed.
 pub fn tagger(signer: &SigningKey) -> crate::fleet::Tagger {
     crate::fleet::Tagger::new(&signer.to_bytes())
@@ -2154,5 +2192,63 @@ mod closing_tests {
         assert!(sent(&e, n).is_empty(), "not before 90 days of this controller's clock");
         e.accounts_changed("f", &st, 4, 300 + CLOSE_SECONDS, 900 + CLOSE_SECONDS, &signer).unwrap();
         assert_eq!(sent(&e, n), vec![("purge".into(), true)]);
+    }
+}
+
+#[cfg(test)]
+mod allowance_tests {
+    use super::*;
+    use crate::scheduler::{Lifecycle, Node};
+    use commonty_compute_core::placement::Res;
+
+    // a box counts while it is its owner's, in the signed inventory, active
+    // and heard from; each at its signed size, and nobody's twice
+    #[test]
+    fn the_boxes_that_count_in_an_allowance() {
+        let mut e = Engine::new(1, 100).unwrap();
+        let signer = SigningKey::from_bytes(&[1; 32]);
+        let tag = tagger(&signer);
+        let (me, other, now) = ([1u8; 32], [2u8; 32], 100 + 2 * BOX_GRACE);
+        for (id, owner, pinned, seen, lifecycle) in [
+            (1u64, me, true, now, Lifecycle::Active),
+            (2, me, true, now - BOX_GRACE + 1, Lifecycle::Active),
+            (3, me, false, now, Lifecycle::Active),
+            (4, me, true, now - BOX_GRACE, Lifecycle::Active),
+            (5, me, true, now, Lifecycle::Departing),
+            (6, other, true, now, Lifecycle::Active),
+        ] {
+            let key = hex::encode([id as u8; 32]);
+            // box 1's release says its whole size; box 2's, older, only what
+            // it gives computers. Both report far more
+            let signed: &[&str] = if id == 2 { &["compute", "compute-cpu:3000", "compute-memory:4096"] } else { &["box-cpu:4000", "box-memory:8192"] };
+            let node: Node = serde_json::from_value(serde_json::json!({
+                "id": id, "epoch": 1, "key": key, "architecture": "x86_64", "capabilities": signed,
+                "capacity": { "cpu_millis": 64000, "memory_bytes": 1u64 << 40, "scratch_bytes": 0, "named": [] },
+                "headroom": { "cpu_millis": 0, "memory_bytes": 0, "scratch_bytes": 0, "named": [] },
+                "installed": {}, "release": "", "release_counter": 1, "lifecycle": "Active",
+                "sequence": 0, "seen": seen, "admission_backoff": 0,
+            }))
+            .unwrap();
+            e.state.nodes.insert(id, Node { lifecycle, ..node });
+            if pinned {
+                e.pinned.insert(key.clone());
+            }
+            let joined = serde_json::from_value(serde_json::json!({
+                "owner_key": "", "record_digest": "", "owner_tag": tag.tag(&key, &owner), "sealed": [],
+                "sealed_for": [], "lifecycle": "Active", "joined_at": 100, "names_count": 0,
+            }))
+            .unwrap();
+            e.fleet.boxes.insert(key, joined);
+        }
+        e.set_allowances(Some(&me), now, &tag);
+        let mine = &e.compute.allowances[&hex::encode(me)];
+        assert_eq!(mine.boxes, [1, 2].into());
+        assert_eq!(mine.all.core(), Res { cpu_millis: 7000, memory: 12 << 30 });
+        // their own box outside the inventory (3) counts in what they may
+        // reserve on their own, and not in what may run elsewhere
+        assert_eq!(mine.own.core(), Res { cpu_millis: 11000, memory: 20 << 30 });
+        // a member with no box has the least
+        e.set_allowances(Some(&[9; 32]), now, &tag);
+        assert_eq!(e.compute.allowances[&hex::encode([9u8; 32])].all, e.compute_policy.always_on);
     }
 }
