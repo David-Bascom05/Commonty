@@ -179,6 +179,13 @@ fn unsent(d: &Arc<Device>) {
         &|| {
             pages(d, json!({ "do": "edit", "page": t.trip, "edits": [{ "do": "add_block", "after": "a", "new": "l", "type": "text" }, { "do": "set_text", "block": "l", "text": "Line from the laptop" }] }));
             pages(d, json!({ "do": "db_edit", "page": t.costs, "edits": [{ "do": "add_row", "row": "r2" }, { "do": "set_cell", "row": "r2", "prop": "name", "value": "Ferry" }] }));
+            // changed more often than the other device will
+            for title in ["Trains?", "Trains!", "Trains, says the laptop"] {
+                pages(d, json!({ "do": "edit", "page": t.trains, "edits": [{ "do": "set_title", "title": title }] }));
+            }
+            for price in [121, 122, 123] {
+                pages(d, json!({ "do": "db_edit", "page": t.costs, "edits": [{ "do": "set_cell", "row": "r1", "prop": "c1", "value": price }] }));
+            }
             let new = id(&pages(d, json!({ "do": "add_page", "section": "private" })));
             pages(d, json!({ "do": "edit", "page": new, "edits": [{ "do": "set_title", "title": "Begun on the laptop" }] }));
         },
@@ -238,6 +245,7 @@ fn later(d: &Arc<Device>) {
         &|| {
             pages(d, json!({ "do": "edit", "page": t.trip, "edits": [{ "do": "add_block", "after": "a", "new": "h", "type": "text" }, { "do": "set_text", "block": "h", "text": "Line from later" }] }));
             pages(d, json!({ "do": "edit", "page": t.trains, "edits": [{ "do": "set_title", "title": "Trains, later" }] }));
+            pages(d, json!({ "do": "db_edit", "page": t.costs, "edits": [{ "do": "set_cell", "row": "r1", "prop": "c1", "value": 200 }] }));
         },
         &|| {
             passwords(d, json!({ "do": "start", "pin": PIN }));
@@ -334,7 +342,19 @@ fn files_keep_both() {
 #[test]
 fn photos_keep_both() { shows("Photos", &["captioned later", "said on the laptop alone", &hash(&jpeg(133))]) }
 #[test]
-fn pages_keep_both() { shows("Pages", &["Line from the laptop", "Line from later", "Trains, later", "Ferry", "Begun on the laptop"]) }
+fn pages_keep_both() { shows("Pages", &["Line from the laptop", "Line from later", "Ferry", "Begun on the laptop"]) }
+/// A title and a table's cell hold one value: the one written last, however
+/// often the device that was away had changed it before
+#[test]
+fn a_page_keeps_the_later_title_and_the_later_cell() {
+    let (laptop, home) = back();
+    for all in [laptop, home] {
+        let pages = all["Pages"].as_object().unwrap();
+        let titles: Vec<_> = pages["open"]["tree"].as_array().unwrap().iter().map(|n| n["title"].as_str().unwrap()).filter(|t| t.starts_with("Trains")).collect();
+        let hotel = pages.values().find_map(|p| p["table"]["rows"].as_array()).unwrap().iter().find(|r| r["id"] == "r1").unwrap()["cells"]["c1"].clone();
+        assert_eq!((titles, hotel.as_f64()), (vec!["Trains, later"], Some(200.0)));
+    }
+}
 #[test]
 fn passwords_keep_both() { shows("Passwords", &["made-up-later", "made-up-laptop", "only here"]) }
 #[test]
