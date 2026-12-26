@@ -280,7 +280,9 @@ impl Host {
 
     fn save(&self) -> Result<(), String> {
         let bytes = serde_json::to_vec_pretty(&self.state).map_err(|e| e.to_string())?;
-        replace_file(&self.config.state.join("state.json"), &bytes, own_uid(), 0o600)
+        let at = self.config.state.join("state.json");
+        replace_file(&at, &bytes, own_uid(), 0o600)?;
+        synced(&at).map_err(|e| e.to_string())
     }
 
     /// An envelope from the controller, taken once: its sequence is kept
@@ -498,8 +500,22 @@ pub fn work_as(host: &std::sync::Mutex<Host>, what: Option<&'static str>, begin:
     let job = begin(&mut lock(host))?;
     let id = job.order.id().to_string();
     let what = what.or_else(|| crate::now::event_of(job.order.verb()));
+    let disks = job.dirs().disks;
     let done = job.run();
-    lock(host).finish(&id, what, done)
+    let (r, generation) = {
+        let mut h = lock(host);
+        let r = h.finish(&id, what, done);
+        (r, h.state.computers.get(&id).map(|r| r.generation))
+    };
+    // written down: only now is the disk a rebuild replaced no longer needed
+    if let (Ok(_), Some(generation)) = (&r, generation) {
+        for (old, _) in set_aside(&disks).into_iter().filter(|(_, made)| made.is_some_and(|m| m <= generation)) {
+            if let Err(e) = gone(fs::remove_file(&old)) {
+                eprintln!("{}: {e}", old.display());
+            }
+        }
+    }
+    r
 }
 
 pub fn dirs(c: &Config, id: &str) -> Dirs {
@@ -629,9 +645,22 @@ impl Job {
         if fs::symlink_metadata(&to).is_err() {
             let tmp = to.with_extension(format!("part{}", self.id()));
             let _ = fs::remove_file(&tmp);
-            fs::copy(&real, &tmp).map_err(|e| format!("copying the {} image: {e}", os.label()))?;
-            fs::set_permissions(&tmp, fs::Permissions::from_mode(0o444)).map_err(|e| e.to_string())?;
-            fs::rename(&tmp, &to).map_err(|e| e.to_string())?;
+            // a disk filled to its end stops every computer on it
+            let size = fs::metadata(&real).map_err(|e| e.to_string())?.len();
+            if free(&self.config.state)? < size + KEPT_FREE {
+                return Err(format!("this box's disk has no room for the {} image", os.label()));
+            }
+            // on the disk whole before it has its name: every disk made from
+            // it is lost with it
+            let copied = fs::copy(&real, &tmp)
+                .and_then(|_| fs::set_permissions(&tmp, fs::Permissions::from_mode(0o444)))
+                .and_then(|_| fs::File::open(&tmp)?.sync_all())
+                .and_then(|_| fs::rename(&tmp, &to))
+                .and_then(|_| synced(&to));
+            if let Err(e) = copied {
+                let _ = fs::remove_file(&tmp);
+                return Err(format!("copying the {} image: {e}", os.label()));
+            }
         }
         Ok(to)
     }
@@ -663,13 +692,13 @@ impl Job {
     /// The run directory made afresh, every unit of the computer stopped
     /// first: root's, with the disk key readable by the computer's user
     /// only, and `vm`, the one directory that user owns
-    fn stage(&self, uid: u32) -> Result<Dirs, String> {
+    fn stage(&self, uid: u32, generation: u64) -> Result<Dirs, String> {
         self.halt();
         let d = self.dirs();
-        // still set aside: a rebuild that never ended, whose new system disk
-        // may be half written. The one set aside is the computer's
-        if fs::symlink_metadata(set_aside(&d)).is_ok() {
-            fs::rename(set_aside(&d), d.root()).map_err(|e| e.to_string())?;
+        // still set aside for a system disk the record does not know: a rebuild
+        // that never ended. The one set aside is the computer's
+        for (old, _) in set_aside(&d.disks).into_iter().filter(|(_, made)| made.is_none_or(|m| m > generation)) {
+            fs::rename(old, d.root()).map_err(|e| e.to_string())?;
         }
         root_dir(&d.run, 0o711)?;
         let key = fs::read(self.key()).map_err(|e| format!("the disk key: {e}"))?;
@@ -698,7 +727,9 @@ impl Job {
     /// as the computer's user
     fn make_root(&self, c: &Computer, backing: &Path, d: &Dirs, uid: u32) -> Result<(), String> {
         create_file(&d.root(), b"", uid, 0o600)?;
-        self.img(uid, c, d, self.installed().make_root(c, backing, d)?).map(|_| ())
+        self.img(uid, c, d, self.installed().make_root(c, backing, d)?)?;
+        let f = fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW).open(d.root()).map_err(|e| e.to_string())?;
+        f.sync_all().and_then(|_| synced(&d.root())).map_err(|e| e.to_string())
     }
 
     fn make_home(&self, c: &Computer, d: &Dirs, uid: u32) -> Result<(), String> {
@@ -715,7 +746,7 @@ impl Job {
             .map_err(|e| format!("random: {e}"))?;
         replace_file(&self.key(), hex::encode(key).as_bytes(), 0, 0o600)?;
         let made = (|| {
-            let d = self.stage(uid)?;
+            let d = self.stage(uid, 1)?;
             root_dir(&d.disks, 0o711)?;
             self.make_root(c, &backing, &d, uid)?;
             self.make_home(c, &d, uid)
@@ -773,7 +804,7 @@ impl Job {
             return Ok((Change::Set(r), json!({"running": self.id(), "already": true})));
         }
         let started = (|| {
-            let d = self.stage(r.uid)?;
+            let d = self.stage(r.uid, r.generation)?;
             self.check(r.uid, &r, &d)?;
             // its place on each private network, from the box's network
             // service: the settings go in the seed, the links into QEMU
@@ -849,7 +880,7 @@ impl Job {
                 }
             }
         } else {
-            let d = self.stage(r.uid)?;
+            let d = self.stage(r.uid, r.generation)?;
             let grown = self.check(r.uid, &r, &d).and_then(|_| {
                 self.installed().grow(&r.settings, to, &d)?.into_iter().try_for_each(|c| self.img(r.uid, to, &d, c).map(|_| ()))
             });
@@ -860,7 +891,12 @@ impl Job {
         Ok((Change::Set(r), json!({"resized": to.id})))
     }
 
+    /// The system disk made anew. The one it replaces stays beside it until
+    /// the record says the new one is the computer's (`work_as`), so whatever
+    /// ends this midway, a power cut too, one of the two is whole and is what
+    /// the record says
     fn rebuild(&self, mut r: Record, os: Option<Os>, wipe: bool) -> Result<(Change, Value), String> {
+        let before = r.clone();
         // an asleep game server stays asleep, on its new system disk
         let was = r.running && !r.asleep;
         if let Some(os) = os {
@@ -874,16 +910,16 @@ impl Job {
         if wipe || r.settings.os != Os::Games {
             crate::games::forget(&self.dirs().disks)?;
         }
-        let d = self.stage(r.uid)?;
+        let d = self.stage(r.uid, r.generation)?;
+        r.generation += 1;
         let made = (|| {
-            let old = set_aside(&d);
+            let old = d.disks.join(format!("{SET_ASIDE}-{}", r.generation));
             fs::rename(d.root(), &old).map_err(|e| e.to_string())?;
             if let Err(e) = self.make_root(&r.settings, &backing, &d, r.uid) {
                 let _ = fs::remove_file(d.root());
                 let _ = fs::rename(&old, d.root());
                 return Err(e);
             }
-            fs::remove_file(&old).map_err(|e| e.to_string())?;
             if wipe {
                 gone(fs::remove_file(d.home()))?;
                 self.make_home(&r.settings, &d, r.uid)?;
@@ -891,24 +927,56 @@ impl Job {
             Ok(())
         })();
         self.halt();
-        made?;
         if r.settings.os != Os::Games {
             r.asleep = false;
         }
-        r.generation += 1;
         r.backing = backing;
         r.running = r.asleep;
         let answer = json!({"rebuilt": self.id(), "kept_home": !wipe});
-        if was {
-            return self.start(r).map(|(c, _)| (c, answer));
+        let done = made.and_then(|()| if was { self.start(r).map(|(c, _)| c) } else { Ok(Change::Set(r)) });
+        if let (Err(_), true) = (&done, was) {
+            // as it was, and running as it was
+            if let Err(e) = self.start(before) {
+                eprintln!("{}: not started again on the system disk it had: {e}", self.id());
+            }
         }
-        Ok((Change::Set(r), answer))
+        done.map(|c| (c, answer))
     }
 }
 
-/// The system disk while a rebuild makes a new one
-fn set_aside(d: &Dirs) -> PathBuf {
-    d.disks.join("root.qcow2.old")
+/// The name of a system disk a rebuild replaces: with the generation that
+/// takes its place, or without (boxes until 0.48)
+const SET_ASIDE: &str = "root.qcow2.old";
+/// what a copy of an image leaves free on the box's disk
+const KEPT_FREE: u64 = 1 << 30;
+
+/// The system disks set aside among a computer's, and what takes their place
+fn set_aside(disks: &Path) -> Vec<(PathBuf, Option<u64>)> {
+    let all = fs::read_dir(disks).into_iter().flatten().flatten();
+    all.filter_map(|e| {
+        let made = e.file_name().to_str()?.strip_prefix(SET_ASIDE)?.to_string();
+        Some((e.path(), if made.is_empty() { None } else { Some(made.strip_prefix('-')?.parse().ok()?) }))
+    })
+    .collect()
+}
+
+/// A file's name in its folder on the disk
+fn synced(path: &Path) -> std::io::Result<()> {
+    fs::File::open(path.parent().unwrap_or(path))?.sync_all()
+}
+
+/// The bytes free where `path` is
+fn free(path: &Path) -> Result<u64, String> {
+    let p = std::ffi::CString::new(std::os::unix::ffi::OsStrExt::as_bytes(path.as_os_str())).map_err(|e| e.to_string())?;
+    // SAFETY: a path that ends in NUL, and a struct the call fills
+    let s = unsafe {
+        let mut s: libc::statvfs = std::mem::zeroed();
+        if libc::statvfs(p.as_ptr(), &mut s) != 0 {
+            return Err(std::io::Error::last_os_error().to_string());
+        }
+        s
+    };
+    Ok((s.f_bavail as u64).saturating_mul(s.f_frsize as u64))
 }
 
 /// A computer's disks moved: done already is done
