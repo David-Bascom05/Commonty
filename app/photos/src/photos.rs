@@ -301,10 +301,26 @@ pub enum Bring {
     Big(PathBuf, Upload),
 }
 
+// Storage read, and the record written down, with the library let go: the
+// grid and its pictures go on meanwhile. Changed under it every time, it is
+// held for the last
+pub(crate) fn refresh(p: &RwLock<Photos>, b: &dyn Blobs) -> Result<(), String> {
+    for _ in 0..3 {
+        let look = p.read().unwrap_or_else(|e| e.into_inner()).look();
+        let look = look.read(b)?;
+        let mut lib = p.write().unwrap_or_else(|e| e.into_inner());
+        let Some(new) = lib.take(look) else { continue };
+        let note = new.then(|| lib.note());
+        drop(lib);
+        return note.map_or(Ok(()), commonty_photos_store::library::Note::keep);
+    }
+    p.write().unwrap_or_else(|e| e.into_inner()).refresh(b)
+}
+
 /// The library reads what changed under photos/ (only those entries and
 /// packs: library.rs, refresh): the screen reads the library's own list
 pub fn read_again(device: &Device) {
-    let done = opened(device).and_then(|o| o.lib.write().unwrap_or_else(|e| e.into_inner()).refresh(&Store(device)));
+    let done = opened(device).and_then(|o| refresh(&o.lib, &Store(device)));
     if let Err(e) = done {
         eprintln!("photos not read again: {e}");
     }
@@ -625,8 +641,7 @@ impl PhotosExt for Device {
             return self.photos_shared(action);
         }
         if what == "refresh" {
-            let mut lib = p.write().unwrap_or_else(|e| e.into_inner());
-            lib.refresh(&b)?;
+            refresh(&p, &b)?;
             return Ok(json!({ "ok": true }));
         }
         let shown = self.hidden_open();

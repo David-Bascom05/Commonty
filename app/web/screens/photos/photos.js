@@ -455,6 +455,7 @@ export const photos = {
     let summary = [];
     const rows = new Map(); // index -> element
     let left = false; // another screen is shown
+    let goTo = p.at ?? 0;
     const began = performance.now();
     // readying: screen pictures still to decode; aheadAt, scrolledAt and
     // resizedAt say whether the grid has asked for them since it last moved
@@ -510,6 +511,9 @@ export const photos = {
         }
       }
       sizer.style.height = `${y}px`;
+      // back where it was left, once the grid is on the page: before that a
+      // place given to it is forgotten
+      if (goTo && scroller.clientHeight) { scroller.scrollTop = goTo; goTo = 0; }
       // where each month starts, for the walk
       window.__photos.months = layout.filter((r) => r.kind === "head").map((r) => r.top);
       for (const r of rows.values()) r.remove();
@@ -782,7 +786,6 @@ export const photos = {
       ro.observe(scroller);
       build();
       if (!first) readGlances(0);
-      if (first && p.at) scroller.scrollTop = p.at;
     };
     const kept = opens.get(view);
     if (kept) show(kept);
