@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { empty, member, guided, words, apply, applyAll, chip } from "./model.js";
+import { empty, member, guided, words, apply, applyAll, asked, chip, failed } from "./model.js";
 
 test("a message shows working until the answer", () => {
   let s = member(empty(), "hi");
@@ -65,4 +65,18 @@ test("words that ended in a page make way for it", () => {
     const after = applyAll(s, [{ t: "working" }, e, { t: "done" }]);
     assert.deepEqual([after.lines.length, after.saying], [1, ""]);
   }
+});
+
+test("whom he asks is said once, before a company gets anything, and a failure offers others", () => {
+  const chatgpt = { id: "provider chatgpt gpt-x", name: "ChatGPT", away: true };
+  let s = asked(member(empty(), "hi"), chatgpt);
+  assert.equal(s.lines.at(-1).text, "Monty asks ChatGPT: it gets your question, this conversation and the app's name.");
+  assert.equal(asked(s, chatgpt), s);
+  assert.equal(asked(s, { id: "own", name: "your box", away: false }), s);
+  s = failed(words(s, "Half an"), "Your ChatGPT plan is used up for now", [{ value: "", label: "Qwen · this device" }]);
+  assert.deepEqual(s.lines.slice(-2).map((l) => l.text), ["Half an", "Your ChatGPT plan is used up for now"]);
+  assert.equal(s.working, false);
+  assert.equal(s.others.length, 1);
+  assert.equal(member(s, "again").others.length, 0);
+  assert.deepEqual(apply(s, { t: "guides", guides: [{ id: "a/b", title: "B" }] }).guides, [{ id: "a/b", title: "B" }]);
 });

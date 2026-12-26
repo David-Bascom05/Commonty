@@ -9,7 +9,7 @@ import { el } from "../../kit/dom.js";
 import { markdown } from "../../kit/markdown.js";
 import { confirmPopup } from "../../kit/popup.js";
 import { go, fail, toast, status } from "../../app.js";
-import { ai, ask, canAnswer, draft, dropDraft, loadChats, loadState, modelName, openChat, readyBox, readyModel, words, sendNow, forgetSession as forget } from "./state.js";
+import { CHATGPT, ai, answerers, ask, canAnswer, draft, dropDraft, loadChats, loadState, modelName, openChat, pinOf, readyBox, readyModel, valueOf, words, sendNow, forgetSession as forget } from "./state.js";
 import { aiSettings, chatgptUnknown, start } from "./settings.js";
 
 const PLACE = { device: "This device", helpers: "Your", own: "Your box", family: "Family box", community: "Community box" };
@@ -69,36 +69,17 @@ const writing = (chatId) => [...ai.live.values()].find((l) => chatId && l.chat =
 
 // Where the next answer runs: the person's box, this device's model, or a key and its model.
 // The chat's own, else what the person last picked here, else the first
-const CHATGPT = "chatgpt";
 let picked = null;
 function picker(meta, changed) {
   const sel = el("c-select", { className: "ai-pick", label: "Model", bare: true, size: "small", options: [] });
-  const value = (p) => (p?.provider ? `${p.provider}\n${p.model}` : p?.routes?.[0] === "own" ? "own" : "");
-  const pin = () => {
-    const [provider, model] = (sel.value ?? "").split("\n");
-    return provider === "own" ? { routes: ["own"] } : provider ? { provider, model } : {};
-  };
+  const value = valueOf;
+  const pin = () => pinOf(sel.value);
   let mine = meta?.pin ?? picked;
   sel.onchange = () => { mine = picked = pin(); changed(pin()); };
   let made = "";
   const fill = async () => {
-    const own = readyModel();
-    const box = readyBox();
-    const opts = box ? [{ value: "own", label: `${box.model.name} · your box` }] : [];
-    if (own) opts.push({ value: "", label: `${own.name} · this device` });
-    for (const k of ai.state?.keys ?? []) {
-      if (!ai.names.has(k.id)) {
-        try { ai.names.set(k.id, (await ask({ do: "models", key: k.id })).models); } catch { continue; }
-      }
-      for (const m of ai.names.get(k.id)) opts.push({ value: `${k.id}\n${m}`, label: `${m} · ${k.name}` });
-    }
     const chatgpt = ai.state?.chatgpt.signedIn;
-    if (chatgpt) {
-      if (!ai.names.has(CHATGPT)) {
-        try { const r = await ask({ do: "models", key: CHATGPT }); ai.names.set(CHATGPT, r.models.map((m) => [m, r.named[m]])); } catch (e) { fail(e); }
-      }
-      for (const [m, name] of ai.names.get(CHATGPT) ?? []) opts.push({ value: `${CHATGPT}\n${m}`, label: `${name} · ChatGPT` });
-    }
+    const opts = await answerers(fail);
     // a chat of ChatGPT's stays its own: nothing the person pays for otherwise takes its place unasked
     if (mine?.provider === CHATGPT && !opts.some((o) => o.value === value(mine))) opts.push({ value: value(mine), label: `${mine.model} · ChatGPT${chatgpt ? "" : ", signed out"}` });
     sel.update({ options: opts, value: mine && opts.some((o) => o.value === value(mine)) ? value(mine) : opts[0]?.value ?? "" });

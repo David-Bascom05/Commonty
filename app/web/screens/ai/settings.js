@@ -8,7 +8,7 @@
 import { el } from "../../kit/dom.js";
 import { popup, confirmPopup } from "../../kit/popup.js";
 import { fail, size, toast, when } from "../../app.js";
-import { ai, ask, loadChats, loadState, boxes, localModels, readyBox, readyModel } from "./state.js";
+import { ai, answerers, ask, loadChats, loadState, boxes, localModels, montyPin, montyValue, readyBox, readyModel, setMonty } from "./state.js";
 
 const reload = () => loadState().then(() => ai.draw?.()).catch(fail);
 const act = (p) => p.then(reload).catch(fail);
@@ -178,6 +178,22 @@ function chatgptLeft() {
   ].filter(Boolean);
 }
 
+// Who answers as Monty; until it is picked, whoever the last chat asked
+const LIKE = "like";
+function montyRow() {
+  const { monty } = ai.state.settings;
+  const now = monty ? montyValue(monty) : LIKE;
+  const like = { value: LIKE, label: "Same as your last chat" };
+  const sel = el("c-select", { className: "ai-monty", label: "Monty answers with", bare: true, size: "small", options: [like], value: LIKE });
+  sel.onchange = () => act(setMonty(sel.value === LIKE ? null : montyPin(sel.value)));
+  answerers().then((opts) => {
+    // one that is gone stays chosen: nothing takes its place unasked
+    const gone = now !== LIKE && !opts.some((o) => o.value === now) ? [{ value: now, label: `${monty.model ?? (now === "own" ? "Your box" : "This device")} · not ready` }] : [];
+    sel.update({ options: [like, ...opts, ...gone], value: now });
+  }).catch(fail);
+  return el("c-row", { icon: "spark", title: "Monty answers with", meta: "A provider or ChatGPT gets your question, the conversation and the app's name", end: sel });
+}
+
 const cancel = (close) => el("c-button", { label: "Cancel", variant: "secondary", size: "small", onclick: close });
 
 // what a subscription is called, for who would expect it to answer here
@@ -254,7 +270,7 @@ function sections() {
   const programs = s.apps.map((a) => rowOf({ icon: "code", title: a.name, meta: a.lastUsed ? `Used ${when(a.lastUsed)}` : "Not used yet",
     action: "Revoke", onaction: () => ask1(`Revoke ${a.name}?`, "Its key stops working on every device.", "Revoke", () => ask({ do: "revokeApp", id: a.id })) }));
   return [
-    section("AI", el("c-row", { icon: "power", title: "Use AI", end: toggle("Use AI", s.settings.on, (on) => act(setOn(on))) })),
+    section("AI", el("c-row", { icon: "power", title: "Use AI", end: toggle("Use AI", s.settings.on, (on) => act(setOn(on))) }), ai.state.settings.on ? montyRow() : null),
     boxes().length ? section("Models on your boxes", ...boxes().flatMap(boxRows).filter(Boolean)) : null,
     s.local.offered ? section("Models on this device", ...[...localModels()].sort((a, b) => (b.id === s.local.suits) - (a.id === s.local.suits)).map((m) => modelRow(m))) : null,
     section("ChatGPT plan", chatgptRow(), ...chatgptLeft()),

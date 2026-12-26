@@ -144,7 +144,12 @@ let current = null;
 let corner = null;
 function syncMonty() {
   if (isOpen() && !corner) {
-    corner = monty.mount(invoke, () => cornerState({ app: current?.name ?? "", place: current?.name ?? "", title: catalog.find((a) => a.screen === current?.name)?.name ?? current?.name ?? "", summary: "" }), () => catalog.filter((a) => !appOn(a.key)).map((a) => a.key), () => can(hasScreen));
+    corner = monty.mount(invoke, () => cornerState({ app: current?.name ?? "", place: current?.name ?? "", title: catalog.find((a) => a.screen === current?.name)?.name ?? current?.name ?? "", summary: "" }), () => catalog.filter((a) => !appOn(a.key)).map((a) => a.key), () => can(hasScreen),
+      () => current?.screen?.service ?? "", {
+        // who else can answer as him, asked for only when one did not
+        others: async (failed) => { const m = await import("./screens/ai/state.js"); await m.loadState(); return m.others(await m.answerers(), failed); },
+        use: async (o) => { const m = await import("./screens/ai/state.js"); await m.setMonty(m.montyPin(o.value)); },
+      });
   } else if (!isOpen() && corner) {
     corner.unmount();
     corner = null;

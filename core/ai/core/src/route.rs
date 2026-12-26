@@ -100,6 +100,9 @@ pub struct Settings {
     pub where_: Where,
     #[serde(default)]
     pub services: BTreeMap<String, ServiceRoutes>,
+    /// who answers as Monty; none: as the last chat
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub monty: Option<Limit>,
     /// when it changed, seconds: the later of two devices' wins
     #[serde(default)]
     pub at: u64,

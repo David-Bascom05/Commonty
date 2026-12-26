@@ -8,8 +8,9 @@
 //! A conversation is held for its sitting: a lock ends the answer being
 //! written and drops it. Each message, Stop and Close ends the one before.
 
-use commonty_ai::runtime::backend::{Event, Flow, Finish, Job, Limits, Message, Role, Shape};
+use commonty_ai::runtime::backend::{Done, Event, Flow, Finish, Job, Limits, Message, Role, Shape};
 use commonty_app_ai::boxes;
+use commonty_app_ai::by::{self, By};
 use commonty_app_device::sitting::{OfSitting, Sitting};
 use commonty_monty::actions::Choice;
 use commonty_monty::backend::{ask, choice, Generate, GenerateError, GenerateRequest, Generation};
@@ -19,7 +20,7 @@ use commonty_monty::extras::NoReference;
 use commonty_monty::persist::{load_corrections, load_memory, save_corrections, save_memory, Store};
 use commonty_monty::route::Route;
 use commonty_monty::session::{Env, NoRuntime, NoRules, Session};
-use commonty_monty::types::{AppState, Registry};
+use commonty_monty::types::{AppState, Guide, Registry};
 use serde::Deserialize;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -101,39 +102,75 @@ pub trait Answers: Generate {
     fn small(&self) -> bool {
         false
     }
+    fn who(&self) -> By {
+        By::Own { sure: false }
+    }
+    /// why the one who was asked did not answer, in a line
+    fn why(&self) -> Option<String> {
+        None
+    }
 }
 
-/// The person's own box, or this device's model. A box known to have its model
-/// goes first; one still to be looked for is not waited for where this device
-/// can answer
+/// Who the person chose (app/ai, by.rs)
 pub struct Mine<'a> {
     sitting: &'a Sitting,
     /// chosen once: the form of a message is its model's
-    here: OnceLock<Option<String>>,
+    by: OnceLock<By>,
+    why: Mutex<Option<String>>,
 }
 
 impl<'a> Mine<'a> {
     pub fn new(sitting: &'a Sitting) -> Self {
-        Mine { sitting, here: OnceLock::new() }
+        Mine { sitting, by: OnceLock::new(), why: Mutex::default() }
     }
-    fn here(&self) -> Option<&str> {
-        let d = self.sitting.device();
-        self.here.get_or_init(|| if boxes::known_own(d).is_some() { None } else { commonty_app_ai::on_this_device(d) }).as_deref()
+    fn by(&self) -> &By {
+        self.by.get_or_init(|| by::by(self.sitting.device()))
+    }
+    /// Said to the person, who then chooses: nobody else is asked in its place
+    fn failed(&self, r: Result<Generation, GenerateError>, line: &str) -> Result<Generation, GenerateError> {
+        if let Err(GenerateError::Unavailable | GenerateError::Failed(_)) = r {
+            self.why.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(|| line.into());
+        }
+        r
     }
 }
 
 impl Answers for Mine<'_> {
     fn small(&self) -> bool {
-        self.here().is_some()
+        matches!(self.by(), By::Device(_))
+    }
+    fn who(&self) -> By {
+        self.by().clone()
+    }
+    fn why(&self) -> Option<String> {
+        self.why.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 }
 
 impl Generate for Mine<'_> {
     fn generate(&self, r: &GenerateRequest, said: &mut dyn FnMut(&str) -> bool) -> Result<Generation, GenerateError> {
-        match self.here() {
-            Some(model) => here(self.sitting, model, r, said),
-            None => OnBox(self.sitting).generate(r, said),
+        match self.by() {
+            By::Device(Some(model)) => self.failed(here(self.sitting, model, r, said), "This device's model can't answer now"),
+            By::Device(None) => self.failed(Err(GenerateError::Unavailable), "This device has no model now"),
+            By::Own { sure: true } => self.failed(OnBox(self.sitting).generate(r, said), "Your box can't answer now"),
+            // none is known: there is nobody to speak of
+            By::Own { sure: false } => OnBox(self.sitting).generate(r, said),
+            By::Provider(pin, _) => {
+                let s = self.sitting;
+                written(s, |out| by::ask_away(s.device(), pin, &far(r), out), r, said).or_else(|(e, line)| match line {
+                    Some(line) => self.failed(Err(e), &line),
+                    None => Err(e),
+                })
+            }
         }
+    }
+}
+
+/// A request as a provider is asked it, with the limits of a chat
+fn far(r: &GenerateRequest) -> Job {
+    match job(r) {
+        Job::Generate { messages, tools, slot, .. } => Job::Generate { messages, tools, limits: Limits { max_output: r.max_tokens as u32, ..Default::default() }, slot, shape: None, start: false },
+        other => other,
     }
 }
 
@@ -150,11 +187,18 @@ fn job(r: &GenerateRequest) -> Job {
 }
 
 fn here(s: &Sitting, model: &str, r: &GenerateRequest, said: &mut dyn FnMut(&str) -> bool) -> Result<Generation, GenerateError> {
+    written(s, |out| commonty_app_ai::run_on_this_device(s.device(), model, &job(r), out), r, said).map_err(|(e, _)| e)
+}
+
+type Out<'a> = &'a mut dyn FnMut(Event) -> Flow;
+
+/// The words `run` writes, told as they come; or why there are none, and its own line for that
+fn written(s: &Sitting, run: impl FnOnce(Out) -> Result<Done, String>, r: &GenerateRequest, said: &mut dyn FnMut(&str) -> bool) -> Result<Generation, (GenerateError, Option<String>)> {
     if !said("") {
-        return Err(GenerateError::Stopped);
+        return Err((GenerateError::Stopped, None));
     }
     let mut g = Generation { text: String::new(), choices: vec![], prompt_tokens: 0, output_tokens: 0 };
-    let done = commonty_app_ai::run_on_this_device(s.device(), model, &job(r), &mut |e| {
+    let done = run(&mut |e| {
         let go = s.now() && match e {
             Event::Text { text } => {
                 g.text += &text;
@@ -170,11 +214,11 @@ fn here(s: &Sitting, model: &str, r: &GenerateRequest, said: &mut dyn FnMut(&str
         if go { Flow::Go } else { Flow::Stop }
     });
     match done {
-        Ok(d) if d.finish == Finish::Stopped => Err(GenerateError::Stopped),
+        Ok(d) if d.finish == Finish::Stopped => Err((GenerateError::Stopped, None)),
         Ok(_) => Ok(g),
         // removed meanwhile, or it did not load
-        Err(_) if g.text.is_empty() && s.now() => Err(GenerateError::Unavailable),
-        Err(e) => Err(GenerateError::Failed(e)),
+        Err(e) if g.text.is_empty() && s.now() => Err((GenerateError::Unavailable, Some(e))),
+        Err(e) => Err((GenerateError::Failed(e.clone()), Some(e))),
     }
 }
 
@@ -213,12 +257,16 @@ pub fn open(s: &Sitting, can: &[String], off: &[String]) {
     let registry = openable(live_registry(off), can);
     s.device().behind(APP, move |s| {
         let by = Mine::new(s);
+        // nothing goes to a company before the person has asked something
+        if by.who().away() {
+            return;
+        }
         let _ = by.generate(&warm(&registry, &settings_of(&by)), &mut |_| s.now());
     });
 }
 
 fn settings_of(by: &dyn Answers) -> Settings {
-    if by.small() { Settings::on_a_device() } else { Settings::on_a_box() }
+    if by.who().away() { Settings::at_a_provider() } else if by.small() { Settings::on_a_device() } else { Settings::on_a_box() }
 }
 
 /// Only the places the window can open
@@ -250,7 +298,11 @@ struct FaceReq {
 #[serde(tag = "do", rename_all = "snake_case")]
 enum Req {
     /// `can`: the places the window can open
-    Send { text: String, #[serde(default)] state: AppState, #[serde(default)] off: Vec<String>, #[serde(default)] can: Vec<String> },
+    /// `page`: the name of the app that is open, which is all a company is
+    /// told of it; `guides`: those of Docs
+    Send { text: String, #[serde(default)] state: Box<AppState>, #[serde(default)] page: String, #[serde(default)] guides: Vec<Guide>, #[serde(default)] off: Vec<String>, #[serde(default)] can: Vec<String> },
+    /// who answers now
+    Who,
     /// the panel was opened
     Open { #[serde(default)] off: Vec<String>, #[serde(default)] can: Vec<String> },
     /// the answer being written ends where it is
@@ -302,12 +354,13 @@ fn now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
-fn env<'a>(backend: &'a dyn Answers, settings: &'a Settings, registry: &'a Registry, state: &'a AppState, t: u64) -> Env<'a> {
+fn env<'a>(backend: &'a dyn Answers, settings: &'a Settings, registry: &'a Registry, guides: &'a [Guide], state: &'a AppState, t: u64) -> Env<'a> {
     Env {
         backend,
-        route: if settings.small { Route::Device } else { Route::OwnBox },
+        route: if settings.away { Route::Provider } else if settings.small { Route::Device } else { Route::OwnBox },
         settings,
         registry,
+        guides,
         state,
         shortlist: &[],
         rules: &NoRules,
@@ -332,8 +385,9 @@ pub fn command(m: &Monty, talk: &Talk, sitting: Option<&Sitting>, store: &dyn St
             if let Some(s) = sitting {
                 open(s, can, off);
             }
-            return Ok(serde_json::json!({ "tours": tours(off) }));
+            return Ok(serde_json::json!({ "tours": tours(off), "who": backend.who().view() }));
         }
+        Req::Who => return Ok(serde_json::json!({ "who": backend.who().view() })),
         _ => {}
     }
     // whatever is being written is for nobody from here on
@@ -350,8 +404,17 @@ pub fn command(m: &Monty, talk: &Talk, sitting: Option<&Sitting>, store: &dyn St
     let mut guard = talk.inner.lock().map_err(|_| "monty is busy".to_string())?;
     let inner = &mut *guard;
     let mut kept = false;
-    let events = match req {
-        Req::Send { text, state, .. } => {
+    let mut events = match req {
+        Req::Send { text, mut state, page, mut guides, .. } => {
+            let by = backend.who();
+            if by.away() {
+                // the core holds the rest back too (decide.rs, `away`)
+                let secret = state.app.starts_with("passwords") || page == "Passwords";
+                *state = AppState { title: if secret { String::new() } else { page.chars().take(40).collect() }, ..Default::default() };
+            } else {
+                guides.clear();
+            }
+            guides.truncate(300);
             if talk.changed.swap(false, Ordering::SeqCst) {
                 if let Some(s) = inner.session.as_mut() {
                     s.memory_loaded_at = 0;
@@ -359,7 +422,8 @@ pub fn command(m: &Monty, talk: &Talk, sitting: Option<&Sitting>, store: &dyn St
             }
             ensure(inner, store, &state, t);
             let s = inner.session.as_mut().ok_or("no session")?;
-            s.send(&text, &env(backend, &settings, &registry, &state, t), &mut |words| {
+            s.asks(&by.id(), by.away());
+            s.send(&text, &env(backend, &settings, &registry, &guides, &state, t), &mut |words| {
                 let go = talk.turn.load(Ordering::SeqCst) == mine;
                 if go && !words.is_empty() {
                     said(words);
@@ -370,7 +434,7 @@ pub fn command(m: &Monty, talk: &Talk, sitting: Option<&Sitting>, store: &dyn St
         Req::Press { id } => match inner.session.as_mut() {
             Some(s) => {
                 kept = true;
-                s.press(id, &env(backend, &settings, &registry, &AppState::default(), t))
+                s.press(id, &env(backend, &settings, &registry, &[], &AppState::default(), t))
             }
             None => vec![],
         },
@@ -381,7 +445,7 @@ pub fn command(m: &Monty, talk: &Talk, sitting: Option<&Sitting>, store: &dyn St
                 _ => Choice::Cancel,
             };
             match inner.session.as_mut() {
-                Some(s) => s.approve(ask_id, c, &env(backend, &settings, &registry, &AppState::default(), t)),
+                Some(s) => s.approve(ask_id, c, &env(backend, &settings, &registry, &[], &AppState::default(), t)),
                 None => vec![],
             }
         }
@@ -402,7 +466,12 @@ pub fn command(m: &Monty, talk: &Talk, sitting: Option<&Sitting>, store: &dyn St
         // saving merges with what is there and never writes over what could not be read
         s.corrections = save_corrections(store, &s.corrections)?;
     }
-    Ok(serde_json::json!({ "events": events.iter().map(|e| e.to_json()).collect::<Vec<_>>(), "share": inner.session.as_ref().is_some_and(|s| s.corrections.offer_share()) }))
+    let why = backend.why();
+    if why.is_some() {
+        // its line says it better
+        events = vec![commonty_monty::session::Event::Done];
+    }
+    Ok(serde_json::json!({ "why": why, "events": events.iter().map(|e| e.to_json()).collect::<Vec<_>>(), "share": inner.session.as_ref().is_some_and(|s| s.corrections.offer_share()) }))
 }
 
 fn face(m: &Monty, req: &Req, t: u64) -> Result<serde_json::Value, String> {

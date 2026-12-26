@@ -17,7 +17,7 @@ fn ask_with(route: Route, message: &str, text: &str, chosen: &[(&str, f64)], sai
     let options: Vec<(String, f64)> = chosen.iter().map(|(id, p)| (code(id)[1..].to_string(), *p)).collect();
     let choices = if options.is_empty() { vec![] } else { vec![choice("[p", options)] };
     let b = Scripted::new(vec![Ok(Generation { text: text.into(), choices, prompt_tokens: 0, output_tokens: 0 })]);
-    let i = Input { registry: &registry(), state: &state(), shortlist: &[], memory: &[], history: &[], routine: None, message, allowed_tools: &[], seed: 7, today: 1, roll: 1 };
+    let i = Input { registry: &registry(), guides: &[], state: &state(), shortlist: &[], memory: &[], history: &[], routine: None, message, allowed_tools: &[], seed: 7, today: 1, roll: 1 };
     let o = decide(&b, route, &Settings::on_a_box(), &mut Extras::new(), &NoReference, &i, said);
     (o, b)
 }
@@ -92,7 +92,7 @@ fn a_box_is_not_asked_where_ones_devices_only_are_allowed() {
     let mut s = Settings::on_a_box();
     s.route.my_devices_only = true;
     let b = Scripted::text("Hi");
-    let i = Input { registry: &registry(), state: &state(), shortlist: &[], memory: &[], history: &[], routine: None, message: "hi", allowed_tools: &[], seed: 7, today: 1, roll: 1 };
+    let i = Input { registry: &registry(), guides: &[], state: &state(), shortlist: &[], memory: &[], history: &[], routine: None, message: "hi", allowed_tools: &[], seed: 7, today: 1, roll: 1 };
     assert_eq!(decide(&b, Route::OwnBox, &s, &mut Extras::new(), &NoReference, &i, &mut |_| true), Outcome::NoRoute);
     let (o, seen) = ask_with(Route::FamilyBox, "hi", "Hi", &[], &mut |_| true);
     assert_eq!((o, b.seen.borrow().len() + seen.seen.borrow().len()), (Outcome::NoRoute, 0));
@@ -102,7 +102,7 @@ fn a_box_is_not_asked_where_ones_devices_only_are_allowed() {
 fn a_stopped_answer_stays_in_the_conversation() {
     let (reg, st, s) = (registry(), state(), Settings::on_a_box());
     let b = Scripted::new(vec![Ok(Generation { text: "One two three".into(), choices: vec![], prompt_tokens: 0, output_tokens: 0 }), Ok(Generation { text: "Four".into(), choices: vec![], prompt_tokens: 0, output_tokens: 0 })]);
-    let e = Env { backend: &b, route: Route::OwnBox, settings: &s, registry: &reg, state: &st, shortlist: &[], rules: &NoRules, reference: &NoReference, allowed_tools: &[], ctx: Default::default(), now: 1, seed: 1, today: 1, roll: 1 };
+    let e = Env { backend: &b, route: Route::OwnBox, settings: &s, registry: &reg, guides: &[], state: &st, shortlist: &[], rules: &NoRules, reference: &NoReference, allowed_tools: &[], ctx: Default::default(), now: 1, seed: 1, today: 1, roll: 1 };
     let mut sess = Session::new("c", "files", "files.home", 0);
     let mut n = 0;
     assert_eq!(sess.send("count", &e, &mut |w| { n += w.len(); n < 7 }), [Event::Working, Event::Done]);
@@ -114,7 +114,7 @@ fn a_stopped_answer_stays_in_the_conversation() {
 fn small(message: &str, text: &str, chosen: &[(&str, f64)]) -> (Outcome, Scripted, String) {
     let choices = if chosen.is_empty() { vec![] } else { vec![choice("[", chosen.iter().map(|(id, p)| (id.to_string(), *p)))] };
     let b = Scripted::new(vec![Ok(Generation { text: text.into(), choices, prompt_tokens: 0, output_tokens: 0 })]);
-    let i = Input { registry: &registry(), state: &state(), shortlist: &[], memory: &[], history: &[], routine: None, message, allowed_tools: &[], seed: 7, today: 1, roll: 1 };
+    let i = Input { registry: &registry(), guides: &[], state: &state(), shortlist: &[], memory: &[], history: &[], routine: None, message, allowed_tools: &[], seed: 7, today: 1, roll: 1 };
     let mut told = String::new();
     let o = decide(&b, Route::Device, &Settings::on_a_device(), &mut Extras::new(), &NoReference, &i, &mut |w| {
         told += w;
@@ -154,4 +154,84 @@ fn a_page_a_small_model_names_in_steps_it_makes_up_is_opened_instead() {
     for text in ["See git.repository for it.", "My files.homes are here.", "At www.git.repos there is none."] {
         assert!(matches!(small("x", text, &[]).0, Outcome::Decided { decision: Decision::Say { text: t }, .. } if t == text), "{text}");
     }
+}
+
+fn guides() -> Vec<commonty_monty::types::Guide> {
+    vec![commonty_monty::types::Guide { id: "apps/photos/share".into(), title: "Share an album".into(), description: "Who sees an album.".into() }]
+}
+
+fn far(state: &commonty_monty::types::AppState, text: &str, told: &mut String) -> (Outcome, String) {
+    let b = Scripted::text(text);
+    let (memory, history) = (["likes tea".to_string()], [commonty_monty::prompt::Turn { from_member: true, text: "earlier words".into() }]);
+    let g = guides();
+    let i = Input { registry: &registry(), guides: &g, state, shortlist: &[], memory: &memory, history: &history, routine: None, message: "how do I share it?", allowed_tools: &[], seed: 7, today: 1, roll: 1 };
+    let o = decide(&b, Route::Provider, &Settings::at_a_provider(), &mut Extras::new(), &NoReference, &i, &mut |w| {
+        told.push_str(w);
+        true
+    });
+    let asked = b.seen.borrow()[0].clone();
+    assert!(asked.grammar.is_empty());
+    (o, asked.prompt)
+}
+
+#[test]
+fn a_provider_is_told_the_question_this_conversation_and_the_pages_name_only() {
+    let mut s = state();
+    s.title = "Files".into();
+    s.fields.push(commonty_monty::types::Field { name: "address".into(), value: "ann@example.org".into(), origin: commonty_monty::types::Origin::Member, share: commonty_monty::types::Share::Decide });
+    let (_, prompt) = far(&s, "x", &mut String::new());
+    for has in ["how do I share it?", "earlier words", "The page open now: Files", "guide:apps/photos/share Share an album: Who sees an album.", "files.trash"] {
+        assert!(prompt.contains(has), "{has}");
+    }
+    // in the form for his own box, a provider is not asked at all
+    assert_eq!(ask_with(Route::Provider, "hi", "x", &[], &mut |_| true).0, Outcome::NoRoute);
+    // what is on the page and what he remembers are given to him here, and go no further
+    let (_, here) = ask_with(Route::OwnBox, "hi", "x", &[], &mut |_| true);
+    assert!(here.seen.borrow()[0].prompt.contains("Taxes 2026"));
+    for not in ["Taxes", "invoice", "likes tea", "ann@example.org", "<data origin=\"screen\">", "<data origin=\"memory\">"] {
+        assert!(!prompt.contains(not), "{not}");
+    }
+}
+
+#[test]
+fn a_free_answer_has_its_places_and_guides_taken_out_of_the_words() {
+    let run = |text: &str| {
+        let mut told = String::new();
+        let o = far(&state(), text, &mut told).0;
+        (o, told)
+    };
+    let (o, told) = run("You choose who sees it.\n[guide:apps/photos/share]");
+    assert_eq!(told.trim_end(), "You choose who sees it.");
+    assert!(matches!(&o, Outcome::Answered { text, places, guides, .. } if text == "You choose who sees it." && places.is_empty() && guides == &["apps/photos/share"]), "{o:?}");
+    let (o, told) = run("[files.trash]");
+    assert!(told.is_empty() && matches!(&o, Outcome::Decided { decision: Decision::Go { target, .. }, .. } if target.place == "files.trash"), "{o:?}");
+    assert!(matches!(run("[files.trash files.home]").0, Outcome::Buttons { options, .. } if options.len() == 2));
+    // words with a place among them: a button, and nothing opens by itself
+    assert!(matches!(run("It is kept there [files.trash].").0, Outcome::Answered { text, places, .. } if text == "It is kept there." && places.len() == 1));
+    // made up: it leads nowhere, and is not shown
+    assert!(matches!(run("So it is. [guide:made/up]").0, Outcome::Answered { text, guides, .. } if text == "So it is." && guides.is_empty()));
+    assert_eq!(run("[guide:made/up]").0, Outcome::Unclear);
+    // brackets that are only brackets stay
+    let (o, told) = run("a[1] is b[i, and [x](y) too");
+    assert_eq!(told, "a[1] is b[i, and [x](y) too");
+    assert!(matches!(o, Outcome::Answered { text, .. } if text == "a[1] is b[i, and [x](y) too"));
+}
+
+#[test]
+fn a_provider_is_not_told_what_was_said_to_another_before_it() {
+    let (reg, st, g) = (registry(), state(), guides());
+    let b = Scripted::new(["At home.", "Far.", "Far again."].map(|t| Ok(Generation { text: t.into(), choices: vec![], prompt_tokens: 0, output_tokens: 0 })).into());
+    let mut s = Session::new("c", "files", "files.home", 0);
+    for (by, away, text) in [("box", false, "secret one"), ("k1", true, "second"), ("k1", true, "third")] {
+        s.asks(by, away);
+        let set = if away { Settings::at_a_provider() } else { Settings::on_a_box() };
+        let e = Env { backend: &b, route: if away { Route::Provider } else { Route::OwnBox }, settings: &set, registry: &reg, guides: &g, state: &st, shortlist: &[], rules: &NoRules, reference: &NoReference, allowed_tools: &[], ctx: Default::default(), now: 1, seed: 7, today: 1, roll: 1 };
+        s.send(text, &e, &mut |_| true);
+    }
+    let seen = b.seen.borrow();
+    assert!(seen[0].prompt.contains("secret one"));
+    for r in &seen[1..] {
+        assert!(!r.prompt.contains("secret one") && !r.prompt.contains("At home."));
+    }
+    assert!(seen[2].prompt.contains("second") && seen[2].prompt.contains("Far."));
 }

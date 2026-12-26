@@ -200,3 +200,12 @@ impl AppState {
         }
     }
 }
+
+/// A guide of Docs, as a model is told of it
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Guide {
+    pub id: String,
+    pub title: String,
+    #[serde(default)]
+    pub description: String,
+}

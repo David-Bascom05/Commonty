@@ -183,7 +183,7 @@ fn main() {
     let settings = if args.len() > 4 { Settings::on_a_device() } else { Settings::on_a_box() };
     let state = AppState { app: "files".into(), place: "files.home".into(), title: "files".into(), ..Default::default() };
     let ask = |b: &Box_, message: &str| {
-        let i = Input { registry: &reg, state: &state, shortlist: &[], memory: &[], history: &[], routine: None, message, allowed_tools: &[], seed: 7, today: 1, roll: 1 };
+        let i = Input { registry: &reg, guides: &[], state: &state, shortlist: &[], memory: &[], history: &[], routine: None, message, allowed_tools: &[], seed: 7, today: 1, roll: 1 };
         let began = Instant::now();
         let o = decide(b, Route::OwnBox, &settings, &mut Extras::new(), &NoReference, &i, &mut |_| true);
         (o, b.first.get().as_secs_f32(), began.elapsed().as_secs_f32())

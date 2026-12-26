@@ -31,7 +31,7 @@ impl Rules for DenyAll {
 }
 
 fn env<'a>(b: &'a dyn Generate, reg: &'a Registry, st: &'a AppState, sl: &'a [ItemRef], rules: &'a dyn Rules, s: &'a Settings, now: u64) -> Env<'a> {
-    Env { backend: b, route: Route::Device, settings: s, registry: reg, state: st, shortlist: sl, rules, reference: &NoReference, allowed_tools: &[], ctx: Default::default(), now, seed: 7, today: 10, roll: 1 }
+    Env { backend: b, route: Route::Device, settings: s, registry: reg, guides: &[], state: st, shortlist: sl, rules, reference: &NoReference, allowed_tools: &[], ctx: Default::default(), now, seed: 7, today: 10, roll: 1 }
 }
 
 fn gen(text: String) -> Result<Generation, GenerateError> {

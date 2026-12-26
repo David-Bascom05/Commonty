@@ -5,22 +5,43 @@
 use crate::monty::{command, Answers, Monty, Talk};
 use crate::walk::APP;
 use commonty_monty::backend::{choice, Generate, GenerateError, GenerateRequest, Generation};
+use commonty_app_ai::by::By;
 use commonty_monty::persist::MemStore;
 use serde_json::{json, Value};
-use std::sync::LazyLock;
+use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
 use tauri::Manager;
 
-struct Made;
+#[derive(Default)]
+struct Made(Mutex<Option<String>>);
 
 impl Answers for Made {
     fn small(&self) -> bool {
-        !crate::walk_ai::box_answers() && crate::walk_ai::device_answers()
+        !crate::walk_ai::box_answers() && crate::walk_ai::device_answers() && !self.who().away()
+    }
+    fn who(&self) -> By {
+        crate::walk_ai::montys().map_or(By::Own { sure: false }, |(pin, name)| By::Provider(serde_json::from_value(pin).unwrap(), name))
+    }
+    fn why(&self) -> Option<String> {
+        self.0.lock().unwrap().clone()
     }
 }
 
 impl Generate for Made {
     fn generate(&self, r: &GenerateRequest, said: &mut dyn FnMut(&str) -> bool) -> Result<Generation, GenerateError> {
+        let away = self.who().away();
+        // a company gets the app's name and the guides, and nothing of the page
+        if away && r.prompt.ends_with("how do I share an album?") && r.prompt.contains("(The page open now: AI)") && r.prompt.contains("\nguide:apps/photos/albums") {
+            let text = "You choose who sees it.\n[guide:apps/photos/albums]";
+            for w in text.split_inclusive(' ') {
+                said(w);
+            }
+            return Ok(Generation { text: text.into(), choices: vec![], prompt_tokens: 0, output_tokens: 0 });
+        }
+        if away {
+            *self.0.lock().unwrap() = Some("Your plan is used up for now".into());
+            return Err(GenerateError::Unavailable);
+        }
         if !crate::walk_ai::box_answers() && !self.small() {
             return Err(GenerateError::Unavailable);
         }
@@ -60,7 +81,7 @@ pub fn monty(action: &Value) -> Result<Value, String> {
         return Err("locked".into());
     }
     let turn = action["turn"].as_u64().unwrap_or(0);
-    command(&MONTY.0, &MONTY.1, None, &MONTY.2, &Made, action, &mut |words| {
+    command(&MONTY.0, &MONTY.1, None, &MONTY.2, &Made::default(), action, &mut |words| {
         if let Some(w) = APP.get().and_then(|a| a.get_webview_window("main")) {
             let detail = json!({ "turn": turn, "text": words });
             let _ = w.eval(format!("window.dispatchEvent(new CustomEvent('commonty-monty', {{ detail: {detail} }}));"));

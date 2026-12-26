@@ -12,7 +12,7 @@ use crate::codes::CodeTable;
 use crate::decision::{Decision, Target};
 use crate::margin::{self, Thresholds, Verdict};
 use crate::prompt::escape;
-use crate::types::Registry;
+use crate::types::{Guide, Registry};
 use std::fmt::Write;
 
 type Example = (&'static str, Result<&'static str, &'static str>);
@@ -62,7 +62,13 @@ pub enum Form {
     Codes,
     /// `[photos.timeline]`: a small model takes bare codes for each other
     Names,
+    /// Names and guides, written by a model of a provider: nothing holds it
+    /// to a form, so its words are read for them
+    Free,
 }
+
+/// What a guide's name is written after
+const GUIDE: &str = "guide:";
 
 /// The seed of the codes: the lists themselves
 fn seed(reg: &Registry) -> u64 {
@@ -72,13 +78,13 @@ fn seed(reg: &Registry) -> u64 {
 impl Form {
     /// What a place's code begins with
     pub fn open(self) -> &'static str {
-        if self == Form::Names { "[" } else { "[p" }
+        if self == Form::Codes { "[p" } else { "[" }
     }
 
     /// The places' codes
     pub fn codes(self, reg: &Registry) -> CodeTable {
         let mut t = CodeTable::build(&Registry { places: reg.places.clone(), ..Default::default() }, &[], seed(reg));
-        if self == Form::Names {
+        if self != Form::Codes {
             // in the registry's own order: an app's places stand together
             t.place_order = reg.places.iter().enumerate().map(|(i, p)| (p.id.clone(), i)).collect();
             t.places = reg.places.iter().map(|p| (p.id.clone(), p.id.clone())).collect();
@@ -91,12 +97,22 @@ impl Form {
     }
 
     /// The start of the prompt: nothing in it is of the member
-    pub fn start(self, reg: &Registry, codes: &CodeTable) -> String {
-        let mut p = String::from(if self == Form::Names { crate::persona::ON_A_DEVICE } else { crate::persona::ON_A_BOX });
+    pub fn start(self, reg: &Registry, codes: &CodeTable, guides: &[Guide]) -> String {
+        let mut p = String::from(match self {
+            Form::Names => crate::persona::ON_A_DEVICE,
+            Form::Codes => crate::persona::ON_A_BOX,
+            Form::Free => crate::persona::AT_A_PROVIDER,
+        });
         p.push_str("\n\nPLACES\n");
         for (c, i) in &codes.place_order {
             let x = &reg.places[*i];
             let _ = writeln!(p, "{c} {}: {}", escape(&x.title), escape(&x.description));
+        }
+        if self == Form::Free && !guides.is_empty() {
+            p.push_str("\nGUIDES\n");
+            for g in guides {
+                let _ = writeln!(p, "{GUIDE}{} {}: {}", escape(&g.id), escape(&g.title), escape(&g.description));
+            }
         }
         p.push_str("\nEXAMPLES\n");
         for (m, to) in self.examples() {
@@ -112,6 +128,9 @@ impl Form {
     }
 
     pub fn grammar(self, codes: &CodeTable) -> String {
+        if self == Form::Free {
+            return String::new();
+        }
         let mut g = String::from("root ::= ");
         if !codes.place_order.is_empty() {
             g.push_str("\"[\" place ( \" \" place )? \"]\" | ");
@@ -155,6 +174,59 @@ pub fn named(words: &str, codes: &CodeTable, whole: bool) -> Option<String> {
         })?;
         codes.places.get(name).cloned()
     })
+}
+
+/// What a model held to no form wrote
+#[derive(Debug, Default, PartialEq)]
+pub struct Free {
+    pub words: String,
+    /// ids of places, in the order written
+    pub places: Vec<String>,
+    /// ids of guides
+    pub guides: Vec<String>,
+}
+
+/// Brackets that hold only names of the list are taken for them, wherever
+/// they stand; all else is words. `whole`: no more comes. Before that, what
+/// may still become a name is not in the words yet
+pub fn free(text: &str, codes: &CodeTable, guides: &[Guide], whole: bool) -> Free {
+    let mut f = Free::default();
+    let mut rest = text;
+    while let Some(at) = rest.find('[') {
+        f.words.push_str(&rest[..at]);
+        rest = &rest[at..];
+        let Some(end) = rest.find(']') else {
+            if !whole && rest.len() < 200 {
+                return f;
+            }
+            break;
+        };
+        let names: Vec<&str> = rest[1..end].split([' ', ',']).filter(|n| !n.is_empty()).collect();
+        let guide = |n: &str| n.strip_prefix(GUIDE).and_then(|id| guides.iter().find(|g| g.id == id));
+        // one made up in the same form is taken out too: it leads nowhere
+        let ours = |n: &str| codes.places.contains_key(n) || n.starts_with(GUIDE);
+        if names.is_empty() || !names.iter().all(|n| ours(n)) {
+            f.words.push_str(&rest[..=end]);
+        } else {
+            for n in names {
+                if let Some(p) = codes.places.get(n).filter(|p| !f.places.contains(p)) {
+                    f.places.push(p.clone());
+                }
+                if let Some(g) = guide(n).filter(|g| !f.guides.contains(&g.id)) {
+                    f.guides.push(g.id.clone());
+                }
+            }
+            f.words.truncate(f.words.trim_end_matches(' ').len());
+        }
+        rest = &rest[end + 1..];
+    }
+    f.words.push_str(rest);
+    if whole {
+        f.words = f.words.trim().into();
+        f.places.truncate(3);
+        f.guides.truncate(2);
+    }
+    f
 }
 
 pub enum Written {

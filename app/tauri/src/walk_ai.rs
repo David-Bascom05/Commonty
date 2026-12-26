@@ -98,6 +98,15 @@ pub fn device_answers() -> bool {
     world().as_ref().is_some_and(|w| w.settings["on"] == true && w.got == MODEL)
 }
 
+/// Who was chosen for Monty: the choice, and its key's name
+pub fn montys() -> Option<(Value, String)> {
+    let g = world();
+    let w = g.as_ref()?;
+    let pin = w.settings["monty"].clone();
+    let name = w.keys.iter().find(|k| k["id"] == pin["provider"])?["name"].as_str()?.to_string();
+    Some((pin, name))
+}
+
 pub fn ai(action: &Value) -> Result<Value, String> {
     let locked = !crate::walk::unlocked();
     let mut g = world();
@@ -210,6 +219,9 @@ pub fn ai(action: &Value) -> Result<Value, String> {
         Some("set") => {
             if let Some(on) = action.get("on") {
                 w.settings["on"] = on.clone();
+            }
+            if let Some(x) = action.get("monty") {
+                w.settings["monty"] = x.clone();
             }
             if let Some(x) = action.get("where") {
                 w.settings["where"] = x.clone();

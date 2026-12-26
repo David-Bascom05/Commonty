@@ -31,6 +31,7 @@ use std::io::BufRead;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
+pub mod by;
 pub mod chatgpt;
 pub mod endpoint;
 pub mod boxes;
@@ -654,6 +655,9 @@ impl AiDevice for Device {
                         stop_answers(|_| true);
                         local::end(self, u64::MAX);
                     }
+                }
+                if let Some(v) = action.get("monty") {
+                    s.monty = by::chosen(v)?;
                 }
                 s.at = now();
                 self.ai_write(SETTINGS, &serde_json::to_vec(&s).map_err(|e| e.to_string())?)?;

@@ -26,6 +26,44 @@ export const readyBox = () => boxes().find((b) => b.model?.ready) ?? null;
 export const modelName = (id) => [...localModels(), ...boxes().map((b) => b.model).filter(Boolean)].find((m) => m.id === id)?.name ?? id;
 export const canAnswer = () => Boolean(ai.state?.settings?.on && (readyModel() || readyBox() || ai.state.keys.length || ai.state.chatgpt.signedIn));
 
+export const CHATGPT = "chatgpt";
+// a choice of who answers, as a chat keeps it, and as an option's value
+export const pinOf = (value) => {
+  const [provider, model] = (value ?? "").split("\n");
+  return provider === "own" ? { routes: ["own"] } : provider ? { provider, model } : {};
+};
+export const valueOf = (p) => (p?.provider ? `${p.provider}\n${p.model}` : p?.routes?.[0] === "own" ? "own" : "");
+// all that can answer: the person's box, this device's model, and each key's and plan's models, asked for once
+export async function answerers(failed = () => {}) {
+  const box = readyBox(), own = readyModel();
+  const opts = box ? [{ value: "own", label: `${box.model.name} · your box` }] : [];
+  if (own) opts.push({ value: "", label: `${own.name} · this device` });
+  for (const k of ai.state?.keys ?? []) {
+    if (!ai.names.has(k.id)) {
+      try { ai.names.set(k.id, (await ask({ do: "models", key: k.id })).models); } catch { continue; }
+    }
+    for (const m of ai.names.get(k.id)) opts.push({ value: `${k.id}\n${m}`, label: `${m} · ${k.name}` });
+  }
+  if (ai.state?.chatgpt.signedIn) {
+    if (!ai.names.has(CHATGPT)) {
+      try { const r = await ask({ do: "models", key: CHATGPT }); ai.names.set(CHATGPT, r.models.map((m) => [m, r.named[m]])); } catch (e) { failed(e); }
+    }
+    for (const [m, name] of ai.names.get(CHATGPT) ?? []) opts.push({ value: `${CHATGPT}\n${m}`, label: `${name} · ChatGPT` });
+  }
+  return opts;
+}
+
+// Who answers as Monty. His choice names this device, as none is "like your last chat"
+export const montyPin = (value) => (value === "" ? { routes: ["device"] } : pinOf(value));
+export const montyValue = (p) => (p?.routes?.[0] === "device" ? "" : valueOf(p));
+export const setMonty = (pin) => ask({ do: "set", monty: pin }).then((r) => { ai.state.settings = r.settings; });
+// the others to offer when `failed` (an option's value) did not answer: the first of each box, device, key and plan
+export function others(opts, failed) {
+  const of = (v) => v.split("\n")[0];
+  const seen = new Set([of(failed)]);
+  return opts.filter((o) => !seen.has(of(o.value)) && seen.add(of(o.value)));
+}
+
 export async function loadState() { ai.state = await ask({ do: "state" }); }
 export async function loadChats() { ai.chats = (await ask({ do: "chats" })).chats; }
 export async function openChat(id) {

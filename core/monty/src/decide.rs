@@ -10,10 +10,12 @@ use crate::margin::{self, Thresholds, Verdict};
 use crate::prompt::{self, RoutineLine, Turn};
 use crate::route::{route_allowed, Route, RouteSettings};
 use crate::short;
-use crate::types::{AppState, ItemRef, Registry, StateCaps};
+use crate::types::{AppState, Guide, ItemRef, Registry, StateCaps};
 
 pub struct Input<'a> {
     pub registry: &'a Registry,
+    /// for a model that can use them (`Settings::away`)
+    pub guides: &'a [Guide],
     pub state: &'a AppState,
     /// from the index, at most 12
     pub shortlist: &'a [ItemRef],
@@ -43,6 +45,10 @@ pub struct Settings {
     pub answers: bool,
     /// it is a small one, of this device: its own start, and places by name
     pub small: bool,
+    /// it is a company's, away from the member's devices and boxes. It is told
+    /// the message, this conversation and the title of the page, and nothing
+    /// else there is: not what is on the page, nor what Monty remembers
+    pub away: bool,
 }
 
 impl Settings {
@@ -54,8 +60,12 @@ impl Settings {
     pub fn on_a_device() -> Settings {
         Settings { small: true, ..Settings::on_a_box() }
     }
+    /// As a box's, for a provider's model
+    pub fn at_a_provider() -> Settings {
+        Settings { away: true, max_output_tokens: 1500, ..Settings::on_a_box() }
+    }
     fn form(&self) -> short::Form {
-        if self.small { short::Form::Names } else { short::Form::Codes }
+        if self.away { short::Form::Free } else if self.small { short::Form::Names } else { short::Form::Codes }
     }
 }
 
@@ -70,6 +80,7 @@ impl Default for Settings {
             max_output_tokens: 160,
             answers: false,
             small: false,
+            away: false,
         }
     }
 }
@@ -78,6 +89,8 @@ impl Default for Settings {
 pub enum Outcome {
     /// run it (after the rules, for an action)
     Decided { decision: Decision, tainted: bool },
+    /// words of a model held to no form, with the places and guides it named
+    Answered { text: String, places: Vec<Decision>, guides: Vec<String>, tainted: bool },
     /// two buttons or three; nothing runs until one is pressed
     Buttons { options: Vec<Decision>, tainted: bool },
     /// an action fits but the margin is low: ask which, run nothing
@@ -121,7 +134,8 @@ pub fn decide(
             return Outcome::Decided { decision: Decision::Hand { task, size: Size::Mid, tools: vec![] }, tainted: false };
         }
     }
-    if !route_allowed(route, &s.route) {
+    // one the member named themself, and only in the form that holds everything else back
+    if !route_allowed(route, &s.route) && !(route == Route::Provider && s.away) {
         return Outcome::NoRoute;
     }
 
@@ -168,6 +182,7 @@ pub fn decide(
         message: i.message,
         short: None,
         page: true,
+        most: prompt::HISTORY,
     });
 
     let gen = match backend.generate(&GenerateRequest {
@@ -210,7 +225,7 @@ pub fn decide(
 /// What a box is asked as the panel opens, so that it holds its model and has
 /// read the start when the first message comes. Nothing of the member is in it
 pub fn warm(reg: &Registry, s: &Settings) -> GenerateRequest {
-    let start = s.form().start(reg, &s.form().codes(reg));
+    let start = s.form().start(reg, &s.form().codes(reg), &[]);
     GenerateRequest { start: start.len(), prompt: start + "hi", grammar: String::new(), open: "[p", max_tokens: 1, seed: 0 }
 }
 
@@ -218,22 +233,34 @@ pub fn warm(reg: &Registry, s: &Settings) -> GenerateRequest {
 fn in_short(backend: &dyn Generate, s: &Settings, extras: &mut Extras, state: &AppState, i: &Input, said: &mut dyn FnMut(&str) -> bool) -> Outcome {
     let form = s.form();
     let codes = form.codes(i.registry);
+    // whatever the caller gave: this is where it is held back
+    let named = AppState { title: state.title.clone(), ..AppState::default() };
+    let state = if s.away { &named } else { state };
     let hint = extras.aside_hint(i.today, i.roll);
     let built = prompt::build(&prompt::PromptInput {
         registry: i.registry,
         codes: &codes,
         state,
-        memory: i.memory,
+        memory: if s.away { &[] } else { i.memory },
         history: i.history,
-        routine: i.routine,
+        routine: if s.away { None } else { i.routine },
         hint,
         message: i.message,
-        short: Some(form.start(i.registry, &codes)),
-        page: form == short::Form::Codes,
+        short: Some(form.start(i.registry, &codes, i.guides)),
+        page: form != short::Form::Names,
+        most: if s.away { (20, 4000) } else { prompt::HISTORY },
     });
     let (mut raw, tainted) = (String::new(), built.tainted);
+    let mut shown = 0;
     let mut words = |piece: &str| {
         raw.push_str(piece);
+        if form == short::Form::Free {
+            // names are not told as words
+            let sofar = short::free(&raw, &codes, i.guides, false).words;
+            let new = sofar.get(shown..).unwrap_or("").to_string();
+            shown = shown.max(sofar.len());
+            return said(&new);
+        }
         if form == short::Form::Names && !raw.starts_with('[') && short::named(&raw, &codes, false).is_some() {
             return false;
         }
@@ -245,6 +272,25 @@ fn in_short(backend: &dyn Generate, s: &Settings, extras: &mut Extras, state: &A
         if let Some(place) = short::named(&raw, &codes, done.is_ok()) {
             return Outcome::Decided { decision: Decision::Go { target: crate::decision::Target { place, item: None }, alt: None }, tainted };
         }
+    }
+    if form == short::Form::Free {
+        let whole = done.is_ok();
+        let f = short::free(&raw, &codes, i.guides, true);
+        if whole && hint.is_some() && !f.words.is_empty() {
+            extras.aside_used(i.today);
+        }
+        let mut places: Vec<Decision> = f.places.into_iter().map(|place| Decision::Go { target: crate::decision::Target { place, item: None }, alt: None }).collect();
+        return match done {
+            Err(GenerateError::Unavailable) => Outcome::NoRoute,
+            Err(GenerateError::Stopped) => Outcome::Stopped { said: f.words },
+            Err(GenerateError::Failed(_)) => Outcome::Unclear,
+            Ok(_) if f.words.is_empty() && f.guides.is_empty() => match places.len() {
+                0 => Outcome::Unclear,
+                1 => Outcome::Decided { decision: places.remove(0), tainted },
+                _ => Outcome::Buttons { options: places, tainted },
+            },
+            Ok(_) => Outcome::Answered { text: f.words, places, guides: f.guides, tainted },
+        };
     }
     match done {
         Ok(g) => match short::parse(&g.text, &codes, &g.choices, &s.thresholds) {

@@ -34,6 +34,8 @@ pub struct PromptInput<'a> {
     pub short: Option<String>,
     /// the page open now is told; a small model takes it for the answer
     pub page: bool,
+    /// the most turns told of, and the most of each
+    pub most: (usize, usize),
 }
 
 #[derive(Debug)]
@@ -73,8 +75,8 @@ fn clip(s: &str, chars: usize) -> String {
     s.chars().take(chars).collect()
 }
 
-const HISTORY_TURNS: usize = 3;
-const HISTORY_CHARS: usize = 800; // about 200 tokens
+/// turns, and characters of each: about 200 tokens
+pub const HISTORY: (usize, usize) = (3, 800);
 const MEMORY_NOTES: usize = 5;
 const MEMORY_CHARS: usize = 1200; // about 300 tokens
 
@@ -164,12 +166,12 @@ pub fn build(i: &PromptInput) -> Built {
         p.push_str("</data>\n");
     }
 
-    let start = i.history.len().saturating_sub(HISTORY_TURNS);
+    let start = i.history.len().saturating_sub(i.most.0);
     if !i.history[start..].is_empty() {
         p.push_str("\nEARLIER\n<data origin=\"history\">\n");
         for t in &i.history[start..] {
             let who = if t.from_member { "member" } else { "monty" };
-            let _ = writeln!(p, "{who}: {}", escape(&clip(&t.text, HISTORY_CHARS)));
+            let _ = writeln!(p, "{who}: {}", escape(&clip(&t.text, i.most.1)));
         }
         p.push_str("</data>\n");
     }

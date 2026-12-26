@@ -16,7 +16,7 @@ fn gen(text: &str, choices: Vec<ChoicePoint>) -> Result<Generation, GenerateErro
 }
 
 fn input<'a>(reg: &'a Registry, st: &'a AppState, sl: &'a [ItemRef], msg: &'a str, tools: &'a [String]) -> Input<'a> {
-    Input { registry: reg, state: st, shortlist: sl, memory: &[], history: &[], routine: None, message: msg, allowed_tools: tools, seed: 7, today: 100, roll: 1 }
+    Input { registry: reg, guides: &[], state: st, shortlist: sl, memory: &[], history: &[], routine: None, message: msg, allowed_tools: tools, seed: 7, today: 100, roll: 1 }
 }
 
 fn run(out: Vec<Result<Generation, GenerateError>>, f: impl Fn(&CodeTable) -> String) -> (Outcome, Scripted) {

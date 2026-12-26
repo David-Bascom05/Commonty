@@ -6,7 +6,7 @@
 // monty.md). Text from Monty is drawn with textContent only.
 
 import { el, icon } from "../kit/dom.js";
-import { empty, member, words, guided, applyAll, chip } from "./model.js";
+import { empty, member, words, guided, applyAll, asked, chip, failed } from "./model.js";
 import { out, watch, wears } from "./corner.js";
 import { helps } from "./help.js";
 import { guides } from "../screens/docs/stub.js";
@@ -40,7 +40,7 @@ const counts = {
 const part = (className, ...children) => el("span", { className, ariaHidden: "true" }, ...children);
 const eye = () => part("m-eye", part("m-pupil"), part("m-lid"));
 
-export function mount(invoke, where = () => ({ app: "", place: "", title: "", summary: "" }), off = () => [], can = () => []) {
+export function mount(invoke, where = () => ({ app: "", place: "", title: "", summary: "" }), off = () => [], can = () => [], page = () => "", minds = null) {
   if (document.getElementById("monty")) return null;
   let st = empty();
   let open = false;
@@ -50,6 +50,9 @@ export function mount(invoke, where = () => ({ app: "", place: "", title: "", su
   const btn = el("button", { className: "m-btn", type: "button", ariaLabel: "Ask Monty", onclick: () => pressed() },
     part("m-mark"), part("m-eyes", eye(), eye()), part("m-o"), part("m-wand"), part("m-hat"), part("m-z", "z"));
   const arrow = el("button", { className: "m-arrow", type: "button", ariaLabel: "Hide Monty", onclick: (e) => tuck(!tucked, e.detail === 0) }, part("m-arrow-i"));
+  // who answers, and the way to the setting
+  let who = null;
+  const withEl = el("button", { className: "m-chip", type: "button", hidden: true, onclick: () => document.dispatchEvent(new CustomEvent("monty-models")) });
   const log = el("div", { className: "m-log", role: "log", ariaLive: "polite" });
   const input = el("input", { className: "m-in", type: "text", ariaLabel: "Message to Monty", placeholder: "Ask, or say where to go", autocomplete: "off", maxLength: 1000 });
   const chipEl = el("button", { className: "m-chip", type: "button", onclick: () => { chipEl.title = JSON.stringify(where()); } });
@@ -59,7 +62,7 @@ export function mount(invoke, where = () => ({ app: "", place: "", title: "", su
   const sendBtn = el("button", { className: "m-send", type: "submit", text: "Send" });
   const button = () => { sendBtn.textContent = st.working && !input.value.trim() ? "Stop" : "Send"; };
   const panel = el("div", { className: "m-panel", role: "dialog", ariaLabel: "Monty", hidden: true },
-    el("div", { className: "m-head" }, el("h2", { text: "Monty" }), expand, stop), chipEl, log,
+    el("div", { className: "m-head" }, el("h2", { text: "Monty" }), expand, stop), chipEl, withEl, log,
     el("form", { className: "m-form", onsubmit: (e) => { e.preventDefault(); if (st.working && !input.value.trim()) { halt(); return; } send(input.value); input.value = ""; button(); } }, input, sendBtn));
   const root = el("div", { id: "monty" }, panel, arrow, btn);
   // the listeners on the window go with him at a lock
@@ -95,6 +98,10 @@ export function mount(invoke, where = () => ({ app: "", place: "", title: "", su
       log.append(el("p", { className: "m-line m-step", text: "Monty answers with a model on this device or on a box of yours. None can answer now." }),
         el("c-button", { label: "Choose a model", variant: "secondary", size: "small", onclick: () => document.dispatchEvent(new CustomEvent("monty-models")) }));
     }
+    for (const o of st.others) log.append(el("c-button", { label: `Ask ${o.label}`, variant: "secondary", size: "small", onclick: () => instead(o) }));
+    if (st.others.length) log.append(el("c-button", { label: "Choose a model", variant: "quiet", size: "small", onclick: () => document.dispatchEvent(new CustomEvent("monty-models")) }));
+    withEl.textContent = who ? `Answers with ${who.name}` : "";
+    withEl.hidden = !who?.name;
     const w = where();
     chipEl.textContent = chip(w.app, w.title, w.selected);
     log.scrollTop = log.scrollHeight;
@@ -107,6 +114,12 @@ export function mount(invoke, where = () => ({ app: "", place: "", title: "", su
       const r = await invoke("monty", { action: { ...action, turn: mine } });
       if (mine !== turn) return;
       st = applyAll(st, r.events || []);
+      if (r.why) {
+        st = failed(st, r.why, []);
+        const others = await minds?.others(who?.value ?? "").catch(() => []) ?? [];
+        if (mine !== turn) return;
+        st = { ...st, others };
+      }
       if (st.go) { document.dispatchEvent(new CustomEvent("monty-go", { detail: st.go })); st = { ...st, go: null }; }
     } catch (e) {
       if (mine !== turn) return;
@@ -114,25 +127,52 @@ export function mount(invoke, where = () => ({ app: "", place: "", title: "", su
     }
     draw();
   }
+  // whoever is asked now, and what a company gets is said before it gets it
+  let last = "", nth = 0, preparing = false;
+  async function begin(t) {
+    const mine = ++turn;
+    preparing = true;
+    let told = [];
+    try {
+      who = (await invoke("monty", { action: { do: "who" } })).who ?? null;
+      if (who?.away) told = [...unpack((await guides())[1]).values()].map(({ id, title, description }) => ({ id, title, description }));
+    } catch { /* the message says what is wrong */ }
+    if (mine !== turn) return;
+    preparing = false;
+    if (who) st = asked(st, who);
+    draw();
+    call({ do: "send", text: t, state: where(), page: page(), guides: told, off: off(), can: can() });
+  }
+  // another one, by the person's press: his from now on
+  async function instead(o) {
+    st = { ...st, others: [], working: true };
+    draw();
+    try { await minds.use(o); } catch (e) { st = failed(st, String(e?.message ?? e), st.others); draw(); return; }
+    begin(last);
+  }
   function send(text) {
     const t = text.trim();
     if (!t) return;
     endTour();
+    last = t;
     st = member(st, t);
     draw();
-    call({ do: "send", text: t, state: where(), off: off(), can: can() });
-    const mine = turn;
+    begin(t);
+    const mine = ++nth;
     const shows = offered(tours, t, where().app);
     if (shows.length) { st = guided(st, [], shows); draw(); }
     guides().then(([, bundle]) => {
       const found = helps(unpack(bundle), t);
-      if (mine !== turn || !found.length) return;
+      if (mine !== nth || !found.length || st.guides.length || st.tour) return;
       st = guided(st, found, shows);
       draw();
     }).catch(() => { /* the guides did not open: Docs says so where they are read */ });
   }
   // the words so far stay; the answer's own end comes back to `call`
-  function halt() { invoke("monty", { action: { do: "stop" } }).catch(() => { /* it ends by itself */ }); }
+  function halt() {
+    // not asked of anyone yet
+    if (preparing) { turn++; preparing = false; st = applyAll(st, [{ t: "done" }]); draw(); return; }
+    invoke("monty", { action: { do: "stop" } }).catch(() => { /* it ends by itself */ }); }
   function press(id) { st = { ...st, buttons: [] }; call({ do: "press", id }); }
   function answer(id, choice) { st = { ...st, ask: null }; call({ do: "answer", ask_id: id, choice }); }
 
@@ -198,6 +238,7 @@ export function mount(invoke, where = () => ({ app: "", place: "", title: "", su
     try {
       const r = await invoke("monty", { action: { do: "open", off: off(), can: can() } });
       tours = runnable(r?.tours ?? [], can());
+      who = r?.who ?? null;
     } catch { return; /* the first message says it */ }
     if (!open || st.lines.length) return;
     st = guided(st, [], toursHere(tours, where().app));

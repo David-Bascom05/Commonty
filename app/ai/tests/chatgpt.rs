@@ -491,3 +491,40 @@ fn a_closed_account_ends_the_sign_ins_of_all_its_devices() {
     assert_eq!(end_all(&d), None);
     d.lock(Why::Asked);
 }
+
+/// Who answers as Monty: the last chat's until he is given one, and never another by itself
+#[test]
+fn monty_asks_whom_the_person_chose_and_nobody_in_its_place() {
+    use commonty_ai::runtime::backend::{Event, Flow, Job, Limits, Message, Role};
+    use commonty_app_ai::by::{ask_away, by, By};
+    let (_one, _tmp, d) = here();
+    assert_eq!(by(&d), By::Own { sure: false });
+    signed_in(&d);
+    // signed in is not chosen: nothing of his goes there
+    assert!(!by(&d).away());
+    asked(&d);
+    assert_eq!((by(&d).away(), by(&d).name()), (true, "ChatGPT".into()));
+    ok(&d, json!({ "do": "set", "monty": { "routes": ["device"] } }));
+    assert_eq!(by(&d), By::Device(None));
+    for not in [json!({ "provider": "chatgpt" }), json!({}), json!({ "routes": ["community"] }), json!("x")] {
+        assert!(handle(&d, &json!({ "do": "set", "monty": not })).is_err(), "{not}");
+    }
+    ok(&d, json!({ "do": "set", "monty": { "provider": "chatgpt", "model": "gpt-x" } }));
+    let By::Provider(pin, _) = by(&d) else { panic!("not chosen") };
+    let job = Job::Generate { messages: vec![Message::text(Role::User, "hi")], tools: vec![], limits: Limits::default(), slot: None, shape: None, start: false };
+    let ask = || {
+        let mut text = String::new();
+        ask_away(&d, &pin, &job, &mut |e| { if let Event::Text { text: t } = e { text += &t; } Flow::Go }).map(|_| text)
+    };
+    assert_eq!(ask().unwrap(), "Hello");
+    // used up: said, and still his choice
+    there().answer_status = 429;
+    assert_eq!(ask().unwrap_err(), "Your ChatGPT plan is used up for now");
+    ok(&d, json!({ "do": "chatgptSignOut" }));
+    assert_eq!(ask().unwrap_err(), "Sign in with ChatGPT first");
+    assert!(by(&d).away());
+    // AI off: nobody away is asked, whatever is chosen
+    ok(&d, json!({ "do": "set", "on": false }));
+    assert!(!by(&d).away());
+    d.lock(Why::Asked);
+}
