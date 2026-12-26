@@ -133,6 +133,13 @@ const inKind = (r) => ({
 const live = () => everyItem().filter((r) => !r.deletedDate);
 const inView = () => (kind === "trash" ? everyItem().filter((r) => r.deletedDate) : live().filter(inKind)).sort((a, b) => a.name.localeCompare(b.name));
 let query = "";
+// what the list shows: the section's entries, less those the search leaves out. The keys go along these too
+const found = () => {
+  const q = query.trim().toLowerCase();
+  return inView().filter((r) => !q || [r.name, r.login?.username, ...(r.login?.uris ?? []).map((u) => u.uri)].filter(Boolean).join(" ").toLowerCase().includes(q));
+};
+// the one shown when none is chosen: the first of the list, or of every entry while nothing is searched for
+const first = () => (query.trim() ? found()[0] : inView()[0] ?? live().sort((a, b) => a.name.localeCompare(b.name))[0])?.id ?? null;
 
 function sidebar(page) {
   const items = live();
@@ -162,7 +169,7 @@ function listRows(page, add) {
   if (!data) return [];
   if (kind === "links" && sends?.sends?.length) return sends.sends.map((x) => el("c-listitem", { title: x.name, meta: x.type === 1 ? "File" : "Text", selected: sendPicked === x.id, onpick: async () => { if (!(await settleEdits())) return; sendPicked = x.id; endEdit("send"); redraw(page); } }));
   const q = query.trim().toLowerCase();
-  const rows = inView().filter((r) => !q || [r.name, r.login?.username, ...(r.login?.uris ?? []).map((u) => u.uri)].filter(Boolean).join(" ").toLowerCase().includes(q));
+  const rows = found();
   // unfinished entries first, wherever a new entry may be; a search finds them by name
   const unfinished = kind === "links" || kind === "trash" ? [] : drafts.filter((d) => !q || (d.item.name || "New item").toLowerCase().includes(q));
   if (!live().length && !unfinished.length && !query && kind === "all") return [];
@@ -548,7 +555,7 @@ function redraw(page) {
   if (!page || (!page.isConnected && page.__drawn)) return;
   page.__drawn = true;
   // nothing picked and nothing being typed (a discard, a return from another app): the first entry is shown
-  if (data && !picked && !editing && !sendEditing && kind !== "links") picked = inView()[0]?.id ?? [...everyItem()].filter((r) => !r.deletedDate).sort((a, b) => a.name.localeCompare(b.name))[0]?.id ?? null;
+  if (data && !picked && !editing && !sendEditing && kind !== "links") picked = first();
   const showing = Boolean(editing || sendEditing || picked || (kind === "links" && sendPicked));
   page.replaceChildren(frame(sidebar(page), listPane(page), viewPane(page), showing, starts() && !drafts.length));
 }
@@ -558,7 +565,7 @@ async function load(page) {
   data = d;
   // Shared links are in the sidebar only where the link page exists
   sends = await ask({ do: "sends" }).catch(() => null); // Shared links are not there yet: the view shows none
-  if (!picked && !editing) picked = [...everyItem()].filter((r) => !r.deletedDate).sort((a, b) => a.name.localeCompare(b.name))[0]?.id ?? null;
+  if (!picked && !editing) picked = first();
   redraw(page);
   await readDrafts(page);
 }
@@ -633,7 +640,7 @@ async function keys(e) {
   if (!page || !data) return;
   if (e.key === "Escape" && typing) { e.target.blur?.(); return; }
   if (typing) return;
-  const rows = kind === "links" ? [] : inView();
+  const rows = kind === "links" ? [] : found();
   const at = rows.findIndex((r) => r.id === picked);
   const r = rows[at];
   if (e.key === "/") { e.preventDefault(); document.querySelector("#pw-search input")?.focus(); }
