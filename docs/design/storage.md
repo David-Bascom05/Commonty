@@ -135,7 +135,8 @@ boxes alone, holding nothing of the account beforehand. It is one piece of
 code for a scheduled run and for a person who asks.
 
 It takes the newest valid account chain any box has, opens every key
-generation with the recovery key, takes in every device's catalog, and picks
+generation with the recovery key, takes in the devices' catalogs by the app's
+rules (none of a retired device's, no version deleted for good), and picks
 files: a random sample up to a number of bytes, or everything, older versions
 included. For each bundle of those files it reads every piece, the spares too,
 rebuilds the bundle, and compares each file with its recorded hash. Recovery
@@ -145,6 +146,8 @@ commits are not needed: they exist only with home-loss protection on.
 | --- | --- |
 | The test itself harms the account | the boxes are reached through a type that can only fetch and list; nothing is written on the device |
 | A green result over a loss | every piece is read, not just enough of them; an account with no file to bring back is never good |
+| A cleanup took a file's records, and it looks like one still being sent | a current file not whole on the boxes a day after it was saved has failed |
+| A box lost a device's catalog | named while another box has it, if the device is on the account and knew the box |
 | A box gives back an older state | each box's chain and catalogs are held against the other boxes', each catalog's mark, what other devices took in, and what the asker knew before |
 | All boxes give back the same older state | found only by what the asker knew before; said as not proved |
 | A write or a repair during the test looks like a fault | a fault counts only if the account stood still; if it moved, the test begins again, once |
@@ -152,11 +155,13 @@ commits are not needed: they exist only with home-loss protection on.
 
 It ends in one of: good; weakened (every file came back, and something is
 wrong: a missing or altered piece, a silent box, an old or altered record);
-failed (a file did not come back); nothing to test. Without a readable account
-it says why: no box answered, a wrong key, a replaced key, or an altered
-record. With each result it says what it did not prove: files not read, files
-their device has not sent whole, the loss of a home, what others share with
-the account, and anything newer that every box holds back.
+failed (a file or an older version did not come back, or a current file is not
+whole on the boxes a day after it was saved); nothing to test. Without a
+readable account it says why: no box answered, a wrong key, a replaced key, or
+an altered record. With each result it says what it did not prove: files not
+read, newer files and older versions not whole on the boxes, the loss of a
+home, what others share with the account, and anything newer that every box
+holds back.
 
 A silent box is asked twice, then not waited for again. The boxes know the
 account by its first root, so after a replaced recovery key the account's name

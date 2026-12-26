@@ -4866,7 +4866,7 @@ fn a_restore_test_reads_the_boxes_and_changes_nothing_on_them() {
         out
     };
     let ask = |key: &Keys, places: &Places, account| {
-        restore(&Ask { key, account, places, known: Default::default(), amount: Amount::Everything })
+        restore(&Ask { key, account, places, known: Default::default(), amount: Amount::Everything, now: now() })
     };
     let before = on_disks();
     assert!(before.len() > 6);

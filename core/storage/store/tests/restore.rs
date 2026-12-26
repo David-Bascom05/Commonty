@@ -3,7 +3,7 @@
 use commonty_storage::boxes::{MemStore, PieceStore};
 use commonty_storage::client::Client;
 use commonty_storage::keys::Keys;
-use commonty_storage::restore::{restore, Amount, Ask, Fault, Outcome, Places, Report, Stop, Unproven};
+use commonty_storage::restore::{restore, Amount, Ask, Fault, Outcome, Places, Report, Stop, Unproven, SENDING};
 use commonty_storage::stripe::{piece_name, Stripe};
 use std::collections::BTreeMap;
 use std::sync::atomic::Ordering;
@@ -65,7 +65,7 @@ impl World {
     }
 
     fn with(&self, key: &Keys, amount: Amount, known: BTreeMap<u64, u64>) -> Result<Report, Stop> {
-        restore(&Ask { key, account: None, places: &self.places(), known, amount })
+        restore(&Ask { key, account: None, places: &self.places(), known, amount, now: self.c.clock.unwrap() })
     }
 
     fn all(&self) -> Report {
@@ -110,7 +110,7 @@ fn a_sound_account_comes_back_whole_and_untouched() {
     let r = w.all();
     assert_eq!(r.faults, vec![], "{:?}", r.lines());
     assert_eq!((r.outcome(), r.files, r.restored, r.older, r.older_restored), (Outcome::Good, 3, 3, 1, 1));
-    assert_eq!((r.not_read, r.not_sent, r.again), (0, 0, false));
+    assert_eq!((r.not_read, r.not_whole, r.again), (0, 0, false));
     assert_eq!(r.restored_bytes, 9_000_006);
     assert!(r.unproven().contains(&Unproven::HomeLoss));
     assert_eq!(w.held(), before);
@@ -170,7 +170,7 @@ fn a_wrong_key_opens_nothing() {
     let other = Keys::generate().unwrap();
     assert_eq!(w.with(&other, Amount::Everything, BTreeMap::new()), Err(Stop::WrongKey));
     // the account named, and still not its key
-    let ask = Ask { key: &other, account: Some(w.keys.owner()), places: &w.places(), known: BTreeMap::new(), amount: Amount::Everything };
+    let ask = Ask { key: &other, account: Some(w.keys.owner()), places: &w.places(), known: BTreeMap::new(), amount: Amount::Everything, now: 1_000_200 };
     assert!(matches!(restore(&ask), Err(Stop::WrongKey | Stop::KeyReplaced)));
 }
 
@@ -181,7 +181,7 @@ fn a_replaced_key_is_told_from_a_wrong_one_and_the_new_one_restores() {
     w.c.hand_over(&w.keys, &new, false).unwrap();
     w.c.sync().unwrap();
     assert_eq!(w.ask(Amount::Everything), Err(Stop::KeyReplaced));
-    let ask = Ask { key: &new, account: Some(w.keys.owner()), places: &w.places(), known: BTreeMap::new(), amount: Amount::Everything };
+    let ask = Ask { key: &new, account: Some(w.keys.owner()), places: &w.places(), known: BTreeMap::new(), amount: Amount::Everything, now: 1_000_200 };
     let r = restore(&ask).unwrap();
     assert_eq!(r.outcome(), Outcome::Good, "{:?}", r.lines());
 }
@@ -205,7 +205,7 @@ fn a_box_the_test_was_not_given_is_a_fault() {
     let (_, place, _) = w.piece(0);
     let mut places = w.places();
     places.remove(&place);
-    let r = restore(&Ask { key: &w.keys, account: None, places: &places, known: BTreeMap::new(), amount: Amount::Everything }).unwrap();
+    let r = restore(&Ask { key: &w.keys, account: None, places: &places, known: BTreeMap::new(), amount: Amount::Everything, now: 1_000_200 }).unwrap();
     assert!(r.faults.contains(&Fault::Silent { place }), "{:?}", r.faults);
 }
 
@@ -308,8 +308,8 @@ fn a_file_not_sent_yet_is_counted_apart() {
         b.put(&w.catalog(), &sealed).unwrap();
     }
     let r = w.all();
-    assert_eq!((r.files, r.restored, r.not_sent, r.not_sent_since), (4, 3, 1, 1_000_300));
-    assert!(r.unproven().contains(&Unproven::NotSent { files: 1, oldest: 1_000_300 }));
+    assert_eq!((r.files, r.restored, r.not_whole, r.not_whole_since), (4, 3, 1, 1_000_300));
+    assert!(r.unproven().contains(&Unproven::NotWhole { files: 1, oldest: 1_000_300 }));
 }
 
 #[test]
@@ -440,8 +440,115 @@ fn a_device_writing_meanwhile_is_no_fault_and_a_loss_still_is() {
         });
         let then = Arc::new(std::sync::Mutex::new(Some(then)));
         let places: Places = w.boxes.iter().enumerate().map(|(i, b)| (100 + i as u64, Arc::new(Meanwhile(b.clone(), then.clone())) as Arc<dyn PieceStore>)).collect();
-        let r = restore(&Ask { key: &w.keys, account: None, places: &places, known: BTreeMap::new(), amount: Amount::Everything }).unwrap();
+        let r = restore(&Ask { key: &w.keys, account: None, places: &places, known: BTreeMap::new(), amount: Amount::Everything, now: 1_000_200 }).unwrap();
         let expect = if told { (Outcome::Good, true, 2) } else { (Outcome::Failed, false, 2) };
         assert_eq!((r.outcome(), r.again, r.restored), expect, "{:?}", r.lines());
+    }
+}
+
+// A cleanup that took a file's records with it looks like a file not sent yet
+#[test]
+fn a_file_whose_records_are_gone_is_never_good_after_a_day() {
+    let mut w = world();
+    let mut cat = (*w.c.cat).clone();
+    let id = w.bundle().bundle;
+    cat.chunks.retain(|_, l| l.bundle != id);
+    cat.bundles.remove(&id);
+    put_catalog(&w.boxes, &w.catalog(), &w.tell(cat));
+    // just saved: said, and no fault yet
+    let r = w.all();
+    assert_eq!((r.outcome(), r.files, r.restored, r.not_whole, r.lost), (Outcome::Good, 3, 2, 1, 0));
+    assert!(r.lines().iter().any(|l| l == "not proved: 1 files or older versions not whole on the boxes"), "{:?}", r.lines());
+    // a day on; or saved by a clock a day ahead
+    for at in [1_000_100 + SENDING + 1, 1_000_100 - SENDING - 1] {
+        w.c.clock = Some(at);
+        for amount in [Amount::Everything, Amount::Sample { bytes: 1, seed: 0 }] {
+            let r = w.ask(amount).unwrap();
+            assert_eq!((r.outcome(), r.lost, r.not_whole), (Outcome::Failed, 1, 0));
+            assert_eq!(r.failed[0].0, "big.bin");
+            assert!(r.lines().iter().any(|l| l.contains("not whole on the boxes") && l.starts_with("FAULT")), "{:?}", r.lines());
+        }
+    }
+}
+
+#[test]
+fn a_box_that_lost_a_catalog_is_named_while_another_has_it() {
+    let w = world();
+    let device = w.c.cat.device;
+    for n in w.boxes[2].list("index/").unwrap() {
+        w.boxes[2].delete(&n).unwrap();
+    }
+    let r = w.all();
+    assert_eq!(r.faults, vec![Fault::LostCatalog { place: 102, device }]);
+    assert_eq!((r.outcome(), r.restored), (Outcome::Weakened, 3));
+}
+
+// a box added since the device last wrote, and a box's second disk, which
+// devices do not write to
+#[test]
+fn a_place_a_device_never_wrote_to_lacks_nothing() {
+    let w = world();
+    let (new, disk) = (Arc::new(MemStore::new(1 << 40)), Arc::new(MemStore::new(1 << 40)));
+    new.put("account", &w.boxes[0].get("account").unwrap()).unwrap();
+    let mut places = w.places();
+    places.insert(900, new);
+    places.insert(commonty_storage_core::disks::disk_place(100, 1), disk);
+    let r = restore(&Ask { key: &w.keys, account: None, places: &places, known: BTreeMap::new(), amount: Amount::Everything, now: 1_000_200 }).unwrap();
+    assert_eq!((r.outcome(), r.faults), (Outcome::Good, vec![]));
+}
+
+#[test]
+fn a_version_deleted_for_good_is_counted_nowhere() {
+    let mut w = world();
+    let old = w.c.cat.index.versions.iter().find(|v| v.path == b"secret-name/a.txt" && v.time == 1_000_000).unwrap().clone();
+    let mut cat = (*w.c.cat).clone();
+    cat.index.forget(&[old.id]);
+    // its bytes there still, and gone
+    put_catalog(&w.boxes, &w.catalog(), &w.tell(cat.clone()));
+    let r = w.all();
+    assert_eq!((r.outcome(), r.files, r.older, r.not_whole), (Outcome::Good, 3, 0, 0));
+    cat.manifests.remove(&old.content);
+    put_catalog(&w.boxes, &w.catalog(), &w.tell(cat));
+    w.c.clock = Some(1_000_100 + 2 * SENDING);
+    let r = w.all();
+    assert_eq!((r.outcome(), r.files, r.older, r.not_whole, r.lost), (Outcome::Good, 3, 0, 0, 0));
+}
+
+// The app takes in no catalog of a device taken off the account or retired by
+// hand: nor does the test, whatever state that catalog is in
+#[test]
+fn a_retired_device_s_catalog_counts_for_nothing() {
+    for revoked in [true, false] {
+        let mut w = world();
+        let mut phone = Client::create(&w.dir.path().join("phone"), "phone", w.keys.clone()).unwrap();
+        phone.clock = w.c.clock;
+        attach(&mut phone, &w.boxes);
+        phone.sync().unwrap();
+        w.c.sync().unwrap();
+        assert_eq!(w.all().outcome(), Outcome::Good);
+        let device = phone.cat.device;
+        // saved there, and never taken in by the laptop
+        phone.put("phones-own", b"last").unwrap();
+        phone.flush().unwrap();
+        let name = format!("index/{device:016x}");
+        let last = commonty_storage::crypto::seal(&phone.ring().current().1.index, name.as_bytes(), &phone.cat.encode(true)).unwrap();
+        let before = w.boxes[1].get(&name).unwrap();
+        w.boxes[1].put(&name, &last).unwrap();
+        assert_eq!(w.all().files, 4);
+        // revoking takes in what is there: this one comes after
+        w.boxes[1].put(&name, &before).unwrap();
+        if revoked {
+            w.c.revoke("phone").unwrap();
+        } else {
+            w.c.retire("phone").unwrap();
+        }
+        w.c.sync().unwrap();
+        // newer on one box, unreadable on another, on the others older or gone
+        w.boxes[1].put(&name, &last).unwrap();
+        w.boxes[2].put(&name, b"no catalog").unwrap();
+        let _ = w.boxes[3].delete(&name);
+        let r = w.all();
+        assert_eq!((r.outcome(), r.files), (Outcome::Good, 3), "revoked: {revoked}, {:?}", r.lines());
+        assert!(!r.devices.contains_key(&device));
     }
 }

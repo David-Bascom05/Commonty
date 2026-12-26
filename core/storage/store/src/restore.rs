@@ -17,12 +17,17 @@ use crate::client::{change_key_of, follows_device_hand_over, manifest_id};
 use crate::keys::{Key, Keys, Ring};
 use crate::stripe::piece_name;
 use crate::{crypto, erasure, recovery, shared, Error, Version};
+use commonty_storage_core::disks::disk_of;
+use commonty_storage_core::index::contains_id;
 use commonty_storage_core::order::Hash;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 pub type Places = BTreeMap<u64, Arc<dyn PieceStore>>;
+
+/// How long a file just saved may take to be whole on the boxes
+pub const SENDING: u64 = 24 * 60 * 60;
 
 pub struct Ask<'a> {
     pub key: &'a Keys,
@@ -36,6 +41,8 @@ pub struct Ask<'a> {
     /// box is found by this alone
     pub known: BTreeMap<u64, u64>,
     pub amount: Amount,
+    /// the time, in seconds since 1970
+    pub now: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -88,6 +95,8 @@ pub enum Fault {
     AlteredCatalog { place: u64, device: u64 },
     /// every box's is older than what the device is known to have written
     OldCatalogEverywhere { device: u64 },
+    /// a box without a device's catalog, which another box has
+    LostCatalog { place: u64, device: u64 },
     /// a device of the account with no catalog on any box
     NoCatalog { device: u64 },
 }
@@ -97,8 +106,9 @@ pub enum Fault {
 pub enum Unproven {
     /// files not read this time
     NotRead { files: u64 },
-    /// saved on a device and not sent whole yet: only that device has them
-    NotSent { files: u64, oldest: u64 },
+    /// files saved less than a day ago, or older versions, not whole on the
+    /// boxes. Whether a device still has them is not known here
+    NotWhole { files: u64, oldest: u64 },
     /// that the files outlive the loss of a home
     HomeLoss,
     /// what others share with the account: it is theirs, and not looked at
@@ -138,13 +148,16 @@ pub struct Report {
     /// older versions kept, and those that came back (Amount::Everything)
     pub older: u64,
     pub older_restored: u64,
-    /// files and older versions read that did not come back as recorded
+    /// files and older versions that did not come back as recorded
     pub failed: Vec<Private>,
+    /// of those, files saved more than a day ago and not whole on the boxes
+    pub lost: u64,
     pub faults: Vec<Fault>,
     pub not_read: u64,
-    pub not_sent: u64,
+    /// other files and older versions not whole on the boxes
+    pub not_whole: u64,
     /// when the oldest of those was saved
-    pub not_sent_since: u64,
+    pub not_whole_since: u64,
     /// how far each device had come: the next test's `known`
     pub devices: BTreeMap<u64, u64>,
     pub places: Vec<u64>,
@@ -173,8 +186,8 @@ impl Report {
         if self.not_read > 0 {
             out.push(Unproven::NotRead { files: self.not_read });
         }
-        if self.not_sent > 0 {
-            out.push(Unproven::NotSent { files: self.not_sent, oldest: self.not_sent_since });
+        if self.not_whole > 0 {
+            out.push(Unproven::NotWhole { files: self.not_whole, oldest: self.not_whole_since });
         }
         out.extend([Unproven::HomeLoss, Unproven::SharedByOthers, Unproven::HiddenByAll]);
         out
@@ -206,6 +219,9 @@ impl Report {
         if !self.failed.is_empty() {
             out.push(format!("FAULT did not come back as recorded: {}", self.failed.len()));
         }
+        if self.lost > 0 {
+            out.push(format!("FAULT not whole on the boxes, a day and more after they were saved: {}", self.lost));
+        }
         out.extend(self.faults.iter().map(|f| {
             "FAULT ".to_string()
                 + &match *f {
@@ -218,6 +234,7 @@ impl Report {
                     Fault::OldCatalog { place, device } => format!("{}: an old catalog of {}", self.number(place), self.device(device)),
                     Fault::AlteredCatalog { place, device } => format!("{}: an altered catalog of {}", self.number(place), self.device(device)),
                     Fault::OldCatalogEverywhere { device } => format!("every box: an old catalog of {}", self.device(device)),
+                    Fault::LostCatalog { place, device } => format!("{}: no catalog of {}, which another disk has", self.number(place), self.device(device)),
                     Fault::NoCatalog { device } => format!("no box has a catalog of {}", self.device(device)),
                 }
         }));
@@ -225,7 +242,7 @@ impl Report {
             "not proved: ".to_string()
                 + &match u {
                     Unproven::NotRead { files } => format!("{files} files not read this time"),
-                    Unproven::NotSent { files, .. } => format!("{files} files not sent whole by their device yet"),
+                    Unproven::NotWhole { files, .. } => format!("{files} files or older versions not whole on the boxes"),
                     Unproven::HomeLoss => "that the files outlive the loss of a home".into(),
                     Unproven::SharedByOthers => "what others share with this account".into(),
                     Unproven::HiddenByAll => "that every box did not hold back something newer".into(),
@@ -327,6 +344,28 @@ pub fn restore(ask: &Ask) -> Result<Report, Stop> {
     Ok(report)
 }
 
+// A box's disk besides its first, where the app writes no account and no
+// catalog
+fn more_disk(places: &Places, place: u64) -> bool {
+    places.keys().any(|base| disk_of(*base, place).is_some_and(|d| d != 0))
+}
+
+// The devices whose catalogs the app takes in no more: those the account's
+// chain once listed and does no longer, and those retired by hand, as the
+// catalogs that do count say
+fn retired(account: &Account, newest: &BTreeMap<u64, Catalog>) -> BTreeSet<u64> {
+    let on: BTreeSet<u64> = account.devices().iter().map(|m| m.id).collect();
+    let mut out: BTreeSet<u64> = account.links.iter().flat_map(|l| &l.devices).map(|m| m.id).filter(|d| !on.contains(d)).collect();
+    // the account's own first: one taken off long ago retires nobody
+    let (own, others): (Vec<_>, Vec<_>) = newest.iter().partition(|(d, _)| on.contains(d));
+    for (device, c) in own.into_iter().chain(others) {
+        if !out.contains(device) {
+            out.extend(&c.retired);
+        }
+    }
+    out
+}
+
 fn gather(ask: &Ask, from: &Source) -> Result<State, Stop> {
     let mut faults = BTreeSet::new();
     let mut print = blake3::Hasher::new();
@@ -353,7 +392,9 @@ fn gather(ask: &Ask, from: &Source) -> Result<State, Stop> {
             }
             Got::Absent => {
                 answered += 1;
-                faults.insert(Fault::OldAccount { place });
+                if !more_disk(from.places, place) {
+                    faults.insert(Fault::OldAccount { place });
+                }
             }
             Got::Silence => {}
         }
@@ -388,11 +429,15 @@ fn gather(ask: &Ask, from: &Source) -> Result<State, Stop> {
     let mut found: BTreeMap<u64, BTreeMap<u64, (u64, u64)>> = BTreeMap::new();
     let mut newest: BTreeMap<u64, Catalog> = BTreeMap::new();
     let mut every_answered = true;
+    let mut listed = Vec::new();
+    // of catalogs, by device: a retired one's count for nothing
+    let mut wrong: BTreeSet<(u64, Fault)> = BTreeSet::new();
     for &place in from.places.keys() {
         let Some(names) = from.list(place, "index/") else {
             every_answered = false;
             continue;
         };
+        listed.push(place);
         let mut devices: BTreeMap<u64, Vec<&str>> = BTreeMap::new();
         for name in names.iter().filter_map(|n| n.strip_prefix("index/")) {
             let (device, mark) = name.split_once('.').map_or((name, None), |(d, m)| (d, Some(m)));
@@ -405,7 +450,7 @@ fn gather(ask: &Ask, from: &Source) -> Result<State, Stop> {
                 Got::Bytes(b) => b,
                 // its mark is there without it
                 Got::Absent => {
-                    faults.insert(Fault::AlteredCatalog { place, device });
+                    wrong.insert((device, Fault::AlteredCatalog { place, device }));
                     continue;
                 }
                 Got::Silence => {
@@ -415,12 +460,12 @@ fn gather(ask: &Ask, from: &Source) -> Result<State, Stop> {
             };
             let plain = ring.gens.values().rev().find_map(|k| crypto::open(&k.index, name.as_bytes(), &sealed).ok());
             let Some((cat, plain)) = plain.and_then(|p| Some((Catalog::decode(&p).ok()?, p))).filter(|(c, _)| c.device == device) else {
-                faults.insert(Fault::AlteredCatalog { place, device });
+                wrong.insert((device, Fault::AlteredCatalog { place, device }));
                 continue;
             };
             // a catalog in an older form has a mark this version cannot make
             if !marks.is_empty() && cat.encode(true) == plain && !marks.contains(&change_key_of(&cat).as_str()) {
-                faults.insert(Fault::OldCatalog { place, device });
+                wrong.insert((device, Fault::OldCatalog { place, device }));
             }
             let at = (cat.seq, cat.snapshot);
             found.entry(device).or_default().insert(place, at);
@@ -429,6 +474,17 @@ fn gather(ask: &Ask, from: &Source) -> Result<State, Stop> {
             }
         }
     }
+    let retired = retired(&account, &newest);
+    newest.retain(|d, _| !retired.contains(d));
+    // on every box its device knew when it wrote it
+    for (device, c) in newest.iter().filter(|(d, _)| account.devices().iter().any(|m| m.id == **d)) {
+        for place in listed.iter().copied().filter(|p| c.boxes.iter().any(|b| b.place == *p) && !found[device].contains_key(p)) {
+            if !wrong.contains(&(*device, Fault::AlteredCatalog { place, device: *device })) {
+                faults.insert(Fault::LostCatalog { place, device: *device });
+            }
+        }
+    }
+    faults.extend(wrong.into_iter().filter(|(d, _)| !retired.contains(d)).map(|(_, f)| f));
     let mut cat = Catalog::default();
     let mut devices = BTreeMap::new();
     for (device, c) in &newest {
@@ -453,14 +509,14 @@ fn gather(ask: &Ask, from: &Source) -> Result<State, Stop> {
         }
     }
     if every_answered {
-        for m in account.devices().iter().filter(|m| !newest.contains_key(&m.id)) {
+        for m in account.devices().iter().filter(|m| !newest.contains_key(&m.id) && !retired.contains(&m.id)) {
             faults.insert(Fault::NoCatalog { device: m.id });
         }
     }
     Ok(State { ring, cat, devices, faults, print: *print.finalize().as_bytes() })
 }
 
-// The bundles a version is in; none while its device has not sent it whole
+// The bundles a version is in; none when it is not whole on the boxes
 fn bundles_of(cat: &Catalog, v: &Version) -> Option<BTreeSet<Hash>> {
     cat.manifests
         .get(&v.content)?
@@ -477,7 +533,9 @@ fn compare(ask: &Ask, from: &Source, state: &State) -> Report {
     let mut report = Report::default();
     let current: BTreeSet<_> = cat.index.listing(&BTreeSet::new()).iter().map(|(v, _)| v.id).collect();
     let mut sent: Vec<(&Version, BTreeSet<Hash>)> = Vec::new();
-    for v in cat.index.versions.iter().filter(|v| !v.deleted && !v.path.ends_with(b"/")) {
+    // a version deleted for good is no file any more
+    let there = |v: &&Version| !v.deleted && !v.path.ends_with(b"/") && !contains_id(&cat.index.forgotten, &v.id);
+    for v in cat.index.versions.iter().filter(there) {
         let now = current.contains(&v.id);
         if now {
             report.files += 1;
@@ -486,9 +544,15 @@ fn compare(ask: &Ask, from: &Source, state: &State) -> Report {
         }
         match bundles_of(cat, v) {
             Some(b) => sent.push((v, b)),
+            // its device may have it, or a cleanup took too much: the boxes
+            // cannot bring it back either way. A time ahead is a wrong clock's
+            None if now && v.time.abs_diff(ask.now) > SENDING => {
+                report.lost += 1;
+                report.failed.push(Private(String::from_utf8_lossy(&v.path).into_owned()));
+            }
             None => {
-                report.not_sent += 1;
-                report.not_sent_since = if report.not_sent == 1 { v.time } else { report.not_sent_since.min(v.time) };
+                report.not_whole += 1;
+                report.not_whole_since = if report.not_whole == 1 { v.time } else { report.not_whole_since.min(v.time) };
             }
         }
     }
