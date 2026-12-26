@@ -1443,7 +1443,7 @@ fn far_seeks(win: &tauri::WebviewWindow, n: u32) {
 /// and presses the keys and the mouse). Ends the walk: 0
 /// when they were made, 3 when the page stopped answering.
 fn jumps(win: &tauri::WebviewWindow, n: u32) {
-    let _ = win.eval(include_str!("walk_jumps.js").replace("HAND", if std::env::var_os("WALK_JUMPS_HAND").is_some() { "true" } else { "false" }).replace("JUMPS", &n.to_string()));
+    let _ = win.eval(include_str!("walk_jumps.js").replace("HAND", if std::env::var_os("WALK_JUMPS_HAND").is_some() { "true" } else { "false" }).replace("EDGE", if std::env::var_os("WALK_JUMPS_EDGE").is_some() { "true" } else { "false" }).replace("JUMPS", &n.to_string()));
     let start = std::time::Instant::now();
     loop {
         std::thread::sleep(Duration::from_secs(2));

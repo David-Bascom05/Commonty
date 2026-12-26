@@ -1331,6 +1331,7 @@ function convertedStream(video, source, v, from, cannot, burnIn = null, whole = 
       if (stopped || g !== gen) return;
       // a piece of a stream that has since begun again elsewhere is never appended
       await idle();
+      while (!stopped && g === gen && left(mine)) await new Promise((ok) => setTimeout(ok, 10));
       if (stopped || g !== gen) return;
       try { if (times && sb.timestampOffset !== times.offset) sb.timestampOffset = times.offset; sb.appendBuffer(piece); } catch (e) { trace("append threw", mine, k, e); refused(e); return; }
       await idle();
@@ -1342,8 +1343,15 @@ function convertedStream(video, source, v, from, cannot, burnIn = null, whole = 
     }
   };
   const here = (t) => { for (let i = 0; i < (sb?.buffered.length ?? 0); i++) if (sb.buffered.start(i) <= t + NEAR && t < sb.buffered.end(i)) return true; return false; };
+  // Whether the player has gone on from stream `mine` to a place not held: the
+  // stream then adds nothing more until the place is held or another is asked
+  // for. The window takes the next piece for the one the jump waits for, and a
+  // piece that goes on from the one before has no key picture for its decoder:
+  // AV1's stopped at it for good, others draw grey or green
+  let seen = from;
+  const left = (mine) => (mine !== asked || video.currentTime !== seen) && video.seeking && !here(video.currentTime);
   const seeking = () => {
-    const t = video.currentTime;
+    const t = seen = video.currentTime;
     // a stream sends from where it began on: a seek just before that start
     // is not its own, and begins one there
     const why = !sb ? "no buffer" : here(t) ? "here" : starting !== null && t >= starting - 0.01 && t - starting < 1 ? "starting" : "";

@@ -265,11 +265,13 @@ def one(app, case, a, root, logs):
                GST_PLUGIN_FEATURE_RANK="fakeaudiosink:MAX", WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS="1",
                WALK_MOVIE=str(film), WALK_JUMPS=str(a.jumps), WALK_SECTIONS="movies", WALK_SKIP=SKIP)
     # what the window's player decodes with, and what comes out of it
-    env.update(GST_DEBUG="GST_ELEMENT_FACTORY:4,glupload:5,glcolorconvert:5,videoconvertscale:4" + os.environ.get("JUMPS_GST", ""), GST_DEBUG_NO_COLOR="1", GST_DEBUG_FILE=str(d / "gst-%p.log"))
+    env.update(GST_DEBUG="GST_ELEMENT_FACTORY:4,glupload:5,glcolorconvert:5,videoconvertscale:4,webkitmediaplayer:2" + os.environ.get("JUMPS_GST", ""), GST_DEBUG_NO_COLOR="1", GST_DEBUG_FILE=str(d / "gst-%p.log"))
     if way == "converted":
         env["WALK_MOVIE_CONVERT"] = "1"
     if a.hand:
         env["WALK_JUMPS_HAND"] = "1"
+    if a.edge:
+        env["WALK_JUMPS_EDGE"] = "1"
     if a.gpu:
         # (the hidden display has no chip of its own to offer)
         node = sorted(pathlib.Path("/dev/dri").glob("renderD*"))
@@ -368,6 +370,10 @@ def one(app, case, a, root, logs):
     lines = [f"{'BAD' if bad else 'ok '} {case}: {jumps} jumps, {len(bad)} bad, {count} pictures read; the new picture after {middle} in the middle, the one before stood at most {max(stands, default=0):.0f} ms after landing{f'; encoded anew after its decoder stopped, {again} time' if again else ''}"]
     if again > 1:
         bad.append(({}, f"its decoder stopped {again} times"))
+    refused = sum(g.read_text(errors="replace").count("Failed to decode frame") for g in logs.glob(f"{case}-gst-*.log"))
+    if refused:
+        bad.append(({}, f"its decoder refused {refused} pictures"))
+        lines[0] = lines[0].replace("ok ", "BAD", 1)
     if a.black:
         lines.append(f"      black for a moment in {len(blacks)} of {jumps} jumps" + (f", {sorted(blacks)[len(blacks) // 2]:.0f} ms in the middle, {max(blacks):.0f} at the longest" if blacks else ""))
     if took:
@@ -391,6 +397,7 @@ def main():
     ap.add_argument("--gpu", action="store_true")
     ap.add_argument("--hand", action="store_true")
     ap.add_argument("--green", action="store_true")
+    ap.add_argument("--edge", action="store_true", help="each jump goes a second past what is loaded, while the film loads")
     ap.add_argument("--black", type=int, default=0, metavar="MS", help="black for up to this long after a jump is told, and not bad")
     ap.add_argument("--keep")
     ap.add_argument("--limit", type=int, default=1200)

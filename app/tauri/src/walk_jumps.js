@@ -4,6 +4,8 @@
 // what was on the screen meanwhile is read from outside by jumps.py, which
 // knows which picture belongs to which time. With HAND, the keys and the
 // mouse are the display's own, pressed from outside: the page only says where.
+// With EDGE, each jump goes a second past what is loaded while the film still
+// loads, so the piece it waits for comes from the stream being left.
 (async () => {
   const st = window.__jumps = { done: false };
   let v = __mv.v();
@@ -48,7 +50,15 @@
     look();
     const every = setInterval(look, 40);
     const kind = HAND ? i % 10 : at > len - 30 ? 5 : i % 8;
-    if (HAND) await byHand(i, at, len);
+    if (EDGE) {
+      // far off, so it loads anew; then on past its end, just after a whole key picture's piece
+      drag(6 + (i * 37) % (len - 50));
+      const end = () => (v.buffered.length ? v.buffered.end(v.buffered.length - 1) : 0);
+      for (let k = 0; k < 400 && v.seeking; k++) await pause(5);
+      for (let k = 0, was = end(); k < 400; k++) { const now = end(); if (now !== was && Math.round(now) % 2 === 0) break; was = now; await pause(2); }
+      drag(Math.round(end()) + 1);
+    }
+    else if (HAND) await byHand(i, at, len);
     else if (kind === 0) key("ArrowRight");
     else if (kind === 1) key("ArrowLeft");
     else if (kind === 2) drag(at + (len - at - 15) * (0.3 + (i * 0.37) % 0.6));

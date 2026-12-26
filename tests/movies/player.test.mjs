@@ -15,7 +15,7 @@ assert.ok(from > 0 && code.includes("const seeking = ()"), "convertedStream is w
 const soon = () => new Promise((ok) => setTimeout(ok, 0));
 
 // a film of 180 s: a stream begun at t sends one-second pieces from t on
-function world(t, { duringClear, ended = () => false } = {}) {
+function world(t, { duringClear, ended = () => false, slow = () => false } = {}) {
   const log = [];
   class Buffer extends EventTarget {
     updating = false; timestampOffset = 0; spans = [];
@@ -23,7 +23,7 @@ function world(t, { duringClear, ended = () => false } = {}) {
     work(change) { this.updating = true; setTimeout(() => { change(); this.updating = false; this.dispatchEvent(new Event("updateend")); video.look(); }, 0); }
     abort() { this.n = 0; }
     // a stream's first piece says how it is made and holds no pictures
-    appendBuffer() { const at = this.timestampOffset + this.n++ - 1; this.work(() => { if (at < this.timestampOffset) return; const last = this.spans.at(-1); if (last && last[1] === at) last[1] = at + 1; else this.spans.push([at, at + 1]); }); }
+    appendBuffer() { if (video.seeking && !this.spans.some(([s, e]) => s <= video.currentTime + 0.1 && video.currentTime < e)) log.push(`awaited ${this.timestampOffset}`); const at = this.timestampOffset + this.n++ - 1; this.work(() => { if (at < this.timestampOffset) return; const last = this.spans.at(-1); if (last && last[1] === at) last[1] = at + 1; else this.spans.push([at, at + 1]); }); }
     // the old pieces still count as here while they are being cleared
     remove() { this.n = 0; const act = duringClear; duringClear = null; act?.(); this.work(() => { this.spans = []; }); }
     n = 0;
@@ -36,7 +36,7 @@ function world(t, { duringClear, ended = () => false } = {}) {
     look() { const b = source.sb; if (video.seeking && b?.spans.some(([s, e]) => s <= at && at < e)) { video.seeking = false; video.dispatchEvent(new Event("seeked")); } } });
   Object.defineProperty(video, "currentTime", { get: () => at, set: (t) => { at = t; video.seeking = true; setTimeout(() => { video.dispatchEvent(new Event("seeking")); video.look(); }, 0); } });
   let sessions = 0;
-  const ask = async (what) => { log.push(what.do === "convert" ? `convert ${what.from}` : what.do); await soon(); return { session: ++sessions, mime: "video/mp4", offset: what.from }; };
+  const ask = async (what) => { log.push(what.do === "convert" ? `convert ${what.from}` : what.do); await soon(); if (what.do === "convert") while (slow(what.from)) await soon(); return { session: ++sessions, mime: "video/mp4", offset: what.from }; };
   const names = ["window", "ask", "trace", "ranges", "cannot", "copying", "edgeAt", "endsBy", "hasLeading", "joined", "NEAR", "ready", "timesOf", "tracksOf", "base", "fetch", "MediaSource"];
   const make = new Function(...names, `${code}; return convertedStream;`);
   const stream = make({ __movies: {} }, ask, () => {}, () => "", (why) => log.push(`cannot ${why}`), () => true, () => false, endsBy, () => false, () => null, NEAR, (piece) => piece, (piece, tracks, offset) => ({ later: 0, offset }), () => null, "/",
@@ -67,6 +67,24 @@ test("a seek back while the buffer is cleared for another lands", async (t) => {
   for (let i = 0; i < 200 && !w.source.sb.spans.some(([, e]) => e > 6); i++) await soon();
   w.video.currentTime = 160;
   assert.ok(await landed(w, 5), w.log.join(", "));
+});
+
+// The window takes the next piece for the one a jump waits for; one that goes
+// on from the piece before has no key picture, and its decoder stopped or drew
+// grey (AV1, one jump in 600, 2026-12-26)
+test("a stream the player jumped away from adds nothing while the jump waits for its own", async (t) => {
+  let wait = true;
+  t.after(() => { wait = false; });
+  const w = world(t, { slow: (from) => from > 0 && wait });
+  await landed(w, 0);
+  for (let i = 0; i < 200 && !w.source.sb.spans.some(([, e]) => e > 6); i++) await soon();
+  const to = w.source.sb.spans.at(-1)[1] + 3, before = w.log.length;
+  w.video.currentTime = to;
+  for (let i = 0; i < 60; i++) await soon();
+  assert.ok(!w.log.slice(before).includes("awaited 0"), w.log.join(", "));
+  wait = false;
+  assert.ok(await landed(w, to), w.log.join(", "));
+  assert.ok(w.log.includes(`awaited ${to}`), w.log.join(", "));
 });
 
 // asked for and its first piece here (never sooner than 1.5 s after the last)
