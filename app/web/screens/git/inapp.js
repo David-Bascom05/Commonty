@@ -4,6 +4,8 @@
 
 import { invoke, status, go, toast, fail } from "../../app.js";
 import { render, to, up, appData, redrawn } from "./git.js";
+import { trail } from "./trail.js";
+import { mayLeave } from "./rules.js";
 import { currentSpace } from "../../space.js";
 import { preview, changed } from "../../shared/preview/preview.js";
 
@@ -15,7 +17,7 @@ function redraw() {
   if (!shown?.isConnected) return;
   const typing = document.activeElement;
   if (typing && shown.contains(typing) && /^(INPUT|TEXTAREA|SELECT)$/.test(typing.tagName)) return;
-  if (shown.querySelector(".pop:not([hidden]), form:not([hidden]) input:focus")) return;
+  if (shown.querySelector(".pop:not([hidden]), form:not([hidden]) input:focus, .rule-edit")) return;
   const view = shown.parentElement;
   const top = view?.scrollTop ?? 0;
   const next = redrawn(() => render(at, host));
@@ -24,6 +26,8 @@ function redraw() {
   if (view) view.scrollTop = top;
 }
 const own = appData((action) => invoke("git", { action }), me, redraw);
+// this device's keys for programs (Keys, a repository's deploy keys)
+own.keys = (action) => invoke("git_keys", { action });
 // the page's kept answers dropped, as after a restart (the UI walk's cold start)
 window.addEventListener("commonty-git-forget", () => own.forget());
 // a push through this app (git at a terminal, or the app itself): its pages read again
@@ -37,6 +41,10 @@ const host = {
   me,
   get data() { return own; },
   go: (href) => go("git", { to: href }),
+  // the same page at its canonical address, with no new step back
+  redirect: (href) => { walked.replacing(); go("git", { to: href }); },
+  canBack: () => walked.length > 0,
+  back: () => { git.back(); },
   toast,
   fail,
   preview,
@@ -44,6 +52,7 @@ const host = {
 };
 
 let at = "/";
+const walked = trail();
 
 export const git = {
   frame: "app",
@@ -51,13 +60,17 @@ export const git = {
   placeholder: "Search code and repositories",
   sub: (p) => (p.to ?? "/") !== "/",
   render(p) {
-    at = p.to ?? "/";
+    const next = p.to ?? "/";
+    const place = walked.arrive(at, next, shown);
+    at = next;
     shown = render(at, host);
+    if (place) walked.restore(place, () => shown);
     return shown;
   },
   onSearch(q) { go("git", { to: to.search(q), query: q }); },
   back() {
-    const parent = up(at);
+    if (shown && mayLeave(shown, () => git.back())) return true;
+    const parent = walked.back() ?? up(at);
     if (!parent) return false;
     go("git", { to: parent });
     return true;

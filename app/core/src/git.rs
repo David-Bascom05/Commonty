@@ -72,6 +72,11 @@ pub enum Git {
         #[serde(rename = "ref", default)]
         at: Option<String>,
     },
+    About {
+        repo: String,
+        #[serde(rename = "ref", default)]
+        at: Option<String>,
+    },
     Search {
         q: String,
         #[serde(default)]
@@ -107,6 +112,20 @@ pub enum Git {
     DeleteBranch { repo: String, name: String },
     /// CI runs, releases and caches (docs/design/ci.md)
     Runs { repo: String },
+    /// the workflows that can be started by hand, and starting one
+    Workflows {
+        repo: String,
+        #[serde(rename = "ref", default)]
+        at: Option<String>,
+    },
+    RunWorkflow {
+        repo: String,
+        workflow: String,
+        #[serde(rename = "ref", default)]
+        at: Option<String>,
+        #[serde(default)]
+        inputs: std::collections::BTreeMap<String, String>,
+    },
     RunDelete { repo: String, run: String },
     RunSave { repo: String, run: String, name: String },
     RunSummary { repo: String, run: String },
@@ -120,8 +139,30 @@ pub enum Git {
         branches: Vec<String>,
         #[serde(default)]
         workflows: Vec<String>,
+        /// an environment's secret: its rules are the environment's
+        #[serde(default)]
+        environment: Option<String>,
     },
-    SecretDelete { repo: String, name: String },
+    SecretDelete {
+        repo: String,
+        name: String,
+        #[serde(default)]
+        environment: Option<String>,
+    },
+    // the repository's environments (git.md, Environments), and the queued
+    // runs waiting for the owner to approve them
+    Environments { repo: String },
+    EnvironmentSet {
+        repo: String,
+        name: String,
+        #[serde(default)]
+        branches: Vec<String>,
+        #[serde(default)]
+        approve: bool,
+    },
+    EnvironmentDelete { repo: String, name: String },
+    EnvironmentWaiting { repo: String },
+    EnvironmentApprove { repo: String, run: String, environment: String },
     OnFailure {
         repo: String,
         #[serde(default)]
@@ -281,6 +322,10 @@ pub enum Git {
         #[serde(default)]
         checks: Vec<String>,
     },
+    /// the branch and tag rules
+    Rulesets { repo: String },
+    RulesetSave { repo: String, set: serde_json::Value },
+    RulesetDelete { repo: String, name: String },
     /// what the member hears of (git.md, Notifications)
     Notifications {
         #[serde(default)]
@@ -462,7 +507,7 @@ impl Git {
             Git::Repo { repo: r } | Git::Branches { repo: r } | Git::Tags { repo: r } | Git::Delete { repo: r } | Git::Visibility { repo: r, .. } => repo(r),
             Git::Tree { repo: r, at: a, path: p } | Git::Last { repo: r, at: a, path: p } => repo(r).and(at(a)).and(path(p)),
             Git::Blob { repo: r, at: a, path: p } | Git::Bytes { repo: r, at: a, path: p, .. } => repo(r).and(at(a)).and(path(&Some(p.clone()))).and(if p.is_empty() { Err("which file?".into()) } else { Ok(()) }),
-            Git::Readme { repo: r, at: a } | Git::Paths { repo: r, at: a } => repo(r).and(at(a)),
+            Git::Readme { repo: r, at: a } | Git::Paths { repo: r, at: a } | Git::About { repo: r, at: a } => repo(r).and(at(a)),
             Git::Commits { repo: r, at: a, path: p, after, .. } => repo(r).and(at(a)).and(path(p)).and(match after.as_deref() {
                 Some(x) if !id_ok(x) => Err("not a commit id".into()),
                 _ => Ok(()),
@@ -508,16 +553,34 @@ impl Git {
             Git::PackageSave { repo: r, kind, name, version, file } => repo(r).and(package(kind, name, version)).and(
                 if !file.is_empty() && file.len() <= 255 && !file.contains(['/', '\\']) && file != "." && file != ".." && !file.chars().any(char::is_control) { Ok(()) } else { Err("not a package file's name".into()) },
             ),
+            Git::Workflows { repo: r, at: a } => repo(r).and(at(a)),
+            Git::RunWorkflow { repo: r, workflow, at: a, inputs } => repo(r).and(at(a)).and(
+                if workflow.is_empty() || workflow.len() > 255 || workflow.chars().any(char::is_control) || inputs.len() > 25 || inputs.iter().any(|(k, v)| k.len() > 100 || v.len() > 65_535) {
+                    Err("a workflow's name, and at most 25 inputs of at most 64 KiB".into())
+                } else {
+                    Ok(())
+                },
+            ),
             Git::RunDelete { repo: r, run } | Git::RunSummary { repo: r, run } => repo(r).and(run_ok(run)),
             Git::Secrets { repo: r } => repo(r),
-            Git::SecretDelete { repo: r, name } => repo(r).and(secret_name(name)),
-            Git::SecretSet { repo: r, name, value, branches, workflows } => repo(r).and(secret_name(name)).and(
+            Git::SecretDelete { repo: r, name, environment } => repo(r).and(secret_name(name)).and(environment.as_deref().map_or(Ok(()), environment_name)),
+            Git::SecretSet { repo: r, name, value, branches, workflows, environment } => repo(r).and(secret_name(name)).and(environment.as_deref().map_or(Ok(()), environment_name)).and(
                 if value.is_empty() || value.len() > 48 << 10 || branches.len() > 32 || workflows.len() > 32 || branches.iter().chain(workflows).any(|p| p.is_empty() || p.len() > 1024 || p.chars().any(char::is_control)) {
                     Err("a secret is a name, a value of at most 48 KiB, and at most 32 branches and workflows".into())
                 } else {
                     Ok(())
                 },
             ),
+            Git::Environments { repo: r } | Git::EnvironmentWaiting { repo: r } => repo(r),
+            Git::EnvironmentDelete { repo: r, name } => repo(r).and(environment_name(name)),
+            Git::EnvironmentSet { repo: r, name, branches, .. } => repo(r).and(environment_name(name)).and(
+                if branches.len() > 32 || branches.iter().any(|p| p.is_empty() || p.len() > 1024 || p.chars().any(char::is_control)) {
+                    Err("at most 32 branches".into())
+                } else {
+                    Ok(())
+                },
+            ),
+            Git::EnvironmentApprove { repo: r, run, environment } => repo(r).and(run_ok(run)).and(environment_name(environment)),
             Git::OnFailure { repo: r, choice } => repo(r).and(match choice.as_deref() {
                 None | Some("finish" | "stop" | "default") => Ok(()),
                 _ => Err("finish, stop or default".into()),
@@ -565,6 +628,9 @@ impl Git {
             Git::QueueSetting { repo: r, depth, checks } => repo(r)
                 .and(if depth.is_none_or(|d| (1..=16).contains(&d)) { Ok(()) } else { Err("the queue tests 1 to 16 at once".into()) })
                 .and(if checks.len() <= 50 && checks.iter().all(|c| !c.is_empty() && c.len() <= 200 && !c.chars().any(char::is_control)) { Ok(()) } else { Err("not check names".into()) }),
+            Git::Rulesets { repo: r } => repo(r),
+            Git::RulesetSave { repo: r, set } => repo(r).and(if set.to_string().len() <= 64 * 1024 { Ok(()) } else { Err("too long".into()) }),
+            Git::RulesetDelete { repo: r, name } => repo(r).and(if !name.is_empty() && name.len() <= 100 && !name.chars().any(char::is_control) { Ok(()) } else { Err("not a rule set's name".into()) }),
             Git::Notifications { most } => if most.is_none_or(|m| (1..=500).contains(&m)) { Ok(()) } else { Err("at most 500".into()) },
             Git::NotificationsRead { .. } => Ok(()),
             Git::Watch { owner, repo: r, level } => owner_opt(owner).and(repo(r)).and(match level.as_deref() {
@@ -616,6 +682,14 @@ fn number_ok(n: u64) -> Result<(), String> {
 }
 
 // a CI secret's name, as the command line takes it
+fn environment_name(s: &str) -> Result<(), String> {
+    if (1..=64).contains(&s.len()) && !s.starts_with('.') && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b)) {
+        Ok(())
+    } else {
+        Err("not an environment's name".into())
+    }
+}
+
 fn secret_name(s: &str) -> Result<(), String> {
     if (1..=100).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
         Ok(())
@@ -646,6 +720,9 @@ mod tests {
         assert!(!ok(r#"{"do":"secretSet","repo":"a","name":"A","value":"v","branches":["a\nb"]}"#));
         assert!(!ok(&format!(r#"{{"do":"secretSet","repo":"a","name":"A","value":"{}"}}"#, "v".repeat((48 << 10) + 1))));
         assert!(ok(r#"{"do":"secretDelete","repo":"a","name":"A"}"#));
+        assert!(ok(r#"{"do":"environmentSet","repo":"a","name":"release","approve":true}"#));
+        assert!(!ok(r#"{"do":"environmentSet","repo":"a","name":"../x"}"#));
+        assert!(!ok(r#"{"do":"secretSet","repo":"a","name":"A","value":"v","environment":"a/b"}"#));
         assert!(ok(r#"{"do":"onFailure","repo":"a"}"#));
         assert!(!ok(r#"{"do":"onFailure","repo":"a","choice":"maybe"}"#));
         assert!(ok(r#"{"do":"runSummary","repo":"a","run":"1f"}"#));

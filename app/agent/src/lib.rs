@@ -10,6 +10,7 @@ pub mod frame;
 pub mod gate;
 pub mod install;
 pub mod ipc;
+pub mod keyed;
 pub mod peer;
 pub mod proto;
 pub mod server;
