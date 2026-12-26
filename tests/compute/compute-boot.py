@@ -175,6 +175,23 @@ with subtest("a second computer gets its own user"):
     assert sorted(c["uid"] for c in status["computers"]) == [62500, 62501], status
     refused(dict(do="start", id=two))  # the box has no room for both
 
+with subtest("a save, everything the box has of the computer lost, and a new one from the save"):
+    internet.succeed(ssh("echo saved > /home/dana/saved && sudo sh -c 'echo system > /etc/saved-marker' && sync"))
+    machine_id = internet.succeed(ssh("cat /etc/machine-id"))
+    box.succeed("save-tool out craft.alice /var/tmp/save", timeout=600)
+    internet.succeed(ssh("echo later > /home/dana/saved && sync"))
+    order(dict(do="delete", id=ID))
+    order(dict(do="purge", id=ID))
+    box.fail(f"test -e /var/lib/commonty-compute/computers/{ID} -o -e /var/lib/commonty-compute/keys/{ID}")
+    order(dict(do="create", settings=settings(homeBytes=2 * GIB, rootBytes=10 * GIB), user="dana", ssh_keys=[key]))
+    box.succeed("save-tool back craft.alice /var/tmp/save", timeout=600)
+    order(dict(do="start", id=ID))
+    booted()
+    internet.succeed(ssh("test \"$(cat /home/dana/saved)\" = saved && test \"$(cat /home/dana/keep)\" = kept"))
+    internet.succeed(ssh("test \"$(cat /etc/saved-marker)\" = system"))
+    assert internet.succeed(ssh("cat /etc/machine-id")) == machine_id
+    box.succeed("rm -r /var/tmp/save")
+
 with subtest("delete goes to Trash, and back"):
     order(dict(do="delete", id=ID))
     box.fail(f"systemctl is-active commonty-computer-{ID}.service")
