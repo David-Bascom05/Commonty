@@ -1,6 +1,7 @@
 //! The app's Mail (docs/design/email.md): the inbox opened on this device,
 //! member mail sealed here, drafts, addresses and aliases
 mod arrived;
+mod asked;
 mod drafts;
 // the admin's command runs on Linux and Mac only
 #[cfg(all(test, unix))]

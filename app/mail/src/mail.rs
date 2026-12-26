@@ -27,6 +27,7 @@ use commonty_app_core::message::{self, Attached};
 use commonty_app_core::spam;
 use crate::arrived::{self, One};
 use crate::lists::{self, filter_of, BEHIND};
+use crate::asked::Asked;
 use crate::texts::{self, Search};
 use crate::words;
 use commonty_accounts_worker::service::State;
@@ -170,7 +171,8 @@ fn listed(d: &Device, f: &MailFilter) -> Result<(MailList, bool), String> {
     let all = index.all();
     let words = words::here(d);
     let (mut missing, mut deleted, mut found) = (Vec::new(), Vec::new(), std::collections::BTreeMap::new());
-    let mut search = f.text.as_deref().filter(|t| !t.is_empty()).map(|t| Search::of(d, &t.to_lowercase())).unwrap_or_default();
+    let asked = f.text.as_deref().filter(|t| !t.is_empty()).map(Asked::of);
+    let mut search = asked.as_ref().map(|a| Search::of(d, a)).unwrap_or_default();
     let mut read = std::collections::BTreeMap::new();
     let list = d.with_client(|c| {
         let filter = Filter {
@@ -186,7 +188,7 @@ fn listed(d: &Device, f: &MailFilter) -> Result<(MailList, bool), String> {
         };
         // a search shows each message it finds
         let threads = (!f.spam && f.text.as_deref().is_none_or(str::is_empty)).then(|| lists::Threads::new(&all));
-        let page = lists::page(c, &all, threads.as_ref(), &filter, f.text.as_deref(), &mut search, f.after.as_deref(), f.limit);
+        let page = lists::page(c, &all, threads.as_ref(), &filter, asked.as_ref(), &mut search, f.after.as_deref(), f.limit);
         read = page.texts;
         if let Some(words) = &words {
             let not_known = page.entries.iter().take(LOOKED).filter(|e| !words.words.contains_key(&e.id));

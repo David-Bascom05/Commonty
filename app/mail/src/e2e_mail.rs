@@ -530,6 +530,12 @@ fn outside_mail_member_mail_spam_search_and_aliases() {
     let found = |text: &str| list(ann, MailFilter { text: Some(text.into()), ..MailFilter::default() })["entries"].clone();
     assert_eq!(found("welcome ann")[0]["id"], json!(id), "a search finds what was archived");
     assert_eq!(found("thursday at noon")[0]["sent"], true, "and what was sent");
+    // words in any order, some in the text and some in what the list knows;
+    // a phrase as it stands; the signs other mail programs have
+    for (text, there) in [("casino ann welcome", true), ("welcome gardening", false), ("\"welcome ann\"", true), ("\"ann welcome\"", false), ("welcome label:orders", true), ("welcome label:bills", false), ("is:unread welcome from:nobody", false)] {
+        assert_eq!(found(text).as_array().unwrap().iter().any(|e| e["id"] == json!(id)), there, "{text}");
+    }
+    assert!(found("noon thursday to:bob").as_array().unwrap().iter().all(|e| e["sent"] == true) && found("noon bob")[0]["sent"] == true, "sent mail by whom it went to");
     all(None, Some(false)).unwrap();
     assert_eq!((count(MailFilter::default()), count(MailFilter { archived: true, ..MailFilter::default() })), (1, 0));
     assert!(ann.mail(&Mail::MarkAll { ids: vec!["0".repeat(32)], read: Some(true), spam: None, archived: None }).is_err());
