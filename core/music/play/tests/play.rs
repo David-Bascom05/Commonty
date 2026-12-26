@@ -404,13 +404,18 @@ fn what_is_held_in_memory_is_bounded() {
     let rb = lib.add("b", wav(R, 2, &tone(R, 2, 30 * 44_100, 440.0, 0.3)));
     let (p, clock) = player(R, 2);
     p.set_queue(LockedQueue::build(&lib, &[ra, rb]).unwrap(), 0).unwrap();
+    // enough of the first song is there when its sound is taken, so the next is opened ahead too: the most
+    // the player ever holds. Left to chance this was so only on a machine whose decoder ran first
+    eventually("half of what is decoded ahead", || p.status().buffered_ms >= AHEAD_MS / 2);
     clock.take(441);
     p.pause();
-    let cap = 2 * AHEAD_MS + 2 * 4096 * 1000 / u64::from(R) + 100;
-    eventually("the decoder fills its buffer", || p.status().buffered_ms >= AHEAD_MS - 100);
+    eventually("both songs are decoded as far as they go", || {
+        let s = p.status();
+        s.buffered_ms >= 2 * (AHEAD_MS - 150) && s.next_ready_ms.is_some_and(|n| n >= AHEAD_MS - 150)
+    });
     std::thread::sleep(std::time::Duration::from_millis(100));
     let b = p.status().buffered_ms;
-    assert!(b <= cap, "{b} ms decoded ahead, cap {cap}");
+    assert!(b <= 2 * AHEAD_MS, "{b} ms decoded ahead, no more than {} may be", 2 * AHEAD_MS);
 }
 
 /// A file whose reads wait until the test lets them go: a decoder stuck in

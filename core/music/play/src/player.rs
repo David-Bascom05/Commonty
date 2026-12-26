@@ -19,9 +19,9 @@ use std::time::Instant;
 
 /// Output frames per message from a decoding thread.
 const CHUNK: usize = 4096;
-/// How far a decoding thread runs ahead of the play head. With the next
-/// track's own buffer this bounds what the player holds: about 2 × 3 s of
-/// device-rate samples, whatever the file says.
+/// How far a decoding thread runs ahead of the play head, at most. With the
+/// next track's own buffer this bounds what the player holds ready: 2 × 3 s
+/// of device-rate samples, whatever the file says.
 pub const AHEAD_MS: u64 = 3000;
 /// Previous restarts the track when past this.
 pub const RESTART_MS: u64 = 3000;
@@ -183,7 +183,9 @@ struct Stream {
 
 impl Stream {
     fn spawn(index: usize, item: Arc<Item>, version: Version, start_ms: u64, out: OutFormat, factor: f32) -> Stream {
-        let cap = (AHEAD_MS as usize * out.rate as usize / 1000).div_ceil(CHUNK).max(1);
+        // beside what waits in the channel, one chunk is being played and one is held by the decoder until
+        // there is room: they are of the three seconds too
+        let cap = (AHEAD_MS as usize * out.rate as usize / 1000 / CHUNK).saturating_sub(2).max(1);
         let (tx, rx) = sync_channel(cap);
         let stop = Arc::new(AtomicBool::new(false));
         let finishing = Arc::new(AtomicBool::new(false));
