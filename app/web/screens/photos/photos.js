@@ -1104,13 +1104,21 @@ export const photoShared = {
         decoded(tileUrl(e.id)).then((img) => { if (img) b.prepend(img.isConnected ? img.cloneNode() : img); });
         return b;
       }));
-      // the newest at once, each month before them as it is read
-      show(o.first?.entries ?? []);
-      for (const s of o.summary.slice(1, 6)) {
-        const entries = await month("timeline", s.month);
-        if (!pickGrid.isConnected) return;
+      // the newest at once; a month before them as the last of these comes near
+      // (thousands made together held the page for a second)
+      const before = o.summary.slice(1, 6);
+      const near = new IntersectionObserver((seen) => { if (seen.some((x) => x.isIntersecting)) { near.disconnect(); older(); } }, { rootMargin: "1200px 0px" });
+      const older = async () => {
+        const next = before.shift();
+        if (!next) return;
+        const entries = await month("timeline", next.month);
+        if (pickGrid.isConnected) more(entries);
+      };
+      const more = (entries) => {
         show(entries);
-      }
+        if (pickGrid.lastChild) near.observe(pickGrid.lastChild); else older();
+      };
+      more(o.first?.entries ?? []);
     }
 
     function draw() {
