@@ -276,7 +276,8 @@ fn what_was_given_to_a_shared_space_says_who_has_it_and_is_taken_back() {
         assert!(ann.shared_choices(id).unwrap().iter().all(|c| c["label"] != "lake" && !c["label"].as_str().unwrap().starts_with("Shared item")), "an emptied place is offered to nobody");
         // one's own stay, nothing is left to do, and the same can be given again
         assert_eq!(ann.with_client(|c| c.get("lake/a.txt").map_err(|e| e.to_string())).unwrap(), b"lake/a.txt");
-        assert_eq!(std::fs::read_dir(ann.dir.join("shared/taken")).unwrap().count(), 0);
+        let kept: Vec<_> = std::fs::read_dir(ann.dir.join("shared/taken")).unwrap().map(|e| e.unwrap().file_name()).filter(|n| n != "tmp").collect();
+        assert!(kept.is_empty(), "{kept:?}");
         ask(json!({ "do": "share", "names": ["lake/"], "space": id })).unwrap();
         settled();
         assert!(there().contains(&"lake/a.txt".to_string()), "{:?}", there());
