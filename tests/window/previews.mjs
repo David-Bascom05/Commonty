@@ -9,6 +9,10 @@ import { join } from "node:path";
 import { browser, page, pixels, serve } from "./corner.mjs";
 import { png, rich, svgOf, wrapped } from "../web/preview/pictures.mjs";
 import * as kicad from "../web/preview/kicad.mjs";
+import * as boards from "../web/preview/boards.mjs";
+import * as avif from "../web/preview/avif.mjs";
+import * as robots from "../web/preview/robots.mjs";
+import { written } from "../web/preview/cshp.mjs";
 import { ball, binary, block, parts, plate, text } from "../web/preview/shapes.mjs";
 
 const [web, chromium, pictures] = process.argv.slice(2);
@@ -35,6 +39,9 @@ arm = part("parts/arm.fg", at: pose(rz: tilt))
 lid = part("../../outside.fg")
 <img src=x onerror="window.ran = 1">
 `;
+const stand = (more = 0, post = [128, 128, 128], left = "Left post") => written({
+  parts: [{ name: "Plate", colour: [51, 102, 204], soup: block([0, 0, 0], [60, 40, 4]).flat(2), colours: [[210, 40, 30]], each: block([0, 0, 0], [60, 40, 4]).map((t) => (t.every(([, , z]) => z === 4) ? 1 : 0)) }, { name: "Post", colour: post, soup: block([0, 0, 0], [10, 6, 20 + more]).flat(2) }],
+  placed: [["Plate", 0, 0, 0], [left, 5, 5, 4], ["Right post", 40, 25, 4]].map(([name, ...at], i) => ({ part: i ? 1 : 0, m: [1, 0, 0, 0, 1, 0, 0, 0, 1, ...at], path: ["Stand", name] })) });
 const made = {
   "clamp.fg": Buffer.from(part), "long.fg": Buffer.from(part.repeat(400)),
   "board.png": board(110), "board2.png": board(170, true),
@@ -45,7 +52,7 @@ const made = {
   "rich.svg": rich, "long.svg": svgOf(`<g transform="translate(1 1)">${many.slice(1).map((i) => `<rect x="${(i % 100) * 2}" y="${Math.floor(i / 100) * 2}" width="1.5" height="1.5" fill="hsl(${i % 360}, 60%, 45%)"/>`).join("").repeat(3)}</g>`),
   "bomb.svg": svgOf(`<g id="a0"><path d="M0 0h1"/></g>${many.slice(1, 40).map((i) => `<g id="a${i}"><use href="#a${i - 1}"/><use href="#a${i - 1}"/></g>`).join("")}<use href="#a39"/>`),
   "bomb.png": wrapped(60000, 60000, Buffer.alloc(0)), "cut.png": board(110).subarray(0, 60),
-  "photo.avif": Buffer.from("not looked at"),
+  "photo.avif": Buffer.from("not looked at"), "clear.avif": avif.clear(),
   "stock.csv": list(many, (i) => line(i)),
   // two part numbers whose quick numbers are equal (tests/web/pictures.test.mjs)
   "alike.csv": Buffer.from("id,part\n1,x\n2,3BU97C06\n3,y"),
@@ -53,19 +60,30 @@ const made = {
   "stock2.csv": list(many.filter((i) => i !== 40 && i !== 41).flatMap((i) => (i === 900 ? [900, 9001] : [i])), (i) => line(i, i % 1000 === 7 ? 2 : 1)),
   "wide.csv": list(many.slice(0, 300), (i) => Array.from({ length: 400 }, (_, c) => (i ? String(i * c) : `Column ${c + 1}`))),
   "empty.csv": Buffer.from("\n"),
+  "noted.csv": Buffer.from("# rings, for bores\n# units: mm\nsize,d1\n8,8.4\n"), "noted2.csv": Buffer.from("# rings, for bores\n# units: inch\nsize,d1\n8,8.4\n"),
+  "empty.gbr": Buffer.from("%FSLAX46Y46*%\n%MOMM*%\nM02*\n"),
   "plate.stl": binary(plate(60, 40, 6, [20, 20], 9)),
   "plate2.stl": binary([...plate(60, 40, 6, [24, 20], 9), ...block([48, 5, 6], [56, 13, 14])]),
   "words.stl": text([["block", block([0, 0, 0], [20, 10, 5])], ["ball", ball([30, 5, 5], 5, 16)]]),
   "parts.3mf": parts(),
   "large.stl": binary(ball([0, 0, 0], 50, 300)),
   "lamp.kicad_sch": kicad.sheet(), "lamp2.kicad_sch": kicad.sheet(kicad.placed(40, 60, 130, 0, "U9")),
+  "urdf/arm.urdf": robots.robot(), "urdf/arm2.urdf": robots.robot({ elbow: "0 0 0.26" }), "gone.urdf": Buffer.from('<robot><link name="a"><visual><geometry><mesh filename="nowhere.stl"/></geometry></visual></link></robot>'),
+  "arm_parts/meshes/arm.stl": robots.arm(), "meshes/hand.dae": robots.hand(),
+  "copper.gbr": boards.copper(), "copper2.gbr": boards.copper("G04 none*"), "holes.drl": boards.holes(), "plate.dxf": boards.plate(), "plate2.dxf": boards.plate(boards.pairs(0, "CIRCLE", 8, "OUTLINE", 10, 28, 20, 30, 40, 8)), "cut.dxf": boards.plate().subarray(0, 40),
   "lamp.kicad_pcb": kicad.board(), "lamp2.kicad_pcb": kicad.board("", kicad.part(20, 20, 0) + kicad.part(40, 18, 90, "R2")),
   "lamp.kicad_mod": kicad.footprint(), "lamp.kicad_sym": kicad.library(...Array.from({ length: 30 }, (_, i) => kicad.CHIP(`CHIP${10 + i}`))),
   "cut.kicad_sch": kicad.sheet().subarray(0, 900),
+  // as commonty-shapes gives it (core/shapes): a plate with a red top, and a post placed twice
+  "post.fg": Buffer.from("# a post\nh = 40\n"), "post2.fg": Buffer.from("# a post\nh = 52\n"), "post.fg 3D": stand(), "post2.fg 3D": stand(12),
+  "broken.fg": Buffer.from("a = 1\nb = c\n"), "sheet.fg": Buffer.from("# an A3\ndrawing\n"),
+  "stand.step": stand(), "stand2.step": stand(12), "stand3.step": stand(0, [30, 150, 60], "Left leg"),
+  "block.stl": binary(block([0, 0, 0], [100, 60, 10])), "block2.stl": binary(block([0, 0, 0], [100.004, 60, 10])),
   "cut.stl": binary(plate(60, 40, 6, [20, 20], 9)).subarray(0, 5000),
 };
 // (app.js asks the app for its status, and there is none behind this page)
 const SCRIPT = `window.wrong = [];
+console.error = (...a) => wrong.push(a.join(" "));
 addEventListener("error", (e) => wrong.push(e.message));
 addEventListener("unhandledrejection", (e) => { if (!e.reason?.stack?.includes("/app.js")) wrong.push(String(e.reason)); });
 window.show = async (name, other) => {
@@ -73,7 +91,9 @@ window.show = async (name, other) => {
   const { el } = await import("/kit/dom.js");
   const bytes = (n) => async () => window.made[n];
   const plain = () => el("pre", { text: "the text of " + name });
-  window.p = other ? changed({ id: name + other, name, old: bytes(name), now: bytes(other), text: true, plain }) : preview({ id: name, name, size: 1, text: !name.endsWith(".avif"), link: (at) => "#blob/" + at, bytes: bytes(name), plain });
+  const beside = async (at) => { if (!window.made[at]) throw new Error("no such file"); return window.made[at]; };
+  const shapes = (n) => async () => { (window.asked ??= []).push(n); await window.gate; if (n.endsWith(".fg")) { if (window.made[n + " 3D"]) return window.made[n + " 3D"]; throw new Error("Line 2: no c here"); } if (window.made[n]) return window.made[n]; throw new Error("This model needs more memory than a preview may use."); };
+  window.p = other ? changed({ id: name + other, name, old: bytes(name), now: bytes(other), shapes: { old: shapes(name), now: shapes(other) }, text: true, plain, beside }) : preview({ id: name, name, size: 1, text: !name.endsWith(".avif"), link: (at) => "#blob/" + at, bytes: bytes(name), shapes: /^(clamp|long)/.test(name) ? null : shapes(name), plain, beside });
   document.body.replaceChildren(window.p);
 };`;
 const failed = [];
@@ -161,9 +181,13 @@ for (const [width, height, coarse] of [[1100, 800, false], [390, 844, true]]) {
     await p.show(name);
     hold(await p.run("p.innerText") === `${why}\nthe text of ${name}`, `${name} says why and shows its text ${at}: ${JSON.stringify(await p.run("p.innerText"))}`);
   }
-  // none that can be checked first: no picture, and the file itself to keep
+  // an AVIF, written anew, with what is clear in it clear
+  await p.show("clear.avif");
+  const clear = await p.keep(`clear-${width}`), field = (24 * 16) / (width * height); // each of its four fields
+  hold(await p.run("p.dataset.state") === "done" && share(clear, RED) > field * 0.8 && share(clear, (r, g, bl) => bl > 170 && r < 80) > field * 1.6 && share(clear, (r, g, bl) => g > 140 && r < 80 && bl < 110) === 0, `an AVIF is drawn ${at}: ${await p.run("p.innerText")}`);
+  // none that can be drawn, nor read as text: the file itself to keep
   await p.show("photo.avif");
-  hold(await p.run("p.innerText.replace(/\\s+/g, ' ').trim()") === "This kind of picture can't be shown here. Download", `an AVIF is not shown ${at}: ${JSON.stringify(await p.run("p.innerText"))}`);
+  hold(await p.run("p.innerText.replace(/\\s+/g, ' ').trim()") === "This isn't a kind of picture that can be shown here. Download", `what is no AVIF is not shown ${at}: ${JSON.stringify(await p.run("p.innerText"))}`);
   await p.keep(`avif-${width}`);
   await p.run(`window.saved = null, window.realUrl = URL.createObjectURL, URL.createObjectURL = (b) => { URL.createObjectURL = realUrl; window.blob = b; return URL.createObjectURL(b); }, HTMLAnchorElement.prototype.click = function () { delete HTMLAnchorElement.prototype.click; blob.text().then((t) => { saved = this.download + ": " + t; }); }, (p.querySelector("c-button button") ?? p.querySelector("c-button")).click()`);
   await p.until("saved", "the file is handed over to be saved");
@@ -247,9 +271,117 @@ for (const [width, height, coarse] of [[1100, 800, false], [390, 844, true]]) {
     const o = await p.keep(`${kind}-over-${width}`);
     hold(share(o, GREEN) > 0.0003 && (kind === "sch" || share(o, RED) > 0.0003), `what came and went of a ${kind} ${at}`);
   }
+  // a layer as it goes to be made, its holes, and a drawing with its layers
+  await p.show("copper.gbr");
+  hold(await p.run("p.querySelector('.size').textContent") === "58 × 28 mm", `a Gerber layer's size ${at}: ${await p.run("p.querySelector('.size').textContent")}`);
+  hold(share(await p.keep(`gerber-${width}`), copper) > 0.02, `copper is drawn ${at}`);
+  await p.show("copper2.gbr", "copper.gbr");
+  await tab("Overlay");
+  await p.rest();
+  hold(share(await p.keep(`gerber-over-${width}`), GREEN) > 0.0003, `a pad that came ${at}`);
+  await p.show("holes.drl");
+  hold(await p.run("[...p.querySelectorAll('.pv-list button')].map((b) => b.textContent).join('; ')") === "0.6 mm, 2; 1 mm, 1; 3.2 mm, 2", `holes by their tools ${at}`);
+  await p.keep(`holes-${width}`);
+  await p.show("plate.dxf");
+  hold(await p.run("[...p.querySelectorAll('.pv-list button')].filter((b) => b.ariaPressed === 'false').map((b) => b.textContent).join()") === "HIDDEN", `a layer that is off in the file is off ${at}`);
+  const yellow = (r, g, bl) => r > 150 && g > 150 && bl < 90;
+  const noted = share(await p.keep(`dxf-${width}`), yellow);
+  hold(noted > 0.0003, `what is written on a drawing ${at}`);
+  if (coarse) await p.run("p.querySelector('c-iconbutton:last-child button').click()");
+  await p.run("[...p.querySelectorAll('.pv-list button')].find((x) => x.textContent === 'NOTES').click()");
+  await p.until("p.view.still", "the notes gone");
+  hold(share(await p.keep(`dxf-without-${width}`), yellow) < noted / 5, `a drawing's layer is hidden ${at}`);
+  await p.show("plate.dxf", "plate2.dxf");
+  await tab("Overlay");
+  await p.rest();
+  hold(share(await p.keep(`dxf-over-${width}`), GREEN) > 0.0003, `a circle that came ${at}`);
+  await p.show("cut.dxf");
+  hold(await p.run("p.dataset.state === 'plain' && p.innerText.endsWith('the text of cut.dxf')"), `a damaged drawing gives way ${at}`);
   await p.show("cut.kicad_sch");
   hold(await p.run("p.dataset.state === 'plain' && p.innerText.endsWith('the text of cut.kicad_sch')"), `a damaged one gives way ${at}`);
   hold(await p.run("document.documentElement.scrollWidth <= innerWidth"), `no drawing is wider than the window ${at}`);
+  // notes before a table are none of its rows, and tell when they change
+  await p.show("noted.csv");
+  hold(await p.run("p.querySelector('.pv-notes').innerText") === "# rings, for bores\n# units: mm" && await p.run("p.querySelector('.size').textContent") === "1 row, 2 columns" && await p.run("p.querySelector('.top .c').textContent") === "size", `a table's notes ${at}: ${await p.run("p.innerText")}`);
+  await p.show("noted.csv", "noted2.csv");
+  hold(await p.run("p.querySelector('.size').textContent") === "The same cells, notes changed" && await p.run("p.querySelector('.pv-notes .new').textContent") === "# units: inch", `changed notes ${at}: ${await p.run("p.innerText")}`);
+  await p.keep(`notes-${width}`);
+  await p.show("empty.gbr");
+  hold(await p.run("p.innerText") === "There is nothing drawn in this file.\nthe text of empty.gbr", `an empty layer says so ${at}: ${await p.run("p.innerText")}`);
+  // a robot, of meshes beside it
+  await p.show("urdf/arm.urdf");
+  hold(await p.run("[...p.querySelectorAll('.pv-list .pv-eye')].map((b) => b.textContent).join()") === "foot,upper,lower,hand", `a robot's links ${at}`);
+  hold(await p.run("p.querySelector('.size').textContent") === "330 × 200 × 290 mm", `a robot's size ${at}: ${await p.run("p.querySelector('.size').textContent")}`);
+  hold(share(await p.keep(`robot-${width}`), (r, g, bl) => r > 120 && g > 40 && g < 160 && bl < 90) > 0.008, `a robot in its colours ${at}`);
+  await p.show("urdf/arm.urdf", "urdf/arm2.urdf");
+  await p.rest();
+  await p.keep(`robot-change-${width}`);
+  await p.show("gone.urdf");
+  hold(await p.run("p.dataset.state === 'plain' && p.innerText.includes(\"aren't in this repository\") && p.innerText.endsWith('the text of gone.urdf')"), `a robot without its meshes gives way ${at}`);
+  // an assembly: its parts, shown and hidden
+  await p.show("stand.step");
+  if (coarse) { hold(await p.run("p.querySelector('.pv-list').hidden"), `the parts are closed at first ${at}`); await p.run("[...p.querySelectorAll('c-iconbutton')].at(-1).click()"); }
+  const whole_ = await p.keep(`stand-${width}`), named = () => p.run("[...p.querySelectorAll('.pv-eye')].map((r) => r.textContent + ' ' + r.ariaPressed).join()"), press = async (n) => { await p.run(`[...p.querySelectorAll('.pv-eye')].find((r) => r.textContent === ${JSON.stringify(n)}).click()`); await p.until("p.view.still", n); await p.rest(); };
+  hold(await named() === "Stand true,Plate true,Left post true,Right post true" && await p.run("p.querySelector('.size').textContent") === "60 × 40 × 24 mm", `an assembly and its parts ${at}: ${await named()}`);
+  hold(share(whole_, RED) > 0.03 && share(whole_, BLUE) > 0.002, `a face has its own colour ${at}`);
+  await press("Plate");
+  hold(await named() === "Stand mixed,Plate false,Left post true,Right post true", `one is hidden ${at}: ${await named()}`);
+  await p.until("p.view.still", "without it");
+  const some = await p.keep(`stand-hidden-${width}`);
+  hold(share(some, RED) < 0.001 && share(some, GREY) > 0.005, `and not drawn, the others are ${at}: ${share(some, RED)}`);
+  await press("Stand"); // all again
+  hold(share(await p.keep(`stand-again-${width}`), RED) > 0.03, `all of it is back ${at}`);
+  await press("Stand"); // none
+  hold(await named() === "Stand false,Plate false,Left post false,Right post false" && share(await p.keep(`stand-none-${width}`), RED) < 0.001, `nothing is a picture too ${at}`);
+  hold(await p.run("document.documentElement.scrollWidth <= innerWidth"), `nor is an assembly wider than the window ${at}`);
+  await p.show("stand.step", "stand2.step");
+  await tab("Overlay");
+  await p.rest();
+  hold(share(await p.keep(`stand-over-${width}`), GREEN) > 0.004, `what came to an assembly ${at}`);
+  // what is said of a change is what was looked at, and no more
+  const said = async (...names) => { await p.show(...names); await p.until("p.querySelector('.pv-keys > span:last-child').textContent", "what is said"); return p.run("[...p.querySelectorAll('.pv-keys:not([hidden]) > span:not([hidden])')].map((s) => s.textContent).join()"); };
+  const words = [await said("stand.step", "stand3.step"), await said("block.stl", "block2.stl"), await said("block.stl", "block.stl"), await said("stand.step", "stand.step")];
+  hold(words.join("; ") === "Colours changed, names changed, no difference above 0.006 mm; No difference above 0.01 mm; The same file; Nothing drawn has changed", `what is said of a change ${at}: ${words.join("; ")}`);
+  await p.show("stand.step", "stand3.step");
+  await tab("Overlay");
+  await p.rest();
+  const painted = await p.keep(`stand-painted-${width}`);
+  hold(share(painted, GREEN) > 0.002 && share(painted, RED) < 0.001, `the parts of another colour have it, the rest none ${at}: ${share(painted, GREEN)} ${share(painted, RED)}`);
+  hold(await p.run("document.documentElement.scrollWidth <= innerWidth"), `nor are its words wider than the window ${at}`);
+  const cut = await p.run("(() => { const w = p.getBoundingClientRect(); return [...p.querySelectorAll('.pv-head *')].filter((e) => e.checkVisibility()).filter((e) => { const r = e.getBoundingClientRect(); return r.right > w.right + 1 || r.left < w.left - 1; }).map((e) => e.localName).join(); })()");
+  hold(cut === "", `its words and tools are all in sight ${at}: ${cut}`);
+  await p.run("wrong.length = 0");
+  await p.show("none.step");
+  hold(await p.run("wrong.join()") === "", `a file with no shapes is no fault of the page ${at}: ${await p.run("wrong.join()")}`);
+  hold(await p.run("p.innerText") === "This model needs more memory than a preview may use.\nthe text of none.step", `one with no shapes says why, and its text is there ${at}: ${JSON.stringify(await p.run("p.innerText"))}`);
+  // a ForgeCAD document: its solid, with its code there from the start
+  await p.run("window.gate = new Promise((r) => { window.drawnNow = r; }), 0");
+  await p.run('window.show("post.fg")');
+  await p.until("p.querySelector('.pv-ways button')", "its ways, while it is drawn");
+  await tab("Code");
+  await p.until("p.querySelectorAll('.line').length === 2", "its code, while it is drawn");
+  await p.keep(`forge-code-${width}`);
+  hold(await p.run("p.innerText.includes('a post') && [...p.querySelectorAll('.pv-head')].filter((e) => e.checkVisibility()).length === 1"), `its code is there meanwhile, under one bar ${at}`);
+  await p.run("drawnNow()");
+  await p.until("p.dataset.state === 'done'", "it is drawn");
+  hold(await p.run("p.querySelector('.line').checkVisibility()"), `who reads the code goes on reading ${at}`);
+  await tab("3D");
+  await p.rest();
+  hold(share(await p.keep(`forge-${width}`), RED) > 0.03, `then its solid is drawn ${at}`);
+  hold(await p.run("!p.querySelector('.line')?.checkVisibility()"), `and the code put away ${at}`);
+  await p.show("post.fg", "post2.fg");
+  hold(share(await p.keep(`forge-beside-${width}`), RED) > 0.02, `both solids of a change ${at}`);
+  await tab("Code");
+  hold(await p.run("p.innerText.includes('the text of post.fg')"), `and the change of its code ${at}`);
+  await p.show("broken.fg");
+  await p.until("p.querySelectorAll('.line').length === 2", "the code of one that isn't built");
+  hold(await p.run("p.querySelector('.pv-said').innerText") === "Line 2: no c here", `one that isn't built says why, over its code ${at}`);
+  await p.keep(`forge-broken-${width}`);
+  await p.show("broken.fg", "post.fg");
+  hold(await p.run("p.innerText") === "Before the change: Line 2: no c here\nthe text of broken.fg", `which of the two isn't built ${at}: ${JSON.stringify(await p.run("p.innerText"))}`);
+  await p.run("asked.length = 0, window.show('sheet.fg')");
+  await p.until("p.querySelectorAll('.line').length === 2", "a drawing's code");
+  hold(await p.run("asked.length === 0 && p.querySelector('.size').textContent === 'Drawing'"), `a drawing has no solid to ask for ${at}`);
   // lost, and back
   await p.show("large.stl");
   await p.run("window.lost = p.view.lose(), lost.loseContext()");
@@ -271,7 +403,7 @@ for (const [width, height, coarse] of [[1100, 800, false], [390, 844, true]]) {
     HTMLCanvasElement.prototype.getContext = ((real) => function (kind, ...a) { const c = real.call(this, kind, ...a); if (c && kind.startsWith("webgl")) pictures.add(c); return c; })(HTMLCanvasElement.prototype.getContext);`);
   const held = () => p.run("JSON.stringify([readers.size, [...pictures].filter((c) => !c.isContextLost()).length, addresses.size, bitmaps.filter((x) => x.width).length, p.childNodes.length, p.of ?? null, p.view ?? null, p.leave ?? null].map((v) => (v === null ? 0 : typeof v === 'number' ? v : 1)))");
   const NONE = "[0,0,0,0,0,0,0,0]", lock = "window.dispatchEvent(new CustomEvent('commonty-locked'))";
-  for (const names of [["parts.3mf"], ["plate.stl", "plate2.stl"], ["board.png", "board2.png"], ["flower.svg"], ["stock.csv"], ["stock.csv", "stock2.csv"], ["clamp.fg"], ["lamp.kicad_sch"], ["lamp.kicad_pcb", "lamp2.kicad_pcb"]]) {
+  for (const names of [["parts.3mf"], ["plate.stl", "plate2.stl"], ["board.png", "board2.png"], ["flower.svg"], ["stock.csv"], ["stock.csv", "stock2.csv"], ["clamp.fg"], ["lamp.kicad_sch"], ["lamp.kicad_pcb", "lamp2.kicad_pcb"], ["stand.step"]]) {
     await p.show(...names);
     hold(await held() !== NONE, `${names} is held while it is shown`);
     await p.run(lock);
@@ -339,6 +471,15 @@ for (const [width, height, coarse] of [[1100, 800, false], [390, 844, true]]) {
   await p.close();
 }
 {
+  // an assembly's reader too
+  const p = await open({ width: 1000, height: 700 }, `window.readers = new Set(); { const real = Worker; window.Worker = class extends real { constructor(...a) { super(...a); readers.add(this); } terminate() { readers.delete(this); super.terminate(); } }; }`);
+  await p.show("stand.step");
+  hold(await p.run("readers.size") === 1, "an assembly's reader stays for its parts");
+  await p.show("plate.stl");
+  await p.until("readers.size === 0", "one without parts needs none, and the last is let go of");
+  await p.close();
+}
+{
   // a reader's answer that comes once the text stands in its place
   const p = await open({ width: 1000, height: 700 }, `window.told = [];
     { const real = Worker; window.Worker = class extends real { constructor(...a) { super(...a); this.addEventListener("message", ({ data }) => { if (data.is === "done") told.push([this, data]); }); } }; }`);
@@ -363,7 +504,7 @@ for (const [width, height, coarse] of [[1100, 800, false], [390, 844, true]]) {
   // a window made narrow and wide again under each: nothing goes wrong in the
   // page, a notice that a size was changed while sizes were told among it
   const p = await open({ width: 1100, height: 800 });
-  for (const names of [["parts.3mf"], ["plate.stl", "plate2.stl"], ["board.png", "board2.png"], ["flower.svg"], ["stock.csv"], ["stock.csv", "stock2.csv"], ["clamp.fg"], ["lamp.kicad_sch"], ["lamp.kicad_pcb"], ["lamp.kicad_pcb", "lamp2.kicad_pcb"], ["lamp.kicad_sym"]]) {
+  for (const names of [["parts.3mf"], ["plate.stl", "plate2.stl"], ["board.png", "board2.png"], ["flower.svg"], ["stock.csv"], ["stock.csv", "stock2.csv"], ["clamp.fg"], ["stand.step"], ["lamp.kicad_sch"], ["lamp.kicad_pcb"], ["lamp.kicad_pcb", "lamp2.kicad_pcb"], ["lamp.kicad_sym"]]) {
     await p.show(...names);
     for (const [w, h] of [[390, 844], [1100, 800], [641, 500], [640, 500], [1100, 300]]) { await p.resize(w, h); await p.rest(); await p.rest(); }
     const wrong = await p.run("wrong.splice(0).join('; ')");

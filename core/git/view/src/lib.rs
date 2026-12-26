@@ -273,6 +273,33 @@ struct Ent {
     id: ObjectId,
 }
 
+/// The files of one commit (`Repo::beside`)
+pub struct Files<'a> {
+    of: &'a Repo,
+    root: ObjectId,
+    pub commit: String,
+}
+
+impl Files<'_> {
+    /// A file by its path from the root, None where there is none: a link or a
+    /// folder is none, and nor is one longer than `most`. Of a folder, asked for
+    /// with a "/" after it, the names of the files in it, one on each line
+    pub fn get(&self, path: &str, most: u64) -> R<Option<Vec<u8>>> {
+        let folder = path.strip_suffix('/');
+        let Some(e) = self.of.at(self.root, &clean_path(folder.unwrap_or(path))?)? else { return Ok(None) };
+        if folder.is_some() {
+            if !e.mode.is_tree() {
+                return Ok(None);
+            }
+            let files = self.of.entries(e.id)?.into_iter().filter(|e| kind_of(e.mode) == "file" && !e.name.contains('\n'));
+            let names = files.map(|e| e.name).collect::<Vec<_>>().join("\n");
+            return Ok(Some(names.into_bytes()).filter(|n| n.len() as u64 <= most));
+        }
+        let short = || self.of.size(e.id).is_some_and(|n| n <= most);
+        if kind_of(e.mode) != "file" || !short() { Ok(None) } else { self.of.bytes(e.id).map(Some) }
+    }
+}
+
 impl Repo {
     pub fn open(path: &Path) -> R<Repo> {
         Ok(Repo {
@@ -481,6 +508,12 @@ impl Repo {
             path: base,
             entries,
         })
+    }
+
+    // the files of one commit, found once, for reading several of them
+    pub fn beside(&self, reference: Option<&str>, default_branch: &str) -> R<Files<'_>> {
+        let (_, commit) = self.resolve(reference, default_branch)?;
+        Ok(Files { of: self, root: self.tree_of(commit)?, commit: commit.to_string() })
     }
 
     // a file's bytes, whole (for raw)

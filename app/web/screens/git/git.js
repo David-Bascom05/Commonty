@@ -822,7 +822,7 @@ function file(p, host, root) {
       };
       // a file with a viewer of its own (app/web/shared/preview), in a
       // repository of the member's own: the site's files are not read here
-      body.replaceWith((p.owner === host.me?.() ? host.preview : null)?.({ id: b.id, name: path, size: b.size, text, plain, link: (at) => to.blob(p.owner, p.repo, ref, at), bytes: () => host.data.bytes(p.repo, b.commit ?? ref, path) }) ?? plain());
+      body.replaceWith((p.owner === host.me?.() ? host.preview : null)?.({ id: b.id, name: path, size: b.size, text, plain, link: (at) => to.blob(p.owner, p.repo, ref, at), bytes: () => host.data.bytes(p.repo, b.commit ?? ref, path), shapes: () => host.data.bytes(p.repo, b.commit ?? ref, path, true) , beside: (at) => host.data.bytes(p.repo, b.commit ?? ref, at) }) ?? plain());
     }).catch((e) => body.replaceChildren(wrong(e)));
   });
 }
@@ -897,9 +897,10 @@ function commit(p, host, root) {
         el("div", { className: "stats" }, el("b", { text: plural(d.files.length, "file changed", "files changed") }),
           el("span", { className: "adds", text: `+${adds}` }), el("span", { className: "dels", text: `−${dels}` })),
         ...d.files.map((f) => {
-          const plain = () => el("c-diff", { file: f }), at = (id, path) => () => host.data.bytes(p.repo, id, path);
+          const plain = () => el("c-diff", { file: f }), at = (id, path, shapes) => () => host.data.bytes(p.repo, id, path, shapes);
           return (p.owner === host.me?.() ? host.changed : null)?.({ id: c.id, name: f.path, from: f.oldPath, text: !f.binary, plain,
-            old: f.status === "added" || !c.parents?.[0] ? null : at(c.parents[0], f.oldPath ?? f.path), now: f.status === "deleted" ? null : at(c.id, f.path) }) ?? plain();
+            old: f.status === "added" || !c.parents?.[0] ? null : at(c.parents[0], f.oldPath ?? f.path), now: f.status === "deleted" ? null : at(c.id, f.path),
+            shapes: { old: at(c.parents?.[0], f.oldPath ?? f.path, true), now: at(c.id, f.path, true) }, beside: (path, side) => at(side === "old" ? c.parents[0] : c.id, path)() }) ?? plain();
         }),
         ...(d.truncated ? [el("c-notice", { text: "More files changed than are shown here." })] : []));
     }).catch((e) => problem(e, root));
@@ -1904,7 +1905,7 @@ export function appData(call, me, onChange) {
     tree: (o, r, ref, path) => k.read(at(o, r, "tree", ref, path), () => pick(o, () => call({ do: "tree", repo: r, ref: ref || null, path: path || null }), () => pub.tree(o, r, ref, path))),
     blob: (o, r, ref, path) => k.read(at(o, r, "blob", ref, path), () => pick(o, () => call({ do: "blob", repo: r, ref: ref || null, path }), () => pub.blob(o, r, ref, path))),
     // a file of the member's own for a viewer, once: kept by none
-    bytes: (r, ref, path) => pieces((from) => call({ do: "bytes", repo: r, ref: ref || null, path, from })),
+    bytes: (r, ref, path, shapes) => pieces((from) => call({ do: "bytes", repo: r, ref: ref || null, path, from, ...(shapes ? { shapes } : {}) })),
     readme: (o, r, ref) => k.read(at(o, r, "readme", ref), () => pick(o, () => call({ do: "readme", repo: r, ref: ref || null }), () => pub.readme(o, r, ref))),
     commits: (o, r, ref, path, limit, after) => k.read(at(o, r, "commits", ref, path, limit, after), () => pick(o, () => call({ do: "commits", repo: r, ref: ref || null, path: path || null, limit: limit ?? null, after: after ?? null }),
       () => pub.commits(o, r, ref, path, limit, after))),

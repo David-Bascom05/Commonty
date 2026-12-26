@@ -11,7 +11,9 @@ import { Tags, unescaped } from "../../app/web/shared/preview/read/xml.js";
 import { gathered, middleOf, ready } from "../../app/web/shared/preview/read/mesh.js";
 import { drawing, memory } from "../../app/web/shared/preview/read/draw.js";
 import { LIGHT, handedOver, light } from "../../app/web/shared/preview/read/light.js";
+import { besides, closed } from "../../app/web/shared/preview/read/alike.js";
 import { apart, edgesOf } from "../../app/web/shared/preview/read/apart.js";
+import { told } from "../../app/web/shared/preview/words.js";
 import { ball, binary, block, mesh, model, normal, packed, parts, plate, RELS, text, threemf as package3mf } from "./preview/shapes.mjs";
 
 // the same numbers every run: a failure can be run again
@@ -237,6 +239,42 @@ test("a change: what stayed, came and went", () => {
   assert.equal(over(cube, cube).changed, false);
 });
 
+const compared = (old, now) => {
+  const [a, b] = [old, now].map((f) => ({ ...f, ...gathered(f) })), middle = middleOf(b), o = apart(a, b, middle, edgesOf(ready(b, middle))), { names, colours } = besides(a, b);
+  return told({ same: null, names, colours: colours.size > 0, changed: o.changed, near: o.agrees && closed(a) && closed(b) ? o.near : null, some: !o.agrees });
+};
+
+test("no more is said of a change than was looked at", () => {
+  const size = (x, y = 100) => stl(binary(block([0, 0, 0], [x, y, 10])));
+  // moved by less than is compared: how far that goes, and not that it is the same
+  assert.equal(compared(size(100), size(100.004)), "No difference above 0.01 mm");
+  assert.equal(compared(size(1000), size(1000.05)), "No difference above 0.1 mm");
+  assert.equal(compared(size(100), size(100.5)), "");
+  // a limit is never said finer than it is
+  for (const near of [0.0001, 0.00123, 0.01001, 0.0996, 0.5049, 1.2345, 12.31, 123.4]) {
+    const said = Number(/above (\S+) mm/.exec(told({ near }))?.[1]);
+    assert.ok(said >= near * 0.999999 && said <= near * 1.1, `${near}: ${said}`);
+  }
+  // one that is open somewhere may differ where nothing was looked at
+  const open = block([0, 0, 0], [100, 100, 10]).slice(1);
+  assert.equal(compared(stl(binary(open)), stl(binary(open))), "No difference in shape found");
+  assert.equal(told({ same: "file" }), "The same file");
+  assert.equal(told({ same: "drawn" }), "Nothing drawn has changed");
+});
+
+test("something too small to be drawn is still not nothing", () => {
+  // a pit in a plate, far smaller than the places compared stand apart
+  const side = 100, s = 0.2, c = 37.3, d = 1, z = 10;
+  const quad = (a, b, e, f) => [[a, b, e], [a, e, f]], P = (x, y, h) => [x, y, h];
+  const lid = [quad(P(0, 0, z), P(side, 0, z), P(c + s, c, z), P(c, c, z)), quad(P(side, 0, z), P(side, side, z), P(c + s, c + s, z), P(c + s, c, z)), quad(P(side, side, z), P(0, side, z), P(c, c + s, z), P(c + s, c + s, z)), quad(P(0, side, z), P(0, 0, z), P(c, c, z), P(c, c + s, z))].flat();
+  const pit = [quad(P(c, c, z - d), P(c + s, c, z - d), P(c + s, c + s, z - d), P(c, c + s, z - d)),
+    quad(P(c, c, z), P(c + s, c, z), P(c + s, c, z - d), P(c, c, z - d)), quad(P(c + s, c, z), P(c + s, c + s, z), P(c + s, c + s, z - d), P(c + s, c, z - d)),
+    quad(P(c + s, c + s, z), P(c, c + s, z), P(c, c + s, z - d), P(c + s, c + s, z - d)), quad(P(c, c + s, z), P(c, c, z), P(c, c, z - d), P(c, c + s, z - d))].flat();
+  const plain = block([0, 0, 0], [side, side, z]), rest = plain.filter((t) => !t.every((p) => p[2] === z)), pitted = [...rest, ...lid, ...pit];
+  assert.ok(closed({ ...gathered(stl(binary(pitted))) }), "the pitted plate is closed");
+  for (const [a, b] of [[plain, pitted], [pitted, plain]]) assert.doesNotMatch(compared(stl(binary(a)), stl(binary(b))), /^No difference/);
+});
+
 const handed = (found) => { const g = { ...found, ...gathered(found) }; return handedOver(ready(g), light(g.welded, g.all), () => light(g.welded, g.all, undefined, true)); };
 const count = (pieces) => pieces.reduce((n, p) => n + p.pos.length / 9, 0);
 
@@ -255,6 +293,16 @@ test("many small parts are drawn as few pieces, each where it stands", async () 
       assert.ok([0, 1, 2].reduce((sum, d) => sum + n[d] * p.nor[(t / 3) * 4 + d], 0) / l > 125);
     }
   }
+});
+
+// by its triangles alone, a plate would be a box under six finely made screws
+test("a large plain part keeps its shape beside small fine ones", () => {
+  const plate = stl(binary(ball([0, 0, 0], 100, 40))).parts[0], screw = stl(binary(ball([0, 0, 0], 5, 200))).parts[0], here = (x) => [1, 0, 0, 0, 1, 0, 0, 0, 1, x, 0, 0];
+  const found = { parts: [plate, screw], placed: [{ part: 0, m: here(0) }, ...Array.from({ length: 6 }, (_, i) => ({ part: 1, m: here(120 + i * 12) }))], left: 0 };
+  const g = gathered(found), l = light(g.welded, g.all);
+  assert.equal(l.parts[0].pos.length, plate.soup.length);
+  assert.ok(l.parts[1].pos.length / 9 > 100);
+  assert.ok([...l.placed].reduce((n, k) => n + l.parts[g.all[k].part].pos.length / 9, 0) <= LIGHT.triangles * 1.3);
 });
 
 test("a large model has a light one of the same size and place, a small one none", () => {

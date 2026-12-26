@@ -73,11 +73,16 @@ A browser's first WebGL picture holds the page once, 30 to 120 ms in software.
 | STL, binary and text | parts by solid; no units in the file, taken as mm | before and after with one camera; one picture with what came and what went |
 | 3MF | parts, names, colours, places, units | the same |
 | PNG, JPEG, GIF, WebP, BMP, ICO | the picture, a moving one its first, an icon its largest | side by side, a divider between them, one faded over the other; all moved as one |
-| AVIF | not shown (see Threats), and offered to be saved, as every file here that has no text and can't be drawn | none |
+| AVIF, one still picture | the same, see-through parts too. One of several fields, of layers, cut or moving is not shown, and offered to be saved, as every file here that has no text and can't be drawn | the same |
 | SVG | the same, sharp at every scale | the same |
-| .fg, ForgeCAD's language | its text in colour, what kind of file it is, its parameters, the files it names as links | its lines, as every text's |
+| STEP, on Linux | faces with their colours, edges, and the assembly as a list to show or hide parts of | before and after, and one picture with what came and went |
+| .fg, ForgeCAD's language | its solid, on Linux, as a STEP file's; and its text in colour, its parameters, the files it names as links | before and after, and one picture with what came and went; and its lines, as every text's |
+| URDF | the robot at rest: each link by its boxes, cylinders, balls and meshes (STL, Collada) where its joints put it, a joint that can't be at nothing in the middle of where it can be; the links to show or hide. Meshes are files of the same repository at the same commit, found by path or by package; a link whose own shape can't be read is shown by the one it bumps into things with, else counted beside the size | the same |
 | KiCad: .kicad_sch, .kicad_pcb, .kicad_sym, .kicad_mod | in KiCad's colours: a sheet with its frame and the sheets under it as links; a board's layers, each to show or hide, zones, pads with their nets, vias, holes; a library's symbols by name; a footprint. Letters are our own strokes, set as KiCad sets its own | before and after side by side; one over the other, what stayed grey, by whole item (a part, a track, a symbol) |
-| CSV, TSV | rows and columns; the first row names them | by cell, and rows and columns added or removed; the changed rows alone, or all |
+| Gerber (RS-274X, X2), a layer to a file | what is left of it after all that is drawn and wiped out, in the colour a board's layer has: macros, blocks, repeats, regions. The old ways that turn or invert a whole layer are refused | the same as KiCad's; more wiped out is less copper |
+| Excellon: .drl, .xln, .exc | holes, slots and milling, by tool: its width and how many, each to show or hide | the same |
+| DXF, as text | layers with their colours, those off in the file off here too; lines, bends, curves, hatching, blocks, dimensions, texts in our own strokes. What stands on a sheet of paper isn't shown, solids are counted beside the size | the same |
+| CSV, TSV | rows and columns; the first row names them. Lines of notes before it, begun with #, stand whole above the table | by cell, and rows and columns added or removed; the changed rows alone, or all |
 
 An overlay compares surfaces, not triangles: the same shape cut into other
 triangles is no change.
@@ -95,6 +100,61 @@ An SVG is still drawn by the browser on the page's own thread, as no worker
 can draw one: a stop comes between two slices, of at most 25 000 elements, not
 inside one.
 
+## STEP and .fg
+
+A STEP file says how its surfaces run, not where its triangles are. ForgeCAD
+(David's) works those out, in a program of its own beside the app, on Linux:
+`commonty-shapes` (core/shapes/program). `core/shapes` starts it for one file,
+hands the file over by a pipe and gets triangles, colours, names and places
+back; the page's worker reads those as it reads any other file, and believes
+none of it (`read/shapes.js`). Nothing is written to the disk.
+
+Before it looks at a byte of the file the program shuts itself in
+(`src/shut.rs`): 3 GiB of memory, 60 s of processor time, no file but the three
+it was handed, and a list of the system's calls it may still make. None of
+them opens a file or a connection, starts a program, signals the app or makes
+memory that can be run. Where that can't be had it reads nothing, and the
+picture isn't there: there is no weaker way.
+
+A `.fg` file is a program that makes a part, and may read others: a part it
+places, a STEP file, a font. What it names is read by Git, not by the program:
+its strings are looked through for names, theirs in turn, and each is a plain
+file of the same repository at the same commit, 300 of them at most and 64 MiB
+together. So are the files in `materials/` and `vendors/` beside it, a
+project's own, which no document names. They go over with the document, and
+ForgeCAD finds them in a tree in memory, its only file system. What it then
+builds is written as STEP, in the same program, and read as any other STEP
+file. A document that doesn't build says why in
+ForgeCAD's words, with its line. A drawing, a schematic or a board has no
+solid, and is shown as its code alone; the code of the others is there while
+the solid is made.
+
+Elsewhere than on Linux, and where it can't be drawn, one line says why, with
+the text under it.
+
+`build.sh` is the one place that fetches, tries and builds it; every job that
+makes the app for Linux calls it (.github/tests/test_shapes.py), and it fails on a
+machine that can't shut the program in.
+ForgeCAD's crates, 37 of them, come from one commit of its public repository
+(`fetch.sh`, checked by git against the commit's hash; for Nix a fixed output),
+with `forgecad.patch` put on them, which does three things. Its reader took a
+STEP file's units from the first shape it met, and where that was a curve on a
+surface, which has none, it lost the places of all parts. Its files are those
+in memory. And its tables of press tooling and of shops' own limits stay out,
+as nothing says they may be passed on: a document that needs one says so.
+Its materials come along, with the source of every value, but for the numbers
+for cutting them (`WITHOUT` in `fetch.sh`): some are whole tables of others'.
+They are not in the workspace, so only who builds that program needs them. Were
+the repository no longer public, the build says so.
+
+Measured on 2026-12-25 on a Ryzen 7 8745HX, four threads:
+
+| file | drawn in | memory |
+|---|---|---|
+| 604 of KiCad's 7 241 part models | all whole, the slowest 0.53 s | |
+| a part of 9.0 MB | 0.21 s | 73 MB |
+| a board of 6.5 MB with its parts | 0.08 s | 38 MB |
+
 ## Threats
 
 A file is from anybody. Tests are in `tests/web/preview.test.mjs` (readers)
@@ -107,18 +167,31 @@ and `tests/window/previews.mjs` (a real browser).
 | limits got round by spreading or repeating | one budget for the whole file: over all files of a package, and a part counts each time it is placed; checked again where every reader's parts meet (`gathered`) | a part placed again and again; objects spread over many files |
 | parts made of parts without end | depth 32, places counted | an object made of itself; ten to the thirtieth parts |
 | XML that grows or fetches | no document type, no entities of a file's own, nothing is fetched | entities of a file's own mean nothing |
-| a picture that unpacks to more than there is, or says two sizes | the whole of its structure is walked before it is decoded and what doesn't fit is refused; only what was walked is handed on; 64 million pixels for a file or a change; the size it came out as is checked again. AVIF hides a second size in its own stream and is not shown | parts between parts, two sizes, sizes later on, frames larger than the whole, icons in icons, for each format |
+| a picture that unpacks to more than there is, or says two sizes | the whole of its structure is walked before it is decoded and what doesn't fit is refused; only what was walked is handed on; 64 million pixels for a file or a change; the size it came out as is checked again. AVIF says its size a second time in its own stream: both are read and must agree, a stream that could change it later is refused, and the browser is given a file of ours made of what was read | parts between parts, two sizes, sizes later on, frames larger than the whole, icons in icons, for each format |
 | an SVG that runs, fetches or writes to the page | never put into the page, nor given to the browser: a new drawing is written from what was read, of known elements and attributes, and drawn as an image on a canvas | nothing of a script, handler, address or foreign name in what is written; none runs or fetches (window) |
 | an SVG of a few elements that stand for billions, or that the browser reads otherwise than we do | the new drawing has names of our own, no rules and no text encoding to guess, so there is one way to read it; what isn't plain is refused. What it draws is counted, repeats and all: 150 000 elements, 200 deep, 10 MiB. It is drawn in slices, and stopped after 4 s of drawing | thirty ways to repeat, name, encode and nest; real drawings look the same made anew, to the pixel (window); one that takes for ever is stopped (window) |
 | a table made to fill the page | 8 million cells, 2 000 columns, the first 500 000 rows; only the cells in view are on the page | limits; at most 1 300 cells on the page (window) |
 | a drawing that stands for far more than it holds: a symbol placed again and again, a line of a billion dashes, a text without end | one budget for the file, 30 million points and 4 million shapes, a symbol counted each time it is placed and each time it is measured; nested 64 deep; a dash too fine is a line | limits are for the whole file, repeats and measuring too |
 | a KiCad file read otherwise than KiCad would | brackets and quotes must close, one drawing and no more in a file, a number is a number; an item of a kind we don't know is left out and counted beside the size | a file that is not whole, or not what its name says; spoiled files |
+| a Gerber file or a DXF of a few lines that stand for billions: blocks in blocks, a repeat of repeats, hatching as fine as dust | the same budget, and one for the steps of reading; 24 blocks deep in Gerber and 16 in DXF, 500 000 uses, 2 million lines of hatching | small files that ask for too much end soon (tests/web/drawings.test.mjs) |
+| a Gerber or DXF file read otherwise than a board house or a CAD program would | a command or a number Gerber doesn't have refuses the file; what a DXF holds that isn't drawn is left out and counted beside the size | where things stand, by the point; spoiled files |
 | a drawing that takes for ever to draw | drawn by its reader in slices of 24 ms, the page only moves the pictures; ended after 20 s without one | limits; a layer hidden while it draws (window) |
 | a link out of the repository | only a path inside it, with a known ending, is a link | addresses, roots and too many steps up are none |
-| a file that takes its reader over | the reader is given bytes and a kind out of its own table, and is made of nothing but `read/`: no network, app, storage or other code in it; its calls to and from the page are counted by the page's audit | "a reader reaches nothing but the files it is made of"; a kind no reader is there for; `the_app_has_no_worker_of_its_own_unreviewed` |
+| a file that takes its reader over | the reader is given bytes, the file's name and a kind out of its own table, and is made of nothing but `read/`: no network, app, storage or other code in it; its calls to and from the page are counted by the page's audit | "a reader reaches nothing but the files it is made of"; a kind no reader is there for; `the_app_has_no_worker_of_its_own_unreviewed` |
 | an answer that comes after its reader was ended | only the present reader is heard | a late answer draws nothing over the text |
 | a reader that lives on after its picture, for more cells or a closer look | ended when the file is left, at the lock, and when an answer takes 20 s | nothing held after a lock or once left; a table that answers no more gives way (window) |
-| a file that speaks through the sentence shown for it | each sentence is written out in the reader, none is put together | why a file can't be shown is never in the file's own words |
+| a file that speaks through the sentence shown for it | each sentence is written out in the reader, none is put together (but for why a .fg isn't built, below) | why a file can't be shown is never in the file's own words |
+| a STEP file that takes its reader over | the program that reads it has shut itself in before it reads: no file, network, other program or process | it can do nothing else (each tried from inside, core/shapes/program/tests/contained.rs) |
+| a STEP file that never ends, or fills the memory | 20 s, 60 s of processor time, 3 GiB, one file at a time, 64 MiB in and out | its memory and its time end; one that goes on is ended (core/shapes/tests/contract.rs) |
+| a .fg file that names files it should not see | Git reads what it names, never the program: a plain file, by a path inside the repository, at the same commit; a link is none | roots, links and too many steps up are none (core/shapes/tests/contract.rs, core/git/view/tests/view.rs, app/git/src/e2e_git.rs); a path that leads out is refused by the program too (contained.rs) |
+| .fg files that name each other without end, or very many | each read once; 300 files, 3 000 names, 64 MiB | files that name the next for ever are refused (core/shapes/tests/contract.rs) |
+| a URDF that names files it should not see | its reader asks the page for a mesh by paths inside the repository and no others; the page reads them as Git has them at that commit, and answers with bytes or none | a path from the root, out of the repository or with a scheme is none (tests/web/robots.test.mjs) |
+| a URDF of a few lines that wants endless meshes, or one mesh at every size | 300 files, 128 MiB of them, 12 places to look for each; one budget of triangles, for every size a mesh is wanted in; joints that go round are refused | small files that ask for too much end soon (tests/web/robots.test.mjs) |
+| why a .fg isn't built, in words made of the file's own | 400 characters without control characters, set as text only | cut and cleaned (core/shapes/tests/contract.rs) |
+| parts of an assembly drawn where they don't stand | one whose place can't be read is left out, and counted beside the size | a file of lost places, of one and of all (core/shapes/program/tests/contained.rs) |
+| what that program writes, once taken over | read as a hostile file is, every number checked | what it can't be is refused; spoiled bytes are drawn or refused (tests/web/shapes.test.mjs) |
+| its source changed under us | fetched by its commit, which git and Nix check | the build stops |
+| a change of a 3D model too small to be drawn, or of its names or colours alone | "The same file" is said only of equal bytes. Else how fine the comparison was, and that only of closed surfaces that agree at every place and corner compared; a surface with openings has "No difference in shape found". Parts of another colour are marked, a changed name is said | a move below the limit, a pit too small to be drawn, an open surface, one face of another colour, a renamed part (tests/web/preview.test.mjs, tests/web/shapes.test.mjs, tests/window/previews.mjs) |
 | a change made not to be seen: another value with the same short number | such a number only finds what may be the same; the same is said after comparing the whole of both. Past a budget of tries what stayed may be shown as changed, never the other way about | cells of one number, in a row, in a name, in every row (tests/web/pictures.test.mjs, tests/window/previews.mjs); items of a drawing all given one number, a letter of another script changed (tests/web/kicad.test.mjs) |
 | a name that is markup | names are set as text only | the frame makes every element with the kit's `el` |
 | numbers that are none, or without measure | such triangles are left out | what is not a number is left out |
