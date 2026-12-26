@@ -79,6 +79,7 @@ is using it ever waits for anything but this device's own disk.
 | the other `Service` hooks: `keep_keys`, `after_unlock`, `synced`, `shared_changed`, ... | called only within a sitting where they give keys or content; `synced` also for what another app changed here; the defaults do nothing | not count on being waited for | the device waits for the app, 2 s or 10 s at most |
 | `saves(app).save` (`saves.rs`) | on this device's disk, sealed, when it returns | see Saving | the disk, and up to 1 s after the last save of the same name |
 | `save_now`, `remove` | the same | | the disk |
+| `saves(app).keep_here` (`saves.rs`) | on this device's disk, sealed, when it returns | never sent: the place in a song that plays, wanted only after a crash | the disk |
 | `saves(app).read`, `waiting` | the newest text, sent or not | show `Text::others` | the disk; `read` of a text that is not on this device: the boxes, 15 s at most |
 | `this_sitting`, `Sitting::now` | the time from an unlock to a lock; false from the first moment of a lock | ask `now` before each step of long work | never |
 | `device.behind(app, f)` (`sitting.rs`) | a thread for this sitting; not begun while locked | start every thread this way | never |
