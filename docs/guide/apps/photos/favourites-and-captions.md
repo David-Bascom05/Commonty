@@ -10,7 +10,7 @@ Favourites and captions follow you to every device you have added.
 ## Mark a favourite
 
 1. Open **Photos** and click a picture.
-2. Click **Favourite**, the tick at the top. A note says **Favourite**.
+2. Click **Favourite**, the tick at the top. A note says **Favourite**. In the timeline it now has a yellow dot in its corner.
 3. To see them all, go **Back** and click **Favourites** on the left.
 
 To take the mark off, open the photo and click **Favourite** again. The note says **Not a favourite**.
@@ -21,7 +21,7 @@ A hidden photo does not show in Favourites until you unhide it.
 
 1. Open the photo and click **Details**.
 2. Type in **Caption**.
-3. Click anywhere outside the box. That saves it.
+3. Click anywhere outside the box. That saves it. Scroll up to get back to the photo.
 
 To take a caption away, empty the box and click outside it.
 

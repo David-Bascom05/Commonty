@@ -9,7 +9,7 @@ You get files from your computer into Files, and back, with one command each. Th
 
 Do this once on each computer.
 
-1. Open the menu at the top right, choose **Settings**, then **Developer settings**.
+1. Click the round button with your initial, at the top right, and choose **Settings**, then **Developer settings**.
 2. Switch on **Let programs on this computer use Commonty**.
 3. Type your PIN if asked, and click **Turn on**.
 4. Under **Services**, switch on **Files**.
