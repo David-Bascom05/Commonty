@@ -1348,13 +1348,19 @@ function keyed(e) {
   return Boolean(to);
 }
 
-// Queue and Lyrics: a press on the one open, a press anywhere outside it, and Esc close it
+// Queue and Lyrics: a press on the one open, a press anywhere outside it, and Esc close it. A press
+// on the page under it does that alone: it plays and opens nothing (the bar's controls do as ever)
 function togglePanel(name) { panel = panel === name ? null : name; barShape = ""; drawBar(); }
 document.addEventListener("pointerdown", (e) => {
   if (!panel || !page?.isConnected || e.target.closest?.(".mu-panel-over, .mu-tab")) return;
   panel = null;
   barShape = "";
   drawBar();
+  if (!e.target.closest?.(".mu-body")) return;
+  const stop = (c) => { if (!c.detail) return; /* a key's */ c.preventDefault(); c.stopPropagation(); };
+  document.addEventListener("click", stop, { capture: true, once: true });
+  // no click follows a press that became a drag or a scroll
+  document.addEventListener("pointerdown", () => document.removeEventListener("click", stop, true), { capture: true, once: true });
 }, true);
 document.addEventListener("keydown", (e) => {
   if (keyed(e)) return e.preventDefault();
@@ -1379,11 +1385,11 @@ function drawPanel() {
       if (!s && !q) return null;
       return el("button", { type: "button", className: `mu-q${n === status.at ? " now" : ""}`, onclick: () => (n === status.at ? toggle() : s && !status.radio && status.queue.every((x) => all.has(x)) ? play(status.queue, i) : control("jump", { at: i })) },
         el("span", { className: "mu-qp" }, icon("play"), icon("pause")), cover(s?.title ?? q.title, s ? s.art : q.art), el("span", {}, el("b", { text: s?.title ?? q.title }), el("small", { text: s?.artist ?? q.show })));
-    }));
+    }).filter(Boolean));
     // songs of a record, or an episode: their names are asked for once
     if (status.queue.some((id) => !all.has(id) && !queued[id])) {
       const was = status.queue.join();
-      ask({ do: "queued" }).then((q) => { queued = q; if (box.isConnected && status?.queue.join() === was && status.queue.every((id) => all.has(id) || q[id])) drawPanel(); }, () => {}); // a song without its name is left out of the list
+      ask({ do: "queued" }).then((q) => { const more = status?.queue.some((id) => q[id] && !queued[id]); queued = q; if (box.isConnected && more && status.queue.join() === was) drawPanel(); }, () => {}); // a song without its name is left out of the list
     }
   } else if (status.track) {
     box.append(el("h2", { text: "Lyrics" }), el("p", { className: "mu-empty", text: "Opening…" }));
