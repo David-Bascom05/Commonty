@@ -55,12 +55,16 @@ await look({
     tab("monty", { full: [["Anna is my cousin", true], ["Delete all", true]], empty: [["Nothing yet", true], ["Delete all", false]], refused: [["the disk does not answer", true], ["Nothing yet", false]], waiting: [["Nothing yet", false], ["Delete all", false]] }),
     ["montyDelete", "settings", { tab: "monty" }, "document.querySelector('.page .sect-head c-button button')?.click()", { full: [["Delete everything Monty remembers?", true], ["Cancel", true]] }],
     ...FORMS.map((f) => form(f)),
+    tab("device", { full: [["Device key", true], ["the TPM", false]] }),
+    form("whatsNew", { full: [["Settings", true], ["What's new", true]] }),
+    form("licences", { full: [["Settings", true], ["Notices", true]] }),
+    form("bugReport", { full: [["Settings", true], ["Commonty 0.14.0", true]] }),
     ["decideRemoval", "decideRemoval", { key: "2222222222" }, "", { full: [["Not me", true]], empty: [["Signing in", true]] }],
   ],
   also: async (p, mode, width) => {
     if (mode !== "full") return [];
     const found = [];
-    for (const [screen, params] of [...FORMS.map((f) => [f, {}]), ["decideRemoval", { key: "2222222222" }]]) {
+    for (const [screen, params] of [...[...FORMS, "whatsNew", "licences", "bugReport"].map((f) => [f, {}]), ["decideRemoval", { key: "2222222222" }]]) {
       await p.run(`import("./app.js").then((m) => { m.go("${screen}", ${JSON.stringify(params)}); })`);
       await p.until("document.querySelector('.flow .card-in')", screen);
       for (const w of await p.run(TOUCH)) found.push(`${screen}: ${w}`);
