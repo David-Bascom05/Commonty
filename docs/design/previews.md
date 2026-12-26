@@ -28,7 +28,8 @@ inline script, so the public pages' content policy can take it as it is.
 ## A file open
 
 An app opens a file in one place, `app/web/shared/file/file.js`, whatever kind
-it is. Files does, and a page's file opens there too; Mail and Git come next.
+it is. Files does, and a page's file opens there too; Mail and Git
+don't yet (below).
 
 - One bar everywhere: Back, the name, what the app itself does with the file,
   and Save. Under it is the kind's viewer with its own buttons.
@@ -49,6 +50,48 @@ it is. Files does, and a page's file opens there too; Mail and Git come next.
 | an address outlives a lock | it carries the sitting's token, and shapes end at a lock | `nothing_is_read_or_drawn_without_this_sittings_address` |
 | a file names an app's file, or one outside the person's | only the person's own names are looked up | `a_file_is_opened_by_this_sittings_address_a_part_at_a_time` |
 | stepping through a folder leaves a row of programs running | the next file's shapes end the one before | none |
+
+### Mail and Git, not done yet
+
+Both still open files their own way. What whoever takes them on needs to know:
+
+**The shared part.** `fileViewer({ back, before, after })` gives `node`,
+`show(file)`, `stop()`, `holds()` and `takes(e)`; the head of `file.js` lists
+what a file may hand over. `screens/files/view.js` is the example to follow,
+and `holds()` must be asked before the screen is left: a PDF may be unsaved.
+Kinds with a viewer read by address (`url`), a range at a time, not from the
+`bytes()` that `preview` takes.
+
+**Mail** (`filesOf` and `openPdf` in `screens/mail/mail.js`)
+- A PDF opens over the mail with Close, other kinds under the message with View
+  and Hide. Save stands beside each file. Video and sound have no viewer.
+- An attachment has no address yet, only `look`, which gives it in pieces. It
+  needs a kind of its own beside `fv` and `fs` in `app/tauri/src/opened.rs`, with
+  this sitting's token, the read ended at a size, and nothing given after a lock.
+- `pdf` is handed `open_mail_pdf`. The PDF must be closed when the message is
+  left: only so many are held open, and the next one would not open.
+- `save` is Mail's own action. In Mail a PDF is only read, not changed.
+
+**Git** (`screens/git/git.js`, where a file is drawn; `inapp.js`)
+- The public pages run the same `git.js`. They get no viewer because `preview` is
+  handed over by `inapp.js` alone: hand the file viewer over the same way, and
+  never import it in `git.js`.
+- Only the person's own repositories have previews. A PDF and a video say
+  "not text". Download is there only for a file that can't be shown.
+- A file belongs to a version: the address must name the blob, not the path, and
+  `beside` must read the same version.
+- `changed` (two versions side by side) stays as it is; it is not a file open.
+
+**With either**
+- Add the app to `app/web/shared/file` in `.github/units.py`, or its tests are
+  not run when the shared part changes. Apps don't import each other
+  (`test_web_layers.py`).
+- The limits in this document stay. An attachment and another person's
+  repository are the most hostile files there are.
+- A new address or action gets its line in `doortest.rs`, and each kind a step
+  in the walk (`FilePicture` to `FileOfPage` are Files').
+- STEP, .fg and DWG need the `commonty-shapes` program beside the app. Without it
+  the window says so; they were not seen drawn in Files.
 
 ## Smooth on any machine
 
