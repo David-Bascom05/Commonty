@@ -301,9 +301,13 @@ impl Device {
         let mut files = Vec::new();
         for namespace in self.shared_namespaces(record, commonty_accounts_core::access::Service::Files)? {
             let id = namespace.thing.clone();
-            files.extend(self.with_shared(namespace, false, |content| Ok(content.entries().into_iter().map(|entry| {
-                commonty_app_core::commands::Thing { namespace: Some(id.clone()), name: entry.name, size: entry.size, time: entry.time }
-            }).collect::<Vec<_>>()))?);
+            files.extend(self.with_shared(namespace, false, |content| {
+                let mut things: Vec<_> = content.entries().into_iter().map(|entry| {
+                    commonty_app_core::commands::Thing { namespace: Some(id.clone()), name: entry.name, size: entry.size, time: entry.time, label: None }
+                }).collect();
+                self.seconds_shown(content, &mut things);
+                Ok(things)
+            })?);
         }
         Ok(files)
     }
@@ -748,7 +752,9 @@ impl Device {
             self.save_stream_intent(filename,&intent)?;
         }
         let namespace=intent.edit.as_ref().unwrap().namespace.clone();
+        let second=self.second_said(intent.time);
         let complete=self.with_shared_client(namespace,true,|content,_,device|{
+            content.set_second(&second);
             content.set_recovery_work_budget(8<<20);
             if intent.progress.is_none(){
                 let edit=intent.edit.as_ref().unwrap();

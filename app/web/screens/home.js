@@ -185,10 +185,10 @@ export const search = {
       if (looks(space, "files")) {
         list("Files");
         jobs.push(invoke("list_things", { space: space.id ?? "" }).then((things) => {
-          const found = things.filter((t) => t.name.toLowerCase().includes(q.toLowerCase()));
+          const found = things.filter((t) => (t.label ?? t.name).toLowerCase().includes(q.toLowerCase()));
           show("Files", found.slice(0, 50).map((t) => {
             const cut = t.name.lastIndexOf("/");
-            return hit(space, "file", t.name.slice(cut + 1), cut > 0 ? t.name.slice(0, cut) : "Files", when(t.time, false), async () => {
+            return hit(space, "file", (t.label ?? t.name).slice(cut + 1), cut > 0 ? t.name.slice(0, cut) : "Files", when(t.time, false), async () => {
               await pickSpace(space.id); go("file", { name: t.name, namespace: t.namespace });
             });
           }));

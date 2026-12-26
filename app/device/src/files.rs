@@ -103,6 +103,8 @@ struct Entry {
     plain: String,
     size: u64,
     time: u64,
+    /// what a second version is shown as (second.rs)
+    label: Option<String>,
 }
 
 fn is_folder(name: &str) -> bool {
@@ -117,18 +119,24 @@ fn parent(name: &str) -> &str {
 fn entries(c: &Client) -> Vec<Entry> {
     let files = c.list();
     let shown: Vec<_> = names::persons(files.iter().map(|l| (l.name.as_str(), l.path.as_str()))).collect();
+    let labels = if files.iter().any(|l| l.conflict) {
+        crate::second::own(files.iter().map(|l| (l.name.as_str(), l.path.as_str(), l.conflict, l.version.seq, l.time)))
+    } else {
+        vec![None; files.len()]
+    };
     let mut out: Vec<Entry> = files
         .into_iter()
         .zip(shown)
-        .filter_map(|(l, shown)| {
+        .zip(labels)
+        .filter_map(|((l, shown), label)| {
             let shown = shown?;
             let plain = if l.conflict { names::shown(&l.path) } else { shown.clone() };
-            Some(Entry { shown, stored: l.name, plain, size: l.size, time: l.time })
+            Some(Entry { shown, stored: l.name, plain, size: l.size, time: l.time, label: label.map(|l| names::shown(&l)) })
         })
         .collect();
     out.extend(c.folders().into_iter().map(|f| format!("{f}/")).filter(|f| names::keeper(f).is_none()).map(|f| {
         let shown = names::shown(&f);
-        Entry { plain: shown.clone(), shown, stored: f, size: 0, time: 0 }
+        Entry { plain: shown.clone(), shown, stored: f, size: 0, time: 0, label: None }
     }));
     out.sort_by(|a, b| a.shown.cmp(&b.shown));
     out
@@ -464,7 +472,11 @@ impl Device {
                 let all = entries(&c);
                 let starred = stars(&c, &taken(&all));
                 let (folders, files): (Vec<Entry>, Vec<Entry>) = all.into_iter().partition(|e| is_folder(&e.shown));
-                let things: Vec<Value> = files.iter().map(|e| json!({ "name": e.shown, "size": e.size, "time": e.time })).collect();
+                let things: Vec<Value> = files.iter().map(|e| {
+                    let mut t = json!({ "name": e.shown, "size": e.size, "time": e.time });
+                    if let Some(l) = &e.label { t["label"] = json!(l); }
+                    t
+                }).collect();
                 let folders: BTreeSet<&str> = folders.iter().map(|e| e.shown.as_str()).collect();
                 Ok(json!({ "things": things, "folders": folders, "stars": starred, "token": self.files_token()?, "arranges": self.arranges(), "apps": if settings.files_apps { apps(&c) } else { Vec::new() } }))
             }
@@ -1049,6 +1061,29 @@ mod tests {
         syncing.join().unwrap().unwrap();
         crate::testing::until_whole(&d);
         assert_eq!(all(&d), ["In/", "In/c.txt", "b.txt"]);
+    }
+
+    // both versions are listed, the second by whose it is and when, and it is
+    // opened, read and deleted by the name it has
+    #[test]
+    fn a_file_changed_on_two_devices_is_listed_twice_by_names_a_person_reads() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (d, mut b) = crate::device::tests::with_a_second(tmp.path());
+        d.save_file("a/plan.txt", b"ours").unwrap();
+        b.put("a/plan.txt", b"theirs, longer").unwrap();
+        for _ in 0..3 {
+            d.with_client_mut(|c| c.sync().map(|_| ()).map_err(|e| e.to_string())).unwrap();
+            b.sync().unwrap();
+        }
+        let list = ask(&d, json!({ "do": "list" })).unwrap();
+        let of = |k: &str| list["things"].as_array().unwrap().iter().filter_map(|t| t[k].as_str().map(String::from)).collect::<Vec<_>>();
+        assert_eq!((of("name").len(), of("label").len()), (2, 1), "{list}");
+        let label = &of("label")[0];
+        assert!(label.starts_with("a/plan (") && label.contains("'s version, ") && label.ends_with(").txt") && !label.contains("conflict"), "{label}");
+        let second = of("name").into_iter().find(|n| n != "a/plan.txt").unwrap();
+        ask(&d, json!({ "do": "delete", "names": [second] })).unwrap();
+        let left = ask(&d, json!({ "do": "list" })).unwrap();
+        assert_eq!(left["things"].as_array().unwrap().iter().map(|t| (t["name"].as_str().unwrap(), t["label"].is_null())).collect::<Vec<_>>(), [("a/plan.txt", true)]);
     }
 
     // One device changes folder d, not knowing yet that another has just made

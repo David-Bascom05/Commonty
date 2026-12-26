@@ -227,6 +227,32 @@ waits while it is in Trash.
 | some of the files are copied and not the rest | one commit or none | the same |
 | another file's version, or an app's, is put back over this one | only the file's own history is taken | `an_earlier_version_comes_back_and_none_is_lost` |
 
+## Two versions
+
+A file that two people, or two devices, changed at once is kept twice. The
+one that came later stands beside the other, shown as
+`plan (ann's version, 26 Dec 16.20).txt`: whose it is, and when it was saved,
+where this computer is. The time has a full stop: Windows takes no colon in a
+name. A second one of the same person and minute ends in `, 2`.
+
+- In a shared space that is the file's name, given once by the device that
+  saved it, so every device and every version of the app shows the same one.
+- App 0.14 and earlier named it `plan.txt.conflict-` and a long number, and
+  those that still run do. Such a file keeps that name; the list has a `label`
+  for it, by its signed author, and Files and Search show that. No screen
+  shows the number.
+- In one's own files nothing is stored: storage's
+  `plan (conflict from laptop).txt` (index.rs, `conflict_name`) is shown as
+  `plan (laptop's version, 26 Dec 16.20).txt`. It is still asked for by
+  storage's name.
+
+| What could go wrong | What holds it | Test |
+|---|---|---|
+| a save goes over another person's | it gets a name of its own, never one that is taken | `a_file_two_people_changed_is_kept_twice_under_names_a_person_reads` (`app/org`); `durable_shared_file_intents_preserve_concurrent_versions_and_retry_idempotently` |
+| a save whose answer was lost is stored twice | a file of that name with the same bytes is that save | the second of these |
+| one's own second version cannot be opened by the name it is shown by | the page asks by the name it has | `a_file_changed_on_two_devices_is_listed_twice_by_names_a_person_reads` |
+| the long number is seen before the list is read | the name itself is read without it | `files-test.js` |
+
 ## Shared spaces
 
 "Share with" gives a space a copy of a file or folder as it is now; uploads

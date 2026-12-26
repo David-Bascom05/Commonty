@@ -38,7 +38,7 @@ let cut = null; // how far the uploads were that a lock ended, until it is close
 const watchers = new Set();
 
 // nothing of the account's is kept over a lock
-addEventListener("commonty-locked", () => { seen.clear(); unread.clear(); asked.clear(); gone = photosAt = undone = sending = token = cut = null; readable = {}; mixed = {}; reads++; locks++; held(); });
+addEventListener("commonty-locked", () => { seen.clear(); labels = new Map(); unread.clear(); asked.clear(); gone = photosAt = undone = sending = token = cut = null; readable = {}; mixed = {}; reads++; locks++; held(); });
 // a change the device has not answered would be lost, and so would what is
 // still to come in or go out: the app waits for the change
 // before it locks, closes or quits, and then asks (leaving.js)
@@ -47,7 +47,11 @@ export const settled = async () => { while (asked.size) await line; };
 hold("files", holds);
 const held = () => tellApp(invoke, fail);
 
-export const base = (path) => path.slice(path.lastIndexOf("/") + 1);
+const last = (path) => path.slice(path.lastIndexOf("/") + 1);
+// a second version of a file is shown by whose it is and when; where that is
+// not known yet, never by the number an earlier version called it
+let labels = new Map(); // name: what it is shown as
+export const base = (path) => last(labels.get(path) ?? path.replace(/(\.[^./]+)?\.conflict-[0-9a-f]{64}$/, " (another version)$1"));
 export const parent = (path) => (path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "");
 export const join = (folder, name) => (folder ? `${folder}/${name}` : name);
 export const within = (name, folder) => name === folder || name.startsWith(`${folder}/`);
@@ -136,6 +140,7 @@ export async function read(bySent) {
     let l = { things: r.things, folders: r.folders.map((f) => f.slice(0, -1)), arranges: r.arranges === true, apps: r.apps ?? [], stars: new Set(r.stars ?? []) };
     if (!key) for (const a of asked) l = after(l, a);
     seen.set(key, l);
+    for (const t of l.things) if (t.label) labels.set(t.name, t.label);
     unread.delete(key);
     tell(bySent === true && "list");
   } catch (e) { if (mine === reads) missed(key, seen.has(key), e); }

@@ -285,6 +285,37 @@ fn what_was_given_to_a_shared_space_says_who_has_it_and_is_taken_back() {
 }
 
 #[test]
+fn a_file_two_people_changed_is_kept_twice_under_names_a_person_reads() {
+    a_shared_save_on_then(Kind::Plain, |ann, id| {
+        ann.shared_save_file(id, "plan.txt", b"another's").unwrap();
+        let at = ann.shared_things(id).unwrap().into_iter().find(|t| t.name == "plan.txt").unwrap().namespace.unwrap();
+        // two saves that waited, each on what was there before
+        for bytes in [b"ann's first".as_slice(), b"ann's second"] { ann.queue_shared_file(id, "plan.txt", bytes).unwrap(); }
+        // and what an earlier version of the app left there
+        let long = format!("lake.txt.conflict-{}", "0f".repeat(32));
+        let namespace = commonty_accounts_worker::content::Namespace { record: id.into(), service: "files".into(), thing: at };
+        ann.with_shared(namespace.clone(), true, |c| { c.put(&long, b"older", 1_798_302_000)?; c.commit().map(|_| ()) }).unwrap();
+        ann.shared_save_file(id, "other.txt", b"sends what waits").unwrap();
+        let things = ann.shared_things(id).unwrap();
+        let mut two: Vec<_> = things.iter().filter(|t| t.name.starts_with("plan (")).map(|t| t.name.clone()).collect();
+        two.sort_by_key(|n| (n.len(), n.clone()));
+        assert_eq!(two.len(), 2, "{things:?}");
+        assert!(two.iter().all(|n| n.starts_with("plan (ann's version, ") && n.ends_with(").txt") && !n.contains(':') && n.len() < 50), "{two:?}");
+        let read = |n: &str| ann.with_shared(namespace.clone(), false, |c| c.get(n)).unwrap();
+        assert_eq!(read("plan.txt"), b"another's", "nobody's bytes give way");
+        let mut got: Vec<_> = two.iter().map(|n| read(n)).collect();
+        got.sort();
+        assert_eq!(got, [b"ann's first".to_vec(), b"ann's second".to_vec()]);
+        // the old one is shown readably, and opened by the name it has
+        let old = things.iter().find(|t| t.name == long).unwrap();
+        let label = old.label.as_deref().unwrap();
+        assert!(label.starts_with("lake (ann's version, ") && label.ends_with(").txt"), "{label}");
+        assert!(things.iter().all(|t| t.name == long || t.label.is_none() && !t.name.contains(".conflict-")), "{things:?}");
+        assert_eq!(read(&long), b"older");
+    });
+}
+
+#[test]
 fn a_file_a_shared_space_refuses_keeps_its_row_and_holds_up_no_other() {
     a_shared_save_on_then(Kind::Plain, |ann, id| {
         let ask = |a: serde_json::Value| ann.files(&serde_json::from_value(a).unwrap());

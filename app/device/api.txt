@@ -780,6 +780,7 @@ crate::saves: pub const PACE: Duration
 crate::saves: pub fn folder(dir: &Path) -> Arc<Folder>
 crate::saves: pub struct Folder
 crate::saves: pub struct Saves
+crate::second: impl Device
 crate::send: #[derive(Default)] pub struct Sender
 crate::send: #[derive(Default)] pub struct Sender :: pub retry_ms: AtomicU64
 crate::send: impl Device

@@ -47,7 +47,11 @@ pub fn files(action: &Value) -> Result<Value, String> {
     }
     if act == "readers" { return Ok(json!({ "to": [{ "name": "Lake house plan.md", "readers": ["sam", "ann", "ravi"], "change": ["sam", "ann"] }] })); }
     if act == "share" { return Ok(uploads("uploads")); }
-    if matches!(act.as_str(), "download" | "downloadRetry" | "downloadStop" | "uploads" | "pick" | "dropped" | "answer" | "retry" | "pause" | "stop") { return Ok(uploads(&act)); }
+    if matches!(act.as_str(), "download" | "downloadRetry" | "downloadStop" | "uploads" | "pick" | "dropped" | "answer" | "retry" | "pause" | "stop" | "place") {
+        let mut u = uploads(&act);
+        u["waits"] = waits(action);
+        return Ok(u);
+    }
     // a change while a sync has the storage: answered once that lets go
     if act != "list" && act != "trash" { crate::walk::held_by_a_sync(); }
     let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
@@ -124,6 +128,19 @@ pub fn files(action: &Value) -> Result<Value, String> {
 
 /// Three on their way once something is dropped: one half in, one that waits
 /// and one whose name is taken; none once stopped
+// two saves of a shared space whose files somebody else deleted and renamed:
+// there once the walk's step asks (`retry`), until each is told where to go
+fn waits(action: &Value) -> Value {
+    static LEFT: Mutex<Vec<(&str, &str, Option<&str>)>> = Mutex::new(Vec::new());
+    let mut left = LEFT.lock().unwrap_or_else(|e| e.into_inner());
+    match action["do"].as_str() {
+        Some("retry") => *left = vec![("s1", "Trip/plan.txt", None), ("s2", "Trip/list.txt", Some("Trip/packing.txt"))],
+        Some("place") => left.retain(|w| action["id"] != w.0),
+        _ => {}
+    }
+    left.iter().map(|(id, name, now)| json!({ "id": id, "space": "b1".repeat(32), "name": name, "now": now })).collect()
+}
+
 fn uploads(act: &str) -> Value {
     static ON: Mutex<(bool, bool)> = Mutex::new((false, false));
     static DOWN: Mutex<bool> = Mutex::new(false);
