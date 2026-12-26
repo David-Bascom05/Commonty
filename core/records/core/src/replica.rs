@@ -602,7 +602,14 @@ impl<D: Disk, S: Seal> Replica<D, S> {
                     let Some(held) = self.chosen(&log, n).filter(|h| self.ready(fold, h)) else { break };
                     let b = &held.batch;
                     for (index, op) in self.ops(&log, n, held).iter().enumerate() {
-                        fold.cells.apply(op, b.num, OpRef { log, n, index: index as u32 });
+                        // only what its writer had seen can it replace: the
+                        // rest may come before it here and after it elsewhere
+                        let blind = |r: &OpRef| r.log != log && r.n >= b.saw(&r.log);
+                        let mut op = std::borrow::Cow::Borrowed(op);
+                        if op.replaces.iter().any(blind) {
+                            op.to_mut().replaces.retain(|r| !blind(r));
+                        }
+                        fold.cells.apply(&op, b.num, OpRef { log, n, index: index as u32 });
                     }
                     if fold.cells.changed().len() >= self.flush_at {
                         self.flush(fold);
