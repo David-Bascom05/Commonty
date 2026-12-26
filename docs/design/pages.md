@@ -747,7 +747,8 @@ the document model in JavaScript).
   page of the section, without the pages inside it: one step to undo, and
   nothing is stored that says what they came from.
 - Not there: equations and diagrams (a library), a preview of a web page and
-  other sites within a page (they are asked, and told who reads), a button, a block that stands in two pages, a person.
+  other sites within a page (they are asked, and told who reads), a block that
+  stands in two pages.
 - Within a line, what a command writes (the date, an emoji, a link) goes where
   it was typed, and what it makes stands below the line. A table's cell takes
   only what writes.
