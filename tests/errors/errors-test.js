@@ -4,6 +4,7 @@
 // buttons pressed. The verdict is on <html>, a line each
 import { go, invoke, toast } from "./app.js";
 import { forget, recent } from "./kit/failure.js";
+import { popup } from "./kit/popup.js";
 
 const { MARK, status } = window.engine;
 const SAYS = `could not open ${MARK}`;
@@ -91,11 +92,23 @@ async function run() {
     if (!document.querySelector(".c-popup .c-failures")?.textContent.includes(SAYS)) bad.add("Recent errors does not show it");
     let late;
     const slow = invoke("mail", { action: { do: "late", when: new Promise((f) => { late = f; }) } }).catch((x) => toast(x, "error"));
+    const before = await invoke("mail", { action: { do: "list" } }).catch((x) => x);
     Object.assign(status, now);
     dispatchEvent(new CustomEvent("commonty-account"));
     await settle(); await settle();
+    if (document.querySelector("#monty")) bad.add(`Monty is still there after ${what}`);
+    // the status read again, as the screen that waits for a screen lock does
+    // each second: what it asks now fails too
+    dispatchEvent(new CustomEvent("commonty-account"));
+    await settle();
     late();
     await slow;
+    // what a screen that is gone still says: an error it had before, one in
+    // more words, a word after something done, and a dialog
+    await toast(before, "error");
+    await toast(`Not sent: ${SAYS}`, "error");
+    await toast(`Moved ${SAYS}`);
+    popup({ title: "Rename", body: SAYS });
     await settle();
     if (document.body.textContent.includes(SAYS)) bad.add(`still said after ${what}`);
     if (recent().length) bad.add(`still kept after ${what}: ${recent()}`);
