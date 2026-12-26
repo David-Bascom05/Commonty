@@ -178,6 +178,17 @@ Under More: Save with a password, and, for a PDF opened with one, Save without t
   is in no error, and is wiped after use, there and in the window's fields.
 - A PDF with a password still cannot be changed itself; the refusal says how to go on.
 
+## A smaller copy (`lighter.rs`)
+
+Under More: Save a smaller copy, beside the original, for screen and paper (150 dots to the inch) or as small as possible (96).
+
+- The pages are gone through once to learn how large each picture is drawn; a photo with more dots than that needs gets fewer,
+  each the mean of those it stands for, and is written as JPEG. A picture that was kept whole stays whole where that is no larger.
+- Only what is surely a plain photo is touched: gray or RGB of 8 bits, no stencil, no `Decode`, no colours that mean "clear". Scans
+  in black and white, drawings, text and fonts are left, and so is a photo that would not lose a fifth.
+- What was not packed is packed, small objects go together, and what nothing uses is left out.
+- A copy that would save less than a twentieth, or less than 10 KB, is not made, and the person is told.
+
 ## Redaction (`anew.rs`, `cut.rs`, `redact.rs`)
 
 A new file beside the original ("lease (redacted).pdf", never over an existing one). The original stays as it is,

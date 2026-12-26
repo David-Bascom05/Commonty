@@ -427,3 +427,12 @@ pub(crate) fn jpeg(data: &[u8], max_pixels: u64) -> Option<(Vec<u8>, usize, usiz
         p => (p.into_rgb8().into_raw(), 3, w, h),
     })
 }
+
+/// Samples of 8 bits, gray (1) or RGB (3), as a JPEG that keeps `quality` of 100
+pub fn jpeg_of(data: &[u8], width: usize, height: usize, colors: usize, quality: u8) -> Option<Vec<u8>> {
+    let kind = if colors == 1 { ::image::ExtendedColorType::L8 } else { ::image::ExtendedColorType::Rgb8 };
+    let mut out = vec![];
+    let mut e = ::image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, quality);
+    e.encode(data, u32::try_from(width).ok()?, u32::try_from(height).ok()?, kind).ok()?;
+    Some(out)
+}

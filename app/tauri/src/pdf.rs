@@ -60,6 +60,9 @@ pub fn handle(device: &Device, action: &Value) -> Result<Value, String> {
     if action["do"] == "lock" || action["do"] == "unlocked" {
         return password(device, action);
     }
+    if action["do"] == "lighter" {
+        return lighter(device, action);
+    }
     if action["do"] == "pictures" {
         return own_files(device, action, &PICTURES);
     }
@@ -274,6 +277,20 @@ fn extract(device: &Device, action: &Value) -> Result<Value, String> {
         Ok(name)
     })?;
     Ok(json!({ "name": last(&name), "signed": viewer.signed(&cancel) }))
+}
+
+/// A copy beside it that takes less room, its photos with fewer dots; the PDF itself stays as it is
+fn lighter(device: &Device, action: &Value) -> Result<Value, String> {
+    let (_, viewer, kept) = own(device, action)?;
+    let cancel = commonty_pdf::Cancel::new();
+    let bytes = viewer.made_lighter(action["low"] == true, &cancel).map_err(|e| e.to_string())?;
+    let (name, was) = device.by("pdf").with_client_mut(|c| {
+        let was = c.get(&kept.name).map(|b| b.len()).unwrap_or(0);
+        let name = beside(c, &kept.name, "smaller");
+        c.put_on(&name, &bytes, None).map_err(|e| device.write_failed(e))?;
+        Ok((name, was))
+    })?;
+    Ok(json!({ "name": last(&name), "was": was, "now": bytes.len(), "signed": viewer.signed(&cancel) }))
 }
 
 /// A copy beside it that opens with a password (`lock`), or without the one it has (`unlocked`). The PDF itself
@@ -690,6 +707,26 @@ mod tests {
         let id = json!(open_file(&d, N.replace("lease.pdf", "lease (unlocked).pdf")).unwrap());
         let info = ask(json!({ "do": "info", "session": id })).unwrap();
         assert_eq!((info["pages"].as_array().map(Vec::len), &info["password"]), (Some(3), &json!(false)));
+    }
+
+    #[test]
+    fn a_smaller_copy_is_beside_the_original() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (d, file) = device(tmp.path());
+        let ask = |a: Value| handle(&d, &a);
+        let id = json!(open_file(&d, N.into()).unwrap());
+        assert!(ask(json!({ "do": "lighter", "session": id })).unwrap_err().contains("hardly get smaller"));
+        let photo = crate::walk_pdf::photo();
+        d.save_file("Taxes/photo.pdf", &photo).unwrap();
+        let id = json!(open_file(&d, "Taxes/photo.pdf".into()).unwrap());
+        let made = ask(json!({ "do": "lighter", "session": id, "low": true })).unwrap();
+        let new = d.get_file("Taxes/photo (smaller).pdf").unwrap();
+        assert_eq!((&made["name"], &made["was"], &made["now"]), (&json!("photo (smaller).pdf"), &json!(photo.len()), &json!(new.len())));
+        assert!(new.len() * 10 < photo.len());
+        assert_eq!((d.get_file("Taxes/photo.pdf").unwrap(), d.get_file(N).unwrap()), (photo.clone(), file));
+        // a mail's is not kept here, so there is no place beside it
+        let mail = json!(open_attached(&d, "x.pdf".into(), photo).unwrap());
+        assert!(ask(json!({ "do": "lighter", "session": mail })).is_err());
     }
 
     #[test]

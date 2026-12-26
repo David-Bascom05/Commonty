@@ -61,6 +61,34 @@ fn written(objects: &[String]) -> Vec<u8> {
     out
 }
 
+// a page with one photo, 900 by 600 dots over 3 by 2 inches, as a program that packs nothing writes it
+pub(crate) fn photo() -> Vec<u8> {
+    let dots: Vec<u8> = (0..900 * 600u32).flat_map(|i| [(i % 900 / 4) as u8, (i / 900 / 3) as u8, 140]).collect();
+    let mut out = b"%PDF-1.4\n".to_vec();
+    let content = b"q 216 0 0 144 42 128 cm /P Do Q";
+    let parts: [(&str, &[u8]); 5] = [
+        ("<< /Type /Catalog /Pages 2 0 R >>", b""),
+        ("<< /Type /Pages /Kids [3 0 R] /Count 1 >>", b""),
+        ("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 400] /Contents 4 0 R /Resources << /XObject << /P 5 0 R >> >> >>", b""),
+        ("<< /Length 31 >>", content),
+        ("<< /Type /XObject /Subtype /Image /Width 900 /Height 600 /BitsPerComponent 8 /ColorSpace /DeviceRGB /Length 1620000 >>", &dots),
+    ];
+    let mut at = vec![];
+    for (i, (head, data)) in parts.iter().enumerate() {
+        at.push(out.len());
+        out.extend(format!("{} 0 obj\n{head}", i + 1).bytes());
+        if !data.is_empty() {
+            out.extend([b"\nstream\n", *data, b"\nendstream"].concat());
+        }
+        out.extend(b"\nendobj\n");
+    }
+    let xref = out.len();
+    out.extend(b"xref\n0 6\n0000000000 65535 f \n");
+    at.iter().for_each(|a| out.extend(format!("{a:010} 00000 n \n").bytes()));
+    out.extend(format!("trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n").bytes());
+    out
+}
+
 // a scanned page in each of the three ways scanners pack one: fax, JBIG2 and
 // JPEG 2000 (from core/pdf's own tests, support/scans.txt)
 fn scans() -> Vec<u8> {
@@ -91,7 +119,7 @@ const LOCKED: &str = "255044462d312e370a25bff7a2fe0a312030206f626a0a3c3c202f4578
 // a picture, 300 by 200: a sky, a sun and the sand
 fn beach() -> Result<Vec<u8>, String> {
     let mut b = commonty_pdf::raster::Bitmap::new(300, 200, 1 << 20).map_err(|e| e.to_string())?;
-    for (i, dot) in b.data.chunks_exact_mut(4).enumerate() {
+    for (i, dot) in b.data.as_chunks_mut::<4>().0.iter_mut().enumerate() {
         let (x, y) = ((i % 300) as i32, (i / 300) as i32);
         let sun = (x - 220).pow(2) + (y - 50).pow(2) < 900;
         dot[..3].copy_from_slice(&if sun { [250, 210, 60] } else if y > 140 { [225, 195, 140] } else { [90, 160 + (y / 4) as u8, 230] });
@@ -105,6 +133,7 @@ static DRAWN: AtomicUsize = AtomicUsize::new(0);
 pub fn open(name: &str, room: Option<(f64, f64)>) -> Result<Value, String> {
     let bytes = match name.rsplit('/').next() {
         Some("scans.pdf") => scans(),
+        Some("photo.pdf") => photo(),
         Some("long.pdf") => file(300),
         Some("locked.pdf") => LOCKED.as_bytes().chunks(2).filter_map(|h| u8::from_str_radix(std::str::from_utf8(h).ok()?, 16).ok()).collect(),
         _ => file(4),
@@ -165,6 +194,11 @@ pub fn handle(action: &Value) -> Result<Value, String> {
         };
         made.map_err(|e| e.to_string())?;
         return Ok(json!({ "name": format!("lease ({what}).pdf"), "signed": false }));
+    }
+    if action["do"] == "lighter" {
+        let viewer = action["session"].as_u64().and_then(|id| sessions().get(id)).ok_or("this PDF is not open")?;
+        let made = viewer.made_lighter(action["low"] == true, &commonty_pdf::Cancel::new()).map_err(|e| e.to_string())?;
+        return Ok(json!({ "name": "photo (smaller).pdf", "was": photo().len(), "now": made.len(), "signed": false }));
     }
     if action["do"] == "addable" {
         return Ok(json!(["Taxes 2026/lease.pdf", "Taxes 2026/receipt.pdf", "torn.pdf"]));

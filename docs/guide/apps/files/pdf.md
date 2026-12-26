@@ -11,6 +11,15 @@ Open it as any other file. Commonty asks for the password in its place: type it 
 
 Commonty does not keep the password. It asks again each time you open the PDF. A copy you save wants the password too, and a PDF with a password can be read, searched and printed, but not changed yet.
 
+## Make a PDF smaller
+
+A PDF with large photos can be too big to send. Choose **More**, then **Save a smaller copy**, and how far to go:
+
+- **For screen and paper** keeps photos sharp enough to print.
+- **As small as possible** is for reading on a screen.
+
+The copy is saved beside the original, and Commonty shows how large each is. Text and lines stay as sharp as they were. A PDF without large photos hardly gets smaller, and Commonty then says so.
+
 ## Put a password on a PDF
 
 1. Choose **More**, then **Save with a password**.

@@ -239,6 +239,9 @@ impl Shading {
     }
 }
 
+/// How large pictures are drawn, by the offset of their bytes in the file
+pub type Sizes = HashMap<usize, (f64, f64)>;
+
 struct R<'a> {
     doc: &'a Document,
     cancel: &'a Cancel,
@@ -250,11 +253,25 @@ struct R<'a> {
     sm_depth: usize,
     text_clip: Vec<Poly>,
     layers: Arc<Layers>,
+    // asked how large pictures are drawn, by where their bytes are: they are not read then
+    sizes: Option<Sizes>,
 }
 
 impl Document {
     /// Draws `page` at `scale` pixels to the point (1.0 is 72 dpi): white paper and what the page paints
     pub fn render_page(&self, page: &Page, scale: f64, cancel: &Cancel) -> Result<Bitmap> {
+        Ok(self.drawn(page, scale, None, cancel)?.0)
+    }
+
+    /// How large `page` draws each of its pictures at most, in points across and down the picture, by the offset of
+    /// the picture's bytes in the file
+    pub fn picture_sizes(&self, page: &Page, cancel: &Cancel) -> Result<Sizes> {
+        const SCALE: f64 = 0.25;
+        let sizes = self.drawn(page, SCALE, Some(HashMap::new()), cancel)?.1.unwrap_or_default();
+        Ok(sizes.into_iter().map(|(at, (w, h))| (at, (w / SCALE, h / SCALE))).collect())
+    }
+
+    fn drawn(&self, page: &Page, scale: f64, sizes: Option<Sizes>, cancel: &Cancel) -> Result<(Bitmap, Option<Sizes>)> {
         // one page takes `Limits::page_ms` at most, whoever asks
         let cancel = &cancel.within(self.limits().page_ms);
         let (w, h) = page.size();
@@ -268,13 +285,13 @@ impl Document {
         // the matrix from user space to the bitmap: where the origin and the two unit steps go
         let (o, ux, uy) = (page.to_view(0.0, 0.0), page.to_view(1.0, 0.0), page.to_view(0.0, 1.0));
         let base = Mat([(ux.0 - o.0) * scale, (ux.1 - o.1) * scale, (uy.0 - o.0) * scale, (uy.1 - o.1) * scale, o.0 * scale, o.1 * scale]);
-        let mut r = R { doc: self, cancel, bm, ops_left: self.limits().operators, fonts: HashMap::new(), base, t3_depth: 0, sm_depth: 0, text_clip: vec![], layers: Arc::new(Layers::of(self)) };
+        let mut r = R { doc: self, cancel, bm, ops_left: self.limits().operators, fonts: HashMap::new(), base, t3_depth: 0, sm_depth: 0, text_clip: vec![], layers: Arc::new(Layers::of(self)), sizes };
         let data = self.page_content(page, cancel)?;
         let res = self.dict_get(&page.dict, "Resources").and_then(|r| r.as_dict().cloned()).unwrap_or_default();
         let gs = Gs { ctm: base, fill: [0; 3], stroke: [0; 3], fa: 1.0, sa: 1.0, width: 1.0, cap: Cap::Butt, join: Join::Miter, miter: 10.0, dash: vec![], phase: 0.0, clip: None, font: None, size: 0.0, tc: 0.0, tw: 0.0, th: 1.0, tl: 0.0, rise: 0.0, mode: 0, pat: None, tile: None, fill_cs: Cs::Gray, stroke_cs: Cs::Gray, blend: Blend::Normal, smask_from: None };
         r.run(&data, &res, gs.clone(), 0)?;
         r.annotations(page, &gs)?;
-        Ok(r.bm)
+        Ok((r.bm, r.sizes))
     }
 }
 
@@ -527,6 +544,13 @@ impl R<'_> {
     fn picture(&mut self, obj: &Object, gs: &Gs) {
         let c = gs.ctm.0;
         let most = (c[0].hypot(c[1]), c[2].hypot(c[3]));
+        if let Some(sizes) = &mut self.sizes {
+            if let Object::Stream(crate::object::Stream { data: crate::object::StreamData::InFile(span), .. }) = obj {
+                let was = sizes.entry(span.start).or_default();
+                *was = (was.0.max(most.0), was.1.max(most.1));
+            }
+            return;
+        }
         let Ok(Some(pic)) = crate::image::load(self.doc, obj, self.cancel, 0, Some(most)) else { return };
         let det = c[0] * c[3] - c[1] * c[2];
         if det.abs() < 1e-12 || !det.is_finite() {
@@ -1023,7 +1047,7 @@ impl R<'_> {
             for px in bm.data.chunks_mut(4) {
                 px[..3].fill(backdrop);
             }
-            let mut sub = R { doc: me.doc, cancel: me.cancel, bm, ops_left: me.ops_left, fonts: HashMap::new(), base: me.base, t3_depth: me.t3_depth, sm_depth: me.sm_depth + 1, text_clip: vec![], layers: me.layers.clone() };
+            let mut sub = R { doc: me.doc, cancel: me.cancel, bm, ops_left: me.ops_left, fonts: HashMap::new(), base: me.base, t3_depth: me.t3_depth, sm_depth: me.sm_depth + 1, text_clip: vec![], layers: me.layers.clone(), sizes: me.sizes.take() };
             let mut g = gs.clone();
             g.clip = None;
             g.smask_from = None;
@@ -1034,6 +1058,7 @@ impl R<'_> {
             g.stroke = [0; 3];
             let _ = sub.form_obj(res, &group, &g, depth);
             me.ops_left = sub.ops_left;
+            me.sizes = sub.sizes;
             Some(sub.bm.data)
         };
         let black = draw(self, 0)?;

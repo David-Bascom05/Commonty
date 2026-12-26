@@ -39,6 +39,7 @@ import { printPages } from "./print.js";
 import { pdfCrop } from "./crop.js";
 import { pdfMake } from "./make.js";
 import { lockCopy } from "./password.js";
+import { lightCopy } from "./lighter.js";
 import { pdfRedact } from "./redact.js";
 import { pdfRetype } from "./retype.js";
 
@@ -108,8 +109,9 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
   const also = tool("More", "more");
   // what is done to the whole file, a copy each: always under More
   let secret = false;    // whether the PDF has a password
-  const saved = ({ name: as, signed }) => why.replaceChildren(el("c-notice", { tone: "ok", text: `Saved as “${as}”, beside the original.${signed ? " The copy no longer matches the signature." : ""}` }));
+  const saved = ({ name: as, signed, sizes: went }) => why.replaceChildren(el("c-notice", { tone: "ok", text: `Saved as “${as}”, beside the original.${went ? ` ${went}.` : ""}${signed ? " The copy no longer matches the signature." : ""}` }));
   const wholes = !arrange ? [] : [
+    { label: "Save a smaller copy", icon: "download", open: () => lightCopy({ ask, onSaved: saved }) },
     { label: "Save with a password", icon: "padlock", open: () => lockCopy({ ask, onSaved: saved }) },
     { label: "Save without the password", icon: "key", secret: true, open: () => ask({ do: "unlocked" }).then(saved).catch((e) => why.replaceChildren(el("c-notice", { failure: `Not saved. ${String(e)}` }))) }];
   import("../../kit/menu.js").then((m) => {

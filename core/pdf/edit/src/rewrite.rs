@@ -32,6 +32,8 @@ pub struct Plan {
     pub objects: Vec<(u32, Object)>,
     pub trailer: Dict,
     pub pages: Vec<u32>,
+    /// small objects packed together, whatever the old file does
+    pub tight: bool,
 }
 
 pub struct Rewrite<'a> {
@@ -613,7 +615,7 @@ impl<'a> Rewrite<'a> {
             objects.push((num, new));
         }
         let pages = pages.iter().map(|p| to.of.get(p).copied().ok_or(Refused::Damaged("its page tree has a hole"))).collect::<Result<_, _>>()?;
-        Ok(Plan { objects, trailer, pages })
+        Ok(Plan { objects, trailer, pages, tight: false })
     }
 
     // `o` with its references to the new numbers, and none to what is gone
@@ -678,11 +680,11 @@ pub fn deflated(b: &[u8]) -> Result<Vec<u8>, Refused> {
 
 /// The plan as a file, in the kind of cross-reference the old one has, locked by `seal`
 pub fn file(doc: &Document, plan: &Plan, seal: Option<&Sealer>, cancel: &Cancel) -> Result<Vec<u8>, Refused> {
-    let packed = doc.revisions().last().is_some_and(|r| r.kind == RevisionKind::Stream);
+    let packed = plan.tight || doc.revisions().last().is_some_and(|r| r.kind == RevisionKind::Stream);
     let sealed = |b: &[u8]| -> Result<Option<Vec<u8>>, Refused> { seal.map(|s| s.data(b).ok_or(Refused::ReadBack("its lock"))).transpose() };
     let strings = |o: &Object| -> Result<Option<Object>, Refused> { seal.map(|s| s.strings(o).ok_or(Refused::ReadBack("its lock"))).transpose() };
     let (major, minor) = (doc.header().major, doc.header().minor);
-    let minor = if seal.is_some() && major < 2 { 7 } else { minor };
+    let minor = if major >= 2 { minor } else if seal.is_some() { 7 } else if packed { minor.max(5) } else { minor };
     let mut out = format!("%PDF-{major}.{minor}\n").into_bytes();
     out.extend_from_slice(b"%\xe2\xe3\xcf\xd3\n");
     // by number, from 1: kind, offset or object stream, generation or place in it

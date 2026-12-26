@@ -16,7 +16,7 @@
 use commonty_pdf::{Cancel, Document, Error, Goal, Limits, Link, Places};
 use commonty_pdf_edit::lines::{lines, width, PAD};
 pub use commonty_pdf_edit::SEAL_RANDOM;
-use commonty_pdf_edit::{crop, fields, fill, lock, unlock, has_form, has_sums, join, laid, make, mark, marks, tall, totals, Made, Making, Of, may_delete, may_save, redact, retype, save, pictured, stamped, typed, unmarked, words, Arrangement, Bounds, Change, Field, Figure, Kind, Mark, Photo, Placed, Refused, Shape, BOLD, FRAME};
+use commonty_pdf_edit::{crop, fields, fill, lighter, lock, unlock, Detail, has_form, has_sums, join, laid, make, mark, marks, tall, totals, Made, Making, Of, may_delete, may_save, redact, retype, save, pictured, stamped, typed, unmarked, words, Arrangement, Bounds, Change, Field, Figure, Kind, Mark, Photo, Placed, Refused, Shape, BOLD, FRAME};
 use serde_json::{json, Value};
 pub use commonty_pdf_edit::MOST_FILE as MOST_PICTURE;
 use std::collections::HashMap;
@@ -549,6 +549,15 @@ impl Viewer {
         let make = std::panic::AssertUnwindSafe(|| unlock(&self.doc, cancel).map(|d| d.data().to_vec()));
         std::panic::catch_unwind(make).map_err(|_| Failure::Crashed)?.map_err(|e| match e {
             Refused::Unchanged => Failure::Fixed("This PDF has no password."),
+            e => e.into(),
+        })
+    }
+
+    /// A copy whose photos have no more dots than a screen needs (`low`), or paper too
+    pub fn made_lighter(&self, low: bool, cancel: &Cancel) -> Result<Vec<u8>, Failure> {
+        let make = std::panic::AssertUnwindSafe(|| lighter(&self.doc, if low { Detail::Low } else { Detail::Good }, cancel).map(|d| d.data().to_vec()));
+        std::panic::catch_unwind(make).map_err(|_| Failure::Crashed)?.map_err(|e| match e {
+            Refused::Unchanged => Failure::Fixed("This PDF would hardly get smaller."),
             e => e.into(),
         })
     }

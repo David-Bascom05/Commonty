@@ -232,6 +232,7 @@ crate::image: #[derive(Clone, Debug, PartialEq)] pub struct Picture :: pub rgba:
 crate::image: #[derive(Clone, Debug, PartialEq)] pub struct Picture :: pub stencil: bool
 crate::image: #[derive(Clone, Debug, PartialEq)] pub struct Picture :: pub width: usize
 crate::image: impl Space
+crate::image: pub fn jpeg_of(data: &[u8], width: usize, height: usize, colors: usize, quality: u8) -> Option<Vec<u8>>
 crate::image: pub fn load(doc: &Document, obj: &Object, cancel: &Cancel, depth: usize, most: Option<(f64, f64)>) -> Result<Option<Picture>>
 crate::image: pub fn samples(doc: &Document, obj: &Object, w: usize, h: usize, cancel: &Cancel) -> Result<Samples>
 crate::image: pub struct Samples
@@ -509,10 +510,12 @@ crate::raster: pub type Point = (f64, f64)
 crate::raster: pub type Poly = Vec<Point>
 crate::render: impl Cs
 crate::render: impl Document
+crate::render: impl Document :: pub fn picture_sizes(&self, page: &Page, cancel: &Cancel) -> Result<Sizes>
 crate::render: impl Document :: pub fn render_page(&self, page: &Page, scale: f64, cancel: &Cancel) -> Result<Bitmap>
 crate::render: impl R<'_>
 crate::render: impl Shading
 crate::render: pub fn cmyk(c: f64, m: f64, y: f64, k: f64) -> [u8; 3]
+crate::render: pub type Sizes = HashMap<usize, (f64, f64)>
 crate::text: #[derive(Clone, Copy, Debug, PartialEq)] pub struct Mat(pub[f64; 6])
 crate::text: #[derive(Clone, Debug, Default, PartialEq)] pub struct PageText
 crate::text: #[derive(Clone, Debug, Default, PartialEq)] pub struct PageText :: pub glyphs: Vec<TextGlyph>

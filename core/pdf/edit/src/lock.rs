@@ -52,7 +52,7 @@ pub fn unlock(doc: &Document, cancel: &Cancel) -> Result<Document, Refused> {
 }
 
 // all the file still uses, its streams as they are without a lock
-fn whole(doc: &Document, cancel: &Cancel) -> Result<Plan, Refused> {
+pub fn whole(doc: &Document, cancel: &Cancel) -> Result<Plan, Refused> {
     may_read(doc)?;
     let (root, pages) = whole_tree(doc, cancel)?;
     let all: Vec<Placed> = (0..pages.len()).map(|page| Placed { page, quarters: 0 }).collect();
@@ -71,7 +71,7 @@ fn whole(doc: &Document, cancel: &Cancel) -> Result<Plan, Refused> {
 }
 
 // `new` has every object the plan has
-fn same(plan: &Plan, doc: &Document, new: Document, cancel: &Cancel) -> Result<Document, Refused> {
+pub fn same(plan: &Plan, doc: &Document, new: Document, cancel: &Cancel) -> Result<Document, Refused> {
     let wrong = Refused::ReadBack("an object is not as it should be");
     may_read(&new).map_err(|_| Refused::ReadBack("its cross-reference data"))?;
     let plain = |d: &Dict| -> Dict { d.iter().filter(|(k, _)| **k != *"Length").map(|(k, v)| (k.clone(), v.clone())).collect() };

@@ -19,6 +19,7 @@ crate: pub use arrange::
 crate: pub use crop::
 crate: pub use forms::
 crate: pub use join::join
+crate: pub use lighter::
 crate: pub use lock::
 crate: pub use made::
 crate: pub use marks::
@@ -121,6 +122,11 @@ crate::forms: pub fn has_sums(doc: &Document) -> bool
 crate::forms: pub fn totals(doc: &Document, values: &[(u32, String)], cancel: &Cancel) -> Result<Vec<(u32, String)>, Refused>
 crate::join: impl<'a> Guest<'a>
 crate::join: pub fn join(doc: &Document, others: &[(&Document, Vec<usize>)], cancel: &Cancel) -> Result<Document, Refused>
+crate::lighter: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Detail
+crate::lighter: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Detail :: Good
+crate::lighter: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Detail :: Low
+crate::lighter: impl Detail
+crate::lighter: pub fn lighter(doc: &Document, to: Detail, cancel: &Cancel) -> Result<Document, Refused>
 crate::lines: pub const PAD: f64
 crate::lines: pub const PITCH: f64
 crate::lines: pub const RISE: f64
@@ -129,7 +135,9 @@ crate::lines: pub fn lines(text: &str, size: f64, room: f64) -> Vec<String>
 crate::lines: pub fn width(s: &str, size: f64) -> f64
 crate::lock: pub const MOST_PASSWORD: usize
 crate::lock: pub fn lock(doc: &Document, password: &str, random: &[u8; SEAL_RANDOM], cancel: &Cancel) -> Result<Document, Refused>
+crate::lock: pub fn same(plan: &Plan, doc: &Document, new: Document, cancel: &Cancel) -> Result<Document, Refused>
 crate::lock: pub fn unlock(doc: &Document, cancel: &Cancel) -> Result<Document, Refused>
+crate::lock: pub fn whole(doc: &Document, cancel: &Cancel) -> Result<Plan, Refused>
 crate::lock: pub use commonty_pdf::crypt::SEAL_RANDOM
 crate::made: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Of
 crate::made: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Of :: New(usize)
@@ -248,6 +256,7 @@ crate::rewrite: pub fn rewrite(doc: &Document, root: ObjId, pages: &[Page], to: 
 crate::rewrite: pub struct Plan
 crate::rewrite: pub struct Plan :: pub objects: Vec<(u32, Object)>
 crate::rewrite: pub struct Plan :: pub pages: Vec<u32>
+crate::rewrite: pub struct Plan :: pub tight: bool
 crate::rewrite: pub struct Plan :: pub trailer: Dict
 crate::rewrite: pub struct Rewrite<'a>
 crate::rewrite: pub struct Rewrite<'a> :: pub over: HashMap<u32, Object>
