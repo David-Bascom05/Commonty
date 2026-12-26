@@ -96,12 +96,17 @@ pub fn site_of<'a>(host: &'a str, domain: &str) -> Option<&'a str> {
     })
 }
 
-// the head with this request the connection's last
+fn is_header(line: &[u8], name: &[u8]) -> bool {
+    line.len() >= name.len() && line[..name.len()].eq_ignore_ascii_case(name)
+}
+
+// the head with this request the connection's last, and no change of protocol
+// asked for
 fn last_request(head: &[u8]) -> Vec<u8> {
     let end = head.windows(4).position(|w| w == b"\r\n\r\n").map_or(head.len(), |i| i + 2);
     let mut out = Vec::with_capacity(head.len() + 20);
     for (i, line) in head[..end].split_inclusive(|b| *b == b'\n').enumerate() {
-        if line.len() < 11 || !line[..11].eq_ignore_ascii_case(b"connection:") {
+        if !is_header(line, b"connection:") && !is_header(line, b"upgrade:") {
             out.extend_from_slice(line);
         }
         if i == 0 {
@@ -110,14 +115,6 @@ fn last_request(head: &[u8]) -> Vec<u8> {
     }
     out.extend_from_slice(&head[end..]);
     out
-}
-
-// For a request to another service: the tunnel's connector sends the next one,
-// for any name, down a connection it has, and that may be a member's site.
-// One that changes protocol keeps its connection to itself
-fn only_request(head: &[u8]) -> Vec<u8> {
-    let changes = head.split(|b| *b == b'\n').any(|l| l.len() > 8 && l[..8].eq_ignore_ascii_case(b"upgrade:"));
-    if changes { head.to_vec() } else { last_request(head) }
 }
 
 // A head with one Host and no line end but CRLF: an HTTP server may end a line
@@ -294,7 +291,10 @@ pub async fn handle(copies: Arc<Copies>, transport: Option<Arc<dyn Transport>>, 
     if let Some((sites, label)) = member {
         return member_site(&copies, sites, label, transport, &head, client).await;
     }
-    let head = if copies.cfg.member_sites.is_some() { only_request(&head) } else { head };
+    // the tunnel's connector sends the next request, for any name, down a
+    // connection it has, and that may be a member's site. Nothing behind this
+    // door changes protocol, so an Upgrade ends its connection too
+    let head = if copies.cfg.member_sites.is_some() { last_request(&head) } else { head };
     let Some(service) = service_for(&copies, host.as_deref()).cloned() else {
         unavailable(client).await;
         return;
@@ -408,11 +408,13 @@ mod tests {
     }
 
     #[test]
-    fn a_connection_ends_after_a_request_unless_it_changes_protocol() {
+    fn a_connection_ends_after_a_request_whatever_it_asks_to_change_to() {
         let git = b"GET / HTTP/1.1\r\nHost: git.example\r\n\r\nGET / HTTP/1.1\r\nHost: blog--ann.sites.example\r\n\r\n";
-        assert!(only_request(git).starts_with(b"GET / HTTP/1.1\r\nconnection: close\r\nHost: git.example\r\n"));
-        let socket = b"GET / HTTP/1.1\r\nHost: a\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n";
-        assert_eq!(only_request(socket), socket);
+        assert!(last_request(git).starts_with(b"GET / HTTP/1.1\r\nconnection: close\r\nHost: git.example\r\n"));
+        for to in ["websocket", "h2c", "x"] {
+            let socket = format!("GET / HTTP/1.1\r\nHost: a\r\nConnection: Upgrade\r\nupgrade: {to}\r\n\r\n");
+            assert_eq!(last_request(socket.as_bytes()), b"GET / HTTP/1.1\r\nconnection: close\r\nHost: a\r\n\r\n");
+        }
     }
 
     #[test]
