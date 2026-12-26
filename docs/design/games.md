@@ -502,7 +502,7 @@ Built:
   been tried on a real server yet. Not covered: games that need a line in
   their own config or a loader the catalogue does not install.
 - Mods by id (`core/games/mods/src/named.rs`, `core/games/runner/src/ids.rs`):
-  14 games whose server fetches its mods itself take a mod's id, or its page's
+  17 games whose server fetches its mods itself take a mod's id, or its page's
   address where that has the id, pasted on the Mods tab. The app asks Steam
   for a Workshop item's name, without a key, and refuses one of another game;
   Steam not answering keeps none out. The box keeps the ids
