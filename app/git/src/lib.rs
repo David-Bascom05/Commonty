@@ -12,7 +12,7 @@ mod e2e_keys;
 mod e2e_queue;
 #[cfg(all(test, unix))]
 mod e2e_restore;
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod e2e_shared;
 pub mod beside;
 pub mod ci;
