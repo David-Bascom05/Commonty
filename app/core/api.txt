@@ -248,6 +248,7 @@ crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct MailEn
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct MailEntry :: pub size: u64
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct MailEntry :: pub spam: bool
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct MailEntry :: pub spoofed: bool
+crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct MailEntry :: pub start: String
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct MailEntry :: pub subject: String
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct MailEntry :: pub to: String
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct MailList

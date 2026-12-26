@@ -109,6 +109,13 @@ fn fifty_thousand_real_messages() {
         std::fs::write(out, serde_json::to_vec(&first).unwrap()).unwrap();
     }
     println!("rows returned: {}", first["entries"].as_array().unwrap().len());
+    let words = || crate::drafts::saves(ann).record::<crate::words::Words>(crate::words::WORDS).unwrap();
+    timed("the first words of all, behind the window", || {
+        while words().map_or(0, |w| w.words.len()) < n {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    });
+    println!("  {} KB of them", commonty_storage::merged::Mergeable::encode(words().unwrap().as_ref()).len() >> 10);
     timed("list, again", || ask(ann, json!({ "do": "list", "filter": { "limit": 100 } })));
     let id = |i: usize| format!("{i:032}");
     timed("open an unread message (as the screen does)", || ask(ann, json!({ "do": "open", "id": id((n - 1) / 97 * 97), "quietly": true })));

@@ -48,6 +48,7 @@
 .msg .time { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--ink-2); font-variant-numeric: tabular-nums; flex-shrink: 0; }
 .msg .time .icon { width: 14px; height: 14px; }
 .msg .subj { font-size: 14px; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.msg .start { font-size: var(--t-sm); color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .msg .below { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .msg .below .subj { flex: 1; min-width: 0; }
 /* a row's box: under the mouse, and on every row while some are picked */

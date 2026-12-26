@@ -289,6 +289,8 @@ fn entries() -> Vec<Value> {
     if world().empty {
         return vec![];
     }
+    // (the last one's words are not known on this device)
+    let words = ["Here are the ones from the lake, and two of the dog", "Your order is on its way and should arrive Thursday.", "The box is plugged in and the light is green"];
     let hour = 3600;
     vec![
         entry("m1", "lingyun", "lingyun@commonty.org", "david@commonty.org", "Photos from the weekend", hour / 2, true, false, 1),
@@ -296,6 +298,13 @@ fn entries() -> Vec<Value> {
         entry("m3", "sam", "sam@commonty.org", "david@commonty.org", "Box is plugged in", 26 * hour, true, true, 0),
         entry("m4", "Bank", "notices@bank.example", "bank.p4x9@commonty.org", "Your statement is ready", 4 * 24 * hour, false, true, 0),
     ]
+    .into_iter()
+    .enumerate()
+    .map(|(i, mut e)| {
+        e["start"] = json!(words.get(i).unwrap_or(&""));
+        e
+    })
+    .collect()
 }
 
 // the shop's mail as it arrives, shown the way the inbox shows any HTML mail

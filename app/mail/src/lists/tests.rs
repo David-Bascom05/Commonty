@@ -6,7 +6,7 @@ use commonty_storage::keys::Keys;
 use std::sync::Arc;
 use tempfile::TempDir;
 
-fn devices(n: usize) -> (TempDir, Vec<Client>) {
+pub(crate) fn devices(n: usize) -> (TempDir, Vec<Client>) {
     let dir = TempDir::new().unwrap();
     let store = Arc::new(MemStore::new(1 << 40));
     let (mut first, rk) = Client::init(&dir.path().join("0"), "d0").unwrap();
@@ -25,7 +25,7 @@ fn devices(n: usize) -> (TempDir, Vec<Client>) {
     (dir, out)
 }
 
-fn sync(d: &mut [Client]) {
+pub(crate) fn sync(d: &mut [Client]) {
     for _ in 0..2 {
         for c in d.iter_mut() {
             c.sync().unwrap();
@@ -37,12 +37,12 @@ fn tick(c: &mut Client) {
     c.clock = c.clock.map(|t| t + 1);
 }
 
-fn raw(n: u32) -> Vec<u8> {
+pub(crate) fn raw(n: u32) -> Vec<u8> {
     format!("From: Shop <shop@example.net>\r\nTo: ann@commonty.org\r\nSubject: message {n}\r\n\r\nbody {n}\r\n").into_bytes()
 }
 
 // a message taken in: its file and its entry
-fn take(c: &mut Client, n: u32) -> Entry {
+pub(crate) fn take(c: &mut Client, n: u32) -> Entry {
     let body = raw(n);
     let mut e = rebuilt(format!("{n:032x}"), blake3::hash(&body).to_hex().to_string(), u64::from(n), &body, "ann@commonty.org", &spam::Filter::default());
     (e.read, e.unverified) = (false, false);
@@ -62,7 +62,7 @@ fn edit(c: &mut Client, id: &str, f: impl Fn(&mut Entry)) {
 }
 
 // as app-v0.12 and v0.46 write: the current version alone, an unreadable one as empty
-fn old_release(c: &mut Client, f: impl Fn(&mut Index)) {
+pub(crate) fn old_release(c: &mut Client, f: impl Fn(&mut Index)) {
     let mut index = c.get(INDEX).ok().and_then(|b| Index::decode(&b)).unwrap_or_default();
     f(&mut index);
     c.clock = c.clock.map(|t| t + 100);

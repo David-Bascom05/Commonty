@@ -43,4 +43,10 @@ crate::mail: pub trait MailExt :: fn send_member_mail(&self, account: &Key, key:
 crate::mail: pub trait MailExt :: fn send_plain(&self, to: &str, subject: &str, body: &str, confirm: Option<&str>) -> Result<Value, String>
 crate::mail: pub trait MailExt :: fn take_in_mail(&self) -> Result<usize, String>
 crate::mail: pub trait MailExt :: fn with_message<T>(&self, id: &str, f: impl FnOnce(&[u8]) -> Result<T, String>) -> Result<T, String>
+crate::mail: pub use crate::words::WORDS
 crate::prelude: pub use crate::mail::MailExt
+crate::words: impl Looking
+crate::words: impl Mergeable for Words
+crate::words: impl OfSitting for Last
+crate::words: impl OfSitting for Looking
+crate::words: pub const WORDS: &str

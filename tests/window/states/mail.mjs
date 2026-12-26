@@ -14,7 +14,7 @@ const APP = `(() => {
   // the first is the newest of three
   const talk = ["41", "40", "1"], bob = { member: true, from: "bob", canReply: true };
   const older = [one("41", { sent: true, member: true, from: "ann", to: "bob" }), one("40", { ...bob, subject: "Re: About the boiler", read: false })];
-  const all = [one("1", { ...bob, read: false, conversation: talk }), one("2", { from: "Your bank with a rather long display name", spoofed: true, label: "unverified", attachments: 2, labels: ["a-label-with-a-long-name", "house"], subject: "A subject that goes on for longer than the list is wide, and then some more of it" }), one("3", { sent: true, from: "ann", to: "bob", subject: "What Ann wrote" }), one("30", { subject: "" })];
+  const all = [one("1", { ...bob, read: false, conversation: talk, start: "It is loud again. <b>Could</b> you look at it on Tuesday, before the heating is due to go on" }), one("2", { from: "Your bank with a rather long display name", spoofed: true, label: "unverified", attachments: 2, labels: ["a-label-with-a-long-name", "house"], subject: "A subject that goes on for longer than the list is wide, and then some more of it" }), one("3", { sent: true, from: "ann", to: "bob", subject: "What Ann wrote" }), one("30", { subject: "" })];
   const files = ["plan.pdf", "roof.png", "a-file-with-a-very-long-name-that-has-no-space-in-it-at-all-and-goes-on-for-ever.tar.gz"].map((name, index) => ({ name, index, size: 1.2e6, ext: name.split(".").pop(), mime: "application/octet-stream" }));
   const DOT = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
   const answers = {
@@ -109,6 +109,10 @@ await look({
       await mail();
       await see(there("1"), "the first message is not listed");
       if (!await p.run(`document.querySelector('.msg[data-id="1"] .many')?.textContent === "3"`)) found.push("a row does not say how many messages it stands for");
+      // under it the message's first words, as text and on one line; no line where they are not known
+      const start = (id) => `document.querySelector('.msg[data-id="${id}"] .start')`;
+      if (!await p.run(`((s) => s?.textContent.startsWith("It is loud again. <b>Could") && s.checkVisibility() && s.offsetHeight < 24 && s.getBoundingClientRect().right <= s.closest(".msg").getBoundingClientRect().right)(${start("1")})`)) found.push("a row does not show the message's first words on a line");
+      if (await p.run(`Boolean(${start("30")})`)) found.push("a row has a line for words it does not know");
       await row("1");
       const heads = `[...document.querySelectorAll(".turn-head")].map((h) => h.querySelector("b").textContent + h.ariaExpanded).join()`;
       await see(`${heads} === "Youfalse,bobtrue" && document.querySelector(".turn .text-body")?.checkVisibility()`, "the conversation is not around its message, the unread one open");

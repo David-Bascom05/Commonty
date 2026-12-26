@@ -7,6 +7,7 @@ mod e2e_mail;
 mod fetchers;
 mod lists;
 pub mod mail;
+mod words;
 
 /// What this crate adds to the device
 pub mod prelude {

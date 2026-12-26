@@ -663,6 +663,8 @@ pub struct MailEntry {
     /// every message of its conversation, oldest first and itself among them;
     /// empty for one that stands alone
     pub conversation: Vec<String>,
+    /// its first words, in a list; empty when they are not known here
+    pub start: String,
 }
 
 /// Another message of the conversation an open one is in

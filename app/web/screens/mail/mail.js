@@ -406,7 +406,8 @@ function drawList(from = 0) {
         idsOf(e).length > 1 ? el("span", { className: "many", text: String(idsOf(e).length), title: `${idsOf(e).length} messages` }) : null,
         el("span", { className: "time" }, e.attachments ? icon("clip", 14) : null, when(e.received))),
       el("span", { className: "below" }, el("span", { className: "subj", text: e.subject || "(no subject)", title: e.subject || "(no subject)" }),
-        e.sent ? null : el("span", { className: "pick", ariaHidden: "true" }, icon("check", 12))));
+        e.sent ? null : el("span", { className: "pick", ariaHidden: "true" }, icon("check", 12))),
+      e.start ? el("span", { className: "start", text: e.start }) : null);
     const took = held(row, e.id);
     row.dataset.id = e.id;
     return row;

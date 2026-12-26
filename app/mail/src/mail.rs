@@ -26,6 +26,7 @@ use commonty_app_core::commands::{Alias, DraftFile, DraftRef, Mail, MailEntry, M
 use commonty_app_core::message::{self, Attached};
 use commonty_app_core::spam;
 use crate::lists::{self, filter_of, BEHIND};
+use crate::words;
 use commonty_accounts_worker::service::State;
 use commonty_mail::index::{Entry, Filter, Index, ARCHIVED};
 use commonty_mail::keys::{mail_public, secret_for};
@@ -44,6 +45,7 @@ use std::sync::Arc;
 
 pub const INDEX: &str = commonty_app_device::reads::MAIL_INDEX;
 pub const FILTER: &str = commonty_app_device::reads::MAIL_FILTER;
+pub use crate::words::WORDS;
 
 pub enum Sent {
     // delivered; why the sender's copy was not kept, if it was not
@@ -156,7 +158,9 @@ fn last_list(d: &Device, account: &Key) -> std::path::PathBuf {
 fn listed(d: &Device, f: &MailFilter) -> Result<(MailList, bool), String> {
     let account = d.account_key()?;
     let (index, behind) = lists::here(d, &last_list(d, &account))?;
-    d.with_client(|c| {
+    let words = words::here(d);
+    let (mut missing, mut deleted, mut found) = (Vec::new(), Vec::new(), std::collections::BTreeMap::new());
+    let list = d.with_client(|c| {
         let filter = Filter {
             unread: f.unread,
             members_only: f.members_only,
@@ -171,11 +175,18 @@ fn listed(d: &Device, f: &MailFilter) -> Result<(MailList, bool), String> {
         // a search shows each message it finds
         let threads = (!f.spam && f.text.as_deref().is_none_or(str::is_empty)).then(|| lists::Threads::new(&index.0));
         let page = lists::page(c, &index.0, threads.as_ref(), &filter, f.text.as_deref(), f.after.as_deref(), f.limit);
+        if let Some(words) = &words {
+            let not_known = page.entries.iter().take(LOOKED).filter(|e| !words.words.contains_key(&e.id));
+            missing = not_known.filter(|e| c.is_here(&message_file(e))).map(|e| (*e).clone()).collect();
+            found = page.words;
+            found.retain(|id, _| !words.words.contains_key(id));
+            deleted = page.deleted.into_iter().filter(|id| words.words.contains_key(id)).collect();
+        }
         let list = MailList {
             protection_warning: None,
             entries: page.entries.into_iter().map(|e| {
                 let whole = threads.as_ref().map(|t| t.with(e)).unwrap_or_default();
-                MailEntry { read: e.read && whole.iter().all(|m| m.read), conversation: ids_of(whole), ..view(e) }
+                MailEntry { read: e.read && whole.iter().all(|m| m.read), conversation: ids_of(whole), start: words.as_ref().and_then(|w| w.words.get(&e.id)).cloned().unwrap_or_default(), ..view(e) }
             }).collect(),
             unread: lists::unread(c, &index.0),
             addresses: Vec::new(),
@@ -183,8 +194,15 @@ fn listed(d: &Device, f: &MailFilter) -> Result<(MailList, bool), String> {
             next: page.next,
         };
         Ok((list, behind))
-    })
+    })?;
+    if words.is_some() {
+        words::met(d, missing, deleted, found);
+    }
+    Ok(list)
 }
+// the messages of one answer looked at for their first words: a program may
+// ask for the whole list
+const LOOKED: usize = 100;
 
 // a message of the list, as the person may open it: not one deleted
 fn entry_in(d: &Device, index: &Index, id: &str) -> Result<Entry, String> {
@@ -256,6 +274,7 @@ fn view(e: &Entry) -> MailEntry {
         spoofed,
         attachments: e.attachments,
         conversation: Vec::new(),
+        start: String::new(),
     }
 }
 
@@ -427,6 +446,7 @@ impl MailExt for Device {
             let filter = filter_of(c).unwrap_or_default();
             let mut taken = Vec::new();
             let mut new = 0;
+            let mut said = std::collections::BTreeMap::new();
             for (store, name) in waiting {
                 let Ok(bytes) = store.get(&name) else { continue };
                 let Ok(sealed) = Sealed::decode(&bytes) else { continue };
@@ -455,6 +475,7 @@ impl MailExt for Device {
                     _ => None,
                 };
                 keep(c, &mut index, &filter, &opened, username.as_deref(), &account)?;
+                said.insert(id.clone(), words::of(&opened.raw));
                 listed.insert(id);
                 new += 1;
                 taken.push((store, name));
@@ -474,6 +495,7 @@ impl MailExt for Device {
                 return Ok(if lists::hold_here(self, c, &last, new) { count } else { 0 });
             };
             lists::write_index(c, &read, &index)?;
+            words::add(c, said);
             c.save().map_err(|e| e.to_string())?;
             // The message is kept and shown from here on. What happens to the
             // copies waiting for it (the mail service's and the boxes' queue)
@@ -637,6 +659,7 @@ impl MailExt for Device {
                 let (index, behind) = lists::here(self, &last_list(self, &account))?;
                 let mut e = entry_in(self, &index.0, id)?;
                 let raw = raw_of(self, &e)?;
+                let mut said = std::collections::BTreeMap::from([(e.id.clone(), words::of(&raw))]);
                 if !quietly && !e.read && !behind {
                     let read = lists::change(self, |index| index.get_mut(id).map(|e| e.read = true).ok_or_else(|| "no such message".into()));
                     if let Err(e) = read {
@@ -651,8 +674,12 @@ impl MailExt for Device {
                 let conversation = others[others.len().saturating_sub(TURNS)..].iter().map(|m| MailTurn {
                     entry: view(m),
                     // (one not readable here says who and when)
-                    start: raw_of(self, m).map(|raw| start_of(&raw)).unwrap_or_default(),
+                    start: raw_of(self, m).map(|raw| {
+                        said.insert(m.id.clone(), words::of(&raw));
+                        start_of(&raw)
+                    }).unwrap_or_default(),
                 }).collect();
+                words::seen(self, said);
                 let shown = message::show(&raw);
                 let m = MailMessage {
                     no_reply: (!entry.can_reply).then(|| NO_REPLY.to_string()),
@@ -920,6 +947,7 @@ impl MailExt for Device {
             Ok(opened)
         })?;
         let mut entry = entry_of(&spam::Filter::default(), &opened, Some(me), account);
+        let said = [(entry.id.clone(), words::of(&opened.raw))].into();
         // a send tried again: the copy is there
         if lists::here(self, &last_list(self, account)).is_ok_and(|(index, _)| index.0.entries.iter().any(|e| e.id == entry.id)) {
             return Ok(());
@@ -933,6 +961,7 @@ impl MailExt for Device {
             Some(hash) => entry.hash = hash,
             None => drop(saves.save(&message_file(&entry), &opened.raw, None).map_err(|e| e.to_string())?),
         }
+        words::seen(self, said);
         lists::change(self, |index| {
             index.add(entry.clone());
             Ok(())

@@ -403,6 +403,10 @@ pub(crate) struct Page<'a> {
     pub next: Option<String>,
     /// message texts read, each one a decryption
     pub bodies: usize,
+    /// met on the way: messages whose file was deleted
+    pub deleted: Vec<String>,
+    /// the first words of those whose text was read, by id
+    pub words: std::collections::BTreeMap<String, String>,
 }
 
 // where an entry stands in the list, newest first: what a page goes on from,
@@ -423,14 +427,21 @@ fn placed(at: &str) -> Option<(u64, &str)> {
 pub(crate) fn page<'a>(c: &Client, index: &'a Index, threads: Option<&Threads>, filter: &Filter, text: Option<&str>, after: Option<&str>, limit: Option<usize>) -> Page<'a> {
     let text = text.map(str::to_lowercase).filter(|t| !t.is_empty());
     let limit = limit.map(|l| l.max(1));
-    let mut out = Page { entries: Vec::new(), next: None, bodies: 0 };
+    let mut out = Page { entries: Vec::new(), next: None, bodies: 0, deleted: Vec::new(), words: Default::default() };
     let mut last: Option<&Entry> = None;
     let after = after.and_then(placed);
     // looked at from the newest on every page: what a page before showed the
     // newest of is not shown again
     let mut said = HashSet::new();
+    let mut deleted = Vec::new();
     let rest = index.list(filter).into_iter()
-        .filter(|e| threads.and_then(|t| t.of.get(e.id.as_str())).is_none_or(|t| !gone(c, e) && said.insert(*t)))
+        .filter(|e| threads.and_then(|t| t.of.get(e.id.as_str())).is_none_or(|t| {
+            let gone = gone(c, e);
+            if gone {
+                deleted.push(e.id.clone());
+            }
+            !gone && said.insert(*t)
+        }))
         .filter(|e| after.is_none_or(|a| (e.received, e.id.as_str()) < a));
     for e in rest {
         if limit.is_some_and(|l| out.entries.len() >= l) {
@@ -438,6 +449,7 @@ pub(crate) fn page<'a>(c: &Client, index: &'a Index, threads: Option<&Threads>, 
             break;
         }
         if gone(c, e) {
+            out.deleted.push(e.id.clone());
             continue;
         }
         let found = match &text {
@@ -452,7 +464,11 @@ pub(crate) fn page<'a>(c: &Client, index: &'a Index, threads: Option<&Threads>, 
                             break;
                         }
                         out.bodies += 1;
-                        c.get(&message_file(e)).map(|raw| message::text_of(&raw).to_lowercase().contains(t)).unwrap_or(false)
+                        c.get(&message_file(e)).is_ok_and(|raw| {
+                            let text = message::text_of(&raw);
+                            out.words.insert(e.id.clone(), crate::words::of_text(&text));
+                            text.to_lowercase().contains(t)
+                        })
                     }
             }
         };
@@ -461,6 +477,7 @@ pub(crate) fn page<'a>(c: &Client, index: &'a Index, threads: Option<&Threads>, 
         }
         last = Some(e);
     }
+    out.deleted.append(&mut deleted);
     out
 }
 
@@ -627,4 +644,4 @@ fn rebuilt(id: String, hash: String, received: u64, raw: &[u8], me: &str, filter
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

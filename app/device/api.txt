@@ -633,6 +633,7 @@ crate::reads: pub const DEFERRABLE: &[&str]
 crate::reads: pub const KEPT: &[&str]
 crate::reads: pub const MAIL_FILTER: &str
 crate::reads: pub const MAIL_INDEX: &str
+crate::reads: pub const MAIL_WORDS: &str
 crate::reads: pub const READ_DEADLINE: Duration
 crate::reads: pub const SAVE_FILE_MAX: usize
 crate::reads: pub fn apps_of(name: &str) -> impl Iterator<Item = &'static str> + use<>

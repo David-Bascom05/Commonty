@@ -106,6 +106,15 @@ appears. Replies to outside addresses are not built yet; the message says so.
   its "Re:" begins another, and a search shows each message it finds. Its row
   is its newest message with their number; the others stand around the open
   one, unread ones open. Archive, Spam and Mark read take all of it.
+- The list shows a message's first words, a hundred characters without what it
+  quotes. They are in a file of their own beside the list (`mail/words.json`),
+  sealed and synced as it is: a version that does not know it, which writes the
+  list without what it does not know, leaves it alone. They are taken as mail
+  comes in and as a message is sent; of older mail behind the window, newest
+  first, from the messages still on this device, and of any other when it is
+  read anyway (opened, in a conversation, by a search). No message is fetched
+  for them, and the list never waits for them: its row has no such line until
+  then. A deleted message's words go with it. The file lost, it is made again.
 - Several selected messages are labelled at once, and a label is a whole
   conversation's.
 - A search looks through the inbox, the archive and the sent mail at once, and
