@@ -132,10 +132,11 @@ protection still holds.
   repository's own key, which would open all of it for good.
 - Another member's box may write results and checks, never a release, a package
   or a push. A public release from others' boxes still needs two that agree.
-- A release waits for a tap unless the repository's setting, or the account's,
-  says it goes public when green. Waiting, a person's device signs it. Going
-  out by itself, the box's signature is enough, so whoever takes over that box
-  can publish: the setting says so.
+- Whether a release waits for a tap or goes public by itself when green is each
+  member's choice: a default for the account, which starts as waiting, and a
+  setting for each repository that can differ from it either way. Waiting, a
+  person's device signs it. Going out by itself, the box's signature is enough,
+  so whoever takes over that box can publish: the setting says so.
 
 ### When something is away
 
@@ -204,8 +205,8 @@ A device never sends a run both ways.
    runs whole.
 3. **The app release after it:** sends packs to boxes that take them; the app's
    own sender stays only for old boxes.
-4. **After the two open fixes of the Cloudflare budget:** secrets, in the same
-   order: Worker, box and image, app.
+4. **Once all that [run-secrets.md](run-secrets.md), Before they are switched
+   on, lists is true:** secrets, in the same order: Worker, box and image, app.
 5. **Two releases later:** single jobs, and the app's sender, go.
 
 ## Jobs that depend on jobs

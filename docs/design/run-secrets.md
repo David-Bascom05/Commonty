@@ -146,13 +146,30 @@ one scheduled run, two jobs that name secrets, eight calls each.
 From 49.6% to about 49.7% of the day's Worker requests, against the 50% we
 allow. This counts on two fixes the budget still lists as open: the
 controller's alarm and the boxes' job-take. Without them the day is at 82%
-now, so **secrets are switched on only after both**. Rows written: about 1.5%
-more, 48% in all. These are estimates; the budget test gets them as lines and
-fails past half.
+now. Rows written: about 1.5% more, 48% in all. These are estimates.
 
 Caps: 500 calls for an account and 4,000 for everyone a day. Past them, jobs
 that name a secret wait for the next day (00:00 UTC) and say so. A build that
 needs more takes the secret as text.
+
+## Before they are switched on
+
+All of this, each checked by a test or a reading that can be shown:
+
+1. The controller's alarm is armed only when there is work: at most 288 a day.
+2. A box asks for jobs when told there is one: at most 48 times a day.
+3. Both are off the budget test's `PENDING` list, so it counts them as they
+   run, not at their targets.
+4. The budget test has the lines above, with the rows measured on the
+   controller's own code, and 100 members with 40 boxes stay under half of every
+   limit.
+5. The caps are in the Worker, with their test.
+6. Cloudflare's own count of a week with 1 and 2 live agrees with the test.
+7. Every box that is to use secrets has the release and the image with the door.
+8. The proofs and tests below pass.
+
+Until then a job gets its secrets as today, and a scheduled run on the box that
+names one fails and says why.
 
 ## Proofs and tests
 
