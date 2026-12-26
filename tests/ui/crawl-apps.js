@@ -35,7 +35,7 @@ const git = {
   name: "git",
   render: (href) => render(href, host),
   up,
-  kind: (href) => { const p = parse(href); if (p.view === "settings" || p.view === "keys") return `${p.view} (${p.section})`; if (p.files) return p.file ? "a pull request's file" : "a pull request's files"; return p.view === "threads" || p.view === "thread" ? `${p.view} (${p.kind})` : p.view === "code" && p.path ? "folder" : p.view; },
+  kind: (href) => { const p = parse(href); if (p.view === "settings" || p.view === "account") return `${p.view} (${p.section})`; if (p.files) return p.file ? "a pull request's file" : "a pull request's files"; return p.view === "threads" || p.view === "thread" ? `${p.view} (${p.kind})` : p.view === "code" && p.path ? "folder" : p.view; },
   // the header's search box, on every screen, opens the search
   roots: [to.home(), to.search("water")],
   pages: [
@@ -61,11 +61,11 @@ const theirs = {
 const phone = {
   ...git, name: "git, reading only",
   render: (href) => render(href, { ...host, readOnly: true }),
-  pages: git.pages.filter((h) => !["settings", "new", "newPull"].includes(parse(h).view)),
+  pages: git.pages.filter((h) => !["settings", "account", "new", "newPull"].includes(parse(h).view)),
 };
 
 // git.commonty.org, where nobody is signed in
-const APP_ONLY = ["new", "notifications", "settings", "activity", "images"];
+const APP_ONLY = ["new", "notifications", "settings", "account", "activity", "images"];
 const site = {
   ...git, name: "git.commonty.org",
   render: (href) => render(href, siteHost({ ...host, web: true, me: () => "" })),
