@@ -8,7 +8,7 @@ Bitwarden's own extension does the filling in. It gets your passwords from Commo
 ## In Commonty
 
 1. Open **Passwords** from Home, and unlock it.
-2. Click **Passwords settings**, at the bottom of the list.
+2. Click **Passwords settings**, at the bottom of the sidebar.
 3. Beside **Bitwarden apps**, click **Set up**. This also adds a certificate, made on this computer, to your browsers, so that they accept the address below. Then click **Open**.
 4. Under **Trusted by**, look for your browser. If it does not say **Trusted**, close the browser and click **Trust**.
 5. Copy the address under **Server address for this device**.

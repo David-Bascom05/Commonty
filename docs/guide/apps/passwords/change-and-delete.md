@@ -1,27 +1,33 @@
 ---
 title: Change and delete
-description: Correct an item, move it to the Trash, and what to do when it says Conflict.
+description: Correct an item, move it to Trash, and what to do when it says Conflict.
 ---
 
 ## Change an item
 
 1. Open **Passwords** from Home, and click the item.
-2. Click **Edit**.
-3. Change what you like. **New** makes a fresh password.
-4. Click **Save**.
+2. Click **Edit**. The fields open in the same place.
+3. Change what you like. **Generate** [makes a fresh password](add-a-login.md#have-a-password-made).
+4. Click **Save**, at the top.
 
-The website field holds one address. If an item came with several, change them in a [Bitwarden app](bitwarden-apps.md) instead.
+Each website has a field of its own. Empty one to remove it, or click **Add a website** for one more.
 
-When a site wants a new password, change it on the site too. Copy the old one first: the site may ask for it, and the old one cannot be seen here once you save.
+If you go on without saving, Passwords asks first. If it closes by itself, [what you typed is kept](unfinished.md).
 
-If you go on without saving, Passwords asks first: **Save**, **Discard** or **Keep editing**. It cannot ask when its time is up and it closes by itself. What you typed is then gone.
+## When a site wants a new password
+
+1. Copy the old password first. The site may ask for it.
+2. Click **Edit**, then **Generate** and **Use this**.
+3. Change it on the site too, then click **Save**.
+
+The password before stays with the item, on all your devices, until the item is deleted for good. Under the item you see how many older ones are kept, not what they were. A [Bitwarden app](bitwarden-apps.md) on Linux can show them. They are also in a file you [export](import-and-export.md#save-a-copy).
 
 ## Delete an item
 
 1. Click the item, then **Edit**.
 2. At the bottom, click **Move to Trash**, and once more to confirm.
 
-Commonty has no list of what is in the Trash. To see it or put an item back, use a [Bitwarden app](bitwarden-apps.md) on Linux.
+Changes you had not saved are lost. The item itself can be [put back from Trash](trash.md) for at least 30 days.
 
 ## When an item says Conflict
 
@@ -30,10 +36,11 @@ You changed it on two devices before they had each other's change. Both versions
 1. Open each of the two and compare them.
 2. If the marked one has the right password, copy it.
 3. Open the other one, click **Edit**, paste it and click **Save**.
+4. Open the marked one, click **Delete this version**, and once more to confirm.
 
-The marked one stays in the list. It cannot be changed or deleted in Commonty.
+The marked one does not go to Trash: it is gone at once, and the other one stays. The marked one cannot be changed.
 
 ## Related
 
-- [Find and copy](use.md)
+- [Trash](trash.md)
 - [Attach a file](attachments.md)

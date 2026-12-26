@@ -29,7 +29,7 @@ Click **Remove** beside it. It goes at once, without asking, and Passwords canno
 ## If something goes wrong
 
 - **Files are at most 50 MB**: the file is too large to keep with an item.
-- There is no **Attach a file**: the item has the badge **Conflict**. Attach the file to [the other version](change-and-delete.md#when-an-item-says-conflict).
+- There is no **Attach a file**: the item is in [Trash](trash.md), or it has the badge **Conflict**. Attach the file to [the other version](change-and-delete.md#when-an-item-says-conflict).
 
 ## Related
 

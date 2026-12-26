@@ -5,7 +5,7 @@ description: How long Passwords stays open, website icons, closing it now, and t
 
 ![Passwords settings](settings.png)
 
-Open **Passwords** from Home and click **Passwords settings**, at the bottom of the list.
+Open **Passwords** from Home and click **Passwords settings**, at the bottom of the sidebar.
 
 ## How long it stays open
 
@@ -26,7 +26,7 @@ These are for the Bitwarden apps. With **Website icons** on, this device fetches
 1. Click **Turn off** beside **Turn off on this device**.
 2. Click it once more to confirm.
 
-Your passwords stay in your account and on your other devices. Bitwarden apps on this computer stop working with it. To have it back, open **Passwords** and [set it up](index.md#set-it-up).
+Your saved passwords stay in your account and on your other devices. What only this device keeps is deleted, without another question: items [not saved yet](unfinished.md) and [passwords made before](made-passwords.md). Bitwarden apps on this computer stop working with it. To have it back, open **Passwords** and [set it up](index.md#set-it-up).
 
 ## Related
 
