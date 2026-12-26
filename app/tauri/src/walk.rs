@@ -4264,6 +4264,9 @@ fn photos(action: &Value) -> Result<Value, String> {
         }
         "walkCpu" => Ok(web_cpu()),
         "emptyTrash" => { EMPTIED.fetch_add(1, Ordering::SeqCst); Ok(json!({ "gone": 0 })) }
+        "download" => { DOWNLOADS.lock().map_err(|e| e.to_string())?.push(action["what"].clone()); Ok(json!({ "saved": true })) }
+        // what each Download asked for, since it was last looked at
+        "walkDownloads" => Ok(Value::Array(std::mem::take(&mut *DOWNLOADS.lock().map_err(|e| e.to_string())?))),
         "walkEmptied" => Ok(json!({ "times": EMPTIED.load(Ordering::SeqCst) })),
         "textLayer" => crate::commands::text_layer(action),
         "summary" => Ok(walk_summary(month_of)),
@@ -4327,6 +4330,7 @@ static EDITS_KEPT: AtomicBool = AtomicBool::new(false);
 const IMPORT_TOTAL: u32 = 4550;
 static IMPORTING: AtomicBool = AtomicBool::new(false);
 static IMPORTED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+static DOWNLOADS: Mutex<Vec<Value>> = Mutex::new(Vec::new());
 static EMPTIED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 static PHOTOS_OPEN_FAILS: AtomicBool = AtomicBool::new(false);
 // a library with no photo that has a place: the map still draws the world

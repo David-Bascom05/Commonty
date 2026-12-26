@@ -448,8 +448,8 @@ Everything is searched on the device; boxes only hold encrypted indexes.
   without zooming. Nothing drawn is stored. An address names which edits
   (`<id>.<when saved>`), so no picture kept from before is shown after. The
   editor's own picture (`s`) and pixels are as taken. A photo whose blur
-  cannot be drawn is not shown rather than shown without it. The glances and
-  Download are of the photo as taken.
+  cannot be drawn is not shown rather than shown without it. The glances are of
+  the photo as taken.
 - Version one: rotate, crop and straighten, brightness, contrast, warmth and
   saturation, trimming videos, and markup: pen and highlighter drawing, text,
   arrows and shapes, kept as layers in the recipe. How solid
@@ -562,14 +562,17 @@ Everything is searched on the device; boxes only hold encrypted indexes.
     to add it without the blur. A photo whose edits cannot be read counts as
     blurred.
   - Someone takes the blur for being everywhere: until shared albums
-    and Download draw edits, saving one says where it is not.
+    draw edits, saving one says where it is not.
   - Not covered: a photo blurred after it was shared stays whole in the album.
 - A colour is picked in a menu of the kit's (kit/colour.js): a field of
   saturation and brightness, hue, opacity, and the numbers as HEX, RGB or
   HSL. The twelve used last and the ones the person saved and named are one
   sealed record of the account's, `photos/colours`, so they are on every
   device; two devices' changes are joined (photos-store, colours.rs).
-- Exporting gives the edited photo, or the original if asked.
+- Exporting gives the edited photo, or the original if asked. Download too: a
+  photo with edits opens a menu, as edited first; the device gives the
+  original only where that word came with it, and says so when the edits
+  cannot be read or drawn now, instead of giving the original.
 - Later: retouching, editing a motion photo's movement.
 
 ## Sharing

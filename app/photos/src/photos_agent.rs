@@ -246,21 +246,19 @@ impl PhotosAgentExt for Device {
                 }
                 let lib = p.read();
                 let item = reached(&lib, grant, &i).ok_or("no such photo")?;
-                // the whole edit: an entry may hold less of it (marks.rs)
-                let whole = if what == "edited" && item.edits.is_some() { commonty_photos_store::marks::read(&b, &item)?.edits.filter(|r| !r.is_empty()) } else { None };
+                let whole = if what == "edited" { crate::photos::whole_edit(self, &item)? } else { None };
                 let bytes = match what.as_str() {
                     "screen" => lib.image(&b, Size::Screen, &i, false)?,
                     "grid" => lib.image(&b, Size::Grid2x, &i, false)?,
                     _ => {
                         let original = lib.original(&b, &i, false)?;
                         match &whole {
-                            Some(r) if item.media != 1 => commonty_photos_render::edited(&original, r)?,
-                            _ => original,
+                            Some(r) => commonty_photos_render::edited(&original, r)?,
+                            None => original,
                         }
                     }
                 };
-                let edited = whole.is_some();
-                let name = if edited { format!("{}-edited.jpg", item.name.rsplit_once('.').map_or(item.name.as_str(), |(n, _)| n)) } else { item.name.clone() };
+                let name = if whole.is_some() { crate::photos::edited_name(&item.name) } else { item.name.clone() };
                 let size = bytes.len();
                 Ok(Reply::Then(json!({ "size": size, "name": name, "taken": item.taken }), vec![Box::new(std::io::Cursor::new(bytes)) as Box<dyn Read + Send>]))
             }
