@@ -19,6 +19,7 @@ const answers = {
   changeSite: async (r, what) => {
     asked.push(Object.values(what).join(" "));
     if (what.name === "Gar den") throw failure("use lower-case letters");
+    if (what.to === "build") return now;
     return (now = { ...base, site: what.to === "remove" ? null : site });
   },
 };
