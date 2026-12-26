@@ -27,6 +27,7 @@ button:focus-visible { outline: 3px solid #E0A21B; outline-offset: -2px; }
 .line .row { flex: 1; min-width: 0; width: auto; }
 .copies { flex: none; }
 .parts { display: flex; flex-wrap: wrap; gap: 4px; padding: 0 4px 6px 48px; }
+.parts .quiet { padding: 0 10px; }
 .parts[hidden] { display: none; }
 .kinds { display: flex; gap: 24px; }
 .kinds input { width: 18px; height: 18px; margin: 0; }
