@@ -92,7 +92,7 @@ export async function filterPopup({ kept = null, from = "", done = () => {} }) {
   el("div", { className: "filter-part" }, el("h3", { text: "Mail that comes in" }), sender, to, subject, words, file),
   el("div", { className: "filter-part" }, el("h3", { text: "What is done with it" }), where, label, read, notSpam, found, here),
   // Enter in a field saves
-  el("button", { type: "submit", hidden: true }));
+  el("c-button", { type: "submit", label: "Save", hidden: true }));
   const p = popup({ title: kept ? "Filter" : "New filter", body: form, foot: [el("c-button", { variant: "quiet", label: "Cancel", onclick: () => p.close() }), save], onclose: () => { clearTimeout(wait); turn = -1; } });
   (from ? where : sender).focus();
   look();

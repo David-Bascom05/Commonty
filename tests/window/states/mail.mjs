@@ -280,7 +280,9 @@ await look({
       await p.run(`(() => { const x = [...document.querySelectorAll(".c-popup")].at(-1); x.querySelector("input").value = "Bob"; x.querySelector("form").requestSubmit(); })()`);
       await see(`document.querySelectorAll(".c-popup").length === 1 && [...document.querySelectorAll(".filter-form select")].at(-1).value === "f:Bob"`, "a folder made for a filter is not chosen in it");
       await put("Also for", "");
-      await saves();
+      // by Enter in a field
+      await p.run(`document.querySelector(".filter-form input").focus()`);
+      await p.key("Enter", 13, "\r");
       await see(`!document.querySelector(".c-popup") && ${tells("Filter saved, done with 1,234 emails")}`, "a filter is not saved");
       if (await p.run(`(() => { const r = window.__rules.at(-1); return r.from !== "bob" || r.folder !== "Bob" || r.trash || r.archive || r.read; })()`)) found.push("a filter is not saved as it was made");
       // in the settings: changed, deleted and back
