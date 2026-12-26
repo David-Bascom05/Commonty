@@ -1,0 +1,12 @@
+--- a/ggml/src/ggml.c
++++ b/ggml/src/ggml.c
+@@ -81,7 +81,8 @@
+ #endif // defined(_MSC_VER) && !defined(__clang__)
+ #endif // defined(__AVX512BF16__)
+ 
+-#if defined(__linux__) || \
++// a crash in an app starts no debugger: no fork, no other program
++#if (defined(__linux__) && !defined(__ANDROID__)) || \
+     defined(__FreeBSD__) || defined(__NetBSD__) || defined(__OpenBSD__) || \
+     (defined(__APPLE__) && !TARGET_OS_TV && !TARGET_OS_WATCH)
+ 
