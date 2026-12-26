@@ -3,11 +3,7 @@
 // in a list, bold and italic (tests/window/editor.mjs, app/web/shared/editor)
 import test from "node:test";
 import assert from "node:assert/strict";
-globalThis.HTMLElement = class {};
-globalThis.window = globalThis.document = { addEventListener() {}, adoptedStyleSheets: [] };
-globalThis.CSSStyleSheet = class { replaceSync() {} };
-globalThis.customElements = { define() {}, get() {} };
-const { tasks, ticked } = await import("../../app/web/shared/editor/text.js");
+const { tasks, ticked } = await import("../../app/web/shared/editor/ticks.js");
 
 test("a checklist's marks are found where they are drawn, and none in code", () => {
   const text = "Before\n- [ ] one\n  * [x] two\n1. [X] three\n> - [ ] four\n```\n- [ ] code\n```\n- [] no\n[ ] no\n- [ ]no\n- - [ ] five\n~~~js\n- [x] code\n```\n~~~\n+ [ ] six";

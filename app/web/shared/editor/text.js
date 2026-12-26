@@ -10,6 +10,9 @@ import { editor, plain } from "./editor.js";
 import { lines, markdownOf, wordsOf } from "./lines.js";
 import { cut, runsOf, tidy } from "./marks.js";
 import { cells } from "./table.js";
+import { tasks, ticked } from "./ticks.js";
+
+export { tasks, ticked };
 
 // what Markdown has a way to say
 const KINDS = ["text", "h1", "h2", "h3", "todo", "bullet", "number", "quote", "code", "divider", "table", "today", "emoji"];
@@ -272,25 +275,6 @@ async function picture(url, alt, image) {
 }
 
 // ---- the text as it reads ----
-
-const TASK = /^(?:[ \t]|> ?|(?:[-*+]|\d{1,9}[.)])[ \t]+)*(?:[-*+]|\d{1,9}[.)])[ \t]+\[(?=[ xX]\][ \t])/;
-// where each checklist mark stands in `text`, in order; none inside code
-export function tasks(text) {
-  const out = [];
-  let at = 0, fence = "";
-  for (const line of text.split("\n")) {
-    const f = /^\s*(`{3,}|~{3,})/.exec(line)?.[1];
-    if (fence) { if (f?.startsWith(fence) && !line.trim().slice(f.length)) fence = ""; } else if (f) fence = f;
-    else { const m = TASK.exec(line); if (m) out.push(at + m[0].length); }
-    at += line.length + 1;
-  }
-  return out;
-}
-// `text` with its checklist's mark `n` the other way round
-export function ticked(text, n) {
-  const at = tasks(text)[n];
-  return at === undefined ? text : text.slice(0, at) + (text[at] === " " ? "x" : " ") + text.slice(at + 1);
-}
 
 // The Markdown as it reads. open(url): a link pressed; tick(markdown): a checklist
 // mark pressed, with the text as it is then, all else in it untouched; image(url) as above
