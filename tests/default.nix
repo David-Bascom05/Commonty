@@ -1178,6 +1178,7 @@ in
         cp ${../app/web/shared/editor/take.js} shared/editor/take.js
         cp ${../app/web/shared/editor/marks.js} shared/editor/marks.js
         cp ${../app/web/kit/monty.js} kit/monty.js
+        cp ${../app/web/kit/mdparts.js} kit/mdparts.js
         cp ${../app/web/screens/monty-w9.js} screens/monty-w9.js
         cp ${../app/web/screens/monty-w9.test.mjs} screens/monty-w9.test.mjs
         cp ${../app/web/screens/settings/about-text.js} screens/about-text.js
