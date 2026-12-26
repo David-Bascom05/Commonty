@@ -1174,7 +1174,25 @@ fn step_seen(name: &str, most: Duration) -> bool {
 /// this thread asks it every 10 s, so a page that stopped answering is said
 /// at once, whatever its process is doing. Ends the walk when done (2).
 fn far_seeks(win: &tauri::WebviewWindow, n: u32) {
-    let js = format!(
+    // `WALK_BACK_SEEKS=n`: the short path instead: a seek whose stream begins
+    // while a long piece is being appended, then the bar on and back before
+    // the next stream has begun (PlayerSeekWhileAppending, then
+    // PlayerSeekBackWhileStarting)
+    let js = if std::env::var_os("WALK_BACK_SEEKS").is_some() { format!(
+        "(async () => {{ const v = __mv.v(), pause = (ms) => new Promise((r) => setTimeout(r, ms)), note = (m) => window.__TAURI__.core.invoke('set_setting', {{ name: 'walk-note', value: m }}); \
+           const st = window.__far = {{ i: 0, stuck: 0, slow: 0, max: 0, done: false }}; \
+           const landed = async (to) => {{ const t0 = performance.now(); while (v.seeking || v.readyState < 3 || Math.abs(v.currentTime - to) > 12) {{ if (performance.now() - t0 > 20000) return -1; await pause(20); }} return performance.now() - t0; }}; \
+           const away = () => {{ const b = v.buffered, gaps = []; let from = 0; for (let i = 0; i < b.length; i++) {{ gaps.push([from, b.start(i)]); from = b.end(i); }} gaps.push([from, v.duration]); const g = gaps.sort((x, y) => (y[1] - y[0]) - (x[1] - x[0]))[0]; return (g[0] + g[1]) / 2; }}; \
+           for (let i = 0; i < {n}; i++) {{ const sb = window.__sb; if (v.paused) await v.play().catch(() => {{}}); \
+             await __w.world({{ convertHold: true }}); const to = away(); v.currentTime = to; await pause(300); while (sb.updating) await pause(1); \
+             const piece = window.__piece, times = Math.max(2, Math.min(60, Math.floor(24e6 / piece.byteLength))), big = new Uint8Array(piece.byteLength * times); for (let k = 0; k < times; k++) big.set(new Uint8Array(piece), k * piece.byteLength); window.__append.call(sb, big); \
+             await __w.world({{ convertHold: false }}); const a = await landed(to); await pause(200 + (i * 137) % 900); \
+             await __w.world({{ convertHold: true }}); const back = v.currentTime; v.currentTime = away(); await pause(300); v.currentTime = back; await pause((i * 97) % 700); await __w.world({{ convertHold: false }}); const c = await landed(back); await pause(150); \
+             st.i = i + 1; for (const ms of [a, c]) {{ if (ms < 0) st.stuck++; else {{ if (ms > 3000) st.slow++; st.max = Math.max(st.max, ms); }} }} \
+             if (a < 0 || c < 0) await note(`round ${{i + 1}} did not land in 20 s (${{Math.round(a)}}, ${{Math.round(c)}}; seeking ${{v.seeking}}, ready ${{v.readyState}}): ${{(window.__movies.trace ?? []).slice(-14).join(' | ')}}`); \
+             if ((i + 1) % 10 === 0) await note(`back seeks ${{i + 1}} of {n}: ${{st.stuck}} stuck, ${{st.slow}} over 3 s, slowest ${{Math.round(st.max)}} ms`); }} \
+           st.done = true; }})().catch((e) => window.__TAURI__.core.invoke('set_setting', {{ name: 'walk-note', value: `back seeks threw ${{e}}` }}))"
+    ) } else { format!(
         "(async () => {{ const v = __mv.v(), pause = (ms) => new Promise((r) => setTimeout(r, ms)), note = (m) => window.__TAURI__.core.invoke('set_setting', {{ name: 'walk-note', value: m }}); \
            const st = window.__far = {{ i: 0, stuck: 0, slow: 0, max: 0, done: false }}; \
            const landed = (to) => new Promise((res) => {{ const t0 = performance.now(); const tick = () => {{ if (!v.seeking && v.readyState >= 3 && Math.abs(v.currentTime - to) < 12) res(performance.now() - t0); else if (performance.now() - t0 > 20000) res(-1); else setTimeout(tick, 20); }}; tick(); }}); \
@@ -1189,7 +1207,7 @@ fn far_seeks(win: &tauri::WebviewWindow, n: u32) {
              if (i % 3 === 2) {{ v.pause(); await pause(30 + (i * 11) % 50); }} \
              if (v.paused) await v.play().catch(() => {{}}); }} \
            st.done = true; }})()"
-    );
+    ) };
     let _ = win.eval(js);
     let start = std::time::Instant::now();
     loop {
@@ -2846,8 +2864,9 @@ pub fn run(app: tauri::AppHandle) {
                 if sizes.last().is_some_and(|&last| last != home) {
                     layout_at(&w, st.name, home.0, home.1, false);
                 }
-                if st.name == "PlayerSeekBackWhileStarting" {
-                    if let Some(n) = std::env::var("WALK_FAR_SEEKS").ok().and_then(|v| v.parse().ok()) {
+                let loops = match st.name { "PlayerOpen" => "WALK_BACK_SEEKS", "PlayerSeekBackWhileStarting" => "WALK_FAR_SEEKS", _ => "" };
+                if !loops.is_empty() {
+                    if let Some(n) = std::env::var(loops).ok().and_then(|v| v.parse().ok()) {
                         far_seeks(&w, n);
                     }
                 }
