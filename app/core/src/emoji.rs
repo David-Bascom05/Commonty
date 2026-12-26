@@ -119,7 +119,7 @@ mod tests {
         for base in states.iter().map(Some).chain([None]) {
             for x in &states {
                 for y in &states {
-                    let (b, x_, y_) = (base.map(&l), l(x), l(y));
+                    let (b, x_, y_) = (base.map(l), l(x), l(y));
                     let m = merge(b.as_ref(), &x_, &y_);
                     assert_eq!(m, merge(b.as_ref(), &y_, &x_), "{base:?} {x:?} {y:?}");
                     assert_eq!(merge(b.as_ref(), &x_, &x_), x_);
