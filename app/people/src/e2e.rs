@@ -2,6 +2,7 @@
 //! two boxes with their inboxes, and people's app devices. Asking, saying yes,
 //! declining, taking back, removing, blocking, a link, and what another
 //! device of the same person chose; and that nobody is told a no.
+use crate::{Joinable, News};
 use crate::{Ask, PeopleExt};
 use commonty_accounts::codes::{invite_code, invite_key, new_secret};
 use commonty_accounts::transport::{Answer, Http, Transport};
@@ -1607,4 +1608,40 @@ fn what_waits_is_said_to_wait_for_a_box_only_without_one() {
     w.reach(ann);
     assert_eq!(list(ann)["away"], false);
     w.until(&[ann, ben], "it goes", || names(ben, "asks") == ["ann"] && sent(ann));
+}
+
+// An ask and a friend's server are told once each, what was there at the unlock
+// never, and somebody who is no friend tells nothing by inviting to a server
+#[test]
+fn what_comes_is_told_once_and_a_strangers_server_never() {
+    let (w, p) = World::new(&["ann", "ben", "cat"]);
+    let (ann, ben, cat) = (&p[0], &p[1], &p[2]);
+    let of = |d: &Device, name: &str| {
+        let owner = d.account_key().unwrap();
+        Joinable { thing: commonty_accounts_guests::game_thing(&owner, name), name: name.into(), owner }
+    };
+    let news = |servers: Vec<Joinable>| ann.people_news(servers).unwrap();
+    befriend(&w, ann, ben, &[ann, ben]);
+    assert_eq!(news(vec![of(ben, "midgard")]), [], "there already");
+    let all = || vec![of(ben, "midgard"), of(ben, "craft"), of(cat, "free-money")];
+    assert_eq!(news(all()), [News::LetIn { server: "craft".into(), friend: "ben".into() }]);
+    assert_eq!(news(all()), []);
+
+    cat.people(&Ask::Ask { person: id(ann) }).unwrap();
+    w.until(&[ann, cat], "cat asks", || names(ann, "asks") == ["cat"]);
+    assert_eq!(news(all()), [News::Asks { person: id(cat), name: "cat".into() }]);
+    assert_eq!(news(all()), []);
+    // from a friend it is told, the server of before too
+    ann.people(&Ask::Accept { person: id(cat) }).unwrap();
+    assert_eq!(news(all()), [News::LetIn { server: "free-money".into(), friend: "cat".into() }]);
+    // taken off and let in again is news again; a block ends it
+    assert_eq!(news(vec![]), []);
+    ann.people(&Ask::Block { person: id(cat) }).unwrap();
+    assert_eq!(news(vec![of(ben, "craft"), of(cat, "free-money")]), [News::LetIn { server: "craft".into(), friend: "ben".into() }]);
+
+    // the next sitting begins with what is there
+    ann.lock(commonty_app_core::lock::Why::Asked);
+    assert!(ann.people_news(vec![]).is_err());
+    ann.unlock(Some("654321")).unwrap();
+    assert_eq!(news(vec![of(ben, "midgard")]), []);
 }

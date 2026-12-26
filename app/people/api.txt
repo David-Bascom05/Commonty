@@ -35,11 +35,13 @@ crate: pub mod prelude
 crate: pub trait PeopleExt
 crate: pub trait PeopleExt :: fn people(&self, ask: &Ask) -> Result<Value, String>
 crate: pub trait PeopleExt :: fn people_blocked(&self) -> Result<Vec<[u8; 32]>, String>
+crate: pub trait PeopleExt :: fn people_news(&self, servers: Vec<Joinable>) -> Result<Vec<News>, String>
 crate: pub trait PeopleExt :: fn people_post(&self)
 crate: pub trait PeopleExt :: fn server_deleted(&self, name: &str) -> Result<(), String>
 crate: pub trait PeopleExt :: fn server_kept_from(&self, name: &str, person: &str) -> Result<(), String>
 crate: pub use commonty_app_device::device::now
 crate: pub use commonty_people::face
+crate: pub use news::
 crate::faces: impl Faces
 crate::kept: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Told
 crate::kept: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Told :: pub at: u64
@@ -89,6 +91,14 @@ crate::kept: pub fn write(device: &Device, mine: &mut Kept, now: u64) -> Result<
 crate::kept: pub struct Read
 crate::kept: pub struct Read :: pub all: Kept
 crate::kept: pub struct Read :: pub mine: Kept
+crate::news: #[derive(Clone, Debug, PartialEq, Eq)] pub enum News
+crate::news: #[derive(Clone, Debug, PartialEq, Eq)] pub enum News :: Asks { person: String, name: String }
+crate::news: #[derive(Clone, Debug, PartialEq, Eq)] pub enum News :: LetIn { server: String, friend: String }
+crate::news: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Joinable
+crate::news: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Joinable :: pub name: String
+crate::news: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Joinable :: pub owner: Key
+crate::news: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Joinable :: pub thing: String
+crate::news: impl Seen
 crate::post: impl Facts for Log<'_>
 crate::post: impl TakenOff
 crate::prelude: pub use crate::PeopleExt

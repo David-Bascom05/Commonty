@@ -9,6 +9,7 @@
 mod e2e;
 mod faces;
 pub mod kept;
+mod news;
 mod post;
 mod servers;
 
@@ -26,6 +27,7 @@ use commonty_people::link::{Code, Link, LIFE, MOST_OPEN};
 use commonty_people::list::{passes, Change, Pair, Record, Settings, State, Who};
 use commonty_people::Key;
 use kept::{Kept, Out, Read};
+pub use news::{Joinable, News};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
@@ -91,6 +93,7 @@ pub(crate) struct Held {
     pub(crate) faces: Arc<Mutex<()>>,
     pub(crate) post: post::Memory,
     pub(crate) bare: servers::Bare,
+    pub(crate) news: news::Seen,
 }
 impl OfSitting for Held {
     const APP: &'static str = APP;
@@ -109,6 +112,10 @@ pub trait PeopleExt {
     /// Said before `person` is taken off the invite list of this person's
     /// server `name`: they are not let in as a friend again
     fn server_kept_from(&self, name: &str, person: &str) -> Result<(), String>;
+    /// What to tell this person that came since this was last asked; `servers`:
+    /// all they may join now that are not their own. The first answer of a
+    /// sitting is empty
+    fn people_news(&self, servers: Vec<Joinable>) -> Result<Vec<News>, String>;
 }
 
 fn person(s: &str) -> Result<Key, String> {
@@ -390,6 +397,13 @@ impl PeopleExt for Device {
         servers::kept_from(&self.this_sitting().ok_or("locked")?, name, person)?;
         self.people_post();
         Ok(())
+    }
+
+    fn people_news(&self, servers: Vec<Joinable>) -> Result<Vec<News>, String> {
+        if self.bound().is_some_and(|b| b.guest) {
+            return Ok(vec![]);
+        }
+        news::news(&self.this_sitting().ok_or("locked")?, servers)
     }
 }
 

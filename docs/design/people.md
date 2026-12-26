@@ -60,6 +60,15 @@ week, and everything is taken away the same way (tests:
   friends show. What a friend showed goes when the friendship ends, and when
   they have not said it for 30 days.
 
+## Told outside the window
+
+`people_news` (`app/people/src/news.rs`) says what came since it was last asked: somebody
+asks to be a friend, or a friend's game server is one this person may join now. What was
+there at the unlock is not news, and nothing of it is kept. A server of anybody who is no
+friend is never told: whoever knows a username can put it on their server's list, under a
+name they choose (test `what_comes_is_told_once_and_a_strangers_server_never`). Nothing
+calls it yet.
+
 ## How it works
 
 The list is in the owner's own storage, one sealed file for each of their devices,
