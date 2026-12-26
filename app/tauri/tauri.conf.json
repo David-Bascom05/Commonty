@@ -92,6 +92,7 @@
           "libdbus-1-3",
           "libudev1",
           "libasound2t64 | libasound2",
+          "libxtst6",
           "libgstreamer1.0-0",
           "libgcc-s1",
           "fuse3"
@@ -128,6 +129,7 @@
           "gstreamer1-plugin-libav",
           "tpm2-tss",
           "alsa-lib",
+          "libXtst",
           "fuse3"
         ],
         "recommends": [

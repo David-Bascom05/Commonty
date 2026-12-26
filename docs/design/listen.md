@@ -28,6 +28,23 @@ compiler (a newer one than the phone's, whose warnings in ONNX Runtime's code ar
 Linux x86-64: 18.5 MB as installed (17.6 MiB), ONNX Runtime and the C++ library inside it. The models are not in it: they are a download
 (the 8-bit set of core/translate's pack: encoder 155 MB, decoder 11 MB, joiner 2.6 MB, tokens 59 KB).
 
+## In the packages
+
+`app/tauri/listen.sh` lays it in `app/tauri/listen`; `app/tauri/tauri.listen.json` puts it into the deb, the rpm and
+the AppImage as `/usr/lib/commonty/libcommonty_listen.so`, with ONNX Runtime's licence and its third-party notices beside the app's own.
+18.5 MB more in each before packing. `package.yml` and the nightly AppImage do both; `app/clean-linux-video.sh` looks for it in a fresh Ubuntu.
+
+ONNX Runtime is nearly all of its build and takes about an hour on a runner, so it is built once and published: a prerelease `listen-<key>`,
+where the key is a hash of the recipe, the flags and the sources (`package.nix`, `listen.cpp`, `exports.map`, `onnxruntime/`).
+`app/tauri/listen.json` names the file, its SHA-256 and the key. After a change to any of them, `listen.sh publish <folder>` builds it, writes
+both files and prints the command that publishes them; the same source gives the same bytes.
+
+| What could go wrong | What holds it | Test |
+|---|---|---|
+| another file is served under that address | its SHA-256 is in the commit; the job stops | `test_the_listener_is_taken_by_its_hash_or_built_and_never_another_file` |
+| `core/listen` changes and the old file is packed | the key no longer matches: it is built | the same |
+| the file is gone or GitHub does not answer | it is built | not tested |
+
 ## Where it runs
 
 Built and checked here: Linux x86-64. **Not built yet: Windows and the two Macs.** Their compilers and SDKs are on their own runners,

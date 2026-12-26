@@ -20,7 +20,7 @@ env:
   CARGO_TERM_COLOR: always
   LINUX_DEPS: >-
     libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
-    libtss2-dev libssl-dev libudev-dev libasound2-dev patchelf
+    libtss2-dev libssl-dev libudev-dev libasound2-dev libxtst6 patchelf
   LINUX_MEDIA: >-
     gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad
     gstreamer1.0-libav gstreamer1.0-vaapi
@@ -72,6 +72,19 @@ jobs:
           cp "$(find . -name 'cargo-tauri*' ! -name '*.zip' -type f | head -1)" ~/.cargo/bin/
           chmod +x ~/.cargo/bin/cargo-tauri*
           cargo tauri --version
+      # the library for words while speaking (core/listen): the file the commit
+      # names by its hash (tauri/listen.json), or, when core/listen changed
+      # since, built from the commit's own source, with no binary cache but
+      # cache.nixos.org, whose paths are signed
+      - name: The listener
+        id: listener
+        if: runner.os == 'Linux'
+        run: bash tauri/listen.sh take >> "$GITHUB_OUTPUT"
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+        if: steps.listener.outputs.made == 'no'
+      - name: The listener, built
+        if: steps.listener.outputs.made == 'no'
+        run: bash tauri/listen.sh build
       # the commands Developer settings puts on PATH, bundled beside the app
       # (Tauri's sidecars: named for the target here, plain in the bundle)
       - name: The commands
@@ -89,8 +102,9 @@ jobs:
         run: |
           key=$(mktemp -d)/throwaway.key
           cargo tauri signer generate --ci -w "$key" -p ''
+          listen=(); [ "$RUNNER_OS" = Linux ] && listen=(--config tauri/tauri.listen.json)
           TAURI_SIGNING_PRIVATE_KEY=$(cat "$key") TAURI_SIGNING_PRIVATE_KEY_PASSWORD='' \
-            cargo tauri build --config '{"bundle":{"externalBin":["binaries/commonty-cli","binaries/git-remote-commonty","binaries/git-lfs-commonty"]}}' -- --profile app
+            cargo tauri build --config '{"bundle":{"externalBin":["binaries/commonty-cli","binaries/git-remote-commonty","binaries/git-lfs-commonty"]}}' "${listen[@]}" -- --profile app
           find "../target/app/bundle" -name '*.sig' -delete
       # Linux's: our three packages, never linuxdeploy's own AppImages
       # (appimage/tools) nor the trees they were packed from

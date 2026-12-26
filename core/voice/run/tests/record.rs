@@ -492,7 +492,7 @@ impl Source for Playing {
     }
 }
 
-/// `COMMONTY_LISTEN_LIB` (libcommonty_listen.so), `COMMONTY_LISTEN_DIR` (encoder-480ms.onnx, decoder-480ms.onnx, joiner-480ms.onnx, tokens.txt)
+/// `COMMONTY_LISTEN_LIB` (libcommonty_listen.so; without it, it is looked for as the app does, beside the program), `COMMONTY_LISTEN_DIR` (encoder-480ms.onnx, decoder-480ms.onnx, joiner-480ms.onnx, tokens.txt)
 /// and `COMMONTY_WAV_DIR` (16 kHz mono 16-bit wavs): for each of the ten shortest and ten longest, when the first words show after the
 /// speech begins and when the text is ready after the speech ends. Real time: a recording of 30 s takes 30 s.
 /// With `COMMONTY_TEST_ASR_MODEL` and `COMMONTY_TEST_ASR_PROJECTOR` too, no language is set and Qwen3-ASR tells it, as in the app; else
@@ -502,11 +502,11 @@ impl Source for Playing {
 #[ignore = "a measuring tool"]
 fn the_first_words_and_the_final_text_through_the_recorder() {
     use commonty_voice_run::listen::Listener;
-    let (lib, dir, wavs) = (std::env::var("COMMONTY_LISTEN_LIB").unwrap(), std::env::var("COMMONTY_LISTEN_DIR").unwrap(), std::env::var("COMMONTY_WAV_DIR").unwrap());
+    let (lib, dir, wavs) = (std::env::var_os("COMMONTY_LISTEN_LIB"), std::env::var("COMMONTY_LISTEN_DIR").unwrap(), std::env::var("COMMONTY_WAV_DIR").unwrap());
     let d = std::path::PathBuf::from(dir);
     let files = ["encoder-480ms.onnx", "decoder-480ms.onnx", "joiner-480ms.onnx", "tokens.txt"].map(|n| d.join(n));
     let t = std::time::Instant::now();
-    let listener = Listener::open(&files, Some(std::path::Path::new(&lib))).expect("the recogniser opens");
+    let listener = Listener::open(&files, lib.as_ref().map(std::path::Path::new)).expect("the recogniser opens");
     println!("the recogniser opened in {:.1} s (once, behind, at unlock)", t.elapsed().as_secs_f32());
     let mut all: Vec<(f32, Vec<f32>)> = std::fs::read_dir(wavs).unwrap().filter_map(|e| {
         let p = e.ok()?.path();
