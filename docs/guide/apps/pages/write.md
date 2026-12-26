@@ -10,7 +10,7 @@ description: Headings, lists, to-dos, code, photos and files in a page.
 
 To fold what stands below a heading, point at the heading and press the arrow at its end. Shut, the heading moves with everything it hides.
 
-To write side by side, type **/columns**. To put a line beside another one, drag its handle to the right end of that line.
+To write side by side, type `/columns` and press Enter. To put a line beside another one, drag its handle to the right end of that line.
 
 To take a line to another page, press the handle beside it and choose **Move to**.
 
