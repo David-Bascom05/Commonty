@@ -242,7 +242,17 @@ export WALK_VIDEO=$samples/walk-pixel.mp4 WALK_VIDEO_HEVC=$samples/walk-iphone.m
 # a film as films come, for Movies' player (rewrapped by ffmpeg on the path)
 bash "$(dirname "$0")/../tests/movies/walk-film.sh" ffmpeg "$samples/walk-film.mkv"
 export WALK_MOVIE=$samples/walk-film.mkv
+# the walk's computer is met over real ssh (tauri/src/walk_ssh.rs)
+sshd=$(command -v sshd || echo /usr/sbin/sshd)
+if [[ -x $sshd ]]; then
+  export WALK_SSHD=$sshd
+elif [[ -n ${CI:-} ]]; then
+  echo "no ssh server for the walk's computer" >&2; exit 1
+else
+  echo "no ssh server: the walk's computer is a shell of this machine" >&2
+fi
 run_case walk 1300 1400x900
+[[ -z ${WALK_SSHD:-} ]] || ! grep -q '^walk: ComputerTerminalWay' "$ui_logs/walk.log" || grep -q 'way: ssh on ' "$ui_logs/walk.log"
 grep -Eq '^walk: [0-9]+ screens, no errors$' "$ui_logs/walk.log"
 grep -qF 'title bar: "appmenu:close" set to ":minimize,maximize,close"' "$ui_logs/walk.log"
 # UI_AGENT=0: a walk split over machines runs it on one of them

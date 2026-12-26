@@ -229,5 +229,7 @@ crate::walk_passwords: pub fn on() -> bool
 crate::walk_passwords: pub fn passwords(action: &Value) -> Result<Value, String>
 crate::walk_projects: pub fn projects(action: &Value) -> Result<Value, String>
 crate::walk_projects: pub fn set(value: &Value)
+crate::walk_ssh: impl Backend for App
+crate::walk_ssh: impl Way
 crate::webdata: pub const CAP: u64
 crate::webdata: pub fn tidy(identifier: &str)

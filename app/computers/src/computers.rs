@@ -314,9 +314,9 @@ fn commonty_command(name: &str) -> Result<std::path::PathBuf, String> {
     Ok(cmd)
 }
 
-/// The same command in a terminal of the app's own (terminal.rs)
+/// The same command as a terminal of the app's own runs it (terminal.rs)
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-fn terminal_here(name: &str, cols: u16, rows: u16, sitting: &Sitting) -> Result<u64, String> {
+pub fn command_here(name: &str) -> Result<std::process::Command, String> {
     let mut c = std::process::Command::new(commonty_command(name)?);
     let vars: Vec<(String, String)> = std::env::vars().collect();
     #[cfg(target_os = "linux")]
@@ -325,7 +325,12 @@ fn terminal_here(name: &str, cols: u16, rows: u16, sitting: &Sitting) -> Result<
     // what the app was started from says nothing of this terminal
     c.env_clear().envs(vars.into_iter().filter(|(k, _)| !["TERMINFO", "COLUMNS", "LINES"].contains(&k.as_str())));
     c.env("TERM", "xterm-256color").env("COLORTERM", "truecolor");
-    let (one, typing) = crate::terminal::run(c, cols, rows)?;
+    Ok(c)
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn terminal_here(name: &str, cols: u16, rows: u16, sitting: &Sitting) -> Result<u64, String> {
+    let (one, typing) = crate::terminal::run(command_here(name)?, cols, rows)?;
     let n = sitting.memory(|t: &mut crate::terminal::Terminals| t.add(&one)).unwrap_or_else(|| Err("locked".into()));
     if n.is_err() {
         one.end(9);
@@ -697,10 +702,7 @@ impl ComputersExt for Device {
                 let v = self.computers(&json!({ "do": "list" }))?;
                 Ok(Reply::Json(v["computers"].clone()))
             }
-            Request::ComputersKey => {
-                let raw = self.ssh_key()?.verifying_key().to_bytes();
-                Ok(Reply::Json(json!({ "key": openssh_public(&raw), "raw": hex::encode(raw) })))
-            }
+            Request::ComputersKey => Ok(Reply::Json(key_shown(&self.ssh_key()?))),
             Request::ComputersReach { name } => {
                 let (address, user) = self.computer_address(&name)?;
                 // on the member's network through the system: by name;
@@ -721,13 +723,7 @@ impl ComputersExt for Device {
                 })))
             }
             Request::ComputersSign { data } => {
-                let bytes = (0..data.len()).step_by(2)
-                    .map(|i| u8::from_str_radix(&data[i..i + 2], 16).map_err(|_| "not hex".to_string()))
-                    .collect::<Result<Vec<u8>, _>>()?;
-                let key = self.ssh_key()?;
-                login_ok(&bytes, &key.verifying_key().to_bytes())?;
-                use ed25519_dalek::Signer;
-                Ok(Reply::Json(json!({ "signature": hex::encode(key.sign(&bytes).to_bytes()) })))
+                Ok(Reply::Json(login_signed(&data, &self.ssh_key()?)?))
             }
             _ => Err("not a computers request".into()),
         }
@@ -977,6 +973,20 @@ pub fn login_ok(data: &[u8], key: &[u8; 32]) -> Result<(), String> {
         return Err(bad());
     }
     Ok(())
+}
+
+/// This device's key as `commonty computer ssh` is told it
+pub fn key_shown(key: &ed25519_dalek::SigningKey) -> Value {
+    let raw = key.verifying_key().to_bytes();
+    json!({ "key": openssh_public(&raw), "raw": hex::encode(raw) })
+}
+
+/// The signature `commonty computer ssh` asks for: of a login by `key` alone
+pub fn login_signed(data: &str, key: &ed25519_dalek::SigningKey) -> Result<Value, String> {
+    use ed25519_dalek::Signer;
+    let bytes = hex::decode(data).map_err(|_| "not hex")?;
+    login_ok(&bytes, &key.verifying_key().to_bytes())?;
+    Ok(json!({ "signature": hex::encode(key.sign(&bytes).to_bytes()) }))
 }
 
 /// what a box has to answer in
