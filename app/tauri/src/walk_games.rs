@@ -110,6 +110,17 @@ static SLOW: AtomicBool = AtomicBool::new(false);
 static OLD: AtomicBool = AtomicBool::new(false);
 
 pub fn set(value: &Value) {
+    // a server of the member's whose box has never answered, then does (`gamesQuiet`)
+    if let Some(quiet) = value["gamesQuiet"].as_bool() {
+        let mut w = world();
+        if quiet {
+            w.games.push(entry("00000000000000c3", "quiet", "valheim-bepinex", 4096));
+        } else {
+            let mut s = server("valheim-bepinex", &[], vec![]);
+            s.settings = json!({ "SERVER_NAME": "Quiet hall" });
+            w.boxes.insert("quiet.david".into(), s);
+        }
+    }
     if let Some(on) = value["gamesOld"].as_bool() { OLD.store(on, Ordering::SeqCst); }
     if let Some(on) = value["gamesSilent"].as_bool() { SILENT.store(on, Ordering::SeqCst); }
     if let Some(on) = value["gamesMute"].as_bool() { MUTE.store(on, Ordering::SeqCst); }
