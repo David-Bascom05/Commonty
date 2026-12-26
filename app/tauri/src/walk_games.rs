@@ -608,5 +608,10 @@ mod tests {
         assert_eq!((full["address"].as_str().unwrap(), full["port"].as_u64().unwrap()), (format!("{name}.david.internal").as_str(), 7777));
         let c = games(&json!({ "do": "console", "id": "00000000000000a1", "after": 0 })).unwrap();
         assert_eq!(c["lines"].as_array().unwrap().len(), 2);
+        // a server made elsewhere is listed at once: GameNeverHeard waits for no minute
+        let listed = || games(&json!({ "do": "servers" })).unwrap()["mine"].as_array().unwrap().iter().any(|g| g["name"] == "quiet");
+        assert!(!listed());
+        set(&json!({ "gamesQuiet": true }));
+        assert!(listed());
     }
 }
