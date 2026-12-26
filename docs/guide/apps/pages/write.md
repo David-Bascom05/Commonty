@@ -6,7 +6,7 @@ description: Headings, lists, to-dos, code, photos and files in a page.
 ## Add a block
 
 1. On an empty line, type `/`.
-2. Keep typing to narrow the list, then press Enter: **Text**, **Heading 1**, **Heading 2**, **Heading 3**, **Bulleted list**, **Numbered list**, **Checkbox**, **Quote**, **Code**, **Divider**, **File from Files** or **Photo from Photos**.
+2. Keep typing to narrow the list, then press Enter: **Text**, **Heading 1**, **Heading 2**, **Heading 3**, **Bulleted list**, **Numbered list**, **Checkbox**, **Toggle**, **Quote**, **Callout**, **Code**, **Divider**, **Table**, **Link to a page**, **File from Files** or **Photo from Photos**.
 
 For a photo, click **Choose photo** on the block and pick one of yours.
 
