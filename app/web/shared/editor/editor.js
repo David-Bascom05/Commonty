@@ -15,7 +15,7 @@ import { around, carried, cut, marked, runsOf, toTell, turned, typed, under } fr
 import { moved, parted } from "./take.js";
 import { lines, place, sheet, step as cellStep, tableEl, tooMuch } from "./table.js";
 import { handle } from "./handle.js";
-import { along, behind, beside, depths, folded, folds, moved as placed, numbers, over, shifted, under as reach } from "./nest.js";
+import { MOST, along, behind, beside, border, columnAt, columns, depths, folded, folds, moved as placed, numbers, over, shifted, under as reach } from "./nest.js";
 
 // Kinds without a text of their own. One has words all the same where another
 // device wrote in the line it was made of: they stand under it, and are typed
@@ -380,11 +380,22 @@ export function editor(host) {
     nest(mirror);
     if (had) row.querySelector(".fold button").focus();
   }
+  // the lines' elements in the order of the page; and those with columns side by side
+  const rows = () => [...body.children].flatMap((r) => (r.classList.contains("cols") ? [...r.children].flatMap((c) => [...c.children]) : [r]));
+  function aside(blocks, all) {
+    const out = [];
+    let i = 0;
+    for (const g of columns(blocks)) {
+      out.push(...all.slice(i, g.from), el("div", { className: "cols" }, ...g.cols.map((c) => el("div", { className: "col", dataset: { n: String(c.n) } }, ...all.slice(c.from, c.to)))));
+      i = g.to;
+    }
+    return [...out, ...all.slice(i)];
+  }
   // how far in each line stands, and which are out of sight
   function nest(mirror) {
-    const rows = body.children, d = depths(mirror.blocks), gone = folded(mirror.blocks, shut, d);
+    const all = rows(), d = depths(mirror.blocks), gone = folded(mirror.blocks, shut, d);
     mirror.blocks.forEach((b, i) => {
-      const row = rows[i];
+      const row = all[i];
       if (!row) return;
       for (const c of [...row.classList]) if (/^in\d$/.test(c)) row.classList.remove(c);
       if (d[i]) row.classList.add(`in${d[i]}`);
@@ -392,6 +403,7 @@ export function editor(host) {
       if (b.type !== "toggle" && folds(b)) row.querySelector(".fold").hidden = reach(mirror.blocks, i, d) === i + 1;
       row.hidden = gone.has(i);
     });
+    for (const g of body.querySelectorAll(":scope > .cols")) g.hidden = !g.querySelector(".blk:not([hidden])");
   }
   // the next line in sight, up or down
   function near(mirror, i, to) {
@@ -404,29 +416,82 @@ export function editor(host) {
     const to = shifted(mirror.blocks, mirror.blocks.indexOf(b), by);
     if (!to || (by > 0 && host.nests && !host.nests(b, mirror.blocks[mirror.blocks.indexOf(b) - 1]))) return false;
     const at = caret(rowOf(b.id));
-    for (const [i, depth] of to) setDepth(mirror.blocks[i], depth);
+    // (one that comes out of another stays in its column)
+    const n = columnOf(b, mirror);
+    for (const [i, depth] of to) { setDepth(mirror.blocks[i], depth); setColumn(mirror.blocks[i], depth ? null : n); }
     // (what it went into may be shut)
     for (const t of over(mirror.blocks, mirror.blocks.indexOf(b))) shut.delete(t.id);
     redraw(mirror, b.id, at);
     return true;
   }
-  // a line, with what stands inside it, to another place
-  function moveTo(b, mirror, gap, depth) {
-    const m = placed(mirror.blocks, mirror.blocks.indexOf(b), gap, depth, shut);
+  // a line, with what stands inside it, to another place, in that column or in none;
+  // `first` is done before, as one step with it
+  function moveTo(b, mirror, gap, depth, column = null, first = null) {
+    const m = placed(mirror.blocks, mirror.blocks.indexOf(b), gap, depth, shut, Boolean(first) || column !== columnOf(b, mirror));
     if (!m) return false;
     const row = rowOf(b.id), at = row?.contains(document.activeElement) ? caret(row) : 0;
     host.cut();
+    first?.();
     mirror.blocks.splice(0, mirror.blocks.length, ...m.list);
     m.depths.forEach((deep, k) => {
       const x = m.list[m.at + k];
       send({ do: "move_block", block: x.id, after: m.list[m.at + k - 1]?.id ?? null });
       setDepth(x, deep);
+      setColumn(x, deep ? null : column);
     });
+    settle(mirror);
     for (const t of over(mirror.blocks, m.at)) shut.delete(t.id);
     redraw(mirror, b.id, at);
     return true;
   }
-  const moveBeside = (b, mirror, to) => { const g = beside(mirror.blocks, mirror.blocks.indexOf(b), to, shut); return Boolean(g) && moveTo(b, mirror, g.gap, g.depth); };
+  const moveBeside = (b, mirror, to) => { const g = beside(mirror.blocks, mirror.blocks.indexOf(b), to, shut); return Boolean(g) && moveTo(b, mirror, g.gap, g.depth, g.column); };
+  const columnOf = (b, mirror) => columnAt(mirror.blocks, mirror.blocks.indexOf(b))?.n ?? null;
+  // a column alone is none
+  function settle(mirror) {
+    const d = depths(mirror.blocks);
+    mirror.blocks.forEach((x, i) => { if (x.column && !d[i] && !columnAt(mirror.blocks, i, d)) setColumn(x, null); });
+  }
+  // the line that `b` can go right of, as the place of its top: not one that goes along, and four are the most
+  function sideOf(b, mirror, by) {
+    if (!host.columns) return null;
+    const d = depths(mirror.blocks);
+    while (d[by]) by--;
+    const at = columnAt(mirror.blocks, by, d);
+    return whole(b, mirror).includes(mirror.blocks[by]) || at?.of.cols.length === MOST ? null : { by, at, d };
+  }
+  // a line, with what goes along, into a column of its own right of line `by`
+  function moveAside(b, mirror, by) {
+    const to = sideOf(b, mirror, by);
+    if (!to) return;
+    const { at, d } = to, { blocks } = mirror;
+    const k = at ? at.of.cols.findIndex((c) => c.n === at.n) : 0, cols = at ? at.of.cols : [{ from: to.by, to: along(blocks, to.by, shut, d) }];
+    const tops = cols.map((c) => blocks.slice(c.from, c.to).filter((x, j) => !d[c.from + j]));
+    moveTo(b, mirror, cols[k].to, 0, k + 2, () => {
+      settle(mirror);
+      tops.forEach((all, j) => { for (const x of all) setColumn(x, j + (j > k ? 2 : 1)); });
+    });
+  }
+  // `n` columns where the empty line `b` stands, behind those it is in
+  function makeColumns(b, mirror, n) {
+    const { blocks } = mirror, d = depths(blocks), i = blocks.indexOf(b);
+    let top = i;
+    while (d[top]) top--;
+    const gap = columnAt(blocks, i, d)?.of.to ?? (d[i] ? behind(d, top) : i);
+    if (gap !== i) moveTo(b, mirror, gap, 0); else host.cut();
+    settle(mirror);
+    setColumn(b, 1);
+    let at = behind(depths(blocks), blocks.indexOf(b));
+    const put = (column) => {
+      const nb = { id: `new-${crypto.randomUUID()}`, type: "text", text: "" };
+      send({ do: "add_block", after: blocks[at - 1].id, new: nb.id, type: "text" });
+      blocks.splice(at++, 0, nb);
+      setColumn(nb, column);
+    };
+    for (let c = 2; c <= n; c++) put(c);
+    // (a line to go on in under them)
+    if (at === blocks.length) put(null);
+    redraw(mirror, b.id, 0);
+  }
   // the lines of `b` and what stands inside it
   const within = (b, mirror) => { const i = mirror.blocks.indexOf(b); return mirror.blocks.slice(i, behind(depths(mirror.blocks), i)); };
   // the same, and a shut heading with what it hides (deleted, it leaves that in sight)
@@ -441,6 +506,7 @@ export function editor(host) {
     const lines = within(b, mirror).filter((x) => x.type !== "page"), i = mirror.blocks.indexOf(b);
     host.cut();
     for (const x of lines) { mirror.blocks.splice(mirror.blocks.indexOf(x), 1); send({ do: "delete_block", block: x.id }); }
+    settle(mirror);
     if (!mirror.blocks.length) addLine(mirror, 0);
     redraw(mirror, (mirror.blocks[i] ?? mirror.blocks.at(-1)).id, 0);
   }
@@ -458,6 +524,11 @@ export function editor(host) {
     if ((b.depth ?? 0) === depth) return;
     b.depth = depth || undefined;
     send({ do: "set_prop", block: b.id, key: "depth", value: depth });
+  }
+  function setColumn(b, n) {
+    if ((b.column ?? null) === n) return;
+    b.column = n ?? undefined;
+    send({ do: "set_prop", block: b.id, key: "column", value: n });
   }
 
   // `spans`: how it is marked now. The app marks what is new by what stands
@@ -604,7 +675,7 @@ export function editor(host) {
       if (holds) shut.delete(b.id);
       const type = !holds && ["bullet", "number", "todo", "toggle"].includes(b.type) ? b.type : "text";
       const below = b.type === "toggle" && !holds && end > i + 1;
-      const [left, right] = parted(b.spans, at);
+      const [left, right] = parted(b.spans, at), column = columnOf(b, mirror);
       const nb = { id: `new-${crypto.randomUUID()}`, type, text: rest, spans: right };
       const deep = d[i] + (holds || (!below && end > i + 1) ? 1 : 0);
       b.spans = left;
@@ -613,6 +684,7 @@ export function editor(host) {
       if (below) send({ do: "add_block", after: mirror.blocks[end - 1].id, new: nb.id, type });
       else send({ do: "split", block: b.id, at, new: nb.id, type });
       setDepth(nb, deep);
+      if (!deep) setColumn(nb, column);
       redraw(mirror, nb.id, 0);
       // marks the window forgot as the person typed
       host.later?.();
@@ -624,6 +696,16 @@ export function editor(host) {
         redraw(mirror, b.id, 0);
       } else if (shift(b, mirror, -1)) {
         e.preventDefault();
+      } else if (border(mirror.blocks, i)) {
+        // the first line of a column joins nothing outside it; empty, it goes
+        e.preventDefault();
+        const prev = mirror.blocks[i - 1].id;
+        if (b.text || mirror.blocks.length === i + 1) { focusAt(prev, "end"); return; }
+        host.cut();
+        mirror.blocks.splice(i, 1);
+        send({ do: "delete_block", block: b.id });
+        settle(mirror);
+        redraw(mirror, prev, "end");
       } else if (i > 0 && !CARDS.includes(mirror.blocks[i - 1].type)) {
         e.preventDefault();
         for (const t of over(mirror.blocks, i - 1)) shut.delete(t.id);
@@ -675,7 +757,7 @@ export function editor(host) {
     if (tooMuch(words, r, c)) { fail("That is more than one table holds: 100 columns, 5000 cells"); return; }
     const last = (t) => t.rows[r + words.length - 1]?.cells[c + words.at(-1).length - 1];
     if (where) { host.shaped({ do: "fill", block: where.b.id, of: b.id, words }, last); return; }
-    const on = b.type === "text" && !b.text ? b : addLine(mirror, mirror.blocks.indexOf(b) + 1);
+    const on = b.type === "text" && !b.text ? b : addLine(mirror, mirror.blocks.indexOf(b) + 1, b);
     host.shaped({ do: "add_table", block: on.id, words }, last);
   }
   body.addEventListener("paste", (e) => {
@@ -685,10 +767,13 @@ export function editor(host) {
     if (cells) { e.preventDefault(); putCells(into, now, cells); }
   });
   // an empty line at a place, drawn and sent
-  function addLine(mirror, i) {
+  // `by`: the line in whose column it stands
+  function addLine(mirror, i, by) {
+    const column = by ? columnOf(by, mirror) : null;
     const nb = { id: `new-${crypto.randomUUID()}`, type: "text", text: "" };
     mirror.blocks.splice(i, 0, nb);
     send({ do: "add_block", after: mirror.blocks[i - 1]?.id ?? null, new: nb.id, type: "text" });
+    setColumn(nb, column);
     redraw(mirror, null, 0);
     return nb;
   }
@@ -765,7 +850,7 @@ export function editor(host) {
       return;
     }
     putWords(b, from, to, "");
-    const d = depths(mirror.blocks), i = mirror.blocks.indexOf(b), nb = addLine(mirror, behind(d, i));
+    const d = depths(mirror.blocks), i = mirror.blocks.indexOf(b), nb = addLine(mirror, behind(d, i), b);
     setDepth(nb, d[i]);
     redraw(mirror, nb.id, 0);
     menuState = { hits: [], b: nb, mirror };
@@ -790,6 +875,7 @@ export function editor(host) {
       host.shaped({ do: "add_table", block: b.id, rows: 3, cols: 3 }, (t) => t.rows[0]?.cells[0]);
       return;
     }
+    if (k.type === "columns") { makeColumns(b, mirror, k.form); return; }
     if (k.writes) {
       const words = k.writes();
       sendText(b, words);
@@ -802,9 +888,10 @@ export function editor(host) {
     if (k.type === "divider" || k.type === "toc") {
       b.type = k.type;
       send({ do: "set_type", block: b.id, type: k.type });
-      const nb = { id: `new-${crypto.randomUUID()}`, type: "text", text: "" };
+      const nb = { id: `new-${crypto.randomUUID()}`, type: "text", text: "" }, column = columnOf(b, mirror);
       mirror.blocks.splice(mirror.blocks.indexOf(b) + 1, 0, nb);
       send({ do: "add_block", after: b.id, new: nb.id, type: "text" });
+      setColumn(nb, column);
       redraw(mirror, nb.id, 0);
       return;
     }
@@ -817,8 +904,13 @@ export function editor(host) {
 
   // ---- drawing ----
 
-  const grip = handle({ body, items: (i) => lineItems(now.blocks[i], now),
-    drop: (i, gap) => moveTo(now.blocks[i], now, gap, depths(now.blocks)[gap] ?? 0) });
+  const grip = handle({ body, rows, items: (i) => lineItems(now.blocks[i], now), sides: (i, by) => Boolean(sideOf(now.blocks[i], now, by)),
+    drop(i, { gap, column, by }) {
+      const b = now.blocks[i], d = depths(now.blocks);
+      if (by !== undefined) moveAside(b, now, by);
+      // (behind the last line of a column it stands in none)
+      else moveTo(b, now, gap, border(now.blocks, gap, d) ? 0 : d[gap] ?? 0, column);
+    } });
   // the cursor into a line: at a place, at its "end", or on a selection
   function focusAt(id, where) {
     // (into a table from above: its first cell, from below its last line)
@@ -826,7 +918,7 @@ export function editor(host) {
     const t = typeof where === "object" ? rowOf(id) : where === "end" ? [...all].at(-1) : all[0];
     // one inside what is shut is shown first
     const i = now.blocks.findIndex((b) => b.id === id);
-    if (i > 0 && body.children[i]?.hidden) for (const o of over(now.blocks, i)) if (shut.has(o.id)) turnFold(o, now, false);
+    if (i > 0 && rows()[i]?.hidden) for (const o of over(now.blocks, i)) if (shut.has(o.id)) turnFold(o, now, false);
     if (!t) { body.querySelector(`[data-id="${CSS.escape(id)}"] .pinside, [data-id="${CSS.escape(id)}"] .pititle`)?.focus(); return; }
     t.focus();
     if (where && typeof where === "object") { select(t, where); return; }
@@ -838,7 +930,7 @@ export function editor(host) {
     now = mirror;
     // a field in a row of the host's goes along, with what is typed in it
     const field = host.keep?.();
-    body.replaceChildren(...mirror.blocks.map((b, i) => blockEl(b, mirror, i)));
+    body.replaceChildren(...aside(mirror.blocks, mirror.blocks.map((b, i) => blockEl(b, mirror, i))));
     if (field?.isConnected && !focus) field.focus();
     nest(mirror);
     if (focus) focusAt(focus, at);
@@ -866,7 +958,7 @@ export function editor(host) {
   editors.set(body, me);
   bar.ready().catch(fail);
 
-  return { holder: grip.holder, body, tail, redraw, line: blockEl,
+  return { holder: grip.holder, body, tail, redraw, line: blockEl, aside, columnOf, setColumn,
     pictureOf: async (file) => { await readEmoji(file); return drawnEmoji.get(file); },
     focusAt, whole, atEnd, rowOf, paintText, near, addLine, takeOut, sendText, setDepth, drawContents, putLink,
     closeMenu: closeSlash, shutBar: bar.shut, composing: () => composing,

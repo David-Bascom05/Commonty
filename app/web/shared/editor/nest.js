@@ -22,13 +22,51 @@ export function behind(d, i) {
 const size = (b) => Number(/^h(\d)$/.exec(b.type)?.[1] ?? 0);
 export const folds = (b) => b.type === "toggle" || size(b) > 0;
 
-// the place behind the last line that line `i` hides when it is shut
+// Columns side by side: neighbours that say which one they stand in (`column`, from 1),
+// each with what stands inside it. A smaller number begins others. A line between two
+// that says none (an app that knows no columns put it there) is in the one before it.
+// Gives each group's place and its columns: [{ from, to, cols: [{ n, from, to }] }]
+export const MOST = 4;
+const says = (b) => (Number.isInteger(b.column) && b.column >= 1 && b.column <= MOST ? b.column : 0);
+export function columns(blocks, d = depths(blocks)) {
+  if (d.columns) return d.columns;
+  const all = [];
+  if (blocks.some(says)) {
+    let cols = null;
+    for (let i = 0, end; i < blocks.length; i = end) {
+      end = behind(d, i);
+      const n = says(blocks[i]), last = cols?.at(-1);
+      if (!n) continue;
+      if (!last || n < last.n) all.push(cols = [{ n, from: i, to: end }]);
+      else if (n === last.n) last.to = end;
+      else { last.to = i; cols.push({ n, from: i, to: end }); }
+    }
+  }
+  return d.columns = all.filter((c) => c.length > 1).map((c) => ({ from: c[0].from, to: c.at(-1).to, cols: c }));
+}
+// the column line `i` is in, with its group (`of`), or null
+export function columnAt(blocks, i, d = depths(blocks)) {
+  const of = columns(blocks, d).find((g) => i >= g.from && i < g.to);
+  return of ? { ...of.cols.find((c) => i < c.to), of } : null;
+}
+// whether a column begins or ends between line `i` and the one before it
+export function border(blocks, i, d = depths(blocks)) {
+  return i > 0 && i < blocks.length && columns(blocks, d).some((g) => g.to === i || g.cols.some((c) => c.from === i));
+}
+
+// the place behind the last line that line `i` hides when it is shut: a heading in a
+// column hides nothing outside it, and one above columns hides them whole
 export function under(blocks, i, d = depths(blocks)) {
   const n = size(blocks[i]);
   if (!n) return behind(d, i);
+  const all = columns(blocks, d), end = columnAt(blocks, i, d)?.to ?? d.length;
   let j = i + 1;
-  while (j < d.length && (d[j] > d[i] || (d[j] === d[i] && !(size(blocks[j]) && size(blocks[j]) <= n)))) j++;
-  return j;
+  while (j < end) {
+    const g = all.find((g) => g.from === j);
+    if (!g && !(d[j] > d[i] || (d[j] === d[i] && !(size(blocks[j]) && size(blocks[j]) <= n)))) break;
+    j = g?.to ?? j + 1;
+  }
+  return Math.min(j, end);
 }
 // what goes along with line `i`: what stands inside it, and below a heading what it hides
 export const along = (blocks, i, shut, d = depths(blocks)) => (shut?.has(blocks[i].id) && folds(blocks[i]) ? under(blocks, i, d) : behind(d, i));
@@ -56,38 +94,44 @@ export function over(blocks, i, d = depths(blocks)) {
 // depths by place, or null where it cannot go
 export function shifted(blocks, i, by) {
   const d = depths(blocks), end = behind(d, i);
-  if (by < 0 ? !d[i] : !i || d[i] > d[i - 1] || Math.max(...d.slice(i, end)) >= DEEPEST) return null;
+  if (by < 0 ? !d[i] : !i || border(blocks, i, d) || d[i] > d[i - 1] || Math.max(...d.slice(i, end)) >= DEEPEST) return null;
   return d.slice(i, end).map((n, k) => [i + k, n + by]);
 }
 
 // line `i`, with what goes along, before the line at `gap` and `depth`
 // deep: the new list, where it stands in it (`at`) and the depths of what
-// moved; null where nothing changes or it cannot go
-export function moved(blocks, i, gap, depth, shut) {
+// moved; null where nothing changes or it cannot go. `turns`: it goes to another column
+export function moved(blocks, i, gap, depth, shut, turns = false) {
   const d = depths(blocks), end = along(blocks, i, shut, d), by = depth - d[i];
-  if ((gap > i && gap < end) || ((gap === i || gap === end) && !by) || Math.max(...d.slice(i, end)) + by > DEEPEST) return null;
+  if ((gap > i && gap < end) || ((gap === i || gap === end) && !by && !turns) || Math.max(...d.slice(i, end)) + by > DEEPEST) return null;
   const rest = [...blocks.slice(0, i), ...blocks.slice(end)], at = gap > i ? gap - (end - i) : gap;
   return { list: [...rest.slice(0, at), ...blocks.slice(i, end), ...rest.slice(at)], at, depths: d.slice(i, end).map((n) => n + by) };
 }
 
-// where line `i` goes one place up (-1) or down (1): the gap and the depth there;
-// what is shut is passed as a whole
+// where line `i` goes one place up (-1) or down (1): the gap, the depth and the column
+// there (its number, or null); what is shut is passed as a whole. Into a column, out of
+// it and to the next one is a place of its own
 export function beside(blocks, i, to, shut = new Set()) {
-  const d = depths(blocks);
+  const d = depths(blocks), at = columnAt(blocks, i, d), column = at?.n ?? null;
+  const end = along(blocks, i, shut, d);
+  if (!d[i] && (to < 0 ? border(blocks, i, d) || (at && !i) : border(blocks, end, d) || (at && end === d.length))) {
+    const next = columnAt(blocks, to < 0 ? i - 1 : end, d);
+    return { gap: i, depth: 0, column: next && (!at || next.of === at.of) ? next.n : null };
+  }
   if (to < 0) {
     const gone = folded(blocks, shut, d);
     let j = i - 1;
     while (j >= 0 && (d[j] > d[i] || gone.has(j))) j--;
-    return j < 0 ? null : { gap: j, depth: d[j] };
+    return j < 0 ? null : { gap: j, depth: d[j], column };
   }
-  const k = along(blocks, i, shut, d);
-  return k === d.length ? null : { gap: along(blocks, k, shut, d), depth: d[k] };
+  return end === d.length ? null : { gap: along(blocks, end, shut, d), depth: d[end], column };
 }
 
 // what stands before each line of a numbered list; 0 for other lines
 export function numbers(blocks, d = depths(blocks)) {
   const at = [];
   return blocks.map((b, i) => {
+    if (border(blocks, i, d)) at.length = 0;
     at.length = d[i] + 1;
     at[d[i]] = b.type === "number" ? (at[d[i]] ?? 0) + 1 : 0;
     return at[d[i]];

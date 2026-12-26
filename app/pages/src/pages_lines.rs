@@ -40,6 +40,7 @@ impl Pages {
                 if !std::mem::replace(&mut stands[i], true) {
                     let mut v = line_json(&node.children[i]);
                     if let Some(d) = depth(&b) { v["depth"] = json!(d); }
+                    if let Some(n) = column(&b) { v["column"] = json!(n); }
                     if b.props.get("inline") == Some(&json!(true)) && node.children[i].kind == "database" { v["inline"] = json!(true); }
                     out.push(v);
                 }

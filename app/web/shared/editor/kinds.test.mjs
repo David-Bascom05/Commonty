@@ -5,7 +5,7 @@ import { COLOURS, KINDS, LINES, TURNS, commandAsked, emojiAsked, found, inCell, 
 
 const all = (q) => found(q).map((k) => k.type);
 
-const name = (k) => k.does ?? k.only ?? k.form ?? k.type;
+const name = (k) => (k.type === "columns" ? k.type : null) ?? k.does ?? k.only ?? k.form ?? k.type;
 
 test("a command is found by any word a person would try", () => {
   const by = {
@@ -14,7 +14,7 @@ test("a command is found by any word a person would try", () => {
     bullet: ["bullet", "bulleted list", "points"], number: ["numbered", "ordered", "steps", "numbered list"], toggle: ["toggle", "fold", "collapse"],
     quote: ["quote", "blockquote"], callout: ["callout", "note", "tip", "info"], code: ["code", "snippet"], divider: ["divider", "line", "rule", "separator"],
     toc: ["contents", "toc", "outline", "table of contents"],
-    table: ["table", "grid", "simple table", "rows", "columns"], database: ["database", "spreadsheet"],
+    table: ["table", "grid", "simple table", "rows"], columns: ["columns", "column", "2 columns", "3 columns", "side by side", "layout"], database: ["database", "spreadsheet"],
     board: ["board", "kanban"], calendar: ["calendar", "month"], gallery: ["gallery"], list: ["list"], timeline: ["timeline", "gantt", "roadmap"],
     page: ["page", "subpage", "sub-page", "new page"], link: ["link to page", "link page", "page link", ..."link mention insert embed reference".split(" ")],
     web: ["web", "web link", "url", "website", "bookmark", "address"],

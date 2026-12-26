@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { beside, moved } from "./nest.js";
 import { test } from "node:test";
-import { along, behind, depths, folded, numbers, over, shifted, under } from "./nest.js";
+import { along, behind, depths, folded, numbers, over, shifted, under, border, columnAt, columns } from "./nest.js";
 
 const page = (t) => t.slice(1).split("\n").map((l, i) => { const [, sp, type, name] = /^(\s*)(\S+)\s*(.*)$/.exec(l.replace(/^ {2}/, "")); return { id: name || String(i), type, depth: sp.length / 2 }; });
 const doc = page(`
@@ -53,7 +53,7 @@ test("a line moves with what stands inside it", () => {
   // into itself, to where it is, and too deep
   for (const [i, gap, depth] of [[1, 2, 1], [1, 1, 0], [1, 3, 0], [3, 6, 7]]) assert.equal(at(i, gap, depth), null);
   assert.deepEqual([beside(page(), 1, -1), beside(page(), 1, 1), beside(page(), 2, -1), beside(page(), 0, -1), beside(page(), 3, 1)],
-    [{ gap: 0, depth: 0 }, { gap: 6, depth: 0 }, { gap: 1, depth: 0 }, null, null]);
+    [{ gap: 0, depth: 0, column: null }, { gap: 6, depth: 0, column: null }, { gap: 1, depth: 0, column: null }, null, null]);
 });
 
 test("a heading folds what stands below it, up to the next one as big", () => {
@@ -77,5 +77,46 @@ test("a shut heading moves with what it hides, and is passed as a whole", () => 
   assert.equal(along(p, 1, new Set()), 2);
   assert.equal(ids(moved(p, 1, 0, 0, shut)), "AaxBb");
   assert.equal(ids(moved(p, 1, 0, 0)), "AxaBb");
-  assert.deepEqual([beside(p, 3, -1, shut), beside(p, 3, -1), beside(p, 0, 1, shut), beside(p, 1, 1, shut)], [{ gap: 1, depth: 0 }, { gap: 2, depth: 0 }, { gap: 3, depth: 0 }, { gap: 4, depth: 0 }]);
+  assert.deepEqual([beside(p, 3, -1, shut), beside(p, 3, -1), beside(p, 0, 1, shut), beside(p, 1, 1, shut)], [{ gap: 1, depth: 0, column: null }, { gap: 2, depth: 0, column: null }, { gap: 3, depth: 0, column: null }, { gap: 4, depth: 0, column: null }]);
+});
+
+const cols = () => [["top"], ["a", 1], ["in", undefined, 1], ["b", 1], ["c", 2], ["d", 3], ["e", 3], ["end"]].map(([id, column, depth]) => ({ id, type: "text", column, depth }));
+const shape = (l) => columns(l).map((g) => g.cols.map((c) => `${c.n}:${l.slice(c.from, c.to).map((b) => b.id).join("")}`).join(" "));
+
+test("neighbours that name a column stand side by side, each with what is inside it", () => {
+  assert.deepEqual(shape(cols()), ["1:ainb 2:c 3:de"]);
+  assert.deepEqual(columns([{}, { depth: 1, column: 2 }]), []);
+  // one alone is none; a smaller number begins others; no number that is none
+  const of = (...n) => shape(n.map((column, i) => ({ id: String(i), type: "text", column })));
+  assert.deepEqual(of(1, 1, undefined), []);
+  assert.deepEqual(of(1, 2, 1, 3), ["1:0 2:1", "1:2 3:3"]);
+  assert.deepEqual(of(2, 5, 0, "3", 1), []);
+  // a line an older app put between them
+  assert.deepEqual(of(1, undefined, 2, undefined, undefined, 2, undefined), ["1:01 2:2345"]);
+  assert.deepEqual(of(1, 2, undefined, 1, 2), ["1:0 2:1", "1:3 2:4"]);
+  assert.deepEqual([0, 1, 2, 4, 6, 7].map((i) => columnAt(cols(), i)?.n ?? null), [null, 1, 1, 2, 3, null]);
+  assert.deepEqual(cols().map((_, i) => border(cols(), i)), [false, true, false, false, true, true, false, true]);
+});
+
+test("a line goes from column to column, in and out", () => {
+  const to = (i, by) => { const g = beside(cols(), i, by); return g && [g.gap, g.depth, g.column]; };
+  assert.deepEqual([to(0, 1), to(1, -1), to(3, 1), to(4, -1), to(4, 1), to(6, 1), to(7, -1)],
+    [[0, 0, 1], [1, 0, null], [3, 0, 2], [4, 0, 1], [4, 0, 3], [6, 0, null], [7, 0, 3]]);
+  assert.deepEqual([to(3, -1), to(1, 1), to(5, 1)], [[1, 0, 1], [4, 0, 1], [7, 0, 3]]);
+  assert.equal(to(0, -1), null);
+  const last = cols().slice(0, 7);
+  assert.deepEqual(beside(last, 6, 1), { gap: 6, depth: 0, column: null });
+  // the same place is another one when the column is
+  assert.equal(moved(cols(), 4, 4, 0), null);
+  assert.deepEqual(moved(cols(), 4, 4, 0, undefined, true).list.map((b) => b.id), cols().map((b) => b.id));
+  // it goes into no line of the column before it
+  assert.deepEqual([shifted(cols(), 4, 1), shifted(cols(), 7, 1)], [null, null]);
+  assert.deepEqual(shifted(cols(), 6, 1), [[6, 1]]);
+});
+
+test("a heading in a column folds that column, one above them all of them", () => {
+  const p = [["h1", "A"], ["h1", "B", 1], ["text", "b", 1], ["h2", "C", 2], ["number", "c", 2], ["text", "d"], ["h1", "E"]].map(([type, id, column]) => ({ type, id, column }));
+  const gone = (id) => [...folded(p, new Set([id]))].map((i) => p[i].id).join("");
+  assert.deepEqual([gone("A"), gone("B"), gone("C")], ["BbCcd", "b", "c"]);
+  assert.deepEqual(numbers([{ type: "number", column: 1 }, { type: "number", column: 1 }, { type: "number", column: 2 }, { type: "number" }]), [1, 2, 1, 1]);
 });

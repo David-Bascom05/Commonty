@@ -158,7 +158,7 @@ function drawTaken(v, data) {
   if (now !== mirror.title) repaint(title, mirror.title, now, () => { title.textContent = now; });
   field.show(data.icon ?? "");
   Object.assign(mirror, { title: now, icon: data.icon, drawn: data.drawn });
-  const shape = (b) => JSON.stringify([b.id, b.type, b.checked, b.name, b.namespace, b.photo, b.title, b.icon, b.tone, b.depth, b.inline, b.kind, CARDS.includes(b.type) && Boolean(b.text),
+  const shape = (b) => JSON.stringify([b.id, b.type, b.checked, b.name, b.namespace, b.photo, b.title, b.icon, b.tone, b.depth, b.column, b.inline, b.kind, CARDS.includes(b.type) && Boolean(b.text),
     b.table && [b.table.header, b.table.side, b.table.cols, b.table.rows.map((r) => [r.id, r.cells.map((c) => c.id)])]]);
   const words = (b) => JSON.stringify([b.text ?? "", b.spans?.map((x) => [x.text, [...x.marks].sort(), x.color, x.highlight, x.link, x.emoji, x.page, x.title, x.icon, x.gone])]);
   const same = mirror.blocks.map(shape).join() === data.blocks.map(shape).join();
@@ -172,7 +172,7 @@ function drawTaken(v, data) {
     const b = nb.id && had.get(nb.id);
     if (!b) return { ...nb };
     const was = b.text ?? "", changed = words(b) !== words(nb), text = ed.rowOf(b.id);
-    Object.assign(b, { spans: undefined, checked: undefined, table: undefined, icon: undefined, tone: undefined, depth: undefined, inline: undefined }, nb);
+    Object.assign(b, { spans: undefined, checked: undefined, table: undefined, icon: undefined, tone: undefined, depth: undefined, column: undefined, inline: undefined }, nb);
     if (same && changed && text) repaint(text, was, b.text ?? "", () => ed.paintText(text, b), data.at);
     if (b.id === on && at) place = data.at ?? moved(at, was, b.text ?? "");
     return b;
@@ -792,7 +792,7 @@ async function moveOut(b, mirror) {
       await pages.changed(["pages"]);
       if (next && onScreen(mirror)) mirror.v.ed.focusAt(next.id, 0);
       const back = async () => {
-        try { await flush(); await ask({ do: "move_lines", page: to, to: page, blocks: r.made, after: r.was.after, depth: r.was.depth }); await pages.changed(["pages"]); } catch (e) { fail(e); }
+        try { await flush(); await ask({ do: "move_lines", page: to, to: page, blocks: r.made, ...r.was }); await pages.changed(["pages"]); } catch (e) { fail(e); }
       };
       toast(`Moved to ${tree.find((n) => n.id === to)?.title || "Untitled"}`, "", [["Undo", back], ["Open", () => stepInto(to, page)]]);
     } catch (e) { fail(e); }
@@ -896,7 +896,7 @@ function pastEl(page, lines) {
   const deep = depths(lines.map((x) => x.b));
   rows.forEach((r, i) => { if (deep[i]) r.classList.add(`in${deep[i]}`); });
   const n = tree.find((x) => x.id === page);
-  const body = el("div", { className: "blocks", ariaLabel: "The page then" }, ...rows);
+  const body = el("div", { className: "blocks", ariaLabel: "The page then" }, ...view.ed.aside(lines.map((x) => x.b), rows));
   for (const x of [body, ...body.querySelectorAll("*")]) {
     delete x.dataset.id;
     if (x.isContentEditable || x.contentEditable === "plaintext-only") { x.contentEditable = "false"; x.role = null; x.dataset.placeholder = ""; }
@@ -1087,6 +1087,7 @@ async function pageInside(b, mirror, kind, form = "table") {
   const at = mirror.blocks.indexOf(b), next = mirror.blocks[at + 1];
   mirror.v.send({ do: "move_block", block: `page:${id}`, after: b.id });
   if (b.depth) mirror.v.send({ do: "set_prop", block: `page:${id}`, key: "depth", value: b.depth });
+  if (mirror.v.ed.columnOf(b, mirror)) mirror.v.send({ do: "set_prop", block: `page:${id}`, key: "column", value: mirror.v.ed.columnOf(b, mirror) });
   // the line the command was typed in goes on under it when there is none
   if (next) mirror.v.send({ do: "delete_block", block: b.id });
   else { mirror.v.ed.sendText(b, ""); mirror.v.send({ do: "set_type", block: b.id, type: "text" }); mirror.v.send({ do: "move_block", block: b.id, after: `page:${id}` }); }
@@ -1129,6 +1130,7 @@ async function becomeDatabase(b, mirror) {
   }
   mirror.v.send({ do: "move_block", block: `page:${id}`, after: b.id });
   if (b.depth) mirror.v.send({ do: "set_prop", block: `page:${id}`, key: "depth", value: b.depth });
+  if (mirror.v.ed.columnOf(b, mirror)) mirror.v.send({ do: "set_prop", block: `page:${id}`, key: "column", value: mirror.v.ed.columnOf(b, mirror) });
   mirror.v.send({ do: "set_prop", block: `page:${id}`, key: "inline", value: true });
   // a step of its own: undone, the table is back and the database stays
   step.cut();
@@ -1349,7 +1351,7 @@ function rowEl(b, mirror, index) {
 
 // what Pages gives the editor (shared/editor): the lines of its own, and where things go
 const hostOf = (v) => ({
-  label: "Page", send: v.send, shaped: (edit, to) => shaped(v, edit, to), cut: step.cut, fail, used, shut, row: rowEl, link: (sp, words) => linkEl(sp, words, v), later: takeLater,
+  label: "Page", columns: true, send: v.send, shaped: (edit, to) => shaped(v, edit, to), cut: step.cut, fail, used, shut, row: rowEl, link: (sp, words) => linkEl(sp, words, v), later: takeLater,
   open: (url) => ask({ do: "open_link", url }).catch(fail),
   shortcuts: () => shortcuts,
   recent: () => recent,

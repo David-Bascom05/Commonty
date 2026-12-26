@@ -1018,10 +1018,11 @@ impl Pages {
                 let key = s("key")?;
                 // (a page's line can stand deeper too)
                 if key == "inline" && (!e["value"].is_boolean() || Self::line_of(s("block")?).is_none()) { return Err("only a page's line stands open".into()); }
-                let b = if matches!(key, "depth" | "inline") { self.block(page, id, s("block")?)? } else { text_of(self, s("block")?)? };
+                let b = if matches!(key, "depth" | "column" | "inline") { self.block(page, id, s("block")?)? } else { text_of(self, s("block")?)? };
                 if key == "depth" && e["value"].as_u64().is_none_or(|d| d > DEEPEST) { return Err("not a depth".into()); }
+                if key == "column" && !e["value"].is_null() && !e["value"].as_u64().is_some_and(|n| (1..=COLUMNS).contains(&n)) { return Err("not a column".into()); }
                 if matches!(key, "header" | "side") && !e["value"].is_boolean() { return Err("on or off".into()); }
-                if !["checked", "language", "name", "namespace", "photo", "size", "header", "side", "icon", "tone", "depth", "inline"].contains(&key) { return Err("unknown property".into()); }
+                if !["checked", "language", "name", "namespace", "photo", "size", "header", "side", "icon", "tone", "depth", "column", "inline"].contains(&key) { return Err("unknown property".into()); }
                 let of = |ok: fn(&str) -> bool| e["value"].is_null() || e["value"].as_str().is_some_and(ok);
                 if (key == "icon" && !of(an_icon)) || (key == "tone" && !of(|t| TONES.contains(&t))) { return Err("not an icon or a colour".into()); }
                 // one value goes in one object
@@ -1186,6 +1187,9 @@ mod lines;
 use lines::LINE;
 #[path = "pages_copy.rs"]
 mod copy;
+#[cfg(test)]
+#[path = "pages_columns.rs"]
+mod columns;
 #[path = "pages_move.rs"]
 mod moving;
 #[path = "pages_files.rs"]
@@ -1251,12 +1255,16 @@ fn fits(key: &str, v: &str) -> bool {
 
 /// How deep a line stands at most
 pub const DEEPEST: u64 = 8;
+// which of the columns side by side a line stands in, from 1 (shared/editor/nest.js)
+const COLUMNS: u64 = 4;
+fn column(b: &Block) -> Option<u64> { b.props.get("column")?.as_u64().filter(|n| (1..=COLUMNS).contains(n)) }
 
 fn depth(b: &Block) -> Option<u64> { b.props.get("depth")?.as_u64().filter(|d| (1..=DEEPEST).contains(d)) }
 
 fn block_json(b: &Block) -> Value {
     let mut v = drawn_json(b);
     if let Some(d) = depth(b) { v["depth"] = json!(d); }
+    if let Some(n) = column(b) { v["column"] = json!(n); }
     v
 }
 

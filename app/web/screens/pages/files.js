@@ -14,13 +14,14 @@ export const lookOf = (name) => Object.keys(LOOKS).find((k) => LOOKS[k].test(nam
 // what a card says of a file that cannot be opened here now
 export const said = (f) => (f?.state === "coming" ? "Not on this device yet" : "");
 
-// the edits that put `files` behind the block `after`: an empty line becomes the first of them
-export function putEdits(after, empty, files, id = () => `new-${crypto.randomUUID()}`) {
+// the edits that put `files` behind the block `after`: an empty line becomes the first of them.
+// `column`: the one they stand in
+export function putEdits(after, empty, files, id = () => `new-${crypto.randomUUID()}`, column = null) {
   const out = [];
   let last = after;
   files.forEach((f, i) => {
     if (!i && empty) out.push({ do: "set_text", block: after, text: "" }, { do: "set_type", block: after, type: "file" });
-    else { const block = id(); out.push({ do: "add_block", after: last, new: block, type: "file" }); last = block; }
+    else { const block = id(); out.push({ do: "add_block", after: last, new: block, type: "file" }); if (column) out.push({ do: "set_prop", block, key: "column", value: column }); last = block; }
     out.push({ do: "set_prop", block: last, key: "name", value: f.name }, { do: "set_prop", block: last, key: "size", value: f.size });
   });
   return out;
@@ -90,7 +91,7 @@ export function files({ ask, fail, el, icon, size, open, put, remove }) {
   function place(mirror, b, list) {
     const at = b ?? mirror.blocks.at(-1);
     const empty = Boolean(at) && at.type === "text" && (!at.text || at.text.startsWith("/"));
-    return put(mirror, putEdits(at?.id ?? null, empty, list));
+    return put(mirror, putEdits(at?.id ?? null, empty, list, undefined, at && mirror.v.ed.columnOf(at, mirror)));
   }
   return {
     add,

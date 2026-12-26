@@ -741,13 +741,28 @@ the document model in JavaScript).
 - "@", "[[", a pasted page's link and the words link, page, mention, insert
   and embed all lead to a page's link. A web link asks for its address.
 - Not there: equations and diagrams (a library), a preview of a web page and
-  other sites within a page (they are asked, and told who reads), columns,
-  headings that fold, a button, a block that stands in two pages, a person.
+  other sites within a page (they are asked, and told who reads), a button, a block that stands in two pages, a person.
 - Within a line, what a command writes (the date, an emoji, a link) goes where
   it was typed, and what it makes stands below the line. A table's cell takes
   only what writes.
 
-## Columns
+## Lines side by side
+
+- `/columns` makes two (`/3 columns`, `/4 columns`), each with a line to write in.
+  A line drawn to the right end of another gets a column of its own beside it;
+  drawn or moved with the keys, it goes from one to the next, in and out. A
+  column with no line left is gone, and one alone is none.
+- Which column a line stands in is a property of the line, `column`, from 1 to 4.
+  Neighbours that have one stand side by side, a smaller number begins others;
+  what stands inside a line goes with it. The lines stay one list, so an app that
+  knows no columns shows them one below the other, keeps the property when it
+  saves, and loses it only in a page or a line it copies. A line it puts between
+  them stands in the column before it (`pages_columns.rs`, with files 0.14 saved).
+- A line inside a toggle cannot be parted: `/columns` there stands below the
+  toggle. On a phone, and in an exported file, columns are one below the other.
+- A heading in a column folds what is in that column; one above columns folds them whole.
+
+## Columns of a table
 
 - A column is made and changed where it is pressed: its kind from a menu, its
   name and what the kind needs in a small panel beside it (`fields.js`). The
