@@ -7,7 +7,7 @@ use crate::member::hex;
 use crate::open::{Opened, Origin};
 use crate::summary::Checks;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 // one field: the side that changed it from `base`; joined when both did, or
 // when there is no base
@@ -87,6 +87,10 @@ pub struct Filter {
     pub trash: bool,
     // a search: the inbox, the archive and the sent mail at once, not spam
     pub everywhere: bool,
+    /// one of the person's folders
+    pub folder: Option<String>,
+    /// all of them: what is filed in one is not in the archive
+    pub folders: BTreeSet<String>,
     pub text: Option<String>,
 }
 
@@ -160,6 +164,16 @@ impl Entry {
         self.labels.iter().any(|l| l == TRASHED)
     }
 
+    /// Which of the person's `folders` it is filed in: archived, under the
+    /// folder's name as a label, which an older app shows it as. One at most:
+    /// two devices filing it at once leave it in the first by name
+    pub fn folder<'a>(&self, folders: &'a BTreeSet<String>) -> Option<&'a str> {
+        if !self.archived() || self.sent {
+            return None;
+        }
+        self.labels.iter().filter_map(|l| folders.get(l)).min().map(String::as_str)
+    }
+
     /// Whether a list with this filter shows it
     pub fn matches(&self, f: &Filter) -> bool {
         let text = |t: &str| {
@@ -179,11 +193,14 @@ impl Entry {
 
     // the folder asked for, of what is not in the Trash
     fn stands_in(&self, f: &Filter) -> bool {
+        if f.folder.is_some() {
+            return self.spam != Some(true) && self.folder(&f.folders) == f.folder.as_deref();
+        }
         // what the member sent is no spam, whatever was marked of it
         (self.spam == Some(true) && !self.sent) == f.spam
             && (f.everywhere || self.sent == f.sent)
             // one label's or one address's mail is all of it
-            && (f.everywhere || f.sent || f.spam || (!f.archived && (f.label.is_some() || f.to.is_some())) || self.archived() == f.archived)
+            && (f.everywhere || f.sent || f.spam || (!f.archived && (f.label.is_some() || f.to.is_some())) || (self.archived() == f.archived && !(f.archived && self.folder(&f.folders).is_some())))
     }
 }
 

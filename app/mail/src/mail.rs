@@ -154,6 +154,7 @@ fn listed(d: &Device, f: &MailFilter) -> Result<(MailList, bool), String> {
     let asked = f.text.as_deref().filter(|t| !t.is_empty()).map(Asked::of);
     let mut search = asked.as_ref().map(|a| Search::of(d, a)).unwrap_or_default();
     let mut read = std::collections::BTreeMap::new();
+    let folders = crate::folders::here(d).names();
     let list = d.with_client(|c| {
         let filter = Filter {
             unread: f.unread,
@@ -164,7 +165,9 @@ fn listed(d: &Device, f: &MailFilter) -> Result<(MailList, bool), String> {
             sent: f.sent,
             archived: f.archived,
             trash: f.trash,
-            everywhere: f.text.as_deref().is_some_and(|t| !t.is_empty()) && !(f.sent || f.spam || f.archived || f.trash),
+            everywhere: f.text.as_deref().is_some_and(|t| !t.is_empty()) && !(f.sent || f.spam || f.archived || f.trash || f.folder.is_some()),
+            folder: f.folder.clone(),
+            folders: folders.clone(),
             text: None,
         };
         // a search shows each message it finds
@@ -185,7 +188,8 @@ fn listed(d: &Device, f: &MailFilter) -> Result<(MailList, bool), String> {
             }).collect(),
             unread: lists::unread(c, &all),
             addresses: Vec::new(),
-            labels: lists::labels(c, &all),
+            labels: lists::labels(c, &all).into_iter().filter(|l| !folders.contains(l)).collect(),
+            folders: crate::folders::shown(&folders, &all),
             next: page.next,
         };
         Ok((list, behind))
@@ -677,7 +681,11 @@ impl MailExt for Device {
                 if let Err(e) = &taken {
                     eprintln!("mail protection pending: {e}");
                 }
-                let changed = *taken.as_ref().unwrap_or(&0) > 0 || before != self.addresses(&account);
+                let filed = crate::folders::settle(self).unwrap_or_else(|e| {
+                    eprintln!("mail: the folders are looked at later: {e}");
+                    false
+                });
+                let changed = filed || *taken.as_ref().unwrap_or(&0) > 0 || before != self.addresses(&account);
                 json!({ "changed": changed })
             }
             Mail::Open { id, quietly } => {
@@ -745,6 +753,9 @@ impl MailExt for Device {
                 if label.is_empty() || label.len() > 40 || label.chars().any(char::is_control) {
                     return Err("a label is 1 to 40 characters".into());
                 }
+                if *on {
+                    crate::folders::labelled(self, label)?;
+                }
                 arrived::settled(self, ids);
                 lists::change(self, |index| {
                     let mut any = false;
@@ -784,6 +795,13 @@ impl MailExt for Device {
                 json!({ "ok": true })
             }
             Mail::SendWaiting { but } => send::send_waiting(self, but)?,
+            Mail::Move { moves } => json!({ "was": crate::folders::put(self, moves)? }),
+            Mail::FolderMake { name, within } => json!({ "folder": crate::folders::make(self, name, within.as_deref())? }),
+            Mail::FolderRename { folder, name } => json!({ "folder": crate::folders::rename(self, folder, name)? }),
+            Mail::FolderRemove { folder } => {
+                let (folders, was) = crate::folders::remove(self, folder)?;
+                json!({ "folders": folders, "was": was })
+            }
             Mail::Outside => json!(crate::outside::standing(self, &account)?),
             Mail::Drafts => json!(crate::drafts::list(self)?),
             Mail::DraftOpen { id } => crate::drafts::open(self, id)?,

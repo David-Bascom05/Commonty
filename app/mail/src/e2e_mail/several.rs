@@ -74,7 +74,7 @@ fn a_mail_to_several_arrives_once_after_a_stop_between_two_copies() {
 }
 
 // a second device that knows the draft as it was before the first sent it
-fn second(w: &World, ann: &Device) -> Device {
+pub(super) fn second(w: &World, ann: &Device) -> Device {
     // into storage, as the app's uploader does
     ann.with_client_mut(|c| Ok(commonty_app_device::saves::folder(&ann.storage_dir()).give(c, true))).unwrap();
     w.sync(ann);
