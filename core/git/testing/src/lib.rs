@@ -152,7 +152,9 @@ pub struct TestAgent {
 impl TestAgent {
     /// An agent for the device whose storage is `storage`, signed in as
     /// `username`, answering at `address`; its copies of repositories in
-    /// `storage/agent-git`
+    /// `storage/agent-git`. The names key it checks issues' and pull
+    /// requests' numbers with, as the app has the fleet's, is the one in
+    /// `storage/names-key`, in hex, when a test wrote it
     pub fn start(storage: &Path, username: &str, address: &Path) -> Result<TestAgent, String> {
         Self::start_with(storage, username, address, None)
     }
@@ -190,6 +192,10 @@ impl TestAgent {
         // a folder with no account yet has no name to know it by
         if let Ok(c) = open(storage) {
             local = local.with_names(Arc::new(OneName(username.into(), c.owner())));
+        }
+        // a test's own fleet
+        if let Some(k) = std::fs::read_to_string(storage.join("names-key")).ok().and_then(|k| commonty_git::record::unhex32(k.trim())) {
+            local.names_key = Some(k);
         }
         let backend = Arc::new(FileBackend {
             others,

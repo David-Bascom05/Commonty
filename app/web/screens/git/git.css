@@ -200,6 +200,7 @@ c-badge.vis { height: 22px; padding: 0 9px; border-radius: 11px; }
 .clone-pop .wl { font-size: 13px; font-weight: 700; color: var(--ink-2); }
 .clone-pop .url { display: flex; align-items: center; gap: 8px; height: 38px; padding: 0 4px 0 12px; border: 1px solid var(--edge); border-radius: var(--r-sm); background: var(--bar); }
 .clone-pop .u { flex: 1; min-width: 0; font: 13px var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; user-select: all; }
+.clone-pop .row { display: flex; flex-wrap: wrap; gap: 8px; }
 .clone-pop .sq { width: 30px; height: 28px; border: 0; background: transparent; }
 .files-pop { right: 0; top: 42px; width: 380px; padding: 8px; }
 .fork-pop { right: 0; width: 320px; padding: 16px; gap: 12px; }
@@ -301,6 +302,7 @@ c-repohead .forked a { color: var(--link); }
 .git .rrow .head c-badge { height: 22px; padding: 0 9px; }
 .git .rrow .wf { color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .git .rrow .by { display: flex; gap: 12px; color: var(--ink-2); }
+.git .rrow .by .why { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .git .rrow .id { font: 500 13px var(--mono); color: var(--link); }
 .git .rrow .outs { display: flex; flex-wrap: wrap; gap: 8px; }
 .git .rrow .out { font: 13px var(--mono); color: var(--link); background: none; border: 1px solid var(--line-soft); border-radius: var(--r-sm); padding: 2px 8px; cursor: pointer; text-decoration: none; }
@@ -536,9 +538,7 @@ c-repohead .forked a { color: var(--link); }
 
 /* Keys, and a repository's deploy keys (keys.js) */
 .git .keys, .git .keys-body, .git .key-form, .git .keys-top { display: flex; flex-direction: column; gap: 14px; }
-.git .keys { padding-top: 28px; }
 .git .keys-top { gap: 4px; }
-.git .keys-top h1 { font-size: var(--t-xl); font-weight: 700; letter-spacing: -0.01em; }
 .git .keys p.note { margin: 0; }
 .git .deploy-keys p.note { margin: 0; }
 .git .key-line, .git .key-repos { display: flex; flex-direction: column; gap: 6px; font-size: var(--t-sm); font-weight: 600; }
