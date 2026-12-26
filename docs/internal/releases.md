@@ -91,6 +91,12 @@ other. It says "reduced redundancy: every instance in one home" the whole
 time. Go forward again as soon as it can be done. A state with a game server
 does not open in 0.46.
 
+**Every controller deploy ends with its pin**: `controller.url` in `flake.nix`,
+and its entry in `flake.lock`, name the commit that is live now, in a pull
+request of their own with `control-way-back` green, before anything else is
+released. Until it is in main, that check proves the way back to the wrong
+controller.
+
 ### The app on David's laptop
 
 `app/nightly/setup.sh` installs `~/.local/bin/commonty-nightly` and the user
