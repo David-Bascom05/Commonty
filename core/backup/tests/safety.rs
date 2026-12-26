@@ -1,6 +1,8 @@
 //! What a computer's backup must never do: miss blocks and say nothing, come
 //! back with other bytes, or let a disk go that it does not hold. From the
 //! second reading of the engine; each failed on it.
+// a disk here is a `Vec`, which can be read as one; a slice cannot
+#![allow(clippy::ptr_arg)]
 use commonty_backup::check::Expect;
 use commonty_backup::image::{read_back, restore_volume, write_streams, VolumeImage};
 use commonty_backup::parttable::read_table;
