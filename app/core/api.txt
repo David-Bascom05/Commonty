@@ -230,6 +230,7 @@ crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Joinin
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct MailEntry
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct MailEntry :: pub attachments: u32
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct MailEntry :: pub can_reply: bool
+crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct MailEntry :: pub conversation: Vec<String>
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct MailEntry :: pub date: String
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct MailEntry :: pub from: String
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct MailEntry :: pub from_address: String
@@ -255,6 +256,7 @@ crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct MailLi
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct MailMessage
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct MailMessage :: pub attachments: Vec<crate::message::Part>
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct MailMessage :: pub blocked: usize
+crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct MailMessage :: pub conversation: Vec<MailTurn>
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct MailMessage :: pub entry: MailEntry
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct MailMessage :: pub html: Option<String>
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct MailMessage :: pub links: Vec<String>
@@ -262,6 +264,9 @@ crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct MailMe
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct MailMessage :: pub note: Option<String>
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct MailMessage :: pub parts: Vec<crate::message::TextPart>
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct MailMessage :: pub text: String
+crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct MailTurn
+crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct MailTurn :: pub entry: MailEntry
+crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct MailTurn :: pub start: String
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Member
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Member :: pub admin: bool
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Member :: pub export_deadline: Option<u64>

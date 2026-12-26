@@ -100,6 +100,11 @@ appears. Replies to outside addresses are not built yet; the message says so.
   ever loaded, so no tracking pixels: images are shown only when they are
   part of the message. Links show their real target and open in the system
   browser only from the app, after a click.
+- A conversation is mail to and from one member under one subject. It is
+  worked out from the list at each look and kept nowhere; a subject without
+  its "Re:" begins another, and a search shows each message it finds. Its row
+  is its newest message with their number; the others stand around the open
+  one, unread ones open. Archive, Spam and Mark read take all of it.
 - A search looks through the inbox, the archive and the sent mail at once, and
   through spam from there.
 - The list works from the keyboard; `?` shows the keys. Several messages are

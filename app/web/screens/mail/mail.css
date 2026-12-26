@@ -44,6 +44,7 @@
 .msg.on { background: var(--picked); }
 .msg .top { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; }
 .msg .who { font-size: 15px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.msg .many { flex: none; margin-right: auto; margin-left: -4px; font-size: var(--t-sm); color: var(--ink-2); font-variant-numeric: tabular-nums; }
 .msg .time { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--ink-2); font-variant-numeric: tabular-nums; flex-shrink: 0; }
 .msg .time .icon { width: 14px; height: 14px; }
 .msg .subj { font-size: 14px; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -66,13 +67,24 @@
 .reader-in { flex: 1; min-height: 0; overflow-y: auto; padding: 28px 40px; display: flex; flex-direction: column; gap: 18px; }
 .reader-in > * { flex-shrink: 0; }
 .reader h2 { font-size: 24px; font-weight: 700; letter-spacing: -0.01em; overflow-wrap: anywhere; }
-.sender { display: flex; align-items: center; gap: 12px; }
+.sender { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
 .sender .avatar { width: 40px; height: 40px; background: var(--navy-2); font-size: 15px; }
-.sender .names { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.sender .names { flex: 1 1 140px; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .sender .line { display: flex; align-items: center; gap: 10px; font-size: 15px; flex-wrap: wrap; }
 .sender .line b { min-width: 0; overflow-wrap: anywhere; }
 .sender .route { font-family: var(--mono); font-size: 13px; color: var(--ink-2); overflow-wrap: anywhere; }
-.sender .time { font-size: 14px; color: var(--ink-2); font-variant-numeric: tabular-nums; flex-shrink: 0; }
+.sender .time { font-size: 14px; color: var(--ink-2); font-variant-numeric: tabular-nums; flex-shrink: 0; margin-left: auto; }
+/* the other messages of a conversation */
+.turn { border: 1px solid var(--line); border-radius: var(--r); }
+.turn-head { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; padding: 6px 14px 6px 8px; border: 0; background: none; font: 400 var(--t-sm) var(--sans); color: var(--ink-2); text-align: left; cursor: pointer; }
+.turn-head:hover { background: var(--panel); }
+.turn-head .avatar { width: 28px; height: 28px; background: var(--navy-2); font-size: var(--t-xs); }
+.turn-head b { font-weight: 600; color: var(--ink); white-space: nowrap; }
+.turn-head .start { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.turn-head .time { flex: none; font-variant-numeric: tabular-nums; }
+.turn-head[aria-expanded="true"] .start { visibility: hidden; }
+.turn.unread b, .turn.unread .start { font-weight: 700; color: var(--ink); }
+.turn-body { display: flex; flex-direction: column; gap: 14px; padding: 6px 16px 16px 46px; }
 .tags { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .files { display: flex; flex-wrap: wrap; gap: 10px; }
 .file-chip { display: flex; align-items: center; gap: 12px; padding: 8px 8px 8px 14px; border: 1px solid var(--line); border-radius: var(--r); font-size: 14px; max-width: 100%; }
@@ -183,6 +195,7 @@
   .reader-in { padding: 20px 18px; gap: 16px; }
   .reader h2 { font-size: 22px; }
   .sender { align-items: flex-start; }
+  .turn-body { padding-left: 14px; }
   .sender .avatar { width: 38px; height: 38px; }
   .sender .time { max-width: 82px; text-align: right; }
   .phone-acts { display: flex; gap: 10px; margin-top: auto; padding-top: 8px; }

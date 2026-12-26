@@ -22,7 +22,7 @@ use commonty_app_device::device::Device;
 use commonty_app_device::trust;
 use commonty_accounts_core::log::Key;
 use commonty_accounts_core::signin::{self as rules, DEVICE};
-use commonty_app_core::commands::{Alias, DraftFile, DraftRef, Mail, MailEntry, MailFilter, MailList, MailMessage};
+use commonty_app_core::commands::{Alias, DraftFile, DraftRef, Mail, MailEntry, MailFilter, MailList, MailMessage, MailTurn};
 use commonty_app_core::message::{self, Attached};
 use commonty_app_core::spam;
 use crate::lists::{self, filter_of, BEHIND};
@@ -168,10 +168,15 @@ fn listed(d: &Device, f: &MailFilter) -> Result<(MailList, bool), String> {
             everywhere: f.text.as_deref().is_some_and(|t| !t.is_empty()) && !(f.sent || f.spam || f.archived),
             text: None,
         };
-        let page = lists::page(c, &index.0, &filter, f.text.as_deref(), f.after.as_deref(), f.limit);
+        // a search shows each message it finds
+        let threads = (!f.spam && f.text.as_deref().is_none_or(str::is_empty)).then(|| lists::Threads::new(&index.0));
+        let page = lists::page(c, &index.0, threads.as_ref(), &filter, f.text.as_deref(), f.after.as_deref(), f.limit);
         let list = MailList {
             protection_warning: None,
-            entries: page.entries.into_iter().map(view).collect(),
+            entries: page.entries.into_iter().map(|e| {
+                let whole = threads.as_ref().map(|t| t.with(e)).unwrap_or_default();
+                MailEntry { read: e.read && whole.iter().all(|m| m.read), conversation: ids_of(whole), ..view(e) }
+            }).collect(),
             unread: lists::unread(c, &index.0),
             addresses: Vec::new(),
             labels: lists::labels(c, &index.0),
@@ -188,6 +193,20 @@ fn entry_in(d: &Device, index: &Index, id: &str) -> Result<Entry, String> {
         return Err("no such message".into());
     }
     Ok(e.clone())
+}
+
+fn ids_of(whole: &[&Entry]) -> Vec<String> {
+    whole.iter().map(|e| e.id.clone()).collect()
+}
+
+/// The most of a conversation shown around an open message
+const TURNS: usize = 50;
+
+// a message's first words, without those it quotes
+fn start_of(raw: &[u8]) -> String {
+    let text = message::text_of(raw);
+    let words = text.lines().filter(|l| !l.starts_with('>')).flat_map(str::split_whitespace);
+    words.take(30).collect::<Vec<_>>().join(" ").chars().take(160).collect()
 }
 
 fn view(e: &Entry) -> MailEntry {
@@ -225,6 +244,7 @@ fn view(e: &Entry) -> MailEntry {
         sent: e.sent,
         spoofed,
         attachments: e.attachments,
+        conversation: Vec::new(),
     }
 }
 
@@ -236,7 +256,7 @@ pub trait MailExt {
     fn addresses(&self, account: &Key) -> Vec<String>;
     fn aliases(&self, account: &Key, key: &Arc<dyn DeviceKey>) -> Result<Vec<Alias>, String>;
     fn take_in_mail(&self) -> Result<usize, String>;
-    fn mark(&self, ids: &[String], read: Option<bool>, spam: Option<bool>, archived: Option<bool>) -> Result<(), String>;
+    fn mark(&self, ids: &[String], read: Option<bool>, spam: Option<bool>, archived: Option<bool>) -> Result<Vec<String>, String>;
     fn mail(&self, op: &Mail) -> Result<Value, String>;
     fn send_plain(&self, to: &str, subject: &str, body: &str, confirm: Option<&str>) -> Result<Value, String>;
     fn alias_call(&self, key: Arc<dyn DeviceKey>, op: &str, fields: Value) -> Result<Value, String>;
@@ -484,8 +504,10 @@ impl MailExt for Device {
     }
 
     /// What the person marks of messages, as one change of the list. One of
-    /// several that is gone meanwhile, or is not for this mark, is passed over
-    fn mark(&self, ids: &[String], read: Option<bool>, spam: Option<bool>, archived: Option<bool>) -> Result<(), String> {
+    /// several that is gone meanwhile, or is not for this mark, is passed over.
+    /// Answers those it changed
+    fn mark(&self, ids: &[String], read: Option<bool>, spam: Option<bool>, archived: Option<bool>) -> Result<Vec<String>, String> {
+        let mut changed = Vec::new();
         // the messages' words for the filter, read before the mark
         let mut raws = std::collections::HashMap::new();
         if spam.is_some() {
@@ -495,16 +517,17 @@ impl MailExt for Device {
                 raws.insert(e.id.clone(), raw_of(self, e).unwrap_or_default());
             }
         }
-        let one = |index: &mut Index, id: &String| {
+        let one = |index: &mut Index, id: &String, changed: &mut Vec<String>| {
             let e = index.get_mut(id).ok_or("no such message")?;
-            // the filter would learn the member's own words as spam
-            if e.sent && spam == Some(true) {
+            let before = e.clone();
+            // the filter would learn from the member's own words
+            if e.sent && spam.is_some() && (spam == Some(true) || e.spam != Some(true)) {
                 return Err("a message you sent is no spam".to_string());
             }
             if let Some(r) = read {
                 e.read = r;
             }
-            if let Some(a) = archived {
+            if let Some(a) = archived.filter(|_| !e.sent) {
                 e.labels.retain(|l| l != ARCHIVED);
                 if a {
                     e.labels.push(ARCHIVED.into());
@@ -517,16 +540,23 @@ impl MailExt for Device {
                 e.spam = Some(s);
                 e.labels.retain(|l| l != "filtered");
             }
+            if *e != before {
+                changed.push(id.clone());
+            }
             Ok((was, guessed, spam_text(e, raws.get(id).map_or(&[][..], Vec::as_slice))))
         };
-        let all = |index: &mut Index| {
-            let (done, not): (Vec<_>, Vec<_>) = ids.iter().map(|id| one(index, id)).partition(Result::is_ok);
+        let mut all = |index: &mut Index| {
+            changed.clear();
+            let (done, not): (Vec<_>, Vec<_>) = ids.iter().map(|id| one(index, id, &mut changed)).partition(Result::is_ok);
             match not.into_iter().find_map(Result::err) {
                 Some(why) if done.is_empty() => Err(why),
                 _ => Ok(done.into_iter().flatten().collect::<Vec<_>>()),
             }
         };
-        let Some(s) = spam else { return lists::change(self, all).map(drop) };
+        let Some(s) = spam else {
+            lists::change(self, all)?;
+            return Ok(changed);
+        };
         // a mark the member made before is moved, not counted twice
         let learn = |f: &mut spam::Filter, marked: &[(Option<bool>, Option<bool>, String)]| {
             for (was, guessed, text) in marked {
@@ -539,13 +569,13 @@ impl MailExt for Device {
         };
         // as one, so that a mark that failed and is given again counts once
         if lists::change_and_train(self, |index, f| all(index).map(|marked| learn(f, &marked)))? {
-            return Ok(());
+            return Ok(changed);
         }
         let marked = lists::change(self, all)?;
         if let Err(e) = lists::train(self, |f| learn(f, &marked)) {
             eprintln!("mail: the spam filter is left as it is: {e}");
         }
-        Ok(())
+        Ok(changed)
     }
 
     fn mail(&self, op: &Mail) -> Result<Value, String> {
@@ -602,11 +632,20 @@ impl MailExt for Device {
                     }
                 }
                 e.read |= !quietly;
-                let entry = view(&e);
+                let threads = lists::Threads::new(&index.0);
+                let whole = threads.with(&e);
+                let entry = MailEntry { conversation: ids_of(whole), ..view(&e) };
+                let others: Vec<&Entry> = whole.iter().copied().filter(|m| m.id != e.id).collect();
+                let conversation = others[others.len().saturating_sub(TURNS)..].iter().map(|m| MailTurn {
+                    entry: view(m),
+                    // (one not readable here says who and when)
+                    start: raw_of(self, m).map(|raw| start_of(&raw)).unwrap_or_default(),
+                }).collect();
                 let shown = message::show(&raw);
                 let m = MailMessage {
                     no_reply: (!entry.can_reply).then(|| NO_REPLY.to_string()),
                     entry,
+                    conversation,
                     text: shown.text,
                     html: shown.html,
                     links: shown.links,
@@ -622,8 +661,8 @@ impl MailExt for Device {
                 json!({ "ok": true })
             }
             Mail::MarkAll { ids, read, spam, archived } => {
-                self.mark(ids, *read, *spam, *archived)?;
-                json!({ "ok": true })
+                let changed = self.mark(ids, *read, *spam, *archived)?;
+                json!({ "ok": true, "ids": changed })
             }
             Mail::Label { id, label, on } => {
                 let label = label.trim();

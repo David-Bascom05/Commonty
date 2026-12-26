@@ -15,7 +15,7 @@ use commonty_storage::kept;
 use commonty_storage::keys::seal_to;
 use serde::{Deserialize, Serialize};
 use commonty_storage::merged::{self, Mergeable, Merged};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -344,6 +344,56 @@ pub(crate) fn gone(c: &Client, e: &Entry) -> bool {
     c.heads_of(&file).is_empty() && c.versions_of(&file).iter().any(|v| v.deleted)
 }
 
+/// The conversations of the list: mail to and from one member under one
+/// subject. Worked out from the list at each look and kept nowhere. A subject
+/// without its "Re:" begins another, so two that are only named alike stay
+/// apart; mail from outside, which nobody answers here, and spam are in none
+pub(crate) struct Threads<'a> {
+    of: HashMap<&'a str, usize>,
+    all: Vec<Vec<&'a Entry>>,
+}
+
+impl<'a> Threads<'a> {
+    pub(crate) fn new(index: &'a Index) -> Self {
+        let mut mail: Vec<&Entry> = index.entries.iter().filter(|e| e.member && (e.sent || e.spam != Some(true))).collect();
+        mail.sort_by_cached_key(|e| (e.received, answered(&e.subject).0, &e.id));
+        let (mut of, mut all, mut now) = (HashMap::new(), Vec::<Vec<&Entry>>::new(), HashMap::new());
+        for e in mail {
+            let (answer, subject) = answered(&e.subject);
+            if subject.is_empty() {
+                continue;
+            }
+            let with = if e.sent { &e.to } else { &e.from };
+            let at = now.entry((with.as_str(), subject)).or_insert(usize::MAX);
+            // the two sides' clocks differ: an answer can seem a little older
+            // than what it answers
+            let early = |t: &Vec<&Entry>| t.iter().all(|m| answered(&m.subject).0 && e.received - m.received < 600);
+            if *at == usize::MAX || (!answer && !early(&all[*at])) {
+                *at = all.len();
+                all.push(Vec::new());
+            }
+            all[*at].push(e);
+            of.insert(e.id.as_str(), *at);
+        }
+        Threads { of, all }
+    }
+
+    /// The whole conversation of a message, oldest first; none of one alone
+    pub(crate) fn with(&self, e: &Entry) -> &[&'a Entry] {
+        self.of.get(e.id.as_str()).map(|at| self.all[*at].as_slice()).filter(|t| t.len() > 1).unwrap_or_default()
+    }
+}
+
+// whether a subject is of an answer, and it without its "Re:"s
+fn answered(subject: &str) -> (bool, String) {
+    let mut s = subject.trim();
+    let whole = s.len();
+    while let Some(rest) = ["re:", "fw:", "fwd:"].iter().find_map(|p| s.get(..p.len()).filter(|h| h.eq_ignore_ascii_case(p)).map(|_| s[p.len()..].trim_start())) {
+        s = rest;
+    }
+    (s.len() < whole, s.to_lowercase())
+}
+
 /// The most message texts one page of a search reads
 pub(crate) const BODIES: usize = 300;
 
@@ -368,14 +418,20 @@ fn placed(at: &str) -> Option<(u64, &str)> {
 
 /// The entries `filter` shows. With a `limit`, at most that many, from
 /// `after` on, and a search gives up reading texts at `BODIES`: what a screen
-/// asks for costs the same however large the mailbox is. Without one, all
-pub(crate) fn page<'a>(c: &Client, index: &'a Index, filter: &Filter, text: Option<&str>, after: Option<&str>, limit: Option<usize>) -> Page<'a> {
+/// asks for costs the same however large the mailbox is. Without one, all.
+/// With `threads`, a conversation is its newest message here and no other
+pub(crate) fn page<'a>(c: &Client, index: &'a Index, threads: Option<&Threads>, filter: &Filter, text: Option<&str>, after: Option<&str>, limit: Option<usize>) -> Page<'a> {
     let text = text.map(str::to_lowercase).filter(|t| !t.is_empty());
     let limit = limit.map(|l| l.max(1));
     let mut out = Page { entries: Vec::new(), next: None, bodies: 0 };
     let mut last: Option<&Entry> = None;
     let after = after.and_then(placed);
-    let rest = index.list(filter).into_iter().filter(|e| after.is_none_or(|a| (e.received, e.id.as_str()) < a));
+    // looked at from the newest on every page: what a page before showed the
+    // newest of is not shown again
+    let mut said = HashSet::new();
+    let rest = index.list(filter).into_iter()
+        .filter(|e| threads.and_then(|t| t.of.get(e.id.as_str())).is_none_or(|t| !gone(c, e) && said.insert(*t)))
+        .filter(|e| after.is_none_or(|a| (e.received, e.id.as_str()) < a));
     for e in rest {
         if limit.is_some_and(|l| out.entries.len() >= l) {
             out.next = last.map(place);
