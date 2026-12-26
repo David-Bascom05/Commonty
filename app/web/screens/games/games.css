@@ -54,6 +54,17 @@
 .state-word.broken { color: var(--danger); }
 .state-word.off { color: var(--ink-5); }
 
+/* Friends' servers, there before any is shown: the way to add a friend */
+.games-page .fhead { display: flex; align-items: center; justify-content: space-between; gap: var(--s3); margin-bottom: var(--s3); }
+.games-page .fhead h2 { margin: 0; }
+.games-page .friends-servers .none { margin: 0; padding: 18px 20px; background: var(--paper); border-radius: var(--r-lg); box-shadow: var(--shadow-card); color: var(--ink-3); font-size: var(--t); }
+
+/* a friend's: not opened, only joined */
+.games-page div.server { cursor: default; }
+.games-page div.server:hover { box-shadow: var(--shadow-card); }
+.games-page div.server c-button, .games-page div.server .state-word { margin-top: auto; align-self: flex-start; }
+.games-page .show-friends { margin: 8px 0; max-width: 640px; }
+
 /* a game opened over the library: the ribbon, and behind it the library as
    it was scrolled, blurred and dimmed, below the header, which stays sharp.
    WebKitGTK draws backdrop-filter only with compositing on, and draws
@@ -140,9 +151,8 @@
 .games-page .unheard { display: flex; gap: 12px; align-items: center; justify-content: space-between; margin: 0 0 12px; }
 .games-page .unheard[hidden] { display: none; }
 .games-page .unheard p { margin: 0; max-width: none; flex: 1; }
-.games-page .addmember { display: flex; gap: 8px; align-items: center; margin: 8px 0; max-width: 360px; }
-.games-page .addmember c-field { flex: 1; min-width: 0; }
-.games-page .row.known { margin-top: 0; }
+.games-page .addmember { display: flex; flex-direction: column; gap: 10px; align-items: flex-start; margin: 8px 0; max-width: 420px; }
+.games-page .addmember .people-picker { width: 100%; }
 /* a terminal (shared/terminal), for reading: the command line is below it */
 .games-page .term { background: #101214; color: #d4d4d4; border: 1px solid #2c2f33; border-radius: var(--r-sm); overflow: hidden; font: var(--t-sm)/1.5 var(--mono); } /* a terminal is black: kit.css has no such colour */
 .games-page .term .screen { height: clamp(200px, 45vh, 420px); }
