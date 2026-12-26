@@ -230,14 +230,8 @@ impl GuestsExt for Device {
         let mut s = self.guest_server_of(account, thing)?;
         let node = s["address"].as_str().unwrap_or_default().trim_end_matches(".internal").to_string();
         let status = self.game_ask(thing, &node, json!({ "do": "status" }));
-        let (label, tone) = match &status {
-            Some(v) if v["asleep"] == true => ("Asleep", "idle"),
-            Some(v) if v["status"] == "running" => ("Running", "ok"),
-            Some(v) if v["status"] == "starting" => ("Starting", "busy"),
-            Some(_) => ("Stopped", "idle"),
-            None => ("Not reached", "idle"),
-        };
-        s["state"] = json!({ "label": label, "tone": tone });
+        s["state"] = crate::games::guests_state(status.as_ref());
+        s["up"] = json!(status.as_ref().is_some_and(|v| v["vm"] == true));
         if status.is_some() {
             let on = self.game_ask(thing, &node, json!({ "do": "players" })).unwrap_or_default();
             s["online"] = on["players"].clone();
