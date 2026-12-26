@@ -104,10 +104,13 @@ pub struct Stand;
 static SILENT: AtomicBool = AtomicBool::new(false);
 // or only after a while (`gamesSlow`)
 static SLOW: AtomicBool = AtomicBool::new(false);
+// the controller refuses as those up to 0.48 do (`gamesOld`)
+static OLD: AtomicBool = AtomicBool::new(false);
 
 pub fn set(value: &Value) {
     if let Some(on) = value["gamesSilent"].as_bool() { SILENT.store(on, Ordering::SeqCst); }
     if let Some(on) = value["gamesSlow"].as_bool() { SLOW.store(on, Ordering::SeqCst); }
+    if let Some(on) = value["gamesOld"].as_bool() { OLD.store(on, Ordering::SeqCst); }
 }
 
 fn shown(s: &Server) -> Value {
@@ -129,7 +132,11 @@ impl Source for Stand {
     fn controller(&self, op: &str, p: &Value) -> Result<Value, String> {
         let mut w = world();
         match op {
-            "games" => Ok(json!({ "games": w.games, "chippedIn": w.chips, "elsewhere": { "running": 1, "most": 1, "free": { "cpuMillis": 2000, "memory": 4096u64 << 20 } } })),
+            "games" => Ok(json!({ "games": w.games, "chippedIn": w.chips,
+                // three boxes of one's own that offer a quarter of themselves
+                "room": { "any": { "cpuMillis": 4000, "memory": 8_321_499_136u64, "box": "home1" }, "mine": { "cpuMillis": 2250, "memory": 5_153_751_040u64, "box": "home1" } },
+                "elsewhere": { "running": 1, "most": 1, "free": { "cpuMillis": 2000, "memory": 4096u64 << 20 } } })),
+            "game-create" if p["game"] == "satisfactory" && OLD.load(Ordering::SeqCst) => Err("refused no-box: no box that may run it has room for it now".into()),
             "game-create" if p["game"] == "satisfactory" => Err("refused no-box: this server needs 12 GB of memory and 4 cores; the most free on one of your boxes is 3 GB and 2 cores. Nothing else runs there: it gives no more than that.".into()),
             "game-create" => {
                 let id = p["id"].as_str().unwrap_or_default();

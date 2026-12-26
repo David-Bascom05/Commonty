@@ -283,10 +283,71 @@ pub fn new_name(g: &Game, taken: &BTreeSet<String>) -> String {
 }
 
 /// The controller's refusal of a new server as a person reads it: without
-/// the code before it, and with the game's name where it says "this server"
-fn refused(e: String, game: &str) -> String {
+/// the code before it, and with the game's name where it says "this server".
+/// Controllers up to 0.48 answer with one box's reason and no numbers: those
+/// are said from `list`, their word on what the member may use
+fn refused(e: String, g: &Game, mine: bool, list: &Value) -> String {
     let words = e.split_once("no-box: ").or_else(|| e.split_once("not-made: ")).map_or(e.as_str(), |(_, w)| w);
-    words.strip_prefix("this server").map_or_else(|| words.to_string(), |rest| format!("{game}{rest}"))
+    if let Some(rest) = words.strip_prefix("this server") {
+        return format!("{}{rest}", g.name);
+    }
+    let one = words.ends_with(ONE_ELSEWHERE);
+    if one || UP_TO_048.contains(&words) { most_offered(g, mine, list, one, words == PAST_ALLOWANCE) } else { words.to_string() }
+}
+
+// what controllers up to 0.48 answer
+const PAST_ALLOWANCE: &str = "past your allowance on other people's boxes, with what was chipped in";
+const ONE_ELSEWHERE: &str = " at a time on other people's boxes: stop one, or run this on your own";
+const UP_TO_048: [&str; 5] = [
+    PAST_ALLOWANCE,
+    "no box that may run it has room for it now",
+    "no box that may run it has the games image ready",
+    "none of your boxes hosts game servers",
+    "your boxes keep their fleet share: no room for more on My hardware only",
+];
+
+/// What a server of `g` needs and the most one box offers the member now.
+/// Nothing a box runs is known here, nor how large it is: a box may offer
+/// less than it has with nothing on it (up to 0.47, a quarter). So nothing is
+/// advised but what `list` shows would help
+fn most_offered(g: &Game, mine: bool, list: &Value, one: bool, past: bool) -> String {
+    let said = |cpu: u64, memory: u64| {
+        let cores = cpu as f64 / 1000.0;
+        format!("{} GB of memory and {cores} core{}", ((memory >> 20) * 10 / 1024) as f64 / 10.0, if cores == 1.0 { "" } else { "s" })
+    };
+    let (cpu, memory) = (u64::from(g.cores.max(1)) * 1000, u64::from(g.memory_mib.max(512)) << 20);
+    let res = |r: &Value| Some((r["cpuMillis"].as_u64()?, r["memory"].as_u64()?));
+    let fits = |r: &Value| res(r).is_some_and(|(c, m)| c >= cpu && m >= memory);
+    let on = |r: &Value| r["box"].as_str().filter(|b| !b.is_empty()).map(|b| format!(" ({b})")).unwrap_or_default();
+    let (any, own, elsewhere) = (&list["room"]["any"], &list["room"]["mine"], &list["elsewhere"]);
+    let full = elsewhere["running"].as_u64().zip(elsewhere["most"].as_u64()).is_some_and(|(n, most)| n >= most);
+    let mut out = format!("{} needs {}.", g.name, said(cpu, memory));
+    let mut add = |s: String| out.extend([" ", &s]);
+    if mine {
+        match res(own) {
+            Some((c, m)) if !fits(own) => add(format!("The most one of your boxes offers My hardware only now is {}{}.", said(c, m), on(own))),
+            _ => add("None of your boxes offers My hardware only that now.".into()),
+        }
+        if fits(any) && !full {
+            add(format!("Any box has room for it{}.", on(any)));
+        }
+        return out;
+    }
+    match res(any) {
+        Some((c, m)) if !fits(any) => add(format!("The most one box offers you now is {}{}.", said(c, m), on(any))),
+        _ if !fits(any) => add("No box offers you that now.".into()),
+        _ => {}
+    }
+    if one || (full && fits(any)) {
+        let most = elsewhere["most"].as_u64().unwrap_or(1);
+        add(format!("On other people's boxes you may run {most} game server{} at a time, and that many run there now.", if most == 1 { "" } else { "s" }));
+        if fits(any) {
+            add("Stop one to start this.".into());
+        }
+    } else if let Some((c, m)) = res(&elsewhere["free"]).filter(|_| past) {
+        add(format!("On other people's boxes you may use {} more now.", said(c, m)));
+    }
+    out
 }
 
 /// The settings the box keeps (commonty_games_core::spec::Settings), from
@@ -1125,7 +1186,11 @@ impl Games {
                     tries += 1;
                     taken.insert(name);
                 }
-                r => break r.map_err(|e| refused(e, &g.name))?,
+                Ok(c) => break c,
+                Err(e) => {
+                    let list = src.controller("games", &Value::Null).unwrap_or_default();
+                    return Err(refused(e, g, a["placement"] == "mine", &list));
+                }
             }
         };
         let form = Form { since: src.now(), number: next_number(src.now(), &Value::Null), settings };
@@ -1859,9 +1924,49 @@ mod tests {
     // one is, and nothing half written is left beside it
     #[test]
     fn a_refused_server_names_the_game() {
-        assert_eq!(refused("refused no-box: this server needs 12 GB".into(), "Satisfactory"), "Satisfactory needs 12 GB");
-        assert_eq!(refused("refused not-made: a server by that name".into(), "Terraria"), "a server by that name");
-        assert_eq!(refused("could not reach the controller".into(), "Terraria"), "could not reach the controller");
+        let no = |e: &str, id: &str| refused(e.into(), catalogue().game(id).unwrap(), false, &Value::Null);
+        assert_eq!(no("refused no-box: this server needs 12 GB", "satisfactory"), "Satisfactory needs 12 GB");
+        assert_eq!(no("refused not-made: a server by that name", "terraria"), "a server by that name");
+        assert_eq!(no("could not reach the controller", "terraria"), "could not reach the controller");
+    }
+
+    // three boxes of one's own that offer a quarter of themselves, nothing on
+    // any: the words and the room are the 0.48 controller's own answer to them
+    // (32 GB and 16 cores, 16 and 8, 12 and 4)
+    #[test]
+    fn boxes_that_offer_less_than_they_have_are_said_as_they_are() {
+        let g = catalogue().game("satisfactory").unwrap();
+        let list = json!({
+            "room": { "any": { "cpuMillis": 4000, "memory": 8_321_499_136u64, "box": "home1" }, "mine": { "cpuMillis": 2250, "memory": 5_153_751_040u64, "box": "home1" } },
+            "elsewhere": { "running": 0, "most": 1, "free": { "cpuMillis": 2000, "memory": 4u64 << 30 } },
+        });
+        let full = "refused no-box: no box that may run it has room for it now";
+        assert_eq!(refused(full.into(), g, false, &list), "Satisfactory needs 12 GB of memory and 4 cores. The most one box offers you now is 7.7 GB of memory and 4 cores (home1).");
+        assert_eq!(refused(full.into(), g, true, &list), "Satisfactory needs 12 GB of memory and 4 cores. The most one of your boxes offers My hardware only now is 4.7 GB of memory and 2.25 cores (home1).");
+    }
+
+    // whatever a controller up to 0.48 answers and lists: no advice that may
+    // not help, and nothing of My hardware only to one who chose Any box
+    #[test]
+    fn a_refusal_advises_only_what_the_list_shows_would_help() {
+        let g = catalogue().game("satisfactory").unwrap();
+        let room = |gib: u64| if gib == 0 { Value::Null } else { json!({ "cpuMillis": 4000, "memory": gib << 30, "box": "attic" }) };
+        let one = format!("1 game server{ONE_ELSEWHERE}");
+        for words in UP_TO_048.into_iter().chain([one.as_str()]) {
+            for (any, own, running) in [0, 8, 16].into_iter().flat_map(|a| [0, 8].into_iter().flat_map(move |o| [0, 1].map(|n| (a, o, n)))) {
+                let list = json!({ "room": { "any": room(any), "mine": room(own) }, "elsewhere": { "running": running, "most": 1, "free": { "cpuMillis": 2000, "memory": 4u64 << 30 } } });
+                for mine in [false, true] {
+                    let s = refused(format!("refused no-box: {words}"), g, mine, &list);
+                    assert!(s.starts_with("Satisfactory needs 12 GB of memory and 4 cores."), "{s}");
+                    assert!(!s.to_lowercase().contains("make room") && !s.contains("add a box") && !s.contains("chipped") && !s.contains("fleet share"), "{s}");
+                    assert!(mine || !s.contains("My hardware only"), "{s}");
+                    assert_eq!(s.contains("Stop one"), !mine && any == 16 && (running == 1 || words == one), "{s}");
+                    assert_eq!(s.contains("Any box has room"), mine && any == 16 && running == 0, "{s}");
+                }
+            }
+            // a list that could not be read claims no number
+            assert!(!refused(format!("refused no-box: {words}"), g, false, &Value::Null).contains("The most"));
+        }
     }
 
     #[test]
