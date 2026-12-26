@@ -55,15 +55,16 @@ for helper in commonty-cli git-remote-commonty git-lfs-commonty; do
 done
 
 run_case() {
-  local mode=$1 limit=$2 size=$3
-  local case_dir="$ui_root/$mode"
+  # `name`: the logs' and the fixture's, when one mode runs more than once
+  local mode=$1 limit=$2 size=$3 name=${4:-$1}
+  local case_dir="$ui_root/$name"
   mkdir -p "$case_dir"/{data,config,cache,state,run,tmp,etc/gtk-3.0}
   printf '[Settings]\ngtk-decoration-layout=appmenu:close\n' > "$case_dir/etc/gtk-3.0/settings.ini"
   chmod 700 "$case_dir/run"
   # D-Bus activates services with its own environment, not the app's later
   # headless environment. Native keyring/portal daemons need separate homes:
   # their writes must neither touch nor disguise writes to the app sentinels.
-  local service_dir="$ui_root/services-$mode"
+  local service_dir="$ui_root/services-$name"
   mkdir -p "$service_dir"/{data,config,cache,state,run,tmp,etc}
   chmod 700 "$service_dir/run"
   local -a services=(env -u WAYLAND_DISPLAY -u WAYLAND_SOCKET "HOME=$service_dir"
@@ -91,35 +92,39 @@ run_case() {
     # ms here (36 to 49 and 83 to 90 ms with it), so it stays until the
     # walk has a GPU or the compositor's software path is faster
     WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1
-    WEBKIT_DISABLE_DMABUF_RENDERER=1 LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe)
+    LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe)
+  # the film player's window is composited, as people's are: its steps seek
+  # in a playing film, and have no budget the software path misses
+  [[ $name == walk-player ]] || isolated+=(WEBKIT_DISABLE_DMABUF_RENDERER=1)
   if [[ $mode != smoke ]]; then
-    if env -u DISPLAY "${isolated[@]}" "$app_binary" "--$mode" > "$ui_logs/$mode-refused.log" 2>&1; then
+    if env -u DISPLAY "${isolated[@]}" "$app_binary" "--$mode" > "$ui_logs/$name-refused.log" 2>&1; then
       echo "--$mode ran without Xvfb" >&2; return 1
     fi
-    grep -q 'refused' "$ui_logs/$mode-refused.log"
+    grep -q 'refused' "$ui_logs/$name-refused.log"
   fi
   local status=0
   # a window that stops answering: whether its web process lives, and every
   # thread's stack of it and of the app, once, into the logs (the cause of a
-  # hang, not just its time). The web process first and whole: the job's
+  # hang, not just its time). The web process first and whole, its main thread
+  # at the top: the job's
   # output shows only the log's first lines, and the app's own threads (500)
   # had cut the web process's off
   ( while sleep 5; do
-      grep -q 'the page stopped answering' "$ui_logs/$mode.log" 2>/dev/null || continue
+      grep -q 'the page stopped answering' "$ui_logs/$name.log" 2>/dev/null || continue
       command -v gdb > /dev/null || sudo -n apt-get install -y -q gdb > /dev/null 2>&1 || true
       {
         echo "== web process when the page stopped answering: $(web_processes_now)"
         for p in $(pgrep -x WebKitWebProces) $(pgrep -f "$app_binary --$mode"); do
           echo "== stacks of $p ($(cat /proc/$p/comm 2>/dev/null))"
-          sudo -n gdb -p "$p" -batch -ex 'thread apply all bt 12' 2>/dev/null | grep -E '^(Thread|#)' || sudo -n cat /proc/$p/task/*/stack 2>/dev/null
+          sudo -n gdb -p "$p" -batch -ex 'thread apply all -ascending bt 24' 2>/dev/null | grep -E '^(Thread|#)' || sudo -n cat /proc/$p/task/*/stack 2>/dev/null
         done
-      } > "$ui_logs/$mode-stacks.log" 2>&1
+      } > "$ui_logs/$name-stacks.log" 2>&1
       # a process that lives but does not answer: its core, read with the
       # symbols of its libraries (debuginfod), into the logs as text
       for p in $(pgrep -x WebKitWebProces); do
         exe=$(readlink "/proc/$p/exe" 2>/dev/null) || continue
         ( cd "$ui_root" && sudo -n gdb -p "$p" -batch -ex "gcore $ui_root/hung-core.$p" > /dev/null 2>&1 ) || continue
-        core_text "$exe" "$ui_root/hung-core.$p" > "$ui_logs/$mode-hung-core-$p.log" 2>&1 || true
+        core_text "$exe" "$ui_root/hung-core.$p" > "$ui_logs/$name-hung-core-$p.log" 2>&1 || true
         rm -f "$ui_root/hung-core.$p"
       done
       break
@@ -148,14 +153,14 @@ run_case() {
           # crashing thread the first one printed
           ( sleep 8; for c in "$core_dir"/core.*."$p".*; do
               [[ -e $c ]] || continue
-              core_text "${known[$p]:-/usr/lib/x86_64-linux-gnu/webkit2gtk-4.1/WebKitWebProcess}" "$c" > "$ui_logs/$mode-core-$p.log" 2>&1
+              core_text "${known[$p]:-/usr/lib/x86_64-linux-gnu/webkit2gtk-4.1/WebKitWebProcess}" "$c" > "$ui_logs/$name-core-$p.log" 2>&1
               rm -f "$c"
             done ) &
           unset "known[$p]"
         fi
       done
       (( (SECONDS - started) % 10 == 0 )) && echo "$((SECONDS - started)) s: web process $(web_processes_now)"
-    done > "$ui_logs/$mode-webprocess.log" 2>&1 ) &
+    done > "$ui_logs/$name-webprocess.log" 2>&1 ) &
   local webwatch=$!
   # the machine each second, beside the steps' own seconds: a step over its
   # budget is matched with the runner's CPU (idle, stolen), its disk (time
@@ -174,15 +179,15 @@ run_case() {
       echo "$((SECONDS - started)) s: idle $idle%, steal $steal%, io stalled ${iosome} ms (all ${iofull} ms), cpu stalled ${cpusome} ms, load $(cut -d' ' -f1 /proc/loadavg)"
       (( idle < 15 || steal > 5 || iosome > 200 )) && ps -eo pcpu=,stat=,comm= --sort=-pcpu | head -4 | sed 's/^/    /'
       u0=$u n0=$n s0=$s i0=$i w0=$w t0=$t io0=$io iof0=$iof cpu0=$cpu
-    done > "$ui_logs/$mode-load.log" 2>&1 ) &
+    done > "$ui_logs/$name-load.log" 2>&1 ) &
   local load=$!
   "${services[@]}" sh -c 'ulimit -c unlimited 2> /dev/null || ulimit -c "$(ulimit -Hc)"; exec "$@"' sh timeout "$limit" xvfb-run -a -s "-screen 0 ${size}x24 -dpi 96" \
-    dbus-run-session -- "${isolated[@]}" "$app_binary" "--$mode" > "$ui_logs/$mode.log" 2>&1 || status=$?
+    dbus-run-session -- "${isolated[@]}" "$app_binary" "--$mode" > "$ui_logs/$name.log" 2>&1 || status=$?
   kill "$watch" "$webwatch" "$load" 2>/dev/null || true
   # a web process that died: how, in the log (its signal in the core's name)
   local core
   sleep 10
-  for core in "$ui_logs/$mode"-core-*.log; do
+  for core in "$ui_logs/$name"-core-*.log; do
     [[ -s $core ]] || continue
     echo "--$mode: the web process died; its core, read ($(basename "$core"); the signal is in the core's own name: core.<thread>.<pid>.<signal>, in the kernel's line below):" >&2
     head -60 "$core" >&2
@@ -190,13 +195,13 @@ run_case() {
   for core in "$core_dir"/core.*; do
     [[ -e $core ]] || continue
     echo "--$mode: a core not yet read: $(basename "$core")" >&2
-    core_text "/usr/lib/x86_64-linux-gnu/webkit2gtk-4.1/WebKitWebProcess" "$core" > "$ui_logs/$mode-core.log" 2>&1 || true
-    head -60 "$ui_logs/$mode-core.log" >&2
+    core_text "/usr/lib/x86_64-linux-gnu/webkit2gtk-4.1/WebKitWebProcess" "$core" > "$ui_logs/$name-core.log" 2>&1 || true
+    head -60 "$ui_logs/$name-core.log" >&2
     rm -f "$core"
   done
-  [[ -s "$ui_logs/$mode-webprocess.log" ]] && grep -q 'GONE' "$ui_logs/$mode-webprocess.log" && { echo "--$mode: a web process went away:" >&2; grep -A6 GONE "$ui_logs/$mode-webprocess.log" >&2; }
+  [[ -s "$ui_logs/$name-webprocess.log" ]] && grep -q 'GONE' "$ui_logs/$name-webprocess.log" && { echo "--$mode: a web process went away:" >&2; grep -A6 GONE "$ui_logs/$name-webprocess.log" >&2; }
   # each step over its budget, with the machine in the seconds around it
-  awk -v load="$ui_logs/$mode-load.log" '
+  awk -v load="$ui_logs/$name-load.log" '
     BEGIN { while ((getline l < load) > 0) { split(l, f, " "); at[f[1]] = l } }
     /did not hold/ { held = $0; next }
     /^walk: [A-Za-z]+ \([0-9]+ s\)$/ {
@@ -204,22 +209,22 @@ run_case() {
       if (held != "") { print "--" $0 " " held; for (t = prev; t <= n; t++) if (t in at) print "    " at[t] }
       held = ""; prev = n
     }
-  ' "$ui_logs/$mode.log" >&2 || true
-  [[ -s "$ui_logs/$mode-stacks.log" ]] && { echo "--$mode stopped answering; stacks:" >&2; head -400 "$ui_logs/$mode-stacks.log" >&2; }
-  for core in "$ui_logs/$mode"-hung-core-*.log; do [[ -s $core ]] && { echo "--$mode: the hung web process's core, read: $core" >&2; head -150 "$core" >&2; }; done
+  ' "$ui_logs/$name.log" >&2 || true
+  [[ -s "$ui_logs/$name-stacks.log" ]] && { echo "--$mode stopped answering; stacks:" >&2; head -400 "$ui_logs/$name-stacks.log" >&2; }
+  for core in "$ui_logs/$name"-hung-core-*.log; do [[ -s $core ]] && { echo "--$mode: the hung web process's core, read: $core" >&2; head -150 "$core" >&2; }; done
   if [[ $status != 0 ]]; then
     # the status says how it ended: 124 the time limit, 128+n a signal
-    cat "$ui_logs/$mode.log" >&2; echo "--$mode ended with status $status" >&2; return 1
+    cat "$ui_logs/$name.log" >&2; echo "--$mode ended with status $status" >&2; return 1
   fi
-  cat "$ui_logs/$mode.log"
+  cat "$ui_logs/$name.log"
   if [[ $mode != smoke ]]; then
     # Native xvfb-run implementations may merge the child's output streams.
     # Verify the evidence itself, independent of which descriptor carried it.
-    grep -q -- "--$mode: on Xvfb" "$ui_logs/$mode.log"
-    find "$case_dir/data" "$case_dir/config" "$case_dir/cache" -mindepth 1 -print > "$ui_logs/$mode-unexpected-paths.log"
-    if [[ -s "$ui_logs/$mode-unexpected-paths.log" ]]; then
+    grep -q -- "--$mode: on Xvfb" "$ui_logs/$name.log"
+    find "$case_dir/data" "$case_dir/config" "$case_dir/cache" -mindepth 1 -print > "$ui_logs/$name-unexpected-paths.log"
+    if [[ -s "$ui_logs/$name-unexpected-paths.log" ]]; then
       echo "--$mode wrote outside its isolated fixture:" >&2
-      cat "$ui_logs/$mode-unexpected-paths.log" >&2
+      cat "$ui_logs/$name-unexpected-paths.log" >&2
       return 1
     fi
   fi
@@ -242,8 +247,12 @@ export WALK_VIDEO=$samples/walk-pixel.mp4 WALK_VIDEO_HEVC=$samples/walk-iphone.m
 # a film as films come, for Movies' player (rewrapped by ffmpeg on the path)
 bash "$(dirname "$0")/../tests/movies/walk-film.sh" ffmpeg "$samples/walk-film.mkv"
 export WALK_MOVIE=$samples/walk-film.mkv
-run_case walk 1300 1400x900
+WALK_PLAYER=apart run_case walk 1300 1400x900
 grep -Eq '^walk: [0-9]+ screens, no errors$' "$ui_logs/walk.log"
+if [[ -z ${WALK_SECTIONS:-} || ,$WALK_SECTIONS, == *,movies,* ]]; then
+  WALK_PLAYER=only WALK_SECTIONS=movies run_case walk 600 1400x900 walk-player
+  grep -Eq '^walk: [0-9]+ screens, no errors$' "$ui_logs/walk-player.log"
+fi
 grep -qF 'title bar: "appmenu:close" set to ":minimize,maximize,close"' "$ui_logs/walk.log"
 # UI_AGENT=0: a walk split over machines runs it on one of them
 if [[ ${UI_AGENT:-1} != 0 ]]; then

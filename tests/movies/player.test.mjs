@@ -5,6 +5,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { endsBy, NEAR } from "../../app/web/screens/photos/pieces.js";
 
 const text = readFileSync(new URL("../../app/web/screens/movies/movies.js", import.meta.url), "utf8");
 const from = text.indexOf("function convertedStream(");
@@ -14,14 +15,15 @@ assert.ok(from > 0 && code.includes("const seeking = ()"), "convertedStream is w
 const soon = () => new Promise((ok) => setTimeout(ok, 0));
 
 // a film of 180 s: a stream begun at t sends one-second pieces from t on
-function world(t, { duringClear } = {}) {
+function world(t, { duringClear, ended = () => false } = {}) {
   const log = [];
   class Buffer extends EventTarget {
     updating = false; timestampOffset = 0; spans = [];
     get buffered() { const s = this.spans; return { length: s.length, start: (i) => s[i][0], end: (i) => s[i][1] }; }
     work(change) { this.updating = true; setTimeout(() => { change(); this.updating = false; this.dispatchEvent(new Event("updateend")); video.look(); }, 0); }
-    abort() {}
-    appendBuffer() { const at = this.timestampOffset + this.n++; this.work(() => { const last = this.spans.at(-1); if (last && last[1] === at) last[1] = at + 1; else this.spans.push([at, at + 1]); }); }
+    abort() { this.n = 0; }
+    // a stream's first piece says how it is made and holds no pictures
+    appendBuffer() { const at = this.timestampOffset + this.n++ - 1; this.work(() => { if (at < this.timestampOffset) return; const last = this.spans.at(-1); if (last && last[1] === at) last[1] = at + 1; else this.spans.push([at, at + 1]); }); }
     // the old pieces still count as here while they are being cleared
     remove() { this.n = 0; const act = duringClear; duringClear = null; act?.(); this.work(() => { this.spans = []; }); }
     n = 0;
@@ -35,13 +37,13 @@ function world(t, { duringClear } = {}) {
   Object.defineProperty(video, "currentTime", { get: () => at, set: (t) => { at = t; video.seeking = true; setTimeout(() => { video.dispatchEvent(new Event("seeking")); video.look(); }, 0); } });
   let sessions = 0;
   const ask = async (what) => { log.push(what.do === "convert" ? `convert ${what.from}` : what.do); await soon(); return { session: ++sessions, mime: "video/mp4", offset: what.from }; };
-  const names = ["window", "ask", "trace", "ranges", "cannot", "copying", "base", "fetch", "MediaSource"];
+  const names = ["window", "ask", "trace", "ranges", "cannot", "copying", "edgeAt", "endsBy", "hasLeading", "joined", "NEAR", "ready", "timesOf", "tracksOf", "base", "fetch", "MediaSource"];
   const make = new Function(...names, `${code}; return convertedStream;`);
-  const stream = make({ __movies: {} }, ask, () => {}, () => "", (why) => log.push(`cannot ${why}`), () => true, "/",
-    async () => { await soon(); return { ok: true, status: 200, arrayBuffer: async () => new ArrayBuffer(8) }; }, { isTypeSupported: () => true });
-  const stop = stream(video, source, { id: "film", ms: 180000 }, 0);
+  const stream = make({ __movies: {} }, ask, () => {}, () => "", (why) => log.push(`cannot ${why}`), () => true, () => false, endsBy, () => false, () => null, NEAR, (piece) => piece, (piece, tracks, offset) => ({ later: 0, offset }), () => null, "/",
+    async (url) => { await soon(); const [s, k] = url.split("/").slice(-2).map(Number); if (ended(s, k)) return { ok: false, status: 404, text: async () => "no such session" }; return { ok: true, status: 200, arrayBuffer: async () => new ArrayBuffer(8) }; }, { isTypeSupported: () => true });
+  const stop = stream(video, source, { id: "film", ms: 180000 }, 0, (why) => log.push(`cannot ${why}`));
   t.after(stop);
-  return { video, source, log };
+  return { video, source, log, stop };
 }
 
 const landed = async (w, t) => {
@@ -65,4 +67,65 @@ test("a seek back while the buffer is cleared for another lands", async (t) => {
   for (let i = 0; i < 200 && !w.source.sb.spans.some(([, e]) => e > 6); i++) await soon();
   w.video.currentTime = 160;
   assert.ok(await landed(w, 5), w.log.join(", "));
+});
+
+// asked for and its first piece here (never sooner than 1.5 s after the last)
+const askedAhead = async (w) => {
+  for (let i = 0; i < 300 && w.log.filter((x) => x.startsWith("convert ")).length < 2; i++) await new Promise((ok) => setTimeout(ok, 10));
+  for (let i = 0; i < 20; i++) await soon();
+};
+
+// the bar lands on whole seconds, the pointer rests between them: a stream
+// begun a moment after the place never showed it, and the player waited there
+test("a click on the bar lands where the pointer rested, though the bar rounds down", async (t) => {
+  const w = world(t);
+  await landed(w, 0);
+  w.stop.prepare(160.25);
+  await askedAhead(w);
+  w.video.currentTime = 160;
+  assert.ok(await landed(w, 160), w.log.join(", "));
+  assert.equal(w.log.filter((x) => x.startsWith("convert ")).length, 2, `the stream asked for ahead is the one played: ${w.log.join(", ")}`);
+});
+
+test("a stream asked for ahead that has ended when the jump takes it is asked for again", async (t) => {
+  const w = world(t, { ended: (s, k) => s === 2 && k > 0 });
+  await landed(w, 0);
+  w.stop.prepare(160);
+  await askedAhead(w);
+  w.video.currentTime = 160;
+  assert.ok(await landed(w, 160), w.log.join(", "));
+  assert.ok(!w.log.some((x) => x.startsWith("cannot")), w.log.join(", "));
+});
+
+// the window took the place as held and played on from there without the key
+// picture: smeared, or its decoder stopped
+test("before a jump to where the held film ends, what is held is let go, and only then", async (t) => {
+  const w = world(t);
+  await landed(w, 0);
+  for (let i = 0; i < 200 && !w.source.sb.spans.some(([, e]) => e > 6); i++) await soon();
+  await w.stop.fresh(3);
+  assert.ok(w.source.sb.spans.length, "a jump well inside keeps it");
+  await w.stop.fresh(w.source.sb.spans.at(-1)[1]);
+  assert.equal(w.source.sb.spans.length, 0);
+  w.video.currentTime = 8;
+  assert.ok(await landed(w, 8), w.log.join(", "));
+});
+
+// The jump itself (seekTo) waits until the picture before it stands; the
+// clock and the bar do not wait with it
+const jumpFrom = text.indexOf("  let nextSeek = null, leaving = null, wanted = 0;");
+const jumpCode = text.slice(jumpFrom, text.indexOf("\n  };\n", jumpFrom) + 6);
+
+test("the clock is at the place of a jump the moment it is asked for, and the last one asked for wins", async () => {
+  const shown = [], held = [];
+  const video = { currentTime: 50, seeking: false };
+  const { seekTo, clockAt } = new Function("video", "holdPicture", "playing", "listen", "landAgain", "paint", `let landing = 0; ${jumpCode}; paint = paint(() => clockAt()); return { seekTo, clockAt };`)(
+    video, () => new Promise((ok) => held.push(ok)), { video }, () => {}, () => {}, (at) => () => shown.push(at()));
+  const jump = seekTo(40);
+  assert.deepEqual([shown.at(-1), clockAt(), video.currentTime], [40, 40, 50]);
+  seekTo(30);
+  assert.deepEqual([shown.at(-1), video.currentTime], [30, 50]);
+  held.shift()();
+  await jump;
+  assert.deepEqual([clockAt(), video.currentTime], [30, 30]);
 });

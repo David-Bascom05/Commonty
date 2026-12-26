@@ -350,15 +350,98 @@ The Import screen (M4):
 - A file already in the library (the same bytes) is added as a second
   entry for its title without storing it again.
 
+## Jumps
+
+Goals, from a key or a click to the new picture: 100 ms inside what is loaded,
+300 ms elsewhere; the clock and the bar move at once, before the picture (the
+jump itself begins once the picture before it stands on the screen, two frames:
+after one, 13 to 39 of 200 jumps showed black for a moment). The walk's PlayerJumpTimes measures them (the
+frame drawn after the jump has landed; three of each, the median judged;
+`WALK_RTT_MS` makes the link to wherever the film is converted a home network's
+(5 ms) or a relay's (120 ms) answer time; the numbers are in the pull request
+that made them).
+
+- Inside what is loaded, by a key ten seconds on or back: the window's own seek.
+- Far on, where nothing is loaded: the conversion is asked for and answers
+  (one round trip), its first piece is fetched (another), appended, and the
+  window seeks and draws: two round trips and a start of ffmpeg more than a
+  jump inside what is loaded.
+- The pointer resting on the bar for 0.4 s begins the conversion from a second
+  before where it is (the bar lands on whole seconds) and fetches its first
+  piece; a click there or up to a second and a half after it takes it, and pays no
+  round trip. A box converts for others too, so: one such
+  stream at a time per player; none while another conversion of this player has
+  not answered or a jump waits for its picture; a new one only 1.5 s after the last was asked for (the pointer
+  moving along the bar starts none after another); it is let go if the pointer
+  leaves for 1.5 s, if nothing takes it in 15 s, and at once on an error, on
+  casting, on closing the player, on the next video and on a lock (a lock ends
+  the player). If it failed by the time a click takes it, the jump asks again the
+  ordinary way, and only that failing is said.
+- A touch has no hover: a tap on the bar is a far jump with nothing asked ahead.
+  A finger dragged along the bar and held still for 0.4 s before it lifts goes
+  through the same handler (pointer events of a touch drag), untried on a phone.
+- The picture from before a jump stands, copied from the video, until the first
+  new one is drawn: the window drops its own at once and showed black, or what
+  its decoder had left. Only a picture of the new place takes it away (of two
+  jumps on each other's heels the window can still tell of the first).
+- No decoder is given a picture without the ones it is made from
+  (`app/web/screens/photos/pieces.js`), or it shows a broken one until the next
+  key picture, or stops:
+  - Each piece of a rewrapped or converted stream is written again without
+    composition offsets under zero: the window (GStreamer's qtdemux) moves a
+    piece by its own lowest one, and a key picture moved onto its neighbour's
+    time was dropped, in plain playing too. The film's first pictures are decoded
+    in quicker succession, so none is decoded before 0 (such were dropped too).
+  - The pictures shown before the first key picture after a jump, which are made
+    from ones before it (open groups, as on discs), are cut. For H.264 what the
+    window holds is let go first, as it begins jumps inside it by itself.
+  - A piece that ends just before the place jumped to, or lacks just that
+    picture, is appended together with the next one.
+  - A jump to where what is loaded ends (0.2 s before to 0.5 s after): the window
+    takes the place as loaded and gives its decoder the next pictures without
+    their key picture (H.264 smeared, AV1 waited for good, a rewrapped film's
+    decoder stopped). That end is let go before the jump and read anew.
+  - A file played as it is is read until 20 s ahead of the place by where the
+    reading has come, not by what the buffers hold: sound from an earlier jump
+    hid a hole in the picture, and the film stood there for good.
+  - The next of several jumps begins once the picture of the one before is out
+    (a quarter of a second at most): begun as it landed, it hung the window's
+    player.
+  - A jump in a file played as it is resets the window's buffers (`abort`)
+    before it feeds them from the new place.
+- If the window's decoder stops all the same, the film goes on from the same
+  place, encoded anew, and that film is encoded anew while the app runs.
+- `tests/movies/jumps.py` makes 200 jumps in each of thirteen films made for it
+  (H.264, HEVC, 10 bit, AV1; open and closed groups; played as they are,
+  rewrapped and converted) and reads the window's screen about 60 times a second:
+  no black, green, half or foreign picture. Run by a person, not in CI: it takes
+  up to an hour. `--hand` skips about with the display's own keyboard and mouse:
+  arrows tapped and held, the bar dragged and clicked, playing and paused. `--gpu` is for a computer whose graphics chip decodes.
+- Tried and not kept: keeping the ranges of what was played when a jump begins
+  another stream (a jump back is then inside what is loaded). A jump into the
+  end of an earlier stream's range stalled, and the ranges fragmented over a
+  slow link (a jump that never landed in 6 s). The conversion for a jump back
+  is begun as for any other jump.
+
 ## Subtitles
 
 M7:
 
-- Embedded text tracks (MP4 timed text, Matroska SRT, ASS and WebVTT) are
-  read by the device and shown by the page as WebVTT cues; ASS's styling is
-  dropped, its text kept.
-- Sidecar .srt and .vtt files are kept with the video and listed by their
-  language.
+- Embedded text tracks of a Matroska file (SRT, ASS and WebVTT; also the
+  ones its maker compressed, zlib or header-stripped, as mkvmerge did until
+  2013) are read by the device at import and shown by the page as WebVTT
+  cues; ASS's styling is dropped, its text kept. A track in a compression
+  this cannot undo (bzip2, lzo, encryption) and the text tracks of an MP4
+  (mov_text, not read) are kept as unreadable with the reason, and the
+  Subtitles menu lists them as such: a film whose subtitles cannot be shown
+  says so, it never shows nothing.
+- Each subtitle is kept on this device too, at import and at the first read
+  of one that came from another device, and read from there: a read never
+  waits on a sync or a slow box. One that cannot be loaded is said in the
+  player, and playback goes on.
+- Sidecar .srt, .vtt and .ass files ("Film.en.srt", "Film.English.srt",
+  "Film.en.forced.srt", "Film.srt"), in UTF-8, UTF-16 or windows-1252, are
+  kept with the video and listed by their language.
 - Image subtitles (PGS, VobSub) are shown by having them burned in by a
   converting box or device, for that viewing only.
 - Optional OpenSubtitles search, off by default (Settings, Movies): the
@@ -483,8 +566,9 @@ drawn first on a canvas for David:
   control was used last. The element is held to what the person asked:
   a play from anything else (a player readied ahead, a stream begun
   again) while they paused is undone. The TV button shows only while a TV
-  answers on the network. CC shows only for a video with subtitles: a
-  menu of its languages and Off, and the size; the page draws the chosen
+  answers on the network. CC shows only for a video with subtitles, or
+  with some it cannot read: a menu of its languages and Off, the unreadable
+  tracks said, and the size; the page draws the chosen
   cues over the picture itself, never touching the sound.
 - Closing the player, and every two-minute save while it plays, draws the
   library and the title behind it again from this device's copy, so

@@ -65,6 +65,9 @@ class Web(unittest.TestCase):
     def test_the_film_player(self):
         self.run_node("tests/movies/player.test.mjs")
 
+    def test_the_pieces_of_a_film(self):
+        self.run_node("tests/movies/pieces.test.mjs")
+
     def test_the_example_screen(self):
         self.run_node("tests/web/example_screen.test.mjs")
 
