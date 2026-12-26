@@ -1865,6 +1865,7 @@ async function chooseReaction(v, c) {
   if (anchor) pickEmoji({ anchor, used: () => gave, what: "Reaction", choose: (e) => { if (!e) return; gave = [e, ...gave.filter((x) => x !== e)].slice(0, 18); react(v, c, e); } });
 }
 const reactions = (v, c) => (c.reactions?.length ? el("div", { className: "pj-reacts", role: "group", ariaLabel: "Reactions" }, ...c.reactions.map((r) =>
+  // (an emoji and a count, pressed or not: no control of the kit is one)
   el("button", { type: "button", ariaPressed: String(r.mine), title: r.names.join(", "), ariaLabel: `${r.emoji} ${r.names.join(", ")}`, onclick: () => react(v, c, r.emoji) }, el("span", { text: r.emoji }), el("span", { text: String(r.names.length) })))) : null);
 const halfUpdates = new Map(); // project id -> an update not posted yet
 
@@ -1881,8 +1882,8 @@ function drawThread(v) {
     return el("li", { className: "pj-comment", dataset: { id: c.id } },
       el("div", { className: "who" }, face(c.name), el("strong", { text: c.name }), el("time", { text: when(c.at) }), c.edited ? el("span", { className: "edited", text: "edited" }) : null,
         el("span", { className: "gap" }),
-        saved ? el("button", { type: "button", className: "pj-x pj-react", title: "React", ariaLabel: "React", onclick: () => chooseReaction(v, c).catch(fail) }, icon("smile", 14)) : null,
-        saved && answers ? el("button", { type: "button", className: "pj-x pj-answer", title: "Reply", ariaLabel: "Reply", onclick: () => { answering.add(c.id); draw(); root.querySelector(`.pj-comment[data-id="${c.id}"] .pj-comment-box .etext`)?.text.me.focus(); } }, icon("reply", 14)) : null,
+        saved ? el("c-iconbutton", { className: "pj-react", icon: "smile", label: "React", size: "small", onclick: () => chooseReaction(v, c).catch(fail) }) : null,
+        saved && answers ? el("c-iconbutton", { className: "pj-answer", icon: "reply", label: "Reply", size: "small", onclick: () => { answering.add(c.id); draw(); root.querySelector(`.pj-comment[data-id="${c.id}"] .pj-comment-box .etext`)?.text.me.focus(); } }) : null,
         c.mine && !c.deleted ? act("Edit", (e) => editComment(v.issue.id, c, e.target.closest(".pj-comment")), { variant: "quiet", cls: "pj-edit" }) : null,
         c.mine && !c.deleted ? el("button", { type: "button", className: "pj-x", ariaLabel: "Delete comment", onclick: () => { c.deleted = true; draw(); behindPage(ask({ do: "deleteComment", issue: v.issue.id, id: c.id })); } }, icon("trash", 12)) : null),
       c.deleted ? el("p", { className: "gone", text: "Comment deleted" }) : written(c.text, { open: openSite, people: m.people }),
