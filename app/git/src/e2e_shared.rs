@@ -292,11 +292,42 @@ fn an_organisations_repository_has_issues_and_pull_requests() {
         assert!(ask(d, json!({ "do": "commits", "repo": "garden" })).unwrap().to_string().contains(&two));
     }
 
+    // the bell: threads one takes part in and mentions, until they ask for all
+    let heard = |d: &Device| {
+        let v = ask(d, json!({ "do": "notifications" })).unwrap();
+        let of: Vec<String> = v["items"].as_array().unwrap().iter().map(|i| format!("{}/{} {} {} {}", i["owner"].as_str().unwrap(), i["repo"].as_str().unwrap(), i["by"].as_str().unwrap(), i["what"].as_str().unwrap(), i["why"].as_str().unwrap())).collect();
+        (v["unread"].as_u64().unwrap(), of)
+    };
+    assert_eq!(heard(mira), (0, vec![]));
+    ask(ravi, json!({ "do": "comment", "repo": "garden", "number": 1, "text": "What says @mira?" })).unwrap();
+    let (unread, of) = heard(mira);
+    assert!(unread >= 1 && of.contains(&"acme/garden ravi commented mention".to_string()), "{of:?}");
+    assert!(heard(ravi).1.contains(&"acme/garden ann merged yours".to_string()));
+    assert!(heard(ravi).1.iter().all(|e| !e.contains(" ravi ")), "one's own");
+    assert_eq!(ask(mira, json!({ "do": "watch", "repo": "garden" })).unwrap()["level"], "participating");
+    ask(mira, json!({ "do": "watch", "repo": "garden", "level": "all" })).unwrap();
+    assert!(heard(mira).1.contains(&"acme/garden ann merged watching".to_string()));
+    ask(mira, json!({ "do": "notificationsRead", "upto": commonty_git::repo::now() + 1 })).unwrap();
+    assert_eq!(heard(mira).0, 0);
+    ask(mira, json!({ "do": "watch", "repo": "garden", "level": "ignore" })).unwrap();
+    assert_eq!(heard(mira), (0, vec![]));
+
+    // stars: given by those who may write, seen by all, listed as one's own
+    let star = |d: &Device, on: Option<bool>| ask(d, json!({ "do": "star", "repo": "garden", "on": on }));
+    assert!(star(mira, Some(true)).is_err());
+    assert_eq!(star(ravi, Some(true)).unwrap()["starred"], true);
+    let s = star(mira, None).unwrap();
+    assert_eq!((&s["stars"], &s["starred"], &s["may"]), (&json!(1), &json!(false), &json!(false)));
+    let mine = |d: &Device| d.git_in(None, crate::git::action(json!({ "do": "stars" })).unwrap()).unwrap()["repos"].clone();
+    assert_eq!(mine(ravi), json!([{ "owner": "acme", "name": "garden" }]));
+    assert_eq!(star(ravi, Some(false)).unwrap()["stars"], 0);
+    assert_eq!(mine(ravi), json!([]));
+
     // what someone wrote stays after they may no longer, or are taken out
     w.put("ravi", Some("read"));
     assert!(ask(ravi, json!({ "do": "comment", "repo": "garden", "number": 1, "text": "Late" })).is_err());
     w.put("ravi", None);
     assert!(ask(ravi, json!({ "do": "issues", "repo": "garden" })).is_err());
     let t = ask(mira, json!({ "do": "issue", "repo": "garden", "number": 1 })).unwrap();
-    assert_eq!((t["author"].as_str(), t["comments"].as_array().unwrap().len()), (Some("ravi"), 3), "{t}");
+    assert_eq!((t["author"].as_str(), t["comments"].as_array().unwrap().len()), (Some("ravi"), 4), "{t}");
 }

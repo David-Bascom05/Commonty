@@ -9,6 +9,11 @@ import { popup } from "../../kit/popup.js";
 
 const MOST_HITS = 12;
 
+// what the person hears of, shown as it comes
+export function hear(host, show, failed) {
+  if (host.heard) host.heard(show, failed); else host.data.notifications().then(show, failed);
+}
+
 // `places` is git.js's `to`, and `view` the page's parsed address
 export function frameRow(view, host, places, parent) {
   const own = !host.web && !host.readOnly;
@@ -28,7 +33,8 @@ export function frameRow(view, host, places, parent) {
     el("button", { type: "button", className: "gbtn quiet jump", ariaLabel: "Jump to", ariaHasPopup: "dialog", onclick: () => jump(view, host, places) }, // the kit has no button that shows its shortcut
       icon("search", 14), el("span", { text: "Jump to" }), el("kbd", { text: "Ctrl K" })));
   if (!host.web) {
-    const look = () => host.data.notifications().then((n) => { unread.textContent = n.unread > 99 ? "99+" : String(n.unread); unread.hidden = !n.unread; }).catch(() => {}); // only a count; the Notifications page says what failed
+    const count = (n) => { unread.textContent = n.unread > 99 ? "99+" : String(n.unread); unread.hidden = !n.unread; };
+    const look = () => hear(host, count, () => {}); // only a count; the Notifications page says what failed
     look();
     // the app's live change feed rings it again (app.js, commonty-bell)
     const again = () => (unread.isConnected ? look() : window.removeEventListener("commonty-bell", again));

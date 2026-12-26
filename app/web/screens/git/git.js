@@ -21,7 +21,7 @@ import "../../kit/button.js";
 import "../../kit/field.js";
 import "../../kit/tabs.js";
 import { approvals, ciData, ciSettings, liveRun, runCard, summaryOf } from "./ci.js";
-import { frameRow } from "./frame.js";
+import { frameRow, hear } from "./frame.js";
 import { deployKeys, keysPage } from "./keys.js";
 import { mayLeave, rulesPage } from "./rules.js";
 import { pullFiles } from "./pullfiles.js";
@@ -725,7 +725,7 @@ function starsShown(host, mine) {
 // the person's star, and how many there are, as this device checked them
 function starBox(p, host, repo) {
   if (host.web) return host.star?.(p, repo) ?? null;
-  if (host.readOnly || host.org) return null;
+  if (host.readOnly) return null;
   const button = btn("Star", "star", () => flip(), "star");
   const words = button.lastChild;
   const n = el("span", { className: "n" });
@@ -739,20 +739,19 @@ function starBox(p, host, repo) {
     button.title = repo.public ? "Stars are public" : "Only those who can read this repository see its stars";
   };
   // the others' stars were not read this time: the count shown stays
-  const take = (s) => { on = s.starred; if (s.whole !== false) count = s.stars; draw(); };
+  const take = (s) => { on = s.starred; button.disabled = s.may === false; if (s.whole !== false) count = s.stars; draw(); };
   draw();
   // not to be had here (a shared space's): no button
   host.data.star(p.owner, p.repo).then(take).catch(() => button.remove());
   const flip = async () => {
     const was = { starred: on, stars: count };
     const next = !on;
-    button.disabled = true;
     take({ starred: next, stars: Math.max(0, count + (next ? 1 : -1)) });
+    button.disabled = true;
     try {
       take(await host.data.star(p.owner, p.repo, next));
       if (next) host.toast(repo.public ? "Starred. Stars are public." : "Starred");
     } catch (e) { take(was); host.fail(e); }
-    button.disabled = false;
   };
   return button;
 }
@@ -761,7 +760,7 @@ function starBox(p, host, repo) {
 const HEARD = [{ value: "all", label: "All activity" }, { value: "participating", label: "Participating and mentions" }, { value: "ignore", label: "Ignore" }];
 
 function watchBox(p, host) {
-  if (host.web || host.org) return null;
+  if (host.web) return null;
   const pick = el("c-select", { label: "Watch", bare: true, size: "small", title: "What you hear of", options: HEARD });
   host.data.watch(p.owner, p.repo).then((w) => { pick.value = w.level; }).catch(() => {});
   pick.addEventListener("change", () => host.data.watch(p.owner, p.repo, pick.value).then(() => host.toast("Watching changed"), (e) => host.fail(e)));
@@ -774,14 +773,15 @@ function watchBox(p, host) {
 function notifications(p, host, root) {
   const list = el("div", { className: "card nrows" }, loading());
   const read = btn("Mark all as read", "check", async () => {
-    try { await host.data.readNotifications(Math.floor(Date.now() / 1000)); host.toast("All read"); host.go(to.notifications()); } catch (e) { host.fail(e); }
+    const now = Math.floor(Date.now() / 1000);
+    try { await (host.readAll?.(now) ?? host.data.readNotifications(now)); host.toast("All read"); host.go(to.notifications()); } catch (e) { host.fail(e); }
   });
   const tell = el("c-check", { disabled: true, label: "Tell me about new stars" });
   host.data.stars().then((s) => { tell.checked = s.tell; tell.disabled = false; }).catch(() => { tell.hidden = true; });
   tell.addEventListener("change", () => host.data.stars({ tell: tell.checked }).then(() => host.go(to.notifications()), (e) => { tell.checked = !tell.checked; host.fail(e); }));
   root.append(el("main", { className: "git-page notif-page" }, el("div", { className: "tools" }, el("h1", { text: "Notifications" }), el("span", { className: "grow" }), tell, read), list));
   const WHY = { yours: "Yours", mention: "Mentioned", participating: "Participating", watching: "Watching" };
-  host.data.notifications().then((n) => {
+  hear(host, (n) => {
     read.hidden = !n.unread;
     list.replaceChildren(...(n.items.length ? n.items.map((i) => link(noticeOf(i), { className: `nrow${i.unread ? " unread" : ""}` },
       el("span", { className: `st ${i.what === "merged" ? "st-merged" : "st-open"}` }, icon(i.what === "starred" ? "star" : !i.number ? "warn" : i.pull ? (i.what === "merged" ? "merge" : "pull") : "issue", 18)),
@@ -790,8 +790,9 @@ function notifications(p, host, root) {
         i.text ? el("span", { className: "snip", text: i.text, title: i.text }) : null,
         el("span", { className: "by" }, el("span", { className: "mono", text: `${i.owner}/${i.repo}` }), el("span", { text: WHY[i.why] ?? "" }), el("span", { text: ago(i.time) }))),
       i.unread ? el("span", { className: "dot", ariaLabel: "Unread" }) : el("span")))
-      : [nothing("Nothing yet")]));
-  }).catch((e) => list.replaceChildren(wrong(e)));
+      : [nothing("Nothing yet")]),
+    ...(n.missing ?? []).map(([name, e]) => el("div", { className: "org-missing" }, el("b", { text: name }), wrong(e))));
+  }, (e) => list.replaceChildren(wrong(e)));
 }
 
 // where a notice leads: its thread; a star, its repository; a failed run, its runs
@@ -1925,7 +1926,7 @@ function danger(p, host, repo) {
 
 function settings(p, host, root) {
   if (p.owner !== host.me()) { problem("Not found", root); return; }
-  const sections = SECTIONS.filter(([key]) => !host.org || ["general", "danger"].includes(key));
+  const sections = SECTIONS.filter(([key]) => !host.org || ["general", "notifications", "danger"].includes(key));
   const section = sections.some(([key]) => key === p.section) ? p.section : "general";
   repoPage(p, host, root, "settings", (main, repo) => {
     main.classList.add("settings-main");

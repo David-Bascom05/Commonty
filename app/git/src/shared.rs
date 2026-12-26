@@ -95,7 +95,8 @@ fn named(action: &commonty_git::app::Action) -> Option<&String> {
         | Action::Runs { repo } | Action::Caches { repo } | Action::Actions { repo }
         | Action::Issues { repo, .. } | Action::Issue { repo, .. } | Action::PullDiff { repo, .. }
         | Action::NewIssue { repo, .. } | Action::NewPull { repo, .. } | Action::Comment { repo, .. } | Action::LineComment { repo, .. }
-        | Action::SetIssue { repo, .. } | Action::Review { repo, .. } | Action::Merge { repo, .. } | Action::Revise { repo, .. } => Some(repo),
+        | Action::SetIssue { repo, .. } | Action::Review { repo, .. } | Action::Merge { repo, .. } | Action::Revise { repo, .. }
+        | Action::Watch { repo, .. } | Action::Star { repo, .. } => Some(repo),
         _ => None,
     }
 }
@@ -126,7 +127,7 @@ fn shared_once(d: &Device, namespace: Namespace, action: commonty_git::app::Acti
         | Action::PackageDelete { .. }
         // a space's content is changed by those who may write there
         | Action::NewIssue { .. } | Action::NewPull { .. } | Action::Comment { .. } | Action::LineComment { .. }
-        | Action::SetIssue { .. } | Action::Review { .. } | Action::Merge { .. } | Action::Revise { .. } => Rung::Write,
+        | Action::SetIssue { .. } | Action::Review { .. } | Action::Merge { .. } | Action::Revise { .. } | Action::Star { on: Some(_), .. } => Rung::Write,
         _ => Rung::Read,
     };
     if owners_alone(&action) {
@@ -149,7 +150,7 @@ fn shared_once(d: &Device, namespace: Namespace, action: commonty_git::app::Acti
     let counter = Arc::new(crate::git::Counter { users: users.clone(), account, device: device.clone() });
     let may_write = allows(&chain.access, &account, &scope, Rung::Write);
     let dir = d.dir.join("git-shared").join(hex::encode(record)).join(&namespace.thing);
-    d.with_shared(namespace, need != Rung::Read, |content| {
+    let answer = d.with_shared(namespace, need != Rung::Read, |content| {
         // this device's own copy may still have it by a name it lost
         if let Some(repo) = named(&action).filter(|_| !matches!(action, Action::Create { .. })) {
             let record = format!("git/{}/meta/", repo.to_ascii_lowercase());
@@ -175,7 +176,12 @@ fn shared_once(d: &Device, namespace: Namespace, action: commonty_git::app::Acti
             _ => false,
         };
         Ok((answer, on))
-    })
+    })?;
+    // the member's own list of what they starred is theirs, not the space's
+    if let Action::Star { repo, on: Some(on), .. } = &action {
+        d.with_client_mut(|c| commonty_git::stars::listed(c, &username, repo, *on))?;
+    }
+    Ok(answer)
 }
 
 fn is_called(card: &serde_json::Value, name: &str) -> bool {
@@ -210,6 +216,20 @@ impl SharedGitExt for Device {
         if let Action::Public { path, query } = &action {
             self.with_client(|_| Ok(()))?;
             return crate::local::local(self, &self.dir.join("git"), "").public(path, query);
+        }
+        // what the member hears of in every repository of the space
+        if let Action::Notifications { most } = &action {
+            let mut heard = Vec::new();
+            for namespace in self.shared_namespaces(record, commonty_accounts_core::access::Service::Git)? {
+                heard.push(self.shared_git(namespace, action.clone())?);
+            }
+            return Ok(commonty_git::notify::together(heard, most.unwrap_or(100).min(500)));
+        }
+        if let Action::NotificationsRead { .. } = &action {
+            for namespace in self.shared_namespaces(record, commonty_accounts_core::access::Service::Git)? {
+                self.shared_git(namespace, action.clone())?;
+            }
+            return Ok(serde_json::Value::Null);
         }
         let name = named(&action).map(|n| n.to_ascii_lowercase());
         let sitting = self.this_sitting().ok_or("locked")?;
