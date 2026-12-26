@@ -4584,6 +4584,67 @@ pub(crate) mod tests {
         assert!(synced, "the sync never had its turn");
     }
 
+    // The app locks as a sync that waited long enough is first in the line and
+    // its box does not answer: what the window hands over then goes behind it,
+    // and is saved before the window's time is over
+    #[cfg(unix)]
+    #[test]
+    fn the_last_words_are_saved_behind_a_sync_that_goes_first() {
+        use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+        use std::sync::mpsc::channel;
+        use std::time::{Duration, Instant};
+        for hurried in [false, true] {
+            let tmp = crate::testing::in_memory();
+            let (d, slow) = crate::testing::with_slow_box(tmp.path());
+            let sitting = d.sitting().unwrap();
+            slow.hold();
+            if hurried {
+                d.giving.hurry();
+            }
+            let order = Mutex::new(Vec::new());
+            let handed = AtomicBool::new(false);
+            let took = std::thread::scope(|s| {
+                let (d, order, handed) = (&d, &order, &handed);
+                let ((end, ends), (has, had)) = (channel::<()>(), channel());
+                s.spawn(move || d.with_client_lent(|_| { has.send(()).unwrap(); let _ = ends.recv(); Ok(()) }));
+                had.recv().unwrap();
+                s.spawn(move || d.with_client_away(|c| {
+                    order.lock().unwrap().push("sync");
+                    let _ = c.put("sent", b"new");
+                    let _ = c.sync();
+                }));
+                while d.aged.load(SeqCst) == 0 {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                let asked = d.client_waits.load(SeqCst);
+                let began = Instant::now();
+                let lock = s.spawn(move || d.lock_after(sitting, Why::SystemLocked, || handed.load(SeqCst)));
+                let words = s.spawn(move || {
+                    let saved = d.save_file("words", b"the last");
+                    order.lock().unwrap().push("words");
+                    handed.store(true, SeqCst);
+                    (saved, began.elapsed())
+                });
+                // they stand behind the sync before anyone gets the client
+                while d.client_waits.load(SeqCst) == asked && !words.is_finished() {
+                    std::thread::yield_now();
+                }
+                end.send(()).unwrap();
+                let took = words.join().unwrap();
+                slow.release();
+                lock.join().unwrap();
+                took
+            });
+            println!("hurried {hurried}: {took:?}");
+            assert_eq!(took.0, Ok(()), "hurried {hurried}");
+            assert!(took.1 < HAND_OVER, "hurried {hurried}: {:?}", took.1);
+            assert_eq!(order.into_inner().unwrap(), ["sync", "words"]);
+            refused(&d);
+            d.unlock(Some(crate::testing::PIN)).unwrap();
+            assert_eq!(d.get_file("words").unwrap(), b"the last");
+        }
+    }
+
     // A sync has the client as a person does something, and its box does not
     // answer. `aged`: it waited long enough to go before a change that waits;
     // else the client was free when it came. Either way a change waits for no
