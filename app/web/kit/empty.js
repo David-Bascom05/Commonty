@@ -1,5 +1,4 @@
 import { Kit, el, icon, prop } from "./dom.js";
-import { copyDetails, failure, keep } from "./failure.js";
 import { adopt } from "./style.js";
 
 // Nothing here: `icon`, `title`, a `line` more, and what to do about it
@@ -27,7 +26,8 @@ class Empty extends Kit {
     this.classList.toggle("quiet", quiet);
     this.append(...[(wrong || this.opt("icon")) && !quiet ? icon(wrong ? "warn" : this.opt("icon")) : null, el("b", { text: this.opt("title", wrong ? "This could not be shown" : "Nothing here") }),
       wrong ? this.said = el("p", { className: "said" }, wrong.text ?? String(wrong)) : this.opt("line") ? el("p", { text: this.opt("line") }) : null, this._action].filter(Boolean));
-    if (wrong) this.said.append(copyDetails(keep(failure(wrong)))); // kept as it is shown (notice.js)
+    // (one taken away meanwhile, as by a lock, is not kept after it)
+    if (wrong) import("./failure.js").then((m) => { if (this._failure === wrong && this.isConnected) this.said.append(m.copyDetails(m.keep(m.failure(wrong)))); });
   }
 }
 prop(Empty, "icon", "title", "line", "action", "quiet", "failure");
