@@ -707,9 +707,6 @@ impl MailExt for Device {
                 if label.is_empty() || label.len() > 40 || label.chars().any(char::is_control) {
                     return Err("a label is 1 to 40 characters".into());
                 }
-                if label == ARCHIVED {
-                    return Err("that is the Archive's own name".into());
-                }
                 lists::change(self, |index| {
                     let mut any = false;
                     // one of several that is gone meanwhile is passed over

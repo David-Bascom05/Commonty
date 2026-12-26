@@ -23,8 +23,9 @@ fn pick<T: Copy + PartialEq>(base: Option<T>, a: T, b: T, join: impl Fn(T, T) ->
 
 /// The label of a message put away: out of the inbox, and nowhere else. A
 /// label, so that it syncs and merges as they do, and a version that does not
-/// know it shows the message in the inbox still
-pub const ARCHIVED: &str = "archived";
+/// know it shows the message in the inbox still. The space before it sets it
+/// apart from a label a person calls "archived": what they type is trimmed
+pub const ARCHIVED: &str = " archived";
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct Entry {

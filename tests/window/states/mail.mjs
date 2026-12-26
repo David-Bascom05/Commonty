@@ -20,7 +20,7 @@ const APP = `(() => {
   const answers = {
     status: () => ({ setUp: true, unlocked: true, username: "ann", mailDomain: "example.com", apps: ["mail"], settings: {}, account: { username: "ann" } }),
     apps: () => ({ apps: {}, running: {} }), org: () => [],
-    mail: (a) => ({ list: { entries: some(all).filter((e) => e.labels.includes("archived") === Boolean(a.filter?.archived)), unread: full() ? 1234 : 0, addresses: some(["shopping.ab2c", "a-long-name-for-one-address.x7yz"]), protectionWarning: full() ? "3 messages could not be opened on this device" : null },
+    mail: (a) => ({ list: { entries: some(all).filter((e) => e.labels.includes(" archived") === Boolean(a.filter?.archived)), unread: full() ? 1234 : 0, addresses: some(["shopping.ab2c", "a-long-name-for-one-address.x7yz"]), protectionWarning: full() ? "3 messages could not be opened on this device" : null },
       takeIn: { changed: false }, drafts: some([{ id: "d1", to: "bob", subject: "Half a letter", at: now - 60, files: 1, versions: 2, maybeSent: true }, { problem: "a draft cannot be read now" }]), aliases: some([{ name: "shopping.ab2c", on: true }, { name: "a-long-name-for-one-address.x7yz", on: false }]),
       // a dot, in two pieces
       attachDropped: a.do === "attachDropped" && [...a.files, { id: "f" + a.files.length, name: "dropped " + a.files.length + ".txt", mime: "text/plain", size: 12, hash: "" }],
@@ -31,7 +31,7 @@ const APP = `(() => {
   // what is written to is remembered: the labels, and what was asked for
   window.__mail = [];
   answers.mail = ((was) => (a) => {
-    if (a.do === "markAll" && a.archived !== undefined) for (const e of all.filter((x) => a.ids.includes(x.id))) e.labels = [...e.labels.filter((l) => l !== "archived"), ...(a.archived ? ["archived"] : [])];
+    if (a.do === "markAll" && a.archived !== undefined) for (const e of all.filter((x) => a.ids.includes(x.id))) e.labels = [...e.labels.filter((l) => l !== " archived"), ...(a.archived ? [" archived"] : [])];
     if (a.do === "markAll" && a.read !== undefined) for (const e of all.filter((x) => a.ids.includes(x.id))) e.read = a.read;
     if (a.do === "label") { for (const e of all.filter((x) => a.ids.includes(x.id))) e.labels = [...e.labels.filter((l) => l !== a.label), ...(a.on ? [a.label] : [])]; }
     return a.do === "draftSave" ? { stamp: "1" } : a.do === "draftOpen" ? window.__mail.findLast((x) => x.do === "draftSave" && x.id === a.id)?.text && { ...window.__mail.findLast((x) => x.do === "draftSave" && x.id === a.id).text, stamp: "1", others: [] } : was(a) ?? { ok: true };

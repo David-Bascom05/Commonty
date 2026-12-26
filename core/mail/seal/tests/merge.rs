@@ -170,6 +170,9 @@ fn an_archived_message_leaves_the_inbox_alone() {
     index.entries[0].spam = None;
     index.entries[0].labels.pop();
     assert_eq!((seen(&index, Filter::default()), index.unread()), (1, 1));
+    // a person's own label of that name, from a version without an Archive
+    index.entries[0].labels.push("archived".into());
+    assert_eq!((seen(&index, Filter::default()), index.unread()), (1, 1));
 }
 
 // Every message is in one folder, whatever was marked of it: what the member

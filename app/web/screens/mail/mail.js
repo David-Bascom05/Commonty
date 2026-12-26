@@ -25,6 +25,9 @@ function park() {
 const view = { folder: "inbox", show: "all", to: null, label: null, pane: null, labels: new Set() };
 let screen = null;
 
+// index.rs, ARCHIVED: with the space it is no label a person can type
+const ARCHIVED = " archived";
+
 function filter(text) {
   return {
     unread: view.show === "unread",
@@ -706,7 +709,7 @@ function drawMessage() {
   ];
   // a display name dressed as another address: the real one, first
   if (e.spoofed) parts.push(el("c-notice", { tone: "warn", text: `Really from ${e.fromAddress}` }));
-  const tags = e.labels.filter((l) => l !== "filtered" && l !== "archived");
+  const tags = e.labels.filter((l) => l !== "filtered" && l !== ARCHIVED);
   parts.push(el("div", { className: "tags", hidden: !tags.length }, ...tags.map((t) => el("span", { className: "chip" }, el("span", { className: "name", text: t, title: t }),
     el("button", { type: "button", ariaLabel: `Remove label ${t}`, onclick: () => setLabel(t, false) }, icon("x")))))); // a chip's own remove, as in c-chips
   if (m.attachments.length) parts.push(filesOf(m));
@@ -754,7 +757,7 @@ async function mark(change) {
   } catch (err) { fail(err); }
 }
 
-const archived = (e) => e.labels.includes("archived");
+const archived = (e) => e.labels.includes(ARCHIVED);
 const several = (list, one, more) => (list.length === 1 ? one : `${list.length} ${more}`);
 // one message or several: those that are not there yet, or all of them back
 function putAway(...list) {

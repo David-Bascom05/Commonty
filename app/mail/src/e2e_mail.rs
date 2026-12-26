@@ -532,7 +532,15 @@ fn outside_mail_member_mail_spam_search_and_aliases() {
     all(None, Some(false)).unwrap();
     assert_eq!((count(MailFilter::default()), count(MailFilter { archived: true, ..MailFilter::default() })), (1, 0));
     assert!(ann.mail(&Mail::MarkAll { ids: vec!["0".repeat(32)], read: Some(true), spam: None, archived: None }).is_err());
-    assert!(ann.mail(&Mail::Label { ids: vec![id.clone()], label: "archived".into(), on: true }).is_err());
+    // a person's own label of that name is a label as any other, typed with a space too
+    let own = |on| ann.mail(&Mail::Label { ids: vec![id.clone()], label: " archived".into(), on }).unwrap();
+    own(true);
+    assert_eq!((count(MailFilter::default()), count(MailFilter { archived: true, ..MailFilter::default() })), (1, 0));
+    assert_eq!(list(ann, MailFilter::default())["labels"], json!(["archived", "orders"]));
+    all(None, Some(true)).unwrap();
+    own(false);
+    assert_eq!(count(MailFilter { archived: true, ..MailFilter::default() }), 1, "taking the label off leaves it in the Archive");
+    all(None, Some(false)).unwrap();
     all(Some(true), None).unwrap();
 
     // aliases: made, listed, switched off

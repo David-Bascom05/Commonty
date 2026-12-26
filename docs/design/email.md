@@ -123,8 +123,9 @@ appears. Replies to outside addresses are not built yet; the message says so.
   archived, marked spam or marked read as one change of the list.
 - Archive puts a message out of the inbox and its count, and nowhere else: it
   is under Archive, its labels, its address and a search. It is kept as the
-  label `archived`, which no one can give by hand, so it syncs and merges as
-  labels do; a version that does not know it shows the message in the inbox.
+  label `" archived"`, with a space before it that no one can type, so it syncs
+  and merges as labels do and a person's own label `archived` stays a label; a
+  version that does not know it shows the message in the inbox.
   Archive and Spam have Undo.
 - Attachments are listed with name, type and size, and saved where the
   person picks; no other program is ever started with one. A file that has a
