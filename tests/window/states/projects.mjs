@@ -34,11 +34,14 @@ const APP = `(() => {
   // (kept, as what was said is when the page asks again)
   const said = [{ id: "c", text: "Bought the paint", by: "ann", name: "Ann", at: now - 60, mine: true, to: null, reactions: [{ emoji: "🎉", names: ["Ann"], mine: true }, { emoji: "👍", names: ["Bo"], mine: false }] },
     { id: "c2", text: "Which colour was it in the end?", by: "bo", name: "Bo", at: now - 40, mine: false, to: "c", reactions: [] }];
+  const pictures = {};
   const answers = {
     status: () => ({ setUp: true, unlocked: true, username: "ann", apps: ["projects"], settings: {}, account: { username: "ann" } }),
     apps: () => ({ apps: {}, running: {} }), org: () => [],
     projects: (a) => ({ home, team,
       list: () => list(a), ...Object.fromEntries(Object.entries(extras).map(([k, f]) => [k, () => f(a)])),
+      picture: () => { const url = ".commonty/projects/T/f/" + (Object.keys(pictures).length + 1); pictures[url] = a.base64; return { url }; },
+      pictureShow: () => ({ mime: "image/png", base64: pictures[a.name] }),
       react: () => { const c = said.find((x) => x.id === a.id), r = c.reactions.find((x) => x.emoji === a.emoji) ?? { emoji: a.emoji, names: [] };
         r.names = r.names.filter((n) => n !== "Ann").concat(a.on ? "Ann" : []); r.mine = a.on; c.reactions = [...c.reactions.filter((x) => x !== r), r].filter((x) => x.names.length); return {}; },
       comment: () => { said.push({ id: "c" + (said.length + 1), text: a.text, by: "ann", name: "Ann", at: now, mine: true, to: a.to ?? null, reactions: [] }); return { id: "x", cannotRead: [] }; },
@@ -490,6 +493,26 @@ async function answered(p) {
     document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
     return found; })()`);
 }
+// A picture pasted into a comment stands in it, and in the comment once sent;
+// "/" offers pictures and no other file
+async function pictured(p) {
+  return p.run(`(async () => {
+    const m = await import("./app.js"), found = [], wait = (ms) => new Promise((r) => setTimeout(r, ms)), no = (what, ok) => { if (!ok) found.push(what); }, $ = (q) => document.querySelector(q), all = (q) => [...document.querySelectorAll(q)];
+    m.go("projects", { place: { kind: "issue", id: "i1" } }); await wait(500);
+    const c = Object.assign(document.createElement("canvas"), { width: 1600, height: 900 }); c.getContext("2d").fillRect(0, 0, 1600, 900);
+    const png = await new Promise((r) => c.toBlob(r));
+    const box = ".pj-thread > .pj-comment-box", t = $(box + " .etext").text.me; t.focus();
+    const paste = (file) => { const d = new DataTransfer(); d.items.add(file); document.activeElement.dispatchEvent(new ClipboardEvent("paste", { clipboardData: d, bubbles: true, cancelable: true })); };
+    paste(new File([png], "floor plan.png", { type: "image/png" })); await wait(400);
+    const img = $(box + " .epic img"), r = img?.getBoundingClientRect();
+    no("the picture is not in the text: " + t.value, img?.naturalWidth === 1600 && t.value.includes("![floor plan](.commonty/projects/T/f/"));
+    no("the picture leaves the page", r && r.left >= 0 && r.right <= innerWidth);
+    all(box + " c-button").at(-1).querySelector("button").click(); await wait(400);
+    no("the picture is not in the comment", $(".pj-comment .pj-written .epic img")?.naturalWidth === 1600);
+    t.empty?.(); $(box + " .etext").text.me.focus(); document.execCommand("insertText", false, "/"); await wait(100);
+    const offered = $(box + " .slash")?.textContent ?? ""; no("what / offers: " + offered, offered.includes("Photo from this device") && !/Video|PDF|File from/.test(offered));
+    return found; })()`);
+}
 // a line's handle in a long text stays inside the page
 async function handles(p) {
   return p.run(`(async () => {
@@ -523,7 +546,7 @@ await look({
   app: APP,
   views,
   also: async (p, mode, width) => {
-    if (mode === "full") return [...await board(p, mode), ...await symbols(p, width), ...await picked(p, width), ...await document_(p), ...await reading(p), ...await finding(p), ...await displayed(p), ...await beside(p, width), ...await rowsOfProjects(p, width), ...await oneRow(p), ...await related(p), ...await choosers(p), ...await handles(p), ...await named(p), ...await answered(p), ...await remembered(p)];
+    if (mode === "full") return [...await board(p, mode), ...await symbols(p, width), ...await picked(p, width), ...await document_(p), ...await reading(p), ...await finding(p), ...await displayed(p), ...await beside(p, width), ...await rowsOfProjects(p, width), ...await oneRow(p), ...await related(p), ...await choosers(p), ...await handles(p), ...await named(p), ...await answered(p), ...await pictured(p), ...await remembered(p)];
     if (mode === "waiting") return board(p, mode);
     if (mode === "empty") return bare(p);
     const wait = "new Promise((r) => setTimeout(r, 200))", read = () => p.run("document.querySelector('.pj-main').innerText"), found = [];

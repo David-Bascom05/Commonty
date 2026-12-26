@@ -1090,6 +1090,12 @@ sections above:
 - A reaction is the field `react:<account>` of the comment: a list of emoji, up
   to 20. It counts only where that account wrote it, by a device of its own. A
   version that does not know it keeps the change and shows nothing.
+- A picture pasted into a text, or chosen after "/", is an ordinary Markdown
+  picture whose address is its name in storage,
+  `.commonty/projects/<team>/f/<random>`: PNG, JPEG, GIF or WebP, up to 20 MB.
+  It is kept as a page's files are (`app/device/src/kept.rs`): sealed on the
+  device's disk at once, in storage behind that. A version that does not draw
+  it shows its name. A picture on the web is not fetched.
 - A project's updates reach its lead unless they unfollow, and whoever
   follows it.
 - The "dates moved" kind is in the settings; scheduling (the extras' pull
