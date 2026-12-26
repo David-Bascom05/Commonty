@@ -102,7 +102,7 @@ mod tests {
         let sub = add(&mut p, Some(&page));
         edit(&mut p, &page, json!([{ "do": "set_text", "block": b, "text": "top" }, { "do": "add_block", "after": b, "new": "t", "type": "toggle" }, { "do": "set_text", "block": "t", "text": "Shop" }, { "do": "mark", "block": "t", "start": 0, "end": 4, "key": "bold", "value": true }, { "do": "set_prop", "block": "t", "key": "depth", "value": 1 },
             { "do": "add_block", "after": "t", "new": "w", "type": "todo" }, { "do": "set_text", "block": "w", "text": "milk" }, { "do": "set_prop", "block": "w", "key": "checked", "value": true }, { "do": "set_prop", "block": "w", "key": "depth", "value": 2 },
-            { "do": "add_block", "after": "w", "new": "g", "type": "text" }, { "do": "add_table", "block": "g", "rows": [["a", "b"]] },
+            { "do": "add_block", "after": "w", "new": "g", "type": "text" }, { "do": "add_table", "block": "g", "words": [["a", "b"], ["c"]] }, { "do": "set_prop", "block": "g", "key": "depth", "value": 2 },
             { "do": "add_block", "after": "g", "new": "e", "type": "text" }, { "do": "set_text", "block": "e", "text": "end" }]));
         let line = format!("page:{sub}");
         let was = read(&mut p, &page);
@@ -110,12 +110,14 @@ mod tests {
         let there = read(&mut p, &other);
         assert_eq!(there.iter().map(|x| x["type"].as_str().unwrap()).collect::<Vec<_>>(), ["toggle", "todo", was[3]["type"].as_str().unwrap(), "page", "text"]);
         assert_eq!((&there[0]["spans"], &there[1]["checked"], &there[1]["depth"], &there[0]["depth"]), (&was[1]["spans"], &json!(true), &json!(1), &Value::Null));
-        assert_eq!(there[2]["table"]["rows"].as_array().map(Vec::len), was[3]["table"]["rows"].as_array().map(Vec::len));
-        assert_eq!(words(&mut p, &page), ["top", "end"]);
+        let cells = |x: &Value| x["table"]["rows"].as_array().map(|r| r.iter().map(|r| r["cells"].as_array().unwrap().iter().map(|c| c["text"].clone()).collect::<Vec<_>>()).collect::<Vec<_>>());
+        assert_eq!((cells(&there[2]).unwrap().len(), cells(&there[2])), (2, cells(&was[3])));
+        // (the last is the one a table at the end has below it)
+        assert_eq!(words(&mut p, &page), ["top", "end", ""]);
         assert_eq!(p.find(&sub).and_then(|_| p.all_nodes().into_iter().find(|(_, n, _)| n.page == sub)).and_then(|(_, _, up)| up), Some(other.clone()));
         // the same the other way: as it was
         p.handle(&json!({ "do": "move_lines", "page": other, "to": page, "blocks": r["made"], "after": r["was"]["after"], "depth": r["was"]["depth"] })).unwrap();
-        let bare = |l: &[Value]| l.iter().map(|x| { let mut x = x.clone(); x["id"] = json!(""); x["table"] = json!(x["table"]["rows"].as_array().map(Vec::len)); x }).collect::<Vec<_>>();
+        let bare = |l: &[Value]| l.iter().map(|x| { let mut x = x.clone(); x["id"] = json!(""); x["table"] = json!(cells(&x)); x }).collect::<Vec<_>>();
         let back = read(&mut p, &page);
         assert_eq!(bare(&back)[..4], bare(&was)[..4]);
         assert_eq!(back.len(), was.len());
