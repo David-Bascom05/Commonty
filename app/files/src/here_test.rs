@@ -202,9 +202,9 @@ fn a_whole_list_is_kept_in_one_call() {
     let h = home();
     h.no_uploads_left();
     let list = |what: &str, l: &[&str]| h.d.here(&json!({ "do": what, "things": l.iter().map(|id| json!({ "app": "files", "id": id, "title": id })).collect::<Vec<_>>() }));
-    // the same file twice is counted once
+    // the same file twice is counted once; a sealed chunk is a little larger
     let size = list("size", &["Trip/", "Trip/a.bin", "other.bin"]).unwrap();
-    assert!((2 * BIG as u64..2 * BIG as u64 + (1 << 16)).contains(&size["bytes"].as_u64().unwrap()), "{size}");
+    assert!((2 * BIG as u64..2 * BIG as u64 * 21 / 20).contains(&size["bytes"].as_u64().unwrap()), "{size}");
     assert!(size["have"] == 0 && size["fits"] == true && size["room"].as_u64() > Some(0), "{size}");
     assert!(list("keep", &["Trip/", "nothing"]).is_err());
     assert_eq!(ids(&h.d), [""; 0]);

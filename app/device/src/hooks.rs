@@ -417,7 +417,7 @@ pub fn stop_running(device: &Device, name: &str, ids: &[String]) -> Result<(), S
     services().into_iter().find(|(n, _)| *n == name).map_or_else(|| Err(format!("nothing of {name} is running")), |(_, s)| s.stop(device, ids))
 }
 
-pub(crate) fn kept_files(device: &Device, name: &str, id: &str) -> Result<Option<Vec<String>>, String> {
+pub fn kept_files(device: &Device, name: &str, id: &str) -> Result<Option<Vec<String>>, String> {
     services().into_iter().find(|(n, _)| *n == name).map_or_else(|| Err(format!("no app {name}")), |(_, s)| s.kept_files(device, id))
 }
 
