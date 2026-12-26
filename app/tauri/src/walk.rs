@@ -1675,7 +1675,7 @@ fn desktop() -> Vec<Step> {
         s("PlayerJumpTimes", r#"(async () => { try { await __w.world({ moviesRtt: Number(new URLSearchParams(location.search).get('rtt') || window.__rtt || 0) }); const v = __mv.v(), p = __mv.p(), bar = document.querySelector('.mv-player .mv-seek'), pause = (ms) => new Promise((r) => setTimeout(r, ms));
             if (v.paused) { __mv.b('Play').click(); await pause(500); }
             const key = (k) => p.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true }));
-            const jump = (act, target) => new Promise((done) => { const t0 = performance.now(); act(); const tick = () => { if (!v.seeking && v.readyState >= 2 && Math.abs(v.currentTime - target) < 2.5) requestAnimationFrame(() => done(performance.now() - t0)); else if (performance.now() - t0 > 6000) done(6000); else requestAnimationFrame(tick); }; requestAnimationFrame(tick); });
+            const jump = (act, target) => new Promise((done) => { const t0 = performance.now(); act(); const [m, s] = document.querySelector('.mv-player .mv-time').textContent.split(' / ')[0].split(':').slice(-2).map(Number); if (Math.abs(m * 60 + s - target) > 1.5) (window.__jumpClock ??= []).push(`${m}:${s} for ${target.toFixed(1)}`); const tick = () => { if (!v.seeking && v.readyState >= 2 && Math.abs(v.currentTime - target) < 2.5) requestAnimationFrame(() => done(performance.now() - t0)); else if (performance.now() - t0 > 6000) done(6000); else requestAnimationFrame(tick); }; requestAnimationFrame(tick); });
             const med = (a) => [...a].sort((x, y) => x - y)[a.length >> 1];
             const out = {};
             const bars = (to) => () => { bar.value = String(Math.round(to)); bar.dispatchEvent(new Event('input', { bubbles: true })); };
@@ -1699,7 +1699,7 @@ fn desktop() -> Vec<Step> {
             }
             for (const [k, t] of Object.entries(times)) out[k] = { times: t, median: med(t) };
             window.__jumps = out; } catch (e) { window.__jumpErr = String(e); } })()"#,
-            r#"=(() => { const j = window.__jumps; window.__note = (window.__jumpErr ?? '') + (window.__jumpLog ?? []).join(' | '); if (!j) return false; window.__note = Object.entries(j).map(([k, x]) => `${k} ${x.median} ms (${x.times.join(' ')})`).join('; ') + `; far forward spent (ms from the ask): ${window.__farStages}`; return j['far after resting'].median <= 300 && j['near back'].median <= 150; })()"#),
+            r#"=(() => { const j = window.__jumps; window.__note = (window.__jumpErr ?? '') + (window.__jumpLog ?? []).join(' | '); if (!j) return false; window.__note = Object.entries(j).map(([k, x]) => `${k} ${x.median} ms (${x.times.join(' ')})`).join('; ') + `; clock late ${JSON.stringify(window.__jumpClock ?? [])}; far forward spent (ms from the ask): ${window.__farStages}`; return j['far after resting'].median <= 300 && j['near back'].median <= 150 && !window.__jumpClock; })()"#),
         s("PlayerDoubleClick", r#"(() => { const p = __mv.p(), v = __mv.v(); window.__fs = 0; p.requestFullscreen = () => { window.__fs++; return Promise.resolve(); }; window.__mvWas = v.paused; v.click(); v.click(); v.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })); })()"#,
             "=window.__fs === 1 && __mv.v().paused === window.__mvWas"),
         s("PlayerMute", "__mv.b('Mute').click()", "=__mv.v().muted && document.querySelector('.mv-sound .i-mute') && __mv.b('Sound on')"),

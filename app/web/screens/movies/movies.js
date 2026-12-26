@@ -523,9 +523,13 @@ function play(t, v, resume, convert = false, burn = null, before = null) {
   // dozens; seeks on the heels of seeks could hang the window's player,
   // GStreamer 1.24, 2026-12-17)
   let nextSeek = null, leaving = null, wanted = 0;
+  // where the clock and the bar are: at the jump's place the moment it is
+  // asked for, the picture follows
+  const clockAt = () => nextSeek ?? leaving ?? video.currentTime;
   const seekTo = async (t) => {
-    if (video.seeking || leaving !== null) { nextSeek = t; return; }
+    if (video.seeking || leaving !== null) { nextSeek = t; paint(); return; }
     leaving = wanted = t;
+    paint();
     try {
       await holdPicture();
       // (moved on meanwhile: made ready for where it goes now)
@@ -566,10 +570,10 @@ function play(t, v, resume, convert = false, burn = null, before = null) {
   const heldPicture = before ?? el("canvas", { className: "mv-before", hidden: true, ariaHidden: "true" });
   if (before) video.addEventListener("playing", () => { if (nextSeek === null && leaving === null) letPictureGo(); }, { once: true });
   let holding = 0, letGoAt = -Infinity, landedAt = Infinity;
-  // handed to the screen, not only asked for: a task after the page's next
-  // frame (the frame after it cost each jump 20 ms more; a hidden window
-  // draws none, and one that stopped drawing holds no jump back for long)
-  const drawn = () => new Promise((ok) => { if (document.hidden) { ok(); return; } const late = setTimeout(ok, 1500); requestAnimationFrame(() => setTimeout(() => { clearTimeout(late); ok(); })); });
+  // drawn, not only asked for: two frames of the page on (after one, 13 to 39
+  // of 200 jumps still showed black for a moment; a hidden window draws
+  // none, and one that stopped drawing holds no jump back for long)
+  const drawn = () => new Promise((ok) => { if (document.hidden) { ok(); return; } const late = setTimeout(ok, 1500); requestAnimationFrame(() => requestAnimationFrame(() => { clearTimeout(late); ok(); })); });
   // Whether the window gives the picture it shows: for a moment after a jump
   // it copies as nothing, and nothing would be held (black)
   const probe = el("canvas", { width: 1, height: 1 }).getContext("2d", { willReadFrequently: true });
@@ -659,7 +663,7 @@ function play(t, v, resume, convert = false, burn = null, before = null) {
   });
   const skip = (d) => {
     if (cast) { cast.at = Math.max(0, cast.at + d); order("seek", cast.at); return; }
-    seekTo(Math.max(0, Math.min((video.duration || 0) - 1, (nextSeek ?? leaving ?? video.currentTime) + d)));
+    seekTo(Math.max(0, Math.min((video.duration || 0) - 1, clockAt() + d)));
   };
   const castOff = async () => {
     const c = cast;
@@ -865,12 +869,12 @@ function play(t, v, resume, convert = false, burn = null, before = null) {
   function paint() {
     const len = video.duration || v.ms / 1000 || 0;
     seek.max = String(Math.max(1, Math.round(len)));
-    if (!seek.matches(":active")) seek.value = String(Math.round(video.currentTime));
+    if (!seek.matches(":active")) seek.value = String(Math.round(clockAt()));
     const pct = (x) => `${len ? Math.min(100, (x / len) * 100) : 0}%`;
-    played.style.width = pct(video.currentTime);
+    played.style.width = pct(clockAt());
     buffered.style.width = pct(ahead());
     // all of it on hover where a phone's width cuts it short
-    if (!cast) time.textContent = time.title = len ? `${clock(video.currentTime)} / ${clock(len)}` : clock(video.currentTime);
+    if (!cast) time.textContent = time.title = len ? `${clock(clockAt())} / ${clock(len)}` : clock(clockAt());
     const paused = cast ? cast.paused : want === "pause";
     playBtn.replaceChildren(icon(paused ? "play" : "pause"));
     playBtn.ariaLabel = paused ? "Play" : "Pause";

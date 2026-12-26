@@ -353,8 +353,9 @@ The Import screen (M4):
 ## Jumps
 
 Goals, from a key or a click to the new picture: 100 ms inside what is loaded,
-300 ms elsewhere; the bar moves at once (the window's own `currentTime` is the
-new place the moment it is set). The walk's PlayerJumpTimes measures them (the
+300 ms elsewhere; the clock and the bar move at once, before the picture (the
+jump itself begins once the picture before it stands on the screen, two frames:
+after one, 13 to 39 of 200 jumps showed black for a moment). The walk's PlayerJumpTimes measures them (the
 frame drawn after the jump has landed; three of each, the median judged;
 `WALK_RTT_MS` makes the link to wherever the film is converted a home network's
 (5 ms) or a relay's (120 ms) answer time; the numbers are in the pull request
