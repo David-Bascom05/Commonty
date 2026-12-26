@@ -289,7 +289,7 @@ jobs:
       - name: Linux libraries, a software TPM and a keyring for the window
         uses: ./.github/actions/apt
         with:
-          packages: ${{ env.LINUX_DEPS }} ${{ env.LINUX_MEDIA }} ffmpeg swtpm swtpm-tools gnome-keyring dbus xvfb xdotool
+          packages: ${{ env.LINUX_DEPS }} ${{ env.LINUX_MEDIA }} ffmpeg swtpm swtpm-tools gnome-keyring dbus xvfb xdotool openssh-server
       # the commands Developer settings puts beside the app
       # (check-native-ui.sh finds them next to it); the walk's git world
       # pushes with stock git, which finds git-remote-commonty on PATH,

@@ -1,0 +1,40 @@
+---
+title: Computers settings
+description: Choose what a new computer starts with, and see your allowance, your key and one computer's details.
+---
+
+## What a new computer starts with
+
+1. Open **Computers** from Home and click **Computers settings**.
+2. Under **New computers**, set **Cores**, **Memory** and **Disk**, the **System**, and under **Runs on** whose box it may run on.
+
+There is nothing to save. **New computer** starts with these choices, and you can still change them for one computer.
+
+## Your allowance
+
+Click **Allowance**. Under **On other people's boxes** you see how many cores and how much memory you use there, how much is free, and what takes it: computers, game servers, and what you chipped in to someone else's.
+
+Computers on your own boxes take nothing of it.
+
+## Access
+
+Click **Access** to choose [where a terminal opens](connect.md#in-the-app-itself), and to copy **This device's SSH key**. Below it is when you last opened each computer from this device.
+
+## One computer
+
+1. Open the computer and click **Settings**.
+2. **General** shows its system, its box, whose hardware that is, and its size. You can also reset it or delete it here.
+3. **Access** has the command, address and login to copy.
+
+**New computer this size** opens the window for a new one with the same size.
+
+## If something goes wrong
+
+- **No box has room now** or **None of your boxes has room now**: you can still set your choices. Stop a computer you do not need before you make a new one.
+- A line says "This may be out of date": the app could not get newer numbers. Open **Allowance** again later.
+
+## Related
+
+- [Make a computer](create.md)
+- [Reset its system](reset.md)
+- [Delete it, or bring it back](delete.md)

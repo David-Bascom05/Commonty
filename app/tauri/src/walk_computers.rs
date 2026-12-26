@@ -33,6 +33,14 @@ fn seeded() -> std::sync::MutexGuard<'static, Vec<Made>> {
     w
 }
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+static OPEN: Mutex<Option<commonty_app_computers::terminal::Terminals>> = Mutex::new(None);
+/// Settings, Open terminal in: Commonty
+pub(crate) static TERMINAL_HERE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Computers settings, what a new computer starts with
+pub(crate) static NEW: Mutex<Value> = Mutex::new(Value::Null);
+
 /// the next change is refused, as a controller with its box's orders full
 pub(crate) static REFUSES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -53,18 +61,38 @@ fn view(m: &Made) -> Value {
     commonty_app_computers::computers::shown(&raw(m), "david")
 }
 
+/// this computer has no terminal program
+pub(crate) static NO_TERMINAL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// the controller not answering the list while set, as a slow start or a
 /// sync holding the device's client would leave it
 pub(crate) static LIST_HANGS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// the controller's list failing with this, the last answer kept
 pub(crate) static LIST_FAILS: Mutex<Option<String>> = Mutex::new(None);
 
+/// what dev's box says of its CPU while set: a share, or null for not known
+pub(crate) static CPU: Mutex<Option<Value>> = Mutex::new(None);
+/// how long, in ms, a box takes to say what its computers do
+pub(crate) static BOX_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// dev's numbers as kept on the device from three minutes ago
+fn kept_nows() -> Value {
+    let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0) - 180;
+    let gib = 1u64 << 30;
+    let v = json!({ "running": true, "since": 1_796_837_200u64, "cpuMillis": 4000, "cpu": 0.61, "memory": { "used": 3 * gib, "total": 8 * gib },
+        "root": { "used": 6 * gib, "total": 16 * gib }, "home": { "used": 18 * gib, "total": 48 * gib }, "events": [] });
+    let mut v = commonty_app_computers::computers::now_shown(&v, &[]);
+    v["at"] = json!(at);
+    json!({ "0123456789abcdef": v })
+}
+
 fn listed(w: &[Made]) -> Value {
     let all = json!({
         "computers": w.iter().map(raw).collect::<Vec<_>>(),
         "room": { "any": { "cpuMillis": 28000, "memory": 120u64 << 30, "box": "home2" }, "mine": { "cpuMillis": 6000, "memory": 24u64 << 30, "box": "home3" } },
     });
-    commonty_app_computers::computers::list_shown(&all, "david")
+    let mut v = commonty_app_computers::computers::list_shown(&all, "david");
+    v["nows"] = kept_nows();
+    v
 }
 
 pub(crate) fn computers(action: &Value) -> Result<Value, String> {
@@ -86,14 +114,16 @@ pub(crate) fn computers(action: &Value) -> Result<Value, String> {
         "list" | "known" => Ok(listed(&w)),
         "now" => {
             let m = w.iter().find(|m| m.c["id"] == id.as_str()).ok_or("no computer of yours by that id")?;
+            std::thread::sleep(std::time::Duration::from_millis(BOX_MS.load(std::sync::atomic::Ordering::SeqCst)));
             let running = view(m)["state"] == "running";
             let gib = 1u64 << 30;
             let t = 1_797_100_000u64;
             // a little movement each look, as a live page would see
             let wobble = (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0) % 7) as f64 / 100.0;
+            let cpu = CPU.lock().unwrap_or_else(|e| e.into_inner()).clone();
             let v = json!({
                 "running": running, "since": if running { json!(t - 3 * 86_400 - 3600) } else { Value::Null },
-                "cpuMillis": m.c["cpuMillis"], "cpu": if running { json!(0.23 + wobble) } else { Value::Null },
+                "cpuMillis": m.c["cpuMillis"], "cpu": if running { cpu.unwrap_or(json!(0.23 + wobble)) } else { Value::Null },
                 "memory": { "used": if running { json!(m.c["memory"].as_u64().unwrap_or(0) / 100 * 41) } else { Value::Null }, "total": m.c["memory"] },
                 "root": if running { json!({ "used": 6 * gib, "total": 16 * gib }) } else { Value::Null },
                 "home": if running { json!({ "used": 19 * gib, "total": 48 * gib }) } else { Value::Null },
@@ -104,11 +134,52 @@ pub(crate) fn computers(action: &Value) -> Result<Value, String> {
                     { "at": t - 9 * 86_400, "what": "created" },
                 ],
             });
-            Ok(commonty_app_computers::computers::now_shown(&v, &[t - 7200]))
+            let mut v = commonty_app_computers::computers::now_shown(&v, &[t - 7200]);
+            v["at"] = json!(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0));
+            Ok(v)
         }
         "terminal" if REFUSES.swap(false, std::sync::atomic::Ordering::SeqCst) =>
-            Err("No terminal found on this computer. Install one (GNOME Terminal, Konsole, xterm…), or set TERMINAL to yours".into()),
-        "terminal" => Ok(json!({ "opened": true })),
+            Err("No terminal opened. xterm: it stopped".into()),
+        "terminal" => Ok(json!({ "opened": !NO_TERMINAL.load(std::sync::atomic::Ordering::SeqCst) })),
+        // the app's own terminal, a shell of this computer in the made-up
+        // one's place: what is typed, printed and drawn is real, and dev's
+        // way there too (walk_ssh.rs) when WALK_SSHD names an ssh server
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        "terminalHere" => {
+            #[cfg(target_os = "linux")]
+            let over = if action["id"] == "0123456789abcdef" { crate::walk_ssh::command("dev")? } else { None };
+            #[cfg(not(target_os = "linux"))]
+            let over: Option<std::process::Command> = None;
+            let mut local = std::process::Command::new("sh");
+            local.env_clear().env("PATH", std::env::var("PATH").unwrap_or_default()).env("PS1", "david@dev:~$ ").env("TERM", "xterm-256color").env("LANG", "C.UTF-8").current_dir("/");
+            let size = |k: &str| action[k].as_u64().and_then(|n| u16::try_from(n).ok()).unwrap_or(80);
+            let (one, typing) = commonty_app_computers::terminal::run(over.unwrap_or(local), size("cols"), size("rows"))?;
+            let n = OPEN.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_default().add(&one)?;
+            std::thread::spawn(move || typing.run());
+            std::thread::spawn(move || one.read(|| {
+                if let Some(app) = crate::walk::APP.get() {
+                    crate::tell::changed(app, &["computers-terminal"]);
+                }
+            }));
+            Ok(json!({ "terminal": n }))
+        }
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        "terminalTake" | "terminalType" | "terminalSize" | "terminalClose" =>
+            commonty_app_computers::computers::terminal_told(action, |f| f(OPEN.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_default())),
+        "access" => {
+            let mut v = commonty_app_computers::computers::key_shown(&ed25519_dalek::SigningKey::from_bytes(&[7; 32]));
+            v["opened"] = json!({ "0123456789abcdef": 1_797_092_800u64 });
+            Ok(v)
+        }
+        "allowance" => {
+            let gib = 1u64 << 30;
+            let list = json!({ "computers": w.iter().map(raw).collect::<Vec<_>>() });
+            Ok(commonty_app_computers::computers::allowance_shown(&list, &json!({
+                "games": [{ "id": "00000000000000a1", "name": "valley", "cpuMillis": 2000, "memory": 4 * gib, "running": true, "trashed": 0, "ours": false, "chipped": { "cpuMillis": 1000, "memory": 2 * gib } }],
+                "chippedIn": [{ "server": "craft.dana", "name": "craft", "owner": "dana", "mine": { "cpuMillis": 500, "memory": gib } }],
+                "elsewhere": { "free": { "cpuMillis": 500, "memory": gib } },
+            })))
+        }
         "create" => {
             let a = commonty_app_computers::computers::ask(&format!("{:016x}", w.len() + 0xa0), "david", "ssh-ed25519 AAAA", action)?;
             if w.iter().any(|m| m.c["name"] == a["name"]) {

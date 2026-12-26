@@ -23,6 +23,8 @@ Its page opens and says **Starting**, then **Running**. Now [connect to it](conn
 
 You cannot change the size later in the app.
 
+To start each new computer with your own choices, set them once in [Computers settings](settings.md).
+
 ## If something goes wrong
 
 - **No room right now**: stop a computer you do not need, choose **Any box**, or try later.

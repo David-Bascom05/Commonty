@@ -46,6 +46,12 @@ pub struct Settings {
     /// Files as a folder in the system's file manager, to read
     /// (docs/design/files-drive.md)
     pub drive: bool,
+    /// a computer's terminal opens in the app, not in the person's own
+    /// (docs/design/terminal.md)
+    pub terminal_here: bool,
+    /// what the New computer form starts with, once the person chose it
+    /// (Computers settings)
+    pub new_computer: Option<NewComputer>,
     /// Passwords on this device (docs/design/passwords.md): off until the
     /// person turns it on in Settings while it is being built; changed by
     /// the `passwords` command, never by `set`
@@ -63,6 +69,19 @@ pub struct Settings {
     /// Files' own switch: the apps' folders shown beside the person's files
     /// (docs/design/files.md, Names); off unless turned on
     pub files_apps: bool,
+}
+
+/// What the New computer form starts with
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NewComputer {
+    pub cpu_millis: u64,
+    pub memory_mb: u64,
+    pub disk_gb: u64,
+    /// an image's id
+    pub image: String,
+    /// on the person's own hardware only
+    pub mine: bool,
 }
 
 /// "Stay open after unlock": 15 minutes, 1 hour, 4 hours, or until Commonty locks (0);
@@ -96,6 +115,8 @@ impl Default for Settings {
             crash_always: false,
             crash_seen: false,
             drive: false,
+            terminal_here: false,
+            new_computer: None,
             passwords: false,
             passwords_minutes: DEFAULT_PASSWORDS_MINUTES,
             passwords_icons: true,
@@ -160,6 +181,15 @@ impl Settings {
                 self.cache_mb = mb;
             }
             "drive" => self.drive = value.as_bool().ok_or("the folder is on or off")?,
+            "terminalHere" => self.terminal_here = value.as_bool().ok_or("the terminal opens in the app or not")?,
+            // the form's own limits: what is asked for is checked again when made
+            "newComputer" => {
+                let n: NewComputer = serde_json::from_value(value.clone()).map_err(|_| "a new computer's size, system and place")?;
+                if !(250..=64_000).contains(&n.cpu_millis) || !(512..=512 * 1024).contains(&n.memory_mb) || !(16..=1024).contains(&n.disk_gb) || n.image.len() > 200 {
+                    return Err("no computer is that size".into());
+                }
+                self.new_computer = Some(n);
+            }
             "space" => {
                 self.space = match value {
                     serde_json::Value::Null => None,
@@ -245,6 +275,22 @@ mod tests {
         assert_eq!(Settings::read(b"{}"), Some(Settings::default()));
         let whole = serde_json::to_vec(&s).unwrap();
         assert!((0..whole.len()).all(|n| Settings::read(&whole[..n]).is_none()));
+    }
+
+    #[test]
+    fn a_new_computers_start_is_whole_and_of_a_size_there_is() {
+        let mut s = Settings::default();
+        assert_eq!(s.new_computer, None);
+        let ok = json!({ "cpuMillis": 2500, "memoryMb": 4608, "diskGb": 40, "image": "nixos", "mine": true });
+        s.set("newComputer", &ok).unwrap();
+        for (k, v) in [("cpuMillis", json!(0)), ("memoryMb", json!(1u64 << 40)), ("diskGb", json!(8)), ("mine", json!("yes")), ("more", json!(1))] {
+            let mut bad = ok.clone();
+            bad[k] = v;
+            assert!(s.set("newComputer", &bad).is_err(), "{k}");
+        }
+        let back = Settings::parse(&serde_json::to_vec(&s).unwrap());
+        assert_eq!(serde_json::to_value(back.new_computer).unwrap(), ok);
+        assert_eq!(Settings::parse(br#"{"newComputer":7,"idleMinutes":15}"#).idle_minutes, 15);
     }
 
     // cli.md: switches start off; a device on before them keeps what it served

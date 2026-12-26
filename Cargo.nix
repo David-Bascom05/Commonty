@@ -10174,7 +10174,7 @@ rec {
             name = "smoltcp";
             packageId = "smoltcp";
             usesDefaultFeatures = false;
-            features = [ "std" "medium-ip" "proto-ipv4" "proto-ipv6" "socket-tcp" "socket-udp" ];
+            features = [ "std" "medium-ip" "proto-ipv4" "proto-ipv6" "socket-tcp" "socket-tcp-cubic" "socket-udp" ];
           }
           {
             name = "tokio";
@@ -39497,7 +39497,7 @@ rec {
           "socket-udp" = [ "socket" ];
           "std" = [ "managed/std" "alloc" ];
         };
-        resolvedDefaultFeatures = [ "alloc" "medium-ip" "proto-ipv4" "proto-ipv6" "socket" "socket-tcp" "socket-udp" "std" ];
+        resolvedDefaultFeatures = [ "alloc" "medium-ip" "proto-ipv4" "proto-ipv6" "socket" "socket-tcp" "socket-tcp-cubic" "socket-udp" "std" ];
       };
       "snow" = rec {
         crateName = "snow";

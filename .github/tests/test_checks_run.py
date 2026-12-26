@@ -15,6 +15,7 @@ from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 import changes  # noqa: E402
+import nixchecks  # noqa: E402
 import units  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -99,9 +100,12 @@ FILES = {
     "tests/web/pictures.test.mjs": (".github/tests/test_web.py", "tests/web/pictures.test.mjs"),
     "tests/web/kicad.test.mjs": (".github/tests/test_web.py", "tests/web/kicad.test.mjs"),
     "tests/web/music.test.mjs": (".github/tests/test_web.py", "tests/web/music.test.mjs"),
+    "tests/web/computers.test.mjs": (".github/tests/test_web.py", "tests/web/computers.test.mjs"),
     "tests/web/movies.test.mjs": (".github/tests/test_web.py", "tests/web/movies.test.mjs"),
     "tests/web/projects_filters.test.mjs": (".github/tests/test_web.py", "tests/web/projects_filters.test.mjs"),
     "tests/web/projects_written.test.mjs": (".github/tests/test_web.py", "tests/web/projects_written.test.mjs"),
+    "tests/web/terminal.test.mjs": (".github/tests/test_web.py", "tests/web/terminal.test.mjs"),
+    "tests/web/terminal_view.test.mjs": (".github/tests/test_web.py", "tests/web/terminal_view.test.mjs"),
     "tests/web/markdown.test.mjs": (".github/tests/test_web.py", "tests/web/markdown.test.mjs"),
     "tests/kit/*.test.mjs": (".github/tests/test_web.py", '(ROOT / "tests/kit").glob("*.test.mjs")'),
     "tests/alerts/boxes-list.sh": ("tests/default.nix", "${./alerts/boxes-list.sh}"),
@@ -137,6 +141,8 @@ FILES = {
 # tests/ that is Python or JavaScript is read by a check (a VM test's
 # <area>/<name>.py, a helper a .nix or .sh names), as Scripts holds
 UNUSED = {
+    # makes the recordings that tests/web/terminal.test.mjs reads
+    "tests/web/terminal/record.py": "by hand, as root: runs vim, htop and tmux",
     # a debugging run of the Windows guest that ends by raising; no check
     # names it
     "tests/ci/ci-vm-windows-debug.py": "a debugging script, not a test",
@@ -169,7 +175,7 @@ def checks():
 
 
 def named():
-    return set(re.findall(r"checks\.x86_64-linux\.([a-z0-9-]+)", workflows()))
+    return set(re.findall(r"checks\.x86_64-linux\.([a-z0-9-]+)", workflows())) | set(nixchecks.CHECKS)
 
 
 def crates():
@@ -189,7 +195,7 @@ class Checks(unittest.TestCase):
                          if not vm and n not in ran and n not in ELSEWHERE and n not in ALLOWED
                          # built by the VM tests that boot them
                          and n not in BUILT_BY_VM_TESTS and n not in BY_CARGO)
-        self.assertEqual(missing, [], "add each to a workflow (os.yml, checks), or say why not")
+        self.assertEqual(missing, [], "add each to a workflow (nixchecks.py), or say why not")
 
     def test_the_lists_hold_only_what_is_there(self):
         names, ran = checks(), named()

@@ -17,10 +17,22 @@ You connect from Linux or macOS, on the device that made the computer.
 ## From the app
 
 1. Open **Computers** from Home and click the computer.
-2. Click **Open terminal**.
+2. Click **Open terminal**. It opens in a window on your desktop.
 3. If the app asks whether the program may use Commonty, choose **Allow**.
 
 You are signed in as yourself, with no password. You can use `sudo` there.
+
+## In the app itself
+
+1. On the Computers page, click **Computers settings**.
+2. Click **Access**.
+3. Set **Open terminal in** to **The app**.
+
+From now on **Open terminal** shows the terminal in the app. If your desktop has no terminal program, it opens there without this.
+
+It keeps running while you look at other pages, and **Open terminal** brings you back to it. **Close terminal** ends it, and so does locking Commonty.
+
+To copy, mark text with the mouse and press `Ctrl+Shift+C`. To paste, press `Ctrl+Shift+V`. On a Mac, these are `⌘C` and `⌘V`.
 
 ## From your own terminal
 
