@@ -59,6 +59,8 @@ EXTRACTED = ["core/storage/core", "core/accounts/core", "core/mail/core", "core/
 JOBS = {
     "app": {"android": RUST + closure(["commonty-app"]) + SETUP + [".github/workflows/app.yml"]},
     "os": {
+        # the translator's native libraries take long to build: only for its own files
+        "translate": ["core/translate", "app/android.nix", "flake.lock", ".github/workflows/os.yml"],
         "ci-windows": RUST + closure(CI_WINDOWS) + [".github/workflows/os.yml"],
         "engine": closure(["commonty-ci-executor"]) + ["core/ci", ".github/workflows", ".github/actions", "tests/ci/plan-repository.sh"],
     },
@@ -97,7 +99,7 @@ AREAS = {
     # no VM test has a machine with it (test_changes.py)
     "core/buckets": [],
     "core/compute": ["compute", "games"], "os/services/compute": ["compute", "games"], "os/services/images": ["compute"],
-    "core/vmm": ["ci", "compute", "games"], "core/monty": [], "core/updates": ["updates"],
+    "core/vmm": ["ci", "compute", "games"], "core/monty": [], "core/translate": [], "core/updates": ["updates"],
     "core/cli": ["access", "alerts", "disks", "install", "memory", "updates"],
     "os/base/access": ["access"], "os/base/alerts": ["alerts", "memory"], "os/base/disks": ["disks", "install"],
     "os/base/updates": ["updates"], "os/installer": ["install"],

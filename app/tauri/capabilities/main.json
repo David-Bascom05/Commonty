@@ -47,6 +47,7 @@
     "allow-projects",
     "allow-passwords",
     "allow-explain",
-    "allow-files"
+    "allow-files",
+    "allow-translate"
   ]
 }
