@@ -740,6 +740,9 @@ the document model in JavaScript).
   with a line (a colour, another kind, a place, a copy) is done with the whole.
 - "@", "[[", a pasted page's link and the words link, page, mention, insert
   and embed all lead to a page's link. A web link asks for its address.
+- "Template" puts ready-made lines at the cursor, or a copy of those of another
+  page of the section, without the pages inside it: one step to undo, and
+  nothing is stored that says what they came from.
 - Not there: equations and diagrams (a library), a preview of a web page and
   other sites within a page (they are asked, and told who reads), a button, a block that stands in two pages, a person.
 - Within a line, what a command writes (the date, an emoji, a link) goes where
@@ -842,6 +845,9 @@ the document model in JavaScript).
   cursors (engine positions that survive edits), so writing a comment never
   writes the page. Threads have replies, reactions and resolve; a
   resolved thread is kept.
+  Built so far: a thread is of the page or of one line, by the line's lasting
+  name. The line shows how many open threads it has. Once the line is deleted
+  the thread stays and says so.
 - A mention or an assignment (a person property set to someone) writes an
   entry to the boundary's inbox document: who, by whom, which page and
   block, when. Each person's devices show the entries for them. The

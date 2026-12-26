@@ -149,6 +149,7 @@ async function readInto(v) {
   if (!data || !v.title.isConnected) return;
   if (composing || edits.made() !== made || JSON.stringify(v.ed.cursor()) !== JSON.stringify(at)) { takeLater(); return; }
   drawTaken(v, data);
+  if (v === view) talked(v);
   // more of it once the window has moved on from the older drawing
   if (data.more) takeLater();
 }
@@ -796,6 +797,20 @@ async function moveOut(b, mirror) {
     } catch (e) { fail(e); }
   } }) });
 }
+// a template's lines at the cursor's: ready-made, or copied from a page
+async function template(b, mirror) {
+  const { READY } = await import("./templates.js");
+  const p = popup({ title: "Template", className: "pages-pop small", body: await picker(tree, mirror.id, { icon: placeIcon, lines: [], first: READY.map((r) => ({ ...r, to: r })), pick: async (to) => {
+    p.close();
+    try {
+      await flush();
+      const r = await ask({ do: "put_template", page: mirror.id, after: b.id, ...(to.lines ? { lines: to.lines() } : { from: to }) });
+      await takeIn();
+      if (onScreen(mirror)) mirror.v.ed.focusAt(r.made[0], "end");
+      toast(to.lines ? `${to.name} is in the page` : `Copied from ${tree.find((n) => n.id === to)?.title || "Untitled"}`, "", () => turnBack("undo"));
+    } catch (e) { fail(e); }
+  } }) });
+}
 async function movePage(id, parent, page) {
   try { await ask({ do: "move_page", page: id, parent: parent ?? undefined }); if (parent) open.add(parent); go("pages", { page }); } catch (err) { fail(err); }
 }
@@ -909,41 +924,16 @@ function pastEl(page, lines) {
   return el("article", { className: "pbody pthen" }, head, el("h1", { className: "ptitle", text: n?.title || "Untitled" }), body);
 }
 
-// the page's comment threads, in a panel beside the page
-async function commentsPanel(page) {
+// the page's comments (comments.js), in a panel beside it: `block`, for one line
+let talk = null;
+const talks = () => (talk ??= import("./comments.js").then((m) => m.comments({ ask, fail, flush })));
+async function commentsPanel(block = null) {
   past?.shut();
   shutBeside(false);
-  document.querySelector(".cpanel")?.remove();
-  const panel = el("aside", { className: "cpanel", ariaLabel: "Comments",
-    onkeydown: (e) => { if (e.key === "Escape") { e.stopPropagation(); panel.remove(); } } });
-  const draw = async () => {
-    let l;
-    try { l = await ask({ do: "comment_list", page }); } catch (e) { fail(e); return; }
-    const reply = (t) => {
-      const box = el("textarea", { rows: 2, ariaLabel: "Reply", placeholder: "Reply…", maxLength: 10000 });
-      return el("div", { className: "creply" }, box, el("button", { type: "button", className: "plain-btn", onclick: async () => {
-        if (!box.value.trim()) return;
-        try { await ask({ do: "comment_reply", page, thread: t.id, text: box.value }); draw(); } catch (e) { fail(e); }
-      } }, "Reply"));
-    };
-    const fresh = el("textarea", { rows: 3, ariaLabel: "New comment", placeholder: "Add a comment…", maxLength: 10000 });
-    panel.replaceChildren(
-      el("div", { className: "chead" }, el("h2", { text: "Comments" }),
-        el("button", { type: "button", className: "dbx", ariaLabel: "Close comments", onclick: () => panel.remove() }, icon("x", 14))),
-      el("div", { className: "cnew" }, fresh, el("button", { type: "button", className: "plain-btn", onclick: async () => {
-        if (!fresh.value.trim()) return;
-        try { await ask({ do: "comment_add", page, text: fresh.value }); draw(); } catch (e) { fail(e); }
-      } }, "Comment")),
-      ...l.threads.map((t) => el("section", { className: `cthread${t.resolved ? " resolved" : ""}` },
-        ...t.replies.map((r) => el("p", { className: "cmsg" }, el("b", { text: r.mine ? "You" : `Device ${String(r.device).slice(0, 4)}` }),
-          el("span", { className: "cat", text: new Date(r.at).toLocaleString() }), el("span", { className: "ctext", text: r.text }))),
-        t.resolved ? null : reply(t),
-        el("button", { type: "button", className: "plain-btn", onclick: async () => { try { await ask({ do: "comment_resolve", page, thread: t.id, resolved: !t.resolved }); draw(); } catch (e) { fail(e); } } },
-          icon("check", 14), t.resolved ? "Reopen" : "Resolve"))));
-  };
-  document.querySelector(".pages-screen").append(panel);
-  return draw();
+  const c = await talks();
+  if (view?.title.isConnected) await c.panel(view, block);
 }
+const talked = (v) => talks().then((c) => { v.marked = () => c.mark(v); return c.read(v); }).catch(fail);
 
 const copyAddress = (page) => navigator.clipboard.writeText(linkOf(page)).then(() => toast("Link copied"), () => fail("Could not copy"));
 // what can be done with a page, and who has it
@@ -957,7 +947,7 @@ function menuOf(page, spaces, aside = false) {
     !aside && { note: space ? `Shared with ${space}` : node?.section === "shared" ? "Shared with you" : "Private", icon: space || node?.section === "shared" ? "team" : "lock" }, !aside && "-",
     words && { label: "Undo", icon: "undo", run: () => turnBack("undo", at()) },
     words && { label: "Redo", icon: "redo", run: () => turnBack("redo", at()) },
-    words && !aside && { label: "Comments", icon: "comment", run: () => commentsPanel(page) },
+    words && !aside && { label: "Comments", icon: "comment", run: () => commentsPanel().catch(fail) },
     words && !aside && { label: "History", icon: "clock", run: () => historyBar(page) },
     !node?.row && { label: "Duplicate", icon: "copy", run: () => copyPage(page) },
     node && !node.row && node.section !== "shared" && { label: "Move to", icon: "folder", run: () => choosePlace(page, space).catch(fail) },
@@ -1342,7 +1332,7 @@ function rowEl(b, mirror, index) {
 }
 
 // what Pages gives the editor (shared/editor): the lines of its own, and where things go
-const hostOf = (v) => ({
+const hostOf = (v, aside) => ({
   label: "Page", columns: true, send: v.send, shaped: (edit, to) => shaped(v, edit, to), cut: step.cut, fail, used, shut, row: rowEl, link: (sp, words) => linkEl(sp, words, v), later: takeLater,
   open: (url) => ask({ do: "open_link", url }).catch(fail),
   shortcuts: () => shortcuts,
@@ -1367,6 +1357,7 @@ const hostOf = (v) => ({
     removeLine(b, mirror);
     return true;
   },
+  drawn: () => v.marked?.(),
   // "@" or "[[" and a page's name
   offers(text, at) {
     const q = asked(text, at);
@@ -1383,8 +1374,10 @@ const hostOf = (v) => ({
     ?? await ask({ do: "file_show", name: file }).then((r) => `data:${r.mime};base64,${r.base64}`),
   become: becomeDatabase,
   acts: {
-    comment: async () => { await commentsPanel(v.mirror.id); document.querySelector(".cpanel .cnew textarea")?.focus(); },
+    // (a page beside a table is commented on once it is open as a page)
+    ...(aside ? {} : { comment: (b) => commentsPanel(b.text?.trim() || b.type !== "text" ? b.id : null).catch(fail) }),
     moveout: moveOut,
+    template: (b, mirror) => template(b, mirror).catch(fail),
     history: () => historyBar(v.mirror.id),
     export: () => exportPopup(v.mirror.id),
     address: () => copyAddress(v.mirror.id),
@@ -1434,10 +1427,10 @@ function pageView(page, data, aside = false) {
     onkeydown: (e) => { if (e.key === "Enter") { e.preventDefault(); body.querySelector(".txt")?.focus(); } } });
   const field = iconPicker(page, data.icon ?? "", send);
   Object.assign(v, { title, icon: field });
-  const ed = v.ed = editor(hostOf(v)), { body } = ed;
+  const ed = v.ed = editor(hostOf(v, aside)), { body } = ed;
   ed.redraw(mirror);
   v.own.look(page, body);
-  if (aside) beside = v; else view = v;
+  if (aside) beside = v; else { view = v; talked(v); }
   const from = el("div", { className: "pfrom" });
   linkedFrom(page, from);
   const fields = data.row ? rowFields(data.row) : null;

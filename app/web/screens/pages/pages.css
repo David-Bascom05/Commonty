@@ -96,8 +96,8 @@
 .pages-screen .dbnext { margin-top: 4px; }
 .pages-screen .dbform,
 .pages-pop .dbform { display: flex; flex-direction: column; gap: 10px; }
-.pages-screen .dbform input,
-.pages-pop .dbform input,
+.pages-screen .dbform > input,
+.pages-pop .dbform > input,
 .pages-screen .dbform select,
 .pages-pop .dbform select { height: 38px; padding: 0 12px; border: 1px solid var(--edge); border-radius: var(--r-sm); background: var(--paper); font: 14px var(--sans); color: var(--ink); }
 .pages-screen .dbfilterbtn.on button { color: var(--navy); background: var(--picked); }
@@ -123,10 +123,20 @@
 .pages-screen .lane h3 { font-size: 13px; font-weight: 700; color: var(--ink-3); text-transform: uppercase; letter-spacing: .04em; }
 .pages-screen .card-b { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; background: var(--paper); border-radius: var(--r-sm); box-shadow: var(--shadow-card); }
 .pages-screen .card-b select { height: 28px; border: 1px solid var(--edge); border-radius: var(--r-sm); background: transparent; font: 12px var(--sans); color: var(--ink-3); }
-.pages-screen .cpanel { width: 320px; flex-shrink: 0; padding: 20px 16px; border-left: 1px solid var(--line); overflow-y: auto; display: flex; flex-direction: column; gap: 14px; background: var(--paper); }
+.pages-screen .cpanel { width: 320px; flex-shrink: 0; padding: 20px 16px 96px; border-left: 1px solid var(--line); overflow-y: auto; display: flex; flex-direction: column; gap: 14px; background: var(--paper); }
 .pages-screen .chead { display: flex; align-items: center; justify-content: space-between; }
 .pages-screen .chead h2 { font-size: 16px; font-weight: 700; }
-.pages-screen .cpanel textarea { width: 100%; padding: 8px 10px; border: 1px solid var(--edge); border-radius: var(--r-sm); font: 14px var(--sans); color: var(--ink); resize: vertical; }
+.pages-screen .cpanel textarea { resize: vertical; }
+.pages-screen .cpanel c-field { width: 100%; }
+.pages-screen .clist { display: flex; flex-direction: column; gap: 14px; }
+.pages-screen .cabout { display: flex; align-items: center; width: 100%; }
+.pages-screen .cabout:empty { display: none; }
+/* the words of the line it is about, on one line */
+.pages-screen .cquote { flex: 1; min-width: 0; max-width: 100%; }
+.pages-screen .cquote button { max-width: 100%; border-left: 3px solid var(--edge); border-radius: 0; font-weight: 400; }
+.pages-screen .cquote span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pages-screen .cdo { display: flex; justify-content: space-between; width: 100%; }
+.pages-screen .blk > .cmark { align-self: center; margin: -4px 0; }
 .pages-screen .cnew,
 .pages-screen .creply { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
 .pages-screen .cthread { display: flex; flex-direction: column; gap: 8px; padding: 12px; background: var(--panel); border-radius: var(--r); }
@@ -136,7 +146,7 @@
 .pages-screen .cmsg .ctext { white-space: pre-wrap; overflow-wrap: anywhere; }
 /* no room beside the page: a sheet over it, on a phone all of the screen */
 @media (max-width: 1100px) {
-  .pages-screen .cpanel { position: fixed; z-index: 6; top: var(--header); right: 0; bottom: 0; width: min(360px, 100%); padding-bottom: 96px; box-shadow: var(--shadow-card); }
+  .pages-screen .cpanel { position: fixed; z-index: 6; top: var(--header); right: 0; bottom: 0; width: min(360px, 100%); box-shadow: var(--shadow-card); }
 }
 @media (max-width: 720px) {
   .pages-screen .cpanel { width: 100%; border-left: 0; }
