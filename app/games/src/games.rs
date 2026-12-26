@@ -298,35 +298,77 @@ pub fn new_name(g: &Game, ending: [u8; 3]) -> String {
 
 /// The controller's refusal of a new server as a person reads it: without
 /// the code before it, and with the game's name where it says "this server".
-/// Controllers up to 0.48 name a rule and no numbers: those say what the game
-/// needs and what helps
-fn refused(e: String, g: &Game, mine: bool) -> String {
+/// Controllers up to 0.48 answer with one box's reason and no numbers: those
+/// are said from `list`, their word on what the member may use
+fn refused(e: String, g: &Game, mine: bool, list: &Value) -> String {
     let words = e.split_once("no-box: ").or_else(|| e.split_once("not-made: ")).map_or(e.as_str(), |(_, w)| w);
     if let Some(rest) = words.strip_prefix("this server") {
         return format!("{}{rest}", g.name);
     }
-    let cores = g.cores.max(1);
-    let needs = format!("{} needs {} GB of memory and {cores} core{}", g.name, f64::from(g.memory_mib.max(512)) / 1024.0, if cores == 1 { "" } else { "s" });
-    match words {
-        PAST_ALLOWANCE => format!("{needs}: more than you may use on other people's boxes now, and none of your own can take it. Make room on one of your boxes, or add a box with room for it."),
-        NO_ROOM | NONE_HOSTS if mine => format!("{needs}. None of your boxes can take it now. Stop something on one, or choose Any box."),
-        NO_ROOM => format!("{needs}. No box can take it now. Make room on one of your boxes, or add a box with room for it."),
-        PAST_PIN => format!("{needs}: more than My hardware only may use on your boxes now. Choose Any box: it takes your own boxes first."),
-        w => one_elsewhere(w).unwrap_or_else(|| w.to_string()),
-    }
+    let one = words.ends_with(ONE_ELSEWHERE);
+    if one || UP_TO_048.contains(&words) { most_offered(g, mine, list, one, words == PAST_ALLOWANCE) } else { words.to_string() }
 }
 
 // what controllers up to 0.48 answer
 const PAST_ALLOWANCE: &str = "past your allowance on other people's boxes, with what was chipped in";
-const NO_ROOM: &str = "no box that may run it has room for it now";
-// said also where one hosts them and is full
-const NONE_HOSTS: &str = "none of your boxes hosts game servers";
+const ONE_ELSEWHERE: &str = " at a time on other people's boxes: stop one, or run this on your own";
 const PAST_PIN: &str = "your boxes keep their fleet share: no room for more on My hardware only";
 const ITS_BOX_FULL: &str = "its box has no room for it now";
+const UP_TO_048: [&str; 5] = [
+    PAST_ALLOWANCE,
+    "no box that may run it has room for it now",
+    "no box that may run it has the games image ready",
+    "none of your boxes hosts game servers",
+    PAST_PIN,
+];
 
 fn one_elsewhere(words: &str) -> Option<String> {
-    let most = words.strip_suffix(" at a time on other people's boxes: stop one, or run this on your own")?;
-    Some(format!("You may run {most} at a time on other people's boxes, and that many run there now. Stop one first, or make room on one of your own boxes."))
+    let most = words.strip_suffix(ONE_ELSEWHERE)?;
+    Some(format!("You may run {most} at a time on other people's boxes, and that many run there now. Stop one first."))
+}
+
+/// What a server of `g` needs and the most one box offers the member now.
+/// Nothing a box runs is known here, nor how large it is: a box may offer
+/// less than it has with nothing on it (up to 0.47, a quarter). So nothing is
+/// advised but what `list` shows would help
+fn most_offered(g: &Game, mine: bool, list: &Value, one: bool, past: bool) -> String {
+    let said = |cpu: u64, memory: u64| {
+        let cores = cpu as f64 / 1000.0;
+        format!("{} GB of memory and {cores} core{}", ((memory >> 20) * 10 / 1024) as f64 / 10.0, if cores == 1.0 { "" } else { "s" })
+    };
+    let (cpu, memory) = (u64::from(g.cores.max(1)) * 1000, u64::from(g.memory_mib.max(512)) << 20);
+    let res = |r: &Value| Some((r["cpuMillis"].as_u64()?, r["memory"].as_u64()?));
+    let fits = |r: &Value| res(r).is_some_and(|(c, m)| c >= cpu && m >= memory);
+    let on = |r: &Value| r["box"].as_str().filter(|b| !b.is_empty()).map(|b| format!(" ({b})")).unwrap_or_default();
+    let (any, own, elsewhere) = (&list["room"]["any"], &list["room"]["mine"], &list["elsewhere"]);
+    let full = elsewhere["running"].as_u64().zip(elsewhere["most"].as_u64()).is_some_and(|(n, most)| n >= most);
+    let mut out = format!("{} needs {}.", g.name, said(cpu, memory));
+    let mut add = |s: String| out.extend([" ", &s]);
+    if mine {
+        match res(own) {
+            Some((c, m)) if !fits(own) => add(format!("The most one of your boxes offers My hardware only now is {}{}.", said(c, m), on(own))),
+            _ => add("None of your boxes offers My hardware only that now.".into()),
+        }
+        if fits(any) && !full {
+            add(format!("Any box has room for it{}.", on(any)));
+        }
+        return out;
+    }
+    match res(any) {
+        Some((c, m)) if !fits(any) => add(format!("The most one box offers you now is {}{}.", said(c, m), on(any))),
+        _ if !fits(any) => add("No box offers you that now.".into()),
+        _ => {}
+    }
+    if one || (full && fits(any)) {
+        let most = elsewhere["most"].as_u64().unwrap_or(1);
+        add(format!("On other people's boxes you may run {most} game server{} at a time, and that many run there now.", if most == 1 { "" } else { "s" }));
+        if fits(any) {
+            add("Stop one to start this.".into());
+        }
+    } else if let Some((c, m)) = res(&elsewhere["free"]).filter(|_| past) {
+        add(format!("On other people's boxes you may use {} more now.", said(c, m)));
+    }
+    out
 }
 
 /// The settings the box keeps (commonty_games_core::spec::Settings), from
@@ -788,6 +830,12 @@ impl Games {
     }
 }
 
+/// A server's state as its box tells a guest: the same words as on a member's page
+pub fn guests_state(status: Option<&Value>) -> Value {
+    let h = Heard { status: status.cloned().unwrap_or(Value::Null), ..Heard::default() };
+    state(None, Some(&h), false)
+}
+
 /// A server's page from what is known of it
 fn page(k: &Known, h: &Heard, joining: bool, list: &Value, names: &BTreeMap<String, String>, players: &[(String, String, bool)]) -> Value {
     let game = if k.game.is_empty() { h.status["game"].as_str().unwrap_or_default().to_string() } else { k.game.clone() };
@@ -823,6 +871,16 @@ fn page(k: &Known, h: &Heard, joining: bool, list: &Value, names: &BTreeMap<Stri
         None => format!("{}.internal", k.node),
     };
     let online: Vec<Value> = h.players["players"].as_array().cloned().unwrap_or_default();
+    let can = json!({
+        "startStop": may(p, Action::StartStop), "settings": may(p, Action::Settings), "console": may(p, Action::Console),
+        "kick": may(p, Action::KickBan) && g.is_some_and(|g| g.commands.kick.is_some()),
+        "ban": may(p, Action::KickBan) && g.is_some_and(|g| g.commands.ban.is_some()),
+        "say": may(p, Action::KickBan) && g.is_some_and(|g| g.commands.say.is_some()),
+        "invite": may(p, Action::Invite), "mods": may(p, Action::Mods), "worlds": may(p, Action::Worlds),
+        "chipIn": may(p, Action::ChipIn) && p != Place::Owner, "delete": may(p, Action::Delete),
+        // a packet wakes an asleep one, and nothing else: one that was stopped is started
+        "join": may(p, Action::Join), "up": h.status["vm"] == true,
+    });
     json!({
         "id": k.id, "name": k.name, "thing": k.thing, "game": game, "owner": k.owner,
         "state": state(c, Some(h), joining),
@@ -854,15 +912,7 @@ fn page(k: &Known, h: &Heard, joining: bool, list: &Value, names: &BTreeMap<Stri
         // its box did not answer: who plays, the mods and the worlds are not known
         "unheard": h.error.is_some(),
         "why": h.error,
-        "can": {
-            "startStop": may(p, Action::StartStop), "settings": may(p, Action::Settings), "console": may(p, Action::Console),
-            "kick": may(p, Action::KickBan) && g.is_some_and(|g| g.commands.kick.is_some()),
-            "ban": may(p, Action::KickBan) && g.is_some_and(|g| g.commands.ban.is_some()),
-            "say": may(p, Action::KickBan) && g.is_some_and(|g| g.commands.say.is_some()),
-            "invite": may(p, Action::Invite), "mods": may(p, Action::Mods), "worlds": may(p, Action::Worlds),
-            "chipIn": may(p, Action::ChipIn) && p != Place::Owner, "delete": may(p, Action::Delete),
-            "join": may(p, Action::Join),
-        },
+        "can": can,
     })
 }
 
@@ -1169,7 +1219,11 @@ impl Games {
             match src.controller("game-create", &create_ask(&id, &new_name(g, ending), g, a["placement"].as_str().unwrap_or("any"), &key)) {
                 // a computer of theirs has that very name
                 Err(e) if e.contains("by that name already") && tries < 4 => tries += 1,
-                r => break r.map_err(|e| refused(e, g, a["placement"] == "mine"))?,
+                Ok(c) => break c,
+                Err(e) => {
+                    let list = src.controller("games", &Value::Null).unwrap_or_default();
+                    return Err(refused(e, g, a["placement"] == "mine", &list));
+                }
             }
         };
         let form = Form { since: src.now(), number: next_number(src.now(), &Value::Null), settings };
@@ -1727,7 +1781,7 @@ impl Source for Live {
 
     fn store_list(&self, prefix: &str) -> Vec<String> {
         let Ok(d) = self.on() else { return vec![] };
-        d.with_client(|c| Ok(c.list().into_iter().map(|l| l.name).filter(|n| n.starts_with(prefix)).collect())).unwrap_or_default()
+        d.with_client(|c| Ok(c.list_under(prefix).into_iter().map(|l| l.name).collect())).unwrap_or_default()
     }
 
     fn scratch(&self) -> Result<PathBuf, String> {
@@ -1908,34 +1962,69 @@ mod tests {
     // one is, and nothing half written is left beside it
     #[test]
     fn a_refused_server_names_the_game() {
-        let g = |id: &str| catalogue().game(id).unwrap();
-        let no = |e: &str, id: &str| refused(e.into(), g(id), false);
+        let no = |e: &str, id: &str| refused(e.into(), catalogue().game(id).unwrap(), false, &Value::Null);
         assert_eq!(no("refused no-box: this server needs 12 GB", "satisfactory"), "Satisfactory needs 12 GB");
         assert_eq!(no("refused not-made: a server by that name", "terraria"), "a server by that name");
         assert_eq!(no("could not reach the controller", "terraria"), "could not reach the controller");
     }
 
-    // the words are the 0.48 controller's own, taken from its engine
+    // three boxes of one's own that offer a quarter of themselves, nothing on
+    // any: the words and the room are the 0.48 controller's own answer to them
+    // (32 GB and 16 cores, 16 and 8, 12 and 4)
     #[test]
-    fn a_controller_up_to_048_is_said_with_what_is_needed_and_what_helps() {
+    fn boxes_that_offer_less_than_they_have_are_said_as_they_are() {
         let g = catalogue().game("satisfactory").unwrap();
-        let no = |words: &str, mine: bool| refused(format!("refused no-box: {words}"), g, mine);
-        let needs = "Satisfactory needs 12 GB of memory and 4 cores";
-        for (words, mine, helps) in [
-            ("past your allowance on other people's boxes, with what was chipped in", false, "add a box with room for it"),
-            ("no box that may run it has room for it now", false, "add a box with room for it"),
-            ("no box that may run it has room for it now", true, "choose Any box"),
-            ("none of your boxes hosts game servers", true, "choose Any box"),
-            ("your boxes keep their fleet share: no room for more on My hardware only", true, "Choose Any box"),
-        ] {
-            let said = no(words, mine);
-            assert!(said.starts_with(needs) && said.contains(helps) && !said.contains("chipped") && !said.contains("fleet share"), "{said}");
+        let list = json!({
+            "room": { "any": { "cpuMillis": 4000, "memory": 8_321_499_136u64, "box": "home1" }, "mine": { "cpuMillis": 2250, "memory": 5_153_751_040u64, "box": "home1" } },
+            "elsewhere": { "running": 0, "most": 1, "free": { "cpuMillis": 2000, "memory": 4u64 << 30 } },
+        });
+        let full = "refused no-box: no box that may run it has room for it now";
+        assert_eq!(refused(full.into(), g, false, &list), "Satisfactory needs 12 GB of memory and 4 cores. The most one box offers you now is 7.7 GB of memory and 4 cores (home1).");
+        assert_eq!(refused(full.into(), g, true, &list), "Satisfactory needs 12 GB of memory and 4 cores. The most one of your boxes offers My hardware only now is 4.7 GB of memory and 2.25 cores (home1).");
+    }
+
+    // whatever a controller up to 0.48 answers and lists: no advice that may
+    // not help, and nothing of My hardware only to one who chose Any box
+    #[test]
+    fn a_refusal_advises_only_what_the_list_shows_would_help() {
+        let g = catalogue().game("satisfactory").unwrap();
+        let room = |gib: u64| if gib == 0 { Value::Null } else { json!({ "cpuMillis": 4000, "memory": gib << 30, "box": "attic" }) };
+        let one = format!("1 game server{ONE_ELSEWHERE}");
+        for words in UP_TO_048.into_iter().chain([one.as_str()]) {
+            for (any, own, running) in [0, 8, 16].into_iter().flat_map(|a| [0, 8].into_iter().flat_map(move |o| [0, 1].map(|n| (a, o, n)))) {
+                let list = json!({ "room": { "any": room(any), "mine": room(own) }, "elsewhere": { "running": running, "most": 1, "free": { "cpuMillis": 2000, "memory": 4u64 << 30 } } });
+                for mine in [false, true] {
+                    let s = refused(format!("refused no-box: {words}"), g, mine, &list);
+                    assert!(s.starts_with("Satisfactory needs 12 GB of memory and 4 cores."), "{s}");
+                    assert!(!s.to_lowercase().contains("make room") && !s.contains("add a box") && !s.contains("chipped") && !s.contains("fleet share"), "{s}");
+                    assert!(mine || !s.contains("My hardware only"), "{s}");
+                    assert_eq!(s.contains("Stop one"), !mine && any == 16 && (running == 1 || words == one), "{s}");
+                    assert_eq!(s.contains("Any box has room"), mine && any == 16 && running == 0, "{s}");
+                }
+            }
+            // a list that could not be read claims no number
+            assert!(!refused(format!("refused no-box: {words}"), g, false, &Value::Null).contains("The most"));
         }
-        let one = "1 game server at a time on other people's boxes: stop one, or run this on your own";
-        assert!(no(one, false).starts_with("You may run 1 game server at a time on other people's boxes"), "{}", no(one, false));
-        for words in [one, PAST_ALLOWANCE, PAST_PIN, ITS_BOX_FULL] {
+    }
+
+    #[test]
+    fn a_refused_change_is_said_in_words_of_the_app() {
+        let one = format!("1 game server{ONE_ELSEWHERE}");
+        for words in [one.as_str(), PAST_ALLOWANCE, PAST_PIN, ITS_BOX_FULL] {
             assert_ne!(said(format!("refused not-changed: {words}")), words);
         }
+        assert!(said(format!("refused not-changed: {one}")).ends_with("Stop one first."));
+    }
+
+    // the box's word as it comes (commonty-games-box), not a made-up shape
+    #[test]
+    fn a_guest_sees_the_state_a_member_does() {
+        let says = |v: Value| guests_state(Some(&v))["state"].as_str().unwrap().to_string();
+        assert_eq!(says(json!({ "vm": true, "spec": true, "status": { "status": "running" }, "want_running": true, "asleep": false })), "running");
+        assert_eq!(says(json!({ "vm": true, "spec": true, "status": { "status": "starting" }, "want_running": true, "asleep": false })), "starting");
+        assert_eq!(says(json!({ "vm": false, "spec": false, "status": null, "want_running": false, "asleep": false })), "stopped");
+        assert_eq!(says(json!({ "vm": false, "spec": false, "status": null, "want_running": true, "asleep": true })), "asleep");
+        assert_eq!(guests_state(None)["state"], "unknown");
     }
 
     #[test]
