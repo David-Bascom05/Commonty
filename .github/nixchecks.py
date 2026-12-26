@@ -29,7 +29,7 @@ image-builds-say firmware early-boot worker git-site ui-crawl git-ui photos-vide
 kit-picker
 mail-config buckets-config games-guest ci-images cargo-nix shipped-features logo vm-builds monty-ui monty-corner
 tree-window docs-window
-photos-window previews-window tips-window projects monty-window monty-w9-ui ci-windows-lean-capability
+photos-window previews-window tips-window editor-window projects monty-window monty-w9-ui ci-windows-lean-capability
 popups-window
 accounts-worker buckets control-worker control-way-back storage-released
 """.split()

@@ -390,6 +390,9 @@ pub enum Action {
         #[serde(default)]
         query: BTreeMap<String, String>,
     },
+    // a file of anyone's public repository, saved where the person says: the
+    // app asks, then reads it with `public_file`
+    PublicSave { owner: String, repo: String, oid: String, name: String },
 }
 
 // The most of a file a viewer is given (app/web/shared/preview/read/bytes.js),
@@ -1342,6 +1345,7 @@ impl Local {
             Action::NewBranch { repo, name, from } => self.branch(c, &repo, &name, Some(&from)),
             Action::DeleteBranch { repo, name } => self.branch(c, &repo, &name, None),
             Action::Public { path, query } => self.public(&path, &query),
+            Action::PublicSave { .. } => Err("only the app's window saves this".into()),
             Action::Issues { owner, repo, kind, state } => {
                 let owner = owner.unwrap_or_else(|| self.username.clone());
                 match crate::collabapp::held(c, self, &owner, &repo, false)? {
@@ -2005,6 +2009,40 @@ impl Local {
             return Err(v["error"].as_str().unwrap_or("the site refused").to_string());
         }
         Ok(v)
+    }
+
+    /// A file of a public repository, from the site, written to `out` as it
+    /// comes: Err unless it is the one with that SHA-256
+    pub fn public_file(&self, owner: &str, repo: &str, oid: &str, out: &mut dyn std::io::Write) -> Result<(), String> {
+        use sha2::Digest;
+        use std::time::Duration;
+        let site = self.site.as_ref().ok_or("this app knows no git site")?;
+        let url = format!("{site}/{owner}/{repo}.git/info/lfs/objects/{oid}");
+        crate::may_reach(&url)?;
+        // no limit on the whole: a large file takes as long as it takes
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .timeout_connect(Some(Duration::from_secs(30)))
+            .timeout_recv_response(Some(Duration::from_secs(60)))
+            .build()
+            .into();
+        let mut r = agent.get(&url).call().map_err(|e| e.to_string())?;
+        match r.status().as_u16() {
+            200 => {}
+            404 => return Err("This file is not there any more".into()),
+            503 => return Err("The server is busy right now".into()),
+            n => return Err(format!("The server answered {n}")),
+        }
+        let mut body = r.body_mut().as_reader();
+        let (mut hash, mut piece) = (sha2::Sha256::new(), vec![0u8; 64 << 10]);
+        loop {
+            let n = std::io::Read::read(&mut body, &mut piece).map_err(|e| format!("The file stopped coming: {e}"))?;
+            if n == 0 { break; }
+            hash.update(&piece[..n]);
+            out.write_all(&piece[..n]).map_err(|e| e.to_string())?;
+        }
+        if format!("{:x}", hash.finalize()) != oid { return Err("The file did not arrive whole".into()); }
+        Ok(())
     }
 
     fn refs(&self, c: &mut dyn Storage, repo: &str, prefix: &str) -> Result<Value, String> {

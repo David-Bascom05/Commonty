@@ -76,6 +76,7 @@ impl<T> Zoomed<T> {
 mod tests {
     use super::Zoomed;
     use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+    use std::sync::mpsc::channel;
     use std::time::Duration;
 
     // how many are being made now, the most there ever were, and all of them
@@ -104,22 +105,35 @@ mod tests {
         assert!(z.held(&[1; 32]).is_none());
     }
 
+    // by what has happened, never by the clock: a busy machine may give a
+    // thread its turn much later
     #[test]
     fn left_and_opened_again_before_it_is_there_is_one_decode_still() {
-        let (z, m) = (Zoomed::default(), Makes::default());
+        let (z, makes) = (Zoomed::default(), Makes::default());
+        let m = &makes;
+        let (began, begun) = channel();
+        let (go, wait) = channel::<()>();
         std::thread::scope(|s| {
-            s.spawn(|| { let _ = z.of(&[1; 32], || m.one()); });
-            std::thread::sleep(Duration::from_millis(30));
+            s.spawn(|| { let _ = z.of(&[1; 32], move || { began.send(()).unwrap(); wait.recv().unwrap(); m.one() }); });
+            begun.recv().unwrap();
             z.leave(&[1; 32]);
-            assert_eq!(*z.of(&[1; 32], || m.one()).unwrap(), 7);
+            let again = s.spawn(|| *z.of(&[1; 32], || m.one()).unwrap());
+            while z.at().id != Some([1; 32]) { std::thread::yield_now(); }
+            go.send(()).unwrap();
+            assert_eq!(again.join().unwrap(), 7);
         });
         assert_eq!(m.most.load(SeqCst), 1, "two at a time");
+        assert_eq!(m.all.load(SeqCst), 1, "decoded more than once");
         // left and not opened again: not kept
+        let (began, begun) = channel();
+        let (go, wait) = channel::<()>();
         std::thread::scope(|s| {
             z.clear();
-            s.spawn(|| assert!(z.of(&[3; 32], || m.one()).is_err()));
-            std::thread::sleep(Duration::from_millis(30));
+            let left = s.spawn(|| z.of(&[3; 32], move || { began.send(()).unwrap(); wait.recv().unwrap(); m.one() }).is_err());
+            begun.recv().unwrap();
             z.clear();
+            go.send(()).unwrap();
+            assert!(left.join().unwrap());
         });
         assert!(z.held(&[3; 32]).is_none());
         // one that failed is tried again
