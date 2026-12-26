@@ -792,6 +792,13 @@ wait for them, and not behind the rows of Home. A jump reads near its place by t
 (within a hundredth of the song), not all before it. A song or a jump let go
 of ends its wait: the next does not wait for an answer nobody needs.
 
+With the network away a song is not passed over. What was fetched plays on;
+then it is silent, and goes on where it was, by itself, within a few seconds
+of the network's return. A read that found nobody counts as that only while
+the users service does not answer either (asked then, with nothing of the
+person's in it); with the network there it is the file's own fault, and the
+next song plays. A record opened or pressed meanwhile comes when it is back.
+
 **Radio and the mix** (`catalogue/mix.rs`) keep it playing, from the sources
 there are and no other. A radio begins with the song pressed (a song's menu,
 the Radio button of a record, album, artist or playlist, a song of Home) and

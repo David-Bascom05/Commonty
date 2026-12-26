@@ -19,7 +19,7 @@ use commonty_music_core::rights::Standing;
 use commonty_music_core::tags::{self, Tags};
 use crate::music_servers::Ask as _;
 use commonty_music_play::{Error as PlayError, FileHandle, Item, Library as Items, LockedQueue, Player, RangeSource, Refused, Repeat};
-use commonty_music_store::mine::{FreeSong, FREE};
+use commonty_music_store::mine::{Choices, FreeSong, FREE};
 use commonty_music_store::{Blobs, CacheAsk, Mine, Music, OfflineFile, Quality};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap};
@@ -55,6 +55,8 @@ static OPENING: Mutex<()> = Mutex::new(());
 /// with the device's storage behind it).
 pub(crate) trait Backend: Send + Sync {
     fn range(&self, track: &str, q: Quality, start: u64, len: u64) -> Result<(Vec<u8>, u64), String>;
+    /// Whether the network is there: asked once a read failed.
+    fn up(&self) -> bool { true }
 }
 
 struct Bytes {
@@ -69,7 +71,7 @@ impl RangeSource for Bytes {
     fn read_at(&self, at: u64, buf: &mut [u8]) -> std::io::Result<usize> {
         let mut done = 0;
         while done < buf.len() && at + (done as u64) < self.size {
-            let (got, _) = self.backend.range(&self.track, self.q, at + done as u64, (buf.len() - done) as u64).map_err(std::io::Error::other)?;
+            let (got, _) = crate::music_remote::unless_away(&|| self.backend.up(), || self.backend.range(&self.track, self.q, at + done as u64, (buf.len() - done) as u64).map_err(crate::music_remote::unread))?;
             if got.is_empty() { break; }
             buf[done..done + got.len()].copy_from_slice(&got);
             done += got.len();
@@ -85,7 +87,7 @@ struct Handle {
 }
 impl FileHandle for Handle {
     fn open(&self) -> std::io::Result<Arc<dyn RangeSource>> {
-        let (_, size) = self.backend.range(&self.track, self.q, 0, 1).map_err(std::io::Error::other)?;
+        let (_, size) = crate::music_remote::unless_away(&|| self.backend.up(), || self.backend.range(&self.track, self.q, 0, 1).map_err(crate::music_remote::unread))?;
         Ok(Arc::new(Bytes { backend: self.backend.clone(), track: self.track.clone(), q: self.q, size }))
     }
 }
@@ -116,7 +118,7 @@ pub(crate) struct Maker {
 impl Items for Maker {
     fn item(&self, r: &TrackRef) -> Result<Item, PlayError> {
         // a podcast episode: from the web by ranges, nothing of the library in it
-        if r.space == crate::music_podcast::SPACE { return self.ready.as_ref().and_then(|s| crate::music_podcast::item(r, s)).ok_or_else(|| PlayError::Broken("that episode is not ready".into())); }
+        if r.space == crate::music_podcast::SPACE { return self.ready.as_ref().and_then(|s| crate::music_podcast::item(r, s, &crate::music_remote::up_of(s.device()))).ok_or_else(|| PlayError::Broken("that episode is not ready".into())); }
         let lib = self.lib.read().unwrap_or_else(|e| e.into_inner());
         if r.space != lib.space() { return Err(PlayError::Unsupported("a track of another library".into())); }
         let track: Track = lib.track(&r.id).cloned().ok_or_else(|| PlayError::Broken("no such track".into()))?;
@@ -144,6 +146,12 @@ impl Backend for DeviceBackend {
         device.unlocked_here()?;
         let got = self.lib.read().unwrap_or_else(|e| e.into_inner()).track_range(&Store(&device), track, q, start, len);
         got
+    }
+    // locked, it is not the network that is missing
+    fn up(&self) -> bool {
+        use tauri::Manager;
+        let device = self.app.state::<Device>();
+        device.unlocked_here().is_err() || crate::music_remote::up_of(&device)()
     }
 }
 
@@ -555,7 +563,9 @@ fn saved_json(r: &commonty_music_store::mine::Record) -> Value {
 pub(crate) fn refresh_library(lib: &RwLock<Music>, b: &dyn Blobs, mine: &Mine, now: i64) -> Result<(), String> {
     let from = lib.read().unwrap_or_else(|e| e.into_inner()).snapshot();
     let got = Music::fetch(from, b, mine)?;
-    lib.write().unwrap_or_else(|e| e.into_inner()).apply(got, &nobody, now)?;
+    let mut lib = lib.write().unwrap_or_else(|e| e.into_inner());
+    lib.apply(got, &nobody, now)?;
+    lib.store_choices(mine, now);
     Ok(())
 }
 
@@ -893,16 +903,9 @@ impl Blobs for Store<'_> {
         commonty_app_device::plans::changed(&self.0.dir, name);
         self.0.with_client_mut(|c| c.delete(name).map_err(|e| e.to_string()))
     }
-    // read as every device left it (conflict copies joined in), changed and written with the
-    // client held, so nothing arrives between (commonty_storage::merged::update)
-    fn update(&self, name: &str, join: commonty_storage::merged::Join, change: &mut commonty_storage::merged::Change) -> Result<Option<Vec<u8>>, String> {
-        commonty_app_device::plans::changed(&self.0.dir, name);
-        self.0.with_client_mut(|c| {
-            let now = commonty_storage::merged::update(c, name, join, change)?;
-            c.save().map_err(|e| e.to_string())?;
-            Ok(now)
-        })
-    }
+    fn update(&self, name: &str, join: commonty_storage::merged::Join, change: &mut commonty_storage::merged::Change) -> Result<Option<Vec<u8>>, String> { self.0.by("music").update(name, join, change) }
+    fn update_here(&self, name: &str, join: commonty_storage::merged::Join, change: &mut commonty_storage::merged::Change) -> Result<Option<Vec<u8>>, String> { self.0.by("music").update_here(name, join, change) }
+    fn update_if_here(&self, name: &str, join: commonty_storage::merged::Join, change: &mut commonty_storage::merged::Change) -> Result<Option<Vec<u8>>, String> { self.0.by("music").update_if_here(name, join, change) }
     fn list(&self, prefix: &str) -> Result<Vec<(String, String)>, String> {
         // the app's own names only: any other file under music/ is the person's,
         // and is never read, joined or freed as Music's
@@ -1104,7 +1107,7 @@ impl MusicExt for Device {
                     let store = Store(self);
                     let mine = Mine(&store);
                     let mut m = o.lib.write().unwrap_or_else(|e| e.into_inner());
-                    m.change_settings(&mine, now() as i64, &|s| s.lookups = on)?;
+                    m.choose(&mine, now() as i64, Choices { lookups: Some(on), ..Default::default() })?;
                 }
                 let m = o.lib.read().unwrap_or_else(|e| e.into_inner());
                 Ok(json!({ "smallCopies": m.library_settings().small_copies, "lookups": m.settings().looks_up(), "songs": m.tracks().count(), "trash": m.trash().len() }))
@@ -1338,7 +1341,7 @@ impl MusicExt for Device {
             Some("cataloguePlay") => {
                 let shelf = shelf(self, &sitting)?;
                 let press = shelf.press();
-                let (page, songs) = shelf.streams(word(action, "source")?, word(action, "id")?)?;
+                let (page, songs) = shelf.streams_when_back(word(action, "source")?, word(action, "id")?, &*crate::music_remote::up_of(self), &|| sitting.now() && shelf.still_pressed(press))?;
                 let (refs, start) = crate::catalogue::ready(&page, &songs, action["song"].as_str(), &sitting)?;
                 let queue = LockedQueue::build(&Maker { lib: o.lib.clone(), backend: backend(), offline_only: false, ready: Some(sitting.clone()) }, &refs).map_err(|e| e.to_string())?;
                 let p = player(self)?;
@@ -1364,7 +1367,7 @@ impl MusicExt for Device {
                 let (first, from, mut pool) = if let Some(id) = action["track"].as_str() {
                     (TrackRef::new(ME, id), From::Own(id.into()), None)
                 } else if action["id"].is_string() {
-                    let (page, mut songs) = shelf.streams(word(action, "source")?, word(action, "id")?)?;
+                    let (page, mut songs) = shelf.streams_when_back(word(action, "source")?, word(action, "id")?, &*crate::music_remote::up_of(self), &|| sitting.now() && shelf.still_pressed(press))?;
                     let at = match action["song"].as_str() { Some(id) => songs.iter().position(|(s, _)| s.id == id).ok_or("that song is not there any more")?, None => 0 };
                     if at >= songs.len() { return Err("nothing in it plays here".into()); }
                     let song = songs.swap_remove(at);
@@ -1751,6 +1754,117 @@ pub(crate) mod tests {
         // no longer a member: nothing of it stays open
         revoked();
         assert!(!open().lock().unwrap().contains_key(&d.dir));
+    }
+
+    // Two devices saved their settings, and the other's are only on a silent box, by a clock that
+    // runs ahead: what is chosen here shows at once and is what stands once theirs are read
+    #[cfg(unix)]
+    #[test]
+    fn a_setting_chosen_beside_another_devices_newer_settings_stands() {
+        use commonty_app_device::testing::{second, until_whole, with_slow_box};
+        use commonty_music_store::mine::Settings;
+        const AT: &str = "music/p/settings";
+        crate::register();
+        let tmp = tempfile::tempdir().unwrap();
+        let (d, slow) = with_slow_box(&tmp.path().join("d"));
+        let choose = |at: i64, c: Choices| { let lib = opened(&d).unwrap().lib; let mut m = lib.write().unwrap(); m.choose(&Mine(&Store(&d)), at, c).unwrap(); m.settings().clone() };
+        choose(100, Choices { cache_cap: Some(Some(5)), ..Default::default() });
+        until_whole(&d);
+        let mut other = second(&d, &tmp.path().join("other"), &slow);
+        let was: Settings = serde_json::from_slice(&other.get(AT).unwrap()).unwrap();
+        other.put(AT, &serde_json::to_vec(&Settings { cache_cap: Some(9), original_on_data: !was.original_on_data, changed: 9_000, ..was.clone() }).unwrap()).unwrap();
+        // this device's own next one, before it hears of theirs
+        choose(110, Choices { download_cap: Some(Some(4)), ..Default::default() });
+        other.sync().unwrap();
+        d.with_client_mut(|c| c.sync().map(drop).map_err(|e| e.to_string())).unwrap();
+        let sides = |d: &Device| d.with_client(|c| Ok((c.heads_of(AT).len(), commonty_storage::merged::here(c, AT)))).unwrap();
+        assert_eq!(sides(&d), (2, false), "their settings are on the box alone");
+        slow.hold();
+        let began = std::time::Instant::now();
+        let shown = choose(200, Choices { cache_cap: Some(Some(8)), ..Default::default() });
+        let took = began.elapsed();
+        slow.release();
+        assert!(took < std::time::Duration::from_millis(500), "it waited for the box: {took:?}");
+        assert_eq!((shown.cache_cap, shown.download_cap), (Some(8), Some(4)));
+        let standing = |_: &str, _: u64| Standing { role: None, rung: None, rights: Default::default() };
+        let lib = opened(&d).unwrap().lib;
+        lib.write().unwrap().refresh(&Store(&d), &Mine(&Store(&d)), &standing, 300).unwrap();
+        let stored: Settings = serde_json::from_slice(&d.get_file(AT).unwrap()).unwrap();
+        for s in [lib.read().unwrap().settings().clone(), stored] {
+            assert_eq!((s.cache_cap, s.download_cap, s.original_on_data), (Some(8), Some(4), !was.original_on_data));
+        }
+        assert_eq!(sides(&d), (1, true), "one record again");
+    }
+
+    // Beside a box that says nothing, with the record on this device or only there, what a person
+    // changes is done at once, stands after a restart, and nothing of the stored one is lost
+    #[cfg(unix)]
+    #[test]
+    fn playlists_are_changed_beside_a_box_that_says_nothing() {
+        use commonty_app_device::testing::{again, let_go, until_whole, with_slow_box, PIN, PLACE};
+        let mut late = Vec::new();
+        for (here, op) in [true, false].into_iter().flat_map(|h| ["new", "rename", "remove", "newFolder", "place", "star", "played", "setting"].map(|o| (h, o))) {
+            let tmp = tempfile::tempdir().unwrap();
+            std::fs::write(tmp.path().join("tone.wav"), wav(8000, 2, 0.05)).unwrap();
+            let (d, slow) = with_slow_box(tmp.path());
+            let lib = opened(&d).unwrap().lib;
+            let song = import_files(&lib, &Store(&d), &[tmp.path().join("tone.wav")], 100, &|_| {}).added[0].clone();
+            let ask = |d: &Device, v: Value, at: i64| change_playlists(&mut opened(d)?.lib.write().unwrap(), &Mine(&Store(d)), &v, at);
+            let folder = ask(&d, json!({ "op": "newFolder", "name": "Boats" }), 100).unwrap()["id"].clone();
+            let list = ask(&d, json!({ "op": "new", "name": "Evening", "tracks": [] }), 100).unwrap()["id"].clone();
+            let star = |d: &Device, on: bool, at: i64| opened(d)?.lib.write().unwrap().mark(&Mine(&Store(d)), &commonty_music_store::mine::Item::Track(song.clone()), on, None, at);
+            star(&d, false, 100).unwrap();
+            let pause = |d: &Device, on: bool, at: i64| opened(d)?.lib.write().unwrap().choose(&Mine(&Store(d)), at, Choices { history_paused: Some(on), ..Default::default() });
+            opened(&d).unwrap().lib.write().unwrap().choose(&Mine(&Store(&d)), 100, Choices { cache_cap: Some(Some(5)), ..Default::default() }).unwrap();
+            until_whole(&d);
+            // another device chose another setting since, and this one has not read that
+            let mut late_one: commonty_music_store::mine::Settings = serde_json::from_slice(&d.get_file("music/p/settings").unwrap()).unwrap();
+            (late_one.download_cap, late_one.changed) = (Some(9), 150);
+            if op == "setting" {
+                d.save_file("music/p/settings", &serde_json::to_vec(&late_one).unwrap()).unwrap();
+                until_whole(&d);
+            }
+            if !here { assert!(let_go(tmp.path()) > 0); }
+            slow.hold();
+            let began = std::time::Instant::now();
+            let (tell, told) = std::sync::mpsc::channel();
+            std::thread::scope(|s| {
+                s.spawn(|| {
+                    let done = match op {
+                        "star" => star(&d, true, 200),
+                        "setting" => pause(&d, true, 200),
+                        "played" => opened(&d).and_then(|o| o.lib.write().unwrap().played(&Mine(&Store(&d)), "desk", &song, 200, 60).map(drop)),
+                        _ => ask(&d, json!({ "op": op, "id": list, "name": "Morning", "folder": folder, "tracks": [] }), 200).map(drop),
+                    };
+                    tell.send((done, began.elapsed())).unwrap();
+                });
+                let first = told.recv_timeout(std::time::Duration::from_millis(500));
+                slow.release();
+                match first {
+                    Ok((done, _)) => done.unwrap(),
+                    Err(_) => late.push(format!("{op}, its record here {here}")),
+                }
+            });
+            until_whole(&d);
+            drop(lib);
+            drop(d);
+            // another start, with the box there: all as it was left, joined
+            let d = again(tmp.path());
+            d.unlock(Some(PIN)).unwrap();
+            d.with_client_mut(|c| { c.attach(PLACE, "r", "h", "box", slow.clone()); Ok(()) }).unwrap();
+            let lib = opened(&d).unwrap().lib;
+            let standing = |_: &str, _: u64| Standing { role: None, rung: None, rights: Default::default() };
+            let mut m = lib.write().unwrap();
+            m.refresh(&Store(&d), &Mine(&Store(&d)), &standing, 300).unwrap();
+            let p = m.playlist(list.as_str().unwrap()).cloned().unwrap();
+            assert_eq!((p.name.as_str(), p.deleted), (if op == "rename" { "Morning" } else { "Evening" }, op == "remove"), "{op}, {here}");
+            let folders: Vec<&str> = m.folders().active().map(|(_, f)| f.name.as_str()).collect();
+            assert!(folders.contains(&"Boats") && folders.len() == if op == "newFolder" { 2 } else { 1 }, "{op}, {here}: {folders:?}");
+            let s = m.settings();
+            assert_eq!((s.cache_cap, s.history_paused, s.download_cap), (Some(5), op == "setting", (op == "setting").then_some(9)), "{op}, {here}");
+            assert!(d.with_client(|c| Ok(c.list_under("music/p/").iter().all(|l| !l.conflict))).unwrap(), "{op}, {here}: a copy left beside");
+        }
+        assert!(late.is_empty(), "waited for the box: {late:?}");
     }
 
     // a person who had folders of these names before the app keeps them as they were

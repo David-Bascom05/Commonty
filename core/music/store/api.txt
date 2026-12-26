@@ -61,7 +61,7 @@ crate: impl Music :: pub fn cache_room(&mut self, cap: u64) -> Result<(), String
 crate: impl Music :: pub fn cache_start(&mut self, b: &dyn Blobs, track: &str, q: Quality, now: i64, cap: u64, ask: CacheAsk) -> Result<Option<String>, String>
 crate: impl Music :: pub fn cached(&self) -> &BTreeMap<String, Cached>
 crate: impl Music :: pub fn cached_bytes(&self) -> u64
-crate: impl Music :: pub fn change_settings(&mut self, mine: &Mine, now: i64, change: &dyn Fn(&mut Settings)) -> Result<(), String>
+crate: impl Music :: pub fn choose(&mut self, mine: &Mine, now: i64, choice: Choices) -> Result<(), String>
 crate: impl Music :: pub fn details(&self, mbid: &str) -> Option<&serde_json::Value>
 crate: impl Music :: pub fn download_done(&mut self, object: &str) -> Result<(), String>
 crate: impl Music :: pub fn download_part(&self, b: &dyn Blobs, object: &str, i: u64) -> Result<bool, String>
@@ -122,6 +122,7 @@ crate: impl Music :: pub fn snapshot(&self) -> Snapshot
 crate: impl Music :: pub fn space(&self) -> &str
 crate: impl Music :: pub fn stale(&self) -> bool
 crate: impl Music :: pub fn state_writes(&self) -> u64
+crate: impl Music :: pub fn store_choices(&mut self, mine: &Mine, now: i64)
 crate: impl Music :: pub fn stored(&self, b: &dyn Blobs, track: &str, q: Quality) -> Result<(String, u64), String>
 crate: impl Music :: pub fn subscribe(&mut self, mine: &Mine, url: &str, title: &str, now: i64) -> Result<(), String>
 crate: impl Music :: pub fn subscriptions(&self) -> &Subscriptions
@@ -172,6 +173,12 @@ crate::mine: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Des
 crate::mine: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub enum Repeat :: All
 crate::mine: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub enum Repeat :: Off
 crate::mine: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub enum Repeat :: One
+crate::mine: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)] pub struct Choices
+crate::mine: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)] pub struct Choices :: pub cache_cap: Option<Option<u64>>
+crate::mine: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)] pub struct Choices :: pub download_cap: Option<Option<u64>>
+crate::mine: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)] pub struct Choices :: pub history_paused: Option<bool>
+crate::mine: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)] pub struct Choices :: pub lookups: Option<bool>
+crate::mine: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)] pub struct Choices :: pub original_on_data: Option<bool>
 crate::mine: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Folders
 crate::mine: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Folders :: pub items: BTreeMap<String, Folder>
 crate::mine: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Folders :: pub places: BTreeMap<String, Place>
@@ -263,6 +270,10 @@ crate::mine: #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct 
 crate::mine: #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Source :: pub password: String
 crate::mine: #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Source :: pub removed: bool
 crate::mine: #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Source :: pub user: String
+crate::mine: impl Choices
+crate::mine: impl Choices :: pub fn is_empty(&self) -> bool
+crate::mine: impl Choices :: pub fn over(&self, s: &Settings) -> Settings
+crate::mine: impl Choices :: pub fn then(self, later: Choices) -> Choices
 crate::mine: impl Folders
 crate::mine: impl Folders :: pub fn active(&self) -> impl Iterator<Item = (&String, &Folder)>
 crate::mine: impl Folders :: pub fn merge(&self, other: &Folders) -> Folders
@@ -273,6 +284,12 @@ crate::mine: impl Free :: pub fn merge(&self, other: &Free) -> Free
 crate::mine: impl Free :: pub fn valid(&self) -> bool
 crate::mine: impl FreeSong
 crate::mine: impl FreeSong :: pub fn id(source: &str, record: &str, song: &str) -> String
+crate::mine: impl Grows for Folders
+crate::mine: impl Grows for Free
+crate::mine: impl Grows for Marks
+crate::mine: impl Grows for Saved
+crate::mine: impl Grows for Servers
+crate::mine: impl Grows for Subscriptions
 crate::mine: impl Item
 crate::mine: impl Item :: pub fn key(&self) -> String
 crate::mine: impl Marks
@@ -293,6 +310,7 @@ crate::mine: impl Servers :: pub fn active(&self) -> impl Iterator<Item = (&Stri
 crate::mine: impl Servers :: pub fn merge(&self, other: &Servers) -> Servers
 crate::mine: impl Servers :: pub fn valid(&self) -> bool
 crate::mine: impl Settings
+crate::mine: impl Settings :: pub fn joined(base: Option<&Settings>, a: &Settings, b: &Settings) -> Settings
 crate::mine: impl Settings :: pub fn looks_up(&self) -> bool
 crate::mine: impl Settings :: pub fn merge(&self, other: &Settings) -> Settings
 crate::mine: impl Subscriptions
@@ -300,6 +318,7 @@ crate::mine: impl Subscriptions :: pub fn active(&self) -> impl Iterator<Item = 
 crate::mine: impl Subscriptions :: pub fn merge(&self, other: &Subscriptions) -> Subscriptions
 crate::mine: impl Subscriptions :: pub fn valid(&self) -> bool
 crate::mine: impl std::fmt::Debug for Source
+crate::mine: impl<'de> Deserialize<'de> for Choices
 crate::mine: pub const FREE: &str
 crate::mine: pub const MOST_FOLDERS: usize
 crate::mine: pub const MOST_MARKS: usize
@@ -309,3 +328,6 @@ crate::mine: pub const MOST_SAVED: usize
 crate::mine: pub const MOST_SERVERS: usize
 crate::mine: pub const MOST_SUBSCRIPTIONS: usize
 crate::mine: pub const MOST_TRACKS: usize
+crate::mine: pub trait Grows
+crate::mine: pub trait Grows :: fn counts(&self) -> Vec<(usize, usize)>
+crate::mine: pub trait Grows :: fn outgrows(&self, was: &Self) -> bool
