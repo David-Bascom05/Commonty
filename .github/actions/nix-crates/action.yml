@@ -1,4 +1,4 @@
-# The outside crates of os.yml's checks as main built them (kept.yml,
+# The outside crates of the flake's checks as main built them (kept.yml,
 # .github/nix-crates.py), which Nix takes by store path; one that is not there is built.
 # After install-nix-action.
 name: nix-crates
