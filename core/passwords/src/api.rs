@@ -80,6 +80,8 @@ struct Open {
     staged: Option<Staged>,
     /// one-use download addresses given out, by token
     downloads: std::collections::HashMap<String, (String, String, Instant)>,
+    /// what a browser asked for (rush.rs)
+    rush: crate::rush::Rush,
 }
 
 /// An import shown before it is written: what the file holds, less the duplicates
@@ -194,7 +196,7 @@ impl Api {
         let org_key = org_key(&keys);
         let opening = {
             let mut i = self.inner();
-            i.open = Some(Open { keys, vault, store, until, org_key, code: None, user_key_id: None, pending: Default::default(), pending_sends: Default::default(), staged: None, downloads: Default::default() });
+            i.open = Some(Open { keys, vault, store, until, org_key, code: None, user_key_id: None, pending: Default::default(), pending_sends: Default::default(), staged: None, downloads: Default::default(), rush: Default::default() });
             self.opening.fetch_add(1, Ordering::SeqCst) + 1
         };
         if let Some(t) = until {
@@ -377,6 +379,49 @@ impl Api {
                 let shared: Vec<Value> = self.host.shared().map(|sh| sh.folders().into_iter().map(|f| json!({
                     "id": f.id, "name": f.name, "account": f.account_name, "write": f.rung == crate::sharing::Rung::Write, "items": f.items })).collect()).unwrap_or_default();
                 return Ok(json!({ "items": items, "folders": folders, "shared": shared, "revision": o.vault.revision }));
+            }
+            // the browser extension (extension.md): what fits the browser's
+            // site, without a secret; then one login's values after a press.
+            // `ask` in an answer: what the app asks the person first; the
+            // answer comes back as `answered`, and the request again
+            Some("fits") => {
+                let page = crate::fit::Site::origin(action["origin"].as_str().unwrap_or_default()).ok_or("not a site")?;
+                if let Err(h) = o.rush.site(Instant::now(), &page.host) {
+                    return crate::rush::say(h);
+                }
+                return Ok(json!({ "logins": crate::fit::list(o.vault.items.values(), &page) }));
+            }
+            Some("fill") => {
+                let page = crate::fit::Site::origin(action["origin"].as_str().unwrap_or_default()).ok_or("not a site")?;
+                let id = id()?;
+                let r = o.vault.items.get(&id).ok_or("no such login")?;
+                let sure = action["near"] == true;
+                crate::fit::may(r, &page, sure)?;
+                // a browser that asks for one login after another is not a person filling forms
+                let now = Instant::now();
+                if let Err(h) = o.rush.login(now, &id) {
+                    return crate::rush::say(h);
+                }
+                let proved = o.rush.take(now, &id, &page.host);
+                if crate::fit::asks(r) && !proved {
+                    return Ok(json!({ "ask": { "what": "pin", "name": r["name"], "site": page.host } }));
+                }
+                return crate::fit::values(r, &page, sure, proved);
+            }
+            Some("answered") => {
+                use crate::rush::Many;
+                let (now, yes) = (Instant::now(), action["yes"] == true);
+                match action["what"].as_str() {
+                    Some("sites") => o.rush.answered(now, Many::Sites, yes),
+                    Some("logins") => o.rush.answered(now, Many::Logins, yes),
+                    Some("pin") if yes => {
+                        let page = crate::fit::Site::origin(action["origin"].as_str().unwrap_or_default()).ok_or("not a site")?;
+                        o.rush.given(now, &id()?, &page.host);
+                    }
+                    Some("pin") => {}
+                    _ => return Err("not a question".into()),
+                }
+                return Ok(Value::Null);
             }
             Some("save") => {
                 let mut record = action["item"].clone();

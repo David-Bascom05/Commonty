@@ -538,7 +538,13 @@ pub fn agent(
             device.activity();
             // for Photos, how much the person chose: read unless they said add
             let grant = write.map(|write| commonty_agent::proto::Grant { write, albums: albums.clone() });
-            agent.answer(id, allow, grant, level.as_deref().and_then(commonty_agent::proto::Level::parse));
+            // a login that asks for the PIN (extension.md): the Allow is the PIN
+            let proved = allow && agent.proof(id);
+            if proved {
+                let me = device.with_client(|c| Ok(c.device_key().public()))?;
+                commonty_app_device::devkey::confirm(device.store.as_ref(), pin.as_ref().map(|p| p.as_str()).filter(|p| !p.is_empty()), &me, "fill this login")?;
+            }
+            agent.answer(id, allow, proved, grant, level.as_deref().and_then(commonty_agent::proto::Level::parse));
             Ok(agent.state(&app))
         }
         Do::Service { name, on } => {

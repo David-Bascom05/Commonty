@@ -13,6 +13,7 @@ pub const NOT_RUNNING: &str =
 pub struct Client {
     s: Stream,
     said: Option<String>,
+    ended: bool,
 }
 
 impl Client {
@@ -35,7 +36,7 @@ impl Client {
             std::io::ErrorKind::PermissionDenied => format!("not connected: {e}"),
             _ => NOT_RUNNING.to_string(),
         })?;
-        let mut c = Client { s, said: None };
+        let mut c = Client { s, said: None, ended: false };
         let hello = Hello { version: VERSION, service, interactive };
         frame::write_json(&mut c.s, &hello).map_err(|_| NOT_RUNNING.to_string())?;
         let v = c.answer()?;
@@ -57,13 +58,24 @@ impl Client {
                     return Ok(v);
                 }
                 Ok(Answer::Error(e)) => return Err(e),
-                Err(_) => return Err("Commonty ended the connection (locked, or stopped in Developer settings)".into()),
+                Err(_) => {
+                    self.ended = true;
+                    return Err("Commonty ended the connection (locked, or stopped in Developer settings)".into());
+                }
             }
         }
     }
 
+    /// Whether the app ended the connection: what was asked got no answer
+    pub fn ended(&self) -> bool {
+        self.ended
+    }
+
     pub fn call(&mut self, req: &Request) -> Result<Value, String> {
-        frame::write_json(&mut self.s, req).map_err(|e| e.to_string())?;
+        frame::write_json(&mut self.s, req).map_err(|e| {
+            self.ended = true;
+            e.to_string()
+        })?;
         self.answer()
     }
 

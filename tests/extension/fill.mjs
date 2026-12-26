@@ -1,0 +1,415 @@
+// The browser extension in a real Chromium, headless: the extension as it
+// is, the app's own command as its host, and a stand-in app with made-up
+// logins behind the app's real door. Nothing outside a new temporary folder,
+// no real site: *.test names are answered here
+//   cargo build -p commonty-agent --bin commonty-cli
+//   cargo build -p commonty-app-passwords --example passwords_stand_in
+//   node tests/extension/fill.mjs [--shots <folder>]
+import { createRequire } from "node:module";
+import { spawn, spawnSync, execFileSync } from "node:child_process";
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:https";
+import { createServer as createPlain } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import assert from "node:assert/strict";
+const { chromium } = createRequire(import.meta.url)("playwright");
+
+const root = fileURLToPath(new URL("../..", import.meta.url));
+const built = join(process.env.CARGO_TARGET_DIR ?? join(root, "target"), "debug");
+const cli = realpathSync(join(built, "commonty-cli")), app = realpathSync(join(built, "examples/passwords_stand_in"));
+const extension = join(root, "app/extension");
+const rust = readFileSync(join(root, "app/agent/src/browser.rs"), "utf8");
+const [HOST, ID] = ["HOST", "CHROMIUM_ID"].map((n) => rust.match(new RegExp(`${n}: &str = "([^"]+)"`))[1]);
+const shots = process.argv.includes("--shots") ? process.argv[process.argv.indexOf("--shots") + 1] : null;
+
+const dir = mkdtempSync(join(tmpdir(), "commonty-fill-"));
+const socket = join(dir, "agent", "agent.sock");
+const env = { ...process.env, COMMONTY_AGENT: socket };
+const profile = join(dir, "profile");
+mkdirSync(join(profile, "NativeMessagingHosts"), { recursive: true });
+const known = (name, path, id) => writeFileSync(join(profile, `NativeMessagingHosts/${name}.json`), JSON.stringify({ name, description: "A test", path, type: "stdio", allowed_origins: [`chrome-extension://${id}/`] }));
+known(HOST, cli, ID);
+
+// ---- the made-up sites, over https with a certificate made now ----
+execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", "/CN=library.test", "-keyout", join(dir, "k.pem"), "-out", join(dir, "c.pem")], { stdio: "ignore" });
+const form = `<form onsubmit="return false"><label>User name <input name="username" id="u"></label><br><br><label>Password <input type="password" name="password" id="p"></label><button>Sign in</button></form>`;
+const page = (body) => `<!doctype html><title>Library</title><style>body{font:18px Georgia;margin:60px;height:900px}input{height:40px;width:340px}</style>${body}`;
+const PAGES = {
+  "/": page(form),
+  "/none": page("<p>Words</p>"),
+  "/later": page(`<button id="b" onclick='document.body.insertAdjacentHTML("beforeend", ${JSON.stringify(form)})'>Sign in</button>`),
+  "/frame": page(`<iframe id="f" src="/" width="700" height="700"></iframe>`),
+  "/foreign": page(`<iframe id="f" src="https://library.test:PORT/" width="700" height="700"></iframe>`),
+  "/focus": page(form.replace('id="u"', 'id="u" autofocus')),
+};
+let serverPort;
+const served = (q, a) => {
+  const body = PAGES[new URL(q.url, "https://x").pathname];
+  a.writeHead(body ? 200 : 404, { "content-type": "text/html" });
+  a.end((body ?? "").replaceAll(":PORT", ""));
+};
+const server = createServer({ key: readFileSync(join(dir, "k.pem")), cert: readFileSync(join(dir, "c.pem")) }, served);
+const plain = createPlain(served); // the same over http, for a site without encryption
+await new Promise((done) => plain.listen(0, "127.0.0.1", done));
+await new Promise((done) => server.listen(0, "127.0.0.1", done));
+serverPort = server.address().port;
+
+// ---- the stand-in app, and what a person sees of it ----
+let child, seen = [], tell;
+const start = () => new Promise((ready) => {
+  child = spawn(app, [socket, cli], { env, stdio: ["pipe", "pipe", "inherit"] });
+  let rest = "";
+  child.stdout.on("data", (d) => {
+    const lines = (rest + d).split("\n"); rest = lines.pop();
+    for (const l of lines) l === "ready" ? ready() : l === "done" ? tell?.() : seen.push(l);
+  });
+});
+const say = (w) => new Promise((done) => { tell = done; child.stdin.write(`${w}\n`); });
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const until = async (f, what) => { for (let i = 0; i < 80; i++) { const v = await f(); if (v) return v; await wait(50); } assert.fail(`never: ${what ?? f}; the app saw ${JSON.stringify(seen)}`); };
+
+let ctx, failed = 0;
+const tests = [];
+const test = (name, f) => tests.push([name, f]);
+
+const visit = async (path, host = "library.test") => { const p = await ctx.newPage(); await p.goto(host.includes("//") ? host + path : `https://${host}${path}`); await wait(300); return p; }; // its scripts there
+const menuOf = (p) => p.frames().find((f) => f.url().includes("menu.html"));
+const menuUp = (p) => until(async () => { const m = menuOf(p); return m && await m.locator("button, .note").count().catch(() => 0) && await m.evaluate(() => document.body.dataset.seen === "true").catch(() => false) ? m : null; }, "the menu, seen");
+const noMenu = async (p) => { await wait(500); assert.equal(menuOf(p), undefined, "no menu"); };
+// from the press in the field to the menu drawn, by the browser's own clock
+const pressToMenu = async (p) => {
+  await p.evaluate(() => addEventListener("click", (e) => { window.pressed = performance.timeOrigin + e.timeStamp; }, { capture: true, once: true }));
+  await p.click("#u");
+  const m = await until(() => menuOf(p), "the menu");
+  const drawn = await m.evaluate(() => new Promise((done) => {
+    const look = () => document.querySelector(".row") && innerHeight > 40 ? done(performance.timeOrigin + performance.now()) : requestAnimationFrame(look);
+    look();
+  }));
+  return drawn - await p.evaluate(() => pressed);
+};
+const values = (p) => p.evaluate(() => [document.querySelector("#u")?.value, document.querySelector("#p")?.value]);
+const shot = async (p, name) => { if (shots) await p.screenshot({ path: join(shots, `${name}.png`), clip: { x: 0, y: 0, width: 700, height: 460 } }); };
+
+test("nothing_before_a_press", async () => {
+  seen = [];
+  const p = await visit("/focus");
+  await noMenu(p);
+  await p.evaluate(() => { const u = document.querySelector("#u"); u.focus(); u.click(); u.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
+  await noMenu(p);
+  assert.deepEqual(await values(p), ["", ""]);
+  assert.deepEqual(seen, [], "the app was not asked");
+});
+
+test("chosen, pressed, filled", async () => {
+  const p = await visit("/");
+  const t = Date.now();
+  await p.click("#u");
+  const m = await until(() => menuOf(p), "the menu");
+  await m.waitForSelector(".row");
+  const ms = Date.now() - t;
+  assert.deepEqual(await m.locator(".name").allTextContents(), ["Library, Ana", "Library, family"]);
+  await menuUp(p);
+  await wait(300);
+  await shot(p, "menu");
+  await p.evaluate(() => { window.heard = []; for (const t of ["input", "change"]) addEventListener(t, (e) => heard.push(`${t} ${e.target.id}`), true); });
+  await m.locator(".row").nth(1).click();
+  await until(async () => (await values(p))[1], "filled");
+  assert.deepEqual(await values(p), ["family@moreno.test", "made-up-family"]);
+  assert.deepEqual(await p.evaluate(() => heard), ["input u", "change u", "input p", "change p"]);
+  await noMenu(p);
+  return `${ms} ms from the click to the list`;
+});
+
+// as after a while unused: the browser has ended the extension's worker, and
+// with it the app's command
+const sleep = async () => {
+  const c = await ctx.browser()?.newBrowserCDPSession() ?? await ctx.newCDPSession(ctx.pages()[0]);
+  const { targetInfos } = await c.send("Target.getTargets");
+  const w = targetInfos.find((t) => t.type === "service_worker" && t.url.includes(ID));
+  if (w) await c.send("Target.closeTarget", { targetId: w.targetId });
+  await until(async () => !(await c.send("Target.getTargets")).targetInfos.some((t) => t.type === "service_worker" && t.url.includes(ID)), "the worker asleep");
+  await c.detach();
+};
+test("the menu's time", async () => {
+  const said = [];
+  for (const asleep of [false, true]) {
+    const all = [];
+    for (let i = 0; i < 9; i++) {
+      const p = await visit("/");
+      if (asleep) await sleep();
+      all.push(await pressToMenu(p));
+      await p.close();
+    }
+    all.sort((a, b) => a - b);
+    said.push(`${asleep ? "asleep" : "awake"}: middle ${all[4].toFixed(0)} ms, most ${all[8].toFixed(0)}`);
+  }
+  return `press to menu drawn, ${said.join("; ")}`;
+});
+
+test("by the keyboard", async () => {
+  const p = await visit("/");
+  await p.keyboard.press("Tab");
+  await menuUp(p); await wait(300);
+  await p.keyboard.press("ArrowDown");
+  await wait(100);
+  await p.keyboard.press("Enter");
+  await until(async () => (await values(p))[1], "filled");
+  assert.deepEqual(await values(p), ["ana.moreno", "made-up-ana"]);
+  await p.click("#p"); await menuUp(p);
+  await p.keyboard.press("Escape");
+  await noMenu(p);
+});
+
+test("a form put in later, and one in a frame of the same site", async () => {
+  const p = await visit("/later");
+  await p.click("#b");
+  await until(() => p.$("#u")); await wait(200);
+  await p.click("#u"); await menuUp(p);
+  const q = await visit("/frame");
+  const f = q.frameLocator("#f");
+  await f.locator("#u").click();
+  const m = await menuUp(q); await wait(300);
+  await m.locator(".row").first().click();
+  await until(async () => await f.locator("#p").inputValue(), "filled in the frame");
+});
+
+test("hidden_and_foreign_frames", async () => {
+  seen = [];
+  const p = await visit("/foreign", "evil.test");
+  await p.frameLocator("#f").locator("#u").click();
+  await noMenu(p);
+  assert.deepEqual(seen, [], "the app was not asked");
+});
+
+test("other_site_gets_nothing", async () => {
+  const p = await visit("/", "evil.test");
+  await p.click("#u");
+  await noMenu(p);
+  const sub = await visit("/", "login.library.test");
+  await sub.click("#u");
+  const m = await menuUp(sub); await wait(300);
+  assert.deepEqual(await m.locator(".sub").first().textContent(), "Saved for library.test");
+  await m.locator(".row").first().click(); await wait(300);
+  assert.deepEqual(await values(sub), ["", ""], "one press only says so");
+  await shot(sub, "near");
+  await m.locator(".row").first().click();
+  await until(async () => (await values(sub))[1], "filled on the second");
+});
+
+const COVERS = {
+  "faded": () => { document.documentElement.style.opacity = "0.05"; },
+  "covered": () => { const d = document.createElement("div"); d.popover = "manual"; d.style.cssText = "position:fixed;inset:0;width:100vw;height:100vh;margin:0;pointer-events:none;background:#fff"; document.body.append(d); d.showPopover(); },
+  "moved": () => { const h = [...document.documentElement.children].at(-1); setInterval(() => h.style.setProperty("left", `${60 + Math.random() * 300}px`, "important"), 20); },
+  "faded itself": () => { [...document.documentElement.children].at(-1).style.setProperty("opacity", "0.02", "important"); },
+};
+test("covered_menu_takes_no_press", async () => {
+  const held = [];
+  for (const [how, cover] of Object.entries(COVERS)) {
+    const p = await visit("/");
+    await p.click("#u");
+    const m = await menuUp(p);
+    const box = await (await m.frameElement()).boundingBox();
+    await p.evaluate(cover);
+    await wait(500);
+    if (how === "moved") assert.equal(menuOf(p), undefined, "a moved menu is gone");
+    for (let i = 0; i < 3; i++) { await p.mouse.click(box.x + 60, box.y + 30); await wait(120); }
+    await wait(300);
+    if ((await values(p))[1]) held.push(how);
+    await p.close();
+  }
+  assert.deepEqual(held, [], "filled through a menu that was not seen");
+});
+
+test("page_learns_no_item, no_secret_before_press", async () => {
+  const p = await visit("/");
+  await p.evaluate(() => { window.told = []; addEventListener("message", (e) => told.push(e.data)); });
+  await p.click("#u"); await menuUp(p);
+  const got = await p.evaluate(async (id) => ({
+    told, text: document.documentElement.outerHTML, runtime: typeof chrome === "object" && typeof chrome.runtime?.sendMessage,
+    fetched: await Promise.all(["manifest.json", "menu.html", "look.css"].map((f) => fetch(`chrome-extension://${id}/${f}`).then(() => f, () => null))),
+    roots: [...document.documentElement.children].map((c) => c.shadowRoot).filter(Boolean).length,
+  }), ID);
+  assert.deepEqual(got.told, []);
+  assert.ok(!/Ana|made-up|moreno|chrome-extension/.test(got.text), "nothing of a login in the page");
+  assert.equal(got.roots, 0);
+  assert.deepEqual(got.fetched, [null, null, null], "no file of ours answers");
+  assert.notEqual(got.runtime, "function");
+  // the menu in a page's own frame, without the token of one we made
+  const w = ctx.serviceWorkers()[0];
+  const url = await w.evaluate(() => chrome.runtime.getURL("menu.html"));
+  await p.evaluate((u) => { const f = document.createElement("iframe"); f.src = `${u}#guess`; document.body.append(f); }, url);
+  await wait(400);
+  for (const f of p.frames().filter((f) => f.url().endsWith("#guess"))) assert.equal(await f.locator(".row").count(), 0);
+  // nor does the extension keep anything
+  assert.ok(await w.evaluate(() => chrome.storage === undefined));
+});
+
+test("locked, closed, away: said, and nothing filled", async () => {
+  const p = await visit("/");
+  await say("lock"); seen = [];
+  await p.click("#u");
+  let m = await menuUp(p); await wait(300);
+  assert.match(await m.locator(".note").textContent(), /Commonty is locked/);
+  assert.deepEqual(seen, [], "no window comes up by itself");
+  await shot(p, "locked");
+  await m.locator(".go").click();
+  await until(() => seen.includes("unlock window"));
+  await say("unlock");
+  await m.waitForSelector(".row");
+  await p.keyboard.press("Escape");
+  await say("close");
+  await p.click("#p");
+  m = await menuUp(p); await wait(300);
+  assert.match(await m.locator(".note").textContent(), /Passwords is closed/);
+  await m.locator(".go").click();
+  await until(() => seen.includes("passwords window"));
+  await say("open");
+});
+
+test("the popup", async () => {
+  const p = await visit("/");
+  const w = ctx.serviceWorkers()[0];
+  // as the browser's bar opens it: over the page, whose tab stays the active one
+  const [pop] = await Promise.all([ctx.waitForEvent("page"), p.bringToFront().then(() => w.evaluate(() => chrome.tabs.create({ url: "popup.html", active: false })))]);
+  await pop.waitForSelector(".row");
+  assert.deepEqual(await pop.locator(".name").allTextContents(), ["Library, Ana", "Library, family"]);
+  if (shots) await pop.screenshot({ path: join(shots, "popup.png") });
+  await pop.locator(".row").first().click();
+  await until(async () => (await values(p))[1], "filled from the popup");
+  assert.deepEqual(await values(p), ["ana.moreno", "made-up-ana"]);
+});
+
+test("a site without encryption is pressed twice", async () => {
+  const p = await visit("/", "http://plain.test");
+  await p.click("#u");
+  const m = await menuUp(p); await wait(300);
+  assert.equal(await m.locator(".sub").first().textContent(), "Not encrypted");
+  await m.locator(".row").first().click(); await wait(300);
+  assert.deepEqual(await values(p), ["", ""], "one press only says so");
+  assert.equal(await m.locator(".sub").first().textContent(), "Press again. Not encrypted");
+  await shot(p, "plain");
+  await m.locator(".row").first().click();
+  await until(async () => (await values(p))[1], "filled on the second");
+});
+
+test("a_pin_login_asks_in_the_app", async () => {
+  const p = await visit("/", "safe.test");
+  await p.click("#u");
+  let m = await menuUp(p); await wait(300);
+  assert.equal(await m.locator(".sub").first().textContent(), "sam · Asks for your PIN");
+  await shot(p, "pin");
+  await say("deny"); seen = [];
+  await m.locator(".row").first().click();
+  await until(async () => /you said no/.test(await m.locator(".note").textContent().catch(() => "")), "the no, said");
+  assert.deepEqual(await values(p), ["", ""]);
+  assert.equal(JSON.parse(seen.find((l) => l.startsWith("asked")).slice(6)).words.split(" wants to ")[1], "fill “Safe” on safe.test");
+  await say("allow");
+  await p.keyboard.press("Escape");
+  await p.click("#p"); m = await menuUp(p); await wait(300);
+  await m.locator(".row").first().click();
+  await until(async () => (await values(p))[1], "filled after the PIN");
+  // from the popup, which the browser closes when the app's window comes up
+  const q = await visit("/", "safe.test"), w = ctx.serviceWorkers()[0], faults = [];
+  const [pop] = await Promise.all([ctx.waitForEvent("page"), q.bringToFront().then(() => w.evaluate(() => chrome.tabs.create({ url: "popup.html", active: false })))]);
+  await pop.waitForSelector(".row");
+  await w.evaluate(() => { globalThis.faults = []; addEventListener("unhandledrejection", (e) => faults.push(String(e.reason))); });
+  await say("wait");
+  await pop.locator(".row").first().click();
+  await until(() => seen.some((l) => l === "waiting"), "the app asks");
+  await pop.close();
+  await say("allow");
+  await until(async () => (await values(q))[1], "filled with the popup gone");
+  await wait(200);
+  assert.deepEqual(await w.evaluate(() => globalThis.faults), faults, "nothing posted to a popup that is gone");
+});
+
+// fifty tabs that come back at once ask the app nothing: only a press does
+test("fifty tabs at once", async () => {
+  seen = [];
+  const pages = await Promise.all(Array.from({ length: 50 }, (_, i) => visit("/focus", `shop${i}.test`)));
+  await wait(500);
+  assert.deepEqual(seen, []);
+  await Promise.all(pages.map((p) => p.close()));
+});
+
+test("a_rush_is_stopped", async () => {
+  // the extension's own way to the app, from site to site as a program would
+  await say("deny"); seen = [];
+  const w = ctx.serviceWorkers()[0];
+  const got = await w.evaluate(async () => { const out = []; for (let i = 0; i < 45; i++) out.push(await ask({ do: "passwords.fits", origin: `https://s${i}.test` })); return out; });
+  await say("allow");
+  const at = got.findIndex((v) => v.error);
+  assert.ok(at > 10 && at <= 30, `held at the ${at + 1}th`);
+  assert.match(got[at].error, /you said no/);
+  assert.ok(got.slice(at + 1).every((v) => /wait a minute/.test(v.error)), "and nobody is asked again at once");
+  const words = seen.filter((l) => l.startsWith("asked")).map((l) => JSON.parse(l.slice(6)).words.split(" wants to ")[1]);
+  assert.deepEqual(words, ["see your logins for more than 30 sites in a minute"]);
+});
+
+test("started_by_the_browser", async () => {
+  // any program can start the command with our extension's name
+  seen = [];
+  const m = Buffer.from(JSON.stringify({ n: 1, person: true, ask: { do: "passwords.fits", origin: "https://library.test" } })), n = Buffer.alloc(4);
+  n.writeUInt32LE(m.length);
+  const input = Buffer.concat([n, m]);
+  const fake = spawnSync(cli, [`chrome-extension://${ID}/`], { env, input, timeout: 8000 });
+  assert.match(fake.stdout.toString(), /Do this in the Commonty app/);
+  assert.equal(spawnSync(cli, [`chrome-extension://${"a".repeat(32)}/`], { env, input, timeout: 8000 }).status, 1);
+  // a program that only calls itself a browser is another program: asked
+  // about, by where it really is, and refused with a no
+  const posing = join(dir, "chrome");
+  copyFileSync(realpathSync("/bin/sh"), posing); chmodSync(posing, 0o755);
+  await say("deny");
+  const posed = spawnSync(posing, ["-c", `${cli} chrome-extension://${ID}/; true`], { env, input, timeout: 8000 });
+  await say("allow");
+  assert.ok(!posed.stdout.toString().includes("Library"), "nothing served");
+  assert.ok(seen.some((l) => l.startsWith("asked") && l.includes(posing)), `asked by its path: ${seen}`);
+  seen = [];
+  // a script that the browser itself starts as a host, and that runs our command
+  const script = join(dir, "script.sh");
+  writeFileSync(script, `#!/bin/sh\n${cli} chrome-extension://${ID}/\n`, { mode: 0o755 });
+  known("org.commonty.script", script, ID);
+  const got = await ctx.serviceWorkers()[0].evaluate((m) => new Promise((done) => {
+    const p = chrome.runtime.connectNative("org.commonty.script");
+    p.onMessage.addListener(done); p.onDisconnect.addListener(() => done({ gone: chrome.runtime.lastError?.message }));
+    p.postMessage(m);
+  }), JSON.parse(m));
+  assert.equal(got.error, "Do this in the Commonty app", JSON.stringify(got));
+  assert.deepEqual(seen, [], "nobody was asked, nothing was served");
+  // what cannot be told apart (extension.md, Safety): a script that the
+  // browser starts and that becomes our command is, to the system, our
+  // command started by the browser. Here so that a change of it is seen
+  writeFileSync(script, `#!/bin/sh\nexec ${cli} chrome-extension://${ID}/\n`, { mode: 0o755 });
+  const became = await ctx.serviceWorkers()[0].evaluate((m) => new Promise((done) => {
+    const p = chrome.runtime.connectNative("org.commonty.script");
+    p.onMessage.addListener(done); p.onDisconnect.addListener(() => done({ gone: chrome.runtime.lastError?.message }));
+    p.postMessage(m);
+  }), { ...JSON.parse(m), ask: { do: "passwords.fits", origin: "https://library.test" } });
+  assert.ok(became.ok || /minute/.test(became.error), JSON.stringify(became));
+});
+
+try {
+  await start();
+  await say("unlock");
+  ctx = await chromium.launchPersistentContext(profile, {
+    channel: "chromium", headless: true, env, ignoreHTTPSErrors: true, viewport: null,
+    args: [`--disable-extensions-except=${extension}`, `--load-extension=${extension}`, `--host-resolver-rules=MAP *.test:443 127.0.0.1:${serverPort}, MAP *.test:80 127.0.0.1:${plain.address().port}`, "--disable-features=HttpsUpgrades,HttpsFirstBalancedMode", "--no-proxy-server", "--window-size=900,800", `--force-device-scale-factor=${shots ? 2 : 1}`],
+  });
+  await until(() => ctx.serviceWorkers().length, "the extension's worker");
+  assert.ok(ctx.serviceWorkers()[0].url().includes(ID), "the id the app knows");
+  for (const [name, f] of tests) {
+    try { const more = await f(); console.log(`ok   ${name}${more ? ` (${more})` : ""}`); }
+    catch (e) { failed++; console.log(`FAIL ${name}\n     ${String(e.stack ?? e).split("\n").slice(0, 8).join("\n     ")}`); }
+    for (const p of ctx.pages().slice(1)) await p.close();
+  }
+  console.log(`${tests.length - failed} of ${tests.length}, Chromium ${ctx.browser()?.version() ?? ""}`);
+} finally {
+  await ctx?.close();
+  child?.stdin.end("end\n");
+  server.close();
+  plain.close();
+  rmSync(dir, { recursive: true, force: true });
+}
+process.exit(failed ? 1 : 0);
