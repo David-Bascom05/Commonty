@@ -71,12 +71,16 @@ export function mount(invoke, where = () => ({ app: "", place: "", title: "", su
         el("button", { className: "m-opt", type: "button", text: "Do it", onclick: () => answer(a.id, "approve") }),
         el("button", { className: "m-opt", type: "button", text: "Cancel", onclick: () => answer(a.id, "cancel") })));
     }
+    for (const g of st.guides) {
+      log.append(el("c-button", { label: `Guide: ${g.title}`, icon: "file", variant: "secondary", size: "small", onclick: () => {
+        // in a narrow window the panel would lie over the guide
+        if (innerWidth < 900) toggle(false);
+        document.dispatchEvent(new CustomEvent("monty-guide", { detail: g.id }));
+      } }));
+    }
     if (st.noModel) {
       log.append(el("p", { className: "m-line m-step", text: "Monty answers from a box of yours with a model on it. None can answer now." }),
         el("c-button", { label: "Models on your boxes", variant: "secondary", size: "small", onclick: () => document.dispatchEvent(new CustomEvent("monty-models")) }));
-    }
-    for (const g of st.guides) {
-      log.append(el("c-button", { label: `Guide: ${g.title}`, icon: "file", variant: "secondary", size: "small", onclick: () => document.dispatchEvent(new CustomEvent("monty-guide", { detail: g.id })) }));
     }
     const w = where();
     chipEl.textContent = chip(w.app, w.title, w.selected);
