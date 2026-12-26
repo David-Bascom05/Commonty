@@ -124,7 +124,7 @@ export function dress(b, name, m, value, { p = SYMBOLS[name], words = "set" } = 
 }
 
 // up to three that look different: a day's is a calendar, whichever day
-const marksOf = (all) => all.filter((x, i) => all.findIndex((y) => y.outerHTML === x.outerHTML) === i).slice(0, 3);
+const marksOf = (all) => all.filter((x, i) => all.findIndex((y) => y.isEqualNode(x)) === i).slice(0, 3);
 
 // Issues that differ: up to three of the values' marks over each other and
 // "Mixed"; of labels, those only some have are dashed
