@@ -521,7 +521,8 @@ fn no_room(list: &Value, g: &Game, mine: bool) -> Option<String> {
     let boxes = list["fits"][if mine { "mine" } else { "any" }].as_array()?;
     let (cpu, memory) = (u64::from(g.cores.max(1)) * 1000, u64::from(g.memory_mib.max(512)) << 20);
     let fits = |b: &Value| b["cpuMillis"].as_u64().unwrap_or(0) >= cpu && b["memory"].as_u64().unwrap_or(0) >= memory;
-    (!boxes.iter().any(fits)).then(|| refused(NO_ROOM.into(), g, mine, &json!({ "free": list["elsewhere"]["free"] })))
+    let known = json!({ "room": list["room"], "elsewhere": { "free": list["elsewhere"]["free"] } });
+    (!boxes.iter().any(fits)).then(|| most_offered(g, mine, &known, false, !mine))
 }
 
 fn node_ask(node: &str, req: Value) -> Value {
@@ -2774,12 +2775,12 @@ mod tests {
         let small = catalogue().game("terraria").unwrap();
         let big = catalogue().game("satisfactory").unwrap();
         assert_eq!(no_room(&list, small, false), None);
-        assert!(no_room(&list, big, false).unwrap().contains("No box you may use can take it now"));
-        assert!(no_room(&list, small, true).unwrap().contains("None of your boxes can take it now"));
+        assert!(no_room(&list, big, false).unwrap().ends_with("No box offers you that now."));
+        assert!(no_room(&list, small, true).unwrap().ends_with("None of your boxes offers My hardware only that now."));
         // what they may use there is said when it is that, and never the one at
         // a time, which stopping would not mend
         let past = json!({ "fits": { "any": [] }, "elsewhere": { "running": 1, "most": 1, "free": { "cpuMillis": 0, "memory": 0 } } });
-        assert!(no_room(&past, small, false).unwrap().contains("more than you may use on other people's boxes"));
+        assert!(no_room(&past, small, false).unwrap().ends_with("On other people's boxes you may use 0 GB of memory and 0 cores more now."));
         // a controller that says nothing of room is asked, and answers itself
         assert_eq!(no_room(&json!({}), big, false), None);
         assert_eq!(said("refused no-box: no box hosts game servers yet".into()), "no box hosts game servers yet");
