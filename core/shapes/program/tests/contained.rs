@@ -25,6 +25,120 @@ fn an_assembly_is_drawn() {
     assert_eq!(&o.stdout[o.stdout.len() - 4..], [0; 4], "every part is drawn");
 }
 
+// an IGES file of one block, 40 x 20 x 10 mm in inches, as a solid (186) or
+// with nothing but surfaces (144) that make none
+fn iges(solid: bool) -> Vec<u8> {
+    let faces: [([usize; 4], [i32; 3]); 6] = [([0, 2, 3, 1], [0, 0, -1]), ([4, 5, 7, 6], [0, 0, 1]), ([0, 1, 5, 4], [0, -1, 0]), ([2, 6, 7, 3], [0, 1, 0]), ([0, 4, 6, 2], [-1, 0, 0]), ([1, 3, 7, 5], [1, 0, 0])];
+    let at = |i: usize| [40.0, 20.0, 10.0].iter().enumerate().map(|(k, v)| format!("{:.12}", if i >> k & 1 == 1 { v / 25.4 } else { 0.0 })).collect::<Vec<_>>().join(",");
+    let mut edges: Vec<(usize, usize)> = vec![];
+    for (f, _) in faces { for k in 0..4 { let e = (f[k].min(f[(k + 1) % 4]), f[k].max(f[(k + 1) % 4])); if !edges.contains(&e) { edges.push(e); } } }
+    // each by its number: 2n + 1 for the nth
+    let mut all: Vec<(u32, String)> = edges.iter().map(|(a, b)| (110, format!("{},{}", at(*a), at(*b)))).collect();
+    let (corners, sides) = (2 * all.len() + 1, 2 * all.len() + 3);
+    all.push((502, format!("8,{}", (0..8).map(at).collect::<Vec<_>>().join(","))));
+    all.push((504, format!("12,{}", edges.iter().enumerate().map(|(n, (a, b))| format!("{},{corners},{},{corners},{}", 2 * n + 1, a + 1, b + 1)).collect::<Vec<_>>().join(","))));
+    let mut shell = String::from("6");
+    for (f, n) in faces {
+        let first = 2 * all.len() + 1;
+        all.push((116, at(f[0])));
+        all.push((123, format!("{},{},{}", n[0], n[1], n[2])));
+        all.push((190, format!("{first},{}", first + 2)));
+        let round: Vec<String> = (0..4).map(|k| { let (a, b) = (f[k], f[(k + 1) % 4]); format!("0,{sides},{},{},0", edges.iter().position(|e| *e == (a.min(b), a.max(b))).unwrap() + 1, u8::from(a < b)) }).collect();
+        all.push((508, format!("4,{}", round.join(","))));
+        all.push((510, format!("{},1,1,{}", first + 4, first + 6)));
+        shell += &format!(",{},1", first + 8);
+    }
+    let last = 2 * all.len() + 1;
+    all.push((514, shell));
+    all.push(if solid { (186, format!("{last},1,0")) } else { (144, "1,1,0,1".into()) });
+    let mut out = String::new();
+    let mut lines = |letter: char, text: &str, wide: usize, back: usize| { let b: Vec<char> = text.chars().collect(); for (n, l) in b.chunks(wide).enumerate() { out += &format!("{:<wide$}{}{letter}{:>7}\n", l.iter().collect::<String>(), if back > 0 { format!("{back:>8}") } else { String::new() }, n + 1); } b.len().div_ceil(wide) };
+    lines('S', "a block", 72, 0);
+    lines('G', "1H,,1H;,5Hblock,5Hb.igs,3Hown,3Hown,32,38,6,308,15,5Hblock,1.0,1,2HIN,1,0.01,15H20261225.120000,1E-6,100.0,3Hown,3Hown,11,0;", 72, 0);
+    let (mut entries, mut params, mut first) = (String::new(), vec![], 1);
+    for (n, (kind, p)) in all.iter().enumerate() {
+        let text = format!("{kind},{p};");
+        let many = text.len().div_ceil(64);
+        for l in [[*kind as usize, first, 0, 0, 0, 0, 0, 0, 0], [*kind as usize, 0, 0, many, 0, 0, 0, 0, 0]] { for v in l { entries += &format!("{v:>8}"); } }
+        params.push((text, 2 * n + 1));
+        first += many;
+    }
+    lines('D', &entries, 72, 0);
+    for (text, n) in params { lines('P', &text, 64, n); }
+    out.into_bytes()
+}
+
+/// How many parts are placed, the box round all of them where they stand, and
+/// how many are left out
+fn drawn(o: &Output) -> (u32, [f64; 6], u32) {
+    assert!(o.status.success(), "{:?}", o.status);
+    let b = &o.stdout;
+    let number = |at: usize| u32::from_le_bytes(b[at..at + 4].try_into().unwrap());
+    let (mut at, mut parts) = (12, vec![]);
+    for _ in 0..number(8) {
+        at += 4 + number(at) as usize + 4;
+        let corners = number(at) as usize;
+        parts.push((0..corners).map(|c| [0, 1, 2].map(|k| f64::from(f32::from_le_bytes(b[at + 4 + (c * 3 + k) * 4..][..4].try_into().unwrap())))).collect::<Vec<_>>());
+        at += 4 + corners * 12;
+        let triangles = number(at) as usize;
+        at += 4 + triangles * 12;
+        let shades = number(at) as usize;
+        at += 4 + shades * 3 + if shades > 0 { triangles } else { 0 };
+    }
+    let (uses, mut span) = (number(at), [f64::MAX, f64::MAX, f64::MAX, f64::MIN, f64::MIN, f64::MIN]);
+    at += 4;
+    for _ in 0..uses {
+        let m: Vec<f64> = b[at + 4..at + 100].chunks(8).map(|v| f64::from_le_bytes(v.try_into().unwrap())).collect();
+        for p in &parts[number(at) as usize] { for k in 0..3 { let v = p[0] * m[k] + p[1] * m[3 + k] + p[2] * m[6 + k] + m[9 + k]; span[k] = span[k].min(v); span[3 + k] = span[3 + k].max(v); } }
+        at += 100;
+        let names = number(at);
+        at += 4;
+        for _ in 0..names { at += 4 + number(at) as usize; }
+    }
+    (uses, span.map(|v| (v * 1000.0).round() / 1000.0), number(at))
+}
+
+// what is no STEP file is told by itself, not by its name
+#[test]
+fn iges_and_parasolid_are_drawn_in_their_own_measure() {
+    assert_eq!(drawn(&run(&[], &iges(true))), (1, [0.0, 0.0, 0.0, 40.0, 20.0, 10.0], 0));
+    // surfaces that aren't sewn to a solid: said, not drawn
+    let o = run(&[], &iges(false));
+    assert_eq!((o.status.code(), &o.stdout[8..12], o.stdout.last_chunk().unwrap()), (Some(0), &[0u8; 4][..], &1u32.to_le_bytes()));
+    // in metres, about the middle of its foot
+    let (many, span, left) = drawn(&run(&[], include_bytes!("cylinder.x_t")));
+    assert_eq!((many, span[2], span[5], left), (1, 0.0, 25.0, 0));
+    assert!(span[3] > 9.9 && span[3] <= 10.0 && span[0] < -9.9, "{span:?}");
+    // an assembly in an assembly: as text and as bytes the same
+    let (text, bytes) = (run(&[], include_bytes!("nested.x_t")), run(&[], include_bytes!("nested.x_b")));
+    // the second pair stands 100 mm from the first, not in it
+    let (many, span, left) = drawn(&text);
+    assert_eq!((many, span[0], span[3], span[2], span[5], left), (4, 0.0, 52.0, 0.0, 10.0, 0));
+    assert!(span[1] < -1.9 && span[4] > 109.9, "{span:?}");
+    assert_eq!(drawn(&text), drawn(&bytes));
+}
+
+#[test]
+fn spoiled_iges_and_parasolid_end_plainly() {
+    let mut seed = 5u64;
+    let mut next = |n: usize| { seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407); (seed >> 33) as usize % n };
+    let all = [iges(true), include_bytes!("cylinder.x_t").to_vec(), include_bytes!("nested.x_t").to_vec(), include_bytes!("nested.x_b").to_vec()];
+    for i in 0..400 {
+        let mut b = all[i % 4].clone();
+        for _ in 0..=next(4) {
+            let at = next(b.len());
+            match next(4) {
+                0 => b[at] = next(256) as u8,
+                1 => b[at] = b'0' + next(10) as u8,
+                2 => { let to = (at + next(20)).min(b.len()); b.drain(at..to); if b.is_empty() { b.push(b' '); } }
+                _ => { let to = (at + next(60)).min(b.len()); let part = b[at..to].to_vec(); let there = next(b.len()); b.splice(there..there, part); }
+            }
+        }
+        let end = run(&[], &b).status;
+        assert!(matches!(end.code(), Some(0 | 5 | 6)), "{i}: {end:?} {:?}", end.signal());
+    }
+}
+
 fn bundle(all: &[(&str, &str)]) -> Vec<u8> {
     let mut b = (all.len() as u32).to_le_bytes().to_vec();
     for (path, text) in all { for part in [path, text] { b.extend((part.len() as u32).to_le_bytes()); b.extend(part.as_bytes()); } }
