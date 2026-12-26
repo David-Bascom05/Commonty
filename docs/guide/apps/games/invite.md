@@ -1,24 +1,39 @@
 ---
-title: Join and invite
-description: Connect from the game, and let friends in.
+title: Invite members
+description: Let other Commonty members join your server, and choose who helps run it.
 ---
 
-![A server's page, with its address](server.png)
+Only people on the server's list can reach it. The server's owner invites members.
 
-## Join
-
-1. Turn on the Commonty app's network.
-2. **Copy** the address on the server's page and paste it where the game asks for a server.
-
-If the server is asleep, click **Join** to wake it.
+![Who can join a server](invite.png)
 
 ## Invite a member
 
-On the server's page, under **Who can join**, type their exact username and click **Invite**.
+1. Open **Games** and click your server.
+2. Under **Players**, find **Who can join**.
+3. Type their exact username and click **Invite**.
 
-## Invite a friend
+Someone who can join another server of yours has a button with their name. Click it instead of typing.
 
-1. On the server's page, find **Who can join**.
-2. Click **Invite a guest** and send them the link. It works once, for 7 days.
+The server then shows under **My servers** on their Games page. They [connect from the game](connect.md).
 
-A friend pastes it into **Paste an invite link** on their Games page and clicks **Add**. **Remove** takes their access away; **Leave** is how a guest goes.
+## Let someone help run it
+
+Beside a member, click **Make manager**. A manager can start and stop the server, change its settings and mods, use the console, remove players from the game and put an older world back. A manager cannot delete the server or change its size.
+
+**Make member** takes this back.
+
+## Remove someone
+
+Click **Remove** beside their name. They can no longer reach the server.
+
+## If something goes wrong
+
+- "no member has exactly that username. Guests are invited by link": check the spelling and the capitals. For someone who is not a member, see [Invite a guest](guests.md).
+- "this server's invite list has not reached this device yet": wait a little and try again.
+- "only the server's owner may": you are a manager. Ask the owner to invite them.
+
+## Related
+
+- [Invite a guest](guests.md)
+- [See who is playing](players.md)

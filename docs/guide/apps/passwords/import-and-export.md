@@ -1,25 +1,44 @@
 ---
 title: Import and export
-description: Bring passwords from a browser or another manager, and save a copy.
+description: Bring passwords from a browser or another password manager, and save a copy as a file.
 ---
 
-First open **Passwords** and unlock it.
+## Bring passwords in
 
-## Import
+First save them as a file in your old browser or password manager. It calls this export.
 
-1. In Passwords, click **Passwords settings**, then **Open** beside **Import and export**.
-2. Pick the file from your old browser or manager (Chrome, Firefox, Bitwarden, 1Password, KeePass and others).
-3. If it has a password, type it. You can name a folder to put everything in.
-4. Click **Show what would be added** and check the count.
-5. Click the button that says how many to add.
+1. Open **Passwords** from Home, and unlock it.
+2. Click **Passwords settings**, at the bottom. Beside **Import and export**, click **Open**.
+3. Choose the file. If it has a password of its own, type that below it.
+4. To keep them together, type the name of a folder.
+5. Click **Show what would be added**, and check the count.
+6. Click the button with that count.
 
-Nothing is written until that last click. Items already here are skipped. Files up to 50 MB.
+Nothing is saved before the last step. Items you have already are left out. Then delete the file: anyone who opens it can read your passwords.
 
-Then delete the old file: it holds your passwords.
+It reads these files, up to 50 MB:
 
-## Export
+- CSV from Chrome and other browsers, Firefox, Safari, 1Password, KeePassXC, LastPass, Dashlane and Bitwarden
+- Bitwarden's JSON and zip, 1Password's 1PUX, KeePass's KDBX, and Proton Pass's JSON, exported without encryption
 
-1. On the same page, type a password to protect the file (8 characters or more), if you want.
-2. Click **Export as JSON**, or **Export with attachments (zip)**.
+## Save a copy
 
-Without a password, and always in the zip, the file holds your passwords in the clear. Keep it safe and delete it after.
+On a computer with Linux or Windows:
+
+1. On the same page, type a password of 8 characters or more, if you want the file protected.
+2. Click **Export as JSON**.
+
+It goes to your downloads folder, without attached files. For those, click **Export with attachments (zip)**. The zip is never protected, whatever you typed. Without protection, anyone who opens the file can read your passwords.
+
+What is in the Trash is left out.
+
+## If something goes wrong
+
+- **No column looked like a password. Say which is which:** choose the column for each, then click **Show what would be added** again.
+- **Passwords is closed**: click **Unlock**, then come back.
+- "this export is encrypted for an account's key": export from Bitwarden again, with a password or unprotected.
+- "the attachments are over 200 MB together": [save the large ones by hand](attachments.md#get-a-file-out), and use **Export as JSON**.
+
+## Related
+
+- [Add a login](add-a-login.md)
