@@ -1,0 +1,4 @@
+# walk.sh <name> <binary> <sections>
+S=${S:?a scratch folder}; . $S/env.sh; d=$S/pl-$1; rm -rf $d; mkdir -p $d/{data,config,cache,etc,state,run,tmp}; chmod 700 $d/run
+env -u WAYLAND_DISPLAY -u WAYLAND_SOCKET -u DBUS_SESSION_BUS_ADDRESS HOME=$d XDG_DATA_HOME=$d/data XDG_CONFIG_HOME=$d/config XDG_CACHE_HOME=$d/cache XDG_CONFIG_DIRS=$d/etc XDG_STATE_HOME=$d/state XDG_RUNTIME_DIR=$d/run TMPDIR=$d/tmp GDK_BACKEND=x11 PULSE_SERVER=unix:/nonexistent GST_PLUGIN_FEATURE_RANK=fakeaudiosink:MAX WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1 WALK_PLAYER=only LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe WALK_VIDEO=$S/samples/walk-pixel.mp4 WALK_VIDEO_HEVC=$S/samples/walk-iphone.mov WALK_MOVIE=$S/samples/walk-film.mkv WALK_SECTIONS=$3 \
+ timeout 1500 xvfb-run -a -s "-screen 0 1400x900x24 -dpi 96" dbus-run-session -- $2 --walk > $S/pl-$1.log 2>&1; echo "exit $?" >> $S/pl-$1.log
