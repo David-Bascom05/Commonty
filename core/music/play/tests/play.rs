@@ -532,3 +532,104 @@ fn volume_goes_there_without_a_click_and_stays() {
     clock.take(4410);
     assert_ne!(clock.take(441)[200], 0.0);
 }
+
+/// A file on a network that can be away, or a server that has lost it.
+struct Web {
+    bytes: Vec<u8>,
+    away: std::sync::atomic::AtomicBool,
+    lost: std::sync::atomic::AtomicBool,
+    asked_away: std::sync::atomic::AtomicUsize,
+}
+
+impl commonty_music_play::RangeSource for Web {
+    fn size(&self) -> u64 {
+        self.bytes.len() as u64
+    }
+    fn far(&self) -> bool {
+        true
+    }
+    fn read_at(&self, at: u64, buf: &mut [u8]) -> std::io::Result<usize> {
+        use std::sync::atomic::Ordering::SeqCst;
+        if self.lost.load(SeqCst) {
+            return Err(std::io::Error::other("not there"));
+        }
+        if self.away.load(SeqCst) {
+            self.asked_away.fetch_add(1, SeqCst);
+            return Err(std::io::ErrorKind::NotConnected.into());
+        }
+        // small parts, as from a server: most of the song is still to come
+        let n = buf.len().min(4096);
+        self.bytes.read_at(at, &mut buf[..n])
+    }
+}
+
+struct WebLib(Vec<std::sync::Arc<Web>>);
+
+struct WebFile(std::sync::Arc<Web>);
+
+impl commonty_music_play::FileHandle for WebFile {
+    fn open(&self) -> std::io::Result<std::sync::Arc<dyn commonty_music_play::RangeSource>> {
+        Ok(self.0.clone())
+    }
+}
+
+impl commonty_music_play::Library for WebLib {
+    fn item(&self, r: &commonty_music_core::entry::TrackRef) -> Result<commonty_music_play::Item, commonty_music_play::Error> {
+        let w = self.0[r.id.parse::<usize>().unwrap()].clone();
+        Ok(commonty_music_play::Item { track_ref: r.clone(), track: entry(&r.id, &w.bytes), original: std::sync::Arc::new(WebFile(w)), small: None })
+    }
+}
+
+fn web(songs: &[&[i16]]) -> (WebLib, Vec<commonty_music_core::entry::TrackRef>) {
+    let lib = WebLib(songs.iter().map(|s| std::sync::Arc::new(Web { bytes: wav(R, 2, s), away: Default::default(), lost: Default::default(), asked_away: Default::default() })).collect());
+    let refs = (0..songs.len()).map(|i| commonty_music_core::entry::TrackRef::new("web", &i.to_string())).collect();
+    (lib, refs)
+}
+
+#[test]
+fn a_network_that_goes_in_the_middle_of_a_song_costs_silence_and_nothing_of_it() {
+    use std::sync::atomic::Ordering::SeqCst;
+    let whole = tone(R, 2, 20 * 44_100, 440.0, 0.5);
+    let (lib, refs) = web(&[&whole, &whole]);
+    let (p, clock) = player(R, 2);
+    p.set_queue(LockedQueue::build(&lib, &refs).unwrap(), 0).unwrap();
+    let mut got = clock.take(2 * 44_100);
+    lib.0.iter().for_each(|w| w.away.store(true, SeqCst));
+    eventually("a read met the network away", || lib.0[0].asked_away.load(SeqCst) > 1);
+    // back by itself while the player waits for the sound: nobody presses anything
+    let back = lib.0.to_vec();
+    let t = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(600));
+        back.iter().for_each(|w| w.away.store(false, SeqCst));
+    });
+    got.extend(clock.take(18 * 44_100));
+    t.join().unwrap();
+    let worst = to_f32(&whole).iter().zip(&got).map(|(a, b)| (a - b).abs()).fold(0f32, f32::max);
+    assert!(worst < 1e-6, "a part of the song is missing or came twice: {worst}");
+    let s = p.status();
+    assert!(s.last_error.is_none() && s.playing, "{:?}", s.last_error);
+}
+
+#[test]
+fn a_song_is_let_go_of_at_once_while_the_network_is_away_and_one_its_server_lost_is_passed_over() {
+    use std::sync::atomic::Ordering::SeqCst;
+    let whole = tone(R, 2, 20 * 44_100, 440.0, 0.5);
+    let (lib, refs) = web(&[&whole, &whole]);
+    let (p, clock) = player(R, 2);
+    lib.0[0].away.store(true, SeqCst);
+    p.set_queue(LockedQueue::build(&lib, &refs).unwrap(), 0).unwrap();
+    eventually("it waits", || lib.0[0].asked_away.load(SeqCst) > 1);
+    let t = std::time::Instant::now();
+    p.next().unwrap();
+    assert!(t.elapsed().as_millis() < 500, "{:?}", t.elapsed());
+    assert!(clock.take(4410).iter().any(|s| *s != 0.0));
+    assert_eq!(p.status().at, 1);
+    // no network's fault: said, and gone past, as ever
+    lib.0[0].away.store(false, SeqCst);
+    lib.0[0].lost.store(true, SeqCst);
+    p.play_item(0).unwrap();
+    clock.take(4410);
+    let s = p.status();
+    assert_eq!(s.at, 1);
+    assert!(s.last_error.is_some());
+}
