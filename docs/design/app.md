@@ -251,10 +251,15 @@ first paint 41 to 51 but seek 188 ms; and one llvmpipe thread, 130 ms). A walk
 on a computer with a GPU, or a faster software path, drops the variable: it
 refuses nothing now, and `WALK_FAR_SEEKS` is how to prove the player there.
 
-With the variable, a walk's player hangs in far seeks about once in 500: the
-walk's price until then, and a hang there is this one (the stacks say it:
-main thread in `gst_element_change_state` or `gst_pad_push_event`, the
-video sink's thread parked in WebKit).
+With the variable, a walk's player hangs in far seeks about once in 500 (the
+stacks say it: main thread in `gst_element_change_state` or
+`gst_pad_push_event`, the video sink's thread parked in WebKit). Counted
+again on 2026-12-26, 300 far seeks a window: with it 5 windows of 8 hung (four
+at a time), without it 0 of 8 (2400 seeks, two at a time). So the player's
+steps, which seek in a playing film and have none of those budgets, are walked
+in a window of their own without the variable (`WALK_PLAYER=only`, log
+`walk-player.log`), and the others with it (`WALK_PLAYER=apart`); a test holds
+that the two leave no step out.
 
 Photos' tiles are decoded by the page, never in a worker (photos.md,
 Browsing), and the walk keeps the variable set.
