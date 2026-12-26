@@ -680,7 +680,7 @@ fn there(api: &commonty_passwords::api::Api) -> Vec<String> {
 fn opened_again(api: &std::sync::Arc<commonty_passwords::api::Api>) {
     api.close();
     api.open(commonty_passwords::keys::DeviceKeys::new().unwrap(), None).unwrap();
-    api.empty_trash();
+    api.empty_trash(commonty_passwords::vault::now_ms());
 }
 
 // Threat: an update erases what was long in Trash. An entry 100 days in it is
@@ -736,6 +736,66 @@ fn what_an_older_version_does_in_trash_never_makes_it_go_sooner() {
     days_pass(store.as_ref(), 31);
     opened_again(&api);
     assert_eq!(there(&api), ["1"]);
+}
+
+// Threat: a wrong clock empties Trash. Moved there, or noted, on a device whose
+// clock says 2020: once a confirmed time is known, its 30 days begin then. A
+// note from the future is none either
+#[test]
+fn what_a_wrong_clock_wrote_never_makes_it_go_sooner() {
+    use commonty_passwords::vault::{now_ms, parse_iso};
+    let d = device();
+    let api = d.p.api().unwrap().clone();
+    let store = d.host.store.clone();
+    let now = now_ms();
+    let in_2020 = parse_iso("2020-01-01T00:00:00.000Z").unwrap();
+    let id = trashed(store.as_ref(), 1, Some((now - in_2020) / DAY));
+    trashed(store.as_ref(), 2, Some(1));
+    let name = format!("items/{id}.json");
+    let mut r: Value = serde_json::from_slice(&store.get(&name).unwrap()).unwrap();
+    for wrong in [in_2020, now + 60 * DAY] {
+        // each note as that clock would have written it
+        r["revisionDate"] = commonty_passwords::vault::iso(wrong).into();
+        store.put(&name, r.to_string().as_bytes()).unwrap();
+        for (n, id) in [("aaaaaaaa-0000-4000-8000-000000000000", &id), ("bbbbbbbb-0000-4000-8000-000000000000", &"00000002-0000-4000-8000-000000000000".to_string())] {
+            let of: Value = serde_json::from_slice(&store.get(&format!("items/{id}.json")).unwrap()).unwrap();
+            store.put(&format!("trash/{n}.json"), json!({ "id": n, "seen": [{ "item": id, "revisionDate": of["revisionDate"], "at": wrong }] }).to_string().as_bytes()).unwrap();
+        }
+        opened_again(&api);
+        assert_eq!(there(&api), ["1", "2"], "{wrong}");
+        let items = api.screen(&json!({ "do": "items" })).unwrap();
+        for i in items["items"].as_array().unwrap() {
+            let goes = i["goes"].as_i64().unwrap();
+            assert!(goes >= now + 30 * DAY && goes < now + 31 * DAY, "noted anew");
+        }
+        opened_again(&api);
+        assert_eq!(there(&api), ["1", "2"], "the next opening either");
+    }
+}
+
+// 60 days without a connection: what was noted before them goes when a
+// confirmed time is there again; what was moved to Trash meanwhile, noted by
+// nobody, is there and its 30 days begin
+#[test]
+fn after_sixty_days_offline_only_what_was_noted_before_goes() {
+    let d = device();
+    let api = d.p.api().unwrap().clone();
+    let store = d.host.store.clone();
+    trashed(store.as_ref(), 1, Some(65));
+    opened_again(&api);
+    days_pass(store.as_ref(), 60);
+    trashed(store.as_ref(), 2, Some(59));
+    api.close();
+    api.open(commonty_passwords::keys::DeviceKeys::new().unwrap(), None).unwrap();
+    assert_eq!(there(&api), ["1", "2"], "opened while offline: nothing goes");
+    opened_again(&api);
+    assert_eq!(there(&api), ["2"]);
+    days_pass(store.as_ref(), 29);
+    opened_again(&api);
+    assert_eq!(there(&api), ["2"]);
+    days_pass(store.as_ref(), 2);
+    opened_again(&api);
+    assert!(there(&api).is_empty());
 }
 
 // A date that cannot be read, and a note that cannot be written: it stays
