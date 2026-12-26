@@ -1,5 +1,8 @@
 # commonty-movies-store: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
 crate: #[derive(Clone)] pub struct Snapshot
+crate: #[derive(Clone)] pub struct Words
+crate: #[derive(Clone)] pub struct Words :: pub read: Vec<(String, String)>
+crate: #[derive(Clone)] pub struct Words :: pub unread: Vec<(String, String)>
 crate: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Download
 crate: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Download :: pub at: i64
 crate: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Download :: pub content: String
@@ -79,6 +82,8 @@ crate: impl Movies :: pub fn video_range(&self, b: &dyn Blobs, video: &str, star
 crate: impl Movies :: pub fn warm(&self, b: &dyn Blobs, video: &str, from: u64) -> Result<Arc<Vec<u8>>, String>
 crate: impl Movies :: pub fn warm_plan(&self, video: &str, from: u64) -> Result<Result<Arc<Vec<u8>>, Opening>, String>
 crate: impl Movies :: pub fn wordless(&self, most: usize) -> Vec<Wordless>
+crate: impl Movies :: pub fn wordless_one(&self, id: &str) -> Option<Wordless>
+crate: impl Wordless
 crate: impl commonty_movies_core::probe::At for StoredFile<'_>
 crate: pub const LAG: i64
 crate: pub const MOST_READ: u64
@@ -90,6 +95,7 @@ crate: pub enum Range
 crate: pub enum Range :: Here(Vec<u8>, u64)
 crate: pub enum Range :: Stored { name: String, at: u64, len: u64, total: u64 }
 crate: pub fn art_name(name: &str) -> String
+crate: pub fn is_wordless(v: &Video) -> bool
 crate: pub fn read_words(b: &dyn Blobs, v: &Wordless) -> Option<Words>
 crate: pub struct Adding
 crate: pub struct Adding :: pub container: String
@@ -112,9 +118,6 @@ crate: pub struct Opening :: pub len: u64
 crate: pub struct Opening :: pub object: String
 crate: pub struct Wordless
 crate: pub struct Wordless :: pub id: String
-crate: pub struct Words
-crate: pub struct Words :: pub read: Vec<(String, String)>
-crate: pub struct Words :: pub unread: Vec<(String, String)>
 crate: pub use commonty_storage_media::Blobs
 crate::record: impl Fresh for commonty_movies_core::library::Title
 crate::record: impl Fresh for commonty_movies_core::library::Video
