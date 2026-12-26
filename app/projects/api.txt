@@ -56,12 +56,14 @@ crate::together: pub fn read(device: &Device, name: &Name) -> Result<Vec<u8>, St
 crate::together: pub fn team_of(ns: &Namespace) -> Option<String>
 crate::together: pub fn waiting(device: &Device) -> Result<BTreeSet<String>, String>
 crate::together: pub mod given
+crate::together: pub mod pictures
 crate::together: pub struct Seats(Mutex<Shared>)
 crate::together::given: impl Given
 crate::together::given: impl Seat
 crate::together::given: impl Shared
 crate::together::given: pub fn guests(s: &Sitting, project: &str, make: bool) -> Result<serde_json::Value, String>
 crate::together::given: pub fn project_of(ns: &Namespace) -> Option<String>
+crate::together::pictures: pub fn read(device: &Device, name: &str) -> Result<Vec<u8>, String>
 crate::you: impl PersonalFile for You
 crate::you: impl You
 crate::you: impl You :: pub fn read(saves: Saves) -> You
