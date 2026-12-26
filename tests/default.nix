@@ -438,6 +438,21 @@ in
         mv log $out
       '';
 
+  # the kit's picker in a real Chromium: its place, its keys, a thousand entries
+  # (tests/kit/picker.sh)
+  kit-picker =
+    pkgs.runCommand "kit-picker"
+      {
+        nativeBuildInputs = [
+          pkgs.python3
+          pkgs.curl
+        ];
+      }
+      ''
+        bash ${./kit/picker.sh} ${./kit} ${../app/web} ${pkgs.chromium}/bin/chromium ${./photos/serve.py} > log || { cat log; exit 1; }
+        mv log $out
+      '';
+
   # every error the app shows can be copied, without what a person wrote
   # (tests/errors/errors.sh)
   app-errors =
@@ -1063,12 +1078,10 @@ in
         FONTCONFIG_FILE = pkgs.makeFontsConf { fontDirectories = [ pkgs.dejavu_fonts.minimal ]; };
       }
       ''
-        mkdir -p window web/preview
+        mkdir -p window web
         cp ${./window/corner.mjs} window/corner.mjs
         cp ${./window/previews.mjs} window/previews.mjs
-        cp ${./web/preview/shapes.mjs} web/preview/shapes.mjs
-        cp ${./web/preview/pictures.mjs} web/preview/pictures.mjs
-        cp ${./web/preview/kicad.mjs} web/preview/kicad.mjs
+        cp -r ${./web/preview} web/preview
         HOME=$TMPDIR node window/previews.mjs ${../app/web} ${pkgs.chromium}/bin/chromium > log
         cat log
         mv log $out
@@ -1133,6 +1146,8 @@ in
         # with no system font at all Chromium loads no font a style names, and
         # what is in the app's monospaced one (an address) is not drawn
         FONTCONFIG_FILE = pkgs.makeFontsConf { fontDirectories = [ pkgs.dejavu_fonts.minimal ]; };
+        # the script in a message's frame, for Mail's states
+        MESSAGE_RS = ../app/core/src/message.rs;
       }
       ''
         for app in ${./window}/states/*.mjs; do
