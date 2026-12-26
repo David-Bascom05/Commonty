@@ -302,7 +302,7 @@ function reaches(name, text, read = (n) => readFileSync(new URL(n, HERE), "utf8"
 
 test("a reader reaches nothing but the files it is made of", () => {
   const readers = readdirSync(HERE).filter((n) => /worker\.js$/.test(n));
-  assert.ok(readers.includes("worker.js"));
+  assert.ok(readers.includes("solid-worker.js"));
   // no worker is started from a file that is not looked at here
   for (const n of readdirSync(HERE).filter((n) => n.endsWith(".js"))) {
     for (const [, from] of readFileSync(new URL(n, HERE), "utf8").matchAll(/new Worker\(([^)]*)/g)) assert.match(from, /^new URL\("\.\/([\w-]*worker\.js)", import\.meta\.url$/, n);
@@ -322,13 +322,35 @@ test("a reader reaches nothing but the files it is made of", () => {
   assert.notDeepEqual(reaches("worker.js", 'import { a } from "./read/a.js";', () => 'import "../open.js";').bad, []);
 });
 
+test("why a file can't be shown is never in the file's own words", async () => {
+  // written out here, each of them: none is put together
+  for (const n of readdirSync(HERE, { recursive: true }).filter((n) => /^read\/|worker\.js$/.test(n) && n.endsWith(".js"))) {
+    for (const [, how] of readFileSync(new URL(n, HERE), "utf8").matchAll(/new Bad\(([^;]*?)\)(?=[;,)\s}])/g)) assert.match(how, /^(?:"[^"]*"|[A-Z_]+|why|this\.why|[\w.]+ \? (?:"[^"]*"|[A-Z_]+) : (?:"[^"]*"|[A-Z_]+))$/, `${n}: ${how}`);
+  }
+  const said = [], MARK = "Zq7Mark", noisy = console.error;
+  globalThis.self = {};
+  globalThis.postMessage = (what) => { if (what.is === "bad") said.push(what.why); };
+  console.error = () => {};
+  try {
+    const whole = [`solid ${MARK}\nfacet ${MARK}`, `<svg xmlns="${MARK}"><${MARK}`, `<svg xmlns="http://www.w3.org/2000/svg"><foreignObject ${MARK}="1">${MARK}</foreignObject></svg>`, `(${MARK} "${MARK}`, `(kicad_sch (${MARK} (${MARK})`, `PK\x03\x04${MARK}`, `\x89PNG\r\n\x1a\n${MARK}`, MARK, ""];
+    for (const n of readdirSync(HERE).filter((n) => /worker\.js$/.test(n))) {
+      await import(new URL(`${n}?words`, HERE));
+      for (const kind of ["stl", "3mf", "image", "svg", "csv", "tsv", "fg", "kicad_sch", "kicad_pcb", "kicad_sym", "kicad_mod", MARK]) for (const text of whole) await self.onmessage({ data: { kind, now: Uint8Array.from(Buffer.from(text, "latin1")).buffer } });
+    }
+  } finally { console.error = noisy; delete globalThis.self; delete globalThis.postMessage; }
+  assert.ok(said.length > 50 && said.every((why) => /^[A-Z][^]*\.$/.test(why) && !why.includes(MARK)), [...new Set(said)].join("\n"));
+});
+
 test("a kind of file no reader is there for gets the plain sentence", async () => {
   const said = [];
   globalThis.self = {};
   globalThis.postMessage = (what) => said.push(what);
   try {
-    await import("../../app/web/shared/preview/worker.js");
-    for (const kind of ["dwg", "constructor", "toString", "__proto__", "hasOwnProperty", undefined]) await self.onmessage({ data: { kind, now: new ArrayBuffer(4) } });
-    assert.deepEqual(said, Array(6).fill({ is: "bad", why: "This file can't be read." }));
+    for (const n of readdirSync(HERE).filter((n) => /worker\.js$/.test(n))) {
+      said.length = 0;
+      await import(new URL(n, HERE));
+      for (const kind of ["dwg", "constructor", "toString", "__proto__", "hasOwnProperty", undefined]) await self.onmessage({ data: { kind, now: new ArrayBuffer(4) } });
+      assert.deepEqual(said, Array(6).fill({ is: "bad", why: "This file can't be read." }), n);
+    }
   } finally { delete globalThis.self; delete globalThis.postMessage; }
 });
