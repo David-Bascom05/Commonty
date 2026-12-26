@@ -26,14 +26,18 @@ const MOVED = 4;           // the window's pixels a pointer goes before it draws
 const SIGN = 20;           // a note's sign on the page, in points
 
 const click = matchMedia("(pointer: coarse)").matches ? "Tap" : "Click";
-const TOOLS = [{ key: "highlight", label: "Highlight" }, { key: "note", label: "Note" }, { key: "draw", label: "Draw" }, { key: "text", label: "Text" }, { key: "sign", label: "Signature" }];
-const NAMES = { highlight: "Highlight", note: "Note", draw: "Drawing", text: "Text" };
+const TOOLS = [{ key: "highlight", label: "Highlight" }, { key: "note", label: "Note" }, { key: "draw", label: "Draw" }, { key: "text", label: "Text" }, { key: "stamp", label: "Stamp" }, { key: "sign", label: "Signature" }];
+const NAMES = { highlight: "Highlight", note: "Note", draw: "Drawing", text: "Text", stamp: "Stamp" };
+const STAMPS = ["APPROVED", "PAID", "DRAFT", "CONFIDENTIAL", "VOID"];
+const PRESSES = [{ key: 14, label: "Small" }, { key: 24, label: "Normal" }, { key: 40, label: "Large" }];
+const today = () => new Date().toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
 const PENS = [{ key: 90, label: "Small" }, { key: 140, label: "Normal" }, { key: 200, label: "Large" }];   // how wide a signature is
 const HOW = {
   highlight: `Drag over words. ${click} a highlight to change it.`,
   draw: matchMedia("(pointer: coarse)").matches ? "Draw with a finger. Scroll with two." : "Draw on the page. Click a line to change it.",
   note: `${click} where the note goes, or a note to change it. Drag to move it.`,
   text: `${click} where the text goes, or a text to change it. Drag to move it.`,
+  stamp: `${click} where the stamp goes, or a stamp to change it. Drag to move it.`,
   sign: `${click} where your signature goes. Drag it to move it.`,
 };
 const NONE = { gone: [], fresh: [] };
@@ -44,7 +48,8 @@ export function pdfMarks(root, pages, { ask, onSaved, onDone }) {
   let now = NONE;
   let before = [];
   let picked = null;
-  const chosen = { highlight: COLORS[0].key, note: COLORS[0].key, draw: INKS[0].key, text: INKS[0].key };
+  const chosen = { highlight: COLORS[0].key, note: COLORS[0].key, draw: INKS[0].key, text: INKS[0].key, stamp: INKS[2].key };
+  let stamped = { words: STAMPS[0], dated: true, size: PRESSES[1].key };   // as last put, for the next place
   let signature = { lines: [], wide: PENS[1].key };   // as last drawn, for the next place
   let letters = SIZES[1].key;
   let tool = TOOLS[0].key;
@@ -93,6 +98,21 @@ export function pdfMarks(root, pages, { ask, onSaved, onDone }) {
     over.ariaHidden = "true";
     Object.assign(over.viewBox.baseVal, { width: w, height: h });
     const long = (value) => Object.assign(over.createSVGLength(), { value });
+    if (m.kind === "stamp") {
+      const half = m.frame / 2, frame = make("rect", { fill: "none", stroke: m.color, strokeWidth: m.frame, strokeLinejoin: "round" });
+      for (const [k, v] of Object.entries({ x: m.spot[0] + half, y: m.spot[1] + half, width: m.wide - m.frame, height: m.tall - m.frame })) frame[k].baseVal.value = v;
+      over.append(frame, ...m.rows.map(([text, size, x, y, wide]) => {
+        const row = Object.assign(make("text", { fill: m.color, stroke: m.color, strokeWidth: size * m.bold, fontSize: `${size}px` }), { textContent: text });
+        row.x.baseVal.appendItem(long(m.spot[0] + x));
+        row.y.baseVal.appendItem(long(m.spot[1] + y));
+        if (wide) {
+          row.textLength.baseVal.value = wide;
+          row.lengthAdjust.baseVal = SVGTextContentElement.LENGTHADJUST_SPACINGANDGLYPHS;
+        }
+        return row;
+      }));
+      return over;
+    }
     over.append(...m.kind === "text" ? m.rows.map(([text, wide], i) => {
       const row = Object.assign(make("text", { fill: m.color, fontSize: `${m.size}px` }), { textContent: text });
       row.x.baseVal.appendItem(long(m.spot[0] + PAD));
@@ -117,7 +137,7 @@ export function pdfMarks(root, pages, { ask, onSaved, onDone }) {
     const focused = p.layer.contains(document.activeElement) && document.activeElement !== p.layer;
     p.layer.replaceChildren(...on(page).map((of) => {
       const m = p.moved?.of === of ? { ...of, ...p.moved.to } : of;
-      const says = Boolean((m.kind !== "text" && m.text) || m.answers?.length);
+      const says = Boolean((!worded(m) && m.text) || m.answers?.length);
       const mark = el("div", { className: `pdfv-mark${says ? " pdfv-says" : ""}${carried(m) ? " pdfv-held" : ""}` }, m.kind === "note"
         ? el("i", { className: "pdfv-sign", style: `${place(area(m)[0], p.size)};background:${m.color}` }, icon("comment"))
         : m.kind !== "highlight" ? [lines(m, p.size), el("i", { style: place(area(m)[0], p.size) })]
@@ -150,10 +170,10 @@ export function pdfMarks(root, pages, { ask, onSaved, onDone }) {
     if (leaves.label !== label) leaves.label = label;
     tools.hidden = Boolean(picked);
     picks.hidden = !picked;
-    const kind = picked?.kind ?? kindOf(tool), inks = kind === "draw" || kind === "text" ? INKS : COLORS;
+    const kind = picked?.kind ?? kindOf(tool), inks = kind === "highlight" || kind === "note" ? COLORS : INKS;
     if (colors.tabs !== inks) colors.tabs = inks;
     if (colors.active !== chosen[kind]) colors.active = chosen[kind];
-    writes.hidden = picked?.kind === "text" && !picked.answers?.length;
+    writes.hidden = worded(picked ?? {}) && !picked.answers?.length;
     said.textContent = saving ? "Saving…" : picked ? picked.text || `${NAMES[picked.kind]} picked` : HOW[tool];
     pages.classList.toggle("pdfv-draws", marking);
     pages.classList.toggle("pdfv-inks", marking && tool === "draw");
@@ -191,7 +211,7 @@ export function pdfMarks(root, pages, { ask, onSaved, onDone }) {
   // where on the page a mark is
   function area(m) {
     if (m.kind === "note") return [[m.spot[0], m.spot[1], m.spot[0] + SIGN, m.spot[1] + SIGN]];
-    if (m.kind === "text") return [[m.spot[0], m.spot[1], m.spot[0] + m.wide, m.spot[1] + m.tall]];
+    if (worded(m)) return [[m.spot[0], m.spot[1], m.spot[0] + m.wide, m.spot[1] + m.tall]];
     if (m.kind !== "draw") return m.boxes;
     const b = [Infinity, Infinity, -Infinity, -Infinity], by = m.width / 2;
     for (const [x, y] of m.lines.flat()) { b[0] = Math.min(b[0], x - by); b[1] = Math.min(b[1], y - by); b[2] = Math.max(b[2], x + by); b[3] = Math.max(b[3], y + by); }
@@ -213,13 +233,16 @@ export function pdfMarks(root, pages, { ask, onSaved, onDone }) {
 
   // what the tool in hand drags about
   const carried = (m) => tool === "sign" ? m.kind === "draw" : held(m) && m.kind === tool;
-  const held = (m) => m.kind === "note" || m.kind === "text";
+  const held = (m) => m.kind === "note" || worded(m);
+  // its words stand on the page itself
+  const worded = (m) => m.kind === "text" || m.kind === "stamp";
   function open1(m) {
     if (!marking || held(m)) write(m); else pick(m === picked ? null : m);
   }
 
   // a mark's words, to read, and while the person marks to write. `fresh`: it is not on the page yet
   function write(m, fresh = false) {
+    if (marking && m.kind === "stamp") { press(m, fresh); return; }
     const field = marking ? el("c-field", { label: "Text", lines: 5, maxlength: 20000, value: m.text }) : null;
     const sizes = marking && m.kind === "text" ? el("c-tabs", { tabs: SIZES, active: m.size, ariaLabel: "Size" }) : null;
     const paints = marking && held(m) ? el("c-tabs", { tabs: m.kind === "text" ? INKS : COLORS, active: m.color, ariaLabel: "Colour" }) : null;
@@ -253,6 +276,43 @@ export function pdfMarks(root, pages, { ask, onSaved, onDone }) {
     const p = popup({ title: held(m) ? NAMES[m.kind] : "Comment", className: "small",
       body: el("div", {}, field ?? line(m.by, m.text), sizes, paints, (m.answers ?? []).map((a) => line(a.by, a.text))), foot: acts });
     field?.focus();
+  }
+
+  // a stamp's words, its size and colour. A new one goes with its middle where the click was
+  function press(m, fresh) {
+    const [first, ...more] = m.text.split("\n");
+    const field = el("c-field", { label: "Words", maxlength: 60, value: fresh ? stamped.words : first });
+    const ready = el("div", { className: "pdfv-ready" }, STAMPS.map((s) => button(s[0] + s.slice(1).toLowerCase(), () => { field.value = s; })));
+    const date = more.join("\n") || today();
+    const dated = el("c-check", { label: `With ${date} under it`, checked: fresh ? stamped.dated : more.length > 0 });
+    const sizes = el("c-tabs", { tabs: PRESSES, active: fresh ? stamped.size : m.size, ariaLabel: "Size" });
+    const paints = el("c-tabs", { tabs: INKS, active: fresh ? chosen.stamp : m.color, ariaLabel: "Colour" });
+    const done = async () => {
+      const words = field.value.trim(), size = sizes.active ?? m.size, color = paints.active ?? m.color;
+      if (!words) { field.error = "Write what the stamp says."; return; }
+      const props = { text: dated.checked ? `${words}\n${date}` : words, color, size };
+      try {
+        Object.assign(props, await ask({ do: "lay", page: m.page, stamp: true, text: props.text, size }));
+      } catch (e) {
+        field.error = String(e);
+        return;
+      }
+      if (!p.el.isConnected) return;
+      p.close();
+      stamped = { words, dated: dated.checked, size };
+      chosen.stamp = color;
+      const { w, h } = near.get(m.page)?.size ?? { w: Infinity, h: Infinity };   // scrolled far away meanwhile
+      const middle = fresh ? m.spot : [m.spot[0] + m.wide / 2, m.spot[1] + m.tall / 2];
+      props.spot = [[w, props.wide], [h, props.tall]].map(([most, long], i) => Math.round(Math.max(0, Math.min(middle[i] - long / 2, most - long)) * 100) / 100);
+      if (fresh) change({ ...now, fresh: [...now.fresh, { ...m, ...props }] });
+      else if (props.text !== m.text || size !== m.size || color !== m.color) alter(m, props); else show();
+    };
+    field.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); done(); } });
+    const p = popup({ title: "Stamp", className: "small", body: el("div", {}, field, ready, dated, sizes, paints), foot: [
+      ...(fresh ? [] : [button("Delete", () => { p.close(); change(without(m)); })]),
+      button("Cancel", () => p.close()),
+      button(fresh ? "Add" : "Change", done, "primary")] });
+    field.focus();
   }
 
   // the person's signature, drawn large, to be put with its foot at a place
@@ -312,6 +372,7 @@ export function pdfMarks(root, pages, { ask, onSaved, onDone }) {
   function begin(page, x, y) {
     const { w, h } = near.get(page).size;
     if (tool === "sign") { sign(page, x, y); return; }
+    if (tool === "stamp") { write({ page, kind: "stamp", spot: [x, y], text: "" }, true); return; }
     if (tool === "text") {
       // the line where the click was
       write({ page, kind: "text", color: chosen.text, size: letters, spot: [Math.max(0, Math.min(x, w - letters) - PAD), Math.max(0, Math.min(y - letters / 2, h - 2 * letters))], text: "" }, true);

@@ -124,6 +124,7 @@ crate::marks: #[derive(Clone, Debug, PartialEq)] pub enum Shape
 crate::marks: #[derive(Clone, Debug, PartialEq)] pub enum Shape :: Draw { lines: Vec<Vec<[f64; 2]>>, width: f64 }
 crate::marks: #[derive(Clone, Debug, PartialEq)] pub enum Shape :: Highlight(Vec<Bounds>)
 crate::marks: #[derive(Clone, Debug, PartialEq)] pub enum Shape :: Note([f64; 2])
+crate::marks: #[derive(Clone, Debug, PartialEq)] pub enum Shape :: Stamp { at: [f64; 2], size: f64 }
 crate::marks: #[derive(Clone, Debug, PartialEq)] pub enum Shape :: Text { at: [f64; 2], size: f64, wide: f64 }
 crate::marks: #[derive(Clone, Debug, PartialEq)] pub struct Found
 crate::marks: #[derive(Clone, Debug, PartialEq)] pub struct Found :: pub answers: Vec<(String, String)>
@@ -134,10 +135,16 @@ crate::marks: #[derive(Clone, Debug, PartialEq)] pub struct Mark
 crate::marks: #[derive(Clone, Debug, PartialEq)] pub struct Mark :: pub color: [u8; 3]
 crate::marks: #[derive(Clone, Debug, PartialEq)] pub struct Mark :: pub shape: Shape
 crate::marks: #[derive(Clone, Debug, PartialEq)] pub struct Mark :: pub text: String
+crate::marks: #[derive(Clone, Debug, PartialEq)] pub struct Stamped
+crate::marks: #[derive(Clone, Debug, PartialEq)] pub struct Stamped :: pub rows: Vec<(String, f64, f64, f64, f64)>
+crate::marks: #[derive(Clone, Debug, PartialEq)] pub struct Stamped :: pub tall: f64
+crate::marks: #[derive(Clone, Debug, PartialEq)] pub struct Stamped :: pub wide: f64
 crate::marks: #[derive(Clone, Debug, PartialEq)] pub struct Word
 crate::marks: #[derive(Clone, Debug, PartialEq)] pub struct Word :: pub bounds: Bounds
 crate::marks: #[derive(Clone, Debug, PartialEq)] pub struct Word :: pub run: usize
 crate::marks: impl Out
+crate::marks: pub const BOLD: f64
+crate::marks: pub const FRAME: f64
 crate::marks: pub const MOST: usize
 crate::marks: pub const MOST_POINTS: usize
 crate::marks: pub const MOST_TEXT: usize
@@ -146,6 +153,7 @@ crate::marks: pub fn from_view(page: &Page, x: f64, y: f64) -> (f64, f64)
 crate::marks: pub fn laid(text: &str, size: f64, x: f64, page_wide: f64) -> Result<(Vec<String>, f64), Refused>
 crate::marks: pub fn mark(doc: &Document, changes: &[(usize, Change)], cancel: &Cancel) -> Result<Document, Refused>
 crate::marks: pub fn marks(doc: &Document, page: &Page) -> Vec<Found>
+crate::marks: pub fn stamped(text: &str, size: f64) -> Result<Stamped, Refused>
 crate::marks: pub fn tall(lines: usize, size: f64) -> f64
 crate::marks: pub fn unmarked(doc: &Document, page: &Page) -> Page
 crate::marks: pub fn words(text: &PageText, page: &Page) -> Vec<Word>

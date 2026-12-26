@@ -60,7 +60,7 @@ with who made it, its comment and the answers to it.
 
 - The window draws the marks over the page's picture, which is made without them (`unmarked`), so that one can
   be changed and undone without the page drawn again
-  (`app/web/shared/pdf/marks.js`): ours and other programs' highlights, notes, drawings and plain text
+  (`app/web/shared/pdf/marks.js`): ours and other programs' highlights, notes, drawings, plain text
   boxes, for reading too. Other kinds are in the picture as they look, and cannot be changed yet.
 - `Mark` in the viewer's bar, where the app says the file can be saved. A drag takes whole words, in the order
   the page writes them, so a column stays a column. A click takes one word, or picks a highlight to delete or
@@ -79,6 +79,12 @@ with who made it, its comment and the answers to it.
   The window draws the lines in the app's font, each made as wide as it is in Helvetica.
 - Another program's text box that has a frame, a background or styles of its own stays in the picture as it
   looks, and cannot be changed yet. A plain one can be, and is then in our font.
+- A stamp is the PDF's own `Stamp` annotation, named `CommontyWords`: up to three lines of words in a frame, in
+  Helvetica, made bold by a line around the letters. The first line is large, and under it the day it was put
+  there, if the person wants. Its size is read back from its height. The words put last are offered for the next
+  place while the PDF is open. Other programs' stamps stay in the picture, and cannot be changed yet.
+- A text or a stamp on a page turned after it was put there stays in the picture as it lies, and cannot be
+  changed until the page is turned back.
 - A signature is a drawing too, of several lines, drawn large in a popup and put on as wide as was chosen, its foot
   where the person clicked. The last one is kept for the next place while the PDF is open, and nowhere after. The
   Signature tool drags any drawing. It is ink and proves nothing.

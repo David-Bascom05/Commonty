@@ -75,6 +75,7 @@
 .pdfv .pdfv-cover [aria-pressed="true"], .pdfv .pdfv-cover i:focus-visible { outline: 3px solid var(--amber); }
 .pdfv-left { max-height: 30vh; overflow: auto; margin: 8px 0; padding-left: 20px; overflow-wrap: anywhere; }
 /* where a signature is drawn, in a popup: outside the viewer's own box */
+.pdfv-ready { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
 .pdfv-pad { position: relative; aspect-ratio: 390 / 150; margin-bottom: 12px; border: 1px solid var(--edge); border-radius: var(--r); background: linear-gradient(var(--line), var(--line)) 50% 80% / 88% 1px no-repeat var(--paper); cursor: crosshair; touch-action: none; }
 .pdfv-pad svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 /* a form's fields (fill.js), over the page's picture: seen through until something in them is not in it yet */
@@ -120,7 +121,8 @@
 .pdfv .pdfv-by { display: none; }
 .pdfv .pdfv-search { order: 1; max-width: none; flex: 1 1 150px; }
 .pdfv .pdfv-bar > .pdfv-acts { order: 2; }
-.pdfv .pdfv-marking .pdfv-said { order: 1; flex-basis: 100%; }
+/* two lines, said or not: the page stays under the finger */
+.pdfv .pdfv-marking .pdfv-said { order: 1; flex-basis: 100%; min-height: 2lh; }
 }
 @media (prefers-reduced-motion: reduce) {
 .pdfv .pdfv-paper { transition: none; }

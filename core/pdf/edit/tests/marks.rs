@@ -1,7 +1,7 @@
 //! Marks put on a page and taken off, as other programs read them too
 mod support;
 use commonty_pdf::{Cancel, Document, Limits};
-use commonty_pdf_edit::{laid, mark, marks, save, words, Arrangement, Bounds, Change, Mark, Refused, Shape};
+use commonty_pdf_edit::{laid, mark, marks, save, stamped, words, Arrangement, Bounds, Change, Mark, Refused, Shape};
 use support::{objects, open, shown, stream, swap, table};
 
 const YELLOW: [u8; 3] = [255, 230, 109];
@@ -362,4 +362,96 @@ fn text_of_other_programs_is_read_as_far_as_it_says() {
     let new = mark(&d, &[(0, Change::To(0, Mark { text: "Goodbye".into(), ..got[0].1.clone() }))], &Cancel::new()).unwrap();
     assert_eq!(on(&new, 0)[0].1.text, "Goodbye");
     assert!(!bytes_say(&new, "Hello"));
+}
+
+#[test]
+fn a_stamp_is_where_and_what_was_put_there() {
+    let said = "PAID\n26 Dec 2026";
+    let stamp = |at, size, text: &str| Mark { color: [200, 30, 30], shape: Shape::Stamp { at, size }, text: text.into() };
+    let turned = |d: &Document, turn| { let mut a = Arrangement::of(2); a.rotate(0, turn); save(d, &a, &Cancel::new()).unwrap() };
+    let laid = stamped(said, 24.0).unwrap();
+    assert!(laid.rows.len() == 2 && laid.rows.iter().all(|(_, _, x, y, w)| *x > 0.0 && (2.0 * x + w - laid.wide).abs() < 0.01 && *y < laid.tall));
+    for turn in 0..4 {
+        let mut d = open(stream(&objects(2)));
+        if turn > 0 {
+            d = turned(&d, turn);
+        }
+        let one = put(&d, &[], &[(0, stamp([60.0, 40.0], 24.0, said))]).unwrap();
+        let got = on(&one, 0);
+        let Shape::Stamp { at, size } = got[0].1.shape else { panic!("a stamp") };
+        assert!((at[0] - 60.0).abs() < 0.01 && (at[1] - 40.0).abs() < 0.01 && (size - 24.0).abs() < 0.02, "turn {turn}: {at:?} {size}");
+        assert_eq!((got[0].1.text.as_str(), got[0].1.color), (said, [200, 30, 30]));
+        // its ink lies in its box as the page is seen, frame and all
+        let page = &one.pages(&Cancel::new()).unwrap()[0];
+        let b = one.render_page(page, 2.0, &Cancel::new()).unwrap();
+        let red: Vec<(f64, f64)> = b.data.chunks(4).enumerate().filter(|(_, p)| p[0] > 150 && p[1] < 80).map(|(i, _)| ((i % b.width) as f64 / 2.0, (i / b.width) as f64 / 2.0)).collect();
+        let (x0, x1) = (red.iter().map(|p| p.0).fold(f64::MAX, f64::min), red.iter().map(|p| p.0).fold(f64::MIN, f64::max));
+        let (y0, y1) = (red.iter().map(|p| p.1).fold(f64::MAX, f64::min), red.iter().map(|p| p.1).fold(f64::MIN, f64::max));
+        for (is, want) in [(x0, 60.0), (x1, 60.0 + laid.wide), (y0, 40.0), (y1, 40.0 + laid.tall)] {
+            assert!((is - want).abs() < 1.5, "turn {turn}: {is} for {want}");
+        }
+        // the page turned after: the picture has it as it lies, and nothing is drawn over it
+        assert!(on(&turned(&one, 1), 0).is_empty());
+        let none = mark(&one, &[(0, Change::Off(0))], &Cancel::new()).unwrap();
+        assert!(on(&none, 0).is_empty() && !bytes_say(&none, "PAID") && !bytes_say(&none, "50414944"));
+    }
+    let d = open(table(&objects(1)));
+    let with = |text: &str, at, size| put(&d, &[], &[(0, stamp(at, size, text))]).err();
+    assert_eq!(with("да", [0.0; 2], 12.0), Some(Refused::Letter('д')));
+    assert_eq!(with("a", [5000.0, 0.0], 12.0), Some(Refused::OffPage));
+    for (text, at, size) in [(" ", [0.0; 2], 12.0), ("a", [f64::NAN, 0.0], 12.0), ("a", [0.0; 2], 0.0), ("a", [0.0; 2], f64::NAN), ("a\nb\nc\nd", [0.0; 2], 12.0), (&"a".repeat(61), [0.0; 2], 12.0)] {
+        assert_eq!(with(text, at, size), Some(Refused::TooMuch));
+    }
+    // another program's is not ours to change
+    let other = with_stamp();
+    assert!(on(&other, 0).is_empty());
+}
+
+fn with_stamp() -> Document {
+    with("<< /Type /Annot /Subtype /Stamp /Name /Approved /Rect [10 10 100 40] /Contents (Approved) >>", &[])
+}
+
+#[test]
+fn a_text_on_a_page_turned_after_is_left_as_it_lies() {
+    let d = open(stream(&objects(2)));
+    let one = put(&d, &[], &[(0, Mark { color: YELLOW, shape: Shape::Text { at: [20.0, 40.0], size: 12.0, wide: 80.0 }, text: "here".into() })]).unwrap();
+    let mut a = Arrangement::of(2);
+    a.rotate(0, 1);
+    assert_eq!(on(&one, 0).len(), 1);
+    assert!(on(&save(&one, &a, &Cancel::new()).unwrap(), 0).is_empty());
+}
+
+// upright and in its place there too, however the page is turned
+#[test]
+fn a_stamp_is_drawn_alike_by_poppler() {
+    if std::process::Command::new("pdftoppm").arg("-v").output().is_err() {
+        assert!(std::env::var_os("COMMONTY_PDF_TOOLS").is_none(), "pdftoppm is not installed");
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("stamp-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    for turn in 0..4 {
+        let mut a = Arrangement::of(2);
+        a.rotate(0, turn);
+        let d = open(stream(&objects(2)));
+        let d = if turn > 0 { save(&d, &a, &Cancel::new()).unwrap() } else { d };
+        let m = Mark { color: [200, 30, 30], shape: Shape::Stamp { at: [60.0, 40.0], size: 24.0 }, text: "PAID\n26 Dec 2026".into() };
+        let one = put(&d, &[], &[(0, m)]).unwrap();
+        let laid = stamped("PAID\n26 Dec 2026", 24.0).unwrap();
+        let (pdf, ppm) = (dir.join("a.pdf"), dir.join("a"));
+        std::fs::write(&pdf, one.data()).unwrap();
+        assert!(std::process::Command::new("pdftoppm").args(["-r", "144", "-f", "1", "-l", "1", "-singlefile"]).arg(&pdf).arg(&ppm).status().unwrap().success());
+        let raw = std::fs::read(dir.join("a.ppm")).unwrap();
+        let page = &one.pages(&Cancel::new()).unwrap()[0];
+        let wide = (page.size().0 * 2.0).ceil() as usize;
+        let high = (page.size().1 * 2.0).ceil() as usize;
+        let data = &raw[raw.len() - wide * high * 3..];
+        let red: Vec<(f64, f64)> = data.chunks(3).enumerate().filter(|(_, p)| p[0] > 150 && p[1] < 80).map(|(i, _)| ((i % wide) as f64 / 2.0, (i / wide) as f64 / 2.0)).collect();
+        let ends = |of: fn(&(f64, f64)) -> f64| (red.iter().map(of).fold(f64::MAX, f64::min), red.iter().map(of).fold(f64::MIN, f64::max));
+        let ((x0, x1), (y0, y1)) = (ends(|p| p.0), ends(|p| p.1));
+        for (is, want) in [(x0, 60.0), (x1, 60.0 + laid.wide), (y0, 40.0), (y1, 40.0 + laid.tall)] {
+            assert!((is - want).abs() < 1.5, "turn {turn}: {is} for {want}");
+        }
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
 }

@@ -15,7 +15,7 @@
 
 use commonty_pdf::{Cancel, Document, Error, Goal, Limits, Link, Places};
 use commonty_pdf_edit::lines::{lines, width, PAD};
-use commonty_pdf_edit::{fields, fill, has_form, has_sums, join, laid, mark, marks, tall, may_delete, may_save, redact, save, unmarked, words, Arrangement, Bounds, Change, Field, Kind, Mark, Placed, Refused, Shape};
+use commonty_pdf_edit::{fields, fill, has_form, has_sums, join, laid, mark, marks, tall, may_delete, may_save, redact, save, stamped, unmarked, words, Arrangement, Bounds, Change, Field, Kind, Mark, Placed, Refused, Shape, BOLD, FRAME};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -378,6 +378,12 @@ impl Viewer {
                     (out["kind"], out["spot"], out["size"], out["wide"]) = (json!("text"), json!(at), json!(size), json!(wide));
                     (out["tall"], out["rows"]) = (json!(tall(rows.len(), *size)), rowed(&rows, *size));
                 }
+                Shape::Stamp { at, size } => {
+                    (out["kind"], out["spot"], out["size"]) = (json!("stamp"), json!(at), json!(size));
+                    if let (Ok(Value::Object(laid)), Some(out)) = (stamp_laid(&f.mark.text, *size), out.as_object_mut()) {
+                        out.extend(laid);
+                    }
+                }
                 Shape::Highlight(boxes) => (out["kind"], out["boxes"]) = (json!("highlight"), json!(boxes)),
                 Shape::Note(spot) => (out["kind"], out["spot"]) = (json!("note"), json!(spot)),
                 Shape::Draw { lines, width } => (out["kind"], out["lines"], out["width"]) = (json!("draw"), json!(lines), json!(width)),
@@ -601,12 +607,21 @@ pub fn placed(pages: &Value) -> Option<Vec<Placed>> {
     pages.as_array()?.iter().map(one).collect()
 }
 
-/// Text for a box on a page, before it is there: `{ "text", "size", "x" }` to its lines and size
+/// Text for a box on a page, before it is there: `{ "text", "size", "x" }` to its lines and size; with `stamp`, for a stamp
 fn lay(v: &Viewer, action: &Value) -> Result<Value, Failure> {
     let page = action["page"].as_u64().and_then(|n| v.pages.get(n as usize)).ok_or(Refused::OtherFile)?;
+    if let (true, Some(text), Some(size)) = (action["stamp"] == true, action["text"].as_str(), action["size"].as_f64()) {
+        return stamp_laid(text, size);
+    }
     let (Some(text), Some(size), Some(x)) = (action["text"].as_str(), action["size"].as_f64(), action["x"].as_f64()) else { return Err(Refused::TooMuch.into()) };
     let (rows, wide) = laid(text, size, x, page.size().0)?;
     Ok(json!({ "wide": wide, "tall": tall(rows.len(), size), "rows": rowed(&rows, size) }))
+}
+
+// a stamp as the window draws it: `rows` of words, size, left, foot and width, its frame's line and what makes its letters bold
+fn stamp_laid(text: &str, size: f64) -> Result<Value, Failure> {
+    let s = stamped(text, size)?;
+    Ok(json!({ "wide": s.wide, "tall": s.tall, "rows": s.rows, "frame": size * FRAME, "bold": BOLD }))
 }
 
 // each line with how wide it is, for the window to draw it as wide
@@ -616,7 +631,7 @@ fn rowed(rows: &[String], size: f64) -> Value {
 
 /// The marks the window asks to save: `{ "gone": [[page, at]], "new": [{ "page", "kind", "color", "text", ... }] }`,
 /// a highlight with its `boxes`, a note with its `spot`, a
-/// drawing with its `lines` and `width`, a text box with its `spot`, `size` and how `wide` it is. One in `new` with `was` is the mark at that place, changed
+/// drawing with its `lines` and `width`, a text box with its `spot`, `size` and how `wide` it is, a stamp with its `spot` and `size`. One in `new` with `was` is the mark at that place, changed
 pub fn marked(marks: &Value) -> Option<Vec<(usize, Change)>> {
     let int = |v: &Value| usize::try_from(v.as_u64()?).ok();
     let gone = marks["gone"].as_array()?.iter().map(|g| Some((int(&g[0])?, Change::Off(int(&g[1])?))));
@@ -632,6 +647,7 @@ pub fn marked(marks: &Value) -> Option<Vec<(usize, Change)>> {
                 size: m["size"].as_f64()?,
                 wide: m["wide"].as_f64()?,
             },
+            "stamp" => Shape::Stamp { at: [m["spot"][0].as_f64()?, m["spot"][1].as_f64()?], size: m["size"].as_f64()? },
             "note" => Shape::Note([m["spot"][0].as_f64()?, m["spot"][1].as_f64()?]),
             _ => return None,
         };

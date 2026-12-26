@@ -67,6 +67,51 @@ pub enum Shape {
     /// the mark's words on the page itself: the left and top of their box, how
     /// large the letters are, and how wide the box is
     Text { at: [f64; 2], size: f64, wide: f64 },
+    /// the mark's words in a frame: its left and top, and how large the letters of the first line are
+    Stamp { at: [f64; 2], size: f64 },
+}
+
+// the name our stamps go by, among those of other programs, which are left to the page's picture
+const STAMP: &str = "CommontyWords";
+const STAMP_LINES: usize = 3;
+const STAMP_LETTERS: usize = 60;
+/// Of a stamp, for letters of size 1: the frame's line, and what makes the letters bold
+pub const FRAME: f64 = 0.08;
+pub const BOLD: f64 = 0.035;
+// from the frame's edge to the words, how high a capital is, and from one line to the next
+const EDGE: f64 = 0.45;
+const CAPITAL: f64 = 0.72;
+const STEP: f64 = 0.7;
+
+/// A stamp's words, laid out from its left and top
+#[derive(Clone, Debug, PartialEq)]
+pub struct Stamped {
+    pub wide: f64,
+    pub tall: f64,
+    /// each line, its size, where it begins, where its letters stand, and how wide it is
+    pub rows: Vec<(String, f64, f64, f64, f64)>,
+}
+
+fn stamp_tall(lines: usize) -> f64 {
+    2.0 * EDGE + CAPITAL + lines.saturating_sub(1) as f64 * STEP
+}
+
+/// The first line large and those after it half as large, each in the middle
+pub fn stamped(text: &str, size: f64) -> Result<Stamped, Refused> {
+    let lines: Vec<&str> = text.split('\n').collect();
+    if !(1.0..=1000.0).contains(&size) || text.trim().is_empty() || lines.len() > STAMP_LINES || lines.iter().any(|l| l.chars().count() > STAMP_LETTERS) {
+        return Err(Refused::TooMuch);
+    }
+    if let Some(c) = text.chars().find(|c| *c != '\n' && code(*c).is_none()) {
+        return Err(Refused::Letter(c));
+    }
+    let of = |i: usize| if i == 0 { size } else { size / 2.0 };
+    let wide = lines.iter().enumerate().map(|(i, l)| width(l, of(i))).fold(0.0, f64::max) + 2.0 * EDGE * size;
+    let rows = lines.iter().enumerate().map(|(i, l)| {
+        let w = width(l, of(i));
+        (l.to_string(), of(i), (wide - w) / 2.0, size * (EDGE + CAPITAL + i as f64 * STEP), w)
+    }).collect();
+    Ok(Stamped { wide, tall: size * stamp_tall(lines.len()), rows })
 }
 
 /// A word of a page, to be marked. Words of one line that follow one another have the same `run`
@@ -222,9 +267,27 @@ fn read(doc: &Document, page: &Page, d: &Dict) -> Option<Mark> {
         let [l, t, ..] = to_view(page, [x, y, x, y]);
         return made(Shape::Note([l, t]));
     }
+    // a page turned since: the picture shows it as it now lies
+    let upright = || {
+        let look = doc.dict_get(d, "AP").and_then(|ap| doc.dict_get(ap.as_dict()?, "N"));
+        let Some(Object::Stream(look)) = look.as_deref() else { return true };
+        let m = numbers(doc, &look.dict, "Matrix");
+        let turn = UPRIGHT[page.rotate.rem_euclid(360) as usize / 90];
+        if m.is_empty() { page.rotate == 0 } else { m == turn }
+    };
+    if kind.as_name()? == "Stamp" {
+        let words = text(doc, d, "Contents");
+        if doc.dict_get(d, "Name")?.as_name()?.as_str()? != STAMP || !upright() || DRESS.iter().any(|k| *k != "C" && d.contains_key(&key(k))) {
+            return None;
+        }
+        let [l, t, _, b] = rect()?;
+        let size = (b - t) / stamp_tall(words.split('\n').count());
+        stamped(&words, size).ok()?;
+        return Some(Mark { color: color(doc, d), shape: Shape::Stamp { at: [l, t], size: (size * 10.0).round() / 10.0 }, text: words });
+    }
     if kind.as_name()? == "FreeText" {
         // dressed by another program: the page's picture shows it as it looks
-        if d.contains_key(&key("AP")) && DRESS.iter().any(|k| d.contains_key(&key(k))) {
+        if d.contains_key(&key("AP")) && DRESS.iter().any(|k| d.contains_key(&key(k))) || !upright() {
             return None;
         }
         let [l, t, r, _] = rect()?;
@@ -449,6 +512,7 @@ fn written(m: &Mark, page: &Page) -> Result<(Dict, Stream), Refused> {
         Shape::Note(at) => note(m.color, *at, page),
         Shape::Draw { lines, width } => drawing(m.color, lines, *width, page),
         Shape::Text { at, size, wide } => text_box(m, *at, *size, *wide, page),
+        Shape::Stamp { at, size } => stamp(m, *at, *size, page),
     }
 }
 
@@ -551,6 +615,30 @@ fn text_box(m: &Mark, [x, y]: [f64; 2], size: f64, wide: f64, page: &Page) -> Re
     d.remove(&key("C"));
     d.insert(key("DA"), Object::String(PdfString { bytes: paint.into_bytes(), hex: false }));
     Ok((d, form(look, &[0.0, 0.0, wide, high], more)))
+}
+
+fn stamp(m: &Mark, [x, y]: [f64; 2], size: f64, page: &Page) -> Result<(Dict, Stream), Refused> {
+    let (w, h) = page.size();
+    let laid = stamped(&m.text, size)?;
+    if !x.is_finite() || !y.is_finite() {
+        return Err(Refused::TooMuch);
+    }
+    if x >= w || y >= h || x + laid.wide <= 0.0 || y + laid.tall <= 0.0 {
+        return Err(Refused::OffPage);
+    }
+    let rect = bounds(from_view(page, x, y), from_view(page, x + laid.wide, y + laid.tall));
+    let [r, g, b] = rgb(m.color);
+    let line = size * FRAME;
+    let mut look = format!("{r:.3} {g:.3} {b:.3} RG {r:.3} {g:.3} {b:.3} rg {line:.2} w 1 j {0:.2} {0:.2} {1:.2} {2:.2} re S\nBT 2 Tr\n", line / 2.0, laid.wide - line, laid.tall - line);
+    for (text, size, x, y, _) in &laid.rows {
+        let hex: String = text.chars().filter_map(code).map(|b| format!("{b:02x}")).collect();
+        look += &format!("{:.3} w /Helv {size:.2} Tf 1 0 0 1 {x:.2} {:.2} Tm <{hex}> Tj\n", size * BOLD, laid.tall - y);
+    }
+    look += "ET\n";
+    let more = Dict::from([(key("Resources"), helvetica()), (key("Matrix"), reals(&UPRIGHT[page.rotate.rem_euclid(360) as usize / 90]))]);
+    let mut d = annotation("Stamp", &rect, [r, g, b], page);
+    d.insert(key("Name"), name(STAMP));
+    Ok((d, form(look, &[0.0, 0.0, laid.wide, laid.tall], more)))
 }
 
 fn drawing(color: [u8; 3], lines: &[Vec<[f64; 2]>], width: f64, page: &Page) -> Result<(Dict, Stream), Refused> {

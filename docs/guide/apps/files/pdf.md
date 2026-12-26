@@ -13,10 +13,11 @@ You can mark a PDF in Files and change its pages. What you save is in the PDF it
    - **Note**: click where it goes and write.
    - **Draw**: draw with the mouse, a pen or a finger. Two fingers scroll.
    - **Text**: click where it goes and write. Choose its size and colour.
+   - **Stamp**: click where it goes. Pick **Approved**, **Paid**, **Draft**, **Confidential** or **Void**, or write your own words. The day can stand under them.
 3. Choose **Save**. You stay in the marks.
 4. Choose **Done** to go back to reading.
 
-To change a mark, click it. A highlight or a line then has **Comment**, **Delete** and the colours. To move a note or a text, choose **Note** or **Text** and drag it.
+To change a mark, click it. A highlight or a line then has **Comment**, **Delete** and the colours. To move a note, a text or a stamp, choose **Note**, **Text** or **Stamp** and drag it.
 
 **Undo** takes back one step at a time. **Cancel** leaves without saving.
 
@@ -71,7 +72,7 @@ Both use the PDF as you last saved it. You can print up to 50 pages at a time. A
 ## What is gone after you save
 
 - **A page you deleted.** Its text, pictures, notes, form fields and bookmarks are no longer in the PDF. What other pages also use stays, such as a logo. So do attached files and the title.
-- **A note or a text you deleted or changed.** Its words are no longer in the PDF. In a signed PDF they are, out of sight, as taking them out would break the signature. The same goes for the few PDFs that cannot be written anew.
+- **A note, a text or a stamp you deleted or changed.** Its words are no longer in the PDF. In a signed PDF they are, out of sight, as taking them out would break the signature. The same goes for the few PDFs that cannot be written anew.
 - **A highlight or a line you deleted.** It no longer shows, but its place stays in the file.
 
 Commonty keeps the PDF as it was before the save as an earlier version, with everything in it. Files does not show earlier versions yet.
