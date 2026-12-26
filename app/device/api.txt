@@ -435,6 +435,7 @@ crate::files: #[derive(Deserialize)] pub enum Action :: Dropped { to: String, sp
 crate::files: #[derive(Deserialize)] pub enum Action :: List {}
 crate::files: #[derive(Deserialize)] pub enum Action :: Move { names: Vec<String>, to: String }
 crate::files: #[derive(Deserialize)] pub enum Action :: MoveBack { names: Vec<(String, String)> }
+crate::files: #[derive(Deserialize)] pub enum Action :: Name { space: String, names: Vec<crate::shared::Rename> }
 crate::files: #[derive(Deserialize)] pub enum Action :: NewFolder { name: String }
 crate::files: #[derive(Deserialize)] pub enum Action :: Pause { on: bool }
 crate::files: #[derive(Deserialize)] pub enum Action :: Pick { to: String, folders: bool, space: Option<String> }
@@ -813,7 +814,15 @@ crate::shared: impl Speaker for Way
 crate::shared: impl crate::sitting::OfSitting for Going
 crate::shared: pub const ORGANISATIONS: bool
 crate::shared: pub type Readers = Vec<(String, Vec<(String, bool)>)>
+crate::shared: pub use names::Rename
 crate::shared: pub use placed::To
+crate::shared::names: #[derive(Clone, Debug, serde::Deserialize)] pub struct Rename
+crate::shared::names: #[derive(Clone, Debug, serde::Deserialize)] pub struct Rename :: pub from: String
+crate::shared::names: #[derive(Clone, Debug, serde::Deserialize)] pub struct Rename :: pub thing: Option<String>
+crate::shared::names: #[derive(Clone, Debug, serde::Deserialize)] pub struct Rename :: pub to: String
+crate::shared::names: impl Device
+crate::shared::names: impl Device :: pub fn space_rename(&self, space: &str, names: &[Rename]) -> Result<Value, String>
+crate::shared::names: impl OfSitting for Known
 crate::shared::placed: #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)] pub enum To
 crate::shared::placed: #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)] pub enum To :: Again
 crate::shared::placed: #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)] pub enum To :: Mine

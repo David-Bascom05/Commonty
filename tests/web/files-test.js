@@ -687,6 +687,16 @@ tests["a space's file says who has it, and only what one gave is taken back"] = 
     click("lake"); await press("lake", "Who has it");
     await until("who has it", () => document.querySelector(".fs-pane")?.textContent.includes("ravi"));
     check("asked by the shared item's own id", JSON.stringify(device.asked.findLast((a) => a.do === "who").items) === JSON.stringify([{ thing, name: "lake/" }]), device.asked);
+    // the page is drawn again before the answer came
+    const who = device.more.who; let let_go; const hold = new Promise((r) => { let_go = r; });
+    device.more.who = async () => { await hold; return who(); };
+    device.asked = []; click("plan.txt"); await until("asked", () => device.asked.some((a) => a.do === "who"));
+    there = [...there, { namespace: thing, name: "more.txt", size: 1, time: now }];
+    window.dispatchEvent(new CustomEvent("commonty-changed", { detail: { services: ["files"] } })); await until("drawn", () => names().includes("more.txt"));
+    let_go(); await until("shown all the same", () => document.querySelector(".fs-pane").textContent.includes("ravi"));
+    device.more.who = who; there = there.slice(0, -1);
+    window.dispatchEvent(new CustomEvent("commonty-changed", { detail: { services: ["files"] } })); await until("as it was", () => !names().includes("more.txt"));
+    click("lake"); await until("the folder's", () => document.querySelector(".fs-pane h2")?.textContent === "lake" && document.querySelector(".fs-pane").textContent.includes("ravi"));
     const said = all(".fs-pane .fs-past .fact").map((f) => f.textContent).join("|");
     check("each with what they may do", said === "samCan open and change|raviCan only open", said);
     files.look({ details: false });
@@ -766,6 +776,10 @@ tests["a space's file is renamed and moved by its item's id, within the folder t
     click(`${a}/trip/a.txt`); await press(`${a}/trip/a.txt`, "Rename"); await type("taken.txt");
     await until("its name", () => names().includes("trip/taken (2).txt"));
     check("picked by it", picked().join() === `${a}/trip/taken (2).txt`, picked());
+    // refused by the space later on
+    const store = await import("/screens/files/store.js");
+    device.more.uploads = () => ({ active: false, count: 0, done: 0, items: [], unnamed: ["trip/a.txt"] });
+    try { await store.look(); await until("said", () => document.body.textContent.includes("a.txt keeps its name: you may not change it there")); } finally { delete device.more.uploads; }
     // a device that does not know how, or a person who may only read
     renames = false; window.dispatchEvent(new CustomEvent("commonty-changed", { detail: { services: ["files"] } })); await frame();
     await until("read again", () => { row(`${a}/trip/taken (2).txt`).dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 300, clientY: 200 })); const l = menu().map((x) => x.textContent); document.querySelector(".c-menu")?.remove(); return l.length && !l.includes("Rename"); });

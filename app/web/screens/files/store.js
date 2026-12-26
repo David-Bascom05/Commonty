@@ -278,7 +278,7 @@ export function move(list, to) {
     const back = { do: "name", space: a.space, names: a.names.map((n) => ({ thing: n.thing, from: n.to, to: n.from })) };
     // by the names they got
     const wire = answer.then((r) => { back.names.forEach((n, i) => { n.from = r.names[i]; }); return { ...back }; });
-    wire.catch(() => {});
+    wire.catch(() => {}); // the move failed, which `change` shows
     undoableIs({ count: list.length, name: base(list[0].name), did: "moved", back, wire }, answer);
     return;
   }

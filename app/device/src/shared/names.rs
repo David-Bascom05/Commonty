@@ -98,6 +98,8 @@ impl Device {
     }
 
     fn all_names(&self) -> Result<Vec<(String, Named)>, String> {
+        // none ever, locked too
+        if !self.dir.join(NAMES).exists() { return Ok(Vec::new()); }
         let s = self.this_sitting().ok_or("locked")?;
         if let Some(all) = s.memory(|k: &mut Known| k.read.then(|| k.left.clone())).flatten() {
             return Ok(all);

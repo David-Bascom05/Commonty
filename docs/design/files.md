@@ -57,8 +57,8 @@ is named with a slash after it.
 - Delete answers with what brings it all back, folders too: Undo hands it in
   again as it is; a move does too. Trash is storage's own history: a file whose newest version
   is a deletion, until the history rules let it go.
-- Only the person's own files; in a shared space files are added (Shared
-  spaces, below), not yet moved or deleted.
+- Only the person's own files. In a shared space files are added, renamed and
+  moved within a shared folder (Shared spaces, below), not yet deleted.
 
 | What could go wrong | What holds it | Test (`files.rs`) |
 |---|---|---|
@@ -286,6 +286,12 @@ goes with the space's next round, also after a restart.
   twice). The answer is what `uploads` answers, without that save once it is
   placed. One that cannot be placed stays in `waits`. It holds up no other,
   and is there again after a restart.
+- Rename, F2, Move and dragging work in a space as in one's own files, where
+  the person may write, and Undo takes a move back. The page asks
+  `{ do: "name", space, names: [{ thing, from, to }] }` by the item's id; a
+  folder of several items is one entry for each. The answer has the names they
+  got. A device that can says `renames` in the space's list. How it is kept
+  and sent: shared-content.md, Renaming.
 - One the space refuses keeps its row, with why, to try again or let go. It
   holds up no other, and is tried once more in the next sitting.
 

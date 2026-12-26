@@ -574,6 +574,8 @@ export const files = {
       const t = l.length === 1 ? l[0] : null;
       const close = () => { look.details = false; };
       if (!t) { pane.replaceChildren(head(l.length ? `${l.length} selected` : folder ? base(folder) : "My files", close)); return; }
+      // drawn anew meanwhile: the pane that is there now shows the answer
+      const answered = () => { if (page.isConnected) drawPane(); };
       // its earlier versions, read once for each picked and changed file
       const past = el("section", { className: "fs-past" });
       if (mine && view !== "trash" && !t.folder && !t.app && !t.fresh) {
@@ -585,7 +587,7 @@ export const files = {
             i ? small("Put back", () => store.restore(t, v)) : el("small", { text: "Now" }))));
         };
         if (history?.of === of) show();
-        else { const asked = history = { of, list: [] }; store.versions(t).then((list) => { asked.list = list; if (past.isConnected) show(); }, () => { if (history === asked) history = null; }); }
+        else { const asked = history = { of, list: [] }; store.versions(t).then((list) => { asked.list = list; if (history === asked) answered(); }, () => { if (history === asked) history = null; }); }
       }
       // who has what stands in a shared space, and what they may do
       const has = el("section", { className: "fs-past" });
@@ -593,7 +595,7 @@ export const files = {
         const of = `${key} ${t.namespace ?? [...(t.of ?? [])].join()} ${t.name} ${t.time} ${t.size}`;
         const show = () => { if (holders?.of === of && holders.list) has.replaceChildren(el("h3", { text: "Who has it" }), ...holders.list.map((p) => el("div", { className: "fact" }, el("span", { className: "grow", text: p.name }), el("small", { text: p.change ? "Can open and change" : "Can only open" }))), holders.all ? "" : el("small", { text: "Others in the space may have it too" })); };
         if (holders?.of === of) show();
-        else { const asked = holders = { of }; store.who([t], key).then((w) => { asked.list = w.people; asked.all = w.all; if (has.isConnected) show(); }, () => { if (holders === asked) holders = null; }); }
+        else { const asked = holders = { of }; store.who([t], key).then((w) => { asked.list = w.people; asked.all = w.all; if (holders === asked) answered(); }, () => { if (holders === asked) holders = null; }); }
       }
       const fact = (k, v) => (v ? el("div", { className: "fact" }, el("span", { text: k }), el("span", { text: v })) : null);
       pane.replaceChildren(head(called(t.name, view), close),

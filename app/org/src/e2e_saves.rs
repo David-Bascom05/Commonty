@@ -443,6 +443,27 @@ fn a_save_over_a_file_with_no_connection_is_its_next_version() {
     });
 }
 
+// Who may no longer change the file is told that it keeps its name, once, and
+// nothing is tried for ever
+#[test]
+fn a_rename_the_space_refuses_is_said_and_let_go() {
+    a_shared_save_and_again(Kind::Plain, |ann, id, _, _| {
+        ann.set_setting("space", &json!(id)).unwrap();
+        let t = ann.things().unwrap().remove(0);
+        let org = |a: serde_json::Value| ann.org(&serde_json::from_value::<Org>(a).unwrap());
+        org(json!({ "do": "add", "id": id, "username": "david", "role": "owner", "pin": "654321" })).unwrap();
+        let _ = org(json!({ "do": "leave", "id": id }));
+        ann.files(&serde_json::from_value(json!({ "do": "name", "space": id, "names": [{ "thing": t.namespace, "from": t.name, "to": "other.txt" }] })).unwrap()).unwrap();
+        within("said", || {
+            let _ = ann.shared_maintenance();
+            ann.uploads().unwrap()["unnamed"] == json!([t.name])
+        });
+        assert!(ann.uploads().unwrap()["unnamed"].is_null(), "once");
+        let kept = files_under(ann.storage_dir().parent().unwrap()).into_iter().filter(|p| p.to_string_lossy().contains("shared/names/")).count();
+        assert_eq!(kept, 0, "nothing is kept of it");
+    });
+}
+
 // Out of the organisation, its space's list goes from the device; while no
 // one can be asked, it stays
 #[test]
