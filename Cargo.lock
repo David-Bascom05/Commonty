@@ -1952,6 +1952,7 @@ dependencies = [
 name = "commonty-app-projects"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "commonty-accounts-worker",
  "commonty-app-authn",
  "commonty-app-core",
