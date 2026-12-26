@@ -5,7 +5,7 @@ order: 257
 description: Find the failed step, choose what a failure does to the other jobs, and see what a commit passed.
 ---
 
-A run has failed as soon as one step fails its job, even while other jobs still run. The app tells you then.
+A run has failed as soon as one step fails its job, even while other jobs still run. The app tells you then. `commonty git runs` says `failed, 3 still running` with the failed job's name, and the repository's **Actions** page shows the same.
 
 These examples use a repository `garden` whose `lint` job fails:
 
@@ -95,11 +95,9 @@ For the whole repository:
 commonty git on-failure garden stop
 ```
 
-```text
-stop
-```
+Give `finish`, `stop` or `default`. In the app it is **When a job fails**, in the repository's settings, which also shows the choice you made.
 
-For one workflow, put this line at the top of its file:
+For one workflow, put this line at the top of its file. It counts before the repository's choice, and GitHub ignores it:
 
 ```yaml
 # commonty: on-failure=stop
@@ -111,29 +109,14 @@ A job with `continue-on-error: true` doesn't fail the run.
 
 ## When the file has a mistake
 
-A workflow that doesn't read never starts. This one lacks the list under `steps`:
+A workflow that doesn't read never starts. The push goes through all the same, and `commonty git runs` doesn't list the workflow. If one you pushed is missing there, look in its file for:
 
-```sh
-cat > .commonty/workflows/tidy.yml <<'EOF'
-on: push
-jobs:
-  tidy:
-    runs-on: nixos
-    steps: [
-EOF
-git add .commonty && git commit -q -m "Tidy the beds" && git push -q origin main
-commonty git runs garden | grep invalid
-```
+- YAML that doesn't read, such as a list that never ends or a wrong indent.
+- An event GitHub doesn't have, or a type that event doesn't have.
+- A filter beside its opposite, such as `branches` with `branches-ignore`.
+- A `needs` that names no job in the file.
 
-```text
--  invalid  .commonty/workflows/tidy.yml  did not find expected node content at line 6 column 1, while parsing a flow node
-```
-
-The repository's **Runs** page in the app shows it as **Could not start**. Both show it on the device that pushed. It goes when you push the branch again:
-
-```sh
-git rm -q .commonty/workflows/tidy.yml && git commit -q -m "No tidying" && git push -q origin main
-```
+[When nothing starts](triggers.md#when-nothing-starts) has the other reasons.
 
 ## Run it again
 

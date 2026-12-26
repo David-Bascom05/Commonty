@@ -172,5 +172,4 @@ Takes a pull request out of the merge queue.
 ## Exit codes
 
 - `0`: done.
-- `1`: not done. Standard error has one line of JSON, `{"error":{"code":…,"message":…}}`. The `code` is `locked`, `denied`, `not_found`, `refused` or `failed`; [Exit codes and errors](errors.md) says what each means.
-- `3`: Git is off for programs, or its app is off. The JSON is the same.
+- `1`: not done, also when Git is off for programs. Standard error has one line of JSON, `{"error":{"code":…,"message":…}}`. The `code` is `locked`, `denied`, `not_found`, `refused` or `failed`; [Exit codes and errors](errors.md) says what each means.

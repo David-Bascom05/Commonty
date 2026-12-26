@@ -24,12 +24,10 @@ Lists your files, or only those whose name starts with `<folder>`. End it with a
 ## files get
 
 ```text
-commonty files get <name> [<file> | -] [--force]
+commonty files get <name> [<file> | -]
 ```
 
-Saves a file from Commonty: under its own name here, as `<file>`, or to standard output with `-`.
-
-- `--force`: Replace a file already there.
+Saves a file from Commonty: under its own name here, as `<file>`, or to standard output with `-`. A file already there is replaced.
 
 **Prints:** Nothing, or the file's bytes with `-`.
 
@@ -50,14 +48,12 @@ Puts a file into Commonty, under its own name or as `<name>`. One already there 
 ## files delete
 
 ```text
-commonty files delete <name> [--dry-run]
+commonty files delete <name>
 ```
 
 Deletes a file.
 
-- `--dry-run`: Say what it would delete, and delete nothing.
-
-**Prints:** Nothing. With `--dry-run`, the file it would delete and its size in bytes.
+**Prints:** Nothing.
 
 **Asks first.** The app asks you every time, unless you chose "Allow everything" for this program.
 

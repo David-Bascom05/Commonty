@@ -110,7 +110,7 @@ class Units(unittest.TestCase):
 
     def test_the_developer_pages_run_their_examples(self):
         p = units.plan(["docs/guide/developers/cli/examples.md"], *units.graph())
-        self.assertEqual(p["units"], ["commonty-agent", "commonty-git-testing"])
+        self.assertEqual(p["units"], ["commonty-git-testing"])
         self.assertFalse(p["walk"])
         self.assertEqual(plan("docs/guide/install.md")["units"], [])
 

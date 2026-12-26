@@ -88,11 +88,11 @@ plans/may.txt 10
 The first time, the app asks whether the program may use the service, and the command waits for your answer. Risky steps, such as deleting, ask every time unless you chose otherwise. So:
 
 - give the command time. Don't stop it after a few seconds;
-- run your program once yourself before you leave it to a timer;
+- be there when a Python or Node program runs: it is asked about at every run;
 - expect the code `locked` when nobody is there to unlock the app, and try again later.
 
-An allowed interpreter would allow every script, so Python and Node are asked about at each run. Start your script from a terminal you have allowed, and the terminal's answer counts.
+An allowed interpreter would allow every script, so your answer for Python or Node holds for that run only, from an allowed terminal too. A shell script you start in a terminal counts as the terminal, which is asked about once.
 
 ## Let it do less
 
-In the app, under **Settings**, **Developer settings**, each program has a level: ask every time, reads only, ask before risky steps, or everything. Choose the least that works.
+In the app, under **Settings**, **Developer settings**, each program has a level for each service it used: **Ask every time**, **Allow reads only**, **Allow, ask before risky steps** or **Allow everything**. Choose the least that works.

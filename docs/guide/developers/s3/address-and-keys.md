@@ -30,7 +30,7 @@ You make a key for one bucket, in the app under **Files**, **Buckets**:
 | **Read, add and replace** | Yes | Yes | Yes | No |
 | **Everything, delete too** | Yes | Yes | Yes | Yes |
 
-**Only names starting with** holds a key to part of the bucket, such as `photos/`. Such a key can't list the bucket from the top: name the part, as in `aws s3 ls s3://garden/photos/`.
+**Only names starting with (empty: all)** holds a key to part of the bucket, such as `photos/`. Such a key can't list the bucket from the top: name the part, as in `aws s3 ls s3://garden/photos/`.
 
 Every key also:
 
@@ -41,13 +41,13 @@ Every key also:
 
 Choose **Ask before replacing or deleting** for a program you don't fully trust. The first time it replaces or deletes something, it gets the error `SlowDown`, and the app asks you under **Files**, **Buckets**.
 
-After you allow it, run the program again. Your yes covers that key, that kind of step and that bucket for ten minutes. If you don't answer for a day, the answer is no.
+Choose **Allow** or **Don't allow**. After you allow it, run the program again. Your yes covers that key, that kind of step and that bucket for ten minutes. If you don't answer for a day, the answer is no.
 
 ## Replace or stop a key
 
 In the key's row:
 
-- **Replace** makes a new key with the same rights, and the old one stops at once. Use it when a secret may have got out.
+- **Replace** makes a new key with the same rights for another 30 days, and the old one stops at once. Use it when a secret may have got out.
 - **Stop** ends the key.
 
 The row also says when the key was last used. **Settings**, **Programs** lists the keys of all your buckets.
@@ -56,4 +56,8 @@ The row also says when the key was last used. **Settings**, **Programs** lists t
 
 The computer where you made a bucket is the only one that serves it and knows its keys. Your other devices don't show it, and Files doesn't list what is in it.
 
-**Remove** beside a bucket stops its keys and stops serving it. Its files are kept.
+**Remove** beside a bucket stops its keys and stops serving it. If it was public, it no longer is. Its files are kept.
+
+## Public buckets
+
+A bucket is private until you choose **Make public** under it. Then anyone can fetch its files at a web address of yours, from a box that serves it. Keys and this address stay as they are. What a program stores later is public once you choose **Send changes**. [Make a bucket public](../../apps/files/public-buckets.md) shows how.

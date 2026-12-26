@@ -37,8 +37,9 @@ tempfile = "3"
 | The crate, and `register()` | `app/tauri/Cargo.toml`, `app/tauri/src/services.rs` |
 | The command your screen calls | `app/tauri/src/commands.rs`, the handler in `app/tauri/src/lib.rs`, `app/tauri/capabilities/main.json` |
 | The command's name, twice in the same order | `COMMANDS` in `app/core/src/commands.rs`, and `app/isolation/index.js` |
-| What it answers while locked | `app/tauri/src/doortest.rs` |
+| Each call your screen makes, for the test that a locked window refuses it | `calls()` in `app/tauri/src/doortest.rs` |
 | The app's name | `APPS` and `BUILT` in `app/core/src/apps.rs` |
+| The names of the files it saves, so that Files doesn't show them as the person's own | `KEEPS` in `app/core/src/names.rs` |
 
 Give the command `#[tauri::command(async)]`. Without `async` it runs on the window's own thread, and a slow answer freezes the window.
 
@@ -47,9 +48,11 @@ Give the command `#[tauri::command(async)]`. Without `async` it runs on the wind
 Put it in `app/web/screens/notes/`, and name it in these files of `app/web`:
 
 - `app.js`: its import, and `screens`
-- `apps.js`: its name and icon
+- `apps.js`: its name, its icon and a line about it
 - `index.html`: its style sheet
 - `screens/home.css`: the colour of its tile
+
+If it has settings, they are [a page of the app](screens.md#settings), named in `screens` too.
 
 ## 4. The checks
 
@@ -65,8 +68,8 @@ nix run .#cargo-nix
 python3 .github/api.py
 ```
 
-The last two write files. Those are part of your change.
+What they write is part of your change: `Cargo.lock`, `Cargo.nix`, and an `api.txt` beside each crate. `nix run` needs [Nix](https://nixos.org/download). On Linux, building the window needs more system libraries than the example did: they are `LINUX_DEPS` in `.github/workflows/app.yml`.
 
 ## 5. Send it
 
-Read `AGENTS.md` first: it has the rules for every change, for people and programs alike. Then open a pull request. Say what a person can do now that they couldn't before, and what you tested.
+Open a pull request. If an AI agent works on it, `AGENTS.md` has the rules for agents. Say what a person can do now that they couldn't before, and what you tested.

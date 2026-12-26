@@ -14,10 +14,10 @@ use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::Command;
-use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
+use std::sync::Mutex;
 use yaml_serde::Value as Yaml;
 
-static LAST: AtomicU64 = AtomicU64::new(0);
+static LAST: Mutex<u64> = Mutex::new(0);
 
 /// The queue of the device at `storage` run until it is empty
 pub fn drain(storage: &Path, username: &str) {
@@ -36,8 +36,11 @@ pub fn drain(storage: &Path, username: &str) {
             queue.take(&spec.job).unwrap();
             // a second of its own, so that newest first has one answer
             let now = commonty_git::repo::now();
-            let next = |last: u64| now.max(last + 1);
-            let at = next(LAST.fetch_update(SeqCst, SeqCst, |last| Some(next(last))).unwrap());
+            let at = {
+                let mut last = LAST.lock().unwrap();
+                *last = now.max(*last + 1);
+                *last
+            };
             let ran = run(storage, username, &spec);
             keep(storage, &spec, at, if ran.passed { "success" } else { "failure" }, &ran.log, Some(&ran.artifacts), &ran.secrets);
             let conclusion = if ran.passed { Conclusion::Success } else { Conclusion::Failure };

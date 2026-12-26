@@ -38,7 +38,7 @@ The app updates the command when it updates itself. If a command says it is from
 
 ## Take it away
 
-Turn **Let programs on this computer use Commonty** off. The app takes the three programs and the PATH line away, and forgets every program you allowed. Which services were on is kept for the next time.
+Turn **Let programs on this computer use Commonty** off. The app takes the three programs and the PATH line away, and forgets every program you allowed. When you turn it on again, every service starts off.
 
 ## If a name is taken
 

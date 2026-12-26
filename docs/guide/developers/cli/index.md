@@ -18,26 +18,13 @@ description: What the commonty command does, how it asks you, and where each com
 
 Cloning and pushing use git itself: see [Your first repository](../git/first-repository.md).
 
-Every command explains itself with `--help`:
-
-```sh
-commonty files delete --help
-```
-
-```text
-commonty files delete <name> [--dry-run]
-
-Deletes a file.
-
-  --dry-run: Say what it would delete, and delete nothing.
-…
-```
+`commonty` on its own prints a list of them.
 
 ## What a program may do
 
 The first time a program uses a service, the app asks you. A program is your terminal, your editor or your script's interpreter, not each command it runs. With **Allow** you choose one of these:
 
-- **Ask every time**: each run asks, even to read.
+- **Ask every time**: each run asks, even to read. Photos asks only the first time, then before risky steps.
 - **Allow reads only**: reading works. Every change is refused.
 - **Allow, ask before risky steps**: the usual choice. Deleting, making public, merging and sending mail ask each time.
 - **Allow everything**: nothing asks.

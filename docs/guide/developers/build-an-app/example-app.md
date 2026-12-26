@@ -94,7 +94,7 @@ fn count(sitting: &Sitting) {
 
 ## 5. What it answers the screen
 
-The screen sends one small object, and `do` says what it wants. Look at `type`: it doesn't ask whether the app is unlocked. What was typed as the lock came is saved too.
+The screen sends one small object, and `do` says what it wants. Look at `type`: it doesn't ask whether the app is unlocked. What reaches it as the lock comes is saved too.
 
 ```rust
 /// The page's `notes` command
@@ -176,7 +176,7 @@ Run it from the top of the repository:
 cargo test -p commonty-app-device --lib example_app
 ```
 
-On Linux it needs a few system libraries first. On Ubuntu: `sudo apt install libtss2-dev libdbus-1-dev libudev-dev libssl-dev pkg-config`.
+On Linux it needs a few system libraries first. On Ubuntu: `sudo apt install libtss2-dev libudev-dev libssl-dev pkg-config`.
 
 ## 7. Its screen
 

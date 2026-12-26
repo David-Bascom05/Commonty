@@ -52,7 +52,7 @@ The format is the same. To move a workflow, copy its file from `.github/workflow
 
 | Feature | Works | What to know |
 | --- | --- | --- |
-| `actions/checkout` | No | Take it out: your commit is there when the job starts. A workflow that has it doesn't start yet, and `commonty git runs` says so. |
+| `actions/checkout` | No | Take it out: your commit is there when the job starts. A workflow that has it doesn't start yet. |
 | An action in your repository, `./path` | Yes | |
 | An action from GitHub | Yes | Copied and pinned, see below. |
 | An action in a Commonty repository | Yes | Yours, or another member's public one. |

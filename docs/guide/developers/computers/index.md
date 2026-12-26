@@ -5,7 +5,7 @@ order: 240
 description: A Linux machine of your own that keeps running when you close your laptop.
 ---
 
-A computer is a Linux machine of your own that runs on a box: one of yours, or one of Commonty's. It has its own disk, and you log in to it with ssh. It keeps running when you close your laptop.
+A computer is a Linux machine of your own that runs on a box: one of yours, or another member's. It has its own disk, and you log in to it with ssh. It keeps running when you close your laptop.
 
 ## Start here
 

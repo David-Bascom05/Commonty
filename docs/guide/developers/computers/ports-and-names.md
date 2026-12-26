@@ -34,7 +34,7 @@ Every computer has a name on your private network:
 - `workshop.ann.internal`: the computer `workshop` of `ann`.
 - `workshop.internal`: the same, from your own computers.
 
-`commonty computer list` prints the full name. It stays the same when the computer restarts. The names work on your computers. On your own device they work once it has joined your network through its system; `commonty computer ssh` works either way.
+`commonty computer list` prints the full name. It stays the same when the computer restarts. The names work on your computers. On your own device they work once you turn on **Join through the system** in **Settings**, **Network**; `commonty computer ssh` works either way.
 
 ## One computer from another
 

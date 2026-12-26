@@ -13,7 +13,7 @@ Today keys are for [buckets](../s3/index.md). Everything else needs no key: the 
 
 You make a key in the app, under **Files**, **Buckets**. [Address and keys](../s3/address-and-keys.md) shows how. You choose:
 
-- **What it reaches:** one bucket, or only the names in it that start with some words.
+- **What it reaches:** one bucket, or only the names in it that start with a text you give.
 - **What it may do:** read, add, replace, delete.
 - **Whether it asks:** you can have it wait for your yes before it replaces or deletes.
 
@@ -40,4 +40,4 @@ The fixed beginning is there so that programs which look for leaked secrets can 
 
 - Give each program its own key, so you can stop one without the others.
 - Put the secret in an environment variable or the program's own settings, never in a repository.
-- If a secret may have got out, press **Replace** beside the key. The old one stops, and the new one may do the same.
+- If a secret may have got out, press **Replace** beside the key under **Files**, **Buckets**. The old one stops, and the new one may do the same.

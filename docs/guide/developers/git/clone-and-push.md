@@ -7,7 +7,7 @@ description: Commonty addresses, what each refusal means, and making a repositor
 
 ## Addresses
 
-- `commonty://<you>/<name>`: your own repositories, private or public, through the app.
+- `commonty://<you>/<name>`: your own repositories, private or public, through the app. An organisation's have its name in place of yours.
 - `https://git.commonty.org/<member>/<name>.git`: anyone's public repository. It needs no app and no account, and it is read only.
 
 A name is 1 to 100 of `a-z`, `0-9`, `.`, `_` and `-`.
@@ -40,7 +40,7 @@ To commonty://ann/orchard
 …
 ```
 
-A name that isn't one of your repositories is refused, and nothing is made:
+A name that isn't one of your repositories gives an empty clone, so check the spelling when you see this:
 
 ```sh
 git clone commonty://ann/orchid; echo "exit code $?"
@@ -48,11 +48,11 @@ git clone commonty://ann/orchid; echo "exit code $?"
 
 ```text
 Cloning into 'orchid'...
-commonty: orchid: no such repository. `commonty git list` shows yours
-exit code 128
+warning: You appear to have cloned an empty repository.
+exit code 0
 ```
 
-A push is different: pushing to a new name makes that repository.
+`commonty git list` shows yours. Pushing to a new name makes that repository.
 
 ## When a push is refused
 
@@ -108,7 +108,7 @@ Use `--force`. `--force-with-lease` is refused for now. `--force` replaces whate
 
 Deleting a branch or tag with a push asks too.
 
-## Make it public, or private again
+## Make it public
 
 ```sh
 commonty git public orchard
@@ -119,16 +119,6 @@ ann/orchard  public
 ```
 
 The app asks first. A public repository is not encrypted: anyone can read it, with its whole history.
-
-```sh
-commonty git private orchard
-```
-
-```text
-ann/orchard  private  
-```
-
-Your boxes then remove the public copy. A box that is off removes it when it is back. Copies other people made stay with them, so change any password or key that was in it.
 
 ## Delete it
 

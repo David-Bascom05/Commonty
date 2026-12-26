@@ -36,16 +36,19 @@ commonty files get reports/june.csv - | wc -c
 8
 ```
 
-A file already there is kept, unless you add `--force`.
+Give a file name in place of `-` to save it there. A file already there is replaced.
 
-## Look before you delete
+## Delete a file
+
+The app asks you first:
 
 ```sh
-commonty files delete reports/june.csv --dry-run
+commonty files delete reports/june.csv
+commonty files list reports/
 ```
 
 ```text
-would delete reports/june.csv (8 bytes)
+           8  2026-07-31 18:00  reports/july.csv
 ```
 
 ## Import photos into an album

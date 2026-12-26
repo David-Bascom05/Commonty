@@ -37,12 +37,13 @@ A project's own `flake.nix` works too, with `nix develop`.
 When the system is broken, or its image has a newer version, start it afresh:
 
 1. Open the computer's page in the app.
-2. In the menu, choose **Reset system, keep my files**.
+2. In the menu with the dots, choose **Reset system, keep my files**.
+3. Choose **Reset system**. If the computer was running, it starts again by itself.
 
 Everything in `/home` stays. Programs you installed go, those from `nix profile` too, so install them again. ssh then says that the computer's identity changed: [Log in and run commands](ssh.md) shows what to do.
 
 ## Delete, restore, purge
 
-- **Delete** stops the computer and moves it to Trash, at the bottom of **Computers**.
+- **Delete**, in the same menu, stops the computer and moves it to Trash, at the bottom of **Computers**.
 - **Restore** brings it back, stopped.
 - **Purge** erases its disks. Nothing brings them back.

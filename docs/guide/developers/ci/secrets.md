@@ -28,10 +28,10 @@ commonty git secrets garden
 ```
 
 ```text
-SEED_TOKEN
+/SEED_TOKEN  private  
 ```
 
-You can list names, never values. In the app it is **CI secrets**, in the repository's settings.
+The name comes after the `/`. You can list names, never values. In the app it is **CI secrets**, in the repository's settings.
 
 Names are capital letters, digits and `_`. They can't start with a digit, `GITHUB_` or `ACTIONS_`. A value is at most 48 KB.
 

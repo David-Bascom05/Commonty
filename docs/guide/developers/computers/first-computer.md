@@ -14,10 +14,10 @@ You need a terminal that can use Commonty, with **Computers** turned on: [Set up
 1. In the app, open **Computers** and choose **New computer**.
 2. Name it `workshop`. NixOS is the only image for now.
 3. Leave the cores, memory and disk as they are, or make them smaller.
-4. Under **Runs on**, choose **My hardware only** if you have a box that can host computers. **Any box** also takes Commonty's own boxes, which are less secure than your own.
+4. Under **Runs on**, choose **My hardware only** if you have a box that can host computers. With **Any box** it may run on another member's box, which is less secure than your own.
 5. Choose **Create**.
 
-Its page says **Starting**, then **Running**. If it says that no box has room, [Limits](limits.md) says what a box needs.
+Its page says **Starting**, then **Running**. If the window says **No room right now**, [Limits](limits.md) says what a box needs.
 
 ## 2. Find it from the terminal
 

@@ -11,33 +11,18 @@ A script reads the exit code. A person reads the message on standard error.
 
 - `0`: done.
 - `1`: not done. The message says why.
-- `3`: the service is off for programs, or its app is off. Only you can change that, in the app.
+- `3`: the service is off for programs, or its app is off. Only you can change that, in the app. `commonty pr`, `issue` and `queue` end with 1 for this too.
 
 `commonty computer ssh` ends with ssh's own code.
 
 ```sh
-commonty files get nothing-here.txt; echo "exit code $?"
+commonty photos list --from june; echo "exit code $?"
 ```
 
 ```text
-commonty: no such file: nothing-here.txt
+commonty: june: a date is YYYY-MM-DD
 exit code 1
 ```
-
-## A wrong option
-
-An option the command doesn't have stops it before it does anything:
-
-```sh
-commonty files delete reports/june.csv --dryrun; echo "exit code $?"
-```
-
-```text
-commonty: no option --dryrun here, so nothing was done: commonty files delete <name> [--dry-run]
-exit code 1
-```
-
-After `--`, a word is a name even if it starts with a dash: `commonty files delete -- -old.txt`.
 
 ## Errors as JSON
 
@@ -74,4 +59,4 @@ The `code` stays the same when the words change:
 
 - Send errors to a file with `2>`, so they don't mix with what you read.
 - Run it from a terminal once first, so you can answer the app's question.
-- A script run by Python or Node asks every time it runs, because allowing the interpreter would allow every script. Start it from an allowed terminal and the terminal's answer counts.
+- A script run by Python or Node asks every time it runs, because allowing the interpreter would allow every script. A shell script you start in an allowed terminal does not ask again.

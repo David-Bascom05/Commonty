@@ -39,7 +39,7 @@ Opens a shell on a computer, or runs one command there. What follows the name go
 commonty computer connect <name>
 ```
 
-Carries standard input and output to a computer's SSH port. `ssh` runs it for you when this device is not on your computers' network.
+Carries standard input and output to a computer's SSH port. `ssh` runs it for you when it can reach the computer only through the app.
 
 **Prints:** What the computer's SSH server sends.
 

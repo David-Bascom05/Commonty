@@ -21,7 +21,7 @@ What isn't supported answers `501 NotImplemented`, unless the table says somethi
 | `GetObjectTagging` | Partly | Always says there are none. |
 | `PutObjectTagging` | No | |
 | `GetObjectAttributes`, `RestoreObject`, `SelectObjectContent` | No | |
-| `GetObjectAcl`, `PutObjectAcl` | No | An ACL sent with `PutObject` is ignored. Nothing becomes public. |
+| `GetObjectAcl`, `PutObjectAcl` | No | An ACL sent with `PutObject` is ignored. It makes nothing public. |
 
 ## Buckets
 
@@ -71,14 +71,15 @@ Files are read and written whole in the app's memory. A 500 MB file needs that m
 | `InvalidAccessKeyId` | 403 | The key was stopped, replaced or mistyped. |
 | `SignatureDoesNotMatch` | 403 | The secret is wrong. |
 | `RequestTimeTooSkewed` | 403 | Set this computer's clock. |
-| `AccessDenied` | 403 | The key may not do this, it has ended, the name is outside its part, or no bucket has this name. You get the same answer for all, so a key can't find out what exists. |
+| `AccessDenied` | 403 | The key may not do this, it has ended, the name is outside its part, you said no, or no bucket has this name. A bucket that isn't there looks like one the key may not use. |
 | `QuotaExceeded` | 403 | The key has stored its 10 GiB. |
 | `NoSuchKey` | 404 | No such file. |
+| `OperationAborted` | 409 | The file kept changing. Try again. |
 | `PreconditionFailed` | 412 | `If-Match` or `If-None-Match` didn't hold. |
 | `EntityTooLarge` | 400 | Send the file in parts. |
 | `EntityTooSmall` | 400 | A part other than the last is under 5 MiB. |
 | `InvalidArgument` | 400 | Often a name a file can't have. |
-| `SlowDown` | 503 | Either the key waits for your answer in the app, or too much is waiting to be completed. |
+| `SlowDown` | 503 | The key waits for your answer in the app, it asked too often, or too much is waiting to be completed. |
 | `ServiceUnavailable` | 503 | The files couldn't be reached. Try again. |
 | `NotImplemented` | 501 | See the tables above. |
 

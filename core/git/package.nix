@@ -77,10 +77,7 @@ if runTests then
     {
       # the agent's requests, frames, socket, program choice, limits, install
       name = "commonty-agent";
-      path =
-        (rust.tested (
-          withoutPages members.commonty-agent ../../app/agent [ ../../app/agent/tests/reference.rs ]
-        )).test;
+      path = (rust.tested members.commonty-agent).test;
     }
     {
       name = "commonty-git-view";

@@ -23,8 +23,10 @@ Everything an app needs is on one handle, `Device`, from the crate `commonty-app
 - One text is at most 1 MiB, and an app has at most 1,000 names and 64 MiB waiting.
 - The **stamp** says which text yours was typed on. `save` answers with a new one: give that to the next `save`.
 - If another window changed the text, `save` answers `Changed` and writes nothing. Read again.
-- If another device changed it, both are kept. `read` gives the newest, and lists the `others`.
+- If another device changed it, both are kept. `read` gives the newest, and lists the `others`. `read_other` opens one.
 - Keep the text in the field when a save is refused, and show the reason.
+
+"Works while locked" is about these calls. The window refuses your screen's command once Commonty is locked, so save what is typed before that: at each pause, and when the screen is left.
 
 ## Read files
 
@@ -72,7 +74,7 @@ Register a `Service` for your app. Each call comes on a thread of its own, and y
 Apps don't use each other's code. They read each other's files:
 
 - `device.saves("mail").read(name)` reads a draft of Mail's.
-- A link is a screen and its parameters: the page calls `go("mail", { draft: name })`.
+- A link is a screen and its parameters: the page calls `go("compose", { draft: id })` to open the draft `mail/drafts/<id>`.
 - `synced` says when to read again.
 
 Not every file is a text. A page of Pages, for one, is a chain of changes only Pages can read.

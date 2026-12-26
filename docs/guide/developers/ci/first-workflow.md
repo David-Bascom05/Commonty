@@ -56,7 +56,7 @@ git push -q commonty://ann/garden main
 
 ## 4. See it pass
 
-A machine takes a little while to start. Until the job is done, `commonty git runs garden` prints one line with `-` for its id, and `running`. Then:
+A machine takes a little while to start. Until the job is done, `commonty git runs garden` prints one line with `running` and the workflow, and no id. Then:
 
 ```sh
 commonty git runs garden

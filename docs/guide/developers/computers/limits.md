@@ -9,7 +9,7 @@ description: Sizes, how many, which boxes can host one, what the network refuses
 
 - **Name:** lowercase letters, digits and `-`, at most 40. No two of yours share one, those in Trash included.
 - **Cores:** from a quarter to 64, in quarters.
-- **Memory:** 0.5 GB or more, in halves.
+- **Memory:** from 0.5 GB to 512 GB, in halves.
 - **Disk:** from 16 GB to 1,024 GB, in whole GB.
 - **Image:** NixOS.
 - **GPU:** none.
@@ -22,10 +22,10 @@ At most 16, game servers and those in Trash included.
 
 ## Which boxes
 
-A box can host computers when it has an Intel or AMD processor that can run virtual machines, and 12 GB of memory or more. It gives computers a quarter of its cores and a quarter of its memory. A box with less keeps your files as before, but hosts none.
+A box can host computers when it has an Intel or AMD processor that can run virtual machines, and 12 GB of memory or more. It keeps 4 GB of memory for itself and gives the rest to computers, game servers and [workflows](../ci/index.md). It promises each core twice, as most computers are idle most of the time. A box with less memory keeps your files, but hosts none.
 
-- **My hardware only:** your own boxes, and never another. At most 60% of what a box gives computers can be held by these.
-- **Any box:** yours first, then Commonty's own. There, all your computers together get 2 cores and 4 GB of memory. The room for game servers comes from the same amount.
+- **My hardware only:** your own boxes, and never another. These can hold at most half of the cores and memory of all your boxes together, stopped ones included.
+- **Any box:** yours first, then other members'. On theirs you get 2 cores and 4 GB of memory in all, or as much as your own boxes have if that is more. What you run on your own boxes comes off that, and so do game servers and stopped computers on theirs.
 
 ## Network
 

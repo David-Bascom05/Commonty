@@ -139,6 +139,6 @@ jobs:
 
 - The file isn't in `.commonty/workflows` with a name ending in `.yml` or `.yaml`. Files in `.github/workflows` don't run.
 - The branch, tag or path filter leaves the push out.
-- The file has a mistake. `commonty git runs` says which: see [When the file has a mistake](failures.md#when-the-file-has-a-mistake).
+- The file has a mistake: see [When the file has a mistake](failures.md#when-the-file-has-a-mistake).
 - It uses an action that can't be fetched, `actions/checkout` among them. [What is different](github-actions.md) says why you don't need that one.
 - The app is closed or locked, so the job waits.

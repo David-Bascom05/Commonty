@@ -9,8 +9,8 @@ At the end of this page your terminal can use Commonty, and you have put a file 
 
 ## 1. Let programs use Commonty
 
-1. In the app, open **Settings**, then **This device**. If **Developer settings** isn't in the list on the left, turn it on there.
-2. Open **Developer settings** and turn on **Let programs on this computer use Commonty**. The app asks for your PIN.
+1. In the app, open **Settings**, then **Developer settings**.
+2. Turn on **Let programs on this computer use Commonty**. The app asks for your PIN.
 3. Under **Services**, turn on **Files** and **Git**. Every service starts off.
 4. Open a new terminal, so it finds the new `commonty` command.
 

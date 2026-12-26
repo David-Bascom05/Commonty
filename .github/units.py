@@ -85,11 +85,12 @@ READ_BY = {
     # the app's version (the device's and the updater's build scripts)
     "app/tauri/Cargo.toml": ["app/device", "app/updater"],
     # the developer pages: their examples are run, their command reference
-    # held to the command's own table
-    "docs/guide/developers": ["app/agent", "core/git/testing"],
+    # held to the command's own help
+    "docs/guide/developers": ["core/git/testing"],
     # shown there word for word
     "app/device/src/example_app.rs": ["core/git/testing"],
     "docs/design/example_screen.js": ["core/git/testing"],
+    "app/agent/src/bin/commonty-cli.rs": ["core/git/testing"],
 }
 
 # files outside a crate whose change starts that crate's tests, but not its

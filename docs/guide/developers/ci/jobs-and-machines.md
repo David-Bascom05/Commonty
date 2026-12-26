@@ -115,7 +115,7 @@ jobs:
       - run: nproc
 ```
 
-On another member's box a job gets 2 cores, 7 GB of memory and 16 GB of disk.
+On another member's box a job gets 2 cores, 7 GB of memory and 16 GB of disk, unless its labels ask for something else.
 
 A job that runs virtual machines of its own needs KVM. Only your own box gives it, and only to a job whose text has the word `kvm` in it.
 

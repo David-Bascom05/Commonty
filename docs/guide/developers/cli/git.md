@@ -33,20 +33,6 @@ Makes a repository public: anyone can read it.
 
 **Asks first.** The app asks you every time, unless you chose "Allow everything" for this program.
 
-## git private
-
-```text
-commonty git private <repo> [--lose-missing]
-```
-
-Makes a repository private again.
-
-- `--lose-missing`: Go on even if no box gives back some of its Git LFS objects. Those are lost for good, so the app asks first.
-
-**Prints:** The repository in one line: `owner/name`, `public` or `private`, its description, then its topics in brackets.
-
-**Makes a change.** A program you allowed only to read is refused.
-
 ## git describe
 
 ```text
@@ -71,7 +57,7 @@ commonty git delete <repo>
 
 Deletes a repository.
 
-**Prints:** Nothing, or how many boxes have not answered yet. Each removes it when it does.
+**Prints:** Nothing when it is all removed, or a line that says what is left: boxes that have not answered yet, or removing that goes on later.
 
 **Asks first.** The app asks you every time, unless you chose "Allow everything" for this program.
 
@@ -83,7 +69,7 @@ commonty git runs <repo>
 
 Lists a repository's workflow runs, newest first.
 
-**Prints:** For each run its id, conclusion, workflow and job, then a line for each output with its size in bytes and name.
+**Prints:** For each run its id, conclusion, workflow and job, then a line for each output with its size in bytes and name. Runs still going come last, with no id yet.
 
 **Changes nothing.**
 
@@ -93,7 +79,7 @@ Lists a repository's workflow runs, newest first.
 commonty git checks <repo> <commit>
 ```
 
-Shows one commit's checks, and whether each check its branch requires passes. Name the commit by all 40 digits.
+Shows one commit's checks, and what branch protection reads of each. Name the commit by all 40 digits.
 
 **Prints:** One check a line: conclusion, workflow, job, run, attempt and runner. Then `required check <name>: passes` or `does not pass`.
 
@@ -276,7 +262,7 @@ commonty git cache-delete <repo> [<key>]
 
 Deletes the caches of one key. Without a key, it deletes every cache.
 
-**Prints:** Nothing.
+**Prints:** One line when it is done.
 
 **Asks first.** The app asks you every time, unless you chose "Allow everything" for this program.
 
@@ -288,7 +274,7 @@ commonty git secrets <repo>
 
 Lists the names of its workflow secrets. Nothing reads a value back.
 
-**Prints:** One secret a line, with its name.
+**Prints:** One line for each secret, with its name in it.
 
 **Changes nothing.**
 
@@ -322,12 +308,12 @@ Deletes a secret.
 ## git on-failure
 
 ```text
-commonty git on-failure <repo> [finish|stop|default]
+commonty git on-failure <repo> finish|stop|default
 ```
 
-Shows, or sets, what a failed job does to a run's other jobs: `finish` lets them go on, `stop` stops them, `default` goes back to Commonty's choice.
+Sets what a failed job does to a run's other jobs: `finish` lets them go on, `stop` stops them, `default` goes back to Commonty's choice.
 
-**Prints:** The choice now: `finish`, `stop` or `default`.
+**Prints:** One line when it is done.
 
 **Makes a change.** A program you allowed only to read is refused.
 
@@ -349,7 +335,7 @@ Lists the actions its workflows use, each pinned to a commit.
 commonty git action-updates <repo>
 ```
 
-Lists the pinned actions whose tag or branch names another commit now. It changes nothing.
+Lists the pinned actions whose tag or branch names another commit now.
 
 **Prints:** One action a line: its `uses:`, then the pinned commit `->` the new one.
 
