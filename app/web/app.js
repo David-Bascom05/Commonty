@@ -461,20 +461,24 @@ async function askLeaving(what, go) {
     onyes: async () => { gone = true; try { await go(); } catch (e) { gone = false; fail(e); throw e; } },
     onclose: () => { if (!gone) invoke("leave", { holds: holdsAny() }).catch(fail); } });
 }
-// what was typed (a screen's own unsaved words too) and what was changed in
-// Files is with the app, or 2 s have passed: a lock never hangs on it
-const sent = () => within(Promise.all([current?.screen.flush?.(), pagesScreens.sendNow(), filesStore.settled()]), 2000).catch(() => {});
-// closing, quitting or locking from outside the window waits for this
+// what was typed (a screen's own unsaved words too) is with the app, or `ms` have passed
+const typed = (ms) => within(Promise.all([pagesScreens.sendNow(), current?.screen.flush?.()]), ms);
+// and what was changed in Files, or 2 s have passed: a lock never hangs on it.
+// What could not be is still held, and asked about
+const sent = (ms) => Promise.allSettled([typed(ms), within(filesStore.settled(), 2000)]);
+// closing, quitting and every lock from outside the window wait for this (a lock 300 ms, leaving.rs)
 window.addEventListener("commonty-ending", async () => {
-  await sent();
+  await sent(2000);
   invoke("leave", { holds: holdsAny(), go: "sent" }).catch(fail);
 });
 async function lockNow() {
   await invoke("lock");
   await refresh();
 }
+// the person's lock: what was typed is saved, 300 ms at most, what was changed
+// in Files is waited for, and what could not be is asked about
 export async function lock() {
-  await sent();
+  await sent(300);
   if (holdsAny()) await askLeaving("lock", lockNow);
   else await lockNow();
 }
@@ -533,6 +537,11 @@ export function when(secs, withTime = true) {
   if (days === 1) return "Yesterday";
   if (days > 1 && days < 7) return write("weekday", d);
   return write(d.getFullYear() === now.getFullYear() ? "day" : "date", d);
+}
+
+// a day and its time, for one thing looked at by itself
+export function moment(secs) {
+  return isToday(secs) ? when(secs) : `${when(secs)}, ${write("time", new Date(secs * 1000))}`;
 }
 
 export function isToday(secs) {
