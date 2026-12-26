@@ -65,7 +65,7 @@ const step = async (name, does) => {
     await p.until("document.querySelectorAll('.pw c-listitem').length > 1", "the list");
     const pick = async (title) => { await p.run(`[...document.querySelectorAll(".pw c-listitem")].find((x) => x.textContent.includes(${JSON.stringify(title)})).click()`); await p.until(`document.querySelector(".pw-it h1")?.textContent === ${JSON.stringify(title)}`, title); };
     const sent = async (what) => { await p.until(`window.__sent.some((a) => a.do === "${what}")`, `${what} sent`); return p.run(`window.__sent.filter((a) => a.do === "${what}").pop()`); };
-    await does(p, { pick, sent, press: (l) => p.run(`window.__press(${JSON.stringify(l)})`) });
+    await does(p, { pick, sent, press: async (l) => { await p.until(`window.__button(${JSON.stringify(l)})`, `the button ${l}`); await p.run(`window.__press(${JSON.stringify(l)})`); } });
     console.log(`ok   ${name}`);
   } catch (e) { failed.push(name); console.error(`FAIL ${name}: ${e.message}`); }
   await p.close();
