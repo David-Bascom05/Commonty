@@ -370,6 +370,11 @@ sealed `photos/state`, 17 MB for 20,000 photos) never makes anyone wait:
 - A photo's change writes that entry alone, at once, beside the record
   (`photos/state-since`), so a photo just hidden is hidden after a sudden
   stop too. The next whole record takes it in.
+- It says which fields its writer knew (`form`). An older version on the same
+  device writes it anew without a field it does not know (0.14 leaves out an
+  edit's filter) and with every stamp as it was: the entries that may have had
+  one are read from storage again at the next refresh. Until then an edit with
+  nothing in it shows by the record beside the entry (`photos/marks`).
 
 ## Map
 
