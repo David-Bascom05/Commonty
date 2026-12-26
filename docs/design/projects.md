@@ -1081,7 +1081,9 @@ sections above:
   plain Markdown. A description is one text, written where it stands and saved
   when it is left, or before the page is drawn anew, locked or closed.
 - Mentions are `@account` in plain text descriptions and comments until
-  Pages' mention atoms replace them.
+  Pages' mention atoms replace them. "@" offers the team's people while
+  an issue's text or a comment is written, and a comment shows who is named by
+  their name.
 - A project's updates reach its lead unless they unfollow, and whoever
   follows it.
 - The "dates moved" kind is in the settings; scheduling (the extras' pull
