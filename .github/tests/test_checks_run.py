@@ -82,6 +82,7 @@ FILES = {
     "app/web/screens/pages/cell.test.mjs": ("tests/default.nix", "${../app/web/screens/pages/cell.test.mjs}"),
     "app/web/screens/pages/edits.test.mjs": ("tests/default.nix", "${../app/web/screens/pages/edits.test.mjs}"),
     "app/web/screens/pages/fields.test.mjs": ("tests/default.nix", "${../app/web/screens/pages/fields.test.mjs}"),
+    "app/web/screens/pages/filter.test.mjs": ("tests/default.nix", "${../app/web/screens/pages/filter.test.mjs}"),
     "app/web/screens/pages/history.test.mjs": ("tests/default.nix", "${../app/web/screens/pages/history.test.mjs}"),
     "app/web/screens/pages/files.test.mjs": ("tests/default.nix", "${../app/web/screens/pages/files.test.mjs}"),
     "app/web/shared/emoji/search.test.mjs": ("tests/default.nix", "${../app/web/shared/emoji/search.test.mjs}"),

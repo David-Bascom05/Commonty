@@ -486,6 +486,11 @@ keeps Owner.
 - Views are computed on the device from an index kept in memory: 10,000
   rows filtered and sorted within one frame (16 ms) on a laptop and four
   on a phone, the walk measuring it.
+- Filter, beside the search over the rows: conditions on the columns, all of
+  which hold, each kind of column with its own. One without its value yet
+  holds nothing back. A row made meanwhile has what they ask for, where that
+  is one value, and stays in sight. Today a filter and a sort last as long as
+  the table is open.
 - Relations hold page IDs, in any database and any boundary. A two-way
   relation writes both sides; where the person cannot edit the other
   side, only theirs. Rollups and relation cells are computed from the rows
