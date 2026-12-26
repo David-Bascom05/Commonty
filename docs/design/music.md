@@ -779,9 +779,10 @@ keyed hash, bounded in number. They are not synced. Forgetting a search also
 forgets what was answered to it and to its first letters.
 
 **Playing** a record queues all its songs from the one pressed. Their sizes
-are in the listing. The first sound waits for one request of 64 KB, sent to
-the server the Archive names for the item; a picture in the file's tag is
-passed over. The start of a song is asked for ahead when the pointer rests on
+are in the listing. The first 256 KB are asked for in one request, sent to
+the server the Archive names for the item, and each 64 KB is used as it lands:
+the first sound waits for the first of them, or for the one behind a picture
+in the file's tag. The start of a song is asked for ahead when the pointer rests on
 it for 120 ms or a finger touches it, when its record is opened, and when one
 of the three songs before it plays: a press then waits for nothing. The last
 40 such starts are kept in memory. The next song, whatever its source, is also
@@ -853,7 +854,9 @@ grow with it. A phone's row stays cut at its side, which says that it goes on.
 The page changes only where something changed (`fill` in music.js): a sync
 that ends, a song added or taken out, the next song and a dialog leave every
 other row, cover and scroll place as they are. What the app answers never
-puts back what the person did after it was asked.
+puts back what the person did after it was asked. Home keeps the rows it
+stands with for the whole visit, only longer at their ends; what a catalogue
+has in another order by then is there at the next visit.
 
 On a phone the sidebar is the Library tab, beside Home and Search at the
 foot. A press on the cover in the bar or beside the names opens the player over
