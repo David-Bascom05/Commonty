@@ -826,14 +826,14 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         }
         let mut seen: Vec<(LogId, u64)> = self.fold.applied.iter().filter(|(l, _)| **l != self.log).map(|(l, h)| (*l, h.count)).collect();
         // never less than a floor under a cut log, which is complete at its cut,
-        // nor than this log's last batch says, though a log it saw has forked
-        let last = self.fold.seen.get(&self.log).into_iter().flatten().map(|(log, c)| (log, c));
-        for (log, c) in self.base.checkpoint.floor.iter().chain(last) {
-            if *log != self.log {
-                match seen.binary_search_by_key(log, |s| s.0) {
-                    Ok(i) => seen[i].1 = seen[i].1.max(*c),
-                    Err(i) => seen.insert(i, (*log, *c)),
-                }
+        // nor than this log's last batch says of what may still count, though a
+        // log it saw has forked
+        let floor = self.base.checkpoint.floor.iter().map(|(log, c)| (*log, *c));
+        let last = self.fold.seen.get(&self.log).into_iter().flatten().map(|(log, c)| (*log, (*c).min(self.access.upto(log))));
+        for (log, c) in floor.chain(last).filter(|(log, c)| *log != self.log && *c > 0) {
+            match seen.binary_search_by_key(&log, |s| s.0) {
+                Ok(i) => seen[i].1 = seen[i].1.max(c),
+                Err(i) => seen.insert(i, (log, c)),
             }
         }
         let num = self.fold.applied.values().map(|h| h.num).max().unwrap_or(0).max(self.after).saturating_add(1);
