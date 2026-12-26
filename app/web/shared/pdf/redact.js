@@ -222,7 +222,7 @@ export function pdfRedact(root, pages, { ask, onReplaced, onDone }) {
   const failed = (e) => {
     if (closed) return;
     making = false;
-    wrong.replaceChildren(el("c-notice", { tone: "warn", text: `Not saved. ${String(e)}` }));
+    wrong.replaceChildren(el("c-notice", { failure: `Not saved. ${String(e)}` }));
     show();
   };
 
