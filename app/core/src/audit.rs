@@ -36,6 +36,8 @@ pub fn fleet_origins(fleet: &Value) -> Result<Vec<String>, String> {
 /// device (photos.rs); nothing remote. `connect-src photo:` and
 /// `media-src blob:`: its videos, whose bytes the page reads from the same
 /// place and plays through a MediaSource (screens/photos/video.js).
+/// `img-src pdf:`: a PDF's pages as pictures, drawn by the app itself
+/// (commonty-shared-pdf); nothing remote.
 /// `img-src data:`: a message's own images, which the app decodes and hands
 /// the mail frame as data (crate::message); nothing remote. The mail frame's
 /// one script by its hash, as the frame inherits this policy and must be
@@ -47,7 +49,7 @@ pub fn expected_csp(fleet: &Value) -> Result<String, String> {
         .collect::<Vec<_>>();
     connect.extend(fleet_origins(fleet)?);
     Ok(format!(
-        "default-src 'self'; script-src 'self' {}; connect-src {}; img-src 'self' data: photo: http://photo.localhost; media-src blob:; object-src 'none'",
+        "default-src 'self'; script-src 'self' {}; connect-src {}; img-src 'self' data: photo: http://photo.localhost pdf: http://pdf.localhost; media-src blob:; object-src 'none'",
         crate::message::FRAME_SCRIPT_HASH,
         connect.join(" ")
     ))
@@ -404,7 +406,7 @@ mod tests {
             "app": {
                 "windows": [{ "label": "main", "url": "index.html" }],
                 "security": {
-                    "csp": format!("default-src 'self'; script-src 'self' {}; connect-src 'self' ipc: http://ipc.localhost photo: http://photo.localhost; img-src 'self' data: photo: http://photo.localhost; media-src blob:; object-src 'none'", crate::message::FRAME_SCRIPT_HASH),
+                    "csp": format!("default-src 'self'; script-src 'self' {}; connect-src 'self' ipc: http://ipc.localhost photo: http://photo.localhost; img-src 'self' data: photo: http://photo.localhost pdf: http://pdf.localhost; media-src blob:; object-src 'none'", crate::message::FRAME_SCRIPT_HASH),
                     "freezePrototype": true,
                     "pattern": { "use": "isolation", "options": { "dir": "../isolation" } },
                     "capabilities": ["main"]
