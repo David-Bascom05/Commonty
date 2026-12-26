@@ -268,6 +268,9 @@ goes with the space's next round, also after a restart.
 - The question also says who can change what is given and who can only open
   it. In the space, Details lists the same under Who has it. Someone who was
   given a file without being in the space is told of nobody else.
+- Take back is not offered until spaces have a Trash: nothing is deleted there
+  for good. The page shows it once the device says `takesBack` in the space's
+  list; no device does. What stands here is how it is made.
 - Take back deletes from the space what this person put there, by the signed
   author of each file, and only the very file that was shown. What others added
   stays. What someone opened or saved before, they may keep. Cut off, it is

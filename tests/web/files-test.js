@@ -673,7 +673,7 @@ tests["a space's file says who has it, and only what one gave is taken back"] = 
   const list = doing.list, thing = "7".repeat(64);
   let there = [{ namespace: thing, name: "lake/a.txt", size: 5, time: now }, { namespace: thing, name: "lake/b.txt", size: 6, time: now }, { namespace: thing, name: "plan.txt", size: 7, time: now }];
   const gave = [{ thing, name: "lake/a.txt", size: 5, time: now }];
-  doing.list = () => ({ things: there, folders: [] });
+  doing.list = () => ({ things: there, folders: [], takesBack: true });
   let whose = { mine: gave, others: 1 };
   device.more.who = () => ({ people: [{ name: "sam", change: true }, { name: "ravi", change: false }], all: true, ...whose });
   device.more.takeBack = ({ files: l }) => { there = there.filter((t) => !l.some((f) => f.name === t.name)); return {}; };
@@ -750,6 +750,7 @@ tests["a space's file is renamed and moved by its item's id, within the folder t
     // at the top of the space each is shared by itself
     click(`${b}/route.txt`); row(`${b}/route.txt`).dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 300, clientY: 200 }));
     await until("the menu", () => menu().length > 2);
+    check("nothing that deletes for good", !menu().some((x) => x.textContent === "Take back"), menu().map((x) => x.textContent));
     const no = menu().find((x) => x.textContent === "No Delete in a shared space yet");
     check("no move, and why no delete", !menu().some((x) => x.textContent === "Move") && no?.disabled, menu().map((x) => x.textContent));
     document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); document.querySelector(".c-menu")?.remove();

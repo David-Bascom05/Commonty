@@ -146,7 +146,7 @@ export async function read(bySent) {
     // an older answer, or one of another space or sitting
     if (mine !== reads || key !== spaceKey()) return;
     token = r.token ?? token;
-    let l = { things: r.things, folders: r.folders.map((f) => f.slice(0, -1)), arranges: r.arranges === true, renames: r.renames === true, apps: r.apps ?? [], stars: new Set(r.stars ?? []) };
+    let l = { things: r.things, folders: r.folders.map((f) => f.slice(0, -1)), arranges: r.arranges === true, renames: r.renames === true, takesBack: r.takesBack === true, apps: r.apps ?? [], stars: new Set(r.stars ?? []) };
     for (const a of asked) if ((a.space ?? "") === key) l = after(l, a);
     seen.set(key, l);
     for (const t of l.things) if (t.label) labels.set(t.name, t.label);

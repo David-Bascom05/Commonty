@@ -278,7 +278,7 @@ export const files = {
       ...(names() && l.every((t) => !t.up && !t.fresh) ? ["-", l.length === 1 ? { label: "Rename", icon: "label", onpick: () => rename(l[0]) } : null,
         moves(l) ? { label: "Move", icon: "folder", onpick: move } : null, { label: noDelete, icon: "trash", disabled: true }] : []),
       ...(key && l.every((t) => !t.up && !t.fresh) ? [...(l.length === 1 ? [names() ? "-" : null, { label: "Who has it", icon: "team", onpick: () => { look.details = true; look.set = false; drawTop(); drawPane(); } }] : []),
-        ...(adds ? ["-", { label: "Take back", icon: "undo", danger: true, onpick: () => takeBack(l) }] : [])] : []),
+        ...(adds && store.list()?.takesBack ? ["-", { label: "Take back", icon: "undo", danger: true, onpick: () => takeBack(l) }] : [])] : []),
     ].filter(Boolean);
     const contextMenu = (e, t) => {
       e.preventDefault();
