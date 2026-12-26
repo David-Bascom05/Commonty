@@ -109,7 +109,15 @@ struct Local {
     // when the freeing pass last ran here
     #[serde(default)]
     last_weekly: i64,
+    // what the version that wrote it knows of an entry (FORM). A version from
+    // before this writes the record without it, and without every field of an
+    // entry it does not know, the entries' stamps as they were
+    #[serde(default)]
+    form: u32,
 }
+// 1: an edit's filter. One more with each field an older version would leave
+// out, and `Local::doubted` names the entries that may have had it
+const FORM: u32 = 1;
 
 /// One of the library's parts, handed out in a moment to be read or written
 /// down while the library goes on: changed meanwhile, it is copied first.
@@ -134,9 +142,22 @@ struct Rest {
     seen_marks: BTreeMap<String, i64>,
     #[serde(default)]
     last_weekly: i64,
+    #[serde(default)]
+    form: u32,
 }
 
 impl Local {
+    // The entries a version that knows less may have written down without all
+    // they hold: read anew at the next refresh, as those that changed are, and
+    // until then no change of one is made from what is here alone
+    // (`write_over`). Whether there may be any
+    fn doubted(&mut self) -> bool {
+        if self.form >= FORM { return false; }
+        let of: Vec<String> = self.lib.items.values().filter(|i| i.edits.is_some()).map(|i| entry_name(&i.id)).collect();
+        for name in of { self.stamps.remove(&name); }
+        true
+    }
+
     // The parts side by side: Photos opens on this, and with 20,000 photos
     // one after the other took 120 ms. None unless every part reads
     fn read(b: &[u8]) -> Option<Local> {
@@ -145,7 +166,7 @@ impl Local {
             let packs = s.spawn(|| serde_json::from_slice::<Tiled>(b).ok());
             let rest = serde_json::from_slice::<Rest>(b).ok();
             let (lib, packs, rest) = (lib.join().ok()??.lib, packs.join().ok()??.packs, rest?);
-            Some(Local { lib, packs, stamps: rest.stamps, seen_marks: rest.seen_marks, last_weekly: rest.last_weekly })
+            Some(Local { lib, packs, stamps: rest.stamps, seen_marks: rest.seen_marks, last_weekly: rest.last_weekly, form: rest.form })
         })
     }
 }
@@ -647,10 +668,12 @@ impl Photos {
     pub fn open_with(dir: &Path, key: [u8; 32], fp_key: [u8; 32], recent: u64) -> Result<Photos, String> {
         let disk = Arc::new(Disk::new(dir, key)?);
         let mut local = disk.get(STATE).and_then(|b| Local::read(&b)).unwrap_or_default();
+        let doubted = local.doubted();
         // noted still until the whole is written
         let written = Arc::new(Written::default());
         for i in disk.get(SINCE).and_then(|b| serde_json::from_slice::<Vec<Item>>(&b).ok()).unwrap_or_default() {
-            if local.lib.get(&i.id).is_none_or(|have| i.changed <= have.changed) { continue; }
+            // (no version that knows less writes these: of the same change, this is the whole one)
+            if local.lib.get(&i.id).is_none_or(|have| i.changed < have.changed || (i.changed == have.changed && !doubted)) { continue; }
             written.since.lock().unwrap_or_else(|e| e.into_inner()).insert(hex::encode(i.id), (0, i.clone()));
             local.lib.take(i);
         }
@@ -708,7 +731,7 @@ impl Photos {
 
     /// The record as it is now, for `Note::keep`.
     pub fn note(&mut self) -> Note {
-        let local = Local { lib: self.lib.clone(), packs: self.packs.clone(), stamps: self.stamps.clone(), seen_marks: self.seen_marks.clone(), last_weekly: self.last_weekly };
+        let local = Local { lib: self.lib.clone(), packs: self.packs.clone(), stamps: self.stamps.clone(), seen_marks: self.seen_marks.clone(), last_weekly: self.last_weekly, form: FORM };
         Note { n: self.notes.fetch_add(1, Relaxed) + 1, local, disk: self.disk.clone(), written: self.written.clone() }
     }
 

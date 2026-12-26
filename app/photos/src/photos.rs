@@ -400,8 +400,10 @@ fn entry(lib: &Photos, e: &index::Entry) -> Value {
     json!({ "id": hex::encode(e.id), "taken": e.taken, "offset": e.offset_minutes, "w": w, "h": h, "edit": edit,
         "media": e.media as u8, "flags": e.flags, "duration": e.duration_ms, "tile": lib.has_tile(&e.id) })
 }
-// none for one shown as it was taken
-fn shown_as(i: &commonty_photos_core::library::Item) -> Option<i64> { i.edits.as_ref().filter(|r| i.media != 1 && !r.is_empty()).map(|_| i.changed) }
+// none for one shown as it was taken. An edit with nothing in it is one a
+// version left something out of that it does not know (a filter), for none is
+// saved so: the record beside the entry has it whole
+fn shown_as(i: &commonty_photos_core::library::Item) -> Option<i64> { i.edits.as_ref().filter(|_| i.media != 1).map(|_| i.changed) }
 
 // What is saved of it, whole. The record that has it whole not read now: as
 // the entry has it, with a solid cover where something is blurred
