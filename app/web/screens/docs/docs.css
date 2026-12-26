@@ -1,7 +1,8 @@
 /* Docs: the guides' sidebar and a page, each scrolling by itself. The sides
-   and the text widen with the window; the text is larger in a wide one, so that
-   its lines stay readable (the last rules here) */
-.docs-page { display: grid; grid-template-columns: clamp(280px, 20vw, 520px) minmax(0, 1fr); height: 100%; min-height: 0; }
+   and the text widen with the window; the text is larger in a wide one, and
+   goes on beside a picture, so that its lines stay readable (the last rules
+   here). What a very wide window still has over is the headings' */
+.docs-page { display: grid; grid-template-columns: clamp(280px, 20vw, 700px) minmax(0, 1fr); height: 100%; min-height: 0; }
 .doc-side, .doc-main { display: flex; flex-direction: column; min-height: 0; padding: 16px; gap: 12px; }
 .doc-main { overflow-y: auto; padding: 24px 32px; }
 .doc-side { border-right: 1px solid var(--line-soft); background: var(--bar); }
@@ -14,7 +15,7 @@
 .doc-list .leaf:focus-visible { outline-offset: -2px; }
 .doc-out c-button { vertical-align: baseline; }
 .doc-out c-button > button { display: inline; height: auto; padding: 0; min-height: 0; }
-.doc-page { flex: none; max-width: 1600px; width: 100%; display: flex; flex-direction: column; gap: 14px; }
+.doc-page { flex: none; container: doc / inline-size; width: 100%; display: flex; flex-direction: column; gap: 14px; }
 .doc-page h1 { margin: 0; font-size: var(--t-xl); }
 .doc-page .md img { max-width: 100%; border: 1px solid var(--line-soft); border-radius: var(--r); }
 .doc-link { border: 0; background: none; padding: 0; font: inherit; color: var(--link); text-decoration: underline; cursor: pointer; }
@@ -34,19 +35,33 @@
 /* the page's headings, beside it where there is room */
 .doc-heads { display: none; }
 @media (min-width: 1200px) {
-  .doc-main { display: grid; grid-template-columns: minmax(0, 1fr) clamp(200px, 16vw, 420px); gap: 0 32px; align-content: start; }
-  .doc-heads { display: flex; flex-direction: column; gap: 2px; position: sticky; top: 0; align-self: start; max-height: calc(100vh - var(--header) - 48px); overflow-y: auto; padding-left: 16px; border-left: 1px solid var(--line-soft); font-size: var(--t-sm); }
+  .doc-main { display: grid; grid-template-columns: minmax(0, 1600px) minmax(200px, 1fr); gap: 0 32px; align-content: start; }
+  .doc-heads { display: flex; flex-direction: column; gap: 2px; position: sticky; top: 0; align-self: start; max-height: calc(100vh - var(--header) - 48px); overflow-y: auto; font-size: var(--t-sm); }
   .doc-main:has(.doc-heads:empty) { display: flex; }
   .doc-heads:empty { display: none; }
-  .doc-heads a { padding: 5px 0; color: var(--ink-3); text-decoration: none; }
+  .doc-heads a { flex: none; padding: 6px 12px; border-radius: var(--r-sm); color: var(--ink-3); text-decoration: none; }
+  .doc-heads a[aria-current] { background: var(--picked); color: var(--navy); box-shadow: inset 3px 0 0 var(--accent); }
   .doc-heads a:hover { color: var(--link); text-decoration: underline; }
-  .doc-heads .h3 { padding-left: 14px; }
+  .doc-heads a.h3 { padding-left: 26px; }
+  .doc-heads a:focus-visible { outline-offset: -2px; }
 }
 @media (min-width: 1600px) {
   .doc-page .md, .doc-side .leaf, .doc-found .title { font-size: var(--t-md); }
   .doc-found .text, .doc-heads { font-size: var(--t); }
 }
 @media (min-width: 2200px) { .doc-page .md { font-size: var(--t-lg); } }
+@media (min-width: 2800px) {
+  .doc-main { grid-template-columns: minmax(0, 1920px) minmax(200px, 1fr); }
+  .doc-page .md { font-size: 24px; }
+  .doc-heads { font-size: var(--t-md); }
+}
+/* a picture keeps its size, and the text goes on beside it */
+@container doc (min-width: 1480px) {
+  .doc-page .md { display: block; }
+  .doc-page .md > * + * { margin-top: 14px; }
+  .doc-page .md > :is(h2, h3) { display: flow-root; }
+  .doc-page .md > p:has(> img:only-child) { float: right; clear: right; width: min(960px, 62%); margin: 0 0 16px 32px; }
+}
 @media (pointer: coarse) { .doc-list .leaf { min-height: 44px; } }
 @media (max-width: 720px) {
   .docs-page { grid-template-columns: minmax(0, 1fr); }
