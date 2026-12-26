@@ -1,6 +1,6 @@
 // The inbox list's merge (index.rs): any two or three devices' changes, in
 // any order and repeated.
-use commonty_mail::index::{Entry, Filter, Index};
+use commonty_mail::index::{Entry, Filter, Index, ARCHIVED};
 use commonty_mail::summary::Checks;
 use proptest::prelude::*;
 use std::time::Instant;
@@ -144,6 +144,25 @@ fn fifty_thousand_messages_merge_quickly() {
     assert!(!out.is_empty());
     // unoptimised test builds: the release build is several times faster
     assert!(took.as_secs() < 10, "{took:?}");
+}
+
+// Archived: out of the inbox and its count, still under its label and address,
+// and back with the label taken off
+#[test]
+fn an_archived_message_leaves_the_inbox_alone() {
+    let mut e = entry(1);
+    e.labels = vec!["house".into(), ARCHIVED.into()];
+    let mut index = Index { entries: vec![e] };
+    let seen = |i: &Index, f: Filter| i.list(&f).len();
+    assert_eq!((seen(&index, Filter::default()), index.unread()), (0, 0));
+    assert_eq!(seen(&index, Filter { archived: true, ..Filter::default() }), 1);
+    assert_eq!(seen(&index, Filter { label: Some("house".into()), ..Filter::default() }), 1);
+    assert_eq!(seen(&index, Filter { to: Some("ann".into()), ..Filter::default() }), 1);
+    index.entries[0].spam = Some(true);
+    assert_eq!((seen(&index, Filter { archived: true, ..Filter::default() }), seen(&index, Filter { spam: true, ..Filter::default() })), (0, 1));
+    index.entries[0].spam = None;
+    index.entries[0].labels.pop();
+    assert_eq!((seen(&index, Filter::default()), index.unread()), (1, 1));
 }
 
 // Every message is in one folder, whatever was marked of it: what the member

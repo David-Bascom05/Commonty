@@ -532,6 +532,19 @@ fn outside_mail_member_mail_spam_search_and_aliases() {
         1
     );
 
+    // several at once: archived, out of the inbox, and back
+    let ids = vec![id.clone(), "0".repeat(32)];
+    let all = |spam, archived| ann.mail(&Mail::MarkAll { ids: ids.clone(), read: None, spam, archived });
+    let count = |f: MailFilter| list(ann, f)["entries"].as_array().unwrap().len();
+    all(Some(false), Some(true)).unwrap();
+    assert_eq!((count(MailFilter::default()), count(MailFilter { archived: true, ..MailFilter::default() }), count(MailFilter { spam: true, ..MailFilter::default() })), (0, 1, 1));
+    assert_eq!(list(ann, MailFilter::default())["labels"], json!(["orders"]), "archived is no label to pick");
+    all(None, Some(false)).unwrap();
+    assert_eq!((count(MailFilter::default()), count(MailFilter { archived: true, ..MailFilter::default() })), (1, 0));
+    assert!(ann.mail(&Mail::MarkAll { ids: vec!["0".repeat(32)], read: Some(true), spam: None, archived: None }).is_err());
+    assert!(ann.mail(&Mail::Label { id: id.clone(), label: "archived".into(), on: true }).is_err());
+    all(Some(true), None).unwrap();
+
     // aliases: made, listed, switched off
     let made = ann.mail(&Mail::MakeAlias { name: "shop.x7f2".into() }).unwrap();
     assert_eq!(made["on"], true);

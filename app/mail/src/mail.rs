@@ -27,7 +27,7 @@ use commonty_app_core::message::{self, Attached};
 use commonty_app_core::spam;
 use crate::lists::{self, filter_of, BEHIND};
 use commonty_accounts_worker::service::State;
-use commonty_mail::index::{Entry, Filter, Index};
+use commonty_mail::index::{Entry, Filter, Index, ARCHIVED};
 use commonty_mail::keys::{mail_public, secret_for};
 use commonty_mail::member::seal_for_member_as;
 use commonty_mail::open::{open_mail, Me, Opened, Origin};
@@ -164,6 +164,7 @@ fn listed(d: &Device, f: &MailFilter) -> Result<(MailList, bool), String> {
             to: f.to.clone(),
             spam: f.spam,
             sent: f.sent,
+            archived: f.archived,
             text: None,
         };
         let page = lists::page(c, &index.0, &filter, f.text.as_deref(), f.after.as_deref(), f.limit);
@@ -234,6 +235,7 @@ pub trait MailExt {
     fn addresses(&self, account: &Key) -> Vec<String>;
     fn aliases(&self, account: &Key, key: &Arc<dyn DeviceKey>) -> Result<Vec<Alias>, String>;
     fn take_in_mail(&self) -> Result<usize, String>;
+    fn mark(&self, ids: &[String], read: Option<bool>, spam: Option<bool>, archived: Option<bool>) -> Result<(), String>;
     fn mail(&self, op: &Mail) -> Result<Value, String>;
     fn send_plain(&self, to: &str, subject: &str, body: &str, confirm: Option<&str>) -> Result<Value, String>;
     fn alias_call(&self, key: Arc<dyn DeviceKey>, op: &str, fields: Value) -> Result<Value, String>;
@@ -480,6 +482,71 @@ impl MailExt for Device {
         })
     }
 
+    /// What the person marks of messages, as one change of the list. One of
+    /// several that is gone meanwhile, or is not for this mark, is passed over
+    fn mark(&self, ids: &[String], read: Option<bool>, spam: Option<bool>, archived: Option<bool>) -> Result<(), String> {
+        // the messages' words for the filter, read before the mark
+        let mut raws = std::collections::HashMap::new();
+        if spam.is_some() {
+            let account = self.account_key()?;
+            let (index, _) = lists::here(self, &last_list(self, &account))?;
+            for e in index.0.entries.iter().filter(|e| ids.contains(&e.id)) {
+                raws.insert(e.id.clone(), raw_of(self, e).unwrap_or_default());
+            }
+        }
+        let one = |index: &mut Index, id: &String| {
+            let e = index.get_mut(id).ok_or("no such message")?;
+            // the filter would learn the member's own words as spam
+            if e.sent && spam == Some(true) {
+                return Err("a message you sent is no spam".to_string());
+            }
+            if let Some(r) = read {
+                e.read = r;
+            }
+            if let Some(a) = archived {
+                e.labels.retain(|l| l != ARCHIVED);
+                if a {
+                    e.labels.push(ARCHIVED.into());
+                }
+            }
+            // the filter's own guess is not the member's mark
+            let was = e.spam.filter(|_| !e.labels.iter().any(|l| l == "filtered"));
+            let guessed = e.spam;
+            if let Some(s) = spam {
+                e.spam = Some(s);
+                e.labels.retain(|l| l != "filtered");
+            }
+            Ok((was, guessed, spam_text(e, raws.get(id).map_or(&[][..], Vec::as_slice))))
+        };
+        let all = |index: &mut Index| {
+            let (done, not): (Vec<_>, Vec<_>) = ids.iter().map(|id| one(index, id)).partition(Result::is_ok);
+            match not.into_iter().find_map(Result::err) {
+                Some(why) if done.is_empty() => Err(why),
+                _ => Ok(done.into_iter().flatten().collect::<Vec<_>>()),
+            }
+        };
+        let Some(s) = spam else { return lists::change(self, all).map(drop) };
+        // a mark the member made before is moved, not counted twice
+        let learn = |f: &mut spam::Filter, marked: &[(Option<bool>, Option<bool>, String)]| {
+            for (was, guessed, text) in marked {
+                match (was, guessed) {
+                    (Some(was), _) if *was != s => f.retrain(text, s),
+                    (_, Some(guessed)) if *guessed == s => {}
+                    _ => f.train(text, s),
+                }
+            }
+        };
+        // as one, so that a mark that failed and is given again counts once
+        if lists::change_and_train(self, |index, f| all(index).map(|marked| learn(f, &marked)))? {
+            return Ok(());
+        }
+        let marked = lists::change(self, all)?;
+        if let Err(e) = lists::train(self, |f| learn(f, &marked)) {
+            eprintln!("mail: the spam filter is left as it is: {e}");
+        }
+        Ok(())
+    }
+
     fn mail(&self, op: &Mail) -> Result<Value, String> {
         // saving works locked: nothing above this needs the key
         match op {
@@ -550,55 +617,20 @@ impl MailExt for Device {
                 json!(m)
             }
             Mail::Mark { id, read, spam } => {
-                // the message's words for the filter, read before the mark
-                let raw = match spam {
-                    Some(_) => {
-                        let (index, _) = lists::here(self, &last_list(self, &account))?;
-                        index.0.entries.iter().find(|e| &e.id == id).and_then(|e| raw_of(self, e).ok()).unwrap_or_default()
-                    }
-                    None => vec![],
-                };
-                let mark = |index: &mut Index| {
-                    let e = index.get_mut(id).ok_or("no such message")?;
-                    // the filter would learn the member's own words as spam
-                    if e.sent && *spam == Some(true) {
-                        return Err("a message you sent is no spam".into());
-                    }
-                    if let Some(r) = read {
-                        e.read = *r;
-                    }
-                    // the filter's own guess is not the member's mark
-                    let was = e.spam.filter(|_| !e.labels.iter().any(|l| l == "filtered"));
-                    let guessed = e.spam;
-                    if let Some(s) = spam {
-                        e.spam = Some(*s);
-                        e.labels.retain(|l| l != "filtered");
-                    }
-                    Ok::<_, String>((was, guessed, spam_text(e, &raw)))
-                };
-                // a mark the member made before is moved, not counted twice
-                let learn = |f: &mut spam::Filter, (was, guessed, text): &(Option<bool>, Option<bool>, String), s: bool| match (was, guessed) {
-                    (Some(was), _) if *was != s => f.retrain(text, s),
-                    (_, Some(guessed)) if *guessed == s => {}
-                    _ => f.train(text, s),
-                };
-                match spam {
-                    None => drop(lists::change(self, mark)?),
-                    // as one, so that a mark that failed and is given again counts once
-                    Some(s) if lists::change_and_train(self, |index, f| mark(index).map(|was| learn(f, &was, *s)))? => {}
-                    Some(s) => {
-                        let was = lists::change(self, mark)?;
-                        if let Err(e) = lists::train(self, |f| learn(f, &was, *s)) {
-                            eprintln!("mail: the spam filter is left as it is: {e}");
-                        }
-                    }
-                }
+                self.mark(std::slice::from_ref(id), *read, *spam, None)?;
+                json!({ "ok": true })
+            }
+            Mail::MarkAll { ids, read, spam, archived } => {
+                self.mark(ids, *read, *spam, *archived)?;
                 json!({ "ok": true })
             }
             Mail::Label { id, label, on } => {
                 let label = label.trim();
                 if label.is_empty() || label.len() > 40 || label.chars().any(char::is_control) {
                     return Err("a label is 1 to 40 characters".into());
+                }
+                if label == ARCHIVED {
+                    return Err("that is the Archive's own name".into());
                 }
                 lists::change(self, |index| {
                     let e = index.get_mut(id).ok_or("no such message")?;

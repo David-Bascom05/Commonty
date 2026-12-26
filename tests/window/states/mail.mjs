@@ -11,7 +11,7 @@ const APP = `(() => {
   const answers = {
     status: () => ({ setUp: true, unlocked: true, username: "ann", mailDomain: "example.com", apps: ["mail"], settings: {}, account: { username: "ann" } }),
     apps: () => ({ apps: {}, running: {} }), org: () => [],
-    mail: (a) => ({ list: { entries: some(all), unread: full() ? 1234 : 0, addresses: some(["shopping.ab2c", "a-long-name-for-one-address.x7yz"]), protectionWarning: full() ? "3 messages could not be opened on this device" : null },
+    mail: (a) => ({ list: { entries: some(all).filter((e) => e.labels.includes("archived") === Boolean(a.filter?.archived)), unread: full() ? 1234 : 0, addresses: some(["shopping.ab2c", "a-long-name-for-one-address.x7yz"]), protectionWarning: full() ? "3 messages could not be opened on this device" : null },
       takeIn: { changed: false }, drafts: some([{ id: "d1", to: "bob", subject: "Half a letter", at: now - 60, files: 1, versions: 2, maybeSent: true }, { problem: "a draft cannot be read now" }]), aliases: some([{ name: "shopping.ab2c", on: true }, { name: "a-long-name-for-one-address.x7yz", on: false }]),
       open: a.do === "open" && { entry: all.find((e) => e.id === a.id), html: null, links: ["https://example.com/a/long/way/to/somewhere?with=a&lot=of&words=in-it-that-never-end-and-never-break"], parts: [{ text: "Hello Ann, " }, { link: 0 }, { text: " and more.\\n\\nBob" }],
         attachments: a.id === "2" ? files : [], blocked: a.id === "2" ? 2 : 0, note: null, noReply: "Mail from outside cannot be answered" } })[a.do],
@@ -19,6 +19,7 @@ const APP = `(() => {
   // what is written to is remembered: the labels, and what was asked for
   window.__mail = [];
   answers.mail = ((was) => (a) => {
+    if (a.do === "markAll" && a.archived !== undefined) for (const e of all.filter((x) => a.ids.includes(x.id))) e.labels = [...e.labels.filter((l) => l !== "archived"), ...(a.archived ? ["archived"] : [])];
     if (a.do === "label") { const e = all.find((x) => x.id === a.id); e.labels = [...e.labels.filter((l) => l !== a.label), ...(a.on ? [a.label] : [])]; }
     return a.do === "draftSave" ? { stamp: "1" } : a.do === "draftOpen" ? window.__mail.findLast((x) => x.do === "draftSave" && x.id === a.id)?.text && { ...window.__mail.findLast((x) => x.do === "draftSave" && x.id === a.id).text, stamp: "1", others: [] } : was(a) ?? { ok: true };
   })(answers.mail);
@@ -73,7 +74,7 @@ await look({
       await see(shows("What Ann wrote", "3"), "a sent message does not open");
       if (await p.run(`[...document.querySelectorAll(".cmdbar .cmd")].some((b) => b.textContent.trim() === "Spam" && !b.disabled)`)) found.push("Spam is offered for a message the person sent");
       // an act on one message, answered once another is open, leaves that one open
-      for (const [act, name] of [["mark", "Spam"], ["label", null]]) {
+      for (const [act, name] of [["markAll", "Spam"], ["label", null]]) {
         await row("1");
         await see(shows("About the boiler", "1"), "the first message does not open");
         await pause();
@@ -88,6 +89,28 @@ await look({
         if (!await p.run(shows("A subject that", "2"))) found.push(`${act}, answered late, closes the message opened since`);
         if (await p.run(`[...document.querySelectorAll(".tags > *")].some((t) => t.textContent.trim() === "work")`)) found.push("a label is shown on another message than its own");
       }
+      // archived: out of the inbox, in the Archive, and back by Undo
+      await mail();
+      const there = (id) => `Boolean(document.querySelector('.msg[data-id="${id}"]'))`;
+      const undo = () => p.run(`[...document.querySelectorAll(".c-toast button")].findLast((b) => b.textContent === "Undo")?.click()`);
+      const open1 = async () => { await see(there("1"), "the first message is not listed"); await row("1"); await see(shows("About the boiler", "1"), "the first message does not open"); };
+      await open1();
+      await p.run(`[...document.querySelectorAll(".cmdbar .cmd, .phone-acts button")].find((b) => b.checkVisibility() && b.textContent.trim() === "Archive")?.click()`);
+      await see(`!${there("1")} && !document.querySelector(".reader h2")`, "an archived message stays in the inbox");
+      await undo();
+      await see(there("1"), "Undo does not bring an archived message back");
+      await open1();
+      await p.run(`[...document.querySelectorAll(".cmdbar .cmd, .phone-acts button")].find((b) => b.checkVisibility() && b.textContent.trim() === "Archive")?.click()`);
+      await see(`!${there("1")}`, "an archived message stays in the inbox");
+      if (width >= 720) {
+        await press("Archive");
+        await see(there("1"), "the Archive does not show what was archived");
+        await row("1");
+        await see(shows("About the boiler", "1"), "an archived message does not open");
+        if (await p.run(`[...document.querySelectorAll(".tags .chip")].some((t) => t.textContent.includes("archived"))`)) found.push("Mail's own word is shown as a label");
+        await cmd("Move to inbox");
+        await see(`!${there("1")}`, "a message moved to the inbox stays in the Archive");
+      } else await undo();
       // Drafts are not filtered: no filter stands over them
       await mail();
       await press("Drafts");

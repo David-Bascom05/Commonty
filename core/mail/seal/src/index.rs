@@ -21,6 +21,11 @@ fn pick<T: Copy + PartialEq>(base: Option<T>, a: T, b: T, join: impl Fn(T, T) ->
     }
 }
 
+/// The label of a message put away: out of the inbox, and nowhere else. A
+/// label, so that it syncs and merges as they do, and a version that does not
+/// know it shows the message in the inbox still
+pub const ARCHIVED: &str = "archived";
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct Entry {
     // the message's id, hex
@@ -71,6 +76,8 @@ pub struct Filter {
     pub spam: bool,
     // the sent mail (or the inbox, when not set)
     pub sent: bool,
+    // what was archived (or the inbox without it, when not set)
+    pub archived: bool,
     pub text: Option<String>,
 }
 
@@ -136,6 +143,10 @@ impl Entry {
         out
     }
 
+    pub fn archived(&self) -> bool {
+        self.labels.iter().any(|l| l == ARCHIVED)
+    }
+
     fn matches(&self, f: &Filter) -> bool {
         let text = |t: &str| {
             let t = t.to_lowercase();
@@ -150,6 +161,8 @@ impl Entry {
             // what the member sent is no spam, whatever was marked of it
             && (self.spam == Some(true) && !self.sent) == f.spam
             && self.sent == f.sent
+            // one label's or one address's mail is all of it
+            && (f.sent || f.spam || (!f.archived && (f.label.is_some() || f.to.is_some())) || self.archived() == f.archived)
             && f.text.as_deref().is_none_or(text)
     }
 }
@@ -180,7 +193,7 @@ impl Index {
     pub fn unread(&self) -> usize {
         self.entries
             .iter()
-            .filter(|e| !e.read && e.spam != Some(true))
+            .filter(|e| !e.read && e.spam != Some(true) && !e.archived())
             .count()
     }
 

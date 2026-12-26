@@ -6,7 +6,7 @@
 use crate::mail::{message_file, spam_text, FILTER, INDEX};
 use commonty_app_core::message;
 use commonty_app_core::spam;
-use commonty_mail::index::{Entry, Filter, Index};
+use commonty_mail::index::{Entry, Filter, Index, ARCHIVED};
 use commonty_mail::summary::Checks;
 use commonty_app_device::device::Device;
 use commonty_app_device::sitting::{OfSitting, Sitting};
@@ -413,7 +413,7 @@ pub(crate) fn labels(c: &Client, index: &Index) -> Vec<String> {
     let mut all: BTreeSet<&str> = BTreeSet::new();
     for e in &index.entries {
         for l in &e.labels {
-            if l != "filtered" && !all.contains(l.as_str()) && !gone(c, e) {
+            if l != "filtered" && l != ARCHIVED && !all.contains(l.as_str()) && !gone(c, e) {
                 all.insert(l);
             }
         }
@@ -423,7 +423,7 @@ pub(crate) fn labels(c: &Client, index: &Index) -> Vec<String> {
 
 /// Unread messages that are not spam
 pub(crate) fn unread(c: &Client, index: &Index) -> usize {
-    index.entries.iter().filter(|e| !e.read && e.spam != Some(true) && !gone(c, e)).count()
+    index.entries.iter().filter(|e| !e.read && e.spam != Some(true) && !e.archived() && !gone(c, e)).count()
 }
 
 /// Both files' conflict copies folded in. One that cannot be read is left
