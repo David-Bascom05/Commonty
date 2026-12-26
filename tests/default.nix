@@ -1101,6 +1101,23 @@ in
         HOME=$TMPDIR node --test screens/monty-w9.test.mjs screens/about-text.test.mjs screens/added.test.mjs screens/box-meta.test.mjs screens/edits.test.mjs screens/fields.test.mjs screens/history.test.mjs screens/marks.test.mjs screens/nest.test.mjs screens/table.test.mjs screens/take.test.mjs screens/undo.test.mjs screens/cell.test.mjs screens/pages/kinds.test.mjs screens/files.test.mjs screens/links.test.mjs screens/search.test.mjs screens/within.test.mjs screens/look.test.mjs screens/steps.test.mjs screens/icons.test.mjs
         touch $out
       '';
+  # the apps' pages in a real Chromium, filled, empty, refused and not answered
+  # yet: nothing blank, cut off or over anything else (tests/window/states)
+  app-states =
+    pkgs.runCommand "app-states"
+      {
+        nativeBuildInputs = [ pkgs.nodejs ];
+        # with no system font at all Chromium loads no font a style names, and
+        # what is in the app's monospaced one (an address) is not drawn
+        FONTCONFIG_FILE = pkgs.makeFontsConf { fontDirectories = [ pkgs.dejavu_fonts.minimal ]; };
+      }
+      ''
+        for app in ${./window}/states/*.mjs; do
+          HOME=$TMPDIR node "$app" ${../app/web} ${pkgs.chromium}/bin/chromium >> log
+        done
+        cat log
+        mv log $out
+      '';
   # Monty's docs knowledge: the help bundle, chunks, the on-device index, docs.search, its evaluation
   monty-docs = pkgs.callPackage ../core/monty/docs/package.nix { runTests = true; };
   # what Projects publishes to Monty: manifest, state, index, phrasings
