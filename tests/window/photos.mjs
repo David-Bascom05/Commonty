@@ -63,6 +63,32 @@ const site = await serve(web), b = await browser(chromium);
     return Math.round(stage.getBoundingClientRect().height);
   })`);
   hold(highs[0] > 200 && highs.every((h) => h === highs[0]), `a shared video's place is as high as the window lets it be: ${highs}`);
+  // turned before its size is known, it takes no room; then it is fitted at once
+  const turned = await p.run(`import("./screens/photos/viewer.js").then(async ({ fitTurned }) => {
+    const stage = document.querySelector(".ph-shared-stage"), at = () => { const b = v.getBoundingClientRect(); return [Math.round(b.width), Math.round(b.height)]; };
+    const v = Object.assign(new Image(1280, 720), { videoWidth: 0, videoHeight: 0 });
+    stage.replaceChildren(v);
+    fitTurned(stage, v, 270);
+    const before = at();
+    Object.assign(v, { videoWidth: 1280, videoHeight: 720 });
+    v.dispatchEvent(new Event("resize"));
+    const b = stage.getBoundingClientRect(), after = at();
+    return { before, after, fits: after[0] > 100 && after[1] <= b.width && after[0] <= b.height };
+  })`);
+  // read ahead, its size is known: the page never scrolls while it is measured
+  const known = await p.run(`import("./screens/photos/viewer.js").then(async ({ fitTurned }) => {
+    const stage = document.querySelector(".ph-shared-stage"), page = document.querySelector("#view"), spilled = [], box = stage.getBoundingClientRect;
+    const v = Object.assign(new Image(1280, 720), { videoWidth: 1280, videoHeight: 720 });
+    stage.replaceChildren(v);
+    v.style.transform = "rotate(270deg)";
+    stage.getBoundingClientRect = () => { spilled.push(page.scrollHeight - page.clientHeight); return box.call(stage); };
+    fitTurned(stage, v, 270);
+    await new Promise((r) => setTimeout(r, 200));
+    return spilled;
+  })`);
+  hold(known.length > 0 && known.every((x) => x <= 0), `the page does not scroll while a turned video is measured: ${known}`);
+  hold(turned.before.every((x) => x === 0), `a turned video takes no room before its size is known: ${turned.before}`);
+  hold(turned.fits, `a turned video is fitted once its size is known: ${turned.after}`);
   await p.close();
 }
 for (const [width, height] of [[390, 844], [411, 914], [700, 800], [780, 900], [1000, 700]]) {

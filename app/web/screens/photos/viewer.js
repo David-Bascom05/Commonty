@@ -10,6 +10,29 @@ import { viewer } from "../../shared/photo/viewer.js";
 import { iconButton as act } from "../../shared/photo/parts.js";
 import { photos, ready, videoUrl, viewUrl, views, picture, ahead, fitAhead, deepUrl, month, forgetMonths, nowIn, leftHidden } from "./photos.js";
 
+// a turned video, fitted to its stage the other way round: when its size is
+// known, and whenever the stage changes size. It takes no room before it is
+// measured: at its full size it spills over the page, whose scroll bar then
+// makes the stage narrower, and wider again once the video is fitted
+export function fitTurned(stage, v, deg) {
+  const quarter = deg === 90 || deg === 270;
+  const pad = 32;
+  const fit = () => {
+    if (!stage.isConnected) { seen.disconnect(); return; }
+    const box = stage.getBoundingClientRect();
+    const [w, h] = [v.videoWidth, v.videoHeight];
+    const s = w && h ? Math.max(0, quarter ? Math.min((box.width - pad) / h, (box.height - pad) / w) : Math.min((box.width - pad) / w, (box.height - pad) / h)) : 0;
+    v.style.width = `${w * s}px`;
+    v.style.height = `${h * s}px`;
+  };
+  const seen = new ResizeObserver(fit);
+  v.style.width = v.style.height = "0";
+  v.style.maxWidth = v.style.maxHeight = "none";
+  fit();
+  seen.observe(stage);
+  v.addEventListener("resize", fit);
+}
+
 // A stored video played in `stage` (the viewer's, or a shared album's):
 // the player readied from the grid when there is one, else made now; one
 // this window cannot play says so and offers the original (`download`, the
@@ -34,21 +57,7 @@ export function playIn(stage, url, id, opened, download) {
   // turned in the viewer when the window does not turn it: fitted to the
   // stage the other way round
   const turned = (deg) => {
-    const quarter = deg === 90 || deg === 270;
-    const pad = 32;
-    // fitted again whenever the stage changes size (a window made smaller)
-    const fit = () => {
-      if (!stage.isConnected) { seen.disconnect(); return; }
-      const box = stage.getBoundingClientRect();
-      const [w, h] = [v.videoWidth, v.videoHeight];
-      const s = Math.max(0, quarter ? Math.min((box.width - pad) / h, (box.height - pad) / w) : Math.min((box.width - pad) / w, (box.height - pad) / h));
-      v.style.width = `${w * s}px`;
-      v.style.height = `${h * s}px`;
-    };
-    const seen = new ResizeObserver(fit);
-    v.style.maxWidth = v.style.maxHeight = "none";
-    fit();
-    seen.observe(stage);
+    fitTurned(stage, v, deg);
     v.style.transform = `rotate(${deg}deg)`;
     v.dataset.turned = String(deg);
     // the window's own controls would turn with the picture: these stay upright
