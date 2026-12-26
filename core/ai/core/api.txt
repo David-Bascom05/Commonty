@@ -330,6 +330,7 @@ crate::route: #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize
 crate::route: #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)] pub struct ServiceRoutes :: pub providers: bool
 crate::route: #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)] pub struct Settings
 crate::route: #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)] pub struct Settings :: pub at: u64
+crate::route: #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)] pub struct Settings :: pub monty: Option<Limit>
 crate::route: #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)] pub struct Settings :: pub on: bool
 crate::route: #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)] pub struct Settings :: pub services: BTreeMap<String, ServiceRoutes>
 crate::route: #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)] pub struct Settings :: pub where_: Where

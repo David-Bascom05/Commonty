@@ -16,6 +16,7 @@ crate: pub fn register()
 crate: pub fn run_on_this_device(d: &Device, model: &str, job: &Job, out: &mut dyn FnMut(Event) -> Flow) -> Result<Done, String>
 crate: pub fn tell_through(tell: Tell)
 crate: pub mod boxes
+crate: pub mod by
 crate: pub mod chatgpt
 crate: pub mod endpoint
 crate: pub struct AppRunner<'a>
@@ -36,6 +37,18 @@ crate::boxes: pub fn own(s: &Sitting) -> Option<String>
 crate::boxes: pub fn run(d: &Device, on: &Candidate, job: &Job, remember: bool, out: &mut dyn FnMut(Event) -> Flow) -> Result<(Done, Ran), String>
 crate::boxes: pub fn state(d: &Device) -> Value
 crate::boxes: pub fn wait_for(s: &Sitting, go: &dyn Fn() -> bool)
+crate::by: #[derive(Clone, Debug, PartialEq)] pub enum By
+crate::by: #[derive(Clone, Debug, PartialEq)] pub enum By :: Device(Option<String>)
+crate::by: #[derive(Clone, Debug, PartialEq)] pub enum By :: Own { sure: bool }
+crate::by: #[derive(Clone, Debug, PartialEq)] pub enum By :: Provider(Limit, String)
+crate::by: impl By
+crate::by: impl By :: pub fn away(&self) -> bool
+crate::by: impl By :: pub fn id(&self) -> String
+crate::by: impl By :: pub fn name(&self) -> String
+crate::by: impl By :: pub fn view(&self) -> Value
+crate::by: pub fn ask_away(d: &Device, pin: &Limit, job: &Job, out: &mut dyn FnMut(Event) -> Flow) -> Result<Done, String>
+crate::by: pub fn by(d: &Device) -> By
+crate::by: pub fn chosen(v: &Value) -> Result<Option<Limit>, String>
 crate::chatgpt: impl Kept
 crate::chatgpt: impl OfSitting for Now
 crate::chatgpt: pub fn accept(d: &Device) -> Result<Value, String>

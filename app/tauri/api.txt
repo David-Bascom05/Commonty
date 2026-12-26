@@ -197,6 +197,8 @@ crate::monty: pub struct Monty(Mutex<Face>)
 crate::monty: pub struct Talk
 crate::monty: pub trait Answers: Generate
 crate::monty: pub trait Answers: Generate :: fn small(&self) -> bool
+crate::monty: pub trait Answers: Generate :: fn who(&self) -> By
+crate::monty: pub trait Answers: Generate :: fn why(&self) -> Option<String>
 crate::oslock: #[cfg(not(any(target_os = "linux", windows, target_os = "macos")))] pub fn watch(_on_lock: OnLock)
 crate::oslock: #[cfg(target_os = "linux")] pub fn watch(on_lock: OnLock)
 crate::oslock: #[cfg(target_os = "macos")] pub const MAC_SCREEN_LOCKED: &str
@@ -272,6 +274,7 @@ crate::walk: pub fn video(path: &str, start: u64, len: u64) -> Result<commonty_a
 crate::walk_ai: pub fn ai(action: &Value) -> Result<Value, String>
 crate::walk_ai: pub fn box_answers() -> bool
 crate::walk_ai: pub fn device_answers() -> bool
+crate::walk_ai: pub fn montys() -> Option<(Value, String)>
 crate::walk_crash: pub fn crash(action: &Value) -> Result<Value, String>
 crate::walk_crash: pub fn set(name: &str, value: &Value) -> Option<Result<Value, String>>
 crate::walk_crash: pub fn settings() -> (bool, bool)
