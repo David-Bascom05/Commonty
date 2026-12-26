@@ -1,5 +1,5 @@
 /* The shared PDF viewer, from the kit's parts and tokens; every rule under .pdfv, so it reaches nothing outside it */
-.pdfv { display: flex; flex-direction: column; height: 100%; min-height: 0; background: var(--ground); }
+.pdfv { display: flex; flex-direction: column; width: 100%; height: 100%; min-height: 0; background: var(--ground); }
 .pdfv .pdfv-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; padding: 8px 16px; border-bottom: 1px solid var(--line); background: var(--paper); }
 .pdfv .pdfv-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--navy); }
 .pdfv .pdfv-acts { display: flex; flex-wrap: wrap; gap: 4px; }
@@ -17,3 +17,46 @@
 .pdfv .pdfv-text span::selection { background: var(--navy); color: transparent; opacity: 0.3; }
 .pdfv .pdfv-hit { background: var(--paper); mix-blend-mode: multiply; outline: 2px solid var(--navy); outline-offset: -1px; opacity: 0.45; }
 .pdfv .pdfv-here { opacity: 0.8; }
+/* the marks (marks.js): ink on the page's picture, under the text; over it while the person marks */
+.pdfv .pdfv-page { isolation: isolate; }
+.pdfv .pdfv-marks { position: absolute; inset: 0; pointer-events: none; }
+.pdfv .pdfv-marks i { position: absolute; display: block; mix-blend-mode: multiply; }
+.pdfv .pdfv-marks .pdfv-sign { z-index: 1; display: grid; place-items: center; border: 1px solid var(--ink-3); mix-blend-mode: normal; color: var(--ink); }
+.pdfv .pdfv-marks svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.pdfv .pdfv-marks text { font-family: var(--sans); white-space: pre; }
+.pdfv .pdfv-draws .pdfv-held i { touch-action: none; cursor: move; }
+.pdfv .pdfv-sign .icon { width: 70%; height: 70%; }
+.pdfv .pdfv-says i { z-index: 1; pointer-events: auto; cursor: pointer; }
+.pdfv .pdfv-draws .pdfv-text { pointer-events: none; }
+.pdfv .pdfv-draws .pdfv-marks { pointer-events: auto; touch-action: pan-y pinch-zoom; cursor: text; user-select: none; -webkit-user-select: none; }
+.pdfv .pdfv-inks .pdfv-marks { cursor: crosshair; touch-action: none; }
+.pdfv .pdfv-draws .pdfv-mark { cursor: pointer; }
+.pdfv .pdfv-mark[aria-pressed="true"] i, .pdfv .pdfv-mark:focus-visible i { outline: 2px solid var(--navy); outline-offset: 1px; }
+.pdfv .pdfv-marking .pdfv-said { flex: 1 1 240px; }
+.pdfv .pdfv-marking .pdfv-acts { flex-wrap: nowrap; align-items: center; }
+.pdfv .pdfv-marking c-tabs { gap: 16px; width: auto; border: 0; }
+/* the Pages view (arrange.js), in the place of the page being read */
+.pdfv [hidden] { display: none; }
+.pdfv .pdfv-arrange { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.pdfv .pdfv-arrange .pdfv-bar { min-height: 52px; }
+.pdfv .pdfv-said { color: var(--ink-3); font-size: var(--t-sm); }
+.pdfv .pdfv-wrong:not(:empty) { padding: 8px 16px; background: var(--paper); }
+.pdfv .pdfv-sheet { flex: 1; min-height: 0; overflow: auto; padding: 16px; }
+.pdfv .pdfv-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 12px; }
+.pdfv .pdfv-small { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 12px 8px 8px; border: 2px solid transparent; border-radius: var(--r); background: none; color: var(--ink-2); font: 600 var(--t-sm) var(--sans); cursor: grab; touch-action: manipulation; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.pdfv .pdfv-small:hover { background: var(--panel); }
+.pdfv .pdfv-small[aria-pressed="true"] { border-color: var(--navy); background: var(--picked); }
+.pdfv .pdfv-small.dragging { position: relative; z-index: 2; cursor: grabbing; }
+.pdfv .pdfv-small.dragging .pdfv-paper img { box-shadow: var(--shadow-pop); }
+.pdfv .pdfv-paper { display: grid; grid-template: 100% / 100%; place-items: center; width: 100%; max-width: 150px; min-height: 0; aspect-ratio: 1; transition: transform .16s ease-out; }
+.pdfv .pdfv-paper img { max-width: 100%; max-height: 100%; min-width: 0; min-height: 0; background: var(--paper); box-shadow: var(--shadow-card); pointer-events: none; }
+.pdfv .pdfv-small[data-turn="1"] .pdfv-paper { transform: rotate(90deg); }
+.pdfv .pdfv-small[data-turn="2"] .pdfv-paper { transform: rotate(180deg); }
+.pdfv .pdfv-small[data-turn="3"] .pdfv-paper { transform: rotate(270deg); }
+.pdfv .pdfv-number { font-variant-numeric: tabular-nums; }
+@media (max-width: 640px) {
+.pdfv .pdfv-marking .pdfv-said { order: 1; flex-basis: 100%; }
+}
+@media (prefers-reduced-motion: reduce) {
+.pdfv .pdfv-paper { transition: none; }
+}

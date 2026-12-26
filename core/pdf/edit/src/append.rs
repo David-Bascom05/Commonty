@@ -2,13 +2,13 @@
 //! cross-reference section and a trailer, after every byte of the file.
 use crate::{write, Refused};
 use commonty_pdf::crypt::md5;
-use commonty_pdf::{Cancel, Dict, Document, Lexer, Location, Name, Object, Parser, PdfString, RevisionKind, StreamData, Token, TokenKind};
+use commonty_pdf::{Cancel, Dict, Document, Lexer, Location, Name, Object, Parser, PdfString, RevisionKind, Stream, StreamData, Token, TokenKind};
 use std::collections::{BTreeMap, HashMap};
 
 /// The highest object number readers take (ISO 32000-1, Annex C)
-const MOST_NUMBER: u32 = 8_388_607;
+pub const MOST_NUMBER: u32 = 8_388_607;
 // what a trailer or a cross-reference stream says of its own section alone
-const OF_ITS_SECTION: [&str; 14] = [
+pub const OF_ITS_SECTION: [&str; 14] = [
     "Size", "Prev", "XRefStm", "Type", "W", "Index", "Length", "Filter", "DecodeParms", "F", "FFilter", "FDecodeParms", "DL", "DP",
 ];
 
@@ -59,7 +59,7 @@ impl<'a> Clean<'a> {
         match doc.locate(num).map(|l| &l.location) {
             Some(Location::File { .. }) => doc.raw(num).is_some_and(|raw| {
                 let mut p = Parser::new(raw, 0, doc.limits().nesting);
-                p.indirect(&mut |_| None).is_ok() && p.warnings.is_empty()
+                p.indirect(&mut |length| doc.get(length).ok()?.as_i64()).is_ok() && p.warnings.is_empty()
             }),
             // the document keeps no warnings of these, so they are read once more
             Some(Location::InStream { stream, .. }) => {
@@ -90,8 +90,9 @@ fn open_stream(doc: &Document, num: u32, cancel: &Cancel) -> Option<Opened> {
     Some((data, starts))
 }
 
-/// The file with `changed` laid over it: its own bytes, then the update
-pub fn append(doc: &Document, changed: &BTreeMap<u32, Dict>) -> Vec<u8> {
+/// The file with `changed` laid over it: its own bytes, then the update.
+/// Numbers from `Document::size` on are new objects; their streams are `Owned`
+pub fn append(doc: &Document, changed: &BTreeMap<u32, Object>) -> Vec<u8> {
     let original = doc.data();
     let mut out = Vec::with_capacity(original.len() + 1024 + changed.len() * 512);
     out.extend_from_slice(original);
@@ -100,13 +101,20 @@ pub fn append(doc: &Document, changed: &BTreeMap<u32, Dict>) -> Vec<u8> {
     }
     // number -> (offset, generation)
     let mut at: BTreeMap<u32, (usize, u16)> = BTreeMap::new();
-    for (num, d) in changed {
+    for (num, o) in changed {
         let gen = doc.locate(*num).map_or(0, |l| l.id.gen);
         at.insert(*num, (out.len(), gen));
         out.extend_from_slice(format!("{num} {gen} obj\n").as_bytes());
-        write::dict(&mut out, d);
+        write::object(&mut out, o);
+        if let Object::Stream(Stream { data: StreamData::Owned(data), .. }) = o {
+            out.extend_from_slice(b"\nstream\n");
+            out.extend_from_slice(data);
+            out.extend_from_slice(b"\nendstream");
+        }
         out.extend_from_slice(b"\nendobj\n");
     }
+    // one past the highest number
+    let own = doc.size().max(changed.keys().next_back().map_or(0, |n| n + 1));
 
     let last = doc.revisions().last();
     let mut trailer: Dict = doc.trailer().iter().filter(|(k, _)| !OF_ITS_SECTION.iter().any(|s| **k == **s)).map(|(k, v)| (k.clone(), v.clone())).collect();
@@ -123,7 +131,6 @@ pub fn append(doc: &Document, changed: &BTreeMap<u32, Dict>) -> Vec<u8> {
     let xref = out.len();
     // a file is updated in the kind of cross-reference it has: a reader that knows only tables must go on reading one
     if last.is_some_and(|r| r.kind == RevisionKind::Stream) {
-        let own = doc.size();
         at.insert(own, (xref, 0));
         let mut rows = Vec::with_capacity(at.len() * 11);
         for (offset, gen) in at.values() {
@@ -143,7 +150,7 @@ pub fn append(doc: &Document, changed: &BTreeMap<u32, Dict>) -> Vec<u8> {
         out.extend_from_slice(&rows);
         out.extend_from_slice(b"\nendstream\nendobj\n");
     } else {
-        trailer.insert(Name::new("Size"), Object::Int(doc.size() as i64));
+        trailer.insert(Name::new("Size"), Object::Int(own as i64));
         out.extend_from_slice(b"xref\n");
         for (first, entries) in runs(&at) {
             out.extend_from_slice(format!("{first} {}\n", entries.len()).as_bytes());
@@ -172,7 +179,11 @@ fn runs(at: &BTreeMap<u32, (usize, u16)>) -> Vec<(u32, Vec<(usize, u16)>)> {
 }
 
 /// Whether `new` is `old` with one update after it that changes `changed` alone
-pub fn check(old: &Document, new: &Document, changed: &BTreeMap<u32, Dict>) -> Result<(), Refused> {
+pub fn check(old: &Document, new: &Document, changed: &BTreeMap<u32, Object>) -> Result<(), Refused> {
+    let as_asked = |id, o: &Object| new.get(id).is_ok_and(|got| match (&*got, o) {
+        (Object::Stream(a), Object::Stream(Stream { dict, data: StreamData::Owned(b) })) => a.dict == *dict && new.stream_raw(&got) == Some(b),
+        (a, b) => a == b,
+    });
     let own = old.data();
     if new.data().get(..own.len()) != Some(own) {
         return Err(Refused::ReadBack("the original bytes changed"));
@@ -185,14 +196,17 @@ pub fn check(old: &Document, new: &Document, changed: &BTreeMap<u32, Dict>) -> R
         let is = new.locate(l.id.num);
         let ok = match changed.get(&l.id.num) {
             None => is == Some(l),
-            Some(d) => is.is_some_and(|n| n.id == l.id) && new.get(l.id).is_ok_and(|o| matches!(&*o, Object::Dict(x) if x == d)),
+            Some(d) => is.is_some_and(|n| n.id == l.id) && as_asked(l.id, d),
         };
         if !ok {
             return Err(Refused::ReadBack("an object is not as it should be"));
         }
     }
+    if changed.iter().any(|(num, o)| !new.locate(*num).is_some_and(|l| as_asked(l.id, o))) {
+        return Err(Refused::ReadBack("an object is not as it should be"));
+    }
     // nothing came with it but the cross-reference stream
-    let added = new.located().filter(|l| old.locate(l.id.num).is_none());
+    let added = new.located().filter(|l| old.locate(l.id.num).is_none() && !changed.contains_key(&l.id.num));
     for l in added {
         let xref = matches!(&*new.get(l.id)?, Object::Stream(s) if matches!(s.data, StreamData::InFile(_)) && s.dict.get(&Name::new("Type")).and_then(Object::as_name).is_some_and(|n| n == "XRef"));
         if !xref {

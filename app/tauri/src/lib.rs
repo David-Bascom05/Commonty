@@ -30,6 +30,7 @@ mod walk_projects;
 mod walk_computers;
 mod walk_passwords;
 mod walk_pages;
+mod walk_pdf;
 mod walk_crash;
 mod projects;
 mod walk_movies;
@@ -336,6 +337,9 @@ pub fn run() {
         // a page of an open PDF as a PNG: "/<session>/<page>/<scale>"
         // (pdf.rs: a thread of the sitting, stoppable, bounded in time)
         .register_asynchronous_uri_scheme_protocol("pdf", |ctx, request, responder| {
+            if walk::on() {
+                return responder.respond(walk_pdf::scheme(request.uri().path()));
+            }
             pdf::scheme(ctx.app_handle().state::<Device>().inner().clone(), request.uri().path().to_string(), responder);
         })
         .register_asynchronous_uri_scheme_protocol("photo", |ctx, request, responder| {

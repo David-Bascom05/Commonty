@@ -15,9 +15,9 @@ export async function pdf(stage, t) {
   if (t.namespace) throw new Error("only one's own"); // a shared space's file has no viewer yet
   const session = await invoke("open_pdf", { name: t.name });
   const shown = mountPdf(stage, {
-    session, title: base(t.name),
+    arrange: !t.page, session, title: base(t.name),
     call: (action) => invoke("pdf", { action }),
     tileUrl: (s, page, scale) => `${pdfBase()}${s}/${page}/${scale}`,
   });
-  return () => shown.close();
+  return Object.assign(() => shown.close(), { holds: shown.holds });
 }

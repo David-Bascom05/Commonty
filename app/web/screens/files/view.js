@@ -24,7 +24,12 @@ export const file = {
     const count = el("span", { className: "count" });
     const stage = el("div", { className: "fv-stage", tabIndex: 0, autofocus: true });
     const act = (label, ic, f, size) => el("c-iconbutton", { className: "fv-act", icon: ic, label, size, onclick: f });
-    const step = (d) => { if (among[at + d]) { at += d; show(); } };
+    const step = (d) => {
+      const t = among[at + d];
+      // with changes not saved the app asks first
+      if (t && this.unsaved()) go("file", { ...p, among, name: t.name, namespace: t.namespace });
+      else if (t) { at += d; show(); }
+    };
     const prev = act("Previous", "back", () => step(-1), "large"), next = act("Next", "back", () => step(1), "large");
     prev.classList.add("prev", "c-dark"); next.classList.add("next", "c-dark");
     const mid = el("div", { className: "fv-mid" }, stage);
@@ -32,6 +37,7 @@ export const file = {
     const mayDrop = !spaceKey() && !p.page; // a page's file is the page's to delete
     const failed = (e) => { import("../../kit/empty.js"); return el("div", { className: "fv-other c-dark" }, el("c-empty", { quiet: true, failure: e, action: el("c-button", { label: "Try again", variant: "secondary", onclick: () => show() }) })); };
     let stop = null, turn = 0;
+    this.unsaved = () => Boolean(stop?.holds?.());
     this.leave = () => { turn++; stop?.(); stop = null; };
     const show = () => {
       this.leave();
@@ -53,7 +59,7 @@ export const file = {
       stage.replaceChildren(box);
       view().then((f) => f(box, t, cannot)).then((end) => { if (mine === turn) stop = end; else end?.(); }, cannot);
     };
-    const drop = () => { const t = among[at]; among.splice(at, 1); at = Math.min(at, among.length - 1); remove([t]); up(); };
+    const drop = () => { const t = among[at]; among.splice(at, 1); at = Math.min(at, among.length - 1); this.leave(); remove([t]); up(); };
     this.up = up;
     const page = el("div", { className: "fv", onkeydown: (e) => {
       // in a PDF every key is its viewer's: Delete there takes a page or a mark, never the file

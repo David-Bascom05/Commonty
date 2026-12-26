@@ -10604,6 +10604,10 @@ rec {
             name = "commonty-pdf";
             packageId = "commonty-pdf";
           }
+          {
+            name = "flate2";
+            packageId = "flate2";
+          }
         ];
         devDependencies = [
           {
@@ -11030,6 +11034,10 @@ rec {
           {
             name = "commonty-pdf";
             packageId = "commonty-pdf";
+          }
+          {
+            name = "commonty-pdf-edit";
+            packageId = "commonty-pdf-edit";
           }
           {
             name = "serde_json";

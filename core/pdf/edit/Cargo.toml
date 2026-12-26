@@ -8,6 +8,8 @@ rust-version.workspace = true
 
 [dependencies]
 commonty-pdf = { path = ".." }
+# object streams made small, as the library reads them
+flate2 = "1"
 
 [dev-dependencies]
 commonty-storage = { path = "../../storage/store" }
