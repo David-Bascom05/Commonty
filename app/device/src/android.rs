@@ -122,6 +122,9 @@ pub fn save(name: &str, mime: &str, bytes: &[u8]) -> Result<(), String> {
     answer(json).map(|_| ())
 }
 
+/// The file `save` wrote last, in the app the person opens such files with
+pub fn open_saved() -> Result<(), String> { call("openSaved", "").map(|_| ()) }
+
 /// Files the person picks in the system's dialog, read only while all of
 /// them together stay within `most` bytes: (name, bytes)
 pub fn pick_files(most: usize) -> Result<Vec<(String, Vec<u8>)>, String> {

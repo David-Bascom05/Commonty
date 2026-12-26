@@ -138,7 +138,8 @@ pub fn changes(a: &Action) -> bool {
         | Action::Library
         | Action::LibraryPicker
         | Action::LibraryDefinition { .. }
-        | Action::Public { .. } => false,
+        | Action::Public { .. }
+        | Action::PublicSave { .. } => false,
     }
 }
 
