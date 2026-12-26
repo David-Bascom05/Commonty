@@ -552,6 +552,7 @@ header.addEventListener("settings", () => go("settings"));
 header.wrong = () => recent().length > 0;
 header.addEventListener("errors", () => popup({ title: "Recent errors", body: failures() }));
 // Docs keeps where the person was, for its Back
+document.addEventListener("monty-guide", (e) => go("docs", { page: e.detail, from: current && current.name !== "docs" ? { name: current.name, params: current.params } : null }));
 header.addEventListener("docs", () => {
   if (current?.name !== "docs") go("docs", { from: current && { name: current.name, params: current.params } });
 });

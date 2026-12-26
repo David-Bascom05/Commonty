@@ -80,6 +80,9 @@ class Web(unittest.TestCase):
     def test_the_page_keeps_no_provider_key(self):
         self.run_node("tests/web/ai_key.test.mjs")
 
+    def test_monty_offers_the_guide_a_question_asks_for(self):
+        self.run_node("tests/web/monty_help.test.mjs")
+
     def test_musics_late_answers(self):
         self.run_node("tests/web/music.test.mjs")
     def test_the_start_reads_no_late_part(self):

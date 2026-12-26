@@ -73,6 +73,7 @@ FILES = {
     # the window's Monty tests: the monty-ui and monty-w9-ui checks copy and run them
     # the guides against the screens: run by a test in .github/tests
     "tests/web/guide.test.mjs": (".github/tests/test_guide.py", "tests/web/guide.test.mjs"),
+    "tests/web/monty_help.test.mjs": (".github/tests/test_web.py", "tests/web/monty_help.test.mjs"),
     "tests/web/ai_key.test.mjs": (".github/tests/test_web.py", "tests/web/ai_key.test.mjs"),
     "app/web/kit/monty.test.mjs": ("tests/default.nix", "${../app/web/kit/monty.test.mjs}"),
     "app/web/kit/within.test.mjs": ("tests/default.nix", "${../app/web/kit/within.test.mjs}"),
