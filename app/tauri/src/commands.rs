@@ -520,7 +520,6 @@ pub fn buckets(app: tauri::AppHandle, action: buckets::Action) -> Result<serde_j
 /// Links for people without Commonty (docs/design/links.md)
 #[tauri::command(async)]
 pub fn links(device: State<'_, Device>, action: commonty_app_device::links::Action) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
-    if action.by_the_person() { device.activity(); }
     device.links(&action)
 })}
 

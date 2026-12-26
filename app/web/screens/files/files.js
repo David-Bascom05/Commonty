@@ -601,7 +601,7 @@ export const files = {
 
     bar.addEventListener("change", (e) => {
       const k = e.detail;
-      if (k === "buckets") go("buckets");
+      if (k === "buckets" || k === "links") go(k);
       else if (k.startsWith("space:")) pickSpace(k.slice(6)).then(() => go("files"));
       else if (key) pickSpace(null).then(() => go("files", { view: k }));
       else go("files", { view: k });

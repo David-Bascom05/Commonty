@@ -13,7 +13,7 @@
 //! person chose), `<id>/shown` (what a stranger is shown now) and `<id>/making`
 //! (a long pack not whole yet).
 use crate::device::{now, Device};
-use crate::signin::{fleet, refused, Speak};
+use crate::signin::{fleet, Speak};
 use crate::sitting::{OfSitting, Sitting};
 use commonty_accounts_core::access::Kind;
 use commonty_accounts_worker::content::Namespace;
@@ -70,13 +70,6 @@ pub enum Action {
     /// form, none for none.
     Set { id: String, until: u64, password: Option<String> },
     End { id: String },
-}
-
-impl Action {
-    /// Whether a person did it.
-    pub fn by_the_person(&self) -> bool {
-        !matches!(self, Action::List {})
-    }
 }
 
 /// One thing a link is to show: its name there, and the version of a file in
@@ -197,8 +190,7 @@ fn unhex(text: &str) -> Result<[u8; 32], String> {
 
 /// The links site (fleet.json `linksUrl`).
 fn site() -> String {
-    let none = if refused() { "https://links.invalid" } else { "https://links.commonty.org" };
-    fleet()["linksUrl"].as_str().unwrap_or(none).trim_end_matches('/').to_string()
+    fleet()["linksUrl"].as_str().unwrap_or("https://links.invalid").trim_end_matches('/').to_string()
 }
 
 fn link_of(r: &Record) -> Result<Link, String> {
@@ -256,7 +248,7 @@ impl Device {
                 }
             }
         }
-        if action.by_the_person() {
+        if !matches!(action, Action::List {}) {
             self.links_now();
         }
         let links = self.links_said()?;

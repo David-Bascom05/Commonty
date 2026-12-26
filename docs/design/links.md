@@ -99,12 +99,17 @@ behind the window:
   changes may arrive in halves.
 - An end is ordered whether the links site answers or not. Offline, the app
   says "Ending" until it is done.
+- A link past its end date is served by no box. Its sealed copy goes once the
+  users service's signed time is past the date too, and past the date the index
+  in force gives it: a device whose clock is ahead, or that has not heard of a
+  later date, takes nothing away.
 - The last index lies in the account's storage and on the site: a device that
   has neither changes nothing until one is there.
 
 | Threat | Test |
 | --- | --- |
 | What was stored before, or an app of 0.14, is harmed; a link shows what is beside its folder; an end from another device or with the site down does not count; a lock leaves half a file; a device taken away stops the links | `a_link_made_in_files_opens_in_a_browser_until_it_is_ended` (`app/device/src/e2e_links.rs`) |
+| A device's wrong clock, or an old copy of the settings, takes a link's files away early | `a_clock_that_is_ahead_ends_no_link` |
 
 ## The page
 
@@ -223,6 +228,9 @@ list has no number a browser could check. It cannot mix two states.
 
 ## Later
 
-- Two doors sharing one answer of the Worker, before there is a second.
+- Two doors sharing one answer of the Worker, before there is a second. The app
+  sends its index to the one hostname, `linksUrl` in `fleet.json`.
+- A link that goes along when what it shows is renamed or moved. The app renames
+  nothing yet; till then a renamed folder reads as emptied.
 - Openers that say which box to ask first, for large fleets.
 - Hiding how large the shared things are.
