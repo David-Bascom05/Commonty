@@ -707,8 +707,11 @@ impl Workspace {
             let subs = Self::sub_counts(team, &all);
             let (statuses, labels, projects, miles, cycles, people, _) = self.ctx_parts(t);
             let fields = team.field_defs();
+            let blocked = Self::blocked_set(team);
             for i in &picked {
-                rows.insert(i.id.clone(), self.row(t, i, &cycles, day, &subs));
+                let mut row = self.row(t, i, &cycles, day, &subs);
+                row["blocked"] = json!(blocked.contains(&i.id));
+                rows.insert(i.id.clone(), row);
             }
             let cycle_fn = |i: &Issue| rules::shown_cycle(team, &cycles, i, day).0;
             let names = Names { statuses: &statuses, labels: &labels, projects: &projects, milestones: &miles, cycles: &cycles, people: &people, fields: &fields, cycle_of: &cycle_fn };

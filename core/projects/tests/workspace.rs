@@ -391,3 +391,19 @@ fn my_issues_are_those_assigned_created_and_subscribed_to_over_every_team() {
     ask(&mut w, json!({ "do": "set", "ids": [ids[1]], "field": "status", "value": "done" }));
     assert_eq!((&list(&mut w, "created")["count"], &list(&mut w, "subscribed")["count"]), (&json!(1), &json!(0)), "closed ones are not listed");
 }
+
+#[test]
+fn a_list_says_what_an_open_issue_blocks() {
+    let mut w = ws();
+    let t = team(&mut w);
+    let mut make = |title: &str| ask(&mut w, json!({ "do": "create", "team": t, "title": title, "status": "todo" }))["id"].as_str().unwrap().to_string();
+    let (a, b) = (make("Buy paint"), make("Paint"));
+    ask(&mut w, json!({ "do": "relate", "from": a, "to": b, "kind": "blocks" }));
+    let blocked = |w: &mut Workspace| {
+        let rows = ask(w, json!({ "do": "list", "team": t, "scope": "", "layout": "list" }))["rows"].clone();
+        (rows[&a]["blocked"].clone(), rows[&b]["blocked"].clone())
+    };
+    assert_eq!(blocked(&mut w), (json!(false), json!(true)));
+    ask(&mut w, json!({ "do": "set", "ids": [a], "field": "status", "value": "done" }));
+    assert_eq!(blocked(&mut w), (json!(false), json!(false)), "what is done blocks nothing");
+}

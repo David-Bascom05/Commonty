@@ -1057,6 +1057,9 @@ sections above:
   their lists, as an issue's row has; the rest of the row opens the project.
   Triage's four answers are symbols, in the row and on the issue's page, where
   a phone has them. My issues shows only the groups that hold something.
+- An issue that waits for an open one has a red bar sign in its row and on its
+  card. M relates the issue at hand (blocks, blocked by, related, duplicates,
+  follows, sub-issue of) and Shift P gives it a parent, in a list too.
 - A board's columns reach the window's end, and each has a + for a new issue in
   it; a Triage column with nothing in it is left out, as in the list.
 - My issues has three lists over every team: assigned to me, created by me and

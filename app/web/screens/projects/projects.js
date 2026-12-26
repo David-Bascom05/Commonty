@@ -710,6 +710,9 @@ function pressed(e, id) {
   return true;
 }
 
+// waits for an open issue that blocks it; which one is said on its page
+const blockedMark = () => { const i = icon("blocked", 16); i.classList.add("pj-blocked"); return el("span", { className: "pj-blocked-mark", role: "img", ariaLabel: "Blocked", title: "Blocked by an open issue" }, i); };
+
 // what is done with an issue in Triage, in its row and on its page
 const triageButtons = (r) => [["accept", "check", "Accept"], ["decline", "x", "Decline"], ["duplicate", "copy", "Duplicate"], ["snooze", "clock", "Snooze"]]
   .map(([does, name, label]) => el("c-iconbutton", { className: does, icon: name, label, size: "small", onclick: () => triageDo(r, does) }));
@@ -728,7 +731,7 @@ function rowEl(r, depth, triage) {
   symbol("Status", m, r.status, { words: "", still, cls: "status" }),
   el("span", { className: "pj-cell title", style: depth ? `padding-left:${depth * 20}px` : undefined },
     depth ? el("span", { className: "pj-sub", text: "↳ " }) : null, el("span", { className: "t", text: r.title }),
-    r.subs ? el("span", { className: "pj-subcount", text: `${r.subsDone}/${r.subs}` }) : null,
+    r.blocked ? blockedMark() : null, r.subs ? el("span", { className: "pj-subcount", text: `${r.subsDone}/${r.subs}` }) : null,
     r.carried ? el("c-badge", { className: "pj-tag", tone: "amber", text: "Carried over" }) : null,
     r.clash ? el("c-badge", { className: "pj-tag", tone: "amber", text: "Gets a new number" }) : null),
   el("span", { className: "pj-cell pj-syms" }, ...rowSymbols(r, m, still)),
@@ -918,7 +921,7 @@ function cardEl(r, had, used) {
   cardTemplate ??= el("div", { className: "pj-card", draggable: true, tabIndex: -1 },
     el("div", { className: "top" }, el("span", { className: "key" })), el("div", { className: "title" }), el("div", { className: "foot" }));
   const m = meta(r.team);
-  const shown = [r.key, r.title, r.status, r.priority, r.labels, r.estimate, r.assignee, r.project, r.cycle, r.due, m?.version].join("\n");
+  const shown = [r.key, r.title, r.status, r.priority, r.labels, r.estimate, r.assignee, r.project, r.cycle, r.due, r.blocked, m?.version].join("\n");
   const old = had?.get(r.id);
   if (old?.shown === shown && !used.has(r.id)) {
     used.set(r.id, old);
@@ -936,6 +939,7 @@ function cardEl(r, had, used) {
   if (shape().group !== "status") top.append(symbol("Status", m, r.status, { words: "", cls: "status" }));
   top.append(symbol("Assignee", m, r.assignee, { words: "", cls: "who" }));
   if (shape().group !== "priority") foot.append(symbol("Priority", m, r.priority, { words: "", cls: "prio" }));
+  if (r.blocked) foot.append(blockedMark());
   foot.append(...rowSymbols(r, m, false));
   return card;
 }
@@ -1124,6 +1128,7 @@ function onKey(e) {
     Enter: () => shownRows[cursor] && openIssue(shownRows[cursor]), Escape: () => back(),
     a: () => pickSymbol("Assignee", targets()), i: () => setField(targets(), "assignee", home?.me), s: () => pickSymbol("Status", targets()),
     p: () => pickSymbol("Priority", targets()), l: () => pickSymbol("Labels", targets()), e: () => pickSymbol("Estimate", targets()), D: () => pickSymbol("Due date", targets()),
+    m: () => addRelation(rowOf(targets()[0])), P: () => pickParent(rowOf(targets()[0])),
     f: () => root.querySelector(".pj-filter") && filterMenu(shape()), V: () => displayButton?.isConnected && openDisplay(), g: () => { pendingG = Date.now(); },
     ...(besideInbox() ? { u: () => inbox.does("unread"), h: () => inbox.does("snooze"), Backspace: () => inbox.does("archive") } : {}), "/": () => root.querySelector(".pj-filter")?.focus(), "?": () => keyList(),
   }[k];
@@ -1183,7 +1188,7 @@ function backTo() {
 
 const KEYS = [
   ["C", "New issue"], ["J / K", "Down / up, or the next / previous issue"], ["Alt Shift ↑ / ↓", "Move the issue up / down"], ["X", "Pick"], ["Shift X", "Pick a range"], ["Enter", "Open"], ["Esc", "Back"],
-  ["S", "Status"], ["P", "Priority"], ["A", "Assign"], ["I", "Assign to me"], ["L", "Labels"], ["E", "Estimate"], ["Shift D", "Due date"],
+  ["S", "Status"], ["P", "Priority"], ["A", "Assign"], ["I", "Assign to me"], ["L", "Labels"], ["E", "Estimate"], ["Shift D", "Due date"], ["M", "Relation"], ["Shift P", "Parent issue"],
   ["Ctrl B", "Copy branch name"], ["Ctrl Z", "Undo"], ["Ctrl Shift Z", "Do again"], ["G then I", "Inbox"], ["G then M", "My issues"], ["G then T", "Triage"], ["G then R", "Roadmap"], ["Shift V", "Display"], ["U / H / Backspace", "In the inbox: unread / snooze / archive"], ["F", "Filter"], ["/", "Find in this list"], ["Ctrl K", "Find anything"], ["?", "These keys"],
 ];
 
@@ -1702,7 +1707,7 @@ function drawIssue() {
         draw();
         behindPage(ask({ do: "unrelate", issue: r.id, id: x.id }));
       } }, icon("x", 12)))),
-    addLine("Add relation", () => addRelation(v)));
+    addLine("Add relation", () => addRelation(r, v)));
   wrap.append(head, el("div", { className: "pj-issue-cols" },
     el("div", { className: "pj-issue-main" }, titleIn, ...notes, desc, links.issueSection(r.id, m.id), subs, rels, ex.issueTime(v), drawThread(v)), bar));
   return wrap;
@@ -1713,17 +1718,31 @@ function relWord(x) {
   return x.outgoing ? w[0] : w[1];
 }
 
-function addRelation(v) {
-  const r = v.issue;
-  picker("Relation", [["blocks", "Blocks"], ["relates", "Related to"], ["duplicates", "Duplicates"], ["follows", "Follows"]].map(([value, label]) => ({ value, label })), {
-    onpick: (kind) => {
-      const list = others(r);
-      picker(`${r.key} ${kind}`, list, { none: "No other open issue in this team",
+// an issue that exists becomes the parent of this one, or none is
+function pickParent(r, v = issues.get(r?.id)) {
+  if (!r || r.deleted) return;
+  const under = new Set(v?.subs.map((x) => x.id));
+  const list = others(r).then((all) => [...(r.parent ? [{ value: null, label: "No parent" }] : []), ...all.filter((o) => !under.has(o.value) && o.value !== r.parent)]);
+  picker(`${r.key} is a sub-issue of`, list, { none: "No other open issue in this team", onpick: async (to) => {
+    const p = (await list).find((o) => o.value === to)?.row;
+    if (v) v.parentIssue = p ? { id: p.id, key: p.key, title: p.title } : null;
+    setField([r.id], "parent", to);
+  } });
+}
+
+const RELATIONS = [["blocks", "Blocks"], ["blockedBy", "Blocked by"], ["relates", "Related to"], ["duplicates", "Duplicates"], ["follows", "Follows"], ["parent", "Sub-issue of"]];
+function addRelation(r, v = issues.get(r?.id)) {
+  if (!r || r.deleted) return;
+  openList(() => root.querySelector(".pj-rels .pj-addline") ?? root.querySelector(`.pj-row[data-id="${r.id}"], .pj-card[data-id="${r.id}"]`) ?? root, { label: "Relation", items: RELATIONS.map(([value, label], i) => ({ value, label, key: String(i + 1) })),
+    onpick: (what) => {
+      if (what === "parent") { pickParent(r, v); return; }
+      const list = others(r), back = what === "blockedBy", kind = back ? "blocks" : what;
+      picker(`${r.key}: ${RELATIONS.find((x) => x[0] === what)[1]}`, list, { none: "No other open issue in this team",
         onpick: async (to) => {
           const { key, title: name } = (await list).find((o) => o.value === to).row;
-          v.relations.push({ id: "new", kind, outgoing: true, other: to, key, title: name });
+          v?.relations.push({ id: "new", kind, outgoing: !back, other: to, key, title: name });
           draw();
-          behindPage(ask({ do: "relate", from: r.id, to, kind }));
+          behindPage(ask({ do: "relate", from: back ? to : r.id, to: back ? r.id : to, kind }));
         },
       });
     },
@@ -2087,7 +2106,7 @@ function find(text, first) {
   const to = (label, p, hint) => c(`Go to ${label}`, () => moveTo(p), hint);
   const these = ids.length ? [...issueActions(ids).map(([label, run, hint]) => c(`Set ${label.toLowerCase()}`, run, hint)), c("Assign to me", () => setField(ids, "assignee", home?.me), "I"),
     c("Copy branch name", () => copyBranch(), "Ctrl B"), ...(home?.links?.git ? [c("Link pull request", () => links.linkPull(ids[0]))] : []),
-    c("Start timer", () => ex.startTimer(ids[0], refresh)),
+    c("Add relation", () => addRelation(rowOf(ids[0])), "M"), c("Set parent issue", () => pickParent(rowOf(ids[0])), "Shift P"), c("Start timer", () => ex.startTimer(ids[0], refresh)),
     c("Subscribe or unsubscribe", () => (place.kind === "issue" ? links.toggleSubscribe(ids[0]) : openIssue(ids[0]))), c("Delete", () => deleteIssues(ids))] : [];
   finder({ text, first,
     issues: async (typed) => (await ask({ do: "search", text: typed })).rows.map((r) => ({ ...foundIssue(r), exact: r.key?.toLowerCase() === typed.toLowerCase() })),

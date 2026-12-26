@@ -108,7 +108,7 @@ button { font: inherit; color: inherit; }
 .i-status-triage { --i: url(icons/status-triage.svg); } .i-status-backlog { --i: url(icons/status-backlog.svg); } .i-status-todo { --i: url(icons/status-todo.svg); } .i-status-started { --i: url(icons/status-started.svg); }
 .i-status-later { --i: url(icons/status-later.svg); } .i-status-done { --i: url(icons/status-done.svg); } .i-status-cancelled { --i: url(icons/status-cancelled.svg); } .i-priority-none { --i: url(icons/priority-none.svg); }
 .i-priority-low { --i: url(icons/priority-low.svg); } .i-priority-medium { --i: url(icons/priority-medium.svg); } .i-priority-high { --i: url(icons/priority-high.svg); } .i-priority-urgent { --i: url(icons/priority-urgent.svg); }
-.i-calendar { --i: url(icons/calendar.svg); } .i-cycle { --i: url(icons/cycle.svg); } .i-estimate { --i: url(icons/estimate.svg); } .i-milestone { --i: url(icons/milestone.svg); } .i-chart { --i: url(icons/chart.svg); } .i-gantt { --i: url(icons/gantt.svg); }
+.i-calendar { --i: url(icons/calendar.svg); } .i-cycle { --i: url(icons/cycle.svg); } .i-estimate { --i: url(icons/estimate.svg); } .i-milestone { --i: url(icons/milestone.svg); } .i-blocked { --i: url(icons/blocked.svg); } .i-chart { --i: url(icons/chart.svg); } .i-gantt { --i: url(icons/gantt.svg); }
 .i-nobody { --i: url(icons/nobody.svg); }
 .i-search { --i: url(icons/search.svg); } .i-mail { --i: url(icons/mail.svg); } .i-folder { --i: url(icons/folder.svg); }
 .i-file { --i: url(icons/file.svg); } .i-menu { --i: url(icons/menu.svg); } .i-plus { --i: url(icons/plus.svg); }
