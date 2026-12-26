@@ -836,10 +836,12 @@ Built:
   last opened from here (the controller does not say whose key one lets
   in). Allowance: what is free on other people's boxes, from the
   controller's `games` answer, and each thing that takes of it: computers,
-  running game servers less their chip-ins, and chip-ins given. A computer's: name, system, state,
-  box, whose hardware, its size with what is in use, its addresses, reset,
-  and Delete or, from Trash, Restore and Purge. The controller takes no
-  change of a computer's name, size or keys, so the page shows them only.
+  running game servers less their chip-ins, and chip-ins given. A computer's, General: name, state,
+  size, system, box, whose hardware, reset, and Delete or, from Trash,
+  Restore and Purge. Size: each part with what is in use, that it can't be
+  changed, and a new computer in another size. Access: its addresses and
+  this device's key. The controller takes no change of a computer's name,
+  size or keys, so the page shows them only.
 - The room for a new computer (`compute::Computers::room`, in the
   `computers` list's `room`): for Any box and for My hardware only, the
   most cores and memory free on one box by the same rules as placement
