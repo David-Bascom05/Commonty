@@ -633,7 +633,7 @@ function databaseBox(page, inside = false, at = { view: lookedAt(page), keep: (v
     h.addEventListener("pointerdown", (d) => {
       if (d.button || d.pointerType === "touch") return;
       d.preventDefault();
-      const was = h.parentElement.getBoundingClientRect().width;
+      const was = h.closest("th").getBoundingClientRect().width;
       let w = null;
       const move = (m) => { if (w === null && Math.abs(m.clientX - d.clientX) < 3) return; w = Math.round(Math.min(WIDE, Math.max(NARROW, was + m.clientX - d.clientX))); widen(c.id, w); };
       const end = () => { for (const [type, f] of all) document.removeEventListener(type, f, true); h.classList.remove("on"); };
@@ -693,9 +693,9 @@ function databaseBox(page, inside = false, at = { view: lookedAt(page), keep: (v
     const sort = v.sort?.[0], sorted = (c) => (sort?.prop !== c.id ? null : sort.descending ? "down" : "up");
     const heads = (id) => area.querySelector(`th[data-column="${CSS.escape(id)}"] button`) ?? area;
     const head = el("tr", {}, ...cols.map((c) => el("th", { scope: "col", dataset: { column: c.id }, ...sizeOf(v, c) },
-      headOf(el("button", { type: "button", className: "dbsort", ariaHasPopup: "menu",
+      el("div", { className: "dbhead" }, headOf(el("button", { type: "button", className: "dbsort", ariaHasPopup: "menu",
         onclick: () => columnsOf.change(() => heads(c.id), page, c, d.columns, { sorted: sorted(c), done: draw, more: state.mode === "table" ? inView(() => heads(c.id), c) : [], sort: (way) => keep({ sort: way ? [{ prop: c.id, descending: way === "down" }] : null }) }) },
-      c.name, sorted(c) ? el("span", { className: "arrow", text: sorted(c) === "down" ? "↓" : "↑", ariaHidden: "true" }) : null), c), edgeOf(c))),
+      c.name, sorted(c) ? el("span", { className: "arrow", text: sorted(c) === "down" ? "↓" : "↑", ariaHidden: "true" }) : null), c), edgeOf(c)))),
     el("th", { dataset: { column: "" } }, el("button", { type: "button", className: "plain-btn", ariaHasPopup: "menu", onclick: () => columnsOf.add(() => heads(""), page, d.columns, draw) }, icon("plus", 14), "Column")));
     const body = d.rows.map((r, i) => el("tr", { dataset: { row: r.id } }, ...cols.map((c) => el("td", sizeOf(v, c), c.id !== "name" ? cellInput(page, c, r, state) : el("div", { className: "dbname" }, gripOf(r, i, d.rows, Boolean(sort)), cellInput(page, c, r, state),
       el("c-iconbutton", { className: "dbopen", icon: "full", size: "small", label: `Open ${r.cells.name || "Untitled"}`, onclick: () => openRow(page, r) })))),
