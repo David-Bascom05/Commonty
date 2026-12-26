@@ -52,6 +52,12 @@ for (const [owner, created] of [["ann"], ["bo"], ["ann", true]]) {
   if (created) { empty = false; host.data.moved("garden"); await settle(6 * LATE); }
   const tabs = [...box.querySelectorAll("c-repohead .tabs a")].map((a) => [a.textContent.replace(/[\d\s]+$/, ""), a.getAttribute("href")]);
   if (tabs.length !== (owner === "ann" ? 12 : 10)) { failed++; out.push(`FAIL ${owner}: ${tabs.length} tabs`); }
+  // each choice of what is heard can be read whole in its narrow list
+  const heard = box.querySelector(".watch-box select");
+  const style = getComputedStyle(heard), ink = document.createElement("canvas").getContext("2d");
+  ink.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+  const room = heard.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+  for (const o of heard.options) if (ink.measureText(o.textContent).width > room) { failed++; out.push(`FAIL ${whose} "${o.textContent}" is cut off`); }
   for (const [name, href] of tabs) {
     at = href;
     asked.length = 0;
