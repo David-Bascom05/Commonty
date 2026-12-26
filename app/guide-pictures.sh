@@ -43,8 +43,11 @@ picture() {
     GitPullOpened) echo apps/git/pull ;;
     PhotosFirstPaint) echo apps/photos/timeline ;;
     PhotoOpen) echo apps/photos/photo ;;
+    PhotoDetails) echo apps/photos/details ;;
     PhotoEdit) echo apps/photos/edit ;;
+    PhotoMap) echo apps/photos/map ;;
     SharedOpen) echo apps/photos/shared ;;
+    SharedPeople) echo apps/photos/people ;;
     PhotoImport) echo apps/photos/import ;;
     PhotoTrashSettings) echo apps/photos/backup ;;
     RecoveryShow) echo start-here/recovery-key ;;
