@@ -1078,8 +1078,9 @@ builds all; so does a complete run, whatever the record says. As with every
 earlier pass, who may already push here could forge one, by a planted cache of
 their branch too.
 
-In the same job, the tests that evaluate every check run for a change to what
-an evaluation reads or to `.github`; the disk keys' power cuts for one to
+In the same job, beside the building, run the scripts' own tests; the one that
+evaluates every check runs for a change to what an evaluation reads or to
+`.github`; the disk keys' power cuts for one to
 `os/base/disks`, `tests/disks` or `.github` (`STEPS`, `changes.py`).
 
 A run started by hand for one VM test (`check`) is titled `vm by hand
@@ -1096,8 +1097,12 @@ What only a complete run tests, and the queue does not:
   (`platform_change`);
 - the long VM tests (`LONG`), unless their own files
   change;
-- VM tests of other services than the change's (`AREAS`; a path not in it
-  starts every one whose machines it alters).
+- VM tests of other services than the change's (`AREAS`). For a path not in it
+  the plan reads which crates the boxes and the tests' machines are built from
+  (`boxes`): a crate in none of them starts nothing, one that is in some starts
+  the tests of what is built from it, and a path it cannot place starts every
+  test whose machines it alters. The lock and the workspace's manifest count for
+  the box's crates whose own packages changed (`shared`).
 
 A fault only they show is found before the release and not before the merge.
 
