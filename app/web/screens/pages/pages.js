@@ -1000,7 +1000,13 @@ function sidebar(page, spaces) {
 // a page saved as a file (export.js)
 function exportPopup(page) {
   const under = (id) => tree.filter((n) => n.parent === id).reduce((n, k) => n + 1 + under(k.id), 0);
-  exportPage(page, { ask, ready: flush, fail, toast, inside: under(page), pictureOf: (file) => (sheets().find((v) => v.mirror.id === page) ?? sheets()[0]).ed.pictureOf(file) });
+  exportPage(page, { ask, ready: flush, fail, toast, inside: under(page), pictureOf: (file) => (sheets().find((v) => v.mirror.id === page) ?? sheets()[0]).ed.pictureOf(file),
+    async sourceOf(p) {
+      if (p.photo) { await photosReady(); return screenUrl(p.photo); }
+      if (p.small) return pictureOf(ask, p.file);
+      const r = await ask({ do: "file_show", name: p.file });
+      return `data:${r.mime};base64,${r.base64}`;
+    } });
 }
 
 async function copyPage(page) {
