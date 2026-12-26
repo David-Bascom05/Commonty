@@ -12,7 +12,7 @@ const APP = `(() => {
   const issues = [issue(1), issue(2, { title: "An issue with a title that is a good deal longer than the page of a phone is wide, and then some more", labels: ["l1", "l2"], carried: true, status: "s3" }), issue(3, { blocked: true, assignee: null, due: null, priority: 0, labels: [] })];
   const team = () => ({ id: "T", name: "House", prefix: "HM", estimates: "points", scale: [{ value: 1, word: "1" }], cycleWeeks: full() ? 2 : 0, cycleStart: day(-30), guestIssues: true, private: false, statuses, labels: some([{ id: "l1", name: "home", color: "#2a6" }, { id: "l2", name: "a longer label", color: "#a26" }]),
     projects: some(projects), milestones: [], cycles: some([{ id: "c1", number: 1 }, { id: "c2", number: 2 }]), views: [], templates: [], issueTemplates: some([{ id: "it", name: "Fault", title: "Broken: ", description: "", labels: [] }]), roles: [{ id: "owner", name: "Owner", rung: "owner", limits: [] }], people: [{ account: "ann", name: "Ann", kind: "member" }], rung: "owner", role: "owner", limits: [], version: 1, fields: [], money: true, projectExtras: {}, workload: true, calendar: { week: 31, holidays: [] }, capacity: {} });
-  const home = () => ({ me: "ann", mine: some(issues).length, guest: false, links: { git: full(), library: full() }, unread: some([1, 2]).length, favourites: some([{ id: "P", kind: "project", team: "T", name: "Move" }]), teams: window.__mode === "empty" && !window.__bare ? [] : [{ id: "T", name: "House", prefix: "HM", triage: 2, open: 3, cycle: 2, views: [], version: 1 }] });
+  const home = () => ({ me: "ann", shapes: window.__shapes ?? {}, mine: some(issues).length, guest: false, links: { git: full(), library: full() }, unread: some([1, 2]).length, favourites: some([{ id: "P", kind: "project", team: "T", name: "Move" }]), teams: window.__mode === "empty" && !window.__bare ? [] : [{ id: "T", name: "House", prefix: "HM", triage: 2, open: 3, cycle: 2, views: [], version: 1 }] });
   // the parts of Projects under a team
   const chart = (names) => ({ x: [day(-14), day(-7), day(0)], series: names.map((name, i) => ({ name, values: [6 - i, 4, 2 + i], style: ["line", "dashed", "bar"][i % 3] })) });
   const report = (title, columns, rows, facts) => ({ title, chart: chart(["Left", "Ideal"]), table: { columns, rows }, facts });
@@ -37,8 +37,9 @@ const APP = `(() => {
     projects: (a) => ({ home, team,
       list: () => list(a), ...Object.fromEntries(Object.entries(extras).map(([k, f]) => [k, () => f(a)])),
       search: () => ({ rows: issues }),
+      shape: () => ({ at: 7 }),
       issue: () => ({ issue: issues[1], description: "Two coats", creator: "ann", creatorName: "Ann", subs: [issues[0]], relations: [{ id: "r", kind: "blocks", outgoing: true, other: "i3", key: "HM-3", title: "Buy the paint", status: "s2" }], comments: [{ id: "c", text: "Bought the paint", by: "ann", name: "Ann", at: now - 60, mine: true }], activity: [], branch: "ann/hm-2-an-issue-with-a-title-that-is-a-good-deal-longer", parentIssue: null, declineReason: null, team: team(), extras: null }),
-      issueLinks: () => ({ links: [], rung: "owner", subscribed: true, muted: false }), projectLinks: () => ({ links: some([{ id: "w1", kind: "page", ref: "o", title: "The floor plan, as the builder drew it in the end", open: true }, { id: "w3", kind: "page", ref: "p", title: "House rules", open: true }]), pulls: [], rung: "owner", subscribed: true }),
+      issueLinks: () => ({ links: [], rung: "owner", subscribed: true, muted: false }), projectLinks: () => ({ links: some([{ id: "w1", kind: "web", url: "https://example.com/plan", title: "The floor plan, as the builder drew it in the end", open: true }, { id: "w2", kind: "web", url: "https://www.example.com/a/b", title: "", open: true }, { id: "w3", kind: "page", ref: "p", title: "House rules", open: true }]), pulls: [], rung: "owner", subscribed: true }),
       project: () => ({ project: projects[1], milestones: [{ id: "m", name: "Keys", date: day(9), issues: 4, done: 1 }], updates: [{ id: "u", health: "onTrack", text: "On the way", by: "ann", name: "Ann", at: now - 9e4 }], team: team(), today: day(0), extras: {} }),
       roadmap: () => ({ projects: some([projects[0], { ...projects[1], name: "Garden" }]), initiatives: some([{ id: "I", team: "T", name: "A new house", description: "By summer", target: day(90), rung: "owner" }]), today: day(0) }),
       cycles: () => ({ cycles: some([{ id: "c1", number: 1, start: day(-28), end: day(-15), past: true, issues: 9, done: 7, carried: 2 }, { id: "c2", number: 2, start: day(-14), end: day(0), current: true, issues: 6, done: 2, carried: 0 }]), today: day(0) }),
@@ -294,8 +295,8 @@ async function finding(p) {
     return found; })()`);
 }
 
-// A project's page is a document: its name and properties are changed where
-// they stand, an update written there
+// A project's page is a document: its name, summary and properties are changed
+// where they stand, a web page is opened by its title, an update written there
 async function document_(p) {
   return p.run(`(async () => {
     const m = await import("./app.js"), found = [], wait = (ms) => new Promise((r) => setTimeout(r, ms)), $ = (q) => document.querySelector(q);
@@ -303,18 +304,23 @@ async function document_(p) {
     const no = (what, ok) => { if (!ok) found.push("project page: " + what + " " + JSON.stringify(window.__sent.at(-1))); };
     const sent = (want) => window.__sent.some((a) => Object.entries(want).every(([k, v]) => JSON.stringify(a[k]) === JSON.stringify(v)));
     m.go("projects", { place: { kind: "project", team: "T", project: "Q" } }); await wait(250); window.__sent.length = 0;
-    const order = ["h1", ".pj-doc-syms", ".pj-resources", ".pj-desc", ".pj-miles", ".pj-updates", ".pj-project-issues"].map((q) => $(".pj-doc " + q)?.getBoundingClientRect().top ?? NaN);
+    const order = ["h1", ".pj-summary", ".pj-doc-syms", ".pj-resources", ".pj-desc", ".pj-miles", ".pj-updates", ".pj-project-issues"].map((q) => $(".pj-doc " + q)?.getBoundingClientRect().top ?? NaN);
     no("is not in its order: " + order, order.every((t, i) => !i || t > order[i - 1]));
     const say = (q, t) => { const e = $(q); e.focus(); e.textContent = t; key("Enter", e); };
     say(".pj-doc h1", "The garden"); await wait(30); no("the name is not saved", sent({ do: "setProject", field: "name", value: "The garden" }));
     const named = $(".pj-doc h1").textContent; window.__sent.length = 0; say(".pj-doc h1", " "); await wait(30); no("an empty name is taken", $(".pj-doc h1").textContent === named && !window.__sent.length);
-    const e = $(".pj-doc h1"), was = e.textContent; window.__sent.length = 0; e.focus(); e.textContent = "x"; key("Escape", e); no("Esc keeps what was typed", $(".pj-doc h1").textContent === was && !window.__sent.length);
+    say(".pj-summary", "Green by June"); await wait(30); no("the summary is not saved", sent({ do: "setProject", field: "summary", value: "Green by June" }));
+    const e = $(".pj-summary"); was = e.textContent; window.__sent.length = 0; e.focus(); e.textContent = "x"; key("Escape", e); no("Esc keeps what was typed", $(".pj-summary").textContent === was && !window.__sent.length);
     for (const [name, digit, want] of [["State", "4", { field: "state", value: "completed" }], ["Lead", "0", { field: "lead", value: null }], ["Members", "1", { field: "member:ann", value: false }], ["Target", "0", { field: "target", value: null }]]) {
       const b = $('.pj-doc-syms [data-prop="' + name + '"]'); no(name + " is called " + b?.ariaLabel, b?.ariaLabel.startsWith(name + ": ") && b.title);
       b.click(); await wait(60); key(digit, $(".c-picker input")); await wait(30); no(name + " is not set", sent(want));
       if ($(".c-picker")) key("Escape", $(".c-picker input")); await wait(30);
     }
-    const box = () => $(".pj-update-new textarea"); box().value = "Dug over"; box().dispatchEvent(new Event("input", { bubbles: true }));
+    document.querySelector('.pj-linkchip[data-kind="web"] .open').click(); no("a web page does not open", sent({ do: "openSite", url: "https://example.com/plan" }));
+    const add = async () => { $(".pj-resources .pj-addline button").click(); await wait(60); [...document.querySelectorAll(".pj-opt")].find((o) => o.textContent.includes("Web page")).click(); await wait(80); };
+    await add(); { const [u, t] = document.querySelectorAll(".c-popup input"); u.value = "example.org/a"; t.value = "Paint"; $(".pj-link-icon button").click(); await wait(120); [...document.querySelectorAll(".c-picker [role=option]")].find((o) => o.textContent === "Folder").click(); await wait(60); $(".c-popup-foot button").click(); } await wait(60);
+    no("a web page is not kept", sent({ do: "resource", project: "Q", url: "https://example.org/a", title: "Paint", icon: "folder" }) && !$(".c-veil"));
+    const box = () => $(".pj-update-new .etext").text.me; box().focus(); document.execCommand("insertText", false, "Dug over");
     $(".pj-update-new [data-prop=Health]").click(); await wait(60); key("3", $(".c-picker input")); await wait(60);
     no("half an update is lost with its health", box().value === "Dug over" && $(".pj-update-new [data-prop=Health]").ariaLabel === "Health: Off track");
     $(".pj-update-new c-button button").click(); await wait(100); no("the update is not posted", sent({ do: "postUpdate", project: "Q", health: "offTrack", text: "Dug over" }) && !box().value);
@@ -439,11 +445,40 @@ async function choosers(p) {
     }
     return found; })()`);
 }
+// a line's handle in a long text stays inside the page
+async function handles(p) {
+  return p.run(`(async () => {
+    const m = await import("./app.js"); m.go("projects", { place: { kind: "issue", id: "i2" } });
+    await new Promise((r) => setTimeout(r, 700));
+    const all = [...document.querySelectorAll(".pj-desc .pgrip")], side = document.querySelector(".pj-main").getBoundingClientRect().right;
+    return !all.length ? ["a text's lines have no handle"] : all.some((e) => e.getBoundingClientRect().right > side) ? ["a line's handle is past the page's side"] : []; })()`);
+}
+// How a list is shown is stored as it is chosen, and taken from there when its
+// page is opened: not while it is open, and never an older one
+async function remembered(p) {
+  return p.run(`(async () => {
+    const m = await import("./app.js"), found = [], wait = (ms) => new Promise((r) => setTimeout(r, ms)), no = (what, ok) => { if (!ok) found.push(what); };
+    const go = async (place) => { m.go("projects", { place }); await wait(300); }, list = { kind: "list", team: "T", scope: "all" }, by = "list T all";
+    const seg = (name) => [...document.querySelectorAll('.pj-bar [role="radio"], .pj-bar [role="tab"], .pj-bar button')].find((b) => b.textContent === name);
+    const board = () => Boolean(document.querySelector(".pj-board")), sent = () => window.__sent.filter((a) => a.do === "shape" && a.place === by);
+    const shape = (layout) => ({ layout, group: "status", lanes: "", order: "manual", filter: "", hide: [] });
+    await go(list); no("a list shown as it always is was stored", !sent().length && !board());
+    seg("Board")?.click(); await wait(250);
+    no("the chosen layout is not stored", sent().length === 1 && sent()[0].shape.layout === "board" && board());
+    window.__shapes = { [by]: [5, shape("list")] };
+    await go({ kind: "mine" }); await go(list); no("an older choice took the place of this one", board());
+    window.__shapes = { [by]: [9e9, shape("list")] };
+    m.go("projects", { place: list }); await wait(50);
+    await go({ kind: "mine" }); await go(list); no("a later choice made elsewhere is not taken", !board());
+    no("what was only taken was stored again", sent().length === 1);
+    window.__shapes = {};
+    return found; })()`);
+}
 await look({
   app: APP,
   views,
   also: async (p, mode, width) => {
-    if (mode === "full") return [...await board(p, mode), ...await symbols(p, width), ...await picked(p, width), ...await document_(p), ...await reading(p), ...await finding(p), ...await displayed(p), ...await beside(p, width), ...await rowsOfProjects(p, width), ...await oneRow(p), ...await related(p), ...await choosers(p)];
+    if (mode === "full") return [...await board(p, mode), ...await symbols(p, width), ...await picked(p, width), ...await document_(p), ...await reading(p), ...await finding(p), ...await displayed(p), ...await beside(p, width), ...await rowsOfProjects(p, width), ...await oneRow(p), ...await related(p), ...await choosers(p), ...await handles(p), ...await remembered(p)];
     if (mode === "waiting") return board(p, mode);
     if (mode === "empty") return bare(p);
     const wait = "new Promise((r) => setTimeout(r, 200))", read = () => p.run("document.querySelector('.pj-main').innerText"), found = [];
