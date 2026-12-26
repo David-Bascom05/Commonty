@@ -53,9 +53,9 @@ crate::kept: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub stru
 crate::kept: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Out :: pub unknown_since: Option<u64>
 crate::kept: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Theirs
 crate::kept: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Theirs :: pub at: u64
+crate::kept: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Theirs :: pub doubt: bool
 crate::kept: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Theirs :: pub gen: u64
 crate::kept: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Theirs :: pub key: String
-crate::kept: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Theirs :: pub since: u64
 crate::kept: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Theirs :: pub sure: bool
 crate::kept: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Theirs :: pub ways: String
 crate::kept: #[derive(Clone, Default, Serialize, Deserialize)] pub struct Kept

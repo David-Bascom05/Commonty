@@ -105,9 +105,12 @@ written, and could note who asked for whose. It is asked when somebody asks or a
 it can still work out who became friends with whom, and about when. It is not asked at
 each message after that: the key is kept, sealed, in this person's list, until the
 friendship ends. It is asked for again when a device was taken off that account or its recovery key
-moved, for a week or until the next key is there, and when no box knew the pass a message
-came with (`a_friends_key_is_asked_for_once_and_again_only_when_it_may_have_changed`). So it does not see that a
-friendship goes on or, by itself, that it ended. That it reads the names log anew before a message names nobody.
+moved, as something is about to be sent and at most once a day, until another key is there,
+and once when no box knew the pass a message came with. Of an account that had already taken
+one off when it was first written to, nobody can tell whether its key has moved since: there it
+goes on, so the Worker can see that such a friendship lasts. No answer holds a message up:
+it goes to the key kept (`a_friends_key_is_asked_for_once_and_again_only_when_it_may_have_changed`). Of all others
+it does not see that a friendship goes on or, by itself, that it ended. That it reads the names log anew before a message names nobody.
 
 When stamps are drawn and used is a hint too. A device draws them when an ask finds
 it without any, so often just before that ask, and the box that takes it hands the

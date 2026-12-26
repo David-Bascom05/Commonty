@@ -78,12 +78,14 @@ pub struct Theirs {
     /// what the names log said then of the devices taken off that account
     /// (`post::taken_off`): when that changes, so does the key
     pub ways: String,
-    /// since when it says that, as seen here; 0 once one more reading settles it
-    pub since: u64,
     /// when this was last read, or found to be in doubt
     pub at: u64,
-    /// false: read again before the next message
+    /// no other key is to be expected while `ways` stays the same. Where this is
+    /// false it is read again, at most once a day
     pub sure: bool,
+    /// a message was not taken: read again before the next one, once
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub doubt: bool,
 }
 
 /// The servers one person showed another, and when that was said
@@ -184,8 +186,8 @@ impl Read {
         self.mine.out[i].unknown_since.get_or_insert(now);
         let k = hex::encode(o.send.item.to);
         // it was not delivered: their key is read again before the next one, once
-        if let Some(t) = self.all.keys.get(&k).filter(|t| new && t.sure) {
-            let t = Theirs { sure: false, since: 0, at: now.max(t.at + 1), ..t.clone() };
+        if let Some(t) = self.all.keys.get(&k).filter(|t| new && !t.doubt) {
+            let t = Theirs { doubt: true, at: now.max(t.at + 1), ..t.clone() };
             self.all.keys.insert(k.clone(), t.clone());
             self.mine.keys.insert(k.clone(), t);
         }

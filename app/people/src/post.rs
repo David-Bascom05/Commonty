@@ -396,10 +396,6 @@ fn note_unknown(sitting: &Sitting, o: &Out) -> Result<(), String> {
     Ok(())
 }
 
-// After a device is taken off, the others move the account's key on when they
-// next sync, and the log does not say when: it is read anew for this long
-const MOVES: u64 = 7 * DAY;
-
 // Of the account `to`, what the names log says of keys that count no more: its
 // recovery key and the devices taken off. A device more changes no key
 fn taken_off(st: &Names, to: &Key) -> Option<(String, bool)> {
@@ -410,22 +406,35 @@ fn taken_off(st: &Names, to: &Key) -> Option<(String, bool)> {
 
 // The key what goes to `to` is sealed to. Asking the users Worker for it tells
 // it that this account writes to that one, so it is kept, and asked for only
-// where there is none, theirs may have changed, or a message was not delivered
+// where there is none, theirs may have changed, or a message was not delivered.
+// After a device is taken off, that account's others move its key on when they
+// next sync, and the log does not say when, however long it takes: until another
+// key is seen it is asked for at most once a day, as something is about to be sent
 fn their_key(sitting: &Sitting, to: &Key) -> Result<Key, String> {
     let device = sitting.device();
     let names = device.fresh_state()?;
     let (ways, never) = taken_off(&names, to).ok_or("that account has no ways in")?;
-    let who = hex::encode(to);
+    let (who, t) = (hex::encode(to), now());
     let had = crate::reading(sitting)?.all.keys.get(&who).cloned();
     let same = had.as_ref().filter(|h| h.ways == ways);
-    if let Some(h) = same.filter(|h| h.sure) {
+    if let Some(h) = same.filter(|h| !h.doubt && (h.sure || t.abs_diff(h.at) < DAY)) {
         return commonty_accounts::users::hex32(&h.key);
     }
-    let (gen, key) = device.users()?.verified_mail_key(&names, to)?;
-    let t = now();
-    let since = same.map_or(t, |h| h.since);
-    let sure = t >= since.saturating_add(MOVES) || (had.is_none() && never) || same.is_some_and(|h| gen > h.gen);
-    let new = crate::kept::Theirs { key: hex::encode(key), gen, ways, since, at: had.map_or(t, |h| t.max(h.at + 1)), sure };
+    let (gen, key) = match (device.users()?.verified_mail_key(&names, to), same) {
+        (Ok(read), _) => read,
+        // no answer holds nothing up: the key kept is one of theirs
+        (Err(e), Some(h)) => {
+            eprintln!("people: a friend's key, not read again: {e}");
+            return commonty_accounts::users::hex32(&h.key);
+        }
+        (Err(e), None) => return Err(e),
+    };
+    let sure = match (&had, same) {
+        (None, _) => never,
+        (_, Some(h)) => h.sure || gen > h.gen,
+        _ => false,
+    };
+    let new = crate::kept::Theirs { key: hex::encode(key), gen, ways, at: had.map_or(t, |h| t.max(h.at + 1)), sure, doubt: false };
     changing(sitting, |r| {
         r.mine.keys.insert(who, new);
         Ok(())

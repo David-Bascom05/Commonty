@@ -932,7 +932,7 @@ fn days_later(d: &Device, days: u64) {
     fn older(v: &mut Value, by: u64) {
         match v {
             Value::Object(o) => o.iter_mut().for_each(|(k, v)| match v.as_u64() {
-                Some(t) if ["at", "chosen", "floor", "made", "since", "unknown_since"].contains(&k.as_str()) => *v = json!(t.saturating_sub(by)),
+                Some(t) if ["at", "chosen", "floor", "made", "unknown_since"].contains(&k.as_str()) => *v = json!(t.saturating_sub(by)),
                 _ => older(v, by),
             }),
             Value::Array(a) => a.iter_mut().for_each(|v| older(v, by)),
@@ -1099,8 +1099,8 @@ fn a_device_back_after_one_unknown_answer_asks_again_before_it_ends_a_friendship
 }
 
 // The users Worker hears whom somebody writes to when their key is asked for: once
-// for a friend, and again only when a device of theirs is taken off, until the key
-// that follows is there, or when a box did not take what was sent
+// for a friend, and again only when a device of theirs is taken off, at most once a
+// day until the key that follows is there, or when a box did not take what was sent
 #[test]
 fn a_friends_key_is_asked_for_once_and_again_only_when_it_may_have_changed() {
     let (w, p) = World::new(&["ann", "ben"]);
@@ -1115,9 +1115,16 @@ fn a_friends_key_is_asked_for_once_and_again_only_when_it_may_have_changed() {
     let before = w.asked_key("ben", ann);
     ben.people(&Ask::Accept { person: id(ann) }).unwrap();
     w.until(&all, "the yes comes", || names(ann, "friends") == ["ben"]);
-    let mut n = 0;
-    let mut told = |what: &str| {
-        n += 1;
+    let later = |days: u64| {
+        for d in all {
+            days_later(d, days);
+            w.reach(d);
+        }
+    };
+    let n = std::cell::Cell::new(0);
+    let told = |what: &str| {
+        n.set(n.get() + 1);
+        let n = n.get();
         let name = format!("Ann {n}");
         ann.people(&Ask::SetName { name: name.clone() }).unwrap();
         w.until(&all, what, || face(ben, ann)["name"] == name.as_str());
@@ -1125,21 +1132,30 @@ fn a_friends_key_is_asked_for_once_and_again_only_when_it_may_have_changed() {
     };
     assert_eq!(told("a name"), 1);
     for _ in 0..3 {
-        for d in all {
-            days_later(d, 9);
-            w.reach(d);
-        }
+        later(9);
         assert_eq!(told("a name again"), 1);
     }
     assert_eq!(w.asked_key("ben", ann), before + 1);
-    // the phone is taken off: the key is asked for until the next one is there
+    // the phone is taken off: the key is asked for once a day until the next one is
+    // there, however long that takes
     phone.off(&w, ben);
     assert_eq!(told("after the phone"), 2);
+    assert_eq!(told("the same day"), 2);
+    later(20);
     assert_eq!(told("the same key still"), 3);
+    later(20);
+    // no answer holds nothing up, and it is asked again with the next one
+    w.cut("ann", true);
+    let asked = told("the users service away");
+    assert!(asked > 3);
+    w.cut("ann", false);
     let (key, gen, _) = ben.test_mail_key();
     ben.test_publish_mail_key(gen + 1, key);
-    assert_eq!(told("the new key"), 4);
-    assert_eq!(told("and no more"), 4);
+    assert_eq!(told("the new key"), asked + 1);
+    let kept = crate::kept::read(ann).unwrap().all.keys[&id(ben)].clone();
+    assert!(kept.gen == gen + 1 && kept.sure);
+    later(9);
+    assert_eq!(told("and no more"), asked + 1);
     // what no box takes puts it in doubt
     let r = crate::kept::read(ann).unwrap();
     let item = r.all.of(&ben.account_key().unwrap()).tell(r.pair(ann.account_key().unwrap(), ben.account_key().unwrap()), Say::Face([1; 32]), now()).unwrap();
@@ -1150,11 +1166,11 @@ fn a_friends_key_is_asked_for_once_and_again_only_when_it_may_have_changed() {
     assert!(r.unknown(&o, now()));
     r.mine.out.clear();
     crate::kept::write(ann, &mut r.mine, now()).unwrap();
-    assert_eq!((told("after it was not taken"), told("and then no more")), (5, 5));
+    assert_eq!((told("after it was not taken"), told("and then no more")), (asked + 2, asked + 2));
     // the friendship over, no key is kept; the end itself asked for none
     ann.people(&Ask::Remove { person: id(ben) }).unwrap();
     w.until(&all, "the end comes", || names(ben, "friends").is_empty());
     rounds(ann);
-    assert_eq!(w.asked_key("ann", ben), 5);
+    assert_eq!(w.asked_key("ann", ben), asked + 2);
     assert!(crate::kept::read(ann).unwrap().all.keys.is_empty());
 }
