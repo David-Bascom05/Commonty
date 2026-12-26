@@ -25,7 +25,7 @@ const APP = `(() => {
       // a dot, in two pieces
       attachDropped: a.do === "attachDropped" && [...a.files, { id: "f" + a.files.length, name: "dropped " + a.files.length + ".txt", mime: "text/plain", size: 12, hash: "" }],
       look: { size: 70, id: "x", data: a.from ? DOT.slice(40) : DOT.slice(0, 40) },
-      open: a.do === "open" && { entry: [...all, ...older].find((e) => e.id === a.id), html: (a.id === "30" && window.__html) || null, conversation: talk.includes(a.id) ? [older[0], older[1], all[0]].filter((e) => e.id !== a.id).map((entry) => ({ entry, start: "The first words of " + entry.id + ", which go on for longer than there is room for on any line of it" })) : [], links: ["https://example.com/a/long/way/to/somewhere?with=a&lot=of&words=in-it-that-never-end-and-never-break"], parts: [{ text: "Hello Ann, " }, { link: 0 }, { text: " and more.\\n\\nBob" + (a.id === "1" ? "\\n\\nOn Dec 1, 2026, 9:00 AM, ann wrote:\\n> The boiler is loud\\n>\\n> Ann\\n" : "") }], text: "Hello Ann, and more.\\n\\nBob",
+      open: a.do === "open" && { entry: [...all, ...older].find((e) => e.id === a.id), html: (a.id === "30" && window.__html) || null, conversation: a.id === "1" && window.__long ? Array.from({ length: window.__long }, (_, i) => ({ entry: { ...older[0], id: "9" + i, read: i !== 5 || Boolean(window.__seen) }, start: "Words" })) : talk.includes(a.id) ? [older[0], older[1], all[0]].filter((e) => e.id !== a.id).map((entry) => ({ entry, start: "The first words of " + entry.id + ", which go on for longer than there is room for on any line of it" })) : [], links: ["https://example.com/a/long/way/to/somewhere?with=a&lot=of&words=in-it-that-never-end-and-never-break"], parts: [{ text: "Hello Ann, " }, { link: 0 }, { text: " and more.\\n\\nBob" + (a.id === "1" ? "\\n\\nOn Dec 1, 2026, 9:00 AM, ann wrote:\\n> The boiler is loud\\n>\\n> Ann\\n" : "") }], text: "Hello Ann, and more.\\n\\nBob",
         attachments: a.id === "2" ? files : [], blocked: a.id === "2" ? 2 : 0, note: null, noReply: "Mail from outside cannot be answered" } })[a.do],
   };
   // what is written to is remembered: the labels, and what was asked for
@@ -117,6 +117,36 @@ await look({
       await see(`${heads} === "Youtrue,bobtrue"`, "a message of the conversation does not open");
       await p.run(`document.querySelector(".turn .link").click()`);
       await see(`document.querySelector(".ask-open .host")?.textContent === "example.com"`, "a link in an earlier message does not ask");
+      // a long one: its middle is behind one line, an unread one stands
+      await p.run("window.__long = 12");
+      await mail();
+      await row("30"); await pause(); await row("1");
+      const lines = `document.querySelectorAll(".turn").length`;
+      await see(`${lines} === 3 && document.querySelector(".earlier")?.label === "9 earlier messages"`, "a long conversation's middle is not behind one line");
+      await p.run(`document.querySelector(".earlier button").click()`);
+      await see(`${lines} === 12 && !document.querySelector(".earlier")`, "the earlier messages do not show");
+      await p.run("window.__long = 0");
+      if (width === 1280) {
+        // a small window gives its room to the message, until the folders are asked for
+        const folders = `document.querySelector(".folders").checkVisibility()`;
+        if (!await p.run(folders)) found.push("no folders in a large window");
+        await p.resize(800, 600);
+        await see(`!${folders}`, "a small window has the folders beside a narrow message");
+        await p.run(`document.querySelector('.cmdbar [aria-label="Show or hide folders"]').click()`);
+        await see(folders, "the folders do not come when asked for");
+        await p.run(`document.querySelector('.cmdbar [aria-label="Show or hide folders"]').click()`);
+        if (await p.run(folders)) found.push("the folders do not go when asked to");
+        await p.run(`document.querySelector('.cmdbar [aria-label="Show or hide folders"]').click()`);
+        await p.resize(1280, 720);
+        // and at the size the app opens at, a search's heading is whole
+        await p.resize(960, 680);
+        await p.run(`document.querySelector("c-header").dispatchEvent(new CustomEvent("search", { detail: "boiler" }))`);
+        await see(`(() => { const h = document.querySelector(".list-head h1"); return h.textContent === "Results" && h.scrollWidth <= h.clientWidth; })()`, "a search's heading is cut off in a window as it opens");
+        await p.run(`document.querySelector('.list-head [aria-label="Clear search"]').click()`);
+        await p.resize(1280, 720);
+        await see(there("1"), "the list does not come back after a search");
+        await row("1");
+      }
       // files dropped on the window go into the answer being written
       const drops = (d) => p.run(`window.dispatchEvent(new CustomEvent("commonty-drop", { detail: ${d} }))`);
       const dropped = `window.__mail.filter((a) => a.do === "attachDropped").length`;
@@ -254,7 +284,7 @@ await look({
       }
       // the header's search stays in Mail, looks everywhere, and is cleared
       await p.run(`document.querySelector("c-header").dispatchEvent(new CustomEvent("search", { detail: "boiler" }))`);
-      await see(`window.__mail.some((a) => a.do === "list" && a.filter.text === "boiler" && !a.filter.archived && !a.filter.sent && !a.filter.spam) && document.querySelector(".list-head h1")?.textContent === "“boiler”" && document.querySelector(".list-head h1").checkVisibility()`, "a search from Mail does not show in Mail");
+      await see(`window.__mail.some((a) => a.do === "list" && a.filter.text === "boiler" && !a.filter.archived && !a.filter.sent && !a.filter.spam) && document.querySelector(".list-head h1")?.textContent === (matchMedia("(max-width: 720px)").matches ? "“boiler”" : "Results") && document.querySelector(".list-head h1").checkVisibility()`, "a search from Mail does not show in Mail");
       if (!await p.run(`document.querySelector("c-header input").value === "boiler"`)) found.push("the header forgets what is searched");
       await p.run(`document.querySelector('.list-head c-iconbutton button')?.click()`);
       await see(`!window.__mail.findLast((a) => a.do === "list").filter.text && document.querySelector("c-header input").value === "" && document.querySelector(".list-head c-iconbutton").hidden`, "a search is not cleared");

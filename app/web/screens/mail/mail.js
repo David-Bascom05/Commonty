@@ -22,7 +22,7 @@ function park() {
 }
 
 // what the mail screen remembers while the app runs
-const view = { folder: "inbox", show: "all", to: null, label: null, pane: true, labels: new Set() };
+const view = { folder: "inbox", show: "all", to: null, label: null, pane: null, labels: new Set() };
 let screen = null;
 
 function filter(text) {
@@ -82,8 +82,9 @@ export const mail = {
     screen.root = root;
 
     // the command bar
-    const toggle = cmd("", "menu", () => { view.pane = !view.pane; drawFolders(); toggle.ariaExpanded = String(view.pane); },
-      { ariaLabel: "Show or hide folders", ariaExpanded: String(view.pane) });
+    // until the person says, a small window has none (mail.css)
+    const toggle = cmd("", "menu", () => { view.pane = !screen.folders.checkVisibility(); drawFolders(); toggle.ariaExpanded = String(view.pane); },
+      { ariaLabel: "Show or hide folders", ariaExpanded: String(view.pane ?? innerWidth > 860) });
     toggle.classList.add("square");
     const write = btn("New email", () => go("compose"), { className: "new", variant: "primary", icon: "plus", dataset: { monty: "mail.compose-button" } });
     screen.archive = cmd("Archive", "box", () => putAway(screen.message.entry), { disabled: true });
@@ -187,7 +188,8 @@ function find(text) {
   screen.picked.clear();
   drawPicked();
   $("header").update({ query: text });
-  screen.tabs.active = tab();
+  // a search is of no one folder but Spam
+  screen.tabs.active = screen.query && view.folder !== "spam" ? null : tab();
   closeMessage();
   drawFolders();
   load();
@@ -195,7 +197,8 @@ function find(text) {
 
 function drawFolders() {
   const f = screen.folders;
-  f.classList.toggle("closed", !view.pane);
+  f.classList.toggle("closed", view.pane === false);
+  f.classList.toggle("open", view.pane === true);
   const item = (label, name, on, onclick, n, cls = "") => el("button", { type: "button", className: `folder ${cls}${on ? " on" : ""}`, onclick },
     icon(name, cls.includes("small") ? 16 : undefined), el("span", { className: "name", text: label, title: label }), n ? el("span", { className: "n", text: String(n) }) : null);
   const plain = !view.to && !view.label && !screen.query;
@@ -224,9 +227,12 @@ async function load() {
 
 async function read() {
   screen.show.hidden = view.folder === "drafts";
-  screen.title.textContent = screen.query ? `“${screen.query}”${view.folder === "spam" ? " in Spam" : ""}` : folderName();
+  // what was searched for stands in the box above, but on a phone, where it folds away
+  const said = `“${screen.query}”`, where = view.folder === "spam" ? " in Spam" : "";
+  screen.title.textContent = !screen.query ? folderName() : phone.matches ? said + where : "Results";
+  screen.root.classList.toggle("found", Boolean(screen.query));
   screen.unfind.hidden = !screen.query;
-  screen.title.title = screen.title.textContent;
+  screen.title.title = screen.query ? said + where : folderName();
   // (a phone names the list only where no tab does)
   screen.root.classList.toggle("narrowed", Boolean(!tab() || screen.query || view.show !== "all") && view.folder !== "drafts");
   const mine = screen, of = place(), turn = mine.turn = (mine.turn ?? 0) + 1;
@@ -579,7 +585,7 @@ function filesOf(m) {
   const viewer = (a) => preview({ id: `mail ${m.entry.id} ${a.index}`, name: a.name, size: a.size, bytes: () => pieces((from) => mailDo({ do: "look", id: m.entry.id, index: a.index, from })) });
   const place = el("div", { className: "looked" });
   const seen = m.attachments.filter((a) => !["unshown", null].includes(kindOf(a.name)));
-  const buttons = new Map(seen.map((a) => [a, el("c-button", { size: "small", variant: "secondary", onclick: () => { m.looked = m.looked === a.index ? null : a.index; show(); place.scrollIntoView({ block: "nearest" }); } })]));
+  const buttons = new Map(seen.map((a) => [a, el("c-button", { size: "tiny", variant: "secondary", onclick: () => { m.looked = m.looked === a.index ? null : a.index; show(); place.scrollIntoView({ block: "nearest" }); } })]));
   function show() {
     for (const [a, b] of buttons) b.label = a.index === m.looked ? "Hide" : "View";
     // drawn again: what was looked at stays
@@ -600,6 +606,17 @@ function filesOf(m) {
         if (done?.ok) toast(`Saved ${a.name}`);
       } catch (err) { fail(err); }
     }))), place);
+}
+
+// the messages before the open one: of a long conversation the first and the
+// last, and those not read; the others behind one line, so that what is new
+// is not far down
+function earlier(m, turns) {
+  const away = m.unfolded ? [] : turns.slice(1, -1).filter((t) => t.entry.read && !m.turned?.has(t.entry.id));
+  const drawn = turns.filter((t) => away.length < 3 || !away.includes(t)).map((t) => turn(m, t));
+  if (away.length < 3) return drawn;
+  const fold = el("c-button", { className: "earlier", label: `${away.length} earlier messages`, variant: "secondary", size: "small", onclick: () => { m.unfolded = true; drawReader(); } });
+  return [drawn[0], fold, ...drawn.slice(1)];
 }
 
 // Another message of the open one's conversation: a line that opens to its
@@ -636,8 +653,12 @@ function turn(m, t) {
 
 function drawReader() {
   const at = screen.answer?.w.el.contains(document.activeElement) ? document.activeElement : null;
+  // drawn again: the person stays where they read
+  const top = screen.message && screen.drawn === screen.message.entry.id ? screen.reader.firstChild?.scrollTop : 0;
   drawMessage();
   keepReply();
+  screen.drawn = screen.message?.entry.id;
+  if (top) screen.reader.firstChild.scrollTop = top;
   if (at?.isConnected) at.focus({ preventScroll: true });
 }
 
@@ -674,7 +695,7 @@ function drawMessage() {
   const turns = m.conversation ?? [];
   const parts = [
     el("h2", { text: e.subject || "(no subject)" }),
-    ...turns.filter(before).map((t) => turn(m, t)),
+    ...earlier(m, turns.filter(before)),
     el("div", { className: "sender" },
       el("span", { className: "avatar", text: (name || "?").slice(0, 1).toUpperCase() }),
       el("span", { className: "names" },

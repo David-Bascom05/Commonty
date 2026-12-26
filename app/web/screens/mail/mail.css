@@ -65,7 +65,7 @@
 .msg.unread .subj { font-weight: 600; color: var(--ink); }
 
 .reader { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--paper); min-height: 0; }
-.reader-in { flex: 1; min-height: 0; overflow-y: auto; padding: 28px 40px; display: flex; flex-direction: column; gap: 18px; }
+.reader-in { flex: 1; min-height: 0; overflow-y: auto; padding: 28px 40px 96px; display: flex; flex-direction: column; gap: 18px; }
 .reader-in > * { flex-shrink: 0; }
 .reader h2 { font-size: 24px; font-weight: 700; letter-spacing: -0.01em; overflow-wrap: anywhere; }
 .sender { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
@@ -89,6 +89,7 @@
 .tags { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .files { display: flex; flex-wrap: wrap; gap: 10px; }
 .files .looked { width: 100%; min-width: 0; }
+.earlier { align-self: center; }
 .file-chip { display: flex; align-items: center; gap: 12px; padding: 8px 8px 8px 14px; border: 1px solid var(--line); border-radius: var(--r); font-size: 14px; max-width: 100%; }
 .file-chip > :not(.about) { flex: none; }
 .file-chip .about { min-width: 0; display: flex; flex-direction: column; }
@@ -143,6 +144,8 @@
 .msg .versions { font-size: var(--t-sm); color: var(--ink-2); }
 
 /* a reply, under the message it answers */
+/* clear of Monty's button in the corner */
+.reply { scroll-margin-bottom: 96px; }
 .reply { display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; border: 1px solid var(--edge); border-radius: var(--r-md); }
 .reply:focus-within { border-color: var(--navy); }
 .reply-to { display: flex; align-items: center; gap: 8px; font-size: var(--t-sm); font-weight: 600; color: var(--ink-2); }
@@ -170,10 +173,18 @@
 
 /* a small window: the list and the message get the room */
 @media (max-width: 1000px) {
+  .found .list-head h1 { flex: none; }
+  .found .list-head c-select { flex: 0 1 134px; min-width: 0; }
+  .found .list-head { gap: 4px; }
   .list { width: 260px; }
-  .reader-in { padding: 24px; }
+  .reader-in { padding: 24px 24px 96px; }
 }
 
+@media (max-width: 860px) {
+  .folders:not(.open) { display: none; }
+  .folders.open ~ .reader .file-chip { flex-wrap: wrap; gap: 6px 12px; }
+  .folders.open ~ .reader .file-chip .about { flex: 1 1 100px; }
+}
 @media (max-width: 720px) {
   .cmdbar { display: none; }
   /* only while a finger is on it: text that cannot be selected is not found */
