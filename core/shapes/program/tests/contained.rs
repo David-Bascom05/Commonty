@@ -44,15 +44,44 @@ fn a_document_is_built_and_drawn() {
     assert!(o.status.success(), "{:?}: {said}", o.status);
     for name in ["base", "lid"] { assert!(said.contains(name), "{name}"); }
     // and that part of its material's colour, once
-    assert!(o.stdout.windows(9).any(|w| w == b"plate\x01\x8c\x8f\x93"));
+    assert!(o.stdout.windows(9).any(|w| w == b"plate\x01\x8c\x8f\x93"), "{:?}", &o.stdout[..60]);
+    // a part made in the shape of another body that stays, of its project's own material
+    let cup = "sketch foot(on: xy) {\n  r = circle((0, 0), 20)\n}\nmould = extrude(foot, -10)\npart = thermoform(mould, t: 1, material: \"PETG\", tool: \"female\")\n";
+    let o = run(&["fg"], &bundle(&[("cup.fg", cup)]));
+    assert!(o.status.success(), "{:?}: {}", o.status, String::from_utf8_lossy(&o.stdout));
+    // a project's own material: its colour, of a part alone and of one that is placed
+    let (own, made) = ("[[material]]\nname = \"our orange\"\nfamily = \"aluminium\"\ndensity = 2700\ncolour = \"#E8742A\"\nsource = \"ours\"\n", PLATE.replace("1008 cold rolled", "our orange"));
+    let o = run(&["fg"], &bundle(&[("two.fg", TWO), ("parts/plate.fg", &made), ("parts/materials/own.toml", own)]));
+    assert!(o.stdout.windows(9).any(|w| w == b"plate\x01\xe8\x74\x2a"), "{}", String::from_utf8_lossy(&o.stdout[..100]));
+    let o = run(&["fg"], &bundle(&[("parts/plate.fg", &made), ("parts/materials/own.toml", own)]));
+    assert!(o.stdout.windows(4).any(|w| w == b"\x01\xe8\x74\x2a"), "{}", String::from_utf8_lossy(&o.stdout[..100]));
     // without that part it is said, and nothing is looked for elsewhere
     assert_eq!(run(&["fg"], &bundle(&[("two.fg", TWO)])).status.code(), Some(8));
     // one that doesn't build says where
     let o = run(&["fg"], &bundle(&[("bad.fg", "a = 1\nb = nothing_of_this_name(3)\n")]));
     assert_eq!(o.status.code(), Some(8));
     assert!(String::from_utf8_lossy(&o.stdout).starts_with("Line 2: "), "{}", String::from_utf8_lossy(&o.stdout));
+    // and one that needs a table that is left out
+    let o = run(&["fg"], &bundle(&[("shop.fg", "sketch s(on: xy) {\n  r = rect(corner: (0, 0), size: (60, 40))\n}\nb = sheet(s, t: 0.063in, vendor: \"sendcutsend\", material: \"5052-H32 aluminum\")\n")]));
+    assert_eq!(o.status.code(), Some(8));
+    assert!(String::from_utf8_lossy(&o.stdout).contains("sendcutsend"), "{}", String::from_utf8_lossy(&o.stdout));
     // files it was not handed are not there, wherever they are said to be
     for path in ["../other.fg", "/etc/passwd", ""] { assert_eq!(run(&["fg"], &bundle(&[(path, PLATE)])).status.code(), Some(8), "{path}"); }
+}
+
+// a file whose first shape is a curve on a surface, which has no units: its
+// parts stand where they stood. One of a place that can't be read is left out
+// and counted, and the others stand
+#[test]
+fn a_part_stands_in_its_place_or_nowhere() {
+    let text = std::str::from_utf8(STAND).unwrap();
+    // (first is the lowest number)
+    let flat = "DATA;\n#1=(GEOMETRIC_REPRESENTATION_CONTEXT(2)PARAMETRIC_REPRESENTATION_CONTEXT()REPRESENTATION_CONTEXT('2D',''));\n#2=DEFINITIONAL_REPRESENTATION('',(#900017),#1);\n";
+    let whole = run(&[], STAND);
+    assert_eq!(run(&[], text.replace('#', "#9000").replacen("DATA;\n", flat, 1).as_bytes()).stdout, whole.stdout);
+    let bad = |n: usize| ["#17,#25", "#21,#29", "#21,#33"].iter().take(n).fold(text.to_string(), |t, p| { assert!(t.contains(p)); t.replacen(p, "#1,#2", 1) });
+    let left = |n: usize| { let o = run(&[], bad(n).as_bytes()).stdout; (u32::from_le_bytes(*o.last_chunk().unwrap()), String::from_utf8_lossy(&o).contains("Right post")) };
+    assert_eq!((left(0), left(1), left(3)), ((0, true), (1, true), (2, false)));
 }
 
 // whatever is done to a file: an answer, or one of the ends its caller has

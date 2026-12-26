@@ -1,3 +1,33 @@
+--- a/kernel/forge-brake/src/catalog.rs
++++ b/kernel/forge-brake/src/catalog.rs
+@@ -21,25 +21,8 @@
+ use forge_vendor::toml::{self, Item, Table};
+ 
+ /// Built-in files: (name, text).
+-pub const BUILTIN: &[(&str, &str)] = &[
+-    ("builtin/trumpf.toml", include_str!("../data/tooling/trumpf.toml")),
+-    ("builtin/amada.toml", include_str!("../data/tooling/amada.toml")),
+-    (
+-        "builtin/bystronic.toml",
+-        include_str!("../data/tooling/bystronic.toml"),
+-    ),
+-    ("builtin/wila.toml", include_str!("../data/tooling/wila.toml")),
+-    ("builtin/wilson.toml", include_str!("../data/tooling/wilson.toml")),
+-    (
+-        "builtin/rolleri.toml",
+-        include_str!("../data/tooling/rolleri.toml"),
+-    ),
+-    ("builtin/mate.toml", include_str!("../data/tooling/mate.toml")),
+-    (
+-        "builtin/presses.toml",
+-        include_str!("../data/presses/presses.toml"),
+-    ),
+-];
++// left out of this build: nothing says they may be passed on
++pub const BUILTIN: &[(&str, &str)] = &[];
+ 
+ #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+ pub enum Status {
 --- a/kernel/forge-dirs/Cargo.toml
 +++ b/kernel/forge-dirs/Cargo.toml
 @@ -6,5 +6,9 @@
@@ -161,3 +191,38 @@
      #[cfg(test)]
      mod tests {
          use super::*;
+--- a/kernel/forge-step/src/read.rs
++++ b/kernel/forge-step/src/read.rs
+@@ -2473,7 +2473,10 @@
+             if name.ends_with("_REPRESENTATION") || name == "SHAPE_REPRESENTATION" {
+                 let a = f.args(r);
+                 if let (Some(Value::List(l, ln)), Some(Value::Ref(c))) = (a.get(1), a.get(2)) {
+-                    any_ctx.get_or_insert(*c);
++                    // a curve on a surface has a context too, and no units in it
++                    if any_ctx.is_none() && units_of(&f, *c).is_some() {
++                        any_ctx = Some(*c);
++                    }
+                     for v in f.run(*l, *ln) {
+                         if let Value::Ref(x) = v {
+                             ctx_of.entry(*x).or_insert(*c);
+--- a/kernel/forge-vendor/src/lib.rs
++++ b/kernel/forge-vendor/src/lib.rs
+@@ -73,16 +73,8 @@
+ pub const FORMAT: f64 = 1.0;
+ 
+ /// The built-in profiles, by file.
+-pub const BUILTIN: [(&str, &str); 8] = [
+-    ("sendcutsend.toml", include_str!("../data/sendcutsend.toml")),
+-    ("jlcpcb.toml", include_str!("../data/jlcpcb.toml")),
+-    ("oshpark.toml", include_str!("../data/oshpark.toml")),
+-    ("pcbway.toml", include_str!("../data/pcbway.toml")),
+-    ("fabworks.toml", include_str!("../data/fabworks.toml")),
+-    ("oshcut.toml", include_str!("../data/oshcut.toml")),
+-    ("xometry.toml", include_str!("../data/xometry.toml")),
+-    ("jlc.toml", include_str!("../data/jlc.toml")),
+-];
++// left out of this build: nothing says they may be passed on
++pub const BUILTIN: [(&str, &str); 0] = [];
+ 
+ /// What every built-in profile's note ends with, and what a profile shown anywhere is told.
+ pub const VERIFY: &str = "Verify with the vendor before ordering.";

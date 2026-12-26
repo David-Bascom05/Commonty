@@ -236,6 +236,9 @@ impl World {
 (gr_text "Lamp" (at 30 35 0) (layer "F.SilkS") (effects (font (size 3 3) (thickness 0.4))))
 (segment (start 15 15) (end 45 15) (width 2) (layer "F.Cu") (net 1)) (segment (start 15 20) (end 45 20) (width 2) (layer "B.Cu") (net 1)))"#)?;
         self.push_file(repo, "main", "mark.svg", r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 80"><rect width="120" height="80" fill="#1d5c42"/><circle cx="60" cy="40" r="24" fill="#e0a21b"/></svg>"##)?;
+        // an assembly of a part beside it, twice, both read from storage
+        self.push_file(repo, "main", "plate.fg", "shared t = 4\nsketch s(on: xy) {\n  r = rect(corner: (0, 0), size: (60, 40))\n}\nplate = extrude(s, t)\n")?;
+        self.push_file(repo, "main", "stand.fg", "assembly\nbase = part(\"plate.fg\", ground: true)\nlid = part(\"plate.fg\", at: pose(at: (0, 0, 20)))\n")?;
         self.push_file(repo, "main", "damaged.step", "ISO-10303-21;\nHEADER;\n")?;
         let first = block([0.0, 0.0, 0.0], [60.0, 40.0, 6.0]);
         self.push_file(repo, "main", "part.stl", &format!("solid part\n{first}endsolid part\n"))?;

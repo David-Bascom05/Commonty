@@ -40,8 +40,10 @@ fn main() -> ExitCode {
     let limits = forge_step::part21::Limits { max_bytes: MOST, max_values: 32 << 20, max_instances: 8 << 20, ..Default::default() };
     let Ok(read) = forge_step::read::import_drawn(&text, &limits) else { return ExitCode::from(5) };
     let colours = paint::colours(&text, &limits);
+    // it says how its parts stand, and that can't be read, of all or of some
+    let lost = read.stats.incomplete_placements || (read.occurrences.is_empty() && text.windows(30).any(|w| w == b"NEXT_ASSEMBLY_USAGE_OCCURRENCE"));
     drop(text);
-    match wire::written(read, &colours, &said) {
+    match wire::written(read, &colours, &said, lost) {
         Ok(out) if out.len() > MOST => ExitCode::from(6),
         Ok(out) if std::io::stdout().lock().write_all(&out).is_ok() => ExitCode::SUCCESS,
         Ok(_) => ExitCode::from(7),
@@ -56,7 +58,7 @@ fn probe(what: &str) -> ExitCode {
         "nothing" => true,
         "network" => std::net::TcpStream::connect("127.0.0.1:9").is_ok() || std::net::UdpSocket::bind("127.0.0.1:0").is_ok(),
         "socket" => std::os::unix::net::UnixStream::pair().is_ok(),
-        "home" => std::fs::read_dir("/home").is_ok() || std::fs::read("/etc/passwd").is_ok(),
+        "home" => std::fs::File::open("/home").is_ok() || std::fs::File::open("/etc/passwd").is_ok(),
         "write" => std::fs::write("/tmp/commonty-shapes-probe", "x").is_ok(),
         "program" => std::process::Command::new("/bin/true").status().is_ok(),
         // SAFETY: plain calls with numbers

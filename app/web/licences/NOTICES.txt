@@ -25,10 +25,8 @@ ForgeCAD (David Bascom), under the Mozilla Public License 2.0
   (MPL-2.0.txt): its language and what that is made of, at commit
   d0277cc43ef77bf4dd52d11368c38d38cdf0a236. Source:
   https://github.com/David-Bascom05/ForgeCAD
-  One change, that its files are read from memory: core/shapes/forgecad.patch
-  in Commonty's source, under the same licence.
-  Its tables of materials, tools and makers' limits are restated from what
-  those publish, each with its source; none of them is a maker's own profile.
+  What is changed of it is core/shapes/forgecad.patch in Commonty's source,
+  under the same licence. Its table of materials cites a source for each value.
   Its sines, logarithms and the like follow FreeBSD's msun (fdlibm):
   Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved.
   Developed at SunPro, a Sun Microsystems, Inc. business. Permission to use,

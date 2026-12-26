@@ -45,7 +45,7 @@ fn painted(s: &Solid, triangles: &[u32], colours: &Colours) -> (Vec<[u8; 3]>, Ve
     (all, each)
 }
 
-pub fn written(read: Imported, colours: &Colours, said: &Said) -> Result<Vec<u8>, TooMuch> {
+pub fn written(read: Imported, colours: &Colours, said: &Said, lost: bool) -> Result<Vec<u8>, TooMuch> {
     let mut out = b"CSHP\x01\0\0\0".to_vec();
     let (mut at, mut each) = (BTreeMap::new(), Vec::new());
     let mut left = read.refusals.len();
@@ -53,10 +53,13 @@ pub fn written(read: Imported, colours: &Colours, said: &Said) -> Result<Vec<u8>
         match &s.mesh { Some(m) if !m.triangles.is_empty() => { at.insert(s.entity, (each.len(), m.triangles.len())); each.push((s, m)); } _ => left += 1 }
     }
     if each.len() > PARTS || each.iter().map(|(_, m)| m.triangles.len()).sum::<usize>() > TRIANGLES { return Err(TooMuch); }
+    // a solid without a name goes by its product's
+    let product: BTreeMap<u32, &str> = read.occurrences.iter().filter_map(|o| Some((o.solid, o.path.last()?.as_str()))).collect();
     number(&mut out, each.len())?;
     for (s, m) in &each {
-        text(&mut out, &s.name)?;
-        let colour = s.colour.map(bytes).or_else(|| said.colours.get(&s.name).copied());
+        let name = if s.name.is_empty() { product.get(&s.entity).copied().unwrap_or_default() } else { &s.name };
+        text(&mut out, name)?;
+        let colour = s.colour.map(bytes).or_else(|| said.colours.get(name).copied());
         out.push(u8::from(colour.is_some()));
         out.extend(colour.unwrap_or_default());
         number(&mut out, m.positions.len())?;
@@ -68,7 +71,8 @@ pub fn written(read: Imported, colours: &Colours, said: &Said) -> Result<Vec<u8>
         out.extend(all.as_flattened());
         out.extend(&triangles);
     }
-    // where each stands: as the assembly has it, and a solid it does not name, as it is
+    // where each stands: as the assembly has it, and a solid it does not name, as
+    // it is; but where places are lost, that one is not shown to stand anywhere
     let used: std::collections::BTreeSet<u32> = read.occurrences.iter().map(|o| o.solid).collect();
     let mut placed: Vec<(usize, [f64; 12], Vec<&str>)> = Vec::new();
     let mut drawn = 0usize;
@@ -82,6 +86,7 @@ pub fn written(read: Imported, colours: &Colours, said: &Said) -> Result<Vec<u8>
     }
     for (s, _) in &each {
         if used.contains(&s.entity) { continue; }
+        if lost { left += 1; continue; }
         placed.push((at[&s.entity].0, [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0], vec![]));
     }
     number(&mut out, placed.len())?;

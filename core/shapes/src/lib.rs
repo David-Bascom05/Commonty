@@ -41,7 +41,8 @@ static TURN: Mutex<()> = Mutex::new(());
 
 /// The shapes of the file at `path`, or why there are none, in words for the
 /// person. `beside` reads another file of the same repository at the same
-/// commit, None where there is none. Ended at once when `still` says no (the
+/// commit, None where there is none; of a folder ("parts/") the names of its
+/// files, one on each line. Ended at once when `still` says no (the
 /// app locked)
 pub fn shapes(path: &str, file: Vec<u8>, beside: Beside, still: impl Fn() -> bool) -> Result<Vec<u8>, String> {
     let program = program().ok_or(NOWHERE)?;
@@ -55,29 +56,47 @@ fn is_fg(path: &str) -> bool {
 }
 
 /// The files a document may read, by its strings: each as a path from the
-/// repository's root, none that leads out of it
-fn named(from: &str, text: &[u8]) -> Vec<String> {
+/// repository's root, none that leads out of it, and none that was `seen`. The
+/// text is a stranger's and read here, not in the program: no more of it is
+/// looked at, or kept, than its bounds
+fn named(from: &str, text: &[u8], seen: &mut BTreeSet<String>, go_on: &impl Fn() -> Result<(), String>) -> Result<BTreeSet<String>, String> {
+    if text.len() > SCANNED || from.len() > PATH {
+        return Err(TOO_LARGE.into());
+    }
     let text = String::from_utf8_lossy(text);
-    let folder: Vec<&str> = from.split('/').rev().skip(1).collect();
-    let strings = text.lines().flat_map(|l| l.split('"').skip(1).step_by(2));
-    let whole = |s: &&str| {
-        let end = s.rsplit_once('.').map_or("", |(_, e)| e);
-        s.len() <= 400 && !s.starts_with('/') && !s.contains(['\\', '\0']) && (1..=8).contains(&end.len()) && end.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
-    };
-    let mut out: Vec<String> = strings.filter(whole).filter_map(|s| {
-        let mut at: Vec<&str> = folder.iter().rev().copied().collect();
-        for part in s.split('/') {
-            match part {
-                "" | "." => {}
-                ".." => drop(at.pop()?),
-                p => at.push(p),
-            }
+    let folder = from.rsplit_once('/').map_or("", |(f, _)| f);
+    let mut out = BTreeSet::new();
+    for (n, s) in text.lines().flat_map(|l| l.split('"').skip(1).step_by(2)).enumerate() {
+        if n % 256 == 0 {
+            go_on()?;
         }
-        Some(at.join("/"))
-    }).collect();
-    out.sort();
-    out.dedup();
-    out
+        let end = s.rsplit_once('.').map_or("", |(_, e)| e);
+        if folder.len() + s.len() > PATH || s.starts_with('/') || s.contains(['\\', '\0']) || !(1..=8).contains(&end.len()) || !end.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
+            continue;
+        }
+        let Some(name) = joined(folder, s) else { continue };
+        if seen.contains(&name) {
+            continue;
+        }
+        if seen.len() >= NAMES {
+            return Err(TOO_LARGE.into());
+        }
+        seen.insert(name.clone());
+        out.insert(name);
+    }
+    Ok(out)
+}
+
+fn joined(folder: &str, name: &str) -> Option<String> {
+    let mut at: Vec<&str> = Vec::new();
+    for part in folder.split('/').chain(name.split('/')) {
+        match part {
+            "" | "." => {}
+            ".." => drop(at.pop()?),
+            p => at.push(p),
+        }
+    }
+    Some(at.join("/"))
 }
 
 /// A file whose shapes are asked for
@@ -93,6 +112,12 @@ pub enum Of {
 // names are looked for: each is a walk through the repository's folders
 const FILES: usize = 300;
 const NAMES: usize = 3_000;
+// of one document's text, as the page's own reader (read/fg.js), and of a path
+const SCANNED: usize = 4 << 20;
+const PATH: usize = 1_000;
+// a project's own materials and shops, which ForgeCAD reads by their folder
+const LIBRARIES: [&str; 2] = ["materials", "vendors"];
+const GATHERING: Duration = Duration::from_secs(5);
 
 impl Of {
     /// What the program is given for the file at `path`
@@ -100,21 +125,40 @@ impl Of {
         if !is_fg(path) {
             return Ok(Of::Step(file));
         }
+        let began = Instant::now();
+        let go_on = || match still() {
+            false => Err(LOCKED.to_string()),
+            true if began.elapsed() > GATHERING => Err(TOO_LONG.to_string()),
+            true => Ok(()),
+        };
         // what a document names, then what those name, each file once
         let (mut all, mut seen, mut at) = (vec![(path.to_string(), file)], BTreeSet::from([path.to_string()]), 0);
-        let mut size = all[0].1.len();
+        let (mut size, mut looked) = (all[0].1.len(), BTreeSet::new());
         while let Some((from, text)) = all.get(at) {
-            let names = if is_fg(from) { named(from, text) } else { vec![] };
+            let mut names = if is_fg(from) { named(from, text, &mut seen, &go_on)? } else { BTreeSet::new() };
+            // and those it finds without a name: the libraries in its folder
+            let folder = from.rsplit_once('/').map_or("", |(f, _)| f);
+            if is_fg(from) && looked.insert(folder.to_string()) {
+                for library in LIBRARIES {
+                    go_on()?;
+                    let Some(at) = joined(folder, library) else { continue };
+                    let files = beside(&format!("{at}/"))?.unwrap_or_default();
+                    if files.len() > SCANNED {
+                        return Err(TOO_LARGE.into());
+                    }
+                    for file in String::from_utf8_lossy(&files).lines().filter(|f| f.ends_with(".toml") && !f.contains(['/', '\\', '\0'])) {
+                        let name = format!("{at}/{file}");
+                        if name.len() > PATH || seen.len() >= NAMES {
+                            return Err(TOO_LARGE.into());
+                        }
+                        if seen.insert(name.clone()) {
+                            names.insert(name);
+                        }
+                    }
+                }
+            }
             for name in names {
-                if !still() {
-                    return Err(LOCKED.into());
-                }
-                if !seen.insert(name.clone()) {
-                    continue;
-                }
-                if seen.len() > NAMES {
-                    return Err(TOO_LARGE.into());
-                }
+                go_on()?;
                 // one that isn't there: the document says so when it's built
                 let Some(b) = beside(&name)? else { continue };
                 size += b.len();

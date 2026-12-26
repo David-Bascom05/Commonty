@@ -182,7 +182,7 @@ fn files_of_one_commit_and_no_links() {
     git(d, &["add", "-A"]);
     git(d, &["commit", "-q", "-m", "Links"]);
     let r = Repo::open(d).unwrap();
-    let files = r.files(None, "main").unwrap();
+    let files = r.beside(None, "main").unwrap();
     write(d, "README.md", b"later");
     git(d, &["commit", "-q", "-am", "Later"]);
     let get = |p: &str| files.get(p, 1000).unwrap();
@@ -192,6 +192,12 @@ fn files_of_one_commit_and_no_links() {
     for none in ["docs/link.md", "way/notes.txt", "way", "docs", "", "none.md", "README.md/x"] {
         assert!(get(none).is_none(), "{none}");
     }
+    // a folder's plain files by name, and none of a link to it
+    assert_eq!(get("docs/").as_deref(), Some(&b"notes.txt"[..]));
+    for none in ["way/", "README.md/", "none/"] {
+        assert!(get(none).is_none(), "{none}");
+    }
+    assert!(files.get("../", 1000).is_err());
     assert!(files.get("../README.md", 1000).is_err());
     assert!(files.get("README.md", 5).unwrap().is_none());
 }

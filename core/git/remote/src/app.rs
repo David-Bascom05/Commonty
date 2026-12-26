@@ -382,7 +382,8 @@ impl Handed {
 }
 
 /// Another file of the same commit, by its path: none where there is no such
-/// file, a link among them
+/// file, a link among them. Of a folder ("parts/") the names of its files, one
+/// on each line
 pub type Beside<'a> = &'a mut dyn FnMut(&str) -> Result<Option<Vec<u8>>, String>;
 type Shapes = dyn Fn(&str, Vec<u8>, Beside) -> Result<Vec<u8>, String> + Send + Sync;
 
@@ -883,7 +884,7 @@ impl Local {
                         return here(open()?.raw(reference.as_deref(), d, path).map_err(view)?);
                     }
                     let (all, mut stored) = (open()?, false);
-                    let all = all.files(reference.as_deref(), d).map_err(view)?;
+                    let all = all.beside(reference.as_deref(), d).map_err(view)?;
                     let file = here(all.get(path, MOST_SHOWN).map_err(view)?.ok_or(NO_FILE)?)?;
                     let out = self.drawn(path, file, &mut |p| {
                         all.get(p, MOST_SHOWN).map_err(view)?.map(here).transpose().inspect_err(|_| stored = true)
@@ -1230,11 +1231,11 @@ impl Local {
                         return self.whole(c, &repo, reference.as_deref(), &path);
                     }
                     // all of them of one commit, whatever is pushed meanwhile
-                    let at = self.read_copy(c, &repo, &|card, _| to_json(open(&repo)?.files(reference.as_deref(), &card.default_branch).map_err(view)?.commit))?;
+                    let at = self.read_copy(c, &repo, &|card, _| to_json(open(&repo)?.beside(reference.as_deref(), &card.default_branch).map_err(view)?.commit))?;
                     let at = at.as_str().ok_or(NO_FILE)?;
                     let file = self.whole(c, &repo, Some(at), &path)?;
                     let copy = open(&repo)?;
-                    let all = copy.files(Some(at), "").map_err(view)?;
+                    let all = copy.beside(Some(at), "").map_err(view)?;
                     self.drawn(&path, file, &mut |p| match all.get(p, MOST_SHOWN).map_err(view)? {
                         Some(b) if commonty_git_core::lfs::pointer(&b).is_some() => self.whole(c, &repo, Some(at), p).map(Some),
                         b => Ok(b),

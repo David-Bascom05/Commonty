@@ -84,6 +84,8 @@ fn a_document_brings_what_it_names_and_nothing_from_elsewhere() {
             "parts/a.step" => "\"asm/c.fg\"",
             "asm/sub/b.fg" => "n = 1.5",
             "asm/c.fg" | "out.fg" => "no",
+            "parts/materials/" => "own.toml\nread.me\n../../out.toml",
+            "parts/materials/own.toml" => "[steel]",
             _ => return None,
         })
     };
@@ -91,7 +93,7 @@ fn a_document_brings_what_it_names_and_nothing_from_elsewhere() {
     let mut beside = |p: &str| { asked.push(p.to_string()); Ok(here(p).map(|t| t.as_bytes().to_vec())) };
     let Of::Fg(all) = Of::file("asm/two.fg", here("asm/two.fg").unwrap().into(), &mut beside, || true).unwrap() else { panic!("a document") };
     let names: Vec<_> = all.iter().map(|(p, _)| p.as_str()).collect();
-    assert_eq!(names, ["asm/two.fg", "asm/sub/b.fg", "parts/a.fg", "parts/a.step"]);
+    assert_eq!(names, ["asm/two.fg", "asm/sub/b.fg", "parts/a.fg", "parts/a.step", "parts/materials/own.toml"]);
     assert!(asked.iter().all(|p| !p.contains("..") && !p.starts_with('/') && !p.contains("passwd")), "{asked:?}");
     // files that name each other without end, or are too much together
     let mut n = 0;
@@ -104,4 +106,30 @@ fn a_document_brings_what_it_names_and_nothing_from_elsewhere() {
     assert_eq!(Of::file("a.fg", b"part(\"0.fg\")".to_vec(), &mut |_| Err("gone".into()), || true).err().unwrap(), "gone");
     // a STEP file is itself alone
     assert!(matches!(Of::file("A.STEP", b"\"b.fg\"".to_vec(), &mut |_| panic!("read"), || true).unwrap(), Of::Step(_)));
+}
+
+// the names are looked for before the program is there to keep the text in: a
+// document made of nothing else ends as soon as there are too many
+#[test]
+fn a_document_of_a_million_names_ends_at_once() {
+    let began = Instant::now();
+    let refused = |path: &str, text: String| Of::file(path, text.into_bytes(), &mut |_| Ok(None), || true).err();
+    let many = |n: usize, name: &dyn Fn(usize) -> String| (0..n).map(|i| format!("\"{}\"\n", name(i))).collect::<String>();
+    // different ones; the same again and again, past what is read of a text; both
+    for text in [many(1_000_000, &|i| format!("{i}.fg")), many(1_000_000, &|_| "a.fg".into()), many(400_000, &|i| format!("{}.fg", i % 5_000))] {
+        assert!(refused("a.fg", text).unwrap().contains("too large"));
+    }
+    // the same one as often as a text may hold it is one name
+    let mut asked = 0;
+    let all = Of::file("a.fg", many(500_000, &|_| "b.fg".into()).into_bytes(), &mut |p| { asked += usize::from(p == "b.fg"); Ok(None) }, || true).unwrap();
+    assert!(matches!(all, Of::Fg(a) if a.len() == 1) && asked == 1);
+    // a path without end, of the document or in it
+    assert!(refused(&format!("{}/a.fg", "d/".repeat(2_000)), "\"b.fg\"".into()).is_some());
+    let mut none = |_: &str| panic!("looked for");
+    assert!(Of::file("a.fg", format!("\"{}b.fg\"", "d/".repeat(2_000)).into_bytes(), &mut none, || true).is_ok());
+    assert!(began.elapsed() < Duration::from_secs(5), "{:?}", began.elapsed());
+    // locked while it looks
+    let looks = std::cell::Cell::new(0);
+    let still = || { looks.set(looks.get() + 1); looks.get() < 3 };
+    assert_eq!(Of::file("a.fg", many(400_000, &|_| "b.fg".into()).into_bytes(), &mut none, still).err().unwrap(), "locked");
 }

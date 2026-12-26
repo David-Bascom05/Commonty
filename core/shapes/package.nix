@@ -27,9 +27,18 @@ let
         "benches"
         "stdparts/third_party"
         "stdparts/resolutions"
+        "data/tooling"
+        "data/presses"
+        "data/benchmarks"
       ]
-    ) (lib.splitString " " (said "HAS"));
-    hash = "sha256-RPcIjn/6Y8KprgRL5dkS0SYPICJIKBke7eH7NZRQ0GQ=";
+    ) (lib.splitString " " (said "HAS"))
+    ++ [ "!/kernel/forge-vendor/data/" ];
+    hash = "sha256-7Dk1wHhVe1MbWh3vOh0Wp886Im4c6pjMNQp3XNYr1uE=";
+  };
+  forgecad = applyPatches {
+    name = "forgecad";
+    src = fetched;
+    patches = [ ./forgecad.patch ];
   };
 in
 rustPlatform.buildRustPackage {

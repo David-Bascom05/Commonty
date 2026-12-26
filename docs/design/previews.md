@@ -116,10 +116,11 @@ A `.fg` file is a program that makes a part, and may read others: a part it
 places, a STEP file, a font. What it names is read by Git, not by the program:
 its strings are looked through for names, theirs in turn, and each is a plain
 file of the same repository at the same commit, 300 of them at most and 64 MiB
-together. They go over with the document, and ForgeCAD finds them in a tree in
-memory: `forgecad.patch` makes that its only file system, and is all that is
-changed of it. What it then builds is written as STEP, in the same program, and
-read as any other STEP file. A document that doesn't build says why in
+together. So are the files in `materials/` and `vendors/` beside it, a
+project's own, which no document names. They go over with the document, and
+ForgeCAD finds them in a tree in memory, its only file system. What it then
+builds is written as STEP, in the same program, and read as any other STEP
+file. A document that doesn't build says why in
 ForgeCAD's words, with its line. A drawing, a schematic or a board has no
 solid, and is shown as its code alone; the code of the others is there while
 the solid is made.
@@ -131,7 +132,12 @@ the text under it.
 makes the app for Linux calls it (.github/tests/test_shapes.py), and it fails on a
 machine that can't shut the program in.
 ForgeCAD's crates, 37 of them, come from one commit of its public repository
-(`fetch.sh`, checked by git against the commit's hash; for Nix a fixed output).
+(`fetch.sh`, checked by git against the commit's hash; for Nix a fixed output),
+with `forgecad.patch` put on them, which does three things. Its reader took a
+STEP file's units from the first shape it met, and where that was a curve on a
+surface, which has none, it lost the places of all parts. Its files are those
+in memory. And its tables of press tooling and of shops' own limits stay out,
+as nothing says they may be passed on: a document that needs one says so.
 They are not in the workspace, so only who builds that program needs them. Were
 the repository no longer public, the build says so.
 
@@ -172,6 +178,7 @@ and `tests/window/previews.mjs` (a real browser).
 | a .fg file that names files it should not see | Git reads what it names, never the program: a plain file, by a path inside the repository, at the same commit; a link is none | roots, links and too many steps up are none (core/shapes/tests/contract.rs, core/git/view/tests/view.rs, app/git/src/e2e_git.rs); a path that leads out is refused by the program too (contained.rs) |
 | .fg files that name each other without end, or very many | each read once; 300 files, 3 000 names, 64 MiB | files that name the next for ever are refused (core/shapes/tests/contract.rs) |
 | why a .fg isn't built, in words made of the file's own | 400 characters without control characters, set as text only | cut and cleaned (core/shapes/tests/contract.rs) |
+| parts of an assembly drawn where they don't stand | one whose place can't be read is left out, and counted beside the size | a file of lost places, of one and of all (core/shapes/program/tests/contained.rs) |
 | what that program writes, once taken over | read as a hostile file is, every number checked | what it can't be is refused; spoiled bytes are drawn or refused (tests/web/shapes.test.mjs) |
 | its source changed under us | fetched by its commit, which git and Nix check | the build stops |
 | a change of a 3D model too small to be drawn, or of its names or colours alone | "The same file" is said only of equal bytes. Else how fine the comparison was, and that only of closed surfaces that agree at every place and corner compared; a surface with openings has "No difference in shape found". Parts of another colour are marked, a changed name is said | a move below the limit, a pit too small to be drawn, an open surface, one face of another colour, a renamed part (tests/web/preview.test.mjs, tests/web/shapes.test.mjs, tests/window/previews.mjs) |

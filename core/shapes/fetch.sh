@@ -13,7 +13,7 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 to=$here/forgecad
 # no settings of the computer's own, nor its git's hooks
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_TERMINAL_PROMPT=0 GIT_DIR=$to/.git GIT_WORK_TREE=$to
-wanted=$(echo /Cargo.toml; echo /LICENSE; for c in $HAS; do echo "/$c/"; for not in tests examples benches stdparts/third_party stdparts/resolutions; do echo "!/$c/$not/"; done; done)
+wanted=$(echo /Cargo.toml; echo /LICENSE; for c in $HAS; do echo "/$c/"; for not in tests examples benches stdparts/third_party stdparts/resolutions data/tooling data/presses data/benchmarks; do echo "!/$c/$not/"; done; done; echo "!/kernel/forge-vendor/data/")
 if [ "$(git rev-parse -q --verify HEAD 2>/dev/null)" = "$AT" ] && [ "$(cat "$to/.git/info/sparse-checkout")" = "$wanted" ] && [ "$(git diff HEAD --name-only)" = "$(sed -n 's|^+++ b/||p' "$here/forgecad.patch")" ] && git apply -R --check "$here/forgecad.patch" 2>/dev/null; then exit 0; fi
 mkdir -p "$to"
 cd "$to"
