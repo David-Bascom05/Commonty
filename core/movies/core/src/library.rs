@@ -103,6 +103,12 @@ pub struct Shown<'a> { pub title: &'a Title, pub video: Option<&'a Video> }
 impl Library {
     /// Titles not in Trash.
     pub fn titles(&self) -> impl Iterator<Item = &Title> { self.titles.values().filter(|t| t.trashed.is_none()) }
+    /// What was removed, the last first.
+    pub fn trashed(&self) -> Vec<&Title> {
+        let mut v: Vec<&Title> = self.titles.values().filter(|t| t.trashed.is_some()).collect();
+        v.sort_by(|a, b| b.trashed.cmp(&a.trashed).then_with(|| a.name.cmp(&b.name)));
+        v
+    }
     pub fn films(&self) -> Vec<&Title> { self.sorted(Kind::Film) }
     pub fn shows(&self) -> Vec<&Title> { self.sorted(Kind::Show) }
     fn sorted(&self, k: Kind) -> Vec<&Title> {

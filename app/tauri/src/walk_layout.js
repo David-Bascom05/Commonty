@@ -2,6 +2,11 @@
 // nothing on the screen sits on anything else, no text is cut off without
 // an ellipsis and a title, and nothing runs past the edge of the box it is
 // in or the window. window.__layoutCheck() returns one line per fault.
+//
+// One range measures every text: each is told of every change of the page for
+// as long as it is there, and one for each text, there until the page's memory
+// was next cleaned, made a step's 8 ms 50 to 90, whichever step that was
+const range = document.createRange();
 window.__layoutCheck = (scope = document.body) => {
   // the stricter look at popups is Projects' alone for now: other apps' have
   // not been put to it yet
@@ -104,7 +109,6 @@ window.__layoutCheck = (scope = document.body) => {
   for (let n = walker.nextNode(); n; n = walker.nextNode()) {
     const e = n.parentElement;
     if (!e || !n.data.trim() || e.closest(skip) || !shown(e)) continue;
-    const range = document.createRange();
     range.selectNodeContents(n);
     for (const r of range.getClientRects()) add(n, e, box(r), e);
   }
@@ -133,7 +137,6 @@ window.__layoutCheck = (scope = document.body) => {
     const e = it.e, s = css(e);
     if (s.display === "inline") continue;
     const r = e.getBoundingClientRect();
-    const range = document.createRange();
     range.selectNodeContents(it.node);
     let t = range.getBoundingClientRect();
     const past = (t) => t.right > r.right + 1.5 || t.left < r.left - 1.5 || t.bottom > r.bottom + 2 || t.top < r.top - 2;
@@ -155,7 +158,9 @@ window.__layoutCheck = (scope = document.body) => {
     }
     const wide = t.right > r.right + 1.5 || t.left < r.left - 1.5;
     const tall = t.bottom > r.bottom + 2 || t.top < r.top - 2;
-    if (wide && s.textOverflow === "ellipsis" && clips(s.overflowX)) {
+    // cut after so many lines, which draws an ellipsis too
+    const lines = tall && !wide && s.webkitLineClamp !== "none" && s.display.includes("box") && clips(s.overflowY);
+    if (lines || (wide && s.textOverflow === "ellipsis" && clips(s.overflowX))) {
       if (!e.closest("[title]")) out.add(`cut short without a title: ${say(it.node)}`);
     } else if ((wide && !scrolls(s.overflowX)) || (tall && !scrolls(s.overflowY) && clips(s.overflowY))) {
       const at = (b) => [b.left, b.top, b.right, b.bottom].map(Math.round).join(",");
@@ -206,6 +211,21 @@ window.__layoutCheck = (scope = document.body) => {
       const room = e.clientWidth - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight);
       if (pen.measureText(e.selectedOptions[0].text).width > room + 1 && !e.title) out.add(`a choice cut short: ${say(e)}`);
     }
+  }
+
+  // the photo editor's controls keep their height: none is lower than it is
+  // where nothing may shrink (a column that scrolls presses its parts flat)
+  const editor = document.querySelector(".ph-edit");
+  if (editor && shown(editor)) {
+    const parts = [...editor.querySelectorAll("*")].filter((e) => (e.matches("button, input, [role=slider], [role=tablist]") || e.localName.startsWith("c-")) && shown(e));
+    const high = () => parts.map((e) => e.getBoundingClientRect().height);
+    const are = high();
+    const sheet = new CSSStyleSheet();
+    sheet.replaceSync(".ph-edit * { flex-shrink: 0 !important; }");
+    document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+    const own = high();
+    document.adoptedStyleSheets = document.adoptedStyleSheets.filter((s) => s !== sheet);
+    parts.forEach((e, i) => { if (are[i] < own[i] - 1) out.add(`pressed flat: ${say(e)} is ${Math.round(are[i])} high, its own height is ${Math.round(own[i])}`); });
   }
 
   // a menu or pop-up past the window's sides

@@ -88,12 +88,6 @@ jobs:
             sleep $((try * 20))
           done
           exit 1
-      - name: The workflows', the release's, the runner's and the storage list's own tests
-        env:
-          # two minutes: what the flake's own files decide
-          VM_PLAN_NEEDS_NIX: ${{ steps.steps.outputs.flake == 'true' && '1' || '' }}
-        run: |
-          for d in tests release runner storage; do python3 -B -m unittest discover -s ".github/$d" -p 'test_*.py'; done
       - name: The storage guarantees, and what tests each
         run: python3 .github/storage/coverage.py | tee -a "$GITHUB_STEP_SUMMARY"
       # the names of what passed in a run that is merged (passed.yml)
@@ -102,11 +96,22 @@ jobs:
           path: ${{ runner.temp }}/passed
           key: nix-passed-
           restore-keys: nix-passed-
-      # a complete run, which a release needs, builds all of them
-      - name: Checks
+      # a complete run, which a release needs, builds all of them. Beside them
+      # run the workflows', the release's, the runner's and the storage list's
+      # own tests: the step is red if either is
+      - name: Checks, and the scripts' own tests
         env:
           RECORD: ${{ inputs.base && format('{0}/passed/checks', runner.temp) }}
-        run: python3 -B .github/nixchecks.py build "$RECORD" "$RUNNER_TEMP/list/passed"
+          # two minutes: what the flake's own files decide
+          VM_PLAN_NEEDS_NIX: ${{ steps.steps.outputs.flake == 'true' && '1' || '' }}
+        run: |
+          (for d in tests release runner storage; do python3 -B -m unittest discover -s ".github/$d" -p 'test_*.py'; done) > "$RUNNER_TEMP/scripts.log" 2>&1 &
+          built=0 tested=0
+          python3 -B .github/nixchecks.py build "$RECORD" "$RUNNER_TEMP/list/passed" || built=$?
+          wait $! || tested=$?
+          cat "$RUNNER_TEMP/scripts.log"
+          echo "the checks ended with $built, the scripts' own tests with $tested"
+          [ "$built$tested" = 00 ]
       # main takes it once this run is green and merged
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:

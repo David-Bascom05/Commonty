@@ -97,7 +97,7 @@ fn a_public_repository_served_from_signed_tips_only() {
     std::fs::create_dir_all(p("site/kit")).unwrap();
     std::fs::write(p("site/site/git.html"), "<!doctype html><p>the page</p>").unwrap();
     std::fs::write(p("site/kit/a.js"), "export {}").unwrap();
-    let shared = Arc::new(Shared::new(&p("state"), "https://git.example.org").with_site(Some(p("site"))));
+    let shared = Arc::new(Shared::new(&p("state"), "https://git.example.org").with_site(Some(p("site"))).unwrap());
     let mut s = Scanner::new(&p("box"), shared.clone(), Box::new(NameFile::new(names.clone()))).unwrap();
     s.scan();
     assert!(shared.entry("ann", "demo").is_none(), "served under a name that is not the owner's");

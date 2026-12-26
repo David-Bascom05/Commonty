@@ -160,7 +160,7 @@ const tabs = (page) => el("div", { className: "pw-tabs", role: "tablist" }, ...[
 
 function navPane(page) {
   if (tab === "sends") return sendsNav(page);
-  if (tab === "emergency") return [tabs(page), el("div", { className: "pw-list" }), el("button", { type: "button", className: "pw-settings link", text: "Passwords settings", onclick: () => go("passwordsSettings") })];
+  if (tab === "emergency") return [tabs(page), el("div", { className: "pw-list" })];
   const items = everyItem().filter((r) => !r.deletedDate);
   const counts = Object.fromEntries(KINDS.map((k) => [k.key, items.filter(k.test).length]));
   const picker = el("div", { className: "pw-kinds", role: "tablist" }, ...KINDS.filter((k) => k.key === "all" || counts[k.key]).map((k) =>
@@ -178,8 +178,7 @@ function navPane(page) {
     if (!r.editable) row.append(el("c-badge", { text: "Conflict", tone: "amber" }));
     list.append(row);
   }
-  const settings = el("button", { type: "button", className: "pw-settings link", text: "Passwords settings", onclick: () => go("passwordsSettings") });
-  return [tabs(page), el("div", { className: "pw-head" }, picker, add), list, settings];
+  return [tabs(page), el("div", { className: "pw-head" }, picker, add), list];
 }
 
 // ---- attachments: a file kept with an item (own items; up to 50 MB) ----
@@ -193,14 +192,8 @@ const sizeWords = (n) => n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFix
 
 async function saveAttachment(r, att) {
   try {
-    const got = await ask({ do: "attachmentGet", id: r.id, attachment: att.id });
-    const bin = Uint8Array.from(atob(got.data), (c) => c.charCodeAt(0));
-    const url = URL.createObjectURL(new Blob([bin], { type: "application/octet-stream" }));
-    const a = el("a", { href: url, download: got.name });
-    document.body.append(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 10000);
+    const got = await ask({ do: "attachmentGet", id: r.id, attachment: att.id, name: att.fileName });
+    if (got.saved) toast(`Saved ${got.name}`);
   } catch (e) { fail(e); }
 }
 
@@ -440,7 +433,7 @@ function sendsNav(page) {
       tile(x),
       el("span", { className: "pw-rt" }, el("span", { className: "pw-rn", text: x.name }), el("span", { className: "pw-ru", text: x.type === 1 ? "File" : "Text" }))));
   }
-  return [tabs(page), el("div", { className: "pw-head" }, sends?.available ? add : null), list, el("button", { type: "button", className: "pw-settings link", text: "Passwords settings", onclick: () => go("passwordsSettings") })];
+  return [tabs(page), el("div", { className: "pw-head" }, sends?.available ? add : null), list];
 }
 
 function sendsView(page) {
@@ -534,6 +527,7 @@ function unlockOver(page, first = false) {
 }
 
 export const passwords = {
+  settings: "passwordsSettings",
   frame: "app",
   service: "Passwords",
   render() {

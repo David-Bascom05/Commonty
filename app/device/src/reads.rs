@@ -61,6 +61,8 @@ pub fn services_of(name: &str) -> Vec<&'static str> {
         Some("monty") => vec!["monty"],
         Some(_) if name.starts_with(".commonty/pages") => vec!["pages"],
         Some(_) if name.starts_with(".commonty/passwords/") => vec!["passwords"],
+        // every screen that draws them: the window's own list (shared/emoji)
+        Some(_) if name == commonty_app_core::emoji::FILE || name.starts_with(commonty_app_core::emoji::PICTURES) => vec!["emoji"],
         Some(_) => vec!["home", "settings"],
         // a person's own, whatever its folder is called
         None => vec!["files", "home"],
@@ -205,6 +207,7 @@ mod tests {
             (".commonty/pages/d/u/k/1", &["pages"][..]),
             (".commonty/pages-prefs", &["pages"]),
             (".commonty/passwords/items/a.json", &["passwords"]),
+            (commonty_app_core::emoji::FILE, &["emoji"]),
             (commonty_app_core::apps::FILE, &["home", "settings"]),
             (commonty_app_core::apps::ORDER_FILE, &["home", "settings"]),
             ("mail/in/1", &["mail"]),

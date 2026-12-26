@@ -36,6 +36,11 @@ def repo(owner, name, desc, lang, ago, public=True, branches=3, commits=12):
             "conflicts": [], "language": lang, "commits": commits}
 
 
+def thread(n, kind, title, author, ago, **more):
+    return {"number": n, "kind": kind, "title": title, "author": author, "state": "open", "created": NOW - ago, "labels": [],
+            "comments": 0, "draft": False, "locked": False, "verified": True, **more}
+
+
 C1 = "f4e1770" + "a" * 33
 C2 = "6a07d66" + "b" * 33
 C3 = "c8fd75c" + "c" * 33
@@ -45,7 +50,13 @@ REPOS = [
     repo("ann", "recipes", "Family recipes, one Markdown file each.", "Markdown", DAY),
     repo("sam", "home-assistant", "Automations for the house.", "YAML", 3 * DAY),
 ]
+TAKES = "members"
+ISSUE = thread(1, "issue", "It says <b>nothing</b>", "ann", DAY, labels=["bug"], comments=1)
+PULL = thread(2, "pull", "Say something", "ann", HOUR, head="louder", base="main", headRepo="ann/commonty")
 README = """# Commonty
+
+![The box](docs/box.svg)
+![Elsewhere](https://elsewhere.example/x.png)
 
 NixOS for the boxes that run a household's services.
 
@@ -86,6 +97,8 @@ def api(path, q):
         return {"total": 1, "page": 1, "hits": [{"owner": "david", "repo": "commonty", "path": "src/main.rs", "ref": "main", "score": 1,
                                                  "lines": [{"number": 4, "text": "fn main() {", "ranges": [[3, 7]]}]}]}
     parts = path.split("/")
+    if path == "home":
+        return {"total": len(REPOS), "recent": REPOS[:3], "topics": [{"name": "nixos", "repos": 1}], "members": [{"name": "david", "repos": 2}, {"name": "ann", "repos": 1}]}
     if parts[0] == "users" and len(parts) == 3:
         return [r for r in REPOS if r["owner"] == parts[1]]
     if parts[0] != "repos" or len(parts) < 3:
@@ -96,7 +109,32 @@ def api(path, q):
     rest = "/".join(parts[3:])
     at = q.get("path", "")
     if rest == "":
-        return r
+        return dict(r, takes=TAKES, openIssues=1, openPulls=1)
+    if rest == "issues":
+        items = [t for t in (ISSUE, PULL) if t["kind"] == q.get("kind")] if q.get("state") == "open" else []
+        return {"open": 1, "closed": 0, "items": items, "page": 1, "pages": 1, "takes": TAKES}
+    if rest == "issues/1":
+        return dict(ISSUE, takes=TAKES, body="Nothing at all.", edited=False, checks=[], reviews=[], revisions=[], comments=[
+            {"id": "c1", "author": "sam", "time": NOW - HOUR, "text": "Here too <img src=x onerror=alert(1)>", "edited": False, "hidden": 0}])
+    if rest == "issues/2":
+        return dict(PULL, takes=TAKES, body="", edited=False, comments=[], checks=[{"name": "test", "workflow": "ci.yml", "conclusion": "success"}],
+                    revisions=[{"n": 1, "by": "ann", "head": C2, "time": NOW - HOUR}],
+                    reviews=[{"author": "david", "verdict": "approve", "text": "Good", "rev": 1, "time": NOW, "current": True, "dismissed": False}])
+    if rest == "issues/2/diff":
+        one = {"path": "src/main.rs", "oldPath": None, "status": "modified", "additions": 1, "deletions": 0, "binary": False, "truncated": False,
+               "hunks": [{"header": "@@ -1,1 +1,2 @@", "lines": [{"kind": "context", "old": 1, "new": 1, "text": "fn main() {"},
+                                                                {"kind": "add", "old": None, "new": 2, "text": "say(\"<i>hello</i>\");"}]}]}
+        return {"gone": False, "from": C3, "head": C2, "commits": [LOG[1]], "files": [one], "truncated": False}
+    if rest == "blame":
+        lines = MAIN_RS.splitlines()
+        return {"commit": C1, "path": at, "lines": lines, "runs": [{"id": C2, "start": 1, "count": len(lines), "author": "david", "time": NOW - DAY, "summary": "Start <here>"}]}
+    if rest == "contributors":
+        return {"total": 1, "contributors": [{"name": "david", "commits": 3, "last": NOW - HOUR}]}
+    if rest == "tags":
+        return [{"name": "v1.0", "commit": LOG[2]}]
+    if rest == "releases":
+        return {"releases": [{"tag": "v1.0", "name": "First", "notes": "", "created": NOW - DAY, "prerelease": False,
+                              "assets": [{"name": "box.img", "size": 9, "url": "/asset/box.img"}]}]}
     if rest == "branches":
         return [{"name": "main", "commit": LOG[0], "conflictOf": None}, {"name": "email", "commit": LOG[2], "conflictOf": None}]
     if rest == "tree":
@@ -148,6 +186,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         url = urllib.parse.urlsplit(self.path)
+        if url.path.endswith("/image"):
+            self.send(200, b'<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"><script>document.title = "pwned"</script></svg>', "image/svg+xml")
+            return
         if url.path.startswith("/api/v1/"):
             q = {k: v[0] for k, v in urllib.parse.parse_qs(url.query).items()}
             found = api(urllib.parse.unquote(url.path[len("/api/v1/"):]), q)
@@ -155,6 +196,9 @@ class Handler(BaseHTTPRequestHandler):
                 self.send(404, b'{"error": "not found"}', "application/json")
             else:
                 self.send(200, json.dumps(found).encode(), "application/json")
+            return
+        if url.path == "/asset/box.img":
+            self.send(200, b"the image", "application/octet-stream")
             return
         if url.path.startswith("/_/"):
             rel = posixpath.normpath(urllib.parse.unquote(url.path[3:]))
@@ -165,6 +209,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send(200, open(full, "rb").read(), TYPES.get(os.path.splitext(full)[1], "application/octet-stream"))
             return
         page = open(os.path.join(SITE, "site", "git.html"), "rb").read()
+        if url.query == "walk":
+            page = page.replace(b"</body>", b'<script type="module" src="/_/walk.js"></script></body>')
         self.send(200, page, "text/html; charset=utf-8", [("Content-Security-Policy", CSP), ("Referrer-Policy", "no-referrer")])
 
     def log_message(self, *args):

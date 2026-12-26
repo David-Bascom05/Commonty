@@ -1,0 +1,144 @@
+// The Photos editor (app/web/screens/photos/editor.js) on a stand-in for the
+// page: what Close asks, and what a step back takes back
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test, { mock } from "node:test";
+import * as frame from "../../app/web/screens/photos/frame.js";
+import * as steps from "../../app/web/screens/photos/steps.js";
+
+class Node {
+  constructor(tag, props = {}, children = []) {
+    this.tag = tag; this.on = {}; this.children = children.filter(Boolean); this.style = { setProperty() {} }; this.dataset = {};
+    const has = new Set();
+    this.classList = { add: (c) => has.add(c), remove: (c) => has.delete(c), contains: (c) => has.has(c), toggle: (c, on = !has.has(c)) => (on ? has.add(c) : has.delete(c)) };
+    Object.assign(this, props);
+  }
+  get childNodes() { return this.children; }
+  get firstChild() { return this.children[0]; }
+  addEventListener(type, f) { (this.on[type] ??= []).push(f); }
+  removeEventListener(type, f) { this.on[type] = (this.on[type] ?? []).filter((x) => x !== f); }
+  fire(type, e = {}) { for (const f of [...(this.on[type] ?? [])]) f({ type, target: this, preventDefault() {}, ...e }); }
+  replaceChildren(...c) { this.children = c.filter(Boolean); }
+  append(...c) { this.children.push(...c); }
+  remove() {}
+  closest() { return null; }
+  setPointerCapture() {}
+  getBoundingClientRect() { return { left: 0, top: 0, right: 900, bottom: 600, width: 900, height: 600 }; }
+  getContext() { return { setTransform() {}, clearRect() {} }; }
+  // everything under it, deepest last
+  all() { return [this, ...this.children.flatMap((c) => c.all?.() ?? [])]; }
+}
+const el = (tag, props, ...children) => new Node(tag, props, children);
+globalThis.window = globalThis;
+globalThis.devicePixelRatio = 1;
+globalThis.ResizeObserver = class { observe() {} disconnect() {} };
+globalThis.document = new Node("document");
+globalThis.structuredClone ??= (v) => JSON.parse(JSON.stringify(v));
+
+const said = [], went = [], failed = [];
+let question = null, refuse = false;
+globalThis.page = {
+  ...frame, ...steps, el,
+  invoke: async (name, { action, ...rest }) => {
+    said.push(action ?? { [name]: rest });
+    if (action?.do === "details") return { width: 400, height: 300, edits: null };
+    if (action?.do === "edit" && refuse) throw new Error("no");
+    return {};
+  },
+  // as app.js: a screen with something not saved is asked first
+  go: (name, params) => { if (page.photoEdit.asks?.(() => page.go(name, params))) return; went.push(name); },
+  fail(e) { failed.push(e); }, toast() {}, ready: async () => {}, screenUrl: (id) => id, decoded: async () => Object.assign(el("img"), { naturalWidth: 400, naturalHeight: 300 }),
+  deepUrl() {}, forgetMonths() {}, nowIn() {}, leftHidden() {}, tell() {}, hold() {},
+  iconButton: (label, icon, onclick) => el("button", { label, onclick }),
+  popup: ({ title, foot, onclose }) => (question = { title, foot, close: () => { question = null; onclose(); } }),
+  look: () => ({ view: { s: 1, x: 0, y: 0 }, pic: { w: 400, h: 300 }, original: { w: 400, h: 300 }, box: () => ({ w: 900, h: 600 }), resize() {}, show() {}, fit() {}, by() {} }),
+  fitted: () => ({ w: 400, h: 300 }), deep() {},
+  markup: () => ({ tools: el("div"), idle: () => true, key: () => false, let() {}, leave() {}, draw() {} }),
+};
+const code = readFileSync(new URL("../../app/web/screens/photos/editor.js", import.meta.url), "utf8")
+  .replace(/^import \{(.*)\} from .*$/gm, "const {$1} = globalThis.page;");
+assert.ok(!/^import /m.test(code));
+const { photoEdit } = await import(`data:text/javascript,${encodeURIComponent(code)}`);
+page.photoEdit = photoEdit;
+const settled = async () => { for (let i = 0; i < 50; i++) await Promise.resolve(); };
+async function opened() {
+  said.length = went.length = failed.length = 0;
+  question = null; refuse = false;
+  const screen = photoEdit.render({ id: "a", view: "timeline", month: "2026-12" });
+  await settled();
+  assert.deepEqual(failed, []);
+  const press = async (label) => { screen.all().find((n) => n.label === label).onclick(); await settled(); };
+  const answer = async (label) => { question.foot.find((n) => n.label === label).onclick(); await settled(); };
+  const dial = () => screen.all().find((n) => n.className === "ph-dial");
+  const key = (k, more = {}) => document.fire("keydown", { key: k, ...more, target: screen });
+  return { press, answer, dial, key, edits: () => said.filter((a) => a.do === "edit") };
+}
+
+test("Close asks before unsaved work goes: Save, Discard or Keep editing", async () => {
+  let e = await opened();
+  await e.press("Close");
+  assert.deepEqual([question, went], [null, ["photo"]], "nothing done, nothing asked");
+  photoEdit.leave();
+
+  e = await opened();
+  await e.press("Turn right");
+  await e.press("Close");
+  assert.deepEqual([question?.title, went], ["Save this photo's edits?", []], "closed without a word");
+  await e.answer("Keep editing");
+  assert.deepEqual([question, went, e.edits()], [null, [], []]);
+  // a save that fails keeps the editor and what was done
+  refuse = true;
+  await e.press("Close");
+  await e.answer("Save");
+  assert.deepEqual([went, e.edits().length], [[], 1]);
+  refuse = false;
+  await e.press("Close");
+  await e.answer("Save");
+  assert.deepEqual([went, e.edits()[1].recipe.turns], [["photo"], 1]);
+  photoEdit.leave();
+
+  e = await opened();
+  await e.press("Turn left");
+  await e.press("Close");
+  await e.answer("Discard");
+  assert.deepEqual([went, e.edits()], [["photo"], []]);
+  photoEdit.leave();
+  assert.equal(photoEdit.holds(), false);
+});
+
+test("Ctrl+Z right after a key on the dial takes that turn back, and it can be done again", async () => {
+  mock.timers.enable({ apis: ["setTimeout"] });
+  const e = await opened();
+  const at = () => Number(e.dial().ariaValueNow);
+  e.dial().fire("keydown", { key: "PageUp" });
+  assert.equal(at(), 5);
+  e.key("z", { ctrlKey: true });
+  assert.equal(at(), 0, "the turn stayed");
+  mock.timers.tick(1000);
+  assert.equal(at(), 0);
+  e.key("z", { ctrlKey: true, shiftKey: true });
+  assert.equal(at(), 5, "and is not lost");
+  photoEdit.leave();
+  mock.timers.reset();
+});
+
+test("Escape and a phone's back arrow leave as Close does: at once, or with its question", async () => {
+  assert.equal(photoEdit.sub, true, "the arrow is in a phone's header");
+  for (const out of [(e) => e.key("Escape"), () => assert.equal(photoEdit.back(), true)]) {
+    let e = await opened();
+    out(e);
+    await settled();
+    assert.deepEqual([question, went], [null, ["photo"]]);
+    photoEdit.leave();
+    e = await opened();
+    await e.press("Turn right");
+    out(e);
+    await settled();
+    assert.deepEqual([question?.title, went, e.edits()], ["Save this photo's edits?", [], []]);
+    // the question's own Escape is Keep editing, and asks nothing again
+    e.key("Escape", { defaultPrevented: true });
+    await e.answer("Discard");
+    assert.deepEqual([went, e.edits()], [["photo"], []]);
+    photoEdit.leave();
+  }
+});

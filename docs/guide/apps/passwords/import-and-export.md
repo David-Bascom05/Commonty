@@ -21,5 +21,6 @@ Then delete the old file: it holds your passwords.
 
 1. On the same page, type a password to protect the file (8 characters or more), if you want.
 2. Click **Export as JSON**, or **Export with attachments (zip)**.
+3. Choose where to save it.
 
 Without a password, and always in the zip, the file holds your passwords in the clear. Keep it safe and delete it after.

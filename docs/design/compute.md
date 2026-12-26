@@ -670,7 +670,8 @@ Built:
   whole; a refresh of the records closes every connection the new ones do
   not allow), the OS interface (`tun`), a VM's link with its attach socket
   (`vm`), and the app's own stack with port forwarding (`userspace`,
-  smoltcp). Placements are the controller's signed word
+  smoltcp, with the congestion control Linux has: a window sent whole is
+  dropped at the peer's queue of 64 packets). Placements are the controller's signed word
   (`book::Placement`, `commonty network placement v1`, at most two days).
   Proved in Lean (`proofs/model/Network/Admission.lean`): nothing from a
   key that carries no node; the source is always the sender's own node; a
@@ -817,11 +818,28 @@ Built:
   and a menu with Reset system, keep my files (a rebuild keeping /home)
   and Delete to Trash; a Connect panel with the command, Open terminal
   (the person's own terminal running the command: `$TERMINAL`, the
-  system's default, then the usual ones; Terminal on a Mac), Open in
-  VS Code (shown disabled: not built yet) and its `.internal` name; Now, its CPU, memory, system and home disk every four
-  seconds; and Activity. Each call to the controller is signed by the
+  system's default, then the usual ones; Terminal on a Mac; the app's own
+  where there is none, or where Computers settings says so) and its
+  `.internal` name; Now, its CPU, memory, system and home disk every four
+  seconds; and Activity. The last numbers are drawn at once with their age
+  (kept on the device, sealed to its key, written at most once a minute),
+  then each box's as it answers, waiting for neither the controller nor
+  another box. A share under 1 % is said as such, never 0, and a number
+  the box did not give is said to be unknown. Each call to the controller is signed by the
   device. The SSH key a computer lets in is the creating device's own,
   made in the app and kept sealed to the device key.
+- Computers settings and a computer's own (`screens/computers/settings.js`),
+  in Settings' layout: sections on the left, the picked one's rows on the
+  right over the window's width. New computers: the size, system and place
+  the form starts with, kept as the device setting `newComputer`. Access:
+  where a terminal opens, this device's SSH key, and when each computer was
+  last opened from here (the controller does not say whose key one lets
+  in). Allowance: what is free on other people's boxes, from the
+  controller's `games` answer, and each thing that takes of it: computers,
+  running game servers less their chip-ins, and chip-ins given. A computer's: name, system, state,
+  box, whose hardware, its size with what is in use, its addresses, reset,
+  and Delete or, from Trash, Restore and Purge. The controller takes no
+  change of a computer's name, size or keys, so the page shows them only.
 - The room for a new computer (`compute::Computers::room`, in the
   `computers` list's `room`): for Any box and for My hardware only, the
   most cores and memory free on one box by the same rules as placement

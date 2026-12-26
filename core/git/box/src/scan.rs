@@ -52,6 +52,10 @@ pub struct Entry {
     // reader (a device forking) checks what it fetched against them
     pub tips: Arc<Vec<Vec<u8>>>,
     pub talk: crate::talk::Talk,
+    // the usernames of the people in it, and the CI checks of each pull
+    // request's newest commit, both as this box checked them
+    pub people: Arc<BTreeMap<Key, String>>,
+    pub checks: Arc<BTreeMap<String, serde_json::Value>>,
     pub kept: Space,
 }
 
@@ -97,6 +101,7 @@ pub struct Shared {
     pub public_url: String,
     // the site's page and its files (packages.git-site), if served here
     pub site: Option<PathBuf>,
+    pub files: crate::pages::Files,
 }
 
 impl Shared {
@@ -108,12 +113,16 @@ impl Shared {
             state: state.to_path_buf(),
             public_url: public_url.trim_end_matches('/').to_string(),
             site: None,
+            files: Default::default(),
         }
     }
 
-    pub fn with_site(mut self, site: Option<PathBuf>) -> Shared {
+    pub fn with_site(mut self, site: Option<PathBuf>) -> Result<Shared, String> {
+        if let Some(s) = &site {
+            self.files = crate::pages::Files::of(s).map_err(|e| format!("the site's files in {}: {e}", s.display()))?;
+        }
         self.site = site;
-        self
+        Ok(self)
     }
 
     pub fn entry(&self, owner: &str, repo: &str) -> Option<Entry> {
@@ -466,7 +475,7 @@ impl Scanner {
         let talk = match meta.rid {
             Some(rid) => {
                 let others = self.found.get(&(*owner, repo.to_string())).cloned().unwrap_or_default();
-                crate::talk::intake(owner, repo, &rid, space, &others, &self.spaces, kept)
+                crate::talk::intake(owner, repo, &rid, space, &others, &self.spaces, kept, self.names.names_key().as_ref())
             }
             None => crate::talk::Talk::default(),
         };
@@ -610,6 +619,14 @@ impl Scanner {
             // in the names log, and a public repository of theirs served here
             fork_of: meta.fork_of.as_ref().filter(|f| self.fork_holds(f)).map(|f| format!("{}/{}", f.username, f.repo)),
         };
+        let people: BTreeMap<Key, String> = crate::talk::people(&talk.shown).into_iter().filter_map(|k| Some((k, self.names.name_of(&k)?))).collect();
+        let heads: BTreeSet<String> = talk.shown.threads.iter().filter_map(|t| t.revisions.last()).map(|r| hex(&r.head)).collect();
+        let checks: BTreeMap<String, serde_json::Value> = if heads.is_empty() {
+            BTreeMap::new()
+        } else {
+            let held = commonty_git::checks::Held::from_area(&mut live, signers, format!("{}/{repo}", meta.username));
+            heads.into_iter().map(|h| (h.clone(), commonty_git::collabapp::checks_json(&held.checks, &h))).collect()
+        };
         let key = (meta.username.clone(), commonty_git_core::name::repo_key(repo));
         // the search index, again when the default branch or the card moved;
         // it adds the card's language and commit count
@@ -652,6 +669,8 @@ impl Scanner {
                 meta: Arc::new(meta.encode()),
                 tips: Arc::new(want.keys().filter_map(|r| l.head(r)).map(|(_, t)| t.encode()).collect()),
                 talk,
+                people: Arc::new(people),
+                checks: Arc::new(checks),
                 kept: Space(kept.clone()),
             },
         );

@@ -74,7 +74,8 @@ only opaque, padded objects.
 - Phone-friendly copies (`movies/c/<id>`), when made (Playing).
 - Subtitles (`movies/s/<id>/<n>`): sidecar files that came with a video,
   and ones found later (Subtitles).
-- Trash: removing a title or a file moves it to Movies' Trash, kept for the
+- Trash: removing a title says so with Undo, and Settings, Movies lists what
+  was removed from the library shown, each with Restore. Removing a title or a file moves it to Movies' Trash, kept for the
   same time as Photos' (30 days by default), then gone. The bytes are freed
   by the same freeing pass as Photos (marks, a week's grace, references
   counted again just before).
@@ -350,6 +351,19 @@ The Import screen (M4):
 - A file already in the library (the same bytes) is added as a second
   entry for its title without storing it again.
 
+## Player
+
+- The picture fills the window. Over it, by the bar: play, ten seconds back
+  and on, the sound, the time; subtitles, speed, a TV when one answers, picture
+  in picture where the window can, the whole screen. Each is an icon with its
+  name for a pointer that rests on it. All fade after 3 s of a still pointer.
+- Paused, the picture steps back behind the film's name, its year, length and
+  quality, and what it is about.
+- While it plays the overlay stays small and is drawn once: each large
+  see-through layer over the picture made a jump 50 to 100 ms slower where no
+  graphics chip draws (2026-12-26).
+- A finger: a tap shows or hides the controls, two on a side jump ten seconds.
+
 ## Jumps
 
 Goals, from a key or a click to the new picture: 100 ms inside what is loaded,
@@ -431,10 +445,12 @@ M7:
   ones its maker compressed, zlib or header-stripped, as mkvmerge did until
   2013) are read by the device at import and shown by the page as WebVTT
   cues; ASS's styling is dropped, its text kept. A track in a compression
-  this cannot undo (bzip2, lzo, encryption) and the text tracks of an MP4
+  this cannot undo (bzip2, lzo, encryption), one that unpacks to more than
+  64 KB a line or 16 MB in all and the text tracks of an MP4
   (mov_text, not read) are kept as unreadable with the reason, and the
   Subtitles menu lists them as such: a film whose subtitles cannot be shown
-  says so, it never shows nothing.
+  says so, it never shows nothing, and one without any says "No captions in
+  this film".
 - Each subtitle is kept on this device too, at import and at the first read
   of one that came from another device, and read from there: a read never
   waits on a sync or a slow box. One that cannot be loaded is said in the

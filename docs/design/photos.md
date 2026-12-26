@@ -186,6 +186,38 @@ at the size it is shown. It is met by making loading and drawing fast:
   canvas that keeps its pixels, with a prefetch window that grows with scroll
   speed. A tile not decoded by the time it is on screen is a bug to fix,
   never something to mask.
+  - The scroll bar dragged through a large library is the one exception: one
+    of its pixels is a screen or more, and a screen of tiles, a read and a
+    decode each, takes some 50 ms, so most of a drag showed empty places.
+    While a frame moves more than a screen, only that screen is drawn, its
+    photos small (96 pixels) from one JPEG the device makes of its tiles
+    (`gs`, `commonty_photos_render::sheet`), and tiles scrolled past before
+    they were begun are dropped. The tiles' own pictures take their place
+    when no newer screen waits. Measured by the walk's PhotosBar steps (20,040
+    photos; the share of the screen's photos drawn over the drag's frames, 4
+    cores, llvmpipe, 3 walks each): slowly 31 to 35 % before and 48 to 61 %
+    since, fast 3 to 5 % and 14 to 28 %, one jump 41 to 52 % and 81 to 94 %.
+    PhotosBarFast and PhotosBarJump fail under 10 and 65 %; the slow drag's
+    share follows the machine's load too closely to have a limit.
+  - Under them all, every photo in 16 colours (`commonty_photos_render::glance`,
+    photos_glance.rs): 48 bytes a photo, a whole view of them in the page, so a
+    place shows its photo's colours in the frame it comes on screen, before
+    its month is read. The device makes them once from each pack of tiles,
+    behind the window and never while it asks for a picture. A computer reads
+    the packs it never held for this, one at a time; a phone makes them only
+    of what it looked at, so no data is spent on them, and a month never seen
+    there comes as before. Kept sealed on the device (the local record
+    `glances`), never in storage. The same drags: 98 to 100 % of the places
+    filled at every speed, the pictures as before. The PhotosBar steps fail
+    under 90 %.
+  - Threats of the glances, each with a test: a hidden photo's (none is made,
+    one made before is dropped here and from the disk as it is hidden, and
+    the view Hidden is refused); an address kept from before a lock (the
+    opening's token).
+  - Threats of the sheet, each with a test: a hidden photo's tile in one
+    while Hidden is locked (refused whole, by the check every picture has);
+    an address kept from before a lock (the opening's token); a list made
+    long to use up memory (at most 160 tiles).
   - Each canvas is kept in memory (`willReadFrequently`), not on the GPU:
     WebKitGTK paints nothing of a GPU canvas taken out of the page and put
     back, which is every tile after the viewer. Only a real GPU shows it.
@@ -250,15 +282,27 @@ at the size it is shown. It is met by making loading and drawing fast:
   video starts under 300 ms.
 - Viewer (`app/web/shared/photo/`, which knows no app and is handed what it
   shows): the photo fills the window. Arrows at its sides, and zoom buttons
-  with the percentage, come as the pointer moves and go once it rests 2
-  seconds; there is none at the first and last photo. The arrow keys and a
+  with the size ("Fit", or the percentage once zoomed). The arrows come as the
+  pointer moves and go once it rests 2 seconds; there is none at the first and
+  last photo. The zoom buttons stay for as long as the photo is zoomed or the
+  pointer is anywhere on it, over whatever is drawn of the photo. Escape
+  leaves the photo from every state, zoomed or not and whatever has the
+  focus; an open menu or question, and a video's full screen, take it first. The arrow keys and a
   swipe go on too. The details are under the photo: scrolling down, the
   info button or "i" brings them up.
-- Zoom: Ctrl and the wheel, or a pinch, around the pointer; + and -; a
+- Zoom: the wheel, or a pinch, around the pointer; + and -; a
   double click goes to 100 % (one of the photo's pixels to one of the
   screen's) at that point and back; 0 fits it again; at most 800 %. Zoomed,
-  a drag or the plain wheel moves the photo, never past its edges, and
-  nothing goes to another photo.
+  a drag or two fingers on a touchpad move the photo, never past its edges, and
+  nothing goes to another photo. At 100 % the photo lies on the screen's own
+  pixels, none of them mixed from two.
+- A pinch or the wheel zooms the photo wherever it is made over it,
+  its bar and buttons included, and never the app's window. WebKitGTK would
+  magnify the window itself for a touchpad's pinch: `app/tauri/src/pinch.rs`
+  gives it to the page instead, as the wheel with Ctrl. Over a photo that is
+  not zoomed, the wheel turned down goes to its details and turned up comes
+  back from them. One turn of the wheel does one thing: zooming out stops at
+  "Fit" and runs on into the details only after a rest of a quarter second.
 - A zoomed photo shows its original's own pixels. The device decodes the
   original (photos-render, `Deep`), turned upright, and cuts it and halves
   of it into pieces of 512 pixels; the window decodes only those in sight,
@@ -270,7 +314,12 @@ at the size it is shown. It is met by making loading and drawing fast:
   of one goes as Hidden closes and at a lock; a piece of any photo but the
   one zoomed into is refused; a piece outside the photo is an error; no
   piece is kept by the window's cache.
-- Details: date, place, camera, size, albums.
+- Details: when, the camera, its lens and exposure, the size in pixels and
+  bytes, the place and the file's name. The lens and the exposure are read
+  from the original as the details are looked at (`exif::shot`) and kept
+  nowhere. The town near a place comes from the world built into the app
+  (`map::near`), so no place is asked of a box; with none within 50 km the
+  place stands as its coordinates.
 - Favourites, albums and a map of photos with places.
 - A hidden folder: photos kept out of the timeline, opened with the PIN or
   fingerprint.
@@ -371,9 +420,23 @@ Everything is searched on the device; boxes only hold encrypted indexes.
 - Version one: rotate, crop and straighten, brightness, contrast, warmth and
   saturation, trimming videos, and markup: pen and highlighter drawing, text,
   arrows and shapes, kept as layers in the recipe.
-- The editor opens on what was saved, and every step can be undone until
-  Save. "Revert to original" is a step too: it undoes every edit where it
-  stands, and saving then takes the recipe off the photo, on every device.
+- The editor opens on what was saved. Rotate turns by quarters, flips, and
+  turns by a free angle of up to 45 degrees either way, on a dial with a
+  grid over the photo; the photo is drawn larger so no corner shows, and
+  marks stay on what they mark. One that then stands outside the photo keeps
+  its place until Save, so turning back brings it back as it was. It zooms as
+  the viewer does.
+- Every step can be undone and done again until Save. "Revert to original"
+  is a step too: it undoes every edit where it stands, and saving then takes
+  the recipe off the photo, on every device.
+- Leaving the editor with something not saved asks first, on Close,
+  Escape or a phone's back arrow, on another screen, and before a lock, a close or a quit the person asked for:
+  Save, Discard or Keep editing (app/web/leaving.js).
+- The eyedropper takes the colour of the original's own pixel under the
+  pointer as it is seen, the adjustments in it and marks not: the device
+  answers with squares of the photo's pixels at its full size
+  (photos-render, `Deep::pixels`), under the same rules as a zoomed photo's
+  pieces. A glass shows the pixels around it and the HEX.
 - Exporting gives the edited photo, or the original if asked.
 - Later: filters, retouching, editing a motion photo's movement.
 

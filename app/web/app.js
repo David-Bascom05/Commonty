@@ -36,6 +36,9 @@ import * as musicScreens from "./screens/music/music.js";
 import * as pagesScreens from "./screens/pages/pages.js";
 import * as filesStore from "./screens/files/store.js";
 import * as passwordsScreens from "./screens/passwords/passwords.js";
+import * as moviesSettingsScreens from "./screens/movies/settings.js";
+import * as musicSettingsScreens from "./screens/music/settings.js";
+import * as pagesSettingsScreens from "./screens/pages/settings.js";
 import { spaceList, currentSpace, loadSpaces, onSpaces, pickSpace } from "./space.js";
 import { screenOn, onApps, settingsChanged, catalog, appOn } from "./apps.js";
 import { install as installMontyW9 } from "./screens/monty-w9.js";
@@ -124,6 +127,10 @@ const screens = {
   ...pagesScreens.screens,
   ...passwordsScreens.screens,
   docs: docsScreens.docs,
+  // an app's own settings page (screens/appsettings.js): no tab of Commonty's Settings
+  ...moviesSettingsScreens.screens,
+  ...musicSettingsScreens.screens,
+  ...pagesSettingsScreens.screens,
 };
 
 let current = null;
@@ -147,6 +154,8 @@ export function go(name, params = {}) {
   if (screen.frame === "app" && !screenOn(screen.service)) {
     [name, params, screen] = ["home", {}, screens.home];
   }
+  // a screen with something not saved asks first; a lock waits for nothing
+  if (status?.unlocked && current?.screen.asks?.(() => go(name, params))) return;
   current?.screen.leave?.();
   current = { name, screen, params };
   document.body.className = `frame-${screen.frame}`;
@@ -157,7 +166,8 @@ export function go(name, params = {}) {
     const space = spaceBar(screen);
     header.update({ service: screen.service ?? "Commonty", search: screen.search !== false && !status?.guest,
       placeholder: screen.placeholder ?? "", monty: screen.monty ?? "",
-      name: status?.username ?? "", sub: Boolean(sub), query: params.query ?? "", spaces: space });
+      name: status?.username ?? "", sub: Boolean(sub), query: params.query ?? "", spaces: space,
+      appSettings: screen.settings ? `${screen.service} settings` : "" });
   } else if (header.monty) header.monty = "";
   renderBanner();
   renderOffline();
@@ -210,7 +220,7 @@ function settle() {
   // every app's page starts empty where no one is let in: Photos' picture
   // addresses show nothing now
   const forget = () => {
-    [photosScreens, moviesScreens, musicScreens, projectsScreens, passwordsScreens, games].forEach((p) => p.forgetSession());
+    [photosScreens, moviesScreens, musicScreens, projectsScreens, passwordsScreens, games, computerScreens].forEach((p) => p.forgetSession());
     // Pages hands over what it holds, and empties its own
     window.dispatchEvent(new CustomEvent("commonty-locked"));
     // what went wrong may name what is locked now. Once: what the lock and the
@@ -430,12 +440,12 @@ function renderBanner() {
   }
 }
 
-// locking, closing or quitting while something typed is not saved. An entry or a Send
-// in Passwords asks to save it first (Save, Discard, Keep editing); what Pages holds
-// no page took, or a change in Files not made yet, goes only on the person's yes (the
-// app asks the same way, leaving.rs)
+// locking, closing or quitting while something is not saved. An entry or a Send in
+// Passwords, then a photo's edits, ask to be saved first (Save, Discard, Keep editing);
+// what Pages holds no page took, or a change in Files not made yet, goes only on the
+// person's yes (the app asks the same way, leaving.rs)
 async function askLeaving(what, go) {
-  if (passwordsScreens.holds() && !(await passwordsScreens.settleEdits())) {
+  if ((passwordsScreens.holds() && !(await passwordsScreens.settleEdits())) || !(await screens.photoEdit.settle())) {
     // Keep editing: the question is over and nothing goes ahead
     invoke("leave", { holds: holdsAny() }).catch(fail);
     return;
@@ -474,7 +484,8 @@ window.addEventListener("commonty-leaving", ({ detail }) =>
   askLeaving(detail, detail === "lock" ? lockNow : () => invoke("leave", { holds: false, go: detail })));
 
 // a short word after an action, or what went wrong (tone "error": the error
-// itself, so that it can be copied whole; `undo`: what takes it back)
+// itself, so that it can be copied whole; `undo`: what takes it back, or
+// [label, does] for each thing that can be done now). Answers what closes it
 let toasts = null; // kit/toast.js, asked for with the first
 export async function toast(text, tone = "", undo = null) {
   // the lock screen is what says so
@@ -487,7 +498,7 @@ export async function toast(text, tone = "", undo = null) {
   const what = wrong ? keep(wrong) : text, mine = locks;
   toasts ??= await import("./kit/toast.js");
   // not on a lock that came meanwhile
-  if (mine === locks) toasts.toast(what, tone === "error" ? { tone } : { undo, ms: ["long", "signin"].includes(tone) ? 12000 : undo ? 7000 : 4000 });
+  if (mine === locks) return toasts.toast(what, tone === "error" ? { tone } : { ...(Array.isArray(undo) ? { actions: undo } : { undo }), ms: ["long", "signin"].includes(tone) ? 12000 : undo ? 7000 : 4000 });
 }
 let locks = 0;
 function clear() { locks++; toasts?.clear(); }
@@ -553,22 +564,25 @@ header.addEventListener("errors", () => popup({ title: "Recent errors", body: fa
 header.addEventListener("docs", () => {
   if (current?.name !== "docs") go("docs", { from: current && { name: current.name, params: current.params } });
 });
+// the one way into an app's own settings, the same in every app: the person menu
+header.addEventListener("appsettings", () => { if (current?.screen.settings) go(current.screen.settings); });
 header.addEventListener("space", async (e) => {
   await pickSpace(e.detail);
   go("home");
 });
 header.addEventListener("lock", lock);
 
-// what the person does keeps the app unlocked, at most once a minute
+// what the person does keeps the app unlocked: said at most every ten seconds,
+// whatever a page does with the event, and never for a script's own click
 let lastActivity = 0;
-for (const kind of ["pointerdown", "keydown", "wheel", "touchstart"]) {
-  window.addEventListener(kind, () => {
-    const now = Date.now();
-    if (status?.unlocked && now - lastActivity > 60000) {
-      lastActivity = now;
-      invoke("activity");
-    }
-  }, { passive: true });
+function used(e) {
+  const now = Date.now();
+  if (!e.isTrusted || !status?.unlocked || now - lastActivity < 10000) return;
+  lastActivity = now;
+  invoke("activity");
+}
+for (const kind of ["pointerdown", "keydown", "wheel", "touchstart", "click", "input", "drop"]) {
+  window.addEventListener(kind, used, { capture: true, passive: true });
 }
 
 // F11: the whole window fills the screen; the engine takes the window with it

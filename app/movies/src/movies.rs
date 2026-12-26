@@ -481,6 +481,15 @@ impl MoviesExt for Device {
                 self.with_movies(&space, true, |b, _| o.lib.write().unwrap_or_else(|e| e.into_inner()).trash(b, id, now))?;
                 Ok(json!({ "ok": true }))
             }
+            // what was removed from this library, by name and when
+            "trashed" => {
+                let m = o.lib.read().unwrap_or_else(|e| e.into_inner());
+                let titles: Vec<Value> = m.library().trashed().iter().map(|t| {
+                    let found = meta::shown(m.details(&t.id), now);
+                    json!({ "id": t.id, "kind": t.kind, "name": found.map_or(t.name.as_str(), |f| f.title.as_str()), "year": found.and_then(|f| f.year).or(t.year), "trashed": t.trashed })
+                }).collect();
+                Ok(json!({ "titles": titles }))
+            }
             "restore" => {
                 let id = id_of(action, "id")?;
                 self.with_movies(&space, true, |b, _| o.lib.write().unwrap_or_else(|e| e.into_inner()).restore(b, id))?;

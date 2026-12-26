@@ -3,6 +3,7 @@
 //! WebVTT for the player; ASS's styling dropped, its text kept. Image
 //! tracks (PGS, VobSub) are not text: they are burned in by a converter.
 //! Every input is untrusted: sizes are bounded and nothing here panics.
+use std::io::Read;
 use crate::probe::At;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -153,6 +154,8 @@ pub struct TextTrack {
     pub cues: Vec<Cue>,
     // how its blocks' text is stored
     enc: Enc,
+    // how much its compressed cues came to so far
+    unpacked: u64,
     /// Why its text cannot be read (compression this cannot undo), when it cannot
     pub unread: Option<String>,
 }
@@ -281,6 +284,16 @@ const TRACKS: u32 = 0x1654_AE6B;
 const INFO: u32 = 0x1549_A966;
 /// The most of a block's text read: a cue is a few lines.
 const MOST_BLOCK: u64 = 64 << 10;
+/// The most text a compressed track unpacks to: the longest films hold a few
+/// hundred kilobytes, and a small file can be made to unpack to gigabytes
+const MOST_UNPACKED: u64 = 16 << 20;
+
+// one cue inflated; an error says whether it was too large for a cue
+fn inflate(data: &[u8]) -> Result<Vec<u8>, bool> {
+    let mut out = Vec::new();
+    flate2::read::ZlibDecoder::new(data).take(MOST_BLOCK + 1).read_to_end(&mut out).map_err(|_| false)?;
+    if out.len() as u64 > MOST_BLOCK { Err(true) } else { Ok(out) }
+}
 
 /// Every text track of a Matroska file, its cues read from the clusters:
 /// each element's head and the text tracks' blocks, never the picture or
@@ -392,7 +405,7 @@ fn text_tracks(b: &[u8]) -> Vec<TextTrack> {
             }
             if is_text(&codec) && number > 0 {
                 let enc = encoding_of(e);
-                out.push(TextTrack { number, codec, language: if lang == "und" { String::new() } else { lang }, cues: Vec::new(), enc, unread: None });
+                out.push(TextTrack { number, codec, language: if lang == "und" { String::new() } else { lang }, cues: Vec::new(), enc, unpacked: 0, unread: None });
             }
         }
         i = ee;
@@ -415,7 +428,12 @@ fn block(f: &dyn At, at: u64, len: u64, dur: Option<u64>, cluster: u64, scale: u
     let Some(data) = f.read_at(at + skip, (len - skip) as usize) else { return };
     let data = match &t.enc {
         Enc::Plain => data,
-        Enc::Zlib => match miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(&data, MOST_BLOCK as usize) { Ok(d) => d, Err(_) => return },
+        Enc::Zlib => match inflate(&data) {
+            Ok(d) if t.unpacked + d.len() as u64 <= MOST_UNPACKED => { t.unpacked += d.len() as u64; d }
+            Err(false) => return,
+            // no film's words: nothing of it is kept or unpacked further
+            _ => { t.cues = Vec::new(); t.enc = Enc::Unreadable("more text than a film has".into()); return; }
+        },
         Enc::Strip(head) => [head.as_slice(), &data].concat(),
         // said by the track (`unread`), never shown as noise
         Enc::Unreadable(_) => return,

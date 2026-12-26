@@ -15,6 +15,7 @@ use smoltcp::wire::{HardwareAddress, IpAddress, IpCidr};
 use std::collections::VecDeque;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
+use std::task::Poll;
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -88,7 +89,17 @@ pub struct Stack {
 }
 
 impl Stack {
-    pub fn start(router: Arc<Router>, mut port: Port) -> Option<Arc<Stack>> {
+    pub fn start(router: Arc<Router>, port: Port) -> Option<Arc<Stack>> {
+        Self::run(router, port, None)
+    }
+
+    /// A computer on the network, for the tests of what connects to one:
+    /// its port `taken` answered by what listens at `by` on this machine
+    pub fn computer(router: Arc<Router>, port: Port, taken: u16, by: SocketAddr) -> Option<Arc<Stack>> {
+        Self::run(router, port, Some((taken, by)))
+    }
+
+    fn run(router: Arc<Router>, mut port: Port, answers: Option<(u16, SocketAddr)>) -> Option<Arc<Stack>> {
         let nets = router.networks();
         let x = nets.iter().find(|n| n.id == port.net)?.nodes.iter().find(|x| x.key() == port.node)?.clone();
         let (net, node) = (port.net, port.node.clone());
@@ -106,7 +117,25 @@ impl Stack {
             let mut sockets = SocketSet::new(vec![]);
             let mut flows: Vec<Flow> = vec![];
             let mut next_port: u16 = 49152;
+            let buffers = || tcp::Socket::new(tcp::SocketBuffer::new(vec![0; 1 << 18]), tcp::SocketBuffer::new(vec![0; 1 << 18]));
+            let mut waiting: Option<SocketHandle> = None;
             loop {
+                if let Some((taken, by)) = answers {
+                    if let Some(handle) = waiting.take_if(|h| sockets.get::<tcp::Socket>(*h).state() != tcp::State::Listen) {
+                        let (up, from_local) = mpsc::channel(64);
+                        let (to_local, down) = mpsc::channel::<Vec<u8>>(64);
+                        tokio::spawn(async move {
+                            if let Ok(local) = TcpStream::connect(by).await {
+                                between(local, up, down).await;
+                            }
+                        });
+                        flows.push(Flow { handle, up: VecDeque::new(), from_local, to_local: Some(to_local), local_done: false });
+                    }
+                    if waiting.is_none() {
+                        let mut s = buffers();
+                        waiting = s.listen(taken).is_ok().then(|| sockets.add(s));
+                    }
+                }
                 let now = Instant::now();
                 iface.poll(now, &mut wire, &mut sockets);
                 for p in wire.tx.drain(..) {
@@ -125,13 +154,14 @@ impl Stack {
                     },
                     o = open_rx.recv() => {
                         let Some(o) = o else { return };
-                        let mut s = tcp::Socket::new(tcp::SocketBuffer::new(vec![0; 1 << 18]), tcp::SocketBuffer::new(vec![0; 1 << 18]));
+                        let mut s = buffers();
                         next_port = if next_port == u16::MAX { 49152 } else { next_port + 1 };
                         if s.connect(iface.context(), (IpAddress::from(o.to.ip()), o.to.port()), next_port).is_ok() {
                             let handle = sockets.add(s);
                             flows.push(Flow { handle, up: VecDeque::new(), from_local: o.from_local, to_local: Some(o.to_local), local_done: false });
                         }
                     }
+                    _ = said(&mut flows) => {}
                     _ = tokio::time::sleep(wait) => {}
                 }
             }
@@ -157,27 +187,9 @@ impl Stack {
     }
 
     /// One local TCP connection carried to `to` on the network.
-    pub async fn carry(&self, mut local: TcpStream, to: SocketAddr) {
-        let Some((up_tx, mut down_rx)) = self.open(to).await else { return };
-        let (mut lr, mut lw) = local.split();
-        let up = async {
-            let mut buf = vec![0u8; 16384];
-            while let Ok(n) = lr.read(&mut buf).await {
-                if n == 0 || up_tx.send(buf[..n].to_vec()).await.is_err() {
-                    break;
-                }
-            }
-            drop(up_tx);
-        };
-        let down = async {
-            while let Some(b) = down_rx.recv().await {
-                if lw.write_all(&b).await.is_err() {
-                    break;
-                }
-            }
-            let _ = lw.shutdown().await;
-        };
-        tokio::join!(up, down);
+    pub async fn carry(&self, local: TcpStream, to: SocketAddr) {
+        let Some((up, down)) = self.open(to).await else { return };
+        between(local, up, down).await;
     }
 
     /// Forwards every connection to `listener` to `to` on the network.
@@ -187,6 +199,46 @@ impl Stack {
             tokio::spawn(async move { me.carry(s, to).await });
         }
     }
+}
+
+// one local connection's bytes and a flow's, both ways, until both ended
+async fn between(mut local: TcpStream, up_tx: mpsc::Sender<Vec<u8>>, mut down_rx: mpsc::Receiver<Vec<u8>>) {
+    let (mut lr, mut lw) = local.split();
+    let up = async {
+        let mut buf = vec![0u8; 16384];
+        while let Ok(n) = lr.read(&mut buf).await {
+            if n == 0 || up_tx.send(buf[..n].to_vec()).await.is_err() {
+                break;
+            }
+        }
+        drop(up_tx);
+    };
+    let down = async {
+        while let Some(b) = down_rx.recv().await {
+            if lw.write_all(&b).await.is_err() {
+                break;
+            }
+        }
+        let _ = lw.shutdown().await;
+    };
+    tokio::join!(up, down);
+}
+
+// waits until a local side says something, which its flow then holds: a letter
+// typed goes at once, not when the stack next wakes
+async fn said(flows: &mut [Flow]) {
+    std::future::poll_fn(|cx| {
+        let mut any = false;
+        for f in flows.iter_mut().filter(|f| !f.local_done && f.up.len() < 1 << 18) {
+            match f.from_local.poll_recv(cx) {
+                Poll::Ready(Some(b)) => f.up.extend(b),
+                Poll::Ready(None) => f.local_done = true,
+                Poll::Pending => continue,
+            }
+            any = true;
+        }
+        if any { Poll::Ready(()) } else { Poll::Pending }
+    }).await
 }
 
 // moves what is ready between one flow's socket and its local side; false

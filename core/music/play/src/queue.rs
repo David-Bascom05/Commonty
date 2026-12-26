@@ -62,6 +62,10 @@ impl LockedQueue {
         self.items.iter().position(|i| &i.track_ref == r)
     }
 
+    pub(crate) fn append(&mut self, more: LockedQueue) {
+        self.items.extend(more.items);
+    }
+
     pub(crate) fn item(&self, i: usize) -> Option<Arc<Item>> {
         self.items.get(i).cloned()
     }

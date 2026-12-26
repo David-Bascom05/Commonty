@@ -76,6 +76,11 @@ export function markup(ed) {
     // onto the canvas, where the photo is (`b`, in its pixels)
     draw(g, b) {
       const X = (x) => b.x + x * b.w, Y = (y) => b.y + y * b.h;
+      // one that stands outside the picture is not seen there
+      g.save();
+      g.beginPath();
+      g.rect(b.x, b.y, b.w, b.h);
+      g.clip();
       for (const m of ed.recipe.markup) {
         g.strokeStyle = g.fillStyle = m.color;
         g.lineWidth = (m.width ?? 0.01) * b.w;
@@ -97,7 +102,7 @@ export function markup(ed) {
           if (l) g.drawImage(l.canvas, b.x + l.left, b.y + l.top);
         }
       }
-      g.globalAlpha = 1;
+      g.restore();
     },
   };
 }

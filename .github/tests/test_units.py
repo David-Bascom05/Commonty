@@ -97,6 +97,22 @@ class Units(unittest.TestCase):
         self.assertEqual(p["sections"], units.SECTIONS)
         self.assertTrue(p["every_section"])
 
+    def test_a_page_shared_by_some_is_walked_by_all_that_load_it(self):
+        for shared in ("app/web/shared/preview", "app/web/shared/photo"):
+            for at, _, files in os.walk(os.path.join(units.ROOT, "app/web")):
+                for f in files:
+                    path = os.path.relpath(os.path.join(at, f), units.ROOT)
+                    # the start page loads every service's styles
+                    if not f.endswith((".js", ".html", ".css")) or path.startswith(shared) or f == "index.html":
+                        continue
+                    with open(os.path.join(at, f), errors="replace") as t:
+                        if shared.removeprefix("app/web/") + "/" in t.read():
+                            self.assertLessEqual(set(plan(path)["sections"]), set(plan(shared + "/x.js")["sections"]), path)
+
+    def test_every_service_has_its_screens(self):
+        own = {s for v in units.SCREENS.values() for s in v}
+        self.assertEqual(own, set(units.SECTIONS))
+
     def test_the_windows_own_code_walks_everything(self):
         self.assertEqual(plan("app/tauri/src/commands.rs")["sections"], units.SECTIONS)
 

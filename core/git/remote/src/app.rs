@@ -105,6 +105,15 @@ pub enum Action {
         #[serde(rename = "ref", default)]
         reference: Option<String>,
     },
+    /// the days with commits in every repository of the account, as far as this
+    /// device has them
+    Activity,
+    /// its code by language, and who wrote it
+    About {
+        repo: String,
+        #[serde(rename = "ref", default)]
+        reference: Option<String>,
+    },
     Create {
         repo: String,
         #[serde(default)]
@@ -118,6 +127,21 @@ pub enum Action {
     DeleteBranch { repo: String, name: String },
     // CI runs, releases and caches (docs/design/ci.md)
     Runs { repo: String },
+    /// the workflows of a branch or tag that can be started by hand
+    Workflows {
+        repo: String,
+        #[serde(rename = "ref", default)]
+        reference: Option<String>,
+    },
+    /// starts one with its inputs
+    RunWorkflow {
+        repo: String,
+        workflow: String,
+        #[serde(rename = "ref", default)]
+        reference: Option<String>,
+        #[serde(default)]
+        inputs: std::collections::BTreeMap<String, String>,
+    },
     RunDelete { repo: String, run: String },
     // a run's output, or a release's file, saved to the computer's Downloads
     RunSave { repo: String, run: String, name: String },
@@ -134,8 +158,30 @@ pub enum Action {
         branches: Vec<String>,
         #[serde(default)]
         workflows: Vec<String>,
+        /// an environment's secret: its rules are the environment's
+        #[serde(default)]
+        environment: Option<String>,
     },
-    SecretDelete { repo: String, name: String },
+    SecretDelete {
+        repo: String,
+        name: String,
+        #[serde(default)]
+        environment: Option<String>,
+    },
+    // the repository's environments (git.md, Environments), and the queued
+    // runs waiting for the owner to approve them
+    Environments { repo: String },
+    EnvironmentSet {
+        repo: String,
+        name: String,
+        #[serde(default)]
+        branches: Vec<String>,
+        #[serde(default)]
+        approve: bool,
+    },
+    EnvironmentDelete { repo: String, name: String },
+    EnvironmentWaiting { repo: String },
+    EnvironmentApprove { repo: String, run: String, environment: String },
     OnFailure {
         repo: String,
         #[serde(default)]
@@ -296,6 +342,10 @@ pub enum Action {
         #[serde(default)]
         checks: Vec<String>,
     },
+    // the branch and tag rules (rulesets.rs)
+    Rulesets { repo: String },
+    RulesetSave { repo: String, set: crate::rulesets::Set },
+    RulesetDelete { repo: String, name: String },
     // a pull request from this fork's `head` into its original's `base`
     // (git.md, Pull requests: from a branch, or from a fork)
     NewForkPull {
@@ -340,6 +390,9 @@ pub enum Action {
         #[serde(default)]
         query: BTreeMap<String, String>,
     },
+    // a file of anyone's public repository, saved where the person says: the
+    // app asks, then reads it with `public_file`
+    PublicSave { owner: String, repo: String, oid: String, name: String },
 }
 
 // The most of a file a viewer is given (app/web/shared/preview/read/bytes.js),
@@ -707,6 +760,30 @@ impl Local {
         self.dir.join("kept").join(commonty_git_core::name::repo_key(repo))
     }
 
+    // What the kept counts of `cards` say of the last year. Never fetches: a
+    // repository not on this device is one of `elsewhere`
+    fn activity(&self, cards: &[Card]) -> Value {
+        let (mut repos, mut elsewhere) = (Vec::new(), 0);
+        for card in cards {
+            // from the copy as it is, pushed to since or not
+            let dir = self.bare(&card.name);
+            let here = dir.join("HEAD").exists().then(|| crate::about::about(&dir, &self.kept(&card.name), None, &card.default_branch).ok()).flatten();
+            match here {
+                Some(a) => repos.push(json!({ "name": card.name, "days": a["days"], "counting": a["counting"] })),
+                // one with no commits yet has none to count
+                None if card.branches == 0 => {}
+                None => elsewhere += 1,
+            }
+        }
+        json!({ "repos": repos, "elsewhere": elsewhere })
+    }
+
+    /// The count behind a front page that answered `counting` (about.rs)
+    pub fn count_about(&self, repo: &str, reference: Option<&str>) -> Result<(), String> {
+        let (card, _) = self.quick_card(repo).ok_or("no copy of it here")?;
+        crate::about::count(&self.bare(repo), &self.kept(repo), reference, &card.default_branch)
+    }
+
     // The repository brought up to date from storage or the boxes, as far
     // as they answer; offline, the copy as it was. Its card.
     pub fn mirror(&self, c: &mut dyn Storage, repo: &str) -> Result<(Card, BTreeMap<String, String>), String> {
@@ -839,7 +916,8 @@ impl Local {
             | Action::Commit { repo, .. }
             | Action::Readme { repo, .. }
             | Action::Last { repo, .. }
-            | Action::Paths { repo, .. } => repo,
+            | Action::Paths { repo, .. }
+            | Action::About { repo, .. } => repo,
             _ => return None,
         };
         let began = std::time::Instant::now();
@@ -868,6 +946,7 @@ impl Local {
                 Action::Readme { reference, .. } => to_json(open()?.readme(reference.as_deref(), d).map_err(view)?),
                 Action::Last { reference, path, .. } => to_json(open()?.last(reference.as_deref(), d, path.as_deref().unwrap_or("")).map_err(view)?),
                 Action::Paths { reference, .. } => to_json(open()?.paths(reference.as_deref(), d).map_err(view)?),
+                Action::About { reference, .. } => crate::about::about(&self.bare(repo), &self.kept(repo), reference.as_deref(), d),
                 _ => Err("not a read".into()),
             }
         };
@@ -1232,6 +1311,10 @@ impl Local {
             Action::Paths { repo, reference } => self.read_copy(c, &repo, &|card, _| {
                 to_json(open(&repo)?.paths(reference.as_deref(), &card.default_branch).map_err(view)?)
             }),
+            Action::Activity => Ok(self.activity(&self.saved_cards().unwrap_or_default())),
+            Action::About { repo, reference } => self.read_copy(c, &repo, &|card, _| {
+                crate::about::about(&self.bare(&repo), &self.kept(&repo), reference.as_deref(), &card.default_branch)
+            }),
             Action::Create { repo, description, public } => {
                 let fresh = Fresh::sync(c, Settings::seen(&self.dir, &repo)?);
                 let m = repo::create(c, &repo, &self.username, &description, public, &fresh)?;
@@ -1247,13 +1330,22 @@ impl Local {
             }
             Action::Delete { repo } => {
                 self.forget(&repo);
+                // filed under its id, which no later repository of the name has.
+                // Not inside `delete`: a rename deletes the old name too
+                let rid = repo::locate(c, &repo).0.and_then(|(_, m)| m.rid);
                 let deleted = repo::delete(c, &repo)?;
+                if let Some(rid) = rid {
+                    if let Err(e) = crate::environments::forget(c, &rid) {
+                        eprintln!("git {repo}: its environments are not removed: {e}");
+                    }
+                }
                 Index::forget(&self.username, &repo, &self.dir.join("index"));
                 Ok(json!({ "waiting": deleted.waiting, "boxes": c.boxes().len(), "finished": deleted.finished }))
             }
             Action::NewBranch { repo, name, from } => self.branch(c, &repo, &name, Some(&from)),
             Action::DeleteBranch { repo, name } => self.branch(c, &repo, &name, None),
             Action::Public { path, query } => self.public(&path, &query),
+            Action::PublicSave { .. } => Err("only the app's window saves this".into()),
             Action::Issues { owner, repo, kind, state } => {
                 let owner = owner.unwrap_or_else(|| self.username.clone());
                 match crate::collabapp::held(c, self, &owner, &repo, false)? {
@@ -1357,7 +1449,16 @@ impl Local {
                     return Err(format!("git diff: {}", String::from_utf8_lossy(&out.stderr).trim()));
                 }
                 const MOST: usize = 4 << 20;
+                // the same change file by file, as a commit's page has it
+                let (base, head) = (crate::record::hex(&rev.base), crate::record::hex(&rev.head));
+                let from = Git::at(&self.bare(&repo)).cmd().args(["merge-base", &base, &head]).output().map_err(|e| format!("git: {e}"))?;
+                let from = String::from_utf8_lossy(&from.stdout).trim().to_string();
+                let (files, more) = Repo::open(&self.bare(&repo)).and_then(|r| r.between(&from, &head)).map_err(view)?;
                 Ok(json!({
+                    "from": from,
+                    "head": head,
+                    "files": files,
+                    "more": more,
                     "rev": rev.n,
                     "diff": String::from_utf8_lossy(&out.stdout[..out.stdout.len().min(MOST)]),
                     "truncated": out.stdout.len() > MOST,
@@ -1419,6 +1520,9 @@ impl Local {
             Action::Queue { repo, number, on } => crate::queue::set_queued(c, self, &repo, number, on),
             Action::QueuePass { repo } => crate::queue::run(c, self, &repo),
             Action::QueueSetting { repo, depth, checks } => crate::queue::set_depth(c, self, &repo, depth, &checks),
+            Action::Rulesets { repo } => crate::rulesets::list(c, self, &repo),
+            Action::RulesetSave { repo, set } => crate::rulesets::save(c, self, &repo, &set),
+            Action::RulesetDelete { repo, name } => crate::rulesets::delete(c, self, &repo, &name),
             Action::Fork { owner, repo, name } => self.fork(c, &owner, &repo, name),
             Action::Notifications { most } => Ok(crate::notify::list(c, self, most.unwrap_or(100).min(500))),
             Action::NotificationsRead { upto } => crate::notify::read_up_to(self, upto).map(|_| Value::Null),
@@ -1456,6 +1560,8 @@ impl Local {
                 going.append(&mut list);
                 Ok(Value::Array(going))
             }
+            Action::Workflows { repo, reference } => crate::manual::workflows(c, self, &repo, reference.as_deref()),
+            Action::RunWorkflow { repo, workflow, reference, inputs } => crate::manual::start(c, self, &repo, &workflow, reference.as_deref(), &inputs),
             Action::RunDelete { repo, run } => {
                 let fresh = Fresh::sync(c, Settings::seen(&self.dir, &repo)?);
                 crate::ci::delete(c, &repo, &run, &fresh)?;
@@ -1480,13 +1586,41 @@ impl Local {
                 Ok(serde_json::json!({ "text": text? }))
             }
             Action::Secrets { repo } => to_json(crate::secrets::list(c, &repo)?),
-            Action::SecretSet { repo, name, value, branches, workflows } => {
+            Action::SecretSet { repo, name, value, branches, workflows, environment } => {
                 let value = zeroize::Zeroizing::new(value);
-                crate::secrets::set(c, &repo, &name, &value, &branches, &workflows, repo::now())?;
+                match environment {
+                    None => crate::secrets::set(c, &repo, &name, &value, &branches, &workflows, repo::now())?,
+                    Some(e) => crate::secrets::set_in(c, &repo, &e, &name, &value, repo::now())?,
+                }
                 Ok(Value::Null)
             }
-            Action::SecretDelete { repo, name } => {
-                crate::secrets::delete(c, &repo, &name)?;
+            Action::SecretDelete { repo, name, environment } => {
+                match environment {
+                    None => crate::secrets::delete(c, &repo, &name)?,
+                    Some(e) => crate::secrets::delete_in(c, &repo, &e, &name)?,
+                }
+                Ok(Value::Null)
+            }
+            Action::Environments { repo } => {
+                let mut all = Vec::new();
+                for e in crate::environments::list(c, &repo)? {
+                    let secrets: Vec<String> = crate::secrets::list_in(c, &repo, &e.name)?.into_iter().map(|s| s.name).collect();
+                    all.push(json!({ "name": e.name, "branches": e.branches, "approve": e.approve, "secrets": secrets }));
+                }
+                Ok(Value::Array(all))
+            }
+            Action::EnvironmentSet { repo, name, branches, approve } => {
+                let fresh = Fresh::sync(c, Settings::seen(&self.dir, &repo)?);
+                crate::environments::set(c, &repo, crate::environments::Environment { name, branches, approve }, &fresh)?;
+                Ok(Value::Null)
+            }
+            Action::EnvironmentDelete { repo, name } => {
+                crate::environments::delete(c, &repo, &name)?;
+                Ok(Value::Null)
+            }
+            Action::EnvironmentWaiting { repo } => to_json(crate::environments::waiting(c, &crate::dispatch::Queue::at(&self.dir), &repo)?),
+            Action::EnvironmentApprove { repo, run, environment } => {
+                crate::environments::approve(c, &crate::dispatch::Queue::at(&self.dir), &repo, &run, &environment)?;
                 Ok(Value::Null)
             }
             Action::OnFailure { repo, choice } => {
@@ -1834,8 +1968,9 @@ impl Local {
             && matches!(
                 parts.as_slice(),
                 ["repos", _, _]
-                    | ["repos", _, _, "branches" | "tags" | "tree" | "blob" | "readme" | "commits" | "last" | "paths" | "runs" | "releases" | "packages"]
+                    | ["repos", _, _, "branches" | "tags" | "tree" | "blob" | "readme" | "commits" | "last" | "paths" | "runs" | "releases" | "packages" | "contributors"]
                     | ["repos", _, _, "commit", _]
+                    | ["repos", _, _, "issues", _, "diff"]
                     | ["users", _, "repos"]
                     | ["search", "repos" | "code"]
             );
@@ -1874,6 +2009,40 @@ impl Local {
             return Err(v["error"].as_str().unwrap_or("the site refused").to_string());
         }
         Ok(v)
+    }
+
+    /// A file of a public repository, from the site, written to `out` as it
+    /// comes: Err unless it is the one with that SHA-256
+    pub fn public_file(&self, owner: &str, repo: &str, oid: &str, out: &mut dyn std::io::Write) -> Result<(), String> {
+        use sha2::Digest;
+        use std::time::Duration;
+        let site = self.site.as_ref().ok_or("this app knows no git site")?;
+        let url = format!("{site}/{owner}/{repo}.git/info/lfs/objects/{oid}");
+        crate::may_reach(&url)?;
+        // no limit on the whole: a large file takes as long as it takes
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .timeout_connect(Some(Duration::from_secs(30)))
+            .timeout_recv_response(Some(Duration::from_secs(60)))
+            .build()
+            .into();
+        let mut r = agent.get(&url).call().map_err(|e| e.to_string())?;
+        match r.status().as_u16() {
+            200 => {}
+            404 => return Err("This file is not there any more".into()),
+            503 => return Err("The server is busy right now".into()),
+            n => return Err(format!("The server answered {n}")),
+        }
+        let mut body = r.body_mut().as_reader();
+        let (mut hash, mut piece) = (sha2::Sha256::new(), vec![0u8; 64 << 10]);
+        loop {
+            let n = std::io::Read::read(&mut body, &mut piece).map_err(|e| format!("The file stopped coming: {e}"))?;
+            if n == 0 { break; }
+            hash.update(&piece[..n]);
+            out.write_all(&piece[..n]).map_err(|e| e.to_string())?;
+        }
+        if format!("{:x}", hash.finalize()) != oid { return Err("The file did not arrive whole".into()); }
+        Ok(())
     }
 
     fn refs(&self, c: &mut dyn Storage, repo: &str, prefix: &str) -> Result<Value, String> {

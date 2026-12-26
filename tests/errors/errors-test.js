@@ -12,7 +12,7 @@ const SCREENS = [["home"], ["search", { query: MARK }], ["mail"], ["compose"], [
   ...["account", "apps", "movies", "pages", "admin", "storage", "hardware", "monty", "device", "network", "passwords", "programs", "orgs", "developer", "music", "projects"].map((tab) => ["settings", { tab }]),
   ["addDevice"], ["addPasskey"], ["addKey"], ["password"], ["changePin"], ["addBox"], ["closeAccount"], ["bugReport"],
   ...["/", "/new", "/notifications", "/ann", "/ann/plans", "/search?q=x"].map((to) => ["git", { to }]),
-  ["games"], ["computers"], ["pages"], ["movies"], ["photos"], ["passwords"], ["passwordsSettings"], ["music"], ["projects"], ["typeCode"], ["login"], ["recovery"], ["join"]];
+  ["games"], ["computers"], ...["new", "access", "allowance"].map((tab) => ["computersSettings", { tab }]), ["computerSettings", { id: "0123456789abcdef" }], ["pages"], ["movies"], ["photos"], ["passwords"], ["passwordsSettings"], ["music"], ["projects"], ["typeCode"], ["login"], ["recovery"], ["join"]];
 const bad = new Set(), copied = [];
 let shown = 0, mine = false;
 Object.defineProperty(navigator, "clipboard", { value: {
@@ -132,6 +132,61 @@ async function run() {
     dispatchEvent(new CustomEvent("commonty-account"));
     await settle(); await settle();
   }
+  await late(ended);
+}
+// what is said at the last moment the app is open, its words kept by a part
+// that is asked for: the order is made here, no clock decides it
+async function late(ended) {
+  const until = async (is) => { for (let i = 0; i < 400 && !is(); i++) await settle(); return is(); };
+  const core = window.__TAURI__.core, ask = core.invoke;
+  for (const [what, now] of Object.entries(ended)) {
+    const was = structuredClone(status);
+    // any notice, just before all is forgotten
+    addEventListener("commonty-locked", () => {
+      const n = document.createElement("c-notice");
+      n.failure = SAYS;
+      document.body.append(n);
+      n.remove();
+    }, { once: true });
+    // a draft whose save fails while the app asks how it stands: the answer
+    // comes as soon as the notice is up
+    await open(["compose"]);
+    if (!await until(() => document.querySelector(".mail-unsaved"))) bad.add("a draft that is not saved is not said");
+    let saves = 0, held = true;
+    core.invoke = async (name, args) => {
+      if (args?.action?.do === "draftSave") saves++;
+      if (name === "status" && held) {
+        held = false;
+        document.querySelector(".mail-unsaved")?.remove();
+        await new Promise((f) => { new MutationObserver((_, o) => { if (document.querySelector(".mail-unsaved")) { o.disconnect(); f(); } }).observe(document.body, { childList: true }); });
+      }
+      return ask(name, args);
+    };
+    Object.assign(status, now);
+    dispatchEvent(new CustomEvent("commonty-account"));
+    if (!await until(() => !held && !document.querySelector(".compose"))) bad.add(`the draft's page stays after ${what}`);
+    await settle(); await settle();
+    if (document.body.textContent.includes(SAYS)) bad.add(`a draft is still said after ${what}`);
+    if (recent().length) bad.add(`a draft is still kept after ${what}: ${recent()}`);
+    // let in again: words not saved are the person's after a lock, and gone
+    // with who signed out
+    Object.assign(status, was);
+    if (!("needsLock" in was)) delete status.needsLock;
+    dispatchEvent(new CustomEvent("commonty-account"));
+    await until(() => document.querySelector("c-header")?.checkVisibility());
+    saves = 0;
+    const again = await until(() => saves > 0);
+    if (again && now.setUp === false) bad.add(`a draft is saved again after ${what}`);
+    if (!again && now.setUp !== false) bad.add(`a draft not saved is lost after ${what}`);
+    core.invoke = ask;
+    await stopDraft();
+  }
+}
+// the draft held by this test let go: a save that is answered ends its trying
+async function stopDraft() {
+  window.engine.answers["mail draftSave"] = { stamp: "s" };
+  for (let i = 0; i < 200; i++) await settle();
+  delete window.engine.answers["mail draftSave"];
 }
 run().catch((e) => bad.add(String(e.stack))).finally(() => {
   document.documentElement.dataset.done = bad.size ? `ERRORS FAILED\n${[...bad].join("\n")}` : `ERRORS OK: ${shown} shown, ${copied.length} copied`;

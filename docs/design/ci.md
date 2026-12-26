@@ -89,8 +89,9 @@ done. The app's sender takes the queue:
 - A public repository's Linux job that needs nothing of the owner's goes to
   any box. Every other approved job (a private repository, Windows, Android,
   minutes used up) goes to one of the owner's own boxes that has its image
-  ready, one at a time per box. A job that needs a secret, an OIDC token or
-  an environment waits in the queue: the sender cannot give those yet.
+  ready, one at a time per box. A job that needs an OIDC token waits in the
+  queue: the sender cannot give one yet. A job naming an environment goes only
+  as that environment's rules say ([git.md](git.md), Environments).
 - Size comes from the job's labels (`cpu-8`, `memory-32gb`; GitHub has no
   labels for this, so these are Commonty's), else GitHub's standard runner,
   and never more than the box's owner gives one job: the box publishes its
@@ -1078,8 +1079,9 @@ builds all; so does a complete run, whatever the record says. As with every
 earlier pass, who may already push here could forge one, by a planted cache of
 their branch too.
 
-In the same job, the tests that evaluate every check run for a change to what
-an evaluation reads or to `.github`; the disk keys' power cuts for one to
+In the same job, beside the building, run the scripts' own tests; the one that
+evaluates every check runs for a change to what an evaluation reads or to
+`.github`; the disk keys' power cuts for one to
 `os/base/disks`, `tests/disks` or `.github` (`STEPS`, `changes.py`).
 
 A run started by hand for one VM test (`check`) is titled `vm by hand
@@ -1092,12 +1094,17 @@ offer it (os.yml, `boxes`).
 What only a complete run tests, and the queue does not:
 
 - the Intel Mac: it shares the other Mac's code;
-- Windows and the Macs for a change to files with no code for one system
-  (`platform_change`);
+- Windows and the Macs for a change with no code for one system: of a Rust file
+  the top-level items it alters count, and the app's configuration, its start
+  test and its locked test always do (`platform_change`);
 - the long VM tests (`LONG`), unless their own files
   change;
-- VM tests of other services than the change's (`AREAS`; a path not in it
-  starts every one whose machines it alters).
+- VM tests of other services than the change's (`AREAS`). For a path not in it
+  the plan reads which crates the boxes and the tests' machines are built from
+  (`boxes`): a crate in none of them starts nothing, one that is in some starts
+  the tests of what is built from it, and a path it cannot place starts every
+  test whose machines it alters. The lock and the workspace's manifest count for
+  the box's crates whose own packages changed (`shared`).
 
 A fault only they show is found before the release and not before the merge.
 
@@ -1185,6 +1192,11 @@ stable rustc). What ships is built by stable cargo alone, with each package's
 own features. `.github/test-run.py` runs four test binaries at a time, the
 longest first, so a test keeps to folders and ports of its own. The folders
 are in memory where 4 GB are free: the tests waited mostly for the disk.
+
+The walk's machines share one build (`walk-build` in `app.yml`), handed over as
+an archive of the five programs the walk runs. A walk of one machine builds for
+itself, which is sooner than waiting for another job. The Linux tests build
+their own: they link the crates, not only the programs.
 
 ### Debug information and optimisation
 
@@ -1299,10 +1311,19 @@ a unit's src, not its api.txt             that unit's tests and walk sections
 a unit's api.txt, tests/contract*.rs,     that unit and every unit above it
   Cargo.toml or build.rs
 app/web/screens/<service>/                the walk's <service> section
-other app/web, app/isolation, walk.rs     the whole walk
-Cargo.toml, Cargo.lock, app.yml           everything of the app
+app/web/shared/<part>/                    the sections of the screens that load it
+other app/web, app/isolation              the whole walk
+walk.rs: steps of a section               that section
+app.yml: a job                            that job, whole
+Cargo.toml, Cargo.lock                    the crates whose outside crates changed,
+                                          and every unit above them
+anything else in those four files         everything they are read for
+rust-toolchain.toml                       everything of the app
 *.md                                      nothing
 ```
+
+A page starts no lint for Android and no build of the app in the linux job: its
+audits (`app/core/tests/config.rs`) read the files alone.
 
 An internal change that breaks a dependent is a promise never written down:
 the complete run catches it, and the fix is a contract test.
@@ -1408,9 +1429,9 @@ involved, so a box takes public jobs whether or not it has been claimed.
 - Decided on the device: the dispatcher reads the account's minutes left
   from the controller (`allowance`, which the app's sender reads every half
   minute while unlocked and keeps beside the queue for an hour); a job that
-  may go anywhere (`runs: any-box`) is a public one. A job with a secret,
-  an OIDC token or an environment, or no runner image, is not sent to any
-  box.
+  may go anywhere (`runs: any-box`) is a public one. A job with a secret or
+  an environment goes only to the owner's own boxes; one with an OIDC token,
+  or no runner image, is not sent to any box.
 - Submitted by the device: its own key is the subject (the controller takes
   a job only from a device that speaks for the account, and holds the
   permits, notices and approval to it), the Input signed with it, its
@@ -1662,8 +1683,7 @@ Built (`core/ci`, `os/services/ci`):
 
 Not yet:
 
-- OIDC tokens and environments (and their secrets) on queued jobs; stopping a job
-  sent by hand.
+- OIDC tokens on queued jobs; stopping a job sent by hand.
 - Private jobs on a pinned box: it has no owner key to take a job with
   until it is claimed by its console code.
 - A page in the app for sending a private job (the `control` command's

@@ -6,6 +6,7 @@ pub mod apps;
 pub mod audit;
 pub mod commands;
 pub mod crash;
+pub mod emoji;
 pub mod files;
 pub mod git;
 pub mod lock;
