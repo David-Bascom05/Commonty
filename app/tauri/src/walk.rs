@@ -2700,6 +2700,12 @@ fn desktop() -> Vec<Step> {
         // a window of 360: two games beside each other, not one as wide as it
         s("GamesNarrow", "(() => { const g = document.querySelector('.ggrid'); g.style.width = '312px'; window.__across = getComputedStyle(g).gridTemplateColumns.split(' ').length; g.style.width = ''; })()", "=window.__across === 2"),
         s("GameFriendsGo", "__w.click('.friends-servers .fhead c-button button', 'Friends')", ".friends #friend-name"),
+        // ready to type in at once; a friend let in to one's own server, from their row
+        s("FriendsReady", "0", "=document.activeElement?.closest('c-field')?.id === 'friend-name'"),
+        // she is on midgard already, and not yet on another
+        s("FriendsInvite", "__w.click('.friends [data-person^=cc] c-button button', 'Invite to play')", "=(() => { const all = [...document.querySelectorAll('.c-popup .invite-to c-row')]; const m = all.find((r) => r.textContent.includes('midgard')); return m?.textContent.includes('Invited') && !m.querySelector('.act') && all.some((r) => r.querySelector('.act')?.textContent === 'Invite'); })()"),
+        s("FriendsInvited", "[...document.querySelectorAll('.c-popup .invite-to c-row')].find((r) => r.querySelector('.act')).querySelector('.act').click()", "=(() => { const all = [...document.querySelectorAll('.c-popup .invite-to c-row')]; return all.length > 1 && all.filter((r) => r.textContent.includes('Invited')).length === 2; })()"),
+        s("FriendsInvitedClosed", "__w.click('.c-popup-x')", "=!document.querySelector('.c-popup')"),
         s("GameFriendsBack", "__w.world({ friendsShow: true }).then(() => { __w.click('.friends [data-person^=cc] c-button button', 'Game server'); })", ".friends-servers .server"),
         s("GameFriendsJoin", "__w.click('.friends-servers .server c-button button', 'Join')", "=document.querySelector('.friends-servers .server .state-word')?.textContent === 'Asked to join' && document.querySelectorAll('.friends-servers .servers c-button').length === 1"),
         // blocked, sam's server is off the list; unblocked, it is back

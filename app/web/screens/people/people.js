@@ -12,13 +12,16 @@ import { avatar } from "../../shared/people/avatar.js";
 import { drawQr } from "../signin/signin.js";
 
 const people = (action) => invoke("people", { action });
+const games = (action) => invoke("games", { action });
 const LINK = "https://commonty.org/friend#";
 
 // what was last read, and who was looked up; nothing of it outlives a lock
 let list = null;
 let found = null;
 let page = null;
-window.addEventListener("commonty-locked", () => { list = found = page = null; });
+// this person's own game servers, for inviting a friend to one
+let servers = [];
+window.addEventListener("commonty-locked", () => { list = found = page = null; servers = []; });
 
 function read(l) {
   list = l;
@@ -68,6 +71,29 @@ const block = (p) => {
     text: `${friend ? "You leave each other's lists, and they" : "They"} can no longer ask to be your friend. They get no message. Game servers they invite you to no longer show. ${friend ? `${CLOSES} ` : ""}${KEEPS}`,
     onyes: () => act({ do: "block", person: p.id }, `${nameOf(p)} blocked`) });
 };
+
+async function readServers(at) {
+  let s;
+  try { s = await games({ do: "servers" }); } catch { return; } // Games says why on its own page
+  if (page !== at || !at.isConnected) return;
+  if (JSON.stringify(s.mine) !== JSON.stringify(servers)) { servers = s.mine; draw(); }
+  // the first list since the unlock is still on its way
+  if (!s.listed && !s.failed) setTimeout(() => readServers(at), 1000);
+}
+
+// a friend let in to one of this person's servers, from their row
+function invite(p) {
+  const rows = servers.map((s) => {
+    const r = el("c-row", { icon: "game", title: s.name, action: "Invite" });
+    const is = (invited) => { r.badge = invited ? "Invited" : ""; r.action = invited ? "" : "Invite"; };
+    r.onaction = async () => {
+      try { await games({ do: "invite", id: s.id, who: p.name }); is(true); } catch (e) { fail(e); }
+    };
+    games({ do: "server", id: s.id }).then((full) => is(full.invited?.some((x) => x.id === p.id)), () => {}); // the invite itself says what is wrong
+    return r;
+  });
+  popup({ title: `Invite ${nameOf(p)} to a server`, className: "small", body: el("div", { className: "invite-to" }, ...rows) });
+}
 
 const unblocked = (p) => `${nameOf(p)} unblocked. To be friends, one of you asks again.`;
 
@@ -195,7 +221,7 @@ function draw() {
       button("Accept", () => act({ do: "accept", person: p.id }, `You and ${nameOf(p)} are friends`), "primary"))), "asks"),
     el("section", { className: "sect", dataset: { part: "friends" } }, el("h2", { text: "Friends" }),
       el("div", { className: "card rows" }, ...(l.friends.length
-        ? l.friends.map((p) => row(p, null, p.servers ? button(p.servers === 1 ? "Game server" : `${p.servers} game servers`, () => go("games")) : null, button("Block", () => { block(p); }), button("Remove", () => { remove(p); })))
+        ? l.friends.map((p) => row(p, null, p.servers ? button(p.servers === 1 ? "Game server" : `${p.servers} game servers`, () => go("games")) : null, servers.length && p.name ? button("Invite to play", () => { invite(p); }) : null, button("Block", () => { block(p); }), button("Remove", () => { remove(p); })))
         : [el("div", { className: "empty", text: "Nobody yet. Friends can show each other their game servers and join them." })]))),
     sect("Waiting for their yes", l.asked.map((p) => row(p, `Asked ${when(p.at)}`, button("Take back", () => act({ do: "withdraw", person: p.id }, "Taken back")))), "asked"),
     sect("Open links", l.links.map((k) => linkRow(k, { icon: "invite", title: `…${k.address.slice(-8)}`, meta: `Works once, until ${new Date(k.until * 1000).toLocaleTimeString([], { weekday: "short", hour: "numeric", minute: "2-digit" })}`,
@@ -217,7 +243,7 @@ const friends = {
   render(p) {
     found = null;
     parts.nameWas = "";
-    const field = parts.field = el("c-field", { id: "friend-name", label: "Their exact username, or a friend link", placeholder: "ann" });
+    const field = parts.field = el("c-field", { id: "friend-name", label: "Their exact username, or a friend link", placeholder: "ann", autofocus: true });
     field.addEventListener("input", () => { field.error = null; });
     const add = el("form", { onsubmit: (e) => { e.preventDefault(); look(field.value); } }, field, el("c-button", { label: "Find", type: "submit" }));
     const scan = status?.canScan ? el("c-button", { label: "Scan a friend's code", icon: "camera", variant: "secondary", size: "small" }) : null;
@@ -246,6 +272,7 @@ const friends = {
         el("p", { className: "hint", text: "Being friends shares nothing by itself. A game server shows to friends only when you turn that on." })));
     queueMicrotask(draw);
     this.load().then(() => this.again(page));
+    readServers(page);
     // from Home's search: whom to look at
     if (p?.find) queueMicrotask(() => { field.value = p.find; look(p.find); });
     return page;
