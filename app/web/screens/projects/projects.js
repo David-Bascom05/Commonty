@@ -1934,7 +1934,6 @@ function drawProject() {
   const head = el("header", { className: "pj-doc-head" },
     el("c-iconbutton", { className: "pj-project-icon", icon: projectIcon(p), label: "Icon", size: "large", variant: "edge", onclick: () => pickProjectIcon(p) }),
     inPlace("h1", { cls: "pj-title", text: p.name, label: "Name", needed: true, save: (t) => setProject("name", t) }),
-    inPlace("p", { cls: "pj-summary", text: p.summary ?? "", label: "Summary", hint: "Add a short summary", save: (t) => setProject("summary", t) }),
     el("div", { className: "pj-doc-syms", role: "group", ariaLabel: "Properties" }, ...syms, progress(p.done, p.issues)));
   const desc = description({ text: p.description, cls: "pj-project-desc", open: openSite, save: (text) => { p.description = text; setProject("description", text); } });
   const miles = el("section", { className: "pj-miles" }, el("h2", { text: "Milestones" }),
