@@ -90,9 +90,11 @@ function jump(view, host, places) {
   }));
   const { owner: o, repo: r, ref } = view;
   if (r) {
-    later(host.data.repo(o, r).then((info) => host.data.paths(o, r, ref || info.defaultBranch)).then((all) => {
+    const find = () => later(host.data.repo(o, r).then((info) => host.data.paths(o, r, ref || info.defaultBranch)).then((all) => {
       files = all.map((path) => [path, places.blob(o, r, ref, path)]);
+      if (all.more) setTimeout(() => { if (input.isConnected) find(); }, 1000);
     }));
+    find();
   }
 }
 
