@@ -22,8 +22,10 @@ pub const BUILT: &[&str] = &[
 pub const TRANSLATE_MEMORY: u64 = 11_000_000_000;
 
 /// Where the translator's model files are downloaded from, each by its name:
-/// ends in a slash. Empty until they are published
-pub const TRANSLATE_FILES: &str = "";
+/// ends in a slash. Our own release, whose NOTICE.txt and licences lie beside
+/// them; another version of the files gets another tag. Empty: no phone is
+/// offered the translator
+pub const TRANSLATE_FILES: &str = "https://github.com/David-Bascom05/Commonty/releases/download/translate-models-1/";
 
 /// Whether a phone with this much memory, if it says, is offered `app`: the
 /// translator only once its files can be had
