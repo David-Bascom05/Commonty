@@ -19,6 +19,11 @@ const ANSWERS = {
   issues: talk, about, contributors: about, watch: { level: "all" }, star: { starred: false, stars: 0 }, stars: { shown: true, tell: false, left: 0, repos: [] },
 };
 const asked = [];
+// each makes a format of its own, slow in every engine: a year of days asked
+// for hundreds, and the page stood still meanwhile
+let formats = 0;
+const said = Date.prototype.toLocaleDateString;
+Date.prototype.toLocaleDateString = function (...a) { formats++; return said.apply(this, a); };
 let empty = false; // before its first push: nothing that needs a commit answers
 const call = async (a) => {
   asked.push(a.do === "public" ? `public ${a.path}` : a.do);
@@ -50,12 +55,14 @@ for (const [owner, created] of [["ann"], ["bo"], ["ann", true]]) {
   for (const [name, href] of tabs) {
     at = href;
     asked.length = 0;
+    formats = 0;
     const next = render(at, host);
     shown.replaceWith(next);
     shown = next;
     await settle(20);
     const waits = [...box.querySelectorAll("main .empty")].filter((e) => e.textContent === "Loading…");
     const bare = !box.querySelector("main").textContent.trim();
+    if (formats > 40) { failed++; out.push(`FAIL ${whose} ${name} makes ${formats} date formats`); }
     if (waits.length || bare) { failed++; out.push(`FAIL ${whose} ${name} waits; it asked ${[...new Set(asked)].join(", ")}`); }
     else out.push(`ok ${whose} ${name}`);
     await settle(3 * LATE);
