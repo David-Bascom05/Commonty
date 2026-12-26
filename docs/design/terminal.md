@@ -49,6 +49,13 @@ What bash, vim, less, htop and tmux print is kept in `tests/web/terminal`
 (`record.py` makes it), with the screen tmux makes of the same bytes. Ours
 must be the same.
 
+The window walk (`app/tauri/src/walk_ssh.rs`) opens one the way people do:
+`commonty computer ssh`, its key and signatures over the agent's socket,
+stock ssh, the app's own network stack, two routers, and the ssh server
+`WALK_SSHD` names in the computer's place. There it types, resizes, looks at
+colours, copies, pastes and prints 5 MB. The controller's word and the
+records are made up.
+
 Keys: Ctrl+Shift+C and Ctrl+Shift+V copy and paste (Command on a Mac), as
 Ctrl+C is the program's. Shift+PageUp goes back, Shift with the mouse marks
 text in a program that takes the mouse, and Ctrl+Tab leaves by the keyboard.
