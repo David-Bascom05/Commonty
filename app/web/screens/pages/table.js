@@ -67,6 +67,20 @@ export function sheet(text, html, inside) {
   return rows.length > 1 || rows[0].length > 1 ? rows : null;
 }
 
+// What makes a database of a table: its head as the columns' names, a column of
+// numbers alone as numbers, every row in its order. `row()`, `column(i)`: new ids
+const NUMBER = /^-?(?:0|[1-9]\d{0,14})(?:\.\d+)?$/; // ("007" is a name, not 7)
+export function asDatabase({ rows, cols, header }, row, column) {
+  const words = rows.map((r) => cols.map((_, c) => (r.cells[c]?.text ?? "").trim())), head = header ? words.shift() : [];
+  const kinds = cols.map((_, c) => { const all = words.map((r) => r[c]).filter(Boolean); return c && all.length && all.every((w) => NUMBER.test(w)) ? "number" : "text"; });
+  const ids = cols.map((_, c) => (c ? column(c) : "name"));
+  const name = (c) => [...(head[c] || (c ? `Column ${c + 1}` : "Name")).replace(/\s+/g, " ")].slice(0, 80).join("");
+  return [
+    ...ids.map((id, c) => ({ do: c ? "add_column" : "set_column", column: id, def: { name: name(c), type: kinds[c] } })),
+    ...words.flatMap((r) => { const id = row(); return [{ do: "add_row", row: id }, ...r.flatMap((w, c) => (w ? [{ do: "set_cell", row: id, prop: ids[c], value: kinds[c] === "number" ? Number(w) : w }] : []))]; }),
+  ];
+}
+
 // Where a row or column at `from` stands once it is dropped before `gap`; null: where it was
 export const dropped = (from, gap) => (gap === from || gap === from + 1 ? null : gap > from ? gap - 1 : gap);
 
@@ -76,8 +90,9 @@ let mouse = "";
 
 // `line(cell)`: the element a cell is written in. `act(edit, cell)`: an edit of
 // the table's shape, then the cursor in the cell that `cell(table)` says.
-// `turn(key)`: the head's look on or off. `remove()`: the table goes
-export function tableEl(b, { line, act, turn, remove }) {
+// `turn(key)`: the head's look on or off. `remove()`: the table goes. `become()`:
+// it is a database from now on
+export function tableEl(b, { line, act, turn, remove, become }) {
   const t = b.table, rows = t.rows.length, cols = t.cols.length;
   // the cell the handles are for: under the mouse, or with the cursor
   let at = { r: 0, c: 0 };
@@ -98,7 +113,7 @@ export function tableEl(b, { line, act, turn, remove }) {
       ...(i < n - 1 ? [{ label: `Move ${row ? "down" : "right"}`, onpick: () => move(row, i, i + 2, now) }] : []),
       { label: `Header ${what}`, many: true, checked: t[key], onpick: () => turn(key) },
       { label: `Delete ${what}`, danger: true, onpick: () => less(row ? "delete_row" : "delete_col", row ? t.rows[i].id : t.cols[i], n, now) },
-      { heading: "Table" }, { label: "Delete table", danger: true, onpick: remove },
+      { heading: "Table" }, { label: "Turn into a database", onpick: become }, { label: "Delete table", danger: true, onpick: remove },
     ];
   };
   const scroll = el("div", { className: "ptscroll" }), mark = el("div", { className: "ptdrop", hidden: true });
