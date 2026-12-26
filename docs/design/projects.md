@@ -1190,8 +1190,32 @@ the others' files and who may do what, sealed         this device only, made aga
   service to all or one thing to some, so a private team waits for a rule of
   its own. The team's money stays with whoever made the team.
 
-Not built: a person's own team moved into a space; pictures in a shared team's
-texts, which only their writer sees.
+Not built: pictures in a shared team's texts, which only their writer sees.
+
+### A team moved into a space
+
+Built (`core/projects/src/workspace/moved.rs`): a team's settings say who sees
+it, and a person's own team can go to a family or an organisation there.
+
+- What the team holds is written again into a new shared team, each change at
+  its own time, as shared teams name people by account key and make their ids
+  from it. Issues keep their numbers; relations, answers, links, favourites and
+  notes follow to the new ids.
+- What was deleted stays behind, and so does what a text said before it was
+  changed. What an issue went through (status, person, dates) comes along.
+- The team's costs stay with the person, and so do pictures in its texts.
+- The new team's id is made from the old one's, so two devices that both move
+  it make one team. The old one stays in the person's saves, marked and not
+  shown. What another device still writes there is brought over, unless it was
+  changed later in the new one.
+- An app that does not know the mark shows both teams.
+- It cannot be moved back.
+
+```
+Stored                                                where
+Team register `moved`: the new team, its space, and   the old team, the person's own saves
+how far each device's changes were brought over
+```
 
 ### A guest on one project
 

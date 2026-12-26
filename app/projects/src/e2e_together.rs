@@ -251,3 +251,27 @@ fn a_guest_on_one_project_reads_and_answers_it_and_reaches_nothing_else() {
     assert_ne!(handle(&p.ravi, &json!({ "do": "issue", "id": hinge })).map(|i| i["issue"]["title"].clone()).ok(), Some(json!("Oil it again")));
     assert_eq!(ask(&p.ann, json!({ "do": "guests", "project": gate }))["guests"], json!([]));
 }
+
+#[test]
+fn a_team_of_ones_own_goes_to_the_family_and_both_go_on_in_it() {
+    let p = people("member");
+    let own = id(ask(&p.ann, json!({ "do": "newTeam", "name": "House", "prefix": "HM" })));
+    let old = id(ask(&p.ann, json!({ "do": "create", "team": own, "title": "Paint the door", "assignee": "ann" })));
+    ask(&p.ann, json!({ "do": "comment", "id": old, "text": "Two coats" }));
+    let team = id(ask(&p.ann, json!({ "do": "moveTeam", "team": own, "space": p.family })));
+    round(&p.ann);
+    round(&p.ravi);
+    let door = ask(&p.ravi, json!({ "do": "list", "team": team }))["rows"].as_object().unwrap().keys().next().unwrap().clone();
+    let there = issue(&p.ravi, &door);
+    assert_eq!((&there["title"], &there["key"]), (&json!("Paint the door"), &json!("HM-1")));
+    assert!(ask(&p.ravi, json!({ "do": "issue", "id": door })).to_string().contains("Two coats"));
+    ask(&p.ravi, json!({ "do": "set", "id": door, "field": "priority", "value": 1 }));
+    round(&p.ravi);
+    round(&p.ann);
+    assert_eq!(issue(&p.ann, &door)["priority"], 1);
+    // read again after a lock: one team, not two, and nothing written twice
+    p.ann.lock(Why::Asked);
+    p.ann.unlock(Some(PIN)).unwrap();
+    assert_eq!(teams(&p.ann).iter().map(|t| t["id"].clone()).collect::<Vec<_>>(), [json!(team)]);
+    assert_eq!(issue(&p.ann, &door)["priority"], 1);
+}

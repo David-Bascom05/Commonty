@@ -17,6 +17,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 mod extras;
+mod moved;
 pub use extras::State;
 
 /// asks for a block of numbers for a team while online
@@ -53,6 +54,8 @@ pub struct Workspace {
     pub me: String,
     pub device: String,
     pub teams: Vec<Entry>,
+    /// own teams that went to a space, put away (moved.rs)
+    past: Vec<Entry>,
     index: Index,
     ids: Box<dyn FnMut() -> String + Send>,
     access: Arc<dyn Access>,
@@ -109,7 +112,7 @@ fn today(now: i64) -> Date {
 impl Workspace {
     pub fn new(me: &str, device: &str, access: Arc<dyn Access>, blocks: Arc<dyn BlockCheck>, ids: Box<dyn FnMut() -> String + Send>) -> Workspace {
         Workspace {
-            me: me.into(), device: device.into(), teams: vec![], index: Index::default(), ids, access, blocks, give_block: Box::new(|_, _| None), block_ahead: true,
+            me: me.into(), device: device.into(), teams: vec![], past: vec![], index: Index::default(), ids, access, blocks, give_block: Box::new(|_, _| None), block_ahead: true,
             new_log: Box::new(|_, _, _| Box::new(MemoryLog::default())), in_space: Box::new(|_| None),
             git: Arc::new(crate::links::NoGit), library: Arc::new(crate::links::NoLibrary), personal: Default::default(),
             personal_file: Box::new(crate::notify::MemoryFile::default()), personal_unread: false, personal_unsaved: false, seen: HashMap::new(), said: None, outbox: vec![], extras: State::default(), undo: Default::default(),
@@ -225,7 +228,7 @@ impl Workspace {
     /// it is tried again with the next action
     pub fn keep(&mut self) -> Result<(), String> {
         let mut out = Ok(());
-        for team in self.teams.iter_mut().map(|e| &mut e.team).chain(self.extras.money.values_mut()) {
+        for team in self.teams.iter_mut().chain(&mut self.past).map(|e| &mut e.team).chain(self.extras.money.values_mut()) {
             out = team.keep().and(out);
         }
         out
@@ -233,8 +236,8 @@ impl Workspace {
 
     /// Changes from another device, taken in
     pub fn receive(&mut self, team: &str, changes: Vec<crate::store::Change>, now: i64) -> Result<(), String> {
-        let t = self.at(team)?;
-        self.teams[t].team.receive(changes, now);
+        let e = self.teams.iter_mut().chain(&mut self.past).find(|e| e.team.id == team).ok_or("no such team")?;
+        e.team.receive(changes, now);
         Ok(())
     }
 
@@ -322,6 +325,7 @@ impl Workspace {
     /// What came from another device is taken up: this device's part of the
     /// timer rules, and new numbers where one was given twice
     pub fn settle(&mut self, now: i64) -> Result<(), String> {
+        self.settle_moved(now);
         self.tick(now);
         self.keep()
     }
@@ -565,6 +569,11 @@ impl Workspace {
             "team" => Ok(self.team_meta(self.at(&s(a, "team"))?)),
             "newTeam" => {
                 let id = self.new_team(&s(a, "name"), &s(a, "prefix"), &s(a, "space"), now)?;
+                self.tick(now);
+                Ok(json!({ "id": id }))
+            }
+            "moveTeam" => {
+                let id = self.move_team(&s(a, "team"), &s(a, "space"), now)?;
                 self.tick(now);
                 Ok(json!({ "id": id }))
             }

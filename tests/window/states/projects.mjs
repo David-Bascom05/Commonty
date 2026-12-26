@@ -38,7 +38,7 @@ const APP = `(() => {
   const answers = {
     status: () => ({ setUp: true, unlocked: true, username: "ann", apps: ["projects"], settings: {}, organisations: true, account: { username: "ann" } }),
     apps: () => ({ apps: {}, running: {} }), org: (a) => window.__org?.(a) ?? window.__spaces ?? [],
-    projects: (a) => ({ home, team,
+    projects: (a) => ({ home, team, moveTeam: () => ({ id: "T" }),
       list: () => list(a), ...Object.fromEntries(Object.entries(extras).map(([k, f]) => [k, () => f(a)])),
       picture: () => { const url = ".commonty/projects/T/f/" + (Object.keys(pictures).length + 1); pictures[url] = a.base64; return { url }; },
       pictureShow: () => ({ mime: "image/png", base64: pictures[a.name] }),
@@ -728,6 +728,16 @@ async function together(p) {
     if (where) { where.value = family; const n = $(".c-popup input"); n.value = "Garden"; n.dispatchEvent(new Event("input", { bubbles: true })); }
     window.__sent.length = 0; all(".c-popup-foot button").at(-1).click(); await wait(300);
     const made = window.__sent.find((a) => a.do === "newTeam"); no("the team is sent as " + JSON.stringify(made), made?.space === family && made.name === "Garden");
+    // the team there is, shared from its settings: asked first, and sent once
+    await go({ kind: "settings", team: "T" }); await wait(300);
+    const sees = () => $("[data-choice='Who sees it']"); no("a team of one's own does not say who sees it", sees()?.querySelector(".w").textContent === "Only you");
+    if (sees()) {
+      window.__sent.length = 0; sees().click(); await wait(300);
+      all("[role=option]").find((o) => o.textContent.includes("Our family"))?.click(); await wait(300);
+      no("sharing a team is not asked first", $(".c-popup-text")?.textContent.includes("Everyone in Our family") && !window.__sent.some((a) => a.do === "moveTeam") && sees().querySelector(".w").textContent === "Only you");
+      all(".c-popup-foot button").at(-1)?.click(); await wait(400);
+      const sent = window.__sent.filter((a) => a.do === "moveTeam"); no("a team is shared as " + JSON.stringify(sent), sent.length === 1 && sent[0].team === "T" && sent[0].space === family && !$(".c-popup"));
+    }
     window.__shared = { space: family, me, people: [{ account: me, name: "ann", kind: "person" }, { account: ravi, name: "ravi", kind: "person" }] };
     await go({ kind: "projects", team: "T" }); await go({ kind: "settings", team: "T" }); await wait(300);
     no("the people are not in the settings: " + all(".pj-set h2").map((h) => h.textContent), all(".pj-set").find((s) => s.querySelector("h2").textContent === "People")?.textContent.includes("ravi"));

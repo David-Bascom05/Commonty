@@ -1087,6 +1087,10 @@ crate::workspace::extras: impl Workspace :: pub fn import_bytes(&mut self, team:
 crate::workspace::extras: impl Workspace :: pub fn import_pages(&mut self, team: &str, format: Format, found: Found) -> Result<Value, String>
 crate::workspace::extras: impl Workspace :: pub fn open_money(&mut self, team: &str, log: Box<dyn Log>, access: Arc<dyn Access>, now: i64)
 crate::workspace::extras: impl Workspace :: pub fn report(&self, a: &Value, now: i64) -> Result<Report, String>
+crate::workspace::moved: impl Names
+crate::workspace::moved: impl Workspace
+crate::workspace::moved: impl Workspace :: pub fn holds(&self, team: &str) -> bool
+crate::workspace::moved: impl Workspace :: pub fn settle_moved(&mut self, now: i64)
 crate::zip: pub fn b64(data: &[u8]) -> String
 crate::zip: pub fn crc32(data: &[u8]) -> u32
 crate::zip: pub fn entries(zip: &[u8]) -> Option<Vec<(String, Vec<u8>)>>

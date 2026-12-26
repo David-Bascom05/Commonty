@@ -47,7 +47,7 @@ pub(crate) struct Undo {
 /// opening it too, how a list is shown), timers, and a new team
 fn passes(what: &str, a: &Value) -> bool {
     let read = what == "note" && a.get("action").and_then(|x| x.as_str()) == Some("read");
-    read || matches!(what, "home" | "inbox" | "alarms" | "previews" | "newTeam" | "followGit" | "mergedHere" | "timerStart" | "shape")
+    read || matches!(what, "home" | "inbox" | "alarms" | "previews" | "newTeam" | "moveTeam" | "followGit" | "mergedHere" | "timerStart" | "shape")
 }
 
 /// Actions that change the person's own file
@@ -115,6 +115,13 @@ fn back(wrote: &[Wrote]) -> Vec<(&Wrote, Key, Value)> {
 }
 
 impl Undo {
+    /// A team that is put away takes its steps with it
+    pub(crate) fn forget(&mut self, team: &str) {
+        for steps in [&mut self.done, &mut self.undone] {
+            steps.retain(|s| s.wrote.iter().all(|w| w.team != team));
+        }
+    }
+
     // what stood before `of` stands again under new stamps, held from `from`
     // on: the steps that wrote it know it by those
     fn stands_again(&mut self, of: &[&Wrote], from: usize) {

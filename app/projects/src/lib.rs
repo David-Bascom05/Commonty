@@ -223,6 +223,7 @@ fn read(sitting: &Sitting, who: &str) -> Result<(), String> {
                     // left as it is, and nothing of it written over
                     eprintln!("projects: your own file: {e}");
                 }
+                ws.settle_moved(now());
                 o.read = files;
                 true
             })
@@ -243,7 +244,7 @@ fn take(device: &Device, ws: &mut Workspace, new: Vec<New>, who: &str, me: &str,
         teams.entry(r.0.team.clone()).or_default().push(r);
     }
     for (team, files) in teams {
-        if ws.teams.iter().any(|e| e.team.id == team) {
+        if ws.holds(&team) {
             for (name, (parts, _)) in files {
                 let changes = parts.into_iter().flat_map(|p| p.changes);
                 if !name.money {
@@ -374,7 +375,7 @@ pub fn handle(device: &Device, action: &Value) -> Result<Value, String> {
         _ => {}
     }
     let who = who(device)?;
-    let space = action["space"].as_str().filter(|s| action["do"] == "newTeam" && together::is_space(s));
+    let space = action["space"].as_str().filter(|s| matches!(action["do"].as_str(), Some("newTeam" | "moveTeam")) && together::is_space(s));
     let Some(space) = space else {
         let done = with(device, &who, |w| {
             let held = w.teams.iter().map(|e| e.team.version).sum::<u64>();

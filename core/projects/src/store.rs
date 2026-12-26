@@ -228,6 +228,10 @@ pub fn sent_field(peer: u64) -> String {
     format!("{SENT}{peer:016x}")
 }
 
+pub(crate) fn is_sent(field: &str) -> bool {
+    field.starts_with(SENT)
+}
+
 /// The longest a writer's clock may be ahead of the reader's (P15)
 pub const SKEW: i64 = 300;
 

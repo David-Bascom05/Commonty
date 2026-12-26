@@ -89,6 +89,12 @@ pub fn link_id(from: &From, to: &To) -> String {
     made_id("commonty projects link v1", &[&f, &t])
 }
 
+/// The id of the link a record holds
+pub(crate) fn id_of(v: &Value) -> Option<String> {
+    let part = |k: &str| v.get(k).cloned();
+    Some(link_id(&serde_json::from_value(part("from")?).ok()?, &serde_json::from_value(part("to")?).ok()?))
+}
+
 /// A branch as a link keeps it
 pub fn branch_key(repo: &str, name: &str) -> String {
     made_id("commonty projects branch v1", &[repo, name])

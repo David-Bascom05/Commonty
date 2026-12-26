@@ -8,6 +8,7 @@ import { invoke, fail, go as toApp } from "../../app.js";
 import { extraSections } from "./settings-extras.js";
 import { popup, confirmPopup } from "../../kit/popup.js";
 import { addLine, choice, drawIdle, field, item, seg } from "./parts.js";
+import { spaceList } from "../../space.js";
 import { dot, face, markOfStatus, shortDate } from "./symbols.js";
 
 const ask = (action) => invoke("projects", { action });
@@ -20,8 +21,9 @@ let root = null;
 let go = null; // to another page of the app
 let ask1Day = null; // asks for a day in a popup
 let form = null; // the New issue form, for a template
+let share = null; // moves a team into a space
 // a lock: what was read goes
-export function forget() { teams = null; git = false; metas.clear(); picked = null; follows.clear(); root = null; go = null; ask1Day = null; form = null; }
+export function forget() { teams = null; git = false; metas.clear(); picked = null; follows.clear(); root = null; go = null; ask1Day = null; form = null; share = null; }
 
 function section(title, ...body) {
   return el("section", { className: "sect pj-set" }, el("h2", { text: title }), ...body);
@@ -50,6 +52,20 @@ const KINDS = [["backlog", "Backlog"], ["unstarted", "Not started"], ["started",
 const COLOURS = [["Grey", "#5B6B7F"], ["Red", "#C0392B"], ["Orange", "#C2571A"], ["Yellow", "#B7860B"], ["Green", "#1D5C42"], ["Teal", "#0F766E"], ["Sky", "#2B7BB9"], ["Blue", "#1D4470"], ["Purple", "#6D3FA9"], ["Pink", "#B5307E"]];
 
 const SCALES = [["off", "Off", "minus"], ["points", "Points (1, 2, 3, 5, 8)", "estimate"], ["tshirt", "Sizes (XS to XL)", "estimate"], ["hours", "Hours", "clock"]];
+
+// a team of one's own can go to a family or an organisation, whole
+function whoSees(m) {
+  const spaces = m.space ? [] : spaceList().filter((s) => s.id && s.sections.includes("files"));
+  if (!spaces.length) return null;
+  const who = choice("Who sees it", "", [["", "Only you", () => face(m.people[0]?.name ?? "")], ...spaces.map((s) => [s.id, `Everyone in ${s.title}`, s.kind === "family" ? "team" : "all"])], (to) => {
+    const s = spaces.find((x) => x.id === to);
+    if (!s) return;
+    draw(); // as it is until it is shared
+    confirmPopup({ title: `Share ${m.name} with ${s.title}?`, danger: false, yes: "Share", onyes: () => share(m.id, to).catch((e) => { fail(e); throw e; }),
+      text: `Everyone in ${s.title} sees its issues, comments and projects, and who can write there can change them. Its costs, and pictures in its texts, stay with you. It cannot be only yours again.` });
+  });
+  return section("People", row("Who sees it", who));
+}
 
 function body() {
   const m = metas.get(picked);
@@ -128,7 +144,7 @@ function body() {
       row("Private: only people added", toggle("Private", m.private, (on) => set(m.id, "private", on)))] : [])),
     // a shared team has the people of its space, added and removed there
     m.space && m.people.some((p) => p.account !== p.name) ? section("People", ...m.people.map((p) => row(p.name, el("span", { className: "pj-quiet", text: p.account === m.me ? "You" : p.kind === "guest" ? "Guest" : "" }), face(p.name))),
-      row("Who is in the space", el("c-button", { label: "Add or remove", variant: "secondary", size: "small", onclick: () => toApp("settings", { tab: "orgs", org: m.space }) }))) : null,
+      row("Who is in the space", el("c-button", { label: "Add or remove", variant: "secondary", size: "small", onclick: () => toApp("settings", { tab: "orgs", org: m.space }) }))) : whoSees(m),
     section("Cycles", row("Length", weeks), row("First cycle starts", start)),
     git ? section("Git", ...(follows.get(m.id) ? [
       ["pushed", "A branch pushed or a draft opened starts the issue"],
@@ -192,10 +208,11 @@ export async function load(id = picked) {
 // The page at `place`: a team's settings, or with no team the person's own
 // (`mine`, the notification settings). The team's column stays the same
 // element while the page around it is drawn again
-export function page(place, { title, names, mine, moveTo, askDay, issueForm }) {
+export function page(place, { title, names, mine, moveTo, askDay, issueForm, share: shares }) {
   go = moveTo;
   ask1Day = askDay;
   form = issueForm;
+  share = shares;
   const tabs = seg("Whose settings", [["", "For me"], ...names.map((t) => [t.id, t.name])], place.team ?? "", (id) => moveTo({ ...place, team: id || undefined }));
   const box = el("div", { className: "pj-listwrap pj-settings-page" }, el("div", { className: "pj-bar" }, ...title, tabs));
   if (!place.team) { box.append(mine()); return box; }
