@@ -461,6 +461,9 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
         "manage" => manage(args["action"].clone()),
         "mail" => mail(args["action"].clone()),
         "admin" => admin(args["action"].clone()),
+        // what Monty remembers; he has no face here
+        "monty" if args["action"]["do"] == "memory_list" => Ok(json!({ "on": true, "notes": [
+            { "id": 1, "text": "Short answers", "new": false }, { "id": 2, "text": "Anna is my cousin", "new": true } ] })),
         "my_boxes" => Ok(boxes().clone().into()),
         "control" => control(&args["action"]),
         "rename_box" => rename_box(&text("id"), &text("name")),
@@ -2171,7 +2174,8 @@ fn desktop() -> Vec<Step> {
         s("BoxClaimed", "__w.type('#box-code input', 'K7D2 P4X9'); __w.click('.flow c-button button', 'Add to the fleet')", "c-field#box-name"),
         s("BoxAdded", "__w.type('#box-name input', 'box-9b1c'); __w.click('.flow c-button button', 'Add box')", "=[...document.querySelectorAll('c-row .title .text')].some((t) => t.textContent === 'box-9b1c') && document.querySelectorAll('.joined-boxes c-row').length === 2"),
         s("HardwareRemove", "__w.click('c-row .act', 'Remove')", "c-row .act.danger"),
-        s("SettingsDeveloper", "__w.click('c-row .act', 'Keep'); __w.click('c-sidenav button', 'Developer settings')", "=document.querySelectorAll('.tab.developer c-row.program').length === 2 && [...document.querySelectorAll('.tab.developer c-row.program .act')].map((b) => b.textContent).join() === 'Stop'"),
+        s("SettingsMonty", "__w.click('c-row .act', 'Keep'); __w.click('c-sidenav button', 'Monty')", "=[...document.querySelectorAll('.tab c-row')].some((r) => r.querySelector('.title .text')?.textContent === 'Anna is my cousin' && r.querySelector('c-badge')?.textContent === 'New' && r.querySelector('.act'))"),
+        s("SettingsDeveloper", "__w.click('c-sidenav button', 'Developer settings')", "=document.querySelectorAll('.tab.developer c-row.program').length === 2 && [...document.querySelectorAll('.tab.developer c-row.program .act')].map((b) => b.textContent).join() === 'Stop'"),
         // no heading over nothing: on every page of Settings, each shown section has something under its heading
         s("SettingsNoEmptyHeading", "import('./app.js').then(async (a) => { window.__empty = null; const found = []; const none = (s) => ![...s.children].some((c) => !c.matches('h2, .sect-head') && !c.hidden && (c.children.length || c.textContent.trim())); for (const tab of ['account', 'apps', 'storage', 'hardware', 'monty', 'device', 'network', 'programs', 'developer']) { a.go('settings', { tab }); await new Promise((r) => setTimeout(r, 900)); for (const s of document.querySelectorAll('.sect')) if (!s.hidden && s.getClientRects().length && none(s)) found.push(`${tab}: ${s.querySelector('h2')?.textContent}`); } window.__empty = found; })", "=!!window.__empty && (window.__note = JSON.stringify(window.__empty)) && window.__empty.length === 0"),
         // drawn again from what was read, at once, while the app is slow

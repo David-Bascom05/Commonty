@@ -53,7 +53,6 @@
     "app/web/screens/projects/time.js": 10,
     "app/web/screens/projects/timeline.js": 2,
     "app/web/screens/settings/about.js": 2,
-    "app/web/screens/settings/monty.js": 1,
     "app/web/screens/settings/org.js": 2,
       "app/web/screens/settings/settings.js": 4,
     "app/web/screens/signin/signin.js": 10,
