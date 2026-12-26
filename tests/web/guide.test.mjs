@@ -6,7 +6,8 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { join } from "node:path";
-import { around, folders, frontMatter, resolve, search, sections, slug, unpack } from "../../app/web/screens/docs/guide.js";
+import { around, folders, frontMatter, resolve, sections, slug, unpack } from "../../app/web/screens/docs/guide.js";
+import { find, marked, passages } from "../../app/web/screens/docs/find.js";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const guide = join(root, "docs", "guide");
@@ -75,10 +76,44 @@ test("a link from a page resolves from its folder", () => {
   for (const out of ["https://commonty.org/download/", "mailto:a@b.c", "/docs/install/", "javascript:alert(1)"]) assert.equal(resolve("x", out), null, out);
 });
 
+const searched = (map) => [...map.values()].map((p) => ({ ...p, passages: passages(p.body) }));
+const words = (list) => list.map((p) => p.text).join("");
+const hits = (list) => list.filter((p) => p.hit).map((p) => p.text);
+
 test("search wants every word, and a title comes first", () => {
-  const some = unpack("a\0---\ntitle: Albums\n---\nMake one.\0b\0---\ntitle: Upload\n---\nPut albums of **photos** here.\0");
-  assert.deepEqual(search(some, "albums").map((r) => r.id), ["a", "b"]);
-  assert.deepEqual(search(some, "photos albums").map((r) => r.id), ["b"]);
-  assert.deepEqual(search(some, "  "), []);
-  assert.deepEqual(search(some, "film"), []);
+  const some = searched(unpack("a\0---\ntitle: Albums\n---\nMake one.\0b\0---\ntitle: Upload\n---\nPut albums of **photos** here.\0"));
+  const ids = (q) => find(some, q).map((r) => r.page.id);
+  assert.deepEqual(ids("albums"), ["a", "b"]);
+  assert.deepEqual(ids("photos albums"), ["b"]);
+  assert.deepEqual(ids("  "), []);
+  assert.deepEqual(ids("film"), []);
+});
+
+test("a guide is found once, where it says the most of what is asked", () => {
+  const body = "A key opens a door.\n\n## Doors\n\n- Any door.\n- A [spare](x.md) `key` for the *old* door\n  is under the mat.\n\n```\nkey door\n```\n\n| Key | Door |\n|---|---|\n| red | left |\n";
+  const [r, ...more] = find(searched(unpack(`a\0---\ntitle: Home\n---\n${body}\0`)), "spare door");
+  assert.equal(more.length, 0);
+  assert.equal(r.head, "Doors");
+  assert.equal(words(r.text), "A spare key for the *old* door is under the mat.");
+  assert.deepEqual(hits(r.text), ["spare", "door"]);
+  assert.deepEqual(passages(body).map((p) => p.text).slice(-3), ["key door", "Key, Door", "red, left"]);
+});
+
+test("what is shown around a word is short, and the word is near its beginning", () => {
+  for (const q of ["box", "recovery key", "photos", "command", "a", "commonty"]) {
+    const found = find(searched(pages), q);
+    assert.ok(found.length, q);
+    for (const r of found) {
+      const text = words(r.text), asked = q.split(" ");
+      assert.ok(text.length <= 160, `${q}: ${text}`);
+      if (hits(r.text).length) assert.ok(words(r.text.slice(0, r.text.findIndex((p) => p.hit))).length <= 28, `${q}: ${text}`);
+      else assert.ok(asked.every((w) => r.page.title.toLowerCase().includes(w)), `${q}: ${r.page.id}`);
+      if (r.head) assert.ok(r.page.body.includes("## "), r.page.id);
+    }
+  }
+});
+
+test("words are marked as written, the longest where two begin", () => {
+  assert.deepEqual(marked("Boxes box", ["box", "boxes"]), [{ text: "Boxes", hit: true }, { text: " ", hit: false }, { text: "box", hit: true }]);
+  assert.deepEqual(marked("İbox", ["box"]), [{ text: "İbox", hit: false }]);
 });

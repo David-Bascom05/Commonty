@@ -14,6 +14,18 @@
 .doc-page .md img { max-width: 100%; border: 1px solid var(--line-soft); border-radius: var(--r); }
 .doc-link { border: 0; background: none; padding: 0; font: inherit; color: var(--link); text-decoration: underline; cursor: pointer; }
 .docs-page .doc-main c-button.doc-all { display: none; }
+/* a guide found: its whole title, where it is, and at most two lines of it */
+.doc-side c-search { width: 100%; }
+.doc-results { display: flex; flex-direction: column; gap: 4px; }
+.doc-found { display: flex; flex-direction: column; gap: 3px; padding: 10px 12px; border-radius: var(--r-sm); color: var(--ink); text-decoration: none; overflow-wrap: anywhere; }
+.doc-found:hover { background: var(--panel); color: var(--ink); }
+.doc-found.on { background: var(--picked); }
+.doc-found.at { outline: 2px solid var(--focus); outline-offset: -2px; }
+.doc-found .title { font-size: var(--t); font-weight: 600; line-height: 1.35; }
+.doc-found .place { font-size: var(--t-xs); color: var(--ink-4); }
+.doc-found .text { font-size: var(--t-sm); line-height: 1.45; color: var(--ink-2); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.doc-found mark { background: var(--mark); color: inherit; border-radius: 3px; }
+
 /* the page's headings, beside it where there is room */
 .doc-heads { display: none; }
 @media (min-width: 1200px) {
