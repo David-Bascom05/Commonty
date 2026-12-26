@@ -6,7 +6,7 @@ import { el, icon } from "../kit/dom.js";
 import { invoke, status, go, when, fail, hasScreen } from "../app.js";
 import { inOrg, hasService, spaceList, pickSpace } from "../space.js";
 import { built, appOn, catalog, inHomeOrder, setHomeOrder, SPACE_APPS } from "../apps.js";
-import { arrange } from "./arrange.js";
+import { arrange } from "../kit/arrange.js";
 import { shareState } from "./monty-w9.js";
 
 function greeting() {
@@ -62,7 +62,7 @@ export const home = {
     // the apps turned on (Settings, Apps) that this space has: Files, Git and
     // Movies are a space's services, where the person has them; every other
     // app is the person's own and has nothing in an organisation's space
-    const own = ["mail", "photos", "games", "computers", "music", "passwords"];
+    const own = ["mail", "photos", "games", "computers", "music", "passwords", "translate"];
     const shown = inHomeOrder(built().filter((a) => hasScreen(a.screen) && appOn(a.key)
       && (SPACE_APPS.includes(a.key) ? hasService(a.key) : !org && (status.account || !own.includes(a.key)))));
     const apps = el("div", { className: "apps" },

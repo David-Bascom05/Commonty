@@ -37,6 +37,25 @@ pub fn list_things(device: State<'_, Device>, space: Option<String>) -> Result<V
     }
 })}
 
+/// A file of this device shown as a PDF: the session for `mountPdf`, or why not
+/// (the window then shows the file card). The person's own files and the files of a page; a shared
+/// space's file is shown as its card until it is read here the same way
+#[tauri::command(async)]
+pub fn open_pdf(device: State<'_, Device>, name: String) -> Result<u64, String> { device.in_one_sitting(|| {
+    // a page's own file, also one still on its way to storage
+    if commonty_app_pages::attach::is_page_file(&name) { return crate::pdf::open(&device, device.page_file(&name)?); }
+    if device.settings().space.is_some() { return Err("not shown here".into()); }
+    crate::pdf::open_file(&device, name)
+})}
+
+/// A mail attachment shown as a PDF: the session for `mountPdf`, or why not
+/// (the window then offers only Save)
+#[tauri::command(async)]
+pub fn open_mail_pdf(device: State<'_, Device>, id: String, index: usize) -> Result<u64, String> { device.in_one_sitting(|| {
+    let (name, bytes) = device.attachment(&id, index)?;
+    crate::pdf::open_attached(&device, name, bytes)
+})}
+
 #[tauri::command(async)]
 pub fn open_thing(device: State<'_, Device>, name: String, namespace: Option<String>) -> Result<View, String> { device.in_one_sitting(|| {
     // a page's own file, also one still on its way to storage
@@ -240,6 +259,16 @@ pub fn mail(app: tauri::AppHandle, device: State<'_, Device>, action: Mail) -> R
         Mail::Attach { files } => {
             let picked = app.dialog().file().set_title("Attach files").blocking_pick_files();
             let paths: Vec<_> = picked.unwrap_or_default().into_iter().filter_map(|p| p.into_path().ok()).collect();
+            device.attach(files, &paths)
+        }
+        // (lib.rs keeps their paths)
+        #[cfg(not(target_os = "android"))]
+        Mail::AttachDropped { files } => {
+            use commonty_app_pages::attach::PageFilesExt;
+            let paths = device.page_files_take_dropped();
+            if paths.iter().any(|p| p.is_dir()) {
+                return Err("a folder cannot be attached".into());
+            }
             device.attach(files, &paths)
         }
         // Android's dialogs give the app places to read and write, not paths
@@ -793,6 +822,48 @@ pub fn pages(app: tauri::AppHandle, device: State<'_, Device>, action: serde_jso
     Ok(out)
 })}
 
+/// The PDF viewer's door (docs/design/pdf.md): what the window asks of a PDF
+/// an app opened with `pdf::open`. It holds nothing of any app; the pictures
+/// come by the `pdf:` scheme (lib.rs), not through here
+#[tauri::command(async)]
+pub fn pdf(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
+    if action["do"] == "openLink" {
+        use tauri_plugin_opener::OpenerExt;
+        app.opener().open_url(crate::pdf::link(&device, &action)?, None::<&str>).map_err(|e| e.to_string())?;
+        return Ok(serde_json::json!({ "ok": true }));
+    }
+    if action["do"] == "copy" {
+        let (name, bytes) = crate::pdf::copy(&device, &action)?;
+        return save_copy(&app, &name, &bytes);
+    }
+    let out = crate::pdf::handle(&device, &action)?;
+    if ["save", "redacted", "extract"].iter().any(|a| action["do"] == *a) {
+        sync_soon(&app);
+    }
+    Ok(out)
+})}
+
+/// Saved where the person picks, in the system's dialog
+#[cfg(not(target_os = "android"))]
+fn save_copy(app: &tauri::AppHandle, name: &str, bytes: &[u8]) -> Result<serde_json::Value, String> {
+    use tauri_plugin_dialog::DialogExt;
+    let Some(to) = app.dialog().file().set_title("Save a copy").set_file_name(name).blocking_save_file() else {
+        return Ok(serde_json::json!({ "saved": false }));
+    };
+    let to = to.into_path().map_err(|e| e.to_string())?;
+    commonty_app_core::files::replace_file(&to, |f| std::io::Write::write_all(f, bytes).map_err(|e| e.to_string()))?;
+    Ok(serde_json::json!({ "saved": true }))
+}
+
+#[cfg(target_os = "android")]
+fn save_copy(_: &tauri::AppHandle, name: &str, bytes: &[u8]) -> Result<serde_json::Value, String> {
+    match commonty_app_device::android::save(name, "application/pdf", bytes) {
+        Ok(()) => Ok(serde_json::json!({ "saved": true })),
+        Err(e) if e == "not saved" => Ok(serde_json::json!({ "saved": false })),
+        Err(e) => Err(e),
+    }
+}
+
 /// What a page asks of the system's dialogs. The window never names a file to
 /// read, nor a place to write
 fn page_dialog(app: &tauri::AppHandle, device: &Device, action: &serde_json::Value) -> Option<Result<serde_json::Value, String>> {
@@ -1102,6 +1173,28 @@ pub fn projects(app: tauri::AppHandle, device: State<'_, Device>, action: serde_
     }
 })}
 
+/// The live translator (app/translate), on a phone so far
+#[tauri::command(async)]
+pub fn translate(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
+    // unlocked only
+    device.unlocked_here()?;
+    #[cfg(target_os = "android")]
+    {
+        use tauri::Manager;
+        let dir = app.path().app_data_dir().map_err(|e| e.to_string())?.join("translate");
+        let translator = commonty_app_translate::phone(dir, &device)?;
+        if action["do"] == "save" {
+            return translator.save(action["when"].as_str().unwrap_or_default(), |name, bytes| device.save_file(name, bytes));
+        }
+        translator.handle(&action)
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = (app, action);
+        Err("Translation is on phones for now.".into())
+    }
+})}
+
 #[cfg(test)]
 mod registered {
     // a command in COMMANDS the handler list in lib.rs lacks fails in the window only
@@ -1131,6 +1224,17 @@ mod registered {
         let mut seen = 0;
         for f in files {
             let text = std::fs::read_to_string(&f).unwrap();
+            // a name put together at run time is one this scan cannot hold to
+            // the list: app.js alone passes a name on
+            let passes_on = ["invoke(name, args) {", "invoke(name, args).catch("];
+            for part in text.split("invoke(").skip(1).filter(|p| !p.starts_with('"')) {
+                assert!(
+                    f.ends_with("web/app.js") && passes_on.iter().any(|w| format!("invoke({part}").starts_with(w)),
+                    "{} invokes a command it does not name: invoke({}",
+                    f.display(),
+                    part.lines().next().unwrap_or_default()
+                );
+            }
             for part in text.split("invoke(\"").skip(1) {
                 let name = part.split('"').next().unwrap();
                 seen += 1;
@@ -1156,6 +1260,50 @@ mod isolation {
         got.sort();
         assert_eq!(got, want);
     }
+
+    // one list for every system: a command that only some have would be
+    // refused, or not found, on the others alone
+    #[test]
+    fn every_system_answers_the_same_commands() {
+        let lib = include_str!("lib.rs");
+        let list = &lib[lib.find("generate_handler![").unwrap()..];
+        let list = &list[..list.find("]);").unwrap()];
+        assert!(!list.contains("cfg"), "a command only some systems answer: {list}");
+    }
+
+    // Android's page fetches a large answer by a command of Tauri's own. The
+    // frame must let that one through: without it the phone's Photos stayed
+    // empty. Tauri names it, so this asks Tauri itself, on any system
+    #[test]
+    fn the_frame_allows_the_fetch_of_a_large_answer() {
+        use std::str::FromStr;
+        use tauri::ipc::{Channel, InvokeResponseBody, JavaScriptChannelId};
+        let js = include_str!("../../isolation/index.js");
+        let name = js.split("const largeAnswer = \"").nth(1).and_then(|r| r.split('"').next()).expect("the frame names the fetch");
+        let app = tauri::test::mock_builder().build(tauri::test::mock_context(tauri::test::noop_assets())).unwrap();
+        let page = tauri::WebviewWindowBuilder::new(&app, "main", Default::default()).build().unwrap();
+        let answer = format!("[\"{}\"]", "a".repeat(8192));
+        let channel: Channel<InvokeResponseBody> = JavaScriptChannelId::from_str("__CHANNEL__:1").unwrap().channel_on(page.as_ref().clone());
+        channel.send(InvokeResponseBody::Json(answer.clone())).unwrap();
+        let mut headers = tauri::http::HeaderMap::new();
+        headers.insert("Tauri-Channel-Id", "0".parse().unwrap());
+        let got = tauri::test::get_ipc_response(
+            &page,
+            tauri::webview::InvokeRequest {
+                cmd: name.into(),
+                callback: tauri::ipc::CallbackFn(0),
+                error: tauri::ipc::CallbackFn(1),
+                url: if cfg!(windows) { "http://tauri.localhost" } else { "tauri://localhost" }.parse().unwrap(),
+                body: Default::default(),
+                headers,
+                invoke_key: tauri::test::INVOKE_KEY.to_string(),
+            },
+        );
+        match got {
+            Ok(InvokeResponseBody::Json(v)) => assert_eq!(v, answer),
+            other => panic!("Tauri does not answer {name} with what waited: {other:?}"),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1171,7 +1319,9 @@ mod sitting_tests {
         for name in COMMANDS.iter().filter(|c| !WHILE_LOCKED.contains(c) && !NOTHING_TO_HOLD_BACK.contains(c)) {
             let at = source.find(&format!("\npub fn {name}(")).unwrap_or_else(|| panic!("no command {name} in commands.rs"));
             let body = &source[at + 1..];
-            let body = &body[..body.find("\n#[tauri::command").unwrap_or(body.len())];
+            // (the last command ends where the tests begin, whose text names the guard)
+            let end = ["\n#[tauri::command", "\n#[cfg(test)]"].iter().filter_map(|m| body.find(m)).min();
+            let body = &body[..end.unwrap_or(body.len())];
             assert!(body.contains("device.in_one_sitting("), "the command {name} answers whatever locked while it ran: put its work in `device.in_one_sitting(|| ...)`");
         }
     }

@@ -14,7 +14,7 @@ import tomllib
 ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 
 # The walk's sections (app/tauri/src/walk.rs, SECTIONS); "shell" always walks
-SECTIONS = ["shell", "mail", "photos", "music", "movies", "files", "git", "settings", "games", "projects", "computers", "pages", "passwords", "org"]
+SECTIONS = ["shell", "mail", "photos", "music", "movies", "files", "git", "settings", "games", "projects", "computers", "pages", "passwords", "translate", "org"]
 
 # what each app crate's code is walked by. The device's settings and files
 # screens are its own; app-core's commands are every screen's. The window's
@@ -32,10 +32,13 @@ WALKED = {
     "commonty-app-computers": ["computers"],
     "commonty-app-passwords": ["passwords"],
     "commonty-app-games": ["games"],
+    "commonty-app-translate": ["translate"],
     "commonty-app-org": ["org"],
     "commonty-app-pages": ["pages"],
     "commonty-app-music": ["music"],
     "commonty-app-projects": ["projects"],
+    # the viewer the apps share: every app that shows a PDF walks when it changes
+    "commonty-shared-pdf": ["files", "pages", "mail"],
     "commonty-app-updater": ["shell"],
 }
 
@@ -56,15 +59,18 @@ SCREENS = {
     "app/web/screens/projects": ["projects"],
     "app/web/screens/settings/org.js": ["org"],
     "app/web/screens/settings/org.css": ["org"],
+    "app/web/screens/translate": ["translate"],
     "app/web/screens/settings/projects.js": ["settings", "projects"],
     "app/web/screens/settings": ["settings"],
     "app/web/screens/signin": ["shell"],
     "app/web/screens/home.js": ["shell"],
     "app/web/screens/home.css": ["shell"],
-    "app/web/screens/arrange.js": ["shell"],
+    "app/web/kit/arrange.js": ["shell", "files", "pages", "mail"],
+    # what the apps share (app/web/shared/<name>): walked with every app that shows it
+    "app/web/shared/pdf": ["files", "pages", "mail"],
 }
 # shared by some services' screens alone, and what About shows (test_units.py)
-SCREENS |= {"app/web/shared/preview": ["git"], "app/web/shared/photo": ["photos"],
+SCREENS |= {"app/web/shared/preview": ["git", "mail"], "app/web/shared/photo": ["photos"],
             "app/web/licences": ["settings"], "app/web/whatsnew.txt": ["settings"]}
 PAGES = ["app/web", "app/isolation"]
 
@@ -73,6 +79,7 @@ WALK_FILES = {
     "app/tauri/src/walk_movies.rs": ["movies"],
     "app/tauri/src/walk_games.rs": ["games"],
     "app/tauri/src/walk_pages.rs": ["pages"],
+    "app/tauri/src/walk_pdf.rs": ["files"],
     "app/tauri/src/walk_music.rs": ["music"],
     "app/tauri/src/walk_projects.rs": ["projects"],
     "app/tauri/src/walk_computers.rs": ["computers"],
@@ -266,10 +273,12 @@ def plan(files, names, deps, walked=None):
 
 # The walk over up to SHARDS machines side by side: seconds each section took
 # in one whole walk, to share them out evenly; only the balance depends on
-# these. Measured on GitHub's machines, 2026-12-25
+# these. Measured on GitHub's machines, 2026-12-25 (Movies with a second
+# window for its player, reckoned: the steps' own time and a second start)
 SHARDS = 3
-SECONDS = {"mail": 26, "photos": 136, "movies": 180, "files": 20, "git": 205, "settings": 226, "games": 80,
-           "computers": 49, "org": 89, "passwords": 192, "pages": 162, "projects": 300, "music": 215}
+SECONDS = {"mail": 26, "photos": 136, "movies": 250, "files": 20, "git": 205, "settings": 226, "games": 80,
+           "computers": 49, "org": 89, "passwords": 192, "pages": 162, "projects": 300, "music": 215,
+           "translate": 65}
 # the agent, locked-app and mail-frame tests, on the first machine
 AGENT = 130
 # organisations' steps start from Settings (walk.rs, NEEDS)

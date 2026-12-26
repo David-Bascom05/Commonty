@@ -25,7 +25,7 @@ function redraw() {
   shown = next;
   if (view) view.scrollTop = top;
 }
-const own = appData((action) => invoke(action.do === "publicSave" ? "git_save" : "git", { action }), me, redraw);
+const own = appData((action) => (action.do === "publicSave" ? invoke("git_save", { action }) : invoke("git", { action })), me, redraw);
 // this device's keys for programs (Keys, a repository's deploy keys)
 own.keys = (action) => invoke("git_keys", { action });
 // the page's kept answers dropped, as after a restart (the UI walk's cold start)

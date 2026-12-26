@@ -14,6 +14,7 @@ mod headless;
 mod leaving;
 mod livecheck;
 mod oslock;
+mod pdf;
 mod services;
 mod webprocess;
 #[cfg(target_os = "linux")]
@@ -34,7 +35,9 @@ mod walk_computers;
 mod walk_ssh;
 mod walk_passwords;
 mod walk_emoji;
+mod walk_translate;
 mod walk_pages;
+mod walk_pdf;
 mod walk_save;
 #[cfg(target_os = "linux")]
 mod walk_dialog;
@@ -86,6 +89,8 @@ fn handler() -> Handler {
         commands::status,
         commands::list_things,
         commands::open_thing,
+        commands::open_pdf,
+        commands::open_mail_pdf,
         commands::unlock,
         commands::lock,
         commands::leave,
@@ -114,6 +119,7 @@ fn handler() -> Handler {
         commands::movies,
         commands::music,
         commands::pages,
+        commands::pdf,
         commands::apps,
         commands::emoji,
         commands::agent,
@@ -127,6 +133,7 @@ fn handler() -> Handler {
         commands::passwords,
         commands::explain,
         commands::files,
+        commands::translate,
     ]);
     let real = gated(real);
     // the phone's walk begins once the app's context is there (setup)
@@ -342,6 +349,14 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         // pictures for Photos' <img>, from memory or this device's sealed
         // copy, off the window's thread (photos.rs)
+        // a page of an open PDF as a PNG: "/<session>/<page>/<scale>"
+        // (pdf.rs: a thread of the sitting, stoppable, bounded in time)
+        .register_asynchronous_uri_scheme_protocol("pdf", |ctx, request, responder| {
+            if walk::on() {
+                return responder.respond(walk_pdf::scheme(request.uri().path()));
+            }
+            pdf::scheme(ctx.app_handle().state::<Device>().inner().clone(), request.uri().path().to_string(), responder);
+        })
         .register_asynchronous_uri_scheme_protocol("photo", |ctx, request, responder| {
             let handle = ctx.app_handle().clone();
             let path = request.uri().path().to_string();
@@ -520,6 +535,9 @@ pub fn run() {
                 walk::start_android();
                 android::keystore_test();
                 android::background_test();
+                if let Ok(dir) = app.path().app_data_dir() {
+                    commonty_app_translate::phone_test(dir.join("translate"));
+                }
             }
             walk::run(app.handle().clone());
             agenttest::run(app.handle().clone());

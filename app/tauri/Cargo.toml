@@ -33,12 +33,16 @@ commonty-app-movies = { path = "../movies" }
 commonty-app-music = { path = "../music" }
 commonty-music-core = { path = "../../core/music/core" }
 commonty-app-pages = { path = "../pages" }
+commonty-shared-pdf = { path = "../shared/pdf" }
+commonty-pdf = { path = "../../core/pdf" }
 commonty-app-mail = { path = "../mail" }
 commonty-app-projects = { path = "../projects" }
 commonty-app-git = { path = "../git" }
 commonty-app-computers = { path = "../computers" }
 commonty-app-passwords = { path = "../passwords" }
 commonty-app-games = { path = "../games" }
+commonty-app-translate = { path = "../translate" }
+commonty-translate = { path = "../../core/translate" }
 commonty-app-updater = { path = "../updater" }
 # signing in: the users service, its log checked here
 commonty-accounts = { path = "../../core/accounts/client" }
@@ -161,6 +165,7 @@ tauri = { version = "2.13", features = ["isolation", "custom-protocol", "tray-ic
 minisign = "0.7"
 base64 = "0.22"
 tempfile = "3"
+# a device of its own, set up and unlocked (pdf.rs)
 # the certificate trusted from inside the app (nsstest.rs)
 commonty-loopback = { path = "../../core/loopback" }
 # a fake Chromecast's certificates, made in the test (movies_cast.rs)
@@ -169,3 +174,12 @@ rsa = "0.10"
 # a box on the loopback network, for the app's connections
 tokio = { version = "1", features = ["rt-multi-thread", "net"] }
 ed25519-dalek = "2"
+
+# a computer shows no translator; its walk runs the engine with scripted
+# words (walk_translate.rs), as the emulator's build does (`stand-in`)
+[target.'cfg(not(target_os = "android"))'.dependencies.commonty-translate]
+path = "../../core/translate"
+features = ["stand-in"]
+
+[features]
+stand-in = ["commonty-app-translate/stand-in", "commonty-translate/stand-in"]

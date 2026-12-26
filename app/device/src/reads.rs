@@ -20,6 +20,8 @@ use std::time::Duration;
 /// Mail's index and filter (commonty-app-mail names them by these)
 pub const MAIL_INDEX: &str = "mail/index.json";
 pub const MAIL_FILTER: &str = "mail/filter.json";
+/// and the first words of each message
+pub const MAIL_WORDS: &str = "mail/words.json";
 
 /// Folders whose small files (storage's KEEP_FILE_MAX) stay on this device
 /// once read: what screens draw from. Never library files.
@@ -27,6 +29,7 @@ pub const KEPT: &[&str] = &[
     commonty_app_core::apps::FOLDER,
     MAIL_INDEX,
     MAIL_FILTER,
+    MAIL_WORDS,
     "photos/state",
     "photos/settings",
     "movies/state",
@@ -41,11 +44,15 @@ pub const KEPT: &[&str] = &[
 /// plain state a screen keeps (what is shown, preferences), whose loss in a
 /// crash costs nothing but the change itself. Never keys, counters, grants
 /// or records of who may do what: those go into the catalog before they
-/// count (`Device::save_file`)
+/// count (`Device::save_file`). A saved talk of the translator's
+/// (`TRANSLATIONS`) is one too: a new file of the person's own, whole
 pub const DEFERRABLE: &[&str] = &["photos/settings", "movies/prefs", commonty_app_core::apps::FILE, commonty_app_core::apps::ORDER_FILE];
 
+/// Where the translator's saved talks go (app/translate)
+pub const TRANSLATIONS: &str = "Translations/";
+
 pub fn deferrable(name: &str) -> bool {
-    DEFERRABLE.contains(&name)
+    DEFERRABLE.contains(&name) || name.strip_prefix(TRANSLATIONS).is_some_and(|n| !n.is_empty() && !n.contains('/'))
 }
 
 /// The window's names for the services a changed file belongs to (app.js,
