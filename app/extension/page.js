@@ -1,6 +1,7 @@
 // In a frame that has a field: the menu brought up when a person chooses a
 // login field, and the values put in after they press one. It never holds a
-// secret before that press, and never reads what is typed
+// secret before that press. What is typed is read only in a user name's field,
+// while the menu is up, to narrow it
 if (!globalThis.commonty.page) {
   const { find, read, box } = globalThis.commonty;
   let open = null; // the menu up now: { field, token, close }
@@ -79,7 +80,14 @@ if (!globalThis.commonty.page) {
 
   addEventListener("click", (e) => { if (e.isTrusted && target(e)) offer(target(e)); else if (e.isTrusted) close(); }, true);
   addEventListener("focusin", (e) => { if (e.isTrusted && target(e) && performance.now() - tabbed < 500) offer(target(e)); }, true);
-  addEventListener("input", (e) => { if (e.isTrusted) close(); }, true);
+  // typed in a user name's field: the menu shows those that go with it. In any
+  // other field it is in the way: gone
+  addEventListener("input", (e) => {
+    if (!e.isTrusted || !open) return;
+    const f = target(e);
+    if (f !== open.field || f.type === "password" || formOf(f, open.as)?.username !== f) return close();
+    chrome.runtime.sendMessage({ do: "typed", token: open.token, text: f.value.slice(0, 100) }).catch(() => {});
+  }, true);
   addEventListener("scroll", close, true);
   addEventListener("resize", close);
   addEventListener("keydown", (e) => {

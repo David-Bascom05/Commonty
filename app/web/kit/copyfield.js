@@ -15,8 +15,8 @@ class CopyField extends Kit {
     if (secret) acts.append(el("c-button", { label: this.shown ? "Hide" : "Show", variant: "secondary", onclick: () => { this.shown = !this.shown; this.rebuild(); } }));
     if (this.opt("open")) acts.append(el("c-button", { label: this.opt("open"), variant: "secondary", onclick: () => this.dispatchEvent(new CustomEvent("open", { detail: value })) }));
     if (this.opt("copy", "Copy") !== "") acts.append(el("c-button", { label: this.opt("copy", "Copy"), onclick: () => this.dispatchEvent(new CustomEvent("copy", { detail: value })) }));
-    this.replaceChildren(el("div", { className: "cf" }, el("div", { className: "fv" },
-      el("span", { className: "fl", text: this.opt("label", "") }),
+    this.replaceChildren(el("div", { className: "cf" }, el("div", { className: "cf-words" },
+      el("span", { className: "cf-label", text: this.opt("label", "") }),
       el("span", { className: `val${this.opt("mono") !== undefined && this.opt("mono") !== false ? " mono" : ""}`, text: shown ? value : "•".repeat(Math.min(value.length, 16)) }),
       ...kept), acts));
   }

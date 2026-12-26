@@ -175,6 +175,37 @@ test("by the keyboard", async () => {
   await noMenu(p);
 });
 
+test("typing narrows the menu", async () => {
+  const p = await visit("/");
+  await p.click("#u");
+  const m = await menuUp(p); await wait(300);
+  seen = [];
+  const names = () => m.locator(".name").allTextContents();
+  const shows = (want) => until(async () => JSON.stringify(await names()) === JSON.stringify(want), JSON.stringify(want));
+  await p.keyboard.type("fam");
+  await shows(["Library, family"]);
+  await shot(p, "narrow");
+  // none goes with it: out of the way, and back when some do
+  await p.keyboard.type("x"); await shows([]);
+  await until(() => p.evaluate(() => [...document.querySelectorAll("html > div")].every((d) => d.getBoundingClientRect().height <= 1)), "nothing in the way");
+  await p.keyboard.press("Backspace"); await shows(["Library, family"]);
+  for (let i = 0; i < 3; i++) await p.keyboard.press("Backspace");
+  await shows(["Library, Ana", "Library, family"]);
+  await p.keyboard.type("MORENO"); await shows(["Library, Ana", "Library, family"]);
+  await p.keyboard.type("@"); await shows([]);
+  await p.keyboard.press("Backspace"); await shows(["Library, Ana", "Library, family"]);
+  await until(() => m.evaluate(() => document.body.dataset.seen === "true"), "seen again"); await wait(300);
+  await p.keyboard.press("ArrowDown"); await wait(100);
+  await p.keyboard.press("Enter");
+  await until(async () => (await values(p))[1], "filled");
+  assert.deepEqual(await values(p), ["ana.moreno", "made-up-ana"], "the whole user name, not what was typed");
+  assert.deepEqual(seen, ["fill https://library.test ana"], "the app is not told what is typed");
+  // a password being typed is no search
+  const q = await visit("/");
+  await q.click("#p"); await menuUp(q);
+  await q.keyboard.type("a"); await noMenu(q);
+});
+
 test("a form put in later, and one in a frame of the same site", async () => {
   const p = await visit("/later");
   await p.click("#b");

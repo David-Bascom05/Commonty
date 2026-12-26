@@ -3,6 +3,7 @@
 body { margin: 0; font: 15px/1.4 "Public Sans", system-ui, sans-serif; color: #1A1F1C; background: transparent; }
 button { font: inherit; color: inherit; background: none; border: 0; padding: 0; text-align: left; cursor: pointer; }
 button:focus-visible { outline: 3px solid #E0A21B; outline-offset: -2px; }
+.menu #list[hidden] { display: none; }
 .menu #list { background: #fff; border: 1px solid #C4CAD2; border-radius: 12px; padding: 5px; max-height: 398px; overflow: auto; }
 .popup { width: 340px; background: #fff; }
 .popup #list { padding: 6px; max-height: 420px; overflow: auto; }

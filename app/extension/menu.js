@@ -9,20 +9,37 @@ const seen = watch(list);
 const press = (m) => { if (seen()) port.postMessage(m); };
 const size = () => port.postMessage({ do: "size", height: Math.ceil(document.body.getBoundingClientRect().height) });
 
-let at = -1;
+let at = -1, all = null, drawn = 0;
+// those whose user name or name has the words typed; all of them for none
+const fitting = (v, text) => {
+  const words = text.trim().toLowerCase();
+  return { ...v, ok: { logins: v.ok.logins.filter((l) => !words || `${l.user} ${l.name}`.toLowerCase().includes(words)) } };
+};
+let typed = "";
+const show = (v) => {
+  at = -1;
+  const now = v.ok?.logins ? fitting(v, typed) : v;
+  // none goes with it: nothing in the way of the typing, until some do again
+  if (typed && now.ok?.logins && !now.ok.logins.length) list.replaceChildren();
+  else draw(list, now, (e, m) => { if (byKey || (e.isTrusted && performance.now() - drawn > 250)) press(m); });
+  list.hidden = !list.children.length;
+  // a row that has just come under the pointer was not the one meant
+  drawn = performance.now();
+  size();
+};
 port.onMessage.addListener((v) => {
   const rows = () => [...list.querySelectorAll("button")];
   if (v.key) {
     if (v.key === "Enter") { if (seen()) { byKey = true; rows()[at]?.click(); byKey = false; } return; }
-    at = (at + (v.key === "ArrowDown" ? 1 : -1) + rows().length) % rows().length;
+    if (rows().length) at = (at + (v.key === "ArrowDown" ? 1 : -1) + rows().length) % rows().length;
     rows().forEach((r, i) => r.classList.toggle("on", i === at));
     rows()[at]?.scrollIntoView({ block: "nearest" });
     return;
   }
   if ("filled" in v) return;
-  at = -1;
-  draw(list, v, (e, m) => { if (e.isTrusted || byKey) press(m); });
-  size();
+  if ("typed" in v) { typed = v.typed; if (all?.ok?.logins) show(all); return; }
+  all = v;
+  show(v);
 });
 // a real key press in the field, passed on by the page's script
 let byKey = false;
