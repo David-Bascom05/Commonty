@@ -15,7 +15,7 @@ import { around, carried, cut, marked, runsOf, toTell, turned, typed, under } fr
 import { moved, parted } from "./take.js";
 import { lines, place, sheet, step as cellStep, tableEl, tooMuch } from "./table.js";
 import { handle } from "./handle.js";
-import { along, behind, beside, depths, folded, folds, moved as placed, numbers, over, shifted, under } from "./nest.js";
+import { along, behind, beside, depths, folded, folds, moved as placed, numbers, over, shifted, under as reach } from "./nest.js";
 
 // Kinds without a text of their own. One has words all the same where another
 // device wrote in the line it was made of: they stand under it, and are typed
@@ -387,7 +387,7 @@ export function editor(host) {
       for (const c of [...row.classList]) if (/^in\d$/.test(c)) row.classList.remove(c);
       if (d[i]) row.classList.add(`in${d[i]}`);
       row.classList.toggle("shut", folds(b) && shut.has(b.id));
-      if (b.type !== "toggle" && folds(b)) row.querySelector(".fold").hidden = under(mirror.blocks, i, d) === i + 1;
+      if (b.type !== "toggle" && folds(b)) row.querySelector(".fold").hidden = reach(mirror.blocks, i, d) === i + 1;
       row.hidden = gone.has(i);
     });
   }
