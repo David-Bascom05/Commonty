@@ -178,9 +178,14 @@ pub fn summary(t: &collab::Thread, names: &BTreeMap<Key, String>) -> Value {
 
 // the list: newest first; `kind` "issue" or "pull", `state` "open" or "closed"
 pub fn list(h: &Held, kind: &str, state: &str, names: &BTreeMap<Key, String>) -> Value {
-    let mut ts: Vec<&collab::Thread> = h
-        .fold
-        .threads
+    let mut v = list_of(&h.fold.threads, kind, state, names, 0, usize::MAX);
+    v["verified"] = json!(h.verified);
+    v
+}
+
+// the same for anyone's threads (a box shows them so): `most` of them from `skip`
+pub fn list_of(threads: &[collab::Thread], kind: &str, state: &str, names: &BTreeMap<Key, String>, skip: usize, most: usize) -> Value {
+    let mut ts: Vec<&collab::Thread> = threads
         .iter()
         .filter(|t| t.hidden != 2)
         .filter(|t| (kind == "pull") == (t.kind == Kind::Pull))
@@ -189,7 +194,7 @@ pub fn list(h: &Held, kind: &str, state: &str, names: &BTreeMap<Key, String>) ->
     let closed = ts.len() - open;
     ts.retain(|t| (state == "open") == (t.state == 0 && t.merged.is_none()));
     ts.sort_by_key(|t| std::cmp::Reverse(t.number));
-    json!({ "open": open, "closed": closed, "verified": h.verified, "items": ts.iter().map(|t| summary(t, names)).collect::<Vec<_>>() })
+    json!({ "open": open, "closed": closed, "items": ts.iter().skip(skip).take(most).map(|t| summary(t, names)).collect::<Vec<_>>() })
 }
 
 fn comment_json(c: &collab::Comment, names: &BTreeMap<Key, String>) -> Value {
@@ -220,13 +225,30 @@ pub fn thread(c: &mut dyn Storage, local: &Local, h: &Held, repo: &str, number: 
     if t.hidden == 2 {
         return Err("deleted".into());
     }
-    let me = c.owner();
+    let mut v = thread_json(t, names);
+    v["mine"] = json!(t.author == c.owner());
+    v["canManage"] = json!(h.mine);
+    v["verified"] = json!(h.verified);
+    if t.kind == Kind::Pull {
+        if let Some(l) = t.revisions.last() {
+            v["checks"] = json!(checks_for(c, h, repo, &hex(&l.head)));
+        }
+        // what merging needs, judged as the push will be
+        if h.mine && t.merged.is_none() && t.state == 0 {
+            v["merge"] = merge_needs(c, local, h, repo, t).unwrap_or_else(|e| json!({ "ready": false, "why": [e] }));
+        }
+        let prs = stack_prs(c, local, h, repo);
+        v["stack"] = json!(commonty_git_core::stack::stack(&prs, number));
+        v["below"] = json!(prs.iter().find(|p| p.number == number).and_then(|p| commonty_git_core::stack::below(&prs, p)));
+    }
+    Ok(v)
+}
+
+// what every reader sees of an issue or pull request: its records alone
+pub fn thread_json(t: &collab::Thread, names: &BTreeMap<Key, String>) -> Value {
     let mut v = summary(t, names);
     v["body"] = json!(text(&t.body));
     v["edited"] = json!(t.edited);
-    v["mine"] = json!(t.author == me);
-    v["canManage"] = json!(h.mine);
-    v["verified"] = json!(h.verified);
     v["assignees"] = json!(t.assignees.iter().map(|k| who(names, k)).collect::<Vec<_>>());
     v["milestone"] = json!(text(&t.milestone));
     v["comments"] = json!(t.comments.iter().map(|c| comment_json(c, names)).collect::<Vec<_>>());
@@ -249,18 +271,8 @@ pub fn thread(c: &mut dyn Storage, local: &Local, h: &Held, repo: &str, number: 
             .collect::<Vec<_>>());
         v["queued"] = json!(t.queued.as_ref().map(|(head, since)| json!({ "head": hex(head), "since": since })));
         v["merged"] = json!(t.merged.as_ref().map(|m| json!({ "by": who(names, &m.by), "time": m.time, "commit": hex(&m.commit) })));
-        if let Some(l) = last {
-            v["checks"] = json!(checks_for(c, h, repo, &hex(&l.head)));
-        }
-        // what merging needs, judged as the push will be
-        if h.mine && t.merged.is_none() && t.state == 0 {
-            v["merge"] = merge_needs(c, local, h, repo, t).unwrap_or_else(|e| json!({ "ready": false, "why": [e] }));
-        }
-        let prs = stack_prs(c, local, h, repo);
-        v["stack"] = json!(commonty_git_core::stack::stack(&prs, number));
-        v["below"] = json!(prs.iter().find(|p| p.number == number).and_then(|p| commonty_git_core::stack::below(&prs, p)));
     }
-    Ok(v)
+    v
 }
 
 // the CI check records kept for a commit (docs/design/ci.md, Checks): the
@@ -269,7 +281,10 @@ fn checks_for(c: &mut dyn Storage, h: &Held, repo: &str, commit: &str) -> Value 
     if !h.mine {
         return json!([]);
     }
-    let all = crate::checks::list(c, repo).unwrap_or_default();
+    checks_json(&crate::checks::list(c, repo).unwrap_or_default(), commit)
+}
+
+pub fn checks_json(all: &[commonty_ci_workflow::checks::Check], commit: &str) -> Value {
     let mut newest: BTreeMap<(String, String), &commonty_ci_workflow::checks::Check> = BTreeMap::new();
     for k in all.iter().filter(|k| k.assignment.commit == commit) {
         let key = (k.assignment.workflow.clone(), k.assignment.name.clone());

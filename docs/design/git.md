@@ -514,6 +514,43 @@ the codes are `locked`, `denied`, `not_found`, `refused` (a rule) and
 A comment may be on a line of the change, or a reply in such a conversation.
 Lists narrow by title, label and author. A diff is of one's own repository.
 
+`concurrency` groups, of a workflow or of a job, work as on GitHub: one of a
+group runs, one more waits and takes the place of any that waited before, and
+`cancel-in-progress` stops the running one, the new one starting once its boxes
+have stopped. A replaced run that had not started leaves no record. Groups are
+kept by the device that queues the runs, so runs raised on two devices are not
+grouped together. A job nothing can be sent to (no runner for it, an OIDC
+token) holds no group, nor does one not yet let run; one that waits for
+approval keeps its group. A run whose record on the device cannot be read is
+not sent and says so on its repository's page; it holds nothing else.
+
+#### Environments
+
+An environment is a record of one repository, kept and signed like its secrets,
+in the owner's private storage: a name, the branches that may deploy to it
+(patterns; `refs/tags/...` for tags; none means the default branch only), and
+whether the owner must approve each run. A secret may belong to an environment:
+a job is given it only when it names that environment and passes its rules, and
+it replaces a repository secret of the same name, as on GitHub. They are set in
+the repository's CI settings in the app.
+
+The device that sends the job decides, before anything leaves it
+(`core/git/remote/src/environments.rs`):
+
+- the run's ref, as that device worked it out, must match the environment's
+  patterns, else the job fails, saying why, and nothing is sent;
+- no pull request's run passes, the owner's own included;
+- where approval is asked for, the job waits until the owner approves that run
+  in the app, under Runs (no command and no program's key approves);
+- it goes only to the owner's own hardware;
+- a job naming an environment that has no record fails, rather than run as if
+  it were guarded; one whose record cannot be read waits.
+
+Both are filed under the repository's own id, not its name, so a rename or
+making it public keeps them, by an older app too; a deleted repository loses
+them. Without approval, anyone who may push to an allowed branch can use its
+secrets.
+
 `commonty git wait` waits instead of asking again and again. Without `--since`
 it answers at once with `{"at":N,"changed":false}`; with `--since N` it
 answers when something in Git or CI has changed since then, or after
@@ -530,16 +567,62 @@ with it as head (at the next pass over them). Jobs that passed on the commit
 are not run again, unless others need them or `--all` is given; the new run's
 checks replace the old one's. Refused while a run of the commit is going.
 
-Not yet: logs of a job, or one job's re-run alone, by these commands, and use without the app unlocked (Limited
-keys). Line conversations have no screen.
+A workflow with `on: workflow_dispatch` is started by hand under Runs, or with
+`commonty git run-workflow <repo> <workflow> [name=value ...] [--ref <branch or
+tag>]`; `commonty git workflows <repo>` lists them with their inputs. The
+workflow is read at that branch or tag (the default branch), and its inputs are
+checked against it: unknown ones and missing required ones are refused. In
+`inputs`, a boolean or a number is one; in `github.event.inputs`, text.
+
+Not yet: logs of a job, or one job's re-run alone, by these commands, and use
+without the app unlocked. Line conversations have no screen.
+
+#### Git over HTTP, on this computer
+
+A key also answers the `commonty` command: with `COMMONTY_KEY=<id>:<secret>`
+and `COMMONTY_ADDRESS` set, `commonty git` sends each request, framed as to
+the app, to the same loopback address. It sends the secret nowhere else.
+Beyond reading and pushing, a key holds only the rights it was given: issues
+and pull requests (never approving, merging or the merge queue), releases,
+packages, and workflows (pushing a change to `.commonty/workflows` or
+`.github/workflows`: they run with the repository's secrets, so writing alone
+does not reach them). A request no right names is refused: secrets, deleting, visibility,
+another member's repositories.
+
+A program that cannot go through `commonty` (a build server's own git, a tool
+that wants a password) uses stock git at
+`http://127.0.0.1:41732/<you>/<repo>.git`, with a limited key: its id is the
+user name and its secret the password. Keys are made under Git, Keys, and on a
+repository's settings for that repository alone, its deploy keys
+(`core/git/keys`, `app/git` keys.rs, `app/web/screens/git/keys.js`). A key has a
+name, its repositories, read or write, and an end date at most a year away, a
+month if none is chosen. The secret is shown once; the list says when each key
+was last used; a revoked key is refused from its next request. Settings,
+Programs lists them with every other program's key.
+
+- Loopback only, and only while the app is unlocked. No box serves it, so there
+  is no push from another computer and none while the app is closed, and no box
+  is ever given a key's secret.
+- This computer checks the key and writes with its own device key, as for the
+  `git` command: branch protection, the queue and CI apply as they do to it.
+- A key names its repositories by the random id in each one's signed record,
+  not by name. It follows a rename, and never reaches a later repository of the
+  same name, whichever device deleted the first and made the second: every
+  request looks up the id the name has now.
+- A key has every branch of its repositories, and reads. Pushing is a
+  choice; replacing history and deleting a branch are each one more. It makes no
+  repository, and one push is at most 2 GiB.
+- Git LFS does not go over this address yet.
 
 
 ### Limited keys: Git's side
 
 One kind of key serves all of Commonty (limited-keys.md, `core/accounts/limited`,
 built apart from this page). Its `Repository` service declares what a key can
-name: a repository and branch patterns, and these actions. Git does not serve
-them yet. Where each is checked:
+name: a repository and branch patterns, and these actions. Git serves `fetch`,
+`create-branch`, `push`, `force-push` and `delete-branch`, on this computer
+alone (above). A key that writes through a box needs every reader to check it,
+which is not built. Where each is then checked:
 
 | action | checked |
 | --- | --- |
@@ -957,7 +1040,35 @@ and in the app's command:
 talks only to the app, and the app reads the site for it. `path` must be one
 of the GETs above.
 
+The app reads and writes the rule sets by name (`rulesets`, `rulesetSave`,
+`rulesetDelete`), every rule a record can hold; a set that a reader would not
+read back is refused. A key and a program on this computer cannot.
+
 ## Pages
+
+A repository's front page has its branch, clone addresses and commands, latest
+commit with its checks, files and README, and beside them the description,
+topics, licence, releases, languages (code only, by size) and contributors (one
+per author address), counted from the copy on the device. The count is kept
+beside the copy under the commit it was counted at: the page shows the kept one
+at once, and a new commit is counted behind it from the commits since, or anew
+after a rewrite. Past 200,000 commits the page says how many it counted. The
+checks are what stands of the commit's runs: the newest attempt of each job.
+
+A repository's settings are a section each, listed beside them: General (name,
+description, topics, default branch), Access (who can see it), Branch and tag
+rules (the sets by name, one open at a time, saved whole), Actions, Deploy
+keys and Danger zone. A change is saved where it is made and says so there.
+
+Under the header every page has the same row: Back, Repositories, Profile,
+Notifications, Keys and Jump to (Ctrl+K), which finds a page, a repository or a
+file. Back goes where one came from, with the scroll place and the typed filter
+(`trail.js`). A repository's tabs show how many issues and pull requests are
+open.
+
+Every kind of page is reached from Git's first page, and each has a link to its
+parent; `tests/ui/crawl.js` walks the screens with made-up data and fails
+when one does not.
 
 The pages are one set of screens (`app/web/screens/git/`), drawn in the app
 from the `git` command and on `git.commonty.org` from the HTTP API. The kit
@@ -1126,6 +1237,50 @@ Not yet:
 - Git LFS file locking (`git lfs lock`): not served.
 - The merge queue has no screen: it is set and watched with `commonty`
   (Programs).
+
+## A GitHub project's needs
+
+What the Commonty repository uses on GitHub, held against Commonty Git and CI.
+It is a list of gaps, not a plan to move: nothing of the repository is copied.
+Every test uses made-up repositories. "Works" means the named test passes;
+none of them ran a job on a box.
+
+| used on GitHub | here | proven by, or what is missing |
+| --- | --- | --- |
+| A repository of 2,600 files, 48 MB, 1,700 commits, many branches and tags | works | `a_repository_the_size_of_a_large_project_goes_across_whole` (`core/git/testing`) |
+| Branch rules and required checks | works | `core/git/core/tests/protect.rs`, `check_records_from_assigned_runs` |
+| Protected tags | works | rulesets take tags: `what_a_ruleset_covers` |
+| Merge queue (`queue.yml`, `queue.py`, the `queue` label) | works, built in | `a_queued_pull_request_lands_only_as_the_commit_that_was_tested`, `core/git/core/tests/queue.rs` |
+| `push` with branch, tag and path filters; `merge_group` | works | `core/git/remote/src/dispatch.rs` tests, `app/git/src/e2e_queue.rs` |
+| `pull_request`, opened and updated | works | `an_open_pull_requests_workflows_are_queued` |
+| `pull_request` with `types: [labeled]` | missing | no label event is raised (the queue does not need it) |
+| `schedule` (app, release, queue, password clients) | missing | the due lines are worked out (`due_schedules`), nothing calls it |
+| `workflow_dispatch` of a workflow, with inputs | works | `a_workflow_is_started_by_hand_with_its_inputs` |
+| Jobs on `ubuntu-24.04` | partly | your boxes, or others for a public job with no secret; only the slim image is on any box, not the full one |
+| Jobs on Windows | partly | `windows-lean` on your boxes; not tried with these workflows |
+| Jobs on macOS | missing | no runner; the job is held |
+| `needs`, `if`, matrix, `fail-fast`, `max-parallel`, outputs | works | `core/ci/workflow/src/graph.rs` tests, `one_job_one_leg_with_needs_filled_in` |
+| `concurrency` and `cancel-in-progress` | missing | ignored: an older run goes on |
+| Stopping a run by hand (`stop.py`) | missing | no command |
+| Re-running | works, a commit's workflows | `a_commit_runs_again_what_did_not_pass_or_all_of_it`; not one job alone |
+| Third-party actions, pinned by commit | works | `actions_imported_and_pinned` |
+| The repository's own composite actions (`./.github/actions/`) | unknown | the engine takes the path (`unpinned_or_expression_actions_do_not_resolve_implicitly`); no job was run |
+| Artifacts between a run's jobs | works | `what_a_job_uploaded_goes_to_the_jobs_after_it_until_the_run_ends` |
+| Build caches | works in storage | `releases_and_caches_in_storage` |
+| Repository secrets, held to branches and workflows | works, your boxes | `secrets_stay_the_owners_and_follow_their_repository`, `a_secret_is_held_to_its_branches_and_workflows` |
+| Environments (`release`) and their secrets | missing | such a job is not sent |
+| A token in the job (`GITHUB_TOKEN`, `QUEUE_TOKEN`) and `permissions` | missing | a job reaches no Git or CI command; OIDC jobs are not sent either |
+| Releases with notes and files | works | `releases_and_caches_in_storage`, `core/git/box/tests/releases.rs` |
+| Release files and artifacts up to 20 GB | unknown | the code sets no cap; never tried at that size |
+| Build attestations (`attest-build-provenance`) | missing | a check says which box ran a job, not what a file was built from |
+| Pull requests, issues and reviews by programs (`gh pr`, `gh issue`) | works on your computer | `commonty pr` and `issue`; `app/git/src/e2e_queue.rs` |
+| Stock git from a program with its own password | missing | the `git` command works for your own programs only; no password of a program's own |
+| Waiting for checks | works | `a_waiting_program_is_woken_by_a_push` |
+| GitHub's HTTP API in scripts: runs and jobs (`gate.py`, `proven.py`, `full-image.py`, `core/cli` releases) | missing | `commonty git runs` and `checks` give some of it, on your computer only |
+| GitHub's HTTP API: check runs, statuses, dispatches, labels (`queue.py`), issues (`holds.py`), caches (`cache.py`) | missing | `queue.py` is replaced by the built-in queue; the rest would be rewritten |
+
+In the order they block: schedules; environments and tokens,
+so no release; `concurrency`; macOS; the scripts that call GitHub.
 
 ## The way in
 

@@ -111,7 +111,32 @@ pub struct Ready {
     pub environment: Option<String>,
     /// `timeout-minutes`, where the job writes one
     pub timeout_minutes: Option<u64>,
+    pub concurrency: Option<Concurrency>,
     pub resolved: Resolved,
+}
+
+/// `concurrency:`, of a workflow or a job: one of a group runs and at most
+/// one more waits; `cancel` stops the running one for a newer
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Concurrency {
+    pub group: String,
+    #[serde(default)]
+    pub cancel: bool,
+}
+
+// group names are read without case, as on GitHub
+fn group_of(v: &Yaml, c: &Contexts) -> Result<Option<Concurrency>, String> {
+    let (group, cancel) = match v {
+        Yaml::Mapping(m) => (get(m, "group").and_then(scalar), get(m, "cancel-in-progress")),
+        v => (scalar(v), None),
+    };
+    let Some(group) = group else { return Err("concurrency: no group".into()) };
+    let group = expr::interpolate(&group, c)?.to_lowercase();
+    let cancel = match cancel {
+        Some(v) => matches!(json(v, c, 0)?, Value::Bool(true)),
+        None => false,
+    };
+    Ok((!group.is_empty()).then_some(Concurrency { group, cancel }))
 }
 
 struct Node<'a> {
@@ -122,6 +147,7 @@ struct Node<'a> {
 
 pub struct Graph {
     jobs: Yaml,
+    concurrency: Option<Yaml>,
 }
 
 fn get<'a>(map: &'a yaml_serde::Mapping, key: &str) -> Option<&'a Yaml> {
@@ -244,7 +270,7 @@ impl Graph {
         }
         let doc: Yaml = yaml_serde::from_slice(workflow).map_err(|e| e.to_string())?;
         let jobs = doc.get("jobs").cloned().filter(Yaml::is_mapping).ok_or("no jobs")?;
-        let graph = Graph { jobs };
+        let graph = Graph { jobs, concurrency: doc.get("concurrency").cloned() };
         let nodes = graph.nodes()?;
         if nodes.len() > MOST_JOBS {
             return Err("too many jobs".into());
@@ -296,6 +322,11 @@ impl Graph {
     /// Moves the run on: settles every job whose needs are done, and returns
     /// the legs that may start now (marked started). `base` holds the
     /// `github`, `inputs` and `vars` contexts.
+    /// The workflow's own `concurrency:`, which the whole run holds
+    pub fn concurrency(&self, base: &Contexts) -> Result<Option<Concurrency>, String> {
+        self.concurrency.as_ref().map_or(Ok(None), |v| group_of(v, base))
+    }
+
     pub fn advance(&self, progress: &mut Progress, base: &Contexts) -> Result<Vec<Ready>, String> {
         let nodes = self.nodes()?;
         let mut ready = Vec::new();
@@ -531,6 +562,7 @@ impl Graph {
                 }
             }
         };
+        let concurrency = get(node.body, "concurrency").map(|v| group_of(v, &c)).transpose()?.flatten();
         let inputs = c.roots.get("inputs").and_then(Value::as_object).cloned().unwrap_or_default();
         let called = if name == node.id { String::new() } else { name.clone() };
         Ok(Ready {
@@ -540,6 +572,7 @@ impl Graph {
             runs_on,
             environment,
             timeout_minutes,
+            concurrency,
             resolved: Resolved { name: called, needs, matrix, inputs, artifacts: None },
         })
     }

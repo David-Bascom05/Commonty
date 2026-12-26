@@ -59,7 +59,7 @@ impl Helper {
         Ok(Helper { agent, repo, owner: (owner != username).then_some(owner), git: Git::default(), state, listed: BTreeMap::new() })
     }
 
-    fn list(&mut self, out: &mut impl Write) -> Result<(), String> {
+    fn list(&mut self, for_push: bool, out: &mut impl Write) -> Result<(), String> {
         let v = match (self.agent.call(&Request::GitList { repo: self.repo.clone() }.in_owner(self.owner.as_deref())), &self.owner) {
             (Ok(v), _) => v,
             // someone else's repository, not shared with this device through
@@ -72,6 +72,11 @@ impl Helper {
             }
             (Err(e), None) => return Err(e),
         };
+        // a push makes a repository that is not there; reading one is a name
+        // that is not right
+        if !for_push && v["exists"] == false {
+            return Err(format!("{}: no such repository. `commonty git list` shows yours", self.repo));
+        }
         self.listed.clear();
         for pair in v["refs"].as_array().into_iter().flatten() {
             let (Some(oid), Some(r)) = (pair[0].as_str(), pair[1].as_str()) else { continue };
@@ -185,7 +190,7 @@ impl Helper {
                 "" => break,
                 "capabilities" => write!(out, "fetch\npush\noption\n\n"),
                 "list" | "list for-push" => {
-                    self.list(out)?;
+                    self.list(line == "list for-push", out)?;
                     Ok(())
                 }
                 l if l.starts_with("option ") => {
