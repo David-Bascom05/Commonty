@@ -56,7 +56,11 @@ MAY = {
     "app/device/src/net.rs": {CARRIES: "delete"},
     "app/device/src/saves.rs": {
         "the exact versions this save let go, or the save given to storage": "give_one",
-        "a copy of it was set aside": "set_aside_damaged",
+        "a copy of it was set aside": "look_at",
+        CARRIES: "delete unlink",
+        "storage has the text, or the removal, on its disk": "given",
+        "the boxes have it; not known is no": "sent",
+        "only the note of a save the boxes had, a day after it; no text is in it": "held",
     },
     "app/device/src/shared.rs": {"its replacement was read back whole": "migrate_legacy_outbox"},
     "app/device/src/signin.rs": {CARRIES: "delete"},
@@ -66,7 +70,6 @@ MAY = {
     "app/git/src/ci.rs": {OWN: "send_to_box store_run unrun_run"},
     "app/git/src/gitworld.rs": {CARRIES: "delete", OWN: "push_large"},
     "app/mail/src/drafts.rs": {
-        ASKED: "remove",
         SPENT: "keep_open not_sent",
         "a copy of it was set aside": "note_at",
     },
@@ -76,7 +79,6 @@ MAY = {
     "app/music/src/music.rs": {CARRIES: "delete"},
     "app/pages/src/pages_boxes.rs": {CARRIES: "delete"},
     "app/pages/src/pages_sync.rs": {"only this device's own updates, under a whole snapshot thirty days on the boxes": "compact"},
-    "app/passwords/src/passwords.rs": {CARRIES: "delete delete_one"},
     "app/photos/src/photos.rs": {CARRIES: "delete", ASKED: "photos", OWN: "settle"},
     "app/projects/src/you.rs": {SPENT: "save"},
     "app/tauri/src/agent.rs": {ASKED: "files"},
