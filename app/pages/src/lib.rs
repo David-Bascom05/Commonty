@@ -198,10 +198,6 @@ fn sync_steps(held: Documents, client: &mut Client, taken: &mut usize) -> Result
         held(&mut |d| if let Some(o) = d { done = f(o) });
         done
     };
-    // a page's files before the words that name them. Nothing here holds up the words
-    let mut dir = None;
-    step(&mut |o| { dir = Some(o.dir.clone()); Ok(()) })?;
-    if let Some(dir) = dir { if let Err(e) = attach::give(client, &dir) { eprintln!("pages: a file is kept here, stored at the next sync: {e}"); } }
     step(&mut |o| o.pages.push(&mut Boxes { client: &mut *client, dir: &o.dir, seal: o.seal }).map(|_| ()))?;
     // each object is asked for once in a sync, so it ends whatever became of
     // them: one not read, or refused for want of another, is the next sync's
@@ -237,6 +233,8 @@ impl commonty_app_device::hooks::Service for PagesService {
     // all it holds is in the device's memory (sitting.rs)
     fn forget(&self, _: &Device, _: u64) {}
     fn after_sync(&self, device: &Device) {
+        // a page's files before the words that name them. Nothing here holds up the words
+        attach::give_now(device);
         let Some(sitting) = device.this_sitting() else { return };
         if device.with_client_away(|c| sync_pages(&sitting, c)).is_none() {
             eprintln!("pages: left for the next sync: the client is out");
@@ -246,10 +244,10 @@ impl commonty_app_device::hooks::Service for PagesService {
     // a page of the open documents
     fn records_changed(&self, device: &Device) {
         let Some(sitting) = device.this_sitting() else { return };
-        device.with_client_away(|c| {
-            let new = sitting.memory(|d: &mut Docs| d.0.as_mut().is_some_and(|o| !o.pages.unread(&Boxes { client: &mut *c, dir: &o.dir, seal: o.seal }).is_empty()));
-            if new == Some(true) { sync_pages(&sitting, c); }
+        let new = device.with_client_away(|c| {
+            sitting.memory(|d: &mut Docs| d.0.as_mut().is_some_and(|o| !o.pages.unread(&Boxes { client: &mut *c, dir: &o.dir, seal: o.seal }).is_empty()))
         });
+        if new == Some(Some(true)) { self.after_sync(device); }
     }
 }
 
@@ -318,6 +316,7 @@ mod tests {
 
     // the sync's work on documents a test holds itself
     pub(crate) fn sync_open(state: &mut Option<Open>, dir: &std::path::Path, client: &mut Client) -> bool {
+        if let Err(e) = attach::give(client, &dir.join("pages")) { eprintln!("{e}"); }
         let state = std::cell::RefCell::new(state);
         super::sync_open(&|f| f(&mut state.borrow_mut()), dir, client)
     }
