@@ -797,6 +797,20 @@ async function moveOut(b, mirror) {
     } catch (e) { fail(e); }
   } }) });
 }
+// a template's lines at the cursor's: ready-made, or copied from a page
+async function template(b, mirror) {
+  const { READY } = await import("./templates.js");
+  const p = popup({ title: "Template", className: "pages-pop small", body: await picker(tree, mirror.id, { icon: placeIcon, lines: [], first: READY.map((r) => ({ ...r, to: r })), pick: async (to) => {
+    p.close();
+    try {
+      await flush();
+      const r = await ask({ do: "put_template", page: mirror.id, after: b.id, ...(to.lines ? { lines: to.lines() } : { from: to }) });
+      await takeIn();
+      if (onScreen(mirror)) mirror.v.ed.focusAt(r.made[0], "end");
+      toast(to.lines ? `${to.name} is in the page` : `Copied from ${tree.find((n) => n.id === to)?.title || "Untitled"}`, "", () => turnBack("undo"));
+    } catch (e) { fail(e); }
+  } }) });
+}
 async function movePage(id, parent, page) {
   try { await ask({ do: "move_page", page: id, parent: parent ?? undefined }); if (parent) open.add(parent); go("pages", { page }); } catch (err) { fail(err); }
 }
@@ -1363,6 +1377,7 @@ const hostOf = (v, aside) => ({
     // (a page beside a table is commented on once it is open as a page)
     ...(aside ? {} : { comment: (b) => commentsPanel(b.text?.trim() || b.type !== "text" ? b.id : null).catch(fail) }),
     moveout: moveOut,
+    template: (b, mirror) => template(b, mirror).catch(fail),
     history: () => historyBar(v.mirror.id),
     export: () => exportPopup(v.mirror.id),
     address: () => copyAddress(v.mirror.id),
