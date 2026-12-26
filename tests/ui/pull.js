@@ -41,6 +41,23 @@ const stands = (id = head) => ({ branches: [{ name: "main", commit: { id: from }
 const offered = () => all(".tside").some((s) => s.getClientRects().length && s.textContent.includes("Delete branch"));
 
 const TESTS = {
+  async "the ways to merge are those the branch's rules take, each saying what it bypasses"() {
+    const at = to.pull("ann", "garden", 2), says = () => all(".tside.merge .why").map((w) => w.textContent).join();
+    const names = () => all(".tside.merge option").map((o) => o.value).join();
+    await page(at, { pull: { merge: { ready: true, why: [] } } });
+    must(names() === "merge,squash,rebase" && says() === "", `no rules: ${names()} ${says()}`);
+    const p = await page(at, { pull: { merge: { ready: true, why: [], ways: [{ way: "squash", why: [] }, { way: "merge", why: ["Bypassing: linear history"] }] } } });
+    must(names() === "squash,merge" && says() === "", `under rules: ${names()} ${says()}`);
+    const pick = box.querySelector(".tside.merge select");
+    pick.value = "merge"; pick.dispatchEvent(new Event("change", { bubbles: true }));
+    must(says() === "Bypassing: linear history", `says ${says()}`);
+    pick.value = "squash"; pick.dispatchEvent(new Event("change", { bubbles: true }));
+    must(says() === "", `still says ${says()}`);
+    press(".tside.merge button", "Merge"); await settle(80);
+    must(JSON.stringify(p.asked("merge")) === JSON.stringify([["merge", "garden", 2, "squash"]]), JSON.stringify(p.asked("merge")));
+    await page(at, { pull: { merge: { ready: false, why: ["2 approvals needed"] } } });
+    must(says() === "2 approvals needed" && box.querySelector(".tside.merge button").disabled, says());
+  },
   async "a merged branch is deleted where the merge is read, once asked"() {
     const p = await page(to.pull("ann", "garden", 2), { pull: merged, answers: stands() });
     must(offered(), "not offered");

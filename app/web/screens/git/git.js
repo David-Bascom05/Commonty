@@ -1903,6 +1903,7 @@ function settings(p, host, root) {
 // ---- issues and pull requests (docs/design/git.md, Collaboration)
 
 const STATE = { open: ["Open", "green"], closed: ["Closed", "grey"], merged: ["Merged", "blue"] };
+const MERGE_WAYS = [{ value: "merge", label: "Merge commit" }, { value: "squash", label: "Squash and merge" }, { value: "rebase", label: "Rebase and merge" }];
 const VERDICT = { approve: ["Approved", "green"], changes: ["Changes requested", "red"], comment: ["Commented", "grey"] };
 
 function stateIcon(t) {
@@ -2195,8 +2196,14 @@ function thread(p, host, root) {
             return el("div", { className: "check-row" }, el("c-badge", { text: cw, tone: ct }), el("b", { text: k.name }), el("span", { className: "mono wf", text: k.workflow }));
           }) : [el("span", { className: "note", text: "No checks on this revision" })])));
         if (t.merge && !host.readOnly) {
-          const method = el("c-select", { label: "How to merge", bare: true, size: "small", options: [
-            { value: "merge", label: "Merge commit" }, { value: "squash", label: "Squash and merge" }, { value: "rebase", label: "Rebase and merge" }] });
+          // under rules, the ways they take, each with what the owner bypasses by it
+          const ways = t.merge.ready ? t.merge.ways : null;
+          const method = el("c-select", { label: "How to merge", bare: true, size: "small",
+            options: ways ? ways.map((w) => MERGE_WAYS.find((m) => m.value === w.way)) : MERGE_WAYS });
+          const whys = el("div", { className: "whys" });
+          const say = () => whys.replaceChildren(...((ways?.find((w) => w.way === method.value) ?? t.merge).why ?? []).map((w) => el("span", { className: "why", text: w })));
+          method.addEventListener("change", say);
+          say();
           const said = el("span", { className: "said", role: "alert" });
           const go = el("button", { type: "button", className: "gbtn primary", text: "Merge", disabled: !t.merge.ready || Boolean(t.below) || t.draft, onclick: async () => {
             go.disabled = true;
@@ -2205,7 +2212,7 @@ function thread(p, host, root) {
           } });
           side.push(el("section", { className: `card tside merge ${t.merge.ready ? "ready" : "blocked"}` },
             el("h2", { text: t.merge.ready ? "Ready to merge" : "Not ready to merge" }),
-            ...(t.merge.why ?? []).map((w) => el("span", { className: "why", text: w })),
+            whys,
             t.below ? el("span", { className: "why", text: `#${t.below} below it merges first` }) : null,
             t.draft ? el("span", { className: "why", text: "A draft does not merge" }) : null,
             el("div", { className: "row" }, method, go), said));
