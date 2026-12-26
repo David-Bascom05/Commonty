@@ -58,6 +58,7 @@
 .sender .avatar { width: 40px; height: 40px; background: var(--navy-2); font-size: 15px; }
 .sender .names { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .sender .line { display: flex; align-items: center; gap: 10px; font-size: 15px; flex-wrap: wrap; }
+.sender .line b { min-width: 0; overflow-wrap: anywhere; }
 .sender .route { font-family: var(--mono); font-size: 13px; color: var(--ink-2); overflow-wrap: anywhere; }
 .sender .time { font-size: 14px; color: var(--ink-2); font-variant-numeric: tabular-nums; flex-shrink: 0; }
 .tags { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
@@ -147,7 +148,9 @@
   .mail.reading .reader { display: flex; }
   .reader-in { padding: 20px 18px; gap: 16px; }
   .reader h2 { font-size: 22px; }
+  .sender { align-items: flex-start; }
   .sender .avatar { width: 38px; height: 38px; }
+  .sender .time { max-width: 82px; text-align: right; }
   .phone-acts { display: flex; gap: 10px; margin-top: auto; padding-top: 8px; }
   .phone-acts c-button { flex: 1; }
   .phone-acts c-iconbutton { margin-left: auto; }

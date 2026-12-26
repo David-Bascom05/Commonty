@@ -676,6 +676,7 @@ fn mail(action: Value) -> Result<Value, String> {
             let list: Vec<Value> = entries()
                 .into_iter()
                 .filter(|_| f["sent"] != true && f["spam"] != true)
+                .filter(|e| archived().iter().any(|id| e["id"] == id.as_str()) == (f["archived"] == true))
                 .filter(|e| f["unread"] != true || e["read"] == false)
                 .filter(|e| f["membersOnly"] != true || e["member"] == true)
                 .filter(|e| text.is_empty() || e["subject"].as_str().unwrap_or_default().to_lowercase().contains(&text))
@@ -688,6 +689,17 @@ fn mail(action: Value) -> Result<Value, String> {
                 _ => (list, None),
             };
             Ok(json!({ "next": next, "entries": list, "unread": unread, "addresses": ["david", "shopping.k7d2", "bank.p4x9"] }))
+        }
+        "markAll" => {
+            let ids: Vec<String> = action["ids"].as_array().into_iter().flatten().filter_map(|i| i.as_str().map(String::from)).collect();
+            if let Some(on) = action["archived"].as_bool() {
+                let mut all = archived();
+                all.retain(|id| !ids.contains(id));
+                if on {
+                    all.extend(ids);
+                }
+            }
+            Ok(json!({ "ok": true }))
         }
         "open" => opened(action["id"].as_str().unwrap_or_default()),
         "aliases" => Ok(json!([{ "name": "shopping.k7d2", "on": true }, { "name": "bank.p4x9", "on": true }, { "name": "newsletter.m2c8", "on": false }])),
@@ -722,6 +734,10 @@ fn mail(action: Value) -> Result<Value, String> {
 
 // Mail's drafts, kept while the walk runs
 static DRAFTS: Mutex<Vec<(String, Value)>> = Mutex::new(Vec::new());
+static ARCHIVED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+fn archived() -> std::sync::MutexGuard<'static, Vec<String>> {
+    ARCHIVED.lock().unwrap_or_else(|e| e.into_inner())
+}
 static OPEN_DRAFT: Mutex<Value> = Mutex::new(Value::Null);
 fn drafts() -> std::sync::MutexGuard<'static, Vec<(String, Value)>> {
     DRAFTS.lock().unwrap_or_else(|e| e.into_inner())

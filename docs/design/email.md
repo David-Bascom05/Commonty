@@ -100,6 +100,11 @@ appears. Replies to outside addresses are not built yet; the message says so.
   ever loaded, so no tracking pixels: images are shown only when they are
   part of the message. Links show their real target and open in the system
   browser only from the app, after a click.
+- Archive puts a message out of the inbox and its count, and nowhere else: it
+  is under Archive, its labels, its address and a search. It is kept as the
+  label `archived`, which no one can give by hand, so it syncs and merges as
+  labels do; a version that does not know it shows the message in the inbox.
+  Archive and Spam have Undo.
 - Attachments are listed with name, type and size, and saved where the
   person picks; never opened by the app.
 - Member mail can carry files, sealed whole with the message (25 MB in

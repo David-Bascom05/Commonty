@@ -536,6 +536,9 @@ pub enum Mail {
     /// waits for no sync
     Open { id: String, #[serde(default)] quietly: bool },
     Mark { id: String, read: Option<bool>, spam: Option<bool> },
+    /// the same for several at once, as one change; `archived` puts them away
+    /// or back into the inbox
+    MarkAll { ids: Vec<String>, #[serde(default)] read: Option<bool>, #[serde(default)] spam: Option<bool>, #[serde(default)] archived: Option<bool> },
     Label { id: String, label: String, on: bool },
     /// to a member: sealed for them on this device. To an alias, only once
     /// the person confirms the username it reaches (`confirm`): the mail
@@ -611,6 +614,8 @@ pub struct MailFilter {
     pub spam: bool,
     /// the mail this account sent instead of the inbox
     pub sent: bool,
+    /// what was archived instead of the inbox
+    pub archived: bool,
     /// searched on the device, in the summaries and the messages themselves
     pub text: Option<String>,
     /// the most entries answered, and where to go on from (`MailList::next`);
