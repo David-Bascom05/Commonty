@@ -52,7 +52,6 @@ pub fn open_pdf(device: State<'_, Device>, name: String) -> Result<u64, String> 
 /// (the window then offers only Save)
 #[tauri::command(async)]
 pub fn open_mail_pdf(device: State<'_, Device>, id: String, index: usize) -> Result<u64, String> { device.in_one_sitting(|| {
-    device.activity();
     let (name, bytes) = device.attachment(&id, index)?;
     crate::pdf::open_attached(&device, name, bytes)
 })}
@@ -800,7 +799,6 @@ pub fn pages(app: tauri::AppHandle, device: State<'_, Device>, action: serde_jso
 /// come by the `pdf:` scheme (lib.rs), not through here
 #[tauri::command(async)]
 pub fn pdf(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
-    device.activity();
     if action["do"] == "openLink" {
         use tauri_plugin_opener::OpenerExt;
         app.opener().open_url(crate::pdf::link(&device, &action)?, None::<&str>).map_err(|e| e.to_string())?;
