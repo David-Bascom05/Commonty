@@ -14,9 +14,20 @@ const WEIGHT: f32 = 700.0;
 
 /// Fill `text` in `col` (0..255 each), `px` pixels to the em, its baseline
 /// starting at (`x`, `y`). A character the font lacks is left out (the
-/// window would take it from another font).
-pub(crate) fn fill(img: &mut RgbImage, text: &str, x: f32, y: f32, px: f32, col: [f32; 3]) -> Result<(), String> {
+/// window would take it from another font). `alpha`: how solid, 0 to 1.
+pub(crate) fn fill(img: &mut RgbImage, text: &str, x: f32, y: f32, px: f32, col: [f32; 3], alpha: f32) -> Result<(), String> {
     let (iw, ih) = (img.width() as i64, img.height() as i64);
+    if alpha < 1.0 {
+        // seen through as one: letters that touch are no darker there
+        let l = layer(text, x, y, px)?;
+        for (i, c) in l.cover.iter().enumerate() {
+            let (px, py) = (l.left + i as i64 % l.width as i64, l.top + i as i64 / l.width as i64);
+            if px < 0 || py < 0 || px >= iw || py >= ih { continue; }
+            let c = *c as f32 / 255.0 * alpha;
+            for (v, k) in img.get_pixel_mut(px as u32, py as u32).0.iter_mut().zip(col) { *v = (*v as f32 * (1.0 - c) + k * c).round().clamp(0.0, 255.0) as u8; }
+        }
+        return Ok(());
+    }
     cover(text, x, y, px, |px, py, c| {
         if px < 0 || py < 0 || px >= iw || py >= ih {
             return;
