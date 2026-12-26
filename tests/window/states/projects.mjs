@@ -434,7 +434,7 @@ async function displayed(p) {
       if (innerWidth > 720) no("the list's bar takes two lines", $(".pj-bar").getBoundingClientRect().height < 70);
       const whole = keys(); await layout("Board"); await part("Active"); no("Active is not the board it was pressed on", $(".pj-board:not(.away)") && keys() === whole && $(".pj-which [aria-selected=true]").textContent === "Active");
       no("the sidebar loses the place in a part of the issues", $(".pj-nav-item.on")?.textContent === "Issues");
-      await part("Backlog"); no("Backlog shows what is begun", keys() === ""); await part("All"); await layout("List"); no("All is not all", keys() === whole); }
+      await part("Backlog"); no("Backlog shows what is begun", keys() === ""); await part("All"); await layout("List"); no("All is not all", keys() === whole); no("what the other parts show stays hidden in the page", all(".pj-main .pj-list, .pj-main .pj-board").length <= 2); }
     // a group folds to its head and opens again, by a press or T, and the arrows pass it by
     { const list = () => $(".pj-list:not(.away)"), head = (w) => [...list().querySelectorAll(".pj-group")].find((g) => g.querySelector(".name").textContent === w), rows = () => list().querySelectorAll(".pj-row").length, press = async (k) => { document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true })); await wait(80); };
       m.go("projects", { place: { kind: "list", team: "T", scope: "" } }); await wait(250); const had = rows(), todo = Number(head("Todo").querySelector(".n").textContent);
