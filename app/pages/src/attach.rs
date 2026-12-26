@@ -112,6 +112,9 @@ fn shown(path: &str) -> Option<(&'static str, u64)> {
     }
 }
 
+/// Whether a page shows this file as a picture
+pub(crate) fn is_picture(path: &str) -> bool { shown(path).is_some_and(|(mime, _)| mime.starts_with("image/")) }
+
 /// The endings a choice of files is for, by what the "/" menu asks (`only`)
 pub fn endings(only: &str) -> Option<(&'static str, &'static [&'static str])> {
     Some(match only {

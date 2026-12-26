@@ -18,6 +18,7 @@ pub mod pages;
 pub mod pages_boxes;
 pub mod pages_md;
 pub mod pages_pdf;
+mod pages_pictures;
 pub mod preview;
 
 pub use crate::pages::{exported, web_address};

@@ -17,6 +17,8 @@ description: Bring in Markdown, Notion or Evernote, and save a page as a file.
 2. Choose **Export**, then **PDF**, **HTML** or **Markdown**, and click **Export**.
 3. Choose where to save it.
 
+Pictures in the page are in a PDF and in an HTML file. A Markdown file is only text: it has their names.
+
 ## If something goes wrong
 
 - A file is too large: a Markdown file can be up to 5 MB and an Evernote export up to 20 MB.

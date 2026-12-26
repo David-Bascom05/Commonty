@@ -148,8 +148,9 @@ crate::pages_md: pub fn import_enex(xml: &str) -> Result<Vec<(String, Vec<Value>
 crate::pages_md: pub fn import_html(html: &str) -> (String, Vec<Value>)
 crate::pages_md: pub fn import_markdown(text: &str) -> Result<(String, Vec<Value>), String>
 crate::pages_md: pub fn outline(blocks: &[Value]) -> Vec<(usize, usize)>
-crate::pages_pdf: #[derive(Default)] pub struct Signs(BTreeMap<(String, bool), Sign>)
+crate::pages_pdf: #[derive(Default)] pub struct Signs(BTreeMap<(String, bool), Sign>, BTreeMap<String, Sign>)
 crate::pages_pdf: impl Signs
+crate::pages_pdf: impl Signs :: pub fn picture(&mut self, key: &str, jpeg: Vec<u8>)
 crate::pages_pdf: impl Signs :: pub fn put(&mut self, what: &str, bold: bool, jpeg: Vec<u8>)
 crate::pages_pdf: impl With<'_>
 crate::pages_pdf: pub const MAX_PAGES: usize
@@ -160,6 +161,10 @@ crate::pages_pdf: pub fn signs(title: &str, blocks: &[Value], own: &[(String, St
 crate::pages_pdf: pub struct With<'a>
 crate::pages_pdf: pub struct With<'a> :: pub own: &'a[(String, String)]
 crate::pages_pdf: pub struct With<'a> :: pub signs: &'a Signs
+crate::pages_pictures: pub fn given(list: &Value) -> Result<BTreeMap<String, Vec<u8>>, String>
+crate::pages_pictures: pub fn of(b: &Value) -> Option<String>
+crate::pages_pictures: pub fn put(blocks: &mut[Value], given: &BTreeMap<String, Vec<u8>>)
+crate::pages_pictures: pub fn wanted(blocks: &[Value], small: bool) -> Vec<Value>
 crate::prelude: pub use crate::PagesExt
 crate::prelude: pub use crate::attach::PageFilesExt
 crate::preview: #[derive(Debug, PartialEq)] pub struct Preview
