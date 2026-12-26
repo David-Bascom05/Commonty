@@ -87,7 +87,7 @@ class Workflows(unittest.TestCase):
                 self.assertEqual(re.findall(r"\n +(?:restore-)?keys?: (.*)", text), ["nix-crates-"] * 2)
             self.assertNotRegex(text, r"ghcr\.io|--import\b|nix copy --from|substituters", path.name)
         users = {(p.name, n) for p in WORKFLOWS.glob("*.yml") for n, j in jobs(p.read_text()).items() if "actions/nix-crates" in j}
-        self.assertEqual(users, {("os.yml", "checks")})
+        self.assertEqual(users, {("os.yml", "checks"), ("vm.yml", "vm")})
         # nor does the step that runs a test have the job's token
         vm = jobs((WORKFLOWS / "vm.yml").read_text())["vm"]
         self.assertNotRegex(vm, r"GH_TOKEN|github\.token|: write|cache/save")
