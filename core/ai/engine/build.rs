@@ -24,16 +24,21 @@ fn main() {
     println!("cargo:rerun-if-changed=vendor");
     let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("engine");
-    let jobs = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(2).to_string();
     run(Command::new("cmake")
         .arg("-S").arg(manifest.join("native"))
         .arg("-B").arg(&out)
         .arg("-DCMAKE_BUILD_TYPE=Release")
         .arg(format!("-DCOMMONTY_VULKAN={}", if std::env::var_os("CARGO_FEATURE_VULKAN").is_some() { "ON" } else { "OFF" }))
         .arg("-DCMAKE_POLICY_VERSION_MINIMUM=3.5"));
-    run(Command::new("cmake")
-        .arg("--build").arg(&out)
-        .args(["--target", "commonty_engine", "-j", &jobs]));
+    let mut build = Command::new("cmake");
+    build.arg("--build").arg(&out).args(["--target", "commonty_engine"]);
+    // make takes its turns from cargo's own jobs, so the two together never run more compilers than cargo was given;
+    // without cargo's (or with another generator) as many as cargo was given
+    match std::env::var("CARGO_MAKEFLAGS") {
+        Ok(flags) if out.join("Makefile").exists() => { build.env("MAKEFLAGS", flags); }
+        _ => { build.args(["-j", &std::env::var("NUM_JOBS").unwrap_or_else(|_| "2".into())]); }
+    }
+    run(&mut build);
 
     let mut libs = Vec::new();
     find_libs(&out, &mut libs);
