@@ -532,17 +532,41 @@ pub fn leave(boxes: &[Reached], link: Option<&Arc<crate::link::Link>>, by: &Sign
     }
 }
 
-/// The hashes of what waits in `owner`'s inbox written with `by`, at every box
-/// that answers, and whether all of them did
-pub fn holds(boxes: &[Reached], link: Option<&Arc<crate::link::Link>>, by: &SigningKey, owner: &Key) -> (BTreeSet<Key>, bool) {
-    let (mut out, mut all) = (BTreeSet::new(), true);
+/// The same where a box may have something from `by` already, and its answer been
+/// lost: the boxes are asked first. `had` are the hashes of this item as it was or
+/// is: sealed anew it is another to that box, "used" or "changed already", so one
+/// that has it is enough. What changes an ask (`change`) goes to every box that has
+/// one, since the stamp counts at one of them alone. A box that does not say is left
+/// out this time
+pub fn leave_again(boxes: &[Reached], link: Option<&Arc<crate::link::Link>>, by: &SigningKey, owner: &Key, body: &[u8], had: &BTreeSet<Key>, change: bool) -> Left {
+    let (mut free, mut others, mut there, mut silent) = (vec![], vec![], false, false);
     for b in boxes {
         match call(b, link, by, owner, HOLDS, vec![]) {
-            Ok(a) if a.status == Status::Ok => out.extend(a.body.chunks_exact(32).filter_map(|h| Key::try_from(h).ok())),
-            _ => all = false,
+            Ok(a) if a.status == Status::Ok => {
+                let box_ = Reached { key: b.key, routes: b.routes.clone() };
+                if a.body.chunks_exact(32).any(|h| Key::try_from(h).is_ok_and(|h| had.contains(&h))) {
+                    there = true;
+                } else if change && !a.body.is_empty() {
+                    others.push(box_);
+                } else {
+                    free.push(box_);
+                }
+            }
+            _ => silent = true,
         }
     }
-    (out, all)
+    // changed there before is changed for good
+    let changed: Vec<Left> = others.iter().map(|b| leave(std::slice::from_ref(b), link, by, owner, body)).collect();
+    if let Some(l) = changed.iter().find(|l| matches!(l, Left::Later(_))) {
+        return l.clone();
+    }
+    if there || changed.contains(&Left::Taken) {
+        return Left::Taken;
+    }
+    match leave(&free, link, by, owner, body) {
+        Left::Gone | Left::Unknown if silent => Left::Later("a box did not say whether it has this already".into()),
+        l => l,
+    }
 }
 
 /// The key this month's stamps are made under, as a box read it

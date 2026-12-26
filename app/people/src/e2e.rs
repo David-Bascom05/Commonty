@@ -28,7 +28,7 @@ use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use commonty_storage::keys::Keys;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use zeroize::Zeroizing;
@@ -43,8 +43,8 @@ struct Box {
     spec: String,
     // moves on a minute at each check, as the box's clock would
     checks: std::sync::atomic::AtomicU64,
-    // its answers are lost on the way
-    loses: Arc<AtomicBool>,
+    // what is lost on the way between it and the devices
+    loses: Arc<AtomicU8>,
 }
 
 // a device's way to the users service, which a test cuts
@@ -100,14 +100,18 @@ fn a_box(rt: &tokio::runtime::Runtime, dir: &Path, n: u8, accounts: &[[u8; 32]],
     let listener = rt.block_on(tokio::net::TcpListener::bind("127.0.0.1:0")).unwrap();
     let addr = listener.local_addr().unwrap();
     rt.spawn(commonty_storage_net::service::direct(listener, Arc::new(server), key.clone()));
-    let loses = Arc::new(AtomicBool::new(false));
+    let loses = Arc::new(AtomicU8::new(NOTHING));
     let spec = spec(&key.verifying_key().to_bytes(), &[Route::Direct(format!("http://{}", between(addr, loses.clone())))]);
     Box { key, store, people, spec, checks: 0.into(), loses }
 }
 
-// What stands between a box and the devices: while `loses`, an item they send
-// arrives and the box's answer to it does not
-fn between(to: std::net::SocketAddr, loses: Arc<AtomicBool>) -> std::net::SocketAddr {
+const NOTHING: u8 = 0;
+const ANSWERS: u8 = 1;
+const ITEMS: u8 = 2;
+
+// What stands between a box and the devices, and loses the items they send, or
+// only the box's answers to them
+fn between(to: std::net::SocketAddr, loses: Arc<AtomicU8>) -> std::net::SocketAddr {
     use std::io::{Read, Write};
     use std::net::{Shutdown, TcpListener, TcpStream};
     let l = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -122,9 +126,8 @@ fn between(to: std::net::SocketAddr, loses: Arc<AtomicBool>) -> std::net::Socket
                 std::thread::spawn(move || {
                     let mut buf = [0; 16 * 1024];
                     while let Ok(n @ 1..) = a.read(&mut buf) {
-                        if !answers {
-                            sent.fetch_add(n, Ordering::SeqCst);
-                        } else if sent.swap(0, Ordering::SeqCst) > SEALED && loses.load(Ordering::SeqCst) {
+                        let (size, what) = if answers { (sent.swap(0, Ordering::SeqCst), ANSWERS) } else { (sent.fetch_add(n, Ordering::SeqCst) + n, ITEMS) };
+                        if size > SEALED && loses.load(Ordering::SeqCst) == what {
                             break;
                         }
                         if b.write_all(&buf[..n]).is_err() {
@@ -225,8 +228,8 @@ impl World {
         d
     }
 
-    fn lose(&self, on: bool) {
-        self.boxes.iter().for_each(|b| b.loses.store(on, Ordering::SeqCst));
+    fn lose(&self, what: u8) {
+        self.boxes.iter().for_each(|b| b.loses.store(what, Ordering::SeqCst));
     }
 
     // what waits at the boxes in the inbox of `of` that came by `door`
@@ -1425,7 +1428,7 @@ fn lost_and_moved(w: &World, d: &Device, to: &Device, ask: Ask, door: &str, time
     extra.iter().for_each(|p| p.on(to));
     let (own, gen, _) = to.test_mail_key();
     let waits = || crate::kept::read(d).unwrap().mine.out.first().and_then(|o| o.sealed.clone()).map(|s| s.to);
-    w.lose(true);
+    w.lose(ANSWERS);
     d.people(&ask).unwrap();
     w.until(&[d], "a box has it", || w.left(to, door) > 0);
     assert!(waits().is_some(), "sent, and no answer heard");
@@ -1437,7 +1440,7 @@ fn lost_and_moved(w: &World, d: &Device, to: &Device, ask: Ask, door: &str, time
         // sent under the new key, or known to be there
         w.until(&[d], "it goes on", || waits().is_none_or(|k| k == hex::encode(key)));
     }
-    w.lose(false);
+    w.lose(NOTHING);
     w.until(&[d], "it is done with", || crate::kept::read(d).unwrap().mine.out.is_empty());
 }
 
@@ -1482,30 +1485,23 @@ fn what_waits_for_a_box_goes_under_the_newest_key() {
     befriend(&w, ann, ben, &[ann, ben]);
     let phone = Phone::of(ben, ann);
     phone.on(ben);
-    // boxes that have yet to hear of ann's pass
-    let space = owner_prefix(&ben.with_client(|c| Ok(c.owner())).unwrap());
-    for b in &w.boxes {
-        b.store.put(&format!("{space}people/passes"), b"").unwrap();
-    }
+    w.lose(ITEMS);
     ann.people(&Ask::Remove { person: id(ben) }).unwrap();
-    rounds(ann);
-    let to = || crate::kept::read(ann).unwrap().mine.out[0].sealed.clone().map(|s| s.to);
+    let to = || crate::kept::read(ann).unwrap().mine.out.first().and_then(|o| o.sealed.clone()).map(|s| s.to);
     let (key, gen, _) = ben.test_mail_key();
-    assert_eq!(to(), Some(hex::encode(key)));
+    w.until(&[ann], "it is sealed", || to() == Some(hex::encode(key)));
     phone.ask_off(ben);
     let new = [9; 32];
     ben.test_publish_mail_key(gen + 1, new);
-    rounds(ann);
-    assert_eq!(to(), Some(hex::encode(new)));
+    w.until(&[ann], "and anew", || to() == Some(hex::encode(new)));
     // ben's own again, to read it with
     let other = Phone { key: SigningKey::from_bytes(&[61; 32]), ..phone };
     other.on(ben);
     w.ahead.fetch_add(3700, Ordering::SeqCst);
     other.ask_off(ben);
     ben.test_publish_mail_key(gen + 2, key);
-    ben.lock(commonty_app_core::lock::Why::Asked);
-    ben.unlock(Some("654321")).unwrap();
-    w.reach(ben);
+    w.until(&[ann], "and once more", || to() == Some(hex::encode(key)));
+    w.lose(NOTHING);
     w.until(&[ann, ben], "it goes", || names(ben, "friends").is_empty() && sent(ann));
 }
 
