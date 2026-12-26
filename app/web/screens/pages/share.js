@@ -68,7 +68,7 @@ export function sharePanel(page, has, { ask, known, needsPin, copy, done, fail, 
       offers.hidden = !l.length;
     };
     known().then((l) => { all = l; offer(); }, () => {}); // only the offers are missing then: any name can be typed
-    name.addEventListener("input", offer);
+    name.addEventListener("input", () => { say.hidden = true; offer(); });
     box.append(el("form", { className: "pinvite", onsubmit: async (e) => {
       e.preventDefault();
       const who = name.value.trim().replace(/^@/, "");

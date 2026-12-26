@@ -1,5 +1,5 @@
 // Pages (docs/design/pages.md, Editor): the page tree as the left sidebar
-// (Private, one section per space, Shared with me) and the page beside it:
+// (Private, one section per space, Shared) and the page beside it:
 // a title and a list of blocks, each one short run of text in an editable
 // element of its own (shared/editor). The window holds a mirror of the open page; every edit
 // is applied to it at once and sent to the app in one `pages` command per
@@ -981,7 +981,7 @@ const columnsOf = fields({ ask, fail, el, menu: openMenu, edit: dbEdit, toast, t
   popover: (...a) => import("../../kit/popover.js").then((m) => m.popover(...a)), picker: () => import("../../kit/picker.js").then((m) => m.picker) });
 
 const PRIVATE_SECTION = "private";
-const SECTIONS = [["private", "Private"], ["space", null], ["shared", "Shared with me"]];
+const SECTIONS = [["private", "Private"], ["space", null], ["shared", "Shared"]];
 
 let tree = [];
 // what the app could not take from another device's objects, said under the tree
@@ -1237,7 +1237,7 @@ async function sharePage(page, at) {
     // what stands inside a page that is shared goes with it
     if (over.id !== page && over.section === "shared") { sharePage(top, at); return; }
     const files = view?.mirror.id === page && view.mirror.blocks.some((b) => b.photo || b.file || b.type === "file" || b.type === "photo");
-    const p = popover(at, { label: `Share ${over.title || "Untitled"}`, align: "end", className: "pages-pop", find: () => document.querySelector(".pages-screen .pshare-open"),
+    const p = popover(at, { label: `Share ${over.title || "Untitled"}`, align: "end", keep: has.manage, className: "pages-pop", find: () => document.querySelector(".pages-screen .pshare-open"),
       body: sharePanel(page, has, { ask, fail, known: () => people.load(spacesOf()), needsPin: () => Boolean(status?.needsPin),
         note: files ? "Pictures and files in this page stay yours: others see their names only." : "",
         copy: () => copyAddress(page),

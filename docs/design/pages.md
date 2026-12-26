@@ -22,7 +22,7 @@ change feed (feed.md) for co-editing, and the app (app.md) for the screens.
   further or restricted. Levels: view, comment, edit, full. Restricting a
   sub-page must really hide it under end-to-end encryption.
 - The sidebar's top level: Private, one section per family or organisation
-  space, and Shared with me.
+  space, and Shared.
 - A page (optionally with its sub-pages) can be published to the public web
   through Commonty's public links.
 - Embeds of Commonty Files and Photos. @mentions and assigning notify
@@ -485,13 +485,13 @@ keeps Owner.
   with Write at the update's access position, and to a comments document
   from Comment up.
 - Guests are given view, comment or edit on pages shared with them and
-  find them under Shared with me. A guest creates nothing (accounts.md,
+  find them under Shared. A guest creates nothing (accounts.md,
   Access): devices refuse a new page, a new database row or a new
   boundary signed by a guest's device, and guests' edits count to the
   page owner's storage.
 - The sidebar's top level: Private is the person's own pages, in their
   personal storage until one is shared; each family or organisation space
-  has its section; Shared with me lists boundaries others granted to the
+  has its section; Shared lists boundaries others granted to the
   person (namespace discovery, shared-content.md), grouped by who shared
   them.
 
@@ -1199,7 +1199,7 @@ Each is one pull request, reviewable alone, in this order:
 5. The editor on computers: blocks, rich text, slash commands, drag
    handles, paste, undo (T18).
 6. The editor on Android: composition and Gboard in the emulator walk.
-7. The sidebar: nested pages, the spaces' sections, Shared with me.
+7. The sidebar: nested pages, the spaces' sections, Shared.
 8. Comments, mentions, assigning, the inbox and wakes (T15).
 9. Databases: schema, properties, the table view, sorting and filtering.
 10. Board, list, gallery, calendar and timeline views.
