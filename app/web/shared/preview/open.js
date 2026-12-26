@@ -68,7 +68,8 @@ export function open(root, of) {
   const body = el("div", { className: "pv-body" }, el("div", { className: "pv-wait", text: "Loading…" }));
   const text = el("div", { className: "pv-plain" });
   const head = el("div", { className: "pv-head" }, ways, size, el("span", { className: "grow" }), tools);
-  const box = el("div", { className: `pv${of.change ? " change" : ""}` }, of.change ? el("button", { type: "button", className: "pv-path", text: of.path, title: of.path, onclick: () => root.bring() }) : null, head, body);
+  const name = () => el("button", { type: "button", className: "pv-path", text: of.path, title: of.path, onclick: () => root.bring() }); // a heading to press: the kit's button looks like one
+  const box = el("div", { className: `pv${of.change ? " change" : ""}` }, of.change ? name() : null, head, body);
   const stop = () => { clearTimeout(late); worker?.terminate(); worker = null; };
   const wait = (then) => { clearTimeout(late); late = setTimeout(then, LONGEST); };
 
