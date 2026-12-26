@@ -1628,15 +1628,6 @@ impl Device {
         self.feed.offer(|| self.privnet.offered(&me, &users.records(), users.signed_head(), &users.access_held()));
     }
 
-    /// The invite list of this account's game server `name`, signed by this
-    /// device and handed to its box at once: the network goes by the box's
-    pub fn sign_invites(&self, name: &str, invited: &[[u8; 32]], managers: &[[u8; 32]]) -> Result<(), String> {
-        let (account, view) = (self.account_key()?, self.read_copy()?);
-        self.privnet.sign_invites(&account, name, invited, managers, view.device_key().as_ref())?;
-        self.offer_records();
-        Ok(())
-    }
-
     /// While unlocked, a sync every few minutes and at once on a new
     /// network (core::sync); a device dropped from the account locks. True
     /// when it synced

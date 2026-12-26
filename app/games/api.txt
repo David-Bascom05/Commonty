@@ -77,6 +77,7 @@ crate::games: pub struct Live(Option<Sitting>, Vec<[u8; 32]>)
 crate::games: pub trait Source: Send + Sync
 crate::games: pub trait Source: Send + Sync :: fn ask(&self, carrier: &[u8; 32], ask: &Value, wait: Duration) -> Result<Value, String>
 crate::games: pub trait Source: Send + Sync :: fn blocked(&self) -> Vec<[u8; 32]>
+crate::games: pub trait Source: Send + Sync :: fn change_invites(&self, name: &str, who: [u8; 32], stand: Stand) -> Result<(), String>
 crate::games: pub trait Source: Send + Sync :: fn controller(&self, op: &str, payload: &Value) -> Result<Value, String>
 crate::games: pub trait Source: Send + Sync :: fn here(&self) -> Option<u64>
 crate::games: pub trait Source: Send + Sync :: fn invited(&self) -> Vec<Invited>
@@ -92,7 +93,6 @@ crate::games: pub trait Source: Send + Sync :: fn now(&self) -> u64
 crate::games: pub trait Source: Send + Sync :: fn players_of(&self, thing: &str) -> Vec<(String, String, bool)>
 crate::games: pub trait Source: Send + Sync :: fn poke(&self, address: &str, port: u16) -> Result<(), String>
 crate::games: pub trait Source: Send + Sync :: fn scratch(&self) -> Result<PathBuf, String>
-crate::games: pub trait Source: Send + Sync :: fn sign_invites(&self, name: &str, invited: &[[u8; 32]], managers: &[[u8; 32]]) -> Result<(), String>
 crate::games: pub trait Source: Send + Sync :: fn sleep(&self, d: Duration)
 crate::games: pub trait Source: Send + Sync :: fn ssh_key(&self) -> Result<String, String>
 crate::games: pub trait Source: Send + Sync :: fn store_history(&self, path: &str) -> Result<Vec<(String, u64, u64)>, String>

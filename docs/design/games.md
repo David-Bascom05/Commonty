@@ -120,9 +120,16 @@ The rules: `core/people/src/servers.rs`; on the device: `app/people/src/servers.
   length, through the inbox on the boxes (people.md). At most 16 servers are
   shown at once. A friend is told again each week, since a box keeps an item for
   30 days, and what was said longer ago than that is not shown.
-- Two of the owner's devices that let in two friends in the same moment can
-  each sign a list without the other's friend. That friend asks again after 30
-  days, or is invited by username.
+- The box goes by the newest list, whole, so of two that the owner's devices
+  sign without knowing of each other the later wins. Each device therefore keeps
+  what it changed on a list, and which lists it knew of then, in a file of its own
+  (`.commonty/people-lists/`, sealed as every file). A device that finds the newest
+  list made without knowing of a change makes that change on it and signs again: a
+  removal always, somebody let in or made a manager unless a removal says otherwise
+  (`app/device/src/invites.rs`).
+- Of a list signed by an app from before these notes, or whose note has not
+  arrived, nobody can say whether whom it lacks was taken off. Nobody is let in
+  again past it: until the note is here, or the owner invites them.
 
 ## Guests
 

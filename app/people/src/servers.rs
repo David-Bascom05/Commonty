@@ -7,6 +7,7 @@ use crate::kept::{Kept, Out, Told};
 use crate::{changing, name_of, person, reading, Held};
 use commonty_accounts_worker::service::State as Names;
 use commonty_app_device::device::now;
+use commonty_app_device::invites::Stand;
 use commonty_app_device::sitting::Sitting;
 use commonty_people::item::{Item, Say};
 use commonty_people::list::{Door, State, ASK_LIFE};
@@ -182,6 +183,9 @@ pub(crate) fn settle(sitting: &Sitting, me: &Key) {
         }
         Err(e) => return eprintln!("people: {e}"),
     };
+    if let Err(e) = sitting.device().join_invites() {
+        eprintln!("people: what another device changed on an invite list waits: {e}");
+    }
     for name in names {
         if let Err(e) = one(sitting, me, &name) {
             eprintln!("people: a server's invite list waits: {e}");
@@ -230,10 +234,11 @@ fn one(sitting: &Sitting, me: &Key, name: &str) -> Result<(), String> {
     let keys = |v: &[String]| v.iter().filter_map(|w| person(w).ok()).collect::<Vec<Key>>();
     let (add, take) = (keys(&todo.add), keys(&todo.take));
     // a manager is one by the owner's own hand, and stays
-    let mut invited: Vec<Key> = list.invited.iter().filter(|k| !take.contains(k)).copied().collect();
-    invited.extend(add.iter().filter(|k| !list.invited.contains(k) && !list.managers.contains(k)));
-    if invited != list.invited {
-        device.sign_invites(name, &invited, &list.managers)?;
+    let on = |k: &Key| list.invited.contains(k);
+    let mut who: Vec<(Key, Stand)> = take.into_iter().filter(|k| on(k) && !list.managers.contains(k)).map(|k| (k, Stand::Off)).collect();
+    who.extend(add.into_iter().filter(|k| !on(k) && !list.managers.contains(k)).map(|k| (k, Stand::Invited)));
+    if !who.is_empty() {
+        device.change_invites(name, &who)?;
     }
     // noted once it is so: stopped between the two, it is done again
     changing(sitting, |r| {
