@@ -27,7 +27,7 @@ STILL = {
 # what a shared part takes from another shared part, always this way round
 USES = {("editor", "emoji")}
 # a shared part that still reaches into the shell: only ever fewer
-STILL_SHELL = {("editor", "app.js")}
+STILL_SHELL = set()
 
 IMPORT = re.compile(r"""(?:^|\n)\s*(?:import|export)\b[^;'"]*?\bfrom\s*["']([^"']+)["']|import\(\s*["']([^"']+)["']\s*\)|(?:^|\n)\s*import\s*["']([^"']+)["']""")
 
