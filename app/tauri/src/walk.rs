@@ -310,7 +310,9 @@ fn entries() -> Vec<Value> {
         if i == 2 {
             e["conversation"] = json!(["t1", "m3"]);
         }
-        if labelled().iter().any(|id| e["id"] == id.as_str()) {
+        if trashed().iter().any(|id| e["id"] == id.as_str()) {
+            e["labels"] = json!([" trash"]);
+        } else if labelled().iter().any(|id| e["id"] == id.as_str()) {
             e["labels"] = json!(["boxes"]);
         }
         e
