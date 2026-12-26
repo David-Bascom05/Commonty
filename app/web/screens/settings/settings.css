@@ -89,3 +89,5 @@
 .adding .check-number { font: 600 44px var(--mono); letter-spacing: 0.08em; color: var(--navy); text-align: center; white-space: nowrap; }
 .adding .two { display: flex; gap: 10px; }
 .adding .two > * { flex: 1; }
+
+.settings .meta .linkish { background: none; border: 0; padding: 0; font: inherit; color: var(--link); cursor: pointer; }

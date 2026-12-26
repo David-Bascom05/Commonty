@@ -110,6 +110,8 @@ jobs:
           .#checks.x86_64-linux.early-boot
           .#checks.x86_64-linux.worker
           .#checks.x86_64-linux.git-site
+          .#checks.x86_64-linux.ui-crawl
+          .#checks.x86_64-linux.git-ui
           .#checks.x86_64-linux.photos-video
           .#checks.x86_64-linux.app-errors
           .#checks.x86_64-linux.long-lists

@@ -89,8 +89,9 @@ done. The app's sender takes the queue:
 - A public repository's Linux job that needs nothing of the owner's goes to
   any box. Every other approved job (a private repository, Windows, Android,
   minutes used up) goes to one of the owner's own boxes that has its image
-  ready, one at a time per box. A job that needs a secret, an OIDC token or
-  an environment waits in the queue: the sender cannot give those yet.
+  ready, one at a time per box. A job that needs an OIDC token waits in the
+  queue: the sender cannot give one yet. A job naming an environment goes only
+  as that environment's rules say ([git.md](git.md), Environments).
 - Size comes from the job's labels (`cpu-8`, `memory-32gb`; GitHub has no
   labels for this, so these are Commonty's), else GitHub's standard runner,
   and never more than the box's owner gives one job: the box publishes its
@@ -1389,9 +1390,9 @@ involved, so a box takes public jobs whether or not it has been claimed.
 - Decided on the device: the dispatcher reads the account's minutes left
   from the controller (`allowance`, which the app's sender reads every half
   minute while unlocked and keeps beside the queue for an hour); a job that
-  may go anywhere (`runs: any-box`) is a public one. A job with a secret,
-  an OIDC token or an environment, or no runner image, is not sent to any
-  box.
+  may go anywhere (`runs: any-box`) is a public one. A job with a secret or
+  an environment goes only to the owner's own boxes; one with an OIDC token,
+  or no runner image, is not sent to any box.
 - Submitted by the device: its own key is the subject (the controller takes
   a job only from a device that speaks for the account, and holds the
   permits, notices and approval to it), the Input signed with it, its
@@ -1643,8 +1644,7 @@ Built (`core/ci`, `os/services/ci`):
 
 Not yet:
 
-- OIDC tokens and environments (and their secrets) on queued jobs; stopping a job
-  sent by hand.
+- OIDC tokens on queued jobs; stopping a job sent by hand.
 - Private jobs on a pinned box: it has no owner key to take a job with
   until it is claimed by its console code.
 - A page in the app for sending a private job (the `control` command's

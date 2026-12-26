@@ -5,6 +5,7 @@ mod common;
 use common::{signed, Key};
 use commonty_accounts_limited::asks::ASK_LASTS;
 use commonty_accounts_limited::rules::DEFAULT_LIFE;
+use commonty_accounts_limited::store::Store;
 use commonty_buckets::asking::YES_LASTS;
 use commonty_buckets::local::{Keep, Local, Made, May};
 use commonty_buckets::store::Memory;
@@ -32,7 +33,7 @@ fn run(local: &Local, key: &Made, at: u64, method: &str, path: &str, body: &[u8]
 }
 
 fn set() -> (Local, Made) {
-    let local = Local::open(Arc::new(Memory::default()), Box::new(Held::default())).unwrap();
+    let local = Local::open(Arc::new(Memory::default()), Box::new(Held::default()), Arc::new(Store::open(Box::new(Held::default())).unwrap())).unwrap();
     local.add_bucket("docs", [1; 32]).unwrap();
     let key = local.make_asking_key("sync", "docs", "", May::Everything, DEFAULT_LIFE, 1 << 20, NOW).unwrap();
     assert_eq!(run(&local, &key, NOW, "PUT", "/docs/a", b"one").0, 200, "adding asks nothing");
