@@ -499,6 +499,9 @@ impl Api {
                 if let Err(h) = o.rush.site(Instant::now(), &page.host) {
                     return crate::rush::say(h);
                 }
+                if let Err(h) = o.rush.compare(Instant::now(), &page.host) {
+                    return crate::rush::say(h);
+                }
                 return Ok(crate::fit::known(o.vault.items.values(), &page, action["user"].as_str().unwrap_or_default(), action["password"].as_str().unwrap_or_default()));
             }
             Some("keep") => {

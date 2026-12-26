@@ -9,7 +9,8 @@ use std::time::{Duration, Instant};
 pub const SITES: usize = 30;
 /// Different logins filled in an hour
 pub const LOGINS: usize = 30;
-/// Different logins filled in a minute: over it, refused without a question
+/// Different logins filled in a minute, and logins sent on one site that are
+/// compared: over it, refused without a question
 pub const AT_ONCE: usize = 10;
 /// Different logins a search shows in an hour, beside those of the site open
 pub const SHOWN: usize = 100;
@@ -73,6 +74,7 @@ pub struct Rush {
     minute: Seen,
     hour: Seen,
     shown: Seen,
+    compared: Vec<(Instant, String)>,
     no: Option<Instant>,
     given: Option<(Instant, String, String, Vec<String>)>,
 }
@@ -120,6 +122,18 @@ impl Rush {
         Ok(())
     }
 
+    /// A login sent on a site, about to be compared with those kept. Whether
+    /// the question to save it comes up shows the page if it was right, so a
+    /// page that sends one after another gets no more answers for a while
+    pub fn compare(&mut self, now: Instant, host: &str) -> Result<(), Held> {
+        self.compared.retain(|(t, _)| now.duration_since(*t) < MINUTE);
+        if self.compared.iter().filter(|(_, h)| h == host).count() >= AT_ONCE {
+            return Err(Held::Wait);
+        }
+        self.compared.push((now, host.into()));
+        Ok(())
+    }
+
     /// The person's answer: a yes begins the count again
     pub fn answered(&mut self, now: Instant, what: Many, yes: bool) {
         match (yes, what) {
@@ -163,6 +177,18 @@ pub fn say(h: Held) -> Result<Value, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_site_has_ten_logins_a_minute_compared() {
+        let (mut r, t) = (Rush::default(), Instant::now());
+        for _ in 0..AT_ONCE {
+            assert_eq!(r.compare(t, "a.example"), Ok(()));
+        }
+        assert_eq!(r.compare(t, "a.example"), Err(Held::Wait));
+        // another site's are its own, and a minute later there is room again
+        assert_eq!(r.compare(t, "b.example"), Ok(()));
+        assert_eq!(r.compare(t + MINUTE, "a.example"), Ok(()));
+    }
 
     #[test]
     fn a_rush_is_stopped() {

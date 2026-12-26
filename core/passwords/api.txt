@@ -389,6 +389,7 @@ crate::rush: #[derive(Default)] pub struct Rush
 crate::rush: impl Many
 crate::rush: impl Rush
 crate::rush: impl Rush :: pub fn answered(&mut self, now: Instant, what: Many, yes: bool)
+crate::rush: impl Rush :: pub fn compare(&mut self, now: Instant, host: &str) -> Result<(), Held>
 crate::rush: impl Rush :: pub fn found<'a>(&mut self, now: Instant, ids: impl Iterator<Item = &'a str> + Clone) -> Result<(), Held>
 crate::rush: impl Rush :: pub fn given(&mut self, now: Instant, id: &str, host: &str)
 crate::rush: impl Rush :: pub fn login(&mut self, now: Instant, id: &str) -> Result<(), Held>

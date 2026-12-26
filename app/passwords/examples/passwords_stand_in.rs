@@ -122,9 +122,12 @@ impl StandIn {
                     _ => fit::values(r, &page, sure, proved),
                 }
             }
-            Some("known") => match asked.site(now, &page.host) {
+            Some("known") => match asked.site(now, &page.host).and_then(|()| asked.compare(now, &page.host)) {
                 Err(h) => rush::say(h),
-                Ok(()) => Ok(fit::known(items.iter(), &page, a["user"].as_str().unwrap_or_default(), a["password"].as_str().unwrap_or_default())),
+                Ok(()) => {
+                    println!("compared");
+                    Ok(fit::known(items.iter(), &page, a["user"].as_str().unwrap_or_default(), a["password"].as_str().unwrap_or_default()))
+                }
             },
             Some("keep") => {
                 let (user, password) = (a["user"].as_str().unwrap_or_default(), a["password"].as_str().unwrap_or_default());
@@ -194,6 +197,10 @@ fn main() -> io::Result<()> {
             }
             "unlock" => {
                 b.epoch.fetch_add(1, SeqCst);
+                // counted from each opening, as in the app
+                if let Ok(mut r) = b.rush.lock() {
+                    *r = Rush::default();
+                }
                 b.unlocked.store(true, SeqCst);
             }
             "allow" => {

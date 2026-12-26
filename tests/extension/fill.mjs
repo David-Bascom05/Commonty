@@ -301,6 +301,22 @@ test("not every press is a login sent", async () => {
   assert.deepEqual(seen, [], "the app was not asked");
 });
 
+// a page that sends its form over and over behind one press learns no
+// password: not its own login's, nor one of the host it is inside of
+test("a_page_cannot_guess_a_password", async () => {
+  const p = await visit("/", "sub.library.test");
+  seen = [];
+  await p.evaluate(() => addEventListener("click", () => {
+    const [u, w, f] = ["#u", "#p", "form"].map((s) => document.querySelector(s));
+    for (let i = 0; i < 40; i++) setTimeout(() => { u.value = "ana.moreno"; w.value = `guess-${i}`; f.requestSubmit(); }, i * 20);
+  }, { once: true }));
+  await p.click("button");
+  await wait(2500);
+  const tried = seen.filter((l) => l.startsWith("compared")).length;
+  assert.ok(tried > 0 && tried <= 10, `${tried} guesses were compared`);
+  return `${tried} compared of 40 sent`;
+});
+
 test("saved after the unlock", async () => {
   await say("lock");
   const p = await visit("/go");
@@ -604,6 +620,8 @@ const choose = async (p, field, id, frame) => {
   }, [id, Boolean(frame)]);
 };
 test("the right-click menu", async () => {
+  // another person's minute: the tests above sent more logins here than one does
+  await say("lock"); await say("unlock");
   const w = ctx.serviceWorkers()[0];
   for (const id of ["login", "new", "save"]) await w.evaluate((id) => chrome.contextMenus.update(id, {}), id); // there, or this fails
   // a form the finder misses: nothing by itself, a login by hand
