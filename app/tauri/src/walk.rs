@@ -1500,6 +1500,11 @@ const HELPERS: &str = "window.__w = {\
   homeGitAt(i) { const l = window.__home.filter((n) => n !== 'Git'); l.splice(i, 0, 'Git'); return l.join(); },\
   openRepo(name) { window.__repo = -1; const t = performance.now(); const shown = () => document.querySelector('c-repohead .repo')?.textContent === name && [...document.querySelectorAll('.tree-card .frow .fname')].map((f) => f.textContent).join() === 'docs,src,README.md';\
     const o = new MutationObserver(() => { if (shown()) { window.__repo = performance.now() - t; o.disconnect(); } }); o.observe(document.body, { childList: true, subtree: true }); this.click('.git-home .repo-row .rname', name); },\
+  async largeTabs(name) { const got = {}, wait = (ms) => new Promise((r) => setTimeout(r, ms));\
+    for (const tab of ['Issues', 'Pull requests', 'Commits', 'Branches', 'Tags', 'Releases', 'Packages', 'Actions', 'Activity', 'Images', 'Settings', 'Code']) {\
+      const t = performance.now(); this.click('c-repohead .tabs a', tab); got[tab] = -1;\
+      while (performance.now() - t < 2500) { await wait(20); const main = document.querySelector('.git-page'); if (document.querySelector('c-repohead .tabs a[aria-selected=true]')?.textContent.startsWith(tab) && main?.textContent.trim() && !main.textContent.includes('Loading…')) { got[tab] = Math.round(performance.now() - t); break; } } }\
+    got.whole = (await this.world({ gitWhole: name })).whole; window.__tabs = got; },\
   openLarge(name) { const t = performance.now(), l = window.__large = {}, at = { files: () => document.querySelectorAll('.tree-card .frow .fname').length === 5, commit: () => document.querySelector('.tree-card .last-bar .cmsg')?.textContent === 'Build 4999', readme: () => document.querySelector('.readme .md h1')?.textContent === 'Workshop' };\
     const o = new MutationObserver(() => { for (const [k, there] of Object.entries(at)) if (!(k in l) && there()) l[k] = Math.round(performance.now() - t); if (Object.keys(l).length === 3) { o.disconnect(); this.world({ gitWhole: name }).then((w) => { l.whole = w.whole; }); } });\
     o.observe(document.body, { childList: true, subtree: true, characterData: true }); this.click('.git-home .repo-row .rname', name); },\
@@ -2633,6 +2638,8 @@ fn desktop() -> Vec<Step> {
         s("GitLargePushed", "window.__large = null; window.__began = performance.now(); __w.world({ gitLarge: 'workshop' }).then(() => __w.world({ gitBoxRate: 6250000, gitBoxSlow: 40, gitHold: true })).then(() => { window.__large = {}; })", "=window.__large || performance.now() - window.__began > 25000"),
         s("GitLarge", "(function go() { if (!window.__large) return setTimeout(go, 100); __w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Git'), 300); })()", "=[...document.querySelectorAll('.git-home .main-col .repo-row .rname')].some((r) => r.textContent === 'workshop')"),
         s("GitLargeOpened", "__w.openLarge('workshop')", "=(window.__note = `never opened, large: ${JSON.stringify(window.__large)} ms`) && window.__large?.whole === false && Math.max(window.__large.files, window.__large.commit, window.__large.readme) < 5000"),
+        // each tab beside Code, the large part still held back
+        s("GitLargeTabs", "__w.largeTabs('workshop')", "=(window.__note = `tabs meanwhile: ${JSON.stringify(window.__tabs)}`) && window.__tabs?.whole === false && Object.values(window.__tabs).every((ms) => ms === false || ms >= 0)"),
         s("GitLargeModels", "__w.world({ gitBoxRate: 0, gitBoxSlow: 0, gitHold: false }).then(() => __w.click('.tree-card .frow .fname', 'models'))", "=[...document.querySelectorAll('.tree-card .frow .fname')].filter((f) => f.textContent.startsWith('post-')).length === 131"),
         s("GitLargeModel", "__w.click('.tree-card .frow .fname', 'post-130.stl')", "=(window.__note = `${document.querySelector('c-preview')?.dataset.state}: ${document.querySelector('c-preview .size, c-preview .pv-said')?.textContent}`) && document.querySelector('c-preview')?.dataset.state === 'done' && document.querySelector('c-preview .size').textContent === '60 × 40 × 140 mm'"),
         // the account's year again, over all its repositories
