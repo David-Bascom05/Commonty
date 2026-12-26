@@ -179,7 +179,7 @@ function startPolling() {
   stopPolling();
   poll = setInterval(() => {
     if (!page?.isConnected) return stopPolling();
-    const before = presses;
+    const before = presses, then = told;
     ask({ do: "status" }).then(async (s) => {
       // casting: the bar shows the speaker's place, and the next song follows the one that ended
       if (castTo && s) {
@@ -191,7 +191,8 @@ function startPolling() {
           if (ended) { castWas = ""; ask({ do: "castStart", advance: "next" }).catch(fail); }
         }
       }
-      if (starting || jumpTo !== null || before !== presses) return;
+      // what the player said before it had the newest press is not so any more
+      if (starting || jumpTo !== null || before !== presses || controlling || then !== told) return;
       const was = status;
       status = s;
       drawBar();
@@ -1269,6 +1270,8 @@ const barError = (e) => (barFailure = barFailure?.text === String(e) ? barFailur
 
 // how often a control was pressed: an answer to a look begun before the last press is old
 let presses = 0;
+// controls not answered yet, and how many have been
+let controlling = 0, told = 0;
 // what the controls ask of the app: the speaker when one is played to
 function control(op, more = {}) {
   if (op === "next" || op === "previous" || op === "jump") noJump(); // it was for the song before
@@ -1281,7 +1284,10 @@ function control(op, more = {}) {
     : ask({ do: "control", op, ...more });
   // a song still starting would play on over it: sent after that, and not at all if another was pressed since
   const after = () => { const of = newest; waiting++; return begun.then(() => { waiting--; return of === newest ? send() : ask({ do: "status" }); }); };
+  controlling++;
+  const over = () => { controlling--; told++; };
   const done = starting ? after() : send();
+  done.then(over, over);
   const take = (n) => { if (mine === presses) { status = jumpTo === null ? n : { ...n, ms: jumpTo }; drawBar(); } }; // an arrow pressed since goes on from where it is
   return done.then(take, (e) => { fail(e); return ask({ do: "status" }).then(take, () => {}); }); // the player is asked again within the second
 }

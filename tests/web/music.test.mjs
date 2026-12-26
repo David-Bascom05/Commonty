@@ -126,7 +126,7 @@ function bar(castTo = "") {
   page.append(el("div", { className: "mu-bar" }));
   const asked = [];
   const ask = (a) => new Promise((ok, no) => { asked.push({ ...a, ok, no }); });
-  const m = new Function("el", "page", "ask", "icon", "songs", "failed", "castTo", `let status = null, panel = null, outputError = "", presses = 0, barShape = "", barBits = null, open = false, seeking = false, jumpTo = null, newest = 0, starting = 0, settled = null, begun = Promise.resolve(), waiting = 0;
+  const m = new Function("el", "page", "ask", "icon", "songs", "failed", "castTo", `let status = null, panel = null, outputError = "", presses = 0, barShape = "", barBits = null, open = false, seeking = false, jumpTo = null, newest = 0, starting = 0, settled = null, begun = Promise.resolve(), waiting = 0, controlling = 0, told = 0;
     const document = { activeElement: null, fullscreenElement: null }, markNow = () => {}, play = () => {}, speakerMenu = () => {}, openPlayer = () => {}, togglePanel = () => {}, cover = () => null, carry = () => {}, clock = (ms) => String(ms), fail = (e) => failed.push(e);
     const noJump = () => {}, names = () => ({}), fromOf = () => null, around = { show() {}, tick() {} }, show = () => {}, lead = (x, className) => el("button", { className, text: x.name });
     const round = (label, name, onclick, className = "", disabled = false) => el("c-iconbutton", { label, icon: name, className: "round " + className, disabled, onclick });
@@ -137,7 +137,11 @@ function bar(castTo = "") {
     ${cut("function control(")}
     ${cut("function toggle(")}
     ${cut("function drawPanel() {")}
-    return { drawBar, control, press, set: (s) => { status = s; }, get: () => status };`);
+    let poll = 0, castWas = "", ticks = 0, second = null;
+    const stopPolling = () => {}, setInterval = (f) => { second = f; return 1; }, followOn = () => {}, warmNext = () => {};
+    ${cut("function startPolling(")}
+    startPolling();
+    return { drawBar, control, press, poll: () => second(), set: (s) => { status = s; }, get: () => status };`);
   const failed = [];
   const songs = () => new Map([["t1", { title: "One", artist: "A", lyrics: true }], ["t2", { title: "Two", artist: "B" }]]);
   const b = m(el, page, ask, (name) => el("span", { name }), songs, failed, castTo);
@@ -199,6 +203,42 @@ test("Pause pressed while a song starts is sent once it has begun, and holds; fo
   b.asked[3].ok(playing({ track: "t2", at: 1 }));
   await settled();
   assert.deepEqual([b.sign(), b.asked.slice(4).map((a) => a.do)], [["Pause", "pause"], ["status"]]);
+});
+
+test("what the player said before it had the pause never puts Pause's sign back", async () => {
+  const b = bar();
+  // Pause right after the song was pressed, and the look of every second between the two
+  b.press({ track: "t1" }, { do: "play" });
+  b.set({ ...playing(), ...b.get() }); b.drawBar();
+  b.big().onclick();
+  b.poll();
+  b.asked[0].ok(playing({ ms: 0 }));
+  await settled();
+  assert.deepEqual(b.asked.map((a) => a.op ?? a.do), ["play", "status", "pause"]);
+  b.asked[1].ok(playing({ ms: 20 }));
+  await settled();
+  assert.deepEqual(b.sign(), ["Play", "play"], "asked before the pause was sent");
+  b.poll();
+  b.asked[2].ok(playing({ ms: 40, playing: false }));
+  await settled();
+  b.asked[3].ok(playing({ ms: 30 }));
+  await settled();
+  assert.deepEqual(b.sign(), ["Play", "play"], "asked before the pause was answered");
+  // one asked for since says what is so
+  b.poll();
+  b.asked[4].ok(playing({ ms: 50 }));
+  await settled();
+  assert.deepEqual(b.sign(), ["Pause", "pause"]);
+  // a pause the player refuses holds nothing up
+  b.big().onclick();
+  b.asked[5].no("gone");
+  await settled();
+  b.asked[6].ok(playing({ ms: 60 }));
+  await settled();
+  b.poll();
+  b.asked[7].ok(playing({ ms: 70 }));
+  await settled();
+  assert.equal(b.get().ms, 70);
 });
 
 test("a press the player refuses is said, and the sign goes back to what the player does", async () => {
