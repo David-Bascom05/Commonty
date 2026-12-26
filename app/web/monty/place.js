@@ -9,6 +9,12 @@ export const STRIP = 24;
 export const EDGE = 20;
 const CLEAR = 8;
 
+// how far above the end of the page's scroll bar its track ends: clear of him,
+// with him `up` from his corner and the page ending `end` down the window
+export function barEnd(height, end, up) {
+  return Math.max(0, Math.round(end - (height - EDGE - SIZE - up - CLEAR)));
+}
+
 // `at(top)`: the tops of the controls found under him with his top there.
 // Returns how far up he goes from his corner: 0 when nothing is in the way,
 // or when there is no free place in the lower half

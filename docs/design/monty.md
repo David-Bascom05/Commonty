@@ -757,7 +757,9 @@ with the app's own vector art; no animation library.
 - A round chat button, 52 px, navy, 20 px from the lower right corner and
   clear of the system's navigation (insets respected on phones). He lies over
   no control that scrolling cannot move out from under him: he moves up over
-  it (`app/web/monty/place.js`), and in past a scroll bar. A real
+  it (`app/web/monty/place.js`), and in past a scroll bar. The bar's
+  track ends above him while he is out and has its full height with him
+  tucked (`kit.css`, `--c-bar-end`); a finger's bars are left alone. A real
   button with the accessible name "Ask Monty". It appears in every app once
   unlocked (not on the lock, sign-in or unlock screens) and in the AI app.
 - Click: a panel opens over the page, above the button, 370 by 520 px on

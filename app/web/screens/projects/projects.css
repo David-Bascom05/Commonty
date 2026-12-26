@@ -264,6 +264,9 @@ c-tabs.pj-tabs { padding: 0 var(--s6); background: var(--paper); }
 
 @media (max-width: 720px) {
   .pj-page { grid-template-columns: 1fr; height: auto; }
+  /* the window scrolls it here: a bar of its own, left from a wider window,
+     would take room for a moment and set everything in it twice */
+  .pj-main { overflow-y: hidden; }
   .pj-nav { flex-direction: row; overflow-x: auto; border-right: 0; border-bottom: 1px solid var(--line-soft); padding: var(--s2); }
   .pj-nav .pj-team { display: none; }
   .pj-nav-item, .pj-nav-item.sub { padding: 6px var(--s2); white-space: nowrap; }
@@ -372,7 +375,7 @@ c-tabs.pj-tabs { padding: 0 var(--s6); background: var(--paper); }
 .pj-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); gap: var(--s3); padding: var(--s4) var(--s6) var(--s10); align-items: start; }
 .pj-tile { background: var(--paper); border: 1px solid var(--line-soft); border-radius: var(--r-md); padding: var(--s3) var(--s4); display: flex; flex-direction: column; gap: var(--s2); min-width: 0; }
 .pj-tile.wide { grid-column: 1 / -1; }
-.pj-tile { overflow-x: auto; }
+.pj-tile { overflow: auto hidden; }
 .pj-tile h3 { display: flex; align-items: center; justify-content: space-between; gap: var(--s2); margin: 0; font-size: 12px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--ink-4); }
 .pj-tile h3 select { font: 13px var(--sans); text-transform: none; letter-spacing: 0; padding: 3px 6px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--paper); }
 .pj-tile-foot { display: flex; justify-content: flex-end; gap: var(--s2); padding-top: var(--s2); }

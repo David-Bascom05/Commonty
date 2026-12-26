@@ -7,7 +7,7 @@
 
 import { el, icon } from "../kit/dom.js";
 import { empty, member, applyAll, chip } from "./model.js";
-import { lift, hides, gutter, SIZE, STRIP, EDGE } from "./place.js";
+import { lift, hides, gutter, barEnd, SIZE, STRIP, EDGE } from "./place.js";
 
 const reduced = () => window.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true;
 const touch = () => window.matchMedia?.("(pointer: coarse)").matches === true;
@@ -141,16 +141,28 @@ export function mount(invoke, where = () => ({ app: "", place: "", title: "", su
     }
     return true;
   }
-  function edgeBar(y) {
+  function edgePage(y) {
     for (let e = under(innerWidth - 1, y); e && e !== document.body; e = e.parentElement) {
-      if (e.getBoundingClientRect().right < innerWidth - 2) return 0;
-      if (scrolls(e)) return gutter(e.offsetWidth - e.clientWidth - parseFloat(getComputedStyle(e).borderLeftWidth) - parseFloat(getComputedStyle(e).borderRightWidth), !touch());
+      if (e.getBoundingClientRect().right < innerWidth - 2) return null;
+      if (scrolls(e)) return e;
     }
-    return 0;
+    return null;
+  }
+  const barOf = (e) => gutter(e.offsetWidth - e.clientWidth - parseFloat(getComputedStyle(e).borderLeftWidth) - parseFloat(getComputedStyle(e).borderRightWidth), !touch());
+  // written only where it changed: a page that rests is not styled again
+  function write(e, name, px) { if (e.style.getPropertyValue(name) !== `${px}px`) e.style.setProperty(name, `${px}px`); }
+  // the page whose scroll bar ends above him while he is out (kit.css)
+  let ended = null;
+  function endBar(page, end) {
+    if (ended !== page) { ended?.style.removeProperty("--c-bar-end"); ended?.classList.remove("c-bar-ends"); }
+    ended = page;
+    if (page?.classList.contains("c-bar-ends") === false) page.classList.add("c-bar-ends");
+    if (page) write(page, "--c-bar-end", end);
   }
   function place() {
     if (!root.isConnected) return;
-    const bar = edgeBar(innerHeight - EDGE - SIZE / 2);
+    const page = edgePage(innerHeight - EDGE - SIZE / 2);
+    const bar = page ? barOf(page) : 0;
     const right = innerWidth - bar;
     const left = right - (tucked ? STRIP : EDGE + SIZE);
     const up = lift(innerHeight, (top) => {
@@ -164,8 +176,11 @@ export function mount(invoke, where = () => ({ app: "", place: "", title: "", su
       }
       return [...found].filter((c) => hides(c.getBoundingClientRect(), his) && stays(c)).map((c) => c.getBoundingClientRect().top);
     });
-    root.style.setProperty("--m-gutter", `${bar}px`);
-    root.style.setProperty("--m-lift", `${up}px`);
+    // all is read before anything is written
+    const end = page && !tucked ? barEnd(innerHeight, page.getBoundingClientRect().bottom, up) : 0;
+    write(root, "--m-gutter", bar);
+    write(root, "--m-lift", up);
+    endBar(page, end);
   }
   // looked at again once the page has settled, never while it moves
   let settle = 0;
@@ -243,5 +258,5 @@ export function mount(invoke, where = () => ({ app: "", place: "", title: "", su
   place();
   const timer = setInterval(tickFace, 60000);
   tickFace();
-  return { unmount() { clearInterval(timer); for (const t of [settle, changed, fresh, looking]) clearTimeout(t); changes.disconnect(); gone.abort(); root.remove(); }, toggle, tuck };
+  return { unmount() { clearInterval(timer); for (const t of [settle, changed, fresh, looking]) clearTimeout(t); changes.disconnect(); gone.abort(); endBar(null); root.remove(); }, toggle, tuck };
 }
