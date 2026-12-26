@@ -260,7 +260,8 @@ elif [[ -n ${CI:-} ]]; then
 else
   echo "no ssh server: the walk's computer is a shell of this machine" >&2
 fi
-WALK_PLAYER=apart run_case walk 1300 1400x900
+# Photos' buttons, keys and scroll bar by xdotool, read as core X events
+GDK_CORE_DEVICE_EVENTS=1 WALK_PLAYER=apart run_case walk 1300 1400x900
 [[ -z ${WALK_SSHD:-} ]] || ! grep -q '^walk: ComputerTerminalWay' "$ui_logs/walk.log" || grep -q 'way: ssh on ' "$ui_logs/walk.log"
 grep -Eq '^walk: [0-9]+ screens, no errors$' "$ui_logs/walk.log"
 if [[ -z ${WALK_SECTIONS:-} || ,$WALK_SECTIONS, == *,movies,* ]]; then

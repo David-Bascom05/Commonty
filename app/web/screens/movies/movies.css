@@ -175,7 +175,7 @@
   .mv-c-row { flex-wrap: wrap; gap: 0; }
   .mv-ic { flex: 0 1 44px; width: 44px; min-width: 32px; height: 48px; }
   .mv-c-row > .mv-ic:first-child { flex: 0 1 48px; width: 48px; height: 48px; }
-  .mv-time { order: -1; flex: 0 0 100%; min-width: 0; margin-left: 4px; font-size: var(--t-xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .mv-time { order: -1; flex: 0 0 100%; box-sizing: border-box; min-width: 0; margin: 0; padding-left: 4px; font-size: var(--t-xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .mv-c-row .grow { min-width: 0; }
   .mv-sound:hover .mv-volume, .mv-sound:focus-within .mv-volume { width: 64px; margin: 0 4px; }
 }
@@ -296,8 +296,8 @@ p.mv-spec { margin: 0; text-align: left; }
 .mv-pin { width: 76px; height: 34px; padding: 0 10px; border: 1px solid rgba(255, 255, 255, .25); border-radius: var(--r-sm); background: rgba(255, 255, 255, .08); color: #fff; font: 600 16px var(--sans); letter-spacing: .2em; }
 
 /* the time under the pointer, over the bar */
-.mv-hover { position: absolute; bottom: 26px; transform: translateX(-50%); padding: 3px 8px; border-radius: var(--r-sm); background: var(--glass); font: 600 var(--t-sm) var(--sans); font-variant-numeric: tabular-nums; pointer-events: none; opacity: 0; transition: opacity .12s ease; }
-.mv-hover.on { opacity: 1; }
+.mv-hover { position: absolute; bottom: 26px; transform: translateX(-50%); padding: 3px 8px; border-radius: var(--r-sm); background: var(--glass); font: 600 var(--t-sm) var(--sans); font-variant-numeric: tabular-nums; pointer-events: none; display: none; opacity: 0; }
+.mv-hover.on { display: block; opacity: 1; }
 /* a skip, shown by the side it goes to: it stands and goes, drawn once, as the jump is under way meanwhile */
 .mv-mark { position: absolute; top: 50%; width: 96px; height: 96px; margin-top: -48px; display: grid; place-items: center; border-radius: 50%; background: var(--glass-2); pointer-events: none; }
 .mv-mark .icon { width: 48px; height: 48px; }

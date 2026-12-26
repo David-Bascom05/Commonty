@@ -877,7 +877,7 @@ function play(t, v, resume, convert = false, burn = null) {
     if (!len || !r.width) return;
     const t = Math.max(0, Math.min(len - 1, ((e.clientX - r.left) / r.width) * len));
     hover.textContent = clock(t);
-    hover.style.left = `${Math.max(30, Math.min(r.width - 30, e.clientX - r.left))}px`;
+    hover.style.left = `clamp(30px, ${((e.clientX - r.left) / r.width) * 100}%, calc(100% - 30px))`;
     hover.classList.add("on");
     hoverTimer = setTimeout(() => { if (!cast) playing?.stop?.prepare?.(t); }, 400);
   });

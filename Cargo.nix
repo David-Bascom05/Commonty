@@ -5955,6 +5955,11 @@ rec {
             packageId = "getrandom 0.2.17";
           }
           {
+            name = "gtk";
+            packageId = "gtk";
+            target = { target, features }: ("linux" == target."os" or null);
+          }
+          {
             name = "hex";
             packageId = "hex";
           }
