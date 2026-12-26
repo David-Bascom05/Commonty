@@ -1,6 +1,8 @@
 // Settings' pages and the pages of their own they open, in a real window
-// (tests/window/look.mjs). Network and API keys have files of their own.
+// (tests/window/look.mjs). Network, API keys and Monty have files of their own.
 //   node states/settings.mjs <app/web> <chromium> [folder for pictures]
+import { readdir } from "node:fs/promises";
+import { join } from "node:path";
 import { look } from "../look.mjs";
 
 const APP = `(() => {
@@ -57,8 +59,8 @@ await look({
     tab("admin", { full: [["sam@example.com", true], ["Added by bo", true], ["Your key to see whose each box is", true]], empty: [["No boxes have joined yet", true]], refused: [["the disk does not answer", true]] }),
     tab("storage", { full: [["Protection", true], ["1 file is not on your boxes", true]], empty: [["Uploads", true], ["Protection", true], ["Shared storage protection", true]] }),
     tab("hardware", { full: [["Boxes you added to the fleet", true], ["cabin", true], ["Pause", true], ["Claim ticket for an install stick", true]], empty: [["No boxes yet", true], ["You have added no boxes to the fleet yet", true]], refused: [["the disk does not answer", true]] }),
-    tab("monty", { full: [["Anna is my cousin", true], ["Delete all", true]], empty: [["Nothing yet", true], ["Delete all", false]], refused: [["the disk does not answer", true], ["Nothing yet", false]], waiting: [["Nothing yet", false], ["Delete all", false]] }),
-    ["montyDelete", "settings", { tab: "monty" }, "document.querySelector('.page .sect-head c-button button')?.click()", { full: [["Delete everything Monty remembers?", true], ["Cancel", true]] }],
+    tab("monty", { full: [["Delete all", true]], empty: [["Nothing yet", true], ["Delete all", false]], refused: [["the disk does not answer", true], ["Nothing yet", false]], waiting: [["Nothing yet", false], ["Delete all", false]] }),
+    ["montyDelete", "settings", { tab: "monty" }, "document.querySelector('.page .sect-head c-button button')?.click()", { full: [["Delete everything?", true], ["Cancel", true]] }],
     ...FORMS.map((f) => form(f)),
     tab("device", { full: [["Device key", true], ["the TPM", false]] }),
     form("whatsNew", { full: [["Settings", true], ["What's new", true]] }),
@@ -78,6 +80,14 @@ await look({
       await p.until("document.querySelector('.flow .card-in')", screen);
       for (const w of await p.run(TOUCH)) found.push(`${screen}: ${w}`);
     }
+    // every licence that is shipped can be picked, and shows its words
+    const shipped = (await readdir(join(process.argv[2], "licences"))).sort().join();
+    await p.run(`import("./app.js").then((m) => { m.go("licences"); })`);
+    await p.until("document.querySelector('.licences select')", "the licences");
+    const offered = await p.run("[...document.querySelectorAll('.licences option')].map((o) => o.value).sort().join()");
+    if (offered !== shipped) found.push(`the licences offered are ${offered}, those shipped ${shipped}`);
+    await p.run("(() => { const s = document.querySelector('.licences select'); s.value = 'MPL-2.0.txt'; s.dispatchEvent(new Event('change', { bubbles: true })); })()");
+    await p.until("document.querySelector('.licence-text').textContent.includes('Mozilla Public License')", "the licence picked");
     // the new recovery key, once the old one is typed, and its check
     await p.run(`import("./app.js").then((m) => { m.go("replaceRecovery"); })`);
     await p.until("document.querySelector('#current-recovery input')", "the recovery key's field");
@@ -100,21 +110,6 @@ await look({
     await p.until(`${title}?.includes("The bakery on the corner")`, "the organisation again");
     await up();
     await titled("Organisations");
-    // a note of Monty's edited in its row, and deleted once that is asked
-    await p.run(`document.querySelectorAll(".c-popup-x").forEach((x) => x.click()); import("./app.js").then((m) => { m.go("settings", { tab: "monty" }); })`);
-    await p.until("document.querySelectorAll('.page c-row .act').length === 4", "Monty's notes");
-    const press = (text) => p.run(`[...document.querySelectorAll(".page c-row .act")].find((b) => b.textContent === ${JSON.stringify(text)}).click()`);
-    await press("Edit");
-    found.push(...await p.run(`(() => { window.__asked.length = 0; const i = document.querySelector("input.rename"); const bad = i.maxLength === 300 && i.ariaLabel === "What Monty remembers" ? [] : ["a note's field takes more than a note"]; i.value = "Short answers"; return bad; })()`));
-    await press("Save");
-    await p.until("window.__asked.length", "the edit asked for");
-    await press("Delete");
-    if (await p.run("window.__asked.length") !== 1) found.push("a note is deleted without asking");
-    await p.until("document.querySelector('.page c-row .act.danger')", "the question");
-    await p.run("document.querySelector('.page c-row .act.danger').click()");
-    await p.until("window.__asked.length === 2", "the deletion asked for");
-    const asked = await p.run("JSON.stringify(window.__asked)"), want = JSON.stringify([{ do: "memory_edit", id: 1, text: "Short answers" }, { do: "memory_delete", id: 1 }]);
-    if (asked !== want) found.push(`Monty is asked for ${asked}`);
     return found;
   },
 });

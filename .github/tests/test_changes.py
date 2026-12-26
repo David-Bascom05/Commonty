@@ -440,8 +440,23 @@ class Passed(Case):
             bases = {t["check"]: t["same"] for t in json.loads(self.plan("vm", since=["core/git/src/lib.rs"], **kw)["vm"])}
             self.assertEqual(bases.get("git-vm"), base, last)
 
-    def test_a_run_by_hand_passes_nothing(self):
-        for title in ("vm by hand git-vm", "vm by hand, what it costs", "by hand: vm", "vm once", "vm queue/base main", "app"):
+    def test_a_run_of_one_vm_test_by_hand_passes_that_test_alone(self):
+        for said, same in (("success", [THEN]), ("failure", [])):
+            kw = {"runs": [run(1, title="vm by hand git-vm")], "jobs": {1: {"vm (git-vm)": said, "vm (mail-vm)": "success"}}}
+            bases = {t["check"]: t["same"] for t in json.loads(self.plan("vm", since=["core/git/src/lib.rs"], **kw)["vm"])}
+            self.assertEqual((bases["git-vm"], bases["mail-vm"]), (same, []))
+        # and nothing of another workflow
+        self.assertFalse(changes.Run(run(1, title="vm by hand git-vm"), "app").counts)
+
+    def test_a_vm_test_s_pass_outlives_a_change_to_the_plan(self):
+        """compared by its machines' hash, never left out unseen"""
+        kw = {"runs": [run(1)], "jobs": {1: {"vm (git-vm)": "success"}}}
+        for since in ([".github/units.py"], [".github/changes.py", "core/git/src/lib.rs"]):
+            bases = {t["check"]: t["same"] for t in json.loads(self.plan("vm", since=since, **kw)["vm"])}
+            self.assertEqual(bases["git-vm"], [THEN], since)
+
+    def test_a_run_with_another_title_passes_nothing(self):
+        for title in ("vm by hand, what it costs", "vm by hand git-vm twice", "by hand: vm", "vm once", "vm queue/base main", "app"):
             kw = {"runs": [run(1, title=title)], "jobs": {1: {"vm (git-vm)": "success"}}}
             bases = {t["check"]: t["same"] for t in json.loads(self.plan("vm", **kw)["vm"])}
             self.assertEqual(bases.get("git-vm"), [], title)

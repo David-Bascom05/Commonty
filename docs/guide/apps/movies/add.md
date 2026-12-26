@@ -14,7 +14,7 @@ Uploads keep going if you close the window. The poster and details are looked up
 
 ## Remove one
 
-Click its poster, then **Remove from library** or **Remove show**.
+Click its poster, then **Remove from library** or **Remove show**. **Undo** brings it back at once. Later, open Movies' settings: everything you removed is under **Trash**, with **Restore**.
 
 ## If something goes wrong
 
