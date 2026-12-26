@@ -1095,17 +1095,21 @@ export const photoShared = {
       const there = new Set((v?.entries ?? []).map((e) => e.id));
       const o = await invoke("photos", { action: { do: "open", view: "timeline", dpr: devicePixelRatio } });
       if (!base) await ready();
-      const months = [o.first?.entries ?? []];
-      for (const s of o.summary.slice(1, 6)) months.push(await month("timeline", s.month));
-      for (const e of months.flat()) {
-        if (there.has(e.id)) continue;
+      const show = (entries) => pickGrid.append(...entries.filter((e) => !there.has(e.id)).map((e) => {
         const b = el("button", { type: "button", className: "ph-sq", ariaLabel: `Photo, ${when(e.taken, false)}`, dataset: { id: e.id }, onclick: () => {
           if (chosen.has(e.id)) chosen.delete(e.id); else chosen.add(e.id);
           b.classList.toggle("picked", chosen.has(e.id));
           go_.textContent = `Add ${chosen.size} ${chosen.size === 1 ? "photo" : "photos"}`;
         } });
         decoded(tileUrl(e.id)).then((img) => { if (img) b.prepend(img.isConnected ? img.cloneNode() : img); });
-        pickGrid.append(b);
+        return b;
+      }));
+      // the newest at once, each month before them as it is read
+      show(o.first?.entries ?? []);
+      for (const s of o.summary.slice(1, 6)) {
+        const entries = await month("timeline", s.month);
+        if (!pickGrid.isConnected) return;
+        show(entries);
       }
     }
 
