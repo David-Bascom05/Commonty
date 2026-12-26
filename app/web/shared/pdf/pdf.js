@@ -303,8 +303,9 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
   const waits = new Map();
   const drawing = new Set();
   let turn = false;
-  function queue(i, img, src) {
-    waits.set(i, { img, src });
+  // `make` makes the page's picture and gives it back
+  function queue(i, make) {
+    waits.set(i, make);
     // once all pages that come near together are here
     if (!turn) { turn = true; queueMicrotask(() => { turn = false; draw(); }); }
   }
@@ -312,16 +313,16 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
     if (closed || !waits.size || drawing.size >= AT_ONCE || !sizes.length) return;
     const here = pages.hidden ? 0 : spot().i;
     const i = [...waits.keys()].reduce((a, b) => (Math.abs(b - here) < Math.abs(a - here) ? b : a));
-    const { img, src } = waits.get(i);
+    const make = waits.get(i);
     waits.delete(i);
     const key = {};
     drawing.add(key);
     // one that never says it is done does not hold up the others
     const late = setTimeout(done, 4000);
     function done() { clearTimeout(late); if (drawing.delete(key)) draw(); }
+    const img = make();
     img.addEventListener("load", done);
     img.addEventListener("error", done);
-    img.src = src;
     draw();
   }
 
@@ -343,14 +344,16 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
       st.scale = sc;
       box.classList.remove("pdfv-bad");
       // a new picture for a new scale, in its place under the text
-      const img = el("img", { className: "pdfv-tile", alt: "", draggable: false });
-      queue(i, img, tileUrl(draft ?? session, i, sc));
-      img.addEventListener("error", () => { box.classList.add("pdfv-bad"); box.title = "This page could not be drawn"; });
-      const last = st.img;
-      st.img = img;
-      // the one before stays until this one is there
-      if (last) img.addEventListener("load", () => { if (st.img === img) { box.querySelectorAll(".pdfv-tile").forEach((t) => t.remove()); box.prepend(img); st.drawn?.(); st.drawn = null; } });
-      else box.prepend(img);
+      queue(i, () => {
+        const img = el("img", { className: "pdfv-tile", alt: "", draggable: false, src: tileUrl(draft ?? session, i, sc) });
+        img.addEventListener("error", () => { box.classList.add("pdfv-bad"); box.title = "This page could not be drawn"; });
+        const last = st.img;
+        st.img = img;
+        // the one before stays until this one is there
+        if (last) img.addEventListener("load", () => { if (st.img === img) { box.querySelectorAll(".pdfv-tile").forEach((t) => t.remove()); box.prepend(img); st.drawn?.(); st.drawn = null; } });
+        else box.prepend(img);
+        return img;
+      });
     }
     if (!st.texted) {
       st.texted = true;
