@@ -149,3 +149,105 @@ fn a_shared_save_on_boxes_without_a_retention_service() {
 fn a_shared_save_on_boxes_of_0_46() {
     a_shared_save_on(Kind::V046);
 }
+
+// what a person gives to a shared space from Files, their own and uploaded:
+// all there, whole, nothing written over, and their own files as they were
+#[test]
+fn files_given_to_a_shared_space_arrive_whole_and_over_nothing() {
+    a_shared_save_on_then(Kind::Plain, |ann, id| {
+        let ask = |a: serde_json::Value| ann.files(&serde_json::from_value(a).unwrap());
+        let big: Vec<u8> = (0..9_000_000u32).map(|i| (i % 251) as u8).collect();
+        ann.save_file("lake/swim.mp4", &big).unwrap();
+        ann.save_file("lake/deep/a.txt", b"deep").unwrap();
+        for i in 0..8 { ann.save_file(&format!("lake/{i}.txt"), i.to_string().as_bytes()).unwrap(); }
+        ann.save_file("plan.txt", b"mine").unwrap();
+        // asked first: who reads each, by the name it gets there
+        assert_eq!(ask(json!({ "do": "readers", "names": ["lake/", "plan.txt"], "space": id })).unwrap(),
+            json!({ "to": [{ "name": "lake", "readers": ["ann"] }, { "name": "plan (2).txt", "readers": ["ann"] }] }));
+        assert_eq!(ann.uploads().unwrap()["count"], 0, "asking gives nothing");
+        ask(json!({ "do": "share", "names": ["lake/", "plan.txt"], "space": id })).unwrap();
+        assert!(ask(json!({ "do": "share", "names": ["none.txt"], "space": id })).is_err());
+        let settled = || {
+            for _ in 0..600 {
+                let v = ann.uploads().unwrap();
+                if v["active"] == false && v["giving"] == false { return v; }
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            panic!("still under way: {}", ann.uploads().unwrap());
+        };
+        assert_eq!(settled()["items"], json!([]));
+        let there = || { let mut n: Vec<_> = ann.shared_things(id).unwrap().into_iter().map(|t| (t.name, t.size)).collect(); n.sort(); n };
+        let n = |s: &str, l: u64| (s.to_string(), l);
+        let mut want = vec![n("lake/deep/a.txt", 4), n("lake/swim.mp4", 9_000_000), n("plan (2).txt", 4), n("plan.txt", 8)];
+        want.extend((0..8).map(|i| n(&format!("lake/{i}.txt"), 1)));
+        want.sort();
+        assert_eq!(there(), want);
+        // one folder has one place, however long its first file takes
+        let places: std::collections::BTreeSet<_> = ann.shared_things(id).unwrap().into_iter().filter(|t| t.name.starts_with("lake/")).map(|t| t.namespace).collect();
+        assert_eq!(places.len(), 1, "{places:?}");
+        let film = ann.shared_namespaces(id, commonty_accounts_core::access::Service::Files).unwrap().into_iter().find_map(|ns| ann.with_shared(ns, false, |c| c.get("lake/swim.mp4")).ok()).unwrap();
+        assert!(film == big, "the film's bytes");
+        assert_eq!(ann.with_client(|c| c.get("plan.txt").map_err(|e| e.to_string())).unwrap(), b"mine");
+        // from the computer, while the person looks at the space
+        let up = tempfile::tempdir().unwrap();
+        std::fs::write(up.path().join("new.txt"), b"new").unwrap();
+        ann.set_setting("space", &json!(id)).unwrap();
+        ann.upload(vec![up.path().join("new.txt")], "lake", Some(id)).unwrap();
+        assert_eq!(settled()["items"], json!([]));
+        assert!(there().contains(&n("lake/new.txt", 3)), "{:?}", there());
+        // someone who may read one folder, then every file
+        let org = |a: serde_json::Value| ann.org(&serde_json::from_value(a).unwrap()).unwrap();
+        let readers = || ask(json!({ "do": "readers", "names": ["lake/", "plan.txt"], "space": id })).unwrap()["to"].as_array().unwrap().iter()
+            .map(|t| (t["name"].as_str().unwrap().to_string(), t["readers"].clone())).collect::<std::collections::BTreeMap<_, _>>();
+        let lake = ann.shared_things(id).unwrap().into_iter().find(|t| t.name.starts_with("lake/")).unwrap().namespace.unwrap();
+        org(json!({ "do": "add", "id": id, "username": "david", "rung": "read", "at": { "thing": ["files", lake] }, "pin": "654321" }));
+        let r = readers();
+        assert_eq!(r["lake"], json!(["ann", "david"]), "{r:?}");
+        assert!(r.iter().all(|(n, who)| n == "lake" || *who == json!(["ann"])), "{r:?}");
+        let david = hex::encode(ann.fresh_state().unwrap().account_named("david").unwrap());
+        org(json!({ "do": "grant", "id": id, "who": { "person": david }, "rung": "read", "at": { "service": "files" }, "pin": "654321" }));
+        let r = readers();
+        assert!(r.len() == 2 && r.values().all(|who| *who == json!(["ann", "david"])), "{r:?}");
+    });
+}
+
+// refused for good: its row says why and stays, the others go; tried again it
+// says so again, given up nothing of it is left
+#[test]
+fn a_file_a_shared_space_refuses_keeps_its_row_and_holds_up_no_other() {
+    a_shared_save_on_then(Kind::Plain, |ann, id| {
+        let ask = |a: serde_json::Value| ann.files(&serde_json::from_value(a).unwrap());
+        for n in ["a", "b", "c", "d", "e"] { ann.save_file(&format!("{n}.txt"), n.as_bytes()).unwrap(); }
+        let settled = |what: &str| {
+            for _ in 0..600 {
+                let v = ann.uploads().unwrap();
+                if v["active"] == false && v["giving"] == false { return v; }
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            panic!("{what}: still under way: {}", ann.uploads().unwrap());
+        };
+        // a space that is not this person's: four refused, more than one round's failures
+        let other = "ab".repeat(32);
+        assert!(ask(json!({ "do": "readers", "names": ["a.txt"], "space": other })).is_err());
+        ask(json!({ "do": "share", "names": ["a.txt", "b.txt", "c.txt", "d.txt"], "space": other })).unwrap();
+        ask(json!({ "do": "share", "names": ["e.txt"], "space": id })).unwrap();
+        let u = settled("shared");
+        let rows: Vec<_> = u["items"].as_array().unwrap().iter().map(|i| (i["name"].as_str().unwrap(), i["state"].as_str().unwrap(), i["why"].as_str().unwrap())).collect();
+        let mut names: Vec<_> = rows.iter().map(|r| r.0).collect();
+        names.sort();
+        assert_eq!(names, ["a.txt", "b.txt", "c.txt", "d.txt"], "{u}");
+        assert!(rows.iter().all(|r| r.1 == "failed" && r.2 == "You cannot add files there"), "{u}");
+        assert_eq!(u["done"], 1, "{u}");
+        assert!(ann.shared_things(id).unwrap().iter().any(|t| t.name == "e.txt"));
+        let one = u["items"][0]["id"].clone();
+        ask(json!({ "do": "retry", "id": one })).unwrap();
+        let u = settled("tried again");
+        assert_eq!(u["items"].as_array().unwrap().len(), 4, "{u}");
+        let one = u["items"][0]["id"].clone();
+        ask(json!({ "do": "stop", "id": one })).unwrap();
+        ask(json!({ "do": "stop", "id": null })).unwrap();
+        assert_eq!(settled("given up")["items"], json!([]));
+        assert_eq!(std::fs::read_dir(ann.dir.join("shared/outbox")).unwrap().filter(|e| e.as_ref().unwrap().file_name().to_string_lossy().ends_with(".stream")).count(), 0);
+        assert_eq!(ann.with_client(|c| c.get("a.txt").map_err(|e| e.to_string())).unwrap(), b"a", "the person's own stays");
+    });
+}

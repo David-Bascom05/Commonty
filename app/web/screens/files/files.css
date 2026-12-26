@@ -212,3 +212,5 @@
 .fv-box .pv .pv-table { max-height: none; }
 .fv-box .pv > .pv-plain { flex: 1; min-height: 0; overflow: auto; }
 .fv-box .pv-plain .fv-page { width: auto; }
+.fs-who { display: block; overflow-wrap: anywhere; }
+.fs-who + .fs-who { margin-top: 8px; }

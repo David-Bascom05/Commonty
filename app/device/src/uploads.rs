@@ -9,7 +9,7 @@ use crate::sitting::{OfSitting, Sitting};
 use commonty_storage::client::ALLOWANCE_FULL;
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -31,6 +31,10 @@ pub enum How {
 #[derive(Clone)]
 pub enum Source {
     Path(PathBuf),
+    /// a file of the person's own, by the name they see (into a shared space)
+    Own(String),
+    /// kept here for a shared space that refused it (shared.rs)
+    Kept(String),
     /// a phone's picker gives the bytes
     Bytes(std::sync::Arc<Vec<u8>>),
 }
@@ -48,6 +52,8 @@ struct Item {
     source: Source,
     /// the name the person will see it under
     name: String,
+    /// the shared space it goes into; None: the person's own files
+    space: Option<String>,
     size: u64,
     sent: u64,
     state: State,
@@ -85,8 +91,10 @@ const LARGE: u64 = 64 << 20;
 #[derive(Default)]
 struct Queue {
     items: VecDeque<Item>,
-    /// folders and files picked and not looked into yet: (its number, path, its name)
-    roots: Vec<(u64, PathBuf, String)>,
+    /// folders and files picked and not looked into yet
+    roots: Vec<Root>,
+    // files for a shared space are kept here and being sent
+    giving: bool,
     next: u64,
     running: bool,
     paused: bool,
@@ -103,6 +111,15 @@ struct Queue {
     /// a test holds the look through a folder between two of its files
     #[cfg(all(test, unix))]
     held: tests::Held,
+}
+
+/// A path picked: its number, its name, and the space it goes into
+#[derive(Clone)]
+struct Root {
+    n: u64,
+    at: PathBuf,
+    name: String,
+    space: Option<String>,
 }
 
 impl OfSitting for Queue {
@@ -123,11 +140,11 @@ impl Drop for Queue {
 const TOLD: usize = 300;
 
 impl Queue {
-    fn put(&mut self, source: Source, name: String, size: u64) {
+    fn put(&mut self, source: Source, name: String, space: Option<String>, size: u64) {
         self.next += 1;
         self.count += 1;
         self.total += size;
-        self.items.push_back(Item { id: self.next, source, name, size, sent: 0, state: State::Waiting, how: None, told: false });
+        self.items.push_back(Item { id: self.next, source, name, space, size, sent: 0, state: State::Waiting, how: None, told: false });
     }
 
     fn active(&self) -> bool {
@@ -159,6 +176,11 @@ impl Queue {
         }
     }
 
+    // the file kept for a shared space that the row is of
+    fn kept(&self, id: u64) -> Option<String> {
+        self.items.iter().find(|i| i.id == id).and_then(|i| match &i.source { Source::Kept(k) => Some(k.clone()), _ => None })
+    }
+
     fn view(&mut self) -> Value {
         let sent = self.sent + self.items.iter().filter(|i| i.state == State::Sending).map(|i| i.sent).sum::<u64>();
         let now = Instant::now();
@@ -182,10 +204,10 @@ impl Queue {
                     State::Exists => ("exists", None),
                     State::Failed(why) => ("failed", Some(why)),
                 };
-                json!({ "id": i.id, "name": i.name, "size": i.size, "sent": i.sent, "state": state, "why": why })
+                json!({ "id": i.id, "name": i.name, "space": i.space, "size": i.size, "sent": i.sent, "state": state, "why": why })
             })
             .collect();
-        json!({ "active": self.active(), "paused": self.paused, "full": self.full, "count": self.count, "done": self.done, "total": self.total, "sent": sent, "left": left,
+        json!({ "giving": self.giving, "active": self.active(), "paused": self.paused, "full": self.full, "count": self.count, "done": self.done, "total": self.total, "sent": sent, "left": left,
             "asks": self.items.iter().filter(|i| i.state == State::Exists).count(), "items": items })
     }
 }
@@ -200,8 +222,8 @@ fn queue<R>(d: &Device, f: impl FnOnce(&mut Queue) -> R) -> Result<R, String> {
 
 // the file's bytes as they are read: counted, held while paused, and at an
 // end once it is stopped or the app is locked
-struct Counted<'a> {
-    from: Box<dyn Read>,
+struct Counted<'a, R> {
+    from: R,
     // a file of this computer, and how it was when it was opened
     file: Option<(File, Stamp)>,
     sitting: &'a Sitting,
@@ -215,7 +237,7 @@ fn stamp(f: &File) -> std::io::Result<Stamp> {
     Ok((m.len(), m.modified().ok()))
 }
 
-impl Read for Counted<'_> {
+impl<R: Read> Read for Counted<'_, R> {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
         loop {
             let paused = self.sitting.memory(|q: &mut Queue| q.items.iter().any(|i| i.id == self.id).then_some(q.paused)).flatten();
@@ -245,11 +267,11 @@ impl Read for Counted<'_> {
 // everything in the folder `at`, under `name`: a link in it is left out, and
 // a folder with nothing in it is a folder of its own. Once `root` is stopped
 // nothing more of it is put in the queue
-fn look_into(s: &Sitting, root: u64, at: &Path, name: &str) {
+fn look_into(s: &Sitting, Root { n: root, at, name, space }: &Root) {
     let put = |at: &Path, name: &str, size: u64, state: State| {
         s.memory(|q: &mut Queue| {
-            if q.roots.iter().any(|r| r.0 == root) {
-                q.put(Source::Path(at.into()), name.into(), size);
+            if q.roots.iter().any(|r| r.n == *root) {
+                q.put(Source::Path(at.into()), name.into(), space.clone(), size);
                 if let Some(i) = q.items.back_mut() { i.state = state; }
             }
         });
@@ -257,7 +279,7 @@ fn look_into(s: &Sitting, root: u64, at: &Path, name: &str) {
     // the one picked may itself be a link
     let mut left = vec![(at.to_path_buf(), name.to_string(), true)];
     while let Some((at, name, picked)) = left.pop() {
-        if s.memory(|q: &mut Queue| q.roots.iter().any(|r| r.0 == root)) != Some(true) {
+        if s.memory(|q: &mut Queue| q.roots.iter().any(|r| r.n == *root)) != Some(true) {
             return;
         }
         let fail = |why: std::io::Error| put(&at, &name, 0, State::Failed(why.to_string()));
@@ -280,8 +302,9 @@ fn look_into(s: &Sitting, root: u64, at: &Path, name: &str) {
                     continue;
                 }
             };
-            // a folder that holds nothing is an entry of its own (files.rs, ARRANGES)
-            if inside.is_empty() && s.device().arranges() {
+            // a folder that holds nothing is an entry of its own (files.rs, ARRANGES);
+            // a shared space keeps files alone
+            if inside.is_empty() && space.is_none() && s.device().arranges() {
                 let made = s.device().by("files").with_client_mut_bg(|c| make(c, &format!("{name}/")));
                 made.unwrap_or_else(|e| fail(std::io::Error::other(e)));
             }
@@ -290,9 +313,50 @@ fn look_into(s: &Sitting, root: u64, at: &Path, name: &str) {
     }
 }
 
+fn top(name: &str) -> &str {
+    name.split('/').next().unwrap_or(name)
+}
+
+// a file of this computer comes with how it is as it is opened
+type Opened = (Box<dyn Read>, Option<(File, Stamp)>);
+
+fn open(source: &Source) -> Result<Opened, String> {
+    let said = |e: std::io::Error| e.to_string();
+    Ok(match source {
+        Source::Path(p) => {
+            let f = File::open(p).map_err(said)?;
+            let file = (f.try_clone().map_err(said)?, stamp(&f).map_err(said)?);
+            (Box::new(f), Some(file))
+        }
+        Source::Bytes(b) => (Box::new(std::io::Cursor::new(ArcBytes(b.clone()))), None),
+        Source::Own(_) | Source::Kept(_) => return Err("not for here".into()),
+    })
+}
+
 // one file: whether it is in, or asks
-fn take(s: &Sitting, id: u64, source: &Source, name: &str, how: Option<How>, taken: &mut Taken) -> Result<bool, Not> {
+fn take(s: &Sitting, id: u64, source: &Source, (name, space): (&str, Option<&str>), how: Option<How>, taken: &mut Taken) -> Result<bool, Not> {
     let d = s.device();
+    if let Some(space) = space {
+        let there = taken.of_space(d, space)?;
+        let to = free(name, &there.names);
+        if there.twice.contains(top(&to)) {
+            return Err(Not::Failed(format!("Two folders there are called {}", top(&to))));
+        }
+        match source {
+            Source::Own(own) => {
+                let c = d.read_copy()?;
+                let own = crate::device::persons_file(&c, own)?;
+                let from = c.reader(&own).map_err(|e| e.to_string())?;
+                d.shared_queue(space, &to, &mut Counted { from, file: None, sitting: s, id })?;
+            }
+            _ => {
+                let (from, file) = open(source)?;
+                d.shared_queue(space, &to, &mut Counted { from, file, sitting: s, id })?;
+            }
+        }
+        taken.of_space(d, space)?.names.insert(to);
+        return Ok(true);
+    }
     let there = taken.has(d, name)?;
     let to = match how {
         Some(How::Both) => free(name, &taken.names),
@@ -300,23 +364,15 @@ fn take(s: &Sitting, id: u64, source: &Source, name: &str, how: Option<How>, tak
         _ if there => return Ok(false),
         _ => name.to_string(),
     };
-    let mut file = None;
-    let from: Box<dyn Read> = match source {
-        Source::Path(p) => {
-            let said = |e: std::io::Error| e.to_string();
-            let f = File::open(p).map_err(said)?;
-            let was = stamp(&f).map_err(said)?;
-            let told = s.memory(|q: &mut Queue| q.items.iter_mut().find(|i| i.id == id).is_none_or(|i| std::mem::replace(&mut i.told, was.0 >= LARGE)));
-            if was.0 >= LARGE && told == Some(false) {
-                if let Some(full) = too_large(d, name, was.0)? {
-                    return Err(Not::Full(full));
-                }
+    let (from, file) = open(source)?;
+    if let Some(size) = file.as_ref().map(|f| f.1 .0).filter(|size| *size >= LARGE) {
+        let told = s.memory(|q: &mut Queue| q.items.iter_mut().find(|i| i.id == id).is_none_or(|i| std::mem::replace(&mut i.told, true)));
+        if told == Some(false) {
+            if let Some(full) = too_large(d, name, size)? {
+                return Err(Not::Full(full));
             }
-            file = Some((f.try_clone().map_err(said)?, was));
-            Box::new(f)
         }
-        Source::Bytes(b) => Box::new(std::io::Cursor::new(ArcBytes(b.clone()))),
-    };
+    }
     // at the place it has, or the one it is given
     let at = d.place(&*d.read_copy()?, &to)?;
     let (by, from) = (d.by("files"), &mut Counted { from, file, sitting: s, id });
@@ -357,9 +413,36 @@ struct Taken {
     read: Option<Instant>,
     // how long that took: with very many files it is done less often
     took: Duration,
+    // a shared space's, asked for once: a name that comes later is kept beside
+    // by the space itself (content.rs, apply_file_edit)
+    spaces: BTreeMap<String, Space>,
+}
+
+#[derive(Default)]
+struct Space {
+    names: BTreeSet<String>,
+    // top folders of one name with places of their own: which is meant
+    // cannot be told, nor whom a file there would be shown to
+    twice: BTreeSet<String>,
 }
 
 impl Taken {
+    // a list that cannot be read is no empty one: the file then says why
+    fn of_space(&mut self, d: &Device, space: &str) -> Result<&mut Space, String> {
+        if !self.spaces.contains_key(space) {
+            let (mut found, mut at) = (Space::default(), BTreeMap::new());
+            for t in d.shared_things(space)? {
+                let top = top(&t.name).to_string();
+                if at.entry(top.clone()).or_insert_with(|| t.namespace.clone()) != &t.namespace {
+                    found.twice.insert(top);
+                }
+                found.names.insert(t.name);
+            }
+            self.spaces.insert(space.into(), found);
+        }
+        self.spaces.get_mut(space).ok_or_else(|| "locked".into())
+    }
+
     fn has(&mut self, d: &Device, name: &str) -> Result<bool, String> {
         if self.read.is_none_or(|t| t.elapsed() > Duration::from_secs(1).max(20 * self.took)) {
             let began = Instant::now();
@@ -370,14 +453,42 @@ impl Taken {
     }
 }
 
+// what is kept for a shared space goes out, behind the rest; what cannot now
+// goes with the shared spaces' own rounds
+fn give(s: &Sitting) {
+    if s.memory(|q: &mut Queue| std::mem::replace(&mut q.giving, true)) != Some(false) {
+        return;
+    }
+    let going = crate::hooks::behind("files", s.clone(), |s| {
+        while s.now() {
+            let went = s.device().shared_give();
+            if went == Ok(true) {
+                continue;
+            }
+            if let Err(e) = &went {
+                eprintln!("kept for a shared space, sent later: {e}");
+            }
+            s.memory(|q: &mut Queue| q.giving = false);
+            // one may have been kept since it looked, and found this at work
+            if went.is_err() || !s.device().shared_left().unwrap_or(false) || s.memory(|q: &mut Queue| std::mem::replace(&mut q.giving, true)) != Some(false) {
+                break;
+            }
+        }
+        s.device().tell_page("files");
+    });
+    if !going {
+        s.memory(|q: &mut Queue| q.giving = false);
+    }
+}
+
 fn run(s: &Sitting) {
-    let mut taken = Taken { names: BTreeSet::new(), read: None, took: Duration::ZERO };
+    let mut taken = Taken { names: BTreeSet::new(), read: None, took: Duration::ZERO, spaces: BTreeMap::new() };
     loop {
         // the first of what is left; none: the next `go` begins again
         let root = s.memory(|q: &mut Queue| q.roots.first().cloned()).flatten();
-        if let Some((n, at, name)) = root {
-            look_into(s, n, &at, &name);
-            s.memory(|q: &mut Queue| q.roots.retain(|r| r.0 != n));
+        if let Some(root) = root {
+            look_into(s, &root);
+            s.memory(|q: &mut Queue| q.roots.retain(|r| r.n != root.n));
             continue;
         }
         let next = s.memory(|q: &mut Queue| {
@@ -385,17 +496,20 @@ fn run(s: &Sitting) {
             let next = i.map(|i| {
                 i.state = State::Sending;
                 i.sent = 0;
-                (i.id, i.source.clone(), i.name.clone(), i.how)
+                (i.id, i.source.clone(), i.name.clone(), i.space.clone(), i.how)
             });
             q.running = next.is_some() || !q.roots.is_empty();
             (next, q.running)
         });
-        let (id, source, name, how) = match next {
+        let (id, source, name, space, how) = match next {
             Some((Some(next), _)) => next,
             Some((None, true)) => continue,
             _ => return,
         };
-        let did = take(s, id, &source, &name, how, &mut taken);
+        let did = take(s, id, &source, (&name, space.as_deref()), how, &mut taken);
+        if space.is_some() && did.is_ok() {
+            give(s);
+        }
         s.memory(|q: &mut Queue| {
             let Some(at) = q.items.iter().position(|i| i.id == id) else { return };
             match did {
@@ -439,15 +553,15 @@ impl Device {
 
     /// Files and folders of this computer, picked or dropped by the person,
     /// into the folder `to` ("" the top)
-    pub fn upload(&self, paths: Vec<PathBuf>, to: &str) -> Result<Value, String> {
-        own(self)?;
+    pub fn upload(&self, paths: Vec<PathBuf>, to: &str, space: Option<&str>) -> Result<Value, String> {
+        let space = place(self, space)?;
         queue(self, |q| {
             q.fresh();
             for p in paths {
                 if let Some(name) = p.file_name() {
                     let name = join(to, &name.to_string_lossy());
                     q.next += 1;
-                    q.roots.push((q.next, p, name));
+                    q.roots.push(Root { n: q.next, at: p, name, space: space.clone() });
                 }
             }
         })?;
@@ -455,16 +569,78 @@ impl Device {
     }
 
     /// The same for files a phone's picker gave
-    pub fn upload_bytes(&self, files: Vec<(String, Vec<u8>)>, to: &str) -> Result<Value, String> {
-        own(self)?;
+    pub fn upload_bytes(&self, files: Vec<(String, Vec<u8>)>, to: &str, space: Option<&str>) -> Result<Value, String> {
+        let space = place(self, space)?;
         queue(self, |q| {
             q.fresh();
             for (name, bytes) in files {
                 let size = bytes.len() as u64;
-                q.put(Source::Bytes(std::sync::Arc::new(bytes)), join(to, &name.replace('/', "-")), size);
+                q.put(Source::Bytes(std::sync::Arc::new(bytes)), join(to, &name.replace('/', "-")), space.clone(), size);
             }
         })?;
         self.uploads_go()
+    }
+
+    /// What of the person's own goes where in a space, for `names`: (its name
+    /// there, its own, its size)
+    fn going(&self, names: &[String]) -> Result<Vec<(String, String, u64)>, String> {
+        let mut own = crate::device::persons_files(&*self.read_copy()?);
+        own.retain(|l| !l.name.ends_with('/'));
+        own.sort_by(|a, b| a.name.cmp(&b.name));
+        let mut going = Vec::new();
+        for n in names {
+            let had = going.len();
+            let top = n.trim_end_matches('/').rfind('/').map_or(0, |i| i + 1);
+            let from = own.partition_point(|l| l.name.as_str() < n.as_str());
+            let of = own[from..].iter().take_while(|l| if n.ends_with('/') { l.name.starts_with(n.as_str()) } else { l.name == *n });
+            going.extend(of.map(|l| (l.name[top..].to_string(), l.name.clone(), l.size)));
+            if going.len() == had {
+                return Err(format!("no such file: {n}"));
+            }
+        }
+        Ok(going)
+    }
+
+    /// Who could read each of `names` once it is given to the space, by its
+    /// name there: asked before it is
+    pub fn share_readers(&self, names: &[String], space: &str) -> Result<Value, String> {
+        // a file goes beside another of its name, to a place of its own
+        let there: BTreeSet<String> = self.shared_things(space)?.into_iter().map(|t| t.name).collect();
+        let asked: BTreeSet<String> = self.going(names)?.iter().map(|(to, ..)| if to.contains('/') { top(to).to_string() } else { free(to, &there) }).collect();
+        let asked: Vec<String> = asked.into_iter().collect();
+        let to = self.shared_readers(space, &asked)?;
+        Ok(json!({ "to": to.into_iter().map(|(name, readers)| json!({ "name": name, "readers": readers })).collect::<Vec<_>>() }))
+    }
+
+    /// Files and folders of the person's own, given to a shared space: a copy
+    /// of each as it is now
+    pub fn share(&self, names: &[String], space: &str) -> Result<Value, String> {
+        let going = self.going(names)?;
+        queue(self, |q| {
+            q.fresh();
+            for (to, own, size) in going {
+                q.put(Source::Own(own), to, Some(space.into()), size);
+            }
+        })?;
+        self.uploads_go()
+    }
+
+    /// One kept for a shared space that the space refused: its row is back,
+    /// with why
+    pub(crate) fn upload_refused(&self, kept: &str, space: &str, name: &str, size: u64, why: String) {
+        let _ = queue(self, |q| {
+            q.items.retain(|i| !matches!(&i.source, Source::Kept(k) if k == kept));
+            q.put(Source::Kept(kept.into()), name.into(), Some(space.into()), size);
+            if let Some(i) = q.items.back_mut() { i.state = State::Failed(why); }
+            // it had been counted as done
+            if q.done > 0 {
+                q.done -= 1;
+                q.count -= 1;
+                q.sent = q.sent.saturating_sub(size);
+                q.total = q.total.saturating_sub(size);
+            }
+        });
+        self.tell_page("files");
     }
 
     /// Files dropped on the window: kept until the page says where to
@@ -472,9 +648,9 @@ impl Device {
         let _ = queue(self, |q| q.dropped = paths);
     }
 
-    pub fn upload_take_dropped(&self, to: &str) -> Result<Value, String> {
+    pub fn upload_take_dropped(&self, to: &str, space: Option<&str>) -> Result<Value, String> {
         let paths = queue(self, |q| std::mem::take(&mut q.dropped))?;
-        self.upload(paths, to)
+        self.upload(paths, to, space)
     }
 
     /// The answer for one whose name is taken, or for all that ask
@@ -493,6 +669,12 @@ impl Device {
     }
 
     pub fn upload_retry(&self, id: u64) -> Result<Value, String> {
+        if let Some(kept) = queue(self, |q| q.kept(id))? {
+            queue(self, |q| q.drop_item(id))?;
+            self.shared_again(&kept);
+            if let Some(s) = self.this_sitting() { give(&s); }
+            return self.uploads();
+        }
         queue(self, |q| {
             if let Some(i) = q.items.iter_mut().find(|i| i.id == id && matches!(i.state, State::Failed(_))) {
                 i.state = State::Waiting;
@@ -508,6 +690,8 @@ impl Device {
 
     /// One not added after all, or everything not in yet; what is in stays
     pub fn upload_stop(&self, id: Option<u64>) -> Result<Value, String> {
+        let kept = queue(self, |q| q.items.iter().filter(|i| id.is_none_or(|id| i.id == id)).filter_map(|i| q.kept(i.id)).collect::<Vec<_>>())?;
+        for k in kept { self.shared_drop(&k)?; }
         queue(self, |q| match id {
             Some(id) => q.drop_item(id),
             None => {
@@ -526,11 +710,14 @@ fn join(folder: &str, name: &str) -> String {
     if folder.is_empty() { name.into() } else { format!("{}/{name}", folder.trim_end_matches('/')) }
 }
 
-fn own(d: &Device) -> Result<(), String> {
-    if d.settings().space.is_some() {
-        return Err("Only in your own files".into());
+// the space the page says the files are for, None the person's own: it is the
+// one that is open, or nothing is added
+fn place(d: &Device, said: Option<&str>) -> Result<Option<String>, String> {
+    let open = d.settings().space;
+    if open.as_deref() != said {
+        return Err("Another space was opened: nothing was added".into());
     }
-    Ok(())
+    Ok(open)
 }
 
 #[cfg(all(test, unix))]
@@ -577,7 +764,7 @@ mod tests {
         std::fs::write(tmp.path().join("secret"), "s").unwrap();
         std::os::unix::fs::symlink(tmp.path().join("secret"), from.join("link")).unwrap();
         std::os::unix::fs::symlink(&from, from.join("deep/round")).unwrap();
-        d.upload(vec![from], "In").unwrap();
+        d.upload(vec![from], "In", None).unwrap();
         let u = quiet(&d);
         assert_eq!((u["done"].as_u64(), u["count"].as_u64(), u["items"].as_array().map(Vec::len)), (Some(2), Some(2), Some(0)), "{u}");
         assert_eq!((text(&d, "In/photos/state"), text(&d, "In/photos/deep/a.txt")), (Some("mine".into()), Some("a".into())));
@@ -585,7 +772,7 @@ mod tests {
         let l = d.files(&serde_json::from_value(json!({ "do": "list" })).unwrap()).unwrap();
         assert_eq!(l["folders"], json!(["In/photos/deep/empty/"]));
         // a folder called like an app's, at the top: the person's, apart from the app's
-        d.upload(vec![tmp.path().join("photos")], "").unwrap();
+        d.upload(vec![tmp.path().join("photos")], "", None).unwrap();
         quiet(&d);
         assert_eq!(text(&d, "photos/state").as_deref(), Some("mine"));
         assert!(d.get_file("photos/state").is_err());
@@ -616,7 +803,7 @@ mod tests {
                 }
                 for n in theirs { b.put(n, &body(&format!("their {n}"))).unwrap(); }
                 if known { sync(&mut b); }
-                d.upload(vec![from], "In").unwrap();
+                d.upload(vec![from], "In", None).unwrap();
                 let u = quiet(&d);
                 // a name it knows to be taken is asked about; kept beside, then
                 if u["asks"].as_u64() != Some(0) { d.upload_answer(None, How::Both).unwrap(); }
@@ -663,13 +850,13 @@ mod tests {
             let theirs = if both { "n (2)" } else { "n" };
             if both {
                 d.save_file("n", b"first").unwrap();
-                d.upload(vec![tmp.path().join("n")], "").unwrap();
+                d.upload(vec![tmp.path().join("n")], "", None).unwrap();
                 assert_eq!(quiet(&d)["asks"], 1);
             }
             b.put(theirs, b"theirs").unwrap();
             b.sync().unwrap();
             in_a_sync(&d, || {
-                if both { d.upload_answer(None, How::Both).unwrap(); } else { d.upload(vec![tmp.path().join("n")], "").unwrap(); }
+                if both { d.upload_answer(None, How::Both).unwrap(); } else { d.upload(vec![tmp.path().join("n")], "", None).unwrap(); }
             });
             assert_eq!(quiet(&d)["items"], json!([]));
             for _ in 0..2 {
@@ -694,7 +881,7 @@ mod tests {
         std::fs::create_dir(&dir).unwrap();
         let file = |n: &str, b: &str| { std::fs::write(dir.join(n), b).unwrap(); dir.join(n) };
         for n in ["a.txt", "b.txt", "c.txt"] { d.with_client_mut(|c| c.put(n, b"old").map(|_| ()).map_err(|e| e.to_string())).unwrap(); }
-        d.upload(vec![file("a.txt", "new a"), file("b.txt", "new b"), file("c.txt", "new c"), file("d.txt", "d")], "").unwrap();
+        d.upload(vec![file("a.txt", "new a"), file("b.txt", "new b"), file("c.txt", "new c"), file("d.txt", "d")], "", None).unwrap();
         let u = quiet(&d);
         assert_eq!((u["asks"].as_u64(), u["done"].as_u64()), (Some(3), Some(1)), "{u}");
         assert_eq!((text(&d, "a.txt").as_deref(), text(&d, "d.txt").as_deref()), (Some("old"), Some("d")));
@@ -716,7 +903,7 @@ mod tests {
         let d = opened(tmp.path());
         let gone = tmp.path().join("gone.txt");
         std::fs::write(tmp.path().join("ok.txt"), "ok").unwrap();
-        d.upload(vec![gone.clone(), tmp.path().join("ok.txt")], "").unwrap();
+        d.upload(vec![gone.clone(), tmp.path().join("ok.txt")], "", None).unwrap();
         let u = quiet(&d);
         assert_eq!(u["items"][0]["state"], "failed");
         assert_eq!(text(&d, "ok.txt").as_deref(), Some("ok"));
@@ -737,7 +924,7 @@ mod tests {
         let names = ["a.bin", "b.bin", "c.bin"];
         for (i, n) in names.iter().enumerate() { std::fs::write(tmp.path().join(n), vec![i as u8; 5000]).unwrap(); }
         limit(Some(1));
-        d.upload(names.iter().map(|n| tmp.path().join(n)).collect(), "").unwrap();
+        d.upload(names.iter().map(|n| tmp.path().join(n)).collect(), "", None).unwrap();
         until("it says so", || d.uploads().unwrap()["full"] == json!({ "of": "account" }));
         let u = d.uploads().unwrap();
         assert_eq!((&u["paused"], u["items"].as_array().unwrap().len()), (&json!(true), 3), "{u}");
@@ -751,7 +938,7 @@ mod tests {
         let film = tmp.path().join("film.mkv");
         let size = 8u64 << 40;
         if File::create(&film).unwrap().set_len(size).is_err() { return; }
-        d.upload(vec![film], "").unwrap();
+        d.upload(vec![film], "", None).unwrap();
         until("it says so", || !d.uploads().unwrap()["full"].is_null());
         let full = d.uploads().unwrap()["full"].clone();
         assert_eq!((&full["of"], &full["name"], full["need"].as_u64()), (&json!("disk"), &json!("film.mkv"), Some(size)));
@@ -785,6 +972,30 @@ mod tests {
         assert_eq!(d.read_copy().unwrap().get("log.bin").unwrap().len(), (6 << 20) + 4);
     }
 
+    // the page names the space it shows: with another open by then, nothing goes in
+    #[test]
+    fn files_go_into_the_space_the_page_names_or_nowhere() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = opened(tmp.path());
+        let file = tmp.path().join("a.txt");
+        std::fs::write(&file, "a").unwrap();
+        let (one, two) = ("11".repeat(32), "22".repeat(32));
+        d.upload_bytes(vec![("p1.txt".into(), b"p".to_vec())], "", None).unwrap();
+        for (open, said) in [(Some(&one), None), (Some(&one), Some(&two)), (None, Some(&one))] {
+            d.set_setting("space", &json!(open)).unwrap();
+            let said = said.map(String::as_str);
+            assert!(d.upload(vec![file.clone()], "", said).is_err());
+            assert!(d.upload_bytes(vec![("b.txt".into(), b"b".to_vec())], "", said).is_err());
+            d.upload_dropped(vec![file.clone()]);
+            assert!(d.upload_take_dropped("", said).is_err());
+            assert!(d.upload_take_dropped("", open.map(|s| s.as_str())).is_ok(), "what was dropped is not kept for later");
+            assert!(quiet(&d)["items"].as_array().unwrap().is_empty());
+        }
+        d.set_setting("space", &json!(null)).unwrap();
+        assert_eq!(text(&d, "p1.txt").as_deref(), Some("p"));
+        assert!(["a.txt", "b.txt"].iter().all(|n| text(&d, n).is_none()));
+    }
+
     // the time left is reckoned from what went since it was let go on, never
     // from the pause; and an upload after another counts its own files
     #[test]
@@ -810,9 +1021,9 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let d = opened(tmp.path());
         for n in ["one", "two", "three"] { std::fs::write(tmp.path().join(n), n).unwrap(); }
-        d.upload(vec![tmp.path().join("one")], "").unwrap();
+        d.upload(vec![tmp.path().join("one")], "", None).unwrap();
         quiet(&d);
-        d.upload(vec![tmp.path().join("two"), tmp.path().join("three")], "").unwrap();
+        d.upload(vec![tmp.path().join("two"), tmp.path().join("three")], "", None).unwrap();
         let u = quiet(&d);
         assert_eq!((&u["done"], &u["count"]), (&json!(2), &json!(2)), "{u}");
     }
@@ -830,7 +1041,7 @@ mod tests {
         is_out.recv().unwrap();
         let t = Instant::now();
         d.upload_dropped(vec![tmp.path().join("a.txt")]);
-        d.upload_take_dropped("").unwrap();
+        d.upload_take_dropped("", None).unwrap();
         assert!(t.elapsed() < Duration::from_secs(1), "waited for the sync");
         std::thread::sleep(Duration::from_millis(500));
         let u = d.uploads().unwrap();
@@ -842,7 +1053,7 @@ mod tests {
         // paused and locked: nothing goes in, nothing is known after
         d.upload_pause(true).unwrap();
         std::fs::write(tmp.path().join("b.txt"), "b").unwrap();
-        queue(&d, |q| { q.put(Source::Path(tmp.path().join("b.txt")), "b.txt".into(), 1); q.paused = true; }).unwrap();
+        queue(&d, |q| { q.put(Source::Path(tmp.path().join("b.txt")), "b.txt".into(), None, 1); q.paused = true; }).unwrap();
         d.uploads_go().unwrap();
         until("begun", || d.uploads().unwrap()["items"][0]["state"] == "sending");
         d.lock(Why::Asked);
@@ -898,7 +1109,7 @@ mod tests {
         let held = |to: Held| queue(&d, |q| q.held = to).unwrap();
         let stopped_in_the_look = || {
             held(Held::Asked);
-            d.upload(vec![from.clone()], "").unwrap();
+            d.upload(vec![from.clone()], "", None).unwrap();
             until("it is held in the look", || queue(&d, |q| q.held == Held::Here).unwrap());
             let u = d.upload_stop(None).unwrap();
             assert_eq!((&u["active"], &u["count"], &u["items"]), (&json!(false), &json!(0), &json!([])), "{u}");
@@ -911,7 +1122,7 @@ mod tests {
         assert_eq!(of_many(&d), 0);
         // stopped and given again at once, before the first look has noticed
         stopped_in_the_look();
-        d.upload(vec![from.clone()], "").unwrap();
+        d.upload(vec![from.clone()], "", None).unwrap();
         d.upload_pause(true).unwrap();
         held(Held::No);
         until("all of it is found", || queue(&d, |q| q.roots.is_empty()).unwrap());
@@ -925,7 +1136,7 @@ mod tests {
     fn a_folder_stopped_once_some_of_it_is_in_counts_those() {
         let tmp = tempfile::tempdir().unwrap();
         let d = opened(tmp.path());
-        d.upload(vec![many(tmp.path())], "").unwrap();
+        d.upload(vec![many(tmp.path())], "", None).unwrap();
         until("some are in", || queue(&d, |q| q.done >= 3).unwrap());
         let at_stop = d.upload_stop(None).unwrap();
         until("ended", || queue(&d, |q| !q.running).unwrap());
@@ -940,10 +1151,10 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let d = opened(tmp.path());
         for n in ["one", "two"] { std::fs::write(tmp.path().join(n), n).unwrap(); }
-        d.upload(vec![tmp.path().join("one")], "").unwrap();
+        d.upload(vec![tmp.path().join("one")], "", None).unwrap();
         quiet(&d);
         queue(&d, |q| q.paused = true).unwrap();
-        queue(&d, |q| q.put(Source::Path(tmp.path().join("two")), "two".into(), 3)).unwrap();
+        queue(&d, |q| q.put(Source::Path(tmp.path().join("two")), "two".into(), None, 3)).unwrap();
         d.uploads_go().unwrap();
         until("begun", || d.uploads().unwrap()["items"][0]["state"] == "sending");
         d.upload_stop(None).unwrap();
