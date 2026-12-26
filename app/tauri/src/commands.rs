@@ -792,7 +792,27 @@ pub fn music(app: tauri::AppHandle, device: State<'_, Device>, action: serde_jso
             if picked.is_empty() { return Ok(serde_json::json!({ "running": false, "done": 0, "total": 0, "added": 0, "failed": [] })); }
             // a lock while the dialog was open: nothing picked in it is imported, even after an unlock
             if device.sitting() != began { return Err("locked".into()); }
-            device.music_import_picked(&app, picked)
+            device.music_import_picked(picked)
+        }
+        #[cfg(target_os = "android")]
+        Some("importPick") => {
+            device.music_unlocked()?;
+            let began = device.sitting();
+            let picked = commonty_app_device::android::pick_documents(action["folders"].as_bool().unwrap_or(false))?;
+            if picked.is_empty() { return Ok(serde_json::json!({ "running": false, "done": 0, "total": 0, "added": 0, "failed": [] })); }
+            if device.sitting() != began { return Err("locked".into()); }
+            device.music_import_documents(picked)
+        }
+        #[cfg(target_os = "android")]
+        Some("playlistPick") => {
+            use std::io::Read as _;
+            device.music_unlocked()?;
+            let Some(file) = commonty_app_device::android::pick_documents(false)?.into_iter().next() else { return Ok(serde_json::json!({ "text": null })) };
+            let most = commonty_music_core::import::MOST_TEXT as u64;
+            let mut text = Vec::new();
+            file.open()?.take(most + 1).read_to_end(&mut text).map_err(|e| e.to_string())?;
+            if text.len() as u64 > most { return Err("that file is too big for a playlist".into()); }
+            Ok(serde_json::json!({ "text": String::from_utf8_lossy(&text), "name": std::path::Path::new(&file.name).file_stem().map(|s| s.to_string_lossy().into_owned()) }))
         }
         // a playlist file the person picks: its text goes to the window to be read (at most what a playlist may be)
         #[cfg(not(target_os = "android"))]

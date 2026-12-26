@@ -15,6 +15,8 @@ import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.provider.DocumentsContract
+import android.provider.DocumentsContract.Document
 import android.provider.Settings
 import android.util.Log
 import androidx.activity.result.contract.ActivityResultContracts
@@ -32,6 +34,7 @@ import java.util.concurrent.atomic.AtomicInteger
 object Phone {
     private const val TAG = "Commonty"
     private const val WAIT_SECONDS = 300L
+    private const val MOST_FILES = 20_000 // of a folder picked, as Import takes
     private const val MAIL_CHANNEL = "mail"
     private const val MAIL_NOTE = 1
     private val keys = AtomicInteger()
@@ -195,6 +198,62 @@ object Phone {
         }
         return JSONObject().put("files", files).toString()
     }
+
+    // Files picked by their addresses, to be opened one by one (openDocument)
+    @JvmStatic
+    fun pickDocuments(context: Context, @Suppress("UNUSED_PARAMETER") unused: String): String {
+        val uris = ask(ActivityResultContracts.OpenMultipleDocuments(), arrayOf("*/*")).getOrElse { return failure(it.message) }
+        val files = org.json.JSONArray()
+        for (uri in uris) {
+            val name = context.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
+                ?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+            files.put(JSONObject().put("name", name ?: "file").put("uri", uri.toString()))
+        }
+        return JSONObject().put("files", files).toString()
+    }
+
+    // A folder picked, and every file in it and in the folders in it
+    @JvmStatic
+    fun pickFolder(context: Context, @Suppress("UNUSED_PARAMETER") unused: String): String {
+        val files = org.json.JSONArray()
+        val tree = ask(ActivityResultContracts.OpenDocumentTree(), null).getOrElse { return failure(it.message) }
+            ?: return JSONObject().put("files", files).toString()
+        val columns = arrayOf(Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE)
+        val folders = ArrayDeque(listOf(DocumentsContract.getTreeDocumentId(tree)))
+        val seen = folders.toHashSet()
+        while (folders.isNotEmpty() && files.length() < MOST_FILES) {
+            val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, folders.removeFirst())
+            try {
+                context.contentResolver.query(children, columns, null, null, null)?.use { c ->
+                    while (c.moveToNext() && files.length() < MOST_FILES) {
+                        val id = c.getString(0) ?: continue
+                        if (c.getString(2) == Document.MIME_TYPE_DIR) {
+                            if (seen.add(id)) folders.add(id)
+                        } else {
+                            files.put(JSONObject().put("name", c.getString(1) ?: "file").put("uri", DocumentsContract.buildDocumentUriUsingTree(tree, id).toString()))
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "a folder picked: one in it could not be read: ${e.message}")
+            }
+        }
+        return JSONObject().put("files", files).toString()
+    }
+
+    // A picked file's descriptor, the caller's to close
+    @JvmStatic
+    fun openDocument(context: Context, uri: String): String = try {
+        val fd = context.contentResolver.openFileDescriptor(Uri.parse(uri), "r")?.detachFd()
+        if (fd == null) failure("that file could not be opened") else JSONObject().put("fd", fd).toString()
+    } catch (e: Exception) {
+        failure(e.message)
+    }
+
+    // Whether the system counts what goes over the network now
+    @JvmStatic
+    fun metered(context: Context, @Suppress("UNUSED_PARAMETER") unused: String): String =
+        JSONObject().put("metered", context.getSystemService(android.net.ConnectivityManager::class.java)?.isActiveNetworkMetered == true).toString()
 
     // The file's bytes, or null past `most`
     @JvmStatic

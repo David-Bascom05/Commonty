@@ -616,3 +616,28 @@ proptest! {
         }
     }
 }
+
+// frames of an .aac file: silence as ffmpeg writes it, 13 bytes each
+fn aac(frames: usize) -> Vec<u8> {
+    [0xff, 0xf1, 0x50, 0x80, 0x01, 0xbf, 0xfc, 0x21, 0x10, 0x04, 0x60, 0x8c, 0x1c].repeat(frames)
+}
+
+#[test]
+fn reads_aac_without_a_container() {
+    // all of it seen, and a long one worked out from its start
+    for frames in [430, 200_000] {
+        let r = tags::read(aac(frames).as_slice()).unwrap();
+        assert_eq!((r.container, r.codec, r.rate, r.channels), (Container::Unknown, Codec::Aac, 44_100, 2));
+        let (got, want) = (r.length_ms.unwrap(), frames as u64 * 1024 * 1000 / 44_100);
+        assert!(got.abs_diff(want) < 50, "{got} for {want}");
+    }
+    // behind an ID3 tag, whose title it has
+    let mut v = b"ID3\x03\0\0\0\0\0\x0eTIT2\0\0\0\x04\0\0\0Low".to_vec();
+    v.extend(aac(430));
+    let r = tags::read(v.as_slice()).unwrap();
+    assert_eq!((r.codec, r.tags.title.as_deref()), (Codec::Aac, Some("Low")));
+    // the look of one header and nothing behind it
+    let mut junk = aac(1);
+    junk.extend([0u8; 400]);
+    assert!(tags::read(junk.as_slice()).is_err());
+}

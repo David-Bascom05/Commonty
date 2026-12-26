@@ -158,6 +158,33 @@ pub fn pick_files(most: usize) -> Result<Vec<(String, Vec<u8>)>, String> {
     Ok(files)
 }
 
+/// A file of another app's that the person picked: its name, and its address
+/// with the phone, good while Commonty runs. Nothing of it is copied
+pub struct Document {
+    pub name: String,
+    uri: String,
+}
+
+impl Document {
+    /// It, to read: a descriptor of its own
+    pub fn open(&self) -> Result<std::fs::File, String> {
+        use std::os::fd::FromRawFd;
+        let fd = call("openDocument", &self.uri)?["fd"].as_i64().and_then(|n| i32::try_from(n).ok()).filter(|n| *n >= 0).ok_or("that file could not be opened")?;
+        // detached on the phone's side: this one owns it
+        Ok(unsafe { std::fs::File::from_raw_fd(fd) })
+    }
+}
+
+/// Files, or a folder with all in it, picked in the system's dialog; none when the person went back
+pub fn pick_documents(folder: bool) -> Result<Vec<Document>, String> {
+    let picked = call(if folder { "pickFolder" } else { "pickDocuments" }, "")?;
+    let list = picked["files"].as_array().map(Vec::as_slice).unwrap_or_default();
+    Ok(list.iter().filter_map(|f| Some(Document { name: f["name"].as_str()?.into(), uri: f["uri"].as_str()?.into() })).collect())
+}
+
+/// Whether the phone counts what goes over its network now
+pub fn metered() -> bool { call("metered", "").is_ok_and(|v| v["metered"] == true) }
+
 /// The app's activity is on the screen
 /// The app's activity is on the screen; not, when the phone cannot say
 pub fn in_front() -> bool {

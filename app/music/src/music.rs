@@ -30,11 +30,8 @@ use std::sync::{Arc, Mutex, OnceLock, RwLock};
 /// The person's own library's space.
 const ME: &str = "me";
 /// Most files one Import takes, and how deep a folder is walked.
-#[cfg_attr(target_os = "android", allow(dead_code))] // the file dialog (Import) is not on Android
 const MOST_FILES: usize = 20_000;
-#[cfg_attr(target_os = "android", allow(dead_code))] // the file dialog (Import) is not on Android
 const MOST_DEPTH: usize = 8;
-#[cfg_attr(target_os = "android", allow(dead_code))] // the file dialog (Import) is not on Android
 const AUDIO: [&str; 10] = ["mp3", "flac", "ogg", "oga", "opus", "m4a", "aac", "wav", "aif", "aiff"];
 
 #[derive(Clone)]
@@ -206,8 +203,49 @@ fn player_from(device: &Device, out: impl FnOnce() -> Result<Box<dyn commonty_mu
         *slot = Some(p.clone());
         p
     };
+    plays_as_known(device);
     if device.unlocked_here().is_err() { p.lock_out(); }
+    look_at_network(device);
     Ok(p)
+}
+
+/// How long what the system said of the network is taken as so.
+const NETWORK_FOR: std::time::Duration = std::time::Duration::from_secs(10);
+/// What was last found, and when it was asked: metered or not, and whether the original plays all the same.
+#[derive(Default)]
+struct NetworkNow { asked: Option<std::time::Instant>, metered: bool, original_on_data: bool }
+impl commonty_app_device::sitting::OfSitting for NetworkNow {
+    const APP: &'static str = "music";
+}
+
+/// The player is told whether the network is metered, for which copy it plays
+/// (music.md, Quality): asked behind the screen, as often as somebody presses
+/// or looks at what plays, at most every `NETWORK_FOR`
+fn look_at_network(device: &Device) {
+    let due = |n: &mut NetworkNow| {
+        let due = n.asked.is_none_or(|t| t.elapsed() >= NETWORK_FOR);
+        if due { n.asked = Some(std::time::Instant::now()); }
+        due
+    };
+    if device.this_sitting().and_then(|s| s.memory(due)) != Some(true) { return; }
+    device.behind("music", |s| {
+        let metered = crate::music_network::metered();
+        let on_data = opened(s.device()).is_ok_and(|o| o.lib.read().unwrap_or_else(|e| e.into_inner()).settings().original_on_data);
+        s.memory(|n: &mut NetworkNow| (n.metered, n.original_on_data) = (metered, on_data));
+        plays_as_known(s.device());
+    });
+}
+
+/// The player there is, by what was last found.
+fn plays_as_known(device: &Device) {
+    let player = player_slot().lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let known = device.this_sitting().and_then(|s| s.memory(|n: &mut NetworkNow| (n.metered, n.original_on_data)));
+    if let (Some(p), Some((metered, on_data))) = (player, known) { plays_by(&p, metered, on_data); }
+}
+
+fn plays_by(p: &Player, metered: bool, original_on_data: bool) {
+    p.set_network(commonty_music_play::quality::Network { metered });
+    let _ = p.set_original_on_data(original_on_data); // locked: it takes nothing until the unlock's own look
 }
 
 fn refused(r: Refused) -> String {
@@ -598,12 +636,9 @@ fn trash_json(lib: &Music) -> Value {
 
 // ---- Import --------------------------------------------------------------
 
-#[cfg_attr(target_os = "android", allow(dead_code))] // the file dialog (Import) is not on Android
 struct FileSource(Mutex<std::fs::File>, u64);
-#[cfg_attr(target_os = "android", allow(dead_code))] // the file dialog (Import) is not on Android
 impl FileSource {
-    fn new(p: &Path) -> std::io::Result<FileSource> {
-        let f = std::fs::File::open(p)?;
+    fn new(f: std::fs::File) -> std::io::Result<FileSource> {
         let n = f.metadata()?.len();
         Ok(FileSource(Mutex::new(f), n))
     }
@@ -629,7 +664,21 @@ impl RangeSource for FileSource {
     }
 }
 
-#[cfg_attr(target_os = "android", allow(dead_code))] // the file dialog (Import) is not on Android
+/// A song to import: a file here, or on a phone a document of another app's, by its address
+pub trait Song: Send {
+    fn name(&self) -> String;
+    fn open(&self) -> std::io::Result<std::fs::File>;
+}
+impl Song for PathBuf {
+    fn name(&self) -> String { self.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default() }
+    fn open(&self) -> std::io::Result<std::fs::File> { std::fs::File::open(self) }
+}
+#[cfg(target_os = "android")]
+impl Song for commonty_app_device::android::Document {
+    fn name(&self) -> String { self.name.clone() }
+    fn open(&self) -> std::io::Result<std::fs::File> { commonty_app_device::android::Document::open(self).map_err(std::io::Error::other) }
+}
+
 fn is_audio(p: &Path) -> bool {
     p.extension().and_then(|e| e.to_str()).is_some_and(|e| AUDIO.contains(&e.to_ascii_lowercase().as_str()))
 }
@@ -641,7 +690,6 @@ pub(crate) fn audio_files(picked: &[PathBuf]) -> Vec<PathBuf> { walk_audio(picke
 
 /// The same, and what could not be read on the way (a folder, an entry of one,
 /// a file's kind), each with why: Import says it, never skips it unsaid.
-#[cfg_attr(target_os = "android", allow(dead_code))] // the file dialog (Import) is not on Android
 pub(crate) fn walk_audio(picked: &[PathBuf]) -> (Vec<PathBuf>, Vec<(String, String)>) {
     fn walk(p: &Path, depth: usize, out: &mut Vec<PathBuf>, unread: &mut Vec<(String, String)>) {
         if out.len() >= MOST_FILES { return; }
@@ -673,7 +721,6 @@ pub(crate) fn walk_audio(picked: &[PathBuf]) -> (Vec<PathBuf>, Vec<(String, Stri
 }
 
 /// What Import did: the tracks added and each file it could not take, with why.
-#[cfg_attr(target_os = "android", allow(dead_code))] // the file dialog (Import) is not on Android
 #[derive(Default, Debug)]
 pub(crate) struct Imported {
     pub added: Vec<String>,
@@ -682,27 +729,26 @@ pub(crate) struct Imported {
 
 /// Add each file to `lib`: tags and cover read, the original streamed in,
 /// the small Opus copy made here when the library wants one.
-#[cfg_attr(target_os = "android", allow(dead_code))] // the file dialog (Import) is not on Android
-pub(crate) fn import_files(lib: &RwLock<Music>, b: &dyn Blobs, files: &[PathBuf], now: i64, progress: &dyn Fn(usize)) -> Imported {
+pub(crate) fn import_files<S: Song>(lib: &RwLock<Music>, b: &dyn Blobs, files: &[S], now: i64, progress: &dyn Fn(usize)) -> Imported {
     let mut out = Imported::default();
     // a big folder writes this device's state every so often, not after each song
     let (held, free) = (|| lib.read().unwrap_or_else(|e| e.into_inner()), || lib.write().unwrap_or_else(|e| e.into_inner()));
     held().hold_saves();
-    for (i, path) in files.iter().enumerate() {
+    for (i, song) in files.iter().enumerate() {
         progress(i);
-        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let name = song.name();
         let one = || -> Result<String, String> {
-            let src = FileSource::new(path).map_err(|e| e.to_string())?;
+            let src = song.open().and_then(FileSource::new).map_err(|e| e.to_string())?;
             let mut read = tags::read(&src).map_err(|e| match e { tags::Error::Unknown => "not a song file we play".to_string(), tags::Error::Broken => "a damaged file".to_string() })?;
             read.tags.fill_from_name(&name);
             let want = Track::from_read("import", "0000000000000000", src.1, &read, now);
             let small = if held().library_settings().small_copies && want.wants_small() {
                 let mut bytes = Vec::new();
-                let made = commonty_music_play::encode_small(&want, Arc::new(FileSource::new(path).map_err(|e| e.to_string())?), &mut bytes);
+                let made = commonty_music_play::encode_small(&want, Arc::new(song.open().and_then(FileSource::new).map_err(|e| e.to_string())?), &mut bytes);
                 // a file the player cannot decode is still kept, as it came
                 made.ok().map(|_| bytes)
             } else { None };
-            let open = || -> std::io::Result<Box<dyn Read>> { Ok(Box::new(std::fs::File::open(path)?)) };
+            let open = || -> std::io::Result<Box<dyn Read>> { Ok(Box::new(song.open()?)) };
             let small_open = small.map(|bytes| move || -> std::io::Result<Box<dyn Read>> { Ok(Box::new(Cursor::new(bytes.clone()))) });
             // stored with the library free: the screens and the player go on
             let adder = held().adder(b)?;
@@ -716,6 +762,31 @@ pub(crate) fn import_files(lib: &RwLock<Music>, b: &dyn Blobs, files: &[PathBuf]
     }
     if let Err(e) = held().release_saves() { out.failed.push(("this device's list of songs".into(), e)); }
     out
+}
+
+/// Import, behind the screen: the files that could not be looked at are named with those that did not go in
+fn import<S: Song + 'static>(device: &Device, files: Vec<S>, unread: Vec<(String, String)>) -> Result<Value, String> {
+    let o = opened(device)?;
+    let sitting = device.this_sitting().ok_or("Commonty is locked")?;
+    let total = files.len();
+    let was_running = sitting.memory(|st: &mut Importing| {
+        let was = st.running;
+        if !was { *st = Importing { running: true, total, ..Default::default() }; }
+        was
+    }).ok_or("Commonty is locked")?;
+    if was_running { return Err("Import is running already".into()); }
+    let began = device.behind("music", move |s| {
+        let store = Store(s.device());
+        let progress = |i: usize| { s.memory(|st: &mut Importing| st.done = i); };
+        let done = import_files(&o.lib, &store, &files, now() as i64, &progress);
+        let failed = unread.into_iter().chain(done.failed).collect();
+        s.memory(|st: &mut Importing| *st = Importing { running: false, done: total, total, added: done.added.len(), failed });
+    });
+    if !began {
+        sitting.memory(|st: &mut Importing| *st = Importing::default());
+        return Err("Commonty is locked".into());
+    }
+    Ok(device.music_import_state())
 }
 
 /// Where Import has got to, in the sitting's memory: a lock drops it
@@ -878,7 +949,9 @@ pub trait MusicExt {
     fn music_unlocked(&self) -> Result<(), String>;
     fn music(&self, app: &tauri::AppHandle, action: &Value, pin: &Option<zeroize::Zeroizing<String>>) -> Result<Value, String>;
     fn music_does(&self, app: &tauri::AppHandle, action: &Value, pin: &Option<zeroize::Zeroizing<String>>) -> Result<Value, String>;
-    fn music_import_picked(&self, _app: &tauri::AppHandle, picked: Vec<PathBuf>) -> Result<Value, String>;
+    fn music_import_picked(&self, picked: Vec<PathBuf>) -> Result<Value, String>;
+    #[cfg(target_os = "android")]
+    fn music_import_documents(&self, picked: Vec<commonty_app_device::android::Document>) -> Result<Value, String>;
     fn music_import_state(&self) -> Value;
     fn music_art(&self, path: &str) -> Result<Vec<u8>, String>;
 }
@@ -1002,6 +1075,7 @@ impl MusicExt for Device {
                 Ok(json!({ "ok": true }))
             }
             Some("status") => {
+                look_at_network(self);
                 let player = player_slot().lock().unwrap_or_else(|e| e.into_inner()).clone();
                 if let Some(p) = &player {
                     crate::music_times::note(&self.dir, p);
@@ -1109,6 +1183,12 @@ impl MusicExt for Device {
                     s.small_copies = on;
                     m.set_library_settings(&store, s)?;
                 }
+                if let Some(on) = action["originalOnData"].as_bool() {
+                    let store = Store(self);
+                    o.lib.write().unwrap_or_else(|e| e.into_inner()).change_settings(&Mine(&store), now() as i64, &|s| s.original_on_data = on)?;
+                    sitting.memory(|n: &mut NetworkNow| n.original_on_data = on);
+                    plays_as_known(self);
+                }
                 if let Some(on) = action["lookups"].as_bool() {
                     let store = Store(self);
                     let mine = Mine(&store);
@@ -1116,7 +1196,7 @@ impl MusicExt for Device {
                     m.change_settings(&mine, now() as i64, &|s| s.lookups = on)?;
                 }
                 let m = o.lib.read().unwrap_or_else(|e| e.into_inner());
-                Ok(json!({ "smallCopies": m.library_settings().small_copies, "lookups": m.settings().looks_up(), "songs": m.tracks().count(), "trash": m.trash().len() }))
+                Ok(json!({ "smallCopies": m.library_settings().small_copies, "lookups": m.settings().looks_up(), "originalOnData": m.settings().original_on_data, "songs": m.tracks().count(), "trash": m.trash().len() }))
             }
             Some("lyrics") => {
                 let id = action["track"].as_str().ok_or("no track")?;
@@ -1491,30 +1571,16 @@ impl MusicExt for Device {
 
     /// The person picked files or folders in the system's dialog: Import
     /// runs on a thread of its own and `importState` says how far it is.
-    fn music_import_picked(&self, _app: &tauri::AppHandle, picked: Vec<PathBuf>) -> Result<Value, String> {
+    fn music_import_picked(&self, picked: Vec<PathBuf>) -> Result<Value, String> {
         self.unlocked_here()?;
-        let o = opened(self)?;
         let (files, unread) = walk_audio(&picked);
-        let sitting = self.this_sitting().ok_or("Commonty is locked")?;
-        let total = files.len();
-        let was_running = sitting.memory(|st: &mut Importing| {
-            let was = st.running;
-            if !was { *st = Importing { running: true, total, ..Default::default() }; }
-            was
-        }).ok_or("Commonty is locked")?;
-        if was_running { return Err("Import is running already".into()); }
-        let began = self.behind("music", move |s| {
-            let store = Store(s.device());
-            let progress = |i: usize| { s.memory(|st: &mut Importing| st.done = i); };
-            let done = import_files(&o.lib, &store, &files, now() as i64, &progress);
-            let failed = unread.into_iter().chain(done.failed).collect();
-            s.memory(|st: &mut Importing| *st = Importing { running: false, done: total, total, added: done.added.len(), failed });
-        });
-        if !began {
-            sitting.memory(|st: &mut Importing| *st = Importing::default());
-            return Err("Commonty is locked".into());
-        }
-        Ok(self.music_import_state())
+        import(self, files, unread)
+    }
+
+    #[cfg(target_os = "android")]
+    fn music_import_documents(&self, picked: Vec<commonty_app_device::android::Document>) -> Result<Value, String> {
+        self.unlocked_here()?;
+        import(self, picked.into_iter().filter(|d| is_audio(Path::new(&d.name))).take(MOST_FILES).collect(), Vec::new())
     }
 
     fn music_import_state(&self) -> Value {
@@ -1600,6 +1666,22 @@ pub(crate) mod tests {
         w.extend_from_slice(&(d.len() as u32).to_le_bytes());
         w.extend_from_slice(&d);
         w
+    }
+
+    #[test]
+    fn an_aac_file_goes_in_and_its_sound_is_read() {
+        let (src, db) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let file = src.path().join("Low Tide.aac");
+        std::fs::write(&file, [0xff, 0xf1, 0x50, 0x80, 0x01, 0xbf, 0xfc, 0x21, 0x10, 0x04, 0x60, 0x8c, 0x1c].repeat(430)).unwrap();
+        let mem = Arc::new(Mem::default());
+        let lib = RwLock::new(Music::open(db.path(), [1; 32], [2; 32], [3; 32], ME, Whose::Personal(ME.into()), ME).unwrap());
+        let done = import_files(&lib, &*mem, &audio_files(std::slice::from_ref(&file)), 100, &|_| {});
+        assert_eq!((done.added.len(), done.failed), (1, Vec::new()));
+        let mut d = commonty_music_play::decode::Decoder::open(Arc::new(FileSource::new(std::fs::File::open(&file).unwrap()).unwrap()), 0, 0, None).unwrap();
+        let mut out = Vec::new();
+        while d.read(&mut out).unwrap() {}
+        assert_eq!((d.rate(), d.channels()), (44_100, 2));
+        assert!(out.len().abs_diff(430 * 1024 * 2) <= 2048, "{}", out.len());
     }
 
     // the device's stand-in is Unix's alone

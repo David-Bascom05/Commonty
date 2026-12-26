@@ -1863,6 +1863,8 @@ dependencies = [
  "tauri",
  "tempfile",
  "ureq",
+ "windows",
+ "zbus",
  "zeroize",
 ]
 

@@ -25,6 +25,14 @@ zeroize = { version = "1", features = ["serde"] }
 # the window's state: covers and commands answer through its handle
 tauri = { version = "2.13", features = ["isolation", "custom-protocol", "tray-icon"] }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+# NetworkManager: whether the network is metered
+zbus = { version = "5", default-features = false, features = ["blocking-api", "async-io"] }
+
+[target.'cfg(windows)'.dependencies]
+# the connection's cost
+windows = { version = "0.62", features = ["Networking_Connectivity"] }
+
 [dev-dependencies]
 commonty-app-device = { path = "../device", features = ["testing"] }
 commonty-accounts-core = { path = "../../core/accounts/core" }

@@ -580,6 +580,9 @@ the tracks most likely next, downloads and the smart cache.
   the system whether the network is metered (Android's
   `ConnectivityManager`, Windows' cost, NetworkManager's metered flag on
   Linux, macOS' constrained path).
+  It is asked when something is pressed and while Music is looked at, at most
+  every 10 seconds, and counts from the next song opened. Not asked on a Mac
+  yet: there the original plays.
 - Boxes do not convert (David, 2026-12-20). The importing device makes an
   Opus copy, about 128 kbit/s VBR, 48 kHz, stored beside the original,
   both sealed. Not made when the original is already lossy at 160 kbit/s
