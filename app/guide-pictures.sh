@@ -63,7 +63,9 @@ picture() {
     MusicQueue) echo apps/music/queue ;;
     MusicNewList) echo apps/music/playlists ;;
     MusicRecordSave) echo apps/music/record ;;
-    GameInvite) echo apps/games/invite ;;
+    GameOffers) echo apps/games/invite ;;
+    GameFriends) echo apps/games/friends ;;
+    Friends) echo sharing/friends ;;
     GameWorlds) echo apps/games/worlds ;;
     GameMods) echo apps/games/mods ;;
     GameConsole) echo apps/games/console ;;

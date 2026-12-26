@@ -52,7 +52,7 @@ const FRAME = scripts.filter((s) => !s.f.startsWith("screens/") || /^screens\/[^
 // an app's name on Home, and the folder of its screens
 const APPS = new Map([...readFileSync(join(web, "apps.js"), "utf8").matchAll(/\{ key: "(\w+)", name: "([^"]+)"/g)].map((m) => [m[2], m[1]]));
 APPS.set("Settings", "settings");
-const SCREENS = new Map([...APPS.values()].map((key) => [key, inside(`screens/${key}`)]));
+const SCREENS = new Map([...APPS.values()].map((key) => [key, inside(`screens/${key === "friends" ? "people" : key}`)]));
 // signing in and Settings are what the guides outside an app are about
 const GENERAL = [inside("screens/signin"), SCREENS.get("settings")];
 // a whole string as written: "Name", 'Name' or `Name`

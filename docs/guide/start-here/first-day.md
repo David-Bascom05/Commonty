@@ -9,7 +9,7 @@ After this you know where everything is, and losing one device will not lock you
 
 ## Look around
 
-1. Home shows your apps. Click one to open it. The search box looks through your mail, files, code and game servers.
+1. Home shows your apps. Click one to open it. The search box looks through your mail, files, code, game servers and friends.
 2. Drag an app to move it. From the keyboard, go to it with Tab, then press Alt with the left or right arrow.
 3. The menu at the top right has **Settings**, **Docs** and **Lock**. After something has gone wrong it also has **Recent errors**.
 4. To hide apps you do not use, open **Settings**, then **Apps**.

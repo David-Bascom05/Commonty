@@ -11,9 +11,10 @@ Only people on the server's list can reach it. The server's owner invites member
 
 1. Open **Games** and click your server.
 2. Under **Players**, find **Who can join**.
-3. Type their exact username and click **Invite**.
+3. Click them under **Invite someone**, or type their exact username.
+4. Click **Invite**.
 
-Someone who can join another server of yours has a button with their name. Click it instead of typing.
+Your [friends](../../sharing/friends.md) are offered first, then people you play with on other servers. To let any friend join without inviting each, [show the server to friends](friends.md).
 
 The server then shows under **My servers** on their Games page. They [connect from the game](connect.md).
 
@@ -29,11 +30,12 @@ Click **Remove** beside their name. They can no longer reach the server.
 
 ## If something goes wrong
 
-- "no member has exactly that username. Guests are invited by link": check the spelling and the capitals. For someone who is not a member, see [Invite a guest](guests.md).
+- "Nobody has that username": check the spelling. For someone who is not a member, see [Invite a guest](guests.md).
 - "this server's invite list has not reached this device yet": wait a little and try again.
 - "only the server's owner may": you are a manager. Ask the owner to invite them.
 
 ## Related
 
+- [Show a server to friends](friends.md)
 - [Invite a guest](guests.md)
 - [See who is playing](players.md)

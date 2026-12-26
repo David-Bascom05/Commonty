@@ -14,13 +14,14 @@ Games runs a server for a game you play together. You play in the game itself. C
 3. [Connect from the game](connect.md).
 4. [Invite other members](invite.md).
 
-**My servers** at the top lists yours and those you were invited to, each with a word for its state. Click one to open it.
+**My servers** at the top lists yours and those you were invited to, each with a word for its state. Click one to open it. **Friends' servers** below it has those your friends show you.
 
 ## What do you want to do?
 
 - [Start a server](start.md)
 - [Connect from the game](connect.md)
 - [Invite members and make managers](invite.md)
+- [Show a server to friends, and join theirs](friends.md)
 - [Invite a guest](guests.md)
 - [Stop, start and restart](manage.md)
 - [See who is playing](players.md)

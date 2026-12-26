@@ -8,7 +8,7 @@ Open **Settings**, then **Organisations**, then click **Open** beside your group
 ## Add someone
 
 1. Click **Add a person**.
-2. Type their username.
+2. Click a [friend](friends.md) under **Username**, or type anyone's exact username.
 3. Under **What**, pick **Everything**, **One service** or **One thing**, then which one.
 4. Under **How much**, choose what they can do: **Read**, **Comment**, **Write** or **Manage**, or a role for everything.
 5. Click **Add**.
