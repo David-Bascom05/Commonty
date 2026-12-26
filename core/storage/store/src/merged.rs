@@ -273,6 +273,26 @@ pub fn here(c: &Client, path: &str) -> bool {
     bases.iter().filter_map(|id| history.versions.get(id)).all(|v| v.deleted || c.version_here(v) || (c.is_forgotten(v.id) && !c.version_listed(v)))
 }
 
+/// The version of `path` closest to what it is now that reads with no box:
+/// one of its versions of now, else (`before`) the latest they came from
+pub fn nearest(c: &Client, path: &str, before: bool, not: &[VersionId]) -> Option<Version> {
+    let history = History::new(c.versions_of(path));
+    let mut at = ids(&c.heads_of(path));
+    at.retain(|id| !not.contains(id));
+    let mut seen = BTreeSet::new();
+    loop {
+        let there = at.iter().filter_map(|id| history.versions.get(id)).filter(|v| !v.deleted);
+        if let Some(v) = there.filter(|v| c.version_here(v)).max_by_key(|v| (v.time, v.id)) {
+            return Some(v.clone());
+        }
+        seen.extend(at.iter().copied());
+        at = at.iter().flat_map(|id| history.parents(*id)).filter(|id| !seen.contains(id)).collect();
+        if at.is_empty() || !before {
+            return None;
+        }
+    }
+}
+
 /// A version as text, as `Blobs::list` gives it, and back
 pub fn stamp(id: VersionId) -> String {
     format!("{}.{}", id.device, id.seq)
