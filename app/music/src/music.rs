@@ -1482,6 +1482,53 @@ mod tests {
         assert!(lib.iter().all(Option::is_some) && own.iter().all(Option::is_some));
     }
 
+    /// Storage as the app gives it to the library: listed through `own_file`
+    /// (as `Store::list`), what is read, changed and removed written down.
+    struct Shared<'a>(&'a Mem, Mutex<Vec<String>>);
+    impl Shared<'_> {
+        fn did(&self, op: &str, n: &str) { self.1.lock().unwrap().push(format!("{op} {n}")); }
+    }
+    impl Blobs for Shared<'_> {
+        fn get(&self, n: &str) -> Result<Vec<u8>, String> { self.did("get", n); self.0.get(n) }
+        fn put(&self, n: &str, b: &[u8]) -> Result<(), String> { self.did("put", n); self.0.put(n, b) }
+        fn delete(&self, n: &str) -> Result<(), String> { self.did("delete", n); self.0.delete(n) }
+        fn list(&self, p: &str) -> Result<Vec<(String, String)>, String> { Ok(self.0.list(p)?.into_iter().filter(|(n, _)| own_file(n)).collect()) }
+        fn age(&self) -> Option<i64> { Some(0) }
+    }
+
+    // a person's own files in a folder called music: never read, changed or
+    // freed as Music's, before the app is used, after, and by its clean-up
+    #[test]
+    fn a_persons_own_music_folder_is_never_read_changed_or_freed() {
+        let d = tempfile::tempdir().unwrap();
+        let mem = Mem::default();
+        let theirs = ["music/song.mp3", "music/t/notes.txt", "music/gone/list", "music/o/x", "music/c/x", "music/p/party.mp3", "music/p/pl/party", "music/p/h/desk/june"];
+        for n in theirs { mem.put(n, n.as_bytes()).unwrap(); }
+        let shared = Shared(&mem, Mutex::default());
+        let mine = Mine(&shared);
+        let check = |when: &str| {
+            for did in shared.1.lock().unwrap().drain(..) { assert!(!theirs.iter().any(|n| did.ends_with(&format!(" {n}"))), "{when}: {did}"); }
+            for n in theirs { assert_eq!(mem.get(n).unwrap(), n.as_bytes(), "{when}: {n}"); }
+        };
+        let mut m = Music::open(d.path(), [1; 32], [2; 32], [3; 32], ME, Whose::Personal(ME.into()), ME).unwrap();
+        m.refresh(&shared, &mine, &nobody, 1_000).unwrap();
+        assert!(m.tracks().next().is_none() && m.history().is_empty() && m.playlists().next().is_none());
+        check("before use");
+        let read = tags::Read {
+            container: tags::Container::Flac, codec: tags::Codec::Flac, rate: 44100, channels: 2, depth: Some(16), length_ms: Some(180_000),
+            bitrate: None, delay: 0, padding: 0, pictures: vec![], lyrics: Default::default(), tags: Tags { title: Some("Mine".into()), ..Default::default() },
+        };
+        let open = || -> std::io::Result<Box<dyn Read>> { Ok(Box::new(Cursor::new(vec![9u8; 3000]))) };
+        let id = m.add_file(&shared, &open, &read, Tags::default(), None, 100).unwrap();
+        m.remove(&shared, &id, 1_000).unwrap();
+        let day = 86_400;
+        m.purge(&shared, &mine, 1_000 + 31 * day, &nobody).unwrap();
+        assert_eq!(m.purge(&shared, &mine, 1_000 + 39 * day, &nobody).unwrap(), 1, "the song itself is freed");
+        m.refresh(&shared, &mine, &nobody, 1_000 + 39 * day).unwrap();
+        check("after use");
+        assert!(m.history().is_empty() && m.playlists().next().is_none());
+    }
+
     // a lock lets the open library and its token go: no cover is given for
     // the old token, locked or after, and the unlock opens a fresh library
     #[cfg(unix)]

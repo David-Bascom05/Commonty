@@ -945,6 +945,7 @@ mod tests {
     const DAY: i64 = 86_400_000;
     use commonty_passwords::vault::now_ms as now;
 
+    #[cfg(unix)]
     fn notes(s: &dyn Store) -> usize {
         s.load().unwrap().iter().filter(|s| s.name.starts_with("trash/")).count()
     }
