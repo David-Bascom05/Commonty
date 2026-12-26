@@ -64,7 +64,7 @@ tried in it. How ours works: [extension.md](extension.md).
 
 | What theirs does | Ours today | The extension needs | Size | Round |
 | --- | --- | --- | --- | --- |
-| Search over all items; what fits this site first | Search in the app | Search in the app, answered with titles | M | 1 |
+| Search over all items; what fits this site first | **Built** for logins; one of another site opens it | The other kinds | M | 1 |
 | Shows an item; copies a field; reveals one | Yes in the app | The page; the app copies | S | 1 |
 | Locked, and unlocked with the app and its fingerprint | **Built** | – | S | 1 |
 | Shortcuts for opening, copying, locking, filling | – | Browser commands | S | 1 |

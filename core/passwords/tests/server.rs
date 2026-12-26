@@ -1803,3 +1803,34 @@ fn a_browser_keeps_only_a_password_that_was_made_for_it() {
     api.open(commonty_passwords::keys::DeviceKeys::new().unwrap(), None).unwrap();
     assert!(used(&first).is_err(), "made in the opening before");
 }
+
+// Threat (extension.md, Safety): a program behind the browser reads the names
+// of all logins through the popup's search. More than a hundred in an hour are
+// asked about in the app; what fits a site named with it counts as a site
+#[test]
+fn a_search_through_everything_is_asked_about() {
+    let d = device();
+    let api = d.p.api().unwrap().clone();
+    let store = d.host.store.clone();
+    for n in 0..120 {
+        let id = format!("{n:08}-0000-4000-8000-000000000000");
+        let r = json!({ "id": id, "type": 1, "name": format!("Shop {n:03}"), "login": { "username": "ana", "password": "s3cret", "uris": [{ "uri": format!("https://s{n}.example") }] }, "revisionDate": "2026-01-01T00:00:00.000Z", "deletedDate": null });
+        store.put(&format!("items/{id}.json"), r.to_string().as_bytes()).unwrap();
+    }
+    let find = |text: &str, origin: Value| api.screen(&json!({ "do": "find", "text": text, "origin": origin }));
+    assert!(find("shop", Value::Null).is_err(), "closed");
+    api.open(commonty_passwords::keys::DeviceKeys::new().unwrap(), None).unwrap();
+    let v = find("shop", json!("https://s7.example")).unwrap();
+    assert_eq!((v["logins"].as_array().unwrap().len(), &v["logins"][0]["name"]), (8, &json!("Shop 007")));
+    assert!(!v.to_string().contains("s3cret"));
+    let asked = json!({ "ask": { "what": "found", "most": 100 } });
+    let went = (0..120).position(|n| find(&format!("shop {n:03}"), Value::Null).unwrap() == asked).unwrap();
+    assert!((98..=101).contains(&went), "{went}");
+    assert_eq!(find("shop 000", Value::Null).unwrap()["logins"].as_array().unwrap().len(), 1, "one shown already goes on");
+    api.screen(&json!({ "do": "answered", "what": "found", "yes": true })).unwrap();
+    assert!(find("shop 119", Value::Null).unwrap()["logins"].is_array());
+    // naming site after site with it is no way round the limit on sites
+    let went = (0..40).position(|n| find("shop", json!(format!("https://s{n}.example"))).unwrap()["ask"]["what"] == "sites").unwrap();
+    assert_eq!(went, 30);
+    assert!(find("shop", json!("https://a/b")).is_err());
+}

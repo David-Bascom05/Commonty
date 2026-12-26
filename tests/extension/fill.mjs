@@ -453,6 +453,49 @@ test("the popup", async () => {
   assert.deepEqual(await values(p), ["ana.moreno", "made-up-ana"]);
 });
 
+test("search in the popup", async () => {
+  const p = await visit("/"), w = ctx.serviceWorkers()[0];
+  const open = async (over) => { const [pop] = await Promise.all([ctx.waitForEvent("page"), over.bringToFront().then(() => w.evaluate(() => chrome.tabs.create({ url: "popup.html", active: false })))]); await pop.waitForSelector("#find:not([hidden])"); return pop; };
+  const names = (pop) => pop.locator(".name").allTextContents();
+  const looks = async (pop, text, want) => { await pop.fill("#find", text); await until(async () => String(await names(pop)) === String(want), `${text}: ${want}`); };
+  const pop = await open(p);
+  assert.equal(await pop.evaluate(() => document.activeElement.id), "find");
+  const at = await names(pop);
+  seen = [];
+  await pop.fill("#find", "b"); await wait(300);
+  assert.deepEqual([await names(pop), seen], [at, []], "one letter looks for nothing");
+  await looks(pop, "bank", ["Bank"]);
+  assert.deepEqual([await pop.locator(".sub").textContent(), await pop.locator(".does").textContent()], ["4471 · bank.test", "Open site"]);
+  assert.ok(!(await pop.content()).includes("made-up"), "no secret");
+  if (shots) await pop.screenshot({ path: join(shots, "search.png") });
+  await looks(pop, "nobody", []);
+  assert.equal(await pop.locator(".note").textContent(), "Nothing found");
+  await looks(pop, "", at);
+  // another site's login opens that site, and nothing is filled on this one
+  await looks(pop, "bank", ["Bank"]);
+  seen = [];
+  const [bank] = await Promise.all([ctx.waitForEvent("page"), pop.locator(".row").click()]);
+  await bank.waitForURL("https://bank.test/");
+  assert.deepEqual([await values(p), seen.filter((l) => l.startsWith("fill"))], [["", ""], []]);
+  await pop.close();
+  // this site's own is filled, by the keyboard alone
+  const again = await open(p);
+  await again.bringToFront();
+  await again.keyboard.type("family");
+  await until(async () => String(await names(again)) === "Library, family");
+  await again.keyboard.press("Enter");
+  await until(async () => (await values(p))[1], "filled");
+  assert.deepEqual(await values(p), ["family@moreno.test", "made-up-family"]);
+  // locked while it is open: said, and no search left
+  const last = await open(p);
+  await say("lock");
+  await last.fill("#find", "bank");
+  await until(async () => /locked/.test(await last.locator(".note").textContent().catch(() => "")), "locked, said");
+  assert.equal(await last.locator("#find").isVisible(), false);
+  await say("unlock");
+  await last.close();
+});
+
 test("a site without encryption is pressed twice", async () => {
   const p = await visit("/", "http://plain.test");
   await p.click("#u");

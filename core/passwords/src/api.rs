@@ -385,6 +385,20 @@ impl Api {
                 }
                 return Ok(json!({ "logins": crate::fit::list(o.vault.items.values(), &page) }));
             }
+            // the popup's search: logins by their words, no secret; what fits
+            // the site open is told as `fits` tells it, and counts as that
+            Some("find") => {
+                let page = action["origin"].as_str().map(|s| crate::fit::Site::origin(s).ok_or("not a site")).transpose()?;
+                let now = Instant::now();
+                if let Some(h) = page.as_ref().and_then(|p| o.rush.site(now, &p.host).err()) {
+                    return crate::rush::say(h);
+                }
+                let logins = crate::fit::find(o.vault.items.values(), page.as_ref(), action["text"].as_str().unwrap_or_default());
+                if let Err(h) = o.rush.found(now, crate::fit::others(&logins)) {
+                    return crate::rush::say(h);
+                }
+                return Ok(json!({ "logins": logins }));
+            }
             Some(what @ ("fill" | "code")) => {
                 let page = crate::fit::Site::origin(action["origin"].as_str().unwrap_or_default()).ok_or("not a site")?;
                 let id = id()?;
@@ -414,6 +428,7 @@ impl Api {
                 match action["what"].as_str() {
                     Some("sites") => o.rush.answered(now, Many::Sites, yes),
                     Some("logins") => o.rush.answered(now, Many::Logins, yes),
+                    Some("found") => o.rush.answered(now, Many::Found, yes),
                     Some("pin") if yes => {
                         let page = crate::fit::Site::origin(action["origin"].as_str().unwrap_or_default()).ok_or("not a site")?;
                         o.rush.given(now, &id()?, &page.host);
