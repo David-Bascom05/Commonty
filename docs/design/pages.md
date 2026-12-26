@@ -746,9 +746,8 @@ the document model in JavaScript).
 - "Template" puts ready-made lines at the cursor, or a copy of those of another
   page of the section, without the pages inside it: one step to undo, and
   nothing is stored that says what they came from.
-- Not there: equations and diagrams (a library), a preview of a web page and
-  other sites within a page (they are asked, and told who reads), a block that
-  stands in two pages.
+- Not there: equations and diagrams (a library), other sites within a page
+  (they are asked, and told who reads), a block that stands in two pages.
 - Within a line, what a command writes (the date, an emoji, a link) goes where
   it was typed, and what it makes stands below the line. A table's cell takes
   only what writes.
@@ -865,6 +864,31 @@ the document model in JavaScript).
   `mention`, there since the first engine. Older apps show the words and
   keep the mark. Nobody is told of it yet: that comes with shared pages.
 
+## Web links
+
+- "Show preview" in a line's menu, or in the "/" menu, shows what a web link
+  leads to: its title, a line about it, its picture. Nothing is asked of a
+  site before the person says so, not when a link is typed or pasted.
+- The app asks, never the window (`app/pages/src/preview.rs`), and the site
+  sees this device's address, as when the link is opened. How it is asked is
+  `core/web`, which Passwords' icons use too: https on port 443 alone; the
+  name is looked up by the app and refused whole if any of its addresses is
+  this computer's, a private network's or another that is not public; the
+  connection goes to the addresses that were checked, so there is no second
+  lookup; at most three redirects, each checked in the same way before it is
+  followed; no proxy, no cookies.
+- At most 15 seconds together, 512 KB of the page and 5 MB of the picture.
+- Of the page only text is kept, cut to length and without signs that are not
+  seen. The picture, a JPEG or a PNG of at most 16 million points, is opened
+  by the app with the decoders `core/pdf` has and drawn anew as a small JPEG:
+  no byte of the site's file reaches the window or the storage.
+- It is a line of text whose words are the title and lead there, with the
+  property `preview`, the line about it, and `name`, its picture, which is a
+  file of the page (`pages_web.rs`). A line that was only the link becomes the
+  card; behind any other it is a line of its own. Older apps show the title
+  and keep the rest, as files saved by 0.14 and a later one show in the tests;
+  their Duplicate drops the card.
+
 ## Links to pages
 
 - "@" or "[[" in a text, with what a page is called behind it, makes a link
@@ -911,8 +935,8 @@ the document model in JavaScript).
   embed out ends the read.
 - Files put into a page are the page's own (Files of a page, above). Pages
   never appear in the Files drive.
-- Link previews (bookmarks) are fetched once by the device that adds them
-  and stored in the block; readers fetch nothing from the site.
+- Link previews are fetched once by the device that adds them and stored in
+  the block (Web links, above); readers fetch nothing from the site.
 
 ## Publishing
 
@@ -1076,6 +1100,11 @@ T23 A link or a colour someone else    web addresses and names of colours only,
                                        opened and exported; no `href`
     test: a script's, a file's and an app's address, and a colour with
     more than a name, are refused, not shown and not exported
+T24 A preview asks this computer or    https and public addresses only, looked up
+    the home's network, or a site's    once and checked at every redirect; text
+    file runs or fills the device      and a picture drawn anew, with limits
+    test: private addresses, names and redirects are refused before they are
+    asked; a small file that claims a huge picture is refused unopened
 ```
 
 ## Build plan
