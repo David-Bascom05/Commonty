@@ -204,7 +204,7 @@ pub fn change_on(c: &mut Client, path: &str, join: Join, seen: Option<VersionId>
         let id = made.write(c, path)?.ok_or("it changed meanwhile")?;
         return Ok((id, made.now.ok_or(gone)?));
     }
-    let id = c.put_on(path, mine, seen).map_err(|e| e.to_string())?;
+    let id = c.put_beside(path, mine, seen).map_err(|e| e.to_string())?;
     Ok((id, mine.to_vec()))
 }
 
@@ -216,23 +216,27 @@ pub fn update_here(c: &mut Client, path: &str, join: Join, change: &mut Change) 
     }
     let made = change(None)?;
     if let Some(bytes) = &made {
-        c.put_on(path, bytes, None).map_err(|e| e.to_string())?;
+        c.put_beside(path, bytes, None).map_err(|e| e.to_string())?;
     }
     Ok(made)
 }
 
 /// Whether `update` reads the record at `path` wholly from this device: its
-/// one version, or of several each and what they were made from
+/// one version, or of several each and what they were made from; of a deleted
+/// one the last there was
 pub fn here(c: &Client, path: &str) -> bool {
     let heads = c.heads_of(path);
     if !heads.iter().all(|v| c.version_here(v)) {
         return false;
     }
-    if heads.len() < 2 {
+    if heads.len() == 1 {
         return true;
     }
     // as `read_by` goes through them
     let history = History::new(c.versions_of(path));
+    if heads.is_empty() {
+        return history.last(c).is_none_or(|v| c.version_here(v));
+    }
     let mut sides = ids(&heads);
     sides.sort();
     let (mut seen, mut bases) = (BTreeSet::new(), BTreeSet::new());
@@ -241,7 +245,7 @@ pub fn here(c: &Client, path: &str) -> bool {
         history.bases(&seen, &theirs, &mut bases);
         seen.extend(theirs);
     }
-    bases.iter().filter_map(|id| history.versions.get(id)).all(|v| v.deleted || c.is_forgotten(v.id) || c.version_here(v))
+    bases.iter().filter_map(|id| history.versions.get(id)).all(|v| v.deleted || c.version_here(v) || (c.is_forgotten(v.id) && !c.version_listed(v)))
 }
 
 /// A version as text, as `Blobs::list` gives it, and back

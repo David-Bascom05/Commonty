@@ -355,3 +355,53 @@ fn two_copies_are_here_with_what_they_were_made_from() {
         assert_eq!(merged::update(c, PATH, join, &mut |_| Ok(None)).unwrap(), Some(all), "base here {base_here}");
     }
 }
+
+// Another device made the very same change and took it off again, and only the
+// box has what it left: the change made here is a new one, not that old one
+#[test]
+fn a_change_made_and_taken_off_elsewhere_is_made_again_here() {
+    // on the version it was made from, and with nothing known of the record
+    for known in [true, false] {
+        let mut w = world(2);
+        w.devices[1].keep_prefixes = vec!["mail/".into()];
+        let was: &[&str] = if known { &["was"] } else { &[] };
+        let first = known.then(|| w.devices[0].put(PATH, &on(was)).unwrap());
+        w.sync(&[0, 1]);
+        if known { w.devices[1].get(PATH).unwrap(); }
+        let mine = on(&[&["mine"], was].concat());
+        w.devices[0].put(PATH, &mine).unwrap();
+        w.devices[0].put(PATH, &on(&[&["other"], was].concat())).unwrap();
+        w.sync(&[0, 1]);
+        let c = &mut w.devices[1];
+        assert!(!merged::here(c, PATH));
+        if known {
+            merged::change_on(c, PATH, join, first, &on(was), &mine).unwrap();
+        } else {
+            merged::update_here(c, PATH, join, &mut |now| { assert!(now.is_none()); Ok(Some(mine.clone())) }).unwrap();
+        }
+        // given again, it is that one still
+        let copies = c.heads_of(PATH).len();
+        assert_eq!(copies, 2, "{known}");
+        if known { merged::change_on(c, PATH, join, first, &on(was), &mine).unwrap(); }
+        assert_eq!(c.heads_of(PATH).len(), copies);
+        let all = on(&[&["mine", "other"], was].concat());
+        assert_eq!(merged::update(c, PATH, join, &mut |_| Ok(None)).unwrap(), Some(all), "{known}");
+    }
+}
+
+// The last version of a removed record is read by a join too
+#[test]
+fn a_removed_record_only_the_box_has_is_not_asked_for() {
+    use std::sync::atomic::Ordering::SeqCst;
+    let mut w = world(2);
+    w.devices[0].put(PATH, &on(&["was"])).unwrap();
+    w.devices[0].delete(PATH).unwrap();
+    w.sync(&[0, 1]);
+    let reads = w.store.reads.load(SeqCst);
+    let c = &mut w.devices[1];
+    assert!(!merged::here(c, PATH));
+    let made = merged::update_here(c, PATH, join, &mut |now| { assert!(now.is_none()); Ok(Some(on(&["mine"]))) }).unwrap();
+    assert_eq!(made, Some(on(&["mine"])));
+    assert_eq!(w.store.reads.load(SeqCst), reads, "the box was asked");
+    assert!(merged::here(&w.devices[0], PATH), "it wrote it");
+}
