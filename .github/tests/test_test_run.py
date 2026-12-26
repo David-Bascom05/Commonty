@@ -50,9 +50,10 @@ class TestRun(unittest.TestCase):
             test_run.record("nowhere", ["C:/rustdoctest1/a.exe", *said])
         self.assertEqual(end.exception.code, 3)
 
-    def test_only_linux_s_folders_are_moved(self):
-        for platform, want in (("win32", (None, [])), ("darwin", (None, [])), ("linux", ("/dev/shm", ["TMPDIR"]))):
-            with mock.patch.object(test_run.sys, "platform", platform), mock.patch.object(test_run, "memory", lambda: "/dev/shm"):
+    def test_where_each_system_s_folders_go(self):
+        for platform, want in (("win32", ("D:/t", ["TMP", "TEMP"])), ("darwin", (None, [])), ("linux", ("/dev/shm", ["TMPDIR"]))):
+            with mock.patch.object(test_run.sys, "platform", platform), mock.patch.object(test_run, "memory", lambda: "/dev/shm"), \
+                    mock.patch.dict(os.environ, {"RUNNER_TEMP": "D:/t"}):
                 self.assertEqual(test_run.folder(), want)
 
     def test_the_longest_go_first(self):

@@ -63,9 +63,12 @@ def memory():
 
 
 def folder():
-    """Where the tests' own folders go, and the variables that say so. The
-    others' stay where the system puts them: a socket's path has 104 bytes on
-    a Mac, and its own temporary folder takes half of them"""
+    """Where the tests' own folders go, and the variables that say so. A
+    Mac's stay where the system puts them: a socket's path has 104 bytes
+    there, and its own temporary folder takes half of them"""
+    if sys.platform == "win32":
+        # the build's drive, not the system's: the tests wait for each flush
+        return os.environ.get("RUNNER_TEMP"), ["TMP", "TEMP"]
     return (memory(), ["TMPDIR"]) if sys.platform == "linux" else (None, [])
 
 
@@ -104,7 +107,7 @@ def main(args):
             runs = [json.loads(line) for line in f]
     start = time.monotonic()
     where, said = folder()
-    with tempfile.TemporaryDirectory(dir=where) as tmp:
+    with tempfile.TemporaryDirectory(dir=where, ignore_cleanup_errors=True) as tmp:
         # as /tmp: some tests act as another user
         os.chmod(tmp, 0o1777)
         for r in runs:
