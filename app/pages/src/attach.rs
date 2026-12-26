@@ -10,8 +10,10 @@ use commonty_app_core::message::{mime_for, safe_file_name};
 use commonty_app_device::device::Device;
 use commonty_app_device::kept::KeptFiles;
 use commonty_app_device::sitting::Sitting;
+#[cfg(all(test, unix))]
+use commonty_storage::keys::Key;
 #[cfg(test)]
-use commonty_storage::{keys::Key, Client};
+use commonty_storage::Client;
 use serde_json::{json, Value};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
