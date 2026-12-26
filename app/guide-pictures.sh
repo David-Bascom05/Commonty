@@ -12,6 +12,8 @@ guide=$here/../docs/guide
 picture() {
   case $1 in
     Files) echo apps/files/list ;;
+    FilePdfFind) echo apps/files/pdf-read ;;
+    FilePdfMore) echo apps/files/pdf-print ;;
     FileViewer) echo apps/files/open ;;
     FilesBuckets) echo apps/files/buckets ;;
     GamesLibrary) echo apps/games/library ;;
