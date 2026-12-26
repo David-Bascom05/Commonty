@@ -5,13 +5,17 @@
 //! Worker, two boxes), the device that is lost, and the new one. Each app is
 //! asked what its screen asks, before the loss and after it.
 //!
-//! Left out: videos, what others share with the person, Music's queue and
+//! What is shared among several people: `shared`.
+//!
+//! Left out: videos, Music's queue and
 //! podcasts, Git's releases, packages and large files, saved Sends, and what
 //! was not on the boxes yet when the device was lost (nothing can bring that
 //! back). `sent` waits until all is.
 //!
 //! Needs what the app's other end-to-end tests need: the `commonty` command,
 //! node with workers/mail, git
+mod shared;
+
 use crate::services::prelude::*;
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use commonty_accounts::transport::Http;
@@ -118,7 +122,7 @@ fn mail_worker(users: &str, tmp: &Path, names: &SigningKey, users_key: &SigningK
 }
 
 // one box, serving who the users service's log names, as os/services runs one
-fn serve_box(rt: &tokio::runtime::Runtime, dir: &Path, n: u8, url: &str, owner: Key, admin: &str) -> (u64, String, String, String, String) {
+fn serve_box(rt: &tokio::runtime::Runtime, dir: &Path, n: u8, url: &str, owner: Key, names: Key, admin: &str) -> (u64, String, String, String, String) {
     use commonty_storage::boxes::DirStore;
     use commonty_storage_net::remote::{spec, Route};
     use commonty_storage_net::removed::{RootGate, UsersLog, LOG_EVERY};
@@ -129,7 +133,8 @@ fn serve_box(rt: &tokio::runtime::Runtime, dir: &Path, n: u8, url: &str, owner: 
     let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
     std::thread::spawn(move || commonty_storage::retention_rpc::serve_listener(listener, vec![Some(Arc::new(commonty_storage::retention_rpc::Disk::new(authority, 0)))]));
     let store = Arc::new(DirStore::remote(dir, &socket, 0));
-    let server = Arc::new(commonty_storage_net::server::PieceServer::new(store, key.clone(), &[], &[], &[], 1 << 30).with_roots(gate));
+    let shared = Arc::new(commonty_app_device::testing::box_gate(key.verifying_key().to_bytes(), owner, names, url));
+    let server = Arc::new(commonty_storage_net::server::PieceServer::new(store, key.clone(), &[], &[], &[], 1 << 30).with_roots(gate).with_shared(shared));
     let listener = rt.block_on(tokio::net::TcpListener::bind("127.0.0.1:0")).unwrap();
     let at = listener.local_addr().unwrap();
     rt.spawn(commonty_storage_net::service::direct(listener, server, key.clone()));
@@ -154,40 +159,58 @@ fn read(at: &Path, name: &str) -> Value {
     serde_json::from_slice(&std::fs::read(at.join(name)).unwrap()).unwrap()
 }
 
+/// The fleet's stand-ins while they run
+struct Stands {
+    rt: tokio::runtime::Runtime,
+    _mail: Node,
+    fleet: Fleet,
+}
+
+fn stands(at: &Path, boxes: u8) -> Stands {
+    let (admin, admin_public) = ssh_key(at);
+    std::fs::create_dir_all(at.join("fleet")).unwrap();
+    std::fs::write(at.join("fleet/fleet.json"), json!({ "adminKeys": [admin_public] }).to_string()).unwrap();
+    let key = |n: u8| SigningKey::from_bytes(&[n; 32]);
+    let public = |k: &SigningKey| k.verifying_key().to_bytes();
+    let (owner, names, users_key, hold) = ([5; 32], key(91), key(92), key(93));
+    let mut service = Service::new(owner, vec![admin_public.clone()]);
+    service.set_names_key(names.clone());
+    service.set_mail(Some(MailSide { names: names.clone(), users: users_key.clone(), link_origin: "https://commonty.org".into() }));
+    let (addr, service) = serve(service).unwrap();
+    let url = format!("http://{addr}");
+    let (node, mail) = mail_worker(&url, at, &names, &users_key, &hold);
+    pump_forever(service, mail.clone());
+    let rt = runtime();
+    let boxes = (0..boxes).map(|n| serve_box(&rt, &at.join(format!("box{n}")), n, &url, owner, public(&names), &admin_public)).collect();
+    // a box takes nothing signed in the second it started
+    std::thread::sleep(Duration::from_millis(1100));
+    let out = commonty(at, &url, &admin, &["account", "first-invite", "--owner", &hex::encode(owner)]);
+    let invite = out.lines().find_map(|l| l.strip_prefix("Invite code: ")).unwrap().to_string();
+    let fleet = Fleet { url, mail, owner, admin: admin_public, hold: public(&hold), names: public(&names), boxes, invite };
+    std::fs::write(at.join("fleet.json"), serde_json::to_vec(&fleet).unwrap()).unwrap();
+    Stands { rt, _mail: node, fleet }
+}
+
+// a device gone, with all it held and its person's home folder
+fn loses(at: &Path, device: &str) {
+    std::fs::remove_dir_all(at.join(device)).unwrap();
+    for e in std::fs::read_dir(at).unwrap().map(|e| e.unwrap()).filter(|e| e.file_name().to_string_lossy().starts_with("home-")) {
+        std::fs::remove_dir_all(e.path()).unwrap();
+    }
+}
+
 /// What each app showed before every device was lost, and on the new one
 fn shown() -> &'static (Value, Value) {
     static SHOWN: OnceLock<(Value, Value)> = OnceLock::new();
     SHOWN.get_or_init(|| {
         let tmp = tempfile::tempdir().unwrap();
         let at = tmp.path();
-        let (admin, admin_public) = ssh_key(at);
-        std::fs::create_dir_all(at.join("fleet")).unwrap();
-        std::fs::write(at.join("fleet/fleet.json"), json!({ "adminKeys": [admin_public] }).to_string()).unwrap();
-        let key = |n: u8| SigningKey::from_bytes(&[n; 32]);
-        let (owner, names, users_key, hold) = ([5; 32], key(91), key(92), key(93));
-        let mut service = Service::new(owner, vec![admin_public.clone()]);
-        service.set_names_key(names.clone());
-        service.set_mail(Some(MailSide { names: names.clone(), users: users_key.clone(), link_origin: "https://commonty.org".into() }));
-        let (addr, service) = serve(service).unwrap();
-        let url = format!("http://{addr}");
-        let (_node, mail) = mail_worker(&url, at, &names, &users_key, &hold);
-        pump_forever(service, mail.clone());
-        let rt = runtime();
-        let boxes = (0..2).map(|n| serve_box(&rt, &at.join(format!("box{n}")), n, &url, owner, &admin_public)).collect();
-        // a box takes nothing signed in the second it started
-        std::thread::sleep(Duration::from_millis(1100));
-        let out = commonty(at, &url, &admin, &["account", "first-invite", "--owner", &hex::encode(owner)]);
-        let invite = out.lines().find_map(|l| l.strip_prefix("Invite code: ")).unwrap().to_string();
-        let public = |k: &SigningKey| k.verifying_key().to_bytes();
-        let fleet = Fleet { url, mail, owner, admin: admin_public, hold: public(&hold), names: public(&names), boxes, invite };
-        std::fs::write(at.join("fleet.json"), serde_json::to_vec(&fleet).unwrap()).unwrap();
+        let stands = stands(at, 2);
         play("lost", at);
-        // it is gone, with all it held
-        std::fs::remove_dir_all(at.join("lost")).unwrap();
-        std::fs::remove_dir_all(at.join("home-lost")).unwrap();
+        loses(at, "lost");
         play("new", at);
         let both = (read(at, "lost.json"), read(at, "new.json"));
-        rt.shutdown_background();
+        stands.rt.shutdown_background();
         both
     })
 }
@@ -200,6 +223,9 @@ fn a_device() {
     let (Ok(part), Some(at)) = (std::env::var(PART), std::env::var_os(AT).map(PathBuf::from)) else { return };
     std::fs::create_dir_all(at.join(format!("home-{part}"))).unwrap();
     let fleet: Fleet = serde_json::from_slice(&std::fs::read(at.join("fleet.json")).unwrap()).unwrap();
+    if let Some(part) = part.strip_prefix("shared-") {
+        return shared::plays(part, &fleet, &at);
+    }
     let d = fleet.device(&at.join(&part));
     commonty_app_passwords::passwords::start(&d, Arc::new(Window(d.clone())));
     if part == "lost" {
