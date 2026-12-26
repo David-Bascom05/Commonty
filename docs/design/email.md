@@ -2,7 +2,7 @@
 
 Status: receiving, the hold, aliases, mail between members, notices and the
 app's inbox are built and tested, not deployed. Sending to outside addresses
-later. What is and is not yet is listed at the end.
+is being built. What is and is not yet is listed at the end.
 
 ## Addresses
 
@@ -342,19 +342,85 @@ hash. A device that has never read the list shows it empty, with the same line.
   list of members' outside addresses: the one exception to email staying
   private.
 
-## Sending to outside addresses: later
+## Sending to outside addresses
 
-There is no free way to send to anyone without a company in between, which
-the prior-art search confirmed (sending from a home connection is refused:
-no reverse DNS, residential blocklists). The options, for when it is decided:
+Being built, against a stand-in of ours; nothing is set up. A mail cannot leave
+from a box at home (no name in DNS that fits it, home addresses on blocklists),
+so a relay sends it. The relay must cost nothing and allow mail that people
+write to each other.
 
-- A free relay (SMTP2GO, Resend, Brevo): good delivery; the relay can read
-  outgoing mail; monthly limits; free plans can change.
-- Cloudflare verified contacts: an outside person confirms Cloudflare's email
-  once, then members can send to them free; 200 addresses in all.
-- Cloudflare's paid sending: 5 dollars a month for 3,000 emails.
-- Cloudflare's `reply()` answers only the sender, once, within seconds of a
-  message arriving: auto-replies at most.
+**The relay is SMTP2GO's free plan**, exchangeable. From its own pages
+(December 2026): 1,000 mails a month and 200 a day, no end date; mail may go to
+people "with whom you have a personal or professional relationship"; unasked
+mail and forwarding other people's mail by itself are forbidden, so neither is
+ever built on it. Its FAQ also says that all recipients must have opted in,
+which does not fit that sentence: David asks them before it is switched on.
+Resend asks for recipients who opted in; Cloudflare's own sending costs 5
+dollars a month.
+
+**The Worker speaks SMTP to it**, over TLS on port 465 (Workers can open such a
+connection; only port 25 is closed to them). Every relay speaks SMTP, so another
+one is another host and login and no other code. And SMTP says who gets a copy
+apart from what the To line says: a mail to members and outsiders names all of
+them, and the relay is given the outsiders only. Members' copies stay sealed
+and never go this way.
+
+How a mail goes:
+
+1. The device writes the whole message, with its Message-ID and what it answers,
+   and hands it to the mail Worker, signed like every request, with the list of
+   outside addresses: at most 5, each typed by the person. No lists.
+2. The Worker keeps it sealed under its own key until it is sent, then deletes
+   it. The words are open to the Worker and to the relay as they pass.
+3. What a month has left is shared over its days, about 33 mails a day for all;
+   one member sends at most 10 a day. Each address counts as one. Whoever sent
+   least that day goes first. What finds no room waits and goes by itself, with
+   every device off, and the page says on which day.
+4. A mail is marked as being sent before its last byte leaves. If the answer is
+   lost, the relay's report decides; only when there is none after an hour does
+   it go again, under the same Message-ID.
+
+**What comes back.** The relay reports each delivery, bounce and complaint to
+one address of the Worker, with a secret in the header; the Worker keeps the
+Message-ID, the address's place in the list and the outcome, no words. The
+device shows a bounce at the mail it belongs to. Three bounces for good in 30
+days, or one complaint, stop a member's outside mail until an admin lets it on
+again; the rest of their mail goes on. Answers arrive like any mail and join
+the conversation by their Message-ID.
+
+**Said once**, before a person's first such mail: it can be read on its way, by
+the relay and by the other side's provider.
+
+### Where the login is
+
+Two secrets of the mail Worker (`commonty-mail-v2`), which no member, page or
+device can read, and nobody after they are set:
+
+- `OUTSIDE_LOGIN`: name and password of one SMTP user at the relay, as
+  `name:password`. An SMTP user can send mail and nothing else: it reads no
+  reports, changes no settings and makes no users.
+- `OUTSIDE_HOOK`: a random word the relay sends with its reports.
+
+The host is a plain setting, `OUTSIDE_HOST` (`mail.smtp2go.com:465`). Without
+the secrets the Worker refuses outside mail, as today.
+
+### Records
+
+SMTP2GO asks for three CNAME records and shows their exact names once the domain
+is added:
+
+| Name | For |
+|---|---|
+| `em<number>.commonty.org` | The return path: bounces go to the relay, and its SPF is checked there |
+| `s<number>._domainkey.commonty.org` | Its DKIM key |
+| `link.commonty.org` | Counting clicks. It is not used: counting stays off |
+
+A record speaks for its own name only. Incoming mail hangs on the MX and SPF
+records of `commonty.org` itself, and Cloudflare's DKIM on a selector of its
+own; none of them is touched, and no SPF entry is added at the root, since the
+relay's return path is a name of its own. Both of the relay's names end in
+`commonty.org`, so DMARC agrees with either. They are set to DNS only, without
+Cloudflare's proxy and without CNAME flattening.
 
 ## What Gmail, Proton and Fastmail have and Commonty has not yet
 
@@ -367,11 +433,12 @@ in its place.
 | 1 | **Old mail comes along**: from a Google Takeout file or any mbox file | Files on this device, storage; the `zip` crate Games has | Next. Below |
 | 2 | **Search in all mail**, whole and at once on every device | The texts each device keeps for its search (A large mailbox) | Works: words, phrases, `from:` and the rest, over everything but spam, which has its own. A device that has not read a message yet reads it from a box for a search, 300 a page. Missing: what attached files say, and dates (`before:`, `after:`). Text out of files comes from Files' search, being built |
 | 3 | **Rules**: mail from here gets that label, goes to the archive, is no spam | Labels and the archive; one synced file of its own; runs on the device that takes mail in | Not built. Labels are there, without colours or an order of their own |
-| 4 | **Deleting a message**, and a Trash | Storage's delete and its 90 days | Not built, waits for David: it is the first thing in Mail that takes something away |
+| 4 | **Trash**: Delete, and Put back to where it was | A label of Mail's own, as the archive's | Being built. Nothing is deleted for good, by hand or by age: that waits for David |
+| 4a | **Folders** of a person's own, one inside another; mail moved by menu, by dragging, several at once | A label shown as a place, and one synced list that says which labels are folders | Next. A message stands in one folder and can have many labels. An older version shows it in the archive, with the folder's name as a label |
 | 5 | **Contacts**: people with their addresses, birthdays, a picture | Records (`core/records`); vCard files to bring them in and take them out | Not built. To and Cc offer whom the person wrote with. An app of its own: Mail, Calendar and shared things all ask it |
 | 6 | **Calendar**: events, invitations that come by mail | Records; iCalendar files; notifications | Not built. An app of its own. Pages and Projects show dates of theirs as a calendar, which is no calendar of the person's |
 | 7 | **Notifications on the phone** | Push and the notify-only key ([feed.md](feed.md)) | Built: a locked phone says who wrote and the subject, or only "New mail" with previews off. Missing: Archive and Reply in the notification, and a choice of whose mail is told |
-| 8 | **Writing to people outside Commonty** | A way out for mail, below | Not built, waits for David: each way costs money or an account |
+| 8 | **Writing to people outside Commonty** | The mail Worker and a relay (Sending to outside addresses) | Being built, before all others. It is switched on once David has the relay's account and its yes |
 | 9 | **An own domain** (`anna@example.org`) | 8 for sending; receiving, below | Not built, waits for 8 |
 | 10 | **Old mail straight from the other mailbox**, over IMAP | 1 | Not built. Below |
 
@@ -432,11 +499,7 @@ What any way out needs:
 - **On the device:** answers that come back join the conversation; a refused
   message is said where it was written.
 
-The ways are in Sending to outside addresses. Cloudflare's own sending asks for
-no new company beside the one that receives already: with the 5 dollar plan,
-3,000 messages a month and 0.35 dollars for each 1,000 after them (its price page,
-December 2026), with a daily limit that begins low. It is what is
-recommended, if any. Nothing of it is set up.
+How it is done is in Sending to outside addresses.
 
 ### An own domain
 
@@ -465,7 +528,6 @@ recommended, if any. Nothing of it is set up.
   keys exist. Their names already share the username space, so they cannot
   collide.
 - Forwarding to an outside inbox.
-- Sending to outside addresses (above).
 
 ## Built and not yet
 
@@ -522,7 +584,7 @@ Built (`workers/mail`, `core/mail`, `os/services/mail`):
 Not yet:
 
 - Counting mail against the member's whole storage limit (upload tokens).
-- Sending to outside addresses, organisation addresses, forwarding: later.
+- Organisation addresses, forwarding: later.
 
 ### Bans at the mail edge
 
