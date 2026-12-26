@@ -38,7 +38,7 @@ struct Back {
     files: Vec<Given>,
 }
 
-/// Everyone the record of a space names, and those of them who are in it
+/// Everyone the record of a space names
 pub(crate) fn people(a: &Access) -> BTreeSet<Key> {
     let mut all: BTreeSet<Key> = a.org.members.iter().map(|m| m.key).chain(a.teams.iter().flat_map(|t| t.people.iter().copied())).collect();
     all.extend(a.grants.iter().filter_map(|g| match g.who { Who::Person(k) => Some(k), Who::Team(_) => None }));
@@ -66,7 +66,7 @@ impl Device {
             let place = namespace.parsed().map_err(|e| e.message())?;
             self.with_shared(namespace, false, |content| {
                 for e in content.entries().into_iter().filter(|e| picked(names, &e.name)) {
-                    at.insert((place.1, place.2));
+                    at.insert(place.2);
                     // one whose author nothing vouches for is nobody's to take
                     if content.author(&e.name).ok().flatten() == Some(account) {
                         mine.insert(Given { thing: thing.clone(), name: e.name, size: e.size, time: e.time });
@@ -82,7 +82,7 @@ impl Device {
         }
         let a = self.access_of(record)?;
         let st = self.fresh_state()?;
-        let may = |k: &Key, r: Rung| at.iter().any(|(s, t)| allows(&a, k, &Where::Thing(*s, *t), r));
+        let may = |k: &Key, r: Rung| at.iter().any(|t| allows(&a, k, &Where::Thing(Service::Files, *t), r));
         // someone who was given a file and is not of the space is told of
         // nobody else in it (org.rs, view)
         let inside = role_of(&a, &account).is_some();
