@@ -937,9 +937,9 @@ fn member_repo(owner: &str, name: &str, about: &str, lang: &str, ago: u64) -> Va
 
 fn members() -> Vec<Value> {
     vec![
-        member_repo("ann", "recipes", "Family recipes, one Markdown file each.", "Markdown", 86400),
-        member_repo("sam", "home-assistant", "Automations for the house.", "YAML", 3 * 86400),
-        member_repo("ann", "garden-planner", "Where and when to plant.", "Rust", 7 * 86400),
+        member_repo("ann", "recipes", "Family recipes, one Markdown file each.", "markdown", 86400),
+        member_repo("sam", "home-assistant", "Automations for the house.", "yaml", 3 * 86400),
+        member_repo("ann", "garden-planner", "Where and when to plant.", "rust", 7 * 86400),
     ]
 }
 
