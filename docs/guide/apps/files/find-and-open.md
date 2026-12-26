@@ -21,9 +21,17 @@ Double-click a file, or tap it on a phone. Text, code and Markdown files are sho
 
 ![A Markdown file open in Files](open.png)
 
+These open too:
+
+- 3D models: STL, 3MF, OBJ, STEP, IGES and robots (URDF). Drag to turn one, scroll to come closer.
+- Drawings and circuit boards: DXF, DWG, KiCad and Gerber.
+- Tables: CSV and TSV.
+
+STEP, IGES and DWG files are drawn on Linux computers. Elsewhere, Files says so and shows the file's text.
+
 Any other file shows its name, what kind it is and its size. To use it, click **Download** there, or see [Save files on this computer](download.md).
 
-The left and right arrow keys go to the files beside it. **Back**, or Escape, returns to the folder. In a PDF these keys are its own: use the buttons in the top bar.
+The left and right arrow keys go to the files beside it. **Back**, or Escape, returns to the folder. In a PDF, and once you click into a model or a drawing, these keys are its own: use the buttons in the top bar.
 
 ## See its details
 

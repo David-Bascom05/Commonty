@@ -444,6 +444,7 @@ crate::files: #[derive(Deserialize)] pub enum Action :: Versions { name: String 
 crate::files: impl Action
 crate::files: impl Action :: pub fn by_the_person(&self) -> bool
 crate::files: impl Device
+crate::files: impl Device :: pub fn file_beside(&self, name: &str, most: u64) -> Result<Option<Vec<u8>>, String>
 crate::files: impl Device :: pub fn files(&self, action: &Action) -> Result<Value, String>
 crate::files_open: impl Device
 crate::files_open: impl Device :: pub fn file_part(&self, name: &str, start: u64, len: u64) -> Result<Played, String>

@@ -21,6 +21,8 @@ type that has a viewer has a visual change too.
   one kept with Git LFS, at most 64 MiB, in pieces of 3 MiB so that no answer
   holds the page. Only the member's own repositories: the public site's
   files are not read by the window (`public_ok`), and show as text.
+- Files opens a file in the same entry, its bytes by the window's own address
+  for it ([files](files.md), Opening).
 
 Everything is our own JavaScript, with no library, WebAssembly, `eval` or
 inline script, so the public pages' content policy can take it as it is.

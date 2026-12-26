@@ -154,6 +154,12 @@ and the file's time and size, so a changed file has a new one.
   whole for one once.
 - **Video** plays as Photos plays it, by parts: MP4 and MOV. **Sound** is read
   whole, then played, up to 300 MB.
+- **Models, drawings, tables** and the pictures the device does not draw (SVG,
+  AVIF, BMP, ICO) open in the viewers every app shares ([previews](previews.md)),
+  in the whole room (`files/previews.js`). `kinds.js` asks that entry which
+  names it knows, so a viewer added there opens here too. A STEP file, a DWG
+  drawing and the like are drawn by the app, as for Git, at an address of
+  their own (`fs`, up to 64 MB). Where that can't be done, why, and the text.
 - What no viewer takes shows its name and kind.
 - In a shared space only text, code and Markdown open.
 
@@ -161,6 +167,8 @@ and the file's time and size, so a changed file has a new one.
 |---|---|---|
 | an address outlives a lock | the token is the sitting's | `a_file_is_opened_by_this_sittings_address_a_part_at_a_time` |
 | an app's own file is opened by its address | only the person's names are looked up | the same |
+| a robot or a model names a file of an app, or outside | what is beside a file is looked up among the person's own names | `a_file_beside_another_is_the_persons_own` |
+| a kind has a viewer and does not open here | the one entry is asked | `files-test.js` |
 | a crafted picture asks for all the memory | the renderer's bound on pixels, 100 MB a file, two at once | `no_more_are_drawn_at_once_than_there_are_places` |
 | small pictures on the disk show what the files are | each is sealed, under a name that is a keyed hash | `small_pictures_are_on_disk_sealed_and_within_a_bound` |
 | kept pictures fill the memory | 64 MB, the oldest go first, none after a lock | `the_oldest_pictures_go_first_and_the_bound_holds` |
