@@ -113,16 +113,31 @@ pub struct VolumeMap {
     pub note: String,
 }
 
-// opens a LUKS container when the member gives its passphrase; None keeps it
-// as ciphertext
+/// Where a LUKS container lies. A UUID alone does not say which one: a disk's
+/// clone, or the disk it was restored from, carries the same
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct Place {
+    /// the disk, as the caller named it
+    pub serial: String,
+    pub model: String,
+    pub start: u64,
+    pub len: u64,
+    /// from `start` on, where its content begins
+    pub data_offset: u64,
+    pub uuid: String,
+}
+
+// opens the LUKS container at a place when the member gives its passphrase;
+// None keeps it as ciphertext. One that is open already is found by its place
+// too, never by its UUID
 pub trait Opener {
-    fn open_luks<'a>(&'a mut self, uuid: &str) -> Option<Box<dyn ReadAt + 'a>>;
+    fn open_luks<'a>(&'a mut self, at: &Place) -> Option<Box<dyn ReadAt + 'a>>;
 }
 
 pub struct NoOpener;
 
 impl Opener for NoOpener {
-    fn open_luks<'a>(&'a mut self, _uuid: &str) -> Option<Box<dyn ReadAt + 'a>> {
+    fn open_luks<'a>(&'a mut self, _at: &Place) -> Option<Box<dyn ReadAt + 'a>> {
         None
     }
 }
@@ -308,9 +323,20 @@ pub fn map_volume(dev: &dyn ReadAt, opener: &mut dyn Opener) -> Result<VolumeMap
                 end: dev.size(),
                 note: String::new(),
             };
-            if let Some(inner) = opener.open_luks(&h.uuid) {
+            let at = Place { len: dev.size(), data_offset: h.data_offset, uuid: h.uuid.clone(), ..Place::default() };
+            if let Some(inner) = opener.open_luks(&at) {
                 let inner_map = map_volume(&*inner, &mut NoOpener)?;
-                return Ok(VolumeMap { map, inner: Some((h.data_offset, Box::new(inner_map))), lvs: vec![], note: String::new() });
+                // a container may be shorter than its partition: what lies behind
+                // it is seen through no mapping, and is kept as it is
+                let end = start.checked_add(inner.size()).filter(|e| *e <= dev.size()).ok_or_else(|| Error::Refused(format!("what was opened for the encrypted partition {} is longer than it", h.uuid)))?;
+                let (used, zeros) = by_content(dev, &RangeSet::from_ranges([(end, dev.size())]), 4096)?;
+                if !used.is_empty() {
+                    map.note = format!("{} bytes behind the encrypted container were copied as they are", used.total());
+                }
+                map.used.union(&used);
+                map.zeros = zeros;
+                let note = map.note.clone();
+                return Ok(VolumeMap { map, inner: Some((h.data_offset, Box::new(inner_map))), lvs: vec![], note });
             }
             // without the passphrase: the ciphertext, which neither compresses nor dedups
             let (used, zeros) = by_content(dev, &RangeSet::from_ranges([(start, dev.size())]), 4096)?;

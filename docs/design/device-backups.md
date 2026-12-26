@@ -737,15 +737,20 @@ One restore for Windows and Linux, since both are block-level images:
    state) and the target disk. The screen names the disk by model and size
    and what is on it, and nothing is written until the member confirms, as
    the box installer does.
-2. The partition table is written as the source's, with the same disk and
-   partition ids, so whatever names them (Windows' boot configuration,
+2. First the old partition table goes, and what stands at the disk's ends: the
+   marks of a disk array or pool it was once part of. The new table is written
+   last, when everything on the disk was read back, so a restore that was cut
+   off leaves a disk that no system takes for a whole one. It is the source's,
+   with the same disk and partition ids, so whatever names them (Windows' boot configuration,
    `/etc/fstab`, `crypttab`, the initramfs) still points right. The source
    disk must not be attached at the same time (two disks with one id); the
    restore checks.
 3. Each partition's streams are written to their extents; unused space is
    left as it is (discarded on an SSD). LUKS: the header is written back,
    the member types the old passphrase to open it, and the content is
-   written through the mapping. Files dropped at backup (page and
+   written through the mapping. The container is opened by its place on the
+   target and never by its UUID, which a clone has too; and before anything is
+   written through it, it has to show what was written on the target. Files dropped at backup (page and
    hibernation files, swap files) come back empty, so the system starts
    cold, never resuming another machine's hibernation.
 4. Every chunk is checked before it is written; after writing, every
@@ -1141,7 +1146,10 @@ through its `BackupStore` trait, with an in-memory store for tests):
   chunk is known to be there, a disk with other sectors than the table counts in
   is refused, and the read-back is from the disk itself: it is made to write out
   first (`WriteAt::settle`). The disks must hold still: `save` notices a change
-  only at a disk's edges and each partition's start, and then saves nothing.
+  only at the ends of a disk, of each partition and of what an encrypted one
+  holds, and at each LVM volume's start, and then saves nothing. What a backup
+  does not have is in its record (`Snapshot::left_out`): what was in swap, the
+  computer's disks that were not saved, and the firmware's settings.
   Nothing takes such a still point of a running system yet, and nobody calls
   this yet.
 - Restore planning (write order, read-back, ids kept, the boot entry from

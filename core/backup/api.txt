@@ -122,7 +122,8 @@ crate::computer: #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub struct Region 
 crate::computer: #[derive(Debug)] pub struct PutBack
 crate::computer: #[derive(Debug)] pub struct PutBack :: pub boot: BootAction
 crate::computer: #[derive(Debug)] pub struct PutBack :: pub written: RangeSet
-crate::computer: pub fn map_region(r: &Region, table: &PartitionTable, dev: &dyn ReadAt, opener: &mut dyn Opener) -> Result<VolumeMap>
+crate::computer: impl Opener for On<'_>
+crate::computer: pub fn map_region(disk: (&str, &str), r: &Region, table: &PartitionTable, dev: &dyn ReadAt, opener: &mut dyn Opener) -> Result<VolumeMap>
 crate::computer: pub fn put_back(store: &dyn BackupStore, snap: &Snapshot, disk: usize, target: &mut Target, attached: &[AttachedDisk], esp_has_fallback: bool, open: OpenTarget) -> Result<PutBack>
 crate::computer: pub fn regions(t: &PartitionTable, size: u64) -> Vec<Region>
 crate::computer: pub fn save(store: &mut dyn BackupStore, session: &str, what: Computer, opener: &mut dyn Opener, now: &dyn Fn() -> u64) -> Result<Snapshot>
@@ -131,13 +132,14 @@ crate::computer: pub struct Computer<'a>
 crate::computer: pub struct Computer<'a> :: pub about: Source
 crate::computer: pub struct Computer<'a> :: pub device: String
 crate::computer: pub struct Computer<'a> :: pub disks: Vec<SourceDisk<'a>>
+crate::computer: pub struct Computer<'a> :: pub not_saved: Vec<(String, String)>
 crate::computer: pub struct Computer<'a> :: pub time: u64
 crate::computer: pub struct SourceDisk<'a>
 crate::computer: pub struct SourceDisk<'a> :: pub dev: &'a dyn ReadAt
 crate::computer: pub struct SourceDisk<'a> :: pub model: String
 crate::computer: pub struct SourceDisk<'a> :: pub sector: u32
 crate::computer: pub struct SourceDisk<'a> :: pub serial: String
-crate::computer: pub type OpenTarget<'a> = &'a mut dyn FnMut(&str) -> Result<Box<dyn Disk>>
+crate::computer: pub type OpenTarget<'a> = &'a mut dyn FnMut(&Place) -> Result<Box<dyn Disk>>
 crate::enc: #[derive(Default)] pub struct Writer
 crate::enc: #[derive(Default)] pub struct Writer :: pub buf: Vec<u8>
 crate::enc: impl Writer
@@ -418,6 +420,7 @@ crate::restore: #[derive(Clone, PartialEq, Eq, Debug)] pub enum BootAction
 crate::restore: #[derive(Clone, PartialEq, Eq, Debug)] pub enum BootAction :: Create { label: String, partition: [u8; 16], loader: String }
 crate::restore: #[derive(Clone, PartialEq, Eq, Debug)] pub enum BootAction :: Fallback { copy_from: Option<String> }
 crate::restore: #[derive(Clone, PartialEq, Eq, Debug)] pub enum Step
+crate::restore: #[derive(Clone, PartialEq, Eq, Debug)] pub enum Step :: Blank { regions: Vec<(u64, u64)> }
 crate::restore: #[derive(Clone, PartialEq, Eq, Debug)] pub enum Step :: BootEntry(BootAction)
 crate::restore: #[derive(Clone, PartialEq, Eq, Debug)] pub enum Step :: FsCheck { volume: usize, fs: FsKind }
 crate::restore: #[derive(Clone, PartialEq, Eq, Debug)] pub enum Step :: OpenLuks { volume: usize, uuid: String }
@@ -433,6 +436,7 @@ crate::restore: #[derive(Debug)] pub struct Ran :: pub written: RangeSet
 crate::restore: impl ReadAt for Window<'_>
 crate::restore: impl ShrinkTool
 crate::restore: impl ShrinkTool :: pub fn for_fs(fs: FsKind) -> std::result::Result<ShrinkTool, &'static str>
+crate::restore: impl WriteAt for FrontLater<'_, '_>
 crate::restore: impl WriteAt for Window<'_>
 crate::restore: pub fn boot_action(snap: &Snapshot, table: &PartitionTable, esp_has_fallback: bool) -> BootAction
 crate::restore: pub fn min_size(v: &VolumeImage) -> u64
@@ -661,6 +665,13 @@ crate::usedmap: #[derive(Clone, Debug)] pub struct UsedMap :: pub size: u64
 crate::usedmap: #[derive(Clone, Debug)] pub struct UsedMap :: pub used: RangeSet
 crate::usedmap: #[derive(Clone, Debug)] pub struct UsedMap :: pub uuid: Vec<u8>
 crate::usedmap: #[derive(Clone, Debug)] pub struct UsedMap :: pub zeros: RangeSet
+crate::usedmap: #[derive(Clone, PartialEq, Eq, Debug, Default)] pub struct Place
+crate::usedmap: #[derive(Clone, PartialEq, Eq, Debug, Default)] pub struct Place :: pub data_offset: u64
+crate::usedmap: #[derive(Clone, PartialEq, Eq, Debug, Default)] pub struct Place :: pub len: u64
+crate::usedmap: #[derive(Clone, PartialEq, Eq, Debug, Default)] pub struct Place :: pub model: String
+crate::usedmap: #[derive(Clone, PartialEq, Eq, Debug, Default)] pub struct Place :: pub serial: String
+crate::usedmap: #[derive(Clone, PartialEq, Eq, Debug, Default)] pub struct Place :: pub start: u64
+crate::usedmap: #[derive(Clone, PartialEq, Eq, Debug, Default)] pub struct Place :: pub uuid: String
 crate::usedmap: #[derive(Debug)] pub struct VolumeMap
 crate::usedmap: #[derive(Debug)] pub struct VolumeMap :: pub inner: Option<(u64, Box<VolumeMap>)>
 crate::usedmap: #[derive(Debug)] pub struct VolumeMap :: pub lvs: Vec<LogicalVolume>
@@ -688,7 +699,7 @@ crate::usedmap: pub mod swap
 crate::usedmap: pub mod xfs
 crate::usedmap: pub struct NoOpener
 crate::usedmap: pub trait Opener
-crate::usedmap: pub trait Opener :: fn open_luks<'a>(&'a mut self, uuid: &str) -> Option<Box<dyn ReadAt + 'a>>
+crate::usedmap: pub trait Opener :: fn open_luks<'a>(&'a mut self, at: &Place) -> Option<Box<dyn ReadAt + 'a>>
 crate::usedmap::btrfs: impl<'a> Fs<'a>
 crate::usedmap::btrfs: pub fn dev_extents(dev: &dyn ReadAt) -> Result<Vec<(u64, u64)>>
 crate::usedmap::btrfs: pub fn to_physical(dev: &dyn ReadAt, extents: &[(u64, u64, u64)]) -> Result<Vec<(u64, u64, u64)>>

@@ -484,7 +484,7 @@ fn btrfs() {
 struct InnerImage(PathBuf);
 
 impl Opener for InnerImage {
-    fn open_luks<'a>(&'a mut self, _uuid: &str) -> Option<Box<dyn ReadAt + 'a>> {
+    fn open_luks<'a>(&'a mut self, _at: &usedmap::Place) -> Option<Box<dyn ReadAt + 'a>> {
         Some(Box::new(FileDev::open(&self.0).unwrap()))
     }
 }
@@ -693,7 +693,7 @@ fn a_whole_disk_comes_back_with_every_filesystem_in_order() {
         let dev = FileDev::open(Path::new(&disk)).unwrap();
         let mut store = MemStore::new([7; 32]);
         let from = SourceDisk { serial: "A".into(), model: "M".into(), sector: 512, dev: &dev };
-        let pc = Computer { device: "pc".into(), time: 100, about: Source::default(), disks: vec![from] };
+        let pc = Computer { device: "pc".into(), time: 100, about: Source::default(), disks: vec![from], not_saved: vec![] };
         let snap = save(&mut store, "s", pc, &mut usedmap::NoOpener, &|| 1).unwrap();
         let kinds: Vec<FsKind> = snap.volumes.iter().filter(|v| v.partition.is_some()).map(|v| v.fs).collect();
         assert_eq!(kinds, [FsKind::Fat(32), FsKind::Ext(4), FsKind::Ntfs, FsKind::Swap], "{label}");

@@ -219,15 +219,15 @@ fn holds_all_of(s: &Snapshot, name: &dyn Fn(&[u8]) -> ChunkId, d: &Candidate, op
             }
             return no(format!("{part} of {who} is not in the backup, and it is not empty"));
         };
-        let now = crate::computer::map_region(&r, &table, &dev, opener)?;
+        let now = crate::computer::map_region((&d.id.serial, &d.id.model), &r, &table, &dev, opener)?;
         let mut same = holds_nothing_more(name, v, &dev, &now.map)?;
         // the content of a LUKS container, through the mapping: opened then, it
         // has to be opened now, or nobody can say that it did not change
         match (&v.inner, &now.inner) {
             (None, None) => {}
-            (Some(image), Some((_, inner))) => {
-                let uuid = String::from_utf8_lossy(&now.map.uuid).into_owned();
-                let Some(open) = opener.open_luks(&uuid) else { return no(format!("{part} of {who} was not opened")) };
+            (Some(image), Some((data_offset, inner))) => {
+                let place = crate::computer::place((&d.id.serial, &d.id.model), &r, *data_offset, &now.map.uuid);
+                let Some(open) = opener.open_luks(&place) else { return no(format!("{part} of {who} was not opened")) };
                 same &= inner.inner.is_none() && image.inner.is_none() && holds_nothing_more(name, image, &*open, &inner.map)?;
             }
             _ => return no(format!("{part} of {who} was opened for the backup and has to be opened to be checked")),
@@ -421,7 +421,7 @@ impl<'a> Target<'a> {
 pub trait Disk: ReadAt + WriteAt {}
 impl<T: ReadAt + WriteAt> Disk for T {}
 
-struct AsRead<'a>(&'a dyn Disk);
+pub(crate) struct AsRead<'a>(pub &'a dyn Disk);
 
 impl ReadAt for AsRead<'_> {
     fn read_at(&self, off: u64, buf: &mut [u8]) -> std::io::Result<()> {
@@ -537,12 +537,13 @@ mod tests {
         for (at, n) in names.iter().enumerate() {
             let d = &disks.disks[*n].data;
             let table = read_table(d, 512).unwrap();
-            for r in crate::computer::regions(&table, d.len() as u64) {
+            let d = &disks.disks[*n];
+            for r in crate::computer::regions(&table, d.data.len() as u64) {
                 if r.partition.is_some_and(|i| leaving(n, i)) {
                     continue;
                 }
-                let dev = Slice { dev: d, start: r.start, len: r.len };
-                let map = crate::computer::map_region(&r, &table, &dev, &mut NoOpener).unwrap().map;
+                let dev = Slice { dev: &d.data, start: r.start, len: r.len };
+                let map = crate::computer::map_region((&d.serial, &d.model), &r, &table, &dev, &mut NoOpener).unwrap().map;
                 let st = write_streams(store, "t1", &dev, &map, &[], &[]).unwrap();
                 let mut v = VolumeImage::empty(map.fs, r.len);
                 (v.disk, v.partition, v.start) = (at as u32, r.partition, r.start);
