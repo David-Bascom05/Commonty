@@ -1,0 +1,573 @@
+//! What the translator promises the app, with the real engine and scripted
+//! words: nothing of a talk is written, a lock leaves no word and closes the
+//! microphone, what is saved is the words, the microphone is only opened with
+//! the files there, and the voice says each committed piece once, where it
+//! may
+#![cfg(unix)]
+use commonty_app_translate::models::Manifest;
+use commonty_app_translate::voice::{Out, Utterance, Voice};
+use commonty_app_core::lock::Why;
+use commonty_app_device::device::Device;
+use commonty_app_device::testing::{alone, PIN};
+use commonty_app_translate::{Host, Translate, MEMORY};
+use commonty_translate::pack::{File, Part};
+use commonty_translate::standin::Plan;
+use commonty_translate::{Engine, Error, Lang};
+use serde_json::{json, Value};
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+#[derive(Default)]
+struct Phone {
+    memory: u64,
+    refuse: AtomicBool,
+    mic: AtomicBool,
+    earbuds: AtomicBool,
+    missing: Option<Lang>,
+    /// what the folder a person picks holds as `m`; none: they pick none
+    folder: Option<Vec<u8>>,
+    said: Mutex<Vec<Utterance>>,
+    /// its work is this device's `behind`; none: threads
+    device: Option<Device>,
+    used: std::sync::atomic::AtomicU64,
+    // the voice's answers go back to the translator
+    to: OnceLock<std::sync::Weak<Translate>>,
+}
+
+struct Shared(Arc<Phone>);
+
+impl Host for Shared {
+    fn memory(&self) -> Option<u64> {
+        Some(self.0.memory)
+    }
+    fn metered(&self) -> bool {
+        false
+    }
+    fn pick(&self, into: &Path, _: &[File]) -> Result<bool, String> {
+        let Some(bytes) = &self.0.folder else { return Ok(false) };
+        std::fs::write(into.join("m.picked"), bytes).map_err(|e| e.to_string())?;
+        Ok(true)
+    }
+    fn mic_start(&self, _: bool) -> Result<(), String> {
+        if self.0.refuse.load(Ordering::SeqCst) {
+            return Err("Allow the microphone to translate.".into());
+        }
+        self.0.mic.store(true, Ordering::SeqCst);
+        Ok(())
+    }
+    fn mic_stop(&self) {
+        self.0.mic.store(false, Ordering::SeqCst);
+    }
+    fn voice(&self) -> &dyn Voice {
+        &*self.0
+    }
+    fn behind(&self, work: Box<dyn FnOnce() + Send>) -> bool {
+        if let Some(device) = &self.0.device {
+            return device.behind("translate", |_| work());
+        }
+        std::thread::spawn(work);
+        true
+    }
+    fn used(&self) {
+        self.0.used.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+impl Voice for Phone {
+    fn can(&self) -> bool {
+        true
+    }
+    fn missing(&self, lang: Lang) -> bool {
+        self.missing == Some(lang)
+    }
+    fn earbuds(&self) -> bool {
+        self.earbuds.load(Ordering::SeqCst)
+    }
+    fn say(&self, u: &Utterance) {
+        self.said.lock().unwrap().push(u.clone());
+        let (to, id) = (self.to.get().cloned(), u.id);
+        std::thread::spawn(move || {
+            if let Some(t) = to.and_then(|t| t.upgrade()) {
+                t.said(id);
+            }
+        });
+    }
+    fn hush(&self) {}
+    fn settings(&self) {}
+}
+
+fn manifest() -> Manifest {
+    let file = File { name: "m".into(), size: 3, sha256: "0".repeat(64), part: Part::Translate, model: String::new() };
+    Manifest { address: "https://files.invalid/".into(), files: vec![file] }
+}
+
+fn translator(dir: &Path, plan: Plan, phone: Phone) -> (Arc<Translate>, Arc<Phone>) {
+    let phone = Arc::new(phone);
+    let load = Box::new(move |_: &Path| Engine::stand_in(plan.clone()));
+    let t = Arc::new(Translate::new(dir.into(), manifest(), load, Box::new(Shared(phone.clone()))));
+    phone.to.set(Arc::downgrade(&t)).unwrap();
+    (t, phone)
+}
+
+fn phone() -> Phone {
+    Phone { memory: MEMORY, ..Phone::default() }
+}
+
+fn with_files(dir: &Path) {
+    std::fs::create_dir_all(dir.join("models")).unwrap();
+    std::fs::write(dir.join("models/m"), b"abc").unwrap();
+}
+
+fn ask(t: &Arc<Translate>, action: Value) -> Value {
+    t.handle(&action).unwrap()
+}
+
+fn state(t: &Arc<Translate>) -> Value {
+    ask(t, json!({ "do": "state" }))
+}
+
+fn lines(t: &Arc<Translate>) -> Vec<Value> {
+    state(t)["lines"].as_array().unwrap().clone()
+}
+
+// sound, at several times the pace of speech, until `done`
+fn hear_until(t: &Arc<Translate>, what: &str, done: impl Fn() -> bool) {
+    let end = Instant::now() + Duration::from_secs(20);
+    while !done() {
+        assert!(Instant::now() < end, "never: {what}");
+        t.hear(&[0; 3840]);
+        std::thread::sleep(Duration::from_millis(30));
+    }
+}
+
+fn hear_lines(t: &Arc<Translate>, n: usize) {
+    hear_until(t, "the lines", || lines(t).len() >= n && lines(t)[n - 1]["said"] != "");
+}
+
+// every file under `dir`, and its bytes
+fn files(dir: &Path) -> Vec<(String, Vec<u8>)> {
+    let mut out = Vec::new();
+    for e in std::fs::read_dir(dir).unwrap().flatten() {
+        if e.path().is_dir() {
+            out.extend(files(&e.path()));
+        } else {
+            out.push((e.file_name().to_string_lossy().into_owned(), std::fs::read(e.path()).unwrap()));
+        }
+    }
+    out.sort();
+    out
+}
+
+#[test]
+fn a_talk_shows_both_sides_and_nothing_is_written() {
+    let dir = tempfile::tempdir().unwrap();
+    with_files(dir.path());
+    let (t, p) = translator(dir.path(), Plan::default(), phone());
+    let before = files(dir.path());
+    ask(&t, json!({ "do": "start" }));
+    assert!(p.mic.load(Ordering::SeqCst));
+    hear_lines(&t, 2);
+    let got = lines(&t);
+    assert_eq!((&got[0]["side"], &got[1]["side"]), (&json!("theirs"), &json!("yours")));
+    assert!(got[0]["said"].as_str().unwrap().starts_with("Hello"));
+    // only what changed since is sent again
+    ask(&t, json!({ "do": "stop" }));
+    let s = state(&t);
+    let again = ask(&t, json!({ "do": "state", "talk": s["talk"], "rev": s["rev"] }));
+    assert_eq!(again["lines"], json!([]));
+    assert!(!p.mic.load(Ordering::SeqCst));
+    assert_eq!(files(dir.path()), before);
+    let text = t.text().unwrap();
+    assert!(text.starts_with("Them: 你好"), "{text}");
+    assert!(text.contains("\nYou: Yes, go straight"), "{text}");
+    // not asked to speak
+    assert_eq!(*p.said.lock().unwrap(), []);
+}
+
+#[test]
+fn listening_only_leaves_your_words_untranslated() {
+    let dir = tempfile::tempdir().unwrap();
+    with_files(dir.path());
+    let (t, _) = translator(dir.path(), Plan::default(), phone());
+    ask(&t, json!({ "do": "set", "listenOnly": true }));
+    ask(&t, json!({ "do": "start" }));
+    hear_lines(&t, 3);
+    let yours = &lines(&t)[1];
+    assert_eq!((&yours["side"], &yours["said"], &yours["draft"]), (&json!("yours"), &json!(""), &json!("")));
+}
+
+// the translator of the sitting now, as the app asks for it, and its phone
+fn of_device(device: &Device, dir: &Path, plan: Plan) -> (Arc<Translate>, Arc<Phone>) {
+    let mut made = None;
+    let t = commonty_app_translate::of(&device.this_sitting().unwrap(), || {
+        let (t, p) = translator(dir, plan, Phone { device: Some(device.clone()), ..phone() });
+        made = Some(p);
+        t
+    });
+    (t.unwrap(), made.expect("a new one in each sitting"))
+}
+
+#[test]
+fn work_of_an_old_sitting_ending_late_leaves_the_new_talk_alone() {
+    let (dir, home) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    with_files(dir.path());
+    commonty_app_translate::register();
+    let device = alone(home.path());
+    device.unlock(Some(PIN)).unwrap();
+    // a line in work when the lock comes: its thread ends a second later
+    let (old, was) = of_device(&device, dir.path(), Plan { slow: Duration::from_millis(1000), ..Plan::default() });
+    ask(&old, json!({ "do": "start" }));
+    hear_until(&old, "a line", || !lines(&old).is_empty());
+    device.lock(Why::Asked);
+    assert!(!old.running() && !was.mic.load(Ordering::SeqCst));
+    assert_eq!(old.text(), None);
+    device.unlock(Some(PIN)).unwrap();
+    let (t, p) = of_device(&device, dir.path(), Plan::default());
+    ask(&t, json!({ "do": "start" }));
+    hear_lines(&t, 1);
+    // one who still holds the old one gets no talk from it
+    let _ = old.start();
+    assert!(!old.running() && !was.mic.load(Ordering::SeqCst));
+    std::thread::sleep(Duration::from_millis(1500));
+    assert!(t.running() && t.text().is_some() && p.mic.load(Ordering::SeqCst));
+    device.lock(Why::Asked);
+    assert!(!t.running() && !p.mic.load(Ordering::SeqCst));
+    assert_eq!((t.text(), old.text()), (None, None));
+}
+
+// a phone locks itself long before 1.2 GB are there
+#[test]
+fn a_download_cut_off_by_a_lock_goes_on_when_the_translator_is_opened_again() {
+    use std::io::{BufRead, BufReader, Write};
+    let dir = tempfile::tempdir().unwrap();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut list = manifest();
+    list.address = format!("http://{}/", listener.local_addr().unwrap());
+    // sha256 of "abc"
+    list.files[0].sha256 = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad".into();
+    std::thread::spawn(move || {
+        // the first time two bytes and then nothing more; then the rest
+        for (n, stream) in listener.incoming().flatten().enumerate() {
+            let mut stream = stream;
+            let mut ask = BufReader::new(stream.try_clone().unwrap()).lines();
+            while ask.next().is_some_and(|l| l.is_ok_and(|l| !l.is_empty())) {}
+            if n == 0 {
+                write!(stream, "HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nab").unwrap();
+                std::thread::spawn(move || {
+                    std::thread::sleep(Duration::from_secs(2));
+                    let _ = stream.write_all(b"x");
+                });
+            } else {
+                write!(stream, "HTTP/1.1 206 Partial Content\r\nContent-Length: 1\r\nConnection: close\r\n\r\nc").unwrap();
+            }
+        }
+    });
+    let new = || {
+        let load = Box::new(|_: &Path| Engine::stand_in(Plan::default()));
+        Arc::new(Translate::new(dir.path().into(), list.clone(), load, Box::new(Shared(Arc::new(phone())))))
+    };
+    let old = new();
+    ask(&old, json!({ "do": "download" }));
+    hear_until(&old, "two bytes", || state(&old)["models"]["here"] == 2);
+    old.over();
+    let t = new();
+    assert_eq!(state(&t)["models"]["downloading"], true);
+    let m = settled(&t);
+    assert_eq!((&m["ready"], &m["problem"]), (&json!(true), &json!(null)));
+    // the old one's late byte is written nowhere
+    std::thread::sleep(Duration::from_millis(2500));
+    assert_eq!(std::fs::read(dir.path().join("models/m")).unwrap(), b"abc");
+    assert_eq!(std::fs::read_dir(dir.path().join("models")).unwrap().count(), 1);
+}
+
+#[test]
+fn a_lock_closes_the_microphone_and_leaves_no_word() {
+    let dir = tempfile::tempdir().unwrap();
+    with_files(dir.path());
+    let (t, p) = translator(dir.path(), Plan::default(), phone());
+    ask(&t, json!({ "do": "start" }));
+    hear_lines(&t, 1);
+    t.over();
+    assert!(!p.mic.load(Ordering::SeqCst) && !t.running());
+    assert_eq!(t.text(), None);
+    // sound and words still on their way are dropped
+    t.hear(&[0; 3840]);
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(lines(&t), Vec::<Value>::new());
+}
+
+#[test]
+fn an_engine_that_breaks_off_closes_the_microphone_and_says_why() {
+    let dir = tempfile::tempdir().unwrap();
+    with_files(dir.path());
+    let (t, p) = translator(dir.path(), Plan { break_after: Some(2), ..Plan::default() }, phone());
+    ask(&t, json!({ "do": "start" }));
+    hear_until(&t, "the break", || !t.running());
+    assert!(!p.mic.load(Ordering::SeqCst));
+    assert_eq!(state(&t)["error"], "The translator stopped working. Start it again.");
+    // and the next start loads it again
+    ask(&t, json!({ "do": "start" }));
+    assert!(t.running() && state(&t)["error"].is_null());
+}
+
+#[test]
+fn a_load_that_refuses_is_said_and_opens_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    with_files(dir.path());
+    let (t, p) = translator(dir.path(), Plan { refuse: Some(Error::Unsupported), ..Plan::default() }, phone());
+    assert_eq!(t.handle(&json!({ "do": "start" })).unwrap_err(), "This device can't run the translator.");
+    assert!(!p.mic.load(Ordering::SeqCst));
+}
+
+#[test]
+fn a_phone_with_too_little_memory_is_told_before_the_download() {
+    let dir = tempfile::tempdir().unwrap();
+    let (t, p) = translator(dir.path(), Plan::default(), Phone { memory: MEMORY - 1, ..phone() });
+    assert_eq!(state(&t)["models"]["enoughMemory"], false);
+    assert!(t.handle(&json!({ "do": "download" })).unwrap_err().contains("memory"));
+    with_files(dir.path());
+    assert!(t.handle(&json!({ "do": "start" })).is_err());
+    assert!(!p.mic.load(Ordering::SeqCst));
+}
+
+// the engine is kept between two talks: a microphone refused for the second
+// must not leave it in a talk nobody can stop
+#[test]
+fn a_microphone_refused_once_is_no_talk_for_the_next_start() {
+    let dir = tempfile::tempdir().unwrap();
+    with_files(dir.path());
+    let (t, p) = translator(dir.path(), Plan::default(), phone());
+    ask(&t, json!({ "do": "start" }));
+    ask(&t, json!({ "do": "stop" }));
+    p.refuse.store(true, Ordering::SeqCst);
+    assert_eq!(t.handle(&json!({ "do": "start" })).unwrap_err(), "Allow the microphone to translate.");
+    assert!(!t.running());
+    p.refuse.store(false, Ordering::SeqCst);
+    ask(&t, json!({ "do": "start" }));
+    hear_lines(&t, 1);
+}
+
+#[test]
+fn no_files_or_no_microphone_means_no_start() {
+    let dir = tempfile::tempdir().unwrap();
+    let (t, p) = translator(dir.path(), Plan::default(), phone());
+    assert!(t.handle(&json!({ "do": "start" })).unwrap_err().contains("Download"));
+    assert!(!p.mic.load(Ordering::SeqCst));
+    with_files(dir.path());
+    let (t, _) = translator(dir.path(), Plan::default(), Phone { refuse: true.into(), ..phone() });
+    assert!(t.handle(&json!({ "do": "start" })).unwrap_err().contains("microphone"));
+    assert!(!t.running());
+}
+
+#[test]
+fn deleting_the_files_leaves_the_choices_and_the_voice_is_off_at_first() {
+    let dir = tempfile::tempdir().unwrap();
+    with_files(dir.path());
+    let (t, _) = translator(dir.path(), Plan::default(), phone());
+    let s = state(&t);
+    assert_eq!((&s["choices"]["speak"], &s["choices"]["ownSpeaker"]), (&json!(false), &json!(false)));
+    ask(&t, json!({ "do": "set", "yours": "zh", "textSize": 9 }));
+    let s = ask(&t, json!({ "do": "delete" }));
+    assert_eq!(s["models"]["ready"], false);
+    assert_eq!((&s["choices"]["yours"], &s["choices"]["textSize"]), (&json!("zh"), &json!(3)));
+}
+
+#[test]
+fn only_a_save_writes_the_words_and_only_text() {
+    let dir = tempfile::tempdir().unwrap();
+    with_files(dir.path());
+    let (t, _) = translator(dir.path(), Plan::default(), phone());
+    let never = |_: &str, _: &[u8]| -> Result<(), String> { panic!("nothing to write") };
+    assert!(t.save("2026-12-23 14.05", never).is_err());
+    ask(&t, json!({ "do": "start" }));
+    hear_lines(&t, 1);
+    assert!(t.save("../../etc", never).is_err());
+    let mut written = Vec::new();
+    t.save("2026-12-23 14.05", |name, bytes| {
+        written.push((name.to_string(), String::from_utf8(bytes.to_vec()).unwrap()));
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(written.len(), 1);
+    assert_eq!(written[0].0, "Translations/2026-12-23 14.05.txt");
+    assert!(written[0].1.contains("你好"));
+}
+
+// what was said on `out`, run together
+fn on(p: &Phone, out: Out) -> String {
+    p.said.lock().unwrap().iter().filter(|u| u.out == out).map(|u| u.text.as_str()).collect()
+}
+
+// a talk with the voice on, until three lines are done
+fn spoken(phone: Phone, set: Value) -> (tempfile::TempDir, Arc<Translate>, Arc<Phone>) {
+    let dir = tempfile::tempdir().unwrap();
+    with_files(dir.path());
+    let (t, p) = translator(dir.path(), Plan::default(), phone);
+    ask(&t, json!({ "do": "set", "speak": true }));
+    ask(&t, set);
+    ask(&t, json!({ "do": "start" }));
+    hear_lines(&t, 3);
+    (dir, t, p)
+}
+
+#[test]
+fn their_words_go_to_the_earbuds_and_yours_to_the_speaker_each_once() {
+    let earbuds = phone();
+    earbuds.earbuds.store(true, Ordering::SeqCst);
+    let (_dir, t, p) = spoken(earbuds, json!({ "do": "set" }));
+    hear_until(&t, "both voices", || on(&p, Out::Speaker).contains("直走") && on(&p, Out::Earbuds).contains("About how long"));
+    let mine = on(&p, Out::Earbuds);
+    assert_eq!(mine.matches("Hello, is there").count(), 1, "{mine}");
+    assert!(!mine.contains('有'), "{mine}");
+    assert!(p.said.lock().unwrap().iter().all(|u| (u.out == Out::Earbuds) == (u.lang == Lang::En)));
+}
+
+#[test]
+fn without_earbuds_theirs_is_text_unless_the_speaker_is_allowed() {
+    let (_dir, t, p) = spoken(phone(), json!({ "do": "set" }));
+    hear_until(&t, "your voice", || on(&p, Out::Speaker).contains("直走"));
+    assert!(p.said.lock().unwrap().iter().all(|u| u.lang == Lang::Zh));
+    let (_dir, t, p) = spoken(phone(), json!({ "do": "set", "ownSpeaker": true }));
+    hear_until(&t, "both on the speaker", || on(&p, Out::Speaker).contains("Hello"));
+}
+
+#[test]
+fn listening_only_never_speaks_on_the_speaker() {
+    let (_dir, t, p) = spoken(phone(), json!({ "do": "set", "listenOnly": true, "ownSpeaker": true }));
+    t.stop();
+    assert_eq!(*p.said.lock().unwrap(), []);
+}
+
+#[test]
+fn a_language_with_no_voice_on_the_phone_is_named_and_not_spoken() {
+    let (_dir, t, p) = spoken(Phone { missing: Some(Lang::Zh), ..phone() }, json!({ "do": "set", "ownSpeaker": true }));
+    assert_eq!(state(&t)["voice"]["missing"], json!(["zh"]));
+    assert!(p.said.lock().unwrap().iter().all(|u| u.lang == Lang::En));
+}
+
+// the models' state once nothing is being fetched or added
+fn settled(t: &Arc<Translate>) -> Value {
+    let end = Instant::now() + Duration::from_secs(20);
+    loop {
+        let m = state(t)["models"].clone();
+        if m["downloading"] == false {
+            return m;
+        }
+        assert!(Instant::now() < end, "never over");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn not_downloaded_half_downloaded_and_offline_are_each_said() {
+    let dir = tempfile::tempdir().unwrap();
+    // a port on this machine with nothing behind it
+    let mut gone = manifest();
+    gone.address = "http://127.0.0.1:1/".into();
+    let load = Box::new(|_: &Path| Engine::stand_in(Plan::default()));
+    let t = Arc::new(Translate::new(dir.path().into(), gone, load, Box::new(Shared(Arc::new(phone())))));
+    let m = state(&t)["models"].clone();
+    assert_eq!((&m["here"], &m["ready"], &m["problem"]), (&json!(0), &json!(false), &json!(null)));
+    std::fs::create_dir_all(dir.path().join("models")).unwrap();
+    std::fs::write(dir.path().join("models/m.part"), b"ab").unwrap();
+    assert_eq!(state(&t)["models"]["here"], 2);
+    assert!(t.start().unwrap_err().contains("Download"));
+    ask(&t, json!({ "do": "download" }));
+    let m = settled(&t);
+    assert_eq!(m["problem"], "No connection. What is here is kept.");
+    assert_eq!(m["here"], 2);
+}
+
+#[test]
+fn files_picked_from_a_folder_are_checked_before_they_count() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut list = manifest();
+    list.address = String::new();
+    // sha256 of "abc"
+    list.files[0].sha256 = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad".into();
+    for (holds, ready, problem) in [(None, false, json!(null)), (Some(b"abd".to_vec()), false, json!("Not the right file: m.")), (Some(b"abc".to_vec()), true, json!(null))] {
+        let load = Box::new(|_: &Path| Engine::stand_in(Plan::default()));
+        let t = Arc::new(Translate::new(dir.path().into(), list.clone(), load, Box::new(Shared(Arc::new(Phone { folder: holds, ..phone() })))));
+        ask(&t, json!({ "do": "add" }));
+        let m = settled(&t);
+        assert_eq!((&m["ready"], &m["problem"]), (&json!(ready), &problem));
+    }
+}
+
+#[test]
+fn stop_answers_at_once_and_drops_what_was_not_yet_translated() {
+    let dir = tempfile::tempdir().unwrap();
+    with_files(dir.path());
+    let (t, p) = translator(dir.path(), Plan { slow: Duration::from_secs(1), ..Plan::default() }, phone());
+    t.start().unwrap();
+    for _ in 0..80 {
+        t.hear(&[0; 3840]);
+    }
+    hear_until(&t, "a line", || !lines(&t).is_empty());
+    let from = Instant::now();
+    t.stop();
+    assert!(from.elapsed() < Duration::from_millis(200), "{:?}", from.elapsed());
+    assert!(!p.mic.load(Ordering::SeqCst) && !t.running());
+    std::thread::sleep(Duration::from_millis(100));
+    let kept = lines(&t);
+    std::thread::sleep(Duration::from_millis(1500));
+    assert_eq!(lines(&t), kept, "nothing more comes");
+    t.start().unwrap();
+    hear_lines(&t, 1);
+}
+
+// the engine's own list and its own load: with no native libraries here it
+// refuses, as a phone it cannot run on would
+#[test]
+fn the_real_engine_refusing_to_load_is_said_in_plain_words() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("models")).unwrap();
+    let mut list = commonty_app_translate::models::shipped();
+    for f in &list.files {
+        std::fs::File::create(dir.path().join("models").join(&f.name)).unwrap().set_len(f.size).unwrap();
+    }
+    list.address = String::new();
+    let p = Arc::new(phone());
+    let t = Arc::new(Translate::new(dir.path().into(), list, Box::new(Engine::load), Box::new(Shared(p.clone()))));
+    assert_eq!(state(&t)["models"]["ready"], true);
+    let said = t.start().unwrap_err();
+    assert!(said == "This device can't run the translator." || said.starts_with("Not enough free memory"), "{said}");
+    assert!(!t.running() && !p.mic.load(Ordering::SeqCst));
+}
+
+#[test]
+fn a_running_talk_counts_as_use_and_nothing_else_of_it_does() {
+    let dir = tempfile::tempdir().unwrap();
+    with_files(dir.path());
+    let (t, p) = translator(dir.path(), Plan::default(), phone());
+    let used = || p.used.load(Ordering::SeqCst);
+    t.hear(&[0; 3840]);
+    state(&t);
+    assert_eq!(used(), 0, "no talk runs");
+    t.start().unwrap();
+    state(&t);
+    assert_eq!(used(), 0, "the screen asking is not use");
+    for _ in 0..50 {
+        t.hear(&[0; 3840]);
+    }
+    assert_eq!(used(), 1, "once, not at every piece of sound");
+    t.stop();
+    t.hear(&[0; 3840]);
+    assert_eq!(used(), 1);
+}
+
+// whoever is given a model file is told whose it is (Apache-2.0, 4)
+#[test]
+fn the_apps_licence_page_names_every_model_and_keeps_its_notice() {
+    let page = include_str!("../../web/licences/translator.txt");
+    for m in &commonty_translate::pack::pack().models {
+        for words in [&m.name, &m.source, &m.licence, &m.changed] {
+            assert!(page.contains(words.as_str()), "{words}");
+        }
+        for line in m.notice.lines() {
+            assert!(page.contains(line), "{line}");
+        }
+    }
+}

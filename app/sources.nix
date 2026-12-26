@@ -30,6 +30,8 @@
   ../core/photos/render/fonts
   # Passwords' two sign-in pages, compiled in (core/passwords api.rs)
   ../core/passwords/pages
+  # the translator's list of model files, compiled in (core/translate pack.rs)
+  ../core/translate/pack
   # named by the storage crate's manifest, so cargo wants the file
   ../core/storage/store/tests/scale_pins.rs
 ]

@@ -36,9 +36,11 @@ import * as musicScreens from "./screens/music/music.js";
 import * as pagesScreens from "./screens/pages/pages.js";
 import * as filesStore from "./screens/files/store.js";
 import * as passwordsScreens from "./screens/passwords/passwords.js";
+import * as translateScreens from "./screens/translate/translate.js";
 import * as moviesSettingsScreens from "./screens/movies/settings.js";
 import * as musicSettingsScreens from "./screens/music/settings.js";
 import * as pagesSettingsScreens from "./screens/pages/settings.js";
+import * as translateSettingsScreens from "./screens/translate/settings.js";
 import { spaceList, currentSpace, loadSpaces, onSpaces, pickSpace } from "./space.js";
 import { screenOn, onApps, settingsChanged, catalog, appOn } from "./apps.js";
 import { install as installMontyW9 } from "./screens/monty-w9.js";
@@ -126,11 +128,13 @@ const screens = {
   ...musicScreens.screens,
   ...pagesScreens.screens,
   ...passwordsScreens.screens,
+  ...translateScreens.screens,
   docs: docsScreens.docs,
   // an app's own settings page (screens/appsettings.js): no tab of Commonty's Settings
   ...moviesSettingsScreens.screens,
   ...musicSettingsScreens.screens,
   ...pagesSettingsScreens.screens,
+  ...translateSettingsScreens.screens,
 };
 
 let current = null;

@@ -41,11 +41,15 @@ pub const KEPT: &[&str] = &[
 /// plain state a screen keeps (what is shown, preferences), whose loss in a
 /// crash costs nothing but the change itself. Never keys, counters, grants
 /// or records of who may do what: those go into the catalog before they
-/// count (`Device::save_file`)
+/// count (`Device::save_file`). A saved talk of the translator's
+/// (`TRANSLATIONS`) is one too: a new file of the person's own, whole
 pub const DEFERRABLE: &[&str] = &["photos/settings", "movies/prefs", commonty_app_core::apps::FILE, commonty_app_core::apps::ORDER_FILE];
 
+/// Where the translator's saved talks go (app/translate)
+pub const TRANSLATIONS: &str = "Translations/";
+
 pub fn deferrable(name: &str) -> bool {
-    DEFERRABLE.contains(&name)
+    DEFERRABLE.contains(&name) || name.strip_prefix(TRANSLATIONS).is_some_and(|n| !n.is_empty() && !n.contains('/'))
 }
 
 /// The window's names for the services a changed file belongs to (app.js,

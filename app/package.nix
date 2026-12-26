@@ -112,6 +112,8 @@ let
       "-p"
       "commonty-app-games"
       "-p"
+      "commonty-app-translate"
+      "-p"
       "commonty-app-updater"
     ];
     doCheck = runTests;
