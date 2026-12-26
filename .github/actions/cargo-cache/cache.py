@@ -35,16 +35,19 @@ GB = 10**9
 # with room to spare, and tidy warns when a cache outgrows its line
 # (docs/design/ci.md, Caches from main)
 BUDGET = {
-    "cargo-Linux-X64-linux-test": 3.6 * GB,
+    "cargo-Linux-X64-linux-test": 2.4 * GB,
     "cargo-Linux-X64-android": 0.5 * GB,
     "cargo-Windows-X64-platforms": 1.4 * GB,
     "cargo-macOS-ARM64-platforms": 1.4 * GB,
     "cargo-macOS-X64-platforms": 1.4 * GB,
     "v0-rust-storage-feedback": 0.7 * GB,
+    "nix-crates": 0.6 * GB,
 }
 ROOM = 9 * GB
 # storage.yml's own cache (Swatinem/rust-cache), kept like the others
 STORAGE = "v0-rust-storage-feedback-"
+# kept.yml's
+NIX = ("nix-crates-", "nix-kept-")
 
 
 def git(*args):
@@ -194,6 +197,7 @@ def stale(caches):
             if f not in newest or c["created_at"] > newest[f]["created_at"]:
                 newest[f] = c
     storage = max((c for c in caches if c["key"].startswith(STORAGE)), key=lambda c: c["created_at"], default=None)
+    nix = {f: max((c for c in caches if c["key"].startswith(f)), key=lambda c: c["created_at"], default=None) for f in NIX}
     debs = max((c for c in caches if c["key"].startswith("apt-")), key=lambda c: c["created_at"], default=None)
     out = []
     for c in caches:
@@ -211,6 +215,9 @@ def stale(caches):
         elif k.startswith(STORAGE):
             if c is not storage:
                 out.append(c)
+        elif k.startswith(NIX):
+            if c not in nix.values():
+                out.append(c)
         elif k.startswith(("v0-rust-", "elan-")) or k.endswith(".narinfo") or ".nar" in k or k.startswith("determinatesystem-"):
             out.append(c)
     return out
@@ -220,6 +227,8 @@ def line_of(key):
     """The BUDGET line a cache belongs to (a Mac's names its image too)"""
     if key.startswith(STORAGE):
         return STORAGE[:-1]
+    if key.startswith("nix-crates-"):
+        return "nix-crates"
     return re.sub(r"^cargo-macOS\d*-", "cargo-macOS-", family(key)) if key.startswith("cargo-") else key
 
 

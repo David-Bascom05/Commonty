@@ -96,6 +96,9 @@ say "booted on $(nproc) host cores, $(sed -n 's/^model name\s*: //p' /proc/cpuin
 $adb install -r "$apk" >&2
 $adb shell pm path $pkg | grep -q base.apk
 say "installed"
+# a test run, for every start below: the app is given no pinned address
+$adb shell run-as $pkg mkdir -p files
+$adb shell run-as $pkg touch files/test-run
 
 # What the app's Rust prints (stdout and stderr go to the log under this tag)
 $adb logcat -c

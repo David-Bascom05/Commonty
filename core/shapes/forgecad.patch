@@ -1,0 +1,14 @@
+--- a/kernel/forge-step/src/read.rs
++++ b/kernel/forge-step/src/read.rs
+@@ -2473,7 +2473,10 @@
+             if name.ends_with("_REPRESENTATION") || name == "SHAPE_REPRESENTATION" {
+                 let a = f.args(r);
+                 if let (Some(Value::List(l, ln)), Some(Value::Ref(c))) = (a.get(1), a.get(2)) {
+-                    any_ctx.get_or_insert(*c);
++                    // a curve on a surface has a context too, and no units in it
++                    if any_ctx.is_none() && units_of(&f, *c).is_some() {
++                        any_ctx = Some(*c);
++                    }
+                     for v in f.run(*l, *ln) {
+                         if let Value::Ref(x) = v {
+                             ctx_of.entry(*x).or_insert(*c);

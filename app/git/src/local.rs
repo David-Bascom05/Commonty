@@ -9,15 +9,16 @@ use std::time::{Duration, Instant};
 
 /// The git site (fleet.json `gitUrl`)
 pub fn site() -> String {
-    let fleet: Value = serde_json::from_str(commonty_app_device::signin::FLEET).unwrap_or_default();
-    fleet["gitUrl"].as_str().unwrap_or("https://git.commonty.org").trim_end_matches('/').to_string()
+    let fleet: Value = commonty_app_device::signin::fleet();
+    // a test is given none: a name nothing answers at
+    fleet["gitUrl"].as_str().unwrap_or(if commonty_app_device::signin::refused() { "https://git.invalid" } else { "https://git.commonty.org" }).trim_end_matches('/').to_string()
 }
 
 /// The library for one member's repositories in `dir`, for the sitting the
 /// device is in: it holds nothing in memory past it
 pub fn local(device: &Device, dir: &Path, username: &str) -> Local {
     let sitting = device.this_sitting();
-    let mut l = Local::new(dir, username).with_site(&site()).within(move || sitting.as_ref()?.stands()).with_pieces(pieces(device));
+    let mut l = Local::new(dir, username).with_site(&site()).within(move || sitting.as_ref()?.stands()).with_pieces(pieces(device)).with_shapes(shapes(device));
     // the names counter's key: pull requests are read with it, by the CI
     // pass too (pulls.rs)
     l.names_key = device.cfg.names_key;
@@ -66,6 +67,12 @@ impl Pieces for InSitting {
 /// memory for this sitting
 pub fn pieces(device: &Device) -> std::sync::Arc<dyn Pieces> {
     std::sync::Arc::new(InSitting(device.clone(), device.this_sitting()))
+}
+
+/// What draws a STEP file's shapes for this sitting: ended by a lock
+pub fn shapes(device: &Device) -> impl Fn(&[u8]) -> Result<Vec<u8>, String> + Send + Sync + 'static {
+    let sitting = device.this_sitting();
+    move |file| commonty_shapes::shapes(file, || sitting.as_ref().is_some_and(|s| s.now()))
 }
 
 #[cfg(test)]

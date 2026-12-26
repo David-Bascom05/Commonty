@@ -45,7 +45,8 @@ pub enum Action {
         path: String,
     },
     /// a file's bytes, for a viewer: base64, its Git LFS object where it is
-    /// one, from `from` on and no more than PIECE at once
+    /// one, from `from` on and no more than PIECE at once; `shapes`: not the
+    /// file, but what its solids look like (`with_shapes`)
     Bytes {
         repo: String,
         #[serde(rename = "ref", default)]
@@ -53,6 +54,8 @@ pub enum Action {
         path: String,
         #[serde(default)]
         from: u64,
+        #[serde(default)]
+        shapes: bool,
     },
     Commits {
         repo: String,
@@ -377,6 +380,8 @@ impl Handed {
     }
 }
 
+type Shapes = dyn Fn(&[u8]) -> Result<Vec<u8>, String> + Send + Sync;
+
 /// Where it is held between them, one at a time: whoever runs `Local` says
 /// for how long, and lets go of it at a lock
 pub trait Pieces: Send + Sync {
@@ -587,6 +592,7 @@ pub struct Local {
     // own process has none, and holds what it holds until it ends
     still: std::sync::Arc<dyn Fn() -> Option<u64> + Send + Sync>,
     pieces: Option<std::sync::Arc<dyn Pieces>>,
+    shapes: Option<std::sync::Arc<Shapes>>,
 }
 
 // A file name in the computer's Downloads folder, not one already there:
@@ -655,7 +661,14 @@ impl Local {
             names: None,
             still: std::sync::Arc::new(|| Some(0)),
             pieces: None,
+            shapes: None,
         }
+    }
+
+    /// what draws a STEP file's shapes, or says in words why it can't
+    pub fn with_shapes(mut self, draw: impl Fn(&[u8]) -> Result<Vec<u8>, String> + Send + Sync + 'static) -> Local {
+        self.shapes = Some(std::sync::Arc::new(draw));
+        self
     }
 
     /// where a file in pieces is held; without it each piece reads the file anew
@@ -847,6 +860,8 @@ impl Local {
         let found = self.quick_card(repo);
         let carded = began.elapsed().as_millis();
         let (card, conflicts) = found?;
+        // a file with no shapes to it: it has none the usual way either
+        let refused = std::cell::RefCell::new(None);
         let read = || -> Result<Value, String> {
             let open = || Repo::open(&self.bare(repo)).map_err(view);
             let d = &card.default_branch;
@@ -856,10 +871,10 @@ impl Local {
                 Action::Tags { .. } => self.refs_of(repo, "refs/tags/", &conflicts),
                 Action::Tree { reference, path, .. } => to_json(open()?.tree(reference.as_deref(), d, path.as_deref().unwrap_or("")).map_err(view)?),
                 Action::Blob { reference, path, .. } => to_json(open()?.blob(reference.as_deref(), d, path).map_err(view)?),
-                Action::Bytes { repo, reference, path, from } => self.piece(self.piece_of(repo, reference, path), *from, || {
+                Action::Bytes { repo, reference, path, from, shapes } => self.piece(self.piece_of(repo, reference, path, *shapes), *from, || {
                     let b = open()?.raw(reference.as_deref(), d, path).map_err(view)?;
                     // a Git LFS object is in storage: read the usual way
-                    if commonty_git_core::lfs::pointer(&b).is_some() { Err("kept in storage".into()) } else { Ok(b) }
+                    if commonty_git_core::lfs::pointer(&b).is_some() { Err("kept in storage".into()) } else { self.seen(*shapes, b).inspect_err(|e| *refused.borrow_mut() = Some(e.clone())) }
                 }),
                 Action::Commits { reference, path, limit, after, .. } => {
                     to_json(open()?.commits(reference.as_deref(), d, path.as_deref().unwrap_or(""), *limit, after.as_deref()).map_err(view)?)
@@ -871,7 +886,7 @@ impl Local {
                 _ => Err("not a read".into()),
             }
         };
-        let out = read().ok().map(Ok);
+        let out = read().ok().map(Ok).or_else(|| refused.take().map(Err));
         if out.is_some() {
             crate::mirrors::used(&self.kept(repo));
         }
@@ -1195,7 +1210,9 @@ impl Local {
             Action::Blob { repo, reference, path } => self.read_copy(c, &repo, &|card, _| {
                 to_json(open(&repo)?.blob(reference.as_deref(), &card.default_branch, &path).map_err(view)?)
             }),
-            Action::Bytes { repo, reference, path, from } => self.piece(self.piece_of(&repo, &reference, &path), from, || self.whole(c, &repo, reference.as_deref(), &path)),
+            Action::Bytes { repo, reference, path, from, shapes } => {
+                self.piece(self.piece_of(&repo, &reference, &path, shapes), from, || self.whole(c, &repo, reference.as_deref(), &path).and_then(|b| self.seen(shapes, b)))
+            }
             Action::Commits { repo, reference, path, limit, after } => self.read_copy(c, &repo, &|card, _| {
                 to_json(
                     open(&repo)?
@@ -1796,8 +1813,17 @@ impl Local {
         Ok(())
     }
 
-    fn piece_of(&self, repo: &str, reference: &Option<String>, path: &str) -> String {
-        format!("{}\0{}\0{path}", self.bare(repo).display(), reference.as_deref().unwrap_or_default())
+    fn piece_of(&self, repo: &str, reference: &Option<String>, path: &str, shapes: bool) -> String {
+        format!("{shapes}\0{}\0{}\0{path}", self.bare(repo).display(), reference.as_deref().unwrap_or_default())
+    }
+
+    // the file itself, or its shapes
+    fn seen(&self, shapes: bool, file: Vec<u8>) -> Result<Vec<u8>, String> {
+        match (shapes, &self.shapes) {
+            (false, _) => Ok(file),
+            (true, Some(draw)) => draw(&file),
+            (true, None) => Err("nothing here draws shapes".into()),
+        }
     }
 
     // a file's bytes for a viewer, its Git LFS object where it is one

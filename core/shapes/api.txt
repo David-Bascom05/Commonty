@@ -1,0 +1,7 @@
+# commonty-shapes: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: pub const LONGEST: Duration
+crate: pub const MOST: usize
+crate: pub const NOWHERE: &str
+crate: pub fn by(program: &Path, longest: Duration, file: &[u8], still: impl Fn() -> bool) -> Result<Vec<u8>, String>
+crate: pub fn program() -> Option<PathBuf>
+crate: pub fn shapes(file: &[u8], still: impl Fn() -> bool) -> Result<Vec<u8>, String>
