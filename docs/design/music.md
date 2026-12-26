@@ -1344,8 +1344,9 @@ pull request), **in main**.
      computer. No copy is made on the phone's storage.
    - Stands on: one picker of the phone's files (`app/device`, `Phone.kt`),
      the same for Photos and Music.
-   - State: not begun. Until then "Add songs" and "Add a folder" fail on a
-     phone.
+   - State: Music's "Add songs" and "Add a folder" use it. It is compiled, and
+     not yet tried on a phone. Photos still takes the older one, which reads
+     every file whole into memory.
 6. **Download.**
    - Does: a song, an album or a playlist kept on the device, to play without
      a network; what is kept and its size in Music's settings.
