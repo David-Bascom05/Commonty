@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Which jobs a run needs (docs/design/ci.md). Every gated workflow's first job
 # asks:   changes.py <app|os|storage|proofs|vm>
-# and gets lines for $GITHUB_OUTPUT.
+# and gets lines for $GITHUB_OUTPUT. (`steps`: os.yml's checks, about its own.)
 # - The queue's run (BASE says what it is built on) asks for what differs.
 # - A dispatch without a base, the complete run a release needs, asks for all.
 # - A run for main (a push, the daily run, the queue's dispatch after a merge)
@@ -58,9 +58,6 @@ EXTRACTED = ["core/storage/core", "core/accounts/core", "core/mail/core", "core/
 JOBS = {
     "app": {"android": RUST + closure(["commonty-app"]) + SETUP + [".github/workflows/app.yml"]},
     "os": {
-        "builds": RUST + ["Cargo.nix", "flake.nix", "flake.lock", "core/rust.nix", "tests/default.nix", "tests/storage",
-                          "core/storage", "core/control", "core/accounts", "core/buckets", ".github/workflows/os.yml"]
-        + closure(["commonty-storage-net", "commonty-control-worker", "commonty-accounts-worker", "commonty-buckets-files"]),
         "ci-windows": RUST + closure(CI_WINDOWS) + [".github/workflows/os.yml"],
         "engine": closure(["commonty-ci-executor"]) + ["core/ci", ".github/workflows", ".github/actions", "tests/ci/plan-repository.sh"],
         # the speech listener and the ONNX Runtime it is built on (os.yml keeps that)
@@ -74,6 +71,10 @@ JOBS = {
         "code": ["proofs/code", "proofs/model", ".github/workflows/proofs.yml"],
     },
 }
+# steps of os.yml's checks that a change to other files cannot end differently:
+# the tests that evaluate every check for its kind, and the disk keys' power cuts
+STEPS = {"flake": ["*.nix", "flake.lock", "*.json", "*.toml", "Cargo.lock", "*SOURCE_HASHES", ".github"],
+         "disks": ["os/base/disks", "tests/disks", ".github"]}
 # a storage change starts storage.yml; one to Git alone does not, though its
 # test over that storage is there
 ASKED_BY = {("storage", "tests"): RUST + closure(STORAGE) + [".github/test-run.py", ".github/workflows/storage.yml"]}
@@ -304,6 +305,11 @@ def whole(workflow, base, head):
             for job, reads in JOBS[workflow].items()}
 
 
+def steps(base, head):
+    files = asked(base, head)
+    return {step: files is None or needs(files, reads) for step, reads in STEPS.items()}
+
+
 def areas(files):
     """The folders of VM tests a change starts; None: all of them"""
     files = [f for f in files if not needs([f], NOTES)]
@@ -379,7 +385,11 @@ def plan(workflow, base, head, event="workflow_dispatch", ref="refs/heads/queue/
 
 def main():
     env = os.environ
-    out = plan(sys.argv[1], env.get("BASE", ""), env["GITHUB_SHA"], env["GITHUB_EVENT_NAME"], env["GITHUB_REF"])
+    base, head = env.get("BASE", ""), env["GITHUB_SHA"]
+    if sys.argv[1] == "steps":
+        out = {k: str(v).lower() for k, v in steps(base, head).items()}
+    else:
+        out = plan(sys.argv[1], base, head, env["GITHUB_EVENT_NAME"], env["GITHUB_REF"])
     lines = "".join(f"{k}={v}\n" for k, v in out.items())
     print(lines, end="")
     with open(env["GITHUB_OUTPUT"], "a") as f:
