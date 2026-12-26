@@ -230,10 +230,13 @@ fn first_copy(device: &Device, me: &str, repo: &str, action: &Action) -> Option<
             let _going = going;
             let d = sitting.device();
             let local = crate::git::local(d, &d.dir.join("git"), &me);
-            if let Err(e) = d.git_beside(|c| local.run(c, Action::Repo { repo: repo.clone() })) {
-                eprintln!("git: {repo} not fetched: {e}");
-            }
+            let got = d.git_beside(|c| local.run(c, Action::Repo { repo: repo.clone() }));
             sitting.memory(|Fetching(f)| f.remove(&repo));
+            match got {
+                // the page again, now with what only the whole copy tells
+                Ok(_) => d.tell_page("git"),
+                Err(e) => eprintln!("git: {repo} not fetched: {e}"),
+            }
         });
     } else {
         drop(going);

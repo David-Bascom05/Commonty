@@ -589,8 +589,16 @@ struct Kept {
     conflicts: BTreeMap<String, String>,
 }
 
-/// The repository of a read its front page makes, which its first copy
-/// answers before it is whole
+// the images a repository defines, from the copy in `bare`
+fn images_in(bare: &Path, reference: Option<&str>, default_branch: &str) -> Result<Value, String> {
+    let commit = crate::images::commit_of(bare, reference.unwrap_or(default_branch))?;
+    let mut found = crate::images::repo_images(bare, &commit, commonty_ci_workflow::DEFAULT_FOLDER)?;
+    found["entries"] = Value::Null;
+    Ok(found)
+}
+
+/// The repository of a read that its first copy answers before it is whole:
+/// what its front page and the tabs beside it draw
 pub fn front(a: &Action) -> Option<&str> {
     match a {
         Action::Repo { repo }
@@ -600,7 +608,11 @@ pub fn front(a: &Action) -> Option<&str> {
         | Action::Blob { repo, .. }
         | Action::Commits { repo, .. }
         | Action::Readme { repo, .. }
-        | Action::Last { repo, .. } => Some(repo),
+        | Action::Last { repo, .. }
+        | Action::Paths { repo, .. }
+        | Action::Commit { repo, .. }
+        | Action::About { repo, .. }
+        | Action::Images { repo, .. } => Some(repo),
         _ => None,
     }
 }
@@ -1070,6 +1082,7 @@ impl Local {
             Action::Last { reference, path, .. } => to_json(open()?.last(reference.as_deref(), d, path.as_deref().unwrap_or("")).map_err(view)?),
             Action::Paths { reference, .. } => to_json(open()?.paths(reference.as_deref(), d).map_err(view)?),
             Action::About { reference, .. } => crate::about::about(dir, &self.kept(repo), reference.as_deref(), d),
+            Action::Images { reference, .. } => images_in(dir, reference.as_deref(), d),
             _ => Err("not a read".into()),
         }
     }
@@ -1398,7 +1411,10 @@ impl Local {
                 let kept = commonty_storage::kept::read(&dir.join("card.json")).ok().flatten().and_then(|b| serde_json::from_slice::<Kept>(&b).ok());
                 // with commits missing, who changed a file last is not known
                 let kept = kept.filter(|k| k.card.commits > 0 || !matches!(a, Action::Last { .. }));
-                if let Some(v) = kept.and_then(|k| self.read_from(a, repo, &dir, &k.card, &k.conflicts, &Default::default()).ok()) {
+                let said = kept.and_then(|k| self.read_from(a, repo, &dir, &k.card, &k.conflicts, &Default::default()).ok());
+                // an image that cannot be read may have files still to come
+                let said = said.filter(|v| !matches!(a, Action::Images { .. }) || v["images"].as_array().is_some_and(|l| l.iter().all(|i| i.get("error").is_none())));
+                if let Some(v) = said {
                     return Some(Ok(v));
                 }
             }
@@ -1934,13 +1950,7 @@ impl Local {
                 Ok(serde_json::json!({ "path": dest }))
             }
             Action::Packages { repo } => to_json(crate::packages::list(c, &repo)?),
-            Action::Images { repo, reference } => self.read_copy(c, &repo, &|card, _| {
-                let bare = self.bare(&repo);
-                let commit = crate::images::commit_of(&bare, reference.as_deref().unwrap_or(&card.default_branch))?;
-                let mut found = crate::images::repo_images(&bare, &commit, commonty_ci_workflow::DEFAULT_FOLDER)?;
-                found["entries"] = Value::Null;
-                Ok(found)
-            })
+            Action::Images { repo, reference } => self.read_copy(c, &repo, &|card, _| images_in(&self.bare(&repo), reference.as_deref(), &card.default_branch))
             .map(|mut found| {
                 // the library entries made from this repository's files, and
                 // whether the branch shown has moved past their pin

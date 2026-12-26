@@ -313,3 +313,73 @@ fn a_repository_from_another_device_stays_in_the_list() {
     assert_eq!(names(&mut c, "refresh"), both);
     assert_eq!(local.uncopied(), ["first-shed"]);
 }
+
+struct Gated(Arc<Slow>, Arc<crate::gitworld::Gate>);
+
+impl PieceStore for Gated {
+    fn put(&self, name: &str, bytes: &[u8]) -> std::io::Result<()> { self.0.put(name, bytes) }
+    fn get(&self, name: &str) -> std::io::Result<Vec<u8>> { self.0.get(name).inspect(|b| self.1.pass(b.len())) }
+    fn get_range(&self, name: &str, offset: u64, len: u64) -> std::io::Result<Vec<u8>> { self.0.get_range(name, offset, len).inspect(|b| self.1.pass(b.len())) }
+    fn exists(&self, name: &str) -> std::io::Result<bool> { self.0.exists(name) }
+    fn delete(&self, name: &str) -> std::io::Result<()> { self.0.delete(name) }
+    fn list(&self, prefix: &str) -> std::io::Result<Vec<String>> { self.0.list(prefix) }
+    fn list_page(&self, prefix: &str, after: &str, limit: usize) -> std::io::Result<Vec<String>> { self.0.list_page(prefix, after, limit) }
+    fn free(&self) -> std::io::Result<u64> { self.0.free() }
+    fn space(&self) -> std::io::Result<(u64, u64)> { self.0.space() }
+    fn disks(&self) -> std::io::Result<Vec<(u64, u64, u64, bool)>> { self.0.disks() }
+    fn takes_checkpoints(&self) -> std::io::Result<bool> { Ok(true) }
+    commonty_storage::no_retention!();
+}
+
+/// The app itself, its box holding back the large part of a repository:
+/// every tab beside Code is there all the same
+#[test]
+fn no_tab_waits_for_a_large_repository_to_come_in() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("one");
+    std::fs::create_dir_all(&dir).unwrap();
+    write_bound(&dir, &Bound { username: "maria".into(), account: hex::encode([7; 32]), joining: false, guest: false }).unwrap();
+    let (d, slow) = with_slow_box(&dir);
+    pushed(&d, tmp.path(), 1, 12, 2 << 20);
+    let gate = Arc::new(crate::gitworld::Gate::new());
+    // what this device pushed is on the box alone, as on a new one
+    let cache = d.read_copy().unwrap().dir().join("cache");
+    for f in std::fs::read_dir(&cache).unwrap() {
+        std::fs::remove_file(f.unwrap().path()).unwrap();
+    }
+    let held = Arc::new(Gated(slow, gate.clone()));
+    d.with_client_mut(|c| { c.attach(PLACE, "r", "h", "box", held); Ok(()) }).unwrap();
+    gate.shut(commonty_git::early::MOST);
+    let local = crate::git::local(&d, &dir.join("git"), "maria");
+    let tip = d.git_in(None, act(&page()[2])).unwrap()["commits"][0]["id"].clone();
+    let of = |v: Value| { let mut v = v; v["repo"] = json!("first-garden"); v };
+    let asked = [json!({ "do": "issues", "kind": "issue", "state": "open" }), json!({ "do": "issues", "kind": "pull", "state": "closed" }), json!({ "do": "branches" }), json!({ "do": "tags" }),
+        json!({ "do": "releases" }), json!({ "do": "packages" }), json!({ "do": "runs" }), json!({ "do": "caches" }), json!({ "do": "actions" }), json!({ "do": "watch" }), json!({ "do": "rulesets" }),
+        json!({ "do": "about" }), json!({ "do": "images" }), json!({ "do": "activity" })];
+    let (tell, told) = std::sync::mpsc::channel();
+    std::thread::scope(|s| {
+        for a in &asked {
+            let (d, tell, a) = (&d, tell.clone(), of(a.clone()));
+            s.spawn(move || { let v = d.git_in(None, act(&a)); let _ = tell.send((a["do"].as_str().unwrap().to_string(), v)); });
+        }
+        let mut left: Vec<String> = asked.iter().map(|a| a["do"].as_str().unwrap().to_string()).collect();
+        let mut wrong = Vec::new();
+        while !left.is_empty() {
+            let Ok((what, v)) = told.recv_timeout(Duration::from_secs(10)) else { break };
+            left.remove(left.iter().position(|l| *l == what).unwrap());
+            if let Err(e) = &v { wrong.push(format!("{what}: {e}")); }
+            if what == "about" { assert_eq!(v.unwrap()["counting"], true); }
+        }
+        let cold = local.cold("first-garden");
+        gate.open();
+        assert!(cold, "the copy was whole: nothing is shown by this");
+        assert!(left.is_empty() && wrong.is_empty(), "waited for the copy: {left:?}, refused: {wrong:?}");
+    });
+    // whole, and counted, once it is let through
+    let began = Instant::now();
+    while d.git_in(None, act(&of(json!({ "do": "about" })))).unwrap()["counting"] == true {
+        assert!(began.elapsed() < Duration::from_secs(30), "never counted");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(d.git_in(None, act(&of(json!({ "do": "commit", "id": tip })))).unwrap()["commit"]["summary"], "Push 0");
+}
