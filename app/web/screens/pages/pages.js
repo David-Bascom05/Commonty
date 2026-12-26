@@ -1767,7 +1767,7 @@ function rowEl(b, mirror, index) {
 
 // what Pages gives the editor (shared/editor): the lines of its own, and where things go
 const hostOf = (v, aside) => ({
-  label: "Page", columns: true, does: true, send: v.send, shaped: (edit, to) => shaped(v, edit, to), cut: step.cut, fail, used, shut, row: rowEl, link: (sp, words) => linkEl(sp, words, v), later: takeLater,
+  label: "Page", columns: true, does: true, leaves: aside, send: v.send, shaped: (edit, to) => shaped(v, edit, to), cut: step.cut, fail, used, shut, row: rowEl, link: (sp, words) => linkEl(sp, words, v), later: takeLater,
   open: (url) => ask({ do: "open_link", url }).catch(fail),
   shortcuts: () => shortcuts,
   recent: () => recent,
