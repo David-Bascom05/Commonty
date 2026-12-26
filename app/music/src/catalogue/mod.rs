@@ -249,7 +249,7 @@ pub(crate) mod tests {
         assert_eq!((refs.len(), start), (2, 1));
         let (look, source) = kept.get(&refs[1].id).unwrap();
         assert_eq!((look.title.as_str(), look.show.as_str(), commonty_music_core::source::RangeSource::size(&*source)), ("T2", "One", 9));
-        assert!(crate::music_podcast::item(&refs[0], &kept).is_some());
+        assert!(crate::music_podcast::item(&refs[0], &kept, &(Arc::new(|| true) as crate::music_remote::Up)).is_some());
         assert_eq!(crate::music_podcast::look(&look)["record"], serde_json::json!({ "source": "archive", "id": "a1", "song": "2", "title": "One", "by": "Anna" }));
         assert!(ready(&page, &songs, Some("3"), &kept).is_err() && ready(&page, &[], None, &kept).is_err());
         assert!(ready(&page, &[(song("1"), Stream::Live { url: "https://a.test/s".into() })], None, &kept).is_err());
@@ -305,7 +305,7 @@ pub(crate) mod tests {
             use commonty_music_play::{Error, Item, Library as Items, LockedQueue};
             struct From(std::sync::Arc<crate::music_podcast::tests::Kept>);
             impl Items for From {
-                fn item(&self, r: &commonty_music_core::entry::TrackRef) -> Result<Item, Error> { crate::music_podcast::item(r, &*self.0).ok_or_else(|| Error::Broken("not ready".into())) }
+                fn item(&self, r: &commonty_music_core::entry::TrackRef) -> Result<Item, Error> { crate::music_podcast::item(r, &*self.0, &(Arc::new(|| true) as crate::music_remote::Up)).ok_or_else(|| Error::Broken("not ready".into())) }
             }
             let t = std::time::Instant::now();
             let (refs, at) = ready(page, songs, song, &*self.kept).unwrap();
