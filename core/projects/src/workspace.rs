@@ -532,6 +532,7 @@ impl Workspace {
             "label" => self.label(a, now),
             "move" => self.move_issue(a, now),
             "comment" => self.comment(a, now),
+            "react" => self.react(a, now),
             "editComment" | "deleteComment" => self.edit_comment(a, now, what == "deleteComment"),
             "relate" if s(a, "kind") == "follows" => self.relate_follows(a, now),
             "relate" => self.relate(a, now),
@@ -763,7 +764,8 @@ impl Workspace {
                         "status": o.as_ref().map(|o| o.status.clone()) })
             })
             .collect();
-        let comments: Vec<Value> = team.comments(id).into_iter().map(|c| json!({ "id": c.id, "text": if c.deleted { String::new() } else { c.text.clone() }, "by": c.by, "name": self.name_of(&c.by), "at": c.at, "edited": c.edited, "deleted": c.deleted, "mine": c.by == self.me })).collect();
+        let comments: Vec<Value> = team.comments(id).into_iter().map(|c| json!({ "id": c.id, "text": if c.deleted { String::new() } else { c.text.clone() }, "by": c.by, "name": self.name_of(&c.by), "at": c.at, "edited": c.edited, "deleted": c.deleted, "mine": c.by == self.me, "to": c.to,
+            "reactions": if c.deleted { vec![] } else { c.reactions.iter().map(|(e, who)| json!({ "emoji": e, "names": who.iter().map(|w| self.name_of(w)).collect::<Vec<_>>(), "mine": who.contains(&self.me) })).collect() } })).collect();
         let prefix = team.settings().prefix;
         let activity: Vec<Value> = team
             .activity(id)
@@ -949,14 +951,50 @@ impl Workspace {
         if text.is_empty() {
             return Err("Write something first".into());
         }
+        let to = match a.get("to").and_then(|t| t.as_str()) {
+            None => None,
+            // an answer to an answer belongs to the same thread
+            Some(to) => {
+                let c = self.teams[t].team.comments(&issue).into_iter().find(|c| c.id == to).ok_or("That comment is not here")?;
+                Some(c.to.unwrap_or(c.id))
+            }
+        };
         let nonce = self.new_id();
         let id = rules::comment_id(&self.me, &nonce);
         // mentioned people who cannot read the team: the writer is asked
         // whether to add them, and nothing is sent for them
         let people: Vec<String> = self.people().into_iter().map(|p| p.account.to_ascii_lowercase()).collect();
         let cannot: Vec<String> = crate::words::mentions(&text).into_iter().filter(|m| !people.contains(m)).collect();
-        self.write(t, now, vec![(Key::new(Entity::Comment, &id, "created"), json!({ "issue": issue, "text": text, "nonce": nonce }))]);
+        let mut made = json!({ "issue": issue, "text": text, "nonce": nonce });
+        if let Some(to) = to {
+            made["to"] = json!(to);
+        }
+        self.write(t, now, vec![(Key::new(Entity::Comment, &id, "created"), made)]);
         Ok(json!({ "id": id, "cannotRead": cannot }))
+    }
+
+    // the person's own emoji on a comment, one given or taken back
+    fn react(&mut self, a: &Value, now: i64) -> Result<Value, String> {
+        let t = self.find(&s(a, "issue"))?;
+        let (id, emoji) = (s(a, "id"), s(a, "emoji"));
+        if !self.teams[t].team.comments(&s(a, "issue")).iter().any(|c| c.id == id && !c.deleted) {
+            return Err("That comment is not here".into());
+        }
+        if !rules::emoji(&emoji) {
+            return Err("That is not an emoji".into());
+        }
+        let key = Key::new(Entity::Comment, &id, &format!("{}{}", rules::REACT, self.me));
+        let mut all = self.teams[t].team.reg(&key).map(|r| rules::emojis(&r.value)).unwrap_or_default();
+        let had = all.len();
+        all.retain(|e| *e != emoji);
+        if a.get("on").and_then(|o| o.as_bool()) != Some(false) {
+            if had >= rules::MOST_REACTIONS {
+                return Err(format!("{} reactions to one comment are the most", rules::MOST_REACTIONS));
+            }
+            all.push(emoji);
+        }
+        self.write(t, now, vec![(key, json!(all))]);
+        Ok(json!({}))
     }
 
     fn edit_comment(&mut self, a: &Value, now: i64, delete: bool) -> Result<Value, String> {

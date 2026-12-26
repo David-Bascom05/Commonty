@@ -383,6 +383,10 @@ pub struct Comment {
     pub at: i64,
     pub edited: bool,
     pub deleted: bool,
+    /// the comment it answers: always the one that began the thread
+    pub to: Option<String>,
+    /// each emoji and who gave it, by their accounts
+    pub reactions: Vec<(String, Vec<String>)>,
 }
 
 /// A view shared with the team: a filter, a grouping, an order and a layout
