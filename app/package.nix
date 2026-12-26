@@ -52,45 +52,19 @@ let
   # what draws a STEP file, a program of its own (../core/shapes)
   shapes = pkgs.callPackage ../core/shapes/package.nix { };
 
-  # the workspace, the window's build script, configuration and icons, its
-  # pages and isolation frame, fleet.json and the export renderer's font
-  src = rust.cargoSource [
-    ./tauri/build.rs
-    # the build scripts of the device's and the services' crates (desktop and
-    # mobile, the app's version)
-    ./device/build.rs
-    ./org/build.rs
-    ./photos/build.rs
-    ./movies/build.rs
-    ./mail/build.rs
-    ./git/build.rs
-    ./computers/build.rs
-    ./games/build.rs
-    ./passwords/build.rs
-    ./updater/build.rs
-    ./tauri/tauri.conf.json
-    ./tauri/capabilities
-    ./tauri/icons
-    # the world the Map draws with no planet on the fleet (photos/map/VENDOR)
-    ./photos/map
-    # used folders as releases left them, which a photos test opens
-    ./photos/tests/data
-    # data folders of the last releases, which the app's upgrade test opens
-    ./device/tests/data
-    ./web
-    # the guides the window shows (tauri/build.rs copies them in)
-    ../docs/guide
-    ./isolation
-    ../fleet/fleet.json
-    # the export renderer's font, compiled in (photos-render text.rs)
-    ../core/photos/render/fonts
-    # Passwords' two sign-in pages, compiled in (core/passwords api.rs)
-    ../core/passwords/pages
-    # the Ente fixtures the Photos import's end-to-end test reads
-    ../core/photos/import/tests
-    # named by the storage crate's manifest, so cargo wants the file
-    ../core/storage/store/tests/scale_pins.rs
-  ];
+  # the workspace, what every app build takes (sources.nix), and the desktop
+  # tests' own data
+  src = rust.cargoSource (
+    import ./sources.nix
+    ++ [
+      # used folders as releases left them, which a photos test opens
+      ./photos/tests/data
+      # data folders of the last releases, which the app's upgrade test opens
+      ./device/tests/data
+      # the Ente fixtures the Photos import's end-to-end test reads
+      ../core/photos/import/tests
+    ]
+  );
   app = rustPlatform.buildRustPackage {
     pname = "commonty-app";
     version = "0.6.0";
