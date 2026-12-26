@@ -662,7 +662,7 @@ in
       front = box.commonty.storage.copies;
       unit = box.systemd.services.commonty-sites.serviceConfig;
       # the fleet's one word on sites, and a box whose facts only name them
-      owners = storageOf (service // { sites = { domain = "commonty.invalid"; zone = "z"; ownerOnly = true; }; }) (place // { sites = { }; }) none;
+      owners = storageOf (service // { sites = { domain = "commonty.invalid"; zone = "z"; ownerOnly = true; boxes = [ service.usersOwner ]; }; }) (place // { sites = { }; }) none;
       ownersSettings = builtins.fromJSON owners.environment.etc."commonty-sites/box.json".source.text;
       # with the control agent, which keeps the keys of the sites' tunnel
       control = {
@@ -672,6 +672,8 @@ in
       };
       door = storageOf (service // control) (place // { cpus = 4; sites.domain = "sites.example.invalid"; }) none;
       noDoor = storageOf (service // control) (place // { cpus = 4; }) none;
+      tunnel = door.systemd.services."commonty-sites-tunnel@".serviceConfig;
+      tunnelRules = door.networking.nftables.tables.commonty-sites-tunnel.content;
     in
     assert !without.commonty.sites.enable && !(without.commonty.storage.copies ? member_sites);
     assert settings.listen == "127.0.0.1:7497" && settings.listen == front.member_sites.local;
@@ -713,7 +715,24 @@ in
     assert door.systemd.services ? "commonty-sites-tunnel@";
     assert noDoor.commonty.control.enable && !(builtins.elem "sites:door" noDoor.commonty.control.capabilities);
     assert !(noDoor.systemd.services ? "commonty-sites-tunnel@");
-    pkgs.writeText "sites-config" box.networking.nftables.tables.commonty-sites.content;
+    # the tunnel's program too: where it hands visitors on to is Cloudflare's
+    # word, so its account reaches the way in for sites and Cloudflare alone
+    assert tunnel.User == "commonty-sites-tunnel" && !(tunnel ? DynamicUser);
+    assert !(builtins.elem "AF_UNIX" tunnel.RestrictAddressFamilies);
+    assert pkgs.lib.hasInfix "skuid != ${toString door.users.users.commonty-sites-tunnel.uid} accept" tunnelRules;
+    assert pkgs.lib.hasInfix "daddr 127.0.0.1 tcp dport { 7498 } accept" tunnelRules;
+    assert !(noDoor.networking.nftables.tables ? commonty-sites-tunnel);
+    # and that of a joined box's own name, which every box with the agent has
+    assert noDoor.systemd.services.commonty-control-tunnel.serviceConfig.User == "commonty-control-tunnel";
+    assert pkgs.lib.hasInfix "daddr 127.0.0.1 tcp dport { 7490, 7495 } accept" noDoor.networking.nftables.tables.commonty-control-tunnel.content;
+    assert noDoor.users.users.commonty-control-tunnel.uid != door.users.users.commonty-sites-tunnel.uid;
+    # no visitor is sent to a box the fleet's file does not list
+    assert owners.commonty.storage.copies.member_sites.boxes == [ service.usersOwner ];
+    pkgs.runCommand "sites-config" { } ''
+      mkdir $out
+      cp ${pkgs.writeText "sites" box.networking.nftables.tables.commonty-sites.content} $out/sites
+      cp ${pkgs.writeText "tunnel" tunnelRules} $out/tunnel
+    '';
 
   # what a CI job's connections may reach, for tests/lib/egress.sh to try
   ci-egress-rules =
