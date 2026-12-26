@@ -43,7 +43,7 @@ export function make({ of, root, body, size, tools, offer, ask, plainly }) {
   const keys = el("span", { className: "pv-keys", hidden: true }, el("span", { className: "pv-key", text: "Added" }), el("span", { className: "pv-key gone", text: "Removed" }));
   // the pictures there are of each, `whole` and `near`: { picture, view }
   const seen = {}, off = new Set(), waits = new Map();
-  let about = null, at = null, way = "", asked = 0, fitted = true, over = false, no = 0, told = null, narrow = false;
+  let about = null, at = null, way = "", asked = 0, fitted = true, over = false, no = 0, told = null;
 
   const place = () => [stage.clientWidth, stage.clientHeight], dpr = () => Math.min(2, window.devicePixelRatio || 1);
   const shown = () => (way === "beside" ? ["old", "now"] : way === "over" ? ["over"] : [about.now ? "now" : "old"]);
@@ -167,7 +167,10 @@ export function make({ of, root, body, size, tools, offer, ask, plainly }) {
     return list.childElementCount > 0;
   }
   const measure = (f) => (f.page ? null : f.count !== null ? `${f.count.toLocaleString("en")} ${f.count === 1 ? "symbol" : "symbols"}` : `${long(f.cut[2] - f.cut[0])} × ${long(f.cut[3] - f.cut[1])} mm`);
-  const looks = new ResizeObserver(() => { const n = window.matchMedia("(max-width: 640px)").matches; if (n !== narrow) { narrow = n; if (about) open_(!n); } if (at && fitted) fit(); else if (at) stir(); });
+  const looks = new ResizeObserver(() => { if (at && fitted) fit(); else if (at) stir(); });
+  // not when the drawing is told its size: the list changes that size
+  const narrow = window.matchMedia("(max-width: 640px)"), fits = () => { if (about) open_(!narrow.matches); };
+  narrow.addEventListener("change", fits);
   let toggle = null;
   const open_ = (yes) => { list.hidden = !yes || !list.childElementCount; if (toggle) toggle.pressed = !list.hidden; };
 
@@ -185,8 +188,7 @@ export function make({ of, root, body, size, tools, offer, ask, plainly }) {
         el("c-iconbutton", { icon: "plus", label: "Closer", size: "small", onclick: () => closer(1.25, place()[0] / 2, place()[1] / 2) }),
         el("c-iconbutton", { icon: "full", label: "Fit", size: "small", onclick: fit }), toggle].filter(Boolean));
       body.replaceChildren(box);
-      narrow = window.matchMedia("(max-width: 640px)").matches;
-      open_(!narrow);
+      fits();
       looks.observe(stage);
       root.view = { camera: () => at, fit, closer, to, get still() { return !asked && !waits.size; } };
       offer(a && b ? [["beside", "Side by side"], ["over", "Overlay"]] : [["now", of.change ? (b ? "After" : "Before") : { kicad_sch: "Schematic", kicad_pcb: "Board", kicad_mod: "Footprint", kicad_sym: "Symbols" }[of.kind] ?? "Drawing"]]);
@@ -207,6 +209,7 @@ export function make({ of, root, body, size, tools, offer, ask, plainly }) {
       cancelAnimationFrame(asked);
       clearTimeout(told);
       looks.disconnect();
+      narrow.removeEventListener("change", fits);
       for (const w of waits.values()) clearTimeout(w.late);
       waits.clear();
       for (const s of Object.values(seen)) for (const p of Object.values(s)) p?.picture.close();

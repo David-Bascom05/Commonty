@@ -64,7 +64,11 @@ const made = {
   "cut.kicad_sch": kicad.sheet().subarray(0, 900),
   "cut.stl": binary(plate(60, 40, 6, [20, 20], 9)).subarray(0, 5000),
 };
-const SCRIPT = `window.show = async (name, other) => {
+// (app.js asks the app for its status, and there is none behind this page)
+const SCRIPT = `window.wrong = [];
+addEventListener("error", (e) => wrong.push(e.message));
+addEventListener("unhandledrejection", (e) => { if (!e.reason?.stack?.includes("/app.js")) wrong.push(String(e.reason)); });
+window.show = async (name, other) => {
   const { preview, changed } = await import("/shared/preview/preview.js");
   const { el } = await import("/kit/dom.js");
   const bytes = (n) => async () => window.made[n];
@@ -353,6 +357,18 @@ for (const [width, height, coarse] of [[1100, 800, false], [390, 844, true]]) {
   const p = await open({ width: 1000, height: 700 }, "HTMLCanvasElement.prototype.getContext = ((real) => function (kind, ...a) { return kind.startsWith('webgl') ? null : real.call(this, kind, ...a); })(HTMLCanvasElement.prototype.getContext);");
   await p.show("plate.stl");
   hold(await p.run("p.innerText") === "This device can't draw 3D here.\nthe text of plate.stl", "without WebGL the text is shown");
+  await p.close();
+}
+{
+  // a window made narrow and wide again under each: nothing goes wrong in the
+  // page, a notice that a size was changed while sizes were told among it
+  const p = await open({ width: 1100, height: 800 });
+  for (const names of [["parts.3mf"], ["plate.stl", "plate2.stl"], ["board.png", "board2.png"], ["flower.svg"], ["stock.csv"], ["stock.csv", "stock2.csv"], ["clamp.fg"], ["lamp.kicad_sch"], ["lamp.kicad_pcb"], ["lamp.kicad_pcb", "lamp2.kicad_pcb"], ["lamp.kicad_sym"]]) {
+    await p.show(...names);
+    for (const [w, h] of [[390, 844], [1100, 800], [641, 500], [640, 500], [1100, 300]]) { await p.resize(w, h); await p.rest(); await p.rest(); }
+    const wrong = await p.run("wrong.splice(0).join('; ')");
+    hold(wrong === "", `${names.join(" and ")} in a window of another size: ${wrong}`);
+  }
   await p.close();
 }
 await b.close();

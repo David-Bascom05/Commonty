@@ -11,7 +11,7 @@ cp -r "$web" served
 chmod -R u+w served
 cp "$here/lists-test.js" "$here/files-test.js" served/
 cp served/index.html index.html
-server= browser=
+server="" browser=""
 trap 'kill $browser $server 2>/dev/null || true' EXIT
 # a computer's window, and a phone's
 for run in lists-test:1280,800 lists-test:500,900 files-test:1280,800; do
@@ -22,7 +22,7 @@ for run in lists-test:1280,800 lists-test:500,900 files-test:1280,800; do
   python3 "$serve" served 8773 "$PWD/results.json" &
   server=$!
   for _ in $(seq 100); do curl -sf -o /dev/null http://127.0.0.1:8773/index.html && break; sleep 0.1; done
-  "$chromium" --headless=new --no-sandbox --disable-gpu --disable-dev-shm-usage --no-first-run --window-size=$size \
+  "$chromium" --headless=new --no-sandbox --disable-gpu --disable-dev-shm-usage --no-first-run --window-size="$size" \
     --user-data-dir="$HOME/profile-$run" --enable-logging=stderr --v=0 http://127.0.0.1:8773/index.html > chromium.log 2>&1 &
   browser=$!
   for _ in $(seq 1800); do [ -f results.json ] && break; sleep 0.1; done

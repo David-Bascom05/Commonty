@@ -35,6 +35,14 @@ pub fn files(action: &Value) -> Result<Value, String> {
     let texts = |k: &str| action[k].as_array().into_iter().flatten().filter_map(|n| n.as_str().map(String::from)).collect::<Vec<_>>();
     let act = text("do");
     if crate::walk::empty() { return Ok(if act == "trash" { json!([]) } else { json!({ "things": [], "folders": [], "arranges": true, "apps": [] }) }); }
+    // a shared space's files, as the device answers them (files.rs): no change there
+    if let Some(things) = crate::walk::of_a_space() {
+        return match act.as_str() {
+            "list" => Ok(json!({ "things": things, "folders": [] })),
+            "uploads" => Ok(uploads(&act)),
+            _ => Err("Only in your own files".into()),
+        };
+    }
     if matches!(act.as_str(), "uploads" | "pick" | "dropped" | "answer" | "retry" | "pause" | "stop") { return Ok(uploads(&act)); }
     // a change while a sync has the storage: answered once that lets go
     if act != "list" && act != "trash" { crate::walk::held_by_a_sync(); }
