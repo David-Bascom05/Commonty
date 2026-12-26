@@ -567,7 +567,8 @@ Built:
   community, a package's latest version and its dependencies (the BepInEx
   pack left to the game's egg); every file fetched only over https from
   the sources' own hosts, capped in size, and checked against the sha512
-  Modrinth lists. Tested on recorded answers.
+  Modrinth lists. For a modpack's server the loader and game version are
+  those of the pack its settings name. Tested on recorded answers.
 - The runner in the VM image (`core/games/runner`,
   `commonty-game-runner`; the image `core/games/guest.nix`): the egg's
   install script once (again only with "update on start"), with `apt`,

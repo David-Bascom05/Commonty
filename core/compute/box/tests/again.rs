@@ -304,3 +304,86 @@ fn an_image_with_no_room_for_it_leaves_nothing_and_touches_nothing() {
     Host::open(config).unwrap();
     assert_eq!(fs::read_dir(d.join("state/images")).unwrap().count(), 0);
 }
+
+/// A box whose programs keep count: each call adds one, and the one numbered
+/// in `cut` takes the power (the process that called it is gone at once).
+/// qemu-img writes the image's name into a disk and reads it back; QEMU itself
+/// only ever fails, saying which image its system disk is of.
+fn counted(name: &str) -> (PathBuf, Config) {
+    let (d, h) = host(name, None);
+    let on = |file: &str, what: &str| {
+        let at = d.join(file);
+        let count = format!("n=$(($(cat {0}/calls 2>/dev/null || echo 0) + 1)); echo $n > {0}/calls\n[ \"$n\" != \"$(cat {0}/cut 2>/dev/null)\" ] || {{ kill -9 $PPID; exit 1; }}\n", d.display());
+        fs::write(&at, format!("#!{}\nPATH={}\n{count}{what}", found("sh"), std::env::var("PATH").unwrap())).unwrap();
+        fs::set_permissions(&at, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        at
+    };
+    let mut c = h.lock().unwrap().config.clone();
+    c.systemctl = on("systemctl", "exit 1\n");
+    c.mkfs_fat = on("mkfs", "for a; do case $a in *.img) : > $a;; esac; done\n");
+    c.systemd_run = on("systemd-run", &format!(r#"
+while [ "$1" != -- ]; do shift; done
+root={0}/state/computers/{ID}/root.qcow2
+case "$*" in
+*" create "*" -b "*)
+  while [ "$1" != -b ]; do shift; done; printf %s "$2" > $root;;
+*" info "*root.qcow2*) echo '{{"format":"qcow2","full-backing-filename":"'$(cat $root)'"}}';;
+*" info "*) echo '{{"format":"qcow2"}}';;
+*) echo "launched on $(cat $root)" >&2; exit 1;;
+esac
+"#, d.display()));
+    let old = d.join("state/images/nixos-old.qcow2");
+    fs::write(&old, b"the image before").unwrap();
+    let at = disks(&d, "computers");
+    fs::write(at.join("root.qcow2"), old.to_str().unwrap()).unwrap();
+    let mut h = h.into_inner().unwrap();
+    let r = h.state.computers.get_mut(ID).unwrap();
+    (r.backing, r.running) = (old, true);
+    fs::write(d.join("state/state.json"), serde_json::to_vec(&h.state).unwrap()).unwrap();
+    fs::write(d.join("config.json"), serde_json::to_vec(&c).unwrap()).unwrap();
+    (d, c)
+}
+
+/// It starts, as far as QEMU, on the image the record names, /home untouched
+fn starts(d: &std::path::Path, c: &Config, when: &str) -> String {
+    let h = Mutex::new(Host::open(c.clone()).unwrap());
+    let e = work_as(&h, None, |h| h.begin(Order::Start { id: ID.into() })).unwrap_err();
+    let r = h.lock().unwrap().state.computers[ID].clone();
+    assert!(e.contains(&format!("launched on {}", r.backing.display())), "{when}: {e}");
+    assert_eq!(fs::read(d.join("state/computers").join(ID).join("home.qcow2")).unwrap(), b"files", "{when}");
+    r.backing.file_name().unwrap().to_str().unwrap().to_string()
+}
+
+// the rebuild below, in a process of its own
+#[test]
+fn cut_short() {
+    let Some(c) = std::env::var_os("COMMONTY_CUT") else { return };
+    let h = Mutex::new(Host::open(serde_json::from_slice(&fs::read(c).unwrap()).unwrap()).unwrap());
+    let _ = work_as(&h, None, |h| h.begin(rebuild()));
+}
+
+/// The power gone at each program the rebuild runs, of a computer that ran and
+/// of one that was stopped. (No `start` in its name: the box's own program,
+/// this one here, is run with that word, and would run it)
+#[test]
+fn whatever_step_the_power_goes_at_it_comes_up_again() {
+    for running in [true, false] {
+        let mut seen = std::collections::BTreeSet::new();
+        for cut in 1.. {
+            assert!(cut < 60, "it never ends");
+            let (d, c) = counted(if running { "cut-running" } else { "cut-stopped" });
+            let state = d.join("state/state.json");
+            fs::write(&state, fs::read_to_string(&state).unwrap().replace("\"running\":true", &format!("\"running\":{running}"))).unwrap();
+            fs::write(d.join("cut"), cut.to_string()).unwrap();
+            let done = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "cut_short"]).env("COMMONTY_CUT", d.join("config.json")).output().unwrap();
+            fs::remove_file(d.join("cut")).unwrap();
+            seen.insert(starts(&d, &c, &format!("cut at {cut}, running {running}")) == "nixos-old.qcow2");
+            if done.status.success() {
+                assert!(cut > 6, "only {cut} steps");
+                break;
+            }
+        }
+        assert_eq!(seen.len(), 2, "cut early it has the old system, late the new one");
+    }
+}

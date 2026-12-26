@@ -106,6 +106,7 @@ crate::game: impl Server :: pub fn start(&self, timeout: Duration) -> Result<(),
 crate::game: impl Server :: pub fn status(&self) -> Status
 crate::game: impl Server :: pub fn stop(&self)
 crate::game: impl Server :: pub fn stopping(&self) -> bool
+crate::game: impl Server :: pub fn try_anew(&self)
 crate::game: impl Server :: pub fn up(&self) -> bool
 crate::game: pub const TRIES_MAX: u32
 crate::game: pub struct Running

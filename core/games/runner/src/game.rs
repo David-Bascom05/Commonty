@@ -327,6 +327,14 @@ impl Server {
         *self.stopping.lock().unwrap()
     }
 
+    /// One that gave up may be started again, with all its tries
+    pub fn try_anew(&self) {
+        if matches!(self.status(), Status::Failed { .. }) {
+            let _ = std::fs::remove_file(self.layout.state.join("tries"));
+            self.say(Status::Stopped);
+        }
+    }
+
     /// A try that came to nothing; true while another is allowed.
     pub fn failed_try(&self, why: &str) -> bool {
         let path = self.layout.state.join("tries");

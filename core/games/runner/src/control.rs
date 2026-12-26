@@ -325,6 +325,7 @@ impl Control {
                 json!({"status": s.status()})
             }
             Request::Start => {
+                s.try_anew();
                 *self.want.lock().unwrap() = true;
                 self.asleep.store(false, Ordering::SeqCst);
                 json!({"status": s.status()})
@@ -678,6 +679,28 @@ mod tests {
         assert_eq!(c.server.status(), Status::Stopped);
         c.handle(Request::Start).unwrap();
         assert_eq!(c.handle(Request::Status).unwrap()["asleep"], false);
+    }
+
+    // one that gave up is started again by Start, with all its tries, and
+    // nothing else restarts it
+    #[test]
+    fn start_tries_a_failed_game_again() {
+        let tmp = tempfile::tempdir().unwrap();
+        let c = control(tmp.path(), None);
+        while c.server.failed_try("the game exited") {}
+        assert!(matches!(c.server.status(), Status::Failed { .. }));
+        let runner = c.clone();
+        std::thread::spawn(move || runner.run(Duration::from_secs(3600)));
+        std::thread::sleep(Duration::from_millis(1500));
+        assert!(matches!(c.server.status(), Status::Failed { .. }), "by itself it stays so");
+        c.handle(Request::Start).unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
+        while c.server.status() != Status::Running {
+            assert!(std::time::Instant::now() < deadline, "{:?}", c.server.status());
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        assert!(c.server.failed_try("x"), "its tries are counted anew");
+        c.handle(Request::Stop).unwrap();
     }
 
     #[test]

@@ -205,7 +205,7 @@ impl Games {
     }
 
     fn take(&self, src: &dyn Source, k: &Known) -> Result<(), String> {
-        let carrier = k.carrier.ok_or("its box is not known yet")?;
+        let carrier = k.carrier.ok_or("the app has not found its box yet")?;
         let list = src.ask(&carrier, &box_ask(&k.node, json!({ "do": "backups" })), LOOK_WAIT)?;
         let mut index = read_index(src, &k.id)?.unwrap_or_default();
         let Some((save, at, _)) = to_take(&list, &index) else { return Ok(()) };
@@ -275,7 +275,7 @@ impl Games {
     /// taken into storage behind the screen
     pub fn backup_now(&'static self, src: &Arc<dyn Source>, id: &str) -> Result<Value, String> {
         let k = self.known(&**src, id)?;
-        let carrier = k.carrier.ok_or("its box is not known yet")?;
+        let carrier = k.carrier.ok_or("the app has not found its box yet")?;
         let r = src.ask(&carrier, &node_ask(&k.node, json!({ "do": "save" })), PIECE_WAIT)?;
         if k.entry.is_some() {
             let (s, id) = (src.clone(), id.to_string());
@@ -308,7 +308,7 @@ impl Games {
     }
 
     fn rolled(&self, src: &dyn Source, k: &Known, what: Result<(String, String), u64>) -> Result<(), String> {
-        let carrier = k.carrier.ok_or("its box is not known yet")?;
+        let carrier = k.carrier.ok_or("the app has not found its box yet")?;
         let up = |st: &Value| st["vm"] == true && st["spec"] == true;
         let mut st = src.ask(&carrier, &node_ask(&k.node, json!({ "do": "status" })), LOOK_WAIT)?;
         if !up(&st) {

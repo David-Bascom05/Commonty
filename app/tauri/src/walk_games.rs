@@ -26,6 +26,8 @@ struct Server {
     old: bool,
     // its system never answered since its start
     stuck: bool,
+    // its game gave up; a runner up to 0.49 starts one only after a stop
+    failed: bool,
     console: Vec<String>,
     mods: Vec<Value>,
     players: Vec<String>,
@@ -54,6 +56,7 @@ fn server(game: &str, players: &[&str], mods: Vec<Value>) -> Server {
         asleep: false,
         old: false,
         stuck: false,
+        failed: false,
         console: vec!["Game server connected".into(), "Got connection SteamID 7656".into()],
         mods,
         players: players.iter().map(|p| p.to_string()).collect(),
@@ -165,7 +168,6 @@ pub fn set(value: &Value) {
     if let Some(off) = value["gamesOff"].as_bool() {
         if let Some(s) = world().boxes.get_mut("craft.sam") { s.vm = !off; s.asleep = false; }
     }
-    if let Some(on) = value["gamesNoImage"].as_bool() { NO_IMAGE.store(on, Ordering::SeqCst); }
     // Midgard started, and its system never answering (`gamesStuck`)
     if value["gamesStuck"] == true {
         if let Some(s) = world().boxes.get_mut("midgard.david") { s.stuck = true; }
@@ -173,6 +175,11 @@ pub fn set(value: &Value) {
         let _ = games(&json!({ "do": "start", "id": "00000000000000a1" }));
         if let Some(s) = world().boxes.get_mut("midgard.david") { s.stuck = true; }
     }
+    // Midgard's game gives up (`gamesFailed`)
+    if value["gamesFailed"] == true {
+        if let Some(s) = world().boxes.get_mut("midgard.david") { s.failed = true; }
+    }
+    if let Some(on) = value["gamesNoImage"].as_bool() { NO_IMAGE.store(on, Ordering::SeqCst); }
     if let Some(on) = value["gamesOld"].as_bool() { OLD.store(on, Ordering::SeqCst); }
     if let Some(on) = value["gamesSilent"].as_bool() { SILENT.store(on, Ordering::SeqCst); }
     if let Some(on) = value["gamesMute"].as_bool() { MUTE.store(on, Ordering::SeqCst); }
@@ -319,7 +326,11 @@ impl Source for Stand {
         let req = &ask["req"];
         Ok(match req["do"].as_str().unwrap_or_default() {
             "stop" if SILENT.load(Ordering::SeqCst) => return Err("its box did not answer".into()),
-            "stop" => json!({ "status": { "status": "stopped" } }),
+            "stop" => {
+                s.failed = false;
+                json!({ "status": { "status": "stopped" } })
+            }
+            "status" if s.failed => json!({ "vm": true, "spec": true, "status": { "status": "failed", "why": "the game exited (exit status: 1), 3 times" }, "want_running": true, "asleep": false, "game": s.game }),
             "status" if MUTE.load(Ordering::SeqCst) => return Err("its box did not answer".into()),
             "start" => json!({ "status": { "status": "starting" } }),
             "status" if !s.vm => json!({ "vm": false, "spec": false, "status": null, "want_running": s.asleep, "asleep": s.asleep, "game": s.game }),

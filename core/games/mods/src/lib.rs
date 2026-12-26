@@ -138,6 +138,23 @@ pub mod modrinth {
         format!("{MODRINTH}/project/{}/version?loaders={}&game_versions={}", enc(project), enc(&format!("[\"{loader}\"]")), enc(&format!("[\"{game_version}\"]")))
     }
 
+    /// A project, a modpack say: its versions' ids are listed oldest first
+    pub fn project_url(project: &str) -> String {
+        format!("{MODRINTH}/project/{}", enc(project))
+    }
+
+    pub fn version_url(version: &str) -> String {
+        format!("{MODRINTH}/version/{}", enc(version))
+    }
+
+    /// What a version of a modpack runs on: its loader and Minecraft version
+    pub fn runs_on(version: &Value) -> Result<(String, String), Error> {
+        let all = |k: &str| version[k].as_array().into_iter().flatten().filter_map(Value::as_str).collect::<Vec<_>>();
+        let loader = all("loaders").into_iter().find(|l| ["fabric", "forge", "neoforge", "quilt"].contains(l));
+        let game = all("game_versions").last().copied();
+        loader.zip(game).map(|(l, g)| (l.into(), g.into())).ok_or(Error::Answer("no loader or game version"))
+    }
+
     /// The newest listed version for the loader and game version: its primary
     /// file, and the projects it requires.
     pub fn pick(project: &str, versions: &Value, loader: &str, game_version: &str) -> Result<(File, Vec<String>), Error> {

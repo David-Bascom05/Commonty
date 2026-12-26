@@ -20,6 +20,16 @@ fn odd_answers_are_refused_not_panicked() {
 }
 
 #[test]
+fn a_modpack_says_what_it_runs_on() {
+    let on = |l: Value, g: Value| modrinth::runs_on(&json!({ "loaders": l, "game_versions": g }));
+    assert_eq!(on(json!(["mrpack", "neoforge"]), json!(["1.21", "1.21.1"])), Ok(("neoforge".into(), "1.21.1".into())));
+    for (l, g) in [(json!([]), json!(["1.21"])), (json!(["paper"]), json!(["1.21"])), (json!(["fabric"]), json!([])), (json!(1), Value::Null)] {
+        assert!(on(l, g).is_err());
+    }
+    assert_eq!(modrinth::project_url("a/../b"), "https://api.modrinth.com/v2/project/a%2F..%2Fb");
+}
+
+#[test]
 fn a_version_whose_file_is_off_the_source_hosts_is_refused() {
     let versions = json!([{
         "name": "x", "version_number": "1", "loaders": ["fabric"], "game_versions": ["1.21.1"],
