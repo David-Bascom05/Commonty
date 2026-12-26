@@ -15,7 +15,7 @@ export function choosePdf(ask, onadd) {
   let names = null;
   let open = true;
   const find = el("c-field", { label: "Search your PDFs", placeholder: "Search your PDFs", bare: true, oninput: () => show() });
-  const wrong = el("div", { className: "pdfv-wrong" });
+  const wrong = el("div", { className: "pdfv-refused" });
   const list = el("div", { className: "pdfv-pdfs" });
   const p = popup({ title: "Add a PDF", body: [find, wrong, list], onclose: () => { open = false; } });
 

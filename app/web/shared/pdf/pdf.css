@@ -109,7 +109,7 @@
 .pdfv .pdfv-small[data-turn="1"] .pdfv-paper { transform: rotate(90deg); }
 .pdfv .pdfv-small[data-turn="2"] .pdfv-paper { transform: rotate(180deg); }
 .pdfv .pdfv-small[data-turn="3"] .pdfv-paper { transform: rotate(270deg); }
-.c-popup .pdfv-wrong:not(:empty) { margin-top: 12px; }
+.pdfv-refused:not(:empty) { margin-top: 12px; }
 .pdfv-pdfs { display: block; max-height: 50vh; margin-top: 12px; overflow: auto; }
 .pdfv .pdfv-number { font-variant-numeric: tabular-nums; }
 @media (max-width: 640px) {
