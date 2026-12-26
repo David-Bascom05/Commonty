@@ -87,8 +87,8 @@ picture() {
 if [ "${1:-}" = --shot ]; then
   p=$(picture "$2")
   [ -z "$p" ] && exit 0
-  # painted, and any passing notice gone: one with Undo or an error stays longer
-  case $2 in MailAddresses|ComputersSettings) sleep 12 ;; *) sleep 3 ;; esac
+  # painted, and any passing notice gone: one with Undo stays longer, an error 30 s
+  case $2 in MailAddresses) sleep 12 ;; ComputersSettings) sleep 32 ;; *) sleep 3 ;; esac
   # a photo or a poster has more colours than a palette holds
   case $p in apps/photos/*|apps/movies/*) set -- PNG24 ;; *) set -- PNG8 +dither -colors 256 ;; esac
   to=$1; shift
