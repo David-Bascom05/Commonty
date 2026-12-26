@@ -173,6 +173,17 @@ pub enum Git {
     EnvironmentDelete { repo: String, name: String },
     EnvironmentWaiting { repo: String },
     EnvironmentApprove { repo: String, run: String, environment: String },
+    // who else may post (issues, comments, reviews, pull requests), and who
+    // is blocked; `member` is a username, or a key as the answer lists it
+    Posting {
+        repo: String,
+        #[serde(default)]
+        everyone: Option<bool>,
+        #[serde(default)]
+        member: Option<String>,
+        #[serde(default)]
+        blocked: bool,
+    },
     OnFailure {
         repo: String,
         #[serde(default)]
@@ -349,6 +360,21 @@ pub enum Git {
         #[serde(default)]
         level: Option<String>,
     },
+    /// a repository's stars; `on` gives or takes back this member's
+    Star {
+        #[serde(default)]
+        owner: Option<String>,
+        repo: String,
+        #[serde(default)]
+        on: Option<bool>,
+    },
+    /// what this member starred, and the settings about stars
+    Stars {
+        #[serde(default)]
+        show: Option<bool>,
+        #[serde(default)]
+        tell: Option<bool>,
+    },
     /// a pull request from this fork into its original
     NewForkPull {
         repo: String,
@@ -488,14 +514,14 @@ pub fn public_ok(path: &str, query: &BTreeMap<String, String>) -> bool {
         }
         ["repos", o, r, "commit", id] => owner_ok(o) && repo_ok(r) && id_ok(id),
         ["repos", o, r, "issues", n, "diff"] => owner_ok(o) && repo_ok(r) && n.len() <= 13 && n.parse::<u64>().is_ok_and(|n| n > 0),
-        ["users", o, "repos"] => owner_ok(o),
+        ["users", o, "repos" | "stars"] => owner_ok(o),
         ["search", "repos" | "code"] => true,
         _ => false,
     };
     shape
         && query.len() <= 8
         && query.iter().all(|(k, v)| {
-            matches!(k.as_str(), "ref" | "path" | "limit" | "after" | "q" | "page" | "owner" | "repo") && v.len() <= 4096
+            matches!(k.as_str(), "ref" | "path" | "limit" | "after" | "q" | "page" | "owner" | "repo" | "sort") && v.len() <= 4096
         })
 }
 
@@ -595,6 +621,10 @@ impl Git {
                 },
             ),
             Git::EnvironmentApprove { repo: r, run, environment } => repo(r).and(run_ok(run)).and(environment_name(environment)),
+            Git::Posting { repo: r, member, .. } => repo(r).and(match member {
+                Some(m) if m.is_empty() || m.len() > 64 || !m.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b)) => Err("not a username".into()),
+                _ => Ok(()),
+            }),
             Git::OnFailure { repo: r, choice } => repo(r).and(match choice.as_deref() {
                 None | Some("finish" | "stop" | "default") => Ok(()),
                 _ => Err("finish, stop or default".into()),
@@ -624,7 +654,8 @@ impl Git {
             Git::Comment { owner, repo: r, number, text } => owner_opt(owner).and(repo(r)).and(number_ok(*number)).and(text_ok(text)).and(if text.trim().is_empty() { Err("say something".into()) } else { Ok(()) }),
             Git::SetIssue { owner, repo: r, number, field, key, value } => owner_opt(owner)
                 .and(repo(r))
-                .and(if matches!(field.as_str(), "state" | "title" | "body" | "label" | "lock" | "draft" | "labelDef" | "edit" | "hide" | "delete" | "resolve") { Ok(()) } else { Err("not something this changes".into()) })
+                .and(if matches!(field.as_str(), "state" | "title" | "body" | "label" | "lock" | "draft" | "labelDef" | "edit" | "hide" | "delete" | "resolve" | "base") { Ok(()) } else { Err("not something this changes".into()) })
+                .and(if field == "base" { at(&Some(value.clone())) } else { Ok(()) })
                 .and(if key.len() <= 255 && !key.chars().any(char::is_control) { Ok(()) } else { Err("not a name".into()) })
                 .and(if field == "title" { title_ok(value) } else { text_ok(value) })
                 .and(if *number == 0 && field != "labelDef" { Err("which issue?".into()) } else { Ok(()) }),
@@ -653,6 +684,8 @@ impl Git {
                 None | Some("all" | "participating" | "ignore") => Ok(()),
                 _ => Err("watch all, participating or ignore".into()),
             }),
+            Git::Star { owner, repo: r, .. } => owner_opt(owner).and(repo(r)),
+            Git::Stars { .. } => Ok(()),
             Git::NewForkPull { repo: r, title, body, base, head, .. } => repo(r).and(title_ok(title)).and(text_ok(body)).and(at(&Some(base.clone()))).and(at(&Some(head.clone()))),
             Git::Fork { owner, repo: r, name } => (if owner_ok(owner) { Ok(()) } else { Err(format!("{owner} is not a username")) })
                 .and(repo(r))
@@ -814,6 +847,8 @@ mod tests {
         assert!(check(r#"{"do":"newIssue","repo":"garden","title":"two\nlines"}"#).is_err());
         assert!(check(r#"{"do":"newIssue","repo":"garden","title":""}"#).is_err());
         assert!(check(r#"{"do":"newPull","repo":"garden","title":"Fix","base":"main","head":"--upload-pack"}"#).is_err());
+        assert!(check(r#"{"do":"setIssue","repo":"garden","number":2,"field":"base","key":"","value":"stable"}"#).is_ok());
+        assert!(check(r#"{"do":"setIssue","repo":"garden","number":2,"field":"base","key":"","value":"--upload-pack"}"#).is_err());
         assert!(check(r#"{"do":"comment","repo":"garden","number":0,"text":"x"}"#).is_err());
         assert!(check(r#"{"do":"comment","repo":"garden","number":3,"text":"  "}"#).is_err());
         assert!(check(r#"{"do":"setIssue","repo":"garden","number":3,"field":"state","value":"done"}"#).is_ok());

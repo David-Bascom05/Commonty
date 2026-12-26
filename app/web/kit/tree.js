@@ -13,7 +13,8 @@ import { Kit, el, icon, link, prop } from "./dom.js";
 // `drag`: rows are drawn with the mouse onto another, or onto what this selector
 //   finds (a heading); `move(path, into, place)` is told of it: the path it was
 //   let go on (none for a heading) and that element. Never into itself
-// `paths`: every file path, or a promise of them, for "Go to file"
+// `paths`: every file path, or a promise of them, for "Go to file"; one with
+// `more` set is not all yet, and is asked again
 // `change(path, { name, mark })` shows another name or sign in its row.
 // Up, Down, Home, End; Right opens and goes in, Left closes and goes out
 const FAR = 5; // so many pixels are a drag and no press
@@ -147,7 +148,8 @@ class Tree extends Kit {
         if (this.find.value.trim().toLowerCase() !== q) return;
         const hits = all.filter((p) => p.toLowerCase().includes(q)).slice(0, 200);
         this.put(hits.length ? hits.map((p) => this.row({ name: p, path: p, dir: false }, 0))
-          : [el("span", { className: "none", text: "No file matches" })]);
+          : [el("span", { className: "none", text: all.more ? "More files are loading…" : "No file matches" })]);
+        if (all.more) setTimeout(() => { if (this.isConnected && this.find.value.trim().toLowerCase() === q) this.draw(); }, 1000);
       });
       return;
     }
