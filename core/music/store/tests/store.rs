@@ -850,6 +850,100 @@ fn trash_cleanup_frees_after_the_week_when_it_is_still_in_trash() {
     assert!(whole(&t, &a, &id2));
 }
 
+// A person empties Trash: the songs named leave it at once, here and on the other device, and only they
+// are freed, a week later
+#[test]
+fn emptying_trash_takes_the_songs_named_at_once_and_frees_only_them_after_a_week() {
+    let t = Two::new();
+    let (mut a, mut b) = (t.one(), t.two());
+    let ids: Vec<String> = (0..4).map(|i| add(&mut a, &t.lib, &bytes(4000, 20 + i), None, "Song")).collect();
+    let [gone, kept, late, back] = [&ids[0], &ids[1], &ids[2], &ids[3]];
+    let object = |m: &Music, id: &str| m.stored(&t.lib, id, Quality::Original).unwrap().0;
+    let bytes_of = object(&a, gone);
+    a.remove(&t.lib, gone, 100).unwrap();
+    a.remove(&t.lib, back, 100).unwrap();
+    a.remove(&t.lib, late, 150).unwrap(); // came to Trash after the page was drawn
+    t.look(&mut b, 160);
+    assert_eq!(b.trash().len(), 3);
+    assert_eq!(a.empty_trash(&t.lib, &[gone.clone(), back.clone(), kept.clone()], 200).unwrap(), 2, "one not in Trash is left alone");
+    let in_trash = |m: &Music| m.trash().into_iter().map(|(t, _)| t.id.clone()).collect::<Vec<_>>();
+    assert_eq!(in_trash(&a), std::slice::from_ref(late));
+    t.look(&mut b, 210);
+    assert_eq!(in_trash(&b), std::slice::from_ref(late), "the other device's Trash too");
+    assert!(whole(&t, &a, gone), "nothing is destroyed at the click");
+    assert_eq!(a.finish_emptied(&t.lib, &Mine(&t.mine), 200 + 6 * DAY, &none).unwrap(), 0);
+    // the other device puts one back meanwhile: it stays
+    b.restore(&t.lib, back).unwrap();
+    // read again from disk, as after a restart
+    let mut a = t.one();
+    assert_eq!(a.finish_emptied(&t.lib, &Mine(&t.mine), 200 + 8 * DAY, &none).unwrap(), 1);
+    assert!(t.lib.get_range(&bytes_of, 0, 1).is_err() && a.entry(gone).is_none(), "freed");
+    assert!(whole(&t, &a, back) && a.entry(back).unwrap().trashed.is_none(), "put back: kept");
+    assert!(whole(&t, &a, kept) && whole(&t, &a, late));
+    // what only lies in Trash is never freed by itself, however long
+    assert_eq!(a.finish_emptied(&t.lib, &Mine(&t.mine), 200 + 400 * DAY, &none).unwrap(), 0);
+    assert_eq!(in_trash(&a), std::slice::from_ref(late));
+    assert!(whole(&t, &a, late));
+}
+
+// Storage as a device behind by a write sees it: without the entry of the song `1`
+struct Late<'a>(&'a Mem, String);
+impl Blobs for Late<'_> {
+    fn get(&self, n: &str) -> Result<Vec<u8>, String> { if n.contains(&self.1) { Err(format!("no {n}")) } else { self.0.get(n) } }
+    fn put(&self, n: &str, b: &[u8]) -> Result<(), String> { self.0.put(n, b) }
+    fn delete(&self, n: &str) -> Result<(), String> { self.0.delete(n) }
+    fn list(&self, p: &str) -> Result<Vec<(String, String)>, String> { Ok(self.0.list(p)?.into_iter().filter(|(n, _)| !n.contains(&self.1)).collect()) }
+    fn age(&self) -> Option<i64> { Some(0) }
+}
+
+// The song's file imported again after it was emptied: its bytes are stored anew, so a device that has not
+// seen the import and frees the emptied song takes nothing from the new one
+#[test]
+fn a_file_added_again_after_its_song_was_emptied_has_its_own_original() {
+    let t = Two::new();
+    let (mut a, mut b) = (t.one(), t.two());
+    let file = bytes(4000, 40);
+    let old = add(&mut a, &t.lib, &file, None, "Song");
+    let object = |m: &Music, id: &str| m.stored(&t.lib, id, Quality::Original).unwrap().0;
+    let was = object(&a, &old);
+    a.remove(&t.lib, &old, 100).unwrap();
+    a.empty_trash(&t.lib, std::slice::from_ref(&old), 200).unwrap();
+    t.look(&mut b, 210);
+    let new = add(&mut a, &t.lib, &file, None, "Song");
+    assert_ne!(object(&a, &new), was, "another original");
+    // the second device is not told of the import
+    assert!(b.entry(&new).is_none());
+    assert_eq!(b.finish_emptied(&Late(&t.lib, new.clone()), &Mine(&t.mine), 200 + 8 * DAY, &none).unwrap(), 1);
+    assert!(t.lib.get_range(&was, 0, 1).is_err(), "the emptied song is freed");
+    assert!(whole(&t, &a, &new), "the new one plays");
+    // the same for a song only in Trash; one in the library is still stored once
+    a.remove(&t.lib, &new, 300).unwrap();
+    let third = add(&mut a, &t.lib, &file, None, "Song");
+    assert_ne!(object(&a, &third), object(&a, &new));
+    let fourth = add(&mut a, &t.lib, &file, None, "Song");
+    assert_eq!(object(&a, &fourth), object(&a, &third));
+}
+
+// Emptying waits for no other device; what destroys does, and says so to no person
+#[test]
+fn emptying_trash_works_offline_and_a_song_put_in_trash_again_is_there_again() {
+    let (d, lib, mine) = (tempfile::tempdir().unwrap(), Never(Mem::default()), Mem::default());
+    let mut a = own(d.path(), 1);
+    let there = |m: &Music, id: &str| lib.0.get_range(&m.stored(&lib.0, id, Quality::Original).unwrap().0, 0, 1).is_ok();
+    let id = add(&mut a, &lib, &bytes(4000, 30), None, "Song");
+    a.remove(&lib, &id, 100).unwrap();
+    assert_eq!(a.empty_trash(&lib, std::slice::from_ref(&id), 200).unwrap(), 1);
+    assert!(a.trash().is_empty());
+    assert!(a.finish_emptied(&lib, &Mine(&mine), 200 + 8 * DAY, &none).is_err());
+    assert!(there(&a, &id), "never on what this device alone knows");
+    // Undo after emptying, then Trash again: a new time there, so it is not emptied
+    a.restore(&lib.0, &id).unwrap();
+    a.remove(&lib.0, &id, 300).unwrap();
+    assert_eq!(a.trash().len(), 1);
+    assert_eq!(a.finish_emptied(&lib.0, &Mine(&mine), 200 + 9 * DAY, &none).unwrap(), 0);
+    assert!(there(&a, &id));
+}
+
 // A conflict copy of an entry (storage keeps both when two devices changed it at once) is read, and the
 // two are merged field by field: one device's tags, the other's Trash
 #[test]

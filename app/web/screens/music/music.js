@@ -12,6 +12,7 @@ import { failure, says } from "../../kit/failure.js";
 import { invoke, go, fail, toast } from "../../app.js";
 import { suggestions } from "./search.js";
 import { playlists } from "./playlists.js";
+import { confirmPopup } from "../../kit/popup.js";
 
 const scheme = (() => {
   try { return window.__TAURI__.core.convertFileSrc("", "photo"); } catch { return "photo://localhost/"; }
@@ -362,11 +363,20 @@ function toTrash(id) {
 }
 function trashView() {
   const list = el("div", { className: "mu-gone" });
-  const body = el("div", { className: "mu-podcast" }, el("h1", { className: "mu-h1", text: "Trash" }), list);
+  let shown = [];
+  // asked first, and only what is on the page: a song that comes to Trash meanwhile stays
+  const empty = el("c-button", { label: "Empty Trash", variant: "secondary", size: "small", hidden: true, onclick: () => {
+    const ids = shown;
+    confirmPopup({ title: "Empty Trash?", text: `${plural(ids.length, "song")} will be deleted for good on all your devices. The space is free after a week.`, yes: "Empty Trash",
+      onyes: async () => { await trashed({ do: "emptyTrash", tracks: ids }); read(); } });
+  } });
+  const body = el("div", { className: "mu-podcast" }, el("div", { className: "mu-trashtop" }, el("h1", { className: "mu-h1", text: "Trash" }), empty), list);
   const mine = view;
   const none = { name: "none", draw: () => el("p", { className: "mu-empty", text: "Trash is empty." }) };
   const read = () => ask({ do: "trash" }).then((r) => {
     if (view !== mine) return;
+    shown = r.songs.map((s) => s.id);
+    empty.hidden = !shown.length;
     fill(list, r.songs.length ? r.songs.map((s) => ({ name: s.id, of: [s.title, s.artist, s.art], draw: () => {
       const back = el("c-button", { label: "Put back", variant: "secondary", size: "small", onclick: () => { back.disabled = true; trashed({ do: "restore", track: s.id }).then((done) => { back.disabled = done; read(); }); } });
       return el("div", { className: "mu-gonerow" }, cover(s.title, s.art), el("span", {}, el("b", { text: s.title }), el("small", { text: s.artist || "Unknown artist" })), back);
