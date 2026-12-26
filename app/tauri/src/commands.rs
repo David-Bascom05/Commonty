@@ -367,15 +367,9 @@ pub fn admin(device: State<'_, Device>, action: Admin) -> Result<serde_json::Val
 /// public ones read from the site for the window. The action is checked at
 /// the window's edge before the library takes it (git.rs)
 #[tauri::command(async)]
-pub fn git(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value, space: Option<String>) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
+pub fn git(device: State<'_, Device>, action: serde_json::Value, space: Option<String>) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
     let what = action["do"].as_str().unwrap_or("?").to_string();
     let action = commonty_app_git::git::action(action)?;
-    // a file of anyone's public repository, from the site, where the person says
-    if let commonty_git::app::Action::PublicSave { owner, repo, oid, name } = &action {
-        device.unlocked_here()?;
-        let local = commonty_app_git::git::local(&device, &device.dir.join("git"), "");
-        return crate::save::save(&app, name, |f| local.public_file(owner, repo, oid, f));
-    }
     let began = std::time::Instant::now();
     let r = match space {
         None => device.git(action),
@@ -492,6 +486,18 @@ pub fn buckets(app: tauri::AppHandle, action: buckets::Action) -> Result<serde_j
     // whose buckets and keys: the account's
     device.unlocked_here()?;
     buckets::act(&Window(app.clone()), buckets::PORT, action)
+})}
+
+/// A file of anyone's public repository, from the site, saved where the person
+/// says (save.rs). The action is Git's own `publicSave`, checked as Git's are
+#[tauri::command(async)]
+pub fn git_save(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
+    device.unlocked_here()?;
+    let commonty_git::app::Action::PublicSave { owner, repo, oid, name } = commonty_app_git::git::action(action)? else {
+        return Err("nothing to save".into());
+    };
+    let local = commonty_app_git::git::local(&device, &device.dir.join("git"), "");
+    crate::save::save(&app, &name, |f| local.public_file(&owner, &repo, &oid, f))
 })}
 
 /// Keys for git over HTTP on this computer (docs/design/git.md, Programs)

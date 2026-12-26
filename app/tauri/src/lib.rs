@@ -120,6 +120,7 @@ fn handler() -> Handler {
         commands::crash,
         commands::buckets,
         commands::git_keys,
+        commands::git_save,
         commands::projects,
         commands::passwords,
         commands::explain,
