@@ -454,7 +454,7 @@ function detail(page, r) {
   const folder = r._shared ? `Shared by ${r._shared.account}${r._shared.write ? "" : " · view only"}` : data.folders.find((f) => f.id === r.folderId)?.name;
   const history = (login.passwordHistory ?? r.passwordHistory ?? []).length;
   return el("div", { className: "pw-item" }, toList(page, () => { picked = null; }),
-    el("div", { className: "pw-ihead" }, tile(r, true),
+    el("div", { className: "pw-ihead" }, tile(r),
       el("div", { className: "pw-it" }, el("h1", { text: r.name, title: r.name }), el("span", { className: "pw-sub", text: [TYPE_WORD[r.type], folder].filter(Boolean).join(" · ") })),
       attach,
       r.editable && !trashed ? el("c-button", { label: "Edit", variant: "secondary", size: "small", onclick: () => { const d = drafts.find((x) => x.item.id === r.id); if (d) openDraft(d); else startEditing(structuredClone(r)); redraw(page); } }) : null),
