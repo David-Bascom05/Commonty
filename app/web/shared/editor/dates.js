@@ -22,12 +22,23 @@ export function due(value) {
   return d && d.before !== null ? at(d).getTime() - d.before * 60_000 : null;
 }
 
+// a time as a person types it ("3:30 pm", "15.30", "9", "330p"): "15:30"; null: none there is
+export function timeIn(text) {
+  const m = /^(\d{1,2})[:.h ]?(\d\d)?\s*([ap])?\.?(?:m\.?)?$/i.exec(text.trim());
+  if (!m) return null;
+  const half = m[3]?.toLowerCase(), hour = Number(m[1]);
+  if (half ? hour < 1 || hour > 12 : hour > 23) return null;
+  if (Number(m[2] ?? 0) > 59) return null;
+  return `${two(half ? (hour % 12) + (half === "p" ? 12 : 0) : hour)}:${m[2] ?? "00"}`;
+}
+export const sayTime = (time) => new Date(`2026-01-01T${time}:00`).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+
 // as it is written in the text
 export function say(value) {
   const d = read(value);
   if (!d) return "";
   const day = at(d).toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" });
-  return d.time ? `${day}, ${at(d).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}` : day;
+  return d.time ? `${day}, ${sayTime(d.time)}` : day;
 }
 
 // how long before: for a date with a time, and for a day alone, which counts from its morning

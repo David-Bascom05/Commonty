@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { choices, due, inDays, read, reminds, say, write } from "./dates.js";
+import { timeIn, choices, due, inDays, read, reminds, say, write } from "./dates.js";
 
 test("a date is read and written as it was", () => {
   for (const v of ["2026-12-28", "2026-12-28T15:00", "2026-12-28/0", "2026-12-28T15:00/60"]) assert.equal(write(read(v)), v);
@@ -27,4 +27,9 @@ test("what is chosen is among the choices, also what another app wrote", () => {
   assert.equal(reminds("2026-12-28"), "");
   assert.equal(choices({ time: "", before: null })[0].label, "No reminder");
   assert.match(say("2026-12-28T15:00/60"), /2026.*[: .]00/);
+});
+
+test("a time as people type it", () => {
+  for (const [t, is] of [["3:30 pm", "15:30"], ["3:30PM", "15:30"], ["3 p.m.", "15:00"], ["330p", "15:30"], ["15.30", "15:30"], ["1530", "15:30"], ["9", "09:00"], ["12 am", "00:00"], ["12:05 pm", "12:05"], ["0:15", "00:15"], [" 7:05 ", "07:05"]]) assert.equal(timeIn(t), is, t);
+  for (const t of ["", "24:00", "13 pm", "0 am", "3:60", "noon", "3:3", "12345"]) assert.equal(timeIn(t), null, t);
 });

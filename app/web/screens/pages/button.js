@@ -13,6 +13,8 @@ import { textEditor } from "../../shared/editor/text.js";
 export function askButton({ text = "", button = "- [ ] ", open, fail, done }) {
   const name = el("c-field", { label: "Name", value: text, required: true, placeholder: "Add a task" });
   const what = textEditor({ value: button, label: "Lines it adds", small: true, kinds: LINES, open, fail });
+  // (the first thing in the text is its box to tick: the words are what is meant)
+  name.addEventListener("keydown", (e) => { if (e.key === "Tab" && !e.shiftKey) { e.preventDefault(); what.focus("end"); } });
   const p = popup({ title: "Button", className: "pages-pop small", body: el("form", { className: "pbuttonform", onsubmit: (e) => {
     e.preventDefault();
     if (!name.value.trim()) { name.focus(); return; }
