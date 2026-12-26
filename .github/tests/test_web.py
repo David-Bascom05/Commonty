@@ -4,6 +4,7 @@
 import json
 import re
 import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -11,7 +12,9 @@ ROOT = Path(__file__).resolve().parents[2]
 
 # What a screen may not add, and what to do instead. A real exception says
 # why in a comment on its line. What stood when the kit came is counted, a file
-# each, in web_had.json: a count is lowered when it falls, never raised
+# each, in web_had/, one JSON file a folder (app/web/screens/git is in
+# web-screens-git.json), so two apps' changes never meet in one file: a count
+# is lowered when it falls, never raised
 DECLARED = r":(?=[^;{}]*[;}])[^;{}]*?"
 RULES = {
     # `catch {}`, `.catch(() => {})`, `, () => null)`. The engine's own are
@@ -23,7 +26,49 @@ RULES = {
     "colour": ("*.css", re.compile(DECLARED + r"(#[0-9a-fA-F]{3,8}\b|\b(rgb|hsl)a?\()"), "a colour of its own: one of kit.css (var(--ink), var(--panel), ...)"),
     "size": ("*.css", re.compile(r"\bfont(-size)?\s*" + DECLARED + r"\d(px|r?em)"), "a font size of its own: one of kit.css (var(--t), var(--t-sm), ...)"),
 }
-HAD = json.loads((ROOT / ".github/tests/web_had.json").read_text())
+HAD = ".github/tests/web_had"
+# until 2026-12-26 all the counts in one file
+ONCE = ".github/tests/web_had.json"
+
+
+def counted_in(name):
+    """The file with the counts of a screen's file"""
+    return f"{HAD}/{name.rsplit('/', 1)[0].removeprefix('app/').replace('/', '-')}.json"
+
+
+def had(root=ROOT):
+    """{rule: {file: count}} of every folder's counts, and what is wrong with them"""
+    out, wrong = {rule: {} for rule in RULES}, []
+    for path in sorted((root / HAD).glob("*.json")):
+        here = path.relative_to(root).as_posix()
+        for rule, files in json.loads(path.read_text()).items():
+            for name, n in files.items():
+                if rule not in RULES:
+                    wrong.append(f"{here}: no rule is called {rule}")
+                elif counted_in(name) != here:
+                    wrong.append(f"{here}: {name} is counted in {counted_in(name)}")
+                else:
+                    out[rule][name] = n
+    return out, wrong
+
+
+def moved(root=ROOT):
+    """What a change that still brings the one file of before has to do; "" without it"""
+    if not (root / ONCE).exists():
+        return ""
+    now, lower = had(root)[0], []
+    try:
+        for rule, files in json.loads((root / ONCE).read_text()).items():
+            lower += [f"  {counted_in(name)}: {rule}, {name}: {n} (now {now[rule][name]})"
+                      for name, n in files.items() if n < now.get(rule, {}).get(name, 0)]
+    except ValueError:
+        lower = ["  (it does not read as JSON: a merge left its marks in it)"]
+    return (f"{ONCE} is gone: each folder's counts are in a file of its own, {HAD}/<folder>.json.\n"
+            f"1. git rm -f {ONCE}\n"
+            "2. lower the counts your change made fall, and no others:\n"
+            + ("\n".join(lower) or "  none is lower than what is counted now: nothing to do") + "\n"
+            "Nothing else in it is needed: a count is never raised.")
+
 
 IMPORT = re.compile(r"""^(?:import|export)\b(?:[^;"'()]*\bfrom)?\s*["'](\.[^"']+)["']""", re.M)
 
@@ -111,13 +156,36 @@ class Web(unittest.TestCase):
                 self.assertEqual(count(rule, line), 1, line)
             for line in good:
                 self.assertEqual(count(rule, line), 0, line)
+        self.assertEqual(moved(), "", "\n" + moved())
+        before, wrong = had()
+        self.assertEqual(wrong, [], "\n" + "\n".join(wrong))
         more = []
         for rule, (pattern, _, instead) in RULES.items():
             for name, text in screens(pattern):
-                now, had = count(rule, text), HAD[rule].get(name, 0)
-                if now > had:
-                    more.append(f"{name}: {now}, {had} before. {instead}, or say why in a comment on its line")
+                now, was = count(rule, text), before[rule].get(name, 0)
+                if now > was:
+                    more.append(f"{name}: {now}, {was} before ({counted_in(name)}). {instead}, or say why in a comment on its line")
         self.assertEqual(more, [], "\n" + "\n".join(more))
+
+    def test_the_one_file_of_before_says_where_its_counts_went(self):
+        with tempfile.TemporaryDirectory() as d:
+            root, git, pages = Path(d), "app/web/screens/git/git.js", "app/web/screens/pages/pages.js"
+            for name, n in ((git, 9), (pages, 4)):
+                (root / counted_in(name)).parent.mkdir(parents=True, exist_ok=True)
+                (root / counted_in(name)).write_text(json.dumps({"made": {name: n}}))
+            self.assertEqual(moved(root), "")
+            # lowered by the change; stale, and so higher than now; never counted
+            (root / ONCE).write_text(json.dumps({"made": {git: 7, pages: 6, "app/web/x.js": 1}}))
+            said = moved(root)
+            self.assertIn(f"{HAD}/web-screens-git.json: made, {git}: 7 (now 9)", said)
+            self.assertNotIn(pages, said)
+            self.assertNotIn("x.js", said)
+            (root / ONCE).write_text("<<<<<<< HEAD")
+            self.assertIn("a merge left its marks", moved(root))
+            # a count in another folder's file counts for nothing
+            (root / HAD / "web-screens-git.json").write_text(json.dumps({"made": {pages: 50}}))
+            self.assertEqual(had(root)[0]["made"], {pages: 4})
+            self.assertEqual(len(had(root)[1]), 1)
 
     def test_the_terminals_reader(self):
         self.run_node("tests/web/terminal.test.mjs")
