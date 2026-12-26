@@ -131,9 +131,10 @@
 .pages-screen .lanes { display: flex; gap: 14px; overflow-x: auto; align-items: flex-start; padding-bottom: 8px; }
 .pages-screen .lane { flex: 0 0 260px; padding: 10px; background: var(--panel); border-radius: var(--r); display: flex; flex-direction: column; gap: 8px; }
 .pages-screen .lane h3 { font-size: 13px; font-weight: 700; color: var(--ink-3); }
-.pages-screen .card-b { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; background: var(--paper); border-radius: var(--r-sm); box-shadow: var(--shadow-card); }
+.pages-screen .card-b { display: flex; flex-direction: column; gap: 6px; padding: 6px 6px 10px 12px; background: var(--paper); border-radius: var(--r-sm); box-shadow: var(--shadow-card); }
 .pages-screen .cardhead { display: flex; align-items: flex-start; justify-content: space-between; gap: 4px; }
-.pages-screen .cardhead c-iconbutton { flex: none; margin: -6px -6px -6px 0; }
+.pages-screen .cardhead c-iconbutton { flex: none; }
+.pages-screen .cardhead .cardname { padding: 5px 0; }
 .pages-screen .card-b { cursor: grab; user-select: none; -webkit-user-select: none; }
 .pages-screen .card-b.moved, .pages-screen .calrow.moved { opacity: .5; }
 .pages-screen .lane.over, .pages-screen .calday.over { box-shadow: inset 0 0 0 2px var(--accent); }
@@ -142,6 +143,9 @@
 .pages-screen tr:hover .dbgrip, .pages-screen .dbgrip:focus-within { opacity: 1; }
 .pages-screen .dbtable tr.over td { box-shadow: inset 0 0 0 1px var(--accent); }
 .pages-screen .pthen .dbgrip { display: none; }
+.pages-screen .dbname .dbgrip + input { padding-left: 4px; }
+.pages-screen .pmain .dbtable th:first-child .dbsort, .pages-screen .pinset .dbtable th:first-child .dbsort { padding-left: 36px; }
+.pages-screen .pthen .dbtable th:first-child .dbsort { padding-left: 12px; }
 @media (hover: none) { .pages-screen .dbgrip { opacity: 1; } }
 .pages-screen .cpanel { width: 320px; flex-shrink: 0; padding: 20px 16px 96px; border-left: 1px solid var(--line); overflow-y: auto; display: flex; flex-direction: column; gap: 14px; background: var(--paper); }
 .pages-screen .chead { display: flex; align-items: center; justify-content: space-between; }

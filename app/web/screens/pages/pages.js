@@ -518,7 +518,11 @@ function databaseBox(page, inside = false) {
     state.made.push(...made);
     await draw();
     fields()[at.r]?.[at.c]?.focus();
-    toast(left ? `Pasted, but ${left} ${left === 1 ? "cell does" : "cells do"} not fit its column` : "Pasted", "", () => send(back).then(draw, () => null)); // `dbEdit` said why
+    toast(left ? `Pasted, but ${left} ${left === 1 ? "cell does" : "cells do"} not fit its column` : "Pasted", "", () => send(back).then(() => {
+      // (the cursor is in a cell still, and what is there is not what was typed)
+      if (area.contains(document.activeElement)) document.activeElement.blur();
+      draw();
+    }, () => null)); // `dbEdit` said why
   });
   area.addEventListener("focusout", () => { saveCell(); if (owed) setTimeout(draw); });
   // what is worked out follows what is typed
@@ -586,7 +590,7 @@ function databaseBox(page, inside = false) {
       c.name, sorted(c) ? el("span", { className: "arrow", text: sorted(c) === "down" ? "↓" : "↑", ariaHidden: "true" }) : null))),
     el("th", { dataset: { column: "" } }, el("button", { type: "button", className: "plain-btn", ariaHasPopup: "menu", onclick: () => columnsOf.add(() => heads(""), page, d.columns, draw) }, icon("plus", 14), "Column")));
     const body = d.rows.map((r, i) => el("tr", { dataset: { row: r.id } }, ...d.columns.map((c) => el("td", {}, c.id !== "name" ? cellInput(page, c, r, state) : el("div", { className: "dbname" }, gripOf(r, i, d.rows, Boolean(sort)), cellInput(page, c, r, state),
-      el("c-iconbutton", { icon: "full", size: "small", label: `Open ${r.cells.name || "Untitled"}`, onclick: () => openRow(page, r) })))),
+      el("c-iconbutton", { className: "dbopen", icon: "full", size: "small", label: `Open ${r.cells.name || "Untitled"}`, onclick: () => openRow(page, r) })))),
       el("td", {}, el("button", { type: "button", className: "dbx", ariaLabel: "Delete row", onclick: () => dropRow(page, r, draw) }, icon("trash", 14)))));
     const board = state.mode === "board" ? boardView(page, d, state, draw)
       : state.mode === "list" ? listView(page, d, draw)
@@ -695,7 +699,7 @@ function shutBeside(cursor = true) {
   // what was typed there stands in the table too
   flush().then(() => drawTables(v.of));
   // (a press on a button does not give it the focus everywhere)
-  if (cursor) (document.querySelector(`.pages-screen tr[data-row="${CSS.escape(v.row)}"] .dbname c-iconbutton button`) ?? v.from)?.focus({ preventScroll: true });
+  if (cursor) (document.querySelector(`.pages-screen tr[data-row="${CSS.escape(v.row)}"] .dbopen button`) ?? v.from)?.focus({ preventScroll: true });
 }
 // the table `db`, wherever it stands on the screen
 function drawTables(db) {
