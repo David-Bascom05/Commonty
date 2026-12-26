@@ -98,7 +98,7 @@ pub(super) fn plays(part: &str, at: &Path) {
     match part {
         "home-1" => fill(&d, &fleet, at),
         "laptop-off" => {
-            unsent(&d);
+            unsent(&d, at);
             // put away as a lid is closed
             d.lock(Why::Asked);
             return;
@@ -163,7 +163,7 @@ fn each(apps: &[&dyn Fn()]) {
 }
 
 /// Offline, in every app: some of it to what `later` changes too
-fn unsent(d: &Arc<Device>) {
+fn unsent(d: &Arc<Device>, at: &Path) {
     let t = things(d);
     each(&[
         &|| {
@@ -175,6 +175,9 @@ fn unsent(d: &Arc<Device>) {
         &|| {
             photos(d, json!({ "do": "caption", "id": t.photos[0], "text": "captioned on the laptop" }));
             photos(d, json!({ "do": "caption", "id": t.photos[1], "text": "said on the laptop alone" }));
+            let added = d.photos_add(vec![("laptop.jpg".into(), jpeg(201), 1_700_100_000)]).unwrap();
+            eprintln!("a photo added offline: {added}");
+            std::fs::write(at.join("photo-offline.json"), added.to_string()).unwrap();
         },
         &|| {
             pages(d, json!({ "do": "edit", "page": t.trip, "edits": [{ "do": "add_block", "after": "a", "new": "l", "type": "text" }, { "do": "set_text", "block": "l", "text": "Line from the laptop" }] }));
@@ -256,8 +259,8 @@ fn later(d: &Arc<Device>) {
 }
 
 /// What the laptop shows once it is back, and what the other device then does
-fn back() -> &'static (Value, Value) {
-    static BACK: OnceLock<Result<(Value, Value), String>> = OnceLock::new();
+fn back() -> &'static (Value, Value, Value) {
+    static BACK: OnceLock<Result<(Value, Value, Value), String>> = OnceLock::new();
     once(&BACK, || {
         let tmp = tempfile::tempdir().unwrap();
         let at = tmp.path().to_path_buf();
@@ -283,13 +286,13 @@ globalThis.Date = class extends Real { constructor(...a) { a.length ? super(...a
         let world = world.join();
         parts.unwrap_or_else(|e| std::panic::resume_unwind(e));
         world.unwrap_or_else(|e| std::panic::resume_unwind(e));
-        (read(&at, "laptop-back.json"), read(&at, "home-end.json"))
+        (read(&at, "laptop-back.json"), read(&at, "home-end.json"), read(&at, "photo-offline.json"))
     })
 }
 
 #[test]
 fn both_devices_show_the_same_again() {
-    let (laptop, home) = back();
+    let (laptop, home, _) = back();
     let (mut laptop, mut home) = (laptop.clone(), home.clone());
     // the page last looked at is each device's own
     [&mut laptop, &mut home].into_iter().for_each(|all| { all["Pages"]["open"].as_object_mut().unwrap().remove("last"); });
@@ -300,7 +303,7 @@ fn both_devices_show_the_same_again() {
 
 // each app shows what `kept` says, on both devices
 fn shows(app: &str, kept: &[&str]) {
-    let (laptop, home) = back();
+    let (laptop, home, _) = back();
     for (whose, all) in [("the laptop", laptop), ("the other device", home)] {
         let text = all[app].to_string();
         let gone: Vec<_> = kept.iter().filter(|k| !text.contains(**k)).collect();
@@ -312,7 +315,7 @@ fn shows(app: &str, kept: &[&str]) {
 /// one is beside it (a file, a password) or gave way
 #[test]
 fn nothing_old_takes_the_place_of_something_newer() {
-    let (laptop, home) = back();
+    let (laptop, home, _) = back();
     for all in [laptop, home] {
         assert_eq!(all["Files"]["notes.txt"], hash(b"ann's notes, 200 days later"));
         assert_eq!(all["Files"]["empty"], hash(b"not empty any more"));
@@ -333,6 +336,16 @@ fn files_keep_both() {
 }
 #[test]
 fn photos_keep_both() { shows("Photos", &["captioned later", "said on the laptop alone", &hash(&jpeg(133))]) }
+/// A photo added with no network is in the library at once, and on every
+/// device once there is one
+#[test]
+fn a_photo_added_offline_is_kept() {
+    let (laptop, home, added) = back();
+    assert!(added[0]["id"].is_string(), "offline: {added}");
+    for all in [laptop, home] {
+        assert!(all["Photos"].to_string().contains(&hash(&jpeg(201))), "it is not in the library");
+    }
+}
 #[test]
 fn pages_keep_both() { shows("Pages", &["Line from the laptop", "Line from later", "Trains, later", "Ferry", "Begun on the laptop"]) }
 #[test]
