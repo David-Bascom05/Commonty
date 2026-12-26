@@ -371,8 +371,9 @@ fn merges_are_the_same_whatever_order_devices_meet() {
     let t2 = add(&mut one, &lib, &bytes(200, 2), None, "T2");
     two.refresh(&lib, &Mine(&mine), &none, 1_000).unwrap();
     one.mark(&Mine(&mine), &Item::Track(t1.clone()), true, Some(4), 100).unwrap();
-    two.mark(&Mine(&mine), &Item::Track(t2.clone()), true, None, 101).unwrap();
+    // said before it knew of that one: the later stands
     two.mark(&Mine(&mine), &Item::Track(t1.clone()), false, Some(2), 99).unwrap();
+    two.mark(&Mine(&mine), &Item::Track(t2.clone()), true, None, 101).unwrap();
     one.refresh(&lib, &Mine(&mine), &none, 1_000).unwrap();
     two.refresh(&lib, &Mine(&mine), &none, 1_000).unwrap();
     for m in [&one, &two] {
