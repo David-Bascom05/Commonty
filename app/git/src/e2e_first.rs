@@ -187,6 +187,27 @@ fn the_app_fetches_a_first_copy_once_behind_the_page() {
     }
 }
 
+/// The app's fresh look answers with the list, and makes the first copies
+/// behind it without the repository ever opened
+#[test]
+fn the_app_makes_first_copies_behind_the_list() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("one");
+    std::fs::create_dir_all(&dir).unwrap();
+    write_bound(&dir, &Bound { username: "maria".into(), account: hex::encode([7; 32]), joining: false, guest: false }).unwrap();
+    let (d, _) = with_slow_box(&dir);
+    pushed(&d, tmp.path(), 2, 3, 2 << 20);
+    let local = crate::git::local(&d, &dir.join("git"), "maria");
+    assert!(local.cold("first-garden"));
+    let list = d.git_in(None, act(&json!({ "do": "refresh" }))).unwrap();
+    assert_eq!(list[0]["name"], "first-garden");
+    let began = Instant::now();
+    while !local.uncopied().is_empty() {
+        assert!(began.elapsed() < Duration::from_secs(30), "never copied");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
 /// Measured by hand: cargo test -p commonty-app-git first_opening -- --ignored --nocapture
 #[test]
 #[ignore = "about a minute: 300 MB over a line of 50 Mbit/s"]
@@ -199,4 +220,166 @@ fn first_opening_of_300_mb() {
         println!("{what}: {at:.1?}");
     }
     println!("whole: {whole:.1?}");
+}
+
+/// The walk's own world opens a large repository as the app does: its front
+/// page before its copy is whole. MB=300 for one as large as people have
+#[test]
+fn the_walks_world_opens_a_large_one_before_its_copy_is_whole() {
+    use crate::gitworld::{World, BOX_MS, BOX_RATE};
+    use std::sync::atomic::Ordering::Relaxed;
+    let mb: usize = std::env::var("MB").ok().and_then(|m| m.parse().ok()).unwrap_or(24);
+    let tmp = tempfile::tempdir().unwrap();
+    let w = World::at(tmp.path(), "david").unwrap();
+    let ask = |v: Value| w.run(act(&v)).unwrap();
+    let began = Instant::now();
+    w.push_large("first-workshop", mb, 5000, 131).unwrap();
+    println!("pushed {mb} MB in {:.1?}", began.elapsed());
+    commonty_git::app::tell_moved("first-workshop");
+    assert!(w.local().cold("first-workshop"));
+    // 50 Mbit/s, 40 ms away
+    BOX_RATE.store(6_250_000, Relaxed);
+    BOX_MS.store(40, Relaxed);
+    let began = Instant::now();
+    let got: Vec<Value> = std::thread::scope(|s| {
+        let w = &w;
+        ["repo", "tree", "commits", "readme"].map(|d| s.spawn(move || {
+            let v = w.first(&act(&json!({ "do": d, "repo": "first-workshop" })), |copy| { std::thread::spawn(copy); }).unwrap().unwrap();
+            println!("{d} after {:.1?}", began.elapsed());
+            v
+        })).into_iter().map(|t| t.join().unwrap()).collect()
+    });
+    let page = began.elapsed();
+    assert!(w.local().cold("first-workshop"), "the page waited for the whole copy");
+    BOX_RATE.store(0, Relaxed);
+    BOX_MS.store(0, Relaxed);
+    assert_eq!(got[3]["text"], "# Workshop\n\nBuild 4999\n");
+    assert_eq!(got[2]["commits"][0]["summary"], "Build 4999");
+    // a model kept as a Git LFS object, once the copy is there
+    let model = ask(json!({ "do": "bytes", "repo": "first-workshop", "path": "models/post-130.stl" }));
+    println!("page {page:.1?}, a model after {:.1?}: {model:.60}", began.elapsed());
+    assert!(model["size"].as_u64().unwrap() > 1000, "{model}");
+}
+
+/// A large repository made on another device: the fresh look lists it at
+/// once and answers, and never waits for its first copy
+#[test]
+fn a_fresh_look_lists_a_large_one_before_its_copy() {
+    let tmp = tempfile::tempdir().unwrap();
+    // 12 MiB on a line of 4 MiB a second
+    let mut c = new_device(tmp.path(), 1, 6, 2 << 20, Some(4 << 20), 2);
+    let local = Local::new(&tmp.path().join("two/git"), "maria");
+    let began = Instant::now();
+    let list = local.run(&mut c, act(&json!({ "do": "refresh" }))).unwrap();
+    let took = began.elapsed();
+    assert_eq!(list[0]["name"], "first-garden");
+    assert!(took < Duration::from_millis(1500), "the list came after {took:?}");
+    // its copy is left to be made behind the list, which then has it whole
+    assert_eq!(local.uncopied(), ["first-garden"]);
+    let card = local.run(&mut c, act(&json!({ "do": "repo", "repo": "first-garden" }))).unwrap();
+    assert!(local.uncopied().is_empty());
+    let list = local.run(&mut c, act(&json!({ "do": "refresh" }))).unwrap();
+    assert_eq!(list, json!([card]));
+}
+
+/// A repository made on another device once this one had read its list whole:
+/// it stays in the list while its copy is still to come
+#[test]
+fn a_repository_from_another_device_stays_in_the_list() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (d, slow) = with_slow_box(&tmp.path().join("one"));
+    pushed(&d, tmp.path(), 1, 1, 1 << 10);
+    let mut c = second(&d, &tmp.path().join("two"), &slow);
+    let local = Local::new(&tmp.path().join("two/git"), "maria");
+    let garden = std::collections::BTreeSet::from(["first-garden".to_string()]);
+    let both = std::collections::BTreeSet::from(["first-garden".to_string(), "first-shed".to_string()]);
+    local.run(&mut c, act(&json!({ "do": "refresh" }))).unwrap();
+    local.run(&mut c, act(&json!({ "do": "repo", "repo": "first-garden" }))).unwrap();
+    let names = |c: &mut Client, action: &str| {
+        let list = local.run(c, act(&json!({ "do": action }))).unwrap();
+        list.as_array().unwrap().iter().map(|r| r["name"].as_str().unwrap().to_string()).collect::<std::collections::BTreeSet<_>>()
+    };
+    assert_eq!((names(&mut c, "refresh"), names(&mut c, "repos")), (garden.clone(), garden));
+    let one = Local::new(&tmp.path().join("one/git"), "maria");
+    d.with_client_mut(|c| one.run(c, act(&json!({ "do": "create", "repo": "first-shed", "description": "", "public": false })))).unwrap();
+    commonty_app_device::testing::until_whole(&d);
+    c.sync().unwrap();
+    assert_eq!(names(&mut c, "refresh"), both);
+    assert_eq!(local.uncopied(), ["first-shed"]);
+    assert_eq!(names(&mut c, "repos"), both);
+    // and after a change here dropped the kept list
+    local.forget_cards();
+    assert_eq!(names(&mut c, "repos"), both);
+    assert_eq!(names(&mut c, "refresh"), both);
+    assert_eq!(local.uncopied(), ["first-shed"]);
+}
+
+struct Gated(Arc<Slow>, Arc<crate::gitworld::Gate>);
+
+impl PieceStore for Gated {
+    fn put(&self, name: &str, bytes: &[u8]) -> std::io::Result<()> { self.0.put(name, bytes) }
+    fn get(&self, name: &str) -> std::io::Result<Vec<u8>> { self.0.get(name).inspect(|b| self.1.pass(b.len())) }
+    fn get_range(&self, name: &str, offset: u64, len: u64) -> std::io::Result<Vec<u8>> { self.0.get_range(name, offset, len).inspect(|b| self.1.pass(b.len())) }
+    fn exists(&self, name: &str) -> std::io::Result<bool> { self.0.exists(name) }
+    fn delete(&self, name: &str) -> std::io::Result<()> { self.0.delete(name) }
+    fn list(&self, prefix: &str) -> std::io::Result<Vec<String>> { self.0.list(prefix) }
+    fn list_page(&self, prefix: &str, after: &str, limit: usize) -> std::io::Result<Vec<String>> { self.0.list_page(prefix, after, limit) }
+    fn free(&self) -> std::io::Result<u64> { self.0.free() }
+    fn space(&self) -> std::io::Result<(u64, u64)> { self.0.space() }
+    fn disks(&self) -> std::io::Result<Vec<(u64, u64, u64, bool)>> { self.0.disks() }
+    fn takes_checkpoints(&self) -> std::io::Result<bool> { Ok(true) }
+    commonty_storage::no_retention!();
+}
+
+/// The app itself, its box holding back the large part of a repository:
+/// every tab beside Code is there all the same
+#[test]
+fn no_tab_waits_for_a_large_repository_to_come_in() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("one");
+    std::fs::create_dir_all(&dir).unwrap();
+    write_bound(&dir, &Bound { username: "maria".into(), account: hex::encode([7; 32]), joining: false, guest: false }).unwrap();
+    let (d, slow) = with_slow_box(&dir);
+    pushed(&d, tmp.path(), 1, 12, 2 << 20);
+    let gate = Arc::new(crate::gitworld::Gate::new());
+    // what this device pushed is on the box alone, as on a new one
+    let cache = d.read_copy().unwrap().dir().join("cache");
+    for f in std::fs::read_dir(&cache).unwrap() {
+        std::fs::remove_file(f.unwrap().path()).unwrap();
+    }
+    let held = Arc::new(Gated(slow, gate.clone()));
+    d.with_client_mut(|c| { c.attach(PLACE, "r", "h", "box", held); Ok(()) }).unwrap();
+    gate.shut(commonty_git::early::MOST);
+    let local = crate::git::local(&d, &dir.join("git"), "maria");
+    let tip = d.git_in(None, act(&page()[2])).unwrap()["commits"][0]["id"].clone();
+    let of = |v: Value| { let mut v = v; v["repo"] = json!("first-garden"); v };
+    let asked = [json!({ "do": "issues", "kind": "issue", "state": "open" }), json!({ "do": "issues", "kind": "pull", "state": "closed" }), json!({ "do": "branches" }), json!({ "do": "tags" }),
+        json!({ "do": "releases" }), json!({ "do": "packages" }), json!({ "do": "runs" }), json!({ "do": "caches" }), json!({ "do": "actions" }), json!({ "do": "watch" }), json!({ "do": "rulesets" }),
+        json!({ "do": "about" }), json!({ "do": "images" }), json!({ "do": "activity" })];
+    let (tell, told) = std::sync::mpsc::channel();
+    std::thread::scope(|s| {
+        for a in &asked {
+            let (d, tell, a) = (&d, tell.clone(), of(a.clone()));
+            s.spawn(move || { let v = d.git_in(None, act(&a)); let _ = tell.send((a["do"].as_str().unwrap().to_string(), v)); });
+        }
+        let mut left: Vec<String> = asked.iter().map(|a| a["do"].as_str().unwrap().to_string()).collect();
+        let mut wrong = Vec::new();
+        while !left.is_empty() {
+            let Ok((what, v)) = told.recv_timeout(Duration::from_secs(10)) else { break };
+            left.remove(left.iter().position(|l| *l == what).unwrap());
+            if let Err(e) = &v { wrong.push(format!("{what}: {e}")); }
+            if what == "about" { assert_eq!(v.unwrap()["counting"], true); }
+        }
+        let cold = local.cold("first-garden");
+        gate.open();
+        assert!(cold, "the copy was whole: nothing is shown by this");
+        assert!(left.is_empty() && wrong.is_empty(), "waited for the copy: {left:?}, refused: {wrong:?}");
+    });
+    // whole, and counted, once it is let through
+    let began = Instant::now();
+    while d.git_in(None, act(&of(json!({ "do": "about" })))).unwrap()["counting"] == true {
+        assert!(began.elapsed() < Duration::from_secs(30), "never counted");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(d.git_in(None, act(&of(json!({ "do": "commit", "id": tip })))).unwrap()["commit"]["summary"], "Push 0");
 }

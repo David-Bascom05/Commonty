@@ -1801,6 +1801,7 @@ dependencies = [
  "tempfile",
  "ureq",
  "zeroize",
+ "zstd",
 ]
 
 [[package]]
@@ -1846,6 +1847,9 @@ name = "commonty-app-music"
 version = "0.1.0"
 dependencies = [
  "blake3",
+ "commonty-accounts-core",
+ "commonty-accounts-worker",
+ "commonty-app-authn",
  "commonty-app-core",
  "commonty-app-device",
  "commonty-loopback",
@@ -1959,6 +1963,7 @@ dependencies = [
 name = "commonty-app-projects"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "commonty-accounts-worker",
  "commonty-app-authn",
  "commonty-app-core",

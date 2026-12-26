@@ -10,6 +10,7 @@ crate: pub mod ci
 crate: pub mod collabapp
 crate: pub mod device
 crate: pub mod dispatch
+crate: pub mod early
 crate: pub mod environments
 crate: pub mod gitcli
 crate: pub mod gixops
@@ -174,6 +175,7 @@ crate::app: impl Local :: pub fn public_file(&self, owner: &str, repo: &str, oid
 crate::app: impl Local :: pub fn quick(&self, a: &Action) -> Option<Result<Value, String>>
 crate::app: impl Local :: pub fn run(&self, c: &mut dyn Storage, a: Action) -> Result<Value, String>
 crate::app: impl Local :: pub fn tidy(&self, c: &mut dyn Storage, repo: &str) -> Result<(), String>
+crate::app: impl Local :: pub fn uncopied(&self) -> Vec<String>
 crate::app: impl Local :: pub fn wants_whole(&self, owner: &[u8; 32]) -> bool
 crate::app: impl Local :: pub fn with_counter(mut self, counter: std::sync::Arc<dyn crate::talk::Counter + Send + Sync>, names_key: Option<crate::record::Key>) -> Local
 crate::app: impl Local :: pub fn with_github(mut self, url: &str, api: &str) -> Local
