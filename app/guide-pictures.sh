@@ -33,7 +33,8 @@ picture() {
     OrgAcme) echo sharing/organisation ;;
     SettingsHardware) echo your-boxes/boxes ;;
     AddBox) echo your-boxes/add ;;
-    PasswordsStarted) echo apps/passwords/item ;;
+    PasswordsPickBank) echo apps/passwords/item ;;
+    PasswordsTyped) echo apps/passwords/edit ;;
     PasswordsSettings) echo apps/passwords/settings ;;
     PagesOpen) echo apps/pages/page ;;
     PagesDatabase) echo apps/pages/database ;;

@@ -14,7 +14,7 @@
       "apps/pages/index", "apps/pages/write", "apps/pages/organise", "apps/pages/databases", "apps/pages/comments-and-history", "apps/pages/import-and-export", "apps/pages/shortcuts"
     ] },
     { "title": "Passwords", "pages": [
-      "apps/passwords/index", "apps/passwords/add-a-login", "apps/passwords/use", "apps/passwords/browser", "apps/passwords/import-and-export", "apps/passwords/settings"
+      "apps/passwords/index", "apps/passwords/add-a-login", "apps/passwords/use", "apps/passwords/change-and-delete", "apps/passwords/attachments", "apps/passwords/browser", "apps/passwords/bitwarden-apps", "apps/passwords/import-and-export", "apps/passwords/settings"
     ] },
     { "title": "Movies", "pages": [
       "apps/movies/index", "apps/movies/add", "apps/movies/watch", "apps/movies/download", "apps/movies/tv", "apps/movies/settings", "apps/movies/shortcuts"
