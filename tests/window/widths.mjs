@@ -52,11 +52,12 @@ const APP = `(() => {
 
 const settings = (tab, more = {}) => ({ name: `Settings, ${tab}`, screen: "settings", params: { tab, ...more }, room: ".settings > .page", ready: ".settings .page > :nth-child(2)" });
 const PAGES = [
-  ...["account", "apps", "movies", "music", "pages", "admin", "storage", "hardware", "monty", "device", "network", "programs", "orgs", "developer"].map((t) => settings(t)),
+  ...["account", "apps", "admin", "storage", "hardware", "monty", "device", "network", "programs", "orgs", "developer"].map((t) => settings(t)),
   { ...settings("orgs", { org: "o" }), name: "Settings, an organisation", ready: ".org-tab > section" },
   { name: "Projects, for me", screen: "projects", params: { place: { kind: "settings" } }, room: ".pj-notify-cols", ready: ".pj-notify-cols" },
   { name: "Projects, a team", screen: "projects", params: { place: { kind: "settings", team: "t" } }, room: ".pj-settings", ready: ".pj-settings .pj-wip" },
   { name: "Passwords", screen: "passwordsSettings", params: {}, room: ".pw-set", ready: ".pw-set .pw-sec" },
+  ...["movies", "music", "pages"].map((app) => ({ name: `${app}' own settings`, screen: `${app}Settings`, params: {}, room: "c-settings > .page", ready: `c-settings[data-app=${app}] c-row` })),
   { name: "Files", screen: "filesSettings", params: {}, room: ".files-page", ready: ".files-page c-row" },
   { name: "Photos", screen: "photoSettings", params: {}, room: ".ph-main", ready: ".ph-cards" },
   { name: "Git, a repository", screen: "git", params: { to: "/ann/blog/settings" }, room: ".settings-main", ready: ".settings-main .danger-zone" },
