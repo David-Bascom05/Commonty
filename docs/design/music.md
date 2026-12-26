@@ -794,6 +794,8 @@ Next plays what was opened. A record's songs are asked for once, however many
 wait for them, and not behind the rows of Home. A jump reads near its place by the file's own table
 (within a hundredth of the song), not all before it. A song or a jump let go
 of ends its wait: the next does not wait for an answer nobody needs.
+A press has the line to itself: what is on its way for the songs asked ahead
+and for the song left stops there, and is asked for anew when it is wanted.
 
 With the network away a song is not passed over. What was fetched plays on;
 then it is silent, and goes on where it was, by itself, within a few seconds

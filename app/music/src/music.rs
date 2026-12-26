@@ -888,6 +888,7 @@ impl MusicExt for Device {
                 let queue = LockedQueue::build(&Maker { lib: o.lib.clone(), backend: backend(), offline_only: false, ready: Some(sitting.clone()) }, &refs).map_err(|e| e.to_string())?;
                 let p = player()?;
                 if !shelf.still_pressed(press) { return Err("something else was chosen since".into()); }
+                crate::music_podcast::Ready::pressed(&sitting, refs.get(start).map_or("", |r| &r.id));
                 p.set_queue_since(queue, start, pressed).map_err(refused)?;
                 keep_queue(self, o.lib.clone(), refs.into_iter().filter(|r| r.space == ME).map(|r| r.id).collect());
                 if let Some(f) = &record { let _ = shelf.has_played(f); }
@@ -1216,6 +1217,7 @@ impl MusicExt for Device {
                 let queue = LockedQueue::build(&Maker { lib: o.lib.clone(), backend: backend(), offline_only: false, ready: Some(sitting.clone()) }, &refs).map_err(|e| e.to_string())?;
                 let p = player()?;
                 if !shelf.still_pressed(press) { return Err("something else was chosen since".into()); }
+                crate::music_podcast::Ready::pressed(&sitting, refs.get(start).map_or("", |r| &r.id));
                 p.set_queue_since(queue, start, pressed).map_err(refused)?;
                 // it plays: a list of what was played that cannot be written does not stop it
                 let _ = shelf.has_played(&page.found);
@@ -1256,6 +1258,7 @@ impl MusicExt for Device {
                 let queue = LockedQueue::build(&maker(), std::slice::from_ref(&first)).map_err(|e| e.to_string())?;
                 let p = player()?;
                 if !shelf.still_pressed(press) { return Err("something else was chosen since".into()); }
+                crate::music_podcast::Ready::pressed(&sitting, &first.id);
                 p.set_queue_since(queue, 0, pressed).map_err(refused)?;
                 let of = p.alive();
                 // what was pressed counts as played; one that cannot be written stops nothing

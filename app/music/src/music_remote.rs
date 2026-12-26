@@ -51,10 +51,33 @@ type Block = (u64, Vec<u8>);
 /// What is on its way of a file: the answer that holds its first `HEAD` parts,
 /// read on by whoever needs the next of them (its number), whether somebody is
 /// at it now, and a part behind them asked for ahead. Who needs one of these
-/// waits for it, and asks no second time.
+/// waits for it, and asks no second time. `left`: another song was pressed, and
+/// what is asked ahead of this one stops; who plays it is not stopped.
 #[derive(Default)]
-struct Coming { head: Option<(u64, Head)>, reading: bool, ahead: Option<u64> }
+struct Coming { head: Option<(u64, Head)>, reading: bool, ahead: Option<u64>, left: bool }
 type Head = ureq::BodyReader<'static>;
+/// Whether what is read is still wanted: looked at every `STEP` of an answer.
+type Wanted<'a> = &'a dyn Fn() -> bool;
+const STEP: usize = 8 * 1024;
+
+/// Up to `most` bytes of an answer, as long as they are wanted: one let go of ends its connection,
+/// and the line is free for what was pressed since.
+fn taken(from: &mut dyn io::Read, most: usize, wanted: Wanted) -> io::Result<Vec<u8>> {
+    let mut b = vec![0u8; most];
+    let mut n = 0;
+    while n < most {
+        if !wanted() { return Err(let_go()); }
+        match from.read(&mut b[n..most.min(n + STEP)]) {
+            Ok(0) => break,
+            Ok(k) => n += k,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(io::Error::new(io::ErrorKind::NotConnected, e)),
+        }
+    }
+    b.truncate(n);
+    Ok(b)
+}
+fn let_go() -> io::Error { io::Error::other("let go of") }
 
 pub struct Remote {
     url: String,
@@ -105,9 +128,10 @@ impl RangeSource for Reading {
     fn read_at(&self, at: u64, buf: &mut [u8]) -> io::Result<usize> {
         read(self.file.size, at, buf, &|i, two| {
             unless_away(&*self.up, || {
-                if self.left.load(Ordering::Acquire) { return Err(io::Error::other("let go of")); }
+                let wanted = || !self.left.load(Ordering::Acquire);
+                if !wanted() { return Err(let_go()); }
                 let began = std::time::Instant::now();
-                self.file.block(i, two).inspect_err(|_| if began.elapsed() >= SOON { self.file.slow.store(true, Ordering::Relaxed) })
+                self.file.block(i, two, &wanted).inspect_err(|_| if began.elapsed() >= SOON { self.file.slow.store(true, Ordering::Relaxed) })
             })
         })
     }
@@ -158,13 +182,14 @@ fn request(agent: &ureq::Agent, url: &str, from: u64, to: u64, soon: bool) -> Re
     agent.get(url).header("range", &format!("bytes={from}-{to}")).config().timeout_recv_response(most).timeout_recv_body(most).build().call()
 }
 
-fn range(agent: &ureq::Agent, url: &str, from: u64, to: u64, soon: bool) -> io::Result<Part> {
+fn range(agent: &ureq::Agent, url: &str, from: u64, to: u64, soon: bool, wanted: Wanted) -> io::Result<Part> {
     use ureq::ResponseExt as _;
-    let mut resp = request(agent, url, from, to, soon).map_err(nobody)?;
+    let resp = request(agent, url, from, to, soon).map_err(nobody)?;
     let at = resp.get_uri().to_string();
     let status = resp.status().as_u16();
     let total = total(&resp);
-    let body = resp.body_mut().with_config().limit(ONWARD * BLOCK + 1024).read_to_vec().map_err(nobody)?;
+    // more than was asked for is not read: the length says it is wrong
+    let body = taken(&mut resp.into_body().into_reader(), (ONWARD * BLOCK + 1024) as usize, wanted)?;
     Ok((status, total, body, at))
 }
 
@@ -179,7 +204,7 @@ impl Remote {
         if !allow_local && local_host(url) { return Err(io::Error::other("an address on this computer's own network is not asked")); }
         // the first part is asked for whole: it says the size and is the start the player reads
         let agent = new_agent(false);
-        let (status, total, body, at) = range(&agent, url, 0, BLOCK - 1, false)?;
+        let (status, total, body, at) = range(&agent, url, 0, BLOCK - 1, false, &|| true)?;
         let size = match (status, total) {
             (206, Some(t)) if !body.is_empty() => t,
             _ => return Err(io::Error::other("that server does not send parts of a file")),
@@ -215,9 +240,11 @@ impl Remote {
     /// What a play reads before its first sound, fetched now: the head, and where
     /// the sound begins behind a tag.
     pub(crate) fn warm(&self) -> io::Result<()> {
-        let part = commonty_music_play::source::tag_len(&self.block(0, false)?) / BLOCK;
+        let wanted = || !self.coming.0.lock().unwrap_or_else(|e| e.into_inner()).left;
+        if !wanted() { return Err(let_go()); }
+        let part = commonty_music_play::source::tag_len(&self.block(0, false, &wanted)?) / BLOCK;
         if part < HEAD {
-            for i in 1..HEAD.min(self.size.div_ceil(BLOCK)) { self.block(i, false)?; }
+            for i in 1..HEAD.min(self.size.div_ceil(BLOCK)) { self.block(i, false, &wanted)?; }
             return Ok(());
         }
         if part * BLOCK >= self.size { return Ok(()); }
@@ -225,7 +252,7 @@ impl Remote {
         let mut c = told.wait_while(coming.lock().unwrap_or_else(|e| e.into_inner()), |c| c.ahead.is_some()).unwrap_or_else(|e| e.into_inner());
         (c.head, c.ahead) = (None, Some(part)); // the picture is not asked for
         drop(c);
-        let got = self.ask(part, false);
+        let got = self.ask(part, false, &wanted);
         coming.lock().unwrap_or_else(|e| e.into_inner()).ahead = None;
         told.notify_all();
         got.map(|_| ())
@@ -234,7 +261,7 @@ impl Remote {
     /// The next of the first parts, from the one answer that holds them all, and
     /// what is left of it: the player begins with the first, and a tag with a
     /// picture in it is passed without a second question.
-    fn head(&self, on: Option<(u64, Head)>) -> io::Result<Option<(u64, Head)>> {
+    fn head(&self, on: Option<(u64, Head)>, wanted: Wanted) -> io::Result<Option<(u64, Head)>> {
         let end = (HEAD * BLOCK).min(self.size);
         let ask = |place: &str| -> io::Result<Head> {
             use ureq::ResponseExt as _;
@@ -254,8 +281,9 @@ impl Remote {
                 (0, ask(&direct).or_else(|e| if direct == self.url { Err(e) } else { ask(&self.url) })?)
             }
         };
-        let mut b = vec![0u8; (end - i * BLOCK).min(BLOCK) as usize];
-        io::Read::read_exact(&mut body, &mut b).map_err(|e| io::Error::new(io::ErrorKind::NotConnected, e))?;
+        let most = (end - i * BLOCK).min(BLOCK) as usize;
+        let b = taken(&mut body, most, wanted)?;
+        if b.len() < most { return Err(io::Error::new(io::ErrorKind::NotConnected, "it broke off")); }
         self.start.lock().unwrap_or_else(|e| e.into_inner()).push((i, b));
         Ok(((i + 1) * BLOCK < end).then_some((i + 1, body)))
     }
@@ -263,10 +291,17 @@ impl Remote {
     /// What was asked ahead of it is let go: it is asked for again when needed.
     pub(crate) fn forget(&self) { self.coming.0.lock().unwrap_or_else(|e| e.into_inner()).head = None; self.start.lock().unwrap_or_else(|e| e.into_inner()).clear(); }
 
+    /// Asked ahead for (`true`), or no longer: another song was pressed. What was on its way for it stops.
+    pub(crate) fn ahead(&self, on: bool) {
+        let mut c = self.coming.0.lock().unwrap_or_else(|e| e.into_inner());
+        c.left = !on;
+        if !on { c.head = None; }
+    }
+
     /// The parts that cover the first `bytes` of the file, fetched now: what
     /// the player reads first is here before it asks.
     pub fn prefetch(&self, bytes: u64) {
-        for i in 0..bytes.min(self.size).div_ceil(BLOCK) { let _ = self.block(i, false); }
+        for i in 0..bytes.min(self.size).div_ceil(BLOCK) { let _ = self.block(i, false, &|| true); }
     }
 
     fn have(&self, i: u64) -> Option<Vec<u8>> {
@@ -275,7 +310,7 @@ impl Remote {
         self.blocks.lock().unwrap_or_else(|e| e.into_inner()).iter().find(is).map(|b| b.1.clone())
     }
 
-    fn block(&self, i: u64, two: bool) -> io::Result<Vec<u8>> {
+    fn block(&self, i: u64, two: bool, wanted: Wanted) -> io::Result<Vec<u8>> {
         let (coming, told) = &*self.coming;
         let mut c = coming.lock().unwrap_or_else(|e| e.into_inner());
         loop {
@@ -286,7 +321,7 @@ impl Remote {
             if on.is_none() && !(self.listed && i == 0) { break; }
             c.reading = true;
             drop(c);
-            let got = self.head(on);
+            let got = self.head(on, wanted);
             c = coming.lock().unwrap_or_else(|e| e.into_inner());
             c.reading = false;
             told.notify_all();
@@ -297,11 +332,12 @@ impl Remote {
             }
         }
         drop(c);
-        self.ask(i, two)
+        self.ask(i, two, wanted)
     }
 
-    fn ask(&self, i: u64, two: bool) -> io::Result<Vec<u8>> {
+    fn ask(&self, i: u64, two: bool, wanted: Wanted) -> io::Result<Vec<u8>> {
         if let Some(b) = self.have(i) { return Ok(b); }
+        if !wanted() { return Err(let_go()); }
         // read on from the block before: more at once, up to what is here already
         let mut n = 1;
         let most = if i > 0 && self.have(i - 1).is_some() { ONWARD } else if two { 2 } else { 1 };
@@ -311,9 +347,9 @@ impl Remote {
         let direct = self.direct.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let whole = |g: &Part| g.0 == 206 && g.1.is_none_or(|t| t == self.size) && g.2.len() as u64 == to - from + 1;
         let soon = !self.slow.load(Ordering::Relaxed);
-        let mut got = range(&self.agent, &direct, from, to, soon);
+        let mut got = range(&self.agent, &direct, from, to, soon, wanted);
         // the place the first answer came from, or was listed, does not have it any more: ask the address given
-        if !got.as_ref().is_ok_and(whole) && direct != self.url { got = range(&self.agent, &self.url, from, to, soon); }
+        if !got.as_ref().is_ok_and(whole) && direct != self.url && wanted() { got = range(&self.agent, &self.url, from, to, soon, wanted); }
         let got = got?;
         if !self.allow_local && local_host(&got.3) { return Err(io::Error::other("an address on this computer's own network is not asked")); }
         if !whole(&got) { return Err(io::Error::other("a part came back wrong")); }
@@ -333,7 +369,7 @@ impl Remote {
 impl RangeSource for Remote {
     fn size(&self) -> u64 { self.size }
     fn far(&self) -> bool { true }
-    fn read_at(&self, at: u64, buf: &mut [u8]) -> io::Result<usize> { read(self.size, at, buf, &|i, two| self.block(i, two)) }
+    fn read_at(&self, at: u64, buf: &mut [u8]) -> io::Result<usize> { read(self.size, at, buf, &|i, two| self.block(i, two, &|| true)) }
 }
 
 #[cfg(test)]
@@ -514,6 +550,75 @@ pub(crate) mod tests {
         r.read_at(BLOCK * 3 + 7, &mut buf).unwrap();
         assert_eq!(buf, file[BLOCK as usize * 3 + 7..][..4096]);
         assert_eq!(server.join().unwrap(), format!("range: bytes=0-{}", BLOCK * 4 - 1));
+    }
+
+    // a server that sends an answer 8 KB at a time, and how much of all its answers went out
+    fn drips(file: Vec<u8>) -> (String, Arc<AtomicUsize>) {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://127.0.0.1:{}/a.mp3", l.local_addr().unwrap().port());
+        let sent = Arc::new(AtomicUsize::new(0));
+        let n = sent.clone();
+        std::thread::spawn(move || for c in l.incoming().flatten() {
+            let (file, n) = (file.clone(), n.clone());
+            std::thread::spawn(move || -> io::Result<()> {
+                let mut r = BufReader::new(c.try_clone()?);
+                let (mut c, mut line, mut want) = (c, String::new(), (0, 0));
+                while r.read_line(&mut line)? > 2 {
+                    if let Some(v) = line.to_lowercase().strip_prefix("range: bytes=") { let (a, b) = v.trim().split_once('-').unwrap(); want = (a.parse::<usize>().unwrap(), b.parse::<usize>().unwrap()); }
+                    line.clear();
+                }
+                write!(c, "HTTP/1.1 206 Partial Content\r\ncontent-range: bytes {}-{}/{}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n", want.0, want.1, file.len(), want.1 - want.0 + 1)?;
+                for part in file[want.0..=want.1].chunks(8 * 1024) { c.write_all(part)?; n.fetch_add(part.len(), Ordering::SeqCst); std::thread::sleep(Duration::from_millis(40)); }
+                Ok(())
+            });
+        });
+        (url, sent)
+    }
+
+    #[test]
+    fn what_was_asked_ahead_stops_when_another_song_is_pressed_and_is_whole_when_it_is_played() {
+        let file = data(BLOCK as usize * 6);
+        let (url, sent) = drips(file.clone());
+        let r = Arc::new(Remote::listed_here(&url, file.len() as u64, &new_agent(false)));
+        let until = |n: usize| { let t = std::time::Instant::now(); while sent.load(Ordering::SeqCst) < n { assert!(t.elapsed().as_secs() < 20); std::thread::sleep(Duration::from_millis(2)); } };
+        r.ahead(true);
+        std::thread::scope(|s| {
+            let warm = s.spawn(|| r.warm());
+            until(BLOCK as usize + 1); // its second part is on its way
+            r.ahead(false);
+            assert!(warm.join().unwrap().is_err());
+        });
+        std::thread::sleep(Duration::from_millis(300)); // the server finds the line closed
+        let went = sent.load(Ordering::SeqCst);
+        assert!(went < (HEAD * BLOCK) as usize, "the rest of the answer never came: {went}");
+        std::thread::sleep(Duration::from_millis(200));
+        assert_eq!(sent.load(Ordering::SeqCst), went);
+        assert!(r.warm().is_err(), "nor is it asked for by one who comes late");
+        assert_eq!(sent.load(Ordering::SeqCst), went);
+        // pressed after all, it plays to its end; and a player that waited for the start asked ahead asks itself
+        let mut buf = vec![0u8; 4096];
+        for (first, r) in [(false, r.clone()), (true, Arc::new(Remote::listed_here(&url, file.len() as u64, &new_agent(false))))] {
+            std::thread::scope(|s| {
+                if first { s.spawn(|| r.warm()); let n = sent.load(Ordering::SeqCst); until(n + 1); s.spawn(|| { std::thread::sleep(Duration::from_millis(30)); r.ahead(false); }); }
+                let play = Reading::new(r.for_playing(), Arc::new(|| true));
+                for at in [0, BLOCK - 100, BLOCK * 5] { assert_eq!(play.read_at(at, &mut buf).unwrap(), 4096); assert_eq!(buf, file[at as usize..at as usize + 4096]); }
+            });
+        }
+    }
+
+    #[test]
+    fn a_part_read_for_a_song_left_stops_on_its_way() {
+        let file = data(BLOCK as usize * 12);
+        let (url, sent) = drips(file.clone());
+        let play = Reading::new(Arc::new(Remote::listed_here(&url, file.len() as u64, &new_agent(false))), Arc::new(|| true));
+        std::thread::scope(|s| {
+            let read = s.spawn(|| play.read_at(BLOCK * 6 + BLOCK / 2 + 1, &mut [0u8; 64]));
+            while sent.load(Ordering::SeqCst) == 0 { std::thread::sleep(Duration::from_millis(2)); }
+            assert!(play.stop());
+            assert!(read.join().unwrap().is_err());
+        });
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(sent.load(Ordering::SeqCst) < 2 * BLOCK as usize, "it was not read to its end");
     }
 
     // the server goes away in the middle and comes back at the same address: with the network away that is

@@ -24,6 +24,8 @@ pub(crate) trait Ready {
     fn get(&self, id: &str) -> Option<Pair>;
     /// Its start is here before a press: those longest ago let theirs go
     fn ahead(&self, _: &Arc<Remote>) {}
+    /// This one was pressed: what is on its way for the others stops, and leaves it the line
+    fn pressed(&self, _id: &str) {}
     /// An item of the Internet Archive as it last said its files (and when), and its pictures: also of the sitting
     fn files(&self, id: &str) -> Option<(std::time::Instant, ArchiveFiles)>;
     fn keep_files(&self, id: &str, l: ArchiveFiles);
@@ -43,6 +45,12 @@ pub(crate) struct Readied(HashMap<String, Pair>, HashMap<String, (std::time::Ins
 const PICTURES: usize = 64 << 20;
 /// How many songs keep a start asked for ahead, some 128 KB each
 const AHEAD: usize = 40;
+impl Readied {
+    fn leave_all_but(&mut self, id: &str) {
+        let this = self.0.get(id).map(|p| p.1.clone());
+        for (_, r) in self.0.values() { if !this.as_ref().is_some_and(|t| Arc::ptr_eq(t, r)) { r.ahead(false); } }
+    }
+}
 impl commonty_app_device::sitting::OfSitting for Readied {
     const APP: &'static str = "music";
 }
@@ -55,9 +63,11 @@ impl Ready for commonty_app_device::sitting::Sitting {
         self.memory(|m: &mut Readied| {
             m.3.retain(|x| x.upgrade().is_some_and(|x| !Arc::ptr_eq(&x, r)));
             m.3.push_back(Arc::downgrade(r));
+            r.ahead(true);
             while m.3.len() > AHEAD { if let Some(old) = m.3.pop_front().and_then(|w| w.upgrade()) { old.forget(); } }
         });
     }
+    fn pressed(&self, id: &str) { self.memory(|m: &mut Readied| m.leave_all_but(id)); }
     fn files(&self, id: &str) -> Option<(std::time::Instant, ArchiveFiles)> { self.memory(|r: &mut Readied| r.1.get(id).cloned()).flatten() }
     fn keep_files(&self, id: &str, l: ArchiveFiles) {
         self.memory(|r: &mut Readied| { if r.1.len() >= 64 { r.1.clear(); } r.1.insert(id.to_string(), (std::time::Instant::now(), l)); });
@@ -215,6 +225,23 @@ pub(crate) fn who(id: &str, ready: &dyn Ready) -> Option<Arc<Playing>> { ready.g
 pub(crate) mod tests {
     use super::*;
     use std::collections::BTreeMap;
+
+    #[test]
+    fn a_press_leaves_the_line_to_its_own_song() {
+        // nobody is at this address: one still wanted asks and finds nobody, one left does not ask
+        let song = || Arc::new(Remote::listed_here("http://127.0.0.1:1/a.mp3", 500_000, &crate::music_remote::new_agent(false)));
+        let mut m = Readied::default();
+        let songs = [song(), song(), song()];
+        for (i, r) in songs.iter().enumerate() { m.0.insert(i.to_string(), (Default::default(), r.clone())); }
+        let asked = |m: &[Arc<Remote>; 3]| m.each_ref().map(|r| r.warm().unwrap_err().kind() == std::io::ErrorKind::NotConnected);
+        assert_eq!(asked(&songs), [true; 3]);
+        m.leave_all_but("1");
+        assert_eq!(asked(&songs), [false, true, false]);
+        songs[2].ahead(true);
+        assert_eq!(asked(&songs), [false, true, true], "asked ahead for anew");
+        m.leave_all_but("one of the person's own");
+        assert_eq!(asked(&songs), [false; 3]);
+    }
 
     struct Table(BTreeMap<&'static str, String>);
     #[derive(Default)]
