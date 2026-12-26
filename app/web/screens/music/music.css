@@ -171,6 +171,8 @@
 .mu-table .mu-more { margin: -8px -8px -8px 8px; vertical-align: middle; }
 @media (hover: hover) { .mu-table .mu-more { opacity: 0; } .mu-table tr:hover .mu-more, .mu-table tr:focus-within .mu-more { opacity: 1; } }
 .mu-panel-over { position: absolute; right: 8px; bottom: 84px; width: 340px; max-height: 60%; overflow-y: auto; padding: 16px; border-radius: 10px; background: var(--mu-pop); box-shadow: 0 8px 32px rgba(0, 0, 0, .5); display: grid; gap: 4px; align-content: start; }
+/* it ends above Monty, who stands over the bar's last button, unless he is tucked away */
+@media (min-width: 721px) { body:has(#monty:not(.m-tucked)) .mu-panel-over { bottom: 124px; } }
 .mu-panel-over h2 { font-size: 18px; margin-bottom: 8px; }
 .mu-panel-over p { margin: 0; color: var(--mu-muted); }
 .mu-panel-over p.past { color: var(--mu-ink); }
@@ -243,7 +245,9 @@ button.mu-hubcover { cursor: pointer; }
   .mu-quick { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .mu-right { display: none; }
   .mu-ways { display: none; }
-  .mu-bar.open ~ .mu-panel-over { left: 8px; right: 8px; bottom: 8px; width: auto; max-height: 70%; }
+  /* over the bar's two rows and the tabs; the last song can be scrolled clear of Monty */
+  .mu-panel-over { left: 8px; right: 8px; bottom: 176px; width: auto; max-height: 50%; padding-bottom: 72px; }
+  .mu-bar.open ~ .mu-panel-over { bottom: 8px; max-height: 70%; }
   /* the open player on a phone: what plays is over the bar, which has all its controls, large enough for a finger */
   .mu-page.opened .mu-tabs, .mu-bar.open .mu-now { display: none; }
   .mu-hub { padding: 4px 16px 16px; }

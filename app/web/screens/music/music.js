@@ -260,22 +260,37 @@ function load() {
     base = `${scheme}${l.token}/`;
     lib = l;
     if (!starting) status = l.player;
-    ask({ do: "podcasts" }).then((p) => { podcasts = p.feeds; if (page?.isConnected) drawSide(whole(lib)); }, () => {}); // the rest of the library stands; it is under Recent errors
-    ask({ do: "servers" }).then((p) => { servers = p.servers; if (page?.isConnected) drawSide(whole(lib)); }, () => {}); // the same
     // drawn even if the page is not on the document yet: an answer from this device can come first
     draw(whole(l));
     if (l.import?.running) followImport();
-    ask({ do: "prefs" }).then((p) => { lookups = p.lookups; if (page?.isConnected && lib && view.kind === "home") drawHome(); }, () => {}); // the look-ups stay off; under Recent errors
-    // lyrics and covers for what has none (when the person has look-ups on), behind the first screen
-    ask({ do: "lookup" }).then(followLookup, () => {}); // no look-up runs that can be followed
-    // what other devices added, behind the first screen
-    ask({ do: "refresh" }).then(() => reread()).then((n) => {
-      lib = n;
-      if (page?.isConnected) draw(whole(n));
-    }, () => {}); // what was drawn stays; under Recent errors
+    shown(behind);
   }, (e) => {
     page.querySelector(".mu-main").replaceChildren(says(el("p", { className: "mu-empty" }), `The library did not open: ${e}`));
   });
+}
+
+// `then` once the window has shown what was drawn, so nothing asked for next delays it; a window that
+// shows nothing (hidden, or slow) is waited for a moment only. Not at all if the person has left since
+function shown(then) {
+  const mine = page;
+  let late = 0;
+  const go = () => { if (!late) return; clearTimeout(late); late = 0; if (page === mine && lib) then(); };
+  late = setTimeout(go, 250);
+  requestAnimationFrame(() => setTimeout(go));
+}
+
+// what the first screen does not wait for
+function behind() {
+  ask({ do: "podcasts" }).then((p) => { podcasts = p.feeds; if (page?.isConnected) drawSide(whole(lib)); }, () => {}); // the rest of the library stands; it is under Recent errors
+  ask({ do: "servers" }).then((p) => { servers = p.servers; if (page?.isConnected) drawSide(whole(lib)); }, () => {}); // the same
+  ask({ do: "prefs" }).then((p) => { lookups = p.lookups; if (page?.isConnected && lib && view.kind === "home") drawHome(); }, () => {}); // the look-ups stay off; under Recent errors
+  // lyrics and covers for what has none (when the person has look-ups on), behind the first screen
+  ask({ do: "lookup" }).then(followLookup, () => {}); // no look-up runs that can be followed
+  // what other devices added, behind the first screen
+  ask({ do: "refresh" }).then(() => reread()).then((n) => {
+    lib = n;
+    if (page?.isConnected) draw(whole(n));
+  }, () => {}); // what was drawn stays; under Recent errors
 }
 
 function draw(l) {
@@ -284,7 +299,8 @@ function draw(l) {
     drawMain(l);
     drawBar();
     const t = page.__t0;
-    if (t !== undefined && window.__music.first < 0 && !l.pending) window.__music.before = window.__music.answered, requestAnimationFrame(() => { window.__music.first = performance.now() - t; });
+    // the first drawing alone: one after it can come before the window shows either
+    if (t !== undefined && window.__music.before < 0 && !l.pending) window.__music.before = window.__music.answered, requestAnimationFrame(() => { window.__music.first = performance.now() - t; });
   } catch (e) {
     console.error(e);
     page.querySelector(".mu-main").replaceChildren(el("p", { className: "mu-empty", text: "Part of the library could not be shown." }));
