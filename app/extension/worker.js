@@ -67,6 +67,8 @@ chrome.runtime.onMessage.addListener((m, from, answer) => {
   } else if (m.do === "sent") {
     if (origin(from.origin) && from.origin === origin(from.tab.url)) login(from.tab.id, from.origin, String(m.user), String(m.password), m.asked === true);
   } else if (m.do === "closed") menus.delete(m.token);
+  // for the menu alone: the app is not asked, nor told
+  else if (m.do === "typed") menus.get(m.token)?.port?.postMessage({ typed: String(m.text) });
   else if (m.do === "key") menus.get(m.token)?.port?.postMessage({ key: m.key });
 });
 
