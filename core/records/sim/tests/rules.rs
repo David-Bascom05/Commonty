@@ -633,3 +633,28 @@ fn an_agreement_a_fork_undid_is_not_said_for_ever() {
     }
     assert!(a.batches().count() <= before + 1, "{} empty batches in 20 syncs", a.batches().count() - before);
 }
+
+/// A device writes on while a log it had read is forked, and then the list
+/// names the very chain it had read: what it wrote meanwhile counts, on a
+/// device that hears of all this only then too
+#[test]
+fn what_was_written_during_a_fork_counts_after_it() {
+    let mut acc = access(&[A, B, C]);
+    let (mut a, mut c) = (device(A, &acc), device(C, &acc));
+    let mut b = Liar::new(B);
+    b.say(1, &[], None, vec![op("x", "0")], &mut [&mut a, &mut c]);
+    let mut copy = Liar { n: b.n, prev: b.prev, log: B };
+    b.say(2, &[], None, vec![op("x", "1")], &mut [&mut a, &mut c]);
+    b.say(3, &[], None, vec![op("x", "2")], &mut [&mut a, &mut c]);
+    put(&mut a, "f", "before");
+    copy.say(2, &[], None, vec![op("y", "of the copy")], &mut [&mut a, &mut c]);
+    put(&mut a, "f", "during");
+    acc.remove(B, b.n, b.prev);
+    a.set_access(acc.clone());
+    c.set_access(acc.clone());
+    exchange(&mut a, &mut c);
+    let mut new = device(A, &acc);
+    give(&a, &mut new);
+    assert_eq!([&a, &c, &new].map(|d| value(d, "f")), [(); 3].map(|()| Some("during".to_string())));
+    put(&mut a, "f", "after");
+}

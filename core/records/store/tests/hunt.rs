@@ -1443,3 +1443,15 @@ fn a_checkpoint_that_went_bad_on_the_box() {
     }
     assert!(said.is_empty(), "{said:#?}");
 }
+
+/// Between a place and the same with zeros after it there is nothing: asking
+/// ends all the same
+#[test]
+fn a_place_between_two_that_differ_in_zeros() {
+    for (after, before) in [(&b"\x05"[..], &b"\x05\0"[..]), (b"", b"\0\0"), (b"\x05\x80", b"\x05\x80\0\0")] {
+        let (send, done) = std::sync::mpsc::channel();
+        std::thread::spawn(move || send.send(position(after, before)));
+        let place = done.recv_timeout(Duration::from_millis(100)).expect("never ends, taking memory all the while");
+        assert!(place[..] > *after, "{place:?} between {after:?} and {before:?}");
+    }
+}
