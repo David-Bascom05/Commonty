@@ -12,7 +12,7 @@ import "../../kit/button.js";
 import { popup } from "../../kit/popup.js";
 import { invoke, go, fail, toast, size } from "../../app.js";
 import { play as playVideo, hold, takeHeld, letGo, release } from "../photos/video.js";
-import { edgeAt, endsBy, hasLeading, joined, ready, timesOf, tracksOf } from "../photos/pieces.js";
+import { edgeAt, endsBy, hasLeading, joined, NEAR, ready, timesOf, tracksOf } from "../photos/pieces.js";
 import { currentSpace } from "../../space.js";
 
 const scheme = (() => {
@@ -539,6 +539,26 @@ function play(t, v, resume, convert = false, burn = null, before = null) {
     if (playing?.video !== video) return;
     listen();
     video.currentTime = wanted;
+    clearTimeout(landing);
+    landing = setTimeout(landAgain, 3000);
+  };
+  // A jump that has not landed though its place is held: now and then the
+  // window's player got no picture of it for good (WebKitGTK 2.52, AV1). Made
+  // again, to where the bar is now
+  let landing = 0;
+  const landAgain = () => {
+    if (playing?.video !== video || !video.seeking) return;
+    const b = video.buffered;
+    let held = false;
+    for (let i = 0; i < b.length; i++) held ||= b.start(i) <= wanted + NEAR && b.end(i) > wanted + 0.5;
+    if (held) {
+      wanted = nextSeek ?? wanted;
+      nextSeek = null;
+      trace("again", wanted.toFixed(1));
+      listen();
+      video.currentTime = wanted;
+    }
+    landing = setTimeout(landAgain, 3000);
   };
   // The picture before a jump stands until the first one after it is drawn:
   // the window lets its own go at once, and showed black (green, where a
@@ -1156,7 +1176,7 @@ function convertedStream(video, source, v, from, cannot, burnIn = null, whole = 
       while (!stopped && g === gen && sb.buffered.length && sb.buffered.end(sb.buffered.length - 1) - video.currentTime > 30) await new Promise((ok) => setTimeout(ok, 500));
     }
   };
-  const here = (t) => { for (let i = 0; i < (sb?.buffered.length ?? 0); i++) if (sb.buffered.start(i) <= t + 0.1 && t < sb.buffered.end(i)) return true; return false; };
+  const here = (t) => { for (let i = 0; i < (sb?.buffered.length ?? 0); i++) if (sb.buffered.start(i) <= t + NEAR && t < sb.buffered.end(i)) return true; return false; };
   const seeking = () => {
     const t = video.currentTime;
     // a stream sends from where it began on: a seek just before that start

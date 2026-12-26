@@ -7,7 +7,7 @@
 "use strict";
 
 import { createFile, Log, MP4BoxBuffer } from "../../vendor/mp4box/mp4box.js";
-import { edgeAt, endsBy, joined, withoutLeading } from "./pieces.js";
+import { edgeAt, endsBy, joined, NEAR, withoutLeading } from "./pieces.js";
 
 // mp4box.js's errors go to the file's own onError, which says so on the
 // page; one it has no file for (its box parser on bytes that are not a
@@ -123,7 +123,7 @@ function player(video, source, url) {
   // each track's ticks a second, for pieces.js
   let times = null;
 
-  const within = (b, t) => { for (let i = 0; i < b.length; i++) if (b.start(i) <= t + 0.1 && t < b.end(i)) return true; return false; };
+  const within = (b, t) => { for (let i = 0; i < b.length; i++) if (b.start(i) <= t + NEAR && t < b.end(i)) return true; return false; };
   // each track's SourceBuffer takes its segments one after another
   const feed = (sb) => {
     if (sb.updating || !sb.queue.length || source.readyState !== "open") return;
@@ -286,7 +286,7 @@ function player(video, source, url) {
   let from = 0;
   const holds = (t) => buffers.every((sb) => {
     const b = sb.buffered;
-    for (let i = 0; i < b.length; i++) if (b.start(i) <= Math.min(t, from) + 0.1 && Math.max(t, from) < b.end(i)) return true;
+    for (let i = 0; i < b.length; i++) if (b.start(i) <= Math.min(t, from) + NEAR && Math.max(t, from) < b.end(i)) return true;
     return false;
   });
   // a seek elsewhere reads from the keyframe before it

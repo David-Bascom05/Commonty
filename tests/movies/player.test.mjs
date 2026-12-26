@@ -5,7 +5,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { endsBy } from "../../app/web/screens/photos/pieces.js";
+import { endsBy, NEAR } from "../../app/web/screens/photos/pieces.js";
 
 const text = readFileSync(new URL("../../app/web/screens/movies/movies.js", import.meta.url), "utf8");
 const from = text.indexOf("function convertedStream(");
@@ -37,9 +37,9 @@ function world(t, { duringClear, ended = () => false } = {}) {
   Object.defineProperty(video, "currentTime", { get: () => at, set: (t) => { at = t; video.seeking = true; setTimeout(() => { video.dispatchEvent(new Event("seeking")); video.look(); }, 0); } });
   let sessions = 0;
   const ask = async (what) => { log.push(what.do === "convert" ? `convert ${what.from}` : what.do); await soon(); return { session: ++sessions, mime: "video/mp4", offset: what.from }; };
-  const names = ["window", "ask", "trace", "ranges", "cannot", "copying", "edgeAt", "endsBy", "hasLeading", "joined", "ready", "timesOf", "tracksOf", "base", "fetch", "MediaSource"];
+  const names = ["window", "ask", "trace", "ranges", "cannot", "copying", "edgeAt", "endsBy", "hasLeading", "joined", "NEAR", "ready", "timesOf", "tracksOf", "base", "fetch", "MediaSource"];
   const make = new Function(...names, `${code}; return convertedStream;`);
-  const stream = make({ __movies: {} }, ask, () => {}, () => "", (why) => log.push(`cannot ${why}`), () => true, () => false, endsBy, () => false, () => null, (piece) => piece, (piece, tracks, offset) => ({ later: 0, offset }), () => null, "/",
+  const stream = make({ __movies: {} }, ask, () => {}, () => "", (why) => log.push(`cannot ${why}`), () => true, () => false, endsBy, () => false, () => null, NEAR, (piece) => piece, (piece, tracks, offset) => ({ later: 0, offset }), () => null, "/",
     async (url) => { await soon(); const [s, k] = url.split("/").slice(-2).map(Number); if (ended(s, k)) return { ok: false, status: 404, text: async () => "no such session" }; return { ok: true, status: 200, arrayBuffer: async () => new ArrayBuffer(8) }; }, { isTypeSupported: () => true });
   const stop = stream(video, source, { id: "film", ms: 180000 }, 0, (why) => log.push(`cannot ${why}`));
   t.after(stop);

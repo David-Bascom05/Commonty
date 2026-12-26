@@ -243,6 +243,11 @@ function write(piece, trafs, later) {
   return out.buffer;
 }
 
+/// How far after a place what a buffer holds may begin and still be taken as
+/// having it. The window's own measure is 2002/24000 s: with a tenth, a place
+/// 0.098 s before what was held was read by nobody, and waited for good.
+export const NEAR = 0.08;
+
 /// Whether what a buffer holds ends at `t`, just before it or just after. A
 /// jump there is a trap: the window takes the place as held, and its decoder
 /// gets the pictures that come next without the key picture they are made
