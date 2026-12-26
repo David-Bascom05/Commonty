@@ -44,6 +44,16 @@ impl Blobs for Device {
         c.clock = c.clock.map(|t| t + 1);
         merged::update(&mut c, n, join, change)
     }
+    fn change(&self, n: &str, join: merged::Join, seen: Option<&str>, before: &[u8], mine: &[u8]) -> Result<(Option<String>, Vec<u8>), String> {
+        let mut c = self.client();
+        c.clock = c.clock.map(|t| t + 1);
+        merged::change_on(&mut c, n, join, seen.and_then(merged::of_stamp), before, mine).map(|(id, now)| (Some(merged::stamp(id)), now))
+    }
+    fn update_here(&self, n: &str, join: merged::Join, change: &mut merged::Change) -> Result<Option<Vec<u8>>, String> {
+        let mut c = self.client();
+        c.clock = c.clock.map(|t| t + 1);
+        merged::update_here(&mut c, n, join, change)
+    }
 }
 
 struct World {
