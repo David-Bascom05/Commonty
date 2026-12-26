@@ -19,8 +19,10 @@ reads is hostile.
   and nothing new on the box. The page takes what is printed at its own pace,
   at most 256 KB held, and the program waits. Up to 8 at once; each goes on
   while other pages are open. Linux and Mac, as the command is.
-
-Not yet: Games using it.
+- Games: a server's Console, for reading (a `Terminal` without `send`: no
+  keys, no cursor, no answers). Commands go by the line below it, as the box
+  keeps a game's lines and has no terminal there. The box takes control
+  characters out of them, so a game's colours do not come.
 
 ## Threats
 
