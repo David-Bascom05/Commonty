@@ -248,6 +248,7 @@ button.mu-hubcover { cursor: pointer; }
   .mu-ctls { gap: 12px; }
   .mu-bar:not(.open) .mu-order, .mu-full, .mu-loud { display: none; }
   .mu-prog { order: 3; flex: 1 1 100%; max-width: none; }
+  .mu-seek { padding: 4px 0 10px; margin: -4px 0 -10px; } /* the buttons are close above it */
   .mu-quick { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .mu-right { display: none; }
   .mu-ways { display: none; }
