@@ -22,18 +22,22 @@ crate::catalogue::mix: impl Dice
 crate::catalogue::mix: impl Pool
 crate::catalogue::radio: impl Catalogue for Radio
 crate::catalogue::radio: impl Radio
+crate::catalogue::shelf: impl Ask for AtOnce<'_>
 crate::catalogue::shelf: impl Ask for Through<'_>
+crate::catalogue::shelf: impl Drop for Opening<'_>
 crate::catalogue::shelf: impl Shelf
 crate::catalogue::shelf: impl Shelf :: pub fn after_played(&self, dice: &mut Dice) -> (Vec<Found>, Vec<String>)
 crate::catalogue::shelf: impl Shelf :: pub fn album(&self, source: &str, id: &str, kept: bool) -> Result<Value, String>
 crate::catalogue::shelf: impl Shelf :: pub fn artist(&self, source: &str, name: &str, kept: bool) -> Result<Value, String>
 crate::catalogue::shelf: impl Shelf :: pub fn cover(&self, source: &str, id: &str) -> Result<Vec<u8>, String>
+crate::catalogue::shelf: impl Shelf :: pub fn filling(&self) -> impl Drop + '_
 crate::catalogue::shelf: impl Shelf :: pub fn forget_played(&self) -> Result<(), String>
 crate::catalogue::shelf: impl Shelf :: pub fn forget_search(&self, words: &str) -> Result<(), String>
 crate::catalogue::shelf: impl Shelf :: pub fn forget_searches(&self) -> Result<(), String>
 crate::catalogue::shelf: impl Shelf :: pub fn found(&self, source: &str, id: &str) -> Result<Found, String>
 crate::catalogue::shelf: impl Shelf :: pub fn has_played(&self, f: &Found) -> Result<(), String>
 crate::catalogue::shelf: impl Shelf :: pub fn home(&self) -> Value
+crate::catalogue::shelf: impl Shelf :: pub fn is_filling(&self) -> bool
 crate::catalogue::shelf: impl Shelf :: pub fn near(&self, f: &Found, kept: bool, dice: &mut Dice) -> Vec<Found>
 crate::catalogue::shelf: impl Shelf :: pub fn new(keep: Keep, sources: Vec<Box<dyn Catalogue>>, ask: Box<dyn Ask>, clock: Box<dyn Fn() -> u64 + Send + Sync>) -> Shelf
 crate::catalogue::shelf: impl Shelf :: pub fn of_genres(&self, names: &[String], dice: &mut Dice) -> Vec<Found>
@@ -41,7 +45,7 @@ crate::catalogue::shelf: impl Shelf :: pub fn own_played(&self, id: &str) -> Res
 crate::catalogue::shelf: impl Shelf :: pub fn press(&self) -> u64
 crate::catalogue::shelf: impl Shelf :: pub fn recent(&self) -> Result<Vec<String>, String>
 crate::catalogue::shelf: impl Shelf :: pub fn refresh(&self, still: &(dyn Fn() -> bool + Sync), told: &dyn Fn())
-crate::catalogue::shelf: impl Shelf :: pub fn refresh_songs(&self, still: &(dyn Fn() -> bool + Sync))
+crate::catalogue::shelf: impl Shelf :: pub fn refresh_songs(&self, still: &(dyn Fn() -> bool + Sync), told: &dyn Fn())
 crate::catalogue::shelf: impl Shelf :: pub fn row(&self, source: &str, key: &str, kept: bool) -> Result<Value, String>
 crate::catalogue::shelf: impl Shelf :: pub fn search(&self, source: &str, words: &str, turn: u64, kept: bool, pause: &dyn Fn()) -> Result<Value, String>
 crate::catalogue::shelf: impl Shelf :: pub fn searched(&self, words: &str) -> Result<(), String>

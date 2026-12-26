@@ -45,10 +45,11 @@ import { install as installMontyW9 } from "./screens/monty-w9.js";
 import { askCrash } from "./crash.js";
 import { confirmPopup, onlyWhile, popup } from "./kit/popup.js";
 import { failure, failures, forget as forgetErrors, keep, past, places, recent, tells } from "./kit/failure.js";
-import { holdsAny } from "./leaving.js";
+import { hold, holdsAny } from "./leaving.js";
 import { within } from "./kit/within.js";
 import * as docsScreens from "./screens/docs/stub.js";
 import * as monty from "./monty/monty.js";
+import { opens } from "./monty/corner.js";
 import { cornerState } from "./kit/monty.js";
 
 // An answer that is an error is a failure (kit/failure.js): what was asked,
@@ -102,7 +103,8 @@ export let status = null;
 
 // Each screen: { frame: "gate" | "locked" | "app", service, search,
 // placeholder, monty (the search's mark for Monty), sub (or sub(params)), render(params) -> element, leave(),
-// back(), onSearch(text) for a search of its own }
+// back(), onSearch(text) for a search of its own, unsaved() while it has changes
+// not saved: the person is asked before it is left }
 const screens = {
   welcome: signin.welcome, typeCode: signin.typeCode, login: signin.login, approve: signin.approve, securityKey: signin.securityKey, recovery: signin.recovery,
   join: signin.join, pickName: signin.pickName, guestName: signin.guestName, recoveryShow: signin.recoveryShow, recoveryCheck: signin.recoveryCheck,
@@ -148,7 +150,7 @@ function syncMonty() {
 
 // show a screen; `params` are its own. An app turned off (Settings, Apps)
 // shows Home instead
-export function go(name, params = {}) {
+export function go(name, params = {}, sure = false) {
   let screen = screens[name];
   if (!screen) throw new Error(`no screen ${name}`);
   if (screen.frame === "app" && !screenOn(screen.service)) {
@@ -156,6 +158,11 @@ export function go(name, params = {}) {
   }
   // a screen with something not saved asks first; a lock waits for nothing
   if (status?.unlocked && current?.screen.asks?.(() => go(name, params))) return;
+  if (!sure && screen.frame === "app" && current?.screen.unsaved?.()) {
+    confirmPopup({ title: "Discard your changes?", text: "You changed something here and have not saved it.", yes: "Discard",
+      onyes: async () => go(name, params, true) });
+    return;
+  }
   current?.screen.leave?.();
   current = { name, screen, params };
   document.body.className = `frame-${screen.frame}`;
@@ -172,6 +179,7 @@ export function go(name, params = {}) {
   renderBanner();
   renderOffline();
   const view = $("view");
+  opens(screen.service ?? name);
   view.replaceChildren(screen.render(params));
   view.scrollTop = 0;
   const first = view.querySelector("[autofocus]");
@@ -402,23 +410,31 @@ function renderAsk(q) {
   // its level from here on (docs/design/cli.md, Levels)
   const level = q.level ? el("c-select", { bare: true, size: "small", label: "From now on", value: "default", options: [{ value: "default", label: "Allow, ask before risky steps" },
     { value: "read", label: "Allow reads only" }, { value: "all", label: "Allow everything" }, { value: "ask", label: "Ask every time" }] }) : null;
+  // a login that asks for the PIN each time (extension.md): the Allow is the PIN
+  const pin = q.pin && status?.needsPin ? el("c-pin", { label: "Device PIN" }) : null;
   const answer = async (allow) => {
+    if (allow && pin && !pin.complete) return pin.focus();
+    const typed = allow && pin ? pin.value : null;
+    if (pin) pin.value = "";
     const chosen = allow && scope ? scope.value() : null;
     if (allow && scope && !chosen) return;
     const lv = allow && level ? { level: level.value } : {};
-    try { await invoke("agent", { action: { do: "answer", id: q.id, allow, ...(chosen ?? {}), ...lv } }); }
-    catch (e) { fail(e); }
+    try { await invoke("agent", { action: { do: "answer", id: q.id, allow, ...(chosen ?? {}), ...lv }, pin: typed }); }
+    catch (e) { fail(e); pin?.focus(); }
   };
   const box = el("div", { id: "agent-ask", className: "agent-ask", role: "alertdialog", ariaLabel: q.words },
     el("div", { className: "agent-card" },
       el("p", { className: "words", text: q.words }),
       el("p", { className: "path", text: q.path }),
       scope?.node,
+      pin,
       level ? el("label", { className: "ask-level-row" }, el("span", { text: "From now on" }), level) : null,
       el("div", { className: "buttons" },
         el("c-button", { label: "Deny", variant: "secondary", onclick: () => answer(false) }),
         el("c-button", { label: "Allow", className: "allow", disabled: true, onclick: () => answer(true) }))));
   document.body.append(box);
+  pin?.addEventListener("keydown", (e) => { if (e.key === "Enter" && !box.querySelector("c-button.allow").disabled) answer(true); });
+  pin?.focus();
   // a click meant for something else is never an Allow
   setTimeout(() => { const a = box.querySelector("c-button.allow"); if (a) a.disabled = false; }, 1000);
 }
@@ -440,6 +456,9 @@ function renderBanner() {
   }
 }
 
+const unsaved = () => Boolean(current?.screen.unsaved?.());
+hold("screen", unsaved);
+
 // locking, closing or quitting while something is not saved. An entry or a Send in
 // Passwords, then a photo's edits, ask to be saved first (Save, Discard, Keep editing);
 // what Pages holds no page took, or a change in Files not made yet, goes only on the
@@ -451,14 +470,16 @@ async function askLeaving(what, go) {
     return;
   }
   const inPages = pagesScreens.holds();
-  if (!inPages && !filesStore.holds()) {
+  if (!inPages && !unsaved() && !filesStore.holds()) {
     try { await go(); } catch (e) { fail(e); }
     return;
   }
   let gone = false;
   const word = { lock: "lock", close: "close", quit: "quit" }[what];
-  confirmPopup({ title: inPages ? "Something you typed is not saved" : "Files is not done",
-    text: inPages ? `Pages could not save it on this device. If you ${word} now, it is gone.` : `If you ${word} now, what is not done is left.`, anytime: true,
+  const [title, text] = inPages ? ["Something you typed is not saved", `Pages could not save it on this device. If you ${word} now, it is gone.`]
+    : unsaved() ? ["Your changes are not saved", `You changed something here and have not saved it. If you ${word} now, it is gone.`]
+      : ["Files is not done", `If you ${word} now, what is not done is left.`];
+  confirmPopup({ title, text, anytime: true,
     yes: word[0].toUpperCase() + word.slice(1),
     onyes: async () => { gone = true; try { await go(); } catch (e) { gone = false; fail(e); throw e; } },
     onclose: () => { if (!gone) invoke("leave", { holds: holdsAny() }).catch(fail); } });
@@ -498,7 +519,7 @@ export async function toast(text, tone = "", undo = null) {
   const what = wrong ? keep(wrong) : text, mine = locks;
   toasts ??= await import("./kit/toast.js");
   // not on a lock that came meanwhile
-  if (mine === locks) return toasts.toast(what, tone === "error" ? { tone } : { ...(Array.isArray(undo) ? { actions: undo } : { undo }), ms: ["long", "signin"].includes(tone) ? 12000 : undo ? 7000 : 4000 });
+  return mine === locks ? toasts.toast(what, tone === "error" ? { tone } : { ...(Array.isArray(undo) ? { actions: undo } : { undo }), ms: ["long", "signin"].includes(tone) ? 12000 : undo ? 7000 : 4000 }) : null;
 }
 let locks = 0;
 function clear() { locks++; toasts?.clear(); }
@@ -538,6 +559,11 @@ export function when(secs, withTime = true) {
   return write(d.getFullYear() === now.getFullYear() ? "day" : "date", d);
 }
 
+// a day and its time, for one thing looked at by itself
+export function moment(secs) {
+  return isToday(secs) ? when(secs) : `${when(secs)}, ${write("time", new Date(secs * 1000))}`;
+}
+
 export function isToday(secs) {
   return new Date(secs * 1000).toDateString() === new Date().toDateString();
 }
@@ -553,6 +579,15 @@ header.addEventListener("home", () => {
   if (phone.matches && current?.screen.back?.()) return;
   go("home");
 });
+// Android's own back, by its gesture or its button (MainActivity asks): a
+// popup closes, a screen deeper in goes back as its own way out does. Whether
+// it was for the page; if not, the phone does what it does
+function phoneBack() {
+  const popups = document.querySelectorAll(".c-veil .c-popup-x");
+  if (popups.length) { popups[popups.length - 1].click(); return true; }
+  return Boolean(current?.screen.back?.());
+}
+window.__back = phoneBack;
 header.addEventListener("search", (e) => {
   if (current?.screen.onSearch) current.screen.onSearch(e.detail);
   else go("search", { query: e.detail });
@@ -571,6 +606,8 @@ header.addEventListener("space", async (e) => {
   go("home");
 });
 header.addEventListener("lock", lock);
+// the app asks for a screen: Passwords, from the browser's extension
+window.addEventListener("commonty-open", (e) => { if (e.detail === "passwords" && status?.unlocked && corner && screenOn("Passwords")) go("passwords"); });
 
 // what the person does keeps the app unlocked: said at most every ten seconds,
 // whatever a page does with the event, and never for a script's own click

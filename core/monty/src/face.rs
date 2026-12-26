@@ -43,21 +43,30 @@ pub struct Ctx {
     pub panel_open: bool,
     pub point_running: bool,
     pub modal_or_ask: bool,
+    /// typing into a field just now (a field that only has the focus is not it)
     pub form_focus: bool,
     pub other_app_front: bool,
     pub reduced_motion: bool,
 }
 
 impl Ctx {
+    /// The member is in the app and doing something: the time that counts toward the next look.
+    fn used(&self) -> bool {
+        self.window_visible && !self.other_app_front && self.idle_s <= ACTIVE_IDLE_S
+    }
+    /// Not the moment to look up: he would not be seen, or would be in the way.
     fn blocked(&self) -> bool {
-        self.panel_open || self.point_running || self.modal_or_ask || self.form_focus || self.other_app_front
+        self.panel_open || self.point_running || self.modal_or_ask || self.form_focus
     }
 }
 
-pub const MAX_EVENTS_PER_DAY: u32 = 3;
-pub const EVENT_WAIT_MIN_S: u64 = 20 * 60;
-pub const EVENT_WAIT_MAX_S: u64 = 60 * 60;
-pub const ACTIVE_IDLE_S: u64 = 120;
+pub const MAX_EVENTS_PER_DAY: u32 = 10;
+pub const EVENT_WAIT_MIN_S: u64 = 10 * 60;
+pub const EVENT_WAIT_MAX_S: u64 = 30 * 60;
+pub const ACTIVE_IDLE_S: u64 = 30;
+/// The window asks every five seconds while it is used; what one ask counts
+/// at most, so an hour away is not an hour of use.
+const TICK_MAX_S: u64 = 10;
 pub const FIRST_PEEK_AFTER_S: u64 = 3600;
 pub const PEEK_GAP_S: u64 = 2 * 3600;
 pub const MAX_PEEKS_PER_DAY: u32 = 2;
@@ -102,7 +111,35 @@ impl Face {
         c.minute_of_day >= 23 * 60 || c.minute_of_day < 6 * 60
     }
 
-    /// Call about once a second. Returns what to show, if anything.
+    /// What the window keeps for this device between runs of the app.
+    pub fn kept(&self) -> serde_json::Value {
+        serde_json::json!({ "day": self.counted_day, "looks": self.events_today, "peeks": self.peeks_today, "wait": self.wait_left, "tucked": self.tucked_at, "peeked": self.last_peek_s })
+    }
+
+    /// Goes on from an earlier run, before the first tick. What cannot be is passed over.
+    pub fn restore(&mut self, kept: &serde_json::Value, now_s: u64) {
+        if self.last_s.is_some() {
+            return;
+        }
+        let n = |k: &str| kept[k].as_u64();
+        let (Some(day), Some(wait)) = (n("day"), n("wait")) else { return };
+        let small = |k: &str| n(k).map_or(0, |v| v.min(100) as u32);
+        self.counted_day = day.min(u64::from(u32::MAX)) as u32;
+        self.wait_left = wait.min(EVENT_WAIT_MAX_S);
+        self.events_today = small("looks");
+        self.peeks_today = small("peeks");
+        self.tucked_at = n("tucked").map(|s| s.min(now_s));
+        self.last_peek_s = n("peeked").map(|s| s.min(now_s));
+    }
+
+    /// A look was really shown: only now it counts, and the wait for the next begins.
+    pub fn shown(&mut self) {
+        self.events_today += 1;
+        self.wait_left = Self::draw(&mut self.rng);
+    }
+
+    /// Call every few seconds while the window is used. Returns what to show, if
+    /// anything: a look that is due is given at every call until it was `shown`.
     pub fn tick(&mut self, c: &Clock, x: &Ctx) -> Option<FaceEvent> {
         self.roll_day(c);
         let dt = self.last_s.map_or(0, |l| c.s.saturating_sub(l));
@@ -110,15 +147,13 @@ impl Face {
         if self.tucked_at.is_some() {
             return self.peek_due(c, x);
         }
-        // time counts only while visible and the member did something lately
-        if x.window_visible && x.idle_s <= ACTIVE_IDLE_S {
-            self.wait_left = self.wait_left.saturating_sub(dt);
-        }
-        if self.wait_left > 0 || x.blocked() || !x.window_visible || self.events_today >= MAX_EVENTS_PER_DAY {
+        if !x.used() {
             return None;
         }
-        self.events_today += 1;
-        self.wait_left = Self::draw(&mut self.rng);
+        self.wait_left = self.wait_left.saturating_sub(dt.min(TICK_MAX_S));
+        if self.wait_left > 0 || x.blocked() || self.events_today >= MAX_EVENTS_PER_DAY {
+            return None;
+        }
         if Self::sleepy(c) {
             return Some(FaceEvent::Sleepy { z: !x.reduced_motion });
         }

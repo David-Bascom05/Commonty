@@ -379,6 +379,19 @@ way.
   MapLibre's two scripts are held by the page audit (app/core/src/audit.rs,
   VENDORED, David 2026-12-10) to their pinned bytes and to the words their
   review found; the words that reach into a frame stay banned in them.
+- The map is on screen within 300 ms of the first click, when the pointer
+  or the keyboard came to its button before, and 100 ms of the next ones
+  (the walk holds both). Its library and style are loaded, and the planet
+  looked for, once the grid has readied what it shows. The map itself starts
+  out of sight as its button is come to. The land is drawn first and waits
+  for no names. The world built into the app always lies under the planet,
+  so a tile still on its way shows the world and never a gap; a planet found
+  late is laid over what is drawn. Left, the map is kept out of the page
+  with its view for five minutes, its stylesheet off; a lock lets it go and
+  forgets the view. The signed record last read is drawn from at once and a
+  newer one looked for behind it. A chunk's third piece is asked for when
+  a box of its first two has sent nothing within 150 ms, so a silent box
+  holds nothing up and one that is sending is waited for.
 - The map says "© OpenStreetMap" (ODbL) on it, drawn by the page, not by
   MapLibre's attribution control (which writes markup); a tap opens its
   copyright page, the one address the page can ask the app to open.
@@ -416,29 +429,126 @@ Everything is searched on the device; boxes only hold encrypted indexes.
 ## Editing
 
 - Edits never touch the original. An edit is a small recipe applied when the
-  photo is shown; "Revert" always works and an edit costs almost no storage.
+  photo is shown; Reset always works and an edit costs almost no storage.
 - Version one: rotate, crop and straighten, brightness, contrast, warmth and
   saturation, trimming videos, and markup: pen and highlighter drawing, text,
-  arrows and shapes, kept as layers in the recipe.
-- The editor opens on what was saved. Rotate turns by quarters, flips, and
-  turns by a free angle of up to 45 degrees either way, on a dial with a
+  arrows and shapes, kept as layers in the recipe. How solid
+  each mark is, and the last whole edit, are kept beside the entry in a
+  record of their own (`photos/marks/<id>`, the store's marks.rs), found by
+  the mark's content: versions that know no opacity rewrite entries and never
+  open it. A mark without one is solid. Where such a version saved other
+  edits, the editor opens on those, says so, and Undo brings back the ones
+  made here. It goes with the photo; one whose photo another version deleted
+  for good goes at the weekly clean-up. If it cannot be read, the editor says
+  so and does not open the marks as solid.
+- Edits not saved yet are kept on this device, sealed with its other small
+  records and never in storage, half a second after each change, one draft a
+  photo. After a lock that came by itself, or a stop, the editor opens on
+  them with Save waiting, and Undo takes them away. If the saved edits
+  changed since, it opens on those, and Redo brings the draft. Save and
+  Discard end it; a photo deleted for good takes its draft along. A drafts
+  file that cannot be read is neither used nor written over; a damaged one
+  is put aside and a new one begins.
+- When another device saved edits to the photo while it was open here, Save
+  asks first: Use mine or Keep theirs. It compares with what is stored at that
+  moment, edits put aside by an earlier join included. The ones not chosen are
+  not lost: the other device's are kept in the marks' record, on every device,
+  until a save by someone who was shown them, and one's own as the draft; Undo
+  or Redo in the editor brings them.
+  Two devices that save without having seen each other show the later, with
+  the other kept the same way.
+- Crop has handles at the frame's corners and sides; the photo is dragged and
+  zoomed (wheel, pinch, + and -) under it, the rest of it dimmed round the
+  frame. Let go, the frame grows to fill the room in a fifth of a second. A
+  shape (original, square, 4:3, 3:2, 16:9, each on its side too) is held by
+  every handle; it is a way of moving the frame and is not kept in the edit.
+  The size in pixels is the one the export makes. The frame cannot leave the
+  photo, at any angle, so an edit never has empty corners. Turning and
+  mirroring take the crop with them, and straightening keeps its middle on
+  what it was on. The sums are `crop.js`, the hands `cropper.js`.
+- The editor opens on what was saved. Crop also turns by quarters, mirrors, and
+  turns by a free angle of up to 45 degrees either way, by tenths, on a dial with a
   grid over the photo; the photo is drawn larger so no corner shows, and
-  marks stay on what they mark. One that then stands outside the photo keeps
-  its place until Save, so turning back brings it back as it was. It zooms as
-  the viewer does.
-- Every step can be undone and done again until Save. "Revert to original"
+  marks stay on what they mark. It zooms as the viewer does.
+- A mark that the crop or an angle leaves outside keeps its place, after Save
+  too: the record beside the entry has it as it was drawn, so undoing the crop
+  brings it back, and a blur hides again what it hid. Drawing leaves out what
+  is outside. The entry, which versions that know no record read, has only
+  what of each mark is in the picture (`Mark::kept`): none of one wholly
+  outside, lines cut at the edge. Two limits there: text that starts outside
+  is left out though its end would show, and undoing the crop in such a
+  version does not bring back what was cut, a blur included; the whole edit
+  is then one Undo away in this one.
+- The editor's tabs are symbols with their words (Crop, Adjust, Filters, Markup) over
+  the photo, their tools one strip of symbols with tooltips under it, so the
+  photo keeps the room. Cancel, Undo, Redo, Reset and Save are in the same
+  places whatever the tab. Adjust shows one slider, that of the symbol picked;
+  a dot marks each one that is not at 0.
+- A filter is a name and a strength in the recipe, over the adjustments: a few
+  of the same CSS filter functions, which the render works out alike
+  (`FILTERS` in photos-core's recipe.rs and the page's filters.js, held to
+  each other by a test). The tab shows each on a small picture of this photo
+  as it is turned, cropped and adjusted. A version that knows no filter shows
+  the photo without it, and leaves it out of an entry it writes for any
+  reason, even a favourite; the whole edit beside the entry still has it, so
+  it is not lost (marks.rs, `held`). A filter of a later version shows
+  nothing rather than making the entry unreadable.
+- Every step can be undone and done again until Save. Reset
   is a step too: it undoes every edit where it stands, and saving then takes
   the recipe off the photo, on every device.
-- Leaving the editor with something not saved asks first, on Close,
-  Escape or a phone's back arrow, on another screen, and before a lock, a close or a quit the person asked for:
+- What each way out does to the stored photo, each with a test. **Save** writes
+  the recipe: the photo's entry and the small record beside it, nothing else.
+  **Cancel** writes nothing of the photo; with Discard the draft on this device
+  goes as well. **Reset** (Revert to original) changes only what the editor
+  shows; saved, it takes the recipe off the entry. The original's file is not
+  written by any of them, not even with the same bytes (devices.rs,
+  `save_and_revert_change_the_recipe_and_never_the_original`).
+- Leaving the editor with something not saved asks first, on Cancel,
+  Escape, a phone's back arrow or Android's own back, on another screen, and before a lock, a close or a quit the person asked for:
   Save, Discard or Keep editing (app/web/leaving.js).
 - The eyedropper takes the colour of the original's own pixel under the
   pointer as it is seen, the adjustments in it and marks not: the device
   answers with squares of the photo's pixels at its full size
   (photos-render, `Deep::pixels`), under the same rules as a zoomed photo's
-  pieces. A glass shows the pixels around it and the HEX.
+  pieces. A glass shows the pixels around it and the HEX. It is in Markup's
+  strip (I) and in the colour menu; a press takes that pixel's colour for the
+  marks and copies its HEX.
+- Markup's tools are icons in one slim strip over the photo, each with a key:
+  select, pen, highlighter, arrow, line, rectangle, ellipse, text, blur and
+  eraser. A line is a pen's stroke of two points. The eraser cuts a pen's
+  stroke where it goes and takes any other mark whole. A mark is
+  picked, moved, resized and deleted after it is drawn, and its width (a
+  text's size), colour and opacity changed. Text is typed where it will
+  stand. Words being typed count as a change, for Save and for the question
+  on leaving. The device draws each text once for where and how large it is;
+  until a new drawing is here the last is shown in its place and size, and
+  very large letters are one drawn smaller, so all of them together take
+  64 MB at most. A mark without an opacity is solid, a highlighter 45 %.
+- A blur is a mark on the photo itself, under every other. The render
+  averages the photo in squares about as large as the blur and draws only
+  those, so the pixels cannot be worked back; the editor shows the page's own
+  blur of the same size. Threats, each with a test:
+  - An older version shows what was blurred: the entry keeps a solid cover in
+    its place, which every version draws; the blur itself is in the record
+    beside it.
+  - Straightening or turning moves the blur off what it hid: it grows to hold
+    its turned corners, and is never moved.
+  - Cropping it away loses it, and undoing the crop shows what it hid: it is
+    kept whole beside the entry (above).
+  - A blurred photo is shared whole: an album refers to the original and
+    edits are not in it yet, so adding one is refused until the person says
+    to add it without the blur. A photo whose edits cannot be read counts as
+    blurred.
+  - Someone takes the blur for being everywhere: until the viewer, the grid
+    and Download draw edits, saving one says where it is not.
+  - Not covered: a photo blurred after it was shared stays whole in the album.
+- A colour is picked in a menu of the kit's (kit/colour.js): a field of
+  saturation and brightness, hue, opacity, and the numbers as HEX, RGB or
+  HSL. The twelve used last and the ones the person saved and named are one
+  sealed record of the account's, `photos/colours`, so they are on every
+  device; two devices' changes are joined (photos-store, colours.rs).
 - Exporting gives the edited photo, or the original if asked.
-- Later: filters, retouching, editing a motion photo's movement.
+- Later: retouching, editing a motion photo's movement.
 
 ## Sharing
 

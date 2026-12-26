@@ -191,3 +191,15 @@ fn a_saved_library_reads_back_the_same() {
     let back: Library = serde_json::from_slice(&json).unwrap();
     assert_eq!(back, lib);
 }
+
+// opacity is kept beside the entry (the store's marks.rs), never in it: an
+// entry is what every version writes
+#[test]
+fn an_entry_holds_no_opacity() {
+    let mut lib = Library::default();
+    lib.items.insert(hex::encode([1; 32]), item(1, 1));
+    let recipe = serde_json::from_str(r##"{"markup":[{"kind":"rect","rect":{"x":0.1,"y":0.1,"w":0.3,"h":0.7},"color":"#ff0000","width":0.01,"opacity":0.3}]}"##).unwrap();
+    lib.edit(&[1; 32], Some(recipe)).unwrap();
+    let stored = serde_json::to_string(lib.get(&[1; 32]).unwrap()).unwrap();
+    assert!(stored.contains(r#""kind":"rect""#) && !stored.contains("opacity"), "{stored}");
+}

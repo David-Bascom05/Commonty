@@ -244,6 +244,12 @@ impl PhotosAlbumsExt for Device {
                 let ns = parse(&text("album"))?;
                 let ids: Vec<Key> = action["ids"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().and_then(commonty_photos_core::fingerprint::parse)).collect()).unwrap_or_default();
                 if action["ids"].as_array().is_none_or(|a| a.is_empty() || a.len() != ids.len() || a.len() > 1000) { return Err("say which photos".into()); }
+                // members see the photo as it was taken, edits not in it yet:
+                // one with something blurred goes only once the person knows
+                if action["do"] == "sharedAdd" && action["whole"] != true {
+                    let blurred = crate::photos::blurred(self, &ids)?;
+                    if blurred > 0 { return Ok(json!({ "blurred": blurred })); }
+                }
                 let before = self.shared_unkept();
                 self.shared_change(&ns, action["do"] == "sharedAdd", &ids)?;
                 let removed: &[Key] = if action["do"] == "sharedRemove" { &ids } else { &[] };
