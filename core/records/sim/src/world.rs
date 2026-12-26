@@ -206,7 +206,7 @@ impl World {
                 .filter(|w| w.n < b.saw(&w.log) && w.ops.iter().any(|o| o.record == record))
                 .map(|w| Batch { ops: w.ops.iter().map(|o| if o.record == record { o.clone() } else { Op { record: [0; 16], ..o.clone() } }).collect(), ..w.clone() })
                 .collect();
-            let view = model::all(before.iter(), &self.access);
+            let view = model::all(before.iter());
             // a deleted one may have been forgotten, or not yet; put back, it
             // may lack what was
             if model::deleted(&view, "t", &record) || self.restored.contains(&record) {
@@ -232,7 +232,7 @@ impl World {
         let r = &self.people[i].replica;
         let applied = |b: &&Batch| b.n < r.applied().get(&b.log).map_or(0, |h| h.count);
         let lost = self.written.iter().find(|w| w.log == r.log && w.n < r.access().upto(&r.log) && !applied(w)).map(|w| w.n);
-        let want = model::visible(model::all(self.written.iter().chain(&self.lies).filter(applied), r.access()));
+        let want = model::visible(model::all(self.written.iter().chain(&self.lies).filter(applied)));
         let got = model::of(r.cells());
         let broken = r.broken();
         if let Some(n) = lost {
@@ -272,7 +272,7 @@ impl World {
                     let at = OpRef { log: b.log, n: b.n, index: 0 };
                     Batch { ops: b.ops.iter().map(|o| if o.record != k.1 || knew(&k.1, &at) { o.clone() } else { Op { record: [0; 16], ..o.clone() } }).collect(), ..b.clone() }
                 }).collect();
-                let known = model::all(known.iter(), r.access());
+                let known = model::all(known.iter());
                 let stands = known.get(k).map_or_else(Vec::new, |v| refs(v));
                 g.iter().all(|v| w.contains(v) || stands.contains(v)) && w.iter().all(|v| g.contains(v) || !knew(&k.1, &v.0))
             }

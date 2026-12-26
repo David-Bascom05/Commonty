@@ -639,7 +639,7 @@ impl<D: Disk, S: Seal> Replica<D, S> {
                         // rest may come before it here and after it elsewhere
                         let blind = |r: &OpRef| r.log != log && r.n >= b.saw(&r.log);
                         // a count is its own log's to write
-                        if op.kind == Kind::Counter && op.member != log && LogId::try_from(op.member.as_slice()).is_ok_and(|of| self.access.since(&of).is_some()) {
+                        if op.anothers_count(&log) {
                             continue;
                         }
                         let mut op = std::borrow::Cow::Borrowed(op);
@@ -877,7 +877,7 @@ impl<D: Disk, S: Seal> Replica<D, S> {
             return out;
         }
         for (key, values) in cells.iter().filter(|(k, _)| &*k.field != DELETED) {
-            let others = key.kind == Kind::Counter && key.member != self.log && LogId::try_from(key.member.as_slice()).is_ok_and(|of| self.access.since(&of).is_some());
+            let others = key.kind == Kind::Counter && !key.member.starts_with(&self.log);
             let kept: Vec<&crate::state::Value> = match key.kind {
                 _ if others => Vec::new(),
                 Kind::Both => values.iter().collect(),

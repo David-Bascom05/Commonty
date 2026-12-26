@@ -34,11 +34,14 @@ crate::access: impl Access :: pub fn cut(&self, log: &LogId) -> Option<(u64, Has
 crate::access: impl Access :: pub fn expect(&mut self, log: LogId)
 crate::access: impl Access :: pub fn named(&self, log: &LogId) -> u64
 crate::access: impl Access :: pub fn open(&self) -> impl Iterator<Item = &LogId>
+crate::access: impl Access :: pub fn pass(&mut self)
 crate::access: impl Access :: pub fn remove(&mut self, log: LogId, count: u64, last: Hash)
 crate::access: impl Access :: pub fn removed(&self) -> impl Iterator<Item = (&LogId, u64)>
 crate::access: impl Access :: pub fn since(&self, log: &LogId) -> Option<u64>
 crate::access: impl Access :: pub fn start(&self, log: &LogId) -> &[(LogId, u64)]
 crate::access: impl Access :: pub fn upto(&self, log: &LogId) -> u64
+crate::access: impl Access :: pub fn vouch(&mut self, id: Hash, writers: Vec<LogId>)
+crate::access: impl Access :: pub fn vouched(&self, id: &Hash) -> Option<&[LogId]>
 crate::batch: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Kind
 crate::batch: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Kind :: Both = 1
 crate::batch: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Kind :: Counter = 4
@@ -74,6 +77,8 @@ crate::batch: impl Batch :: pub fn saw(&self, log: &LogId) -> u64
 crate::batch: impl Kind
 crate::batch: impl Kind :: pub fn from(b: u8) -> Option<Kind>
 crate::batch: impl Kind :: pub fn replaces(self) -> bool
+crate::batch: impl Op
+crate::batch: impl Op :: pub fn anothers_count(&self, log: &LogId) -> bool
 crate::batch: pub const MOST_BATCH: usize
 crate::batch: pub const MOST_MEMBER: usize
 crate::batch: pub const MOST_NAME: usize

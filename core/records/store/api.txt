@@ -68,8 +68,10 @@ crate::chain: #[derive(Clone, Debug, Default)] pub struct Chain :: pub length: u
 crate::chain: #[derive(Clone, Debug, Default)] pub struct Chain :: pub signers: std::collections::BTreeMap<LogId, [u8; 32]>
 crate::chain: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Change
 crate::chain: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Change :: Admit { log: LogId, signer: [u8; 32], start: Vec<(LogId, u64)> }
+crate::chain: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Change :: Other { kind: u64, said: Vec<u8> }
 crate::chain: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Change :: Remove { log: LogId, count: u64, last: Hash }
 crate::chain: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Change :: SetAside { log: LogId, count: u64, last: Hash }
+crate::chain: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Change :: Vouch { id: Hash, writers: Vec<LogId> }
 crate::chain: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Link
 crate::chain: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Link :: pub change: Change
 crate::chain: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Link :: pub number: u64
@@ -78,6 +80,7 @@ crate::chain: impl Chain
 crate::chain: impl Chain :: pub fn next(&self, change: Change) -> Link
 crate::chain: impl Chain :: pub fn says(&self, change: &Change) -> bool
 crate::chain: impl Chain :: pub fn take(&mut self, plain: &[u8]) -> bool
+crate::chain: impl Change
 crate::chain: impl Link
 crate::chain: impl Link :: pub fn decode(bytes: &[u8]) -> Option<Link>
 crate::chain: impl Link :: pub fn encode(&self) -> Vec<u8>

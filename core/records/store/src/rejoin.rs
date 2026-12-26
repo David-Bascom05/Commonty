@@ -132,10 +132,11 @@ fn whole_or_aside(dir: &Path, keys: &Keys) -> Result<(), Error> {
     Ok(())
 }
 
-/// The part of a counter that holds what `old` had counted from its batch
-/// `from` on, made again by `new`
-fn part(old: &LogId, new: &LogId, from: u64) -> Vec<u8> {
-    commonty_records::hash(&[&b"made again"[..], old, new, &from.to_le_bytes()].concat())[..16].to_vec()
+/// The part of a counter that holds what an old log had counted as `was` from
+/// its batch `from` on, made again by `new`: under a name only `new` may write
+fn part(was: &[u8], new: &LogId, from: u64) -> Vec<u8> {
+    let told = commonty_records::hash(&[&b"made again"[..], new, &from.to_le_bytes(), was].concat());
+    [&new[..], &told[..16]].concat()
 }
 
 /// What this device last saw of each writer, and since when by its own clock
@@ -340,8 +341,8 @@ impl Store {
         for mut op in safe {
             // what was added stands beside the new log's own count, under a name
             // of its own: made again once more, after a stop, it is the same
-            if op.kind == Kind::Counter && op.member == old.log {
-                op.member = part(&old.log, &self.replica.log, from);
+            if op.kind == Kind::Counter {
+                op.member = part(&op.member, &self.replica.log, from);
             }
             // the last change to a cell is the change
             again.retain(|o: &Op| !(o.table == op.table && o.record == op.record && o.field == op.field && o.member == op.member));

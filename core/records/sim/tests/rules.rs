@@ -601,13 +601,13 @@ fn what_a_new_writer_waits_for_is_not_joined() {
 }
 
 /// What a device counted under a log it has left is kept as a part of its own,
-/// under a name that is no log's (store/src/rejoin.rs, `part`): another that
-/// writes there takes none of it away either
+/// under a name that begins with its new log's (store/src/rejoin.rs, `part`):
+/// another that writes there takes none of it away either
 #[test]
 fn nobody_writes_what_another_counted_before_it_joined_again() {
     let acc = access(&[A, H]);
     let mut a = device(A, &acc);
-    let part = [77; 16];
+    let part = [A, [77; 16]].concat();
     let count = |n: u64| set("t", R, "plays", Kind::Counter, &part, Some(&n.to_le_bytes()));
     a.write(vec![count(7)], 0).unwrap();
     Liar::new(H).say(9, &[(A, 1)], None, vec![count(0)], &mut [&mut a]);
@@ -661,4 +661,58 @@ fn what_was_written_during_a_fork_counts_after_it() {
     give(&a, &mut new);
     assert_eq!([&a, &c, &new].map(|d| value(d, "f")), [(); 3].map(|()| Some("during".to_string())));
     put(&mut a, "f", "after");
+}
+
+/// A checkpoint of A and B under a list the first box lost, and C, which knows
+/// only the list that took its place
+fn vouched_for(names: Option<&[LogId]>, now: &[LogId], more: impl Fn(&mut Device)) -> (bool, Option<String>) {
+    let acc = access(&[A, B, H]);
+    let (mut a, mut b, mut h) = (device(A, &acc), device(B, &acc), device(H, &acc));
+    put(&mut a, "f", "old");
+    put(&mut h, "g", "of h");
+    exchange(&mut a, &mut b);
+    exchange(&mut a, &mut h);
+    exchange(&mut a, &mut b);
+    let cp = a.make_checkpoint().unwrap();
+    for d in [&mut a, &mut b, &mut h] {
+        d.verify(&cp);
+        d.write(Vec::new(), 0).unwrap();
+    }
+    for _ in 0..2 {
+        exchange(&mut a, &mut b);
+        exchange(&mut a, &mut h);
+    }
+    let head = a.settled_head().unwrap();
+    // begun again: none of the logs could write when it settled, by this list
+    let mut list = Access::default();
+    (0..40).for_each(|_| list.pass());
+    now.iter().for_each(|log| list.admit(*log, Vec::new()));
+    if let Some(names) = names {
+        list.vouch(a.settled().unwrap().id(), names.to_vec());
+    }
+    let mut c = device(C, &list);
+    more(&mut c);
+    let taken = c.start_from_head(&head, |name| a.page(name));
+    (taken, value(&c, "f"))
+}
+
+#[test]
+fn a_checkpoint_is_vouched_for_by_all_who_could_write() {
+    let took = |names: Option<&[LogId]>, now: &[LogId]| {
+        let (taken, shown) = vouched_for(names, now, |_| {});
+        assert_eq!(taken, shown.is_some());
+        taken
+    };
+    assert!(took(Some(&[A, B, H]), &[A, B, H, C]));
+    // some have not come back yet, or were removed
+    assert!(took(Some(&[A, B, H]), &[A, C]));
+    // nobody vouched
+    assert!(!took(None, &[A, B, H, C]));
+    // names one who never agreed
+    assert!(!took(Some(&[A, B, H, C]), &[A, B, H, C]));
+    // leaves out one who wrote under it and still writes
+    assert!(!took(Some(&[A, B]), &[A, B, H, C]));
+    // nobody who agreed writes now
+    assert!(!took(Some(&[A, B, H]), &[C]));
+    assert!(!took(Some(&[]), &[A, C]));
 }

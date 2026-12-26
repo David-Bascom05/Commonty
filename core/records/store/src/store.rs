@@ -6,7 +6,7 @@ use crate::journal::Journal;
 use crate::syncing::Syncing;
 use crate::seal::Keys;
 use commonty_records::codec::{Reader, Writer};
-use commonty_records::{Access, Op, Refused, Replica, LogId};
+use commonty_records::{Access, Hash, Op, Refused, Replica, LogId};
 use commonty_storage::boxes::PieceStore;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
@@ -685,9 +685,13 @@ impl Syncing<'_> {
         // one that is full or fails now does not keep the rest from the others
         let last = self.read_local("checked").try_into().map(u64::from_le_bytes).ok();
         let check = last.is_some_and(|last| now.abs_diff(last) >= CHECK_MS);
+        // a seventh of the pages for each day since: all within a week
+        let day = now / CHECK_MS;
+        let since = last.map_or(0, |last| day.abs_diff(last / CHECK_MS).min(7));
+        let share = move |hash: &Hash| check && (day + u64::from(hash[0]) % 7) % 7 < since;
         let mut all = true;
         for b in &able {
-            if let Err(e) = self.push(*b, check) {
+            if let Err(e) = self.push(*b, check, &share) {
                 all = false;
                 failed = failed.or(Some(e));
             }
@@ -1052,7 +1056,7 @@ impl Syncing<'_> {
 
     /// `check`: each batch the box says it has is read back, and put again
     /// where its bytes went bad: no other device can read past such a one
-    fn push(&mut self, b: &dyn PieceStore, check: bool) -> Result<(), Error> {
+    fn push(&mut self, b: &dyn PieceStore, check: bool, share: &dyn Fn(&Hash) -> bool) -> Result<(), Error> {
         // what this disk may not hold leaves for nowhere: opened again, the
         // device could write something else under the same number
         self.replica.keep().map_err(Error::Refused)?;
@@ -1109,7 +1113,7 @@ impl Syncing<'_> {
             // the highest number that has left this device
             self.keep_local("top", &top.to_le_bytes())?;
         }
-        self.publish(b)
+        self.publish(b, share)
     }
 
     /// The settled checkpoints on a box that can be believed, by how many
@@ -1141,7 +1145,7 @@ impl Syncing<'_> {
 
     /// The settled checkpoint, and the batches under it dropped. Its pages go
     /// each by itself, so only those that changed are sent
-    fn publish(&mut self, b: &dyn PieceStore) -> Result<(), Error> {
+    fn publish(&mut self, b: &dyn PieceStore, share: &dyn Fn(&Hash) -> bool) -> Result<(), Error> {
         // as it stands now: a write meanwhile may settle a later one
         let (Some(cp), Some(head)) = (self.replica.settled().cloned(), self.replica.settled_head()) else { return Ok(()) };
         let held_elsewhere = self.held_elsewhere();
@@ -1190,6 +1194,12 @@ impl Syncing<'_> {
             let sealed = self.keys.seal_as(&mine, &head).ok_or(Error::Keys)?;
             self.away(|| b.put(&mine, &sealed))?;
         }
+        // a page can go bad there long after it was read back
+        let due: Vec<Hash> = unread.iter().filter(|hash| share(hash)).copied().collect();
+        if !self.pages_right(b, &due)? {
+            return Ok(());
+        }
+        unread.retain(|hash| !due.contains(hash));
         // what it takes the place of goes, older checkpoints and batches alike,
         // only once another listed device has what is under it too, and the box
         // gives this device's copy back whole, and every page
@@ -1205,20 +1215,8 @@ impl Syncing<'_> {
         if older.is_empty() && gone.is_empty() || !self.kept_as(b, &mine, cp.id())? {
             return Ok(());
         }
-        // a member may have put anything under a page's name, where the true one
-        // cannot be written over it: that goes, and the true one takes its place
-        for hash in &unread {
-            if self.gives_page(b, hash)? {
-                continue;
-            }
-            let name = self.keys.page_name(hash);
-            let page = self.replica.page(hash).ok_or(Error::Keys)?;
-            let sealed = self.keys.seal_as(&name, &page).ok_or(Error::Keys)?;
-            self.away(|| if b.exists(&name)? { b.delete(&name) } else { Ok(()) })?;
-            self.away(|| b.put(&name, &sealed))?;
-            if !self.gives_page(b, hash)? {
-                return Ok(());
-            }
+        if !self.pages_right(b, &unread)? {
+            return Ok(());
         }
         // older ones, and pages only they name: kept by the box for its 90 days
         for old in older {
@@ -1243,6 +1241,27 @@ impl Syncing<'_> {
             self.away(|| b.delete(&name))?;
         }
         Ok(())
+    }
+
+    /// Reads these pages back from the box and puts right what is not what its
+    /// name says: a member may have put anything there, or the disk lost it, and
+    /// the true one cannot be written over it. False if the box still gives
+    /// something else
+    fn pages_right(&mut self, b: &dyn PieceStore, pages: &[Hash]) -> Result<bool, Error> {
+        for hash in pages {
+            if self.gives_page(b, hash)? {
+                continue;
+            }
+            let name = self.keys.page_name(hash);
+            let page = self.replica.page(hash).ok_or(Error::Keys)?;
+            let sealed = self.keys.seal_as(&name, &page).ok_or(Error::Keys)?;
+            self.away(|| if b.exists(&name)? { b.delete(&name) } else { Ok(()) })?;
+            self.away(|| b.put(&name, &sealed))?;
+            if !self.gives_page(b, hash)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
     /// Whether the box gives back the page `hash` names

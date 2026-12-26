@@ -206,3 +206,103 @@ fn another_boxes_list_is_not_written_over_while_it_says_more() {
     sync(&mut e, &boxes, days(1));
     assert_eq!(shown(&e), "a b c");
 }
+
+/// The box is put back from a copy made before a checkpoint settled and the
+/// batches under it went, and a device joins before the others come by: the
+/// checkpoint names a list the box no longer has, and is taken on the word of
+/// those who come back
+#[test]
+fn a_checkpoint_settled_after_the_boxes_copy_is_read_by_who_joins_first() {
+    for vouched_by in [0, 1] {
+        let d = tempfile::TempDir::new().unwrap();
+        let place = Place::default();
+        let boxes: [&dyn PieceStore; 1] = [&place];
+        let mut old = [open(&d.path().join("a"), 11), open(&d.path().join("b"), 12)];
+        sync(&mut old[0], &boxes, days(1));
+        let older: Vec<(String, Vec<u8>)> = place.list("").unwrap().into_iter().map(|name| (name.clone(), place.get(&name).unwrap())).collect();
+        for i in 0..20 {
+            add(&mut old[i % 2], &format!("{i:02}"));
+        }
+        for i in 0..4 {
+            sync(&mut old[i % 2], &boxes, days(1));
+        }
+        old[0].checkpoint(&boxes).unwrap();
+        for i in 0..6 {
+            sync(&mut old[i % 2], &boxes, days(1));
+        }
+        for db in &old {
+            let store = db.store().unwrap();
+            assert!(store.replica.settled().is_some() && store.replica.batches().count() < 5);
+        }
+        for name in place.list("").unwrap() {
+            place.delete(&name).unwrap();
+        }
+        for (name, bytes) in older {
+            place.put(&name, &bytes).unwrap();
+        }
+        let mut c = open(&d.path().join("c"), 13);
+        add(&mut c, "of c");
+        sync(&mut c, &boxes, days(1));
+        // one of them comes back alone at first
+        sync(&mut old[vouched_by], &boxes, days(1));
+        sync(&mut c, &boxes, days(1));
+        sync(&mut c, &boxes, days(1));
+        assert_eq!(c.list(&T, 50).len(), 21, "on the word of {vouched_by}");
+        for _ in 0..3 {
+            for db in &mut old {
+                sync(db, &boxes, days(1));
+            }
+            sync(&mut c, &boxes, days(1));
+        }
+        let [a, b] = &old;
+        assert_eq!([a, b, &c].map(|db| db.list(&T, 50).len()), [21; 3]);
+        // and clean-up goes on with all three
+        let mut all = old.into_iter().chain([c]).collect::<Vec<_>>();
+        for i in 0..9 {
+            add(&mut all[i % 3], &format!("later {i}"));
+            sync(&mut all[i % 3], &boxes, days(1));
+        }
+        all[2].checkpoint(&boxes).unwrap();
+        for i in 0..12 {
+            sync(&mut all[i % 3], &boxes, days(1));
+        }
+        for db in &all {
+            assert_eq!(db.list(&T, 50).len(), 30);
+            assert!(db.store().unwrap().replica.batches().count() < 9);
+        }
+    }
+}
+
+/// A link of a kind this version does not know, which says that it may be
+/// passed over: nothing stops, and the list is numbered alike by all
+#[test]
+fn a_link_that_may_be_passed_over_stops_nobody() {
+    let d = tempfile::TempDir::new().unwrap();
+    let place = Place::default();
+    let boxes: [&dyn PieceStore; 1] = [&place];
+    let mut a = open(&d.path().join("a"), 11);
+    sync(&mut a, &boxes, days(1));
+    let (number, head) = {
+        let store = a.store().unwrap();
+        (store.chain().length, store.chain().head)
+    };
+    let mut w = commonty_records::codec::Writer::default();
+    w.raw(b"CRA2");
+    w.varint(number);
+    w.raw(&head);
+    w.u8(0);
+    w.varint(99);
+    w.bytes(b"of a later version");
+    let k = keys(11);
+    let name = k.link_name(number);
+    place.put(&name, &k.seal_as(&name, &w.0).unwrap()).unwrap();
+    let mut b = open(&d.path().join("b"), 12);
+    for i in 0..3 {
+        add(&mut a, &format!("a{i}"));
+        add(&mut b, &format!("b{i}"));
+        sync(&mut a, &boxes, days(1));
+        sync(&mut b, &boxes, days(1));
+    }
+    sync(&mut a, &boxes, days(1));
+    assert_eq!([&a, &b].map(|db| (db.list(&T, 50).len(), db.store().unwrap().chain().length)), [(6, number + 2); 2]);
+}
