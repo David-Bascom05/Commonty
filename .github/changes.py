@@ -331,7 +331,8 @@ def platform_change(files, base, head):
             continue
         if f.endswith(("/Cargo.toml", "/build.rs")):
             return True
-        if f.endswith(".rs") and for_one_system(f, base, head):
+        # the window walk runs on Linux only
+        if f.endswith(".rs") and not f.startswith("app/tauri/src/walk") and for_one_system(f, base, head):
             return True
     return False
 
