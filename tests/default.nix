@@ -838,6 +838,7 @@ in
         cp -r ${../app/web/fonts} site/app/web/fonts
         mkdir -p site/app/web/screens/docs
         cp ${../app/web/screens/docs/guide.js} site/app/web/screens/docs/guide.js
+        cp ${../app/web/screens/docs/find.js} site/app/web/screens/docs/find.js
         mkdir -p site/app/tauri site/app/android
         cp ${../app/sign-sums.sh} site/app/sign-sums.sh
         # /add leads into the app: the Android links file, one copy
