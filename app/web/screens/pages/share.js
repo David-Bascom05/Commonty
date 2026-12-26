@@ -64,10 +64,10 @@ export function sharePanel(page, has, { ask, known, needsPin, copy, done, fail, 
     const offer = () => {
       const had = new Set(has.people.map((p) => p.key)), words = name.value.trim().replace(/^@/, "");
       const l = named(all.filter((p) => !p.me && !had.has(p.key)), words).filter((p) => p.name !== words);
-      offers.replaceChildren(...l.map((p) => el("button", { type: "button", onclick: () => { name.value = p.name; offers.hidden = true; send.focus(); } }, icon("person", 16), p.name)));
+      offers.replaceChildren(...l.map((p) => el("c-button", { label: p.name, icon: "person", variant: "quiet", size: "small", onclick: () => { name.value = p.name; offers.hidden = true; send.button?.focus(); } })));
       offers.hidden = !l.length;
     };
-    known().then((l) => { all = l; offer(); }, () => {});
+    known().then((l) => { all = l; offer(); }, () => {}); // only the offers are missing then: any name can be typed
     name.addEventListener("input", offer);
     box.append(el("form", { className: "pinvite", onsubmit: async (e) => {
       e.preventDefault();
@@ -79,6 +79,6 @@ export function sharePanel(page, has, { ask, known, needsPin, copy, done, fail, 
     if (note) box.append(el("p", { className: "pnote", text: note }));
   }
   if (has.space) box.append(el("p", { className: "pnote", text: `Everyone in ${has.space} has this page.` }));
-  box.append(list, el("button", { type: "button", className: "plain-btn", onclick: () => copy().catch(fail) }, icon("clip", 14), "Copy link"));
+  box.append(list, el("c-button", { className: "pcopy", label: "Copy link", icon: "clip", variant: "quiet", size: "small", onclick: () => copy().catch(fail) }));
   return box;
 }

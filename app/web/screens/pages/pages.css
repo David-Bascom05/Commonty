@@ -342,10 +342,9 @@
 .pages-pop .pask { display: flex; align-items: flex-end; flex-wrap: wrap; gap: var(--s2); }
 .pages-pop .pask c-field { flex: 1 1 160px; min-width: 0; }
 .pages-pop .pask > :not(c-field) { flex: none; }
-.pages-pop .poffers { display: flex; flex-direction: column; }
+.pages-pop .poffers { display: flex; flex-wrap: wrap; gap: var(--s1); }
+.pages-pop .pcopy { align-self: flex-start; }
 .pages-pop .poffers[hidden] { display: none; }
-.pages-pop .poffers button { display: flex; align-items: center; gap: 10px; min-height: 36px; padding: 0 10px; border: 0; border-radius: var(--r-sm); background: none; color: var(--ink); font: var(--t-sm) var(--sans); text-align: left; cursor: pointer; }
-.pages-pop .poffers button:hover { background: var(--panel); }
 .pages-pop .pwho { display: flex; flex-direction: column; max-height: 40vh; overflow-y: auto; }
 .pages-pop .pone { display: flex; align-items: center; gap: 10px; min-height: 44px; font-size: var(--t-sm); }
 .pages-pop .pone .icon { flex: none; color: var(--ink-3); }

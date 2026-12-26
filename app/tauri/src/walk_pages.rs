@@ -12,8 +12,9 @@ use std::sync::Mutex;
 static LOST: AtomicBool = AtomicBool::new(false);
 static PROBLEMS: AtomicBool = AtomicBool::new(false);
 static READS: AtomicBool = AtomicBool::new(false);
-// the one page shared with people here: (page, [(name, rung)])
-static WITH: Mutex<Option<(String, Vec<(String, String)>)>> = Mutex::new(None);
+// the one page shared with people here, and them: (name, rung)
+type With = (String, Vec<(String, String)>);
+static WITH: Mutex<Option<With>> = Mutex::new(None);
 static WORLD: Mutex<Option<Pages>> = Mutex::new(None);
 // what the window sent to edit: (page, how many edits, their kinds), in order
 static SENT: Mutex<Vec<Value>> = Mutex::new(Vec::new());
