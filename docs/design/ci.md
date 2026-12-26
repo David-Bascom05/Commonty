@@ -1186,6 +1186,11 @@ own features. `.github/test-run.py` runs four test binaries at a time, the
 longest first, so a test keeps to folders and ports of its own. The folders
 are in memory where 4 GB are free: the tests waited mostly for the disk.
 
+The walk's machines share one build (`walk-build` in `app.yml`), handed over as
+an archive of the five programs the walk runs. A walk of one machine builds for
+itself, which is sooner than waiting for another job. The Linux tests build
+their own: they link the crates, not only the programs.
+
 ### Debug information and optimisation
 
 `Cargo.toml`'s dev profile, which tests inherit: our crates keep line tables

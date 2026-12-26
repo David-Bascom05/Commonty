@@ -81,7 +81,7 @@ jobs:
 
   app-required:
     if: ${{ !cancelled() }}
-    needs: [changes, linux, walk, platforms, platforms-lint, android]
+    needs: [changes, linux, walk-build, walk, platforms, platforms-lint, android]
     runs-on: ubuntu-24.04
     steps:
       # a job the plan left out is skipped; anything else but a pass fails
@@ -89,7 +89,7 @@ jobs:
           CHANGES: ${{ needs.changes.result }}
           RESULTS: ${{ join(needs.*.result, ' ') }}
         run: |
-          echo "changes, linux, walk, platforms, platforms-lint, android: $RESULTS"
+          echo "changes, linux, walk-build, walk, platforms, platforms-lint, android: $RESULTS"
           [ "$CHANGES" = success ] && ! grep -qE 'failure|cancelled' <<<"$RESULTS"
 
   # main's caches after a build of them: the newest of each kept (GitHub keeps 10 GB)
@@ -257,11 +257,60 @@ jobs:
         if: needs.changes.outputs.mode == 'test' && contains(format(' {0} ', needs.changes.outputs.linux), ' commonty ')
         run: sudo python3 -I ../tests/updates/sim/sim.py --agent ../target/debug/commonty-agent
 
+  # the window and what its walk runs, built once for all the walk's machines
+  # (docs/design/ci.md, One build a job). A walk of one machine builds it there:
+  # nobody else waits for it
+  walk-build:
+    needs: changes
+    # "}, {": the plan holds a second machine
+    if: contains(needs.changes.outputs.walk, '}, {')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: No live service
+        shell: bash
+        run: python3 .github/no_live.py
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+      - uses: ./.github/actions/cargo-unify
+      - uses: ./.github/actions/cargo-cache
+        with:
+          job: linux-test
+      - name: Linux libraries
+        uses: ./.github/actions/apt
+        with:
+          packages: ${{ env.LINUX_DEPS }}
+      - name: The bundled commands, the test agent and the window
+        timeout-minutes: 45
+        shell: bash
+        run: |
+          bash .github/app-build.sh
+          # as an archive: an artifact keeps no file's mode, and packs slower
+          tar -I 'zstd -T0 -3' -cf "$RUNNER_TEMP/walk-build.tar.zst" -C target/debug \
+            commonty-app commonty-cli git-remote-commonty git-lfs-commonty commonty-test-agent
+      - uses: ./.github/actions/cargo-cache
+        with:
+          job: linux-test
+          save: true
+          keep: false
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: walk-build
+          path: ${{ runner.temp }}/walk-build.tar.zst
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
   # the window, loaded and driven, its sections over up to three machines
   # (units.shards). It reads Linux's cache and writes none
   walk:
-    needs: changes
-    if: needs.changes.outputs.walk != '[]'
+    needs: [changes, walk-build]
+    # after its build, or with none: one machine alone builds for itself
+    if: ${{ !cancelled() && needs.changes.outputs.walk != '' && needs.changes.outputs.walk != '[]' && contains(fromJSON('["success", "skipped"]'), needs.walk-build.result) }}
     strategy:
       fail-fast: false
       matrix:
@@ -280,10 +329,13 @@ jobs:
         working-directory: ${{ github.workspace }}
         run: python3 .github/no_live.py
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        if: needs.walk-build.result == 'skipped'
         with:
           toolchain: stable
       - uses: ./.github/actions/cargo-unify
+        if: needs.walk-build.result == 'skipped'
       - uses: ./.github/actions/cargo-cache
+        if: needs.walk-build.result == 'skipped'
         with:
           job: linux-test
       - name: Linux libraries, a software TPM and a keyring for the window
@@ -295,12 +347,28 @@ jobs:
       # pushes with stock git, which finds git-remote-commonty on PATH,
       # answered by the test agent (app/tauri/src/gitworld.rs)
       - name: The bundled commands, the test agent and the window
+        if: needs.walk-build.result == 'skipped'
         timeout-minutes: 45
         shell: bash
+        run: bash "$GITHUB_WORKSPACE/.github/app-build.sh"
+      - name: The build of all the walk's machines
+        if: needs.walk-build.result == 'success'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: walk-build
+          path: ${{ runner.temp }}/walk-build
+      - name: The commands on PATH
+        shell: bash
+        env:
+          BUILT: ${{ needs.walk-build.result }}
         run: |
-          bash "$GITHUB_WORKSPACE/.github/app-build.sh"
+          if [ "$BUILT" = success ]; then
+            mkdir -p "$GITHUB_WORKSPACE/target/debug"
+            tar --zstd -xf "$RUNNER_TEMP/walk-build/walk-build.tar.zst" -C "$GITHUB_WORKSPACE/target/debug"
+          fi
           echo "$GITHUB_WORKSPACE/target/debug" >> "$GITHUB_PATH"
       - uses: ./.github/actions/cargo-cache
+        if: needs.walk-build.result == 'skipped'
         with:
           job: linux-test
           save: true
