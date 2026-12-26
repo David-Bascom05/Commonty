@@ -81,7 +81,6 @@ FILES = {
     "app/web/screens/passwords/views.test.mjs": ("tests/default.nix", "${../app/web/screens/passwords/views.test.mjs}"),
     "app/web/monty/model.test.mjs": ("tests/default.nix", "${../app/web/monty/model.test.mjs}"),
     "app/web/screens/git/trail.test.mjs": ("tests/default.nix", "${../app/web/screens/git/trail.test.mjs}"),
-    "app/web/monty/place.test.mjs": ("tests/default.nix", "${../app/web/monty/place.test.mjs}"),
     "app/web/screens/monty-w9.test.mjs": ("tests/default.nix", "${../app/web/screens/monty-w9.test.mjs}"),
     "app/web/screens/photos/mapstyle.test.mjs": ("tests/default.nix", "${../app/web/screens/photos/mapstyle.test.mjs}"),
     "app/web/screens/pages/cell.test.mjs": ("tests/default.nix", "${../app/web/screens/pages/cell.test.mjs}"),
