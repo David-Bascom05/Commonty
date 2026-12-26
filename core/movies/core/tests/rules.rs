@@ -155,6 +155,73 @@ fn ratings_one_to_five_and_merge() {
     assert_eq!(b.merge(&a).rating, Some(2));
 }
 
+// rated on one device and put on My list on another, neither having seen the
+// other: both are kept, whichever was later, and each goes by its own time
+#[test]
+fn a_rating_and_my_list_made_apart_are_both_kept() {
+    for (rated, listed) in [(10, 20), (20, 10), (10, 10)] {
+        let (mut phone, mut laptop) = (Record::default(), Record::default());
+        phone.rate(Some(5), rated).unwrap();
+        laptop.list(true, listed);
+        let both = phone.merge(&laptop);
+        assert_eq!((both.rating, both.listed), (Some(5), true), "{rated} {listed}");
+        assert_eq!(both, laptop.merge(&phone));
+        assert_eq!(both.marked, rated.max(listed));
+        // taken off the list later, by a device that saw both
+        let mut off = both.clone();
+        off.list(false, 30);
+        let now = both.merge(&off);
+        assert_eq!((now.rating, now.listed), (Some(5), false));
+        // an older rating that comes late takes nothing away
+        let mut old = Record::default();
+        old.rate(Some(1), 5).unwrap();
+        assert_eq!(now.merge(&old), now);
+    }
+}
+
+// The record as 0.14 has it: what it writes has one time for both, and the
+// new fields it does not know are gone. Then the later record's rating and
+// list win together, as between two devices with 0.14
+#[test]
+fn a_record_from_0_14_counts_for_both_and_reads_ours() {
+    #[derive(serde::Serialize, serde::Deserialize)]
+    struct Old {
+        #[serde(default)]
+        places: std::collections::BTreeMap<String, Place>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        rating: Option<u8>,
+        #[serde(default)]
+        listed: bool,
+        #[serde(default)]
+        marked: i64,
+    }
+    let through_old = |r: &Record, f: &dyn Fn(&mut Old)| -> Record {
+        let mut o: Old = serde_json::from_slice(&serde_json::to_vec(r).unwrap()).unwrap();
+        f(&mut o);
+        serde_json::from_slice(&serde_json::to_vec(&o).unwrap()).unwrap()
+    };
+    let mut r = Record::default();
+    r.rate(Some(5), 10).unwrap();
+    r.list(true, 20);
+    assert_eq!((r.marked, r.rated_at, r.listed_at), (20, Some(10), None));
+    // only a place changed there: nothing of either is lost, but the time
+    let back = through_old(&r, &|o| { o.places.insert("v".into(), Place::new(90, None, 40, "old")); });
+    assert_eq!((back.rating, back.listed, back.marked, back.rated_at), (Some(5), true, 20, None));
+    let joined = r.merge(&back);
+    assert_eq!((joined.rating, joined.listed, joined.places.len()), (Some(5), true, 1));
+    assert_eq!(joined, back.merge(&r));
+    // a rating made elsewhere in between loses to it: 0.14's rule
+    let mut between = r.clone();
+    between.rate(Some(2), 15).unwrap();
+    assert_eq!(between.merge(&back).rating, Some(5));
+    // later than all it says, it counts
+    between.rate(Some(2), 25).unwrap();
+    assert_eq!((between.merge(&back).rating, between.merge(&back).listed), (Some(2), true));
+    // 0.14 changes one of them: both are of that time
+    let off = through_old(&r, &|o| { o.listed = false; o.marked = 50; });
+    assert_eq!((r.merge(&off).rating, r.merge(&off).listed, r.merge(&off).marked), (Some(5), false, 50));
+}
+
 #[test]
 fn progress_names_are_personal_and_ids_only() {
     assert_eq!(personal("me", "abc").unwrap().as_str(), "movies/p/me/abc");

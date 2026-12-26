@@ -227,3 +227,28 @@ fn one_bad_entry_does_not_stop_the_rest() {
     w.look(1);
     assert_eq!(w.devices[1].1.unread(), 0);
 }
+
+// a film rated on one device and put on My list on the other before either
+// heard of it: both devices show both
+#[test]
+fn a_rating_and_my_list_made_apart_are_on_both_devices() {
+    for rater in 0..2 {
+        let mut w = world();
+        w.look(0);
+        w.look(1);
+        let t = w.title.clone();
+        let (b, m) = &mut w.devices[rater];
+        m.rate(&commonty_movies_store::Mine(b), &t, Some(5), 200).unwrap();
+        let (b, m) = &mut w.devices[1 - rater];
+        m.list(&commonty_movies_store::Mine(b), &t, true, 300).unwrap();
+        for _ in 0..3 {
+            w.sync();
+            w.look(0);
+            w.look(1);
+        }
+        for (d, (_, m)) in w.devices.iter().enumerate() {
+            let r = &m.records()[&t];
+            assert_eq!((r.rating, r.listed), (Some(5), true), "rated on {rater}, seen on {d}");
+        }
+    }
+}
