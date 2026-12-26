@@ -87,7 +87,8 @@ impl Pages {
         let page = a["page"].as_str().ok_or("no page")?.to_string();
         let mine = hex_short(&self.device);
         // by the name the window knows the line by
-        let back: HashMap<String, String> = self.alias.iter().filter(|((p, _), _)| unhex(page) == Some(*p)).map(|((_, k), v)| (v.clone(), k.clone())).collect();
+        let pid = unhex(&page);
+        let back: HashMap<String, String> = self.alias.iter().filter(|((p, _), _)| pid == Some(*p)).map(|((_, k), v)| (v.clone(), k.clone())).collect();
         let d = self.comments_doc(&page)?;
         let mut threads: Vec<Value> = d.entries("threads").into_values().collect();
         // oldest thread first
