@@ -67,7 +67,7 @@ pub fn audit(config: &tauri::Config) -> Vec<String> {
         Ok(c) => vec![("main.json".to_string(), c)],
         Err(e) => return vec![e],
     };
-    let fleet = match parse("fleet.json", include_str!("../../../fleet/fleet.json")) {
+    let fleet = match parse("fleet.json", commonty_app_device::signin::BUILT_IN) {
         Ok(f) => f,
         Err(e) => return vec![e],
     };
@@ -75,6 +75,21 @@ pub fn audit(config: &tauri::Config) -> Vec<String> {
     // the pages built in: the mail frame sandboxed, nothing loosening it,
     // in any of the page's scripts
     problems.extend(commonty_app_core::audit::audit_page(include_str!("../../web/index.html"), web::SCRIPTS));
+    problems
+}
+
+/// Whether this build is one for members, for `--audit`: it has every address
+/// it was built with, which a build for tests is refused (signin.rs)
+pub fn shipped() -> Vec<String> {
+    let built: serde_json::Value = serde_json::from_str(commonty_app_device::signin::BUILT_IN).unwrap_or_default();
+    let has = commonty_app_device::signin::fleet();
+    let mut problems = Vec::new();
+    if built["usersUrl"].as_str().is_none() || has != built {
+        problems.push("a build for tests: it is refused the live services' addresses".to_string());
+    }
+    if commonty_app_device::signin::Config::from_fleet().users_url.as_deref() != built["usersUrl"].as_str() {
+        problems.push("the users service's address is not the one built in".to_string());
+    }
     problems
 }
 
@@ -90,5 +105,11 @@ mod tests {
     fn the_configuration_and_pages_built_in_pass_the_audit() {
         let context = crate::context::<tauri::Wry>();
         assert_eq!(super::audit(context.config()), Vec::<String>::new());
+    }
+
+    // and a build for tests, as this one is, never passes for a member's
+    #[test]
+    fn a_build_for_tests_does_not_pass_the_audit() {
+        assert_eq!(super::shipped().len(), 2, "{:?}", super::shipped());
     }
 }
