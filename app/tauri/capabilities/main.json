@@ -51,6 +51,7 @@
     "allow-git-site",
     "allow-projects",
     "allow-passwords",
+    "allow-people",
     "allow-explain",
     "allow-files"
   ]

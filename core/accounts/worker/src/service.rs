@@ -885,11 +885,9 @@ impl Service {
 
     // the keys under a prefix an answer asked to list
     pub fn supply_list(&mut self, prefix: &str, keys: Vec<String>) {
-        if prefix == crate::allowance::SPENT {
-            self.allowance.supply_list(prefix, keys);
-            return;
+        if !self.allowance.supply_list(prefix, keys.clone()) {
+            self.access.listed = Some((prefix.to_string(), keys));
         }
-        self.access.listed = Some((prefix.to_string(), keys));
     }
 
     // The object's storage, every key and value, as `handle`'s writes left
@@ -2409,6 +2407,10 @@ impl Service {
         let Some(rest) = path.strip_prefix("/v1/") else {
             return Reply::error(404, "not found");
         };
+        // blind tokens (allowance.rs): allowance and stamps
+        if let Some(r) = self.tokens_route(method, rest, query, body, now, rng) {
+            return r;
+        }
         let post = method == "POST";
         let got = |r: Result<Reply, Failure>| r.unwrap_or_else(Reply::failure);
         match rest {
@@ -2454,9 +2456,6 @@ impl Service {
             "git/number" if post => self.git_number(body, now),
             "ordered" if post => self.order_list(body, now),
             "ordered/read" if post => self.read_list(body, now),
-            "allowance/key" if method == "GET" => self.allowance_key(query, now),
-            "allowance/issue" if post => self.allowance_issue(body, now, rng),
-            "allowance/check" if post => self.allowance_check(body, now),
             "git/visibility" if post => self.git_visibility(body, now),
             "guests" if post => self.guests_step(body, now),
             "guests/read" if post => self.guests_read(body, now),
