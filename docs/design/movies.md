@@ -369,8 +369,9 @@ The Import screen (M4):
 Goals, from a key or a click to the new picture: 100 ms inside what is loaded,
 300 ms elsewhere; the clock and the bar move at once, before the picture (the
 jump itself begins once the picture before it stands on the screen, two frames:
-after one, 13 to 39 of 200 jumps showed black for a moment). The walk's PlayerJumpTimes measures them (the
-frame drawn after the jump has landed; three of each, the median judged;
+after one, 13 to 39 of 200 jumps showed black for a moment). The walk's PlayerJumpTimes measures them (until
+the new picture stands on the page, not when the player says it has landed, which
+is 50 to 200 ms sooner; three of each, the median judged;
 `WALK_RTT_MS` makes the link to wherever the film is converted a home network's
 (5 ms) or a relay's (120 ms) answer time; the numbers are in the pull request
 that made them).
@@ -395,7 +396,8 @@ that made them).
   A finger dragged along the bar and held still for 0.4 s before it lifts goes
   through the same handler (pointer events of a touch drag), untried on a phone.
 - The picture from before a jump stands, copied from the video, until the first
-  new one is drawn: the window drops its own at once and showed black, or what
+  new one is there and is copied over it (not until the window has drawn a second
+  one by itself: that was 75 ms and more later): the window drops its own at once and showed black, or what
   its decoder had left. Only a picture of the new place takes it away (of two
   jumps on each other's heels the window can still tell of the first).
 - No decoder is given a picture without the ones it is made from
@@ -425,12 +427,14 @@ that made them).
     before it feeds them from the new place.
 - If the window's decoder stops all the same, the film goes on from the same
   place, encoded anew, and that film is encoded anew while the app runs.
-- `tests/movies/jumps.py` makes 200 jumps in each of thirteen films made for it
-  (H.264, HEVC, 10 bit, AV1; open and closed groups; played as they are,
+- `tests/movies/jumps.py` makes 200 jumps in each of fifteen films made for it
+  (H.264, HEVC, 10 bit, AV1; open and closed groups, and one with ten seconds between its key pictures; played as they are,
   rewrapped and converted) and reads the window's screen about 60 times a second:
-  no black, green, half or foreign picture. Run by a person, not in CI: it takes
+  no black, green, half or foreign picture, and none that differs from what ffmpeg
+  decodes in software. It says what short and long jumps take until the screen shows them. Run by a person, not in CI: it takes
   up to an hour. `--hand` skips about with the display's own keyboard and mouse:
-  arrows tapped and held, the bar dragged and clicked, playing and paused. `--gpu` is for a computer whose graphics chip decodes.
+  arrows tapped and held, the bar dragged and clicked, playing and paused. `--gpu` is for a computer whose graphics chip decodes,
+  `--green` for one that shows wrong pictures: films at the sizes films have, the wrong pictures kept, the decoder named.
 - Tried and not kept: keeping the ranges of what was played when a jump begins
   another stream (a jump back is then inside what is loaded). A jump into the
   end of an earlier stream's range stalled, and the ranges fragmented over a

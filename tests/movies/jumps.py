@@ -173,7 +173,9 @@ def judge(jump, readings):
         right = any(when - 400 <= t <= when + 120 and -10 <= n - at * FPS / 1000 <= 6 for t, at in jump["seen"])
         # or still a picture from before the jump, or of a place it went by
         # (one jump on another's heels), which played on for a moment
-        if not right and (n == was or any(t <= until and -10 <= n - at * FPS / 1000 <= 6 for t, at in jump["seen"])
+        # (a slow computer's screen is behind its film: from what it showed as
+        # the jump began to where the film was then, one after another)
+        if not right and (n == was or was is not None and was <= n <= jump["from"] * FPS / 1000 and n - was <= FPS or any(t <= until and -10 <= n - at * FPS / 1000 <= 6 for t, at in jump["seen"])
                           or 0 <= n - jump["from"] * FPS / 1000 + 10 <= (until - jump["t0"]) * FPS / 1000 + 16):
             stood = max(stood, when - until)
             right = when <= until + LATE
@@ -200,6 +202,15 @@ def times(took):
 # the jumps that are one act each (walk_jumps.js), by the page's own keys and
 # bar; by hand the time to press is in them, and they are not timed
 SINGLE = {0, 1, 2, 3, 5, 6}
+
+
+def player(logs, case):
+    """What the window's player decoded the film with, and what came out."""
+    said = "".join(f.read_text(errors="replace") for f in logs.glob(f"{case}-gst-*.log"))
+    made = re.findall(r'creating element "([\w-]+)"', said)
+    dec = [e for e in dict.fromkeys(made) if re.search(r"(264|265|av1|vp9|hevc)(lp|_v4l2)?dec|^avdec_(h26|hevc|av1|vp)|dav1d|^openh264dec", e.lower())]
+    out = dict.fromkeys(re.findall(r"in(?:caps)?[^\n]{0,40}video/x-raw(\([^)]*\))?[^\n]*?format=\(string\)\{?\s*([A-Za-z0-9_]+)[^\n]*?width=\(int\)(\d+), height=\(int\)(\d+)", said))
+    return ", ".join(dec) or "no decoder named", "; ".join(f"{f} {w}x{h}{' ' + m if m else ''}" for m, f, w, h in list(out)[:3]) or "no format named"
 
 
 def press(d, said, what):
@@ -237,12 +248,17 @@ def one(app, case, a, root, logs):
                GST_PLUGIN_FEATURE_RANK="fakeaudiosink:MAX", WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS="1",
                WALK_MOVIE=str(film), WALK_JUMPS=str(a.jumps), WALK_SECTIONS="movies", WALK_SKIP=SKIP)
     # what the window's player decodes with, and what comes out of it
-    env.update(GST_DEBUG="GST_ELEMENT_FACTORY:4,videodecoder:4", GST_DEBUG_NO_COLOR="1", GST_DEBUG_FILE=str(d / "gst-%p.log"))
+    env.update(GST_DEBUG="GST_ELEMENT_FACTORY:4,glupload:5,glcolorconvert:5,videoconvertscale:4", GST_DEBUG_NO_COLOR="1", GST_DEBUG_FILE=str(d / "gst-%p.log"))
     if way == "converted":
         env["WALK_MOVIE_CONVERT"] = "1"
     if a.hand:
         env["WALK_JUMPS_HAND"] = "1"
-    if not a.gpu:
+    if a.gpu:
+        # (the hidden display has no chip of its own to offer)
+        node = sorted(pathlib.Path("/dev/dri").glob("renderD*"))
+        if node:
+            env.update(WEBKIT_WEB_RENDER_DEVICE_FILE=str(node[0]))
+    else:
         env.update(LIBGL_ALWAYS_SOFTWARE="1", GALLIUM_DRIVER="llvmpipe")
     log = logs / f"{case}.log"
     bad, jumps, count, late, again, first, stands, p = [], 0, 0, 0, 0, [], [], None
@@ -267,6 +283,8 @@ def one(app, case, a, root, logs):
                     if readings[-1][2] and shots < 5 and len(readings) > 1 and readings[-2][2]:
                         shots += 1
                         screen.save(logs / f"{case}-{shots}.png")
+                        subprocess.run(["ffmpeg", "-v", "error", "-y", "-hwaccel", "none", "-ss", f"{readings[-1][1] / FPS:.3f}", "-i", str(film),
+                                        "-frames:v", "1", str(logs / f"{case}-{shots}-right.png")], check=False)
                     time.sleep(max(0.0, 0.016 - (time.time() - now / 1000)))
                 rest += said.read()
                 *lines, rest = rest.split(b"\n")
@@ -291,6 +309,8 @@ def one(app, case, a, root, logs):
                         late += 1
                         bad.append((j, "did not land in 15 s"))
                     wrong, stood = judge(j, readings)
+                    with open(logs / f"{case}-readings.txt", "a") as f:
+                        print(f"RAW {j['i']} {j.get('steps')}", " ".join(f"{w[0] - j['t0']:.0f}:{w[1]}{'g' if 'green' in w[2] else 'k' if 'black' in w[2] else 'x' if w[2] else ''}" for w in readings if w[0] >= j["t0"] - 100), file=f)
                     stands.append(stood)
                     if wrong:
                         what = "; ".join(f"{w[0] - j['t0']:.0f} ms picture {w[1]} {' '.join(w[2])}".strip() for w in wrong[:4])
@@ -311,6 +331,8 @@ def one(app, case, a, root, logs):
     finally:
         if p:
             end(p.pid)
+        for f in d.glob("gst-*.log"):
+            shutil.copy(f, logs / f"{case}-{f.name}")
         shutil.rmtree(d, ignore_errors=True)
     if jumps < a.jumps - 1:
         bad.append(({}, f"only {jumps} jumps seen"))
@@ -324,6 +346,9 @@ def one(app, case, a, root, logs):
         lines.append("      in the page, the middle one: " + ", ".join(f"{k} {sorted(v)[len(v) // 2]} ms" for k, v in steps.items()))
     for j, why in bad[:8]:
         lines.append(f"      jump {j['i']} (kind {j['kind']}), {j['from'] / 1000:.2f} to {j['to'] / 1000:.2f}, landed after {(j['landed'] or 0) - j['t0']:.0f} ms: {why}" if j else f"      {why}")
+    lines.append("      decoded with {}; out came {}".format(*player(logs, case)))
+    if right and shots:
+        lines.append(f"      its wrong pictures: {logs}/{case}-1.png to -{shots}.png, the right ones beside them (-right.png)")
     print("\n".join(lines), flush=True)
     return not bad
 
@@ -336,9 +361,18 @@ def main():
     ap.add_argument("--jobs", type=int, default=2)
     ap.add_argument("--gpu", action="store_true")
     ap.add_argument("--hand", action="store_true")
+    ap.add_argument("--green", action="store_true")
     ap.add_argument("--keep")
     ap.add_argument("--limit", type=int, default=1200)
     a = ap.parse_args()
+    if a.green:
+        a.gpu = a.hand = True
+        a.keep = a.keep or "green-pictures"
+        a.cases = a.cases or GREEN
+        if "--jumps" not in sys.argv:
+            a.jumps = 60
+        if not (a.app and os.path.exists("/dev/dri")):
+            sys.exit("no graphics chip here to decode with (/dev/dri)")
     root = pathlib.Path(tempfile.mkdtemp(prefix="commonty-jumps-"))
     logs = pathlib.Path(a.keep).resolve() if a.keep else root / "logs"
     logs.mkdir(parents=True, exist_ok=True)
