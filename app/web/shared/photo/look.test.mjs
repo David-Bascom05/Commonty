@@ -160,3 +160,51 @@ test("however fast a photo is moved, no more pieces are held than the limit", ()
   }
   delete globalThis.document;
 });
+
+test("a double click still shows the original's own pixels when a new picture or a new window size comes before its size is learnt", () => {
+  globalThis.devicePixelRatio = 1;
+  for (const [w, h] of [[1280, 740], [1000, 900], [1600, 600]]) {
+    const stage = Object.assign(new EventTarget(), { clientWidth: 1280, clientHeight: 740, classList: { toggle() {} }, getBoundingClientRect: () => ({ left: 0, top: 0 }) });
+    const eye = look(stage, { drawn() {} });
+    eye.resize();
+    eye.show(fitted({ w: 1280, h: 740 }, { w: 4000, h: 3000 }), { w: 4000, h: 3000 });
+    const x = eye.view.x + eye.pic.w * 0.3;
+    eye.toggle([x, 370]);
+    Object.assign(stage, { clientWidth: w, clientHeight: h });
+    eye.resize((box) => fitted(box, { w: 4000, h: 3000 }));
+    assert.ok(Math.abs(eye.percent() - 100) < 1e-9, `${w}x${h}: ${eye.percent()} before its size is learnt`);
+    eye.known({ w: 8000, h: 6000 });
+    assert.ok(Math.abs(eye.percent() - 100) < 1e-9, `${w}x${h}: ${eye.percent()}`);
+    // what was double-clicked stays where the fitted photo has it
+    const at = (w - eye.pic.w) / 2 + eye.pic.w * 0.3;
+    assert.ok(Math.abs((at - eye.view.x) / (eye.pic.w * eye.view.s) - 0.3) < 1e-9, `${w}x${h}: another place`);
+  }
+  // a photo with no more pixels than the screen shows is twice as big, and stays so
+  const stage = Object.assign(new EventTarget(), { clientWidth: 1000, clientHeight: 750, classList: { toggle() {} }, getBoundingClientRect: () => ({ left: 0, top: 0 }) });
+  const eye = look(stage, { drawn() {} });
+  eye.resize();
+  eye.show({ w: 1000, h: 750 }, { w: 1000, h: 750 });
+  eye.toggle();
+  eye.resize(() => ({ w: 1000, h: 750 }));
+  eye.known({ w: 1000, h: 750 });
+  assert.equal(eye.view.s, 2);
+});
+
+test("a pinch or a turn of the wheel keeps what is under the pointer there, also on a photo narrower than the window", () => {
+  globalThis.devicePixelRatio = 1;
+  const stage = Object.assign(new EventTarget(), { clientWidth: 1280, clientHeight: 740, classList: { toggle() {} }, getBoundingClientRect: () => ({ left: 0, top: 0 }) });
+  const eye = look(stage, { drawn() {} });
+  eye.resize();
+  eye.show({ w: 987, h: 740 }, { w: 4000, h: 3000 });
+  const at = [146.5 + 987 * 0.4, 740 * 0.6];
+  const turn = (times) => stage.dispatchEvent(Object.assign(new Event("wheel", { cancelable: true }), { ctrlKey: true, deltaMode: 0, deltaX: 0, deltaY: -100 * Math.log(times), clientX: at[0], clientY: at[1] }));
+  for (let i = 0; i < 10; i++) turn(2 ** 0.1);
+  assert.ok(Math.abs(eye.view.s - 2) < 1e-9);
+  assert.ok(Math.abs((at[0] - eye.view.x) / (987 * eye.view.s) - 0.4) < 1e-9);
+  assert.ok(Math.abs((at[1] - eye.view.y) / (740 * eye.view.s) - 0.6) < 1e-9);
+  // further out than all of it, it stays fitted, and grows again at the first step in
+  for (let i = 0; i < 15; i++) turn(2 ** -0.1);
+  assert.equal(eye.view.s, 1);
+  turn(2 ** 0.1);
+  assert.ok(Math.abs(eye.view.s - 2 ** 0.1) < 1e-9);
+});
