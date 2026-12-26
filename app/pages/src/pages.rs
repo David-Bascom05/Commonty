@@ -1071,9 +1071,11 @@ impl Pages {
                 let b = text_of(self, s("block")?)?;
                 self.page_doc(page)?.delete_block(&b).map_err(err)?;
             }
-            Some("add_table" | "add_row" | "add_col" | "delete_row" | "delete_col") => {
+            Some("add_table" | "add_row" | "add_col" | "delete_row" | "delete_col" | "move_row" | "move_col" | "fill") => {
                 let (b, mut e) = (text_of(self, s("block")?)?, e.clone());
-                if let Some(x) = e["of"].as_str() { e["of"] = json!(self.real(id, x)); }
+                for k in ["of", "by"] { if let Some(x) = e[k].as_str() { e[k] = json!(self.real(id, x)); } }
+                // (a cell pasted into may not be made yet)
+                if e["do"] == "fill" { e["of"] = json!(self.text_of(page, id, s("of")?)?); }
                 table::edit(self.page_doc(page)?, &e, &b)?;
             }
             _ => return Err("unknown edit".into()),

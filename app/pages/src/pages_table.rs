@@ -148,10 +148,18 @@ pub(super) fn edit(d: &mut Doc, e: &Value, block: &str) -> Result<(), String> {
     let blocks = d.blocks();
     let i = blocks.iter().position(|b| b.id == block).ok_or_else(gone)?;
     if e["do"] == "add_table" {
+        // pasted cells: a table that holds them
+        let given = !e["words"].is_null();
+        let words = if given { pasted(e)? } else { vec![] };
         let n = |k: &str| e[k].as_u64().filter(|n| (1..=20).contains(n)).map(|n| n as usize).ok_or("a table has rows and columns");
         let row = json!({ "cells": [] });
         if is(&blocks[i]) { return Err("that is a table already".into()); }
-        make(d, block, &json!({ "cols": vec![0; n("cols")?], "rows": vec![row; n("rows")?] }), &|_| None)?;
+        let t = if given {
+            json!({ "cols": vec![0; words.iter().map(Vec::len).max().unwrap_or(1)], "rows": words.iter().map(|r| json!({ "cells": r.iter().map(|w| json!({ "text": w })).collect::<Vec<_>>() })).collect::<Vec<_>>() })
+        } else {
+            json!({ "cols": vec![0; n("cols")?], "rows": vec![row; n("rows")?] })
+        };
+        make(d, block, &t, &|_| None)?;
         // a line to go on in
         if i + 1 == blocks.len() { d.add_block(None, usize::MAX, "text").map_err(err)?; }
         return Ok(());
@@ -186,12 +194,73 @@ pub(super) fn edit(d: &mut Doc, e: &Value, block: &str) -> Result<(), String> {
             for c in of("row").flat_map(|r| &r.children).filter(|c| column(c) == col.id) { d.delete_block(&c.id).map_err(err)?; }
             d.delete_block(&col.id).map_err(err)?;
         }
+        // a row or a column, before or behind another (`by`); its cells name their column, so they go along
+        Some(what @ ("move_row" | "move_col")) => {
+            let kind = if what == "move_row" { "row" } else { "col" };
+            let place = |k: &str| {
+                let name = e[k].as_str()?;
+                t.children.iter().position(|c| c.kind != "col" && kind == "row" && (c.id == name || c.children.iter().any(|x| x.id == name)) || c.kind == kind && c.id == name)
+            };
+            let (from, by) = (place("of").ok_or("no such place")?, place("by").ok_or("no such place")?);
+            let to = if e["before"] == true { by } else { by + 1 };
+            let to = if from < to { to - 1 } else { to };
+            if to != from { d.move_block(&t.children[from].id, Some(block), to).map_err(err)?; }
+        }
+        Some("fill") => fill(d, block, e)?,
         _ => return Err("unknown edit".into()),
     }
     Ok(())
 }
 
 const MAX_COLUMNS: usize = 100;
+
+// the words of pasted cells, row by row
+fn pasted(e: &Value) -> Result<Vec<Vec<&str>>, String> {
+    let words: Vec<Vec<&str>> = e["words"].as_array().into_iter().flatten()
+        .map(|r| r.as_array().into_iter().flatten().map(|w| w.as_str().unwrap_or_default()).collect()).collect();
+    let wide = words.iter().map(Vec::len).max().unwrap_or(0);
+    if wide == 0 { return Err("nothing to put in the table".into()); }
+    if wide > MAX_COLUMNS || words.len() * wide > MAX_CELLS { return Err(format!("That is too much for one table, which holds {MAX_COLUMNS} columns and {MAX_CELLS} cells")); }
+    Ok(words)
+}
+
+// Pasted cells, from the cell `of` on to the right and down: the table grows
+// to hold them, and what stood in a cell they reach is written over
+fn fill(d: &mut Doc, block: &str, e: &Value) -> Result<(), String> {
+    let gone = || "no such cell".to_string();
+    let words = pasted(e)?;
+    let blocks = d.blocks();
+    let t = blocks.iter().find(|b| b.id == block).ok_or_else(gone)?;
+    let (cols, all) = rows(t);
+    let of = e["of"].as_str().ok_or_else(gone)?;
+    let (at, c) = all.iter().enumerate().find_map(|(r, x)| x.cells.iter().position(|c| c.is_some_and(|c| c.id == of)).map(|c| (r, c))).ok_or_else(gone)?;
+    let wide = words.iter().map(Vec::len).max().unwrap_or(0);
+    // (a row that only holds a cell without a place is none to fill)
+    let real: Vec<&Row> = all.iter().filter(|r| r.real).collect();
+    let r = all[..at].iter().filter(|r| r.real).count();
+    let (w, h) = (cols.len().max(c + wide), real.len().max(r + words.len()));
+    if w > MAX_COLUMNS || w * h > MAX_CELLS { return Err(format!("That is too much for one table, which holds {MAX_COLUMNS} columns and {MAX_CELLS} cells")); }
+    let mut names: Vec<String> = cols.iter().map(|c| c.to_string()).collect();
+    let mut ids: Vec<Vec<Option<(String, usize)>>> = real.iter().map(|r| r.cells.iter().map(|c| c.map(|c| (c.id.clone(), utf16(&plain(c))))).collect()).collect();
+    let mut lines: Vec<String> = real.iter().map(|r| r.id.to_string()).collect();
+    // (two devices deleted all columns between them: what is left has no place, and stays)
+    if names == [""] { names.clear(); ids.iter_mut().for_each(Vec::clear); }
+    while names.len() < w { names.push(d.add_block(Some(block), usize::MAX, "col").map_err(err)?); }
+    while lines.len() < h {
+        lines.push(d.add_block(Some(block), usize::MAX, "row").map_err(err)?);
+        ids.push(vec![]);
+    }
+    for (i, row) in words.iter().enumerate() {
+        for (j, word) in row.iter().enumerate() {
+            match ids[r + i].get(c + j).cloned().flatten() {
+                Some((id, long)) => d.splice(&id, 0, long, word).map_err(err)?,
+                None if word.is_empty() => {}
+                None => { let id = add_cell(d, &lines[r + i], &names[c + j])?; d.splice(&id, 0, 0, word).map_err(err)?; }
+            }
+        }
+    }
+    Ok(())
+}
 
 #[cfg(test)]
 mod tests {
@@ -236,6 +305,62 @@ mod tests {
         assert_eq!(undo(&mut p, "redo"), now);
         for _ in 0..2 { undo(&mut p, "redo"); }
         assert_eq!(shown(&read(&mut p, &page)["blocks"][0]), [["", ""], ["", ""]]);
+    }
+
+    #[test]
+    fn rows_and_columns_move_with_what_is_in_them() {
+        let mut p = pages();
+        let (page, b, t) = table(&mut p, 3, 3);
+        let names = [["a1", "b1", "c1"], ["a2", "b2", "c2"], ["a3", "b3", "c3"]];
+        for (r, row) in names.iter().enumerate() { for (c, w) in row.iter().enumerate() { edit(&mut p, &page, json!([{ "do": "set_text", "block": cell(&t, r, c), "text": w }])); } }
+        let (r, c) = (|i: usize| t["table"]["rows"][i]["id"].clone(), |i: usize| t["table"]["cols"][i].clone());
+        let mut go = |e: Value| { edit(&mut p, &page, json!([e])); shown(&read(&mut p, &page)["blocks"][0]) };
+        assert_eq!(go(json!({ "do": "move_row", "block": b, "of": r(0), "by": r(2) })), [["a2", "b2", "c2"], ["a3", "b3", "c3"], ["a1", "b1", "c1"]]);
+        assert_eq!(go(json!({ "do": "move_row", "block": b, "of": r(0), "by": r(3 - 1), "before": true })), [["a2", "b2", "c2"], ["a1", "b1", "c1"], ["a3", "b3", "c3"]]);
+        assert_eq!(go(json!({ "do": "move_col", "block": b, "of": c(2), "by": c(0), "before": true })), [["c2", "a2", "b2"], ["c1", "a1", "b1"], ["c3", "a3", "b3"]]);
+        assert_eq!(go(json!({ "do": "move_col", "block": b, "of": c(2), "by": c(1) })), [["a2", "b2", "c2"], ["a1", "b1", "c1"], ["a3", "b3", "c3"]]);
+        for _ in 0..4 { p.handle(&json!({ "do": "undo", "page": page })).unwrap(); }
+        assert_eq!(shown(&read(&mut p, &page)["blocks"][0]), names);
+        // a column is no place for a row, nor a line of the page
+        for e in [json!({ "do": "move_row", "block": b, "of": r(0), "by": c(0) }), json!({ "do": "move_col", "block": b, "of": r(0), "by": c(0) }), json!({ "do": "move_row", "block": b, "of": r(0), "by": b })] {
+            assert!(p.handle(&json!({ "do": "edit", "page": page, "edits": [e] })).is_err(), "{e}");
+        }
+    }
+
+    #[test]
+    fn pasted_cells_fill_the_table_and_make_it_grow() {
+        let mut p = pages();
+        let (page, b, t) = table(&mut p, 2, 2);
+        edit(&mut p, &page, json!([{ "do": "set_text", "block": cell(&t, 1, 1), "text": "old" }, { "do": "mark", "block": cell(&t, 1, 1), "start": 0, "end": 3, "key": "bold" }, { "do": "set_text", "block": cell(&t, 0, 0), "text": "stays" }]));
+        let was = read(&mut p, &page)["blocks"][0].clone();
+        edit(&mut p, &page, json!([{ "do": "fill", "block": b, "of": cell(&was, 1, 1), "words": [["Item", "Cost"], ["Tiles", "300\n(net)"], ["Köln 🧱"]] }]));
+        let now = read(&mut p, &page)["blocks"][0].clone();
+        assert_eq!(shown(&now), [["stays", "", ""], ["", "Item", "Cost"], ["", "Tiles", "300\n(net)"], ["", "Köln 🧱", ""]]);
+        // one step, there and back
+        p.handle(&json!({ "do": "undo", "page": page })).unwrap();
+        assert_eq!(read(&mut p, &page)["blocks"][0], was);
+        p.handle(&json!({ "do": "redo", "page": page })).unwrap();
+        assert_eq!(shown(&read(&mut p, &page)["blocks"][0]), shown(&now));
+        // too much is refused whole; pasted where no table is, they are one
+        let row = vec!["x"; 60];
+        assert!(p.handle(&json!({ "do": "edit", "page": page, "edits": [{ "do": "fill", "block": b, "of": cell(&was, 0, 0), "words": vec![row; 90] }] })).unwrap_err().contains("too much"));
+        assert_eq!(shown(&read(&mut p, &page)["blocks"][0]), shown(&now));
+        let line = read(&mut p, &page)["blocks"][1]["id"].clone();
+        edit(&mut p, &page, json!([{ "do": "add_table", "block": line, "words": [["a", "b"], ["c"]] }]));
+        assert_eq!(shown(&read(&mut p, &page)["blocks"][1]), [["a", "b"], ["c", ""]]);
+    }
+
+    // a sheet of a thousand cells is there before a person wonders
+    #[test]
+    fn a_large_paste_does_not_wait() {
+        let mut p = pages();
+        let (page, b, t) = table(&mut p, 3, 3);
+        let from = std::time::Instant::now();
+        edit(&mut p, &page, json!([{ "do": "fill", "block": b, "of": cell(&t, 0, 0), "words": vec![vec!["some words"; 10]; 100] }]));
+        let took = from.elapsed();
+        assert_eq!(shown(&read(&mut p, &page)["blocks"][0]).len(), 100);
+        println!("1000 cells pasted in {took:?}");
+        assert!(took.as_millis() < 1000, "{took:?}");
     }
 
     #[test]
@@ -385,18 +510,19 @@ mod tests {
     fn two_devices_make_the_same_table() {
         let mut x = 0x9e37_79b9_7f4a_7c15u64;
         let mut any = |n: usize| { x ^= x << 13; x ^= x >> 7; x ^= x << 17; (x >> 33) as usize % n };
-        for run in 0..150 {
+        for run in 0..300 {
             let (mut a, b) = doc(2, 2);
             let mut c = other(&mut a);
             let mut words: Vec<(bool, String)> = vec![];
             for n in 0..1 + any(24) {
-                let (who, op, r, i) = (any(2) == 0, any(6), any(9), any(9));
+                let (who, op, r, i) = (any(2) == 0, any(9), any(9), any(9));
                 if op == 5 { join(&mut a, &mut c); words.clear(); continue; }
                 let d = if who { &mut a } else { &mut c };
                 let t = json(&d.blocks()[0]);
                 let (rows, cols) = (t["rows"].as_array().unwrap(), t["cols"].as_array().unwrap());
-                if (op % 2 == 1 || op == 0) && rows.is_empty() { continue; }
-                let of = if op % 2 == 1 { rows[r % rows.len()]["id"].clone() } else { cols[i % cols.len()].clone() };
+                let by_row = [1, 3, 6].contains(&op);
+                if (by_row || op == 0 || op == 8) && rows.is_empty() { continue; }
+                let of = if by_row { rows[r % rows.len()]["id"].clone() } else { cols[i % cols.len()].clone() };
                 match op {
                     0 => {
                         let (r, i) = (r % rows.len(), i % cols.len());
@@ -407,6 +533,18 @@ mod tests {
                     1 => edit_(d, &b, json!({ "do": "add_row", "of": of })),
                     2 => edit_(d, &b, json!({ "do": "add_col", "of": of, "before": true })),
                     4 if cols.len() == 1 => {}
+                    6 => edit_(d, &b, json!({ "do": "move_row", "of": of, "by": rows[i % rows.len()]["id"], "before": n % 2 == 0 })),
+                    7 if cols.len() == 1 => {}
+                    7 => edit_(d, &b, json!({ "do": "move_col", "of": of, "by": cols[r % cols.len()], "before": n % 2 == 0 })),
+                    // pasted over what stands there, which this device has seen
+                    8 => {
+                        let of = &rows[r % rows.len()]["cells"][i % cols.len()]["id"];
+                        if of.as_str().is_none_or(|x| x.contains('/')) { continue; }
+                        edit_(d, &b, json!({ "do": "fill", "of": of, "words": [[format!("p{n};"), format!("q{n};")], [format!("r{n};")]] }));
+                        let left = seen(d).to_string();
+                        words.retain(|(w, t)| *w != who || left.contains(t.as_str()));
+                        words.extend(["p", "q", "r"].map(|x| (who, format!("{x}{n};"))));
+                    }
                     _ => {
                         edit_(d, &b, json!({ "do": if op == 3 { "delete_row" } else { "delete_col" }, "of": of }));
                         let left = seen(d).to_string();

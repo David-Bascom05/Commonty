@@ -586,6 +586,17 @@ the document model in JavaScript).
   Commonty to see it)", and keeps what is in it; what is typed there stands
   under the table. If that version restores or copies the page, the table is
   not in the result.
+- A row and a column have a handle each on the table's edge, for the cell
+  under the pointer or with the cursor. Pressed: insert, move, the header,
+  delete; drawn, it takes the row or column to where a mark shows, and Escape
+  lets it go. "+" along the right and the lower edge adds one there. A row or
+  a column moved is its block moved, so its cells and what others write in
+  them go along, and a version that knows no moving shows it moved.
+- Cells copied from a spreadsheet fill the table from the cell with the cursor
+  on, and it grows to hold them (at most 100 columns and 5000 cells); on a
+  line of the page they are a table of their own. The app reads the text a
+  spreadsheet gives, tabs and quotes; what came with it as HTML only says that
+  it is a table (`sheet` in `table.js`). One step to take back.
 - Pages are read one at a time, and a read is waited for however long it
   takes. One that never answers holds up every read after it until a lock:
   the open page shows nothing new from other devices and another page does

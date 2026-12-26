@@ -37,36 +37,148 @@ export function step({ rows }, r, c, key, shift, at) {
   }
 }
 
+// The most a table holds, as the app has it (pages_table.rs)
+const MOST = { cols: 100, cells: 5000 };
+export const tooMuch = (words, r = 0, c = 0) => {
+  const wide = c + Math.max(...words.map((x) => x.length));
+  return wide > MOST.cols || wide * (r + words.length) > MOST.cells;
+};
+
+// Cells copied from a spreadsheet, or null when it is other text: rows on
+// lines, cells between tabs, and one that has either in it stands in quotes.
+// `html`: what came with the text. `inside`: into a table, where tabs alone
+// say it; on a line of the page it must be a table and nothing beside it
+export function sheet(text, html, inside) {
+  const rest = html.replace(/<(style|title)\b[\s\S]*?<\/\1>/gi, "").replace(/<table\b[\s\S]*<\/table>/i, "").replace(/<!--[\s\S]*?-->|<[^>]*>|&nbsp;|\s/g, "");
+  const sure = /<table\b/i.test(html) && !rest;
+  if (!sure && !(inside && text.includes("\t"))) return null;
+  const rows = [[]], end = text.replace(/\r\n?/g, "\n").replace(/\n$/, "");
+  for (let i = 0; i <= end.length; i++) {
+    let word = "", quoted = end[i] === '"' && /^"(?:[^"]|"")*"(?=[\t\n]|$)/.exec(end.slice(i))?.[0];
+    if (quoted && !/[\t\n]/.test(quoted)) quoted = null; // the person's own quotes
+    if (quoted) { word = quoted.slice(1, -1).replaceAll('""', '"'); i += quoted.length; } else {
+      const from = i;
+      while (i < end.length && end[i] !== "\t" && end[i] !== "\n") i++;
+      word = end.slice(from, i);
+    }
+    rows.at(-1).push(word);
+    if (end[i] === "\n") rows.push([]);
+  }
+  return rows.length > 1 || rows[0].length > 1 ? rows : null;
+}
+
+// Where a row or column at `from` stands once it is dropped before `gap`; null: where it was
+export const dropped = (from, gap) => (gap === from || gap === from + 1 ? null : gap > from ? gap - 1 : gap);
+
+const FAR = 5;
+// where the mouse was: an engine says it moved too when the table did, under it
+let mouse = "";
+
 // `line(cell)`: the element a cell is written in. `act(edit, cell)`: an edit of
 // the table's shape, then the cursor in the cell that `cell(table)` says.
 // `turn(key)`: the head's look on or off. `remove()`: the table goes
 export function tableEl(b, { line, act, turn, remove }) {
-  const t = b.table;
-  let at = { r: t.rows.length - 1, c: 0 };
-  const row = (before) => act({ do: "add_row", of: t.rows[at.r]?.id, before }, (n) => n.rows[before ? at.r : at.r + 1]?.cells[at.c]);
-  const col = (before) => act({ do: "add_col", of: t.cols[at.c], before }, (n) => n.rows[at.r]?.cells[before ? at.c : at.c + 1]);
-  const less = (what, of, n) => (n < 2 ? remove() : act({ do: what, of }, (x) => x.rows[Math.min(at.r, x.rows.length - 1)]?.cells[Math.min(at.c, x.cols.length - 1)]));
-  const more = el("c-iconbutton", { icon: "more", size: "small", label: "Row and column", popup: "menu", className: "small", onclick: () => menu(more, [
-    { heading: "Row" }, { label: "Insert above", onpick: () => row(true) }, { label: "Insert below", onpick: () => row(false) },
-    { label: "Delete row", danger: true, onpick: () => less("delete_row", t.rows[at.r].id, t.rows.length) },
-    { heading: "Column" }, { label: "Insert left", onpick: () => col(true) }, { label: "Insert right", onpick: () => col(false) },
-    { label: "Delete column", danger: true, onpick: () => less("delete_col", t.cols[at.c], t.cols.length) },
-    { heading: "Table" }, { label: "Header row", many: true, checked: t.header, onpick: () => turn("header") }, { label: "Header column", many: true, checked: t.side, onpick: () => turn("side") },
-    { label: "Delete table", danger: true, onpick: remove },
-  ], { label: "Table", align: "end" }) });
-  const aside = el("div", { className: "ptmore" }, more);
-  const grid = el("table", {}, el("tbody", {}, ...t.rows.map((x, r) => el("tr", { dataset: { id: x.id } }, ...x.cells.map((cell, c) => {
+  const t = b.table, rows = t.rows.length, cols = t.cols.length;
+  // the cell the handles are for: under the mouse, or with the cursor
+  let at = { r: 0, c: 0 };
+  const less = (what, of, n, { r, c }) => (n < 2 ? remove() : act({ do: what, of }, (x) => x.rows[Math.min(r, x.rows.length - 1)]?.cells[Math.min(c, x.cols.length - 1)]));
+  // a row or column to its new place; the cursor goes along
+  const move = (row, from, gap, { r, c }) => {
+    const to = dropped(from, gap), names = row ? t.rows.map((x) => x.id) : t.cols;
+    if (to === null || gap < 0 || gap > names.length) return;
+    act({ do: row ? "move_row" : "move_col", of: names[from], by: names[gap] ?? names.at(-1), before: gap < names.length }, (n) => n.rows[row ? to : r]?.cells[row ? c : to]);
+  };
+  const add = (row, before, { r, c }) => act(row ? { do: "add_row", of: t.rows[r].id, before } : { do: "add_col", of: t.cols[c], before },
+    (n) => n.rows[row && !before ? r + 1 : r]?.cells[!row && !before ? c + 1 : c]);
+  const items = (row, now) => {
+    const i = row ? now.r : now.c, n = row ? rows : cols, [back, on, what] = row ? ["above", "below", "row"] : ["left", "right", "column"], key = row ? "header" : "side";
+    return [
+      { label: `Insert ${back}`, onpick: () => add(row, true, now) }, { label: `Insert ${on}`, onpick: () => add(row, false, now) },
+      ...(i > 0 ? [{ label: `Move ${row ? "up" : "left"}`, onpick: () => move(row, i, i - 1, now) }] : []),
+      ...(i < n - 1 ? [{ label: `Move ${row ? "down" : "right"}`, onpick: () => move(row, i, i + 2, now) }] : []),
+      { label: `Header ${what}`, many: true, checked: t[key], onpick: () => turn(key) },
+      { label: `Delete ${what}`, danger: true, onpick: () => less(row ? "delete_row" : "delete_col", row ? t.rows[i].id : t.cols[i], n, now) },
+      { heading: "Table" }, { label: "Delete table", danger: true, onpick: remove },
+    ];
+  };
+  const scroll = el("div", { className: "ptscroll" }), mark = el("div", { className: "ptdrop", hidden: true });
+  const cellAt = (r, c) => scroll.querySelectorAll("tr")[r]?.children[c];
+  // pressed: its menu; drawn: the row or column goes to another place
+  const grip = (row) => {
+    const name = row ? "Row" : "Column";
+    const button = el("c-iconbutton", { icon: "grip", variant: "edge", label: name, popup: "menu" });
+    const g = el("span", { className: `ptgrip ${row ? "row" : "col"}` }, button);
+    let drag = null, was = false;
+    const parts = () => (row ? [...scroll.querySelectorAll("tr")] : [...scroll.querySelector("tr").children]).map((x) => x.getBoundingClientRect());
+    const stop = () => { drag = null; mark.hidden = true; document.removeEventListener("keydown", escape, true); };
+    const escape = (e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); stop(); was = true; } };
+    g.onpointerdown = (e) => {
+      if (e.button) return;
+      e.preventDefault(); // (the cursor stays in its cell)
+      was = false;
+      drag = { from: row ? e.clientY : e.clientX, now: { ...at }, gap: null };
+      g.setPointerCapture(e.pointerId);
+      document.addEventListener("keydown", escape, true);
+    };
+    g.onpointermove = (e) => {
+      const p = row ? e.clientY : e.clientX;
+      if (!drag || drag.gap === null && Math.abs(p - drag.from) < FAR) return;
+      const box = scroll.getBoundingClientRect(), all = parts();
+      const k = all.findIndex((x) => p < (row ? x.top + x.height / 2 : x.left + x.width / 2));
+      drag.gap = k < 0 ? all.length : k;
+      const edge = drag.gap < all.length ? all[drag.gap][row ? "top" : "left"] : all.at(-1)[row ? "bottom" : "right"];
+      mark.className = `ptdrop ${row ? "row" : "col"}`;
+      mark.hidden = false;
+      mark.style.setProperty("--at", `${edge - box[row ? "top" : "left"] - 1}px`);
+      if (row) { if (p < 90) scrollBy(0, -12); else if (p > innerHeight - 60) scrollBy(0, 12); } else if (p < box.left + 30) scroll.scrollLeft -= 12; else if (p > box.right - 30) scroll.scrollLeft += 12;
+    };
+    g.onpointerup = () => {
+      if (!drag) return;
+      const { gap, now } = drag;
+      stop();
+      was = gap !== null;
+      if (was) move(row, row ? now.r : now.c, gap, now);
+    };
+    g.onpointercancel = stop;
+    g.onclick = () => { if (was) { was = false; return; } menu(button, items(row, { ...at }), { label: name }); };
+    g.busy = () => Boolean(drag);
+    return g;
+  };
+  const byRow = grip(true), byCol = grip(false);
+  const beside = () => {
+    const td = cellAt(at.r, at.c);
+    if (!td) return;
+    byRow.style.top = `${td.offsetTop + td.offsetHeight / 2}px`;
+    const x = td.offsetLeft + td.offsetWidth / 2 - scroll.scrollLeft;
+    byCol.style.left = `${x}px`;
+    byCol.hidden = x < 0 || x > scroll.clientWidth;
+  };
+  const stand = (r, c) => { if (byRow.busy() || byCol.busy()) return; at = { r, c }; whole.classList.add("on"); beside(); };
+  scroll.onscroll = beside;
+  new ResizeObserver(beside).observe(scroll);
+  scroll.append(el("table", {}, el("tbody", {}, ...t.rows.map((x, r) => el("tr", { dataset: { id: x.id } }, ...x.cells.map((cell, c) => {
     const td = el((t.header && r === 0) || (t.side && c === 0) ? "th" : "td", cell.id ? { dataset: { id: cell.id } } : {});
+    td.addEventListener("pointermove", (e) => {
+      const was = mouse;
+      mouse = `${e.clientX} ${e.clientY}`;
+      if (e.pointerType === "mouse" && was && was !== mouse && (at.r !== r || at.c !== c || !whole.classList.contains("on"))) stand(r, c);
+    });
     if (!cell.id) return td;
     const text = line(cell);
     text.ariaLabel = `Row ${r + 1}, column ${c + 1}`;
     td.append(text);
     // a press beside the words is one in the cell
     td.onmousedown = (e) => { if (e.target !== td) return; e.preventDefault(); text.focus(); getSelection().selectAllChildren(text); getSelection().collapseToEnd(); };
-    td.addEventListener("focusin", () => { at = { r, c }; aside.replaceChildren(more); more.style.setProperty("--row", `${td.parentElement.offsetTop}px`); });
+    td.addEventListener("focusin", () => stand(r, c));
     return td;
-  })))));
-  const last = (what, cell) => el("c-button", { label: what === "add_row" ? "Row" : "Column", icon: "plus", variant: "quiet", size: "tiny", onclick: () => act({ do: what }, cell) });
-  return el("div", { className: "ptable" }, el("div", { className: "ptscroll" }, grid), aside, el("div", { className: "ptadds" },
-    last("add_row", (n) => n.rows.at(-1).cells[0]), last("add_col", (n) => n.rows[0]?.cells.at(-1))));
+  }))))));
+  const more = (row) => el("c-iconbutton", { icon: "plus", className: row ? "ptplus row" : "ptplus col", label: row ? "Add a row" : "Add a column",
+    onclick: () => act({ do: row ? "add_row" : "add_col" }, row ? (n) => n.rows.at(-1).cells[0] : (n) => n.rows[0]?.cells.at(-1)) });
+  const whole = el("div", { className: "ptable", onpointerleave: (e) => {
+    if (e.pointerType !== "mouse" || byRow.busy() || byCol.busy()) return;
+    // back to the cell with the cursor
+    const td = document.activeElement?.closest("td, th");
+    if (td && scroll.contains(td)) stand(td.parentElement.rowIndex, td.cellIndex); else whole.classList.remove("on");
+  }, onfocusout: (e) => { if (!whole.contains(e.relatedTarget)) whole.classList.remove("on"); } }, scroll, more(false), more(true), byRow, byCol, mark);
+  return whole;
 }
