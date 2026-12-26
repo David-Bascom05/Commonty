@@ -60,8 +60,15 @@ function put(box, x) {
   if (x.a !== undefined) box.setSelectionRange(x.a, x.b);
 }
 
-// a text field that goes on with a list at Enter, and has Ctrl+B and Ctrl+I
-export function writing(box) {
+// Every long text of Projects is written in this: a new issue's and an issue's
+// description, a comment, one changed, an update, a project's page. What its
+// callers use, and what another editor in its place has to have: `value`, the
+// text as Markdown, read and set; an "input" event as it changes; "blur" when
+// it is left; focus(); a keydown it does not take goes on to the page (Ctrl
+// Enter sends, Esc leaves).
+// It goes on with a list at Enter, and has Ctrl+B and Ctrl+I
+export function longText(props) {
+  const box = el("textarea", props); // written in place, with no box round it: not the kit's field
   box.addEventListener("keydown", (e) => {
     if (e.isComposing || e.altKey) return;
     const { value, selectionStart: a, selectionEnd: b } = box;
@@ -95,7 +102,7 @@ export function written(text, { open, tick }) {
 
 // a description: read until pressed, then typed in, and saved when left
 export function description({ text, cls = "", open, save }) {
-  const box = writing(el("textarea", { className: `pj-issue-desc ${cls}`.trim(), value: text, placeholder: "Add a description", ariaLabel: "Description" })); // written in place, with no box round it
+  const box = longText({ className: `pj-issue-desc ${cls}`.trim(), value: text, placeholder: "Add a description", ariaLabel: "Description" });
   const whole = el("div", { className: "pj-desc" });
   const fit = () => { box.style.height = "auto"; box.style.height = `${box.scrollHeight + 2}px`; };
   const change = (to) => { if (to !== text) { text = to; save(to); } };
