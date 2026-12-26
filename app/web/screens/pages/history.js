@@ -1,8 +1,7 @@
-// The page's past: when it changed, by day; how it looked then, with what was
-// new then marked; and putting it back
+// What a page's past says (past.js shows it): the days, and what each time changed
 "use strict";
 
-import { depths, numbers } from "./nest.js";
+import { cut, marked, runsOf } from "./marks.js";
 
 const same = (a, b) => ["type", "text", "checked", "name", "photo", "page", "title", "tone", "icon"].every((k) => (a[k] ?? "") === (b[k] ?? "")) && JSON.stringify([a.spans, a.table?.rows.map((r) => r.cells.map((c) => c.text))]) === JSON.stringify([b.spans, b.table?.rows.map((r) => r.cells.map((c) => c.text))]);
 
@@ -34,57 +33,61 @@ export function days(versions, dayOf) {
   return out;
 }
 
-const dayName = (secs) => {
+export const dayName = (secs) => {
   const d = new Date(secs * 1000), at = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime(), ago = Math.round((at(new Date()) - at(d)) / 86_400_000);
   return ago === 0 ? "Today" : ago === 1 ? "Yesterday" : d.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long", ...(d.getFullYear() === new Date().getFullYear() ? {} : { year: "numeric" }) });
 };
-const clock = (secs) => new Date(secs * 1000).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+export const clock = (secs) => new Date(secs * 1000).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
 const SAID = { new: "New", changed: "Changed", gone: "Taken out" };
 
-// painted(b): a line's words with their looks; then(): the page was put back
-export async function history(page, { ask, fail, el, icon, popup, painted, then }) {
-  let versions;
-  try { ({ versions } = await ask({ do: "history", page })); } catch (e) { fail(e); return; }
-  // (the page as it was does not change: read once)
-  const read = new Map();
-  const at = (v) => { const k = `${v.peer} ${v.counter}`; if (!read.has(k)) read.set(k, ask({ do: "history_view", page, peer: v.peer, counter: v.counter }).catch((e) => { read.delete(k); throw e; })); return read.get(k); };
-  const words = (b) => el("div", { className: "words" }, ...painted(b));
-  const mark = (b, n) => ({ bullet: "•", number: `${n}.`, todo: b.checked ? "☑" : "☐", toggle: "▾", file: null, photo: null, page: null }[b.type]);
-  const lineEl = ({ b, how }, depth, n) => {
-    const m = mark(b, n);
-    const inside = b.type === "divider" ? [el("hr")]
-      : b.type === "table" ? [el("div", { className: "scroll" }, el("table", {}, ...b.table.rows.map((r) => el("tr", {}, ...r.cells.map((c) => el("td", {}, ...painted(c)))))))]
-        : b.type === "file" ? [icon("file", 16), el("span", { text: (b.name ?? "No file").split("/").at(-1) })]
-          : b.type === "photo" ? [icon("photos", 16), el("span", { text: "A photo" })]
-            : b.type === "page" ? [icon(b.kind === "database" ? "all" : "file", 16), el("b", { text: b.title || "Untitled" })]
-              : b.type === "toc" ? [el("span", { className: "note", text: "Contents" })]
-                : [m === undefined || m === null ? null : el("span", { className: "mark", text: m, ariaHidden: "true" }), b.type === "callout" && b.icon ? el("span", { text: b.icon }) : null, words(b)];
-    return el("div", { className: `hblock ${b.type}${b.type === "callout" ? ` bg-${b.tone || "grey"}` : ""}${b.type === "todo" && b.checked ? " done" : ""} ${how}`, title: SAID[how] ?? "", style: `--in:${depth}` }, how ? el("span", { className: "said", text: `${SAID[how]}: ` }) : null, ...inside);
-  };
-  const preview = el("div", { className: "hpreview", tabIndex: 0, role: "region", ariaLabel: "The page then" });
-  const list = el("div", { className: "hlist", role: "group", ariaLabel: "Times" });
-  let chosen = null;
-  const back = el("c-button", { label: "Put the page back to this", disabled: true, onclick: async () => {
-    back.disabled = true;
-    try { await ask({ do: "history_restore", page, peer: chosen.peer, counter: chosen.counter }); p.close(); then(); } catch (e) { fail(e); back.disabled = false; }
-  } });
-  const show = async (i) => {
-    const v = versions[i];
-    chosen = v;
-    for (const b of list.querySelectorAll(".hitem")) b.ariaPressed = String(b.dataset.at === String(i));
-    try {
-      const [now, was] = await Promise.all([at(v), versions[i + 1] ? at(versions[i + 1]) : null]);
-      if (chosen !== v) return;
-      const all = changes(now.blocks, was?.blocks), lines = all.map((x) => x.b), d = depths(lines), n = numbers(lines.map((b, j) => (all[j].how === "gone" ? { type: "" } : b)), d);
-      back.disabled = false;
-      preview.scrollTop = 0;
-      preview.replaceChildren(...(all.length ? all.map((x, j) => lineEl(x, d[j], n[j])) : [el("div", { className: "empty", text: "The page was empty" })]));
-    } catch (e) { fail(e); }
-  };
-  list.replaceChildren(...(versions.length ? days(versions, dayName).flatMap(({ day, list: of }) => [el("h3", { text: day }), ...of.map(({ v, i }) => el("button", { type: "button", className: "hitem", ariaPressed: "false", dataset: { at: String(i) }, onclick: () => show(i) }, // a time is picked by its whole row
-    el("b", { text: clock(v.at) }), el("span", { text: i ? `${v.count} change${v.count === 1 ? "" : "s"}` : "The page now" })))]) : [el("div", { className: "empty", text: "No history yet" })]));
-  const p = popup({ title: "Page history", className: "pages-pop phistory", body: el("div", { className: "hwrap" }, list, preview),
-    foot: [versions.length > 1 ? el("p", { className: "hkey" }, el("i", { className: "new" }), "New or changed then", el("i", { className: "gone" }), "Taken out then") : null, el("c-button", { variant: "quiet", label: "Close", onclick: () => p.close() }), back].filter(Boolean) });
-  // the page now, at once: nothing to pick before there is something to see
-  if (versions.length) await show(0);
+// The words of two texts that differ: [{ text, how: "", "new" or "gone" }]
+export function words(was, now) {
+  const a = was.match(/\s+|[^\s]+/g) ?? [], b = now.match(/\s+|[^\s]+/g) ?? [];
+  let from = 0, ae = a.length, be = b.length;
+  while (from < ae && from < be && a[from] === b[from]) from++;
+  while (ae > from && be > from && a[ae - 1] === b[be - 1]) { ae--; be--; }
+  const n = ae - from, m = be - from, out = [];
+  const add = (text, how) => { if (!text) return; if (out.at(-1)?.how === how) out.at(-1).text += text; else out.push({ text, how }); };
+  add(a.slice(0, from).join(""), "");
+  if (n * m > 250_000) { // too much to compare word by word: as one piece
+    add(a.slice(from, ae).join(""), "gone");
+    add(b.slice(from, be).join(""), "new");
+  } else {
+    // the longest row of words both have, from the end
+    const l = Array.from({ length: n + 1 }, () => new Uint16Array(m + 1));
+    for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) l[i][j] = a[from + i] === b[from + j] ? l[i + 1][j + 1] + 1 : Math.max(l[i + 1][j], l[i][j + 1]);
+    let i = 0, j = 0;
+    while (i < n || j < m) {
+      if (i < n && j < m && a[from + i] === b[from + j]) { add(a[from + i], ""); i++; j++; }
+      else if (j >= m || (i < n && l[i + 1][j] >= l[i][j + 1])) add(a[from + i++], "gone");
+      else add(b[from + j++], "new");
+    }
+  }
+  add(a.slice(ae).join(""), "");
+  return out;
+}
+
+// A line with what is new in it marked and what is gone struck, in its own looks
+export function seen(b, was) {
+  if (!was || (was.text ?? "") === (b.text ?? "")) return b;
+  const old = runsOf(was), now = runsOf(b), runs = [];
+  let i = 0, j = 0;
+  for (const { text, how } of words(was.text ?? "", b.text ?? "")) {
+    const n = text.length;
+    if (how === "gone") runs.push(...marked(marked(cut(old, i, i + n), 0, n, "strike", true), 0, n, "color", "red"));
+    else runs.push(...(how ? marked(cut(now, j, j + n), 0, n, "highlight", "green") : cut(now, j, j + n)));
+    if (how !== "new") i += n;
+    if (how !== "gone") j += n;
+  }
+  return { ...b, text: runs.map((r) => r.text).join(""), spans: runs };
+}
+
+// what a time changed, in a few words
+export function said(all, first = false) {
+  const list = all.filter((x) => x.how);
+  if (!list.length) return first ? "The page was made" : "Lines moved";
+  // what came says more than what went
+  const by = ["new", "changed", "gone"].flatMap((how) => list.filter((x) => x.how === how)), { b, how } = by.find((x) => x.b.text?.trim()) ?? by[0];
+  const text = (b.text || b.title || b.name?.split("/").at(-1) || { table: "a table", photo: "a photo", divider: "a divider", page: "a page", toc: "the contents" }[b.type] || "a line").trim();
+  return `${SAID[how]}: ${text.length > 60 ? `${text.slice(0, 60).trimEnd()}…` : text}${list.length > 1 ? `, and ${list.length - 1} more` : ""}`;
 }
