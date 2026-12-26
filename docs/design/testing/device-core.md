@@ -9,7 +9,7 @@ The three biggest holes:
    a made-up account (`walk.rs`). Built first: the door test, which runs
    them on a locked app.
 2. The app is not started on Android by any check. Android is
-   linted, and its emulator walk (`android-vm`) runs in no workflow.
+   linted, and its emulator walk (`android-vm`) runs only when started by hand (`vm.yml`).
 3. Little feeds the edges random input or order. Built: the agent's socket,
    and the text others wrote that the page draws (`kit/markdown.js`).
 

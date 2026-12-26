@@ -65,6 +65,21 @@ class Plan(unittest.TestCase):
         with mock.patch.object(m, "only_runs_its_driver", lambda *a: False), self.assertRaises(SystemExit):
             self.make(m, "kept", ["old"])
 
+    def test_a_check_with_no_driver_is_built_from_what_it_needs_and_then_run(self):
+        m = load()
+        shown = {"derivations": {"x.drv": {"inputs": {"drvs": {"a-app.drv": {"outputs": ["out"]}}}}}, "version": 4}
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, RUNNER_TEMP=d, GITHUB_OUTPUT=f"{d}/out"), \
+                mock.patch.object(m, "flake", lambda: "new"), mock.patch.object(m, "evaluated", lambda *a: {"test": "/nix/store/x.drv", "driver": None}), \
+                mock.patch.object(m, "sh", lambda *a: "" if a[1] == "config" else json.dumps(shown)), \
+                mock.patch.object(m.subprocess, "run") as built, mock.patch.object(m.os, "execvp") as ran:
+            m.make("android-tv-vm", [])
+            self.assertEqual([c.args[0][-1] for c in built.call_args_list], ["/nix/store/a-app.drv^out"])
+            self.assertEqual(pathlib.Path(d, "out").read_text(), "run=true\n")
+            ran.assert_not_called()
+            os.environ.pop("GH_TOKEN", None)
+            m.run()
+            self.assertEqual(ran.call_args.args[1][-1], "/nix/store/x.drv^*")
+
     def test_a_test_that_would_see_the_token_does_not_run(self):
         m = load()
         with mock.patch.object(m, "sh", lambda *a: "github.com=x\n"), mock.patch.object(m.os, "execvp") as ran, self.assertRaises(SystemExit):

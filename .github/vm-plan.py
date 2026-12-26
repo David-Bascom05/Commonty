@@ -23,7 +23,8 @@ def flake(root=None, sha=None):
 
 
 def evaluated(ref, check):
-    ask = "c: { test = c.drvPath; drv = c.driver.drvPath; driver = c.driver.outPath; container = c.config.containers != { }; }"
+    # a check with no driver (an Android emulator's) is run by building it
+    ask = "c: if !(c ? driver) then { test = c.drvPath; driver = null; } else { test = c.drvPath; drv = c.driver.drvPath; driver = c.driver.outPath; container = c.config.containers != { }; }"
     return json.loads(sh("nix", "eval", "--json", "--no-write-lock-file", f"{ref}#checks.x86_64-linux.{check}", "--apply", ask))
 
 
@@ -49,6 +50,14 @@ def make(check, same):
     at = time.time()
     t = evaluated(flake(), check)
     print(f"{check} evaluated in {time.time() - at:.0f} s", flush=True)
+    if t["driver"] is None:
+        # all it is built from; the check itself is `run`'s
+        shown = json.loads(sh("nix", "derivation", "show", t["test"]))
+        (drv,) = shown.get("derivations", shown).values()
+        needs = drv["inputs"]["drvs"] if "inputs" in drv else drv["inputDrvs"]
+        subprocess.run(["nix", "build", "-L", "--no-link", *(f"/nix/store/{os.path.basename(d)}^{','.join(o['outputs'])}" for d, o in needs.items())], check=True)
+        keep(t)
+        return
     if not only_runs_its_driver(t["test"], t["driver"]):
         raise SystemExit(f"::error::{check}: the derivation does more than run its driver")
     if any(before(check, c) == t["driver"] for c in same):
@@ -59,6 +68,10 @@ def make(check, same):
     more = ["--option", "extra-substituters", f"file://{kept}?trusted=true"] if os.path.isdir(kept) else []
     subprocess.run(["nix", "build", "-L", "--no-link", *more, f"{t['drv']}^*"], check=True)
     print(f"{check} built in {time.time() - at:.0f} s", flush=True)
+    keep(t)
+
+
+def keep(t):
     with open(f"{os.environ['RUNNER_TEMP']}/test.json", "w") as f:
         json.dump(t, f)
     with open(os.environ["GITHUB_OUTPUT"], "a") as f:
@@ -71,6 +84,9 @@ def run(part=""):
     here = os.environ["RUNNER_TEMP"]
     with open(f"{here}/test.json") as f:
         t = json.load(f)
+    if t["driver"] is None:
+        # Nix's sandbox gives it KVM and no network
+        return os.execvp("nix", ["nix", "build", "-L", "--no-link", f"{t['test']}^*"])
     for d in ("run", "out"):
         os.makedirs(f"{here}/{d}", exist_ok=True)
     env = [f"PART={part}", f"out={here}/out",

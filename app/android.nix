@@ -131,13 +131,17 @@ let
     sed 's/\$PACKAGE/${package}/g' ${vendored "tauri"}/mobile/proguard-tauri.pro > $out/proguard-tauri.pro
   '';
 
-  # the emulator and an Android 13 phone's system (the test phone's), for tests/android
-  emulatorSdk =
+  # the emulator and one system, for tests/android: an Android 13 phone's (the
+  # test phone's), and Android TV's, whose 64-bit image starts with Android 16
+  emulatorSdk = emulated "33" "google_apis";
+  tvSdk = emulated "36" "android-tv";
+  emulated =
+    platform: image:
     (apkgs.androidenv.composeAndroidPackages {
-      platformVersions = [ "33" ];
+      platformVersions = [ platform ];
       includeEmulator = true;
       includeSystemImages = true;
-      systemImageTypes = [ "google_apis" ];
+      systemImageTypes = [ image ];
       abiVersions = [ "x86_64" ];
       includeNDK = false;
       includeCmake = false;
@@ -301,7 +305,12 @@ let
     });
 in
 {
-  inherit rust sdk emulatorSdk;
+  inherit
+    rust
+    sdk
+    emulatorSdk
+    tvSdk
+    ;
   inherit rustLib;
   # what phones install: arm64, unsigned
   release = apk { abis = [ "arm64-v8a" ]; };
