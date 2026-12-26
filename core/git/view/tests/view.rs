@@ -256,6 +256,20 @@ fn a_merge_counts_for_no_one_and_a_person_is_one_address() {
     assert!(!said.contains("example.com"), "{said}");
 }
 
+// git on the computer signs with one address, a merge in the app with another
+#[test]
+fn a_person_with_two_addresses_is_counted_once() {
+    let (t, _) = made();
+    let d = t.path();
+    for (n, who) in ["ann <ann@elsewhere.example>", "Bea <bea@example.com>"].iter().enumerate() {
+        write(d, "more.rs", format!("fn more{n}() {{}}\n").as_bytes());
+        git(d, &["add", "-A"]);
+        git(d, &["commit", "-q", &format!("--author={who}"), "-m", "More"]);
+    }
+    let who: Vec<_> = Repo::open(d).unwrap().about(None, "main").unwrap().contributors.into_iter().map(|c| (c.name.to_lowercase(), c.commits)).collect();
+    assert_eq!(who, vec![("ann".to_string(), 4), ("bea".to_string(), 1)]);
+}
+
 // While a copy is being made a folder's list can be missing: the paths of the
 // others are given, and that some are not
 #[test]

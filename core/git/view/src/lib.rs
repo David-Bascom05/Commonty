@@ -259,7 +259,17 @@ pub struct Counted {
 
 impl Counted {
     pub fn about(&self) -> About {
-        let mut contributors: Vec<Contributor> = self.by.values().map(|(last, name, commits)| Contributor { name: name.clone(), commits: *commits, last: *last }).collect();
+        // two addresses under one name are one person, as `git shortlog` counts:
+        // git on their computer signs with one, a merge in the app with another
+        let mut named: BTreeMap<String, Contributor> = BTreeMap::new();
+        for (last, name, commits) in self.by.values() {
+            let one = named.entry(name.trim().to_lowercase()).or_insert_with(|| Contributor { name: name.clone(), commits: 0, last: i64::MIN });
+            one.commits += commits;
+            if *last > one.last {
+                (one.last, one.name) = (*last, name.clone());
+            }
+        }
+        let mut contributors: Vec<Contributor> = named.into_values().collect();
         contributors.sort_by(|a, b| b.commits.cmp(&a.commits).then(b.last.cmp(&a.last)).then(a.name.cmp(&b.name)));
         let languages = self.languages.iter().map(|(name, bytes)| Language { name: name.clone(), bytes: *bytes }).collect();
         About { languages, contributors, commits: self.seen.len(), cut: self.cut, days: self.days.iter().map(|(d, n)| (*d, *n)).collect() }
