@@ -1057,7 +1057,8 @@ differs between that commit and this one. Queue, branch or main makes no
 difference. GitHub's own record of the runs is the only evidence: nothing is
 stored, so nothing can be forged but by who may already push here. A run of a
 fork or a pull request never counts. Any doubt runs the test: a commit GitHub
-no longer gives, an answer it does not give, a changed `changes.py`.
+no longer gives, an answer it does not give, a changed `changes.py` or
+`units.py` (but for a VM test, whose machines' hash decides).
 
 What a job reads is in `changes.py`: for a crate its folder, the crates it is
 built from, the files it names outside its folder (`units.py`, `ALSO_READ`),
@@ -1087,8 +1088,8 @@ evaluates every check runs for a change to what an evaluation reads or to
 `os/base/disks`, `tests/disks` or `.github` (`STEPS`, `changes.py`).
 
 A run started by hand for one VM test (`check`) is titled `vm by hand
-<name>` and counts for nothing: not for the release gate, not as an earlier
-pass. The full Ubuntu image's (`ci-vm-ubuntu-full`) is the one exception: its
+<name>`. It is no complete run, so the release gate does not take it for one;
+its test counts as an earlier pass like any other. The full Ubuntu image's (`ci-vm-ubuntu-full`) is the one exception: its
 50 minutes run only for a change to what the image is made from, never in a
 complete run, and a pass by hand on main at the images' pin is what lets a box
 offer it (os.yml, `boxes`).
