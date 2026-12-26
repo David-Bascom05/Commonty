@@ -826,6 +826,16 @@ fn page(k: &Known, h: &Heard, joining: bool, list: &Value, names: &BTreeMap<Stri
         None => format!("{}.internal", k.node),
     };
     let online: Vec<Value> = h.players["players"].as_array().cloned().unwrap_or_default();
+    let can = json!({
+        "startStop": may(p, Action::StartStop), "settings": may(p, Action::Settings), "console": may(p, Action::Console),
+        "kick": may(p, Action::KickBan) && g.is_some_and(|g| g.commands.kick.is_some()),
+        "ban": may(p, Action::KickBan) && g.is_some_and(|g| g.commands.ban.is_some()),
+        "say": may(p, Action::KickBan) && g.is_some_and(|g| g.commands.say.is_some()),
+        "invite": may(p, Action::Invite), "mods": may(p, Action::Mods), "worlds": may(p, Action::Worlds),
+        "chipIn": may(p, Action::ChipIn) && p != Place::Owner, "delete": may(p, Action::Delete),
+        // a packet wakes an asleep one, and nothing else: one that was stopped is started
+        "join": may(p, Action::Join), "up": h.status["vm"] == true,
+    });
     json!({
         "id": k.id, "name": k.name, "thing": k.thing, "game": game, "owner": k.owner,
         "state": state(c, Some(h), joining),
@@ -857,16 +867,7 @@ fn page(k: &Known, h: &Heard, joining: bool, list: &Value, names: &BTreeMap<Stri
         // its box did not answer: who plays, the mods and the worlds are not known
         "unheard": h.error.is_some(),
         "why": h.error,
-        "can": {
-            "startStop": may(p, Action::StartStop), "settings": may(p, Action::Settings), "console": may(p, Action::Console),
-            "kick": may(p, Action::KickBan) && g.is_some_and(|g| g.commands.kick.is_some()),
-            "ban": may(p, Action::KickBan) && g.is_some_and(|g| g.commands.ban.is_some()),
-            "say": may(p, Action::KickBan) && g.is_some_and(|g| g.commands.say.is_some()),
-            "invite": may(p, Action::Invite), "mods": may(p, Action::Mods), "worlds": may(p, Action::Worlds),
-            "chipIn": may(p, Action::ChipIn) && p != Place::Owner, "delete": may(p, Action::Delete),
-            // a packet wakes an asleep one, and nothing else: one that was stopped is started
-            "join": may(p, Action::Join), "up": h.status["vm"] == true,
-        },
+        "can": can,
     })
 }
 
