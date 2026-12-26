@@ -291,8 +291,7 @@ pub fn movies(action: &Value) -> Result<Value, String> {
             let (pieces, stop) = commonty_app_movies::movies_convert::convert_here(f.size, f.container, read, target, from, copy, None)?;
             let session = sessions().keep(commonty_app_movies::movies_convert::Running::new(pieces, stop))?;
             LIVE.lock().unwrap_or_else(|e| e.into_inner()).insert(session.clone());
-            let held = std::time::Instant::now();
-            while CONVERT_HOLD.load(Ordering::SeqCst) && held.elapsed() < std::time::Duration::from_secs(20) { std::thread::sleep(std::time::Duration::from_millis(5)); }
+            held();
             let (mime, offset) = match &copied { Some((_, m)) => (m.clone(), 0.0), None => (commonty_movies_convert::plan::MIME.to_string(), from) };
             Ok(json!({ "session": session, "mime": mime, "from": from, "offset": offset, "on": "here", "copied": copied.is_some() }))
         }
@@ -325,6 +324,13 @@ fn sessions() -> std::sync::MutexGuard<'static, commonty_app_movies::movies_conv
     S.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+// While `convertHold` is on, no conversion answers and none sends a piece: the
+// stream that plays ran on, and landed a jump meant to wait by itself
+fn held() {
+    let since = std::time::Instant::now();
+    while CONVERT_HOLD.load(Ordering::SeqCst) && since.elapsed() < std::time::Duration::from_secs(20) { std::thread::sleep(std::time::Duration::from_millis(5)); }
+}
+
 /// A piece of the walk's conversion ("/walk/mc/<session>/<n>").
 pub fn piece(path: &str) -> Result<Vec<u8>, String> {
     let mut parts = path.trim_start_matches('/').split('/');
@@ -332,6 +338,7 @@ pub fn piece(path: &str) -> Result<Vec<u8>, String> {
     if token != Some("walk") || kind != Some("mc") { return Err("no such piece".into()); }
     let pieces = sessions().pieces(session)?;
     let p = commonty_app_movies::movies_convert::piece_of(&pieces, n)?;
+    held();
     std::thread::sleep(std::time::Duration::from_millis(RTT_MS.load(Ordering::SeqCst)));
     if BOX_LINK.load(Ordering::SeqCst) { std::thread::sleep(std::time::Duration::from_micros(p.len() as u64 * 1_000_000 / BOX_LINK_BYTES_PER_S)); }
     Ok(p)
