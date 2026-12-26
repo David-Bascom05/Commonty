@@ -10,6 +10,8 @@
 .cmdbar .grow { flex: 1; }
 .cmdbar .new { margin: 0 8px 0 4px; }
 .tags .label-field { width: 160px; }
+.label-picks { display: contents; }
+.label-picks c-button { max-width: 200px; }
 .tags .label-field input { height: 32px; }
 .cmdbar .why { display: inline-flex; }
 .list-head c-select { flex: none; }

@@ -994,9 +994,25 @@ function onKey(ev) {
 function askLabel(on) {
   const tags = screen.reader.querySelector(".tags");
   if (!tags) return;
-  if (on) tags.append(screen.labelField); else screen.labelField.remove();
+  tags.querySelector(".label-picks")?.remove();
+  if (on) tags.append(screen.labelField, labelPicks()); else screen.labelField.remove();
   tags.hidden = !tags.childElementCount;
   if (on) screen.labelField.focus();
+}
+
+// the labels there are, one press each: those the message has not, that say
+// what is typed
+const PICKS = 6;
+function labelPicks() {
+  const picks = el("span", { className: "label-picks" });
+  const draw = () => {
+    const typed = screen.labelField.value.trim().toLowerCase(), has = screen.message.entry.labels;
+    picks.replaceChildren(...[...view.labels].filter((l) => !has.includes(l) && l.toLowerCase().includes(typed)).sort().slice(0, PICKS)
+      .map((l) => el("c-button", { label: l, title: l, icon: "label", size: "tiny", variant: "secondary", onclick: () => { screen.labelField.value = ""; setLabel(l, true); } })));
+  };
+  screen.labelField.oninput = draw;
+  draw();
+  return picks;
 }
 
 async function addLabel() {

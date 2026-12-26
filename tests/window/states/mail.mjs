@@ -415,10 +415,10 @@ await look({
       await press("Inbox");
       await expect(list, "the inbox after Drafts");
       // a phone has no folder pane and no command bar: all they offer is there
+      const offered = () => p.run(`[...document.querySelectorAll(".c-menu button")].map((b) => b.textContent.trim()).join("|")`);
+      const choose = (name) => p.run(`[...document.querySelectorAll(".c-menu button")].find((b) => b.textContent.trim() === "${name}")?.click()`);
+      const opens = async (button) => { await p.run(`document.querySelector("${button} c-iconbutton button")?.click()`); await see(`document.querySelector(".c-menu")`, `${button} opens no menu`); return offered(); };
       if (width < 720) {
-        const items = () => p.run(`[...document.querySelectorAll(".c-menu button")].map((b) => b.textContent.trim()).join("|")`);
-        const choose = (name) => p.run(`[...document.querySelectorAll(".c-menu button")].find((b) => b.textContent.trim() === "${name}")?.click()`);
-        const opens = async (button) => { await p.run(`document.querySelector("${button} c-iconbutton button")?.click()`); await see(`document.querySelector(".c-menu")`, `${button} opens no menu`); return items(); };
         const all = await opens(".phone-tabs");
         for (const w of ["Unread", "From members", "shopping.ab2c@example.com", "Manage addresses"]) if (!all.includes(w)) found.push(`a phone does not offer ${w}`);
         await choose("shopping.ab2c@example.com");
@@ -448,6 +448,26 @@ await look({
       // a label comes off again
       await p.run(`document.querySelector('.tags button[aria-label="Remove label house"]')?.click()`);
       await see(`[...document.querySelectorAll(".tags > *")].map((t) => t.textContent.trim()).join() === "a-label-with-a-long-name"`, "a label does not come off");
+      // one that is in use is put on with one press: it stands beside the field
+      const pick = `[...document.querySelectorAll(".label-picks button")].find((b) => b.textContent.trim() === "garden")`;
+      const tag = `[...document.querySelectorAll(".tags .chip")].some((t) => t.textContent.trim() === "garden")`;
+      const field = async () => { if (width < 720) { await opens(".phone-acts"); await choose("Label"); } else await cmd("Label"); await see(`document.querySelector(".label-field")?.checkVisibility()`, "no field for a label"); };
+      const types = (v, enter = false) => p.run(`(() => { const f = document.querySelector(".label-field"); f.value = "${v}"; f.dispatchEvent(${enter} ? new KeyboardEvent("keydown", { key: "Enter", bubbles: true }) : new Event("input", { bubbles: true })); })()`);
+      await field();
+      await types("garden", true);
+      await see(tag, "a label typed is not put on");
+      if (await p.run(`Boolean(${pick})`)) found.push("a label the message has is offered");
+      await p.run(`document.querySelector('.tags button[aria-label="Remove label garden"]').click()`);
+      await see(`!${tag}`, "a label just put on does not come off");
+      await field();
+      await see(`${pick}?.checkVisibility()`, "the labels in use are not offered");
+      await types("zz");
+      if (await p.run(`Boolean(${pick})`)) found.push("a label that does not say what is typed is offered");
+      await types("gar");
+      await p.run(`${pick}?.click()`);
+      await see(tag, "a label pressed is not put on");
+      await p.run(`document.querySelector('.tags button[aria-label="Remove label garden"]')?.click()`);
+      await pause();
       // a draft that cannot be read is said once, not at every look
       await p.run(`document.querySelectorAll(".c-toast").forEach((t) => t.remove()); window.dispatchEvent(new CustomEvent("commonty-changed", { detail: { services: ["mail"] } }))`);
       await pause();
