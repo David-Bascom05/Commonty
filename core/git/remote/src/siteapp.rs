@@ -245,9 +245,12 @@ fn show(local: &Local, repo: &str, branch: &str, at: Option<Now>, builds: &[RunR
         return Ok(json!({ "site": null, "domain": local.sites, "name": suggested(repo), "branch": branch, "plan": found, "plans": all }));
     };
     let (failed, refused) = (failed(builds, &at.deployments), refused(builds, &at.deployments));
-    let building = building(local, repo);
     // of the newest push only: another device may have pushed since
     let tip = Git::at(&local.bare(repo)).rev_parse(&format!("refs/heads/{branch}")).ok();
+    // the newest push is there already: an older one's build that still waits
+    // changes nothing any more
+    let there = at.deployments.iter().any(|d| d.pull.is_none() && tip.as_ref() == Some(&d.commit));
+    let building = building(local, repo).filter(|(commit, _)| !there || tip.as_ref() == Some(commit));
     let unbuilt = unbuilt(local, repo)?.filter(|u| tip.as_ref() == Some(&u.commit));
     let titles = titles(&Git::at(&local.bare(repo)), at.deployments.iter().map(|d| d.commit.as_str()).chain(failed.map(|r| r.commit.as_str())).chain(building.iter().map(|(c, _)| c.as_str())).chain(unbuilt.iter().map(|u| u.commit.as_str())));
     let kept: Vec<Value> = at
