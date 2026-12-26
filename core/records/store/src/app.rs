@@ -706,10 +706,14 @@ mod copy {
 }
 
 /// A place in an ordered list between two others (empty: the start or the end),
-/// kept in a [`Bytes`] field and compared byte by byte
+/// kept in a [`Bytes`] field and compared byte by byte. Two devices may have
+/// picked one place apart: nothing lies between those two, and the place given
+/// is after both
 pub fn position(after: &[u8], before: &[u8]) -> Vec<u8> {
     let mut out = Vec::new();
-    let mut bounded = !before.is_empty();
+    // zeros at the end add no room below: nothing is between `a` and `a, 0`
+    let before = &before[..before.iter().rposition(|b| *b != 0).map_or(0, |i| i + 1)];
+    let mut bounded = before > after;
     for i in 0.. {
         let low = u16::from(after.get(i).copied().unwrap_or(0));
         let high = if bounded { u16::from(before.get(i).copied().unwrap_or(0)) } else { 256 };
