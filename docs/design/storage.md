@@ -132,7 +132,10 @@ independent expiry evidence.
 A backup counts once it has been brought back. `restore::restore`
 (`core/storage/store/src/restore.rs`) does that from the recovery key and the
 boxes alone, holding nothing of the account beforehand. It is one piece of
-code for a scheduled run and for a person who asks.
+code for the scheduled run and for a person who asks. The scheduled run
+([restore-test](../internal/restore-test.md)) finds the boxes from the
+recovery key too (`core/storage/net/src/bare.rs`): the storage Worker's signed
+list, then where each answers in the boxes' own words.
 
 It takes the newest valid account chain any box has, opens every key
 generation with the recovery key, takes in the devices' catalogs by the app's
@@ -152,6 +155,8 @@ commits are not needed: they exist only with home-loss protection on.
 | All boxes give back the same older state | found only by what the asker knew before; said as not proved |
 | A write or a repair during the test looks like a fault | a fault counts only if the account stood still; if it moved, the test begins again, once |
 | A log or an artifact tells of the person | what is printed has no key and no name of a file, a device or a box |
+| The scheduled run is given a person's key | refused unless the users log says it is a declared test account's |
+| The scheduled run uses up Cloudflare's day | its relay requests are capped, and what was not asked is said |
 
 It ends in one of: good; weakened (every file came back, and something is
 wrong: a missing or altered piece, a silent box, an old or altered record);
@@ -169,7 +174,8 @@ is needed beside the key.
 
 Tests: `core/storage/store/tests/restore.rs` puts in each fault;
 `core/storage/net/tests/net.rs` runs it over real box servers and compares
-their disks before and after.
+their disks before and after; `core/storage/net/tests/restore_run.rs` runs the
+scheduled command whole, against the stand-in Workers.
 
 ## How it is built
 

@@ -53,8 +53,9 @@ release carried and does not ask again.
 **No test reaches a live service.** The step after the checkout in every test
 job (`.github/no_live.py`) sends each host of ours that `fleet/fleet.json`
 pins to nowhere on that runner, and stops the job if one still leads
-somewhere. Only what deploys (`release.yml`) and the queue itself do without
-it. `.github/tests/test_no_live.py` holds every new job to it.
+somewhere. What deploys (`release.yml`) and the queue itself do without it,
+and one test: the scheduled restore of the test account, on main alone, which
+only reads ([restore-test](../internal/restore-test.md)). `.github/tests/test_no_live.py` holds every new job to it.
 
 ## The train
 
