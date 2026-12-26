@@ -84,6 +84,12 @@ file. A new viewer is one line in `kinds.js`.
 - The apps' own files are a place of their own in the sidebar, shown by a
   switch in Files' settings (`filesApps`, kept on this device). They can be
   looked through, not changed.
+- What Photos keeps has ids for names, so Files shows its photos instead, by
+  names Photos makes from its own library (`photos_named.rs`): the file's own
+  name, or when it was taken, in `Photos/2026/12 December`. Two of one name
+  are told apart by a number, the earlier taken first. Nothing stored is
+  renamed. Hidden photos and Trash are left out. One opens in Photos' viewer
+  with nothing there that changes it.
 - Names and lists are dropped at a lock.
 - Nothing is drawn over a name being typed or things being carried.
 
@@ -91,6 +97,8 @@ file. A new viewer is one line in `kinds.js`.
 |---|---|---|
 | a list read during a change shows the old names again | changes not answered yet are laid over each read | the walk's `FilesNewFolder` to `FilesSynced`, under a sync that does not end |
 | a change is made to an app's file | it is not offered, and the device refuses it | `the_apps_files_are_listed_on_the_switch_alone_and_never_changed` |
+| a photo called as one of the person's files is deleted for it | photos go by their id, and no change takes an app's file | `files-test.js` |
+| a hidden photo's name shows in Files | the names are the timeline's, whether Hidden is open or not | `photos_are_named_for_files_and_nothing_stored_changes` |
 | a locked app answers | every action is refused | `doortest.rs`, rows `files` |
 
 ## Uploads
@@ -131,3 +139,50 @@ behind the window, each step by step (storage.md, Taking in a large file).
 | the app stays unlocked because uploads run | the page's own asking is not a person's | `what_the_page_asks_by_itself_is_not_the_persons_doing` (`files.rs`) |
 | a click is lost, or the page held, while many files are listed | rows stay as they are | `files-test.js` |
 | names stay in memory after a lock | the queue is the sitting's | `uploads_wait_for_a_sync_and_end_at_a_lock` |
+
+## Opening
+
+A file's bytes come by address from the window's `photo:` scheme, a part at a
+time (`app/device/src/files_open.rs`). An address carries this sitting's token
+and the file's time and size, so a changed file has a new one.
+
+- **Pictures** are drawn on the device at the size they are shown
+  (`app/tauri/src/files_pictures.rs`, with Photos' renderer): the grid's and
+  the list's small ones, and the screen's. JPEG, PNG, GIF, WebP and camera raw.
+  The page asks for small ones four at a time, near the view only
+  (`small.js`). They stay on this disk, 256 MB of them, so a file is read
+  whole for one once.
+- **Video** plays as Photos plays it, by parts: MP4 and MOV. **Sound** is read
+  whole, then played, up to 300 MB.
+- What no viewer takes shows its name and kind.
+- In a shared space only text, code and Markdown open.
+
+| What could go wrong | What holds it | Test |
+|---|---|---|
+| an address outlives a lock | the token is the sitting's | `a_file_is_opened_by_this_sittings_address_a_part_at_a_time` |
+| an app's own file is opened by its address | only the person's names are looked up | the same |
+| a crafted picture asks for all the memory | the renderer's bound on pixels, 100 MB a file, two at once | `no_more_are_drawn_at_once_than_there_are_places` |
+| small pictures on the disk show what the files are | each is sealed, under a name that is a keyed hash | `small_pictures_are_on_disk_sealed_and_within_a_bound` |
+| kept pictures fill the memory | 64 MB, the oldest go first, none after a lock | `the_oldest_pictures_go_first_and_the_bound_holds` |
+
+## Downloads
+
+`app/device/src/downloads.rs`: files and folders saved to this computer, one
+after another behind the window. One file goes to the very place chosen in the
+system's dialog, several or a folder into the folder chosen.
+
+- Each is written beside its place and put there whole, with its date.
+- Nothing there is written over but the one file the dialog asked about.
+- A file that cannot be shown has the button where it is opened, and says there
+  how far it is and why it is not saved.
+- One that is not saved is told with why, and can be tried again; the rest go on.
+- A lock or Stop ends it; what is saved stays.
+- On a phone: one file at a time, 500 MB at most.
+
+| What could go wrong | What holds it | Test (`downloads.rs`) |
+|---|---|---|
+| a file's name leads out of the folder chosen | each part is made a plain name | `names_stay_inside_the_folder_chosen` |
+| a file of the computer is written over | the name is held before it is taken | `files_and_folders_are_saved_whole_and_over_nothing` |
+| half a file looks whole | it has its name only once it is all there | `stopped_or_locked_no_half_file_is_left` |
+| a missing file goes unnoticed | it is counted and named | `one_that_cannot_be_saved_is_told_and_the_rest_are_saved` |
+| a page writes where it likes | no action takes a path | `Action` in `files.rs` has none |

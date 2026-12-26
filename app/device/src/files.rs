@@ -44,6 +44,10 @@ pub enum Action {
     Pause { on: bool },
     /// one, or none for all not in yet
     Stop { id: Option<u64> },
+    /// saved to this computer, where the person says in the system's dialog
+    Download { names: Vec<String> },
+    DownloadRetry {},
+    DownloadStop {},
 }
 
 impl Action {
@@ -304,8 +308,10 @@ impl Device {
             Action::Retry { id } => return self.upload_retry(*id),
             Action::Pause { on } => return self.upload_pause(*on),
             Action::Stop { id } => return self.upload_stop(*id),
+            Action::DownloadRetry {} => return self.downloads_retry(),
+            Action::DownloadStop {} => return self.downloads_stop(),
             // the dialog is the window's to show (commands.rs)
-            Action::Pick { .. } => return Err("picked in the system's dialog".into()),
+            Action::Pick { .. } | Action::Download { .. } => return Err("picked in the system's dialog".into()),
             _ => {}
         }
         let settings = self.settings();
@@ -322,7 +328,7 @@ impl Device {
                 let (folders, files): (Vec<Entry>, Vec<Entry>) = entries(&c).into_iter().partition(|e| is_folder(&e.shown));
                 let things: Vec<Value> = files.iter().map(|e| json!({ "name": e.shown, "size": e.size, "time": e.time })).collect();
                 let folders: BTreeSet<&str> = folders.iter().map(|e| e.shown.as_str()).collect();
-                Ok(json!({ "things": things, "folders": folders, "arranges": self.arranges(), "apps": if settings.files_apps { apps(&c) } else { Vec::new() } }))
+                Ok(json!({ "things": things, "folders": folders, "token": self.files_token()?, "arranges": self.arranges(), "apps": if settings.files_apps { apps(&c) } else { Vec::new() } }))
             }
             Action::Trash {} => {
                 let c = self.read_copy()?;

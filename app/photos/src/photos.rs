@@ -638,7 +638,7 @@ impl PhotosExt for Device {
             opened(self)?.deep.leave(&i);
             return Ok(json!({ "ok": true }));
         }
-        if matches!(what, "open" | "session" | "summary" | "month" | "details" | "albums" | "places") {
+        if matches!(what, "open" | "session" | "summary" | "month" | "named" | "details" | "albums" | "places") {
             let lib = p.read().unwrap_or_else(|e| e.into_inner());
             checked(&lib, action, shown)?;
             return match what {
@@ -661,6 +661,10 @@ impl PhotosExt for Device {
                     let v = view(action)?;
                     Ok(json!(lib.month(v, month, shown).iter().map(|e| entry(&lib, e)).collect::<Vec<_>>()))
                 }
+                // for Files: every photo of the timeline by a name a person
+                // reads, never a hidden one, whether Hidden is open or not
+                "named" => Ok(json!(crate::photos_named::named(lib.timeline()).into_iter().map(|(name, i)| json!({ "id": hex::encode(i.id), "name": name,
+                    "size": i.bytes, "time": i.taken, "media": i.media, "w": i.width, "h": i.height })).collect::<Vec<_>>())),
                 "details" => Ok(json!(lib.get(&id(action)?, shown).ok_or("no such photo")?)),
                 // [id, lat, lon, taken] each, for the map's clusters
                 "places" => Ok(json!(lib.places().iter().map(|(i, lat, lon, t)| json!([hex::encode(i), lat, lon, t])).collect::<Vec<_>>())),
@@ -929,5 +933,36 @@ mod whose {
         }
         let names: Vec<String> = Store(&d).list("photos/").unwrap().into_iter().map(|(n, _)| n).collect();
         assert_eq!(names, [own]);
+    }
+
+    // Files' names for them: said by the library, with the stored names as
+    // they are, and never of a photo that is hidden or in Trash
+    #[test]
+    fn photos_are_named_for_files_and_nothing_stored_changes() {
+        crate::register();
+        let tmp = tempfile::tempdir().unwrap();
+        let d = commonty_app_device::testing::alone(tmp.path());
+        d.unlock(Some("654321")).unwrap();
+        let jpeg = |n: u8| {
+            let mut out = Vec::new();
+            image::RgbImage::from_pixel(64, 48, image::Rgb([n, 120, 30])).write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Jpeg).unwrap();
+            out
+        };
+        // 2026-12-24 18:02:05 UTC
+        let t = 1_798_135_325;
+        let r = d.photos_add(vec![("lake.jpg".into(), jpeg(10), t), ("lake.jpg".into(), jpeg(90), t + 60), ("".into(), jpeg(170), t + 120), ("secret.jpg".into(), jpeg(210), t), ("gone.jpg".into(), jpeg(250), t)]).unwrap();
+        let ids: Vec<Value> = r.as_array().unwrap().iter().map(|a| a["id"].clone()).collect();
+        d.photos(&json!({ "do": "hide", "id": ids[3], "on": true })).unwrap();
+        d.photos(&json!({ "do": "trash", "id": ids[4] })).unwrap();
+        d.photos_open_hidden(&Some(zeroize::Zeroizing::new("654321".into()))).unwrap();
+        let stored = || Store(&d).list("photos/").unwrap();
+        let before = stored();
+        let mut named: Vec<(String, Value)> = d.photos(&json!({ "do": "named" })).unwrap().as_array().unwrap().iter().map(|p| (p["name"].as_str().unwrap().into(), p["id"].clone())).collect();
+        named.sort_by(|a, b| a.0.cmp(&b.0));
+        let want = [("2026-12-24 18.04.05.jpg", 2), ("lake (2).jpg", 1), ("lake.jpg", 0)].map(|(n, i)| (format!("Photos/2026/12 December/{n}"), ids[i].clone()));
+        assert_eq!(named, want);
+        assert_eq!(stored(), before);
+        d.lock(commonty_app_core::lock::Why::Asked);
+        assert!(d.photos(&json!({ "do": "named" })).is_err());
     }
 }

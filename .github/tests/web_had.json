@@ -102,5 +102,13 @@
     "app/web/screens/signin/signin.css": 11,
     "app/web/shared/editor/editor.css": 9,
     "app/web/shared/photo/viewer.css": 2
+  },
+  "worked": {
+    "app/web/screens/games/games.js": 1,
+    "app/web/screens/git/git.js": 1,
+    "app/web/screens/images/images.js": 1,
+    "app/web/screens/projects/charts.js": 1,
+    "app/web/screens/settings/org.js": 1,
+    "app/web/shared/editor/editor.js": 1
   }
 }

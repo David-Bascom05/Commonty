@@ -10,21 +10,38 @@ import { hold, tell as tellApp } from "../../leaving.js";
 const seen = new Map(); // by space: { things, folders, apps }
 const asked = new Set(); // changes the device has not answered yet
 let gone = null; // Trash, read last
+let photosAt = null; // where Photos' own pictures are, in this unlocking
+let photos = null; // Photos' library by names a person reads, as Photos says them, read last
+let mixed = {}; // the apps' files, made once for each list: { of, photos, all }
 const unread = new Map(); // why a list never read could not be: by space, and "trash"
 let undone = null; // the last delete or move, and what takes it back: { count, name, did, back, answer }
 let line = Promise.resolve();
 let reads = 0, locks = 0;
+// where a file's bytes are, for this sitting (files_open.rs)
+const scheme = (() => { try { return window.__TAURI__.core.convertFileSrc("", "photo"); } catch { return "photo://localhost/"; } })();
+let token = null;
+const address = (kind, t) => (token && !spaceKey() && !t.app && !t.fresh && !t.version ? `${scheme}${token}/${kind}/${t.time}-${t.size}/${hex(t.name)}` : null);
+const hex = (s) => Array.from(new TextEncoder().encode(s), (b) => b.toString(16).padStart(2, "0")).join("");
+// a file opened by its name alone (from Home, Monty): as the list has it
+export async function known(t) {
+  if (!token) await read();
+  return t.time === undefined ? list()?.things.find((x) => x.name === t.name) ?? t : t;
+}
+// a photo of the library has its small picture in Photos
+export const tileOf = (t) => (t.id ? photosAt && `${photosAt}g/${t.id}` : address("ft", t));
+export const pictureOf = (t) => address("fp", t);
+export const bytesOf = (t) => address("fv", t);
 let sending = null; // files on their way in, read last
 let looking = false;
 let cut = null; // how far the uploads were that a lock ended, until it is closed or more come: { done, count, whole }
 const watchers = new Set();
 
 // nothing of the account's is kept over a lock
-addEventListener("commonty-locked", () => { seen.clear(); unread.clear(); asked.clear(); gone = undone = sending = cut = null; reads++; locks++; held(); });
+addEventListener("commonty-locked", () => { seen.clear(); unread.clear(); asked.clear(); gone = photos = photosAt = undone = sending = token = cut = null; mixed = {}; reads++; locks++; held(); });
 // a change the device has not answered would be lost, and so would what is
-// still to come in: the app waits for the change
+// still to come in or go out: the app waits for the change
 // before it locks, closes or quits, and then asks (leaving.js)
-export const holds = () => asked.size > 0 || Boolean(sending?.active);
+export const holds = () => asked.size > 0 || Boolean(sending?.active || sending?.down?.active);
 export const settled = async () => { while (asked.size) await line; };
 hold("files", holds);
 const held = () => tellApp(invoke, fail);
@@ -37,6 +54,13 @@ export const within = (name, folder) => name === folder || name.startsWith(`${fo
 export const spaceKey = () => currentSpace()?.id ?? "";
 export const list = () => seen.get(spaceKey()) ?? null;
 export const trash = () => gone;
+// the apps' files. What Photos keeps has letters for names: its photos stand
+// for it, by their own names
+export function apps() {
+  const of = list()?.apps ?? [];
+  if (mixed.of !== of || mixed.photos !== photos) mixed = { of, photos, all: [...of.filter((t) => t.app !== "photos"), ...(photos ?? [])] };
+  return mixed.all;
+}
 export const why = (inTrash) => unread.get(inTrash ? "trash" : spaceKey());
 export const uploads = () => sending;
 export const cutOff = () => cut;
@@ -96,12 +120,23 @@ export async function read(bySent) {
     const r = await ask({ do: "list" });
     // an older answer, or one of another space or sitting
     if (mine !== reads || key !== spaceKey()) return;
+    token = r.token ?? token;
     let l = { things: r.things, folders: r.folders.map((f) => f.slice(0, -1)), arranges: r.arranges === true, apps: r.apps ?? [] };
     if (!key) for (const a of asked) l = after(l, a);
     seen.set(key, l);
     unread.delete(key);
     tell(bySent === true && "list");
   } catch (e) { if (mine === reads) missed(key, seen.has(key), e); }
+}
+
+export async function readPhotos() {
+  const mine = locks;
+  try {
+    const [l, s] = await Promise.all(["named", "session"].map((d) => invoke("photos", { action: { do: d } })));
+    if (mine !== locks) return;
+    photosAt = `${scheme}${s.token}/`;
+    photos = l.map((t) => ({ ...t, app: "photos" })); tell();
+  } catch (e) { if (mine === locks) fail(e); }
 }
 
 export async function readTrash() {
@@ -159,18 +194,21 @@ function change(a, wire, meant) {
 // at most once a second
 let readAt = 0;
 function sent(u) {
+  const active = u.active || u.down?.active;
   const came = u.done !== (sending?.done ?? 0) || (sending?.active && !u.active);
   sending = u;
   cut = u.cut ?? (u.active ? null : cut);
   held();
   if (came && (performance.now() - readAt > 1000 || !u.active)) { readAt = performance.now(); read(true); }
   tell("sent");
-  if (!u.active || looking) return;
+  if (!active || looking) return;
   looking = true;
   setTimeout(() => { looking = false; if (sending) look(); }, 400);
 }
 export function look() { return ask({ do: "uploads" }).then(sent, () => {}); } // locked meanwhile, most often: nothing was asked for, and Files looks again as it opens
 export function upload(action) { return ask(action).then(sent, fail); }
+
+export const download = (list) => upload({ do: "download", names: list.map((t) => (t.folder ? `${t.name}/` : t.name)) });
 
 const wired = (t) => (t.folder ? `${t.name}/` : t.name);
 export function newFolder(name) { undone = null; change({ do: "newFolder", name }, { do: "newFolder", name }); }

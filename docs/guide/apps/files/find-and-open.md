@@ -13,15 +13,15 @@ Click **Name**, **Changed** or **Size** over the list to sort by it, and again t
 
 ## Search
 
-Type part of a name in **Search files**, at the top, and press Enter. It looks through every folder and reads names only, not what is inside a file.
+Type part of a name in **Search files**, at the top. Files and folders with it in their name, and the files in such a folder, show as you type, from every folder. Press Enter to open the first. Only names are searched, not what is inside a file.
 
 ## Open
 
-Double-click a file, or tap it on a phone. Text, code and Markdown files are shown to read.
+Double-click a file, or tap it on a phone. Text, code and Markdown files are shown to read. Pictures, videos and sound open too.
 
 ![A Markdown file open in Files](open.png)
 
-Any other file shows its name and what kind it is. To use it, open it from [the folder on Linux](file-manager.md) or [fetch it from a terminal](command-line.md).
+Any other file shows its name, what kind it is and its size. To use it, click **Download** there, or see [Save files on this computer](download.md).
 
 The left and right arrow keys go to the files beside it. **Back**, or Escape, returns to the folder.
 
@@ -38,6 +38,8 @@ Photos, Movies and other apps keep files of their own. They are left out of File
 2. Switch on **Show apps' folders**. **Apps' folders** is now on the left.
 
 You can look through them, not change them.
+
+Your photos are in **Photos** there, by their own names, in a folder for each year and month. Double-click one to look at it. To change or delete it, open it in Photos.
 
 ## If something goes wrong
 
