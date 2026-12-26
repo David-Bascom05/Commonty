@@ -14,6 +14,7 @@ c-preview { display: block; min-width: 0; }
 
 // a name's ending, and how it is shown
 const KINDS = { stl: "stl", urdf: "urdf", obj: "obj", "3mf": "3mf", svg: "svg", csv: "csv", tsv: "tsv", fg: "fg", step: "step", stp: "step" };
+for (const e of ["iges", "igs", "x_t", "x_b", "xmt_txt", "xmt_bin"]) KINDS[e] = "step";
 for (const e of ["gbr", "ger", "gtl", "gbl", "gts", "gbs", "gto", "gbo", "gtp", "gbp", "gko", "gml", "gm1", "gm2", "g1", "g2", "g3", "g4", "gp1", "gp2"]) KINDS[e] = "gerber";
 for (const e of ["drl", "xln", "exc"]) KINDS[e] = "drill";
 KINDS.dxf = "dxf";
