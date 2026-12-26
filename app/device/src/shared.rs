@@ -63,7 +63,7 @@ impl Device {
         let account = self.account_key()?;
         let stores: Vec<_> = self.with_client(|c| {
             users.access_read(record, &account, &Way(c.device_key()))?;
-            Ok(c.cat.boxes.iter().map(|b| c.store(b.place)).collect())
+            Ok(c.cat.boxes.iter().map(|b| c.store(b.place).cloned()).collect())
         })?;
         Ok(users.everybody_knows(record, kind)
             && !stores.is_empty()

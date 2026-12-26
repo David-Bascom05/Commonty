@@ -964,7 +964,7 @@ impl Keeper {
         if lists(owner) {
             return true;
         }
-        counted(&h).filter(|ch| &ch.create.whose == owner && !ch.access.closed).any(|ch| {
+        counted(h).filter(|ch| &ch.create.whose == owner && !ch.access.closed).any(|ch| {
             !log::is_removed(&h.log.st.names, owner)
                 && h.log.st.signin.accounts.iter().any(|w| {
                     access::allows(&ch.access, &w.account, &access::Where::Everything, access::Rung::Manage) && lists(&w.account)
