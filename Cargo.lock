@@ -1490,6 +1490,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "commonty-ai-box"
+version = "0.1.0"
+dependencies = [
+ "commonty-ai-device",
+ "commonty-ai-runtime",
+ "rustix",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "ureq",
+]
+
+[[package]]
 name = "commonty-ai-device"
 version = "0.1.0"
 dependencies = [
@@ -1509,6 +1523,7 @@ version = "0.1.0"
 dependencies = [
  "commonty-ai-runtime",
  "sha2 0.10.9",
+ "tempfile",
  "ureq",
 ]
 
@@ -1630,6 +1645,8 @@ dependencies = [
  "commonty-app-core",
  "commonty-app-device",
  "commonty-storage",
+ "commonty-storage-net",
+ "commonty-transport",
  "futures-util",
  "hex",
  "serde_json",

@@ -17,7 +17,7 @@ fn main() {
     engine.load(&spec, path.as_ref(), None).expect("the model loads");
     println!("loaded in {:.1} s", began.elapsed().as_secs_f32());
     let ask = |text: &str, most| Job::Generate { messages: vec![Message::text(Role::User, text)], tools: vec![], limits: Limits { max_output: most, ..Limits::default() }, slot: None };
-    for text in ["How do I descale a kettle?", "Why is the sky blue? Three sentences."] {
+    for text in ["How do I descale a kettle?", "Why is the sky blue? Three sentences.", "What is 17 times 23? Then name three rivers in France."] {
         let (began, mut first, mut all) = (Instant::now(), None, String::new());
         engine
             .run(&ask(text, 120), &mut |e| {
@@ -31,6 +31,7 @@ fn main() {
             })
             .expect("an answer");
         let (first, whole) = (first.unwrap_or_default().as_secs_f32(), began.elapsed().as_secs_f32());
+        println!("{}", all.trim());
         println!("first word after {first:.2} s, {:.1} words a second", all.split_whitespace().count() as f32 / (whole - first));
     }
 }

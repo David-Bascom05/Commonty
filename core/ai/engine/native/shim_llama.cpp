@@ -140,6 +140,17 @@ int ce_llama_answer(ce_llama * l, const char ** roles, const char ** texts, int 
     if (need <= 0) return -1;
     std::string form(need, 0);
     if (llama_chat_apply_template(tmpl, msgs.data(), n, true, form.data(), need) < 0) return -1;
+    // gpt-oss writes on channels, its thinking on one and its answer on another. It is started on the answer's,
+    // as the no-think block does for the others, and an earlier answer reads as it was written: there, and ended
+    const bool channels = std::strstr(tmpl, "<|channel|>") != nullptr;
+    const std::string answer = "<|channel|>final<|message|>";
+    if (channels) {
+        auto instead = [&](const std::string & a, const std::string & b) {
+            for (size_t p = 0; (p = form.find(a, p)) != std::string::npos; p += b.size()) form.replace(p, a.size(), b);
+        };
+        instead("<|start|>assistant<|message|>", "<|start|>assistant" + answer);
+        instead("<|return|>", "<|end|>");
+    }
     std::string all, own;
     auto add = [&](const std::string & t, char kind) { all += t; own.append(t.size(), kind); };
     size_t at = 0;
@@ -156,6 +167,7 @@ int ce_llama_answer(ce_llama * l, const char ** roles, const char ** texts, int 
     if (std::strcmp(roles[n - 1], "assistant")) {
         add(form.substr(at), 1);
         if (thinks) add(no_think, 1);
+        if (channels) add(answer, 1);
     }
 
     llama_memory_t mem = llama_get_memory(l->ctx);

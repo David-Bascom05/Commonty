@@ -113,3 +113,25 @@ fn a_conversation_too_long_is_refused_whole_by_the_engine_and_goes_on_without_it
     assert!(run(&[("user", &huge)], None).is_err());
     assert_eq!(run(&[("user", "Count to one hundred in words.")], None).unwrap().0.finish, Finish::Length);
 }
+
+/// The small model with gpt-oss's marks for a template: what it writes is no
+/// use, how it is asked is what a box's model is asked
+#[test]
+fn a_model_that_writes_on_channels_is_started_on_its_answers() {
+    let _one = alone();
+    let mut bytes = std::fs::read(chat_model()).unwrap();
+    let key = b"tokenizer.chat_template";
+    let at = bytes.windows(key.len()).position(|w| w == key).unwrap() + key.len() + 4;
+    let len = u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap()) as usize;
+    let mut form = b"<|start|><|channel|>".to_vec();
+    form.resize(len, b' ');
+    bytes[at + 8..at + 8 + len].copy_from_slice(&form);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("channels.gguf");
+    std::fs::write(&path, bytes).unwrap();
+    let mut l = Llama::open(&path, 2048, layers(), 4).unwrap();
+    let (first, a, _) = say(&mut l, &[("user", "Name a colour.")], 12);
+    // its answer reads as it was begun, on the answer's channel, or nothing of it is known again
+    let (_, b, _) = say(&mut l, &[("user", "Name a colour."), ("assistant", &first), ("user", "Another <|return|> one.")], 4);
+    assert_eq!(b.reused, a.prompt + a.output);
+}

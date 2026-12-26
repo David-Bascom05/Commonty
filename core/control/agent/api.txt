@@ -21,6 +21,7 @@ crate::feed: #[cfg(unix)] pub fn tell_records(socket: &Path, recs: &[Vec<u8>])
 crate::feed: #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)] pub struct OwnerSpace
 crate::feed: #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)] pub struct OwnerSpace :: pub owner: String
 crate::feed: #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)] pub struct OwnerSpace :: pub space: String
+crate::feed: pub const AI_OWNER: &str
 crate::feed: pub const NODE: &str
 crate::feed: pub const SOCKET: &str
 crate::feed: pub fn ci_name(space: &str, job: &str, state: &str) -> Option<String>
@@ -30,6 +31,7 @@ crate::feed: pub fn notice_name(space: &str, what: &str, at: u64) -> Option<Stri
 crate::feed: pub fn owner_space(file: &Path, owner: Option<&str>) -> Option<String>
 crate::feed: pub fn owner_state(joined: bool, active: bool) -> &'static str
 crate::feed: pub fn placement_records(answer: &commonty_control_worker::network::Answer) -> Vec<Vec<u8>>
+crate::feed: pub fn say_owner(file: &Path, space: Option<&str>) -> Result<(), String>
 crate::feed: pub fn sealed_space(to_box: &str, digest: &str, fleet: &str, key: &ed25519_dalek::SigningKey) -> Result<String, String>
 crate::feed: pub fn tell_owner_change(socket: &Path, space_file: &Path, was: Option<&str>, state: &str, owner: Option<&str>, at: u64) -> Option<String>
 crate::observe: pub const COMPUTE_BEHIND: &str
