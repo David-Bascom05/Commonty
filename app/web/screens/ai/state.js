@@ -43,7 +43,7 @@ export const words = (r) => r.parts?.filter((p) => p.type === "text").map((p) =>
 window.addEventListener("commonty-ai", ({ detail: d }) => {
   if (d.local) {
     if (d.error) toast(d.error, "error");
-    if (d.chatgpt) ai.connected?.();
+    if (d.chatgpt) { ai.names.delete("chatgpt"); ai.connected?.(); } // another account, other models
     loadState().then(() => ai.draw?.()).catch(fail);
     return;
   }

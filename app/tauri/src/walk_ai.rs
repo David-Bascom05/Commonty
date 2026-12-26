@@ -18,6 +18,8 @@ struct World {
     drafts: std::collections::BTreeMap<String, (String, u64)>,
     got: u64,
     getting: bool,
+    /// ChatGPT: "", "waiting" for the browser, or "in"
+    chatgpt: &'static str,
     /// the answers being written: their chat and record
     writing: Vec<(String, Value)>,
 }
@@ -59,6 +61,7 @@ fn world() -> std::sync::MutexGuard<'static, Option<World>> {
             drafts: Default::default(),
             got: 0,
             getting: false,
+            chatgpt: "",
             writing: vec![],
         });
     }
@@ -148,6 +151,7 @@ pub fn ai(action: &Value) -> Result<Value, String> {
             "settings": w.settings, "keys": w.keys, "apps": w.apps,
             "providers": commonty_ai::provider::PROVIDERS.iter().map(|p| json!({ "id": p.id, "name": p.name, "custom": p.base.is_empty(), "keysAt": p.keys_at })).collect::<Vec<_>>(),
             "endpoint": { "offered": true, "port": w.port },
+            "chatgpt": { "signedIn": w.chatgpt == "in", "email": (w.chatgpt == "in").then_some("ann@example.org"), "waiting": w.chatgpt == "waiting", "said": null },
             "local": local(w),
         })),
         Some("set") => {
@@ -163,6 +167,27 @@ pub fn ai(action: &Value) -> Result<Value, String> {
             Ok(json!({ "settings": w.settings }))
         }
         Some("chats") => Ok(json!({ "chats": w.chats })),
+        // the browser is the walk's: it comes back by itself, a moment after the second press
+        Some("chatgptSignIn") => {
+            w.chatgpt = "waiting";
+            static PRESSED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+            if PRESSED.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                std::thread::spawn(|| {
+                    std::thread::sleep(std::time::Duration::from_millis(600));
+                    if let Some(w) = world().as_mut() {
+                        w.chatgpt = "in";
+                    }
+                    tell(json!({ "local": true, "chatgpt": true }));
+                });
+            }
+            Ok(json!({ "ok": true }))
+        }
+        Some("chatgptCancel") | Some("chatgptSignOut") => {
+            w.chatgpt = "";
+            Ok(json!({ "ok": true }))
+        }
+        Some("chatgptManage") => Ok(json!({ "ok": true })),
+        Some("models") if action["key"] == "chatgpt" => Ok(json!({ "models": ["gpt-x"], "named": { "gpt-x": "GPT X" } })),
         Some("models") => Ok(json!({ "models": ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"] })),
         Some("addKey") => {
             let p = commonty_ai::provider::provider(action["provider"].as_str().unwrap_or("")).ok_or("not a provider")?;

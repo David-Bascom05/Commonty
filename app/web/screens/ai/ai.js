@@ -175,7 +175,7 @@ function composer(chatId, meta) {
   };
   button();
   return {
-    el: el("div", { className: "ai-foot-bar" }, refused, wrap),
+    el: el("div", { className: "ai-foot-bar" }, refused, plan, wrap),
     button, send,
     edit(r) {
       box.value = words(r);

@@ -1,0 +1,361 @@
+//! "Continue with ChatGPT" from the press to the answer, at a stand-in of
+//! OpenAI's servers on this computer: nothing here reaches OpenAI.
+#![cfg(target_os = "linux")]
+#[path = "../../../core/ai/engine/tests/common/mod.rs"]
+mod common;
+
+use commonty_ai::chatgpt::{Reach, INSTEAD};
+use commonty_app_ai::handle;
+use commonty_app_core::lock::Why;
+use commonty_app_device::device::Device;
+use commonty_app_device::testing::{again, alone, second, typed_elsewhere, with_slow_box, PIN};
+use serde_json::{json, Value};
+use std::collections::BTreeMap;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::path::Path;
+use std::sync::{Mutex, MutexGuard, OnceLock};
+use std::time::{Duration, Instant};
+
+/// What the stand-in was asked, and how it answers
+#[derive(Default)]
+struct There {
+    asked: Vec<(String, BTreeMap<String, String>)>,
+    /// the nonce and the challenge the browser brought
+    came: BTreeMap<String, String>,
+    given: u32,
+    /// the only access and refresh tokens taken now
+    good: (String, String),
+    refresh_status: u16,
+    answer_status: u16,
+    revoke_status: u16,
+}
+
+fn there() -> MutexGuard<'static, There> {
+    static ONE: OnceLock<Mutex<There>> = OnceLock::new();
+    ONE.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn form(s: &str) -> BTreeMap<String, String> {
+    let plain = |s: &str| {
+        let b = s.as_bytes();
+        let (mut out, mut i) = (vec![], 0);
+        while i < b.len() {
+            if b[i] == b'%' { out.push(u8::from_str_radix(&s[i + 1..i + 3], 16).unwrap()); i += 3; } else { out.push(b[i]); i += 1; }
+        }
+        String::from_utf8(out).unwrap()
+    };
+    s.split('&').filter_map(|p| p.split_once('=')).map(|(k, v)| (plain(k), plain(v))).collect()
+}
+
+fn b64(b: &[u8]) -> String {
+    const A: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    b.chunks(3).map(|c| {
+        let n = c.iter().fold(0u32, |n, b| n << 8 | u32::from(*b)) << (8 * (3 - c.len()));
+        (0..=c.len()).map(|i| A[(n >> (18 - 6 * i) & 63) as usize] as char).collect::<String>()
+    }).collect()
+}
+
+fn answer(path: &str, auth: &str, body: &str, base: &str) -> (u16, String) {
+    let mut t = there();
+    let f = form(body);
+    t.asked.push((path.into(), f.clone()));
+    match path {
+        "/token" => {
+            let refresh = f["grant_type"] == "refresh_token";
+            if refresh && (t.refresh_status != 200 || f["refresh_token"] != t.good.1) {
+                return (if t.refresh_status == 200 { 400 } else { t.refresh_status }, r#"{"error":"invalid_grant"}"#.into());
+            }
+            if !refresh {
+                use sha2::Digest;
+                assert_eq!(b64(&sha2::Sha256::digest(f["code_verifier"].as_bytes())), t.came["code_challenge"]);
+            }
+            t.given += 1;
+            t.good = (format!("access-made-up-{}", t.given), format!("refresh-made-up-{}", t.given));
+            let id = format!("x.{}.y", b64(json!({ "nonce": t.came["nonce"], "aud": f["client_id"], "email": "ann@example.org" }).to_string().as_bytes()));
+            (200, json!({ "access_token": t.good.0, "refresh_token": t.good.1, "expires_in": 3600, "id_token": id, "scope": t.came["scope"] }).to_string())
+        }
+        "/config" => (200, json!({ "revocation_endpoint": format!("{base}/revoke") }).to_string()),
+        "/revoke" => (t.revoke_status, String::new()),
+        _ if auth != format!("Bearer {}", t.good.0) => (401, "{}".into()),
+        "/models" => (200, json!({ "models": [{ "slug": "gpt-x", "display_name": "GPT X", "visibility": "list" }, { "slug": "inner", "visibility": "hide" }] }).to_string()),
+        "/responses" if t.answer_status != 200 => (t.answer_status, json!({ "error": { "code": "subscription_sharing_usage_limit_exceeded" } }).to_string()),
+        "/responses" => (200, ["Hel", "lo"].iter().map(|w| format!("data: {}\n\n", json!({ "type": "response.output_text.delta", "delta": w }))).collect::<String>() + "data: {\"type\":\"response.completed\",\"response\":{\"id\":\"r1\"}}\n\n"),
+        _ => (404, String::new()),
+    }
+}
+
+fn openai() -> &'static str {
+    static AT: OnceLock<String> = OnceLock::new();
+    AT.get_or_init(|| {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", l.local_addr().unwrap());
+        let b = base.clone();
+        std::thread::spawn(move || for mut s in l.incoming().flatten() {
+            let b = b.clone();
+            std::thread::spawn(move || {
+                let mut r = BufReader::new(s.try_clone().unwrap());
+                let (mut first, mut auth, mut len) = (String::new(), String::new(), 0);
+                r.read_line(&mut first).unwrap();
+                loop {
+                    let mut l = String::new();
+                    if r.read_line(&mut l).unwrap_or(0) <= 2 { break; }
+                    let (k, v) = l.trim_end().split_once(": ").unwrap_or_default();
+                    match k.to_ascii_lowercase().as_str() { "authorization" => auth = v.into(), "content-length" => len = v.parse().unwrap(), _ => {} }
+                }
+                let mut body = vec![0; len];
+                r.read_exact(&mut body).unwrap();
+                let (status, out) = answer(first.split(' ').nth(1).unwrap(), &auth, &String::from_utf8(body).unwrap(), &b);
+                let _ = write!(s, "HTTP/1.1 {status} X\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{out}", out.len());
+            });
+        });
+        let at = |p: &str| format!("{base}{p}");
+        INSTEAD.set(Reach { authorize: at("/authorize"), token: at("/token"), configuration: at("/config"), issuer: at("/"), api: base.clone() }).unwrap();
+        commonty_app_ai::register();
+        base
+    })
+}
+
+fn ok(d: &Device, a: Value) -> Value {
+    handle(d, &a).unwrap_or_else(|e| panic!("{a}: {e}"))
+}
+
+fn state(d: &Device) -> Value {
+    ok(d, json!({ "do": "state" }))["chatgpt"].clone()
+}
+
+fn until(what: &str, mut f: impl FnMut() -> bool) {
+    let began = Instant::now();
+    while !f() {
+        assert!(began.elapsed() < Duration::from_secs(60), "not in time: {what}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn here() -> (MutexGuard<'static, ()>, tempfile::TempDir, Device) {
+    let one = common::alone();
+    openai();
+    *there() = There { refresh_status: 200, answer_status: 200, revoke_status: 200, ..Default::default() };
+    let tmp = tempfile::tempdir().unwrap();
+    let d = alone(tmp.path());
+    d.unlock(Some(PIN)).unwrap();
+    ok(&d, json!({ "do": "set", "on": true }));
+    (one, tmp, d)
+}
+
+/// The browser: where it is sent, and its visit to the callback
+fn pressed(d: &Device) -> BTreeMap<String, String> {
+    let url = ok(d, json!({ "do": "chatgptSignIn" }))["open"].as_str().unwrap().to_string();
+    let q = form(url.strip_prefix(&format!("{}/authorize?", openai())).unwrap());
+    there().came = q.clone();
+    q
+}
+
+fn port(q: &BTreeMap<String, String>) -> u16 {
+    q["redirect_uri"].strip_prefix("http://127.0.0.1:").unwrap().strip_suffix("/auth/callback").unwrap().parse().unwrap()
+}
+
+fn visit(port: u16, host: &str, query: &str) -> String {
+    let Ok(mut s) = TcpStream::connect(("127.0.0.1", port)) else { return "closed".into() };
+    write!(s, "GET /auth/callback?{query} HTTP/1.1\r\nHost: {host}:{port}\r\n\r\n").unwrap();
+    let mut out = String::new();
+    let _ = s.read_to_string(&mut out);
+    out
+}
+
+fn signed_in(d: &Device) {
+    let q = pressed(d);
+    let said = visit(port(&q), "127.0.0.1", &format!("state={}&code=c1&client_id=app_1", q["state"]));
+    assert!(said.starts_with("HTTP/1.1 200") && said.contains("Go back to Commonty."), "{said}");
+    until("signed in", || state(d)["signedIn"] == true);
+}
+
+/// Asked in a new chat, and the whole answer
+fn asked(d: &Device) -> Value {
+    let sent = ok(d, json!({ "do": "send", "text": "Say hello", "pin": { "provider": "chatgpt", "model": "gpt-x" } }));
+    let mut r = Value::Null;
+    until("the answer", || {
+        let o = ok(d, json!({ "do": "open", "chat": sent["chat"] }));
+        r = o["records"].as_array().unwrap().iter().find(|r| r["id"] == sent["answer"]).cloned().unwrap_or_default();
+        r.is_object() && r["unfinished"].is_null()
+    });
+    r
+}
+
+fn paths(p: &str) -> usize {
+    there().asked.iter().filter(|(at, _)| at == p).count()
+}
+
+/// Every file under `dir`, and none has `words` in it
+fn nowhere(dir: &Path, words: &str) {
+    for f in std::fs::read_dir(dir).unwrap().flatten() {
+        if f.file_type().unwrap().is_dir() {
+            nowhere(&f.path(), words);
+        } else if let Ok(b) = std::fs::read(f.path()) {
+            assert!(!b.windows(words.len()).any(|w| w == words.as_bytes()), "{words} is in {}", f.path().display());
+        }
+    }
+}
+
+#[test]
+fn nothing_is_asked_before_the_press_and_the_answer_comes_after_it() {
+    let (_one, tmp, d) = here();
+    assert_eq!(state(&d), json!({ "signedIn": false, "email": null, "waiting": false, "said": null }));
+    let refused = handle(&d, &json!({ "do": "send", "text": "x", "pin": { "provider": "chatgpt", "model": "gpt-x" } })).unwrap_err();
+    assert_eq!(refused, "Sign in with ChatGPT first");
+    assert!(there().asked.is_empty());
+    signed_in(&d);
+    assert_eq!(state(&d), json!({ "signedIn": true, "email": "ann@example.org", "waiting": false, "said": null }));
+    assert_eq!(ok(&d, json!({ "do": "models", "key": "chatgpt" })), json!({ "models": ["gpt-x"], "named": { "gpt-x": "GPT X" } }));
+    let r = asked(&d);
+    assert_eq!((&r["parts"][0]["text"], &r["error"]), (&json!("Hello"), &Value::Null));
+    assert_eq!((&r["provenance"]["name"], &r["provenance"]["route"]), (&json!("ChatGPT"), &json!("provider")));
+    // a program's key is not made for the plan
+    assert!(handle(&d, &json!({ "do": "addApp", "name": "Editor", "limit": { "provider": "chatgpt" } })).is_err());
+    // the page has no token, and no file has one that can be read, locked or not
+    let whole = ok(&d, json!({ "do": "state" })).to_string();
+    d.lock(Why::Asked);
+    for t in ["access-made-up", "refresh-made-up"] {
+        assert!(!whole.contains(t));
+        nowhere(tmp.path(), t);
+    }
+}
+
+#[test]
+fn the_callback_takes_this_sign_ins_one_answer_and_is_then_closed() {
+    let (_one, _tmp, d) = here();
+    let q = pressed(&d);
+    let (p, good) = (port(&q), format!("state={}&code=c1&client_id=app_1", q["state"]));
+    assert!(visit(p, "127.0.0.1", "state=x&code=c1&client_id=app_1").starts_with("HTTP/1.1 404"));
+    assert!(visit(p, "localhost", &good).starts_with("HTTP/1.1 404"));
+    assert_eq!(paths("/token"), 0);
+    // a connection that says nothing holds nobody up for long
+    let quiet = TcpStream::connect(("127.0.0.1", p)).unwrap();
+    assert!(visit(p, "127.0.0.1", &good).starts_with("HTTP/1.1 200"));
+    drop(quiet);
+    until("signed in", || state(&d)["signedIn"] == true);
+    assert_eq!(visit(p, "127.0.0.1", &good), "closed");
+    assert_eq!(paths("/token"), 1);
+    d.lock(Why::Asked);
+}
+
+#[test]
+fn given_up_or_locked_nothing_listens_and_nothing_is_kept() {
+    let (_one, _tmp, d) = here();
+    let p = port(&pressed(&d));
+    assert_eq!(state(&d)["waiting"], true);
+    ok(&d, json!({ "do": "chatgptCancel" }));
+    until("closed", || TcpStream::connect(("127.0.0.1", p)).is_err());
+    assert_eq!(state(&d)["waiting"], false);
+    let p = port(&pressed(&d));
+    d.lock(Why::Asked);
+    until("closed", || TcpStream::connect(("127.0.0.1", p)).is_err());
+    d.unlock(Some(PIN)).unwrap();
+    assert_eq!((&state(&d)["waiting"], &state(&d)["signedIn"]), (&json!(false), &json!(false)));
+    // not registered: said on the page, in plain words
+    let q = pressed(&d);
+    visit(port(&q), "127.0.0.1", &format!("state={}&error=invalid_client", q["state"]));
+    until("said", || state(&d)["said"] == "OpenAI did not accept Commonty as an app for ChatGPT (invalid_client)");
+    d.lock(Why::Asked);
+}
+
+#[test]
+fn a_token_is_replaced_once_and_stays_replaced_over_a_restart() {
+    let (_one, tmp, d) = here();
+    signed_in(&d);
+    // no longer taken: two that ask at once spend one refresh token
+    there().good.0 = "another".into();
+    std::thread::scope(|s| {
+        for _ in 0..4 {
+            s.spawn(|| ok(&d, json!({ "do": "models", "key": "chatgpt" })));
+        }
+    });
+    assert_eq!(paths("/token"), 2);
+    d.lock(Why::Asked);
+    drop(d);
+    let d = again(tmp.path());
+    d.unlock(Some(PIN)).unwrap();
+    assert_eq!(asked(&d)["parts"][0]["text"], "Hello");
+    let t = there();
+    let last = &t.asked.iter().rfind(|(p, _)| p == "/token").unwrap().1;
+    assert_eq!((last["refresh_token"].as_str(), last["client_id"].as_str()), ("refresh-made-up-2", "app_1"));
+    assert!(!last.contains_key("scope"));
+    drop(t);
+    d.lock(Why::Asked);
+}
+
+#[test]
+fn a_used_up_plan_and_a_refused_refresh_are_said_in_a_line() {
+    let (_one, _tmp, d) = here();
+    signed_in(&d);
+    there().answer_status = 429;
+    let r = asked(&d);
+    assert_eq!(r["error"], "Your ChatGPT plan is used up for now");
+    assert_eq!((paths("/responses"), &state(&d)["signedIn"]), (1, &json!(true)));
+    // not reached is not refused
+    there().good.0 = "another".into();
+    there().refresh_status = 503;
+    assert!(handle(&d, &json!({ "do": "models", "key": "chatgpt" })).is_err());
+    assert_eq!(state(&d)["signedIn"], true);
+    there().refresh_status = 401;
+    assert_eq!(handle(&d, &json!({ "do": "models", "key": "chatgpt" })).unwrap_err(), "Sign in with ChatGPT again");
+    assert_eq!(state(&d)["signedIn"], false);
+    d.lock(Why::Asked);
+}
+
+#[test]
+fn signed_out_its_token_ends_there_and_opens_nothing_here() {
+    let (_one, _tmp, d) = here();
+    let first = pressed(&d);
+    visit(port(&first), "127.0.0.1", &format!("state={}&code=c1&client_id=app_1", first["state"]));
+    until("signed in", || state(&d)["signedIn"] == true);
+    let salts = || d.with_client(|c| Ok(c.list().into_iter().filter(|l| l.path.starts_with("ai/salts/")).count())).unwrap() + d.saves("ai").waiting().iter().filter(|w| w.name.as_deref().is_some_and(|n| n.starts_with("ai/salts/"))).count();
+    assert_eq!(salts(), 1);
+    ok(&d, json!({ "do": "chatgptSignOut" }));
+    assert_eq!((&state(&d)["signedIn"], &state(&d)["email"]), (&json!(false), &Value::Null));
+    until("ended at OpenAI", || paths("/revoke") == 1);
+    assert!(there().asked.iter().any(|(p, f)| p == "/revoke" && f["token"] == "refresh-made-up-1"));
+    until("its salt gone", || salts() == 0);
+    // again: the same device, the app it was registered as, and no name
+    let q = pressed(&d);
+    assert_eq!((first["client_id"].as_str(), q["client_id"].as_str()), ("dynamic_agent_client", "app_1"));
+    assert_eq!(first["ext_agent_host_id"], q["ext_agent_host_id"]);
+    assert!(first.contains_key("agent_name_hint") && !q.contains_key("agent_name_hint"));
+    visit(port(&q), "127.0.0.1", &format!("state={}&code=c1&client_id=app_1", q["state"]));
+    until("signed in", || state(&d)["signedIn"] == true);
+    // not confirmed: signed out here all the same, and the person knows what is left to do
+    there().revoke_status = 500;
+    ok(&d, json!({ "do": "chatgptSignOut" }));
+    assert_eq!(state(&d)["signedIn"], false);
+    until("said", || state(&d)["said"].as_str().is_some_and(|s| s.contains("disconnect Commonty in ChatGPT's settings")));
+    d.lock(Why::Asked);
+}
+
+#[test]
+fn a_device_removed_from_the_account_has_its_sign_in_ended_by_another() {
+    let (_one, tmp, old) = here();
+    old.lock(Why::Asked);
+    let dir = tmp.path().join("phone");
+    std::fs::create_dir_all(&dir).unwrap();
+    let (d, slow) = with_slow_box(&dir);
+    if d.sitting().is_none() {
+        d.unlock(Some(PIN)).unwrap();
+    }
+    ok(&d, json!({ "do": "set", "on": true }));
+    let laptop = second(&d, &tmp.path().join("laptop"), &slow);
+    let id = laptop.devices().into_iter().find(|x| x.3).unwrap().0;
+    signed_in(&d);
+    // the laptop signed in as this one did, and its file came with a sync
+    let me = d.with_client(|c| Ok(c.devices().into_iter().find(|x| x.3).unwrap().0)).unwrap();
+    let kept = d.saves("ai").read(&format!("ai/chatgpt/{me:016x}")).unwrap().unwrap().bytes;
+    let its = format!("ai/chatgpt/{id:016x}");
+    typed_elsewhere(&d, &its, &kept);
+    let there_is = || d.with_client(|c| Ok(c.list().iter().any(|l| l.path == its))).unwrap();
+    commonty_app_ai::chatgpt::clear_removed(&d);
+    assert!(there_is() && paths("/revoke") == 0, "it is still the account's");
+    d.with_client_mut(|c| c.retire("laptop").map(drop).map_err(|e| e.to_string())).unwrap();
+    commonty_app_ai::chatgpt::clear_removed(&d);
+    assert!(!there_is());
+    assert_eq!(paths("/revoke"), 1);
+    d.lock(Why::Asked);
+}

@@ -844,6 +844,39 @@ JSON"):
   npm test runs; its network calls fail in the sandbox whatever it runs
 ```
 
+## ChatGPT
+
+- "Continue with ChatGPT" (AI, Settings, and the page where there is nothing
+  to answer yet): answers from OpenAI's models on the person's own ChatGPT
+  plan, Plus or Pro. It is OpenAI's way for open-source apps that run on the
+  person's computer (developers.openai.com/siwc), a preview of theirs.
+- Off until the person presses it, in the app itself. The sign-in is in
+  their own browser: an authorization code with PKCE and no secret, brought
+  back to `127.0.0.1`. The app listens only while it waits, ten minutes at
+  most, takes the one answer with this sign-in's `state`, and closes.
+- The first sign-in registers the app: OpenAI gives it a client id, kept
+  and used from then on, and another one in an answer is refused. This
+  device's id there is made up and says nothing of whose it is.
+- Tokens: the refresh token is sealed as a provider key is, under a salt of
+  its own, in `ai/chatgpt/<device>`; OpenAI replaces it at every use, so
+  each device signs in for itself. The access token is in memory only. No
+  page, error or log has either.
+- Signed out here at once, with no network: the salt goes from storage with
+  every version of it, and the token is ended at OpenAI behind it. When
+  OpenAI does not confirm, the page says what is left to do. A refresh that
+  OpenAI refuses signs out too. A device removed from the account has its
+  sign-in ended by the account's other devices.
+- Sent to OpenAI: the messages of the chats that use it, and the made-up
+  id. `store: false` is asked for. No pictures and no tools: OpenAI takes
+  none from apps this way.
+- A plan that is used up is said in one line and nothing is asked again by
+  itself. A chat of ChatGPT's never goes on with a key or another model
+  unless the person picks it. Programs on this computer do not get it.
+- Not certain until the first real sign-in (marked UNCERTAIN in
+  core/ai/core/src/chatgpt.rs and app/ai/src/chatgpt.rs): whether OpenAI
+  registers Commonty this way, whether another port than 1455 is taken,
+  the address of ChatGPT's usage settings, and the shape of its errors.
+
 ## API
 
 ### OpenAI-compatible endpoint

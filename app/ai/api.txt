@@ -12,6 +12,7 @@ crate: pub fn candidates(d: &Device, keys: &[Key], model: Option<&str>) -> Vec<C
 crate: pub fn handle(d: &Device, action: &Value) -> Result<Value, String>
 crate: pub fn register()
 crate: pub fn tell_through(tell: Tell)
+crate: pub mod chatgpt
 crate: pub mod endpoint
 crate: pub struct AppRunner<'a>
 crate: pub struct AppRunner<'a> :: pub device: &'a Device
@@ -21,6 +22,16 @@ crate: pub struct AppRunner<'a> :: pub remember: bool
 crate: pub struct Https
 crate: pub type Tell = Box<dyn Fn(&Value) + Send + Sync>
 crate: pub use local::
+crate::chatgpt: impl OfSitting for Now
+crate::chatgpt: pub fn cancel(d: &Device) -> Result<Value, String>
+crate::chatgpt: pub fn clear(d: &Device)
+crate::chatgpt: pub fn clear_removed(d: &Device)
+crate::chatgpt: pub fn models(d: &Device) -> Result<Value, String>
+crate::chatgpt: pub fn ready(d: &Device) -> Result<(), String>
+crate::chatgpt: pub fn run(d: &Device, model: &str, job: &Job, out: &mut dyn FnMut(Event) -> Flow) -> Result<(Done, Option<String>), String>
+crate::chatgpt: pub fn sign_in(d: &Device) -> Result<String, String>
+crate::chatgpt: pub fn sign_out(d: &Device) -> Result<Value, String>
+crate::chatgpt: pub fn state(d: &Device) -> Value
 crate::endpoint: impl Drop for Running
 crate::endpoint: pub const OFFERED: bool
 crate::endpoint: pub const PORT: u16
