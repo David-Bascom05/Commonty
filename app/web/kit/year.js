@@ -2,7 +2,7 @@ import { Kit, el, prop } from "./dom.js";
 import { adopt } from "./style.js";
 
 // A year as a calendar, a square a day: `days` [[days since 1970, how many]],
-// `one` and `many` what is counted ("commit", "commits"). Its squares are
+// `unit` and `units` what is counted ("commit", "commits"). Its squares are
 // deeper the more there were, and say the day and the number under the mouse;
 // the months in words are under it, for who cannot tell the squares apart
 adopt("year", `
@@ -22,12 +22,15 @@ c-year td, c-year th { padding: 4px 16px 4px 0; text-align: left; font-weight: 4
 
 const DAY = 86400000;
 const WEEKS = 53;
-// a day's number read in UTC, where it was counted
-const said = (day, how) => new Date(day * DAY).toLocaleDateString("en-US", { timeZone: "UTC", ...how });
+// a day's number read in UTC, where it was counted. One format for all of a
+// kind: making one for each of the year's days was most of the drawing
+const format = (how) => { const f = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", ...how }); return (day) => f.format(day * DAY); };
+const monthOf = format({ month: "short", year: "numeric" });
+const dayOf = format({ month: "short", day: "numeric", year: "numeric" });
 
 class Year extends Kit {
   build() {
-    const one = this.opt("one", "item"), many = this.opt("many", `${one}s`);
+    const one = this.opt("unit", "item"), many = this.opt("units", `${one}s`);
     const words = (n) => `${n.toLocaleString("en-US")} ${n === 1 ? one : many}`;
     const today = this.opt("today", Math.floor(Date.now() / DAY));
     // Sunday first; 1970 began on a Thursday
@@ -41,13 +44,13 @@ class Year extends Kit {
     let month = "";
     for (let day = first; day <= today; day++) {
       const n = by.get(day) ?? 0, week = Math.floor((day - first) / 7);
-      const name = said(day, { month: "short", year: "numeric" });
+      const name = monthOf(day);
       if (name !== month) {
         month = name;
         months.push({ name, week, n: 0 });
       }
       months.at(-1).n += n;
-      const cell = el("i", { className: n ? `l${1 + cuts.filter((c) => n > c).length}` : "", dataset: { tip: `${n ? words(n) : `No ${many}`}, ${said(day, { month: "short", day: "numeric", year: "numeric" })}` } });
+      const cell = el("i", { className: n ? `l${1 + cuts.filter((c) => n > c).length}` : "", dataset: { tip: `${n ? words(n) : `No ${many}`}, ${dayOf(day)}` } });
       cell.style.gridArea = `${2 + ((day - first) % 7)} / ${1 + week}`;
       cells.push(cell);
     }
@@ -68,5 +71,5 @@ class Year extends Kit {
     requestAnimationFrame(() => { scroll.scrollLeft = scroll.scrollWidth; });
   }
 }
-prop(Year, "days", "one", "many", "today");
+prop(Year, "days", "unit", "units", "today");
 customElements.define("c-year", Year);
