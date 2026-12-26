@@ -6,7 +6,7 @@
 "use strict";
 
 import { el } from "../../kit/dom.js";
-import { ask, x, bar, loading, save } from "./extras.js";
+import { ask, x, bar, chooser, loading, save } from "./extras.js";
 import { reportView } from "./charts.js";
 import { act } from "./parts.js";
 
@@ -30,12 +30,8 @@ export async function load(p) {
 export function draw(p, ans) {
   const m = x.meta(p.team);
   const project = projectOf(p);
-  const pick = (m?.projects ?? []).length ? el("label", { className: "pj-select" }, el("span", { text: "Project" }),
-    el("select", { ariaLabel: "Project", onchange: (e) => x.moveTo({ ...p, id: e.target.value }) },
-      ...m.projects.map((q) => el("option", { value: q.id, text: q.name, selected: q.id === project })))) : null;
-  const cyc = m?.cycles?.length ? el("label", { className: "pj-select" }, el("span", { text: "Cycle" }),
-    el("select", { ariaLabel: "Cycle", onchange: (e) => x.moveTo({ ...p, cycle: e.target.value }) },
-      el("option", { value: "", text: "Current" }), ...m.cycles.map((c) => el("option", { value: c.id, text: `Cycle ${c.number}`, selected: c.id === p.cycle })))) : null;
+  const pick = m?.projects.length ? chooser("Project", m, project, (to) => x.moveTo({ ...p, id: to })) : null;
+  const cyc = m?.cycles?.length ? chooser("Cycle", m, p.cycle || null, (to) => x.moveTo({ ...p, cycle: to ?? "" }), "Current cycle") : null;
   const box = el("div", { className: "pj-listwrap pj-reports" }, bar(`${m?.name ?? ""} · Reports`, cyc, pick));
   if (!ans) { box.append(loading()); return box; }
   const tile = (title, report, csv) => report.failure ? el("div", { className: "pj-tile" }, el("h3", { text: title }), el("c-notice", { failure: report.failure })) :

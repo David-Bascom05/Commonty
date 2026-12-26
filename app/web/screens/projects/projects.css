@@ -285,7 +285,7 @@ button.pj-sym:hover, button.pj-sym[aria-expanded="true"] { background: var(--pic
 .pj-inplace { outline: 0; border-radius: 4px; overflow-wrap: anywhere; cursor: text; } .pj-inplace:focus { box-shadow: 0 2px 0 var(--edge); }
 .pj-inplace:empty::before { content: attr(data-hint); color: var(--ink-5); }
 .pj-doc-syms { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: var(--s2); } .pj-doc-syms .pj-progress { margin-left: var(--s2); } .pj-doc-syms .pj-avatar { box-shadow: 0 0 0 2px var(--paper); }
-.pj-doc-syms .pj-sym, .pj-update-new .pj-sym { height: 30px; padding: 0 9px; gap: 7px; border: 1px solid var(--line); font-size: var(--t-sm); }
+.pj-doc-syms .pj-sym, .pj-update-new .pj-sym, .pj-chooser.pj-sym { height: 30px; padding: 0 9px; gap: 7px; border: 1px solid var(--line); font-size: var(--t-sm); }
 .pj-doc h2 { margin: 0 0 var(--s2); font: 700 var(--t-md) var(--sans); color: var(--ink); } .pj-doc h3:not(.pj-written h3) { margin: var(--s4) 0 var(--s1); font: 600 var(--t-sm) var(--sans); color: var(--ink-3); }
 .pj-doc .pj-desc { font-size: var(--t); } .pj-doc .pj-project-desc { min-height: 44px; padding: 0; } .pj-doc .pj-desc > .pj-written { padding-left: 0; }
 .pj-prio.h-onTrack { --m: var(--green); } .pj-prio.h-atRisk { --m: var(--amber); } .pj-prio.h-offTrack { --m: var(--danger); }
@@ -464,7 +464,6 @@ button.pj-sym:hover, button.pj-sym[aria-expanded="true"] { background: var(--pic
 /* the extras (docs/design/projects.md, Build plan 2): Gantt, time and
    money, workload, reports, import; quiet tiles in a grid, the kit's greys */
 .pj-gap { flex: 1; }
-.pj-hint { color: var(--ink-5); font-size: 12px; }
 .pj-quiet { margin: 0; font-size: 13px; color: var(--ink-4); }
 .pj-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); gap: var(--s3); padding: var(--s4) var(--s6) var(--s10); align-items: start; }
 .pj-tile { background: var(--paper); border: 1px solid var(--line-soft); border-radius: var(--r-md); padding: var(--s3) var(--s4); display: flex; flex-direction: column; gap: var(--s2); min-width: 0; }

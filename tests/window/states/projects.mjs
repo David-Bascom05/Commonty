@@ -430,11 +430,25 @@ async function related(p) {
     const set = window.__sent.findLast((a) => a.do === "set"); no("the parent is not set", set?.field === "parent" && set.ids.join() === "i2" && /^i[13]$/.test(set.value));
     return found; })()`);
 }
+// Gantt and Reports say which project and cycle they are of with a symbol
+// that opens its list
+async function choosers(p) {
+  return p.run(`(async () => {
+    const m = await import("./app.js"), found = [], wait = (ms) => new Promise((r) => setTimeout(r, ms)), $ = (q) => document.querySelector(q);
+    for (const [kind, name, to] of [["gantt", "Project", "longer than most"], ["reports", "Project", "longer than most"], ["reports", "Cycle", "Cycle 1"]]) {
+      m.go("projects", { place: { kind, team: "T" } }); await wait(300);
+      if ($(".pj-bar select")) found.push(kind + " has a list of the browser's own");
+      $(".pj-chooser[data-prop=" + name + "]")?.click(); await wait(200);
+      const o = [...document.querySelectorAll("[role=option]")].find((x) => x.textContent.includes(to)); o?.click(); await wait(300);
+      if (!o || !$(".pj-chooser[data-prop=" + name + "]")?.textContent.includes(to)) found.push(kind + ": another " + name + " is not chosen");
+    }
+    return found; })()`);
+}
 await look({
   app: APP,
   views,
   also: async (p, mode, width) => {
-    if (mode === "full") return [...await board(p, mode), ...await symbols(p, width), ...await picked(p, width), ...await document_(p), ...await reading(p), ...await finding(p), ...await displayed(p), ...await beside(p, width), ...await rowsOfProjects(p, width), ...await oneRow(p), ...await related(p)];
+    if (mode === "full") return [...await board(p, mode), ...await symbols(p, width), ...await picked(p, width), ...await document_(p), ...await reading(p), ...await finding(p), ...await displayed(p), ...await beside(p, width), ...await rowsOfProjects(p, width), ...await oneRow(p), ...await related(p), ...await choosers(p)];
     if (mode === "waiting") return board(p, mode);
     if (mode === "empty") return bare(p);
     const wait = "new Promise((r) => setTimeout(r, 200))", read = () => p.run("document.querySelector('.pj-main').innerText"), found = [];

@@ -13,6 +13,7 @@ import * as time from "./time.js";
 import * as reports from "./reports.js";
 import * as importer from "./import.js";
 import { act, field, note } from "./parts.js";
+import { SYMBOLS, itemsOf, symbol } from "./symbols.js";
 
 export const ask = (action) => invoke("projects", { action });
 export const { startTimer } = time;
@@ -52,6 +53,17 @@ export async function save(action) {
 }
 
 // the bar every extras page starts with
+// which project or cycle a page is of: a symbol that opens its list. `none`:
+// what the page shows where none is chosen
+export function chooser(name, m, value, onpick, none = null) {
+  const p = SYMBOLS[name], items = itemsOf(p, m).filter((i) => i.value !== null);
+  const b = symbol(name, m, value, { p: { ...p, hot: null, word: (t, v) => p.word(t, v) || none || "" }, cls: "pj-chooser", onclick: async () => {
+    const { picker } = await import("../../kit/picker.js");
+    if (b.isConnected) picker(b, { label: name, items: none ? [{ value: null, label: none, icon: "cycle", key: "0" }, ...items] : items, value, onpick });
+  } });
+  return b;
+}
+
 export function bar(title, ...rest) {
   return el("div", { className: "pj-bar" }, el("h1", { className: "pj-title", text: title }), ...rest);
 }
