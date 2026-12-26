@@ -423,6 +423,50 @@ pub fn with_a_sync_out<T>(laptop: &Device, region: impl FnOnce() -> T) -> (T, st
     })
 }
 
+/// How an app writes a file whole, and reads one by its listed name
+pub type Put<'a> = &'a dyn Fn(&Device, &str, &[u8]) -> Result<(), String>;
+pub type Get<'a> = &'a dyn Fn(&Device, &str) -> Result<Vec<u8>, String>;
+
+/// An app that writes `name` whole, as its last reader left it, with a version
+/// of another device beside it that it has not read: that one stays, listed and
+/// readable, with the storage free and while a sync has it, and beside what
+/// the app wrote after. `other` is another file of the app's
+pub fn a_copy_stays_beside_a_write(app: &'static str, name: &str, other: &str, put: Put, get: Get) {
+    for in_a_sync in [false, true] {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = alone(tmp.path());
+        d.unlock(Some(PIN)).unwrap();
+        d.with_client_mut(|c| {
+            let e = |e: commonty_storage::Error| e.to_string();
+            let first = c.put(name, b"first").map_err(e)?;
+            // within one second the later one has the name
+            c.put_on(name, b"theirs", Some(first)).map_err(e)?;
+            c.put_on(name, b"mine", Some(first)).map_err(e)?;
+            c.save().map_err(e)
+        })
+        .unwrap();
+        let copy = || {
+            let mut list = d.with_client(|c| Ok(c.list().into_iter().map(|l| (l.name, String::new())).collect::<Vec<_>>())).unwrap();
+            d.saves(app).overlay(&name[..=name.rfind('/').unwrap()], &mut list).unwrap();
+            list.into_iter().map(|l| l.0).find(|n| n.contains(" (conflict from "))
+        };
+        let reads = |when: &str| {
+            let copy = copy().unwrap_or_else(|| panic!("the other device's version is gone {when} (in a sync: {in_a_sync})"));
+            assert_eq!(get(&d, &copy).as_deref(), Ok(&b"theirs"[..]), "{when} (in a sync: {in_a_sync})");
+        };
+        reads("at first");
+        let sync = in_a_sync.then(|| hold_client(&d));
+        put(&d, other, b"another").unwrap();
+        reads("while another file waits");
+        put(&d, name, b"changed").unwrap();
+        reads("while this one waits");
+        drop(sync);
+        d.with_client_mut(|c| Ok(crate::saves::folder(&d.storage_dir()).give(c, true))).unwrap();
+        reads("after");
+        assert_eq!(d.with_client(|c| c.get(name).map_err(|e| e.to_string())).unwrap(), b"changed");
+    }
+}
+
 /// A sync that holds the storage until this is dropped
 pub struct Held(Option<std::sync::mpsc::Sender<()>>, Option<std::thread::JoinHandle<()>>);
 

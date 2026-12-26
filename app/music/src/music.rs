@@ -1237,6 +1237,16 @@ mod tests {
         }
     }
 
+    // another device's version of a file this one writes whole is never let
+    // go unread, a sync under way or not
+    #[cfg(unix)]
+    #[test]
+    fn a_copy_beside_a_file_stays_when_it_is_written() {
+        crate::register();
+        let (one, other) = (format!("music/t/{}", "1".repeat(32)), format!("music/t/{}", "2".repeat(32)));
+        commonty_app_device::testing::a_copy_stays_beside_a_write("music", &one, &other, &|d, n, b| Store(d).put(n, b), &|d, n| Store(d).get(n));
+    }
+
     // a playlist, a setting or a delete never waits for a sync that has the
     // storage: kept and read back at once, and in storage after
     #[cfg(unix)]

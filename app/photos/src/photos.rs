@@ -956,6 +956,16 @@ mod kept_when_busy {
     use super::*;
     use commonty_app_device::testing::{alone, hold_client, PIN};
 
+    // another device's version of a file this one writes whole is never let
+    // go unread, a sync under way or not
+    #[cfg(unix)]
+    #[test]
+    fn a_copy_beside_a_file_stays_when_it_is_written() {
+        crate::register();
+        let (one, other) = (format!("photos/e/{}", "1".repeat(64)), format!("photos/e/{}", "2".repeat(64)));
+        commonty_app_device::testing::a_copy_stays_beside_a_write("photos", &one, &other, &|d, n, b| Store(d).put(n, b), &|d, n| Store(d).get(n));
+    }
+
     #[test]
     fn a_write_and_a_delete_are_kept_while_a_sync_holds_the_storage() {
         crate::register();
