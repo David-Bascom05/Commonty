@@ -41,6 +41,13 @@ picture() {
     GitCreated) echo apps/git/empty ;;
     GitFolder) echo apps/git/code ;;
     GitPullOpened) echo apps/git/pull ;;
+    GitCommit) echo apps/git/commit ;;
+    GitBranches) echo apps/git/branches ;;
+    GitPartDrawn) echo apps/git/part ;;
+    GitPartOverlay) echo apps/git/part-changed ;;
+    GitBoardDrawn) echo apps/git/board ;;
+    GitSearchCode) echo apps/git/search ;;
+    GitIssueLabel) echo apps/git/issue ;;
     PhotosFirstPaint) echo apps/photos/timeline ;;
     PhotoOpen) echo apps/photos/photo ;;
     PhotoEdit) echo apps/photos/edit ;;
