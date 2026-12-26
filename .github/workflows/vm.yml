@@ -89,6 +89,8 @@ jobs:
           path: ${{ runner.temp }}/kept
           key: nix-kept-
           restore-keys: nix-kept-
+      # and the outside crates of the programs in the machines
+      - uses: ./.github/actions/nix-crates
       - id: make
         env:
           CHECK: ${{ matrix.test.check }}
