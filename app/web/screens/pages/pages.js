@@ -1213,6 +1213,7 @@ function hear(o) {
 }
 
 export const pages = {
+  settings: "pagesSettings",
   frame: "app",
   service: "Pages",
   placeholder: "Search pages",
