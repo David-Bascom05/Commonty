@@ -218,6 +218,13 @@ await look({
       await press("Drafts");
       await pause();
       if (await p.run(`document.querySelector(".list-head c-select").checkVisibility()`)) found.push("a filter that does nothing stands over the drafts");
+      // no key acts on the inbox behind the drafts
+      const keys = (...ks) => p.run(`(async () => { for (const key of ${JSON.stringify(ks)}) { document.body.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })); await new Promise((r) => setTimeout(r, 60)); } })()`);
+      const before = await p.run("window.__mail.length");
+      for (const k of ["e", "!", "u"]) await keys("a", k);
+      await pause();
+      const hidden = await p.run(`JSON.stringify(window.__mail.slice(${before}).filter((a) => a.ids || a.id))`);
+      if (hidden !== "[]" || await p.run(`Boolean(document.querySelector(".picking"))`)) return [...found, `keys in Drafts act on messages not shown: ${hidden}`];
       await press("Inbox");
       await expect(list, "the inbox after Drafts");
       // a phone has no folder pane and no command bar: all they offer is there
@@ -234,6 +241,9 @@ await look({
         await see(`!document.querySelector(".list-head h1").checkVisibility()`, "the inbox pressed does not come back from an address");
         await row("2");
         await see(shows("A subject that", "2"), "the message does not open");
+        // the list is under the open message: no key selects in it
+        await keys("a");
+        if (await p.run(`Boolean(document.querySelector(".picking"))`)) return [...found, "A selects in the list under an open message"];
         const acts = await opens(".phone-acts");
         for (const w of ["Mark unread", "Label", "Spam"]) if (!acts.includes(w)) found.push(`a phone does not offer ${w}`);
         await choose("Label");
