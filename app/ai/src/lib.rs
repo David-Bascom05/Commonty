@@ -452,6 +452,7 @@ impl AiDevice for Device {
     }
 
     fn ai_write(&self, path: &str, bytes: &[u8]) -> Result<(), String> {
+        commonty_app_core::apps::declared(APP, path)?;
         // a message with a picture is larger than a save may be
         if bytes.len() > commonty_app_device::saves::MOST_BYTES {
             return self.by(APP).with_client_lent(|c| {
