@@ -991,7 +991,7 @@ One recogniser, in `core/ai/engine`, for both the speech (Qwen3-ASR) and the cha
 - **Written while it is spoken** (`core/voice/run/src/live.rs`). While the person speaks, a thread gives the engine what has been said so far, at each
   pause and about once a second, and the bar shows the words. The engine goes on from where it was (`Asr::recognise`): only the new sound
   is encoded and read, with the last second heard again now that something follows it, and the last answer is held up to the model as a guess, which it reads at once
-  instead of writing it word by word. At the end only the last stretch is left. A pass that the end makes useless is given up (`Backend::hurry`), and when the
+  instead of writing it word by word. At the end only the last stretch is left. A pass that the end makes useless is given up between two steps of the computation (`Backend::hurry`), and when the
   recording is over the engine zeroes what it held of it (`Backend::clear`).
 - **Pieces** (`core/voice/src/pauses.rs`). What the model must read again grows with the length, so a sentence is set apart once it is whole: the person paused after it,
   and a later answer, with more words, still ends it there. Without such a sentence a piece ends at a pause of half a second after 12 s, and after 20 s at the

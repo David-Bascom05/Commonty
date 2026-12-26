@@ -162,10 +162,13 @@ impl<F: Fn() + Send + Sync> commonty_ai_runtime::backend::Backend for Hears<F> {
         Ok(())
     }
     fn unload(&self) {}
-    fn run(&self, _: &commonty_ai_runtime::backend::Job, out: &mut dyn FnMut(commonty_ai_runtime::backend::Event) -> commonty_ai_runtime::backend::Flow) -> Result<commonty_ai_runtime::backend::Done, commonty_ai_runtime::backend::Error> {
-        use commonty_ai_runtime::backend::{Done, Event, Finish};
+    fn run(&self, job: &commonty_ai_runtime::backend::Job, out: &mut dyn FnMut(commonty_ai_runtime::backend::Event) -> commonty_ai_runtime::backend::Flow) -> Result<commonty_ai_runtime::backend::Done, commonty_ai_runtime::backend::Error> {
+        use commonty_ai_runtime::backend::{Done, Event, Finish, Job};
         (self.0)();
-        out(Event::Segment { start: 0.0, end: 1.0, text: "Good morning.".into(), lang: Some("en".into()) });
+        // silence is no words
+        if matches!(job, Job::Transcribe { pcm, .. } if pcm.iter().any(|s| *s != 0.0)) {
+            out(Event::Segment { start: 0.0, end: 1.0, text: "Good morning.".into(), lang: Some("en".into()) });
+        }
         Ok(Done { usage: Default::default(), finish: Finish::Stop })
     }
     fn clear(&self, _: u32) -> Result<(), commonty_ai_runtime::backend::Error> {
@@ -230,7 +233,7 @@ fn what_was_said_is_typed_and_told_to_the_page_and_never_typed_after_a_lock_or_w
     assert!(given_to_type(&d, move || locks.lock(commonty_app_core::lock::Why::Asked)).is_err(), "locked meanwhile");
 }
 
-// a microphone that gives so many seconds of sound at once, and says whether it is open
+// a microphone that gives so many seconds at once, a second of speech and then quiet, and says whether it is open
 struct Gives(usize, Arc<std::sync::atomic::AtomicBool>);
 struct Closes(Arc<std::sync::atomic::AtomicBool>);
 impl commonty_voice_run::Capture for Closes {
@@ -245,7 +248,9 @@ impl Drop for Closes {
 }
 impl commonty_voice_run::Source for Gives {
     fn open(&self, _: Option<&str>, mut sink: commonty_voice_run::Sink) -> Result<Box<dyn commonty_voice_run::Capture>, String> {
-        sink(&vec![0.1; self.0 * 16_000]);
+        let mut pcm = vec![0.0; self.0 * 16_000];
+        pcm[..16_000].fill(0.1);
+        sink(&pcm);
         self.1.store(true, Ordering::SeqCst);
         Ok(Box::new(Closes(self.1.clone())))
     }

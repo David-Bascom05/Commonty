@@ -197,8 +197,9 @@ impl Heard {
         }
     }
 
-    /// How many seconds of `pcm` are what was taken in, and their hash.
+    /// How many seconds of `pcm` are what was taken in, and their hash. Never all of it: its end is heard again, as the end.
     fn same(&self, pcm: &[f32]) -> Heard {
+        let pcm = &pcm[..pcm.len().saturating_sub(1)];
         let mut same = Heard { context: self.context.clone(), seconds: Vec::new(), hash: DefaultHasher::new() };
         for (known, second) in self.seconds.iter().zip(pcm.as_chunks::<SAMPLE_RATE>().0) {
             let before = same.hash.clone();

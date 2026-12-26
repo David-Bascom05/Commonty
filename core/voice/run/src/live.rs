@@ -1,5 +1,5 @@
 //! A dictation is written down while it is spoken (docs/design/dictation.md, Written while it is spoken): a thread gives
-//! the engine what has been said so far, at each pause and at least every second and a half, piece by piece
+//! the engine what has been said so far, at each pause and about once a second, piece by piece
 //! (`commonty_voice::pauses`; a sentence that is whole is a piece). The engine goes on from where it was, so at the end only the last stretch is left, and a
 //! piece that was whole before the end is not asked for again.
 use crate::Engines;

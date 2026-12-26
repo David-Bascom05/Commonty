@@ -111,7 +111,7 @@ impl Pauses {
     /// Ends the piece that is being spoken at `at`, a pause in it: the caller knows that a sentence ended there. False if it has ended
     /// before that already.
     pub fn end_at(&mut self, at: usize) -> bool {
-        let Some(loud) = self.loud.filter(|_| at > self.start && at <= self.at && (at - self.start) % FRAME == 0) else { return false };
+        let Some(loud) = self.loud.filter(|_| at > self.start && at <= self.at && (at - self.start).is_multiple_of(FRAME)) else { return false };
         let levels = self.piece.split_off((at - self.start) / FRAME);
         self.end(at);
         self.loud = (loud > at).then_some(loud);

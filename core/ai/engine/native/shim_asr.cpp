@@ -27,7 +27,22 @@ struct ce_asr {
     llama_pos kept;                   // the same and the sound that stays
     llama_pos past;                   // the same and the recording's end so far
     std::vector<llama_token> written; // the last writing
+    bool anew;                        // the sound begins elsewhere than at the last writing
+    const int * hurry;                // while a call that can be given up runs: set by another thread when it is no longer wanted
+    int parts;                        // how many parts of the encoding were looked at
 };
+
+static bool told(const int * hurry) { return hurry && *(const volatile int *) hurry; }
+
+// Asked by the engine between two steps of its computation: whether to stop it
+static bool stops(void * a) { return told(((const ce_asr *) a)->hurry); }
+
+// The same for the encoder, which asks before each step whether it is to stop after it (now and then: each time costs a little),
+// and then whether to go on
+static bool goes_on(struct ggml_tensor *, bool ask, void * data) {
+    ce_asr * a = (ce_asr *) data;
+    return ask ? a->hurry && ++a->parts % 32 == 0 : !told(a->hurry);
+}
 
 int ce_asr_begin(ce_asr * a, const char * context);
 int ce_asr_hear(ce_asr * a, const float * pcm, int n, int skip, int keep, const int * hurry);
@@ -54,6 +69,7 @@ static int read_in(ce_asr * a, const llama_token * words, const float * sound, s
         for (int i = 0; i < k; i++) tell[i] = at + i + told >= n;
         llama_batch b{k, words ? const_cast<llama_token *>(words + at) : nullptr, sound ? const_cast<float *>(sound) + at * width : nullptr,
             pos.data(), of.data(), seq.data(), tell.data()};
+        // 2: `stops` said so
         const int rc = llama_decode(a->ctx, b);
         if (rc != 0) return rc;
     }
@@ -111,18 +127,27 @@ ce_asr * ce_asr_open(const char * model_path, const char * mmproj_path, int use_
     cp.n_ubatch = 2048;
     cp.n_threads = threads > 0 ? threads : 4;
     cp.n_threads_batch = cp.n_threads;
+    ce_asr * a = new (std::nothrow) ce_asr{};
+    if (!a) { llama_model_free(m); return nullptr; }
+    cp.abort_callback = stops;
+    cp.abort_callback_data = a;
     llama_context * c = llama_init_from_model(m, cp);
-    if (!c) { llama_model_free(m); say(why, room, "the speech model has no room to run"); return nullptr; }
+    if (!c) { delete a; llama_model_free(m); say(why, room, "the speech model has no room to run"); return nullptr; }
     mtmd_context_params xp = mtmd_context_params_default();
     xp.use_gpu = use_gpu != 0;
     xp.n_threads = cp.n_threads;
     xp.print_timings = false;
     xp.warmup = true; // the first encode is done now, where the graphs and the shaders are made, not at the first dictation
+    xp.cb_eval = goes_on;
+    xp.cb_eval_user_data = a;
     mtmd_context * mm = mtmd_init_from_file(mmproj_path, m, xp);
-    if (!mm) { llama_free(c); llama_model_free(m); say(why, room, "the speech model's audio part could not be loaded"); return nullptr; }
-    if (!mtmd_support_audio(mm)) { mtmd_free(mm); llama_free(c); llama_model_free(m); say(why, room, "this model does not take sound"); return nullptr; }
-    ce_asr * a = new (std::nothrow) ce_asr{m, c, mm, llama_model_get_vocab(m), (int) cp.n_batch, 0, 0, 0, {}};
-    if (!a) { mtmd_free(mm); llama_free(c); llama_model_free(m); return nullptr; }
+    if (!mm) { delete a; llama_free(c); llama_model_free(m); say(why, room, "the speech model's audio part could not be loaded"); return nullptr; }
+    if (!mtmd_support_audio(mm)) { delete a; mtmd_free(mm); llama_free(c); llama_model_free(m); say(why, room, "this model does not take sound"); return nullptr; }
+    a->model = m;
+    a->ctx = c;
+    a->mm = mm;
+    a->vocab = llama_model_get_vocab(m);
+    a->n_batch = (int) cp.n_batch;
     if (use_gpu) {
         // the graphics card makes its programs the first time it is asked (seconds, once; the driver keeps them after): ask now, with a second of
         // quiet, so that the first dictation is not the one that waits. Its answer is nothing.
@@ -161,7 +186,7 @@ int ce_asr_begin(ce_asr * a, const char * context) {
     if (!a) return -1;
     // what is behind the last position is not read; zeroing it takes a tenth of a second, and is for the recording's end
     llama_memory_clear(llama_get_memory(a->ctx), false);
-    a->written.clear();
+    a->anew = true;
     const auto words = tokens_of(a, std::string("<|im_start|>system\n") + (context ? context : "") + "<|im_end|>\n<|im_start|>user\n<|audio_start|>");
     if (words.empty() || read_in(a, words.data(), nullptr, words.size(), 0, 0) != 0) { ce_asr_forget(a); return -1; }
     a->past = a->kept = a->begun = (llama_pos) words.size();
@@ -174,9 +199,6 @@ void ce_asr_back(ce_asr * a, int seconds) {
     a->past = a->kept = std::min(a->kept, a->begun + seconds * POSITIONS);
     llama_memory_seq_rm(llama_get_memory(a->ctx), 0, a->kept, -1);
 }
-
-// Set by another thread: what is done now is no longer wanted
-static bool told(const int * hurry) { return hurry && *(const volatile int *) hurry; }
 
 // Adds `n` 16 kHz samples (at most eight seconds, what the encoder looks at together) to what was heard. The first `skip` of them
 // were heard before and only tell the encoder what came before; the next ones up to `keep` stay (both whole seconds), and what
@@ -194,6 +216,7 @@ int ce_asr_hear(ce_asr * a, const float * pcm, int n, int skip, int keep, const 
     const mtmd_bitmap * bitmaps[1] = {bmp};
     int rc = mtmd_tokenize(a->mm, chunks, &text, bitmaps, 1);
     mtmd_bitmap_free(bmp);
+    a->hurry = hurry;
     const size_t width = llama_model_n_embd_inp(a->model), first = (size_t) (skip / second) * POSITIONS;
     int sounds = 0;
     for (size_t c = 0; rc == 0 && c < mtmd_input_chunks_size(chunks); c++) {
@@ -204,8 +227,14 @@ int ce_asr_hear(ce_asr * a, const float * pcm, int n, int skip, int keep, const 
         if (sounds++ > 0 || end <= first || mtmd_encode_chunk(a->mm, chunk) != 0) { rc = -1; break; }
         if (told(hurry)) { rc = -2; break; }
         rc = read_in(a, nullptr, mtmd_get_output_embd(a->mm) + first * width, end - first, 0, a->past);
+        if (rc != 0) {
+            if (told(hurry)) rc = -2;
+            llama_memory_seq_rm(llama_get_memory(a->ctx), 0, a->past, -1);
+            break;
+        }
         a->past += (llama_pos) (end - first);
     }
+    a->hurry = nullptr;
     mtmd_input_chunks_free(chunks);
     if (rc == -2) return rc;
     if (rc != 0 || sounds != 1) return -1;
@@ -232,14 +261,17 @@ int ce_asr_write(ce_asr * a, const char * language, int max_new, const int * hur
     llama_memory_t mem = llama_get_memory(a->ctx);
     llama_pos past = a->past;
     size_t held = 0;   // how much of the guess is behind us
-    size_t ahead = guess.size(); // how much of it is held up now
+    // how much of it is held up now; of one that began elsewhere, only the language
+    size_t ahead = a->anew ? 3 : guess.size();
+    a->anew = false;
+    a->hurry = hurry;
     int state = 0;
     while (true) {
         if (told(hurry)) { state = -2; break; }
         ahead = std::min(ahead, guess.size() - held);
         batch.insert(batch.end(), guess.begin() + held, guess.begin() + held + ahead);
         if ((size_t) past + batch.size() >= llama_n_ctx(a->ctx) || batch.size() > (size_t) a->n_batch) { state = -1; break; }
-        if (read_in(a, batch.data(), nullptr, batch.size(), ahead + 1, past) != 0) { state = -1; break; }
+        if (read_in(a, batch.data(), nullptr, batch.size(), ahead + 1, past) != 0) { state = told(hurry) ? -2 : -1; break; }
         const size_t before = batch.size() - ahead;
         size_t right = 0;
         llama_token next = likeliest(a, (int) before - 1);
@@ -255,12 +287,15 @@ int ce_asr_write(ce_asr * a, const char * language, int max_new, const int * hur
         if (llama_vocab_is_eog(a->vocab, next) || (int) answer.size() >= max_new) break;
         answer.push_back(next);
         batch.assign(1, next);
-        // a word that differs from the guess: if the guess says it a little later, it is right again from there
+        // a word that differs from the guess: if the guess says it a little later, or it and the word before it anywhere later, it is
+        // right again from there
         ahead = 0;
-        for (size_t j = held; j < guess.size() && j < held + 4; j++) {
-            if (guess[j] == next) { held = j + 1; ahead = 16; break; }
+        const llama_token before_it = answer.size() > 1 ? answer[answer.size() - 2] : LLAMA_TOKEN_NULL;
+        for (size_t j = held; j < guess.size(); j++) {
+            if (guess[j] == next && (j < held + 4 || guess[j - 1] == before_it)) { held = j + 1; ahead = 16; break; }
         }
     }
+    a->hurry = nullptr;
     llama_memory_seq_rm(mem, 0, a->past, -1);
     if (state != 0) {
         // given up: what was written and what was still held up to it are the next one's guess
