@@ -37,6 +37,9 @@ import * as aiScreens from "./screens/ai/ai.js";
 import * as pagesScreens from "./screens/pages/pages.js";
 import * as filesStore from "./screens/files/store.js";
 import * as passwordsScreens from "./screens/passwords/passwords.js";
+import * as moviesSettingsScreens from "./screens/movies/settings.js";
+import * as musicSettingsScreens from "./screens/music/settings.js";
+import * as pagesSettingsScreens from "./screens/pages/settings.js";
 import { spaceList, currentSpace, loadSpaces, onSpaces, pickSpace } from "./space.js";
 import { screenOn, onApps, settingsChanged, catalog, appOn } from "./apps.js";
 import { install as installMontyW9 } from "./screens/monty-w9.js";
@@ -126,6 +129,10 @@ const screens = {
   ...pagesScreens.screens,
   ...passwordsScreens.screens,
   docs: docsScreens.docs,
+  // an app's own settings page (screens/appsettings.js): no tab of Commonty's Settings
+  ...moviesSettingsScreens.screens,
+  ...musicSettingsScreens.screens,
+  ...pagesSettingsScreens.screens,
 };
 
 let current = null;
@@ -159,7 +166,8 @@ export function go(name, params = {}) {
     const space = spaceBar(screen);
     header.update({ service: screen.service ?? "Commonty", search: screen.search !== false && !status?.guest,
       placeholder: screen.placeholder ?? "", monty: screen.monty ?? "",
-      name: status?.username ?? "", sub: Boolean(sub), query: params.query ?? "", spaces: space });
+      name: status?.username ?? "", sub: Boolean(sub), query: params.query ?? "", spaces: space,
+      appSettings: screen.settings ? `${screen.service} settings` : "" });
   } else if (header.monty) header.monty = "";
   renderBanner();
   renderOffline();
@@ -212,7 +220,7 @@ function settle() {
   // every app's page starts empty where no one is let in: Photos' picture
   // addresses show nothing now
   const forget = () => {
-    [photosScreens, moviesScreens, musicScreens, projectsScreens, passwordsScreens, aiScreens, games].forEach((p) => p.forgetSession());
+    [photosScreens, moviesScreens, musicScreens, projectsScreens, passwordsScreens, aiScreens, games, computerScreens].forEach((p) => p.forgetSession());
     // Pages hands over what it holds, and empties its own
     window.dispatchEvent(new CustomEvent("commonty-locked"));
     // what went wrong may name what is locked now. Once: what the lock and the
@@ -555,22 +563,25 @@ header.addEventListener("errors", () => popup({ title: "Recent errors", body: fa
 header.addEventListener("docs", () => {
   if (current?.name !== "docs") go("docs", { from: current && { name: current.name, params: current.params } });
 });
+// the one way into an app's own settings, the same in every app: the person menu
+header.addEventListener("appsettings", () => { if (current?.screen.settings) go(current.screen.settings); });
 header.addEventListener("space", async (e) => {
   await pickSpace(e.detail);
   go("home");
 });
 header.addEventListener("lock", lock);
 
-// what the person does keeps the app unlocked, at most once a minute
+// what the person does keeps the app unlocked: said at most every ten seconds,
+// whatever a page does with the event, and never for a script's own click
 let lastActivity = 0;
-for (const kind of ["pointerdown", "keydown", "wheel", "touchstart"]) {
-  window.addEventListener(kind, () => {
-    const now = Date.now();
-    if (status?.unlocked && now - lastActivity > 60000) {
-      lastActivity = now;
-      invoke("activity");
-    }
-  }, { passive: true });
+function used(e) {
+  const now = Date.now();
+  if (!e.isTrusted || !status?.unlocked || now - lastActivity < 10000) return;
+  lastActivity = now;
+  invoke("activity");
+}
+for (const kind of ["pointerdown", "keydown", "wheel", "touchstart", "click", "input", "drop"]) {
+  window.addEventListener(kind, used, { capture: true, passive: true });
 }
 
 // F11: the whole window fills the screen; the engine takes the window with it

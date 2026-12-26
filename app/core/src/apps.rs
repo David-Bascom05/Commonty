@@ -177,7 +177,7 @@ mod tests {
         for own in [
             format!("music/t/{id}"), format!("music/o/{id}"), format!("music/gone/{id}"), format!("music/art/{}", &id[..24]),
             format!("music/t/{id} (conflict from desk)"), format!("music/p/pl/{id}"), "music/p/h/desk/2026-12".into(), "music/p/marks/me".into(),
-            "music/p/settings".into(), "music/p/folders".into(), "music/p/saved".into(), "music/settings".into(), "projects/you".into(), "projects/you (conflict from desk)".into(),
+            "music/p/settings".into(), "music/p/folders".into(), "music/p/saved".into(), "music/p/free".into(), "music/settings".into(), "projects/you".into(), "projects/you (conflict from desk)".into(),
             format!("ai/chats/{id}/{id}"), format!("ai/chats/{id}/meta"), format!("ai/gone/{id}"), format!("ai/drafts/{id}"), format!("ai/salts/{id}"), "ai/keys".into(), "ai/keys (conflict from desk)".into(), "ai/settings".into(), "ai/apps".into(), "ai/writing/0123456789abcdef".into(),
             format!("projects/teams/{id}/0123456789abcdef/0"), format!("projects/money/{id}/0123456789abcdef/12"),
         ] {
