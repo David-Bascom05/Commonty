@@ -312,6 +312,9 @@ pub enum Git {
         #[serde(default)]
         query: BTreeMap<String, String>,
     },
+    /// a file of anyone's public repository, by its SHA-256, saved where the
+    /// person says (the app's own `git` command does it, not the library)
+    PublicSave { owner: String, repo: String, oid: String, name: String },
 }
 
 /// Most a description may be, in bytes
@@ -527,6 +530,7 @@ impl Git {
                 _ => Ok(()),
             }),
             Git::Public { path, query } => if public_ok(path, query) { Ok(()) } else { Err("not one of the site's reads".into()) },
+            Git::PublicSave { owner, repo: r, oid, name } => if owner_ok(owner) && repo_ok(r) && oid.len() == 64 && id_ok(oid) && !name.is_empty() && name.len() <= 255 { Ok(()) } else { Err("not a public repository's file".into()) },
             Git::Issues { owner, repo: r, kind, state } => owner_opt(owner).and(repo(r)).and(match (kind.as_deref(), state.as_deref()) {
                 (None | Some("issue" | "pull"), None | Some("open" | "closed")) => Ok(()),
                 _ => Err("issues or pull requests, open or closed".into()),
@@ -654,6 +658,9 @@ mod tests {
         assert_eq!(n, Git::NewBranch { repo: "a".into(), name: "b".into(), from: "main".into() });
         let p: Git = serde_json::from_str(r#"{"do":"public","path":"search/repos","query":{"q":"x"}}"#).unwrap();
         assert!(matches!(p, Git::Public { .. }));
+        let file = |owner: &str, oid: &str| Git::PublicSave { owner: owner.into(), repo: "a".into(), oid: oid.into(), name: "a.pdf".into() }.check().is_ok();
+        assert!(file("ann", &"0f".repeat(32)));
+        assert!(!file("ann", "0f0f") && !file("../ann", &"0f".repeat(32)) && !file("ann", &"zz".repeat(32)));
         assert!(serde_json::from_str::<Git>(r#"{"do":"shell","cmd":"rm"}"#).is_err());
         let r: Git = serde_json::from_str(r#"{"do":"releaseSave","repo":"a","tag":"v1","name":"a.tar.gz"}"#).unwrap();
         assert!(r.check().is_ok());

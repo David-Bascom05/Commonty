@@ -463,8 +463,8 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
         }
         // a file saved, in the system's own dialog (walk_save.rs)
         "git" if args["action"]["do"] == "publicSave" => {
-            let (_, _, _, name) = commonty_app_git::git::public_file(&args["action"])?;
-            crate::walk_save::save(name, b"%PDF- soups", "GitSaveDialog")
+            let (_, _, _, name) = commonty_app_git::git::public_file(&args["action"])?.ok_or("no file")?;
+            crate::walk_save::save(&name, b"%PDF- soups", "GitSaveDialog")
         }
         "passwords" if args["action"]["do"] == "walk_save" => crate::walk_save::next(&args["action"]),
         "passwords" if args["action"]["do"] == "walk_saved" => crate::walk_save::saved(),

@@ -425,6 +425,7 @@ crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: Pack
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: Packages { repo: String }
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: Paths { repo: String, at: Option<String>}
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: Public { path: String, query: BTreeMap<String, String>}
+crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: PublicSave { owner: String, repo: String, oid: String, name: String }
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: PullDiff { repo: String, number: u64 }
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: Queue { repo: String, number: u64, on: bool }
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: QueuePass { repo: String }

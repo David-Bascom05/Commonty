@@ -50,7 +50,7 @@ crate::git: pub fn action(v: Value) -> Result<Action, String>
 crate::git: pub fn before_client(local: &Local, a: &Action) -> Option<Result<Value, String>>
 crate::git: pub fn changes(a: &Action) -> bool
 crate::git: pub fn held(device: &Device) -> u64
-crate::git: pub fn public_file(action: &Value) -> Result<(&str, &str, &str, &str), String>
+crate::git: pub fn public_file(v: &Value) -> Result<Option<(String, String, String, String)>, String>
 crate::git: pub fn trim(device: &Device)
 crate::git: pub fn wants_sync(a: &Action) -> bool
 crate::git: pub fn whole_for(d: &Device, local: &Local) -> Result<bool, String>

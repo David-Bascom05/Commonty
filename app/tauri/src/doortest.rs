@@ -422,7 +422,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
             r#"{"do":"libraryChange","name":"a","change":{}}"#,
             r#"{"do":"libraryDefinition","id":"bo/a","version":1}"#,
             r#"{"do":"public","path":"search/repos"}"#,
-            r#"{"do":"publicSave","owner":"bo","repo":"x","oid":"ab","name":"a"}"#,
+            r#"{"do":"publicSave","owner":"bo","repo":"x","oid":"ab","name":"a.pdf"}"#,
         ]
         .map(String::from),
     );
