@@ -115,6 +115,11 @@ static.
   server's but what says it is `public` and sets no cookie, and that for 20
   seconds.
 
+All five were asked through the box's own code too. An Astro site refuses its
+own forms unless its config names its address (`security.allowedDomains`),
+since only then does it believe the forwarded headers; setting one up has to
+say so. The others need nothing.
+
 **Open, for David:** how the box reaches a server in its VM. Cloud Hypervisor
 has no virtio-serial, and vsock as the VM's own Unix socket changes "a VM has no
 vsock device" (compute.md, VM engines). Nothing here depends on which.

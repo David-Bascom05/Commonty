@@ -74,6 +74,9 @@ pub fn answered(p: &Passed, headers: &[(String, String)]) -> Vec<(String, String
     let shared = cache.split(',').any(|c| is(c.split('=').next().unwrap_or("").trim(), &["public", "s-maxage"]));
     let edge = if shared && !cookie { at_the_edge(&cache).map(|a| format!("public, max-age={}", a.min(EDGE))) } else { Some("no-store".into()) };
     out.extend(edge.map(|e| ("cloudflare-cdn-cache-control".into(), e)));
+    // as on the site's files: no other site shares a page's process or domain
+    out.retain(|(n, _)| n != "origin-agent-cluster");
+    out.push(("origin-agent-cluster".into(), "?1".into()));
     if p.preview {
         out.retain(|(n, _)| n != "x-robots-tag");
         out.push(("x-robots-tag".into(), "noindex".into()));

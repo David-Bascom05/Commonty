@@ -156,12 +156,12 @@ async fn a_file_is_the_boxs_and_the_rest_the_servers_who_is_told_who_asks_by_the
 #[tokio::test(flavor = "multi_thread")]
 async fn a_server_cannot_reach_the_sites_beside_it_or_stay_at_the_edge() {
     let w = world().await;
-    let says = "HTTP/1.1 200 OK\r\ncontent-length: 2\r\nset-cookie: s=1; Path=/; DOMAIN = .sites.example; HttpOnly\r\nset-cookie: t=2; domain=sites.example\r\nclear-site-data: \"cookies\"\r\ncache-control: public, max-age=9999\r\ncloudflare-cdn-cache-control: max-age=9999\r\nalt-svc: h3=\"evil.example:443\"\r\n\r\nok";
+    let says = "HTTP/1.1 200 OK\r\ncontent-length: 2\r\nset-cookie: s=1; Path=/; DOMAIN = .sites.example; HttpOnly\r\nset-cookie: t=2; domain=sites.example\r\nclear-site-data: \"cookies\"\r\ncache-control: public, max-age=9999\r\ncloudflare-cdn-cache-control: max-age=9999\r\nalt-svc: h3=\"evil.example:443\"\r\norigin-agent-cluster: ?0\r\n\r\nok";
     w.runs(0, server(says, "\r\n\r\n").await.0);
     let got = w.ask("shop--ann", "GET /login").await.to_lowercase();
     assert!(got.contains("set-cookie: s=1; path=/; httponly\r\n") && got.contains("set-cookie: t=2\r\n"), "{got}");
-    assert!(got.contains("cloudflare-cdn-cache-control: no-store\r\n"), "{got}");
-    for not in ["sites.example", "clear-site-data", "alt-svc", "cloudflare-cdn-cache-control: max-age"] {
+    assert!(got.contains("cloudflare-cdn-cache-control: no-store\r\n") && got.contains("origin-agent-cluster: ?1\r\n"), "{got}");
+    for not in ["origin-agent-cluster: ?0", "sites.example", "clear-site-data", "alt-svc", "cloudflare-cdn-cache-control: max-age"] {
         assert!(!got.contains(not), "{not} in {got}");
     }
     // without a cookie, and said to be for everyone: as short as a file
