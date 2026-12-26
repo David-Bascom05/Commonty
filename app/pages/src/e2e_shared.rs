@@ -273,6 +273,12 @@ fn the_files_of_a_shared_page_are_there_for_its_people() { two(|Two { ann, ravi,
     let other = id(ann.pages(&json!({ "do": "add_page" })).unwrap());
     let (plan, photo) = (put(ann, &page, "plan.pdf", &paper).unwrap(), put(ann, &inside, "a.png", &pic).unwrap());
     let own = put(ann, &other, "salary.pdf", b"hers").unwrap();
+    // a photo of her Photos and a file of her Files, which the app copies in before it shares
+    let from = |d: &Device, page: &str, id: &str, kind: &str, key: &str, v: &str| d.pages(&json!({ "do": "edit", "page": page, "edits": [{ "do": "add_block", "after": null, "new": id, "type": kind }, { "do": "set_prop", "block": id, "key": key, "value": v }] })).unwrap();
+    from(ann, &inside, "ph", "photo", "photo", "ab12");
+    from(ann, &page, "tx", "file", "name", "Money/taxes.pdf");
+    let loose = |d: &Device| d.page_loose(&page).unwrap().iter().map(|l| (id(json!({ "id": l["page"] })), l["photo"].as_str().or(l["file"].as_str()).unwrap().to_string())).collect::<Vec<_>>();
+    assert_eq!(loose(ann), [(page.clone(), "Money/taxes.pdf".to_string()), (inside.clone(), "ab12".to_string())]);
     // in her storage, and no more in the folder
     crate::attach::give_now(ann);
     ann.pages(&json!({ "do": "share", "page": page, "name": "ravi", "rung": "write", "pin": PIN })).unwrap();
@@ -284,6 +290,11 @@ fn the_files_of_a_shared_page_are_there_for_its_people() { two(|Two { ann, ravi,
     assert_eq!(state(ravi, &inside, &photo), "here", "a picture stays on the device");
     assert_eq!(ravi.page_file(&photo).unwrap(), pic);
     assert!(ravi.page_file(&own).is_err());
+
+    // what is written there from now on brings nothing out of her Files
+    from(ravi, &page, "his", "file", "name", "Money/salary.pdf");
+    both();
+    assert!(loose(ann).is_empty() && loose(ravi).is_empty());
 
     // he puts one in: hers at once after a sync, his own from the first
     let his = put(ravi, &page, "b.png", b"his").unwrap();

@@ -476,7 +476,10 @@ keeps Owner.
   the file. It is on this device's disk first, then the words go, then each file
   in a turn of its own. When a page is shared its files go with it; one of the
   person's own that they put into a shared page later goes too. A name somebody
-  else wrote brings nothing out of a person's own files. A picture once shown
+  else wrote brings nothing out of a person's own files. A photo of Photos and a
+  file of Files in it are the person's alone, so the page gets a copy when it is
+  shared or when one is put in later (`page_own.rs`), the photo as large as the
+  screen shows it. A picture once shown
   stays on the device, sealed; other files are read from the boxes each time.
 - As built, one page and its people (`share` there, `pages_whole.rs`): the page
   goes with all in it, its comments and its history into a shared content of its

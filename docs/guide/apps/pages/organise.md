@@ -46,5 +46,3 @@ Pictures and files in the page go with it: whoever has the page can open and sav
 2. Press the plus beside it.
 
 Everyone there who can change files can read and change the page. Two people can write in it at the same time. People who can only read files there can read the page and not change it.
-
-Pictures and files cannot be added to these pages yet.

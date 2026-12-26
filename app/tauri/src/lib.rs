@@ -7,6 +7,7 @@ mod agenttest;
 mod background;
 mod commands;
 mod page_export;
+mod page_own;
 mod doortest;
 mod explain;
 mod frametest;

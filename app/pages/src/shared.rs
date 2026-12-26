@@ -79,6 +79,8 @@ pub(crate) struct Places {
     other: BTreeSet<String>,
     loaded: bool,
     searched: Option<Instant>,
+    // held while the pictures of a page are read
+    looking: Arc<std::sync::Mutex<()>>,
 }
 impl OfSitting for Places {
     const APP: &'static str = "pages";

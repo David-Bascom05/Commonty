@@ -56,6 +56,10 @@ pub trait PageFilesExt {
     /// Files dropped on the window, until the page takes them
     fn page_files_dropped(&self, paths: Vec<PathBuf>);
     fn page_files_take_dropped(&self) -> Vec<PathBuf>;
+    /// What stands in one's own page and in those inside it, and is not theirs: photos of
+    /// Photos and files of Files, each `{ page, block, photo | file }`. Nothing of a page
+    /// that is shared already, where others may have written names too
+    fn page_loose(&self, page: &str) -> Result<Vec<Value>, String>;
 }
 
 impl PageFilesExt for Device {
@@ -86,6 +90,12 @@ impl PageFilesExt for Device {
 
     fn page_file_to(&self, path: &str, to: &mut dyn Write) -> Result<(), String> {
         shared::file_to(self, path, to).unwrap_or_else(|| kept(&dir_of(self)).read_to(self, path, to))
+    }
+
+    fn page_loose(&self, page: &str) -> Result<Vec<Value>, String> {
+        if shared::takes(self, page).is_some() { return Ok(vec![]); }
+        self.pages(&json!({ "do": "read", "page": page }))?; // opens Pages where nothing has yet
+        self.this_sitting().and_then(|s| s.memory(|d: &mut Docs| d.0.as_mut().map(|o| o.pages.loose(page)))).flatten().ok_or("locked")?
     }
 
     fn page_files_dropped(&self, paths: Vec<PathBuf>) {

@@ -50,6 +50,20 @@ impl Pages {
     }
     pub(crate) fn files_all(&self) -> Vec<String> { self.files_in(self.pages.keys()) }
 
+    /// `page_loose` (attach.rs)
+    pub(crate) fn loose(&mut self, page: &str) -> Result<Vec<Value>, String> {
+        let mut all = vec![self.find(page).ok_or("no such page")?.1];
+        let mut i = 0;
+        while i < all.len() { let more = all[i].children.clone(); all.extend(more); i += 1; }
+        Ok(all.iter().filter_map(|n| Some((n, self.pages.get(&unhex(&n.page)?)?))).flat_map(|(n, d)| d.blocks().into_iter().filter_map(|b| {
+            let own = |k: &str| b.props.get(k).and_then(|v| v.as_str()).map(String::from);
+            let name = own("name").filter(|x| !x.is_empty());
+            if name.as_deref().is_some_and(|x| file_parts(x).is_some()) { return None; }
+            let (kind, of) = if b.kind == "photo" { ("photo", own("photo")?) } else if b.kind == "file" && own("namespace").is_none() { ("file", name?) } else { return None };
+            Some(json!({ "page": n.page, "block": b.id, kind: of }))
+        }).collect::<Vec<_>>()).collect())
+    }
+
     /// Whether a file may be put into this page now
     pub fn takes_files(&mut self, page: &str) -> Result<(), String> {
         if self.behind() { return Err(self.why_behind()); }

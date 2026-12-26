@@ -7,7 +7,6 @@ use super::*;
 use crate::attach::{is_page_file, is_picture, kept, SHOW_MOST};
 use crate::pages::file_parts;
 use std::io::{Read as _, Write};
-use std::sync::Mutex;
 
 // one's own files that a page here names, until they stand in shared content
 const WANTED: &str = "wanted";
@@ -64,9 +63,11 @@ pub(crate) fn takes(d: &Device, page: &str) -> Option<Result<(PathBuf, Key), Str
     })?
 }
 
+pub(crate) type States = Vec<(String, Option<bool>)>;
+
 /// The files a shared page names, each with whether this device has it (None: not in
 /// shared content yet); None: a page of one's own
-pub(crate) fn states(d: &Device, page: &str) -> Option<Result<Vec<(String, Option<bool>)>, String>> {
+pub(crate) fn states(d: &Device, page: &str) -> Option<Result<States, String>> {
     let s = d.this_sitting()?;
     if let Err(e) = load(d, &s) { return Some(Err(e)); }
     s.memory(|p: &mut Places| {
@@ -80,9 +81,6 @@ pub(crate) fn states(d: &Device, page: &str) -> Option<Result<Vec<(String, Optio
     })?
 }
 
-// one picture of a page after the other is asked for: the first brings them all
-static LOOKING: Mutex<()> = Mutex::new(());
-
 /// A file of a shared page, whole, or an error where it holds more than `most`; None: it
 /// is not in shared content
 pub(crate) fn file(d: &Device, path: &str, most: u64) -> Option<Result<Vec<u8>, String>> {
@@ -90,7 +88,9 @@ pub(crate) fn file(d: &Device, path: &str, most: u64) -> Option<Result<Vec<u8>, 
     let (k, large) = (kept(&dir), || Err("too large to show here: save it to open it".to_string()));
     let here = || k.at(path).map(|f| if f.metadata().is_ok_and(|m| m.len() > most) { large() } else { k.read(d, path) });
     if let Some(r) = here() { return Some(r); }
-    let _one = LOOKING.lock().unwrap_or_else(|e| e.into_inner());
+    // one picture of a page after the other is asked for: the first brings them all
+    let looking = d.this_sitting()?.memory(|p: &mut Places| p.looking.clone())?;
+    let _one = looking.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(r) = here() { return Some(r); }
     let page = file_parts(path)?.0.to_string();
     Some(d.with_shared_device(ns, false, |c, key| {
