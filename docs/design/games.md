@@ -20,8 +20,9 @@ look and logic are ported, nothing of their runtime is carried.
   join, with no router settings, no ports and no command line.
 - The library opens instantly and stays instant: the old Games page's look
   and its speed, in the app.
-- Most servers run on the members' own hardware; light games fit the free
-  allowance on other people's boxes.
+- A server runs on any box with room, the member's own first; a member may
+  run as much as all the hardware they added, anywhere (compute.md,
+  Allowance).
 - Nobody reaches a server they were not invited to. Someone invited can be
   cut off at once.
 - Worlds are never lost: every backup is kept with history, and an old world
@@ -65,9 +66,10 @@ opened on any router.
 - A member is invited by their exact username, typed, or with one tap if
   they are on another server of the owner's: no screen lists the members
   (test: `the_page_is_never_given_the_list_of_members`).
-- A new server starts with its owner alone: it takes no name that still has people
-  in the records (test:
-  `a_new_server_takes_no_name_an_earlier_one_left_people_on`).
+- A new server starts with its owner alone: its name is the game's with a
+  random ending (`terraria-3fa9c1`), so no invite list or guest's grant made
+  before can be its own, whether or not this device holds it yet (tests:
+  `with_no_lists_a_new_server_has_its_owner_alone` and the three by it).
 - An organisation's servers use the organisation's grants (decided
   2026-12-19, David): Read on the ladder (accounts.md, Access) is a place
   to join, as an invited member's; Manage is a manager's place: settings,
@@ -267,13 +269,13 @@ its config like any other setting.
 
 Decided 2026-12-08 (David).
 
-- Mostly on the members' own hardware, where the allowance is unlimited
-  (compute.md, Allowance). The placement choice is the same as a remote
-  computer's: Any box, or My hardware only.
-- On other people's boxes, the free allowance (2 cores and 4 GB) fits light
-  games: Terraria, Factorio, vanilla Minecraft. Heavier games need the
-  member's own hardware or others chipping in (Chip in). The library says
-  which games fit the free allowance.
+- The placement choice is the same as a remote computer's: Any box (the
+  member's own first, else any with room), or My hardware only, which has the
+  half rule (compute.md, Where things run).
+- What a member may run is the whole of every box they added, wherever it
+  runs, and never less than 2 cores and 4 GB (compute.md, Allowance): with
+  as much hardware as a game needs, it runs on any box with nobody chipping
+  in. The line under the choice says what the one chosen means.
 - Auto-stop when empty (decided 2026-12-19, David): a server with no
   players for a while backs up its world and stops; it is then asleep. Each
   game has a default in the catalogue (on or off, and the delay), and each
@@ -287,7 +289,12 @@ Decided 2026-12-08 (David).
 - One running server per member on other people's boxes, to start; more on
   their own hardware. The number is a fleet setting.
 - Players are counted from the game's own query or RCON where the game has
-  one, else from connections on the network.
+  one, else from connections on the network. Built: the game's own list (16
+  games), else the query Steam games answer, asked on the VM's loopback
+  (`query.rs`); its "nobody" counts towards auto-stop only once it has counted
+  somebody since the game came up, as some games answer it and always say
+  none. Where neither tells, the page says so and the server stays up.
+  Counting connections is not built.
 
 ## Chip in
 
@@ -314,23 +321,38 @@ fast it ran. The look is kept, in the app (a Games tile on Home), and it
 stays instant.
 
 - The library: a grid of covers with the game's name under each, a search
-  that filters as you type, and a Wine tag where it applies. Until its cover
-  arrives, and for a game Steam has none for, a game is its name on a tile
-  coloured from the app's palette by its id: never a blank grid.
-- Covers come from Steam on demand: the game's own store id's 600x900
-  library art from `cdn.cloudflare.steamstatic.com`, fetched by the app
-  itself, never the page (the page's CSP names no outside host), and kept
-  on the device within Keep recently viewed (Settings, 200 MB unless
-  changed), the budget Photos, Movies, the map and Git share, least
-  recently used first. A cover fades in over its tile when it arrives; one
-  kept on the device shows at once. The ribbon's cover is the same.
-- Opening a game opens a card over the library (decided 2026-12-25, David:
-  a popup, with the library behind it blurred and still recognisable): the
-  cover on the left, the name, a description capped at three lines, the
-  settings scrolling inside with a fade that is gone at the end, and Start
-  on the right. Escape or the veil closes it. The blur is on each thing on
-  screen: WebKitGTK without compositing draws nothing for a filter over the
-  whole library.
+  that filters as you type, and a Wine tag where it applies. No game is a
+  bare colour.
+- Steam's covers: the game's own store id's 600x900 library art from
+  `cdn.cloudflare.steamstatic.com`, fetched by the app itself, never the
+  page (the page's CSP names no outside host), and kept on the device within
+  Keep recently viewed (Settings, 200 MB unless changed), the budget Photos,
+  Movies, the map and Git share, least recently used first. While Home is up
+  and Games is on, all of them are asked for ahead, 6 to 9 MB the first
+  time, so Games opens with its covers there.
+- They are not shipped with the app: the art is the publishers', and the
+  Steam Subscriber Agreement (2.G) forbids distributing Steam's content
+  without Valve's written consent. For the games Steam has no cover for
+  the app ships our own drawings (`screens/games/art/`), of no game's logo,
+  character or texture.
+- A box that does not answer is said once, above the server page's tabs,
+  with why and Try again; the worlds kept in storage, the invites and what
+  the box last said of settings, mods and backups stay (test:
+  `what_a_silent_box_said_stays_and_try_again_asks_at_once`).
+- A server that cannot start is refused in numbers, by the controller: what
+  it needs, the most free on one of the member's boxes and on one of other
+  people's (or what is left of the half rule or of their allowance), and
+  what they can do now: stop something on the box named, choose Any box, or
+  add a larger one. The ribbon keeps the words by its button.
+- Opening a game opens the ribbon over the library (David, 2026-12-25: the
+  old look, not a card): a 460 px ribbon the full width of the window, the
+  450 px rounded cover standing proud of it on the left, the name, a
+  description capped at three lines, the settings scrolling inside the
+  ribbon with a fade that is gone at the end, and Start at the far right.
+  Behind it is the library where it was scrolled, blurred and still
+  recognisable, and it is there again on closing. Escape or the veil closes
+  it. The blur is on each thing on screen: WebKitGTK without compositing
+  draws nothing for a filter over the whole library.
 - My servers: a row above the library, each server's cover, name and state
   (running, starting, stopped, failed), and the servers one is invited to.
 - A server's page: its address and how to join, state and Start/Stop, then
@@ -342,7 +364,7 @@ stays instant.
   already there, the servers list is drawn from the device's last copy and
   refreshed behind it, and nothing on the screen waits on the network. Failing targets in the app's
   walk: the library's first paint under 100 ms, a search keystroke filtering
-  the grid within one frame (16 ms), a game's card open under 50 ms, a
+  the grid within one frame (16 ms), a game's ribbon open under 50 ms, a
   server's page from My servers under 100 ms.
 
 ## Mods
@@ -370,7 +392,9 @@ Decided 2026-12-08 (David).
 
 Decided 2026-12-08 (David).
 
-- A live console: the game's output as it comes, and a line to type
+- A live console: the game's output as it comes, as a terminal (black, mono, newest
+  at the bottom, selectable, Copy all, Up and Down for what was typed, and
+  what it waits for when there is nothing), its last line the one to type
   commands into the game. Owner and those with Manage only (an
   organisation's Manage included).
 - RCON is spoken by the runner inside the VM, to the game on its own
@@ -519,10 +543,11 @@ Built:
   with the catalogue's cores, memory and disk (the game's twice over and
   room for worlds), then gives its box the form's settings once it is
   placed; the box makes the passwords, which the owner alone sees on
-  Settings. Start, Stop, Restart, Delete (to Trash), Restore and Delete
-  forever for the owner, the game started and stopped for managers (a
-  stopped game stays stopped when its VM or box boots again, until it is
-  started or the owner stops or restarts the server);
+  Settings. Start, Stop, Restart, Delete (to Trash, listed under My
+  servers until it is deleted forever), Restore and Delete forever for the
+  owner, the game started and stopped for managers (a stopped game stays
+  stopped when its VM or box boots again, until it is started or the owner
+  stops or restarts the server);
   settings with auto-stop on or off and its delay, the backup interval and
   update on start, a running server restarted to take them; the console;
   kick, ban and say where the game has them; mods searched on Modrinth or
@@ -556,7 +581,8 @@ Built:
   games image and KVM, or the member has a server): Home, search (the
   member's servers and the library by name) and Settings, Apps, which lists
   the running servers to stop. A game no box has room for says so on its
-  ribbon, with Start off, before anything is made.
+  ribbon as it opens, from the controller's list asked then; Start still
+  asks the controller, which alone refuses.
 - A stop, delete, resize or rebuild order stops the game in the VM first
   (the runner backs the world up, stops it the egg's way, and backs up what
   it left) and copies the newest backup out before the VM goes off; the
@@ -600,11 +626,12 @@ Built:
   others'. Computers' requests never see a game server, nor Games' a
   computer.
 - The allowance on other people's boxes: a running server takes from its
-  owner's free allowance (fleet.json's `alwaysOn`, less what their other
-  things there take and what they gave away), and what members chipped in
-  to it adds to that; a stopped one takes nothing. One running server per
-  member there, fleet.json's `gamesElsewhere`. Starting one there again is
-  admitted again. A server the box put to sleep stays running in the
+  owner's allowance (all the hardware they added, at least fleet.json's
+  `alwaysOn`, less all they run and what they gave away), and what members
+  chipped in to it adds to that; a stopped one takes nothing. One running
+  server per member there, fleet.json's `gamesElsewhere`, which counts none
+  on their own boxes. A running server is not stopped because a box of its
+  owner's stops counting. Starting one there again is admitted again. A server the box put to sleep stays running in the
   controller's record, holding its place and room, so a wake needs no
   admission.
 - Chip in (`game-chip-in`): a member (never a guest: the names log's
@@ -655,7 +682,7 @@ Built:
   and mods list; its credentials to the owner only.
 
 - Guests in the app (`app/tauri` guests.rs, account.rs; `app/web` signin.js,
-  games.js): on a server's page the owner or a manager makes a guest link
+  games.js): on a server's page the owner makes a guest link
   (the names log's `invite-guest` and the guestbook's `Invite` for the key
   its secret makes) and takes guests off (the guestbook's `Revoke`, the
   signed ledger offered to the box at once); the link pasted at Join holds a
@@ -665,7 +692,8 @@ Built:
   already here pastes another link in Games to add that server. A guest's
   app has Games alone: the servers they reach with their owners and
   addresses, whether each is up, who plays and which mods, Join (a packet
-  to the address, which wakes an asleep server) and Leave. Refusals read in
+  to the address, which wakes an asleep server), Leave, and joining the
+  network through the system, which a member has in Settings. Refusals read in
   plain words: a used or taken-back link, an expired one, a name taken,
   sign-ups too fast. `e2e_guests.rs` runs it against the users Worker's
   logic over HTTP.

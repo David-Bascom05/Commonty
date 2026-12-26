@@ -59,6 +59,17 @@ function systemRow(s, done) {
   return row;
 }
 
+// The switch alone, for a guest: they have Games and no Settings, and a game
+// reaches a server only over the network
+export function networkSwitch() {
+  const body = el("section", { className: "network-tab" });
+  const draw = () => ask({ do: "status" }).then((s) => {
+    body.replaceChildren(el("div", { className: "card rows" }, systemRow(s, draw)));
+  }).catch(fail);
+  draw();
+  return body;
+}
+
 export function networkTab() {
   const body = el("div", { className: "tab network-tab" }, el("div", { className: "empty", text: "Loading…" }));
   const draw = () => ask({ do: "status" }).then((s) => {

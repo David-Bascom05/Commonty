@@ -13,6 +13,7 @@ use commonty_agent::proto::{Request, Risk};
 use commonty_agent::server::Reply;
 use crate::storage::Storage;
 use serde_json::{json, Value};
+use std::time::{Duration, Instant};
 use std::collections::BTreeSet;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -72,6 +73,21 @@ fn card(local: &Local, m: &crate::record::Meta) -> Value {
 
 /// One git request from a program
 pub fn handle(with: With, local: &Local, req: Request, input: Option<&Path>, confirm: &mut dyn FnMut(Risk) -> Result<bool, String>) -> Result<Reply, String> {
+    // waits with nothing held: no storage, no copy
+    if let Request::GitWait { since, seconds } = req {
+        // in short turns: a program that has stopped, and a lock, end it, so
+        // its connection is not held for the rest of the wait
+        let until = Instant::now() + Duration::from_secs(seconds.into());
+        let at = loop {
+            let left = until.saturating_duration_since(Instant::now());
+            let at = crate::changes::wait(since, left.min(Duration::from_millis(200)));
+            if since != Some(at) || left.is_zero() {
+                break at;
+            }
+            commonty_agent::server::require_authorized()?;
+        };
+        return Ok(Reply::Json(json!({ "at": at, "changed": since.is_some_and(|s| s != at) })));
+    }
     // a push's pack sits in the copy until storage has it: no copy is taken away meanwhile
     let _use = crate::mirrors::using();
     // a purge a box away missed goes now that it may be back
@@ -176,6 +192,12 @@ pub fn handle(with: With, local: &Local, req: Request, input: Option<&Path>, con
                 .map(|r| json!({ "workflow": String::from_utf8_lossy(&r.workflow), "name": String::from_utf8_lossy(&r.name), "passed": r.passed }))
                 .collect();
             Ok(Reply::Json(json!({ "checks": mine, "required": counted })))
+        }),
+        Request::GitRerun { repo, commit, all } => run(with, |c| {
+            if let Err(e) = c.sync() {
+                eprintln!("git: not synced first: {e}");
+            }
+            Ok(Reply::Json(crate::queue::again(c, local, &repo, &commit, all)?))
         }),
         Request::GitRuns { repo } => run(with, |c| {
             if let Err(e) = c.sync() {
