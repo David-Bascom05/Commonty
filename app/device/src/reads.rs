@@ -55,25 +55,19 @@ pub fn deferrable(name: &str) -> bool {
 /// The window's names for the services a changed file belongs to (app.js,
 /// `commonty-changed`)
 pub fn services_of(name: &str) -> Vec<&'static str> {
-    if name.starts_with("photos/") {
-        vec!["photos", "home"]
-    } else if name.starts_with("movies/") {
-        vec!["movies", "home"]
-    } else if name.starts_with("mail/") {
-        vec!["mail"]
-    } else if name.starts_with("git/") {
-        vec!["git"]
-    } else if name.starts_with(".commonty/pages") {
-        vec!["pages"]
-    } else if name.starts_with(".commonty/passwords/") {
-        vec!["passwords"]
-    } else if commonty_app_core::apps::own_file(name) {
-        // a person's own file under projects/ or music/ is Files'
-        vec![if name.starts_with("music/") { "music" } else { "projects" }]
-    } else if name.starts_with(commonty_app_core::apps::FOLDER) {
-        vec!["home", "settings"]
-    } else {
-        vec!["files", "home"]
+    match commonty_app_core::names::keeper(name) {
+        Some("photos") => vec!["photos", "home"],
+        Some("movies") => vec!["movies", "home"],
+        Some("mail") => vec!["mail"],
+        Some("git") => vec!["git"],
+        Some("music") => vec!["music"],
+        Some("projects") => vec!["projects"],
+        Some("monty") => vec!["monty"],
+        Some(_) if name.starts_with(".commonty/pages") => vec!["pages"],
+        Some(_) if name.starts_with(".commonty/passwords/") => vec!["passwords"],
+        Some(_) => vec!["home", "settings"],
+        // a person's own, whatever its folder is called
+        None => vec!["files", "home"],
     }
 }
 
@@ -223,6 +217,12 @@ mod tests {
             ("music/settings", &["music"]),
             ("music/song.mp3", &["files", "home"]),
             ("notes.txt", &["files", "home"]),
+            ("~photos/cat.jpg", &["files", "home"]),
+            ("photos/2026/cat.jpg", &["files", "home"]),
+            ("projects/house/plan.pdf", &["files", "home"]),
+            ("projects/you", &["projects"]),
+            ("music/settings", &["music"]),
+            ("monty/memory.json", &["monty"]),
         ] {
             assert_eq!(services_of(name), screens, "{name}");
         }

@@ -310,6 +310,9 @@ pub mod tests {
             disk: 40 * GIB, place: "myHardwareOnly".into(), ssh_keys: vec![SSH.into()],
         };
         c.create_game(&[1; 32], "Dana", &ask, &on, 1000).unwrap();
+        // their boxes, as the engine counts them before a member's request
+        let own = commonty_control_worker::compute::Res { cpu_millis: 8000, memory: 32 * GIB };
+        c.allowances.insert("01".repeat(32), commonty_control_worker::compute::Counted { own, ..Default::default() });
         c.change_game(&[1; 32], "Dana", "0123456789abcdef", "resize", Some((3000, 6 * GIB, 48 * GIB)), std::slice::from_ref(&on), &Policy::default(), 1000).unwrap();
         // four an answer: asked again past the last
         let mut last = 0;

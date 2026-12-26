@@ -29,7 +29,7 @@ less it is neither on Home nor in Settings, and nothing is downloaded.
   phone with under 11 GB of reported memory is told before it. Wi-Fi only unless mobile
   data is chosen; a cut download goes on from where it stopped; a lock cuts it,
   and it goes on by itself when Translate is next opened; each file is
-  checked against the pack's sha256 before it is used. Settings, Translate,
+  checked against the pack's sha256 before it is used. Translate settings,
   deletes them. The address is one constant, `apps::TRANSLATE_FILES`
   (app/core): a release of this repository, which sends on to another host, so
   a cut download asks anew and goes on there by a Range request. No answer is

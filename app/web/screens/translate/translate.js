@@ -129,11 +129,12 @@ function pane(reader, lang) {
   return el("div", { className: `tr-pane ${reader}` }, el("div", { className: "tr-lines" }, ...said.map((l) => line(l, lang))));
 }
 
-// now, as the person's own clock says it, for a saved talk's name
+// now, as the person's own clock says it, for a saved talk's name; to the second,
+// so that two talks saved in one minute are two files
 function when() {
   const d = new Date();
   const two = (n) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}.${two(d.getMinutes())}`;
+  return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}.${two(d.getMinutes())}.${two(d.getSeconds())}`;
 }
 
 function talk() {
@@ -173,6 +174,7 @@ function draw() {
 }
 
 const translate = {
+  settings: "translateSettings",
   frame: "app",
   service: "Translate",
   search: false,

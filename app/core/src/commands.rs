@@ -48,6 +48,7 @@ pub const COMMANDS: &[&str] = &[
     "projects",
     "passwords",
     "explain",
+    "files",
     "translate",
 ];
 
