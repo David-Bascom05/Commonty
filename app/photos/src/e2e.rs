@@ -122,14 +122,76 @@ fn photos_answer_only_unlocked_and_hidden_ones_ask_again() {
     // over edits that are not there any more: not saved, and said
     let asked = ask(serde_json::json!({ "do": "edit", "id": id, "recipe": { "turns": 1 }, "over": null })).unwrap();
     assert!(asked["changed"] == true && asked["there"]["markup"][0]["opacity"] == 0.5 && asked["unseen"][0] == asked["there"], "{asked}");
-    assert_eq!(ask(serde_json::json!({ "do": "edit", "id": id, "recipe": { "turns": 1 }, "over": half, "seen": [half], "instead": [half] })).unwrap(), serde_json::json!({ "ok": true }));
+    assert_eq!(ask(serde_json::json!({ "do": "edit", "id": id, "recipe": { "turns": 1 }, "over": half, "seen": [half], "instead": [half] })).unwrap()["ok"], true);
     let kept = ask(serde_json::json!({ "do": "edits", "id": id })).unwrap();
     assert!(kept["edits"]["turns"] == 1 && kept["apart"][0]["markup"][0]["opacity"] == 0.5, "{kept}");
     ask(serde_json::json!({ "do": "edit", "id": id, "recipe": half, "over": { "turns": 1 } })).unwrap();
     ask(serde_json::json!({ "do": "draft", "id": id, "recipe": { "turns": 1 }, "over": half })).unwrap();
     ask(serde_json::json!({ "do": "draft", "id": id, "recipe": null })).unwrap();
     assert!(ask(serde_json::json!({ "do": "edits", "id": id })).unwrap()["draft"].is_null());
-    ask(serde_json::json!({ "do": "edit", "id": id, "recipe": null, "over": half })).unwrap();
+    // a draft made while an older edit is being saved is neither held up by
+    // that save nor taken away with it
+    let newer = serde_json::json!({ "turns": 2 });
+    let held = crate::photos::library_of(&laptop).unwrap();
+    let saving = held.write();
+    std::thread::scope(|s| {
+        let (said, hears) = std::sync::mpsc::channel();
+        let (ask, id, newer) = (&ask, &id, &newer);
+        s.spawn(move || said.send(ask(serde_json::json!({ "do": "draft", "id": id, "recipe": newer, "over": null }))));
+        let kept = hears.recv_timeout(std::time::Duration::from_secs(10));
+        drop(saving);
+        assert!(matches!(kept, Ok(Ok(_))), "the draft waited for the save: {kept:?}");
+    });
+    ask(serde_json::json!({ "do": "edit", "id": id, "recipe": { "turns": 1 }, "over": half })).unwrap();
+    assert_eq!(ask(serde_json::json!({ "do": "edits", "id": id })).unwrap()["draft"]["recipe"]["turns"], 2, "the save took a newer draft away");
+    ask(serde_json::json!({ "do": "edit", "id": id, "recipe": newer, "over": { "turns": 1 } })).unwrap();
+    assert!(ask(serde_json::json!({ "do": "edits", "id": id })).unwrap()["draft"].is_null());
+    ask(serde_json::json!({ "do": "edit", "id": id, "recipe": null, "over": newer })).unwrap();
+    // with edits it is shown as they leave it: fitted, zoomed into, in the grid
+    // and on a sheet; the editor's own picture and pixels stay as taken
+    let entry = |id: &str| {
+        let o = ask(serde_json::json!({ "do": "open", "view": "timeline" })).unwrap();
+        o["first"]["entries"].as_array().unwrap().iter().find(|e| e["id"] == id).unwrap().clone()
+    };
+    assert!(entry(&id)["edit"].is_null() && entry(&id)["w"] == 320);
+    let plain = |kind: &str| pic(kind, &id).unwrap().0;
+    let taken = [plain("g"), plain("v/160x100"), plain("s"), plain("gs"), plain("d/0/0-0")];
+    let square = serde_json::json!({ "crop": { "x": 0.0, "y": 0.0, "w": 0.375, "h": 0.5 }, "filter": { "name": "Mono", "strength": 1.0 } });
+    let n = ask(serde_json::json!({ "do": "edit", "id": id, "recipe": square })).unwrap()["edit"].as_i64().unwrap();
+    assert!(entry(&id)["edit"] == n && entry(&id)["w"] == 120 && entry(&id)["h"] == 120);
+    let named = format!("{id}.{n}");
+    assert_eq!(ask(serde_json::json!({ "do": "deep", "id": id, "edit": n })).unwrap(), serde_json::json!({ "width": 120, "height": 120 }));
+    for (kind, name) in [("g", &named), ("g2", &named), ("g", &id), ("v/160x100", &named), ("v/160x100", &id), ("d/0/0-0", &named)] {
+        let i = image::load_from_memory(&pic(kind, name).unwrap().0).unwrap().into_rgb8();
+        assert_eq!(i.width(), i.height(), "{kind} of {name} is not cropped");
+        assert!(i.pixels().all(|p| p.0.iter().max().unwrap() - p.0.iter().min().unwrap() < 8), "{kind} of {name} has its colours");
+    }
+    assert_ne!(plain("gs"), taken[3], "a sheet shows it as taken");
+    assert!(plain("s") == taken[2] && pic("d/0/0-0", &id).is_err(), "the last asked for is the one held");
+    assert_eq!(ask(serde_json::json!({ "do": "deep", "id": id })).unwrap()["width"], 320, "the editor's");
+    assert_eq!(plain("d/0/0-0"), taken[4]);
+    for bad in [format!("{id}."), format!("{id}.x"), format!("{id}.1.2")] { assert!(pic("g", &bad).is_err(), "{bad}"); }
+    // Download gives it so too, and the original only when asked for by name
+    let down = |v: serde_json::Value| laptop.photos_download(&v).unwrap();
+    let (name, bytes) = down(serde_json::json!({ "id": id }));
+    let i = image::load_from_memory(&bytes).unwrap().into_rgb8();
+    assert!(name.ends_with("-edited.jpg") && i.dimensions() == (120, 120), "{name} {:?}", i.dimensions());
+    assert!(i.pixels().all(|p| p.0.iter().max().unwrap() - p.0.iter().min().unwrap() < 8), "saved with its colours");
+    assert_eq!(down(serde_json::json!({ "id": id, "what": "edited" })).1, bytes);
+    let original = laptop.photos_original(&serde_json::json!({ "id": id })).unwrap();
+    assert!(down(serde_json::json!({ "id": id, "what": "original" })) == original && original.1 != bytes);
+    // edits that cannot be read now: said, never the original in their place
+    use commonty_photos_store::Blobs as _;
+    let (store, record) = (crate::photos::Store(&laptop), format!("photos/marks/{id}"));
+    let kept = store.get(&record).unwrap();
+    store.put(&record, b"not a record").unwrap();
+    assert!(laptop.photos_download(&serde_json::json!({ "id": id })).is_err());
+    assert!(down(serde_json::json!({ "id": id, "what": "original" })) == original);
+    store.put(&record, &kept).unwrap();
+    // taken off again, all is as taken
+    assert!(ask(serde_json::json!({ "do": "edit", "id": id, "recipe": null, "over": square })).unwrap()["edit"].is_null());
+    assert!([plain("g"), plain("v/160x100"), plain("s"), plain("gs")] == taken[..4] && entry(&id)["edit"].is_null());
+    assert!(down(serde_json::json!({ "id": id })) == original, "one without edits is its original");
     // another photo's leaving does not let this one go; its own does
     ask(serde_json::json!({ "do": "deepDone", "id": secret })).unwrap();
     assert!(pic("d/0/0-0", &id).is_ok());
@@ -289,7 +351,7 @@ fn photos_an_older_library_upgrades_without_waiting_or_losing_anything() {
     let token = laptop.photos(&serde_json::json!({ "do": "session" })).unwrap()["token"].as_str().unwrap().to_string();
     for id in &ids { laptop.photo_bytes(&format!("/{token}/s/{id}")).unwrap(); }
     // what a read keeps is written behind it
-    crate::photos::library_of(&laptop).unwrap().read().unwrap().flush_kept();
+    crate::photos::library_of(&laptop).unwrap().read().flush_kept();
     // "Keep recently viewed" now far below what the older version kept
     laptop.set_setting("cacheMb", &serde_json::json!(1)).unwrap();
     let cache = laptop.dir.join("photos/cache");

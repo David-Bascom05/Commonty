@@ -47,8 +47,8 @@ export function viewer({ actions, step, close, again, original, letGo }) {
       shown.box.classList.toggle("pixels", percent >= 200);
       much.textContent = called(v.s, percent);
       much.title = v.s === 1 ? `${percent} % of its own size` : "Fit to the window (0)";
-      shown.layer.hidden = v.s === 1;
-      if (v.s === 1) return;
+      shown.layer.hidden = v.s === 1 && !shown.coarse;
+      if (v.s === 1 && !shown.coarse) return;
       sharpen(shown);
       shown.sharp?.show(v, l.box(), l.pic, l.original);
     },
@@ -72,20 +72,37 @@ export function viewer({ actions, step, close, again, original, letGo }) {
     shown.sharp?.clear();
     letGo(shown.id);
   }
-  // fitted for this window it is drawn one for one; another size's picture fits it
-  const sizeOf = (img) => {
+  // fitted for this window it is drawn one for one; another size's picture
+  // fits it, one made for a narrower window as far as the original goes
+  const sizeOf = (img, original) => {
     const own = { w: img.naturalWidth / devicePixelRatio, h: img.naturalHeight / devicePixelRatio };
-    const b = eye.box();
-    return own.w <= b.w + 1 && own.h <= b.h + 1 ? own : fitted(b, own);
+    const b = eye.box(), all = fitted(b, own);
+    if (own.w > b.w + 1 || own.h > b.h + 1) return all;
+    const most = original ? Math.max(original.w, original.h) / devicePixelRatio / Math.max(own.w, own.h) : 1;
+    const k = Math.min(all.w / own.w, most);
+    return k * Math.max(own.w, own.h) > Math.max(own.w, own.h) + 1 ? { w: own.w * k, h: own.h * k } : own;
   };
+  // the same photo's picture for this window, the view as it is
+  const swap = (s, img) => {
+    if (s.img === img) return;
+    img.draggable = false;
+    s.img.replaceWith(img);
+    s.img = img;
+    s.coarse = isCoarse(s);
+    eye.resize(() => sizeOf(img, eye.original));
+  };
+  // a part of a photo (`size.part`) larger in the original than in this
+  // picture is drawn from the original without zooming
+  const isCoarse = (s) => Boolean(s.size?.part) && sizeOf(s.img, s.size).w * devicePixelRatio > s.img.naturalWidth * 1.02;
   let refit = 0;
   const seen = new ResizeObserver(() => {
     if (!shown) return;
-    eye.resize(() => sizeOf(shown.img));
+    eye.resize(() => sizeOf(shown.img, eye.original));
+    shown.coarse = isCoarse(shown);
     clearTimeout(refit);
     refit = setTimeout(() => {
       const s = shown;
-      if (s) again(s.id).then((img) => { if (img && shown === s && eye.view.s === 1) api.show(s.id, img, s.size); });
+      if (s) again(s.id).then((img) => { if (img && shown === s) swap(s, img); });
     }, 200);
   });
   seen.observe(stage);
@@ -135,10 +152,11 @@ export function viewer({ actions, step, close, again, original, letGo }) {
       const box = el("div", { className: "ph-pic" }, img, layer);
       img.draggable = false;
       stage.replaceChildren(box);
-      shown = { id, size, box, img, layer, sharp: null, asked: false };
+      shown = { id, size, box, img, layer, sharp: null, asked: false, coarse: false };
+      shown.coarse = isCoarse(shown);
       zoom.hidden = false;
       eye.resize();
-      eye.show(sizeOf(img), size ?? { w: img.naturalWidth, h: img.naturalHeight });
+      eye.show(sizeOf(img, size), size ?? { w: img.naturalWidth, h: img.naturalHeight });
     },
     // the next is on its way: not zoomed any more
     fit(id) { if (shown && shown.id !== id) eye.fit(); },
