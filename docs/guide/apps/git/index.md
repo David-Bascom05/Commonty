@@ -44,5 +44,5 @@ On an Android phone you can read code, write issues, comment and review. Making,
 
 ## Look after a repository
 
-- [Make it public or private](settings.md)
+- [Make it public](settings.md)
 - [Delete it](delete.md)

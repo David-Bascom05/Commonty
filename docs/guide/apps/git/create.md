@@ -28,4 +28,4 @@ It is empty, and shows the two commands that [push your code to it](first-push.m
 ## Related
 
 - [Push your code](first-push.md)
-- [Make it public or private](settings.md)
+- [Make it public](settings.md)
