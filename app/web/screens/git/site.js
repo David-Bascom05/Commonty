@@ -16,10 +16,21 @@ export function siteData(call, k, at, me) {
   return {
     site: (r) => k.read(key(r), () => call({ do: "site", repo: r })),
     openDeployment: (r, id) => call({ do: "site", repo: r, open: id }),
+    // the public address in the person's browser: the app makes it
+    visitSite: (r, pull) => call({ do: "site", repo: r, visit: pull ? { pull } : {} }),
     // answered with the site as it is after it
     changeSite: (r, change) => call({ do: "site", repo: r, change }).then((v) => { k.put(key(r), v); return v; }),
   };
 }
+
+// a button that is off while what it asked for is on its way
+const asks = (label, ask, host, variant = "secondary") => {
+  const b = button(label, () => {
+    b.disabled = true;
+    ask().catch(host.fail).finally(() => { b.disabled = false; });
+  }, variant);
+  return b;
+};
 
 // a pull request's preview, beside its checks: nothing without a site
 export function previewSide(p, host, t, show) {
@@ -38,14 +49,12 @@ export function previewSide(p, host, t, show) {
             : d ? "Of an earlier revision. The newest is not built yet, or its build failed." : "There is one once the site's build has passed.";
     box.hidden = false;
     const address = `pr-${t.number}--${site.label}.${domain}`;
-    const open = el("c-button", { label: "Open", variant: "secondary", size: "tiny", onclick: () => {
-      open.disabled = true;
-      host.data.openDeployment(p.repo, d.id).catch(host.fail).finally(() => { open.disabled = false; });
-    } });
+    const anyone = site.openPreviews && !site.mineOnly;
+    const reach = () => (anyone ? asks("Visit", () => host.data.visitSite(p.repo, t.number), host) : asks("Open", () => host.data.openDeployment(p.repo, d.id), host));
     box.append(...[says ? el("span", { className: "note", text: says }) : null,
       ...(run && !over ? logOf(p, host, run) : []),
       ...(d && !over ? [el("span", { className: "by" }, show.commit(d.commit), el("span", { text: show.ago(d.built) })),
-        site.openPreviews && !site.mineOnly ? el("span", { className: "mono address", text: address }) : el("span", { className: "note", text: "Only you can open it." }), open] : [])].filter(Boolean));
+        anyone ? el("span", { className: "with-copy" }, el("span", { className: "mono address", text: address }), show.copy(`https://${address}`, "Copy the address")) : el("span", { className: "note", text: "Only you can open it." }), reach()] : [])].filter(Boolean));
   };
   host.data.site(p.repo).then(draw).catch(() => {}); // the pull request stands without it, and the Site tab says why
   return box;
@@ -90,7 +99,7 @@ export function sitePage(p, host, main, show) {
       go.disabled = true;
       try {
         draw(await host.data.changeSite(p.repo, { to: "setUp", name: name.value.trim(), install: install.value.trim(), build: build.value.trim(), output: output.value.trim() }));
-        host.toast("The site is being built");
+        host.toast("Site made");
       } catch (err) { said.replaceChildren(el("c-notice", { failure: err })); said.hidden = false; go.disabled = false; }
     } }, name, address, install, build, output, el("div", { className: "buttons" }, go), said);
     return card("Make a site from this repository",
@@ -118,13 +127,7 @@ export function sitePage(p, host, main, show) {
     };
     const row = (d, ...end) => el("div", { className: "rrow site-row" }, el("div", { className: "what" },
       el("span", { className: "head" }, el("b", { text: d.summary || "A commit" }), d.live ? el("c-badge", { text: "Live", tone: "green" }) : null), about(d), ...log(d.run)), el("span", { className: "end" }, ...end));
-    const open = (d) => {
-      const b = button("Open", () => {
-        b.disabled = true;
-        host.data.openDeployment(p.repo, d.id).catch(host.fail).finally(() => { b.disabled = false; });
-      });
-      return b;
-    };
+    const open = (d) => asks("Open", () => host.data.openDeployment(p.repo, d.id), host);
     const drop = (d) => el("c-iconbutton", { icon: "trash", label: `Delete the deployment ${d.summary}`, onclick: () => confirmPopup({
       title: "Delete this deployment?", text: "Its files leave your boxes. You cannot go back to it.", yes: "Delete", onyes: () => change({ to: "forget", id: d.id }, "Deleted") }) });
     const toggle = (title, text, on, what) => {
@@ -134,17 +137,28 @@ export function sitePage(p, host, main, show) {
       return el("section", { className: "card set inline" }, el("div", { className: "grow-row site-switch" }, el("h2", { text: title }), note(text)), t);
     };
     const bad = site.failed;
+    const now = site.building;
+    const address = `${site.label}.${domain}`;
+    const stands = live ? `Shows “${live.summary || "a commit"}”, pushed to ${site.branch}.`
+      : now ? "The first deployment is being built. It goes live when the build has passed."
+        : site.unbuilt ? "Nothing is live yet. The first deployment goes live once it is built."
+          : `Nothing is live yet. The next push to ${site.branch} goes live once it is built.`;
     return [
       site.wrong ? el("c-notice", { tone: "warn", text: `A check ${show.ago(site.wrong.at)} got something at ${site.wrong.path} that you did not deploy. A box, or the way to it, changed it. Visitors may get it too: take the site down if you are not sure.` }) : null,
       site.held ? el("c-notice", { text: "You went back to an earlier deployment. New pushes wait until you put one live." }) : null,
       bad ? el("section", { className: "card set site-failed" }, el("h2", { text: bad.passed ? "The last build was not deployed" : "The last build failed" }),
         note(`“${bad.summary || "A commit"}”, ${show.ago(bad.at)}. ${bad.passed ? "The end of its log says why." : ""}${live ? " What is live stays." : ""}`.replace(/ +/g, " ").trim()), ...log(bad.run)) : null,
-      card(`${site.label}.${domain}`,
-        note(live ? `Shows “${live.summary || "a commit"}”, pushed to ${site.branch}.` : `Nothing is live yet. The first push to ${site.branch} that builds goes live.`),
-        live ? null : link(show.actions, { text: "See the build" })),
+      site.unbuilt && !now ? el("section", { className: "card set site-unbuilt" }, el("h2", { text: "The build has not started yet" }),
+        note(`“${site.unbuilt.summary || "A commit"}” waits. It is started by itself as soon as it can be.`), el("p", { className: "note mono", text: site.unbuilt.why })) : null,
+      el("section", { className: "card set inline site-address" }, el("div", { className: "grow-row site-switch" },
+        el("span", { className: "with-copy" }, el("h2", { text: address }), show.copy(`https://${address}`, "Copy the address")), note(stands)),
+      live && !site.mineOnly ? asks("Visit", () => host.data.visitSite(p.repo), host, "primary") : null),
       el("div", { className: "tools" }, el("h1", { text: "Deployments" }), el("span", { className: "grow" }), el("span", { className: "note", text: "The last 10 are kept" })),
-      el("div", { className: "card rrows" }, ...(pushes.length ? pushes.map((d) => row(d, open(d), ...(d.live ? [] : [button(d === newest ? "Put live" : "Go back to this", () => putLive(d)), drop(d)])))
-        : [nothing("No deployments yet")])),
+      el("div", { className: "card rrows" }, now ? el("div", { className: "rrow site-building" }, el("div", { className: "what" },
+        el("span", { className: "head" }, el("b", { text: now.summary || "A commit" }), el("c-badge", { text: now.waits ? "Queued" : "Building", tone: "blue" })),
+        el("span", { className: "by" }, show.commit(now.commit), now.waits ? el("span", { text: "Starts when a box is free" }) : null)),
+      el("span", { className: "end" }, link(show.actions, { className: "gbtn", text: "See the run" }))) : null, ...(pushes.length ? pushes.map((d) => row(d, open(d), ...(d.live ? [] : [button(d === newest ? "Put live" : "Go back to this", () => putLive(d)), drop(d)])))
+        : now ? [] : [nothing("No deployments yet")])),
       previews.length ? el("div", { className: "tools" }, el("h1", { text: "Previews" })) : null,
       previews.length ? el("div", { className: "card rrows" }, ...previews.map((d) => row(d, open(d), link(show.pull(d.pull), { className: "gbtn", text: `Pull request ${d.pull}` })))) : null,
       toggle("Anyone can open previews", "Each pull request of yours gets an address of its own until it is closed. Off, only you can open them, here in the app.", site.openPreviews, (open) => ({ to: "previews", open })),

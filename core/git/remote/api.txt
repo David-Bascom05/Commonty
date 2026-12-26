@@ -407,6 +407,7 @@ crate::dispatch: pub struct Dispatch<'a> :: pub settings: &'a Settings
 crate::dispatch: pub struct Dispatch<'a> :: pub who: Who
 crate::dispatch: pub struct Queue
 crate::dispatch: pub type Dispatched = (Vec<JobSpec>, Vec<(String, String)>)
+crate::dispatch: pub use commonty_ci_core::trigger::SecretMode
 crate::gitcli: #[derive(Clone, Default)] pub struct Git
 crate::gitcli: #[derive(Clone, Default)] pub struct Git :: pub dir: Option<PathBuf>
 crate::gitcli: impl Drop for KeptPack
@@ -621,6 +622,7 @@ crate::queue: pub const SETTING: &str
 crate::queue: pub fn again(c: &mut dyn Storage, local: &Local, repo: &str, commit: &str, all: bool) -> Result<Value, String>
 crate::queue: pub fn branch(number: u64) -> String
 crate::queue: pub fn pass(c: &mut dyn Storage, local: &Local, repo: &str) -> Result<Passed, String>
+crate::queue: pub fn pushed_again(c: &mut dyn Storage, local: &Local, repo: &str, file: &str) -> Result<usize, String>
 crate::queue: pub fn raise(c: &mut dyn Storage, local: &Local, repo: &str, pushed: &[(String, String, String)], built: &[(String, u64, String, String)]) -> Result<(), String>
 crate::queue: pub fn run(c: &mut dyn Storage, local: &Local, repo: &str) -> Result<Value, String>
 crate::queue: pub fn set_depth(c: &mut dyn Storage, local: &Local, repo: &str, depth: Option<u8>, checks: &[String]) -> Result<Value, String>
@@ -824,6 +826,7 @@ crate::repo: pub type Merging<'a> = (u64, commonty_git_core::collab::Method, &'a
 crate::runs: #[derive(Clone, Debug, PartialEq, Eq, Serialize)] pub struct Live
 crate::runs: #[derive(Clone, Debug, PartialEq, Eq, Serialize)] pub struct Live :: pub commit: String
 crate::runs: #[derive(Clone, Debug, PartialEq, Eq, Serialize)] pub struct Live :: pub failed: Option<String>
+crate::runs: #[derive(Clone, Debug, PartialEq, Eq, Serialize)] pub struct Live :: pub pull: Option<u64>
 crate::runs: #[derive(Clone, Debug, PartialEq, Eq, Serialize)] pub struct Live :: pub repo: String
 crate::runs: #[derive(Clone, Debug, PartialEq, Eq, Serialize)] pub struct Live :: pub running: usize
 crate::runs: #[derive(Clone, Debug, PartialEq, Eq, Serialize)] pub struct Live :: pub workflow: String
@@ -912,10 +915,14 @@ crate::siteapp: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] p
 crate::siteapp: impl Change
 crate::siteapp: impl Change :: pub fn check(&self) -> Result<(), String>
 crate::siteapp: pub const FILE: &str
+crate::siteapp: pub const REFUSED: &str
+crate::siteapp: pub fn address(c: &mut dyn Storage, local: &Local, repo: &str, pull: Option<u32>) -> Result<String, String>
+crate::siteapp: pub fn build_unbuilt(c: &mut dyn Storage, local: &Local, repo: &str, at: u64) -> Result<usize, String>
 crate::siteapp: pub fn check(c: &mut dyn Storage, local: &Local, repo: &str, pick: u64) -> Result<Option<String>, String>
 crate::siteapp: pub fn end_previews(c: &mut dyn Storage, local: &Local, repo: &str) -> Result<(), String>
 crate::siteapp: pub fn labels(c: &mut dyn Storage) -> Vec<String>
 crate::siteapp: pub fn run(c: &mut dyn Storage, local: &Local, repo: &str, change: Option<Change>) -> Result<Value, String>
+crate::siteapp: pub fn unbuilts(local: &Local) -> Result<Vec<String>, String>
 crate::sites: #[derive(Clone, Debug, PartialEq, Eq, Serialize)] pub struct Now
 crate::sites: #[derive(Clone, Debug, PartialEq, Eq, Serialize)] pub struct Now :: pub deployments: Vec<Deployed>
 crate::sites: #[derive(Clone, Debug, PartialEq, Eq, Serialize)] pub struct Now :: pub live: Live

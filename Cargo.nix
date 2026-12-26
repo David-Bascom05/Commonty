@@ -9436,6 +9436,10 @@ rec {
             packageId = "blake3";
           }
           {
+            name = "commonty-ci-workflow";
+            packageId = "commonty-ci-workflow";
+          }
+          {
             name = "tempfile";
             packageId = "tempfile";
           }
