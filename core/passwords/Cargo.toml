@@ -9,6 +9,8 @@ rust-version = "1.85"
 [dependencies]
 # the loopback HTTPS server and the device's certificate, shared with Music
 commonty-loopback = { path = "../loopback" }
+# a website's icon: from public addresses only
+commonty-web = { path = "../web" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 base64 = "0.22"

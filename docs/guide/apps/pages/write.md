@@ -16,11 +16,12 @@ To take a line to another page, press the handle beside it and choose **Move to*
 
 To start from ready-made lines, such as a week plan or meeting notes, type `/template` and press Enter. You can also pick one of your own pages there: its lines are copied, and that page stays as it is.
 
-## Add dates, people and buttons
+## Add dates, people, previews and buttons
 
 - For a date, type `/today` and press Enter. Press the date to change its day or give it a time.
 - To be reminded, type `/remind` and press Enter, choose when, then **Set date**. The reminder shows while Commonty is open and unlocked.
 - To name someone from your organization or family, type `@` and their name.
+- To see what a web link leads to, open the menu of its line and choose **Show preview**. Commonty then asks that website, which sees your internet address, for its title and picture.
 - For a button that adds the same lines each time, type `/button` and press Enter. Give it a name and the lines, then **Save**.
 
 ## Add a photo

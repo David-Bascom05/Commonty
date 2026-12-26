@@ -1193,6 +1193,16 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-web" = rec {
+      packageId = "commonty-web";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-web";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
   };
 
 
@@ -7924,8 +7934,23 @@ rec {
             packageId = "commonty-storage";
           }
           {
+            name = "commonty-web";
+            packageId = "commonty-web";
+          }
+          {
             name = "getrandom";
             packageId = "getrandom 0.2.17";
+          }
+          {
+            name = "image";
+            packageId = "image";
+            usesDefaultFeatures = false;
+            features = [ "jpeg" ];
+          }
+          {
+            name = "png";
+            packageId = "png";
+            usesDefaultFeatures = false;
           }
           {
             name = "serde";
@@ -7990,14 +8015,12 @@ rec {
             packageId = "commonty-storage";
           }
           {
-            name = "serde_json";
-            packageId = "serde_json";
+            name = "commonty-web";
+            packageId = "commonty-web";
           }
           {
-            name = "ureq";
-            packageId = "ureq";
-            usesDefaultFeatures = false;
-            features = [ "rustls" ];
+            name = "serde_json";
+            packageId = "serde_json";
           }
         ];
         devDependencies = [
@@ -11110,6 +11133,10 @@ rec {
             packageId = "commonty-loopback";
           }
           {
+            name = "commonty-web";
+            packageId = "commonty-web";
+          }
+          {
             name = "flate2";
             packageId = "flate2";
           }
@@ -12349,6 +12376,22 @@ rec {
           {
             name = "serde_json";
             packageId = "serde_json";
+          }
+        ];
+
+      };
+      "commonty-web" = rec {
+        crateName = "commonty-web";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/web; };
+        libName = "commonty_web";
+        dependencies = [
+          {
+            name = "ureq";
+            packageId = "ureq";
+            usesDefaultFeatures = false;
+            features = [ "rustls" ];
           }
         ];
 

@@ -17,6 +17,7 @@ test("a command is found by any word a person would try", () => {
     table: ["table", "grid", "simple table", "rows"], columns: ["columns", "column", "2 columns", "3 columns", "side by side", "layout"], database: ["database", "spreadsheet"],
     board: ["board", "kanban"], calendar: ["calendar", "month"], gallery: ["gallery"], list: ["list"], timeline: ["timeline", "gantt", "roadmap"],
     page: ["page", "subpage", "sub-page", "new page"], link: ["link to page", "link page", "page link", ..."link mention insert embed reference".split(" ")],
+    preview: ["show preview", "preview"],
     web: ["web", "web link", "url", "website", "bookmark", "address"],
     image: ["photo", "image", "picture", "img", "upload photo"], video: ["video", "movie", "film"], audio: ["audio", "sound", "voice", "music"], pdf: ["pdf"], attach: ["file", "attachment", "attach"],
     today: ["today", "date", "now", "time", "tomorrow", "yesterday"], emoji: ["emoji", "smiley", "face"],
@@ -94,4 +95,8 @@ test("a command is asked for behind / within a line, right before the cursor", (
   assert.deepEqual(ask("/tablemilk", 6), { from: 0, to: 6, query: "table" });
   assert.deepEqual(ask("milk /turn into h"), { from: 5, to: 17, query: "turn into h" });
   for (const t of ["and/or", "https://a", "1 / 2", "1 /2 ", "a //b", "a /b/c", `a /${"x".repeat(40)}`]) assert.equal(ask(t), null, t);
+});
+
+test("a bookmark is a link, or its preview", () => {
+  assert.deepEqual(found("bookmark").map((k) => k.label), ["Web link", "Show preview"]);
 });

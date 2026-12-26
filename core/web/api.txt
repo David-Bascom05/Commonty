@@ -1,0 +1,18 @@
+# commonty-web: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: #[derive(Default)] pub struct Web
+crate: impl Fetch for Web
+crate: impl Resolver for PublicOnly
+crate: impl Web
+crate: impl Web :: pub fn within(whole: Duration) -> Web
+crate: pub fn begin(f: &dyn Fetch, url: &str, max: usize) -> Option<(Vec<u8>, bool, String)>
+crate: pub fn domain_ok(d: &str) -> bool
+crate: pub fn get(f: &dyn Fetch, url: &str, max: usize) -> Option<(Vec<u8>, String)>
+crate: pub fn host_of(url: &str) -> Option<String>
+crate: pub fn public_ip(ip: IpAddr) -> bool
+crate: pub fn resolve(base: &str, href: &str) -> Option<String>
+crate: pub struct Fetched
+crate: pub struct Fetched :: pub body: Vec<u8>
+crate: pub struct Fetched :: pub location: Option<String>
+crate: pub struct Fetched :: pub status: u16
+crate: pub trait Fetch: Send + Sync
+crate: pub trait Fetch: Send + Sync :: fn get(&self, url: &str, max: usize) -> Result<Fetched, String>

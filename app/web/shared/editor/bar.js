@@ -16,16 +16,17 @@ const MARKS = [["bold", "Bold", "B"], ["italic", "Italic", "I"], ["underline", "
 const TONES = [["color", "Words", "words"], ["highlight", "Behind", "behind"]];
 
 // asks for a web address beside `anchor`; done(address), "" to take it away
-export function askLink(anchor, { now = "", done }) {
+// `label`: what its button says
+export function askLink(anchor, { now = "", label = "Link", done }) {
   const field = el("c-field", { label: "Web address", placeholder: "example.com", inputmode: "url", value: now });
   const wrong = el("c-notice", { tone: "warn", text: "Type a web address, as example.com", hidden: true });
   const set = (to) => { p.close(); done(to); };
-  const p = popover(anchor, { label: "Link", className: "editor-link", body: el("form", { onsubmit: (e) => {
+  const p = popover(anchor, { label, className: "editor-link", body: el("form", { onsubmit: (e) => {
     e.preventDefault();
     const to = address(field.value);
     wrong.hidden = Boolean(to);
     if (to) set(to);
-  } }, field, wrong, el("div", { className: "go" }, now ? el("c-button", { label: "Remove", variant: "quiet", onclick: () => set("") }) : null, el("c-button", { label: "Link", size: "tiny", type: "submit" }))) });
+  } }, field, wrong, el("div", { className: "go" }, now ? el("c-button", { label: "Remove", variant: "quiet", onclick: () => set("") }) : null, el("c-button", { label, size: "tiny", type: "submit" }))) });
 }
 
 // chosen(): { b, text, start, end } or null; put(on, key, to) marks it;
