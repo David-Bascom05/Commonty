@@ -65,8 +65,8 @@ let
   ++ lib.optional (pkgs.commontyHomeLossProtection or false) "home-loss-protection";
 
   # what Cargo reads to know a workspace, and of `whole` what it compiles: the
-  # other members' files are there by name alone, so a change in one leaves
-  # what is built from this as it was
+  # other members' targets are there by name alone, so a change in one, or a
+  # new file beside them, leaves what is built from this as it was
   tree =
     {
       root,
@@ -79,9 +79,23 @@ let
         (../. + "/${m}/src")
         (../. + "/${m}/benches")
       ];
-      names = map (f: lib.removePrefix "${toString ../.}/" (toString f)) (
-        lib.filter (lib.hasSuffix ".rs") (lib.concatMap named (lib.subtractLists whole of))
-      );
+      # a file that makes a target: Cargo finds it by itself, or the manifest names it
+      target =
+        m:
+        let
+          t = lib.importTOML (../. + "/${m}/Cargo.toml");
+          given = lib.catAttrs "path" ([ (t.lib or { }) ] ++ t.bin or [ ] ++ t.bench or [ ]);
+        in
+        f:
+        lib.elem f ([ "src/lib.rs" "src/main.rs" ] ++ given) || lib.hasPrefix "src/bin/" f || lib.hasPrefix "benches/" f;
+      names = lib.concatMap (
+        m:
+        map (f: "${m}/${f}") (
+          lib.filter (f: lib.hasSuffix ".rs" f && target m f) (
+            map (f: lib.removePrefix "${toString (../. + "/${m}")}/" (toString f)) (named m)
+          )
+        )
+      ) (lib.subtractLists whole of);
       files = lib.fileset.toSource {
         root = ../.;
         fileset = lib.fileset.unions (
