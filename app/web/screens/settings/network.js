@@ -1,71 +1,103 @@
 // Settings, Network (docs/design/compute.md, Networking): the private
-// networks this device is on, ports from this computer carried to names on
-// them, and joining through the system once the person allows it
+// networks this device is on with the computers there, ports of this computer
+// carried to names on them, and joining through the system once the person
+// allows it
 "use strict";
 
 import { el } from "../../kit/dom.js";
-import { invoke, fail, toast } from "../../app.js";
+import { confirmPopup, popup } from "../../kit/popup.js";
+import { invoke, fail, go, status } from "../../app.js";
 
 const ask = (action) => invoke("network", { action });
 
-function section(title, body, ...buttons) {
-  return el("section", { className: "sect" }, el("h2", { text: title }), body, ...buttons);
+const whose = (k) => ({ member: "Yours", org: "Organisation", game: "Game server" })[k] ?? k;
+
+// one computer, its addresses behind a press
+function computer({ name, v6, v4, hosted }, more) {
+  let shown = null;
+  const row = el("c-row", { icon: hosted ? "box" : "laptop", title: name, action: "Addresses", ...more });
+  row.onaction = () => {
+    if (shown) { shown.remove(); shown = null; return; }
+    shown = el("div", { className: "at" }, ...[name, v4, v6].filter(Boolean).map((value) => el("c-codebox", { value })));
+    row.after(shown);
+  };
+  return row;
 }
 
-const kindWord = (k) => ({ member: "Yours", org: "Organisation", game: "Game server" })[k] ?? k;
-
-function networkCard(n) {
-  const joined = n.joined?.system ? `Through the system (${n.joined.system})` : n.joined === "app" ? "In the app" : "Joining";
-  return el("div", { className: "card rows" },
-    el("c-row", { icon: "team", title: `${n.label} · ${kindWord(n.kind)}`, meta: `${n.me}.internal · ${n.v6}${n.v4 ? ` · ${n.v4}` : ""}`, end: el("span", { className: "meta", text: joined }) }),
-    ...n.nodes.map((x) => el("c-row", { icon: x.hosted ? "box" : "laptop", title: x.name })));
+function network(n) {
+  return el("section", { className: "sect" },
+    el("div", { className: "card rows" },
+      el("c-row", { icon: n.kind === "game" ? "game" : n.kind === "org" ? "team" : "person", title: n.label,
+        badge: n.joined ? "Connected" : "Connecting", badgeTone: n.joined ? "green" : "amber",
+        meta: n.joined?.system ? `${whose(n.kind)} · through the system, ${n.joined.system}` : whose(n.kind) }),
+      computer({ name: `${n.me}.internal`, v6: n.v6, v4: n.v4 }, { badge: "This device" }),
+      // a link is made when something is sent: without one a computer is not down
+      ...n.nodes.map((x) => computer(x, x.connected ? { badge: "Connected" } : { badge: "Idle", badgeTone: "grey" }))));
 }
 
-function forwardForm(done) {
-  const name = el("c-field", { id: "fwd-name", label: "Name", placeholder: "db.blog.internal", mono: true });
-  const port = el("c-field", { id: "fwd-port", label: "Port", placeholder: "5432", mono: true });
-  const add = el("c-button", { label: "Forward", type: "submit", variant: "secondary", size: "small" });
-  return el("form", { className: "card fwd", onsubmit: async (e) => {
+function newForward(done) {
+  const name = el("c-field", { label: "Name", placeholder: "db.blog.internal", mono: true, required: true });
+  const port = el("c-field", { label: "Port", placeholder: "5432", mono: true, required: true });
+  const problem = el("c-notice", { tone: "warn", hidden: true });
+  const add = el("c-button", { label: "Add", onclick: () => form.requestSubmit() });
+  const form = el("form", { className: "forward-form", noValidate: true }, name, port, problem);
+  form.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); form.requestSubmit(); } });
+  form.addEventListener("submit", async (e) => {
     e.preventDefault();
+    if (add.busy) return;
+    problem.hidden = true;
+    const to = name.value.trim(), n = Number(port.value);
+    name.error = to ? null : "Type a name";
+    port.error = Number.isInteger(n) && n > 0 && n < 65536 ? null : "1 to 65535";
+    if (name.error || port.error) { (name.error ? name : port).focus(); return; }
+    add.busy = true;
     try {
-      const r = await ask({ do: "forward", name: name.value.trim(), port: Number(port.value) });
-      toast(`localhost:${r.local} → ${name.value.trim()}:${port.value}`);
+      await ask({ do: "forward", name: to, port: n });
+      p.close();
       done();
-    } catch (err) { fail(err); }
-  } }, name, port, add);
+    } catch (err) { problem.failure = err; problem.hidden = false; }
+    finally { add.busy = false; }
+  });
+  const p = popup({ title: "Forward a port", className: "small", body: form, foot: add });
+}
+
+function forwards(all, done) {
+  const rows = all.map((f) => {
+    const down = f.state?.down;
+    const r = el("c-row", { icon: down ? "warn" : "globe", title: `localhost:${f.local}`, meta: `${f.name}:${f.port}${down ? `\n${down}` : ""}`,
+      ...(down ? { badge: "Down", badgeTone: "amber" } : f.state === "up" ? {} : { badge: "Waiting for the name", badgeTone: "grey" }),
+      action: "Remove", danger: true, confirm: "Stop this forward?" });
+    r.onaction = async () => { try { await ask({ do: "unforward", local: f.local }); done(); } catch (e) { fail(e); } };
+    return r;
+  });
+  return el("section", { className: "sect" }, el("h2", { text: "Forwards" }),
+    rows.length ? el("div", { className: "card rows" }, ...rows) : null,
+    el("c-button", { label: "Add", icon: "plus", variant: "secondary", size: "small", onclick: () => newForward(done) }));
 }
 
 function systemRow(s, done, title = "Join through the system") {
-  const row = el("c-row", { icon: "lock", title, meta: s.system ? "On: every program on this device reaches the networks" : "Off: only the app and its forwards" });
-  if (!s.systemOffered) {
-    row.update({ meta: "This device joins in the app" });
-    return row;
-  }
-  if (s.system) {
-    row.update({ action: "Turn off" });
-    row.onaction = async () => { try { await ask({ do: "system", on: false }); done(); } catch (e) { fail(e); } };
-    return row;
-  }
-  row.update({ action: "Turn on" });
-  row.onaction = () => {
+  if (!s.systemOffered) return el("c-row", { icon: "lock", title, meta: "This device joins in the app" });
+  const toggle = el("c-toggle", { label: title, checked: s.system });
+  const set = (on) => ask({ do: "system", on });
+  toggle.addEventListener("change", async () => {
+    if (!toggle.checked) {
+      try { await set(false); } catch (e) { fail(e); }
+      done();
+      return;
+    }
     // the person allows it here first; the system then asks in its own words
-    const prompt = el("div", { className: "card" },
-      el("c-notice", { tone: "warn", text: "Every program on this device will reach your networks' computers, sites and servers by name. The system asks you to allow it next." }),
-      el("div", { className: "buttons" },
-        el("c-button", { label: "Allow", onclick: async () => { try { await ask({ do: "system", on: true }); done(); } catch (e) { fail(e); } } }),
-        el("c-button", { label: "Not now", variant: "secondary", onclick: () => prompt.replaceWith(row) })));
-    row.replaceWith(prompt);
-  };
-  return row;
+    confirmPopup({ title: `${title}?`, yes: "Allow", danger: false, onclose: done,
+      text: "Every program on this device will reach your networks' computers, sites and servers by name. The system asks you to allow it next.",
+      onyes: async () => { try { await set(true); } catch (e) { fail(e); throw e; } } });
+  });
+  return el("c-row", { icon: "lock", title, meta: "Every program on this device reaches your networks", end: toggle });
 }
 
 // The switch alone, for a guest: they have Games and no Settings, and a game
 // reaches a server only over the network
 export function networkSwitch(title) {
   const body = el("section", { className: "network-tab" });
-  const draw = () => ask({ do: "status" }).then((s) => {
-    body.replaceChildren(el("div", { className: "card rows" }, systemRow(s, draw, title)));
-  }).catch(fail);
+  const draw = () => ask({ do: "status" }).then((s) => { body.replaceChildren(el("div", { className: "card rows" }, systemRow(s, draw, title))); }).catch(fail);
   draw();
   return body;
 }
@@ -73,18 +105,14 @@ export function networkSwitch(title) {
 export function networkTab() {
   const body = el("c-sections", { className: "tab network-tab" }, el("div", { className: "empty", text: "Loading…" }));
   const draw = () => ask({ do: "status" }).then((s) => {
-    const nets = s.networks.length ? s.networks.map(networkCard) : [el("div", { className: "empty", text: "No networks yet" })];
-    const fwds = el("div", { className: "card rows" }, ...s.forwards.map((f) => {
-      const state = f.state?.down ? `Down: ${f.state.down}` : f.state === "up" ? "" : " · Waiting for the name";
-      const r = el("c-row", { icon: f.state?.down ? "warn" : "globe", title: `localhost:${f.local}`, meta: `${f.name}:${f.port}${f.state?.down ? ` · ${state}` : state}`, action: "Remove", danger: true, confirm: "Stop this forward?" });
-      r.onaction = async () => { try { await ask({ do: "unforward", local: f.local }); draw(); } catch (e) { fail(e); } };
-      return r;
-    }));
-    body.replaceChildren(
-      section("Networks", el("div", { className: "nets" }, ...nets)),
-      section("Forwards", s.forwards.length ? fwds : el("div", { className: "empty", text: "None" }), forwardForm(draw)),
-      section("This device", el("div", { className: "card rows" }, systemRow(s, draw))));
-  }).catch((e) => { body.replaceChildren(el("div", { className: "empty", text: "Networks could not be read" })); fail(e); });
+    // a computer of one's own is what a member's network is made with
+    const none = () => el("section", { className: "sect wide" }, el("c-empty", { icon: "globe", title: "No networks yet",
+      action: status.apps?.includes("computers") ? el("c-button", { label: "Make a computer", onclick: () => go("computers") }) : undefined }));
+    body.replaceChildren(...[
+      ...(s.networks.length ? s.networks.map(network) : [none()]),
+      s.networks.length || s.forwards.length ? forwards(s.forwards, draw) : null,
+      el("section", { className: "sect" }, el("h2", { text: "This device" }), el("div", { className: "card rows" }, systemRow(s, draw)))].filter(Boolean));
+  }).catch((e) => { body.replaceChildren(el("section", { className: "sect wide" }, el("c-empty", { failure: e, action: el("c-button", { label: "Try again", variant: "secondary", onclick: draw }) }))); });
   draw();
   return body;
 }

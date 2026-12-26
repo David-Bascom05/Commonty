@@ -52,9 +52,12 @@
 .licence-text { white-space: pre-wrap; font: 13px/1.5 var(--mono, monospace); background: var(--paper); border: 1px solid var(--line); border-radius: var(--r); padding: 16px; margin: 0; }
 
 /* Network: the networks side by side, a forward's fields on one line */
-.network-tab .nets { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); }
-.network-tab .fwd { display: flex; gap: 8px; align-items: flex-end; flex-wrap: wrap; margin-top: 8px; }
-.network-tab .buttons { display: flex; gap: 8px; margin-top: 8px; }
+.network-tab .rows > .at { display: grid; gap: 8px; padding: 0 20px 16px 58px; border-top: 0; }
+.network-tab c-row .meta { white-space: pre-line; }
+@media (max-width: 600px) { .network-tab .rows > .at { padding: 0 16px 16px; } .network-tab c-row .title { flex-wrap: wrap; gap: 4px 10px; } }
+.network-tab .sect > c-button { align-self: flex-start; margin-top: 12px; }
+.forward-form { display: grid; grid-template-columns: minmax(0, 1fr) 110px; gap: 12px; align-items: start; }
+.forward-form c-notice { grid-column: 1 / -1; }
 .link-back { align-self: flex-start; margin-bottom: calc(var(--s4) * -1); padding: 6px 0; border: 0; background: none; color: var(--link); font: 600 14px var(--sans); cursor: pointer; }
 .link-back:is(c-sections > *) { margin-bottom: var(--s4); }
 .link-back:hover { text-decoration: underline; }

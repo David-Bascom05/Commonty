@@ -361,6 +361,7 @@ impl Privnet {
                             "joined": how,
                             "nodes": n.nodes.iter().filter(|x| x.key() != node).map(|x| json!({
                                 "name": format!("{}.internal", x.key()), "hosted": x.hosted,
+                                "v6": x.v6.to_string(), "v4": x.v4.map(|a| a.to_string()), "connected": r.connected(&x.carrier),
                             })).collect::<Vec<_>>(),
                         }))
                     })
