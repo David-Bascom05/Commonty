@@ -2614,7 +2614,7 @@ fn desktop() -> Vec<Step> {
         s("GitBackHome", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Git'), 300)", ".git-home .repo-row"),
         // an organisation's own: made beside one's own, listed with them,
         // pushed to and read at its address
-        s("GitOrgNew", "__w.click('.git-home .head a.gbtn', 'New')", "=[...(document.querySelector('.owner-name c-select')?.options ?? [])].map((o) => o.value).join().startsWith('david,acme')"),
+        s("GitOrgNew", "__w.click('.git-home .head a.gbtn', 'New')", "=[...document.querySelectorAll('.owner-name c-select option')].map((o) => o.value).join().startsWith('david,ourfamily,acme')"),
         s("GitOrgOwner", "(() => { const c = document.querySelector('.owner-name c-select'); c.value = 'acme'; c.dispatchEvent(new CustomEvent('change', { detail: 'acme' })); })()", "=document.querySelectorAll('.new-form .choices input').length === 1 && document.querySelector('.new-form .choices').textContent.includes('Those with access to Git in acme')"),
         s("GitOrgMade", "__w.type('#repo-name', 'tools'); __w.click('.new-form button[type=submit]')", "=document.querySelector('c-repohead .repo')?.textContent === 'tools' && document.querySelector('c-repohead .owner')?.textContent === 'acme' && document.querySelector('.empty-repo .push') && !document.querySelector('.saving')"),
         s("GitOrgListed", "__w.click('.git-row .place', 'Repositories')", "=[...document.querySelectorAll('.git-home .main-col .repo-row')].map((r) => r.textContent).filter((t) => t.includes('acme') && t.includes('tools')).length === 1 && [...document.querySelectorAll('.git-home .main-col .repo-row .rname')].some((r) => r.textContent.includes('garden'))"),

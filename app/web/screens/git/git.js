@@ -726,7 +726,7 @@ function starsShown(host, mine) {
 // the person's star, and how many there are, as this device checked them
 function starBox(p, host, repo) {
   if (host.web) return host.star?.(p, repo) ?? null;
-  if (host.readOnly) return null;
+  if (host.readOnly || host.org) return null;
   const button = btn("Star", "star", () => flip(), "star");
   const words = button.lastChild;
   const n = el("span", { className: "n" });
@@ -762,7 +762,7 @@ function starBox(p, host, repo) {
 const HEARD = [{ value: "all", label: "All activity" }, { value: "participating", label: "Participating and mentions" }, { value: "ignore", label: "Ignore" }];
 
 function watchBox(p, host) {
-  if (host.web) return null;
+  if (host.web || host.org) return null;
   const pick = el("c-select", { label: "Watch", bare: true, size: "small", title: "What you hear of", options: HEARD });
   host.data.watch(p.owner, p.repo).then((w) => { pick.value = w.level; }).catch(() => {});
   pick.addEventListener("change", () => host.data.watch(p.owner, p.repo, pick.value).then(() => host.toast("Watching changed"), (e) => host.fail(e)));
