@@ -260,7 +260,7 @@ class Writes(unittest.TestCase):
                      "commonty_storage::boxes::atomic_write(dir, name, b, None)", "kept::write_twice(p, b)", "kept::write(p, b)", "commonty_app_core::files::replace_file(to, f)"):
             self.assertEqual(len(layers.FILES.findall(line)), 1, line)
         for line in ("d.with_client_mut(|c| x)", "d.by(a).with_client_waiting(f)", "d.with_shared_waiting(ns, f)", "d.with_client_mut_bg(f)", "d.with_client_lent(f)", "d.with_client_away(f)", "d.with_shared(ns, true, f)",
-                     "d.with_shared_device(ns, true, f)", "d.with_shared_client(ns, true, f)", "d.save_file(n, b)", "inbox::save_locked(d, n, b, t)"):
+                     "d.with_shared_device(ns, true, f)", "d.with_shared_client(ns, true, f)", "d.save_file(n, b)", "d.take_file(n, r)", "d.by(a).take_new_file(n, r)", "inbox::save_locked(d, n, b, t)"):
             self.assertEqual(len(layers.CLIENT.findall(line)), 1, line)
         for line in ("std::fs::read(p)", "File::open(p)", "d.with_client(|c| x)", "d.saves(\"mail\").save(n, b, on)", "std::fs::remove_file(p)"):
             self.assertEqual(layers.FILES.findall(line) + layers.CLIENT.findall(line), [], line)

@@ -800,14 +800,19 @@ const KEYS = [
   ["C", "New email"], ["/", "Search"], ["Z", "Undo"], ["Esc", "Close"], ["?", "These keys"],
 ];
 
+// the messages' rows are on the screen: not under Drafts, where the inbox is
+// asked for too, nor when it could not be read or a message covers it
+const listShows = () => view.folder !== "drafts" && Boolean(screen.items.querySelector(".msg")?.checkVisibility());
+
+// no key acts on a message that is not on the screen
 function onKey(ev) {
   // a key a popup or a menu took, or one typed into a field, is not the list's
   if (!screen?.root.isConnected || ev.defaultPrevented || ev.ctrlKey || ev.metaKey || ev.altKey) return;
   if (document.querySelector(".c-veil, .c-menu") || ev.target.closest?.("input, textarea, select, c-select, [contenteditable]")) return;
   const press = (b) => () => { if (!b.disabled) b.click(); };
-  const on = (many, b) => () => (screen.picked.size ? many() : press(b)());
+  const on = (many, b) => () => (screen.picked.size && listShows() ? many() : press(b)());
   const act = {
-    j: () => step(1), k: () => step(-1), x: () => pickRow(screen.open), a: pickAll,
+    j: () => step(1), k: () => step(-1), x: () => { if (listShows()) pickRow(screen.open); }, a: () => { if (listShows()) pickAll(); },
     e: on(() => { if (!pickedOnes().some((e) => e.spam)) putAway(...pickedOnes()); }, screen.archive), "!": on(() => asSpam(...pickedOnes()), screen.spam), u: on(markPicked, screen.read), l: press(screen.label), r: press(screen.reply),
     c: () => go("compose"), "/": () => { const f = $("header").querySelector("input[type=search]"); f.focus(); f.select(); }, z: () => undo?.(),
     Escape: () => { if (screen.picked.size) unpick(); else if (screen.open) closeMessage(); else if (screen.query) find(""); },
