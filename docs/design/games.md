@@ -377,9 +377,9 @@ Decided 2026-12-08 (David).
 
 Decided 2026-12-08 (David).
 
-- A live console: the game's output as it comes, as a terminal (mono, newest
+- A live console: the game's output as it comes, as a terminal (black, mono, newest
   at the bottom, selectable, Copy all, Up and Down for what was typed, and
-  what it waits for when there is nothing), and a line to type
+  what it waits for when there is nothing), its last line the one to type
   commands into the game. Owner and those with Manage only (an
   organisation's Manage included).
 - RCON is spoken by the runner inside the VM, to the game on its own
