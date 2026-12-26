@@ -18,7 +18,8 @@ function cut(from) {
 function node(tag, props = {}) {
   const n = { tag, ...props, children: [], parent: null, isConnected: false };
   // words between elements are a text node, as in a page
-  n.append = (...cs) => { for (const c of cs.filter(Boolean).map((c) => (typeof c === "string" ? node("#text", { text: c }) : c))) { c.parent = n; c.isConnected = n.isConnected; n.children.push(c); } };
+  // as a page's own does, which writes "null" for a null
+  n.append = (...cs) => { for (const c of cs.map((c) => (c === null || c === undefined ? String(c) : c)).filter(Boolean).map((c) => (typeof c === "string" ? node("#text", { text: c }) : c))) { c.parent = n; c.isConnected = n.isConnected; n.children.push(c); } };
   n.remove = () => { if (n.parent) n.parent.children = n.parent.children.filter((c) => c !== n); n.parent = null; n.isConnected = false; };
   n.replaceChildren = (...cs) => { for (const c of [...n.children]) c.remove(); n.append(...cs); };
   n.querySelectorAll = (sel) => {
@@ -32,17 +33,19 @@ function node(tag, props = {}) {
   n.classList = { toggle: (c, on) => { n.className = [...(n.className ?? "").split(" ").filter((x) => x && x !== c), ...(on ? [c] : [])].join(" "); } };
   return n;
 }
-const el = (tag, props = {}, ...children) => { const n = node(tag, props); n.append(...children); return n; };
+const el = (tag, props = {}, ...children) => { const n = node(tag, props); n.append(...children.filter(Boolean)); return n; };
 
 function music() {
   const page = node("div");
   page.isConnected = true;
   let answer;
-  const ask = () => new Promise((ok) => { answer = ok; });
-  const m = new Function("el", "page", "ask", "songs", "play", `let status = null, panel = null, lib = {};
+  let told = () => {};
+  const ask = () => { told(); return new Promise((ok) => { answer = ok; }); };
+  const m = new Function("el", "page", "ask", "songs", "play", `let status = null, panel = null, lib = {}, queued = {};
+    const icon = () => el("i"), cover = () => el("i");
     ${cut("function drawPanel() {")}
     return { drawPanel, set: (s, p) => { status = s; panel = p; } };`)(el, page, ask, () => new Map(), () => {});
-  return { ...m, page, lyrics: (l) => answer(l) };
+  return { ...m, page, lyrics: (l) => answer(l), names: (q) => answer(q), again: (f) => { told = f; } };
 }
 const settled = () => new Promise((ok) => setImmediate(ok));
 const LYRICS = { synced: [[0, "one"], [5000, "two"]] };
@@ -68,6 +71,22 @@ test("a search of one's own music alone asks no catalogue, and one of everything
   await settled(); await settled();
   assert.deepEqual(own.filter((a) => a.do === "catalogueSearch"), []);
   assert.equal(all.filter((a) => a.do === "catalogueSearch" && a.words === "rope").length, 2);
+});
+
+test("the queue never shows a song it has no name of, and draws each name as it comes", async () => {
+  const m = music();
+  m.set({ track: "a", at: 0, ms: 0, playing: true, queue: ["a", "b", "c"], order: [0, 1, 2] }, "queue");
+  m.drawPanel();
+  const words = () => { const all = (n) => [n.text, ...n.children.flatMap(all)]; return all(m.page).filter(Boolean).join("|"); };
+  assert.ok(!words().includes("null"), words());
+  m.names({ a: { title: "Relay", show: "Juno Static" }, b: { title: "Fence Line", show: "Copper Fields" } });
+  await settled();
+  assert.equal(words(), "Queue|Relay|Juno Static|Fence Line|Copper Fields", "one without a name holds back none of the others");
+  // and it is not asked for over and over
+  let asked = 0;
+  m.again(() => { asked++; });
+  for (let i = 0; i < 5; i++) { m.names({ a: { title: "Relay", show: "Juno Static" }, b: { title: "Fence Line", show: "Copper Fields" } }); await settled(); }
+  assert.equal(asked, 0);
 });
 
 test("lyrics that come once the player has stopped draw nothing and throw nothing", async () => {
