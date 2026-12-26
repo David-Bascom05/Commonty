@@ -52,21 +52,47 @@ test("every link and picture in a guide is there", () => {
 // what another program calls its own buttons
 const OTHERS = ["More info", "Run anyway", "System Settings", "Privacy & Security", "Open Anyway"];
 
-test("every button a guide names in bold is on a screen", () => {
-  const web = join(root, "app", "web");
-  const screens = files(web).filter((f) => /\.(js|html)$/.test(f) && !/^(vendor|guide|screens\/docs)\/|\.test\./.test(f))
-    .map((f) => readFileSync(join(web, f), "utf8")).join("\n");
-  // a whole string as written: "Name", 'Name' or `Name`
-  const shown = (name) => [`"${name}"`, `'${name}'`, `\`${name}\``].some((q) => screens.includes(q));
+// the scripts of the window, by the folder of screens they are in
+const web = join(root, "app", "web");
+const scripts = files(web).filter((f) => /\.(js|html)$/.test(f) && !/^(vendor|guide|screens\/docs)\/|\.test\./.test(f))
+  .map((f) => ({ f, code: readFileSync(join(web, f), "utf8") }));
+const inside = (dir) => scripts.filter((s) => s.f.startsWith(`${dir}/`)).map((s) => s.code).join("\n");
+// what is on every screen: the window's own, the header and Home, and the kit's
+const FRAME = scripts.filter((s) => !s.f.startsWith("screens/") || /^screens\/[^/]+$/.test(s.f)).map((s) => s.code).join("\n");
+// an app's name on Home, and the folder of its screens
+const APPS = new Map([...readFileSync(join(web, "apps.js"), "utf8").matchAll(/\{ key: "(\w+)", name: "([^"]+)"/g)].map((m) => [m[2], m[1]]));
+APPS.set("Settings", "settings");
+const SCREENS = new Map([...APPS.values()].map((key) => [key, inside(`screens/${key}`)]));
+// signing in and Settings are what the guides outside an app are about
+const GENERAL = [inside("screens/signin"), SCREENS.get("settings")];
+// a whole string as written: "Name", 'Name' or `Name`
+const shown = (code, name) => [`"${name}"`, `'${name}'`, `\`${name}\``].some((q) => code.includes(q));
+
+// the names in bold on page `id` that are not on the screens it is about: its
+// own app's, those of an app it names in bold (Settings among them), and what
+// is on every screen
+function missing(id, body) {
+  const [top, app] = id.split("/");
+  const names = [...body.matchAll(/\*\*([^*]+)\*\*/g)].map((m) => m[1].replace(/\s+/g, " "))
+    // a whole sentence in bold is stress, but in an app's guide what the app says
+    .filter((b) => top === "apps" || !/[.!?]$/.test(b)).flatMap((b) => b.split(" → "));
+  const own = top === "apps" ? [SCREENS.get(app)] : GENERAL;
+  const code = [FRAME, ...own, ...names.filter((n) => APPS.has(n)).map((n) => SCREENS.get(APPS.get(n)))];
+  return names.filter((n) => !OTHERS.includes(n) && !code.some((c) => shown(c, n)));
+}
+
+test("every button, menu and message a guide has in bold is on the screens of its app", () => {
+  for (const id of pages.keys()) if (id.startsWith("apps/")) assert.ok(SCREENS.get(id.split("/")[1]), `${id}: no app of that name`);
   // in developers/, bold is also other things (commands, GitHub's words)
-  for (const [id, page] of pages) {
-    if (id.startsWith("developers/")) continue;
-    for (const [, bold] of page.body.matchAll(/\*\*([^*]+)\*\*/g)) {
-      // a whole sentence in bold is stress, not a name
-      if (/[.!?]$/.test(bold)) continue;
-      for (const name of bold.split(" → ")) assert.ok(shown(name) || OTHERS.includes(name), `${id}: no screen says "${name}"`);
-    }
-  }
+  const wrong = [...pages].filter(([id]) => !id.startsWith("developers/")).flatMap(([id, p]) => missing(id, p.body).map((n) => `${id}: its screens do not say "${n}"`));
+  assert.deepEqual(wrong, []);
+});
+
+test("a name from another app's screens is found out, unless the guide goes there", () => {
+  assert.deepEqual(missing("apps/files/x", "Press **New album**."), ["New album"]);
+  assert.deepEqual(missing("apps/files/x", "Open **Photos** and press **New album**."), []);
+  assert.deepEqual(missing("apps/photos/x", "Press **New album**, then **Nowhere to be seen**."), ["Nowhere to be seen"]);
+  assert.deepEqual(missing("apps/files/x", "It says **Nothing is ever said so.**"), ["Nothing is ever said so."]);
 });
 
 test("a link from a page resolves from its folder", () => {
