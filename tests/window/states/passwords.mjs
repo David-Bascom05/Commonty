@@ -31,7 +31,7 @@ const APP = `(() => {
     entry("d", "Bank (conflict, phone, 2026-12-20)", { editable: false }, { password: "from the phone" }),
   ];
   const answers = {
-    status: () => ({ on: true, open: true, setUp: true, signedIn: [], running: true }), items: () => ({ items: window.__items, folders: [], shared: [], revision: 1 }), sends: () => ({ available: false }), emergency: () => ({ available: false }), draftRead: () => ({ drafts: [] }),
+    status: () => ({ on: true, open: true, setUp: true }), items: () => ({ items: window.__items, folders: [], shared: [], revision: 1 }), sends: () => ({ available: false }), emergency: () => ({ available: false }), draftRead: () => ({ drafts: [] }),
     save: (a) => { const at = window.__items.findIndex((r) => r.id === a.item.id); const r = { ...a.item, id: a.item.id ?? "new" }; if (at < 0) window.__items.push(r); else window.__items[at] = r; return r; },
   };
   window.__TAURI__ = { core: { convertFileSrc: () => "", invoke: (name, args) => {
@@ -142,7 +142,8 @@ await step("the keys go through the results of a search", async (p) => {
 // turned off: what is not saved is said, and lost only by a second answer
 await step("Turn off loses no unfinished entry unasked", async (p) => {
   await p.run(`(() => { const old = window.__TAURI__.core.invoke; window.__turned = [];
-    window.__TAURI__.core.invoke = (name, args) => { if (name !== "passwords" || args.action.do !== "turn") return old(name, args); window.__turned.push(args.action); return Promise.resolve((args.action.lose ?? 0) < 2 ? { on: true, open: true, unsaved: 2 } : { on: false }); }; })()`);
+    window.__TAURI__.core.invoke = (name, args) => { if (args?.action?.do === "status") return Promise.resolve({ on: true, open: true, setUp: false, signedIn: [] });
+      if (name !== "passwords" || args.action.do !== "turn") return old(name, args); window.__turned.push(args.action); return Promise.resolve((args.action.lose ?? 0) < 2 ? { on: true, open: true, unsaved: 2 } : { on: false }); }; })()`);
   const off = async () => {
     await p.run(`import("./app.js").then((m) => m.go("passwordsSettings"))`);
     const row = `[...document.querySelectorAll("c-row")].find((x) => x.checkVisibility() && x.textContent.includes("Turn off on this device"))`;
