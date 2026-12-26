@@ -543,7 +543,7 @@ export function pdfMarks(root, pages, { ask, onSaved, onDone }) {
       if (beside) wrong.replaceChildren(el("c-notice", { text: "Another device changed this file too. Both versions are kept in Files." }));
     } catch (e) {
       if (closed) return;
-      wrong.replaceChildren(el("c-notice", { tone: "warn", text: `Not saved. ${String(e)}` }));
+      wrong.replaceChildren(el("c-notice", { failure: `Not saved. ${String(e)}` }));
     }
     saving = false;
     show();
