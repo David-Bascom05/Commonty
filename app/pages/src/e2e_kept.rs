@@ -232,7 +232,7 @@ fn the_icons_chosen_last_are_kept_with_the_choices() {
         let _sync = commonty_app_device::testing::hold_client(&d);
         for i in ["🏠", "🚀"] { d.pages(&json!({ "do": "prefs", "icon": i })).unwrap(); }
     }
-    d.lock(Why::Pressed);
+    d.lock(Why::Asked);
     std::fs::remove_dir_all(d.dir.join("pages")).unwrap();
     d.unlock(Some(PIN)).unwrap();
     let prefs = d.pages(&json!({ "do": "open" })).unwrap()["prefs"].clone();
