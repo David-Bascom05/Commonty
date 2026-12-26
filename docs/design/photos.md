@@ -353,6 +353,16 @@ at the size it is shown. It is met by making loading and drawing fast:
   is noted per device under the reader's version, and asked again when the
   reader changes.
 
+**The device's record of the library** (entries, tiles' places, stamps: the
+sealed `photos/state`, 17 MB for 20,000 photos) never makes anyone wait:
+
+- It is brought up to date with the library let go (`Look`): storage is read
+  and compared, and the result put in its place in a moment. Changed here
+  meanwhile, it looks again. Nothing new, nothing is written.
+- A photo's change writes that entry alone, at once, beside the record
+  (`photos/state-since`), so a photo just hidden is hidden after a sudden
+  stop too. The next whole record takes it in.
+
 ## Map
 
 David (2026-12-09): the map is ours, not a map company's. Protomaps' planet
@@ -736,7 +746,9 @@ Built:
   source straight to the boxes and go on by themselves after a restart;
   pictures are fetched when looked at and kept within the recent cache's
   cap; Stored bundles leave storage's cache. Walk steps with targets:
-  PhotosFirstPaint (first paint under 100 ms), PhotosFirstPaintCold (the
+  PhotosManyOpen (20,000 photos: opened from Home, from Trash and back from a
+  photo, every place on the screen with its picture under 100 ms, the grid
+  where it was left), PhotosFirstPaint (first paint under 100 ms), PhotosFirstPaintCold (the
   same with nothing kept, each month's tiles read from the boxes),
   PhotosImportPaint (during an import), SettingsKeepNothing.
 - Not yet: links for people without Commonty.

@@ -3607,6 +3607,7 @@ const HANDS_ON: &[(&str, &str, &str)] = &[
     ("PhotoEscape", "window.__h = null; window.__hands.escape(1).then((w) => { window.__h = w; }, (e) => { window.__h = [String(e)]; })", HELD),
     ("PhotoEscapeFocus", "window.__h = null; window.__hands.escape(2).then((w) => { window.__h = w; }, (e) => { window.__h = [String(e)]; })", HELD),
     ("PhotoEscapeVideo", "window.__h = null; window.__hands.escape(3).then((w) => { window.__h = w; }, (e) => { window.__h = [String(e)]; })", HELD),
+    ("PhotosManyOpen", MANY_OPEN, MANY_OPEN_OK),
     ("PhotosBarNormal", "window.__bar = null; __w.world({ photosMany: true }).then(() => window.__hands.many()).then(() => window.__hands.bar('normal')).then((b) => { window.__bar = b; }, (e) => { window.__bar = { shown: -1, why: String(e) }; })", BAR_NORMAL),
     ("PhotosBarFast", "window.__bar = null; window.__hands.bar('fast').then((b) => { window.__bar = b; }, (e) => { window.__bar = { shown: -1, why: String(e) }; })", BAR_FAST),
     ("PhotosBarJump", "window.__bar = null; window.__hands.bar('jump').then((b) => { window.__bar = b; }, (e) => { window.__bar = { shown: -1, why: String(e) }; })", BAR_JUMP),
@@ -3614,6 +3615,40 @@ const HANDS_ON: &[(&str, &str, &str)] = &[
     // a photo open again, as the steps after these find it
     ("PhotosBarPhoto", "__w.click('.ph-tile')", ".ph-stage img"),
 ];
+// Photos opened with 20,000 photos, from Home, from Trash and back from a
+// photo: from the click until every place on the screen has its own picture,
+// the longest wait for a frame meanwhile, and the grid where it was left.
+// Then scrolled: the time between frames, and places passed without a picture
+#[cfg(target_os = "linux")]
+const MANY_OPEN_OK: &str = "=window.__open20 && (window.__note = JSON.stringify(window.__open20)) && ['fromHome', 'fromTrash', 'fromPhoto'].every((k) => window.__open20[k]?.[1] < 100) && window.__open20.kept === 50 && window.__open20.scroll1500.blank === 0 && window.__open20.scroll6000.blank === 0";
+#[cfg(target_os = "linux")]
+const MANY_OPEN: &str = r#"(async () => {
+    window.__open20 = null;
+    const q = (s) => document.querySelector(s), wait = (n) => new Promise((d) => setTimeout(d, n)), out = {};
+    const until = async (f, most = 8000) => { const t = performance.now(); while (!f()) { if (performance.now() - t > most) throw new Error('waited: ' + f); await new Promise(requestAnimationFrame); } };
+    await __w.world({ photosMany: true });
+    await window.__hands.many();
+    // every place on the screen with its own picture
+    const full = () => { const s = q('.ph-scroll'); if (!s) return false; const v = s.getBoundingClientRect(); const on = [...s.querySelectorAll('.ph-tile')].filter((t) => { const r = t.getBoundingClientRect(); return r.bottom > v.top && r.top < v.bottom; }); return on.length > 8 && on.every((t) => t.classList.contains('none') || t.querySelector('img, canvas:not(.rough):not(.glance)')); };
+    const visit = async (name, go) => { let longest = 0, last = performance.now(), on = true; const f = (t) => { longest = Math.max(longest, t - last); last = t; if (on) requestAnimationFrame(f); }; const t0 = performance.now(); requestAnimationFrame(f); go(); const task = performance.now() - t0; await wait(0); await until(full); out[name] = [Math.round(task), Math.round(performance.now() - t0), Math.round(longest)]; await wait(700); on = false; };
+    __w.click('c-header .home'); await until(() => q('.home-page .app')); await wait(600);
+    await visit('fromHome', () => __w.click('.home-page .app', 'Photos'));
+    await visit('trash', () => __w.click('.ph-nav button', 'Trash'));
+    await visit('fromTrash', () => __w.click('.ph-nav button', 'Photos'));
+    const s = q('.ph-scroll'); s.scrollTop = s.scrollHeight / 2; await wait(1500);
+    q('.ph-tile').click(); await until(() => q('.ph-stage img, .ph-stage canvas')); await wait(500);
+    await visit('fromPhoto', () => q('.ph-act[aria-label=Back]').click());
+    out.kept = Math.round(q('.ph-scroll').scrollTop / q('.ph-scroll').scrollHeight * 100);
+    // scrolled steadily for two seconds, at a reading and at a searching pace
+    for (const speed of [1500, 6000]) {
+        const sc = q('.ph-scroll'), gaps = [], from = sc.scrollTop, t0 = performance.now(); let last = t0; window.__photos.blank = 0; window.__photos.drawMax = 0;
+        await new Promise((done) => { const f = (t) => { gaps.push(t - last); last = t; sc.scrollTop = from + (t - t0) * speed / 1000; if (t - t0 < 2000) requestAnimationFrame(f); else done(); }; requestAnimationFrame(f); });
+        gaps.sort((a, b) => a - b);
+        out[`scroll${speed}`] = { p50: Math.round(gaps[gaps.length >> 1]), p95: Math.round(gaps[Math.floor(gaps.length * 0.95)]), max: Math.round(gaps.at(-1)), blank: window.__photos.blank, draw: Math.round(window.__photos.drawMax) };
+        await wait(600);
+    }
+    window.__open20 = out;
+})().catch((e) => { window.__open20 = { why: String(e) }; })"#;
 #[cfg(target_os = "linux")]
 const HELD: &str = "=window.__h && (window.__note = window.__h.join('; ')) === ''";
 #[cfg(target_os = "linux")]
