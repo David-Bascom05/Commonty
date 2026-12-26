@@ -496,6 +496,12 @@ keeps Owner.
   leave the map as it is: files that 0.14 and a later one saved are among the
   tests. A form not known here is drawn as a table, and a part or a condition
   not known here is left out and kept.
+- A Select value has the colour of its place among the options; none is stored.
+- Cells copied from a spreadsheet go in from the cell on (`screens/pages/grid.js`):
+  rows and options that are not there are made, what does not fit its column is
+  counted and left out, and one Undo takes it back.
+- A card, a calendar's entry and a row are drawn with `kit/carry.js`; `move_row`
+  puts a row behind another in the order the table keeps.
 - `/board`, `/calendar`, `/gallery`, `/list` and `/timeline` put a database
   into the page with that view first, and with the column it stands on.
 - Which view was open last is remembered on the device.
