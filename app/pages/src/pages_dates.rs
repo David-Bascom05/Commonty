@@ -1,0 +1,127 @@
+// Dates in a text (docs/design/pages.md, Dates): words that carry the day they
+// mean, with a time and when to remind of it if they have one. The words stay
+// words, so an app that knows no dates shows them and keeps what they carry
+use super::*;
+
+pub(super) const DATE: &str = "date";
+/// The furthest ahead of a date it is reminded of: four weeks, in minutes
+const AHEAD: u32 = 28 * 24 * 60;
+
+/// `2026-12-28`, `2026-12-28T15:00`, and either with `/60`: reminded so many minutes before
+/// (before nine in the morning, for a day without a time). Of the place the reader is in
+pub(super) fn a_date(v: &str) -> bool {
+    let (when, before) = v.split_once('/').map_or((v, None), |(w, b)| (w, Some(b)));
+    let two = |s: &str, max: u32| s.len() == 2 && s.bytes().all(|c| c.is_ascii_digit()) && s.parse::<u32>().is_ok_and(|n| n <= max);
+    let (day, time) = when.split_once('T').map_or((when, None), |(d, t)| (d, Some(t)));
+    let mut d = day.split('-');
+    let (Some(y), Some(m), Some(n), None) = (d.next(), d.next(), d.next(), d.next()) else { return false };
+    if y.len() != 4 || !y.bytes().all(|c| c.is_ascii_digit()) || !two(m, 12) || !two(n, 31) { return false; }
+    let (y, m, n) = (y.parse::<u32>().unwrap_or(0), m.parse::<u32>().unwrap_or(0), n.parse::<u32>().unwrap_or(0));
+    let leap = y % 4 == 0 && (y % 100 != 0 || y % 400 == 0);
+    let long = match m { 2 => 28 + u32::from(leap), 4 | 6 | 9 | 11 => 30, _ => 31 };
+    y >= 1 && m >= 1 && (1..=long).contains(&n)
+        && time.is_none_or(|t| t.split_once(':').is_some_and(|(h, m)| two(h, 23) && two(m, 59)))
+        && before.is_none_or(|b| !b.is_empty() && b.len() <= 5 && b.bytes().all(|c| c.is_ascii_digit()) && b.parse::<u32>().is_ok_and(|n| n <= AHEAD))
+}
+
+// the dates in a line, or in its cells, that remind
+fn reminding(b: &Block, out: &mut Vec<String>) {
+    for v in b.text.iter().filter_map(|s| s.marks.get(DATE)?.as_str()).filter(|v| v.contains('/') && a_date(v)) {
+        if !out.iter().any(|o| o == v) { out.push(v.into()); }
+    }
+    for c in &b.children { reminding(c, out); }
+}
+
+impl Pages {
+    /// Every date that reminds, with its page and the words of its line: the window
+    /// keeps the time, as the clock is the reader's
+    pub(super) fn reminders(&self) -> Value {
+        let mut all = vec![];
+        for (_, n, _) in self.all_nodes() {
+            let Some(d) = unhex(&n.page).and_then(|id| self.pages.get(&id)) else { continue };
+            for b in d.blocks() {
+                let mut dates = vec![];
+                reminding(&b, &mut dates);
+                if dates.is_empty() { continue; }
+                let words: String = table::words(&b).join(" ").chars().take(160).collect();
+                all.extend(dates.into_iter().map(|v| json!({ "page": n.page, "title": n.title, "block": b.id, "text": words, "date": v })));
+            }
+        }
+        json!({ "reminders": all })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::pages::tests::{edit, first, pages, two};
+    use base64::{engine::general_purpose::STANDARD, Engine as _};
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn a_date_is_a_day_there_is() {
+        for v in ["2026-12-28", "2028-02-29", "2026-12-28T15:00", "2026-12-28T00:00/0", "2026-12-28/1440", "2026-01-01T23:59/40320"] { assert!(a_date(v), "{v}"); }
+        for v in ["", "2026-13-01", "2026-02-29", "2026-00-10", "2026-1-1", "26-12-28", "2026-12-28T24:00", "2026-12-28T9:00", "2026-12-28T", "2026-12-28/", "2026-12-28/-5",
+            "2026-12-28/40321", "2026-12-28/+60", "2026-12-28/60/60", "2026-12-28 15:00", "+026-12-28", "2026-12-28-1", "<b>"] { assert!(!a_date(v), "{v}"); }
+    }
+
+    #[test]
+    fn words_carry_their_day_and_say_when_to_remind() {
+        let mut p = pages();
+        let (page, b) = first(&mut p);
+        edit(&mut p, &page, json!([{ "do": "set_text", "block": b, "text": "Paint by Monday please" },
+            { "do": "mark", "block": b, "start": 9, "end": 15, "key": "date", "value": "2026-12-28T15:00/60" }]));
+        let spans = |p: &mut Pages, page: &str| p.handle(&json!({ "do": "read", "page": page })).unwrap()["blocks"][0]["spans"].clone();
+        let is = json!([{ "text": "Paint by ", "marks": [] }, { "text": "Monday", "marks": [], "date": "2026-12-28T15:00/60" }, { "text": " please", "marks": [] }]);
+        assert_eq!(spans(&mut p, &page), is);
+        let r = p.handle(&json!({ "do": "reminders" })).unwrap()["reminders"].clone();
+        assert_eq!(r, json!([{ "page": page, "title": "", "block": b, "text": "Paint by Monday please", "date": "2026-12-28T15:00/60" }]));
+        // a copy has it too, and one without a reminder is not told of
+        let copy = p.handle(&json!({ "do": "duplicate", "page": page })).unwrap()["id"].as_str().unwrap().to_string();
+        assert_eq!(spans(&mut p, &copy), is);
+        edit(&mut p, &page, json!([{ "do": "mark", "block": b, "start": 9, "end": 15, "key": "date", "value": "2026-12-28" }]));
+        assert_eq!(p.handle(&json!({ "do": "reminders" })).unwrap()["reminders"].as_array().unwrap().len(), 1);
+        // of a page that was deleted, none
+        p.handle(&json!({ "do": "delete_page", "page": copy })).unwrap();
+        assert_eq!(p.handle(&json!({ "do": "reminders" })).unwrap()["reminders"], json!([]));
+        edit(&mut p, &page, json!([{ "do": "mark", "block": b, "start": 9, "end": 15, "key": "date", "on": false }]));
+        assert_eq!(spans(&mut p, &page), Value::Null);
+        for v in [json!("Monday"), json!(5), json!(true)] {
+            assert!(p.handle(&json!({ "do": "edit", "page": page, "edits": [{ "do": "mark", "block": b, "start": 0, "end": 5, "key": "date", "value": v }] })).is_err());
+        }
+    }
+
+    // The released 0.14 opened such a page as another device of the account, typed before and
+    // behind the date, made it bold and its line a checkbox, parted the line under it before
+    // its date, and saved. The files are what stood in the account then (app-v0.14's code, from
+    // `write_for_an_older_app`)
+    #[test]
+    fn an_older_app_keeps_the_dates() {
+        let (_, mb, files) = two();
+        let kept: BTreeMap<String, String> = serde_json::from_slice(include_bytes!("../tests/dates-0.14.json")).unwrap();
+        for (name, b) in &kept { files.borrow_mut().insert(name.clone(), STANDARD.decode(b).unwrap()); }
+        let mut p = Pages::new(mb.device());
+        p.pull(&mb).unwrap();
+        let page = p.all_nodes()[0].1.page.clone();
+        let r = p.handle(&json!({ "do": "read", "page": page })).unwrap()["blocks"].clone();
+        assert_eq!(r[0]["spans"], json!([{ "text": "Now paint by ", "marks": [] }, { "text": "Monday", "marks": ["bold"], "date": "2026-12-28T15:00/60" }, { "text": " please, all", "marks": [] }]));
+        assert_eq!((&r[0]["type"], &r[1]["text"]), (&json!("todo"), &json!("Then ")));
+        assert_eq!(r[2]["spans"], json!([{ "text": "New Year", "marks": [], "date": "2027-01-01" }]));
+        assert_eq!(p.handle(&json!({ "do": "reminders" })).unwrap()["reminders"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    #[ignore = "writes the files an older app is given"]
+    fn write_for_an_older_app() {
+        let (mut ma, _, files) = two();
+        let mut p = Pages::new(ma.device());
+        let (page, b) = first(&mut p);
+        edit(&mut p, &page, json!([{ "do": "set_text", "block": b, "text": "Paint by Monday please" },
+            { "do": "mark", "block": b, "start": 9, "end": 15, "key": "date", "value": "2026-12-28T15:00/60" },
+            { "do": "add_block", "after": b, "new": "w", "type": "text" }, { "do": "set_text", "block": "w", "text": "Then New Year" },
+            { "do": "mark", "block": "w", "start": 5, "end": 13, "key": "date", "value": "2027-01-01" }]));
+        p.push(&mut ma).unwrap();
+        let all: BTreeMap<String, String> = files.borrow().iter().map(|(n, b)| (n.clone(), STANDARD.encode(b))).collect();
+        std::fs::write(std::env::var("DATES").unwrap(), serde_json::to_vec(&all).unwrap()).unwrap();
+    }
+}

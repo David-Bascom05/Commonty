@@ -221,6 +221,7 @@ impl Pages {
             Some("db_deleted") => self.db_deleted(action),
             Some("db_edit") => self.db_edit(action),
             Some("search") => self.search(action["query"].as_str().ok_or("no query")?),
+            Some("reminders") => Ok(self.reminders()),
             Some("links_to") => Ok(self.links_to(action["page"].as_str().ok_or("no page")?)),
             Some("move_page") => self.move_page(action),
             Some("move_lines") => self.move_lines(action),
@@ -1195,6 +1196,8 @@ mod columns;
 mod moving;
 #[path = "pages_files.rs"]
 mod files;
+#[path = "pages_dates.rs"]
+mod dates;
 #[path = "pages_links.rs"]
 mod links;
 #[path = "pages_emoji.rs"]
@@ -1224,7 +1227,8 @@ pub const MARKS: &[&str] = &["bold", "italic", "underline", "strike", "code"];
 
 /// Those that say more than that they are there: an address, or a colour's name
 /// or, on a name like `:cat:`, the page's own copy of that picture (docs/design/app.md, Emoji)
-pub const VALUED: &[&str] = &["color", "highlight", "link", "emoji"];
+/// or the day the words mean (pages_dates.rs)
+pub const VALUED: &[&str] = &["color", "highlight", "link", "emoji", "date"];
 /// The colours of words and of what is behind them, each its own tone in the window
 pub const TONES: &[&str] = &["grey", "brown", "orange", "yellow", "green", "blue", "purple", "pink", "red"];
 
@@ -1251,7 +1255,7 @@ fn an_icon(i: &str) -> bool {
 }
 
 fn fits(key: &str, v: &str) -> bool {
-    match key { "link" => web_address(v), "color" | "highlight" => TONES.contains(&v), "emoji" => files::a_picture(v), _ => false }
+    match key { "link" => web_address(v), "color" | "highlight" => TONES.contains(&v), "emoji" => files::a_picture(v), dates::DATE => dates::a_date(v), _ => false }
 }
 
 /// How deep a line stands at most
