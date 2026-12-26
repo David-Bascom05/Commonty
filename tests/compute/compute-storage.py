@@ -128,13 +128,13 @@ with subtest("a new game server comes up, and its runner answers"):
     retry(lambda _: started(B), timeout_seconds=120)
     ask = shlex.quote(json.dumps(dict(node="replica.blog.alice", req=dict(do="status"))))
     end = time.monotonic() + 300
-    while "ok" not in (a := json.loads(box.succeed(f"echo {ask} | commonty-compute-box game {CONF}"))):
+    # no settings were given: once it answers, it waits for them
+    while (a := json.loads(box.succeed(f"echo {ask} | commonty-compute-box game {CONF}"))).get("ok", {}).get("waiting") != "no settings yet":
         if time.monotonic() > end:
             box.execute("journalctl --no-pager -o cat -u guest-console | tail -n 300 >&2")
             raise Exception(f"its runner does not answer: {a}")
         time.sleep(1)
-    # no settings were given, so it waits for them
-    assert a["ok"]["vm"] is True and a["ok"]["waiting"] == "no settings yet", a
+    assert a["ok"]["vm"] is True and a["ok"]["spec"] is False, a
     # its files are on the home disk, made at this first start, and its own
     box.succeed(inside(62501, B, "findmnt -n -o SOURCE,FSTYPE /home") + " | grep -Eq '^/dev/vdb +ext4'")
     box.succeed(inside(62501, B, "stat -c %U /home/container") + " | grep -qx container")
