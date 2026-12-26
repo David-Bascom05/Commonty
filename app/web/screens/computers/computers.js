@@ -7,6 +7,7 @@
 
 import { el, icon } from "../../kit/dom.js";
 import { popup, confirmPopup } from "../../kit/popup.js";
+import { says } from "../../kit/failure.js";
 import { LESS_SECURE } from "../../kit/words.js";
 import { invoke, go, fail, status, toast, when } from "../../app.js";
 import { computerTerminal } from "./terminal.js";
@@ -314,8 +315,10 @@ function newComputer() {
       cores.limit(r.cores);
       memory.limit(r.memory);
       limit.textContent = `up to ${plural(r.cores, "core")} · ${fmt(r.memory)} GB on ${r.box}`;
+    } else if (!known && listError) {
+      says(limit, `What your boxes have room for did not come: ${listError}`);
     } else if (!known) {
-      limit.textContent = listError ? `What your boxes have room for did not come: ${listError}` : "";
+      limit.textContent = "";
     } else {
       limit.textContent = where.value === "mine" ? "None of your boxes has room now" : "No box has room now";
     }
