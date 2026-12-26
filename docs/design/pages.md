@@ -409,7 +409,10 @@ Risks, and what meets them:
   and keeps its cells: the table lists what was deleted, and it is put back
   with them. A row deleted on one device and moved on another is deleted.
   An app from before this list shows a deleted row at the bottom of its
-  table, and one deleted again there is gone with its cells.
+  table, and a row deleted there has its cells taken out of the table. They
+  are read off the engine's history when it is put back. Once the history is
+  trimmed past them the row comes back with its name, if it has a page, and
+  its page alone, and the person is told.
 - Page history is engine-independent: at the end of each editing session
   (10 minutes with no edit) a device stores a version, the page's state as
   a snapshot, kept by storage's history policy (every version for 30 days,
