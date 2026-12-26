@@ -786,7 +786,8 @@ await look({
       await p.run(`window.__outside = { on: true, stopped: null, most: 4, known: true, mails: [] }; window.dispatchEvent(new CustomEvent("commonty-changed", { detail: { services: ["mail"] } }))`);
       await pause();
       if (!await p.run(`document.querySelector(".label-field")?.checkVisibility() && document.querySelector(".label-field").value === "gar"`)) found.push("a label being typed loses its field when the message is drawn again");
-      await p.run("window.__outside = null");
+      await p.run(`window.__outside = null; window.dispatchEvent(new CustomEvent("commonty-changed", { detail: { services: ["mail"] } }))`);
+      await pause();
       await types("garden", true);
       await see(tag, "a label typed is not put on");
       if (await p.run(`Boolean(${pick})`)) found.push("a label the message has is offered");

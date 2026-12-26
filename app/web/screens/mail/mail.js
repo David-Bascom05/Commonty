@@ -312,6 +312,8 @@ function lookOutside() {
       if (!v?.mails) return;
       v.known ||= warned === status.username;
       const news = JSON.stringify(v) !== JSON.stringify(outward);
+      // what the open message shows of it; drawn again, it shuts an open menu
+      const shown = () => JSON.stringify([outward.on, outward.stopped, screen?.message && outsideOf(screen.message.entry)]), had = shown();
       outward = v;
       for (const m of v.mails.filter(cameBack)) {
         const key = `${m.entry} ${m.to}`;
@@ -322,7 +324,7 @@ function lookOutside() {
       }
       if (news && screen) {
         if (view.folder === "sent") drawList();
-        if (screen.message && !writing) redraw();
+        if (screen.message && !writing && shown() !== had) drawReader();
       }
       // one just handed over is on its way within the minute
       if (v.mails.some((m) => m.state === "waiting" && (m.when ?? 0) * 1000 < Date.now() + 60000)) lookAgain = setTimeout(() => { if (screen) lookOutside(); }, 20000);
@@ -632,13 +634,7 @@ async function openAgain() {
   if (!m || screen !== mine || mine.message !== was || mine.answer) return;
   m.turned = was.turned;
   mine.message = m;
-  redraw();
-}
-// behind the person's back: a label being typed keeps its field
-function redraw() {
-  const typing = screen.labelField.isConnected;
   drawReader();
-  if (typing) askLabel(true);
 }
 
 function closeMessage() {
@@ -844,9 +840,12 @@ function turn(m, t) {
 
 function drawReader() {
   const at = screen.answer?.w.el.contains(document.activeElement) ? document.activeElement : null;
-  // drawn again: the person stays where they read
-  const top = screen.message && screen.drawn === screen.message.entry.id ? screen.reader.firstChild?.scrollTop : 0;
+  // drawn again: the person stays where they read, a label being typed too
+  const again = Boolean(screen.message) && screen.drawn === screen.message.entry.id;
+  const top = again ? screen.reader.firstChild?.scrollTop : 0;
+  const label = again && screen.labelField.isConnected, typing = label && screen.labelField.contains(document.activeElement);
   drawMessage();
+  if (label) askLabel(true, typing);
   keepReply();
   screen.drawn = screen.message?.entry.id;
   if (top) screen.reader.firstChild.scrollTop = top;
@@ -1206,13 +1205,13 @@ function onKey(ev) {
 }
 
 // the field for a new label stands after the labels there are
-function askLabel(on) {
+function askLabel(on, focus = on) {
   const tags = screen.reader.querySelector(".tags");
   if (!tags) return;
   tags.querySelector(".label-picks")?.remove();
   if (on) tags.append(screen.labelField, labelPicks()); else screen.labelField.remove();
   tags.hidden = !tags.childElementCount;
-  if (on) screen.labelField.focus();
+  if (focus) screen.labelField.focus();
 }
 
 // the labels there are, one press each: those the message has not, that say
@@ -1238,6 +1237,7 @@ async function addLabel() {
 
 async function setLabel(label, on) {
   const mine = screen, e = mine.message.entry, had = e.labels;
+  if (on) askLabel(false);
   const show = (labels) => { e.labels = labels; if (still(mine, e)) drawReader(); };
   show([...had.filter((l) => l !== label), ...(on ? [label] : [])]);
   if (on) { view.labels.add(label); drawFolders(); }
