@@ -108,6 +108,14 @@ async function run() {
     let late;
     const slow = invoke("mail", { action: { do: "late", when: new Promise((f) => { late = f; }) } }).catch((x) => toast(x, "error"));
     const before = await invoke("mail", { action: { do: "list" } }).catch((x) => x);
+    // and what is shown right before it is not written down after it
+    await import("./kit/empty.js");
+    const shows = ["c-notice", "c-empty"].map((tag) => Object.assign(document.createElement(tag), { failure: `Shown last: ${SAYS}` }));
+    document.querySelector("#view").append(...shows);
+    forget();
+    await settle();
+    // (the app is open still, so another's new one may be there)
+    if (recent().some((f) => f.text.startsWith("Shown last"))) bad.add(`shown right before the errors are forgotten, and kept after: ${recent()}`);
     Object.assign(status, now);
     dispatchEvent(new CustomEvent("commonty-account"));
     await settle(); await settle();
@@ -118,6 +126,7 @@ async function run() {
     await settle();
     late();
     await slow;
+    if (recent().length) bad.add(`one shown right before ${what} is kept after it: ${recent()}`);
     // what a screen that is gone still says: an error it had before, one in
     // more words, a word after something done, and a dialog
     await toast(before, "error");
