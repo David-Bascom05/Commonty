@@ -1177,6 +1177,9 @@ function discarded(ref, text) {
   // typed and discarded before its first save: there is nothing to remove
   let gone = !ref.stamp;
   const drop = () => { clearTimeout(timer); discards = discards.filter((d) => d !== it); };
+  // one that waits to be sent does not go meanwhile, nor after an app that ends
+  const hold = (held) => mailDo({ do: "draftHold", id: ref.id, held }).catch(fail);
+  const holding = gone ? null : hold(true);
   const it = {
     id: ref.id,
     async go() {
@@ -1192,6 +1195,10 @@ function discarded(ref, text) {
       if (gone) {
         id = newId();
         try { await mailDo({ do: "draftSave", id, text, on: null }); } catch (e) { fail(e); return; }
+      } else if (holding) {
+        clearTimeout(timer);
+        await holding;
+        await hold(false);
       }
       drop();
       go("compose", { draft: id });
@@ -1261,15 +1268,23 @@ function later(ms) {
 async function sendWaiting() {
   clearTimeout(trying);
   if (!isOpen()) return;
-  const mine = writing && !writing.closed ? [writing.id] : [];
-  let r;
-  try { r = await mailDo({ do: "sendWaiting", but: [...mine, ...outgoing.map((o) => o.id)] }); }
-  catch (e) { console.error("mail: what waits is tried again later", e); later(SELDOM); return; }
-  if (!r) return;
-  if (r.sent) toast(r.sent > 1 ? `Sent ${r.sent} emails` : "Sent");
-  for (const p of r.problems ?? []) toast(p.why, "error", [["Open", () => go("compose", { draft: p.id })]]);
-  if (screen && (r.sent || r.problems?.length)) readDrafts(screen);
-  if (r.waiting) later(Math.min(pause * 2, SELDOM));
+  // one at a time, each time but for what the person has in hand by then
+  let r, sent = 0;
+  const problems = [];
+  do {
+    const mine = writing && !writing.closed ? [writing.id] : [];
+    try { r = await mailDo({ do: "sendWaiting", but: [...mine, ...[...outgoing, ...discards].map((o) => o.id)] }); }
+    catch (e) { console.error("mail: what waits is tried again later", e); break; }
+    if (!r) break;
+    sent += r.sent;
+    problems.push(...r.problems ?? []);
+  } while (r.sent && r.waiting && isOpen());
+  if (!isOpen()) return;
+  if (sent) toast(sent > 1 ? `Sent ${sent} emails` : "Sent");
+  for (const p of problems) toast(p.why, "error", [["Open", () => go("compose", { draft: p.id })]]);
+  if (screen && (sent || problems.length)) readDrafts(screen);
+  if (!r) later(SELDOM);
+  else if (r.waiting) later(Math.min(pause * 2, SELDOM));
 }
 window.addEventListener("commonty-reach", (e) => { if (!e.detail?.offline) later(FIRST / 15); });
 window.addEventListener("commonty-opened", () => later(FIRST / 3));
