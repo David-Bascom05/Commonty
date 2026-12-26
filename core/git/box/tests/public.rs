@@ -449,6 +449,172 @@ fn a_star_nobody_gave_never_counts_and_one_left_out_is_noticed() {
     }
 }
 
+// An account proves itself: a site may make up as many as it likes. Only
+// those the names log knows are counted, whichever answer they came in
+#[test]
+fn stars_of_accounts_nobody_has_never_count() {
+    use commonty_git_core::collab::{Body, Field, Set};
+    let mut w = world();
+    star(&w, "bob", "ann", Some(true));
+    w.scanner.scan();
+    let mut answer = w.json("/api/v1/repos/ann/tide-clock/stars");
+    let rid = commonty_git::repo::locate(&mut w.client("ann"), "tide-clock").0.unwrap().1.rid.unwrap();
+    for i in 0..3 {
+        let who = format!("made-up{i}");
+        let (mut c, _) = Client::init(&w.p(&who), "phone").unwrap();
+        let space = w.p(&format!("{who}-box"));
+        std::fs::create_dir_all(&space).unwrap();
+        c.add_box(&space, "r", "h", "box").unwrap();
+        c.sync().unwrap();
+        let rec = Body::Set(Set { thread: 0, field: Field::Star, key: vec![], seq: 1, value: vec![1] });
+        let b = commonty_git::talk::seal(&rid, &c.owner(), false, c.device_key().as_ref(), 1, None, &[rec]).unwrap();
+        let account = std::fs::read(space.join(commonty_storage::account::ACCOUNT)).unwrap();
+        answer["accounts"][hex(&c.owner())] = hex(&account).into();
+        answer["batches"].as_array_mut().unwrap().push(hex(&b).into());
+        // and a box that holds such an account's space counts it no more
+        let there = w.p("box").join("o").join(hex(&c.owner()));
+        let talk = there.join(commonty_git::talk::theirs(&w.client("ann").owner(), "tide-clock")).join("talk");
+        std::fs::create_dir_all(&talk).unwrap();
+        std::fs::write(there.join(commonty_storage::account::ACCOUNT), &account).unwrap();
+        std::fs::write(talk.join(hex(&commonty_git::record::id_of(&b))), &b).unwrap();
+    }
+    let site = stand_in(&w.url, answer);
+    let of = |names: Arc<NamesMap>| {
+        let app = Local::new(&w.p("bob-git3"), "bob").with_site(&site).with_names(names).with_counter(w.numbers.clone(), Some(w.nk));
+        app.run(&mut w.client("bob"), Action::Star { owner: Some("ann".into()), repo: "tide-clock".into(), on: None }).unwrap()
+    };
+    assert_eq!(of(w.names.clone())["stars"], 1);
+    w.scanner.scan();
+    assert_eq!(w.json("/api/v1/repos/ann/tide-clock")["stars"], 1);
+}
+
+// One member's records never crowd out the others': a batch of many is not
+// taken, and of a star changed again and again only the newest is served
+#[test]
+fn a_member_has_one_small_star_whatever_they_write() {
+    use commonty_git_core::collab::{Body, Field, Set};
+    let mut w = world();
+    star(&w, "ann", "ann", Some(true));
+    let (ann, bob) = (w.client("ann").owner(), w.client("bob").owner());
+    let rid = commonty_git::repo::locate(&mut w.client("ann"), "tide-clock").0.unwrap().1.rid.unwrap();
+    let rec = |seq, v| Body::Set(Set { thread: 0, field: Field::Star, key: vec![], seq, value: vec![v] });
+    let bk = w.client("bob").device_key();
+    let space = w.p("box").join("o").join(hex(&bob)).join(commonty_git::talk::theirs(&ann, "tide-clock")).join("talk");
+    std::fs::create_dir_all(&space).unwrap();
+    let put = |time, recs: &[Body]| {
+        let b = commonty_git::talk::seal(&rid, &bob, false, bk.as_ref(), time, None, recs).unwrap();
+        std::fs::write(space.join(hex(&commonty_git::record::id_of(&b))), &b).unwrap();
+        hex(&b)
+    };
+    // well formed, signed, and as full as a batch may be
+    for t in 0..10 {
+        put(t, &(1..=100).cycle().take(1000).map(|n| rec(n, 1)).collect::<Vec<_>>());
+    }
+    let ones: Vec<String> = (1..=30).map(|n| put(100 + n, &[rec(n, 1 + (n % 2) as u8)])).collect();
+    let newest = &ones[29];
+    // as many looks as it takes to see every batch, and one more
+    for _ in 0..3 {
+        w.scanner.scan();
+    }
+    let v = w.json("/api/v1/repos/ann/tide-clock/stars");
+    let batches: Vec<&str> = v["batches"].as_array().unwrap().iter().map(|b| b.as_str().unwrap()).collect();
+    assert_eq!((batches.len(), batches.contains(&newest.as_str()), &v["total"]), (2, true, &2.into()), "{}", v.to_string().len());
+    // taken back, the older ones do not come up again
+    put(200, &[rec(31, 0)]);
+    w.scanner.scan();
+    w.scanner.scan();
+    assert_eq!(w.json("/api/v1/repos/ann/tide-clock")["stars"], 1);
+}
+
+// A page ends at so many bytes too, every member's star is in one of them,
+// and one whose account alone would fill a page is in none
+#[test]
+fn pages_of_stars_fit_what_an_app_reads() {
+    use commonty_git_box::talk::{Talk, MOST_STARS_ANSWER};
+    let key = |i: usize| -> [u8; 32] { *blake3::hash(&i.to_le_bytes()).as_bytes() };
+    let mut accounts = std::collections::BTreeMap::new();
+    let mut stars = Vec::new();
+    for i in 0..500 {
+        let len = if i == 7 { MOST_STARS_ANSWER } else if i % 50 == 0 { 100_000 } else { 400 };
+        accounts.insert(hex(&key(i)), vec![0; len]);
+        stars.push((hex(&key(i)), key(i)));
+    }
+    let t = Talk { stars: Arc::new(stars), accounts: Arc::new(accounts), ..Default::default() };
+    let (mut seen, mut page) = (std::collections::BTreeSet::new(), 1);
+    loop {
+        let (l, more) = t.stars_page(page);
+        assert!(!l.is_empty() && l.len() <= commonty_git::stars::PAGE);
+        let size: usize = l.iter().map(|(_, k)| 2 * (commonty_git_box::talk::MOST_STAR + t.accounts[&hex(k)].len()) + 80).sum();
+        assert!(size < commonty_git::collabapp::MOST_ANSWER, "{size}");
+        seen.extend(l.iter().map(|s| s.1));
+        if !more {
+            break;
+        }
+        page += 1;
+    }
+    assert_eq!((seen.len(), seen.contains(&key(7))), (499, false));
+    assert!(t.stars_page(page + 1).0.is_empty() && t.stars_page(usize::MAX).0.is_empty());
+}
+
+// The stars are among the work one visitor may ask for at once
+#[test]
+fn stars_wait_for_a_visitor_s_other_work() {
+    let w = world();
+    let d = w.p("w");
+    let big: Vec<u8> = (0..1_500_000u64).flat_map(|i| *blake3::hash(&i.to_le_bytes()).as_bytes()).collect();
+    std::fs::write(d.join("big.bin"), big).unwrap();
+    w.ok("ann", &d, &["add", "-A"]);
+    w.ok("ann", &d, &["commit", "-q", "-m", "Large"]);
+    w.ok("ann", &d, &["push", "-q", "commonty://ann/tide-clock", "main"]);
+    let mut w = w;
+    w.scanner.scan();
+    let agent: ureq::Agent = ureq::Agent::config_builder().http_status_as_error(false).build().into();
+    let ask = |path: &str, who: &str| agent.get(format!("{}/{path}", w.url)).header("cf-connecting-ip", who).call().unwrap();
+    let stars = |who: &str| ask("api/v1/repos/ann/tide-clock/stars", who).status().as_u16();
+    assert_eq!(stars("203.0.113.1"), 200);
+    // two archives begun and not read
+    let held = [ask("ann/tide-clock/archive/main.zip", "203.0.113.1"), ask("ann/tide-clock/archive/main.zip", "203.0.113.1")];
+    assert!(held.iter().all(|h| h.status() == 200), "{held:?}");
+    assert_eq!((stars("203.0.113.1"), stars("203.0.113.2")), (503, 200));
+    drop(held);
+}
+
+// Only the site's own word that a repository is not there ends a wait for
+// it: not a page of something in between, nor a fault with that number in it
+#[test]
+fn only_the_site_says_a_repository_is_gone() {
+    let mut w = world();
+    star(&w, "bob", "ann", Some(true));
+    w.scanner.scan();
+    w.bob.run(&mut w.client("bob"), Action::Stars { show: Some(false), tell: None }).unwrap();
+    let go = |site: &str| {
+        let app = Local::new(&w.p("bob-git"), "bob").with_site(site).with_names(w.names.clone()).with_counter(w.numbers.clone(), Some(w.nk));
+        let r = commonty_git::stars::go_on(&mut w.client("bob"), &app, "ann", "tide-clock");
+        (r.is_ok(), commonty_git::stars::left(&app).unwrap().len())
+    };
+    let none = "{\"error\":\"no such public repository\"}";
+    assert_eq!(go(&says(true, 404, "<h1>404 Not Found</h1>")), (false, 1));
+    assert_eq!(go(&says(true, 500, "{\"error\":\"404\"}")), (false, 1));
+    // a box before its first look knows of no repository
+    assert_eq!(go(&says(false, 404, none)), (false, 1));
+    assert_eq!(go(&says(true, 404, none)), (true, 0));
+}
+
+fn says(ready: bool, code: u16, body: &'static str) -> String {
+    let health = move || async move { axum::Json(serde_json::json!({ "ready": ready })) };
+    serve_app(axum::Router::new().route("/api/v1/health", axum::routing::get(health)).fallback(move || async move { (axum::http::StatusCode::from_u16(code).unwrap(), body) }))
+}
+
+fn serve_app(app: axum::Router) -> String {
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", l.local_addr().unwrap());
+    l.set_nonblocking(true).unwrap();
+    std::thread::spawn(move || tokio::runtime::Runtime::new().unwrap().block_on(async move {
+        axum::serve(tokio::net::TcpListener::from_std(l).unwrap(), app).await.unwrap();
+    }));
+    url
+}
+
 // the real box, but for a repository's stars: `answer`
 fn stand_in(real: &str, answer: Value) -> String {
     use axum::{extract::Request, response::IntoResponse};

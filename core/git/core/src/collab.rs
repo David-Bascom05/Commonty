@@ -864,6 +864,12 @@ pub fn register(writes: &[(u64, Ref, bool)]) -> Option<usize> {
     best
 }
 
+// the highest (number, record) of the allowed writes, whatever is missing
+// before it
+fn newest(writes: &[(u64, Ref, bool)]) -> Option<usize> {
+    (0..writes.len()).filter(|&i| writes[i].2 && writes[i].0 > 0).max_by_key(|&i| (writes[i].0, writes[i].1))
+}
+
 // the most writes one author's are taken of in one register; the rest of
 // theirs (past their lowest numbers) are passed over, so nobody makes a
 // register slow for everyone
@@ -1259,7 +1265,10 @@ pub fn fold(acc: &Access, records: &[Rec]) -> Fold {
                 }
             }
         }
-        if let Some(w) = register(&writes) {
+        // a star is its writer's alone, so there is nobody to pin it for: the
+        // newest counts without those before it, which a box keeps no more
+        let counted = if field == Field::Star { newest(&writes) } else { register(&writes) };
+        if let Some(w) = counted {
             let (_, r, s) = group[w];
             out.regs.push((reg.clone(), s.seq, r.at));
             apply(&mut out, thread, field, &s.key, &s.value, r);

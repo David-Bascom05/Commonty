@@ -35,8 +35,7 @@ const HOME_TOPICS: usize = 12;
 const HOME_MEMBERS: usize = 8;
 // issues or pull requests in one answer
 const PAGE: usize = 50;
-// stars in one answer, and repositories in a member's starred list
-const PAGE_STARS: usize = commonty_git::stars::PAGE;
+// repositories in a member's starred list
 const MOST_STARRED: usize = 500;
 
 // work done with git for visitors, at once: in all, for one repository, for
@@ -163,24 +162,31 @@ pub async fn home(State(app): State<App>) -> Response {
 
 // A repository's stars as their writers signed them, with the writers'
 // accounts: a reader counts those that check out, not this box's word
-pub async fn stars(State(app): State<App>, Path((o, r)): Path<(String, String)>, Query(a): Query<Which>) -> Response {
+pub async fn stars(State(app): State<App>, headers: HeaderMap, Path((o, r)): Path<(String, String)>, Query(a): Query<Which>) -> Response {
     let e = match served(&app, &o, &r) {
         Ok(e) => e,
         Err(x) => return x,
     };
-    let at = a.page.max(1).saturating_sub(1).saturating_mul(PAGE_STARS);
+    // each star is a file to read: among the work a visitor may ask for
+    let work = match work(&e, &headers).await {
+        Ok(w) => w,
+        Err(x) => return x,
+    };
     let base = format!("git/pub/{}/talk/", commonty_git_core::name::repo_key(repo_name(&r)));
     let answer = tokio::task::spawn_blocking(move || {
         let mut batches = Vec::new();
         let mut accounts = BTreeMap::new();
-        for (id, who) in e.talk.stars.iter().skip(at).take(PAGE_STARS) {
+        let _work = work;
+        let (page, more) = e.talk.stars_page(a.page.max(1));
+        for (id, who) in page {
             let who = hex(who);
-            if let (Ok(b), Some(acc)) = (e.kept.0.get(&format!("{base}{id}")), e.talk.accounts.get(&who)) {
+            let star = e.kept.0.get(&format!("{base}{id}")).ok().filter(|b| b.len() <= crate::talk::MOST_STAR);
+            if let (Some(b), Some(acc)) = (star, e.talk.accounts.get(&who)) {
                 batches.push(hex(&b));
                 accounts.insert(who, hex(acc));
             }
         }
-        json!({ "total": e.card.stars, "batches": batches, "accounts": accounts, "more": at + PAGE_STARS < e.talk.stars.len() })
+        json!({ "total": e.card.stars, "batches": batches, "accounts": accounts, "more": more })
     })
     .await;
     match answer {

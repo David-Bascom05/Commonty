@@ -46,6 +46,38 @@ pub struct Talk {
     pub shown: Arc<collab::Fold>,
 }
 
+// one star's batch, at most: a header, one small record and a signature
+pub const MOST_STAR: usize = 512;
+// the stars in one answer, in the bytes they take there; an app reads
+// collabapp::MOST_ANSWER of it
+pub const MOST_STARS_ANSWER: usize = commonty_git::collabapp::MOST_ANSWER / 4 * 3;
+
+impl Talk {
+    /// One page of the stars, and whether more follow. A page ends at PAGE of
+    /// them or at MOST_STARS_ANSWER, so nobody's keep the others' from being
+    /// read; one whose account alone is more than that is in none
+    pub fn stars_page(&self, page: usize) -> (Vec<&(String, Key)>, bool) {
+        let (mut out, mut at, mut size) = (Vec::new(), 1, 0);
+        for s in self.stars.iter() {
+            let Some(a) = self.accounts.get(&hex(&s.1)) else { continue };
+            let one = 2 * (MOST_STAR + s.1.len() + a.len()) + 16;
+            if one > MOST_STARS_ANSWER {
+                continue;
+            }
+            if out.len() == commonty_git::stars::PAGE || size + one > MOST_STARS_ANSWER {
+                if at == page {
+                    return (out, true);
+                }
+                (at, size) = (at + 1, 0);
+                out.clear();
+            }
+            size += one;
+            out.push(s);
+        }
+        (if at == page { out } else { Vec::new() }, false)
+    }
+}
+
 fn recs_of(held: &[Held]) -> Vec<collab::Rec> {
     let mut recs = Vec::new();
     for (_, _, _, o) in held {
@@ -163,6 +195,10 @@ pub fn intake(
             held.push((id.to_string(), o.author, b, o));
         }
     }
+    // batches passed over, by writer and id: noted below
+    let bad = format!("git/pub/{repo}/talk-bad/");
+    let mut listed: BTreeSet<(Key, String)> = others.iter().cloned().collect();
+    let owner_hash = hex(blake3::hash(&own.get(ACCOUNT).unwrap_or_default()).as_bytes());
     let owned: BTreeSet<String> = held.iter().map(|h| h.0.clone()).collect();
     // the owner's own: their space says who wrote them
     for n in own.list(&base).unwrap_or_default() {
@@ -170,8 +206,15 @@ pub fn intake(
         if owned.contains(id) || unhex32(id).is_none() {
             continue;
         }
+        listed.insert((*owner, id.to_string()));
+        if kept.get(&format!("{bad}{}.{id}", hex(owner))).is_ok_and(|m| m == owner_hash.as_bytes()) {
+            continue;
+        }
         let Some(b) = get_checked(own.as_ref(), &n, id) else { continue };
         match talk::open(&b, rid, owner, &signers_of) {
+            Ok(o) if o.author == *owner && commonty_git::stars::only(&o.records).is_none() => {
+                eprintln!("commonty-git-box: {repo}: {id} not taken: a star comes in a batch of its own");
+            }
             Ok(o) if o.author == *owner => {
                 if kept.put(&n, &b).is_ok() {
                     held.push((id.to_string(), o.author, b, o));
@@ -194,8 +237,6 @@ pub fn intake(
     // once that account changes (a device it was signed by may be added).
     // The notes are read once a pass; those whose batch is gone from its
     // writer's space are dropped; at most MOST_MARKS a writer are kept.
-    let bad = format!("git/pub/{repo}/talk-bad/");
-    let listed: BTreeSet<(Key, String)> = others.iter().cloned().collect();
     let mut marks: BTreeMap<(Key, String), Vec<u8>> = BTreeMap::new();
     let mut marks_of: BTreeMap<Key, usize> = BTreeMap::new();
     for n in kept.list(&bad).unwrap_or_default() {
@@ -303,9 +344,21 @@ pub fn intake(
             accounts.insert(hex(a), b);
         }
     }
-    let recs = recs_of(&held);
     let shown: Vec<collab::Rec> = held.iter().flat_map(|(_, _, b, o)| talk::recs(o, rid, b, names_key, None)).collect();
     let shown = collab::fold(&talk::access(owner, true), &shown);
+    // Of each member's stars only the one that counts is kept: those before it
+    // say nothing any more, and are not looked at again
+    let newest: BTreeSet<[u8; 16]> = shown.regs.iter().filter(|(r, _, _)| r.field == collab::Field::Star as u8).map(|(_, _, at)| at.batch).collect();
+    held.retain(|(id, a, _, o)| {
+        let old = commonty_git::stars::only(&o.records) == Some(true) && !newest.contains(&<[u8; 16]>::try_from(&o.id[..16]).unwrap_or([0; 16]));
+        if old {
+            let _ = kept.delete(&format!("{base}{id}"));
+            let hash = if a == owner { owner_hash.clone() } else { account_hash(a) };
+            mark(a, id, &hash, &mut marks_of);
+        }
+        !old
+    });
+    let recs = recs_of(&held);
     let (stars, rest): (Vec<Held>, Vec<Held>) = held.into_iter().partition(|h| commonty_git::stars::only(&h.3.records) == Some(true));
     let mut ids: Vec<String> = rest.into_iter().map(|h| h.0).collect();
     ids.sort();

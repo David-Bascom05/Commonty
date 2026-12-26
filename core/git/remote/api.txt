@@ -332,8 +332,10 @@ crate::ci: pub struct File :: pub name: String
 crate::ci: pub struct File :: pub path: PathBuf
 crate::collabapp: impl Held
 crate::collabapp: impl Held :: pub fn writable(&self) -> Result<(), String>
+crate::collabapp: pub const MOST_ANSWER: usize
 crate::collabapp: pub fn checks_json(all: &[commonty_ci_workflow::checks::Check], commit: &str) -> Value
 crate::collabapp: pub fn fetch_branch(local: &Local, git: &Git, owner: &str, repo: &str, branch: &str, into: &str) -> Result<String, String>
+crate::collabapp: pub fn gone(site: &str, owner: &str, repo: &str) -> bool
 crate::collabapp: pub fn held(c: &mut dyn Storage, local: &Local, owner: &str, repo: &str, create: bool) -> Result<Option<Held>, String>
 crate::collabapp: pub fn list(h: &Held, kind: &str, state: &str, names: &BTreeMap<Key, String>) -> Value
 crate::collabapp: pub fn list_of(threads: &[collab::Thread], kind: &str, state: &str, names: &BTreeMap<Key, String>, skip: usize, most: usize) -> Value
@@ -345,6 +347,7 @@ crate::collabapp: pub fn patch_id(git: &Git, base: &str, head: &str) -> Result<V
 crate::collabapp: pub fn ref_of(id: &str) -> Result<Ref, String>
 crate::collabapp: pub fn revise(c: &mut dyn Storage, local: &Local, h: &Held, repo: &str, number: u64) -> Result<bool, String>
 crate::collabapp: pub fn set(h: &Held, thread: u64, field: Field, key: Vec<u8>, value: Vec<u8>, me: &Key) -> Result<Body, String>
+crate::collabapp: pub fn site_ask(site: &str, path: &str) -> Result<(u16, Option<Value>), String>
 crate::collabapp: pub fn site_get(site: &str, path: &str) -> Result<Value, String>
 crate::collabapp: pub fn summary(t: &collab::Thread, names: &BTreeMap<Key, String>) -> Value
 crate::collabapp: pub fn thread(c: &mut dyn Storage, local: &Local, h: &Held, repo: &str, number: u64, names: &BTreeMap<Key, String>) -> Result<Value, String>
@@ -1049,6 +1052,7 @@ crate::stars: pub const PAGE: usize
 crate::stars: pub fn given(c: &mut dyn Storage, local: &Local, repo: &str) -> Vec<collab::Star>
 crate::stars: pub fn go_on(c: &mut dyn Storage, local: &Local, owner: &str, repo: &str) -> Result<(), String>
 crate::stars: pub fn hidden(c: &dyn Storage) -> bool
+crate::stars: pub fn is_star(r: &Body) -> bool
 crate::stars: pub fn left(local: &Local) -> Result<Vec<(String, String)>, String>
 crate::stars: pub fn list_shown(c: &mut dyn Storage, local: &Local, show: bool) -> Result<(), String>
 crate::stars: pub fn mine(c: &dyn Storage) -> Vec<(String, String)>

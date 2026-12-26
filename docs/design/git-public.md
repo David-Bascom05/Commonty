@@ -134,9 +134,16 @@ the same 404, word for word.
   it one star. Taking it back is the same register written again. A member
   changes one repository's star at most 100 times; the last is kept for
   taking it back.
-- Star records travel in batches of their own, which a box serves together
-  and apart from issues. Reading an issue never fetches them, and an app from
-  before stars does not see them. The app counts those it checked itself.
+- A star record travels alone in its batch. A box keeps and serves each
+  member's newest only, in pages that end at a number of stars and at a
+  number of bytes, whichever comes first: nobody's records can crowd out the
+  others'. The newest counts without those before it, since a star is its
+  writer's alone. Reading them counts among the work a visitor may ask for.
+- An account proves itself, so anyone can make one up. The app and the box
+  count only stars of accounts the names log gives a member.
+- Star records are served together and apart from issues. Reading an issue
+  never fetches them, and an app from before stars does not see them. The app
+  counts those it checked itself.
 - The count is what the box folded. A box cannot invent a star: a reader sees
   no signed record for it. It can leave some out, and a reader notices only
   by comparing boxes, or when the missing star is their own: the app reads

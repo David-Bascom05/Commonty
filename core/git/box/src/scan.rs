@@ -618,7 +618,8 @@ impl Scanner {
             // shown only as a fork of what it names: that username's account
             // in the names log, and a public repository of theirs served here
             fork_of: meta.fork_of.as_ref().filter(|f| self.fork_holds(f)).map(|f| format!("{}/{}", f.username, f.repo)),
-            stars: talk.shown.stars.len(),
+            // members' only, as an app counts them
+            stars: talk.shown.stars.iter().filter(|s| self.names.name_of(&s.who).is_some()).count(),
         };
         let stars = card.stars;
         let people: BTreeMap<Key, String> = crate::talk::people(&talk.shown).into_iter().filter_map(|k| Some((k, self.names.name_of(&k)?))).collect();

@@ -725,7 +725,8 @@ function starBox(p, host, repo) {
     button.ariaPressed = String(on);
     button.title = repo.public ? "Stars are public" : "Only those who can read this repository see its stars";
   };
-  const take = (s) => { on = s.starred; count = s.stars; draw(); };
+  // the others' stars were not read this time: the count shown stays
+  const take = (s) => { on = s.starred; if (s.whole !== false) count = s.stars; draw(); };
   draw();
   // not to be had here (a shared space's): no button
   host.data.star(p.owner, p.repo).then(take).catch(() => button.remove());

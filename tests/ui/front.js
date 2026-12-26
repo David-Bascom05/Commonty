@@ -126,7 +126,8 @@ const TESTS = {
   },
   async "a star is given, taken back, and put back when it was refused"() {
     let refuse = false;
-    const star = (o, r, on) => { if (refuse) throw "locked"; return { starred: on ?? false, stars: on ? 3 : 2 }; };
+    let alone = false;
+    const star = (o, r, on) => { if (refuse) throw "locked"; if (alone) return { starred: on, stars: 1, whole: false }; return { starred: on ?? false, stars: on ? 3 : 2 }; };
     const p = await page({ star });
     const button = box.querySelector("button.star");
     const says = () => `${button.textContent} ${button.ariaPressed}`;
@@ -135,6 +136,12 @@ const TESTS = {
     must(says() === "Starred3 true" && p.asked("star").at(-1).join() === "star,ann,garden,true", says());
     button.click(); await settle();
     must(says() === "Star2 false", says());
+    // the others' could not be read this time: the count shown stays
+    alone = true;
+    button.click(); await settle();
+    must(says() === "Starred3 true", says());
+    alone = false;
+    button.click(); await settle();
     refuse = true;
     button.click(); await settle();
     must(says() === "Star2 false" && p.asked("fail").length === 1 && !button.disabled, says());

@@ -17,7 +17,8 @@ use std::collections::BTreeMap;
 // a member's changes to one repository's star a box takes, at most; the app
 // gives none at the end, so taking one back always fits
 pub const MOST_CHANGES: u64 = 100;
-// answers read of one repository's stars, each at most PAGE of them
+// answers read of one repository's stars, each at most PAGE of them and at
+// most collabapp::MOST_ANSWER bytes
 pub const PAGE: usize = 200;
 const MOST_PAGES: usize = 20;
 // the member's own list, among their private files: a file for each star, so
@@ -25,14 +26,17 @@ const MOST_PAGES: usize = 20;
 const LIST: &str = "git/~stars/on/";
 const HIDDEN: &str = "git/~stars/hidden";
 
-// whether every record of a batch is a star; None when only some are, which
-// no box takes
+pub fn is_star(r: &Body) -> bool {
+    matches!(r, Body::Set(s) if s.field == Field::Star)
+}
+
+// whether a batch is a star: one record, and nothing beside it. None when it
+// holds a star and more, which no box takes
 pub fn only(records: &[Body]) -> Option<bool> {
-    let n = records.iter().filter(|r| matches!(r, Body::Set(s) if s.field == Field::Star)).count();
-    match n {
-        0 => Some(false),
-        n if n == records.len() => Some(true),
-        _ => None,
+    match records {
+        [r] if is_star(r) => Some(true),
+        l if l.iter().any(is_star) => None,
+        _ => Some(false),
     }
 }
 
@@ -43,12 +47,26 @@ fn unhex(s: &str) -> Option<Vec<u8>> {
 // a batch as served, and who may sign for its giver
 type Batch = (Vec<u8>, Signers);
 
+// one page of them. A box with its hands full says so: it is asked again, a
+// few seconds at most
+fn page_of(site: &str, path: &str) -> Result<Value, String> {
+    let mut pause = std::time::Duration::from_millis(100);
+    loop {
+        match collabapp::site_ask(site, path)? {
+            (200, Some(v)) => return Ok(v),
+            (503, _) if pause.as_secs() < 2 => std::thread::sleep(pause),
+            (status, _) => return Err(format!("http status: {status}")),
+        }
+        pause *= 2;
+    }
+}
+
 // the star batches the site serves, each with its writer's account; whether
 // that was all of them
 fn served(site: &str, username: &str, repo: &str, owner: &Key) -> Result<(Vec<Batch>, bool), String> {
     let mut out = Vec::new();
     for page in 1..=MOST_PAGES {
-        let v = collabapp::site_get(site, &format!("repos/{username}/{repo}/stars?page={page}"))?;
+        let v = page_of(site, &format!("repos/{username}/{repo}/stars?page={page}"))?;
         let mut accounts: BTreeMap<Key, Signers> = BTreeMap::new();
         for (k, a) in v["accounts"].as_object().into_iter().flatten() {
             let (Some(k), Some(raw)) = (unhex32(k), a.as_str().and_then(unhex)) else { continue };
@@ -79,7 +97,9 @@ struct Counted {
     whole: bool,
 }
 
-fn counted(c: &mut dyn Storage, local: &Local, owner: &str, repo: &str, create: bool) -> Result<Option<Counted>, String> {
+// `writes`: the member's own star is about to change, for which their own space
+// is enough; the others' may be missing then
+fn counted(c: &mut dyn Storage, local: &Local, owner: &str, repo: &str, create: bool, writes: bool) -> Result<Option<Counted>, String> {
     let Some(mut h) = collabapp::held(c, local, owner, repo, create)? else { return Ok(None) };
     let me = c.owner();
     let none = Signers { owner: [0; 32], root: None, devices: vec![] };
@@ -99,10 +119,21 @@ fn counted(c: &mut dyn Storage, local: &Local, owner: &str, repo: &str, create: 
                     }
                 }
             }
-            Err(_) if h.mine => whole = false,
+            Err(_) if h.mine || writes => whole = false,
             Err(e) => return Err(e),
         }
+        // the log cannot be read now: nobody else's star can be told from a
+        // made-up one
+        whole &= local.names.as_ref().is_some_and(|n| n.key_of(owner).is_some());
     }
+    // An account proves itself, so anyone can make one up: only the names log
+    // says whose is a member's. Wherever the record came from
+    let mut known: BTreeMap<Key, bool> = BTreeMap::from([(me, true), (h.owner, true)]);
+    let mut members = |l: &mut Vec<collab::Rec>| {
+        l.retain(|r| !is_star(&r.body) || *known.entry(r.author).or_insert_with(|| local.names.as_ref().is_some_and(|n| n.name_of(&r.author).is_some())));
+    };
+    members(&mut h.recs);
+    members(&mut add);
     let star = |h: &Held| h.fold.stars.iter().find(|s| s.who == me).map(|s| s.listed);
     h.recs.append(&mut add);
     h.fold = collab::fold(&h.acc, &h.recs);
@@ -148,7 +179,7 @@ pub fn hidden(c: &dyn Storage) -> bool {
 // the repository's stars; `on` gives or takes back this member's
 pub fn star(c: &mut dyn Storage, local: &Local, owner: &str, repo: &str, on: Option<bool>) -> Result<Value, String> {
     let me = c.owner();
-    let Some(mut k) = counted(c, local, owner, repo, on == Some(true) && owner == local.username)? else {
+    let Some(mut k) = counted(c, local, owner, repo, on == Some(true) && owner == local.username, on.is_some())? else {
         return match on {
             Some(true) => Err("this repository takes no stars until its owner opens it in the app once more".into()),
             _ => Ok(json!({ "stars": 0, "starred": false, "public": true, "seen": true, "whole": true })),
@@ -235,11 +266,11 @@ fn keep_left(local: &Local, l: &[(String, String)]) -> Result<(), String> {
 pub fn go_on(c: &mut dyn Storage, local: &Local, owner: &str, repo: &str) -> Result<(), String> {
     let me = c.owner();
     let value = if hidden(c) { 2 } else { 1 };
-    match counted(c, local, owner, repo, false) {
+    match counted(c, local, owner, repo, false, false) {
         Ok(Some(mut k)) if k.held.fold.stars.iter().any(|s| s.who == me) => set(c, &mut k, repo, &me, value)?,
         Ok(_) => {}
         // gone from the site, and with it from every list there
-        Err(e) if e.contains("404") => {}
+        Err(_) if local.site.as_ref().is_some_and(|s| collabapp::gone(s, owner, repo)) => {}
         Err(e) => return Err(e),
     }
     let mut l = left(local)?;
@@ -251,7 +282,7 @@ pub fn go_on(c: &mut dyn Storage, local: &Local, owner: &str, repo: &str) -> Res
 // who starred one of the member's own repositories, for their notifications
 pub fn given(c: &mut dyn Storage, local: &Local, repo: &str) -> Vec<collab::Star> {
     let me = c.owner();
-    counted(c, local, &local.username.clone(), repo, false)
+    counted(c, local, &local.username.clone(), repo, false, false)
         .ok()
         .flatten()
         .map(|k| k.held.fold.stars.into_iter().filter(|s| s.who != me).collect())
