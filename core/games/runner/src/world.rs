@@ -38,7 +38,7 @@ fn world_files(game: &Game, server: &Folder) -> std::io::Result<Vec<(String, u64
 
 /// The game's own settings files, as its recipe names them
 fn settings(game: &Game) -> impl Iterator<Item = &str> {
-    game.recipe.files.keys().map(|p| p.trim_start_matches('/')).filter(|p| commonty_games_core::catalogue::is_inside(p))
+    game.recipe.files.as_object().into_iter().flat_map(|o| o.keys()).map(|p| p.trim_start_matches('/')).filter(|p| commonty_games_core::catalogue::is_inside(p))
 }
 
 /// What a backup holds: the world, the mods and the game's settings files,
@@ -372,6 +372,7 @@ mod tests {
             assert!(!saves.exists(&format!("{}/{folder}/game.pak", dir_of(1))), "{id}: not the install's");
             // since then: one taken out, one newer, one new, one turned on
             mods::remove(&server, &m, "a.pak").unwrap();
+            mods::remove(&server, &m, "b.pak").unwrap();
             mods::install(&server, &m, "b.pak", b"b2").unwrap();
             mods::install(&server, &m, "d.pak", b"d1").unwrap();
             mods::switch(&server, &m, "c.pak", true).unwrap();
