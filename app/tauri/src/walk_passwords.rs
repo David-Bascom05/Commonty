@@ -90,7 +90,7 @@ pub fn passwords(action: &Value) -> Result<Value, String> {
         }
         "items" if OPEN.load(Ordering::SeqCst) => {
             let mut items = vec![json!({ "id": "11111111-1111-4111-8111-111111111111", "type": 1, "name": "Bank", "editable": true, "favorite": false, "folderId": null,
-                "notes": null, "revisionDate": "2026-12-22T10:00:00.000Z", "deletedDate": null,
+                "notes": null, "revisionDate": "2026-12-22T10:00:00.000Z", "deletedDate": null, "commontyAttachments": [{ "id": "a1", "fileName": "key.txt", "size": 13 }],
                 "login": { "username": "ana", "password": "correct horse battery", "totp": "JBSWY3DPEHPK3PXP", "uris": [{ "uri": "https://bank.example", "match": null }] } })];
             if MORE.load(Ordering::SeqCst) {
                 items.push(json!({ "id": "33333333-3333-4333-8333-333333333333", "type": 1, "name": "Cafe", "editable": true, "favorite": false, "folderId": null,
@@ -120,6 +120,10 @@ pub fn passwords(action: &Value) -> Result<Value, String> {
         }
         "sendSave" if OPEN.load(Ordering::SeqCst) => Ok(json!({ "id": "22222222-2222-4222-8222-222222222222" })),
         "sends" if OPEN.load(Ordering::SeqCst) => Ok(json!({ "available": true, "sends": [] })),
+        // what is saved as a file: an export says whether it was given a password
+        "export" => Ok(json!({ "text": json!({ "protected": action["password"].is_string() }).to_string() })),
+        "exportZip" => Ok(json!({ "zip": "UEsgemlw" })),
+        "attachmentGet" => Ok(json!({ "name": "key.txt", "data": "dGhlIHNwYXJlIGtleQ==" })),
         "items" => Err("Passwords is closed".into()),
         "draftKeep" if OPEN.load(Ordering::SeqCst) => {
             let name = action["name"].as_str().unwrap_or("new").to_string();
