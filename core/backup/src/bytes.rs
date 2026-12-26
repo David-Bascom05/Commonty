@@ -66,6 +66,27 @@ impl WriteAt for Vec<u8> {
     }
 }
 
+impl<T: ReadAt + ?Sized> ReadAt for &mut T {
+    fn read_at(&self, off: u64, buf: &mut [u8]) -> io::Result<()> {
+        (**self).read_at(off, buf)
+    }
+    fn size(&self) -> u64 {
+        (**self).size()
+    }
+}
+
+impl<T: WriteAt + ?Sized> WriteAt for &mut T {
+    fn write_at(&mut self, off: u64, data: &[u8]) -> io::Result<()> {
+        (**self).write_at(off, data)
+    }
+    fn size(&self) -> u64 {
+        (**self).size()
+    }
+    fn settle(&mut self) -> io::Result<()> {
+        (**self).settle()
+    }
+}
+
 impl<T: ReadAt + ?Sized> ReadAt for &T {
     fn read_at(&self, off: u64, buf: &mut [u8]) -> io::Result<()> {
         (**self).read_at(off, buf)
@@ -121,6 +142,11 @@ impl FileDev {
             return Err(io::Error::new(io::ErrorKind::Unsupported, format!("{} is no file, and a disk is not written to on this system", path.display())));
         }
         Self::new(f)
+    }
+    /// The same opening once more, with its hold on the disk
+    #[cfg(target_os = "linux")]
+    pub(crate) fn same(&self) -> io::Result<std::fs::File> {
+        self.file.try_clone()
     }
     pub fn new(mut file: std::fs::File) -> io::Result<Self> {
         use std::io::Seek;

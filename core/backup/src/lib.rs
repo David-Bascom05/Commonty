@@ -8,6 +8,8 @@ pub mod bytes;
 pub mod check;
 pub mod chunker;
 pub mod computer;
+#[cfg(target_os = "linux")]
+pub mod container;
 pub mod enc;
 pub mod estimate;
 pub mod files;

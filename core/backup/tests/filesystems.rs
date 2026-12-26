@@ -641,7 +641,7 @@ fn a_filesystem_not_shut_down_cleanly_is_copied_whole() {
 #[test]
 fn a_whole_disk_comes_back_with_every_filesystem_in_order() {
     use commonty_backup::computer::{put_back, save, Computer, SourceDisk};
-    use commonty_backup::permit::{check_storage, confirm_skip, shown_size, BootSession, Candidate, DiskIdentity, Target};
+    use commonty_backup::permit::{check_storage, confirm_skip, shown_size, BootSession, Held, Target};
     use commonty_backup::snapshot::Source;
     if !need(&["sfdisk", "mkfs.vfat", "fsck.fat", "mkfs.ext4", "e2fsck", "debugfs", "mkntfs", "ntfscp", "ntfsfix", "ntfscat", "mkswap"]) {
         return;
@@ -701,16 +701,15 @@ fn a_whole_disk_comes_back_with_every_filesystem_in_order() {
         assert!(store.uploaded < 20 * MIB, "only what is used: {}", store.uploaded);
         // the disk is all in it
         let boot = BootSession::new();
-        let id = DiskIdentity::read("A", "M", &dev, 512).unwrap();
-        check_storage(&boot, &store, "pc", "100", &[Candidate { id, dev: &dev, sector: 512 }], &mut usedmap::NoOpener).unwrap();
+        let held = Held::open(Path::new(&disk), "A", "M", 512).unwrap();
+        check_storage(&boot, &store, "pc", "100", &[&held], &mut usedmap::NoOpener).unwrap();
 
         for size in [128 * MIB, 200 * MIB] {
             let out = at("out");
             std::fs::write(&out, vec![0xee; size as usize]).unwrap();
-            let mut to = FileDev::open_rw(Path::new(&out)).unwrap();
-            let id = DiskIdentity::read("T", "N", &to, 512).unwrap();
-            let permit = confirm_skip(&boot, &[id], &[shown_size(size)]).unwrap().remove(0);
-            let mut target = Target::new(&boot, permit, "T", "N", 512, &mut to, &[]).unwrap();
+            let mut to = Held::open(Path::new(&out), "T", "N", 512).unwrap();
+            let permit = confirm_skip(&boot, &[&to], &[shown_size(size)]).unwrap().remove(0);
+            let mut target = Target::new(&boot, permit, &mut to, &[]).unwrap();
             put_back(&store, &snap, 0, &mut target, &[], true, &mut |_| unreachable!()).unwrap();
 
             run("sfdisk", &["--verify", &out]);

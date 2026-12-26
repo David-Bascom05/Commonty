@@ -406,6 +406,7 @@ pub fn run(store: &dyn BackupStore, snap: &Snapshot, plan: &RestorePlan, from: u
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::permit::Held;
     use crate::parttable::{read_table, tests::make_gpt};
     use crate::snapshot::{BackupKind, BootEntry, Disk as SrcDisk};
 
@@ -534,10 +535,9 @@ mod tests {
 
     // The table with the new sizes is written once the filesystem fits them, and
     // nothing that stands on a step of the caller's is done before it
-    fn to_erase<'a>(boot: &crate::permit::BootSession, size: u64, disk: &'a mut dyn Disk) -> Target<'a> {
-        let id = crate::permit::DiskIdentity::read("T", "New", &vec![0u8; size as usize], 512).unwrap();
-        let permit = crate::permit::confirm_skip(boot, &[id], &[crate::permit::shown_size(size)]).unwrap().remove(0);
-        Target::new(boot, permit, "T", "New", 512, disk, &[]).unwrap()
+    fn to_erase<'a>(boot: &crate::permit::BootSession, held: &'a mut Held) -> Target<'a> {
+        let permit = crate::permit::confirm_skip(boot, &[held], &[crate::permit::shown_size(ReadAt::size(held))]).unwrap().remove(0);
+        Target::new(boot, permit, held, &[]).unwrap()
     }
 
     // The table with the new sizes is written once the filesystem fits them, and
@@ -555,7 +555,8 @@ mod tests {
             v.extents.clear();
         }
         let mut disk = vec![0u8; 48 * MIB as usize];
-        let mut target = to_erase(&boot, 48 * MIB, &mut disk);
+        let mut held = Held::holding(&mut disk, "T", "New", 512);
+        let mut target = to_erase(&boot, &mut held);
         let (mut from, mut waited) = (0, Vec::new());
         while let Some(at) = run(&store, &snap, &p, from, &mut target).unwrap().waits {
             let mut head = vec![0u8; MIB as usize];
@@ -574,6 +575,7 @@ mod tests {
             other => panic!("not the caller's: {other:?}"),
         }).collect();
         assert_eq!(kinds, ["write", "read back", "shrink", "check", "boot"]);
+        drop(held);
         assert!(read_table(&disk, 512).is_ok());
     }
 
@@ -582,22 +584,25 @@ mod tests {
         let boot = crate::permit::BootSession::new();
         let size = 48 * MIB;
         let mut disk = vec![0u8; size as usize];
-        let read = |s: &str, d: &Vec<u8>| crate::permit::DiskIdentity::read(s, "New", d, 512).unwrap();
-        let permit = |id| crate::permit::confirm_skip(&boot, &[id], &[crate::permit::shown_size(size)]).unwrap().remove(0);
-        let (mine, other) = (read("T", &disk), read("U", &disk));
+        let permit = |held: &Held| crate::permit::confirm_skip(&boot, &[held], &[crate::permit::shown_size(size)]).unwrap().remove(0);
+        let other = permit(&Held::holding(disk.clone(), "U", "New", 512));
+        let mut held = Held::holding(&mut disk, "T", "New", 512);
+        let mine = held.id().unwrap();
         // another disk's, one from before the disk changed, and the disk that holds the backup
-        assert!(Target::new(&boot, permit(other), "T", "New", 512, &mut disk, &[]).is_err());
-        assert!(Target::new(&boot, permit(mine.clone()), "T", "New", 512, &mut disk, std::slice::from_ref(&mine)).is_err());
-        let old = permit(mine.clone());
-        disk[9] = 1;
-        assert!(Target::new(&boot, old, "T", "New", 512, &mut disk, &[]).is_err());
-        disk[9] = 0;
+        assert!(Target::new(&boot, other, &mut held, &[]).is_err());
+        let own = permit(&held);
+        assert!(Target::new(&boot, own, &mut held, std::slice::from_ref(&mine)).is_err());
+        let own = permit(&held);
+        to_erase(&boot, &mut held).disk().write_at(9, &[1]).unwrap();
+        assert!(Target::new(&boot, own, &mut held, &[]).is_err());
+        to_erase(&boot, &mut held).disk().write_at(9, &[0]).unwrap();
         // and a plan for another disk is not run on it
         let s = snap_with(FsKind::Ext(4), 4 * MIB);
         let elsewhere = TargetDisk { serial: "U".into(), model: "New".into(), size };
         let p = plan(&s, 0, &elsewhere, &[], 8 * GIB, true).unwrap();
-        let mut t = Target::new(&boot, permit(mine), "T", "New", 512, &mut disk, &[]).unwrap();
+        let mut t = to_erase(&boot, &mut held);
         assert!(run(&crate::store::MemStore::new([1; 32]), &s, &p, 0, &mut t).is_err());
+        drop(held);
         assert!(disk.iter().all(|b| *b == 0));
     }
 

@@ -421,6 +421,9 @@ Of whole disks, found while joining the parts; all mended, each with a test:
   (`an_encrypted_partition_in_use_is_not_saved`), and bytes behind a container
   shorter than its partition were in no backup
   (`bytes_behind_an_encrypted_container_are_kept_and_told`).
+- After the check somebody could open the disk, write in an encrypted partition
+  and close it again, and the erase went ahead
+  (`a_disk_let_go_after_its_check_is_not_erased`).
 - A restore cut off left a good partition table over half-written partitions
   (`a_restore_cut_off_leaves_no_disk_that_looks_whole`), and a larger disk kept the
   marks of an old disk array (`a_larger_disk_keeps_no_mark_of_what_it_was`).
