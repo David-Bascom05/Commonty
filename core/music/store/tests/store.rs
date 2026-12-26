@@ -1004,6 +1004,38 @@ fn records_saved_on_two_devices_are_all_there_and_the_later_word_on_one_stands()
     }
 }
 
+fn free(song: &str) -> commonty_music_store::mine::FreeSong {
+    commonty_music_store::mine::FreeSong { source: "archive".into(), record: "an-item".into(), song: song.into(), title: "One".into(), by: String::new(), seconds: Some(60), bytes: 4000, mime: "audio/mpeg".into(),
+        album: "Ferry songs".into(), maker: "Kite Assembly".into(), cover: true, licence: "CC BY".into(), link: "https://example.org".into(), at: 100 }
+}
+
+#[test]
+fn catalogue_songs_put_in_playlists_on_two_devices_are_all_there() {
+    use commonty_music_store::mine::{FreeSong, FREE};
+    let t = Two::new();
+    let (mut a, mut b) = (t.one(), t.two());
+    let mine = Mine(&t.mine);
+    let id = |s: &str| FreeSong::id("archive", "an-item", s);
+    a.keep_free(&mine, vec![free("side a/one.mp3")]).unwrap();
+    let mut p = Music::new_playlist("Sunday", 100).unwrap();
+    p.tracks = vec![TrackRef::new(FREE, &id("side a/one.mp3")), TrackRef::new("me", "x")];
+    a.save_playlist(&mine, p.clone()).unwrap();
+    // the other device had not looked
+    b.keep_free(&mine, vec![free("two.mp3")]).unwrap();
+    t.look(&mut a, 300);
+    t.look(&mut b, 300);
+    assert_eq!((a.free(), a.free().items.len()), (b.free(), 2));
+    assert_eq!(b.playlists().next().unwrap().tracks, p.tracks);
+    assert!(b.free().items[&id("side a/one.mp3")].title == "One");
+    // kept once: a song put in a second list writes nothing
+    let before = t.mine.0.lock().unwrap().clone();
+    a.keep_free(&mine, vec![free("two.mp3")]).unwrap();
+    assert!(before == *t.mine.0.lock().unwrap());
+    for bad in [FreeSong { source: "../x".into(), ..free("x") }, FreeSong { record: "a/b".into(), ..free("x") }, free(""), free("x\u{7}"), FreeSong { title: "t".repeat(1001), ..free("x") }] {
+        assert!(a.keep_free(&mine, vec![bad]).is_err());
+    }
+}
+
 #[test]
 fn folders_of_playlists_reach_the_other_device_and_removing_one_leaves_its_playlists() {
     let t = Two::new();
@@ -1047,6 +1079,7 @@ fn records_an_older_version_passed_over_are_read_by_the_next_one() {
     let quiet = a.add_folder(&mine, "Quiet", 100).unwrap();
     a.place_playlist(&mine, &id, Some(&quiet), 101).unwrap();
     a.save_record(&mine, record("an-item", "Ferry songs", 102, false)).unwrap();
+    a.keep_free(&mine, vec![free("one.mp3")]).unwrap();
     add(&mut a, &t.lib, &bytes(4000, 1), None, "One");
     t.look(&mut b, 200);
     drop(b);
@@ -1055,7 +1088,7 @@ fn records_an_older_version_passed_over_are_read_by_the_next_one() {
     let mut state: serde_json::Value = serde_json::from_slice(&disk.get("music/state").unwrap()).unwrap();
     assert!(state["mine_stamps"].as_object().unwrap().contains_key("music/p/folders"));
     state.as_object_mut().unwrap().remove("reads");
-    for new in ["folders", "saved"] { state["own"].as_object_mut().unwrap().remove(new); }
+    for new in ["folders", "saved", "free"] { state["own"].as_object_mut().unwrap().remove(new); }
     disk.put("music/state", &serde_json::to_vec(&state).unwrap()).unwrap();
     let stored = |m: &Mem| m.0.lock().unwrap().clone();
     let before = (stored(&t.lib), stored(&t.mine));
@@ -1063,7 +1096,7 @@ fn records_an_older_version_passed_over_are_read_by_the_next_one() {
     let mut b = t.two();
     assert_eq!((b.playlists().count(), b.tracks().count()), (1, 1));
     t.look(&mut b, 300);
-    assert_eq!((b.folders().of(&id), b.saved().active().len()), (Some(quiet.as_str()), 1));
+    assert_eq!((b.folders().of(&id), b.saved().active().len(), b.free().items.len()), (Some(quiet.as_str()), 1, 1));
     assert_eq!((b.playlists().count(), b.tracks().count()), (1, 1));
     assert!(before == (stored(&t.lib), stored(&t.mine)), "nothing stored is written");
     // once, not at each start
@@ -1164,6 +1197,7 @@ fn a_record_that_cannot_be_read_is_never_written_over() {
         ("music/p/servers", Box::new(|m, mi| m.add_server(mi, "s1", commonty_music_store::mine::Source { name: "H".into(), base: "https://x.example".into(), user: "u".into(), password: "p".into(), added: 0, at: 10, removed: false })),
             Box::new(|m, mi| m.add_server(mi, "s2", commonty_music_store::mine::Source { name: "G".into(), base: "https://y.example".into(), user: "u".into(), password: "p".into(), added: 0, at: 20, removed: false }))),
         ("music/p/saved", Box::new(|m, mi| m.save_record(mi, record("r1", "A", 10, false))), Box::new(|m, mi| m.save_record(mi, record("r2", "B", 20, false)))),
+        ("music/p/free", Box::new(|m, mi| m.keep_free(mi, vec![free("one.mp3")])), Box::new(|m, mi| m.keep_free(mi, vec![free("two.mp3")]))),
         ("music/p/folders", Box::new(|m, mi| m.name_folder(mi, "f1", "A", false, 10)), Box::new(|m, mi| m.name_folder(mi, "f2", "B", false, 20))),
         ("music/p/pl/p1", Box::new(move |m, mi| m.save_playlist(mi, Playlist { id: "p1".into(), name: "A".into(), picture: None, tracks: vec![r("x")], changed: 10, deleted: false })),
             Box::new(move |m, mi| m.save_playlist(mi, Playlist { id: "p1".into(), name: "B".into(), picture: None, tracks: vec![r("y")], changed: 20, deleted: false }))),

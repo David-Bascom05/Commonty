@@ -489,6 +489,9 @@ The person's own, in their own space whichever library a song is in
 
 - playlists (`music/p/pl/<id>`): an ordered list of references (library
   space, track id), a name, a picture, and when changed;
+- the catalogues' songs that are in playlists (`music/p/free`): what each is
+  drawn and played from (its record, its names, its size). A playlist names
+  one by the space `free` and an id made from its catalogue, record and song;
 - stars and ratings per track, album and artist;
 - the listening history (History, below);
 - podcast subscriptions and episode places;
@@ -843,6 +846,14 @@ go through the songs from the one in focus. What is typed in a field, a menu
 or a dialog stays there, and a button the keyboard stands on is pressed by
 Space as elsewhere. A keyboard's media keys (play, pause, stop, next,
 previous) work on every page of Commonty while its window has the focus.
+
+**A song of a catalogue in a playlist** stands beside the person's own: from
+the plus beside the song that plays, a song's menu (the button at the end of
+its row, a right click or a long press) or a record's plus, which adds all of
+it. It is drawn, played from the playlist and taken out with the catalogue
+asked nothing but the sound itself, which stays there: one the catalogue took
+away does not play. An app from before this neither shows such a song nor
+drops it when it writes the playlist.
 
 `+` beside "Your library" makes a
 playlist or a folder of playlists and nothing else; songs, podcasts and

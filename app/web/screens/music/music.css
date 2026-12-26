@@ -175,6 +175,10 @@
 /* the cover and the title open the player and close it; the names over them lead to their pages */
 .mu-now { position: relative; }
 .mu-up { position: absolute; inset: -4px; z-index: 1; border: 0; border-radius: 6px; background: none; cursor: pointer; }
+.mu-now .mu-keep { order: 1; z-index: 2; flex: none; }
+/* in the player beside the names, which leave it its place */
+.mu-bar.open .mu-keep { position: absolute; right: 0; bottom: 8px; }
+.mu-bar.open .mu-now > span:last-of-type { padding-right: 56px; }
 .mu-lead { position: relative; z-index: 2; max-width: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: inherit; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
 .mu-lead:hover { color: var(--mu-ink); text-decoration: underline; }
 .mu-lead.of { display: none; }
@@ -199,7 +203,7 @@
 .mu-bar.open .mu-right { display: flex; flex: 0 0 auto; flex-wrap: wrap; justify-content: center; margin-bottom: auto; }
 .mu-bar.open .mu-right button { min-height: 44px; padding: 0 6px; }
 .mu-bar.open ~ .mu-panel-over { z-index: 11; }
-@media (min-width: 721px) { .mu-bar.open .mu-now > span:last-of-type { justify-items: center; text-align: center; } }
+@media (min-width: 721px) { .mu-bar.open .mu-now > span:last-of-type { justify-items: center; text-align: center; padding-left: 56px; } }
 .mu-main > .mu-lib { display: flex; flex-direction: column; min-height: 100%; padding: 16px 8px 8px; }
 @media (max-width: 720px) {
   .mu-side { display: none; }
