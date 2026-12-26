@@ -127,6 +127,25 @@ for (const [width, height] of [[390, 844], [411, 914], [700, 800], [780, 900], [
   hold(all > 0 && all === few, `the grid is ${all} wide with many photos and ${few} with a few`);
   await p.close();
 }
+// the last album scrolls clear of Monty's corner: the page is as high as what
+// is on it, never squeezed into the window with its cards over its own end
+for (const [width, height] of [[1000, 700], [800, 600], [390, 844]]) {
+  const p = await page(b, { width, height, script: APP });
+  await p.open(site.url);
+  await p.until("document.querySelector('.home-page .app')", "Home");
+  await go(p, "photoAlbums", {});
+  await p.until("document.querySelector('#view .ph-albums')", "the albums");
+  const [end, clear] = await p.run(`(() => {
+    document.documentElement.classList.add("monty-out");
+    const grid = [...document.querySelectorAll(".ph-albums")].pop();
+    grid.replaceChildren(...Array.from({ length: 9 }, (_, i) => { const c = document.createElement("button"); c.className = "ph-album"; c.innerHTML = '<span class="ph-cover"></span><span class="name">Album ' + i + "</span>"; return c; }));
+    const view = document.querySelector("#view");
+    view.scrollTop = view.scrollHeight;
+    return [grid.getBoundingClientRect().bottom, innerHeight - 84];
+  })()`);
+  hold(end <= clear + 1, `albums at ${width}x${height}: the last ends at ${Math.round(end)}, Monty begins at ${clear}`);
+  await p.close();
+}
 await b.close();
 site.close();
 if (failed.length) { console.error(`${failed.length} of Photos' checks failed`); process.exit(1); }
