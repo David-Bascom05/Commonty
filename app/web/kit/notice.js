@@ -1,4 +1,5 @@
 import { Kit, el, icon, prop } from "./dom.js";
+import { copyDetails, failure, keep } from "./failure.js";
 
 // tone: wait (default), ok, warn; or `failure` (failure.js) for what went
 // wrong, with its words and Copy details
@@ -10,8 +11,8 @@ class Notice extends Kit {
     if (tone !== "wait") this.classList.add(tone);
     this.role = tone === "warn" ? "alert" : "status";
     this.append(icon({ wait: "clock", ok: "ok", warn: "warn" }[tone] ?? "clock"), el("span", { text: wrong ? wrong.text ?? String(wrong) : this.opt("text", "") }));
-    // asked for only when something is wrong
-    if (wrong) import("./failure.js").then((m) => { if (this._failure === wrong && !this.querySelector(".c-copy")) this.append(m.copyDetails(m.keep(m.failure(wrong)))); });
+    // kept as it is shown: a moment later the app may be locked, and that forgets them
+    if (wrong) this.append(copyDetails(keep(failure(wrong))));
   }
 }
 prop(Notice, "tone", "text", "failure");
