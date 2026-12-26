@@ -1,13 +1,15 @@
-// Gerber, Excellon and DXF as the viewers read them (docs/design/previews.md):
+// Gerber, Excellon, DXF and DWG as the viewers read them (docs/design/previews.md):
 // where things stand, and what damaged and hostile files do.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { Bad } from "../../app/web/shared/preview/read/bytes.js";
 import { gerber } from "../../app/web/shared/preview/read/gerber.js";
 import { drill } from "../../app/web/shared/preview/read/drill.js";
+import { dwg } from "../../app/web/shared/preview/read/dwg.js";
 import { dxf } from "../../app/web/shared/preview/read/dxf.js";
 import { AREA, HOLE, LINE } from "../../app/web/shared/preview/read/plan.js";
 import { told } from "../../app/web/shared/preview/read/told.js";
+import * as dwgs from "./preview/dwgs.mjs";
 import * as made from "./preview/boards.mjs";
 
 const { at, gbr, pairs, drawing } = made;
@@ -112,6 +114,47 @@ test("a drawing in other units, turned over, or of a whole country", () => {
   const far = dxf(drawing({ head: pairs(9, "$INSUNITS", 70, 6, 9, "$EXTMIN", 10, 500000, 20, 5600000, 9, "$EXTMAX", 10, 510000, 20, 5610000), items: pairs(0, "LINE", 8, 0, 10, 500000, 20, 5600000, 11, 510000, 21, 5610000) }));
   assert.equal(far.unit, "m");
   near([far.plan.box[2] - far.plan.box[0], far.plan.box[3] - far.plan.box[1]], [10000, 10000]);
+});
+
+const ofDwg = (what) => dwg(new Uint8Array(what));
+test("a DWG drawing as the app worked it out", () => {
+  const r = ofDwg(dwgs.house()), { plan } = r;
+  assert.deepEqual([r.unit, plan.left, plan.box[2] - plan.box[0], plan.box[3] - plan.box[1]], ["mm", 1, 5000, 4000]);
+  // near nought, whole millions taken off, and up is up
+  assert.ok(plan.box.every((v) => Math.abs(v) < 2e6), `${plan.box}`);
+  assert.deepEqual(r.layers.map((l) => [l.name, l.off]), [["Doors", false], ["Hidden", true], ["Walls", false]]);
+  const walls = shapes(plan, "Walls"), doors = shapes(plan, "Doors");
+  assert.deepEqual(walls.map((s) => [s.kind, s.pts.length]), [[LINE, 10], [AREA, 8], [HOLE, 8]]);
+  assert.ok(doors[0].pts[1] > doors[0].pts[3], "a door opens upwards");
+  // two dashes, not the gap between them, in their own colour
+  assert.deepEqual(doors.slice(2).map((s) => [s.pts[2] - s.pts[0], s.colour]), [[200, "#00c850"], [200, "#00c850"]]);
+  // of what is one entity, one item
+  assert.equal(plan.items.length, 5);
+  assert.deepEqual([[25.4, "mm", 127000], [0, "", 5000], [10_000, "m", 50_000]].map(([mm, unit, wide]) => { const o = ofDwg(dwgs.house({ mm, far: [0, 0] })); assert.ok(Math.abs(o.plan.box[2] - o.plan.box[0] - wide) < 0.01, `${mm}`); return o.unit === unit; }), [true, true, true]);
+});
+
+test("what changed in a DWG drawing is told by its entities", () => {
+  const p = (o) => ofDwg(dwgs.house(o)).plan, sum = (l) => l.reduce((x, y) => x + y, 0);
+  assert.deepEqual(told(p(), p({ door: 1100 })).map(sum), [2, 2]);
+  assert.deepEqual(told(p(), p()).map(sum), [0, 0]);
+});
+
+test("what the app's reader of DWG says is not believed", () => {
+  const one = (o) => dwgs.written({ layers: [["0", [1, 2, 3]]], items: [[1, 0, [1, 2, 3], dwgs.LINE, [[0, 0, 1, 1]]]], ...o }), whole = one();
+  assert.equal(ofDwg(whole).layers.length, 1);
+  for (const n of [0, 4, 11, 20, 40, whole.length - 1]) refused(() => ofDwg(whole.subarray(0, n)), /can't be read/);
+  refused(() => ofDwg(Buffer.concat([whole, Buffer.from([0])])));
+  refused(() => ofDwg(one({ items: [[1, 7, [0, 0, 0], 0, [[0, 0]]]] })));
+  refused(() => ofDwg(one({ items: [[1, 0, [0, 0, 0], 9, [[0, 0]]]] })));
+  refused(() => ofDwg(one({ items: [[1, 0, [0, 0, 0], 0, [[NaN, 0]]]] })));
+  // drawn, though there is nothing to a line of no points
+  assert.equal(ofDwg(one({ items: [[1, 0, [0, 0, 0], 0, [[]]], [2, 0, [0, 0, 0], 2, []]] })).layers.length, 0);
+  const roll = dice(9), house = dwgs.house();
+  for (let n = 0; n < 4000; n++) {
+    const b = Buffer.from(house);
+    for (let k = 0; k <= n % 4; k++) b[Math.floor(roll() * b.length)] = Math.floor(roll() * 256);
+    try { ofDwg(b); } catch (e) { assert.ok(e instanceof Bad, e.stack); }
+  }
 });
 
 test("curves through their points", () => {

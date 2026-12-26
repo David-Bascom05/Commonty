@@ -1,7 +1,8 @@
-//! What the solids of a STEP or .fg file look like, for a viewer: it is given to
+//! What the solids of a STEP or .fg file look like, or a DWG drawing, for a
+//! viewer: it is given to
 //! `commonty-shapes` (program/), which shuts itself in before it reads a byte
 //! of it, and what that writes is given back as it is. Its reader is the
-//! page's (app/web/shared/preview/read/shapes.js), and believes none of it.
+//! page's (app/web/shared/preview/read/shapes.js, dwg.js), and believes none of it.
 //! Nothing touches the disk; both ends are pipes.
 use std::collections::BTreeSet;
 use std::io::{Read, Write};
@@ -16,7 +17,7 @@ pub const MOST: usize = 64 << 20;
 /// How long one file may take
 pub const LONGEST: Duration = Duration::from_secs(20);
 
-pub const NOWHERE: &str = "3D for this kind of file is not on this computer yet.";
+pub const NOWHERE: &str = "This kind of file can't be drawn on this computer yet.";
 const LOCKED: &str = "locked";
 const TOO_LARGE: &str = "This model is too large to be shown here.";
 const TOO_LONG: &str = "This model takes too long to be shown here.";
@@ -51,8 +52,11 @@ pub fn shapes(path: &str, file: Vec<u8>, beside: Beside, still: impl Fn() -> boo
 
 pub type Beside<'a> = &'a mut dyn FnMut(&str) -> Result<Option<Vec<u8>>, String>;
 
+fn ends(path: &str, with: &str) -> bool {
+    path.len() > with.len() && path.as_bytes()[path.len() - with.len()..].eq_ignore_ascii_case(with.as_bytes())
+}
 fn is_fg(path: &str) -> bool {
-    path.len() > 3 && path.as_bytes()[path.len() - 3..].eq_ignore_ascii_case(b".fg")
+    ends(path, ".fg")
 }
 
 /// The files a document may read, by its strings: each as a path from the
@@ -101,8 +105,10 @@ fn joined(folder: &str, name: &str) -> Option<String> {
 
 /// A file whose shapes are asked for
 pub enum Of {
-    /// a STEP file
+    /// a STEP file, IGES or Parasolid: the program tells them apart
     Step(Vec<u8>),
+    /// a DWG drawing
+    Dwg(Vec<u8>),
     /// a ForgeCAD document (.fg) and the files it names, each with its path
     /// from the repository's root; the document is the first
     Fg(Vec<(String, Vec<u8>)>),
@@ -122,6 +128,9 @@ const GATHERING: Duration = Duration::from_secs(5);
 impl Of {
     /// What the program is given for the file at `path`
     pub fn file(path: &str, file: Vec<u8>, beside: Beside, still: impl Fn() -> bool) -> Result<Of, String> {
+        if ends(path, ".dwg") {
+            return Ok(Of::Dwg(file));
+        }
         if !is_fg(path) {
             return Ok(Of::Step(file));
         }
@@ -174,7 +183,7 @@ impl Of {
 
     fn size(&self) -> usize {
         match self {
-            Of::Step(b) => b.len(),
+            Of::Step(b) | Of::Dwg(b) => b.len(),
             Of::Fg(all) => 4 + all.iter().map(|(p, b)| 8 + p.len() + b.len()).sum::<usize>(),
         }
     }
@@ -183,7 +192,7 @@ impl Of {
         // no more than MOST in all, so each length fits
         let long = |n: usize| (n as u32).to_le_bytes();
         match self {
-            Of::Step(b) => to.write_all(b),
+            Of::Step(b) | Of::Dwg(b) => to.write_all(b),
             Of::Fg(all) => {
                 to.write_all(&long(all.len()))?;
                 for (path, bytes) in all {
@@ -200,6 +209,15 @@ impl Of {
 
 /// The same with this program, for this long at most
 pub fn by(program: &Path, longest: Duration, of: &Of, still: impl Fn() -> bool) -> Result<Vec<u8>, String> {
+    let made = read_by(program, longest, of, still);
+    match of {
+        // a drawing is no model
+        Of::Dwg(_) => made.map_err(|why| if why == UNREAD { "This drawing can't be read.".into() } else { why.replace("This model", "This drawing").replace("of 3D files", "of drawings") }),
+        _ => made,
+    }
+}
+
+fn read_by(program: &Path, longest: Duration, of: &Of, still: impl Fn() -> bool) -> Result<Vec<u8>, String> {
     if of.size() > MOST {
         return Err(TOO_LARGE.into());
     }
@@ -216,7 +234,11 @@ pub fn by(program: &Path, longest: Duration, of: &Of, still: impl Fn() -> bool) 
     };
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get().div_ceil(2)).min(4);
     let mut child = Command::new(program)
-        .args(matches!(of, Of::Fg(_)).then_some("fg"))
+        .args(match of {
+            Of::Step(_) => None,
+            Of::Dwg(_) => Some("dwg"),
+            Of::Fg(_) => Some("fg"),
+        })
         .env_clear()
         // it can keep nothing, so it is told not to try
         .env("FORGECAD_CACHE", "off")

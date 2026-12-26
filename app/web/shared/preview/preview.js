@@ -13,11 +13,12 @@ c-preview { display: block; min-width: 0; }
 `);
 
 // a name's ending, and how it is shown
+const MADE = new Set(["step", "dwg"]); // by the app: what comes back is no longer the file
 const KINDS = { stl: "stl", urdf: "urdf", obj: "obj", "3mf": "3mf", svg: "svg", csv: "csv", tsv: "tsv", fg: "fg", step: "step", stp: "step" };
 for (const e of ["iges", "igs", "x_t", "x_b", "xmt_txt", "xmt_bin"]) KINDS[e] = "step";
 for (const e of ["gbr", "ger", "gtl", "gbl", "gts", "gbs", "gto", "gbo", "gtp", "gbp", "gko", "gml", "gm1", "gm2", "g1", "g2", "g3", "g4", "gp1", "gp2"]) KINDS[e] = "gerber";
 for (const e of ["drl", "xln", "exc"]) KINDS[e] = "drill";
-KINDS.dxf = "dxf";
+KINDS.dxf = "dxf"; KINDS.dwg = "dwg";
 for (const e of ["kicad_pcb", "kicad_mod", "kicad_sch", "kicad_sym"]) KINDS[e] = e;
 for (const e of ["png", "jpg", "jpeg", "gif", "webp", "avif", "bmp", "ico"]) KINDS[e] = "image";
 export function kindOf(name) {
@@ -120,24 +121,24 @@ function instead(bytes, plain) {
 // by the app (core/shapes), where the app can; `beside(path)` the bytes of
 // another file, of the same version as this one. null: no viewer for this
 export function preview({ id, name, size, text, bytes, shapes, plain, link, beside }) {
-  const kind = kindOf(name), step = kind === "step";
-  if (!kind || (step && !shapes)) return null;
+  const kind = kindOf(name), made = MADE.has(kind);
+  if (!kind || (made && !shapes)) return null;
   if (kind === "fg" && shapes) {
     const code = () => preview({ id, name, size, text, bytes, plain, link });
     return one(`${id} ${name} 3D`, { kind: "step", name, size, text: "Code", made: true, file: bytes, now: shapes, plain: code, as: instead(bytes, code) });
   }
-  return one(`${id} ${name}`, { kind, name, size, text, made: step, file: bytes, now: step ? shapes : bytes, plain, link, beside });
+  return one(`${id} ${name}`, { kind, name, size, text, made, file: bytes, now: made ? shapes : bytes, plain, link, beside });
 }
 
 // a change of a file: `old` and `now` are the ways to its bytes, null where
 // there was none, `shapes` the same as `preview`'s, { old, now }, `from` its
 // name before where that was another, `beside(path, "old" or "now")`
 export function changed({ id, name, from, text, old, now, shapes, plain, beside }) {
-  const kind = kindOf(name), fg = kind === "fg", made = kind === "step" || fg;
+  const kind = kindOf(name), fg = kind === "fg", made = MADE.has(kind) || fg;
   if (!kind || !(old || now) || (made && !shapes)) return null;
   const path = from && from !== name ? `${from} → ${name}` : name;
   if (!made) return one(`${id} ${name}`, { kind, name, text, change: true, path, from, file: now ?? old, old, now, plain, beside });
   // which of the two has no shapes
   const before = () => shapes.old().catch((e) => { throw new Error(now ? `Before the change: ${e.message ?? e}` : `${e.message ?? e}`); });
-  return one(`${id} ${name}`, { kind: "step", name, text: fg ? "Code" : text, change: true, path, made, file: now ?? old, old: old && before, now: now && shapes.now, plain, as: fg ? instead(now ?? old, plain) : null });
+  return one(`${id} ${name}`, { kind: fg ? "step" : kind, name, text: fg ? "Code" : text, change: true, path, made, file: now ?? old, old: old && before, now: now && shapes.now, plain, as: fg ? instead(now ?? old, plain) : null });
 }

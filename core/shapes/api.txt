@@ -5,6 +5,7 @@ crate: pub const LONGEST: Duration
 crate: pub const MOST: usize
 crate: pub const NOWHERE: &str
 crate: pub enum Of
+crate: pub enum Of :: Dwg(Vec<u8>)
 crate: pub enum Of :: Fg(Vec<(String, Vec<u8>)>)
 crate: pub enum Of :: Step(Vec<u8>)
 crate: pub fn by(program: &Path, longest: Duration, of: &Of, still: impl Fn() -> bool) -> Result<Vec<u8>, String>

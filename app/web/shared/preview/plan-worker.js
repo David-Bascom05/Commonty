@@ -6,6 +6,7 @@ import { Bad } from "./read/bytes.js";
 import { serve } from "./read/given.js";
 import { board } from "./read/board.js";
 import { drill } from "./read/drill.js";
+import { dwg } from "./read/dwg.js";
 import { dxf } from "./read/dxf.js";
 import { gerber } from "./read/gerber.js";
 import { namesIn, schematic, symbols } from "./read/schematic.js";
@@ -14,7 +15,7 @@ import { told } from "./read/told.js";
 
 const READ = {
   kicad_pcb: (b) => board(b), kicad_mod: (b) => board(b), kicad_sch: (b) => schematic(b),
-  gerber: (b, other, name) => gerber(b, name), drill: (b) => drill(b), dxf: (b) => dxf(b),
+  gerber: (b, other, name) => gerber(b, name), drill: (b) => drill(b), dxf: (b) => dxf(b), dwg: (b) => dwg(b),
   kicad_sym: (b, other) => symbols(b, other ? namesIn(other) : []),
 };
 const TURN = 24; // ms of drawing, then a look at what is asked by now

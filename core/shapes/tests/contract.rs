@@ -38,6 +38,20 @@ fn how_it_ended_is_said_plainly() {
 }
 
 #[test]
+fn a_drawing_is_asked_for_as_one_and_called_one() {
+    let none = &mut |_: &str| Ok(None);
+    let of = Of::file("site/Plan.DWG", b"AC1032".to_vec(), none, || true).unwrap();
+    assert!(matches!(of, Of::Dwg(_)));
+    let (_d, p) = stand_in("echo $1; cat");
+    assert_eq!(by(&p, LONG, &of, || true).unwrap(), b"dwg\nAC1032");
+    for (end, says) in [("exit 5", "This drawing can't be read."), ("exit 6", "This drawing is too large"), ("kill -ABRT $$", "This drawing needs more memory"), ("printf 'too old'; exit 8", "too old")] {
+        let (_d, p) = stand_in(end);
+        let e = by(&p, LONG, &of, || true).unwrap_err();
+        assert!(e.contains(says), "{end}: {e}");
+    }
+}
+
+#[test]
 fn one_that_goes_on_is_ended() {
     let (d, p) = stand_in(r#"echo $$ > "${0%/*}/pid"; exec /bin/sleep 600"#);
     let began = Instant::now();

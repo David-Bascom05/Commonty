@@ -16,7 +16,7 @@ const picture = [() => import("./picture.js"), () => new Worker(new URL("./pictu
 const table = [() => import("./table.js"), () => new Worker(new URL("./table-worker.js", import.meta.url), { type: "module" })];
 const fg = [() => import("./fg.js"), () => new Worker(new URL("./fg-worker.js", import.meta.url), { type: "module" })];
 const plan = [() => import("./plan.js"), () => new Worker(new URL("./plan-worker.js", import.meta.url), { type: "module" })];
-const VIEWERS = { stl: solid, "3mf": solid, step: solid, urdf: solid, obj: solid, image: picture, svg: picture, csv: table, tsv: table, fg, kicad_pcb: plan, kicad_mod: plan, gerber: plan, drill: plan, dxf: plan, kicad_sch: plan, kicad_sym: plan };
+const VIEWERS = { stl: solid, "3mf": solid, step: solid, urdf: solid, obj: solid, image: picture, svg: picture, csv: table, tsv: table, fg, kicad_pcb: plan, kicad_mod: plan, gerber: plan, drill: plan, dxf: plan, dwg: plan, kicad_sch: plan, kicad_sym: plan };
 
 adopt("preview", `
 .pv { background: var(--paper); border: 1px solid var(--line); border-radius: var(--r-lg); overflow: hidden; }
@@ -146,7 +146,7 @@ export function open(root, of) {
   root.replaceChildren(box);
   // the app may take seconds to draw it: its text is there meanwhile
   if (of.made && of.text) {
-    ways.tabs = [{ key: "", label: "3D" }, { key: "text", label: words }];
+    ways.tabs = [{ key: "", label: of.kind === "dwg" ? "Drawing" : "3D" }, { key: "text", label: words }];
     ways.active = "";
     ways.hidden = false;
   }

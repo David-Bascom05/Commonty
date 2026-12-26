@@ -1,7 +1,9 @@
 //! `commonty-shapes`: a STEP, IGES or Parasolid file on standard input, or
 //! with `fg` a ForgeCAD document and the files it names (`fg`), its parts as
-//! triangles on standard output (`wire`). Shut in before it reads a
+//! triangles on standard output (`wire`); with `dwg` a drawing, as lines and
+//! areas (`dwg`). Shut in before it reads a
 //! byte (`shut`); ended by whoever started it when it takes too long.
+mod dwg;
 mod fg;
 mod paint;
 mod shut;
@@ -22,9 +24,19 @@ fn main() -> ExitCode {
     }
     let what = std::env::args().nth(1);
     #[cfg(feature = "probe")]
-    if let Some(what) = what.as_deref().filter(|w| *w != "fg") { return probe(what); }
+    if let Some(what) = what.as_deref().filter(|w| !["fg", "dwg"].contains(w)) { return probe(what); }
     let mut text = Vec::new();
     if std::io::stdin().lock().take(MOST as u64 + 1).read_to_end(&mut text).is_err() || text.len() > MOST { return ExitCode::from(4); }
+    if what.as_deref() == Some("dwg") {
+        return match dwg::written(&text) {
+            Ok(out) if out.len() > MOST => ExitCode::from(6),
+            Ok(out) if std::io::stdout().lock().write_all(&out).is_ok() => ExitCode::SUCCESS,
+            Ok(_) => ExitCode::from(7),
+            Err(dwg::No::Unread) => ExitCode::from(5),
+            Err(dwg::No::TooMuch) => ExitCode::from(6),
+            Err(dwg::No::Old) => { let _ = std::io::stdout().lock().write_all(b"A DWG file from before AutoCAD 2000 can't be read here."); ExitCode::from(8) }
+        };
+    }
     let mut said = fg::Said::default();
     if what.as_deref() == Some("fg") {
         (text, said) = match fg::step(text) {

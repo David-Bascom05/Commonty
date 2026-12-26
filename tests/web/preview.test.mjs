@@ -397,7 +397,7 @@ test("a kind of file no reader is there for gets the plain sentence", async () =
     for (const n of readdirSync(HERE).filter((n) => /worker\.js$/.test(n))) {
       said.length = 0;
       await import(new URL(n, HERE));
-      for (const kind of ["dwg", "constructor", "toString", "__proto__", "hasOwnProperty", undefined]) await self.onmessage({ data: { kind, now: new ArrayBuffer(4) } });
+      for (const kind of ["pdf", "constructor", "toString", "__proto__", "hasOwnProperty", undefined]) await self.onmessage({ data: { kind, now: new ArrayBuffer(4) } });
       assert.deepEqual(said, Array(6).fill({ is: "bad", why: "This file can't be read." }), n);
     }
   } finally { delete globalThis.self; delete globalThis.postMessage; }
