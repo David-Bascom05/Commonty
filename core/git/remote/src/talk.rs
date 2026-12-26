@@ -204,6 +204,11 @@ pub fn put(area: &mut dyn Area, bytes: &[u8]) -> Result<[u8; 32], String> {
     Ok(id)
 }
 
+/// Where a batch of a private repository is in storage
+pub fn private_name(repo: &str, bytes: &[u8]) -> String {
+    format!("git/{}/{DIR}/{}", commonty_git_core::name::repo_key(repo), hex(&id_of(bytes)))
+}
+
 // What asks the counter for a number (the users Worker's /v1/git/number),
 // with the hash of the record it is for: (number, ticket)
 pub trait Counter {

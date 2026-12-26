@@ -1,8 +1,6 @@
 use commonty_accounts_keys::content::Content;
 use commonty_storage::{boxes::PieceStore, keys::{Key, DeviceKey}};
-use commonty_accounts_core::access::Where;
-use commonty_accounts_worker::{orgs::Chain, service::State};
-use commonty_git_core::collab;
+pub use commonty_git_core::collab;
 use commonty_storage::keys::Signers;
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -13,53 +11,11 @@ use std::sync::Arc;
 pub struct People {
     pub me: Key,
     pub names: BTreeMap<Key, String>,
-    devices: BTreeMap<Key, Vec<Key>>,
+    pub devices: BTreeMap<Key, Vec<Key>>,
     pub access: collab::Access,
 }
 
-fn rung(r: Option<commonty_accounts_core::access::Rung>) -> collab::Rung {
-    use commonty_accounts_core::access::Rung;
-    match r {
-        None => collab::Rung::None,
-        Some(Rung::Read) => collab::Rung::Read,
-        Some(Rung::Comment) => collab::Rung::Comment,
-        Some(Rung::Write) => collab::Rung::Write,
-        Some(Rung::Manage) => collab::Rung::Manage,
-        Some(Rung::Owner) => collab::Rung::Owner,
-    }
-}
-
 impl People {
-    /// As the access record and the names log say, both checked by the
-    /// caller; `at` is the repository. The history's index is the time.
-    pub fn of(me: Key, chain: &Chain, state: &State, at: &Where) -> People {
-        let mut p = People { me, names: BTreeMap::new(), devices: BTreeMap::new(), access: collab::Access { newest: u64::MAX, ..Default::default() } };
-        // the times a rung may have been lost at, each ending a stretch
-        let ends: Vec<u64> = chain.before.iter().map(|b| b.0).chain([u64::MAX]).collect();
-        for a in &state.names.accounts {
-            if rung(chain.rung_then(&a.key, at, 0)) == collab::Rung::None {
-                continue;
-            }
-            let Some(i) = commonty_accounts_core::signin::find(&state.signin, &a.key) else { continue };
-            let w = &state.signin.accounts[i];
-            p.names.insert(a.key, String::from_utf8_lossy(a.name.bytes()).into_owned());
-            p.devices.insert(a.key, w.ways.iter().map(|w| w.key).chain(w.removed.iter().copied()).collect());
-            p.access.rungs.push((a.key, rung(chain.rung_then(&a.key, at, u64::MAX))));
-            let mut from = 0;
-            for until in &ends {
-                if *until > from {
-                    p.access.history.push((a.key, rung(chain.rung_then(&a.key, at, from)), from, *until));
-                    from = *until;
-                }
-            }
-        }
-        // an empty history would stand for no record at all
-        if p.access.history.is_empty() {
-            p.access.history.push(([0; 32], collab::Rung::None, 0, u64::MAX));
-        }
-        p
-    }
-
     /// Whose signature counts for what `k` wrote
     pub fn signers(&self, k: &Key) -> Signers {
         Signers { owner: *k, root: None, devices: self.devices.get(k).cloned().unwrap_or_default() }
@@ -83,8 +39,9 @@ pub struct SharedStorage<'a, 'b> {
     dir: std::path::PathBuf,
     dirty: bool,
     people: Option<Arc<People>>,
-    // one action's writes go out as one, at its end
-    held: bool,
+    // goes out with the next change made here, or not at all
+    next: Vec<(String, Vec<u8>)>,
+    reads: bool,
 }
 impl crate::storage::Storage for SharedStorage<'_, '_> {
     fn owner(&self) -> Key { self.owner }
@@ -116,11 +73,17 @@ impl crate::storage::Storage for SharedStorage<'_, '_> {
         Ok(b)
     }
     fn put(&mut self, name: &str, data: &[u8]) -> Result<(), String> {
+        if self.reads { return Err(ONLY_READ.into()); }
         self.content.put(name, data, crate::repo::now())?;
         self.dirty = true;
         Ok(())
     }
+    fn with_next(&mut self, name: &str, data: &[u8]) -> bool {
+        self.next.push((name.into(), data.to_vec()));
+        true
+    }
     fn delete(&mut self, name: &str) -> Result<(), String> {
+        if self.reads { return Err(ONLY_READ.into()); }
         self.content.remove(name)?;
         self.dirty = true;
         Ok(())
@@ -138,11 +101,15 @@ impl crate::storage::Storage for SharedStorage<'_, '_> {
     }
     fn people(&self) -> Option<Arc<People>> { self.people.clone() }
     fn sync(&mut self) -> Result<(), String> {
-        if self.held { return Ok(()); }
-        if self.dirty { self.content.commit()?; self.dirty = false; }
+        if self.dirty {
+            for (name, bytes) in std::mem::take(&mut self.next) { self.content.put(&name, &bytes, crate::repo::now())?; }
+            self.content.commit()?;
+            self.dirty = false;
+        }
         Ok(())
     }
     fn put_reader(&mut self, name: &str, reader: &mut dyn std::io::Read) -> Result<(), String> {
+        if self.reads { return Err(ONLY_READ.into()); }
         self.content.put_reader(name, reader, crate::repo::now())?;
         self.dirty = true;
         Ok(())
@@ -165,7 +132,7 @@ impl<'a, 'b> SharedStorage<'a, 'b> {
         }
         signers.devices.sort();
         signers.devices.dedup();
-        Ok(Self { content, owner, signers, device, dir, dirty: false, people: None, held: false })
+        Ok(Self { content, owner, signers, device, dir, dirty: false, people: None, next: Vec::new(), reads: false })
     }
 
     pub fn with_people(mut self, people: Arc<People>) -> Self {
@@ -173,16 +140,14 @@ impl<'a, 'b> SharedStorage<'a, 'b> {
         self
     }
 
-    /// `f`'s writes as one change of the space: all of them or none
-    pub fn at_once<T>(&mut self, f: impl FnOnce(&mut Self) -> Result<T, String>) -> Result<T, String> {
-        self.held = true;
-        let done = f(self);
-        self.held = false;
-        let done = done?;
-        crate::storage::Storage::sync(self)?;
-        Ok(done)
+    /// Lent to be read: nothing is written through it
+    pub fn reading(mut self) -> Self {
+        self.reads = true;
+        self
     }
 }
+
+const ONLY_READ: &str = "this look at the shared repository only reads";
 
 // git/<repo>/<meta, tips or talk>/<id>
 fn named_by_its_bytes(name: &str) -> Option<[u8; 32]> {

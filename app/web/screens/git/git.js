@@ -606,9 +606,8 @@ function repoPage(p, host, root, active, fill) {
     links: { owner: to.profile(p.owner), repo: to.repo(p.owner, p.repo) },
     tabs: [
       { key: "code", label: "Code", href: to.repo(p.owner, p.repo) },
-      // (an organisation's has no issues and pull requests yet)
-      ...(host.org ? [] : [{ key: "issues", label: "Issues", href: to.issues(p.owner, p.repo) },
-        { key: "pulls", label: "Pull requests", href: to.pulls(p.owner, p.repo) }]),
+      ...[{ key: "issues", label: "Issues", href: to.issues(p.owner, p.repo) },
+        { key: "pulls", label: "Pull requests", href: to.pulls(p.owner, p.repo) }],
       { key: "commits", label: "Commits", href: to.commits(p.owner, p.repo, p.ref) },
       { key: "branches", label: "Branches", href: to.branches(p.owner, p.repo) },
       { key: "tags", label: "Tags", href: to.tags(p.owner, p.repo) },
@@ -623,7 +622,7 @@ function repoPage(p, host, root, active, fill) {
   const main = el("main", { className: "git-page repo-main" }, loading());
   root.append(head, main);
   // how many are open, on their tabs, on every page of the repository
-  if (!host.web && !host.org) {
+  if (!host.web) {
     for (const [kind, key] of [["issue", "issues"], ["pull", "pulls"]]) {
       host.data.issues(p.owner, p.repo, kind, "open").then((found) => {
         head.update({ tabs: head.tabs.map((t) => (t.key === key ? { ...t, count: found.open } : t)) });
@@ -987,8 +986,8 @@ function activity(p, host, root) {
     const year = el("section", { className: "card year-card" }, loading());
     const talk = el("div", { className: "card rows-of" });
     const people = el("section", { className: "card year-card", hidden: true });
-    main.append(el("div", { className: "tools" }, el("h1", { text: "Activity" })), year, ...(host.org ? [] : [talk]), people);
-    for (const [kind, label, place, at] of host.org ? [] : [["issue", "Issues", to.issues(p.owner, p.repo), 0], ["pull", "Pull requests", to.pulls(p.owner, p.repo), 1]]) {
+    main.append(el("div", { className: "tools" }, el("h1", { text: "Activity" })), year, talk, people);
+    for (const [kind, label, place, at] of [["issue", "Issues", to.issues(p.owner, p.repo), 0], ["pull", "Pull requests", to.pulls(p.owner, p.repo), 1]]) {
       const row = el("div", { className: "about-line" }, link(place, { text: label }));
       row.style.order = String(at);
       talk.append(row);
@@ -1998,6 +1997,7 @@ function threads(p, host, root) {
     };
     host.data.issues(p.owner, p.repo, p.kind, p.state).then((r) => {
       got = r;
+      if (r.canOpen === false) newOne?.remove();
       if (r.verified === false) { newOne?.remove(); tools.append(unverified()); }
       draw();
       // the site answers a page at a time
@@ -2127,9 +2127,9 @@ function thread(p, host, root) {
       ...((t.revisions ?? []).length ? [{ key: "files", label: "Files", href: to.pullFiles(p.owner, p.repo, p.number) }] : [])] });
 
     const draw = (t) => {
-      const me = host.me();
-      const canTalk = t.verified !== false && (!t.locked || t.canManage);
-      const canEdit = t.mine || t.canManage;
+      const me = (host.person ?? host.me)();
+      const canTalk = t.verified !== false && t.canTalk !== false && (!t.locked || t.canManage);
+      const canEdit = t.canTalk !== false && (t.mine || t.canManage);
       const [word, tone] = STATE[t.state] ?? STATE.open;
 
       const heading = el("h1", {}, el("span", { className: "ttl", text: t.title }), el("span", { className: "num", text: ` #${t.number}` }));
@@ -2140,7 +2140,7 @@ function thread(p, host, root) {
             input, el("button", { type: "submit", className: "gbtn primary", text: "Save" }), el("button", { type: "button", className: "gbtn", text: "Cancel", onclick: () => draw(t) })));
           input.focus();
         }, "edit-title") : null,
-        pull || t.verified === false ? null : linkBtn(to.newIssue(p.owner, p.repo), "New issue", "", ""));
+        pull || t.verified === false || t.canTalk === false ? null : linkBtn(to.newIssue(p.owner, p.repo), "New issue", "", ""));
 
       const status = el("div", { className: "tstatus" },
         el("c-badge", { text: word, tone }), t.draft ? el("c-badge", { text: "Draft", tone: "grey" }) : null,
@@ -2194,7 +2194,7 @@ function thread(p, host, root) {
         }, "small"));
         if (!first && t.canManage && c.hidden === 0) {
           top.append(btn("Hide", "", () => set("hide", "", c.id, "Hidden"), "small"),
-            askDelete("Delete", "comment", () => set("delete", "", c.id, "Comment deleted")));
+            ...(!mine && t.canDelete === false ? [] : [askDelete("Delete", "comment", () => set("delete", "", c.id, "Comment deleted"))]));
         }
         card.append(top, text);
         return card;
@@ -2263,7 +2263,7 @@ function thread(p, host, root) {
       // what can be said and done next
       const ends = [];
       if (host.threadEnd) ends.push(...host.threadEnd(p, t));
-      else if (t.state !== "merged" && t.verified !== false) {
+      else if (t.state !== "merged" && t.verified !== false && t.canTalk !== false) {
         const area = el("textarea", { id: "comment-text", ariaLabel: "Comment", placeholder: canTalk ? "Leave a comment (Markdown)" : "This conversation is locked", rows: 5, disabled: !canTalk });
         const said = el("span", { className: "said", role: "alert" });
         const buttons = el("div", { className: "buttons" });
@@ -2282,7 +2282,7 @@ function thread(p, host, root) {
           act(() => host.data.comment(p.owner, p.repo, p.number, area.value), "Commented");
         } }, avatar(me, 28), el("div", { className: "talk-col" }, area, said, buttons)));
       }
-      if (!host.threadEnd && pull && t.state === "open" && !t.mine && t.verified !== false && (t.revisions ?? []).length) {
+      if (!host.threadEnd && pull && t.state === "open" && !t.mine && t.verified !== false && t.canTalk !== false && (t.revisions ?? []).length) {
         const text = el("textarea", { ariaLabel: "Review", placeholder: "What you think (Markdown)", rows: 4 });
         let verdict = "comment";
         const choices = el("div", { className: "verdicts" }, ...[["approve", "Approve"], ["changes", "Request changes"], ["comment", "Comment"]].map(([v, label]) =>

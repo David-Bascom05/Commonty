@@ -4,6 +4,56 @@
 use commonty_accounts_worker::content::Namespace;
 use commonty_app_device::device::{now, Device};
 use commonty_app_device::signin::Speak;
+use commonty_git::shared::{collab, People};
+use std::sync::Arc;
+
+fn rung(r: Option<commonty_accounts_core::access::Rung>) -> collab::Rung {
+    use commonty_accounts_core::access::Rung;
+    match r {
+        None => collab::Rung::None,
+        Some(Rung::Read) => collab::Rung::Read,
+        Some(Rung::Comment) => collab::Rung::Comment,
+        Some(Rung::Write) => collab::Rung::Write,
+        Some(Rung::Manage) => collab::Rung::Manage,
+        Some(Rung::Owner) => collab::Rung::Owner,
+    }
+}
+
+// The people of the repository `at` as the access record and the names log
+// say, both checked by the caller. The history's index is the time.
+fn people(me: [u8; 32], chain: &commonty_accounts_worker::orgs::Chain, state: &commonty_accounts_worker::service::State, at: &commonty_accounts_core::access::Where) -> People {
+    let mut p = People { me, names: Default::default(), devices: Default::default(), access: collab::Access { newest: u64::MAX, ..Default::default() } };
+    // the times a rung may have been lost at, each ending a stretch
+    let ends: Vec<u64> = chain.before.iter().map(|b| b.0).chain([u64::MAX]).collect();
+    for a in &state.names.accounts {
+        if rung(chain.rung_then(&a.key, at, 0)) == collab::Rung::None {
+            continue;
+        }
+        let Some(i) = commonty_accounts_core::signin::find(&state.signin, &a.key) else { continue };
+        let w = &state.signin.accounts[i];
+        p.names.insert(a.key, String::from_utf8_lossy(a.name.bytes()).into_owned());
+        p.devices.insert(a.key, w.ways.iter().map(|w| w.key).chain(w.removed.iter().copied()).collect());
+        p.access.rungs.push((a.key, rung(chain.rung_then(&a.key, at, u64::MAX))));
+        let mut from = 0;
+        for until in &ends {
+            if *until > from {
+                p.access.history.push((a.key, rung(chain.rung_then(&a.key, at, from)), from, *until));
+                from = *until;
+            }
+        }
+    }
+    // an empty history would stand for no record at all
+    if p.access.history.is_empty() {
+        p.access.history.push(([0; 32], collab::Rung::None, 0, u64::MAX));
+    }
+    p
+}
+
+// another member's change came first, and nothing of this one was taken
+fn came_second(e: &str) -> bool {
+    e.contains("ContentStale") || e.contains("StaleContentPolicy")
+}
+const TRIES: usize = 4;
 
 /// CI settings no borrow of a shared repository reaches, whatever its rung
 fn owners_alone(action: &commonty_git::app::Action) -> bool {
@@ -42,7 +92,10 @@ fn named(action: &commonty_git::app::Action) -> Option<&String> {
         | Action::Describe { repo, .. } | Action::Visibility { repo, .. } | Action::Last { repo, .. } | Action::Paths { repo, .. }
         | Action::Create { repo, .. } | Action::Rename { repo, .. } | Action::Delete { repo } | Action::NewBranch { repo, .. }
         | Action::DeleteBranch { repo, .. } | Action::About { repo, .. } | Action::Releases { repo } | Action::Packages { repo }
-        | Action::Runs { repo } | Action::Caches { repo } | Action::Actions { repo } => Some(repo),
+        | Action::Runs { repo } | Action::Caches { repo } | Action::Actions { repo }
+        | Action::Issues { repo, .. } | Action::Issue { repo, .. } | Action::PullDiff { repo, .. }
+        | Action::NewIssue { repo, .. } | Action::NewPull { repo, .. } | Action::Comment { repo, .. } | Action::LineComment { repo, .. }
+        | Action::SetIssue { repo, .. } | Action::Review { repo, .. } | Action::Merge { repo, .. } | Action::Revise { repo, .. } => Some(repo),
         _ => None,
     }
 }
@@ -55,56 +108,94 @@ pub trait SharedGitExt {
         input: Option<&std::path::Path>, confirm: &mut dyn FnMut(commonty_agent::proto::Risk) -> Result<bool, String>) -> Result<commonty_agent::server::Reply, String>;
 }
 
+// the answer, and whether a pull request's branch went on past its last revision
+fn shared_once(d: &Device, namespace: Namespace, action: commonty_git::app::Action) -> Result<(serde_json::Value, bool), String> {
+    use commonty_accounts_core::access::{allows, Rung, Service, Where};
+    use commonty_git::app::Action;
+    let users = d.users()?;
+    let account = d.account_key()?;
+    let device = d.with_client(|c| Ok(c.device_key()))?;
+    let (record, _, thing) = namespace.parsed().map_err(|e| e.message())?;
+    let chain = users.access_read(&record, &account, &Speak(device.as_ref()))?;
+    let scope = Where::Thing(Service::Git, thing);
+    let need = match &action {
+        Action::Delete { .. } => Rung::Owner,
+        Action::Describe { .. } | Action::Rename { .. } | Action::Visibility { .. } => Rung::Manage,
+        Action::Create { .. } | Action::NewBranch { .. } | Action::DeleteBranch { .. } | Action::RunDelete { .. }
+        | Action::ReleaseNew { .. } | Action::ReleaseDelete { .. } | Action::CacheDelete { .. }
+        | Action::PackageDelete { .. }
+        // a space's content is changed by those who may write there
+        | Action::NewIssue { .. } | Action::NewPull { .. } | Action::Comment { .. } | Action::LineComment { .. }
+        | Action::SetIssue { .. } | Action::Review { .. } | Action::Merge { .. } | Action::Revise { .. } => Rung::Write,
+        _ => Rung::Read,
+    };
+    if owners_alone(&action) {
+        return Err("a shared repository's CI settings are its owner's".into());
+    }
+    if matches!(action, Action::ActionUpdate { .. } | Action::ActionAdd { .. }) {
+        return Err("a shared repository's actions are pinned by its pushes".into());
+    }
+    if !allows(&chain.access, &account, &scope, need) { return Err("you may not make that change to this shared repository".into()); }
+    // Shared private bytes never go through personal public-storage paths.
+    if matches!(action, Action::Create { public: true, .. } | Action::Visibility { public: true, .. }) {
+        return Err("publish a shared repository only through its organisation's public namespace".into());
+    }
+    let owner = chain.create.whose;
+    let state = users.state()?;
+    let username = state.username(&owner).ok_or("the shared owner has no name")?;
+    let people = Arc::new(people(account, &chain, &state, &scope));
+    let writer = people.names.get(&account).cloned().unwrap_or_default();
+    let names_key = users.pinned_names_key().ok();
+    let counter = Arc::new(crate::git::Counter { users: users.clone(), account, device: device.clone() });
+    let may_write = allows(&chain.access, &account, &scope, Rung::Write);
+    let dir = d.dir.join("git-shared").join(hex::encode(record)).join(&namespace.thing);
+    d.with_shared(namespace, need != Rung::Read, |content| {
+        // this device's own copy may still have it by a name it lost
+        if let Some(repo) = named(&action).filter(|_| !matches!(action, Action::Create { .. })) {
+            let record = format!("git/{}/meta/", repo.to_ascii_lowercase());
+            if !content.entries().iter().any(|e| e.name.starts_with(&record)) { return Err(GONE.into()); }
+        }
+        let local = commonty_git::app::Local::new(&dir, &username).within({
+            let sitting = d.this_sitting();
+            move || sitting.as_ref()?.stands()
+        }).with_pieces(crate::local::pieces(d)).with_shapes(crate::local::shapes(d))
+            .with_counter(counter, names_key).with_names(people.clone()).with_person(&writer);
+        let mut storage = commonty_git::shared::SharedStorage::new(content, device.clone(), dir)?.with_people(people);
+        if need == Rung::Read { storage = storage.reading(); }
+        // counted before it is answered: nothing counts a shared one behind
+        if let Action::About { repo, reference } = &action {
+            local.run(&mut storage, Action::Repo { repo: repo.clone() })?;
+            local.count_about(repo, reference.as_deref())?;
+        }
+        let answer = local.run(&mut storage, action.clone())?;
+        // a pull request whose branch went on gets its new revision, by
+        // whoever may write one and opens its page
+        let on = match &action {
+            Action::Issue { repo, number, .. } if may_write && !cfg!(target_os = "android") => commonty_git::collabapp::went_on(&mut storage, &local, repo, *number)?,
+            _ => false,
+        };
+        Ok((answer, on))
+    })
+}
+
 impl SharedGitExt for Device {
     fn shared_git(&self, namespace: Namespace, action: commonty_git::app::Action) -> Result<serde_json::Value, String> {
-        use commonty_accounts_core::access::{allows, Rung, Service, Where};
         use commonty_git::app::Action;
-        let users = self.users()?;
-        let account = self.account_key()?;
-        let device = self.with_client(|c| Ok(c.device_key()))?;
-        let (record, _, thing) = namespace.parsed().map_err(|e| e.message())?;
-        let chain = users.access_read(&record, &account, &Speak(device.as_ref()))?;
-        let scope = Where::Thing(Service::Git, thing);
-        let need = match &action {
-            Action::Delete { .. } => Rung::Owner,
-            Action::Describe { .. } | Action::Rename { .. } | Action::Visibility { .. } => Rung::Manage,
-            Action::Create { .. } | Action::NewBranch { .. } | Action::DeleteBranch { .. } | Action::RunDelete { .. }
-            | Action::ReleaseNew { .. } | Action::ReleaseDelete { .. } | Action::CacheDelete { .. }
-            | Action::PackageDelete { .. } => Rung::Write,
-            _ => Rung::Read,
-        };
-        if owners_alone(&action) {
-            return Err("a shared repository's CI settings are its owner's".into());
-        }
-        if matches!(action, Action::ActionUpdate { .. } | Action::ActionAdd { .. }) {
-            return Err("a shared repository's actions are pinned by its pushes".into());
-        }
-        if !allows(&chain.access, &account, &scope, need) { return Err("you may not make that change to this shared repository".into()); }
-        // Shared private bytes never go through personal public-storage paths.
-        if matches!(action, Action::Create { public: true, .. } | Action::Visibility { public: true, .. }) {
-            return Err("publish a shared repository only through its organisation's public namespace".into());
-        }
-        let owner = chain.create.whose;
-        let username = users.state()?.username(&owner).ok_or("the shared owner has no name")?;
-        let dir = self.dir.join("git-shared").join(hex::encode(record)).join(&namespace.thing);
-        self.with_shared(namespace, need != Rung::Read, |content| {
-            // this device's own copy may still have it by a name it lost
-            if let Some(repo) = named(&action).filter(|_| !matches!(action, Action::Create { .. })) {
-                let record = format!("git/{}/meta/", repo.to_ascii_lowercase());
-                if !content.entries().iter().any(|e| e.name.starts_with(&record)) { return Err(GONE.into()); }
+        for _ in 1..TRIES {
+            match shared_once(self, namespace.clone(), action.clone()) {
+                Err(e) if came_second(&e) => {}
+                Ok((answer, true)) => {
+                    let Action::Issue { repo, number, .. } = &action else { return Ok(answer) };
+                    // not to be written now: the page as it stands
+                    if let Err(e) = self.shared_git(namespace.clone(), Action::Revise { repo: repo.clone(), number: *number }) {
+                        eprintln!("git: #{number}: its new revision is not written: {e}");
+                        return Ok(answer);
+                    }
+                }
+                answer => return answer.map(|(v, _)| v),
             }
-            let local = commonty_git::app::Local::new(&dir, &username).within({
-                let sitting = self.this_sitting();
-                move || sitting.as_ref()?.stands()
-            }).with_pieces(crate::local::pieces(self)).with_shapes(crate::local::shapes(self));
-            let mut storage = commonty_git::shared::SharedStorage::new(content, device.clone(), dir)?;
-            // counted before it is answered: nothing counts a shared one behind
-            if let Action::About { repo, reference } = &action {
-                local.run(&mut storage, Action::Repo { repo: repo.clone() })?;
-                local.count_about(repo, reference.as_deref())?;
-            }
-            local.run(&mut storage, action)
-        })
+        }
+        shared_once(self, namespace, action).map(|(v, _)| v)
     }
     fn shared_git_route(&self, record: &str, action: commonty_git::app::Action) -> Result<serde_json::Value, String> {
         use commonty_git::app::Action;
@@ -232,13 +323,18 @@ impl SharedGitExt for Device {
         let (_, _, thing) = namespace.parsed().map_err(|e| e.message())?;
         let dir = self.dir.join("git-shared").join(hex::encode(record)).join(&namespace.thing);
         let local = crate::local::local(self, &dir, owner_name);
+        let mut local = local;
+        // a merge is judged with the pull requests read
+        local.names_key = users.pinned_names_key().ok();
         let with = |f: &mut dyn FnMut(&mut dyn commonty_git::storage::Storage)| {
             let chain = users.access_read(&record, &account, &way)?;
-            if chain.create.whose != owner || !allows(&chain.access, &account, &Where::Thing(Service::Git, thing), need) {
+            let at = Where::Thing(Service::Git, thing);
+            let people = Arc::new(people(account, &chain, &state, &at));
+            if chain.create.whose != owner || !allows(&chain.access, &account, &at, need) {
                 return Err("you may not make that shared Git request".into());
             }
             self.with_shared(namespace.clone(), need != Rung::Read, |content| {
-                let mut storage = commonty_git::shared::SharedStorage::new(content, device.clone(), dir.clone())?;
+                let mut storage = commonty_git::shared::SharedStorage::new(content, device.clone(), dir.clone())?.with_people(people);
                 f(&mut storage);
                 Ok(())
             })

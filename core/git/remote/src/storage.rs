@@ -42,6 +42,9 @@ pub trait Storage {
     // the people of a shared space, whose issues and pull requests are each
     // its writer's own; none in a person's own storage
     fn people(&self) -> Option<Arc<crate::shared::People>> { None }
+    // written together with the next change made here, or not at all; false
+    // where each change stands alone
+    fn with_next(&mut self, _name: &str, _data: &[u8]) -> bool { false }
     // the account that writes here: in a shared space the member, never the
     // organisation
     fn me(&self) -> Key { self.people().map_or_else(|| self.owner(), |p| p.me) }

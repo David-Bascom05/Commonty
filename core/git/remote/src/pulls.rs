@@ -196,6 +196,7 @@ pub fn queue(
         _ => vec![],
     };
     // without the names key every opening is left out (talk::load)
+    let signers = c.signers();
     let (recs, acc) = crate::talk::held(c, repo, public, &rid, &served, local.names_key.as_ref());
     let fold = commonty_git_core::collab::fold(&acc, &recs);
     let mut seen = Seen::load(local, repo);

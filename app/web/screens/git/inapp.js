@@ -50,7 +50,7 @@ window.addEventListener("commonty-git-moved", (e) => each((d) => d.moved(String(
 window.addEventListener("commonty-changed", (e) => { if ((e.detail?.services ?? []).includes("git")) each((d) => d.synced()); });
 const hostOf = (href) => {
   const space = ofPage(href);
-  return Object.create(host, { me: { value: () => space.name }, data: { get: () => dataOf(space) }, org: { value: Boolean(space.id) } });
+  return Object.create(host, { me: { value: () => space.name }, data: { get: () => dataOf(space) }, org: { value: Boolean(space.id) }, person: { value: () => status?.username ?? space.name } });
 };
 const host = {
   web: false,

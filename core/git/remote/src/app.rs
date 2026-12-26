@@ -1767,7 +1767,9 @@ impl Local {
                 match crate::collabapp::held(c, self, &owner, &repo, false)? {
                     Some(h) => {
                         let names = crate::collabapp::names(c, self, Some(&h));
-                        Ok(crate::collabapp::list(&h, kind.as_deref().unwrap_or("issue"), state.as_deref().unwrap_or("open"), &names))
+                        let mut v = crate::collabapp::list(&h, kind.as_deref().unwrap_or("issue"), state.as_deref().unwrap_or("open"), &names);
+                        v["canOpen"] = json!(crate::collabapp::may_open(&h, &c.me()));
+                        Ok(v)
                     }
                     None => Ok(json!({ "open": 0, "closed": 0, "items": [] })),
                 }
