@@ -3449,6 +3449,7 @@ pub(crate) mod tests {
 
     // the window covers its screen here (cover.rs): before the lock waits for
     // whoever holds the state, once for each sitting, however it ended
+    #[cfg(unix)]
     #[test]
     fn every_lock_is_told_at_its_first_moment() {
         use std::sync::atomic::{AtomicUsize, Ordering};
@@ -3494,6 +3495,7 @@ pub(crate) mod tests {
     }
 
     // the app may start again only then (cover.rs)
+    #[cfg(unix)]
     #[test]
     fn a_lock_is_written_once_every_service_has_forgotten() {
         use std::time::Duration;

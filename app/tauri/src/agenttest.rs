@@ -35,7 +35,9 @@ pub fn on() -> bool {
 }
 
 // cover.rs came to starting the app again: in this test it only says so
+#[cfg(desktop)]
 static RESTARTS: AtomicBool = AtomicBool::new(false);
+#[cfg(desktop)]
 pub fn restarts() -> bool {
     if on() { RESTARTS.store(true, Ordering::SeqCst); }
     on()
