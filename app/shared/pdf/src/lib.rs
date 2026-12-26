@@ -135,6 +135,8 @@ pub struct Hit {
 /// The most hits a search gives, and the longest query it takes
 pub const MAX_HITS: usize = 500;
 pub const MAX_QUERY: usize = 200;
+/// How long one go of a search takes, but for the page it is at
+const SEARCH_MS: u128 = 20;
 
 impl Viewer {
     pub fn open(bytes: Vec<u8>, cancel: &Cancel) -> Result<Viewer, Failure> {
@@ -164,25 +166,28 @@ impl Viewer {
         Ok(t.lines().into_iter().map(|l| TextLine { bounds: l.view_box(page), text: l.text }).collect())
     }
 
-    /// The lines that hold `query` (every word of it, in any case), page by page; stops at `MAX_HITS` or when stopped
-    pub fn search(&self, query: &str, cancel: &Cancel) -> Result<Vec<Hit>, Failure> {
+    /// The lines that hold `query` (every word of it, in any case) from page `from` on, page by page, as far as
+    /// `SEARCH_MS` or `MAX_HITS` goes, and the page to go on from: none when the last was looked through.
+    /// A search of hundreds of pages is many of these, so that the first match is not kept waiting for the last
+    pub fn search(&self, query: &str, from: usize, cancel: &Cancel) -> Result<(Vec<Hit>, Option<usize>), Failure> {
         let words: Vec<String> = query.chars().take(MAX_QUERY).collect::<String>().split_whitespace().map(str::to_lowercase).collect();
         let mut hits = vec![];
         if words.is_empty() {
-            return Ok(hits);
+            return Ok((hits, None));
         }
-        for n in 0..self.pages.len() {
+        let begun = std::time::Instant::now();
+        for n in from..self.pages.len() {
+            if n > from && (hits.len() >= MAX_HITS || begun.elapsed().as_millis() >= SEARCH_MS) {
+                return Ok((hits, Some(n)));
+            }
             for (i, l) in self.text(n, cancel)?.into_iter().enumerate() {
                 let low = l.text.to_lowercase();
                 if words.iter().all(|w| low.contains(w.as_str())) {
                     hits.push(Hit { page: n, line: i, text: l.text, bounds: l.bounds });
-                    if hits.len() >= MAX_HITS {
-                        return Ok(hits);
-                    }
                 }
             }
         }
-        Ok(hits)
+        Ok((hits, None))
     }
 
     /// Page `n` (from 0) drawn at `scale` pixels per point as a PNG. It runs on the caller's thread, which is
@@ -409,6 +414,7 @@ impl Viewer {
                     }
                 }
                 Shape::Highlight(boxes) => (out["kind"], out["boxes"]) = (json!("highlight"), json!(boxes)),
+                Shape::Line { boxes, through } => (out["kind"], out["boxes"]) = (json!(if *through { "strike" } else { "underline" }), json!(boxes)),
                 Shape::Note(spot) => (out["kind"], out["spot"]) = (json!("note"), json!(spot)),
                 Shape::Draw { lines, width } => (out["kind"], out["lines"], out["width"]) = (json!("draw"), json!(lines), json!(width)),
             }
@@ -581,8 +587,9 @@ impl Sessions {
             Some("search") => {
                 let v = self.get(id).ok_or("this PDF is not open")?;
                 let q = action["query"].as_str().ok_or("no query")?;
-                let hits = v.search(q, &Cancel::new()).map_err(|e| e.to_string())?;
-                Ok(json!({ "hits": hits.iter().map(|h| json!({ "page": h.page, "line": h.line, "text": h.text, "box": h.bounds })).collect::<Vec<_>>() }))
+                let from = action["page"].as_u64().unwrap_or(0) as usize;
+                let (hits, next) = v.search(q, from, &Cancel::new()).map_err(|e| e.to_string())?;
+                Ok(json!({ "next": next, "hits": hits.iter().map(|h| json!({ "page": h.page, "line": h.line, "text": h.text, "box": h.bounds })).collect::<Vec<_>>() }))
             }
             Some(what @ ("marks" | "words")) => {
                 let v = self.get(id).ok_or("this PDF is not open")?;
@@ -670,14 +677,16 @@ fn rowed(rows: &[String], size: f64) -> Value {
 }
 
 /// The marks the window asks to save: `{ "gone": [[page, at]], "new": [{ "page", "kind", "color", "text", ... }] }`,
-/// a highlight with its `boxes`, a note with its `spot`, a
+/// a highlight, an underline and a strike (a line through) with their `boxes`, a note with its `spot`, a
 /// drawing with its `lines` and `width`, a text box with its `spot`, `size` and how `wide` it is, a stamp with its `spot` and `size`. One in `new` with `was` is the mark at that place, changed
 pub fn marked(marks: &Value) -> Option<Vec<(usize, Change)>> {
     let int = |v: &Value| usize::try_from(v.as_u64()?).ok();
     let gone = marks["gone"].as_array()?.iter().map(|g| Some((int(&g[0])?, Change::Off(int(&g[1])?))));
     let new = marks["new"].as_array()?.iter().map(|m| {
+        let boxes = || m["boxes"].as_array()?.iter().map(bounds).collect::<Option<_>>();
         let shape = match m["kind"].as_str()? {
-            "highlight" => Shape::Highlight(m["boxes"].as_array()?.iter().map(bounds).collect::<Option<_>>()?),
+            "highlight" => Shape::Highlight(boxes()?),
+            "underline" | "strike" => Shape::Line { boxes: boxes()?, through: m["kind"] == "strike" },
             "draw" => Shape::Draw {
                 lines: serde_json::from_value(m["lines"].clone()).ok()?,
                 width: m["width"].as_f64()?,

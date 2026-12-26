@@ -80,7 +80,7 @@ and `app/web/shared/pdf`) is the thing with a screen. The door is small:
   open), and the app then shows its file card.
 - `Sessions::close(id)` and `close_all()` (a lock).
 - `Sessions::handle(&action)`: the one JSON action from the window, behind the shell's `pdf` command:
-  `{ do: "info" | "text" | "links" | "contents" | "search" | "arrange" | "close", session }` (`text` with `page`: the lines of a page with their boxes as the page is shown, in points from the top left; `search` with `query`: the lines that hold every word with their boxes, at most 500; `links` with `page` and `contents`: see Links and the contents list), `arrange`: whether its pages may be changed, or why not), and `save`, which the shell answers ([pdf-edit.md](pdf-edit.md)). The shell registers the command and the `pdf:`
+  `{ do: "info" | "text" | "links" | "contents" | "search" | "arrange" | "close", session }` (`text` with `page`: the lines of a page with their boxes as the page is shown, in points from the top left; `search` with `query` and the `page` to begin at: the lines that hold every word with their boxes, as far as it gets in 20 ms, and `next`, the page to go on from; `links` with `page` and `contents`: see Links and the contents list), `arrange`: whether its pages may be changed, or why not), and `save`, which the shell answers ([pdf-edit.md](pdf-edit.md)). The shell registers the command and the `pdf:`
   scheme for tiles; it holds the `Sessions`.
 
 **In the page** (`app/web/shared/pdf/pdf.js`):
@@ -113,7 +113,14 @@ worker and answers with the bytes; it is not in the JSON door, which carries no 
 ### The window half
 
 `mountPdf(host, { session, call, tileUrl, title, actions, onClose })`: `tileUrl(session, page, scale)` is the app's address
-for a page's PNG (the shell's `pdf:` scheme). The viewer asks only for pages within one and a half screens of the view
+for a page's PNG (the shell's `pdf:` scheme). The PNG is packed quickly rather than small, as it only goes to the window
+beside it, and in gray where the page has no colours. The viewer asks for three pages at a time, the nearest to what is
+read first, and for the page being read even when three are on their way, so a page scrolled past is not drawn and holds
+nothing up. Its words and links are asked for with its picture. Where a page lies is looked up once a scroll and not for
+each picture: with hundreds of pages, each such look lays them all out. Only a page near the view is a layer of its own
+and holds sizes of its own, or each scroll and zoom pays for all of them. A page flown past shows its number until its
+picture is there. It asks only for pages within one and a half
+screens of the view
 and lets go of the rest, at scales in steps of a quarter so a resize does not ask again, at most 16 million pixels a
 page. Over each picture sits an invisible text layer for selecting: one span per line, placed in percentages of the
 page, its letters as tall as the line and stretched to its length, so a selection lies on the words and a copy has the
@@ -121,7 +128,8 @@ page's lines.
 
 Reading, in one bar: the page number, which can be typed; the size (Fit width, Whole page, 50 to 400 %), also by
 Ctrl with the wheel, `+`, `-` and `0`, and by two fingers, with the place under the pointer kept; the search (Ctrl+F,
-Enter and Shift+Enter or its two buttons, Escape), which starts at the page being read and marks the words themselves.
+Enter and Shift+Enter or its two buttons, Escape), which starts at the page being read and marks the words themselves. It shows the first match while the rest is looked
+for, a few pages at a time, and keeps at most 20,000.
 The pages take the focus at opening, so the arrows, Page Down, Home and End scroll them. A window made wider or
 narrower keeps what was at the top.
 

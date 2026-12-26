@@ -66,6 +66,9 @@ with who made it, its comment and the answers to it.
   the page writes them, so a column stays a column. A click takes one word, or picks a highlight to delete or
   colour. On a page without words, such as a scan, a drag makes a box. A finger moving down scrolls. The arrow
   keys go from word to word, with Shift over several, and Enter highlights.
+- A line under or through words is the PDF's own `Underline` or `StrikeOut`, taken as a highlight is, in the pens'
+  colours. Its places are written as the words are read, however the page is turned. One whose words now run up or down
+  the page is left to the picture, as are wavy lines.
 - A note is the PDF's own `Text` annotation: a sign on the page, and its words in a popup, plain text only. Our
   sign is upright however the page is turned. A highlight can hold words too, its comment. While reading, a
   click on either shows them, with who wrote them and what others answered. Answers go with what they answer.

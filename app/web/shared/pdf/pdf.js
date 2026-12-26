@@ -35,6 +35,8 @@ import { printPages } from "./print.js";
 import { pdfRedact } from "./redact.js";
 import { pdfRetype } from "./retype.js";
 
+const AT_ONCE = 3;         // pictures asked for at a time, as many as the app draws together
+const READ_AT_ONCE = 6;    // and with those of the page being read, which waits for no other
 const NEAR = 1.5;        // screens either side of the view that keep their picture
 const STEP = 0.25;       // pictures are asked for at steps of this scale, so a resize does not ask again
 const MOST = 16e6;       // pixels of one page's picture, at most
@@ -116,8 +118,9 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
   const room = new ResizeObserver(() => {
     pages.style.setProperty("--tall", `${pages.clientHeight - 32}px`);
     // what was at the top stays there
-    if (pages.clientWidth !== breadth && read && sizes.length && !pages.hidden) putBack(read);
+    const other = pages.clientWidth !== breadth;
     breadth = pages.clientWidth;
+    if (other && read && sizes.length && !pages.hidden) { putBack(read); shown(); }
     sharpen();
   });
   room.observe(pages);
@@ -171,9 +174,12 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
   pages.addEventListener("blur", () => pages.classList.remove("pdfv-quiet"));
 
   // which page is being read
+  let here = 0;      // the page being read, as of the last scroll: looking it up lays out every page
   function shown() {
-    if (!sizes.length || pages.hidden) return;
-    if (!where.contains(document.activeElement)) where.value = String(spot().i + 1);
+    // a window just made narrower has scrolled by itself: `room` puts back what was read
+    if (!sizes.length || pages.hidden || (breadth && pages.clientWidth !== breadth)) return;
+    here = spot().i;
+    if (!where.contains(document.activeElement)) where.value = String(here + 1);
     read = spot(0);
     headed();
     const is = large();
@@ -181,7 +187,8 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
     more.disabled = is >= ZOOMS.at(-1) - 0.01;
   }
   let frame = 0;
-  pages.addEventListener("scroll", () => { frame ||= requestAnimationFrame(() => { frame = 0; if (!closed) shown(); }); }, { passive: true });
+  let moved = false;   // whether the pages were scrolled since they were laid out
+  pages.addEventListener("scroll", () => { moved = pages.scrollTop > 0 || moved; frame ||= requestAnimationFrame(() => { frame = 0; if (!closed) shown(); }); }, { passive: true });
   // to a page, or to a place on it, in points from its top left
   function turnTo(i, box = null) {
     const b = pages.children[i], pt = b.offsetWidth / sizes[i].w;
@@ -290,23 +297,55 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
     zoomTo(pinch.is * apart(e.touches) / pinch.from, (a.clientX + b.clientX) / 2 - r.left, (a.clientY + b.clientY) / 2 - r.top);
   }, { passive: false });
 
-  function scaleFor(box, i) {
-    const w = box.getBoundingClientRect().width || 1;
+  function scaleFor(i, across) {
+    const w = across || 1;
     const want = (w * (window.devicePixelRatio || 1)) / sizes[i].w;
     const most = Math.min(8, Math.sqrt(MOST / (sizes[i].w * sizes[i].h)));
     return Math.max(STEP, Math.min(Math.round(want / STEP), Math.floor(most / STEP)) * STEP);
   }
 
-  function load(box, i) {
+  // pages wait here for their picture, and the one nearest to what is being read is next: those scrolled past are
+  // never asked for. `drawing`: the pictures on their way
+  const waits = new Map();
+  const drawing = new Set();
+  let turn = false;
+  // `make` makes the page's picture and gives it back
+  function queue(i, make) {
+    waits.set(i, make);
+    // once all pages that come near together are here
+    if (!turn) { turn = true; queueMicrotask(() => { turn = false; draw(); }); }
+  }
+  function draw() {
+    if (closed || !waits.size || !sizes.length) return;
+    const i = [...waits.keys()].reduce((a, b) => (Math.abs(b - here) < Math.abs(a - here) ? b : a));
+    if (drawing.size >= (i === here ? READ_AT_ONCE : AT_ONCE)) return;
+    const make = waits.get(i);
+    waits.delete(i);
+    const key = {};
+    drawing.add(key);
+    // one that never says it is done does not hold up the others
+    const late = setTimeout(done, 4000);
+    function done() { clearTimeout(late); if (drawing.delete(key)) draw(); }
+    const img = make();
+    img.addEventListener("load", done);
+    img.addEventListener("error", done);
+    draw();
+  }
+
+  // `across`: the page's width, for who has it already: asking for it lays out every page
+  function load(box, i, across = box.getBoundingClientRect().width) {
+    box.classList.add("pdfv-near");
     marks.load(box, i, sizes[i]);
     form.load(box, i, sizes[i]);
     redact.load(box, i, sizes[i]);
     retype.load(box, i, sizes[i]);
     if (!tileUrl) return;
-    const sc = scaleFor(box, i);
+    const sc = scaleFor(i, across);
     let st = state.get(i);
     if (!st) {
       st = { img: null, text: el("div", { className: "pdfv-text" }), links: el("div", { className: "pdfv-links" }), scale: 0, texted: false };
+      // the number on a page flown past, until its picture is there
+      if (moved && !st.img) box.append(st.number = el("span", { className: "pdfv-flown", ariaHidden: "true", text: String(i + 1) }));
       box.append(st.text, st.links);
       widths.observe(box);
       state.set(i, st);
@@ -315,55 +354,69 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
       st.scale = sc;
       box.classList.remove("pdfv-bad");
       // a new picture for a new scale, in its place under the text
-      const img = el("img", { className: "pdfv-tile", alt: "", draggable: false, src: tileUrl(draft ?? session, i, sc) });
-      img.addEventListener("error", () => { box.classList.add("pdfv-bad"); box.title = "This page could not be drawn"; });
-      const last = st.img;
-      st.img = img;
-      // the one before stays until this one is there
-      if (last) img.addEventListener("load", () => { if (st.img === img) { box.querySelectorAll(".pdfv-tile").forEach((t) => t.remove()); box.prepend(img); st.drawn?.(); st.drawn = null; } });
-      else box.prepend(img);
+      queue(i, () => {
+        const img = el("img", { className: "pdfv-tile", alt: "", draggable: false, src: tileUrl(draft ?? session, i, sc) });
+        img.addEventListener("error", () => { box.classList.add("pdfv-bad"); box.title = "This page could not be drawn"; });
+        img.addEventListener("load", () => st.number?.remove());
+        const last = st.img;
+        st.img = img;
+        // the one before stays until this one is there
+        if (last) img.addEventListener("load", () => { if (st.img === img) { box.querySelectorAll(".pdfv-tile").forEach((t) => t.remove()); box.prepend(img); st.drawn?.(); st.drawn = null; } });
+        else box.prepend(img);
+        letters(i, st);
+        return img;
+      });
     }
-    if (!st.texted) {
-      st.texted = true;
-      ask({ do: "links", page: i }).then((r) => {
-        if (closed) return;
-        const { w, h } = sizes[i];
-        st.links.replaceChildren(...r.links.map((l, k) => el("button", { type: "button", title: l.address ?? `Page ${l.page + 1}`, ariaLabel: l.address ?? `To page ${l.page + 1}`, // a place on the picture
-          style: `left:${l.box[0] / w * 100}%;top:${l.box[1] / h * 100}%;width:${(l.box[2] - l.box[0]) / w * 100}%;height:${(l.box[3] - l.box[1]) / h * 100}%`,
-          onclick: () => { if (l.address) leaveFor(i, k, l.address); else follow(l.page, l.down); } })));
-      }).catch(() => {}); // a page whose links cannot be read is read without them
-      ask({ do: "text", page: i }).then((r) => {
-        if (closed) return;
-        st.text.replaceChildren(...r.lines.map((l, k) => {
-          const [x0, y0, x1, y1] = l.box;
-          const w = sizes[i].w, h = sizes[i].h;
-          // a line that runs down a page turned on its side
-          const down = l.text.length > 1 && y1 - y0 > x1 - x0;
-          const [long, tall] = down ? [y1 - y0, x1 - x0] : [x1 - x0, y1 - y0];
-          // its letters as tall as the line and stretched to its length, so that they lie on those of the picture
-          // (running down, a letter's box is wider than its size: small enough to stay in the line)
-          const high = down ? tall * 0.84 : tall;
-          const fit = long / (wide(l.text, st.text) * high || 1);
-          // a line's end, so that what is copied has its lines
-          return [el("span", { text: l.text, dataset: { line: String(k) },
-            style: `left:${(x0 / w * 100).toFixed(3)}%;top:${(y0 / h * 100).toFixed(3)}%;font-size:calc(var(--pt) * ${high.toFixed(2)});transform:${down ? "scaleY" : "scaleX"}(${fit.toFixed(4)})${down ? `;writing-mode:vertical-rl;line-height:calc(var(--pt) * ${tall.toFixed(2)})` : ""}` }), el("br")];
-        }).flat());
-        mark();
-      }).catch(() => { st.texted = false; });
-    }
+    if (!waits.has(i)) letters(i, st);
+  }
+
+  // the page's words and links, once its picture is asked for: a page scrolled past needs neither
+  function letters(i, st) {
+    if (st.texted) return;
+    st.texted = true;
+    ask({ do: "links", page: i }).then((r) => {
+      if (closed) return;
+      const { w, h } = sizes[i];
+      st.links.replaceChildren(...r.links.map((l, k) => el("button", { type: "button", title: l.address ?? `Page ${l.page + 1}`, ariaLabel: l.address ?? `To page ${l.page + 1}`, // a place on the picture
+        style: `left:${l.box[0] / w * 100}%;top:${l.box[1] / h * 100}%;width:${(l.box[2] - l.box[0]) / w * 100}%;height:${(l.box[3] - l.box[1]) / h * 100}%`,
+        onclick: () => { if (l.address) leaveFor(i, k, l.address); else follow(l.page, l.down); } })));
+    }).catch(() => {}); // a page whose links cannot be read is read without them
+    ask({ do: "text", page: i }).then((r) => {
+      if (closed) return;
+      st.text.replaceChildren(...r.lines.map((l, k) => {
+        const [x0, y0, x1, y1] = l.box;
+        const w = sizes[i].w, h = sizes[i].h;
+        // a line that runs down a page turned on its side
+        const down = l.text.length > 1 && y1 - y0 > x1 - x0;
+        const [long, tall] = down ? [y1 - y0, x1 - x0] : [x1 - x0, y1 - y0];
+        // its letters as tall as the line and stretched to its length, so that they lie on those of the picture
+        // (running down, a letter's box is wider than its size: small enough to stay in the line)
+        const high = down ? tall * 0.84 : tall;
+        const fit = long / (wide(l.text, st.text) * high || 1);
+        // a line's end, so that what is copied has its lines
+        return [el("span", { text: l.text, dataset: { line: String(k) },
+          style: `left:${(x0 / w * 100).toFixed(3)}%;top:${(y0 / h * 100).toFixed(3)}%;font-size:calc(var(--pt) * ${high.toFixed(2)});transform:${down ? "scaleY" : "scaleX"}(${fit.toFixed(4)})${down ? `;writing-mode:vertical-rl;line-height:calc(var(--pt) * ${tall.toFixed(2)})` : ""}` }), el("br")];
+      }).flat());
+      mark();
+    }).catch(() => { st.texted = false; });
   }
 
   function unload(box, i) {
+    box.classList.remove("pdfv-near");
     marks.unload(i);
     form.unload(i);
     redact.unload(i);
     retype.unload(i);
+    waits.delete(i);
     const st = state.get(i);
     if (!st) return;
     box.querySelectorAll(".pdfv-tile").forEach((t) => t.remove());
     st.text.remove();
     st.links.remove();
+    st.number?.remove();
     widths.unobserve(box);
+    // left on hundreds of pages it makes each scroll slower than the one before
+    box.style.removeProperty("--pt");
     state.delete(i);
   }
 
@@ -374,7 +427,7 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
     observer = new IntersectionObserver((entries) => {
       for (const e of entries) {
         const i = Number(e.target.dataset.page) - 1;
-        if (e.isIntersecting) load(e.target, i); else unload(e.target, i);
+        if (e.isIntersecting) load(e.target, i, e.boundingClientRect.width); else unload(e.target, i);
       }
     }, { root: pages, rootMargin: `${NEAR * 100}% 0px ${NEAR * 100}% 0px` });
     pages.querySelectorAll(".pdfv-page").forEach((b) => observer.observe(b));
@@ -395,31 +448,55 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
   function go(k) {
     if (!hits.length) return;
     at = (k + hits.length) % hits.length;
-    found.textContent = `${at + 1} of ${hits.length}`;
+    say();
     turnTo(hits[at].page, hits[at].box);
     // a page that is not near yet marks its own when its text comes
     mark();
   }
 
   let searching = 0;
+  let looking = false;   // whether there are pages not looked through yet
+  const KEPT = 20000;    // matches kept: the window's memory, not the file, says how many
+  const say = () => { found.textContent = looking ? `${hits.length} found…` : `${at + 1} of ${hits.length}${hits.length >= KEPT ? "+" : ""}`; };
   let words = /(?!)/;   // what is looked for, as it is split out of a line
+  // from the page being read to the end, then from the first page to there, a few pages a go: the first match shows
+  // while the rest is looked for
   async function search(q) {
-    const mine = ++searching;
+    const mine = ++searching, gone = () => closed || mine !== searching;
     hops.forEach((b) => { b.hidden = true; });
-    if (!q.trim()) { hits = []; at = -1; found.textContent = ""; mark(); return; }
+    hits = [];
+    at = -1;
+    mark();
+    if (!q.trim()) { found.textContent = ""; return; }
     found.textContent = "Searching…";
+    words = new RegExp(`(${q.trim().split(/\s+/).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).sort((a, b) => b.length - a.length).join("|")})`, "giu");
+    looking = true;
+    const from = spot(0).i;
+    let before = 0;   // how many of the matches are on pages before `from`: they stand first
     try {
-      const r = await ask({ do: "search", query: q });
-      if (closed || mine !== searching) return;
-      hits = r.hits;
-      at = -1;
-      words = new RegExp(`(${q.trim().split(/\s+/).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).sort((a, b) => b.length - a.length).join("|")})`, "giu");
-      if (!hits.length) { found.textContent = "No match"; mark(); return; }
-      hops.forEach((b) => { b.hidden = false; });
-      // from the page being read on
-      const from = spot(0).i;
-      go(Math.max(0, hits.findIndex((h) => h.page >= from)));
-    } catch (e) { if (!closed && mine === searching) found.textContent = "Could not search"; }
+      for (const [first, end] of [[from, sizes.length], [0, from]]) {
+        for (let page = first; page !== null && page < end && hits.length < KEPT;) {
+          const r = await ask({ do: "search", query: q, page });
+          if (gone()) return;
+          page = r.next;
+          const fresh = r.hits.filter((h) => h.page < end);
+          if (!fresh.length) continue;
+          const early = end === from;
+          hits.splice(early ? before : hits.length, 0, ...fresh);
+          if (early) before += fresh.length;
+          if (at < 0) {
+            hops.forEach((b) => { b.hidden = false; });
+            go(0);
+          } else {
+            if (early) at += fresh.length;
+            if (fresh.some((h) => state.has(h.page))) mark();
+            say();
+          }
+        }
+      }
+      looking = false;
+      if (hits.length) say(); else found.textContent = "No match";
+    } catch (e) { if (!gone()) { looking = false; found.textContent = "Could not search"; } }
   }
   find.addEventListener("keydown", (e) => {
     if (e.key === "Escape") { e.preventDefault(); find.value = ""; find._last = null; search(""); rest(); return; }
@@ -438,6 +515,7 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
     hops.forEach((b) => { b.hidden = true; });
     find._last = null;
     state.clear();
+    waits.clear();
     widths.disconnect();
     // other pages, other places on them
     headings = null;
@@ -559,7 +637,14 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
     if (copying) return;
     copying = true;
     why.replaceChildren();
-    try { await ask({ do: "copy" }); }
+    try {
+      const { saved } = await ask({ do: "copy" });
+      if (saved && !closed) {
+        const n = el("c-notice", { text: "The copy is saved." });
+        why.replaceChildren(n);
+        setTimeout(() => n.remove(), 5000);
+      }
+    }
     catch (e) { if (!closed) why.replaceChildren(el("c-notice", { failure: `No copy was saved: ${String(e)}` })); }
     copying = false;
   }

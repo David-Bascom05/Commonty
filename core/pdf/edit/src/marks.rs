@@ -60,6 +60,8 @@ pub enum Change {
 pub enum Shape {
     /// text marked over, a box to a line
     Highlight(Vec<Bounds>),
+    /// a line under text or, with `through`, through it, a box of the text to a line
+    Line { boxes: Vec<Bounds>, through: bool },
     /// a sign on the page that holds words: its left and top
     Note([f64; 2]),
     /// lines drawn by hand, each through its points, and how wide
@@ -78,6 +80,10 @@ const STAMP_LETTERS: usize = 60;
 /// Of a stamp, for letters of size 1: the frame's line, and what makes the letters bold
 pub const FRAME: f64 = 0.08;
 pub const BOLD: f64 = 0.035;
+/// Of a line under or through text, for a box of height 1: where its middle is from the top, and how thick it is
+pub const UNDER: f64 = 0.95;
+pub const THROUGH: f64 = 0.6;
+pub const THICK: f64 = 0.06;
 // from the frame's edge to the words, how high a capital is, and from one line to the next
 const EDGE: f64 = 0.45;
 const CAPITAL: f64 = 0.72;
@@ -309,8 +315,22 @@ fn read(doc: &Document, page: &Page, d: &Dict) -> Option<Mark> {
         let width = style.or(numbers(doc, d, "Border").get(2).copied()).filter(|w| w.is_finite()).unwrap_or(1.0).clamp(0.0, 100.0);
         return if lines.is_empty() { None } else { made(Shape::Draw { lines, width }) };
     }
-    if kind.as_name()? != "Highlight" {
-        return None;
+    let line = match kind.as_name()?.as_str()? {
+        "Underline" => Some(false),
+        "StrikeOut" => Some(true),
+        "Highlight" => None,
+        _ => return None,
+    };
+    if line.is_some() {
+        // under text that runs down the page is beside it: the picture shows that
+        let quads = numbers(doc, d, "QuadPoints");
+        let level = |q: &[f64]| {
+            let (a, b) = (page.to_view(q[0], q[1]), page.to_view(q[2], q[3]));
+            (a.1 - b.1).abs() < (a.0 - b.0).abs() / 10.0
+        };
+        if quads.len() < 8 || !quads.chunks_exact(8).all(level) {
+            return None;
+        }
     }
     let mut boxes: Vec<Bounds> = numbers(doc, d, "QuadPoints").chunks_exact(8).map(|q| {
         let (x, y) = ([q[0], q[2], q[4], q[6]], [q[1], q[3], q[5], q[7]]);
@@ -321,7 +341,10 @@ fn read(doc: &Document, page: &Page, d: &Dict) -> Option<Mark> {
     if boxes.is_empty() {
         boxes.push(rect()?);
     }
-    made(Shape::Highlight(boxes))
+    made(match line {
+        Some(through) => Shape::Line { boxes, through },
+        None => Shape::Highlight(boxes),
+    })
 }
 
 // a mark's colour on white paper: grey, RGB or CMYK, made lighter by its opacity
@@ -509,6 +532,7 @@ impl Out {
 fn written(m: &Mark, page: &Page) -> Result<(Dict, Stream), Refused> {
     match &m.shape {
         Shape::Highlight(boxes) => highlight(m.color, boxes, page),
+        Shape::Line { boxes, through } => lined(m.color, boxes, *through, page),
         Shape::Note(at) => note(m.color, *at, page),
         Shape::Draw { lines, width } => drawing(m.color, lines, *width, page),
         Shape::Text { at, size, wide } => text_box(m, *at, *size, *wide, page),
@@ -666,14 +690,39 @@ fn drawing(color: [u8; 3], lines: &[Vec<[f64; 2]>], width: f64, page: &Page) -> 
     Ok((d, form(look, &rect, Dict::new())))
 }
 
-fn highlight(color: [u8; 3], boxes: &[Bounds], page: &Page) -> Result<(Dict, Stream), Refused> {
+// boxes as the page is seen, cut where they are off it
+fn on_page(boxes: &[Bounds], page: &Page) -> Result<Vec<Bounds>, Refused> {
     let (w, h) = page.size();
     if boxes.len() > MOST || boxes.iter().flatten().any(|x| !x.is_finite()) {
         return Err(Refused::TooMuch);
     }
-    // what is off the page is cut
     let on = |b: &Bounds| [b[0].clamp(0.0, w), b[1].clamp(0.0, h), b[2].clamp(0.0, w), b[3].clamp(0.0, h)];
-    let boxes: Vec<Bounds> = boxes.iter().map(on).filter(|b| b[2] > b[0] && b[3] > b[1]).map(|b| bounds(from_view(page, b[0], b[1]), from_view(page, b[2], b[3]))).collect();
+    Ok(boxes.iter().map(on).filter(|b| b[2] > b[0] && b[3] > b[1]).collect())
+}
+
+fn lined(color: [u8; 3], boxes: &[Bounds], through: bool, page: &Page) -> Result<(Dict, Stream), Refused> {
+    let boxes = on_page(boxes, page)?;
+    let rgb = rgb(color);
+    let mut look = format!("{:.3} {:.3} {:.3} RG\n", rgb[0], rgb[1], rgb[2]);
+    let (mut quads, mut rect) = (vec![], None::<Bounds>);
+    for [l, t, r, b] in boxes {
+        // the corners as the words are read, however the page is turned
+        let corners = [(l, t), (r, t), (l, b), (r, b)].map(|(x, y)| from_view(page, x, y));
+        quads.extend(corners.iter().flat_map(|(x, y)| [*x, *y]));
+        let at = t + (b - t) * if through { THROUGH } else { UNDER };
+        let (from, to) = (from_view(page, l, at), from_view(page, r, at));
+        look += &format!("{:.2} w {:.2} {:.2} m {:.2} {:.2} l S\n", (b - t) * THICK, from.0, from.1, to.0, to.1);
+        let new = bounds(corners[0], corners[3]);
+        rect = Some(rect.map_or(new, |a| [a[0].min(new[0]), a[1].min(new[1]), a[2].max(new[2]), a[3].max(new[3])]));
+    }
+    let rect = rect.ok_or(Refused::OffPage)?;
+    let mut d = annotation(if through { "StrikeOut" } else { "Underline" }, &rect, rgb, page);
+    d.insert(key("QuadPoints"), reals(&quads));
+    Ok((d, form(look, &rect, Dict::new())))
+}
+
+fn highlight(color: [u8; 3], boxes: &[Bounds], page: &Page) -> Result<(Dict, Stream), Refused> {
+    let boxes: Vec<Bounds> = on_page(boxes, page)?.iter().map(|b| bounds(from_view(page, b[0], b[1]), from_view(page, b[2], b[3]))).collect();
     let rect = boxes.iter().copied().reduce(|a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]).ok_or(Refused::OffPage)?;
     // top left, top right, bottom left, bottom right: the order programs write, whatever 12.5.6.10 says
     let quads: Vec<f64> = boxes.iter().flat_map(|[l, b, r, t]| [*l, *t, *r, *t, *l, *b, *r, *b]).collect();
