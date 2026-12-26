@@ -67,6 +67,9 @@ impl Backend for StandIn {
             Request::PasswordsDetails { origin, kind } => json!({ "do": "details", "origin": origin, "kind": kind }),
             Request::PasswordsDetail { origin, id, parts, inside } => json!({ "do": "detail", "inside": inside, "origin": origin, "id": id, "parts": parts }),
             Request::PasswordsPasskeys { origin, rp, allow } => json!({ "do": "passkeys", "origin": origin, "rp": rp, "allow": allow }),
+            Request::PasswordsNewPasskey { origin, rp, user, have } => json!({ "do": "newPasskey", "origin": origin, "rp": rp, "user": user, "have": have }),
+            Request::PasswordsMakePasskey { origin, rp, user, display, handle, have, challenge, id, verify } => json!({ "do": "makePasskey", "origin": origin, "rp": rp, "user": user, "display": display, "handle": handle,
+                "have": have, "challenge": challenge, "id": id, "verify": verify }),
             Request::PasswordsPasskey { origin, rp, allow, challenge, id, passkey, verify } => json!({ "do": "passkey", "origin": origin, "rp": rp, "allow": allow, "challenge": challenge, "id": id, "passkey": passkey, "verify": verify }),
             // as the app's own (app/tauri/src/agent.rs)
             Request::PasswordsCopy { origin, id, what } => {
@@ -170,6 +173,33 @@ impl StandIn {
                 let v = details::values(r, &form.parts.iter().map(String::as_str).collect::<Vec<_>>())?;
                 println!("gave {} {}", page.host, v.as_object().map(|o| o.keys().cloned().collect::<Vec<_>>().join(",")).unwrap_or_default());
                 Ok(v)
+            }
+            Some(what @ ("newPasskey" | "makePasskey")) => {
+                let word = |k: &str| a[k].as_str().unwrap_or_default();
+                let have = passkey::ids(&a["have"]);
+                let want = passkey::Wanted { site: &page, rp: word("rp"), challenge: word("challenge"), handle: word("handle"), user: word("user"), display: word("display"), have: &have };
+                if let Err(h) = asked.site(now, &page.host) {
+                    return rush::say(h);
+                }
+                let into = passkey::place(items.iter(), &want)?.cloned();
+                if what == "newPasskey" {
+                    return Ok(json!({ "into": into.map(|r| json!({ "id": r["id"], "name": r["name"], "asks": fit::asks(&r) })) }));
+                }
+                let into = into.unwrap_or_else(|| fit::fresh(&page, "", want.user, ""));
+                let proved = asked.take(now, id, &passkey::once(&page.host, want.challenge), what);
+                if (a["verify"] == true || fit::asks(&into)) && !proved {
+                    return Ok(json!({ "ask": { "what": "newPasskey", "name": into["name"], "site": page.host } }));
+                }
+                let (mut r, answer) = passkey::make(into, &want, proved, "2026-12-26T00:00:00.000Z")?;
+                match items.iter().position(|x| x["id"] == id) {
+                    Some(at) => items[at] = r,
+                    None => {
+                        r["id"] = format!("new{}", items.len()).into();
+                        items.push(r);
+                    }
+                }
+                println!("made a passkey {} {id}", page.host);
+                Ok(answer)
             }
             Some(what @ ("passkeys" | "passkey")) => {
                 let (allow, challenge) = (passkey::ids(&a["allow"]), a["challenge"].as_str().unwrap_or_default());

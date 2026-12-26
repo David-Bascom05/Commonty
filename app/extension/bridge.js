@@ -33,7 +33,8 @@
     if (!may) return;
     pressed = -Infinity;
     now = me;
-    const ask = { do: "passkey", n, rp: String(m?.rp), challenge: String(m?.challenge), verify: m?.verify === true, allow: Array.isArray(m?.allow) ? m.allow.slice(0, 64).map(String) : [] };
+    const ask = { do: "passkey", n, rp: String(m?.rp), challenge: String(m?.challenge), verify: m?.verify === true, allow: Array.isArray(m?.allow) ? m.allow.slice(0, 64).map(String) : [],
+      ...(m?.make === true && { make: true, handle: String(m.handle), user: String(m.user), display: String(m.display) }) };
     // an extension just updated is not there any more: a no like any other
     try { chrome.runtime.sendMessage(ask).then((up) => { if (up === true && now === me) me.up = true; }, () => {}); } catch { /* the same */ }
   });

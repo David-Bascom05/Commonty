@@ -6,7 +6,7 @@ use crate::fit::Site;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64URL;
 use base64::Engine;
 use p256::ecdsa::{signature::Signer, Signature, SigningKey};
-use p256::pkcs8::DecodePrivateKey;
+use p256::pkcs8::{DecodePrivateKey, EncodePrivateKey, EncodePublicKey};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
@@ -140,12 +140,123 @@ pub fn sign(r: &Value, id: &str, a: &Asked, verified: bool) -> Result<(Value, Op
     ))
 }
 
+/// A site that wants a passkey made: `site` is the browser's word, the rest
+/// the page's, and only written down
+pub struct Wanted<'a> {
+    pub site: &'a Site,
+    pub rp: &'a str,
+    pub challenge: &'a str,
+    /// the person as the site knows them: its own bytes, base64url
+    pub handle: &'a str,
+    pub user: &'a str,
+    pub display: &'a str,
+    /// the passkeys the site has of this person already
+    pub have: &'a [Vec<u8>],
+}
+
+/// Whether `site` may have one made for `rp`: for its own name alone. For one
+/// it is under, the public list of endings would have to say whose that is
+pub fn may_make(site: &Site, rp: &str) -> bool {
+    site.host == rp && may_ask(site, rp)
+}
+
+/// Where a new passkey goes: the login of that person kept for this very
+/// site, or none, for a new one. One that asks for the PIN is as good: the PIN
+/// is asked then. An error where the site has one of ours already
+pub fn place<'a>(items: impl Iterator<Item = &'a Value> + Clone, w: &Wanted) -> Result<Option<&'a Value>, String> {
+    if !may_make(w.site, w.rp) {
+        return Err("this site may not have a passkey made for that name".into());
+    }
+    if !w.have.is_empty() && items.clone().flat_map(passkeys).any(|k| k["rpId"] == w.rp && k["credentialId"].as_str().and_then(id_bytes).is_some_and(|id| w.have.contains(&id))) {
+        return Err("there is a passkey for this site already".into());
+    }
+    let user = w.user.trim();
+    let mut fits: Vec<&Value> = items
+        .filter(|r| crate::fit::item(r, w.site) == Some(crate::fit::Fit::Here))
+        .filter(|r| !user.is_empty() && r["login"]["username"].as_str().is_some_and(|u| u.trim().eq_ignore_ascii_case(user)))
+        .collect();
+    fits.sort_by_key(|r| (r["favorite"] != true, r["name"].as_str().unwrap_or_default().to_lowercase()));
+    Ok(fits.first().copied())
+}
+
+// a string of bytes as CBOR writes it
+fn cbor_bytes(b: &[u8]) -> Vec<u8> {
+    let n = b.len() as u16;
+    let mut v = if n < 24 { vec![0x40 | n as u8] } else if n < 256 { vec![0x58, n as u8] } else { vec![0x59, (n >> 8) as u8, n as u8] };
+    v.extend(b);
+    v
+}
+
+/// Makes a passkey: `into`, a login or a new one, with the passkey in it, to
+/// be saved first, and the answer for the site, which has no secret.
+/// `verified` as in [`sign`]
+pub fn make(into: Value, w: &Wanted, verified: bool, now: &str) -> Result<(Value, Value), String> {
+    if !may_make(w.site, w.rp) || into["type"] != 1 {
+        return Err("this site may not have a passkey made for that name".into());
+    }
+    if B64URL.decode(w.challenge).map_or(true, |c| c.len() < 16) || B64URL.decode(w.handle).map_or(true, |h| h.is_empty() || h.len() > 64) {
+        return Err("the site's request is not a whole one".into());
+    }
+    let key = loop {
+        let seed = zeroize::Zeroizing::new(crate::crypto::random::<32>());
+        if let Ok(k) = SigningKey::from_slice(seed.as_slice()) {
+            break k;
+        }
+    };
+    let failed = "the passkey could not be made";
+    let der = key.to_pkcs8_der().map_err(|_| failed)?;
+    let public = p256::PublicKey::from(key.verifying_key());
+    let spki = public.to_public_key_der().map_err(|_| failed)?;
+    // of a P-256 key it ends with the point: 4, x, y
+    let point = &spki.as_bytes()[spki.as_bytes().len() - 64..];
+    let mut raw = crate::crypto::random::<16>();
+    raw[6] = raw[6] & 0x0f | 0x40;
+    raw[8] = raw[8] & 0x3f | 0x80;
+    let hex: String = raw.iter().map(|b| format!("{b:02x}")).collect();
+    let id = format!("{}-{}-{}-{}-{}", &hex[..8], &hex[8..12], &hex[12..16], &hex[16..20], &hex[20..]);
+
+    let mut r = into;
+    // as the Bitwarden apps write one
+    let kept = json!({
+        "credentialId": id, "keyType": "public-key", "keyAlgorithm": "ECDSA", "keyCurve": "P-256", "keyValue": B64URL.encode(der.as_bytes()),
+        "rpId": w.rp, "rpName": w.rp, "userHandle": w.handle, "userName": w.user, "userDisplayName": w.display, "counter": "0", "discoverable": "true", "creationDate": now });
+    match r["login"]["fido2Credentials"].as_array_mut() {
+        Some(all) => all.push(kept),
+        None => r["login"]["fido2Credentials"] = json!([kept]),
+    }
+
+    const HOLDS_KEY: u8 = 0x40;
+    let mut data = Sha256::digest(w.rp.as_bytes()).to_vec();
+    data.push(PRESENT | SYNCED | HOLDS_KEY | if verified { VERIFIED } else { 0 });
+    data.extend([0u8; 4]); // it does not count
+    data.extend([0u8; 16]); // no make of authenticator is named
+    data.extend((raw.len() as u16).to_be_bytes());
+    data.extend(raw);
+    // the public key as COSE: EC2, ES256, P-256, x, y
+    data.extend([0xa5, 0x01, 0x02, 0x03, 0x26, 0x20, 0x01, 0x21, 0x58, 0x20]);
+    data.extend(&point[..32]);
+    data.extend([0x22, 0x58, 0x20]);
+    data.extend(&point[32..]);
+    let client = json!({ "type": "webauthn.create", "challenge": w.challenge, "origin": w.site.address(), "crossOrigin": false }).to_string();
+    // {"fmt": "none", "attStmt": {}, "authData": data}
+    let mut object = vec![0xa3, 0x63];
+    object.extend(b"fmt");
+    object.push(0x64);
+    object.extend(b"none");
+    object.push(0x67);
+    object.extend(b"attStmt");
+    object.extend([0xa0, 0x68]);
+    object.extend(b"authData");
+    object.extend(cbor_bytes(&data));
+    let answer = json!({ "id": B64URL.encode(raw), "client": B64URL.encode(client), "object": B64URL.encode(object), "data": B64URL.encode(&data), "public": B64URL.encode(spki.as_bytes()) });
+    Ok((r, answer))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use p256::ecdsa::signature::Verifier;
     use p256::ecdsa::VerifyingKey;
-    use p256::pkcs8::EncodePrivateKey;
 
     const CHALLENGE: &str = "bWFkZS11cC1jaGFsbGVuZ2UtMTIz";
     const ID: &str = "0f0e0d0c-0b0a-4908-8706-050403020100";
@@ -233,6 +344,70 @@ mod tests {
         let mut broken = r.clone();
         broken["login"]["fido2Credentials"][0]["keyValue"] = "AAAA".into();
         assert!(sign(&broken, ID, &ask(&[]), false).is_err());
+    }
+
+    fn wanted<'a>(site: &'a Site, rp: &'a str, have: &'a [Vec<u8>]) -> Wanted<'a> {
+        Wanted { site, rp, challenge: CHALLENGE, handle: "dXNlcg", user: "ana", display: "Ana", have }
+    }
+
+    #[test]
+    fn one_made_here_signs_in() {
+        let s = site("https://library.test");
+        let w = wanted(&s, "library.test", &[]);
+        for verified in [false, true] {
+            let (r, v) = make(login("other.test", "0"), &w, verified, "2026-12-26T00:00:00.000Z").unwrap();
+            let all = r["login"]["fido2Credentials"].as_array().unwrap();
+            assert_eq!((all.len(), all[0]["rpId"].as_str(), all[1]["rpId"].as_str(), all[1]["userHandle"].as_str()), (2, Some("other.test"), Some("library.test"), Some("dXNlcg")), "one that is there stays");
+            assert!(!v.to_string().contains(all[1]["keyValue"].as_str().unwrap()), "the key stays here");
+            let get = |k: &str| B64URL.decode(v[k].as_str().unwrap()).unwrap();
+            let (data, object) = (get("data"), get("object"));
+            assert_eq!((&data[..32], data[32], data.len()), (Sha256::digest(b"library.test").as_slice(), if verified { 0x5d } else { 0x59 }, 37 + 16 + 2 + 16 + 77));
+            assert_eq!(&data[55..71], get("id"));
+            assert!(object.ends_with(&data) && object.starts_with(b"\xa3\x63fmt\x64none\x67attStmt\xa0\x68authData\x58\x94"));
+            assert_eq!(serde_json::from_slice::<Value>(&get("client")).unwrap(), json!({ "type": "webauthn.create", "challenge": CHALLENGE, "origin": "https://library.test", "crossOrigin": false }));
+            // the site's half checks what the kept half signs
+            let a = Asked { site: &s, rp: "library.test", challenge: CHALLENGE, allow: &[get("id")] };
+            let (said, _) = sign(&r, all[1]["credentialId"].as_str().unwrap(), &a, false).unwrap();
+            let part = |k: &str| B64URL.decode(said[k].as_str().unwrap()).unwrap();
+            let signed = [part("data"), Sha256::digest(part("client")).to_vec()].concat();
+            let point = [&[4u8], &data[81..113], &data[116..148]].concat();
+            VerifyingKey::from_sec1_bytes(&point).unwrap().verify(&signed, &Signature::from_der(&part("signature")).unwrap()).unwrap();
+            assert!(get("public").ends_with(&point));
+        }
+    }
+
+    #[test]
+    fn one_is_made_for_the_very_site_alone() {
+        let r = login("library.test", "0");
+        for (from, rp) in [("https://www.library.test", "library.test"), ("https://evil.test", "library.test"), ("http://library.test", "library.test"), ("https://library.test", "www.library.test"),
+            ("https://ana.github.io", "github.io"), ("https://10.0.0.1", "10.0.0.1"), ("https://library.test", "")] {
+            let s = site(from);
+            assert!(place([&r].into_iter(), &wanted(&s, rp, &[])).is_err() && make(r.clone(), &wanted(&s, rp, &[]), true, "").is_err(), "{from} for {rp}");
+        }
+        assert!(may_make(&site("http://localhost:3000"), "localhost"));
+        // a broken request
+        let s = site("https://library.test");
+        for (challenge, handle) in [("c2hvcnQ", "dXNlcg"), (CHALLENGE, ""), (CHALLENGE, "***")] {
+            assert!(make(r.clone(), &Wanted { challenge, handle, ..wanted(&s, "library.test", &[]) }, false, "").is_err());
+        }
+    }
+
+    #[test]
+    fn a_new_one_goes_to_that_persons_login() {
+        let s = site("https://library.test");
+        let mut r = login("library.test", "0");
+        r["login"]["uris"] = json!([{ "uri": "https://library.test/login" }]);
+        let mut other = r.clone();
+        other["login"]["username"] = "ben".into();
+        let of = |items: &[Value], have: &[Vec<u8>]| place(items.iter(), &wanted(&s, "library.test", have)).map(|r| r.map(|r| r["login"]["username"].clone()));
+        assert_eq!(of(&[other.clone(), r.clone()], &[]).unwrap(), Some("ana".into()));
+        assert_eq!(of(&[other.clone()], &[]).unwrap(), None, "nobody else's");
+        let mut gone = r.clone();
+        gone["deletedDate"] = "2026-01-01T00:00:00Z".into();
+        let mut far = r.clone();
+        far["login"]["uris"] = json!([{ "uri": "https://www.other.test" }]);
+        assert_eq!(of(&[gone, far], &[]).unwrap(), None);
+        assert!(of(&[r], &[id_bytes(ID).unwrap()]).is_err(), "it has one of ours");
     }
 
     #[test]

@@ -396,14 +396,25 @@ crate::passkey: pub fn counted(r: &Value, id: &str, counter: u32) -> Value
 crate::passkey: pub fn id_bytes(id: &str) -> Option<Vec<u8>>
 crate::passkey: pub fn ids(allow: &Value) -> Vec<Vec<u8>>
 crate::passkey: pub fn list<'a>(items: impl Iterator<Item = &'a Value>, a: &Asked) -> Vec<Value>
+crate::passkey: pub fn make(into: Value, w: &Wanted, verified: bool, now: &str) -> Result<(Value, Value), String>
 crate::passkey: pub fn may_ask(site: &Site, rp: &str) -> bool
+crate::passkey: pub fn may_make(site: &Site, rp: &str) -> bool
 crate::passkey: pub fn once(host: &str, challenge: &str) -> String
+crate::passkey: pub fn place<'a>(items: impl Iterator<Item = &'a Value> + Clone, w: &Wanted) -> Result<Option<&'a Value>, String>
 crate::passkey: pub fn sign(r: &Value, id: &str, a: &Asked, verified: bool) -> Result<(Value, Option<u32>), String>
 crate::passkey: pub struct Asked<'a>
 crate::passkey: pub struct Asked<'a> :: pub allow: &'a[Vec<u8>]
 crate::passkey: pub struct Asked<'a> :: pub challenge: &'a str
 crate::passkey: pub struct Asked<'a> :: pub rp: &'a str
 crate::passkey: pub struct Asked<'a> :: pub site: &'a Site
+crate::passkey: pub struct Wanted<'a>
+crate::passkey: pub struct Wanted<'a> :: pub challenge: &'a str
+crate::passkey: pub struct Wanted<'a> :: pub display: &'a str
+crate::passkey: pub struct Wanted<'a> :: pub handle: &'a str
+crate::passkey: pub struct Wanted<'a> :: pub have: &'a[Vec<u8>]
+crate::passkey: pub struct Wanted<'a> :: pub rp: &'a str
+crate::passkey: pub struct Wanted<'a> :: pub site: &'a Site
+crate::passkey: pub struct Wanted<'a> :: pub user: &'a str
 crate::recent: pub const MOST: usize
 crate::recent: pub fn age(dir: &Path, user: &SymKey, now: i64) -> Result<(), String>
 crate::recent: pub fn any(dir: &Path) -> bool

@@ -6,7 +6,7 @@
 //   cargo build -p commonty-app-passwords --example passwords_stand_in
 //   node tests/extension/fill.mjs [--shots <folder>] [--only <words of a test's name>]
 import { createRequire } from "node:module";
-import { createHash, generateKeyPairSync, verify, X509Certificate } from "node:crypto";
+import { createHash, createPublicKey, generateKeyPairSync, verify, X509Certificate } from "node:crypto";
 import { spawn, spawnSync, execFileSync } from "node:child_process";
 import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:https";
@@ -1343,6 +1343,67 @@ test("a_page_that_asks_silently_learns_nothing", async () => {
   alike(silent);
   // a press some time ago is over
   await press(p); await wait(5300); silent.push(await probe([here], 14)); alike(silent);
+});
+
+const makes = async (p, over = {}, user = "ana.moreno") => { await press(p); await p.evaluate(([challenge, over, user]) => {
+  const bytes = (s) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
+  window.got = null; const { have, rp, ...more } = over;
+  navigator.credentials.create({ publicKey: { challenge: bytes(challenge), rp: { name: "Library", id: rp ?? "library.test" }, user: { id: bytes("bWFkZS11cC11c2Vy"), name: user, displayName: "Ana" }, pubKeyCredParams: [{ type: "public-key", alg: -257 }, { type: "public-key", alg: -7 }],
+    extensions: { credProps: true }, ...(have && { excludeCredentials: have.map((id) => ({ type: "public-key", id: bytes(id) })) }), ...more } })
+    .then((c) => { window.got = { ...c.toJSON(), is: c instanceof PublicKeyCredential && c.response instanceof AuthenticatorAttestationResponse, alg: c.response.getPublicKeyAlgorithm(), rk: c.getClientExtensionResults().credProps?.rk }; }, (e) => { window.got = { error: e.name }; });
+}, [CHALLENGE, over, user]); };
+
+test("makes a passkey, keeps it first, and signs in with it", async () => {
+  await freshCounts(); seen = [];
+  const p = await visit("/none"); await browsers(p);
+  const kept = () => seen.filter((l) => l.startsWith("made a passkey"));
+  // of a person whose login is there: in it
+  await makes(p); let m = await askUp(p);
+  assert.deepEqual([await m.locator("h1").textContent(), await m.locator("p").allTextContents()], ["Save a passkey for library.test?", ["ana.moreno", "Kept in “Library, Ana”"]]);
+  assert.deepEqual(kept(), [], "nothing before the press");
+  await shot(p, "passkey-new", 240);
+  await m.locator("button", { hasText: "Save passkey" }).click();
+  const v = await got(p);
+  assert.deepEqual([v.is, v.alg, v.rk, v.type, kept()], [true, -7, true, "public-key", ["made a passkey library.test ana"]]);
+  assert.deepEqual(JSON.parse(Buffer.from(v.response.clientDataJSON, "base64url")), { type: "webauthn.create", challenge: CHALLENGE, origin: "https://library.test", crossOrigin: false });
+  const data = Buffer.from(v.response.authenticatorData, "base64url");
+  assert.equal(data[32] & 5, 1, "there, not proven");
+  assert.ok(Buffer.from(v.response.attestationObject, "base64url").subarray(-data.length).equals(data));
+  // it signs in, and the key the site was given says so
+  await wants(p, { allow: [v.id] }); m = await askUp(p); await m.locator(".row").click();
+  const s = await got(p), part = (k) => Buffer.from(s.response[k], "base64url");
+  assert.equal(s.id, v.id);
+  assert.ok(verify("sha256", Buffer.concat([part("authenticatorData"), createHash("sha256").update(part("clientDataJSON")).digest()]), createPublicKey({ key: Buffer.from(v.response.publicKey, "base64url"), type: "spki", format: "der" }), part("signature")));
+  // the site has it already: the browser's own window, and no question of ours
+  await makes(p, { have: [v.id] }); await wait(1200); assert.ok(!askOf(p));
+  // somebody else, by a site that wants them proven: a new login, after the PIN for this one
+  await makes(p, { authenticatorSelection: { userVerification: "required" } }, "ben@library.test"); m = await askUp(p);
+  assert.deepEqual(await m.locator("p").allTextContents(), ["ben@library.test", "Kept as a new login"]);
+  await m.locator("button", { hasText: "Save passkey" }).click();
+  const w = await got(p);
+  assert.equal(Buffer.from(w.response.authenticatorData, "base64url")[32] & 5, 5);
+  assert.equal(seen.filter((l) => l.includes("save a passkey for library.test in “library.test”")).length, 1);
+});
+
+test("no passkey is made unasked, for another site, or after a no", async () => {
+  await freshCounts(); seen = [];
+  const said = () => seen.filter((l) => /^(newPasskey|made a passkey)/.test(l));
+  const p = await visit("/none", "www.library.test"); await browsers(p);
+  // for the name it is under, and by itself without a press: not ours
+  await makes(p); await wait(1200); assert.ok(!askOf(p));
+  const evil = await visit("/none", "evil.test"); await browsers(evil);
+  await makes(evil, { rp: "library.test" }); await wait(1200); assert.ok(!askOf(evil));
+  seen = [];
+  const q = await visit("/none"); await browsers(q);
+  await q.evaluate((challenge) => dispatchEvent(new CustomEvent("commonty-passkey", { detail: JSON.stringify({ n: 1, make: true, rp: "library.test", challenge, handle: "dXNlcg", user: "ana", display: "Ana", allow: [], verify: false }) })), CHALLENGE);
+  await wait(900); assert.deepEqual([said(), Boolean(askOf(q))], [[], false]);
+  // no to the question, and no to the PIN
+  await makes(q); let m = await askUp(q); await m.locator("button", { hasText: "Another way" }).click(); await until(() => !askOf(q), "gone");
+  await say("deny");
+  await makes(q, { authenticatorSelection: { userVerification: "required" } }); m = await askUp(q); await m.locator("button", { hasText: "Save passkey" }).click();
+  await until(async () => (await m.locator("h1").textContent()) === "Not saved", "said");
+  await say("allow");
+  assert.ok(!said().some((l) => l.startsWith("made")), JSON.stringify(said()));
 });
 
 test("a_lying_page_gets_no_passkey", async () => {

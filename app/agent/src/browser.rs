@@ -50,6 +50,7 @@ pub fn asking(action: &Value, serve: &mut dyn FnMut(&Value) -> Result<Value, Str
                 inside: ask["inside"].as_str().map(|s| proto::site_name(s).ok_or("not a site")).transpose()?,
                 gives: ask["gives"].as_array().into_iter().flatten().filter_map(Value::as_str).filter(|g| !g.is_empty() && g.len() <= 20 && g.bytes().all(|b| b.is_ascii_lowercase() || b" -".contains(&b))).map(String::from).collect() },
             Some("passkey") => Risk::PinPasskey { login: word("name"), site: site()? },
+            Some("newPasskey") => Risk::PinNewPasskey { login: word("name"), site: site()? },
             Some("pin") => Risk::PinLogin { login: word("name"), site: site()? },
             _ => return Err("not a question".into()),
         };

@@ -707,6 +707,47 @@ fn a_card_is_given_after_a_yes_each_time() {
     assert!(api.screen(&json!({ "do": "fill", "origin": shop, "id": id, "near": true })).is_err());
 }
 
+// a passkey made for a site (extension.md): in the vault before the site gets
+// its answer, in that person's login or a new one, and after the PIN where the
+// site wants the person proven
+#[test]
+fn a_passkey_made_is_kept_first() {
+    let d = device();
+    let api = d.p.api().unwrap().clone();
+    sign_in(&d, approve);
+    let item = json!({ "type": 1, "name": "Library", "login": { "username": "ana", "password": "made-up", "uris": [{ "uri": "https://library.example" }] } });
+    let id = api.screen(&json!({ "do": "save", "item": item })).unwrap()["id"].as_str().unwrap().to_string();
+    let ask = |over: Value| {
+        let mut a = json!({ "do": "makePasskey", "origin": "https://library.example", "rp": "library.example", "user": "ana", "display": "Ana", "handle": "dXNlcg", "challenge": "bWFkZS11cC1jaGFsbGVuZ2UtMTIz", "id": id });
+        a.as_object_mut().unwrap().extend(over.as_object().unwrap().clone());
+        api.screen(&a)
+    };
+    let logins = || api.screen(&json!({ "do": "items" })).unwrap()["items"].as_array().unwrap().clone();
+    let place = ask(json!({ "do": "newPasskey" })).unwrap();
+    assert_eq!(place, json!({ "into": { "id": id, "name": "Library", "asks": false } }));
+    let v = ask(json!({})).unwrap();
+    let kept = &logins()[0]["login"];
+    assert_eq!((kept["password"].as_str(), kept["fido2Credentials"].as_array().unwrap().len()), (Some("made-up"), 1), "what was there stays");
+    assert!(!v.to_string().contains(kept["fido2Credentials"][0]["keyValue"].as_str().unwrap()));
+    // it is the one the site may ask for from now on
+    let asked = api.screen(&json!({ "do": "passkeys", "origin": "https://library.example", "rp": "library.example", "allow": [v["id"]] })).unwrap();
+    assert_eq!(asked["logins"][0]["id"], id.as_str());
+    assert!(ask(json!({ "have": [v["id"]] })).is_err(), "it has it already");
+    // not the login that was shown; not for a name above it: nothing is kept
+    assert!(ask(json!({ "id": "new" })).is_err() && ask(json!({ "origin": "https://www.library.example" })).is_err());
+    assert_eq!((logins().len(), logins()[0]["login"]["fido2Credentials"].as_array().unwrap().len()), (1, 1));
+    // the person proven: by the PIN for this very request
+    let ben = |challenge: &str| ask(json!({ "user": "ben", "id": "new", "verify": true, "challenge": challenge }));
+    let (one, two) = ("b25lLW1hZGUtdXAtY2hhbGxlbmdl", "dHdvLW1hZGUtdXAtY2hhbGxlbmdl");
+    assert_eq!(ben(one).unwrap(), json!({ "ask": { "what": "newPasskey", "name": "library.example", "site": "library.example" } }));
+    api.screen(&json!({ "do": "answered", "what": "newPasskey", "yes": true, "origin": "https://library.example", "id": "new", "challenge": one })).unwrap();
+    assert!(ben(two).unwrap()["ask"].is_object(), "another request asks again");
+    assert_eq!(logins().len(), 1);
+    api.screen(&json!({ "do": "answered", "what": "newPasskey", "yes": true, "origin": "https://library.example", "id": "new", "challenge": two })).unwrap();
+    assert!(ben(two).unwrap()["public"].is_string());
+    assert_eq!(logins().len(), 2);
+}
+
 // a passkey (extension.md): only the site itself or one under its name is
 // answered; "the person is proven" is said only after the PIN for that one
 // request; and one that counts is kept with its new count

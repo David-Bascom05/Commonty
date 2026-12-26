@@ -474,13 +474,14 @@ async function passkeys(m, from) {
   const site = origin(from.origin), tab = from.tab.id;
   if (!site || from.frameId !== 0 || site !== origin(from.tab.url) || await quiet(site)) return false;
   const ask1 = { n: m.n, rp: String(m.rp), allow: Array.isArray(m.allow) ? m.allow.map(String) : [], challenge: String(m.challenge), verify: m.verify === true };
+  const make = m.make === true && { handle: String(m.handle), user: String(m.user), display: String(m.display) };
   const from1 = Date.now();
-  const v = await ask({ do: "passwords.passkeys", origin: site, rp: ask1.rp, allow: ask1.allow });
+  const v = await ask(make ? { do: "passwords.newPasskey", origin: site, rp: ask1.rp, user: make.user, have: ask1.allow } : { do: "passwords.passkeys", origin: site, rp: ask1.rp, allow: ask1.allow });
   // later than the page has its no (bridge.js): nothing comes up after it
-  if (!v.ok?.logins.length || Date.now() - from1 > 500) return false;
+  if (!(make ? v.ok : v.ok?.logins.length) || Date.now() - from1 > 500) return false;
   const old = keys.get(tab);
   if (old) unasked(tab, old);
-  const k = { site, document: from.documentId, token: crypto.randomUUID(), ask: ask1, logins: v.ok.logins };
+  const k = { site, document: from.documentId, token: crypto.randomUUID(), ask: ask1, logins: v.ok.logins, make, into: v.ok.into };
   keys.set(tab, k);
   try {
     await chrome.scripting.executeScript({ target: { tabId: tab, documentIds: [k.document] }, files: ["box.js"] });
@@ -502,7 +503,14 @@ function passkey(p, token) {
   p.onMessage.addListener(async (m) => {
     if (m.do === "size") chrome.tabs.sendMessage(tab, { do: "size", token, height: m.height }, { documentId: k.document }).catch(() => {});
     else if (m.do === "no") unasked(tab, k);
-    else if (m.do === "sign" && !k.signing) {
+    else if (m.do === "make" && k.make && !k.signing) {
+      k.signing = true;
+      const { rp, allow, challenge, verify } = k.ask;
+      const v = await ask({ do: "passwords.makePasskey", origin: k.site, rp, have: allow, challenge, verify, ...k.make, id: k.into?.id ?? "new" }, true);
+      k.signing = false;
+      if (v.ok) unasked(tab, k, v.ok);
+      else say({ error: v.why === "closed" ? "Passwords is closed: open it in Commonty" : v.error ?? "The Commonty app is not running", make: true });
+    } else if (m.do === "sign" && !k.make && !k.signing) {
       const l = k.logins[m.i];
       if (!l) return;
       k.signing = true;
@@ -513,5 +521,7 @@ function passkey(p, token) {
       else say({ error: v.why === "closed" ? "Passwords is closed: open it in Commonty" : v.error ?? "The Commonty app is not running" });
     }
   });
-  say({ logins: k.logins.map(({ name, user, asks }) => ({ name, user, asks })), verify: k.ask.verify, host: new URL(k.site).hostname.replace(/^www\./, "") });
+  const host = new URL(k.site).hostname.replace(/^www\./, "");
+  if (k.make) return say({ make: true, user: k.make.user || k.make.display, into: k.into?.name ?? null, verify: k.ask.verify || k.into?.asks === true, host });
+  say({ logins: k.logins.map(({ name, user, asks }) => ({ name, user, asks })), verify: k.ask.verify, host });
 }
