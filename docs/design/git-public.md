@@ -159,6 +159,13 @@ the same 404, word for word.
   The choice is kept at once; the stars given before are written again behind
   the window, one at a time, and what the site did not answer for goes on at
   the next look.
+  While the list is hidden each look also asks the site which stars
+  it shows on that page, and goes through those, until it shows none: a
+  repository may have a new name since, or have been private meanwhile, and the
+  site names 500 at most at once.
+- A repository's new name takes its stars along in the app: a member's own
+  records are read under every name it had, told by the repository's id, and
+  their own list says today's name.
 - The owner may be told of a star; off by default. Watch stays apart.
 - A star needs the repository's id, which its owner's app gives it when it
   goes public or is next refreshed.
