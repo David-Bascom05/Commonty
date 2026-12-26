@@ -54,6 +54,7 @@ impl Backend for StandIn {
         // the app's own way: its counts, its questions, its rule for a site
         let action = match req {
             Request::PasswordsFits { origin } => json!({ "do": "fits", "origin": origin }),
+            Request::PasswordsFind { text, origin } => json!({ "do": "find", "text": text, "origin": origin }),
             Request::PasswordsFill { origin, id, near } => json!({ "do": "fill", "origin": origin, "id": id, "near": near }),
             Request::PasswordsCode { origin, id, near } => json!({ "do": "code", "origin": origin, "id": id, "near": near }),
             Request::PasswordsKnown { origin, user, password } => json!({ "do": "known", "origin": origin, "user": user, "password": password }),
@@ -73,7 +74,7 @@ impl Backend for StandIn {
         match action["do"].as_str() {
             Some("known") => println!("known {} {}", said("origin").unwrap_or_default(), said("user").unwrap_or_default()),
             Some("keep") => println!("keep {} {} {} {:?} {:?}", said("origin").unwrap_or_default(), said("user").unwrap_or_default(), said("password").unwrap_or_default(), said("name").unwrap_or_default(), said("id")),
-            _ => println!("{}", ["do", "origin", "id"].iter().filter_map(|k| said(k)).collect::<Vec<_>>().join(" ")),
+            _ => println!("{}", ["do", "origin", "id", "text"].iter().filter_map(|k| said(k)).collect::<Vec<_>>().join(" ")),
         }
         commonty_agent::browser::asking(&action, &mut |a| self.screen(a), confirm).map(Reply::Json)
     }
@@ -81,10 +82,22 @@ impl Backend for StandIn {
 
 impl StandIn {
     fn screen(&self, a: &Value) -> Result<Value, String> {
-        let page = Site::origin(a["origin"].as_str().unwrap_or_default()).ok_or("not a site")?;
+        let page = a["origin"].as_str().map(|s| Site::origin(s).ok_or("not a site")).transpose()?;
         let (id, now) = (a["id"].as_str().unwrap_or_default(), Instant::now());
         let mut items = self.items.lock().map_err(|_| "broken")?;
         let mut asked = self.rush.lock().map_err(|_| "broken")?;
+        if a["do"] == "find" {
+            if let Some(h) = page.as_ref().and_then(|p| asked.site(now, &p.host).err()) {
+                return rush::say(h);
+            }
+            let logins = fit::find(items.iter(), page.as_ref(), a["text"].as_str().unwrap_or_default());
+            return asked.found(now, fit::others(&logins)).map_or_else(rush::say, |()| Ok(json!({ "logins": logins })));
+        }
+        if a["what"] == "found" {
+            asked.answered(now, Many::Found, a["yes"] == true);
+            return Ok(Value::Null);
+        }
+        let page = page.ok_or("not a site")?;
         match a["do"].as_str() {
             Some("fits") => match asked.site(now, &page.host) {
                 Err(h) => rush::say(h),

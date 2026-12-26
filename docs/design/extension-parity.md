@@ -20,7 +20,7 @@ tried in it. How ours works: [extension.md](extension.md).
 | Always needs a press; nothing is filled as a page loads | **Built** | – | S | 1 |
 | Two-step logins, shadow roots, pages that change | The finder (its form set passes); filling tried on a form put in later | Filling tried on the rest | M | 1 |
 | Fill from the popup, a shortcut and the right-click menu | **Built** from the popup and its shortcut | Right-click | S | 1 |
-| One-time codes with the login, also in split boxes | **Built**, all kinds; the app's own screen still knows SHA-1 only | The screen to use the shared part | M | 1 |
+| One-time codes with the login, also in split boxes | **Built**, all kinds | – | M | 1 |
 | Cards and addresses, with lists for dates, states and countries; cards ask first | Items yes | The finder, a confirm window | M | 1 |
 | Not on foreign frames for logins; cards allowed there | – | The same, and a question first | M | 1 |
 | Signs in by itself after a fill; can be off, for all or one item | No | A setting; the send button | S | 1 (question 2) |
@@ -64,7 +64,7 @@ tried in it. How ours works: [extension.md](extension.md).
 
 | What theirs does | Ours today | The extension needs | Size | Round |
 | --- | --- | --- | --- | --- |
-| Search over all items; what fits this site first | Search in the app | Search in the app, answered with titles | M | 1 |
+| Search over all items; what fits this site first | **Built** for logins; one of another site opens it | The other kinds | M | 1 |
 | Shows an item; copies a field; reveals one | Yes in the app | The page; the app copies | S | 1 |
 | Locked, and unlocked with the app and its fingerprint | **Built** | – | S | 1 |
 | Shortcuts for opening, copying, locking, filling | – | Browser commands | S | 1 |

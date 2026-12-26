@@ -93,25 +93,41 @@ function menu(p, token) {
 async function popup(p) {
   const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
   const site = origin(tab?.url);
-  let top = null;
+  let top = null, found = [];
+  // over a page that is no site: only whether the app is open
+  const look = async (person) => site ? fits(site, false, person) : { ...(await fits("https://commonty.invalid", false, person)), site: null };
+  const say = (v) => { try { p.postMessage(v); } catch { /* the popup is gone */ } };
+  p.onMessage.addListener(async (m) => {
+    if (m.do === "find") {
+      const text = String(m.text);
+      const v = await ask({ do: "passwords.find", text, ...(site && { origin: site }) });
+      if (v.ok) found = v.ok.logins;
+      // locked or closed meanwhile: the popup's own answer, not the search's
+      say(v.why === "locked" || v.why === "closed" ? v : { ...v, found: text });
+    } else if (m.do === "go") {
+      // the website the app told for it, in a tab of its own
+      const to = origin(found.find((l) => l.id === m.id)?.site);
+      if (to) await chrome.tabs.create({ url: to }); else await ask({ do: "passwords.open" }, true);
+    }
+  });
   serve(p, () => site, false, async (m) => {
     // the document that is there now, and only if it is still that site
     top ??= (await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: FILES }))[0].documentId;
     if (origin((await chrome.tabs.get(tab.id)).url) !== site) return null;
     return chrome.tabs.sendMessage(tab.id, m, { documentId: top }).catch(() => null);
-  });
-  p.postMessage(site ? await ask({ do: "passwords.fits", origin: site }) : { ...(await ask({ do: "passwords.fits", origin: "https://commonty.invalid" })), site: null });
+  }, look);
+  say(await look(false));
 }
 
 // what a person may do in either; `page` sends to the site's own frame. The
 // popup is gone when Commonty's own window came up to ask: the login is filled
 // all the same, with nobody to tell
-function serve(p, site, code, page) {
+function serve(p, site, code, page, look = (person) => fits(site(), code, person)) {
   let there = true;
   p.onDisconnect.addListener(() => { there = false; });
   const say = (v) => { if (there) p.postMessage(v); };
   p.onMessage.addListener(async (m) => {
-    if (m.do === "unlock") say(await fits(site(), code, true));
+    if (m.do === "unlock") say(await look(true));
     else if (m.do === "open") { await ask({ do: "passwords.open" }, true); if (there) p.disconnect(); }
     else if (m.do === "fill") {
       // only what the form there takes: a password for a page that asks for

@@ -86,6 +86,12 @@ impl Site {
         !self.https && !self.in_the_house()
     }
 
+    /// As a browser writes it, and as [`Site::origin`] reads it
+    pub fn address(&self) -> String {
+        let port = if self.port == if self.https { 443 } else { 80 } { String::new() } else { format!(":{}", self.port) };
+        format!("http{}://{}{port}", if self.https { "s" } else { "" }, self.host)
+    }
+
     fn numbers(&self) -> bool {
         self.host.rsplit('.').next().is_some_and(|l| l.bytes().all(|b| b.is_ascii_digit()))
     }
@@ -144,18 +150,66 @@ pub fn asks(r: &Value) -> bool {
 pub fn list<'a>(items: impl Iterator<Item = &'a Value>, page: &Site) -> Vec<Value> {
     let mut out: Vec<(bool, bool, String, Value)> = items
         .filter_map(|r| {
-            let fit = item(r, page)?;
-            let near = match fit {
-                Fit::Here => None,
-                Fit::Near(h) => Some(h),
-            };
-            let name = r["name"].as_str().unwrap_or_default().to_string();
-            let v = json!({ "id": r["id"], "name": name, "user": r["login"]["username"].as_str().unwrap_or_default(), "near": near, "open": page.open(), "asks": asks(r), "code": codes(r).is_some() });
-            Some((near.is_some(), r["favorite"] != true, name.to_lowercase(), v))
+            let v = fitting(r, page)?;
+            Some((!v["near"].is_null(), r["favorite"] != true, name(r).to_lowercase(), v))
         })
         .collect();
     out.sort_by(|a, b| (a.0, a.1, &a.2).cmp(&(b.0, b.1, &b.2)));
     out.into_iter().map(|x| x.3).collect()
+}
+
+fn name(r: &Value) -> &str {
+    r["name"].as_str().unwrap_or_default()
+}
+
+fn user(r: &Value) -> &str {
+    r["login"]["username"].as_str().unwrap_or_default()
+}
+
+// how a login that fits `page` is told to the browser
+fn fitting(r: &Value, page: &Site) -> Option<Value> {
+    let near = match item(r, page)? {
+        Fit::Here => None,
+        Fit::Near(h) => Some(h),
+    };
+    Some(json!({ "id": r["id"], "name": name(r), "user": user(r), "near": near, "open": page.open(), "asks": asks(r), "code": codes(r).is_some() }))
+}
+
+/// The most logins one search answers with
+pub const FOUND: usize = 8;
+
+/// The logins with every word of `text` in their name, user name or websites,
+/// without a secret: those that fit `page` first, as `list` tells them. Any
+/// other is only told apart (`other`), with the website it opens: it can be
+/// filled there, never on `page`
+pub fn find<'a>(items: impl Iterator<Item = &'a Value>, page: Option<&Site>, text: &str) -> Vec<Value> {
+    let text = text.trim().to_lowercase();
+    let words: Vec<&str> = text.split_whitespace().collect();
+    if words.is_empty() {
+        return Vec::new();
+    }
+    let mut out: Vec<(u8, bool, bool, String, Value)> = items
+        .filter(|r| r["type"] == 1 && r["deletedDate"].is_null())
+        .filter_map(|r| {
+            let sites: Vec<Site> = r["login"]["uris"].as_array().into_iter().flatten().filter_map(|u| Site::saved(u["uri"].as_str()?)).collect();
+            let of = [name(r).to_lowercase(), user(r).to_lowercase()].into_iter().chain(sites.iter().map(|s| s.host.clone())).collect::<Vec<_>>();
+            if !words.iter().all(|w| of.iter().any(|o| o.contains(w))) {
+                return None;
+            }
+            let (rank, v) = match page.and_then(|p| fitting(r, p)) {
+                Some(v) => (u8::from(!v["near"].is_null()), v),
+                None => (2, json!({ "id": r["id"], "name": name(r), "user": user(r), "other": true, "site": sites.first().map(Site::address) })),
+            };
+            Some((rank, !of[0].starts_with(&text), r["favorite"] != true, of[0].clone(), v))
+        })
+        .collect();
+    out.sort_by(|a, b| (a.0, a.1, a.2, &a.3).cmp(&(b.0, b.1, b.2, &b.3)));
+    out.into_iter().take(FOUND).map(|x| x.4).collect()
+}
+
+/// The ids of those a search found beside the site's own
+pub fn others(found: &[Value]) -> impl Iterator<Item = &str> + Clone {
+    found.iter().filter(|l| l["other"] == true).filter_map(|l| l["id"].as_str())
 }
 
 fn codes(r: &Value) -> Option<crate::codes::Codes> {
@@ -237,9 +291,8 @@ pub fn known<'a>(items: impl Iterator<Item = &'a Value>, page: &Site, user: &str
 
 /// A new login for `page`, as the app's own screen would save it
 pub fn fresh(page: &Site, name: &str, user: &str, password: &str) -> Value {
-    let port = if page.port == if page.https { 443 } else { 80 } { String::new() } else { format!(":{}", page.port) };
     let name = if name.trim().is_empty() { page.host.strip_prefix("www.").unwrap_or(&page.host) } else { name };
-    crate::import::login(name, &format!("http{}://{}{port}", if page.https { "s" } else { "" }, page.host), user.trim(), password, "", "")
+    crate::import::login(name, &page.address(), user.trim(), password, "", "")
 }
 
 /// A login with its new password; the one before goes on top of its older
@@ -450,6 +503,36 @@ mod tests {
         assert_eq!(got[4]["near"], "example.com");
         assert!(values(&items[5], &page, false, false).unwrap_err().contains("PIN"));
         assert!(values(&items[4], &page, false, false).is_err(), "in the Trash");
+    }
+
+    #[test]
+    fn a_search_says_no_secret_and_fills_nothing_elsewhere() {
+        let bank = "https://bank.example:8443/in?x=1";
+        let items = [
+            made("lib", "ana", "s3cret", json!({ "name": "Library", "login": { "username": "ana", "password": "s3cret", "totp": "SEEDSEED", "uris": [{ "uri": "https://app.example.com" }] } })),
+            made("bank", "4471", "s3cret", json!({ "name": "My bank", "notes": "hush", "login": { "username": "4471", "password": "s3cret", "uris": [{ "uri": "androidapp://x" }, { "uri": bank }] } })),
+            made("bare", "ana", "s3cret", json!({ "name": "Bank card site", "login": { "username": "ana", "password": "s3cret" } })),
+            made("gone", "ana", "s3cret", json!({ "name": "Bank, old", "deletedDate": "2026-01-01T00:00:00.000Z" })),
+            json!({ "id": "note", "type": 2, "name": "Bank note", "notes": "hush" }),
+        ];
+        let page = Site::origin("https://app.example.com").unwrap();
+        let find = |t: &str| find(items.iter(), Some(&page), t);
+        let ids = |v: &[Value]| v.iter().map(|l| l["id"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+        assert_eq!(ids(&find("bank")), ["bare", "bank"], "a name that begins so first; logins only, none in the Trash");
+        assert_eq!(ids(&find(" BANK 4471 ")), ["bank"], "every word, in any of them");
+        assert_eq!(ids(&find("ana")), ["lib", "bare"], "what fits the site first");
+        assert_eq!(ids(&find("bank.example")), ["bank"], "by its website");
+        for t in ["", "  ", "s3cret", "hush", "SEED", "x=1", "nobody"] {
+            assert!(find(t).is_empty(), "{t:?}");
+        }
+        let v = find("a");
+        assert!(!Value::from(v.clone()).to_string().contains("s3cret") && !Value::from(v.clone()).to_string().contains("SEED"));
+        assert_eq!(v[0], list(items.iter(), &page)[0], "one that fits is told as in the list");
+        assert_eq!(find("4471")[0], json!({ "id": "bank", "name": "My bank", "user": "4471", "other": true, "site": "https://bank.example:8443" }));
+        assert_eq!(find("card")[0]["site"], Value::Null);
+        assert!(values(&items[1], &page, true, true).is_err(), "found, and still not filled here");
+        let many: Vec<Value> = (0..20).map(|n| made(&n.to_string(), "u", "p", json!({}))).collect();
+        assert_eq!(super::find(many.iter(), None, "shop").len(), FOUND);
     }
 
     #[test]

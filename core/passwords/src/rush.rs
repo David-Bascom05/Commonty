@@ -11,6 +11,8 @@ pub const SITES: usize = 30;
 pub const LOGINS: usize = 30;
 /// Different logins filled in a minute: over it, refused without a question
 pub const AT_ONCE: usize = 10;
+/// Different logins a search shows in an hour, beside those of the site open
+pub const SHOWN: usize = 100;
 const MINUTE: Duration = Duration::from_secs(60);
 const HOUR: Duration = Duration::from_secs(3600);
 /// How long a PIN given for one login waits for that login to be fetched
@@ -29,6 +31,7 @@ pub enum Held {
 pub enum Many {
     Sites,
     Logins,
+    Found,
 }
 
 impl Many {
@@ -36,6 +39,14 @@ impl Many {
         match self {
             Many::Sites => "sites",
             Many::Logins => "logins",
+            Many::Found => "found",
+        }
+    }
+    fn most(self) -> usize {
+        match self {
+            Many::Sites => SITES,
+            Many::Logins => LOGINS,
+            Many::Found => SHOWN,
         }
     }
 }
@@ -61,6 +72,7 @@ pub struct Rush {
     sites: Seen,
     minute: Seen,
     hour: Seen,
+    shown: Seen,
     no: Option<Instant>,
     given: Option<(Instant, String, String, Vec<String>)>,
 }
@@ -96,12 +108,25 @@ impl Rush {
         Ok(())
     }
 
+    /// Logins a search is about to show, by their ids
+    pub fn found<'a>(&mut self, now: Instant, ids: impl Iterator<Item = &'a str> + Clone) -> Result<(), Held> {
+        // looked at together: none is counted of an answer that is not given
+        self.shown.0.retain(|(t, _)| now.duration_since(*t) < HOUR);
+        let new = ids.clone().filter(|id| !self.shown.0.iter().any(|(_, w)| w == id)).count();
+        if self.shown.0.len() + new > SHOWN {
+            return Err(self.held(now, Many::Found));
+        }
+        ids.for_each(|id| self.shown.add(now, id));
+        Ok(())
+    }
+
     /// The person's answer: a yes begins the count again
     pub fn answered(&mut self, now: Instant, what: Many, yes: bool) {
         match (yes, what) {
             (false, _) => self.no = Some(now),
             (true, Many::Sites) => self.sites = Seen::default(),
             (true, Many::Logins) => self.hour = Seen::default(),
+            (true, Many::Found) => self.shown = Seen::default(),
         }
     }
 
@@ -130,7 +155,7 @@ impl Rush {
 /// again, or an error
 pub fn say(h: Held) -> Result<Value, String> {
     match h {
-        Held::Ask(m) => Ok(json!({ "ask": { "what": m.word(), "most": if m == Many::Sites { SITES } else { LOGINS } } })),
+        Held::Ask(m) => Ok(json!({ "ask": { "what": m.word(), "most": m.most() } })),
         Held::Wait => Err("many logins were asked for just now: wait a minute".into()),
     }
 }
@@ -170,6 +195,23 @@ mod tests {
         assert_eq!(r.login(t + MINUTE * 4, "7"), Ok(()), "one of them again");
         r.answered(t + MINUTE * 4, Many::Logins, true);
         assert_eq!(r.login(t + MINUTE * 4, "x"), Ok(()));
+    }
+
+    #[test]
+    fn a_search_through_everything_is_asked_about() {
+        let (mut r, t) = (Rush::default(), Instant::now());
+        let ids: Vec<String> = (0..SHOWN + 8).map(|n| n.to_string()).collect();
+        let some = |a: usize, b: usize| ids[a..b].iter().map(String::as_str);
+        for n in (0..SHOWN - 4).step_by(8) {
+            assert_eq!(r.found(t, some(n, n + 8)), Ok(()), "{n}");
+        }
+        assert_eq!(r.found(t, some(SHOWN - 4, SHOWN + 4)), Err(Held::Ask(Many::Found)));
+        assert_eq!(r.found(t, some(0, 8)), Ok(()), "seen already");
+        r.answered(t, Many::Found, false);
+        assert_eq!(r.found(t, some(SHOWN - 4, SHOWN + 4)), Err(Held::Wait));
+        r.answered(t, Many::Found, true);
+        assert_eq!(r.found(t, some(SHOWN - 4, SHOWN + 4)), Ok(()));
+        assert_eq!(r.found(t + HOUR, some(0, 8)), Ok(()), "an hour later");
     }
 
     #[test]

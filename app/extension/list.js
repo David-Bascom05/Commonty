@@ -27,8 +27,15 @@ export function draw(at, v, pressed) {
       el("div", { className: "more" }, el("button", { textContent: "Another", onclick: another(!plain) }), el("button", { textContent: plain ? "With symbols" : "Without symbols", onclick: another(plain) })));
   }
   if (v.ok) {
-    if (!v.ok.logins.length) return at.replaceChildren(note("No login saved for this site"));
+    if (!v.ok.logins.length) return at.replaceChildren(note(v.found ? "Nothing found" : "No login saved for this site"));
     return at.replaceChildren(...v.ok.logins.map((l) => {
+      // one of another site, from a search: that site is opened, nothing is filled here
+      if (l.other) {
+        const where = l.site ? new URL(l.site).host.replace(/^www\./, "") : "No website";
+        return el("button", { className: "row", onclick: (e) => pressed(e, { do: "go", id: l.id }) }, tile(l.name),
+          el("span", { className: "words" }, el("span", { className: "name", textContent: l.name }), el("span", { className: "sub", textContent: [l.user, where].filter(Boolean).join(" · ") })),
+          el("span", { className: "does", textContent: l.site ? "Open site" : "Open app" }));
+      }
       // what is said before a second press: another host of the site, or a site without encryption
       const twice = [l.near && `Saved for ${l.near}`, l.open && "Not encrypted"].filter(Boolean).join(". ");
       const sub = el("span", { className: "sub", textContent: twice || (l.asks ? `${l.user ? `${l.user} · ` : ""}Asks for your PIN` : l.user) });

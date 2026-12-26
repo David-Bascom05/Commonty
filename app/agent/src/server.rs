@@ -1312,7 +1312,7 @@ mod tests {
             }
             fn level(&self, _: &Program, _: Service) -> proto::Level { proto::Level::All }
             fn serve(&self, _: Request, _: Option<&Path>, confirm: &mut dyn FnMut(Risk) -> Result<bool, String>) -> Result<Reply, String> {
-                for r in [Risk::DeleteFile { name: "a".into() }, Risk::ManySites { most: 30 }, Risk::ManyLogins { most: 30 },
+                for r in [Risk::DeleteFile { name: "a".into() }, Risk::ManySites { most: 30 }, Risk::ManyLogins { most: 30 }, Risk::ManyFound { most: 100 },
                     Risk::PinLogin { login: "Bank".into(), site: "bank.example".into() }] {
                     assert!(confirm(r)?);
                 }
@@ -1326,7 +1326,7 @@ mod tests {
         let (mut c, _) = crate::client::Client::connect_at(&path, Service::Computers, false).unwrap();
         c.call(&Request::ComputersList).unwrap();
         assert_eq!(*guard(&backend.0), ["use Computers", "see your logins for more than 30 sites in a minute",
-            "fill more than 30 different logins in an hour", "fill \u{201c}Bank\u{201d} on bank.example"].map(String::from));
+            "fill more than 30 different logins in an hour", "search through more than 100 of your logins in an hour", "fill \u{201c}Bank\u{201d} on bank.example"].map(String::from));
         server.stop();
     }
 
