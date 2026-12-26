@@ -19,10 +19,10 @@ const FRAMES = { locked: "locked", welcome: "gate", login: "gate", approve: "gat
 
 const settleCode = cut("function settle() {", "function settle() {");
 // the page is told of a lock (Pages hands over what it holds): a window that takes the event
-const settle = new Function("status", "current", "go", "photosScreens", "moviesScreens", "musicScreens", "projectsScreens", "passwordsScreens", "games", "computerScreens", "window", "clear", "forgetErrors",
+const settle = new Function("status", "current", "go", "photosScreens", "moviesScreens", "musicScreens", "projectsScreens", "passwordsScreens", "games", "aiScreens", "computerScreens", "window", "clear", "forgetErrors",
   "opened", `${settleCode}; settle(); return opened;`);
 // every app whose page keeps what it read, forgotten at a lock
-const APPS = ["photos", "movies", "music", "projects", "passwords", "games", "computers"];
+const APPS = ["photos", "movies", "music", "projects", "passwords", "games", "ai", "computers"];
 // what the page said of what went wrong goes too, once for each time the app was open
 const SAID = ["toasts", "errors"];
 // counts the events it is told (Pages forgets on "commonty-locked")
@@ -224,4 +224,18 @@ test("another device's change redraws the screen that shows it, where it was, an
   // a screen with its own `changed` decides for itself
   assert.deepEqual(hear({ service: "Passwords", own: true }, ["passwords"]), { drawn: 0, own: ["passwords"], bell: 0, at: 40 });
   assert.equal(hear(null, ["files"]).drawn, 0);
+});
+
+// Android's own back: the topmost popup's, then the screen's, else the phone's
+test("the phone's back closes a popup, then goes the screen's way, then is the phone's", () => {
+  const run = (popups, screen) => new Function("document", "current", `${cut("function phoneBack() {", "function phoneBack() {")}; return phoneBack();`)({ querySelectorAll: () => popups }, screen && { screen });
+  const did = [];
+  const popup = (n) => ({ click: () => did.push(n) });
+  const editor = { back: () => { did.push("back"); return true; } };
+  assert.equal(run([popup("under"), popup("top")], editor), true);
+  assert.equal(run([], editor), true);
+  assert.deepEqual(did, ["top", "back"], "one thing for one press");
+  assert.equal(run([], { back: () => false }), false, "at the top of a screen's own ways");
+  assert.equal(run([], {}), false);
+  assert.equal(run([], null), false);
 });
