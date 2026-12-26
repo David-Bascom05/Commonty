@@ -354,6 +354,8 @@ fn opened(device: &Device) -> Result<Opened, String> {
         let lib = weak.upgrade()?;
         let i = commonty_photos_core::fingerprint::parse(id)?;
         let read = lib.read();
+        // one with edits is made when it is asked for: they are in storage
+        if shown_as(read.get(&i, false)?).is_some() { return None; }
         read.screen_local(&i, size)
     }));
     let o = Opened { lib: p, token, fitted, deep: Arc::default(), glances: Arc::default() };
@@ -389,10 +391,33 @@ fn id(v: &Value) -> Result<[u8; 32], String> {
 // `tile`: whether the grid has a picture for it (none for a video, HEIC or
 // a file too large to read whole): the grid draws those as what they are,
 // never as an empty place
+// `edit`: a photo that shows with edits; another number is another picture,
+// and its size is what the edits leave
 fn entry(lib: &Photos, e: &index::Entry) -> Value {
-    json!({ "id": hex::encode(e.id), "taken": e.taken, "offset": e.offset_minutes, "w": e.width, "h": e.height,
+    let of = lib.library().get(&e.id).filter(|i| i.media != 1);
+    let edit = of.and_then(shown_as);
+    let (_, _, w, h) = of.and_then(|i| i.edits.as_ref()).map_or((0, 0, e.width, e.height), |r| r.frame(e.width, e.height));
+    json!({ "id": hex::encode(e.id), "taken": e.taken, "offset": e.offset_minutes, "w": w, "h": h, "edit": edit,
         "media": e.media as u8, "flags": e.flags, "duration": e.duration_ms, "tile": lib.has_tile(&e.id) })
 }
+// none for one shown as it was taken
+fn shown_as(i: &commonty_photos_core::library::Item) -> Option<i64> { i.edits.as_ref().filter(|r| i.media != 1 && !r.is_empty()).map(|_| i.changed) }
+
+// What is saved of it, whole. The record that has it whole not read now: as
+// the entry has it, with a solid cover where something is blurred
+fn saved_edit(device: &Device, i: &commonty_photos_core::library::Item) -> Option<commonty_photos_core::recipe::Recipe> {
+    shown_as(i)?;
+    commonty_photos_store::marks::read(&Store(device), i).ok().and_then(|e| e.edits).or_else(|| i.edits.clone())
+}
+// A picture of the photo with its edits drawn, as the editor shows it. One
+// they cannot be drawn on is shown as it was taken, never where that would
+// uncover what is blurred
+fn with_edits(device: &Device, i: &commonty_photos_core::library::Item, picture: Vec<u8>) -> Result<Vec<u8>, String> {
+    let Some(r) = saved_edit(device, i) else { return Ok(picture) };
+    commonty_photos_render::edited(&picture, &r).or_else(|e| if r.blurs() { Err(e) } else { eprintln!("photos: edits not drawn: {e}"); Ok(picture) })
+}
+// a photo's own pixels are held by its id; with its edits, by this
+fn with_edits_id(id: &[u8; 32], edit: i64) -> [u8; 32] { *blake3::hash(&[&id[..], &edit.to_le_bytes()].concat()).as_bytes() }
 
 /// How many of these photos have something blurred in their edits, saved or
 /// kept aside. One whose edits cannot be read now counts too.
@@ -642,7 +667,17 @@ impl PhotosExt for Device {
             let i = id(action)?;
             let at = p.read().original_at(&i, shown)?;
             let o = opened(self)?;
-            let deep = o.deep.of(&i, || commonty_photos_render::Deep::open(&commonty_photos_store::library::read_original(&b, &at)?),
+            // the viewer's with the photo's edits, the editor's without
+            let edit = action["edit"].as_i64();
+            let under = edit.map_or(i, |e| with_edits_id(&i, e));
+            let deep = o.deep.of(&under, || {
+                    let item = p.read().get(&i, shown).cloned().ok_or("no such photo")?;
+                    let original = commonty_photos_store::library::read_original(&b, &at)?;
+                    match edit.and_then(|_| saved_edit(self, &item)) {
+                        Some(r) => commonty_photos_render::Deep::edited(&original, &r),
+                        None => commonty_photos_render::Deep::open(&original),
+                    }
+                },
                 || p.read().check(&[i], self.hidden_open()).is_ok())?;
             let (width, height) = deep.size();
             if what == "pixels" {
@@ -704,7 +739,7 @@ impl PhotosExt for Device {
         if what == "deepDone" {
             // left, or another photo shown: its memory is let go
             let i = id(action)?;
-            opened(self)?.deep.leave(&i);
+            opened(self)?.deep.leave(&action["edit"].as_i64().map_or(i, |e| with_edits_id(&i, e)));
             return Ok(json!({ "ok": true }));
         }
         if matches!(what, "open" | "session" | "summary" | "month" | "details" | "albums" | "places" | "trashKept") {
@@ -741,6 +776,7 @@ impl PhotosExt for Device {
                 // the month a photo opened from it stands in
                 "places" => Ok(json!(lib.places().iter().map(|(i, lat, lon, t)| json!([hex::encode(i), lat, lon, t, lib.get(i, false).map(|x| commonty_photos_core::library::entry(x).month())])).collect::<Vec<_>>())),
                 _ => Ok(json!(lib.albums_shown(shown).iter().map(|(k, name, items)| json!({ "id": k, "name": name, "count": items.len(),
+                    "edit": items.first().and_then(|i| lib.library().get(i)).and_then(shown_as),
                     "cover": items.first().map(hex::encode), "items": items.iter().map(hex::encode).collect::<Vec<_>>() })).collect::<Vec<_>>())),
             };
         }
@@ -774,7 +810,8 @@ impl PhotosExt for Device {
                 if let Some(asked) = lib.edit_over(&b, &i, now, r.clone(), recipe(&action["over"])?, &all("seen")?, &all("instead")?)? { return Ok(json!({ "changed": true, "there": asked.there, "unseen": asked.unseen })); }
                 // saved: its draft that cannot be taken away now is offered again, no more
                 if let Err(e) = photos_draft::saved(&lib, &i, r.as_ref()) { eprintln!("photos: a saved draft stays: {e}"); }
-                Ok(json!({ "ok": true }))
+                // which edits it shows with now (`entry`)
+                Ok(json!({ "ok": true, "edit": lib.library().get(&i).and_then(shown_as) }))
             }
             "trashDays" => {
                 let days = action["days"].as_u64().and_then(|d| u32::try_from(d).ok()).ok_or("say how many days")?;
@@ -832,20 +869,20 @@ impl PhotosExt for Device {
             let mut at = rest.splitn(3, '/');
             let level = at.next().and_then(|l| l.parse().ok()).ok_or("no such picture")?;
             let (c, r) = at.next().and_then(|p| p.split_once('-')).and_then(|(c, r)| Some((c.parse().ok()?, r.parse().ok()?))).ok_or("no such picture")?;
-            let i = at.next().and_then(commonty_photos_core::fingerprint::parse).ok_or("no such picture")?;
+            let (i, edit) = at.next().and_then(named).ok_or("no such picture")?;
             o.lib.read().check(&[i], self.hidden_open())?;
-            let held = o.deep.held(&i).ok_or("no such picture")?;
+            let held = o.deep.held(&edit.map_or(i, |e| with_edits_id(&i, e))).ok_or("no such picture")?;
             return Ok((held.piece(level, c, r)?, "image/jpeg", false));
         }
         if kind == "gs" {
             // a screen of tiles as one small picture, "<id>-<id>-...": refused
             // whole if any is not shown now; never kept
             let ids: Vec<[u8; 32]> = rest.split('-').take(commonty_photos_render::SHEET_MOST + 1)
-                .map(commonty_photos_core::fingerprint::parse).collect::<Option<_>>().ok_or("no such picture")?;
+                .map(|n| named(n).map(|(i, _)| i)).collect::<Option<_>>().ok_or("no such picture")?;
             if ids.len() > commonty_photos_render::SHEET_MOST { return Err("no such picture".into()); }
             let shown = self.hidden_open();
             o.lib.read().check(&ids, shown)?;
-            let tiles: Vec<_> = ids.iter().map(|i| o.lib.image(&Store(self), Size::Grid, i, shown).ok()).collect();
+            let tiles: Vec<_> = ids.iter().map(|i| tile(self, &o.lib, Size::Grid, i, shown).ok()).collect();
             return Ok((commonty_photos_render::sheet(&tiles)?, "image/jpeg", false));
         }
         let (size, fitted, id) = match kind {
@@ -858,19 +895,23 @@ impl PhotosExt for Device {
             }
             _ => return Err("no such picture".into()),
         };
-        let i = commonty_photos_core::fingerprint::parse(id).ok_or("no such picture")?;
+        let (i, _) = named(id).ok_or("no such picture")?;
         let shown = self.hidden_open();
-        let keep = {
+        let (keep, item) = {
             let lib = o.lib.read();
             lib.check(&[i], shown)?;
-            lib.cacheable(&i)
+            (lib.cacheable(&i), lib.get(&i, shown).cloned().ok_or("no such picture")?)
         };
         let screen = |size| o.lib.image(&Store(self), size, &i, shown);
+        // the screen's picture ("s") is the editor's, as it was taken
+        let whole = |size| with_edits(self, &item, screen(size)?);
+        let id = shown_as(&item).map_or(hex::encode(i), |e| format!("{}.{e}", hex::encode(i)));
         match fitted {
             // a hidden photo's fitted picture is made each time, never kept
-            Some(fit) if keep => Ok((o.fitted.get(id, fit, screen)?.to_vec(), "image/jpeg", keep)),
-            Some(fit) => Ok((commonty_photos_render::fit(&screen(crate::photos_fit::from_size(fit))?, fit.0, fit.1)?, "image/jpeg", keep)),
-            None => Ok((screen(size)?, "image/jpeg", keep)),
+            Some(fit) if keep => Ok((o.fitted.get(&id, fit, whole)?.to_vec(), "image/jpeg", keep)),
+            Some(fit) => Ok((commonty_photos_render::fit(&whole(crate::photos_fit::from_size(fit))?, fit.0, fit.1)?, "image/jpeg", keep)),
+            None if size == Size::Screen => Ok((screen(size)?, "image/jpeg", keep)),
+            None => Ok((tile(self, &o.lib, size, &i, shown)?, "image/jpeg", keep)),
         }
     }
     /// The opening seconds of the videos among these photos, kept on this
@@ -904,6 +945,27 @@ impl PhotosExt for Device {
         if bytes.is_empty() { return Err("nothing there".into()); }
         Ok(Played { bytes, start, total })
     }
+}
+
+// A photo in an address: its id, and after a dot which of its edits
+fn named(n: &str) -> Option<([u8; 32], Option<i64>)> {
+    let (id, edit) = n.split_once('.').map_or((n, None), |(i, e)| (i, Some(e)));
+    Some((commonty_photos_core::fingerprint::parse(id)?, edit.map(str::parse).transpose().ok()?))
+}
+
+// A photo in the grid. One with edits is drawn from its screen picture where
+// that is here, so a small part of it cut out is still sharp, else from its tile
+fn tile(device: &Device, lib: &Shared, size: Size, i: &[u8; 32], shown: bool) -> Result<Vec<u8>, String> {
+    let (item, larger) = {
+        let lib = lib.read();
+        let item = lib.get(i, shown).cloned().ok_or("no such picture")?;
+        let larger = shown_as(&item).and_then(|_| lib.screen_local(i, Size::Half));
+        (item, larger)
+    };
+    let small = || lib.image(&Store(device), size, i, shown);
+    if shown_as(&item).is_none() { return small(); }
+    let made = with_edits(device, &item, larger.map_or_else(small, |l| Ok(l.to_vec()))?)?;
+    commonty_photos_render::fit(&made, 2 * size.pixels(), 2 * size.pixels())
 }
 
 // Hidden is kept out in one place, the library's queries; every id a

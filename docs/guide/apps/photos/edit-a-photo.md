@@ -34,7 +34,7 @@ Saving replaces an edit you made before.
 
 ## A blur does not hide the original
 
-The blur is in the editor and in photos you export with their edits. Looking through your photos, **Download** and shared albums still show the whole photo. Photos asks before it adds a photo with a blur to a shared album. If you blur a photo that is already in one, take it out of the album.
+You see the blur wherever you look through your photos, and it is in photos you export with their edits. **Download** and shared albums still give the whole photo. Photos asks before it adds a photo with a blur to a shared album. If you blur a photo that is already in one, take it out of the album.
 
 ## Related
 

@@ -440,6 +440,16 @@ Everything is searched on the device; boxes only hold encrypted indexes.
 
 - Edits never touch the original. An edit is a small recipe applied when the
   photo is shown; Reset always works and an edit costs almost no storage.
+- The device draws it (`with_edits`) on what the grid, a sheet and the viewer
+  ask for, by the export's own render: fitted, on the screen's picture; in
+  the grid, on that at half when it is here, else on the tile, so it needs no
+  network; zoomed in, on the original. A part cut out that is larger in the
+  original than in the screen's picture is sharpened from the original
+  without zooming. Nothing drawn is stored. An address names which edits
+  (`<id>.<when saved>`), so no picture kept from before is shown after. The
+  editor's own picture (`s`) and pixels are as taken. A photo whose blur
+  cannot be drawn is not shown rather than shown without it. The glances and
+  Download are of the photo as taken.
 - Version one: rotate, crop and straighten, brightness, contrast, warmth and
   saturation, trimming videos, and markup: pen and highlighter drawing, text,
   arrows and shapes, kept as layers in the recipe. How solid
@@ -551,7 +561,7 @@ Everything is searched on the device; boxes only hold encrypted indexes.
     edits are not in it yet, so adding one is refused until the person says
     to add it without the blur. A photo whose edits cannot be read counts as
     blurred.
-  - Someone takes the blur for being everywhere: until the viewer, the grid
+  - Someone takes the blur for being everywhere: until shared albums
     and Download draw edits, saving one says where it is not.
   - Not covered: a photo blurred after it was shared stays whole in the album.
 - A colour is picked in a menu of the kit's (kit/colour.js): a field of

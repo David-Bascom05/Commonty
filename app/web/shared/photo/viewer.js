@@ -47,8 +47,8 @@ export function viewer({ actions, step, close, again, original, letGo }) {
       shown.box.classList.toggle("pixels", percent >= 200);
       much.textContent = called(v.s, percent);
       much.title = v.s === 1 ? `${percent} % of its own size` : "Fit to the window (0)";
-      shown.layer.hidden = v.s === 1;
-      if (v.s === 1) return;
+      shown.layer.hidden = v.s === 1 && !shown.coarse;
+      if (v.s === 1 && !shown.coarse) return;
       sharpen(shown);
       shown.sharp?.show(v, l.box(), l.pic, l.original);
     },
@@ -88,12 +88,17 @@ export function viewer({ actions, step, close, again, original, letGo }) {
     img.draggable = false;
     s.img.replaceWith(img);
     s.img = img;
+    s.coarse = isCoarse(s);
     eye.resize(() => sizeOf(img, eye.original));
   };
+  // a part of a photo (`size.part`) larger in the original than in this
+  // picture is drawn from the original without zooming
+  const isCoarse = (s) => Boolean(s.size?.part) && sizeOf(s.img, s.size).w * devicePixelRatio > s.img.naturalWidth * 1.02;
   let refit = 0;
   const seen = new ResizeObserver(() => {
     if (!shown) return;
     eye.resize(() => sizeOf(shown.img, eye.original));
+    shown.coarse = isCoarse(shown);
     clearTimeout(refit);
     refit = setTimeout(() => {
       const s = shown;
@@ -147,7 +152,8 @@ export function viewer({ actions, step, close, again, original, letGo }) {
       const box = el("div", { className: "ph-pic" }, img, layer);
       img.draggable = false;
       stage.replaceChildren(box);
-      shown = { id, size, box, img, layer, sharp: null, asked: false };
+      shown = { id, size, box, img, layer, sharp: null, asked: false, coarse: false };
+      shown.coarse = isCoarse(shown);
       zoom.hidden = false;
       eye.resize();
       eye.show(sizeOf(img, size), size ?? { w: img.naturalWidth, h: img.naturalHeight });

@@ -1244,6 +1244,9 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
         if let Some(n) = value["uploadsWaiting"].as_u64() {
             w.uploads = (n, value["uploadsError"].as_str().map(String::from));
         }
+        if let Some(on) = value["photosEdited"].as_bool() {
+            *SHOWN_EDIT.lock().unwrap_or_else(|e| e.into_inner()) = (on, None);
+        }
         if let Some(on) = value["photosMany"].as_bool() {
             PHOTOS_MANY.store(on, Ordering::SeqCst);
         }
@@ -3752,6 +3755,9 @@ const HANDS_ON: &[(&str, &str, &str)] = &[
     ("PhotoButtonsStay", "window.__h = null; window.__hands.buttons(1).then((w) => { window.__h = w; }, (e) => { window.__h = [String(e)]; })", HELD),
     ("PhotoButtonsStayZoomed", "window.__h = null; window.__hands.buttons(2).then((w) => { window.__h = w; }, (e) => { window.__h = [String(e)]; })", HELD),
     ("PhotoWheel", "window.__h = null; window.__hands.wheel().then((w) => { window.__h = w; }, (e) => { window.__h = [String(e)]; })", HELD),
+    ("PhotoPercent", "window.__h = null; window.__hands.percent().then((w) => { window.__h = w; }, (e) => { window.__h = [String(e)]; })", HELD),
+    ("PhotoEditShown", "window.__h = null; __w.world({ photosEdited: true }).then(() => window.__hands.edited()).then((w) => { window.__h = w; }, (e) => { window.__h = [String(e)]; })", HELD),
+    ("PhotoEditShownDone", "window.__h = null; __w.world({ photosEdited: false }).then(async () => { (await import('./screens/photos/photos.js')).forgetMonths(); (await import('./app.js')).go('photos'); window.__h = []; })", HELD),
     ("PhotoEscape", "window.__h = null; window.__hands.escape(1).then((w) => { window.__h = w; }, (e) => { window.__h = [String(e)]; })", HELD),
     ("PhotoEscapeFocus", "window.__h = null; window.__hands.escape(2).then((w) => { window.__h = w; }, (e) => { window.__h = [String(e)]; })", HELD),
     ("PhotoEscapeVideo", "window.__h = null; window.__hands.escape(3).then((w) => { window.__h = w; }, (e) => { window.__h = [String(e)]; })", HELD),
@@ -4293,7 +4299,10 @@ fn walk_month(m: u32) -> Value {
     let n = month_count(u32::from(m != 202512));
     json!((0..n).map(|i| json!({ "id": photo_id(m, i), "taken": 1_764_000_000_i64 - i64::from(i) * 3600,
         "offset": 0, "w": 4000, "h": 3000, "media": if i % 37 == 5 || (no_tile(m, i) && i % 2 == 0) { 1 } else if walk_raw_at(i) { 2 } else { 0 }, "flags": u8::from(i % 11 == 0), "duration": 42_000,
-        "tile": !no_tile(m, i) })).collect::<Vec<_>>())
+        "tile": !no_tile(m, i) })).map(|mut e| {
+            if let Some((_, n, r)) = walk_edit(e["id"].as_str().unwrap_or("")) { let (_, _, w, h) = r.frame(8640, 5760); (e["edit"], e["w"], e["h"]) = (json!(n), json!(w), json!(h)); }
+            e
+        }).collect::<Vec<_>>())
 }
 // months asked while `.0` are answered only when `.1` moves on
 static MONTHS_LATE: (Mutex<(bool, u64)>, std::sync::Condvar) = (Mutex::new((false, 0)), std::sync::Condvar::new());
@@ -4313,6 +4322,7 @@ fn photos(action: &Value) -> Result<Value, String> {
             walk_fitted().ahead(&ids, action["fit"].as_str().and_then(commonty_app_photos::photos::fit_size));
             Ok(json!({ "ok": true }))
         }
+        "deep" if action["edit"].is_i64() => walk_deep_edited(action["id"].as_str().unwrap_or("")).map(|d| { let (width, height) = d.size(); json!({ "width": width, "height": height }) }),
         "deep" => walk_deep().map(|d| { let (width, height) = d.size(); json!({ "width": width, "height": height }) }),
         "pixels" => {
             use base64::Engine;
@@ -4328,9 +4338,18 @@ fn photos(action: &Value) -> Result<Value, String> {
         // the editor's save, kept for the export below
         "edit" => {
             *LAST_EDIT.lock().unwrap_or_else(|e| e.into_inner()) = Some(action["recipe"].clone());
-            Ok(json!({ "ok": true }))
+            let mut at = SHOWN_EDIT.lock().unwrap_or_else(|e| e.into_inner());
+            if at.0 { at.1 = Some((action["id"].as_str().unwrap_or("").into(), at.1.as_ref().map_or(1, |e| e.1 + 1), serde_json::from_value(action["recipe"].clone()).unwrap_or_default())); }
+            Ok(json!({ "ok": true, "edit": at.1.as_ref().map(|e| e.1) }))
         }
         "walkTextExport" => text_export(action),
+        // how far from grey the picture at an address is: the page may not
+        // read the pixels of what the scheme gave it
+        "walkColour" => {
+            let (bytes, _, _) = photo(action["path"].as_str().unwrap_or(""))?;
+            let g = commonty_photos_render::glance(&bytes).ok_or("not a picture")?;
+            Ok(json!(g.chunks(3).map(|c| c.iter().max().unwrap_or(&0) - c.iter().min().unwrap_or(&0)).max()))
+        }
         "walkCpu" => Ok(web_cpu()),
         "emptyTrash" => { EMPTIED.fetch_add(1, Ordering::SeqCst); Ok(json!({ "gone": 0 })) }
         "walkEmptied" => Ok(json!({ "times": EMPTIED.load(Ordering::SeqCst) })),
@@ -4375,6 +4394,17 @@ fn photos(action: &Value) -> Result<Value, String> {
 }
 
 static LAST_EDIT: Mutex<Option<Value>> = Mutex::new(None);
+// with the world's `photosEdited`, the photo saved last shows with its edits,
+// drawn as the device draws them (photos.rs, with_edits): its id, which edit
+type ShownEdit = (String, i64, commonty_photos_core::recipe::Recipe);
+static SHOWN_EDIT: Mutex<(bool, Option<ShownEdit>)> = Mutex::new((false, None));
+fn walk_edit(id: &str) -> Option<ShownEdit> {
+    let of = id.split('.').next().unwrap_or("");
+    SHOWN_EDIT.lock().unwrap_or_else(|e| e.into_inner()).1.clone().filter(|e| e.0 == of)
+}
+fn walk_edited(id: &str, picture: Vec<u8>) -> Result<Vec<u8>, String> {
+    walk_edit(id).map_or(Ok(picture.clone()), |e| commonty_photos_render::edited(&picture, &e.2))
+}
 static EDITS_KEPT: AtomicBool = AtomicBool::new(false);
 
 // A large import running beside the walk's Photos steps: the real library
@@ -4671,6 +4701,18 @@ fn walk_deep() -> Result<&'static commonty_photos_render::Deep, String> {
     D.get_or_init(|| commonty_photos_render::Deep::open(&commonty_photos_render::sample(8640, 5760, 90))).as_ref().map_err(Clone::clone)
 }
 
+// the same with the edits it shows with
+fn walk_deep_edited(id: &str) -> Result<std::sync::Arc<commonty_photos_render::Deep>, String> {
+    type Made = Option<(i64, std::sync::Arc<commonty_photos_render::Deep>)>;
+    static D: Mutex<Made> = Mutex::new(None);
+    let (_, n, r) = walk_edit(id).ok_or("no edits")?;
+    let mut d = D.lock().unwrap_or_else(|e| e.into_inner());
+    if d.as_ref().is_none_or(|d| d.0 != n) {
+        *d = Some((n, std::sync::Arc::new(commonty_photos_render::Deep::edited(&commonty_photos_render::sample(8640, 5760, 90), &r)?)));
+    }
+    Ok(d.as_ref().ok_or("no edits")?.1.clone())
+}
+
 pub fn photo(path: &str) -> Result<(Vec<u8>, &'static str, bool), String> {
     let mut parts = path.trim_start_matches('/').splitn(3, '/');
     if !parts.next().is_some_and(|t| t.starts_with("walk")) { return Err("no such picture".into()); }
@@ -4679,10 +4721,10 @@ pub fn photo(path: &str) -> Result<(Vec<u8>, &'static str, bool), String> {
     // the page's own time on a CPU, asked and waited for (`work` in HELPERS)
     if rest == "cpu" { return Ok((web_cpu().to_string().into_bytes(), "application/json", true)); }
     let id = rest.rsplit('/').next().unwrap_or("");
-    let n = id.bytes().fold(0usize, |a, b| a.wrapping_mul(31).wrapping_add(b as usize));
+    let n = id.split('.').next().unwrap_or("").bytes().fold(0usize, |a, b| a.wrapping_mul(31).wrapping_add(b as usize));
     match size {
         "g" | "g2" => {
-            let num = |h: Option<&str>| h.and_then(|h| u32::from_str_radix(h, 16).ok());
+            let num = |h: Option<&str>| h.and_then(|h| u32::from_str_radix(h.split('.').next()?, 16).ok());
             if let (Some(m), Some(i)) = (num(id.get(..32)), num(id.get(32..))) {
                 if no_tile(m, i) { return Err("no tile for that photo".into()); }
             }
@@ -4704,7 +4746,7 @@ pub fn photo(path: &str) -> Result<(Vec<u8>, &'static str, bool), String> {
                 return Ok((if size == "g" { g.clone() } else { g2.clone() }, "image/jpeg", true));
             }
             let pics = walk_tiles(if size == "g" { 256 } else { 512 });
-            Ok((pics[n % pics.len()].clone(), "image/jpeg", true))
+            Ok((walk_edited(id, pics[n % pics.len()].clone())?, "image/jpeg", true))
         }
         // a view's photos in 16 colours each, as photos_glance.rs gives them
         "gl" => walk_glances(),
@@ -4717,6 +4759,7 @@ pub fn photo(path: &str) -> Result<(Vec<u8>, &'static str, bool), String> {
         "d" => {
             let mut at = rest.split(['/', '-']).filter_map(|n| n.parse().ok());
             let (Some(level), Some(c), Some(r)) = (at.next(), at.next(), at.next()) else { return Err("no such picture".into()) };
+            if id.contains('.') { return Ok((walk_deep_edited(id)?.piece(level as usize, c, r)?, "image/jpeg", false)); }
             Ok((walk_deep()?.piece(level as usize, c, r)?, "image/jpeg", false))
         }
         // the map's built-in world, as the app serves it
@@ -4730,7 +4773,7 @@ pub fn photo(path: &str) -> Result<(Vec<u8>, &'static str, bool), String> {
         "ma" => Ok((walk_screen(commonty_photos_core::pack::Size::Half).clone(), "image/jpeg", true)),
         "v" => {
             let size = rest.split_once('/').and_then(|(d, _)| commonty_app_photos::photos::fit_size(d)).ok_or("no such picture")?;
-            Ok((walk_fitted().get(id, size, |s| Ok(walk_screen(s).clone()))?.to_vec(), "image/jpeg", true))
+            Ok((walk_fitted().get(id, size, |s| walk_edited(id, walk_screen(s).clone()))?.to_vec(), "image/jpeg", true))
         }
         _ => Err("no such picture".into()),
     }
