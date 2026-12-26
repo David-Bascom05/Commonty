@@ -349,7 +349,7 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         // pictures for Photos' <img>, from memory or this device's sealed
         // copy, off the window's thread (photos.rs)
-        // a page of an open PDF as a PNG: "/<session>/<page>/<scale>"
+        // a page of an open PDF as a PNG: "/<session>/<page>/<scale>" (and "/whole", with its marks)
         // (pdf.rs: a thread of the sitting, stoppable, bounded in time)
         .register_asynchronous_uri_scheme_protocol("pdf", |ctx, request, responder| {
             if walk::on() {
