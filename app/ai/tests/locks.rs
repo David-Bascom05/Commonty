@@ -755,3 +755,35 @@ fn a_lock_ends_a_reading_and_what_was_read_is_gone() {
     assert_eq!(stretches(&page), whole);
     d.lock(Why::Asked);
 }
+
+#[test]
+fn the_model_here_answers_another_part_of_the_app_only_where_ai_is_on() {
+    use commonty_ai_runtime::backend::{Event, Flow, Job, Limits, Message, Role, Shape};
+    use commonty_app_ai::{on_this_device, run_on_this_device};
+    let (_one, dir) = turn();
+    let d = unlocked(dir.path());
+    // none is here, and none is fetched for it
+    assert_eq!((on_this_device(&d), ok(&d, json!({ "do": "state" }))["local"]["getting"].is_null()), (None, true));
+    with_model(dir.path());
+    let model = on_this_device(&d).unwrap();
+    let job = Job::Generate {
+        messages: vec![Message::text(Role::System, "Answer with a page."), Message::text(Role::User, "my files")],
+        tools: vec![], limits: Limits { max_output: 40, temperature: Some(0.0), top_p: Some(1.0), seed: None }, slot: None, start: true,
+        shape: Some(Shape { grammar: "root ::= \"[\" ( \"files.home\" | \"files.trash\" ) \"]\"".into(), choice: "[".into() }),
+    };
+    let (mut text, mut chose) = (String::new(), vec![]);
+    run_on_this_device(&d, &model, &job, &mut |e| {
+        match e {
+            Event::Text { text: t } => text += &t,
+            Event::Choice { options } => chose = options,
+            _ => {}
+        }
+        Flow::Go
+    }).unwrap();
+    assert!(["[files.home]", "[files.trash]"].contains(&text.as_str()), "{text}");
+    assert_eq!(format!("[{}]", chose[0].0), text);
+    ok(&d, json!({ "do": "set", "on": false }));
+    assert_eq!(on_this_device(&d), None);
+    d.lock(Why::Asked);
+    assert!(run_on_this_device(&d, &model, &job, &mut |_| Flow::Go).is_err());
+}

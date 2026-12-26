@@ -15,8 +15,10 @@ use crate::prompt::escape;
 use crate::types::Registry;
 use std::fmt::Write;
 
+type Example = (&'static str, Result<&'static str, &'static str>);
+
 /// Messages and what is written for them: a place, by its id, left out where it is not in the list, or an answer
-pub const EXAMPLES: &[(&str, Result<&str, &str>)] = &[
+pub const EXAMPLES: &[Example] = &[
     ("meine passwörter", Ok("passwords.vault")),
     ("where do I change my PIN?", Ok("settings.account")),
     ("Was heißt Gabel auf Englisch?", Err("Auf Englisch heißt Gabel „fork“.")),
@@ -34,15 +36,32 @@ pub const EXAMPLES: &[(&str, Result<&str, &str>)] = &[
     ("Wer schrieb Faust?", Err("Faust ist von Johann Wolfgang von Goethe. Der erste Teil erschien 1808, der zweite 1832.")),
 ];
 
+/// More of them for a small model: which of the two ways a message is answered is what it gets wrong
+pub const MORE: &[Example] = &[
+    ("how tall is the Eiffel Tower?", Err("The Eiffel Tower is about 330 metres tall.")),
+    ("films for tonight", Ok("movies.all")),
+    ("Welcher Fluss fließt durch Köln?", Err("Durch Köln fließt der Rhein.")),
+    ("what is 6 times 7?", Err("6 times 7 is 42.")),
+    ("how do I put a song in a playlist?", Ok("music.playlists")),
+    ("who may open my passwords if I am ill?", Ok("passwords.emergency")),
+    ("who invented the telephone?", Err("Alexander Graham Bell patented the telephone in 1876.")),
+    ("how long do I cook rice?", Err("White rice takes about 12 to 15 minutes on a low heat, with the lid on. Let it stand for five minutes before you serve it.")),
+    ("turn off an app", Ok("settings.apps")),
+    ("pictures I deleted by mistake", Ok("photos.trash")),
+    ("Quelle est la capitale du Portugal ?", Err("La capitale du Portugal est Lisbonne.")),
+    ("a short text to say I am late", Err("Sorry, I am running ten minutes late. See you soon!")),
+];
+
 /// What was less likely than this is not offered as a button
 const LIKELY: f64 = 0.05;
 
-/// What a place's code begins with
-pub const OPEN: &str = "[p";
-
-/// The places' codes
-pub fn codes(reg: &Registry) -> CodeTable {
-    CodeTable::build(&Registry { places: reg.places.clone(), ..Default::default() }, &[], seed(reg))
+/// How places are written
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Form {
+    /// `[p12]`: three tokens
+    Codes,
+    /// `[photos.timeline]`: a small model takes bare codes for each other
+    Names,
 }
 
 /// The seed of the codes: the lists themselves
@@ -50,38 +69,61 @@ fn seed(reg: &Registry) -> u64 {
     reg.places.iter().flat_map(|p| p.id.bytes().chain([0])).fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3))
 }
 
-/// The start of the prompt: nothing in it is of the member
-pub fn start(reg: &Registry, codes: &CodeTable) -> String {
-    let mut p = String::from(crate::persona::ON_A_BOX);
-    p.push_str("\n\nPLACES\n");
-    for (c, i) in &codes.place_order {
-        let x = &reg.places[*i];
-        let _ = writeln!(p, "{c} {}: {}", escape(&x.title), escape(&x.description));
+impl Form {
+    /// What a place's code begins with
+    pub fn open(self) -> &'static str {
+        if self == Form::Names { "[" } else { "[p" }
     }
-    p.push_str("\nEXAMPLES\n");
-    for (m, to) in EXAMPLES {
-        let _ = match to {
-            Ok(id) => match codes.places.iter().find(|(_, i)| i == id) {
-                Some((c, _)) => writeln!(p, "{m} => [{c}]"),
-                None => Ok(()),
-            },
-            Err(words) => writeln!(p, "{m} => {words}"),
-        };
-    }
-    p
-}
 
-pub fn grammar(codes: &CodeTable) -> String {
-    let mut g = String::from("root ::= ");
-    if !codes.place_order.is_empty() {
-        g.push_str("\"[\" place ( \" \" place )? \"]\" | ");
+    /// The places' codes
+    pub fn codes(self, reg: &Registry) -> CodeTable {
+        let mut t = CodeTable::build(&Registry { places: reg.places.clone(), ..Default::default() }, &[], seed(reg));
+        if self == Form::Names {
+            // in the registry's own order: an app's places stand together
+            t.place_order = reg.places.iter().enumerate().map(|(i, p)| (p.id.clone(), i)).collect();
+            t.places = reg.places.iter().map(|p| (p.id.clone(), p.id.clone())).collect();
+        }
+        t
     }
-    g.push_str("[^\\[\\x00-\\x1f] ( [^\\x00-\\x1f] | \"\\n\" )*\n");
-    if !codes.place_order.is_empty() {
-        let all: Vec<String> = codes.place_order.iter().map(|(c, _)| format!("\"{c}\"")).collect();
-        let _ = writeln!(g, "place ::= {}", all.join(" | "));
+
+    fn examples(self) -> impl Iterator<Item = &'static Example> {
+        EXAMPLES.iter().chain(if self == Form::Names { MORE } else { &[] })
     }
-    g
+
+    /// The start of the prompt: nothing in it is of the member
+    pub fn start(self, reg: &Registry, codes: &CodeTable) -> String {
+        let mut p = String::from(if self == Form::Names { crate::persona::ON_A_DEVICE } else { crate::persona::ON_A_BOX });
+        p.push_str("\n\nPLACES\n");
+        for (c, i) in &codes.place_order {
+            let x = &reg.places[*i];
+            let _ = writeln!(p, "{c} {}: {}", escape(&x.title), escape(&x.description));
+        }
+        p.push_str("\nEXAMPLES\n");
+        for (m, to) in self.examples() {
+            let _ = match to {
+                Ok(id) => match codes.places.iter().find(|(_, i)| i == id) {
+                    Some((c, _)) => writeln!(p, "{m} => [{c}]"),
+                    None => Ok(()),
+                },
+                Err(words) => writeln!(p, "{m} => {words}"),
+            };
+        }
+        p
+    }
+
+    pub fn grammar(self, codes: &CodeTable) -> String {
+        let mut g = String::from("root ::= ");
+        if !codes.place_order.is_empty() {
+            g.push_str("\"[\" place ( \" \" place )? \"]\" | ");
+        }
+        // a small model would write names among its words, which open nothing there
+        g.push_str(if self == Form::Names { "[^\\[\\x00-\\x1f] ( [^\\[\\x00-\\x1f] | \"\\n\" )*\n" } else { "[^\\[\\x00-\\x1f] ( [^\\x00-\\x1f] | \"\\n\" )*\n" });
+        if !codes.place_order.is_empty() {
+            let all: Vec<String> = codes.place_order.iter().map(|(c, _)| format!("\"{c}\"")).collect();
+            let _ = writeln!(g, "place ::= {}", all.join(" | "));
+        }
+        g
+    }
 }
 
 /// The places written, the likeliest first; None: it is an answer in words
@@ -99,6 +141,20 @@ fn places(text: &str, codes: &CodeTable, choices: &[ChoicePoint], t: &Thresholds
     }
     found.truncate(3);
     Some(found)
+}
+
+/// The place a small model names among its words ("open **photos.import** and
+/// choose"): steps it makes up, where the page is the answer. `whole`: no
+/// more words come
+pub fn named(words: &str, codes: &CodeTable, whole: bool) -> Option<String> {
+    let of_a_name = |c: char| c.is_ascii_alphanumeric() || c == '-';
+    codes.place_order.iter().map(|(name, _)| name).find_map(|name| {
+        words.match_indices(name.as_str()).find(|(i, _)| {
+            let after = words[i + name.len()..].chars().next();
+            !words[..*i].ends_with(|c| of_a_name(c) || c == '.') && after.map_or(whole, |c| !of_a_name(c))
+        })?;
+        codes.places.get(name).cloned()
+    })
 }
 
 pub enum Written {

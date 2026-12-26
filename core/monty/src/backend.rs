@@ -15,6 +15,8 @@ pub struct GenerateRequest {
     pub start: usize,
     /// GBNF text; the model can only write what it allows
     pub grammar: String,
+    /// what a choice begins with, where the text begins with one
+    pub open: &'static str,
     pub max_tokens: usize,
     /// greedy, fixed seed in CI
     pub seed: u64,
@@ -97,11 +99,12 @@ pub fn ask(r: &GenerateRequest) -> serde_json::Value {
     if !start.is_empty() {
         messages.insert(0, serde_json::json!({ "role": "system", "text": start.trim_end() }));
     }
-    let shape = (!r.grammar.is_empty()).then(|| serde_json::json!({ "grammar": r.grammar, "choice": crate::short::OPEN }));
+    let shape = (!r.grammar.is_empty()).then(|| serde_json::json!({ "grammar": r.grammar, "choice": r.open }));
     serde_json::json!({ "do": "answer", "messages": messages, "most": r.max_tokens, "start": !start.is_empty(), "shape": shape })
 }
 
-/// The choice a box tells of, with the codes whole again
-pub fn choice(options: impl IntoIterator<Item = (String, f64)>) -> ChoicePoint {
-    ChoicePoint { field: "p".into(), options: options.into_iter().map(|(c, p)| (format!("p{c}"), p)).collect() }
+/// The choice a model tells of, with the codes whole again: `open` is what it began with
+pub fn choice(open: &str, options: impl IntoIterator<Item = (String, f64)>) -> ChoicePoint {
+    let head = open.trim_start_matches('[');
+    ChoicePoint { field: "p".into(), options: options.into_iter().map(|(c, p)| (format!("{head}{c}"), p)).collect() }
 }

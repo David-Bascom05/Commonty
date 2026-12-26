@@ -90,6 +90,11 @@ pub fn box_answers() -> bool {
     world().as_ref().is_some_and(|w| w.settings["on"] == true && w.box_on && w.here == Some((BOX, false)))
 }
 
+/// AI is on, and this device has its model
+pub fn device_answers() -> bool {
+    world().as_ref().is_some_and(|w| w.settings["on"] == true && w.got == MODEL)
+}
+
 pub fn ai(action: &Value) -> Result<Value, String> {
     let locked = !crate::walk::unlocked();
     let mut g = world();

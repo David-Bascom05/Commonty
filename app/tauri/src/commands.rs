@@ -246,7 +246,7 @@ pub fn monty(app: tauri::AppHandle, device: State<'_, Device>, monty: State<'_, 
     let talk = crate::monty::talk(&sitting)?;
     // the page's own number for this message goes back with its words
     let turn = action["turn"].as_u64().unwrap_or(0);
-    crate::monty::command(&monty, &talk, Some(&sitting), &crate::monty::DeviceStore(&device), &crate::monty::OnBox(&sitting), &action, &mut |words| {
+    crate::monty::command(&monty, &talk, Some(&sitting), &crate::monty::DeviceStore(&device), &crate::monty::Mine::new(&sitting), &action, &mut |words| {
         if let Some(w) = app.get_webview_window("main") {
             let detail = serde_json::json!({ "turn": turn, "text": words });
             let _ = w.eval(format!("window.dispatchEvent(new CustomEvent('commonty-monty', {{ detail: {detail} }}));"));

@@ -92,8 +92,8 @@ export function mount(invoke, where = () => ({ app: "", place: "", title: "", su
         st.tour.last ? null : el("c-button", { label: "Stop tour", variant: "quiet", size: "small", onclick: endTour })));
     }
     if (st.noModel) {
-      log.append(el("p", { className: "m-line m-step", text: "Monty answers from a box of yours with a model on it. None can answer now." }),
-        el("c-button", { label: "Models on your boxes", variant: "secondary", size: "small", onclick: () => document.dispatchEvent(new CustomEvent("monty-models")) }));
+      log.append(el("p", { className: "m-line m-step", text: "Monty answers with a model on this device or on a box of yours. None can answer now." }),
+        el("c-button", { label: "Choose a model", variant: "secondary", size: "small", onclick: () => document.dispatchEvent(new CustomEvent("monty-models")) }));
     }
     const w = where();
     chipEl.textContent = chip(w.app, w.title, w.selected);

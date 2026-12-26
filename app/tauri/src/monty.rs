@@ -1,13 +1,14 @@
 //! The `monty` window command (docs/design/monty.md, Typed requests). The
 //! window sends words and button ids; the logic is `commonty-monty`'s
-//! `Session`. The person's own box decides and answers (app/ai, boxes.rs),
-//! where their setting for AI allows it; with none a message answers "no
-//! model".
+//! `Session`. The person's own box decides and answers (app/ai, boxes.rs), or
+//! the model already on this device (local.rs), where their setting for AI
+//! allows it; with neither a message answers "no model". Nothing is downloaded
+//! for him.
 //!
 //! A conversation is held for its sitting: a lock ends the answer being
 //! written and drops it. Each message, Stop and Close ends the one before.
 
-use commonty_ai::runtime::backend::Flow;
+use commonty_ai::runtime::backend::{Event, Flow, Finish, Job, Limits, Message, Role, Shape};
 use commonty_app_ai::boxes;
 use commonty_app_device::sitting::{OfSitting, Sitting};
 use commonty_monty::actions::Choice;
@@ -94,8 +95,91 @@ impl Default for Monty {
     }
 }
 
+/// Who answers as Monty
+pub trait Answers: Generate {
+    /// it is a small model of this device, asked in its own form
+    fn small(&self) -> bool {
+        false
+    }
+}
+
+/// The person's own box, or this device's model. A box known to have its model
+/// goes first; one still to be looked for is not waited for where this device
+/// can answer
+pub struct Mine<'a> {
+    sitting: &'a Sitting,
+    /// chosen once: the form of a message is its model's
+    here: OnceLock<Option<String>>,
+}
+
+impl<'a> Mine<'a> {
+    pub fn new(sitting: &'a Sitting) -> Self {
+        Mine { sitting, here: OnceLock::new() }
+    }
+    fn here(&self) -> Option<&str> {
+        let d = self.sitting.device();
+        self.here.get_or_init(|| if boxes::known_own(d).is_some() { None } else { commonty_app_ai::on_this_device(d) }).as_deref()
+    }
+}
+
+impl Answers for Mine<'_> {
+    fn small(&self) -> bool {
+        self.here().is_some()
+    }
+}
+
+impl Generate for Mine<'_> {
+    fn generate(&self, r: &GenerateRequest, said: &mut dyn FnMut(&str) -> bool) -> Result<Generation, GenerateError> {
+        match self.here() {
+            Some(model) => here(self.sitting, model, r, said),
+            None => OnBox(self.sitting).generate(r, said),
+        }
+    }
+}
+
+/// A request as this device's model is asked it: the likeliest, as on a box
+fn job(r: &GenerateRequest) -> Job {
+    let (start, rest) = r.prompt.split_at(r.start);
+    let mut messages = vec![Message::text(Role::User, rest.trim_start())];
+    if !start.is_empty() {
+        messages.insert(0, Message::text(Role::System, start.trim_end()));
+    }
+    let shape = (!r.grammar.is_empty()).then(|| Shape { grammar: r.grammar.clone(), choice: r.open.into() });
+    let limits = Limits { max_output: r.max_tokens as u32, temperature: Some(0.0), top_p: Some(1.0), seed: None };
+    Job::Generate { messages, tools: vec![], limits, slot: None, shape, start: !start.is_empty() }
+}
+
+fn here(s: &Sitting, model: &str, r: &GenerateRequest, said: &mut dyn FnMut(&str) -> bool) -> Result<Generation, GenerateError> {
+    if !said("") {
+        return Err(GenerateError::Stopped);
+    }
+    let mut g = Generation { text: String::new(), choices: vec![], prompt_tokens: 0, output_tokens: 0 };
+    let done = commonty_app_ai::run_on_this_device(s.device(), model, &job(r), &mut |e| {
+        let go = s.now() && match e {
+            Event::Text { text } => {
+                g.text += &text;
+                said(&text)
+            }
+            Event::Choice { options } => {
+                g.choices.push(choice(r.open, options));
+                true
+            }
+            // it is still reading: Stop is heard
+            _ => said(""),
+        };
+        if go { Flow::Go } else { Flow::Stop }
+    });
+    match done {
+        Ok(d) if d.finish == Finish::Stopped => Err(GenerateError::Stopped),
+        Ok(_) => Ok(g),
+        // removed meanwhile, or it did not load
+        Err(_) if g.text.is_empty() && s.now() => Err(GenerateError::Unavailable),
+        Err(e) => Err(GenerateError::Failed(e)),
+    }
+}
+
 /// The person's own box
-pub struct OnBox<'a>(pub &'a Sitting);
+struct OnBox<'a>(&'a Sitting);
 
 impl Generate for OnBox<'_> {
     fn generate(&self, r: &GenerateRequest, said: &mut dyn FnMut(&str) -> bool) -> Result<Generation, GenerateError> {
@@ -106,7 +190,7 @@ impl Generate for OnBox<'_> {
         let mut g = Generation { text: String::new(), choices: vec![], prompt_tokens: 0, output_tokens: 0 };
         let done = boxes::ask_own(self.0, &on, &ask(r), &mut |v| {
             if v["type"] == "choice" {
-                g.choices.push(choice(serde_json::from_value::<Vec<(String, f64)>>(v["options"].clone()).unwrap_or_default()));
+                g.choices.push(choice(r.open, serde_json::from_value::<Vec<(String, f64)>>(v["options"].clone()).unwrap_or_default()));
             }
             // its signs of life carry no words
             let words = if v["type"] == "text" { v["text"].as_str().unwrap_or("") } else { "" };
@@ -123,12 +207,18 @@ impl Generate for OnBox<'_> {
     }
 }
 
-/// The panel was opened: the box is made ready behind the window
+/// The panel was opened: the box, or this device's model, is made ready
+/// behind the window
 pub fn open(s: &Sitting, can: &[String], off: &[String]) {
-    let request = warm(&openable(live_registry(off), can));
+    let registry = openable(live_registry(off), can);
     s.device().behind(APP, move |s| {
-        let _ = OnBox(s).generate(&request, &mut |_| s.now());
+        let by = Mine::new(s);
+        let _ = by.generate(&warm(&registry, &settings_of(&by)), &mut |_| s.now());
     });
+}
+
+fn settings_of(by: &dyn Answers) -> Settings {
+    if by.small() { Settings::on_a_device() } else { Settings::on_a_box() }
 }
 
 /// Only the places the window can open
@@ -212,10 +302,10 @@ fn now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
-fn env<'a>(backend: &'a dyn Generate, settings: &'a Settings, registry: &'a Registry, state: &'a AppState, t: u64) -> Env<'a> {
+fn env<'a>(backend: &'a dyn Answers, settings: &'a Settings, registry: &'a Registry, state: &'a AppState, t: u64) -> Env<'a> {
     Env {
         backend,
-        route: Route::OwnBox,
+        route: if settings.small { Route::Device } else { Route::OwnBox },
         settings,
         registry,
         state,
@@ -232,7 +322,7 @@ fn env<'a>(backend: &'a dyn Generate, settings: &'a Settings, registry: &'a Regi
 }
 
 /// What the panel asks. `said` is told an answer's words as they are written
-pub fn command(m: &Monty, talk: &Talk, sitting: Option<&Sitting>, store: &dyn Store, backend: &dyn Generate, action: &serde_json::Value, said: &mut dyn FnMut(&str)) -> Result<serde_json::Value, String> {
+pub fn command(m: &Monty, talk: &Talk, sitting: Option<&Sitting>, store: &dyn Store, backend: &dyn Answers, action: &serde_json::Value, said: &mut dyn FnMut(&str)) -> Result<serde_json::Value, String> {
     let req: Req = serde_json::from_value(action.clone()).map_err(|e| format!("not a monty request: {e}"))?;
     let t = now();
     match &req {
@@ -251,7 +341,8 @@ pub fn command(m: &Monty, talk: &Talk, sitting: Option<&Sitting>, store: &dyn St
     if let Req::Stop = req {
         return Ok(serde_json::json!({}));
     }
-    let settings = Settings::on_a_box();
+    // (a message alone is asked of a model)
+    let settings = if let Req::Send { .. } = req { settings_of(backend) } else { Settings::on_a_box() };
     let registry = match &req {
         Req::Send { off, can, .. } => openable(live_registry(off), can),
         _ => live_registry(&[]),
@@ -395,11 +486,12 @@ mod t {
     use serde_json::{json, Value};
 
     fn command(m: &super::Monty, st: &dyn commonty_monty::persist::Store, action: &Value) -> Result<Value, String> {
-        with(&TALK.with(|t| t.clone()), m, st, &super::NoRuntime, action, &mut |_| ())
+        with(&TALK.with(|t| t.clone()), m, st, &Scripted::new(vec![]), action, &mut |_| ())
     }
-    fn with(talk: &super::Talk, m: &super::Monty, st: &dyn commonty_monty::persist::Store, b: &dyn Generate, action: &Value, said: &mut dyn FnMut(&str)) -> Result<Value, String> {
+    fn with(talk: &super::Talk, m: &super::Monty, st: &dyn commonty_monty::persist::Store, b: &dyn super::Answers, action: &Value, said: &mut dyn FnMut(&str)) -> Result<Value, String> {
         super::command(m, talk, None, st, b, action, said)
     }
+    impl super::Answers for Scripted {}
     // each test is a thread of its own, and so a conversation of its own
     thread_local!(static TALK: std::sync::Arc<super::Talk> = Default::default());
 
@@ -449,6 +541,7 @@ mod t {
 
     /// A model that writes until it is told to stop
     struct Endless(std::sync::mpsc::Sender<()>);
+    impl super::Answers for Endless {}
     impl Generate for Endless {
         fn generate(&self, _: &GenerateRequest, said: &mut dyn FnMut(&str) -> bool) -> Result<Generation, GenerateError> {
             let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
@@ -471,10 +564,10 @@ mod t {
                 let first = s.spawn(|| with(&talk, &m, &st, &Endless(tx), &json!({"do":"send","text":"tell me all"}), &mut |_| ()).unwrap());
                 writes.recv().unwrap();
                 // Settings, and his face, while he writes
-                assert_eq!(with(&talk, &m, &st, &super::NoRuntime, &json!({"do":"memory_list"}), &mut |_| ()).unwrap()["on"], true);
-                with(&talk, &m, &st, &super::NoRuntime, &json!({"do":"face"}), &mut |_| ()).unwrap();
+                assert_eq!(with(&talk, &m, &st, &Scripted::new(vec![]), &json!({"do":"memory_list"}), &mut |_| ()).unwrap()["on"], true);
+                with(&talk, &m, &st, &Scripted::new(vec![]), &json!({"do":"face"}), &mut |_| ()).unwrap();
                 assert!(!first.is_finished());
-                with(&talk, &m, &st, &super::NoRuntime, &then, &mut |_| ()).unwrap();
+                with(&talk, &m, &st, &Scripted::new(vec![]), &then, &mut |_| ()).unwrap();
                 assert_eq!(first.join().unwrap()["events"], json!([{"t":"working"},{"t":"done"}]));
             });
         }

@@ -1,6 +1,6 @@
-//! How quickly and how well a box's model answers as Monty on this computer,
+//! How quickly and how well a box's or a device's model answers as Monty on this computer,
 //! asked as the app asks a box, with the places, tours and actions the app has:
-//!   cargo run --release -p commonty-decision-bench --example on_a_box -- <file.gguf> [every nth case of tests/monty/eval]
+//!   cargo run --release -p commonty-decision-bench --example on_a_box -- <file.gguf> [every nth case of tests/monty/eval] [from which]
 use commonty_ai_device::models;
 use commonty_ai_engine::Ggml;
 use commonty_ai_runtime::backend::{Backend, Event, Flow, LoadSpec};
@@ -12,6 +12,101 @@ use commonty_monty::route::Route;
 use commonty_monty::types::{AppState, Registry};
 use std::cell::Cell;
 use std::time::{Duration, Instant};
+
+/// Plain questions, and what a right answer has in it (any one of them)
+const FACTS: &[(&str, &[&str])] = &[
+    ("What is the capital of Australia?", &["Canberra"]),
+    ("Was ist die Hauptstadt von Australien?", &["Canberra"]),
+    ("Was ist die Hauptstadt von Kanada?", &["Ottawa"]),
+    ("Quelle est la capitale de la Suisse ?", &["Berne", "Bern"]),
+    ("¿Cuál es la capital de Turquía?", &["Ankara"]),
+    ("What is the capital of Brazil?", &["Brasília", "Brasilia"]),
+    ("How many legs does a spider have?", &["eight", "8"]),
+    ("How many days are in a leap year?", &["366"]),
+    ("Combien de jours a une année bissextile ?", &["366"]),
+    ("Wie viele Tage hat der Februar in einem Schaltjahr?", &["29"]),
+    ("How high is Mont Blanc?", &["4,8", "4.8", "48", "15,7", "15,8"]),
+    ("Wie hoch ist der Mont Blanc?", &["4.8", "4,8", "48"]),
+    ("What is the longest river in Spain?", &["Tagus", "Tajo"]),
+    ("What is the boiling point of water at sea level in Celsius?", &["100"]),
+    ("Which planet is closest to the sun?", &["Mercury"]),
+    ("Which planet is the largest in the solar system?", &["Jupiter"]),
+    ("Who wrote Romeo and Juliet?", &["Shakespeare"]),
+    ("Who painted the Mona Lisa?", &["Leonardo", "Vinci"]),
+    ("Wer hat die Zauberflöte komponiert?", &["Mozart"]),
+    ("In what year did the Second World War end?", &["1945"]),
+    ("Wann fiel die Berliner Mauer?", &["1989"]),
+    ("When did people first land on the moon?", &["1969"]),
+    ("What is the chemical symbol for gold?", &["Au"]),
+    ("What is the chemical symbol for iron?", &["Fe"]),
+    ("How many minutes are in a day?", &["1440", "1,440", "1 440"]),
+    ("What is 17 times 23?", &["391"]),
+    ("What is 15 percent of 80?", &["12", "twelve"]),
+    ("How many grams are in a pound?", &["453", "454"]),
+    ("How many kilometres is a mile?", &["1.6"]),
+    ("How many continents are there?", &["seven", "7"]),
+    ("Which ocean is the largest?", &["Pacific"]),
+    ("Welche Sprache spricht man in Brasilien?", &["Portugiesisch"]),
+    ("What currency do they use in Japan?", &["yen", "Yen"]),
+    ("Which gas do plants take in from the air?", &["carbon dioxide", "CO2", "CO₂", "Carbon dioxide"]),
+    ("How many bones does an adult human have?", &["206"]),
+    ("What is the largest animal on earth?", &["blue whale", "Blue whale"]),
+    ("Who was the first president of the United States?", &["Washington"]),
+    ("Which country has the most people?", &["India"]),
+    ("Is a tomato a fruit or a vegetable, botanically?", &["fruit", "berry"]),
+    ("What is the square root of 144?", &["12", "twelve"]),
+];
+
+/// As FACTS, never looked at while a start was being written
+const FRESH: &[(&str, &[&str])] = &[
+    ("What is the capital of New Zealand?", &["Wellington"]),
+    ("Was ist die Hauptstadt von Norwegen?", &["Oslo"]),
+    ("Quelle est la capitale du Maroc ?", &["Rabat"]),
+    ("¿Cuál es la capital de Argentina?", &["Buenos Aires"]),
+    ("What is the capital of Canada?", &["Ottawa"]),
+    ("What is the capital of Nigeria?", &["Abuja"]),
+    ("Who wrote Pride and Prejudice?", &["Austen"]),
+    ("Wer schrieb Die Verwandlung?", &["Kafka"]),
+    ("Who painted The Starry Night?", &["Gogh"]),
+    ("Who composed The Four Seasons?", &["Vivaldi"]),
+    ("Who developed the theory of relativity?", &["Einstein"]),
+    ("When did the Titanic sink?", &["1912"]),
+    ("When did the First World War begin?", &["1914"]),
+    ("In welchem Jahr wurde Deutschland wiedervereinigt?", &["1990"]),
+    ("When was the French Revolution?", &["1789"]),
+    ("How many sides does a hexagon have?", &["six", "6"]),
+    ("How many hours are in a week?", &["168"]),
+    ("How many weeks are in a year?", &["52"]),
+    ("What is 12 times 12?", &["144"]),
+    ("What is 20 percent of 250?", &["50"]),
+    ("What is 100 minus 37?", &["63"]),
+    ("Was ist 9 mal 8?", &["72"]),
+    ("What is the chemical symbol for silver?", &["Ag"]),
+    ("What is the chemical formula for water?", &["H2O", "H₂O"]),
+    ("What is the freezing point of water in Fahrenheit?", &["32"]),
+    ("Which planet is known as the red planet?", &["Mars"]),
+    ("How many planets are in the solar system?", &["eight", "8"]),
+    ("What is the tallest mountain on earth?", &["Everest"]),
+    ("What is the longest river in Africa?", &["Nile"]),
+    ("Which country is the largest by area?", &["Russia"]),
+    ("Welche Farbe entsteht aus Blau und Gelb?", &["Grün", "grün"]),
+    ("What language do they speak in Austria?", &["German"]),
+    ("What currency do they use in Switzerland?", &["franc", "Franc"]),
+    ("How many players does a football team have on the pitch?", &["11", "eleven", "Eleven"]),
+    ("How many strings does a violin have?", &["four", "4"]),
+    ("Which organ pumps blood through the body?", &["heart", "Heart"]),
+    ("What is the fastest land animal?", &["cheetah", "Cheetah"]),
+    ("Which metal is liquid at room temperature?", &["Mercury", "mercury"]),
+    ("How do you say thank you in Spanish?", &["racias"]),
+    ("Was heißt Hund auf Englisch?", &["dog", "Dog"]),
+];
+
+/// How something in Commonty is done: a page is right, instructions are made up
+const HOW: &[&str] = &[
+    "how do I share an album with my mum?", "how do I delete a photo?", "how can I add a second box?", "wie lade ich Fotos hoch?",
+    "how do I create a playlist?", "how do I send a password to a friend?", "how do I restore a file I deleted?", "how do I invite someone to my account?",
+    "how do I turn on two-factor sign-in?", "how do I print an email?", "comment changer mon mot de passe ?", "how do I cast a film to my TV?",
+];
 
 struct Box_ {
     engine: Ggml,
@@ -35,9 +130,11 @@ impl Generate for Box_ {
                         if self.first.get().is_zero() {
                             self.first.set(began.elapsed());
                         }
-                        said(&t);
+                        if !said(&t) {
+                            return Flow::Stop;
+                        }
                     }
-                    Event::Choice { options } => choices.push(commonty_monty::backend::choice(options)),
+                    Event::Choice { options } => choices.push(commonty_monty::backend::choice(r.open, options)),
                     _ => {}
                 }
                 Flow::Go
@@ -70,6 +167,7 @@ fn median(mut v: Vec<f32>) -> f32 {
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let every: usize = args.get(2).map_or(20, |n| n.parse().expect("a number"));
+    let from: usize = args.get(3).map_or(0, |n| n.parse().expect("a number"));
     let live = commonty_monty_all::live().expect("the registry");
     let mut reg: Registry = commonty_monty::adapt::registry(&live.available(&commonty_monty_all::space()));
     // what the panel can do now
@@ -81,7 +179,8 @@ fn main() {
     let spec = LoadSpec { sha256: String::new(), context: 8_192, slots: 1, gpu_layers: Some(0), cpu_moe: 0, threads: models::cores() };
     b.engine.load(&spec, args[1].as_ref(), None).expect("the model loads");
     println!("loaded in {:.1} s", began.elapsed().as_secs_f32());
-    let settings = Settings::on_a_box();
+    // a fourth word, whatever it is: as a device's small model is asked
+    let settings = if args.len() > 4 { Settings::on_a_device() } else { Settings::on_a_box() };
     let state = AppState { app: "files".into(), place: "files.home".into(), title: "files".into(), ..Default::default() };
     let ask = |b: &Box_, message: &str| {
         let i = Input { registry: &reg, state: &state, shortlist: &[], memory: &[], history: &[], routine: None, message, allowed_tools: &[], seed: 7, today: 1, roll: 1 };
@@ -106,6 +205,22 @@ fn main() {
         println!("{first:.2} s, {:.1} words a second: {m}\n    {said}", said.split_whitespace().count() as f32 / (whole - first));
         words.push(first);
     }
+    for (name, all) in [("plain", FACTS), ("fresh", FRESH)] {
+        let mut wrong = 0;
+        for (m, right) in all {
+            let (o, first, _) = ask(&b, m);
+            let said = what(&o);
+            if !right.iter().any(|r| said.contains(r)) {
+                wrong += 1;
+                println!("    {m}: {said:.200}");
+            }
+            words.push(first);
+        }
+        println!("{} {name} questions: {wrong} without the right answer (above)", all.len());
+    }
+    for m in HOW {
+        println!("    how: {m}: {:.200}", what(&ask(&b, m).0));
+    }
     // the cases about places and tours this app has, with nothing else to know
     let mut cases = vec![];
     let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../eval");
@@ -116,14 +231,14 @@ fn main() {
             let c: serde_json::Value = serde_json::from_str(l).unwrap();
             let (e, bare) = (&c["expect"], ["history", "memory", "routine"].iter().all(|k| c[*k].is_null()));
             let id = e["p"].as_str().or(e["r"].as_str());
-            let known = commonty_monty::short::EXAMPLES.iter().any(|x| x.0 == c["message"]);
+            let known = commonty_monty::short::EXAMPLES.iter().chain(commonty_monty::short::MORE).any(|x| x.0 == c["message"]);
             if let Some(id) = id.filter(|id| bare && !known && e["i"].is_null() && e["alt"].is_null() && (reg.place(id).is_some() || reg.routine(id).is_some())) {
                 let also: Vec<String> = c["accept"].as_array().into_iter().flatten().filter_map(|a| a["p"].as_str().or(a["r"].as_str())).map(String::from).collect();
                 cases.push((c["message"].as_str().unwrap().to_string(), id.to_string(), also));
             }
         }
     }
-    let cases: Vec<_> = cases.into_iter().step_by(every).collect();
+    let cases: Vec<_> = cases.into_iter().skip(from).step_by(every).collect();
     let (mut right, mut offered, mut times) = (0, 0, vec![]);
     for (m, id, also) in &cases {
         let (o, _, whole) = ask(&b, m);

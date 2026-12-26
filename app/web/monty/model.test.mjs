@@ -58,3 +58,11 @@ test("words come as they are written, and what was written stays when it ends ea
   assert.equal(s.saying, "");
   assert.deepEqual(member(empty(), "x").lines.length, 1);
 });
+
+test("words that ended in a page make way for it", () => {
+  const s = words(member(empty(), "how?"), "Open the");
+  for (const e of [{ t: "go", place: "photos.import" }, { t: "buttons", buttons: [{ id: 1, label: "Import" }] }]) {
+    const after = applyAll(s, [{ t: "working" }, e, { t: "done" }]);
+    assert.deepEqual([after.lines.length, after.saying], [1, ""]);
+  }
+});

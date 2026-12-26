@@ -1,7 +1,8 @@
 // The walk's Monty: the app's own command and session, with a made-up box
-// that writes word by word. It answers while AI is on and the made-up box
-// (walk_ai.rs) has its model, and nothing leaves the machine
-use crate::monty::{command, Monty, Talk};
+// that writes word by word, and a made-up small model of this device. They
+// answer while AI is on and the made-up box or device (walk_ai.rs) has its
+// model, and nothing leaves the machine
+use crate::monty::{command, Answers, Monty, Talk};
 use crate::walk::APP;
 use commonty_monty::backend::{choice, Generate, GenerateError, GenerateRequest, Generation};
 use commonty_monty::persist::MemStore;
@@ -12,9 +13,15 @@ use tauri::Manager;
 
 struct Made;
 
+impl Answers for Made {
+    fn small(&self) -> bool {
+        !crate::walk_ai::box_answers() && crate::walk_ai::device_answers()
+    }
+}
+
 impl Generate for Made {
     fn generate(&self, r: &GenerateRequest, said: &mut dyn FnMut(&str) -> bool) -> Result<Generation, GenerateError> {
-        if !crate::walk_ai::box_answers() {
+        if !crate::walk_ai::box_answers() && !self.small() {
             return Err(GenerateError::Unavailable);
         }
         let asked = r.prompt.lines().last().unwrap_or_default();
@@ -27,9 +34,11 @@ impl Generate for Made {
         let words: Vec<String> = match asked {
             "what did I send?" => vec![format!("[{}]", code("Sent"))],
             "my shows" => {
-                choices.push(choice([(code("Shows")[1..].into(), 0.6), (code("Movies &amp; TV")[1..].into(), 0.35)]));
+                choices.push(choice(r.open, [(code("Shows")[1..].into(), 0.6), (code("Movies &amp; TV")[1..].into(), 0.35)]));
                 vec![format!("[{}]", code("Shows"))]
             }
+            // a small one names places as they are called, here in steps it makes up
+            "how do I see what I sent?" if self.small() && r.prompt.contains("\nmail.sent Sent: ") => ["Open the ", "**mail.sent** ", "page ", "and look."].map(String::from).to_vec(),
             "tell me a long story" => (1..500).map(|i| format!("word{i} ")).collect(),
             _ => "Six minutes for a soft yolk, ten for a firm one. Start when the water boils.".split_inclusive(' ').map(String::from).collect(),
         };
