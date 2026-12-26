@@ -30,6 +30,7 @@ function question(v) {
 
 port.onMessage.addListener((v) => {
   if (v.done) at.replaceChildren(note("Saved in Commonty"));
+  else if (v.ok?.state === "same") at.replaceChildren(note("Already saved in Commonty"));
   else if (v.ok) at.replaceChildren(...question(v));
   else {
     const [words, button, m] = STATES[v.why] ?? [v.error ?? "Something went wrong"];

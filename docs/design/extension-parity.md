@@ -19,7 +19,7 @@ tried in it. How ours works: [extension.md](extension.md).
 | Offers matching logins under the field; arrows, Enter, typing narrows the list | **Built**, but for typing to narrow | Narrowing | L | 1 |
 | Always needs a press; nothing is filled as a page loads | **Built** | – | S | 1 |
 | Two-step logins, shadow roots, pages that change | The finder (its form set passes); filling tried on a form put in later | Filling tried on the rest | M | 1 |
-| Fill from the popup, a shortcut and the right-click menu | **Built** from the popup and its shortcut | Right-click | S | 1 |
+| Fill from the popup, a shortcut and the right-click menu | **Built** | – | S | 1 |
 | One-time codes with the login, also in split boxes | **Built**, all kinds | – | M | 1 |
 | Cards and addresses, with lists for dates, states and countries; cards ask first | Items yes | The finder, a confirm window | M | 1 |
 | Not on foreign frames for logins; cards allowed there | – | The same, and a question first | M | 1 |
@@ -42,7 +42,7 @@ tried in it. How ours works: [extension.md](extension.md).
 | Title and place changed before saving; no doubles | **Built** for the title and user name | The folder | S | 1 |
 | Suggests a strong password in a new-password field | **Built** | – | S | 1 |
 | Generator in the popup: length, digits, symbols | **Built** | – | S | 1 |
-| Saves by hand from a form it missed | – | Right-click, popup | S | 1 |
+| Saves by hand from a form it missed | **Built** with a right-click | – | S | 1 |
 | Saves cards and addresses typed in a form | Items yes | The same question | M | 2 |
 | Easy-to-say passwords from words, in several languages; PINs | No | Word lists we may use, in the shared part | M | 2 |
 | History of made passwords | **Built**, in the app's generator; one filled by the extension is in it | – | S | 2 |
