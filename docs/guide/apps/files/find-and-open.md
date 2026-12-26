@@ -11,6 +11,8 @@ description: Browse folders, search by name, read a file and see its details.
 
 Click **Name**, **Changed** or **Size** over the list to sort by it, and again to turn the order round. The first two buttons at the top right show the files as a **List** or a **Grid**.
 
+To keep a file or folder at hand, right-click it and pick **Star**. It is then under **Starred** at the side, on every device.
+
 ## Search
 
 Type part of a name in **Search files**, at the top. Files and folders with it in their name, and the files in such a folder, show as you type, from every folder. Press Enter to open the first. Only names are searched, not what is inside a file.
