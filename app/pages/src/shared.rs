@@ -1,0 +1,425 @@
+//! Pages in a family's or organisation's space (docs/design/pages.md,
+//! Permissions and keys). A space's pages are documents like the person's own,
+//! in shared content instead of the account's storage: a space of its own under
+//! the space's access record, by its id. Who may read or write there is the
+//! access record's to say and shared content's to check, never this file's.
+//!
+//! An edit is on this device's disk before the window hears back, then an
+//! object of its own among those that wait (`out/`), then in shared content.
+//! No two devices write one name, so people who write at once keep every word
+use crate::pages::{parse_object, Chain, Objects, Pages, PRIVATE, ROOT};
+use crate::pages_boxes::{keep_file, restored_in, Disk};
+use crate::{close, now_ms, writes, Open};
+use commonty_accounts::users::hex32;
+use commonty_accounts_core::access::{allows, Rung, Service, Where};
+use commonty_accounts_worker::content::Namespace;
+use commonty_app_core::org::Org;
+use commonty_app_device::device::Device;
+use commonty_app_device::signin::Speak;
+use commonty_app_device::sitting::{OfSitting, Sitting};
+use commonty_app_org::org::OrgExt;
+use commonty_storage::keys::{DeviceKey, Key};
+use commonty_storage::kept;
+use serde_json::{json, Value};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+// what was typed goes out together, this long after the first of it
+const TOGETHER: Duration = Duration::from_secs(10);
+// without a signal a space is looked at again after this long
+const LOOK_AGAIN: Duration = Duration::from_secs(300);
+const TRIES: usize = 4;
+
+type Read = BTreeMap<String, Result<Vec<u8>, String>>;
+
+// one shared content of pages, open while unlocked
+struct Place {
+    ns: Namespace,
+    open: Open,
+    // whether this person may write there
+    may: bool,
+    // the objects there when last looked, once it was
+    names: Option<BTreeSet<String>>,
+    looked: Option<Instant>,
+    // a send is on its way
+    planned: bool,
+}
+
+#[derive(Default)]
+pub(crate) struct Places {
+    all: BTreeMap<String, Place>,
+    // shared contents of files that are no pages, never asked again
+    other: BTreeSet<String>,
+    loaded: bool,
+    searched: Option<Instant>,
+}
+impl OfSitting for Places {
+    const APP: &'static str = "pages";
+}
+impl Drop for Place {
+    // locked: kept whole on this device, as the person's own are
+    fn drop(&mut self) {
+        let empty = Open { pages: Pages::new(self.open.device), dir: PathBuf::new(), seal: self.open.seal, device: self.open.device };
+        close(std::mem::replace(&mut self.open, empty));
+    }
+}
+
+impl Places {
+    // where a new page of a space goes: two people may each have made the space's first
+    fn of_record(&self, record: &str) -> Option<&String> {
+        self.all.iter().find(|(_, p)| p.ns.record == record).map(|(t, _)| t)
+    }
+    fn holding(&self, page: &str) -> Option<&String> {
+        self.all.iter().find(|(_, p)| p.open.pages.holds(page)).map(|(t, _)| t)
+    }
+}
+
+// shared content as Pages asks for storage: what was read of it, and what waits here to be written
+struct Space<'a> {
+    dir: &'a Path,
+    key: &'a dyn DeviceKey,
+    names: &'a BTreeSet<String>,
+    got: Option<Read>,
+}
+
+fn out_dir(dir: &Path) -> PathBuf { dir.join("out") }
+fn out_name(path: &str) -> String { path.replace('/', "_") }
+
+// what waits to be written: the objects' names
+fn waiting(dir: &Path) -> BTreeSet<String> {
+    let Ok(list) = std::fs::read_dir(out_dir(dir)) else { return BTreeSet::new() };
+    list.flatten().map(|f| f.file_name().to_string_lossy().replace('_', "/")).filter(|p| parse_object(p).is_some()).collect()
+}
+
+fn read_out(dir: &Path, key: &dyn DeviceKey, path: &str) -> Result<Vec<u8>, String> {
+    let sealed = kept::read(&out_dir(dir).join(out_name(path))).map_err(|e| e.to_string())?.ok_or("not here")?;
+    key.unseal(&sealed).map_err(|e| e.to_string())
+}
+
+impl Objects for Space<'_> {
+    fn list(&self, prefix: &str) -> Vec<String> {
+        match &self.got {
+            Some(got) => got.keys().filter(|p| p.starts_with(prefix)).cloned().collect(),
+            None => self.names.iter().cloned().chain(waiting(self.dir)).filter(|p| p.starts_with(prefix)).collect::<BTreeSet<_>>().into_iter().collect(),
+        }
+    }
+    fn get(&self, path: &str) -> Result<Vec<u8>, String> {
+        match self.got.as_ref().and_then(|g| g.get(path)) {
+            Some(r) => r.clone(),
+            None => read_out(self.dir, self.key, path),
+        }
+    }
+    fn put(&mut self, path: &str, bytes: &[u8]) -> Result<(), String> {
+        keep_file(&out_dir(self.dir), &self.key.seal_public(), &out_name(path), bytes, None)
+    }
+    fn sign(&self, message: &[u8]) -> [u8; 64] { self.key.sign(message) }
+    fn device(&self) -> [u8; 32] { self.key.public() }
+    // the devices of what was read: each object's author was checked against the
+    // access record by shared content before it was handed over (`fetch`)
+    fn chain(&self) -> Chain {
+        let mut devices: BTreeSet<[u8; 32]> = self.got.iter().flat_map(|g| g.keys()).filter_map(|p| parse_object(p)).collect();
+        devices.insert(self.key.public());
+        Chain { start: 0, links: vec![devices.into_iter().collect()] }
+    }
+    fn keep(&mut self, name: &str, bytes: &[u8]) -> Result<(), String> { keep_file(self.dir, &self.key.seal_public(), name, bytes, None) }
+    fn kept(&self, name: &str) -> Result<Option<Vec<u8>>, String> {
+        let sealed = kept::read(&self.dir.join(name)).map_err(|e| e.to_string())?;
+        sealed.map(|s| self.key.unseal(&s)).transpose().map_err(|e| e.to_string())
+    }
+}
+
+fn root(d: &Device) -> PathBuf { d.dir.join("pages").join("shared") }
+fn key_of(d: &Device) -> Result<Arc<dyn DeviceKey>, String> { d.with_client(|c| Ok(c.device_key())) }
+
+const PLACE: &str = "place";
+const OTHER: &str = "other";
+
+fn read_sealed(path: &Path, key: &dyn DeviceKey) -> Option<Value> {
+    let sealed = kept::read(path).ok()??;
+    serde_json::from_slice(&key.unseal(&sealed).ok()?).ok()
+}
+
+fn open_place(d: &Device, ns: Namespace, may: bool, key: &dyn DeviceKey) -> Result<Place, String> {
+    let dir = root(d).join(&ns.thing);
+    let (device, seal): ([u8; 32], Key) = (key.public(), key.seal_public());
+    let new = !dir.exists();
+    let pages = if new { Pages::new(device) } else { restored_in(&dir, device, &|s| key.unseal(s).map_err(|e| e.to_string()))? };
+    keep_place(&dir, &seal, &ns, may)?;
+    Ok(Place { ns, open: Open { pages, dir, seal, device }, may, names: None, looked: None, planned: false })
+}
+
+fn keep_place(dir: &Path, seal: &Key, ns: &Namespace, may: bool) -> Result<(), String> {
+    let v = json!({ "record": ns.record, "thing": ns.thing, "may": may });
+    keep_file(dir, seal, PLACE, v.to_string().as_bytes(), None)
+}
+
+// what this device kept of the spaces' pages, once a sitting
+fn load(d: &Device, s: &Sitting) -> Result<(), String> {
+    if s.memory(|p: &mut Places| p.loaded).ok_or("locked")? { return Ok(()); }
+    let mut found = Vec::new();
+    let mut other = BTreeSet::new();
+    if let Ok(list) = std::fs::read_dir(root(d)) {
+        let key = key_of(d)?;
+        if let Some(v) = read_sealed(&root(d).join(OTHER), key.as_ref()) { other = serde_json::from_value(v).unwrap_or_default(); }
+        for f in list.flatten().filter(|f| f.path().is_dir()) {
+            let Some(v) = read_sealed(&f.path().join(PLACE), key.as_ref()) else { continue };
+            let (Some(record), Some(thing)) = (v["record"].as_str(), v["thing"].as_str()) else { continue };
+            let ns = Namespace { record: record.into(), service: "files".into(), thing: thing.into() };
+            match open_place(d, ns, v["may"] == true, key.as_ref()) {
+                Ok(p) => found.push(p),
+                Err(e) => eprintln!("pages: a space's pages kept here do not open: {e}"),
+            }
+        }
+    }
+    s.memory(|p: &mut Places| {
+        if p.loaded { return; }
+        p.loaded = true;
+        p.other = other;
+        for x in found { p.all.insert(x.ns.thing.clone(), x); }
+    }).ok_or_else(|| "locked".into())
+}
+
+// whether this person may write there now, as the access record says
+fn may_write(d: &Device, ns: &Namespace, key: &dyn DeviceKey) -> Result<bool, String> {
+    let account = d.account_key()?;
+    let chain = d.users()?.access_read(&hex32(&ns.record)?, &account, &Speak(key))?;
+    Ok(allows(&chain.access, &account, &Where::Thing(Service::Files, hex32(&ns.thing)?), Rung::Write))
+}
+
+/// An action on a page of a space, or one that makes a page there; None: the person's own
+pub(crate) fn action(d: &Device, s: &Sitting, a: &Value) -> Option<Result<Value, String>> {
+    if let Err(e) = load(d, s) { return Some(Err(e)); }
+    let section = a["section"].as_str().filter(|x| *x != PRIVATE);
+    let page = a["page"].as_str().or(a["parent"].as_str());
+    let at = s.memory(|p: &mut Places| page.and_then(|x| p.holding(x)).or(section.and_then(|r| p.of_record(r))).cloned())?;
+    let at = match (at, section) {
+        (Some(t), _) => t,
+        // the first page of a space
+        (None, Some(record)) if page.is_none() && writes(a) && hex32(record).is_ok() => match begin(d, s, record) {
+            Ok(t) => t,
+            Err(e) => return Some(Err(e)),
+        },
+        (None, Some(_)) if a["do"] == "deleted" => return Some(Ok(json!({ "pages": [] }))),
+        _ => return None,
+    };
+    Some(run(d, s, &at, a))
+}
+
+fn begin(d: &Device, s: &Sitting, record: &str) -> Result<String, String> {
+    let key = key_of(d)?;
+    // the thing is not there yet: whoever may write in the space's files may make it
+    let account = d.account_key()?;
+    let chain = d.users()?.access_read(&hex32(record)?, &account, &Speak(key.as_ref()))?;
+    if !allows(&chain.access, &account, &Where::Service(Service::Files), Rung::Write) { return Err("You can read in this space, not write".into()); }
+    let ns = d.create_shared_namespace(record, "files")?;
+    let mut place = open_place(d, ns, true, key.as_ref())?;
+    place.names = Some(BTreeSet::new()); // new: nothing is there
+    s.memory(|p: &mut Places| { let t = place.ns.thing.clone(); p.all.insert(t.clone(), place); t }).ok_or_else(|| "locked".into())
+}
+
+fn run(d: &Device, s: &Sitting, at: &str, a: &Value) -> Result<Value, String> {
+    if matches!(a["do"].as_str(), Some("file_put" | "file_add" | "file_dropped" | "emoji_use" | "web_preview")) {
+        return Err("Pictures and files cannot be put into a shared page yet".into());
+    }
+    let mut a = a.clone();
+    if a["section"].is_string() { a["section"] = json!(PRIVATE); }
+    let changes = writes(&a);
+    let (out, plan) = s.memory(|p: &mut Places| {
+        let place = p.all.get_mut(at).ok_or("no such page")?;
+        if changes && !place.may { return Err("You can read this page, not change it".to_string()); }
+        let o = &mut place.open;
+        let each = a["each"] == true;
+        if changes && o.pages.behind() {
+            let why = o.pages.why_behind();
+            return if each { Ok((json!({ "wait": why }), false)) } else { Err(why) };
+        }
+        let mut out = o.pages.handle(&a)?;
+        if changes {
+            let mut disk = Disk { dir: &o.dir, seal: o.seal, device: o.device };
+            match o.pages.after_edit(&mut disk, now_ms()) {
+                Err(e) if each => out["unwritten"] = json!(e),
+                kept => kept.map_err(|e| format!("could not keep the change on this device: {e}"))?,
+            }
+        }
+        if out["section"] == PRIVATE { out["section"] = json!(place.ns.record); }
+        let plan = changes && !place.planned;
+        place.planned |= changes;
+        Ok((out, plan))
+    }).ok_or("locked")??;
+    if plan {
+        let at = at.to_string();
+        d.behind("pages", move |s| {
+            std::thread::sleep(TOGETHER);
+            if s.memory(|p: &mut Places| p.all.get_mut(&at).map(|x| x.planned = false)).is_none() { return; }
+            if let Err(e) = sync_one(s.device(), s, &at) { eprintln!("pages: kept here, sent with the next sync: {e}"); }
+        });
+    }
+    Ok(out)
+}
+
+/// The spaces' pages among the person's own, in what the window is told of all of them
+pub(crate) fn add(s: &Sitting, a: &Value, out: &mut Value) {
+    let what = a["do"].as_str().unwrap_or_default();
+    if !matches!(what, "open" | "search") { return; }
+    s.memory(|p: &mut Places| for place in p.all.values_mut() {
+        let Ok(mut r) = place.open.pages.handle(a) else { continue };
+        let list = if what == "open" { "tree" } else { "hits" };
+        let mut more = r[list].take();
+        for n in more.as_array_mut().into_iter().flatten() {
+            n["section"] = json!(place.ns.record);
+            if !place.may { n["reads"] = json!(true); }
+        }
+        if let (Some(to), Value::Array(more)) = (out[list].as_array_mut(), more) { to.extend(more); }
+        if what == "open" {
+            if let (Some(to), Some(more)) = (out["problems"].as_array_mut(), r["problems"].as_array()) { to.extend(more.iter().cloned()); }
+            let had = out["deleted"][&place.ns.record].as_u64().unwrap_or(0);
+            out["deleted"][&place.ns.record] = json!(had + r["deleted"][PRIVATE].as_u64().unwrap_or(0));
+        }
+    });
+}
+
+// One space's pages: what waits here goes out, and what others wrote comes in.
+// Whether anything came in. Shared content takes all of a turn or none of it;
+// somebody else's turn in between: read again and once more
+fn sync_one(d: &Device, s: &Sitting, at: &str) -> Result<bool, String> {
+    let key = key_of(d)?;
+    let (ns, dir, was) = s.memory(|p: &mut Places| p.all.get(at).map(|x| (x.ns.clone(), x.open.dir.clone(), x.may))).flatten().ok_or("locked")?;
+    let may = may_write(d, &ns, key.as_ref())?;
+    if may != was {
+        keep_place(&dir, &key.seal_public(), &ns, may)?;
+        s.memory(|p: &mut Places| if let Some(x) = p.all.get_mut(at) { x.may = may; });
+    }
+    let (mut came, mut tries) = (false, 0);
+    loop {
+        // what was read before says which numbers are taken: nothing goes out until then
+        let unsent = s.memory(|p: &mut Places| {
+            let Some(x) = p.all.get_mut(at) else { return Ok(()) };
+            let (Some(names), true) = (&x.names, may && !x.open.pages.behind()) else { return Ok(()) };
+            x.open.pages.push(&mut Space { dir: &dir, key: key.as_ref(), names, got: None }).map(|_| ())
+        }).ok_or("locked")?;
+        unsent?;
+        let out = if may { waiting(&dir) } else { BTreeSet::new() };
+        let done = d.with_shared(ns.clone(), !out.is_empty(), |c| {
+            let there: BTreeSet<String> = c.entries().into_iter().map(|e| e.name).collect();
+            let mut any = false;
+            for path in out.iter().filter(|p| !there.contains(*p)) {
+                c.put(path, &read_out(&dir, key.as_ref(), path)?, now_ms() / 1000)?;
+                any = true;
+            }
+            if any { c.commit()?; }
+            let names: BTreeSet<String> = c.entries().into_iter().map(|e| e.name).filter(|n| n.starts_with(ROOT)).collect();
+            let want = s.memory(|p: &mut Places| p.all.get(at).map(|x| x.open.pages.unread(&Space { dir: &dir, key: key.as_ref(), names: &names, got: None }))).flatten().ok_or("locked")?;
+            let mut got = Read::new();
+            for path in want.into_iter().filter(|p| names.contains(p)) {
+                // written by somebody who might not: as if it were not there
+                if !matches!(c.author(&path), Ok(Some(_))) { continue; }
+                let read = c.get(&path);
+                got.insert(path, read);
+            }
+            Ok((names, got))
+        });
+        let (names, got) = match done {
+            Ok(x) => x,
+            Err(e) => {
+                tries += 1;
+                if out.is_empty() || tries >= TRIES { return Err(e); }
+                std::thread::sleep(Duration::from_millis(200 * tries as u64));
+                continue;
+            }
+        };
+        for path in &out { let _ = std::fs::remove_file(out_dir(&dir).join(out_name(path))); }
+        let more = s.memory(|p: &mut Places| {
+            let Some(x) = p.all.get_mut(at) else { return Ok(false) };
+            let first = x.names.is_none();
+            let taken = x.open.pages.pull(&Space { dir: &dir, key: key.as_ref(), names: &names, got: Some(got) })?;
+            came |= taken > 0;
+            x.open.pages.caught_up(&Space { dir: &dir, key: key.as_ref(), names: &names, got: None });
+            if taken > 0 { x.open.pages.save(&mut Disk { dir: &dir, seal: x.open.seal, device: x.open.device }, true)?; }
+            x.names = Some(names);
+            x.looked = Some(Instant::now());
+            Ok::<_, String>(first && may && x.open.pages.unsent())
+        }).ok_or("locked")??;
+        if !more { return Ok(came); }
+    }
+}
+
+// The spaces' pages somebody else began: each shared content of files this person reaches is
+// opened once, to see whether it is one of pages
+fn discover(d: &Device, s: &Sitting) -> Result<bool, String> {
+    let orgs = d.org(&Org::List)?;
+    let mut new = false;
+    for record in orgs.as_array().into_iter().flatten().filter_map(|o| o["id"].as_str()) {
+        let found = match d.shared_namespaces(record, Service::Files) {
+            Ok(f) => f,
+            Err(e) => { eprintln!("pages: a space's list did not read: {e}"); continue }
+        };
+        for ns in found { new |= look_at(d, s, &ns)?; }
+    }
+    s.memory(|p: &mut Places| p.searched = Some(Instant::now()));
+    Ok(new)
+}
+
+fn look_at(d: &Device, s: &Sitting, ns: &Namespace) -> Result<bool, String> {
+    if s.memory(|p: &mut Places| p.all.contains_key(&ns.thing) || p.other.contains(&ns.thing)).ok_or("locked")? { return Ok(false); }
+    let (empty, pages) = match d.with_shared(ns.clone(), false, |c| { let e = c.entries(); Ok((e.is_empty(), e.iter().any(|e| e.name.starts_with(ROOT)))) }) {
+        Ok(x) => x,
+        Err(e) => { eprintln!("pages: a shared space did not open: {e}"); return Ok(false) }
+    };
+    let key = key_of(d)?;
+    if pages {
+        let place = open_place(d, ns.clone(), may_write(d, ns, key.as_ref())?, key.as_ref())?;
+        s.memory(|p: &mut Places| { p.all.entry(ns.thing.clone()).or_insert(place); }).ok_or("locked")?;
+        return sync_one(d, s, &ns.thing);
+    }
+    if !empty {
+        let all = s.memory(|p: &mut Places| { p.other.insert(ns.thing.clone()); p.other.clone() }).ok_or("locked")?;
+        keep_file(&root(d), &key.seal_public(), OTHER, json!(all).to_string().as_bytes(), None)?;
+    }
+    Ok(false)
+}
+
+/// After a sync: what waits goes out; what others wrote, where nothing told of it for a while
+pub(crate) fn sync(s: &Sitting) {
+    let d = s.device();
+    if let Err(e) = load(d, s) { eprintln!("pages: {e}"); return; }
+    let old = |t: Option<Instant>| t.is_none_or(|t| t.elapsed() > LOOK_AGAIN);
+    let Some((due, search)) = s.memory(|p: &mut Places| {
+        let due: Vec<String> = p.all.iter().filter(|(_, x)| old(x.looked) || !x.planned && (x.open.pages.unsent() || !waiting(&x.open.dir).is_empty())).map(|(t, _)| t.clone()).collect();
+        (due, old(p.searched))
+    }) else { return };
+    let mut came = false;
+    for at in due {
+        match sync_one(d, s, &at) { Ok(c) => came |= c, Err(e) => eprintln!("pages: a space's pages, left for the next sync: {e}") }
+    }
+    if search {
+        match discover(d, s) { Ok(c) => came |= c, Err(e) => eprintln!("pages: the spaces were not looked through: {e}") }
+    }
+    if came { tell(d); }
+}
+
+fn tell(d: &Device) { d.changed.lock().unwrap_or_else(|e| e.into_inner()).insert("pages"); }
+
+/// Somebody wrote in a shared content of files (a feed signal); None: not one of pages
+pub(crate) fn changed(d: &Device, ns: &Namespace) -> Option<Result<(), String>> {
+    if ns.service != "files" { return None; }
+    let s = d.this_sitting()?;
+    if let Err(e) = load(d, &s) { return Some(Err(e)); }
+    let known = s.memory(|p: &mut Places| p.all.contains_key(&ns.thing))?;
+    let came = if known { sync_one(d, &s, &ns.thing) } else { look_at(d, &s, ns) };
+    match came {
+        Ok(true) => { tell(d); Some(Ok(())) }
+        Ok(false) => known.then_some(Ok(())),
+        Err(e) => Some(Err(e)),
+    }
+}
+
+/// Every space's pages, now, and those not known yet
+#[cfg(test)]
+pub(crate) fn all(d: &Device) -> Result<(), String> {
+    let s = d.this_sitting().ok_or("locked")?;
+    load(d, &s)?;
+    for at in s.memory(|p: &mut Places| p.all.keys().cloned().collect::<Vec<_>>()).ok_or("locked")? { sync_one(d, &s, &at)?; }
+    discover(d, &s).map(|_| ())
+}

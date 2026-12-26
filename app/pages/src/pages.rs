@@ -179,6 +179,11 @@ impl Pages {
         self.all_nodes().into_iter().find(|(_, n, _)| n.page == page).map(|(s, n, _)| (s, n))
     }
 
+    /// Whether a page is one of these, deleted ones too
+    pub fn holds(&self, page: &str) -> bool {
+        unhex(page).is_some_and(|id| self.pages.contains_key(&id)) || self.find(page).is_some()
+    }
+
     fn page_doc(&mut self, page: &str) -> Result<&mut Doc, String> {
         let id = unhex(page).ok_or("not a page")?;
         if self.find(page).is_none() {
@@ -1250,7 +1255,7 @@ mod table;
 pub use files::{file_name, file_parts, file_path};
 #[path = "pages_sync.rs"]
 mod sync_;
-pub use sync_::{Chain, Objects};
+pub use sync_::{parse_object, Chain, Objects};
 pub(crate) use sync_::{JOURNAL, STATE};
 use sync_::Syncing;
 

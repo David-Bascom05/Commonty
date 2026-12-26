@@ -1893,8 +1893,13 @@ name = "commonty-app-pages"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "commonty-accounts",
+ "commonty-accounts-core",
+ "commonty-accounts-worker",
  "commonty-app-core",
  "commonty-app-device",
+ "commonty-app-keystore",
+ "commonty-app-org",
  "commonty-pages-core",
  "commonty-pages-engine",
  "commonty-storage",

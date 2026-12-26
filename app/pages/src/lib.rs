@@ -20,6 +20,7 @@ pub mod pages_md;
 pub mod pages_pdf;
 mod pages_pictures;
 pub mod preview;
+mod shared;
 
 pub use crate::pages::{exported, web_address};
 use crate::pages::{Objects, Pages};
@@ -103,6 +104,9 @@ fn open_with(dir: PathBuf, client: &mut Client) -> Result<Open, String> {
 
 impl PagesExt for Device {
     fn pages(&self, action: &Value) -> Result<Value, String> {
+        if let Some(s) = self.this_sitting() {
+            if let Some(done) = shared::action(self, &s, action) { return done; }
+        }
         if let Some(done) = attach::action(self, action) { return done; }
         let begun = std::time::Instant::now();
         // the first call after an unlock can land while the unlock's sync has the
@@ -121,7 +125,7 @@ impl PagesExt for Device {
                 None => std::thread::sleep(std::time::Duration::from_millis(150)),
             }
         }
-        let (out, prefs) = s.memory(|d: &mut Docs| {
+        let (mut out, prefs) = s.memory(|d: &mut Docs| {
             let Some(o) = d.0.as_mut() else { return Err("locked".to_string()) };
             // `each`: the window keeps what is not taken now and sends it again (edits.js)
             let each = action["each"] == true;
@@ -157,6 +161,7 @@ impl PagesExt for Device {
                 Some(Ok(())) => {}
             }
         }
+        shared::add(&s, action, &mut out);
         Ok(out)
     }
 }
@@ -245,6 +250,11 @@ impl commonty_app_device::hooks::Service for PagesService {
         if device.with_client_away(|c| sync_pages(&sitting, c)).is_none() {
             eprintln!("pages: left for the next sync: the client is out");
         }
+        device.behind("pages", shared::sync);
+    }
+    // somebody wrote in a space's pages (a feed signal)
+    fn shared_changed(&self, device: &Device, ns: &commonty_accounts_worker::content::Namespace) -> Option<Result<(), String>> {
+        shared::changed(device, ns)
     }
     // the member's own space changed (a feed signal): read at once when it was
     // a page of the open documents
@@ -272,6 +282,8 @@ pub mod prelude {
 mod e2e_hold;
 #[cfg(all(test, unix))]
 mod e2e_files;
+#[cfg(all(test, unix))]
+mod e2e_shared;
 #[cfg(test)]
 mod e2e_open_page;
 

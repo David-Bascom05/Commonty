@@ -165,6 +165,11 @@ const LAST: u64 = 9_999_999_999_999_999;
 // how far past the number before it a name that cannot be read counts
 const NEAR: u64 = 1_000;
 
+/// The device whose object a path is; None: not one of Pages
+pub fn parse_object(path: &str) -> Option<DeviceKey> {
+    parse_path(path).map(|f| f.2)
+}
+
 // not an object that `dev` signed for this document under this number
 fn not_signed(bytes: &[u8], id: &DocId, dev: &DeviceKey, seq: u64) -> bool {
     update::unpack(bytes).map_or(true, |(s, _)| s.header.device != *dev || s.header.seq != seq || update::signed_by_its_device(&s, id).is_err())
@@ -384,12 +389,16 @@ impl Pages {
         self.sync.journal.iter().map(|(_, b)| b.len()).sum::<usize>().saturating_sub(self.sync.waiting)
     }
 
+    /// Whether anything of this device's has not gone to storage
+    pub fn unsent(&self) -> bool {
+        self.all_ids().iter().any(|id| self.doc_ref(id).is_some_and(|d| d.own_counter() > self.sync.pushed.get(id).copied().unwrap_or(0)))
+    }
+
     /// Writes to storage when a flush is due (two idle seconds, ten while
     /// typing) or `force`d (a sync, a lock, the page closing)
     pub fn flush_if_due(&mut self, o: &mut dyn Objects, now_ms: u64, force: bool) -> Result<usize, String> {
         self.journal_touched();
-        let behind = self.all_ids().iter().any(|id| self.doc_ref(id).is_some_and(|d| d.own_counter() > self.sync.pushed.get(id).copied().unwrap_or(0)));
-        if !behind { return Ok(0); }
+        if !self.unsent() { return Ok(0); }
         if force || self.sync.flusher.due(now_ms) { self.push(o) } else { Ok(0) }
     }
 
