@@ -671,6 +671,7 @@ crate::client: impl Client :: pub fn turn(&self) -> Turn
 crate::client: impl Client :: pub fn unpin(&mut self, ids: &[Hash])
 crate::client: impl Client :: pub fn unsent(&self) -> bool
 crate::client: impl Client :: pub fn upload_failed(&mut self, p: &upload::Prepared, why: &Error) -> Result<(), Error>
+crate::client: impl Client :: pub fn version_here(&self, v: &Version) -> bool
 crate::client: impl Client :: pub fn versions_of(&self, path: &str) -> Vec<Version>
 crate::client: impl Client :: pub fn wanted_ratios(&self) -> HashMap<Hash, (u64, u64)>
 crate::client: impl Client :: pub fn writes(&self) -> Arc<crate::writes::Writes>
@@ -797,6 +798,7 @@ crate::client::drive: impl Client :: pub fn rename_all(&mut self, moves: &[(Stri
 crate::client::drive: impl Client :: pub fn rename_folder(&mut self, from: &str, to: &str) -> Result<usize, Error>
 crate::client::drive: impl Client :: pub fn rename_on(&mut self, from: &str, to: &str, base: Option<VersionId>) -> Result<VersionId, Error>
 crate::client::drive: impl Client :: pub fn restore_all(&mut self, back: &[(String, VersionId)]) -> Result<usize, Error>
+crate::client::drive: impl Client :: pub fn restore_beside(&mut self, back: &[(String, VersionId)], beside: &[(String, VersionId)]) -> Result<usize, Error>
 crate::client::drive: impl Client :: pub fn version(&self, id: VersionId) -> Option<&Version>
 crate::client::last_word: impl Client
 crate::client::missing: #[derive(Clone, Debug, PartialEq, Eq)] pub struct ShortBundle
@@ -1161,12 +1163,23 @@ crate::locate: pub fn locate_with(seen: &[Seen], named: &[Named], worker: &Key, 
 crate::locate: pub fn where_message(box_key: &Key, region: &str, home: &str, at: u64) -> String
 crate::locate: pub type Key = [u8; 32]
 crate::merged: impl History
+crate::merged: impl Made
+crate::merged: impl Made :: pub fn write(&self, c: &mut Client, path: &str) -> Result<Option<VersionId>, String>
+crate::merged: impl Made :: pub fn writes(&self) -> bool
 crate::merged: impl<T> Merged<T>
 crate::merged: impl<T> Merged<T> :: pub fn conflicted(&self) -> bool
+crate::merged: pub fn change_on(c: &mut Client, path: &str, join: Join, seen: Option<VersionId>, before: &[u8], mine: &[u8]) -> Result<(VersionId, Vec<u8>), String>
+crate::merged: pub fn here(c: &Client, path: &str) -> bool
+crate::merged: pub fn of_stamp(stamp: &str) -> Option<VersionId>
+crate::merged: pub fn prepare(c: &Client, path: &str, join: Join, change: &mut Change) -> Result<Made, String>
 crate::merged: pub fn read<T: Mergeable>(c: &Client, path: &str) -> Result<Merged<T>, Error>
 crate::merged: pub fn settle<T: Mergeable>(c: &mut Client, path: &str) -> Result<bool, Error>
+crate::merged: pub fn stamp(id: VersionId) -> String
 crate::merged: pub fn update(c: &mut Client, path: &str, join: Join, change: &mut Change) -> Result<Option<Vec<u8>>, String>
+crate::merged: pub fn update_here(c: &mut Client, path: &str, join: Join, change: &mut Change) -> Result<Option<Vec<u8>>, String>
 crate::merged: pub fn write<T: Mergeable>(c: &mut Client, path: &str, read: &Merged<T>, value: &T) -> Result<VersionId, Error>
+crate::merged: pub struct Made
+crate::merged: pub struct Made :: pub now: Option<Vec<u8>>
 crate::merged: pub struct Merged<T>
 crate::merged: pub struct Merged<T> :: pub unread: usize
 crate::merged: pub struct Merged<T> :: pub value: Option<T>
