@@ -13,6 +13,7 @@ crate: pub fn hex(b: &[u8]) -> String
 crate: pub mod bytes
 crate: pub mod check
 crate: pub mod chunker
+crate: pub mod computer
 crate: pub mod enc
 crate: pub mod estimate
 crate: pub mod files
@@ -70,6 +71,7 @@ crate::bytes: pub trait ReadAt :: fn read_at(&self, off: u64, buf: &mut[u8]) -> 
 crate::bytes: pub trait ReadAt :: fn read_vec(&self, off: u64, len: usize) -> io::Result<Vec<u8>>
 crate::bytes: pub trait ReadAt :: fn size(&self) -> u64
 crate::bytes: pub trait WriteAt
+crate::bytes: pub trait WriteAt :: fn settle(&mut self) -> io::Result<()>
 crate::bytes: pub trait WriteAt :: fn size(&self) -> u64
 crate::bytes: pub trait WriteAt :: fn write_at(&mut self, off: u64, data: &[u8]) -> io::Result<()>
 crate::check: #[cfg(target_os = "linux")] pub mod direct
@@ -113,6 +115,29 @@ crate::check::direct: impl super::LocalDisk for DirectFile
 crate::check::direct: pub struct DirectFile
 crate::chunker: pub fn chunk_stream(r: &mut dyn Read, mut f: impl FnMut(&[u8]) -> crate::Result<()>) -> crate::Result<u64>
 crate::chunker: pub use commonty_storage::pipeline::
+crate::computer: #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub struct Region
+crate::computer: #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub struct Region :: pub len: u64
+crate::computer: #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub struct Region :: pub partition: Option<u32>
+crate::computer: #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub struct Region :: pub start: u64
+crate::computer: #[derive(Debug)] pub struct PutBack
+crate::computer: #[derive(Debug)] pub struct PutBack :: pub boot: BootAction
+crate::computer: #[derive(Debug)] pub struct PutBack :: pub written: RangeSet
+crate::computer: pub fn map_region(r: &Region, table: &PartitionTable, dev: &dyn ReadAt, opener: &mut dyn Opener) -> Result<VolumeMap>
+crate::computer: pub fn put_back(store: &dyn BackupStore, snap: &Snapshot, disk: usize, target: &mut Target, attached: &[AttachedDisk], esp_has_fallback: bool, open: OpenTarget) -> Result<PutBack>
+crate::computer: pub fn regions(t: &PartitionTable, size: u64) -> Vec<Region>
+crate::computer: pub fn save(store: &mut dyn BackupStore, session: &str, what: Computer, opener: &mut dyn Opener, now: &dyn Fn() -> u64) -> Result<Snapshot>
+crate::computer: pub fn table_of(dev: &dyn ReadAt, sector: u32) -> Result<(PartitionTable, String)>
+crate::computer: pub struct Computer<'a>
+crate::computer: pub struct Computer<'a> :: pub about: Source
+crate::computer: pub struct Computer<'a> :: pub device: String
+crate::computer: pub struct Computer<'a> :: pub disks: Vec<SourceDisk<'a>>
+crate::computer: pub struct Computer<'a> :: pub time: u64
+crate::computer: pub struct SourceDisk<'a>
+crate::computer: pub struct SourceDisk<'a> :: pub dev: &'a dyn ReadAt
+crate::computer: pub struct SourceDisk<'a> :: pub model: String
+crate::computer: pub struct SourceDisk<'a> :: pub sector: u32
+crate::computer: pub struct SourceDisk<'a> :: pub serial: String
+crate::computer: pub type OpenTarget<'a> = &'a mut dyn FnMut(&str) -> Result<Box<dyn Disk>>
 crate::enc: #[derive(Default)] pub struct Writer
 crate::enc: #[derive(Default)] pub struct Writer :: pub buf: Vec<u8>
 crate::enc: impl Writer
@@ -352,6 +377,7 @@ crate::permit: impl<'a> Target<'a>
 crate::permit: impl<'a> Target<'a> :: pub fn disk(&mut self) -> &mut dyn Disk
 crate::permit: impl<'a> Target<'a> :: pub fn id(&self) -> &DiskIdentity
 crate::permit: impl<'a> Target<'a> :: pub fn new(s: &BootSession, permit: ErasePermit, serial: &str, model: &str, sector: u32, disk: &'a mut dyn Disk, backup_targets: &[DiskIdentity]) -> Result<Target<'a>>
+crate::permit: impl<'a> Target<'a> :: pub fn sector(&self) -> u32
 crate::permit: impl<T: ReadAt + WriteAt> Disk for T
 crate::permit: pub fn check_backup_target(target: &DiskIdentity, to_erase: &[DiskIdentity]) -> Result<()>
 crate::permit: pub fn check_local(s: &BootSession, disk: &mut dyn LocalDisk, backup: &str, snapshot: &Snapshot, chunks: &[(ChunkRef, u64)], name: &dyn Fn(&[u8]) -> ChunkId, disks: &[Candidate], opener: &mut dyn Opener) -> Result<Vec<ErasePermit>>

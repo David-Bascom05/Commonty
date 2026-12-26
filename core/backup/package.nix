@@ -36,6 +36,7 @@ if runTests then
       xfsprogs
       btrfs-progs
       cryptsetup
+      util-linux
     ];
     testPreRun = "set -o pipefail; export COMMONTY_BACKUP_TOOLS=require";
   }).test

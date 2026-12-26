@@ -98,6 +98,7 @@ fn volume_name(v: &VolumeImage, t: &PartitionTable) -> String {
     match p {
         Some(p) if !p.name.is_empty() => format!("partition {} ({}, {})", p.index + 1, p.name, v.fs.name()),
         Some(p) => format!("partition {} ({})", p.index + 1, v.fs.name()),
+        None if t.kind != TableKind::None => "what lies outside every partition".into(),
         None => format!("the {} volume", v.fs.name()),
     }
 }
@@ -141,6 +142,9 @@ pub fn plan(snap: &Snapshot, disk: usize, target: &TargetDisk, attached: &[Attac
     let mut steps = Vec::new();
     let mut deferred = Vec::new();
     if shrinking {
+        // zeros outside every partition need no room
+        let outside = |v: &VolumeImage| v.partition.is_none() && t.kind != TableKind::None;
+        vols.retain(|(_, v)| !(outside(v) && v.extents.is_empty() && v.start + v.size > usable_end));
         for (_, v) in &vols {
             let end = v.start + v.size;
             if end <= target.size.saturating_sub(tail) {
@@ -214,10 +218,10 @@ pub fn plan(snap: &Snapshot, disk: usize, target: &TargetDisk, attached: &[Attac
     Ok(RestorePlan { target: target.clone(), steps, table, new_lens, free_after, overflow })
 }
 
-struct Window<'a> {
-    disk: &'a mut dyn Disk,
-    start: u64,
-    len: u64,
+pub(crate) struct Window<'a> {
+    pub disk: &'a mut dyn Disk,
+    pub start: u64,
+    pub len: u64,
 }
 
 impl WriteAt for Window<'_> {
@@ -286,15 +290,20 @@ pub fn run(store: &dyn BackupStore, snap: &Snapshot, plan: &RestorePlan, from: u
             }
             Step::ReadBack { volume } if !joined(*volume) => {
                 let v = &snap.volumes[*volume];
+                disk.settle()?;
                 let w = Window { disk: &mut *disk, start: v.start, len: v.size };
                 let bad = read_back(store, v, &w)?;
                 if !bad.is_empty() {
                     return Err(Error::Refused(format!("{} chunks read back different from the disk", bad.len())));
                 }
             }
-            _ => return Ok(Ran { waits: Some(at), written }),
+            _ => {
+                disk.settle()?;
+                return Ok(Ran { waits: Some(at), written });
+            }
         }
     }
+    disk.settle()?;
     Ok(Ran { waits: None, written })
 }
 
@@ -354,6 +363,21 @@ mod tests {
                 assert_eq!(p.free_after, 64 * MIB);
             }
         }
+    }
+
+    // zeros past the end of a smaller disk need no room; bytes there do, and
+    // are not dropped without a word
+    #[test]
+    fn what_lies_outside_partitions_stops_a_shrink_only_when_it_holds_something() {
+        let mut s = snap_with(FsKind::Ext(4), 4 * MIB);
+        let mut rest = VolumeImage::empty(FsKind::Unknown, 512);
+        rest.start = 63 * MIB;
+        s.volumes.push(rest);
+        let p = plan(&s, 0, &target(48 * MIB), &[], 8 * GIB, true).unwrap();
+        assert!(!p.steps.iter().any(|x| matches!(x, Step::WriteVolume { volume: 2, .. })));
+        s.volumes[2].extents.push(crate::image::Extent { stream: 0, stream_off: 0, vol_off: 0, len: 512 });
+        let err = plan(&s, 0, &target(48 * MIB), &[], 8 * GIB, true).unwrap_err().to_string();
+        assert!(err.contains("outside every partition"), "{err}");
     }
 
     #[test]

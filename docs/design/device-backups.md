@@ -1131,6 +1131,19 @@ through its `BackupStore` trait, with an in-memory store for tests):
   never two files to one name (on Windows `a.txt` beside `A.txt` comes back as
   `a (2).txt`), and changes a name the system cannot hold. Owners, extended
   attributes and ACLs are recorded and not put back yet.
+- A whole computer (`computer.rs`): `save` takes disks as something that can be
+  read, and commits one backup of all of them; `put_back` writes one disk of it
+  onto one of the same size or larger, and reads all of it back. The disk is
+  covered to the last byte but for free space: the partition table, each
+  partition, and what lies outside every partition, where boot loaders and other
+  tools leave things. A table that cannot be read, or that names what is not on
+  the disk, is kept with the disk as one piece. Nothing is written before every
+  chunk is known to be there, a disk with other sectors than the table counts in
+  is refused, and the read-back is from the disk itself: it is made to write out
+  first (`WriteAt::settle`). The disks must hold still: `save` notices a change
+  only at a disk's edges and each partition's start, and then saves nothing.
+  Nothing takes such a still point of a running system yet, and nobody calls
+  this yet.
 - Restore planning (write order, read-back, ids kept, the boot entry from
   efibootmgr's record or the fallback path, refusal while the source disk
   is attached, shrink per filesystem with the overflow in memory, XFS, LVM,
@@ -1143,7 +1156,9 @@ through its `BackupStore` trait, with an in-memory store for tests):
   which makes each filesystem on an image file with its own mkfs and
   compares the map with `dumpe2fs`, `fsck.fat`, `ntfsinfo`, `xfs_db
   freesp`, `btrfs inspect-internal` and `cryptsetup luksDump`, then
-  restores onto a second file and runs the filesystem's own check (the Nix
+  restores onto a second file and runs the filesystem's own check; one saves a
+  whole disk with four of them, with a GPT and with an MBR that has logical
+  partitions, and looks at what came back with `sfdisk` and their tools (the Nix
   check `backup` puts the tools on PATH and fails if one is missing).
   Threat tests: `restore_never_escapes_target`, `thinning_keeps_newest_and_pinned`,
   `mass_change_holds_thinning`, `image_drops_device_key_file`,

@@ -7,6 +7,7 @@
 pub mod bytes;
 pub mod check;
 pub mod chunker;
+pub mod computer;
 pub mod enc;
 pub mod estimate;
 pub mod files;
