@@ -5,6 +5,7 @@
 import { invoke, status, go, toast, fail } from "../../app.js";
 import { render, to, up, appData, redrawn } from "./git.js";
 import { currentSpace } from "../../space.js";
+import { preview, changed } from "../../shared/preview/preview.js";
 
 const me = () => currentSpace()?.name ?? status?.username ?? "";
 // an answer that changed behind a page draws it again in place, unless
@@ -40,6 +41,8 @@ const host = {
   go: (href) => go("git", { to: href }),
   toast,
   fail,
+  preview,
+  changed,
 };
 
 let at = "/";
