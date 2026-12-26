@@ -5,11 +5,13 @@
 //! `commonty_git::serve`: an agent always unlocked, asking no one (or
 //! saying no to everything, to see a refusal)
 use commonty_agent::ipc::Listener;
-use commonty_agent::proto::{Request, Risk, Service};
+use commonty_agent::peer::Program;
+use commonty_agent::proto::{Grant, Request, Risk, Service};
 use commonty_agent::server::{Backend, Question, Reply, Server};
 use commonty_git::app::Local;
 use commonty_storage::boxes::{PieceStore, Scoped};
 use commonty_storage::client::{Access, Client};
+use commonty_storage::keys::KeySigner;
 use commonty_storage::Error;
 use commonty_storage_net::arbiter::Worker;
 use commonty_storage_net::config::place_id;
@@ -54,7 +56,40 @@ pub fn open(dir: &Path) -> Result<Client, String> {
     commonty_storage::cli::open_connected(dir, &open_box).map_err(|e| e.to_string())
 }
 
+/// What answers the services other than git, already checked at the edge: a
+/// test's own, with the storage folder
+pub type Others = Box<dyn Fn(&Path, Request, Option<&Path>) -> Result<Reply, String> + Send + Sync>;
+
+/// The number counter of a test's own fleet: issues and pull requests
+/// numbered from 1 in each repository, tickets under a key made up here
+struct Numbers {
+    key: commonty_storage::keys::FileDeviceKey,
+    last: Mutex<std::collections::BTreeMap<[u8; 16], u64>>,
+}
+
+impl commonty_git::talk::Counter for Numbers {
+    fn number(&self, rid: &[u8; 16], subject: &[u8; 32]) -> Result<(u64, [u8; 64]), String> {
+        let mut last = self.last.lock().unwrap_or_else(|e| e.into_inner());
+        let n = last.entry(*rid).or_default();
+        *n += 1;
+        Ok((*n, self.key.sign(&commonty_git::talk::number_message(rid, *n, subject))))
+    }
+}
+
+/// The names log of a fleet with one member
+struct OneName(String, [u8; 32]);
+
+impl commonty_git::collabapp::Names for OneName {
+    fn key_of(&self, username: &str) -> Option<[u8; 32]> {
+        (username == self.0).then_some(self.1)
+    }
+    fn name_of(&self, key: &[u8; 32]) -> Option<String> {
+        (*key == self.1).then(|| self.0.clone())
+    }
+}
+
 pub struct FileBackend {
+    others: Option<Others>,
     storage: PathBuf,
     local: Local,
     deny: AtomicBool,
@@ -75,7 +110,7 @@ impl Backend for FileBackend {
     }
     fn serve(&self, req: Request, input: Option<&Path>, confirm: &mut dyn FnMut(Risk) -> Result<bool, String>) -> Result<Reply, String> {
         if req.service() != Service::Git {
-            return Err("the test agent answers git only".into());
+            return self.other(req, input);
         }
         let with = |f: &mut dyn FnMut(&mut dyn commonty_git::storage::Storage)| -> Result<(), String> {
             let _one = self.busy.lock().unwrap_or_else(|e| e.into_inner());
@@ -86,8 +121,25 @@ impl Backend for FileBackend {
         };
         commonty_git::serve::handle(&with, &self.local, req, input, confirm)
     }
+    fn grant_for(&self, _q: &Question) -> Grant {
+        Grant::all()
+    }
+    fn serve_photos(&self, req: Request, _program: &Program, _grant: &Grant, input: Option<&Path>,
+        _confirm: &mut dyn FnMut(Risk) -> Result<bool, String>) -> Result<Reply, String> {
+        self.other(req, input)
+    }
     fn username(&self) -> Option<String> {
         Some(self.local.username.clone())
+    }
+}
+
+impl FileBackend {
+    fn other(&self, req: Request, input: Option<&Path>) -> Result<Reply, String> {
+        let _one = self.busy.lock().unwrap_or_else(|e| e.into_inner());
+        match &self.others {
+            Some(f) => f(&self.storage, req, input),
+            None => Err("the test agent answers git only".into()),
+        }
     }
 }
 
@@ -102,6 +154,11 @@ impl TestAgent {
     /// `username`, answering at `address`; its copies of repositories in
     /// `storage/agent-git`
     pub fn start(storage: &Path, username: &str, address: &Path) -> Result<TestAgent, String> {
+        Self::start_with(storage, username, address, None)
+    }
+
+    /// The same, the other services answered by `others`
+    pub fn start_with(storage: &Path, username: &str, address: &Path, others: Option<Others>) -> Result<TestAgent, String> {
         if let Some(d) = address.parent() {
             std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
         }
@@ -127,9 +184,17 @@ impl TestAgent {
                 .flat_map(|d| std::fs::read_dir(d).into_iter().flatten().flatten().map(|e| e.path()));
             commonty_agent::peer::init_known(commonty_agent::peer::Known::system().with(built.into_iter().chain(exec)));
         }
+        let numbers = Numbers { key: commonty_storage::keys::FileDeviceKey::from_secret([7; 32]), last: Mutex::default() };
+        let names_key = numbers.key.public();
+        let mut local = Local::new(&storage.join("agent-git"), username).with_counter(Arc::new(numbers), Some(names_key));
+        // a folder with no account yet has no name to know it by
+        if let Ok(c) = open(storage) {
+            local = local.with_names(Arc::new(OneName(username.into(), c.owner())));
+        }
         let backend = Arc::new(FileBackend {
+            others,
             storage: storage.to_path_buf(),
-            local: Local::new(&storage.join("agent-git"), username),
+            local,
             deny: AtomicBool::new(false),
             asked: Mutex::new(Vec::new()),
             busy: Mutex::new(()),

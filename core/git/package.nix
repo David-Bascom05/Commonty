@@ -33,6 +33,17 @@ let
   # the member's command, for the VM test (the app ships its own copy)
   cli = members.commonty-agent.build;
   box = members.commonty-git-box.build;
+  # a member's tests without those that read the developer pages, which are
+  # not in its source: cargo runs them, from the whole checkout (app.yml)
+  withoutPages =
+    m: dir: pages:
+    m
+    // {
+      testSource = lib.fileset.toSource {
+        root = dir;
+        fileset = lib.fileset.difference dir (lib.fileset.unions pages);
+      };
+    };
   # tests that drive stock git and git-lfs, which run the helper and the
   # transfer agent from PATH
   withGit =
@@ -59,7 +70,10 @@ if runTests then
       # stock git through the helper, each device answered by its own test
       # agent (testing/, never in a build for members)
       name = "commonty-git-testing";
-      path = withGit members.commonty-git-testing [ device ];
+      path = withGit (withoutPages members.commonty-git-testing ./testing [
+        ./testing/tests/docs.rs
+        ./testing/tests/runner
+      ]) [ device ];
     }
     {
       # stock git over HTTP with a limited key (keys/, the app serves it)
