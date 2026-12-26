@@ -373,6 +373,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
     let commit = "1".repeat(40);
     git.extend([
         repo("blob", r#","path":"a""#),
+        repo("bytes", r#","path":"a""#),
         repo("commit", &format!(r#","id":"{commit}""#)),
         repo("visibility", r#","public":true"#),
         repo("rename", r#","to":"y""#),
