@@ -3,6 +3,8 @@ title: Music's settings
 description: Small copies, looking up lyrics and covers, and other apps.
 ---
 
+![Music's settings](settings.png)
+
 ## Open them
 
 1. Open **Music**.

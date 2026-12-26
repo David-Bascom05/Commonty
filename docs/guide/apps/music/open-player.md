@@ -3,6 +3,8 @@ title: Open the player
 description: See the cover, the next songs, the lyrics and more by the artist, on the whole screen if you like.
 ---
 
+![The open player: the next songs and more from the record](open-player.png)
+
 ## Open and close it
 
 1. Play a song.

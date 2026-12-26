@@ -5,7 +5,7 @@ description: Listen to records their makers gave away, and keep the ones you lik
 
 [Music's Home](home.md) has rows of free records: popular ones, new ones, and some by genre. They come from the Internet Archive. Their makers gave them a licence that lets anyone play them, or put them in the public domain.
 
-![A free record with its songs and Save](record.png)
+![A saved free record with its songs](record.png)
 
 You need to be online. The records play from the Archive and are not copied to your boxes.
 

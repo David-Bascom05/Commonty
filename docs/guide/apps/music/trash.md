@@ -3,6 +3,8 @@ title: Take songs out
 description: Move a song to Trash, put it back, or delete it for good.
 ---
 
+![A song in Trash with Put back](trash.png)
+
 ## Move a song to Trash
 
 1. In **Music**, open an album, an artist or a list with the song.
