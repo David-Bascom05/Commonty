@@ -142,15 +142,19 @@ impl Bitmap {
         }
         Ok(Bitmap { width, height, data: vec![255; width * height * 4], blend: Blend::Normal, off: false })
     }
-    /// The bitmap as a PNG
+    /// The bitmap as a PNG, packed quickly: it goes to the window beside it, and packing it small took longer
+    /// than drawing the page. A page without colours, as most are, is one value a dot instead of four
     pub fn to_png(&self) -> Result<Vec<u8>> {
+        let dots = self.data.chunks_exact(4);
+        let gray: Option<Vec<u8>> = dots.clone().all(|p| p[0] == p[1] && p[1] == p[2] && p[3] == 255).then(|| dots.map(|p| p[0]).collect());
         let mut out = Vec::new();
         {
             let mut e = png::Encoder::new(&mut out, self.width as u32, self.height as u32);
-            e.set_color(png::ColorType::Rgba);
+            e.set_color(if gray.is_some() { png::ColorType::Grayscale } else { png::ColorType::Rgba });
             e.set_depth(png::BitDepth::Eight);
+            e.set_compression(png::Compression::Fast);
             let mut w = e.write_header().map_err(|_| Error::Limit("the picture could not be written"))?;
-            w.write_image_data(&self.data).map_err(|_| Error::Limit("the picture could not be written"))?;
+            w.write_image_data(gray.as_deref().unwrap_or(&self.data)).map_err(|_| Error::Limit("the picture could not be written"))?;
         }
         Ok(out)
     }

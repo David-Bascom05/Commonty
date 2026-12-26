@@ -1,7 +1,7 @@
 //! Marks put on a page and taken off, as other programs read them too
 mod support;
-use commonty_pdf::{Cancel, Document, Limits};
-use commonty_pdf_edit::{laid, mark, marks, save, stamped, words, Arrangement, Bounds, Change, Mark, Refused, Shape};
+use commonty_pdf::{Cancel, Document, Limits, Name};
+use commonty_pdf_edit::{laid, mark, marks, save, stamped, words, Answer, Arrangement, Bounds, Change, Mark, Refused, Shape};
 use support::{objects, open, shown, stream, swap, table};
 
 const YELLOW: [u8; 3] = [255, 230, 109];
@@ -54,6 +54,38 @@ fn a_highlight_is_where_it_was_drawn_however_the_page_is_turned() {
             assert!(near(boxes(&on(&turned, 1)[0].1), &there));
         }
     }
+}
+
+#[test]
+fn a_line_under_or_through_words_is_where_it_was_drawn_and_turns_with_its_page() {
+    let want = vec![[40.0, 80.0, 120.5, 100.0], [40.0, 110.25, 90.0, 130.0]];
+    for through in [false, true] {
+        for turn in 0..4 {
+            let mut a = Arrangement::of(4);
+            a.rotate(1, turn);
+            let d = open(table(&objects(4)));
+            let d = if turn > 0 { save(&d, &a, &Cancel::new()).unwrap() } else { d };
+            let m = Mark { color: [200, 30, 30], shape: Shape::Line { boxes: want.clone(), through }, text: "why".into() };
+            let new = put(&d, &[], &[(1, m.clone())]).unwrap();
+            let got = on(&new, 1);
+            let Shape::Line { boxes, through: is } = &got[0].1.shape else { panic!("{got:?}") };
+            assert!(near(boxes, &want) && *is == through && got[0].1.text == "why", "turn {turn}: {got:?}");
+            // its look, as any program draws it: red in the line, and nothing above it
+            let page = &new.pages(&Cancel::new()).unwrap()[1];
+            let b = new.render_page(page, 4.0, &Cancel::new()).unwrap();
+            let line = 80.0 + 20.0 * if through { 0.6 } else { 0.95 };
+            let at = |y: f64| b.pixel(100 * 4, (y * 4.0) as usize);
+            assert_eq!((at(line)[0], at(line)[1] < 60, at(line - 3.0)[0] == 200), (200, true, false), "turn {turn}");
+            // the page turned under it: the line lies as the words do, so it is left to the picture
+            let mut a = Arrangement::of(4);
+            a.rotate(1, 1);
+            let turned = save(&new, &a, &Cancel::new()).unwrap();
+            assert!(on(&turned, 1).is_empty());
+        }
+    }
+    // without its places, or in one off the page, there is no line
+    let off = |boxes| put(&open(table(&objects(4))), &[], &[(1, Mark { color: YELLOW, shape: Shape::Line { boxes, through: false }, text: String::new() })]).err();
+    assert_eq!((off(vec![]), off(vec![[9000.0, 0.0, 9001.0, 9.0]]), off(vec![[f64::NAN, 0.0, 1.0, 9.0]])), (Some(Refused::OffPage), Some(Refused::OffPage), Some(Refused::TooMuch)));
 }
 
 #[test]
@@ -252,12 +284,52 @@ fn answers_are_read_with_what_they_answer_and_go_with_it() {
     let page = &d.pages(&Cancel::new()).unwrap()[0];
     let got = marks(&d, page);
     assert_eq!(got.iter().map(|f| f.mark.text.as_str()).collect::<Vec<_>>(), ["Rent went up", "Ring", "Stray"]);
-    let pair = |a: &str, b: &str| (a.to_string(), b.to_string());
-    assert_eq!((got[0].by.as_str(), &got[0].answers), ("Anna", &vec![pair("Bo", "By how much"), pair("Anna", "By fifty")]));
+    let said = |at, by: &str, text: &str| Answer { at, by: by.into(), text: text.into() };
+    assert_eq!((got[0].by.as_str(), &got[0].answers), ("Anna", &vec![said(1, "Bo", "By how much"), said(2, "Anna", "By fifty")]));
     let new = mark(&d, &[(0, Change::Off(0))], &Cancel::new()).unwrap();
     assert_eq!(on(&new, 0).len(), 2);
     for gone in ["Rent went up", "By how much", "By fifty"] {
         assert!(!bytes_say(&new, gone), "{gone}");
+    }
+}
+
+#[test]
+fn a_mark_is_answered_and_an_answer_taken_off_leaves_the_talk() {
+    let note = |more: &str| format!("<< /Subtype /Text /Rect [0 0 9 9] {more} >>");
+    // the second mark is not an object of its own: it becomes one
+    let d = with(&format!("[9 0 R 10 0 R 11 0 R {}]", note("/Contents (Second)")), &[
+        "null",
+        &note("/T (Anna) /Contents (Rent went up)"),
+        &note("/T (Bo) /IRT 9 0 R /Contents (By how much)"),
+        &note("/T (Anna) /IRT 10 0 R /Contents (By fifty)"),
+    ]);
+    let does = |d: &Document, c: &[(usize, Change)]| mark(d, c, &Cancel::new());
+    let talk = |d: &Document, i: usize| -> Vec<String> { marks(d, &d.pages(&Cancel::new()).unwrap()[0])[i].answers.iter().map(|a| a.text.clone()).collect() };
+    let new = does(&d, &[(0, Change::Answer(0, "Since May\nfor all".into())), (0, Change::Answer(0, "Grüße".into())), (0, Change::Answer(3, "Yes".into()))]).unwrap();
+    assert_eq!(on(&new, 0).len(), 2);
+    assert_eq!(talk(&new, 0), ["By how much", "By fifty", "Since May\nfor all", "Grüße"]);
+    assert_eq!(talk(&new, 1), ["Yes"]);
+    // no sign of it is on the page: as other programs write theirs
+    let page = &new.pages(&Cancel::new()).unwrap()[0];
+    let list = new.dict_get(&page.dict, "Annots").unwrap();
+    let last = new.resolve(list.as_array().unwrap().last().unwrap());
+    let last = last.as_dict().unwrap();
+    assert_eq!((last[&Name::new("F")].as_i64(), last[&Name::new("RT")].as_name().and_then(Name::as_str)), (Some(30), Some("R")));
+    // one answer off: its words are gone from the file, and what answered it stays
+    let new = does(&new, &[(0, Change::Off(1))]).unwrap();
+    assert_eq!(talk(&new, 0), ["By fifty", "Since May\nfor all", "Grüße"]);
+    assert_eq!(on(&new, 0).len(), 2);
+    assert!(!bytes_say(&new, "By how much"));
+    // a mark and an answer to it off at once, and the mark changed and answered at once
+    assert_eq!(on(&does(&new, &[(0, Change::Off(0)), (0, Change::Off(1))]).unwrap(), 0).len(), 1);
+    let mut other = on(&new, 0)[0].1.clone();
+    other.text = "Rent goes up".into();
+    let both = does(&new, &[(0, Change::To(0, other)), (0, Change::Answer(0, "Ok".into()))]).unwrap();
+    assert_eq!((on(&both, 0)[0].1.text.as_str(), talk(&both, 0).len()), ("Rent goes up", 4));
+    // nothing said, an answer to what goes or to an answer, or changed as if a mark
+    for c in [vec![Change::Answer(0, " ".into())], vec![Change::Answer(0, "x".repeat(20_001))], vec![Change::Off(0), Change::Answer(0, "x".into())],
+        vec![Change::Answer(1, "x".into())], vec![Change::Answer(99, "x".into())], vec![Change::To(1, on(&new, 0)[0].1.clone())]] {
+        assert!(does(&new, &c.into_iter().map(|c| (0, c)).collect::<Vec<_>>()).is_err());
     }
 }
 

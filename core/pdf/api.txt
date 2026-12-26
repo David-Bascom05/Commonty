@@ -62,14 +62,19 @@ crate::content: impl Op
 crate::content: impl Op :: pub fn is(&self, name: &str) -> bool
 crate::content: impl Op :: pub fn num(&self, i: usize) -> f64
 crate::content: pub fn operations(data: &[u8], max: u64, nesting: usize, cancel: &Cancel) -> Result<Vec<Op>>
-crate::crypt: #[derive(Clone, Debug)] pub struct Crypt
-crate::crypt: #[derive(Clone, Debug)] pub struct Crypt :: pub dict: Option<ObjId>
-crate::crypt: #[derive(Clone, Debug)] pub struct Crypt :: pub encrypt_metadata: bool
+crate::crypt: #[derive(Clone)] pub struct Crypt
+crate::crypt: #[derive(Clone)] pub struct Crypt :: pub dict: Option<ObjId>
+crate::crypt: #[derive(Clone)] pub struct Crypt :: pub encrypt_metadata: bool
+crate::crypt: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Locked
+crate::crypt: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Locked :: Password
+crate::crypt: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Locked :: Unknown
 crate::crypt: impl Aes
 crate::crypt: impl Crypt
-crate::crypt: impl Crypt :: pub fn open(enc: &Dict, id0: &[u8], dict: Option<ObjId>) -> Option<Crypt>
+crate::crypt: impl Crypt :: pub fn open(enc: &Dict, id0: &[u8], dict: Option<ObjId>, password: &str) -> Result<Crypt, Locked>
 crate::crypt: impl Crypt :: pub fn stream(&self, id: ObjId, data: &[u8]) -> Vec<u8>
 crate::crypt: impl Crypt :: pub fn strings(&self, id: ObjId, o: &Object) -> Object
+crate::crypt: impl Old<'_>
+crate::crypt: impl std::fmt::Debug for Crypt
 crate::crypt: pub fn aes_block_for_tests(key: &[u8], block: &[u8; 16], decrypt: bool) -> Option<[u8; 16]>
 crate::crypt: pub fn aes_cbc_decrypt(key: &[u8], data: &[u8]) -> Option<Vec<u8>>
 crate::crypt: pub fn aes_cbc_encrypt(key: &[u8], iv: [u8; 16], data: &[u8]) -> Option<Vec<u8>>
@@ -98,7 +103,8 @@ crate::document: impl Document :: pub fn header(&self) -> &Header
 crate::document: impl Document :: pub fn limits(&self) -> &Limits
 crate::document: impl Document :: pub fn locate(&self, num: u32) -> Option<&Located>
 crate::document: impl Document :: pub fn located(&self) -> impl Iterator<Item = &Located>
-crate::document: impl Document :: pub fn open(data: Vec<u8>, limits: Limits, cancel: &Cancel) -> Result<Document>
+crate::document: impl Document :: pub fn open(data: impl Into<Arc<Vec<u8>>>, limits: Limits, cancel: &Cancel) -> Result<Document>
+crate::document: impl Document :: pub fn open_with(data: impl Into<Arc<Vec<u8>>>, password: &str, limits: Limits, cancel: &Cancel) -> Result<Document>
 crate::document: impl Document :: pub fn raw(&self, num: u32) -> Option<&[u8]>
 crate::document: impl Document :: pub fn resolve(&self, o: &Object) -> Arc<Object>
 crate::document: impl Document :: pub fn revisions(&self) -> &[Revision]
@@ -121,6 +127,7 @@ crate::encoding: pub fn glyph_name(c: char) -> Option<&'static str>
 crate::encoding: pub fn glyph_unicode(name: &str) -> Option<char>
 crate::error: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Error
 crate::error: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Error :: Cancelled
+crate::error: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Error :: Cipher
 crate::error: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Error :: Cycle(crate::ObjId)
 crate::error: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Error :: Encrypted
 crate::error: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Error :: Limit(&'static str)

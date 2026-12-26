@@ -91,6 +91,17 @@ fn a_rotated_page_and_a_png() {
     assert_eq!(b.pixel(40, 50), WHITE);
     let png = b.to_png().unwrap();
     assert_eq!(&png[1..4], b"PNG");
+    // the same dots come out of it, and a page without colours is one value a dot
+    let read = |b: &[u8]| {
+        let mut r = png::Decoder::new(std::io::Cursor::new(b)).read_info().unwrap();
+        let mut dots = vec![0; r.output_buffer_size().unwrap()];
+        r.next_frame(&mut dots).unwrap();
+        (r.info().color_type, dots)
+    };
+    assert_eq!(read(&png), (png::ColorType::Rgba, b.data.clone()));
+    let mut plain = b.clone();
+    plain.data.chunks_mut(4).enumerate().for_each(|(i, p)| p[..3].fill(i as u8));
+    assert_eq!(read(&plain.to_png().unwrap()), (png::ColorType::Grayscale, plain.data.iter().step_by(4).copied().collect::<Vec<_>>()));
 }
 
 #[test]

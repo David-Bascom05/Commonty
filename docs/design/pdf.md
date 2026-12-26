@@ -34,7 +34,7 @@ what follows stays in its place. There is no list of layers to turn on yet.
 
 First: cross-reference tables and streams, object streams, repair by scanning, Flate (with predictors), LZW,
 ASCII85/Hex, RunLength and DCT; text with embedded TrueType, CFF and Type 1 fonts and the 14 standard fonts;
-paths, colours, clipping, plain and JPEG pictures, simple transparency. Later: shadings, encryption with an empty password, forms.
+paths, colours, clipping, plain and JPEG pictures, simple transparency. Later: shadings, forms.
 
 ## Scans
 
@@ -80,7 +80,7 @@ and `app/web/shared/pdf`) is the thing with a screen. The door is small:
   open), and the app then shows its file card.
 - `Sessions::close(id)` and `close_all()` (a lock).
 - `Sessions::handle(&action)`: the one JSON action from the window, behind the shell's `pdf` command:
-  `{ do: "info" | "text" | "links" | "contents" | "search" | "arrange" | "close", session }` (`text` with `page`: the lines of a page with their boxes as the page is shown, in points from the top left; `search` with `query`: the lines that hold every word with their boxes, at most 500; `links` with `page` and `contents`: see Links and the contents list), `arrange`: whether its pages may be changed, or why not), and `save`, which the shell answers ([pdf-edit.md](pdf-edit.md)). The shell registers the command and the `pdf:`
+  `{ do: "info" | "unlock" | "text" | "links" | "contents" | "comments" | "search" | "arrange" | "close", session }` (`text` with `page`: the lines of a page with their boxes as the page is shown, in points from the top left; `search` with `query` and the `page` to begin at: the lines that hold every word with their boxes, as far as it gets in 20 ms, and `next`, the page to go on from; `links` with `page` and `contents`: see Links and the contents list), `arrange`: whether its pages may be changed, or why not), and `save`, which the shell answers ([pdf-edit.md](pdf-edit.md)). The shell registers the command and the `pdf:`
   scheme for tiles; it holds the `Sessions`.
 
 **In the page** (`app/web/shared/pdf/pdf.js`):
@@ -113,21 +113,39 @@ worker and answers with the bytes; it is not in the JSON door, which carries no 
 ### The window half
 
 `mountPdf(host, { session, call, tileUrl, title, actions, onClose })`: `tileUrl(session, page, scale)` is the app's address
-for a page's PNG (the shell's `pdf:` scheme). The viewer asks only for pages within one and a half screens of the view
+for a page's PNG (the shell's `pdf:` scheme). The PNG is packed quickly rather than small, as it only goes to the window
+beside it, and in gray where the page has no colours. The viewer asks for three pages at a time, the nearest to what is
+read first, and for the page being read even when three are on their way, so a page scrolled past is not drawn and holds
+nothing up. Its words and links are asked for with its picture. Where a page lies is looked up once a scroll and not for
+each picture: with hundreds of pages, each such look lays them all out. Only a page near the view is a layer of its own
+and holds sizes of its own, or each scroll and zoom pays for all of them. A page flown past shows its number until its
+picture is there. It asks only for pages within one and a half
+screens of the view
 and lets go of the rest, at scales in steps of a quarter so a resize does not ask again, at most 16 million pixels a
 page. Over each picture sits an invisible text layer for selecting: one span per line, placed in percentages of the
 page, its letters as tall as the line and stretched to its length, so a selection lies on the words and a copy has the
 page's lines.
+The first page's picture is asked for before the pages are laid out, and its words and links after it is there. What
+is written into the bar, such as the page number, is written after all is measured, and the pages are laid out apart from
+the bar (`contain`): each measurement after a change would lay out every page again.
 
-Reading, in one bar: the page number, which can be typed; the size (Fit width, Whole page, 50 to 400 %), also by
+The viewer's bar is one `c-toolbar`: symbols, each with its name on hover, in the groups View, Mark up, Fill and sign and
+Arrange, then the search, Save a copy and Print. Below 1080 pixels (of the viewer, not the window) each group is one
+symbol with a menu of the same things; below 620 the search is a symbol too, which takes the row while it is used, and Contents is under More. The
+bar stays while the person changes the PDF: what is under way is pressed, pressed again it is left, and another tool
+leaves it first, with the question if something is not saved. Its own row below has what belongs to it: what to do, the
+colours, Undo, Done and Save. Only the Pages view takes the bar's place.
+
+Reading: the page number, which can be typed; the size (Fit width, Whole page, 50 to 400 %), also by
 Ctrl with the wheel, `+`, `-` and `0`, and by two fingers, with the place under the pointer kept; the search (Ctrl+F,
-Enter and Shift+Enter or its two buttons, Escape), which starts at the page being read and marks the words themselves.
+Enter and Shift+Enter or its two buttons, Escape), which starts at the page being read and marks the words themselves. It shows the first match while the rest is looked
+for, a few pages at a time, and keeps at most 20,000.
 The pages take the focus at opening, so the arrows, Page Down, Home and End scroll them. A window made wider or
 narrower keeps what was at the top.
 
 ### Save a copy, and Print
 
-Both are under More, also Ctrl+S and Ctrl+P. The copy is the PDF as it was last saved. The shell answers `copy`: it
+Both are in the bar, also Ctrl+S and Ctrl+P. The copy is the PDF as it was last saved. The shell answers `copy`: it
 knows the bytes and the name (without folders, always ending in `.pdf`), and the person picks the place in the system's
 dialog. The window names neither.
 
@@ -150,12 +168,23 @@ or Alt+Left, returns from either.
 
 ### Encrypted files
 
-The standard security handler with the empty user password opens without being asked: RC4 with 40 to 128 bits and AES
-with 128 bits (`AESV2`), through `core/pdf/src/crypt.rs`, whose MD5, RC4 and AES are written there and held to their
-published test vectors. Every string is opened where it lies at open, and a stream's bytes when they are asked for,
-by the key of the object that holds them (cross-reference streams and the encryption dictionary are not encrypted).
-A file that wants a password, or names a handler or a version this does not read (AES with 256 bits, public keys),
-stays `Encrypted` and the app shows its file card.
+The standard security handler, in every version there is: RC4 with 40 to 128 bits, AES with 128 (`AESV2`) and with 256
+(`AESV3`, revisions 5 and 6), through `core/pdf/src/crypt.rs`, whose MD5, RC4 and AES are written there and held to
+their published test vectors; SHA-2 is the `sha2` the app has already. Every string is opened where it lies at open, and
+a stream's bytes when they are asked for, by the key of the object that holds them (cross-reference streams and the
+encryption dictionary are not encrypted). `core/pdf/tests/support/locked.txt` has files qpdf locked, one of each kind.
+
+With the empty password a file opens without being asked. One that wants a password is held closed by `Sessions`, under
+its id: `info` answers `{ locked: true }` and nothing else is answered, so Files, Mail and Pages open it as any other.
+The viewer asks for the password in the place of the pages, and `{ do: "unlock", session, password }` answers whether
+it opened, the user's password or the owner's. A wrong one is an answer and not an error.
+
+The password is never kept: the field is emptied as it is read, the shell wipes it once it was tried, and it stands in
+no error, log or setting. What stays in memory is the key made from it, with the open PDF, until that is closed or the
+app locked. A file opened again asks again. A copy saved has the file's own bytes, so it wants the password too. Such
+a file cannot be changed yet.
+
+A file with a handler or a version of another kind (public keys) says that it cannot be read here.
 
 ### Where it opens
 
