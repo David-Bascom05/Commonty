@@ -471,8 +471,10 @@ let playing = null;
 // films this window's decoder stopped at (by video, while the app runs):
 // played encoded anew, never as they are
 const undecodable = new Set();
+// when films were begun again in place, lately
+let restarts = [];
 
-function play(t, v, resume, convert = false, burn = null) {
+function play(t, v, resume, convert = false, burn = null, paused = false) {
   stopPlaying(false);
   const whole = lib?.converts && undecodable.has(v.id);
   if (whole) convert = true;
@@ -490,7 +492,7 @@ function play(t, v, resume, convert = false, burn = null) {
   video.muted = Boolean(sound.muted);
   // what the person asked for: the element is held to it, whatever else
   // starts or stops it (a player readied ahead, a stream begun again)
-  let want = "play";
+  let want = paused ? "pause" : "play";
   const note = el("p", { className: "mv-note", role: "status" });
   let noteTimer = 0;
   const say = (text, ms = 0) => { clearTimeout(noteTimer); note.textContent = text; if (ms) noteTimer = setTimeout(() => { if (note.textContent === text) note.textContent = ""; }, ms); };
@@ -552,13 +554,15 @@ function play(t, v, resume, convert = false, burn = null) {
   };
   // A jump that has not landed though its place is held: now and then the
   // window's player got no picture of it for good (WebKitGTK 2.52, AV1). Made
-  // again, to where the bar is now
+  // again, to where the bar is now, and if that does not land either, the
+  // player is begun again there (asked for again and again it never landed)
   let landing = 0;
-  const landAgain = () => {
+  const landAgain = (tried = false) => {
     if (playing?.video !== video || !video.seeking) return;
     const b = video.buffered;
     let held = false;
     for (let i = 0; i < b.length; i++) held ||= b.start(i) <= wanted + NEAR && b.end(i) > wanted + 0.5;
+    if (held && tried && beginAgain("a jump did not land")) return;
     if (held) {
       wanted = nextSeek ?? wanted;
       nextSeek = null;
@@ -566,7 +570,26 @@ function play(t, v, resume, convert = false, burn = null) {
       listen();
       video.currentTime = wanted;
     }
-    landing = setTimeout(landAgain, 3000);
+    landing = setTimeout(landAgain, 3000, held);
+  };
+  // where the film is, also once its player has failed (which then says 0)
+  let lastAt = 0;
+  video.addEventListener("timeupdate", () => { if (!video.error && !video.seeking && video.currentTime) lastAt = video.currentTime; });
+  const placeNow = () => nextSeek ?? (leaving !== null || video.seeking || !lastAt ? wanted || from : lastAt);
+  // The film begun again where it is, playing or paused as it was. `anew`: encoded anew
+  const restart = (anew) => {
+    const at = placeNow(), still = want === "pause";
+    stopPlaying(false);
+    play(t, { ...v, place: { started: at > 0, at } }, at > 0, anew, burn, still);
+  };
+  // the same way, a few times at most: a film that stops each time is said to
+  const beginAgain = (why) => {
+    restarts = restarts.filter((x) => performance.now() - x < 30_000);
+    if (restarts.length >= 3) return false;
+    restarts.push(performance.now());
+    trace("again from here", placeNow().toFixed(1), why);
+    restart(convert);
+    return true;
   };
   // the picture of the jump being made is out, or none is told of
   let told = null;
@@ -981,12 +1004,12 @@ function play(t, v, resume, convert = false, burn = null) {
   // (the place is the last one asked for: a player that failed says 0)
   const cannot = (why, stopped = false) => {
     trace("cannot", why, stopped);
+    // encoded anew already, and its decoder stopped: begun again as it is
+    if (stopped && whole && beginAgain(why)) return;
     // its decoder stopped, or it never played: from the same place, encoded anew
     if ((!convert || (stopped && !whole)) && lib?.converts) {
       if (stopped) undecodable.add(v.id);
-      const at = wanted || from;
-      stopPlaying(false);
-      play(t, { ...v, place: { started: at > 0, at } }, at > 0, true, burn);
+      restart(true);
       return;
     }
     // nothing on this device can contain the converter: said as it is

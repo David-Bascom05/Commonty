@@ -443,6 +443,10 @@ that made them).
   One case is known: GStreamer 1.24.2's software H.264 decoder stops when it
   begins at a key picture of an open group (it makes up the pictures before it
   and loses count of them; `gst-launch-1.0` alone shows it, with nothing cut).
+- A jump whose place is loaded and that has not landed in 3 s is made again;
+  if that does not land in 3 s either, the player is begun again there, playing
+  or paused as it was (AV1, now and then: WebKitGTK's player never landed any
+  jump again), three times in half a minute at most.
 - `tests/movies/jumps.py` makes 200 jumps in each of fifteen films made for it
   (H.264, HEVC, 10 bit, AV1; open and closed groups, and one with ten seconds between its key pictures; played as they are,
   rewrapped and converted) and reads the window's screen about 60 times a second:
