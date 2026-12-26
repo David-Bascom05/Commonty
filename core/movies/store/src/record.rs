@@ -73,6 +73,25 @@ pub fn change<T: Serialize + DeserializeOwned + Fresh>(b: &dyn Blobs, name: &str
     serde_json::from_slice(&bytes.ok_or("it is no longer in the library")?).map_err(|e| e.to_string())
 }
 
+/// The fields `new` has other than `was` (what was shown when they were
+/// chosen), over what is stored at `name` now: a field another device changed
+/// meanwhile stays, and so does one this release does not know
+pub fn change_fields<T: Serialize>(b: &dyn Blobs, name: &str, was: &T, new: &T) -> Result<(), String> {
+    let fields = |v: &T| serde_json::to_vec(v).ok().as_deref().and_then(object).ok_or("not a record");
+    let (was, new) = (fields(was)?, fields(new)?);
+    b.update(name, join, &mut |now| {
+        // one that does not read is written anew, as choices are made again
+        let mut all = now.and_then(object).unwrap_or_default();
+        for (key, v) in &new {
+            if was.get(key) != Some(v) || !all.contains_key(key) {
+                all.insert(key.clone(), v.clone());
+            }
+        }
+        serde_json::to_vec(&all).map(Some).map_err(|e| e.to_string())
+    })
+    .map(drop)
+}
+
 /// What stands in for a record not there
 pub trait Fresh: Sized {
     fn fresh() -> Option<Self> {

@@ -639,7 +639,8 @@ Built:
   CC button goes through them; picture tracks (PGS, VobSub, DVB) are
   burned in by a converter (`plan::args` `burn`, on a box or here). The
   language and size chosen are the person's (`movies/prefs` in their own
-  storage, every device), and a video in that language opens with it.
+  storage, every device; what two devices chose apart is joined field by
+  field), and a video in that language opens with it.
 - Downloads (`core/movies/store`, `movies_download`): Download in the
   ribbon (a film, or the season shown) keeps the video on this device in
   4 MiB parts sealed under its own cache key, the phone-friendly copy on a

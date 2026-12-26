@@ -316,6 +316,8 @@ impl Movies {
             lists.push((kind, listed));
         }
         let trash = b.get(TRASH).ok();
+        // what two devices chose apart is joined first
+        if let Err(e) = folded(mine.0, PREFS, record::join).0 { eprintln!("movies: the choices not joined: {e}"); }
         let prefs = mine.0.get(PREFS).ok().and_then(|b| serde_json::from_slice::<Prefs>(&b).ok());
         let prefix = progress::Personal::prefix(&from.space).ok_or("not a space")?;
         let mut records = Vec::new();
@@ -533,8 +535,9 @@ impl Movies {
 
     /// The person's subtitle choice, kept here at once and in their own storage.
     pub fn set_prefs(&mut self, mine: &Mine, p: Prefs) -> Result<(), String> {
+        let was = self.local.prefs.clone();
         self.prefs_here(p.clone())?;
-        Self::store_prefs(mine, &p)
+        Self::store_prefs(mine, &was, &p)
     }
 
     /// The person's choices, checked and kept on this device.
@@ -546,8 +549,9 @@ impl Movies {
         self.save()
     }
 
-    /// The person's choices into their own storage, with nothing held.
-    pub fn store_prefs(mine: &Mine, p: &Prefs) -> Result<(), String> { Self::put_json(mine.0, PREFS, p) }
+    /// The person's choices into their own storage, with nothing held: those
+    /// changed from `was`, so another device's stay.
+    pub fn store_prefs(mine: &Mine, was: &Prefs, p: &Prefs) -> Result<(), String> { record::change_fields(mine.0, PREFS, was, p) }
 
     /// A video's subtitle `n` as WebVTT, and its language.
     pub fn subtitle(&self, b: &dyn Blobs, video: &str, n: usize) -> Result<(String, String), String> {

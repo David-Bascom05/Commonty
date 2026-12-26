@@ -435,19 +435,21 @@ impl MoviesExt for Device {
                     "got": going.get(v).copied() })).collect::<Vec<_>>() }))
             }
             "prefs" => {
-                let was = o.lib.read().unwrap_or_else(|e| e.into_inner()).prefs().clone();
+                // kept here at once; the person's own storage written with the library free
+                let mut m = o.lib.write().unwrap_or_else(|e| e.into_inner());
+                let was = m.prefs().clone();
                 let p = commonty_movies_store::Prefs {
-                    language: action["language"].as_str().map_or(was.language, str::to_string),
-                    size: action["size"].as_str().map_or(was.size, str::to_string),
+                    language: action["language"].as_str().map_or(was.language.clone(), str::to_string),
+                    size: action["size"].as_str().map_or(was.size.clone(), str::to_string),
                     auto_remove: action["autoRemove"].as_bool().unwrap_or(was.auto_remove),
                     ahead: action["ahead"].as_u64().map_or(was.ahead, |a| a.min(20) as u8),
                     lookup: action["lookup"].as_bool().unwrap_or(was.lookup),
                     volume: action["volume"].as_u64().map_or(was.volume, |v| v.min(100) as u8),
                     muted: action["muted"].as_bool().unwrap_or(was.muted),
                 };
-                // kept here at once; the person's own storage written with the library free
-                o.lib.write().unwrap_or_else(|e| e.into_inner()).prefs_here(p.clone())?;
-                Movies::store_prefs(&mine, &p)?;
+                m.prefs_here(p.clone())?;
+                drop(m);
+                Movies::store_prefs(&mine, &was, &p)?;
                 Ok(json!({ "ok": true }))
             }
             "place" => {
@@ -1242,6 +1244,30 @@ mod kept_when_busy {
         for change in changes {
             ended_at_every_step(&before, change, &shows);
         }
+    }
+
+    // the person's choices changed here while a sync has the storage, and that
+    // sync brings another device's: both are kept
+    #[test]
+    fn choices_from_another_device_stay_when_a_sync_brings_them() {
+        use commonty_movies_store::Prefs;
+        crate::register();
+        let tmp = tempfile::tempdir().unwrap();
+        let d = alone(tmp.path());
+        d.unlock(Some(PIN)).unwrap();
+        let s = Store(&d);
+        let first = Prefs { volume: 80, ..Prefs::default() };
+        Movies::store_prefs(&Mine(&s), &Prefs::default(), &first).unwrap();
+        d.with_client_away(|c| {
+            Movies::store_prefs(&Mine(&s), &first, &Prefs { volume: 30, ..first.clone() }).unwrap();
+            c.put("movies/prefs", &serde_json::to_vec(&Prefs { language: "fr".into(), ..first.clone() }).unwrap()).unwrap();
+        })
+        .unwrap();
+        d.with_client_mut(|_| Ok(())).unwrap();
+        let mut m = Movies::open(&tmp.path().join("m"), [1; 32], [2; 32], "me").unwrap();
+        m.refresh(&s, &Mine(&s)).unwrap();
+        assert_eq!((m.prefs().volume, m.prefs().language.as_str()), (30, "fr"));
+        assert_eq!(s.list("movies/prefs").unwrap().len(), 1);
     }
 
     // another device's version of a file this one writes whole is never let

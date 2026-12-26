@@ -64,7 +64,7 @@ crate: impl Movies :: pub fn set_recent(&self, bytes: u64)
 crate: impl Movies :: pub fn set_safe(&self, safe: cache::Safe)
 crate: impl Movies :: pub fn settle(&self)
 crate: impl Movies :: pub fn snapshot(&self) -> Snapshot
-crate: impl Movies :: pub fn store_prefs(mine: &Mine, p: &Prefs) -> Result<(), String>
+crate: impl Movies :: pub fn store_prefs(mine: &Mine, was: &Prefs, p: &Prefs) -> Result<(), String>
 crate: impl Movies :: pub fn store_record_as(mine: &Mine, name: &progress::Personal, r: Record) -> Result<(), String>
 crate: impl Movies :: pub fn stored(&self, video: &str) -> Result<(String, u64, u64, String), String>
 crate: impl Movies :: pub fn subtitle(&self, b: &dyn Blobs, video: &str, n: usize) -> Result<(String, String), String>
@@ -111,6 +111,7 @@ crate::record: impl Fresh for commonty_movies_core::library::Title
 crate::record: impl Fresh for commonty_movies_core::library::Video
 crate::record: impl Fresh for std::collections::BTreeMap<String, i64>
 crate::record: pub fn change<T: Serialize + DeserializeOwned + Fresh>(b: &dyn Blobs, name: &str, mut change: impl FnMut(&mut T)) -> Result<T, String>
+crate::record: pub fn change_fields<T: Serialize>(b: &dyn Blobs, name: &str, was: &T, new: &T) -> Result<(), String>
 crate::record: pub fn join(base: Option<&[u8]>, a: &[u8], b: &[u8]) -> Option<Vec<u8>>
 crate::record: pub fn join_progress(_base: Option<&[u8]>, a: &[u8], b: &[u8]) -> Option<Vec<u8>>
 crate::record: pub trait Fresh: Sized
