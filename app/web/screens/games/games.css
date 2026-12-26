@@ -120,7 +120,7 @@
 .games-page .copy c-field { width: 330px; max-width: 100%; }
 /* a server's address with its port, whole */
 .games-page .spanel .copy c-field { flex: 0 1 460px; min-width: 0; }
-.games-page .spanel .copy input { font-size: 13px; letter-spacing: 0; }
+.games-page .spanel .copy input { font-size: var(--t-sm); letter-spacing: 0; }
 .server-page c-tabs { margin-bottom: var(--s4); }
 .gsection { background: var(--paper); border-radius: var(--r-lg); box-shadow: var(--shadow-card); padding: 20px 24px; }
 .gsection .fields { max-width: 640px; }
@@ -147,7 +147,7 @@
 .games-page .term .cmdline { margin: 0; padding: 4px 14px 10px; font: inherit; }
 .games-page .term .cmdline input { min-height: 0; padding: 0; border: 0; border-radius: 0; background: none; color: inherit; font: inherit; caret-color: currentColor; box-shadow: none; outline: 0; }
 .games-page .term:focus-within { border-color: #9aa0a6; } /* a terminal is black: kit.css has no such colour */
-@media (max-width: 720px) { .spanel { grid-template-columns: 1fr; } .spanel .cover { width: 160px; } .games-page .spanel .copy input { font-size: 12px; padding-inline: 8px; } }
+@media (max-width: 720px) { .spanel { grid-template-columns: 1fr; } .spanel .cover { width: 160px; } .games-page .spanel .copy input { font-size: var(--t-xs); padding-inline: 8px; } }
 .games-page .check .mins { width: 84px; flex: none; }
 .games-page .secrets .copy c-field { width: 260px; }
 .games-page .restart { padding: 10px 14px; background: var(--panel); border-radius: var(--r-sm); }
