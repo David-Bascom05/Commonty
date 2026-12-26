@@ -434,11 +434,12 @@ crate::game: pub struct Game :: pub router: Arc<Router>
 crate::game: pub struct Game :: pub socket: PathBuf
 crate::link: impl Link
 crate::link: impl Link :: pub fn clear(&self)
-crate::link: impl Link :: pub fn exchange(&self, to: &NodeAddr, frame: &[u8], class: Class) -> io::Result<Vec<u8>>
+crate::link: impl Link :: pub fn exchange(&self, to: &NodeAddr, frame: &[u8], turn: &Turn) -> io::Result<Vec<u8>>
 crate::link: impl Link :: pub fn new(rt: tokio::runtime::Handle) -> Arc<Link>
 crate::link: impl Link :: pub fn path(&self, key: &NodeKey) -> Option<commonty_transport::Path>
 crate::link: impl Link :: pub fn set(&self, transport: Arc<dyn Transport>)
 crate::link: impl Link :: pub fn transport(&self) -> Option<Arc<dyn Transport>>
+crate::link: impl Link :: pub fn turn(&self, to: &NodeAddr, class: Class) -> io::Result<Turn>
 crate::link: impl Trust for BoxTrust
 crate::link: impl<E: Into<io::Error>> From<E> for Unanswered
 crate::link: pub async fn serve(transport: Arc<dyn Transport>, server: Arc<dyn crate::disks::Handle>)

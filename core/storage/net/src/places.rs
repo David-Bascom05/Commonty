@@ -1,11 +1,12 @@
 //! Whose turn it is to ask a box over the transport. At most PLACES requests
 //! are open to one box; the others wait here, those somebody waits for first,
-//! the small ones of them before the large. Background work has one place at
-//! most, so a request somebody waits for always has another to come to.
+//! the small ones of them before the large. Whoever waits has a turn after
+//! OTHERS_FIRST others. Background work has one place at most, so a request
+//! somebody waits for always has another to come to.
 //!
 //! Waiting is no error while the box answers. One that falls silent fails
-//! everyone who waits for it at once: each goes on to its next route when it
-//! would have, had it asked by itself.
+//! everyone who waits for it, once a request made after its last answer has
+//! ended without one: each goes on to its next route.
 
 use commonty_transport::NodeKey;
 use std::collections::{HashMap, VecDeque};
@@ -15,7 +16,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 pub const PLACES: usize = crate::resource::PER_CONNECTION;
-// turns given to others, at most, while background work waits for one
+// turns given to others, at most, while a large request, or background work, waits for one
 const OTHERS_FIRST: u32 = 8;
 // a connection on which nothing is answered for this long is given up for a new one
 const SAYS_NOTHING: Duration = Duration::from_secs(10);
@@ -36,7 +37,8 @@ type Told = Result<Turn, String>;
 struct Line {
     open: usize,
     background: usize,
-    passed: u32,
+    // the turns others had while one of a class waited
+    passed: [u32; 3],
     waiting: [VecDeque<SyncSender<Told>>; 3],
     // signs of life: answers that came to any request, and refusals
     answers: u64,
@@ -50,21 +52,16 @@ impl Line {
         if self.open >= PLACES {
             return None;
         }
-        let [small, large, background] = &mut self.waiting;
-        let late = !background.is_empty() && (shared || self.background == 0);
-        let first = if late && self.passed >= OTHERS_FIRST { None } else { small.pop_front().map(|t| (t, Class::Small)).or_else(|| large.pop_front().map(|t| (t, Class::Large))) };
-        let next = match first {
-            Some(n) => {
-                self.passed = if late { self.passed + 1 } else { 0 };
-                n
-            }
-            None if late => {
-                self.passed = 0;
-                self.background += 1;
-                (background.pop_front()?, Class::Background)
-            }
-            None => return None,
-        };
+        let may = |l: &Line, c: Class| !l.waiting[c as usize].is_empty() && (c != Class::Background || shared || l.background == 0);
+        let all = [Class::Small, Class::Large, Class::Background];
+        // who waited longest beyond their due, else in the order of the classes
+        let class = [Class::Background, Class::Large].into_iter().find(|c| may(self, *c) && self.passed[*c as usize] >= OTHERS_FIRST)
+            .or_else(|| all.into_iter().find(|c| may(self, *c)))?;
+        for c in all {
+            self.passed[c as usize] = if c != class && may(self, c) { self.passed[c as usize] + 1 } else { 0 };
+        }
+        let next = (self.waiting[class as usize].pop_front()?, class);
+        self.background += usize::from(class == Class::Background);
         self.open += 1;
         Some(next)
     }
@@ -212,18 +209,25 @@ mod tests {
     }
 
     #[test]
-    fn background_work_is_not_put_off_for_ever() {
-        let t = Turns::new(|| false);
-        let (said, r) = channel();
-        let held = [t.take(&BOX, Class::Large).unwrap(), t.take(&BOX, Class::Large).unwrap()];
-        ask(&t, Class::Background, "sync", &said);
-        for _ in 0..20 {
-            ask(&t, Class::Small, "small", &said);
+    fn nobody_is_put_off_for_ever() {
+        for waits in [&[(Class::Background, "sync")][..], &[(Class::Large, "photo")], &[(Class::Large, "photo"), (Class::Background, "sync")]] {
+            let t = Turns::new(|| false);
+            let (said, r) = channel();
+            let held = [t.take(&BOX, Class::Small).unwrap(), t.take(&BOX, Class::Small).unwrap()];
+            for (class, name) in waits {
+                ask(&t, *class, name, &said);
+            }
+            for _ in 0..20 {
+                ask(&t, Class::Small, "small", &said);
+            }
+            let [a, _b] = held;
+            drop(a);
+            let order: Vec<&str> = (0..20 + waits.len()).map(|_| next(&r).0).collect();
+            for (_, name) in waits {
+                let at = order.iter().position(|n| n == name).unwrap();
+                assert!((OTHERS_FIRST as usize..OTHERS_FIRST as usize + waits.len()).contains(&at), "{name}: {order:?}");
+            }
         }
-        let [a, _b] = held;
-        drop(a);
-        let order: Vec<&str> = (0..21).map(|_| next(&r).0).collect();
-        assert_eq!(order.iter().position(|n| *n == "sync"), Some(OTHERS_FIRST as usize), "{order:?}");
     }
 
     #[test]

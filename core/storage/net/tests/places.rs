@@ -5,12 +5,13 @@ use commonty_storage::boxes::{DirStore, PieceStore};
 use commonty_storage_net::disks::Handle;
 use commonty_storage_net::link::{self, Link};
 use commonty_storage_net::relay_budget::{self, background};
-use commonty_storage_net::remote::{RemoteStore, Route};
+use commonty_storage_net::remote::{Latency, RemoteStore, Route};
 use commonty_storage_net::server::PieceServer;
+use commonty_storage_net::wire::Request;
 use commonty_transport::{mem, Conn, Error, Kind, NodeAddr, NodeKey, Peer, Roster, Transport};
 use ed25519_dalek::SigningKey;
 use futures_util::future::BoxFuture;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -19,13 +20,21 @@ struct Slow {
     server: PieceServer,
     now: AtomicUsize,
     most: AtomicUsize,
+    each: AtomicU64,
+    // how many seconds ago each request was signed as it came
+    signed: Mutex<Vec<u64>>,
+}
+
+fn clock() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs()
 }
 
 impl Handle for Slow {
     fn handle(&self, frame: &[u8]) -> Vec<u8> {
         let n = self.now.fetch_add(1, Ordering::SeqCst) + 1;
         self.most.fetch_max(n, Ordering::SeqCst);
-        std::thread::sleep(Duration::from_millis(40));
+        self.signed.lock().unwrap().push(clock().saturating_sub(Request::open(frame).unwrap().0.time));
+        std::thread::sleep(Duration::from_millis(self.each.load(Ordering::SeqCst)));
         let a = self.server.handle(frame);
         self.now.fetch_sub(1, Ordering::SeqCst);
         a
@@ -52,7 +61,7 @@ fn world() -> World {
     let owner = hex::encode(me);
     let disk = Arc::new(DirStore::create(&dir.path().join("disk")).unwrap());
     let server = PieceServer::new(disk, key(9), &[me], &[], &[], 1 << 30);
-    let slow = Arc::new(Slow { server, now: AtomicUsize::new(0), most: AtomicUsize::new(0) });
+    let slow = Arc::new(Slow { server, now: AtomicUsize::new(0), most: AtomicUsize::new(0), each: AtomicU64::new(40), signed: Mutex::default() });
     let roster = Roster::new();
     for (k, kind) in [(me, Kind::Device), (boxed, Kind::Box)] {
         roster.set(NodeKey(k), Peer { kind, name: String::new(), owner: String::new() });
@@ -99,6 +108,37 @@ fn many_reads_of_one_box_all_come_and_the_awaited_one_first() {
     assert!(before <= 7, "{before} went before it: {came:?}");
     assert!(w.slow.most.load(Ordering::SeqCst) <= 2);
     drop(w.rt);
+}
+
+// both places taken for four seconds each time: whoever waits signs when its
+// turn has come, and the wait is no part of how far away the box seems
+#[test]
+fn a_request_is_signed_when_its_turn_has_come() {
+    let w = world();
+    let seen = Arc::new(Latency::default());
+    let (s, waits) = (store(&w.link), store(&w.link).measured(3, seen.clone()));
+    let name = format!("o/{}/index/small", w.owner);
+    // a box takes nothing signed in the second it started
+    std::thread::sleep(Duration::from_secs(2));
+    s.put(&name, b"small").unwrap();
+    w.slow.signed.lock().unwrap().clear();
+    w.slow.each.store(4000, Ordering::SeqCst);
+    std::thread::scope(|t| {
+        for _ in 0..2 {
+            t.spawn(|| s.get_range(&name, 0, 5).unwrap());
+        }
+        std::thread::sleep(Duration::from_millis(500));
+        w.slow.each.store(1, Ordering::SeqCst);
+        t.spawn(|| {
+            let began = Instant::now();
+            waits.get_range(&name, 0, 5).unwrap();
+            assert!(began.elapsed() > Duration::from_secs(3), "it did not wait");
+        });
+    });
+    let ago = w.slow.signed.lock().unwrap().clone();
+    assert!(ago.len() == 3 && ago.iter().all(|s| *s <= 1), "signed {ago:?} s before they came");
+    let far = seen.get(3).unwrap();
+    assert!(far < 1_000_000, "{far} µs away");
 }
 
 // a way out on which nothing is ever answered

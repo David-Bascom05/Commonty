@@ -422,15 +422,18 @@ impl Link {
         }
     }
 
+    /// Waits for its turn to ask the box at `to` (places.rs)
+    pub fn turn(&self, to: &NodeAddr, class: Class) -> io::Result<Turn> {
+        self.turns.take(&to.key, class)
+    }
+
     // one frame to the box at `to`, its answer back; waited on from a plain
     // thread (a caller inside some runtime gets one of its own for the wait).
-    // It first waits its turn (places.rs), which is no part of the time an
-    // answer may take
-    pub fn exchange(&self, to: &NodeAddr, frame: &[u8], class: Class) -> io::Result<Vec<u8>> {
-        let turn = self.turns.take(&to.key, class)?;
+    // `turn`: the caller's, had before it signed the frame
+    pub fn exchange(&self, to: &NodeAddr, frame: &[u8], turn: &Turn) -> io::Result<Vec<u8>> {
         let wait = || {
             self.rt.block_on(async {
-                tokio::time::timeout(EXCHANGE, self.exchange_async(to, frame, &turn))
+                tokio::time::timeout(EXCHANGE, self.exchange_async(to, frame, turn))
                     .await
                     .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "no answer"))?
             })
