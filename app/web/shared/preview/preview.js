@@ -16,6 +16,7 @@ c-preview { display: block; min-width: 0; }
 const KINDS = { stl: "stl", "3mf": "3mf", svg: "svg", csv: "csv", tsv: "tsv", fg: "fg", step: "step", stp: "step" };
 for (const e of ["gbr", "ger", "gtl", "gbl", "gts", "gbs", "gto", "gbo", "gtp", "gbp", "gko", "gml", "gm1", "gm2", "g1", "g2", "g3", "g4", "gp1", "gp2"]) KINDS[e] = "gerber";
 for (const e of ["drl", "xln", "exc"]) KINDS[e] = "drill";
+KINDS.dxf = "dxf";
 for (const e of ["kicad_pcb", "kicad_mod", "kicad_sch", "kicad_sym"]) KINDS[e] = e;
 for (const e of ["png", "jpg", "jpeg", "gif", "webp", "bmp", "ico"]) KINDS[e] = "image";
 // named as pictures, but none that can be checked before the browser reads it (docs/design/previews.md)
