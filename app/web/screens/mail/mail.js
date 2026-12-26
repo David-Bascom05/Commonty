@@ -15,7 +15,7 @@ import { moreRows, rows } from "../../kit/rows.js";
 import { pieces } from "../../shared/preview/pieces.js";
 import { kindOf, preview } from "../../shared/preview/preview.js";
 import { namesIn, suggest } from "./people.js";
-import { invoke, $, status, go, toast, fail, size, when, moment, isToday, phone } from "../../app.js";
+import { invoke, $, status, isOpen, go, toast, fail, size, when, moment, isToday, phone } from "../../app.js";
 
 // the page's one frame, kept in index.html's #frames while no HTML shows
 const frame = document.getElementById("mail-html");
@@ -455,7 +455,7 @@ function drawDrafts() {
         el("span", { className: "time" }, d.files ? icon("clip", 14) : null, when(d.at))),
       el("span", { className: "subj", text: d.subject || "(no subject)", title: d.subject || "(no subject)" }),
       d.had?.length ? el("span", { className: "versions", text: `${d.had.join(", ")} ${d.had.length > 1 ? "have" : "has"} it, not everyone` })
-        : d.maybeSent ? el("span", { className: "versions", text: "May already have been sent" }) : null,
+        : d.waits ? el("span", { className: "versions", text: "Waiting to send" }) : d.maybeSent ? el("span", { className: "versions", text: "May already have been sent" }) : null,
       d.versions > 1 ? el("span", { className: "versions", text: `${d.versions} versions` }) : null);
     row.dataset.id = d.id;
     return row;
@@ -1155,6 +1155,8 @@ function discarded(ref, text) {
 // once when the person locks, closes or leaves the app. One that ends before
 // that has it under Drafts, and Mail opens on it
 const HELD = 6000;
+// the longest that Send waits to hear whether the names are good
+const SOON = 1000;
 const reaches = (aliases, how) => Object.entries(aliases).map(([a, whose]) => `${a} ${how} ${whose}`).join(", ");
 let outgoing = [];
 function sendSoon(message) {
@@ -1171,9 +1173,9 @@ function sendSoon(message) {
         if (undo === it.undo) undo = null;
         try {
           const sent = await mailDo(message);
-          // the alias passed on to somebody else since it was looked up
-          if (!sent.ok) throw new Error(`${reaches(sent.aliases, "now reaches")}: not sent`);
-          toast(sent.notKept ? `Sent. The copy in Sent was not kept: ${sent.notKept}` : "Sent", sent.notKept ? "error" : "");
+          // the alias passed on to somebody else since it was looked up, or not looked up yet
+          if (!sent.ok) throw new Error(`${reaches(sent.aliases, "reaches")}: not sent`);
+          if (sent.waits) { toast("Sends when you are online"); later(FIRST); } else toast(sent.notKept ? `Sent. The copy in Sent was not kept: ${sent.notKept}` : "Sent", sent.notKept ? "error" : "");
           if (!writing) await forgetOpen();
         } catch (e) {
           fail(e);
@@ -1197,6 +1199,31 @@ function sendSoon(message) {
   undo = it.undo;
   if (!writing) mailDo({ do: "draftKeepOpen", open: { id, field: "compose-body", start: 0, end: 0, top: 0 } }).catch(() => {}); // it is under Drafts all the same
 }
+// What waits because the mail service gave no answer goes by itself: tried soon
+// after an unlock and once the app is online again, then ever more seldom
+const FIRST = 15000, SELDOM = 5 * 60000;
+let trying = null, pause = FIRST;
+function later(ms) {
+  clearTimeout(trying);
+  pause = ms;
+  trying = setTimeout(sendWaiting, ms);
+}
+async function sendWaiting() {
+  clearTimeout(trying);
+  if (!isOpen()) return;
+  const mine = writing && !writing.closed ? [writing.id] : [];
+  let r;
+  try { r = await mailDo({ do: "sendWaiting", but: [...mine, ...outgoing.map((o) => o.id)] }); }
+  catch (e) { console.error("mail: what waits is tried again later", e); later(SELDOM); return; }
+  if (!r) return;
+  if (r.sent) toast(r.sent > 1 ? `Sent ${r.sent} emails` : "Sent");
+  for (const p of r.problems ?? []) toast(p.why, "error", [["Open", () => go("compose", { draft: p.id })]]);
+  if (screen && (r.sent || r.problems?.length)) readDrafts(screen);
+  if (r.waiting) later(Math.min(pause * 2, SELDOM));
+}
+window.addEventListener("commonty-reach", (e) => { if (!e.detail?.offline) later(FIRST / 15); });
+window.addEventListener("commonty-opened", () => later(FIRST / 3));
+window.addEventListener("commonty-locked", () => clearTimeout(trying));
 const sendNow = () => Promise.all(outgoing.map((o) => o.go()));
 window.addEventListener("commonty-finish", (e) => e.detail.push(sendNow()));
 document.addEventListener("visibilitychange", () => { if (document.hidden) sendNow(); });
@@ -1432,7 +1459,10 @@ function writer(p, over, under = null) {
         const message = { do: "send", to: to.value.trim(), cc: cc.value.trim(), bcc: bcc.value.trim(), subject: subject.value, body: body.value, confirm: confirmed, files, draft: stamp && { id, stamp } };
         // a draft that is kept goes after its Undo; what is wrong with it is said here
         const held = Boolean(message.draft) && !mine.failed;
-        const sent = await mailDo(held ? { ...message, do: "checkSend" } : message);
+        const asked = mailDo(held ? { ...message, do: "checkSend" } : message);
+        // a slow line, or none: it goes on, and the send itself says what is wrong
+        const sent = await (held ? Promise.race([asked, new Promise((r) => { setTimeout(r, SOON, { ok: true }); })]) : asked);
+        if (held) asked.catch(() => {}); // refused later than that: said when it goes
         // an alias: only the mail service says whose it is, so the sender confirms
         if (sent.ok === false && sent.aliases) {
           const whose = Object.values(sent.aliases);
@@ -1523,7 +1553,7 @@ function writer(p, over, under = null) {
       go("compose", has ? { draft: id, at } : { ...p, to: to.value, cc: cc.value, bcc: bcc.value });
     };
 
-    const mine = { keeper, closed: false, failed: false, reload, close, place, atOnce, stamped: () => stamp,
+    const mine = { id, keeper, closed: false, failed: false, reload, close, place, atOnce, stamped: () => stamp,
       // Reply made Reply all, or the other way
       people: (whose) => {
         for (const [f, name] of [[to, "to"], [cc, "cc"], [bcc, "bcc"]]) f.value = whose[name];
@@ -1544,6 +1574,7 @@ function writer(p, over, under = null) {
         drawOthers(d.others ?? []);
         // sent with no answer heard: the person decides, nothing is lost
         if (d.maybeSent && !d.begun) say("This may already have been sent: no answer was heard. Look in Sent before sending it again.");
+        if (d.waits) say("Sends when you are online", "wait");
         if (d.problem) say(d.problem);
         const at = p.at?.id === id ? p.at : null;
         const field = { "compose-to": to, "compose-cc": cc, "compose-bcc": bcc, "compose-subject": subject }[at?.field] ?? body;

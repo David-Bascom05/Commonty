@@ -236,7 +236,10 @@ function settle() {
     if (opened) { clear(); forgetErrors(); }
     opened = false;
   };
-  if (s.unlocked && s.setUp && !s.needsLock) opened = true;
+  if (s.unlocked && s.setUp && !s.needsLock && !opened) {
+    opened = true;
+    window.dispatchEvent(new CustomEvent("commonty-opened"));
+  }
   // no key can be made or opened without one
   if (s.needsLock) {
     forget();

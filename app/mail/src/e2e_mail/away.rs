@@ -1,0 +1,152 @@
+//! Nothing answers, neither the services nor a box: Mail is read and written
+//! as ever, and what is sent goes by itself once the mail service answers.
+use super::several::{again, go, keep, receive, text, ID};
+use super::*;
+use std::net::{TcpListener, TcpStream};
+use std::sync::atomic::{AtomicU8, Ordering};
+use std::time::{Duration, Instant};
+
+const ANSWERS: u8 = 0;
+const REFUSES: u8 = 1;
+// taken, and never answered: a line that is there and carries nothing
+const SILENT: u8 = 2;
+
+// a service behind a line that can be cut
+fn line(to: &str) -> (String, Arc<AtomicU8>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let how = Arc::new(AtomicU8::new(ANSWERS));
+    let (to, is) = (to.trim_start_matches("http://").to_string(), how.clone());
+    std::thread::spawn(move || {
+        let mut held = Vec::new();
+        for from in listener.incoming().flatten() {
+            match is.load(Ordering::SeqCst) {
+                ANSWERS => {}
+                SILENT => {
+                    held.push(from);
+                    continue;
+                }
+                _ => continue,
+            }
+            let there = TcpStream::connect(&to).unwrap();
+            for (mut a, mut b) in [(from.try_clone().unwrap(), there.try_clone().unwrap()), (there, from)] {
+                std::thread::spawn(move || {
+                    let _ = std::io::copy(&mut a, &mut b);
+                    let _ = b.shutdown(std::net::Shutdown::Write);
+                });
+            }
+        }
+    });
+    (url, how)
+}
+
+struct Away {
+    lines: [Arc<AtomicU8>; 2],
+    ann_box: PathBuf,
+}
+
+impl Away {
+    fn go(&self, how: u8) {
+        self.lines.iter().for_each(|l| l.store(how, Ordering::SeqCst));
+        std::fs::rename(&self.ann_box, self.ann_box.with_extension("away")).unwrap();
+    }
+    fn back(&self) {
+        std::fs::rename(self.ann_box.with_extension("away"), &self.ann_box).unwrap();
+        self.lines.iter().for_each(|l| l.store(ANSWERS, Ordering::SeqCst));
+    }
+}
+
+fn ann(w: &mut World) -> (Device, Away) {
+    let real = (w.url.clone(), w.mail.clone());
+    let ((url, users), (mail, hold)) = (line(&real.0), line(&real.1));
+    (w.url, w.mail) = (url, mail);
+    let (ann, ann_box) = w.member("ann");
+    (w.url, w.mail) = real;
+    (ann, Away { lines: [users, hold], ann_box })
+}
+
+fn quick<T>(what: &str, f: impl FnOnce() -> T) -> T {
+    let began = Instant::now();
+    let out = f();
+    println!("{what:<40} {:>8.1} ms", began.elapsed().as_secs_f64() * 1000.0);
+    // (far under any wait for an answer, with room for a busy machine)
+    assert!(began.elapsed() < Duration::from_secs(2), "{what} waited for an answer: {:?}", began.elapsed());
+    out
+}
+
+#[test]
+fn with_nothing_reachable_mail_is_read_and_written_and_sent_later() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut w = world(tmp.path());
+    let (ann, away) = &ann(&mut w);
+    let bob = &w.member("bob");
+    pump(&w.svc, &w.mail, now());
+    arrives(&w.mail, "a prize");
+    ann.test_box_fetch(&away.ann_box);
+    list(ann, MailFilter::default());
+
+    away.go(SILENT);
+    let l = quick("list", || ann.mail(&Mail::List { filter: MailFilter::default() }).unwrap());
+    assert_eq!((l["entries"][0]["subject"].as_str(), &l["protectionWarning"]), (Some("a prize"), &Value::Null));
+    let id = l["entries"][0]["id"].as_str().unwrap().to_string();
+    quick("open", || ann.mail(&Mail::Open { id: id.clone(), quietly: true }).unwrap());
+    quick("mark", || ann.mail(&Mail::Mark { id: id.clone(), read: Some(true), spam: None }).unwrap());
+    quick("search", || ann.mail(&Mail::List { filter: MailFilter { text: Some("casino".into()), ..Default::default() } }).unwrap());
+    let big = vec![7u8; 10 << 20];
+    let files: Vec<DraftFile> = serde_json::from_value(quick("attach 10 MB", || ann.attach_files(&[], vec![("big.bin".into(), big.clone())]).unwrap())).unwrap();
+    let t = DraftText { files, ..text("bob", "", "", "at ten") };
+    let draft = quick("save the draft", || keep(ann, &t));
+    quick("drafts", || ann.mail(&Mail::Drafts).unwrap());
+    away.lines.iter().for_each(|l| l.store(REFUSES, Ordering::SeqCst));
+    let waits = json!({ "ok": true, "waits": true });
+    assert_eq!(quick("send", || go(ann, &t, draft)).unwrap(), waits);
+    let row = &ann.mail(&Mail::Drafts).unwrap()[0];
+    assert_eq!((&row["waits"], &row["maybeSent"]), (&json!(true), &json!(false)));
+    let tries = |d: &Device, but: &[&str]| d.mail(&Mail::SendWaiting { but: but.iter().map(|s| s.to_string()).collect() }).unwrap();
+    let is = |sent: usize, waiting: usize| json!({ "sent": sent, "waiting": waiting, "problems": [] });
+    assert_eq!(tries(ann, &[]), is(0, 1));
+
+    // the app ends, and starts again
+    ann.lock(Why::Asked);
+    assert!(ann.mail(&Mail::SendWaiting { but: vec![] }).is_err());
+    ann.unlock_now(Some("654321"), &|_| Ok(())).unwrap();
+    assert_eq!(tries(ann, &[]), is(0, 1));
+    away.back();
+    // not one the window has open
+    assert_eq!(tries(ann, &[ID]), is(0, 1));
+    assert_eq!(tries(ann, &[]), is(1, 0));
+    assert_eq!(ann.mail(&Mail::Drafts).unwrap(), json!([]));
+    receive(bob);
+    let l = list(&bob.0, MailFilter::default());
+    assert_eq!((l["entries"].as_array().unwrap().len(), l["entries"][0]["attachments"].as_u64()), (1, Some(1)));
+}
+
+#[test]
+fn a_mail_that_waits_and_is_changed_or_wrong_goes_to_nobody() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut w = world(tmp.path());
+    let (ann, away) = &ann(&mut w);
+    let bob = &w.member("bob");
+    pump(&w.svc, &w.mail, now());
+    let tries = || ann.mail(&Mail::SendWaiting { but: vec![] }).unwrap();
+    // changed since: Send is the person's again
+    away.go(REFUSES);
+    let t = text("bob", "", "", "at ten");
+    assert_eq!(go(ann, &t, keep(ann, &t)).unwrap()["waits"], true);
+    std::thread::sleep(Duration::from_millis(1100));
+    let changed = DraftText { body: "at noon".into(), ..t };
+    keep(ann, &changed);
+    away.back();
+    assert_eq!(tries(), json!({ "sent": 0, "waiting": 0, "problems": [] }));
+    receive(bob);
+    assert_eq!(list(&bob.0, MailFilter::default())["entries"], json!([]));
+    assert_eq!(again(ann).unwrap(), json!({ "ok": true }));
+    // to nobody there is: said once, and under Drafts
+    away.go(REFUSES);
+    let t = text("nobody", "", "", "at ten");
+    assert_eq!(go(ann, &t, keep(ann, &t)).unwrap()["waits"], true);
+    away.back();
+    assert_eq!(tries(), json!({ "sent": 0, "waiting": 0, "problems": [{ "id": ID, "why": "nobody is not a member" }] }));
+    assert_eq!(tries()["problems"], json!([]));
+    assert_eq!(ann.mail(&Mail::Drafts).unwrap()[0]["waits"], false);
+}

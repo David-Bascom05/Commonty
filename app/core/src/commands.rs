@@ -581,6 +581,9 @@ pub enum Mail {
     DraftSave { id: String, text: DraftText, #[serde(default)] on: Option<String>, #[serde(default)] now: bool },
     /// discarded: what `stamp` stands for, on every device
     DraftRemove { draft: DraftRef },
+    /// the mails that wait because the mail service gave no answer, but for
+    /// those the window has in hand
+    SendWaiting { but: Vec<String> },
     /// the draft the window has open (and where in it), or none
     DraftKeepOpen { open: Option<serde_json::Value> },
     DraftLastOpen,

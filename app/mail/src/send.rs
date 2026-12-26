@@ -15,15 +15,21 @@ use commonty_mail::summary::Summary;
 use commonty_mail_box::{signed, Answer, Hold};
 use commonty_accounts_worker::service::State;
 use commonty_app_core::spam;
-use serde_json::json;
+use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::Duration;
 
 pub(crate) enum Sent {
     // delivered to all; why the sender's copy was not kept, if it was not
     Done(Option<String>),
     // aliases: whose the mail service says each is, for the sender to confirm
     Aliases(BTreeMap<String, String>),
+    // the mail service gave no answer: the draft waits, and goes by itself
+    // (send_waiting). Sent twice, it arrives once
+    Later,
 }
 
 /// A mail as it was written: the names with commas between
@@ -161,8 +167,72 @@ impl Post<'_> {
 }
 
 /// Mail to members: each one's mail key looked up, all of it checked before
-/// anything goes (`check`: that alone), then a copy for each
+/// anything goes (`check`: that alone), then a copy for each. From a draft it
+/// waits where nothing answers, and an app that ended meanwhile goes on with it
 pub(crate) fn send(d: &Device, l: &Letter, draft: Option<&DraftRef>, check: bool) -> Result<Sent, String> {
+    let Some(draft) = draft.filter(|_| !check) else { return go(d, l, draft, check) };
+    if let Err(e) = drafts::wait(d, draft) {
+        eprintln!("mail: that a draft waits is not written down: {e}");
+    }
+    let went = go(d, l, Some(draft), false);
+    // locked meanwhile, it waits on
+    if !matches!(went, Ok(Sent::Later)) && d.account_key().is_ok() {
+        drafts::waits_no_more(d, &draft.id);
+    }
+    went
+}
+
+/// The mails that wait, sent if the mail service answers now: how many went
+/// and still wait, and what the person has to look at
+pub(crate) fn send_waiting(d: &Device, but: &[String]) -> Result<Value, String> {
+    // one at a time, by the device's folder
+    static BUSY: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
+    struct Free<'a>(&'a Path);
+    impl Drop for Free<'_> {
+        fn drop(&mut self) {
+            BUSY.lock().unwrap_or_else(|e| e.into_inner()).remove(self.0);
+        }
+    }
+    if !BUSY.lock().unwrap_or_else(|e| e.into_inner()).insert(d.dir.clone()) {
+        return Ok(json!({ "sent": 0, "waiting": 1, "problems": [] }));
+    }
+    let _free = Free(&d.dir);
+    let (mut sent, mut waiting, mut problems) = (0, 0, Vec::new());
+    let mut heard = true;
+    for (draft, t) in drafts::waiting(d)? {
+        if !heard || but.contains(&draft.id) {
+            waiting += 1;
+            continue;
+        }
+        let mut say = |why: String| problems.push(json!({ "id": draft.id, "why": why }));
+        let files = match drafts::attached(d, &t.files) {
+            Ok(files) => files,
+            Err(e) => {
+                eprintln!("mail: waits for an attached file: {e}");
+                waiting += 1;
+                continue;
+            }
+        };
+        let letter = Letter { to: &t.to, cc: &t.cc, bcc: &t.bcc, subject: &t.subject, body: &t.body, confirm: &BTreeMap::new(), files: &files };
+        match send(d, &letter, Some(&draft), false) {
+            Ok(Sent::Done(kept)) => {
+                sent += 1;
+                if let Some(why) = kept {
+                    say(format!("Sent. The copy in Sent was not kept: {why}"));
+                }
+            }
+            Ok(Sent::Later) => {
+                heard = false;
+                waiting += 1;
+            }
+            Ok(Sent::Aliases(whose)) => say(format!("Not sent: {}", whose.iter().map(|(a, who)| format!("{a} reaches {who}")).collect::<Vec<_>>().join(", "))),
+            Err(why) => say(why),
+        }
+    }
+    Ok(json!({ "sent": sent, "waiting": waiting, "problems": problems }))
+}
+
+fn go(d: &Device, l: &Letter, draft: Option<&DraftRef>, check: bool) -> Result<Sent, String> {
     let account = &d.account_key()?;
     let key = d.with_client(|c| Ok(c.device_key()))?;
     if l.subject.chars().any(char::is_control) || l.subject.len() > 300 {
@@ -206,6 +276,8 @@ pub(crate) fn send(d: &Device, l: &Letter, draft: Option<&DraftRef>, check: bool
     let people = match reach(d, l, &all, &begun.had, key.clone())? {
         Reached::All(people) => people,
         Reached::Aliases(whose) => return Ok(Sent::Aliases(whose)),
+        Reached::Nobody if draft.is_some() || check => return Ok(Sent::Later),
+        Reached::Nobody => return Err("The mail service did not answer: not sent".into()),
     };
     let me = d.bound().map(|b| b.username).unwrap_or_default();
     let date = commonty_app_device::device::now();
@@ -220,7 +292,14 @@ pub(crate) fn send(d: &Device, l: &Letter, draft: Option<&DraftRef>, check: bool
     }
 
     let signer = Signer(key);
-    let agent = ureq::Agent::config_builder().http_status_as_error(false).build().into();
+    let agent = ureq::Agent::config_builder()
+        .http_status_as_error(false)
+        // (a large mail may take long to go up a slow line)
+        .timeout_connect(Some(Duration::from_secs(10)))
+        .timeout_send_body(Some(Duration::from_secs(20 * 60)))
+        .timeout_recv_response(Some(Duration::from_secs(60)))
+        .build()
+        .into();
     let post = Post { d, account, signer: &signer, agent };
     let summary = Summary { subject: l.subject.to_string(), date: date.to_string(), received: date, ..Summary::default() };
     let st = d.fresh_state()?;
@@ -318,13 +397,15 @@ pub(crate) fn send(d: &Device, l: &Letter, draft: Option<&DraftRef>, check: bool
         drafts::delivered(d, &on.draft);
         return Ok(Sent::Done(kept));
     }
-    if !unknown {
-        drafts::not_sent(d, &on.draft.id);
-        // nobody has it: it can be changed again
-        if first && on.begun.had.is_empty() {
-            on.begun = Default::default();
-            on.save()?;
-        }
+    if unknown {
+        eprintln!("mail: waits, no answer: {}", missing[0].1);
+        return Ok(Sent::Later);
+    }
+    drafts::not_sent(d, &on.draft.id);
+    // nobody has it: it can be changed again
+    if first && on.begun.had.is_empty() {
+        on.begun = Default::default();
+        on.save()?;
     }
     let have = on.begun.had.iter().map(|h| h.name.as_str()).collect::<Vec<_>>().join(", ");
     let why = missing[0].1.clone();
@@ -336,6 +417,8 @@ pub(crate) fn send(d: &Device, l: &Letter, draft: Option<&DraftRef>, check: bool
 }
 
 enum Reached {
+    // no answer from the services
+    Nobody,
     All(Vec<Person>),
     Aliases(BTreeMap<String, String>),
 }
@@ -356,12 +439,25 @@ fn reach(d: &Device, l: &Letter, all: &[(String, Role)], had: &[Had], key: std::
     }
     let hold = d.mail_hold(key)?;
     let users = d.users()?;
-    let st = d.fresh_state()?;
+    let heard = users.answered();
+    let st = match d.fresh_state() {
+        Ok(st) => st,
+        Err(e) if users.answered() == heard => {
+            eprintln!("mail: waits, the users service gave no answer: {e}");
+            return Ok(Reached::Nobody);
+        }
+        Err(e) => return Err(e),
+    };
     let mut found = Vec::new();
     for (name, role) in new {
-        let at = match hold.call("lookup", json!({ "address": name }), 1 << 16)? {
-            Answer::Json(v) => v,
-            Answer::Bytes(_) => return Err("the mail service answered something else".into()),
+        let at = match hold.call("lookup", json!({ "address": name }), 1 << 16) {
+            Ok(Answer::Json(v)) => v,
+            Err(e) if hold.unheard() => {
+                eprintln!("mail: waits, the mail service gave no answer: {e}");
+                return Ok(Reached::Nobody);
+            }
+            Err(e) => return Err(e),
+            Ok(Answer::Bytes(_)) => return Err("the mail service answered something else".into()),
         };
         let routed = commonty_accounts::users::hex32(at["account"].as_str().unwrap_or_default()).ok();
         let account = if name.contains('.') {

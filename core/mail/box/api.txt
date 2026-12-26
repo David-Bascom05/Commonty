@@ -7,6 +7,7 @@ crate: #[derive(Debug, Default, PartialEq, Eq)] pub struct Round :: pub stored: 
 crate: impl Hold for HttpHold
 crate: impl HttpHold
 crate: impl HttpHold :: pub fn new(base: &str, key: Box<dyn KeySigner>) -> HttpHold
+crate: impl HttpHold :: pub fn unheard(&self) -> bool
 crate: pub const CONTEXT: &str
 crate: pub const MOST_ACK: u64
 crate: pub const MOST_BODY: u64

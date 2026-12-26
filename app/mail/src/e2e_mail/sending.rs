@@ -128,15 +128,18 @@ fn a_send_cut_off_anywhere_arrives_once_and_keeps_its_copy() {
     };
     let cut = |s: &Send, how: u8| {
         lose.store(how, Ordering::SeqCst);
-        send(ann, s).unwrap_err();
+        assert_eq!(send(ann, s).unwrap(), json!({ "ok": true, "waits": true }));
         let kept = ann.mail(&Mail::Drafts).unwrap();
         assert_eq!((kept[0]["id"].as_str(), kept[0]["maybeSent"].as_bool()), (Some(s.id.as_str()), Some(true)), "kept, and said to be perhaps sent");
     };
 
-    // stopped before the service had it
+    let waiting = || ann.mail(&Mail::SendWaiting { but: vec![] }).unwrap();
+    let went = |sent: usize| json!({ "sent": sent, "waiting": 0, "problems": [] });
+
+    // stopped before the service had it: it goes by itself
     let s = draft(ann, '1', "never reached the service", None);
     cut(&s, LOSE_REQUEST);
-    send(ann, &s).unwrap();
+    assert_eq!(waiting(), went(1));
     once(&s.body);
 
     // the service has it, the answer is lost, and it is sent again
@@ -150,8 +153,9 @@ fn a_send_cut_off_anywhere_arrives_once_and_keeps_its_copy() {
     let s = draft(ann, '3', "already received", None);
     cut(&s, LOSE_ANSWER);
     receive();
-    send(ann, &s).unwrap();
+    assert_eq!(waiting(), went(1));
     once(&s.body);
+    assert_eq!(waiting(), went(0));
 
     // stopped after the copy was kept, before the draft was let go: the same
     // send once more adds nothing

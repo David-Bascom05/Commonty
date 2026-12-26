@@ -741,6 +741,7 @@ impl MailExt for Device {
                     Sent::Done(None) => json!({ "ok": true }),
                     Sent::Done(Some(why)) => json!({ "ok": true, "notKept": why }),
                     Sent::Aliases(whose) => json!({ "ok": false, "aliases": whose }),
+                    Sent::Later => json!({ "ok": true, "waits": true }),
                 }
             }
             Mail::Forward { id } => {
@@ -749,6 +750,7 @@ impl MailExt for Device {
                 })?;
                 self.attach_files(&[], files)?
             }
+            Mail::SendWaiting { but } => send::send_waiting(self, but)?,
             Mail::Drafts => json!(crate::drafts::list(self)?),
             Mail::DraftOpen { id } => crate::drafts::open(self, id)?,
             Mail::DraftRemove { draft } => {
@@ -782,6 +784,7 @@ impl MailExt for Device {
         Ok(match send::send(self, &letter, None, false)? {
             Sent::Done(None) => json!({ "ok": true }),
             Sent::Done(Some(why)) => json!({ "ok": true, "notKept": why }),
+            Sent::Later => return Err("The mail service did not answer: not sent".into()),
             Sent::Aliases(whose) => json!({ "ok": false, "aliasOf": whose.into_values().next() }),
         })
     }

@@ -280,6 +280,14 @@ it was typed, never whose it is.
 
 Forward is a new mail: the words under a short head, the files attached.
 
+With no answer from the services, or none from the hold, the mail waits: the
+draft stays, said to wait, and `mail-waiting/<id>` in the app's folder on this
+device holds when it was typed, nothing else. It is written before the first try,
+so an app that ends meanwhile goes on. The window tries again after an unlock,
+when the app is online again, and from 30 seconds to 5 minutes apart while one
+waits. A draft changed since, here or on another device, waits for the person
+again, and so does one that is refused. The one the window has open is left out.
+
 The Sent copy is kept before the draft is let go. A send with no draft (a
 program on this computer) has a random id: asked again, it sends again.
 

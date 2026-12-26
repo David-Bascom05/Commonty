@@ -24,6 +24,8 @@ const OPEN: &str = "mail-open.json";
 const WHICH: &str = "which draft was open";
 // a file a draft being sent, by its id
 const SENDING: &str = "mail-sending";
+// a file a draft that goes as soon as the mail service answers, by its id
+const WAITING: &str = "mail-waiting";
 // said once something saved here was found damaged
 const SET_ASIDE: &str = "Something saved on this device is damaged and does not open. It is set aside, not deleted.";
 
@@ -172,6 +174,7 @@ pub(crate) fn list(d: &Device) -> Result<Vec<Value>, String> {
             "to": to,
             "had": had, "subject": t.text.subject, "at": t.at, "files": t.text.files.len(), "versions": all.len(),
             "maybeSent": maybe_sent(d, name.strip_prefix(NAMES).unwrap_or_default()),
+            "waits": waits(d, name.strip_prefix(NAMES).unwrap_or_default(), t.at),
         })));
     }
     rows.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
@@ -203,8 +206,10 @@ pub(crate) fn open(d: &Device, id: &str) -> Result<Value, String> {
         return if problems.is_empty() { Ok(Value::Null) } else { Err(problems.join(" ")) };
     };
     let unread = || "this draft cannot be read by this version".to_string();
-    let mut out = shown(&decode(&read.bytes).ok_or_else(unread)?.text, read.stamp);
+    let now = decode(&read.bytes).ok_or_else(unread)?;
+    let mut out = shown(&now.text, read.stamp);
     out["id"] = id.into();
+    out["waits"] = waits(d, id, now.at).into();
     out["maybeSent"] = maybe_sent(d, id).into();
     problems.dedup();
     if !problems.is_empty() {
@@ -233,6 +238,7 @@ pub(crate) fn remove(d: &Device, id: &str, stamp: &str) -> Result<(), String> {
     // nothing is left of a send of it to finish
     if s.read(&name).is_ok_and(|r| r.is_none()) {
         not_sent(d, id);
+        waits_no_more(d, id);
     }
     if had.is_empty() {
         return Ok(());
@@ -401,6 +407,60 @@ fn finish(d: &Device, id: &str, stamp: &str) {
         Ok(()) => not_sent(d, id),
         Err(e) => eprintln!("mail: sent, its draft not let go: {e}"),
     }
+}
+
+// Send was pressed for it as it was typed then: a draft changed since, here or
+// on another device, waits for the person again. On this device alone
+#[derive(Serialize, Deserialize)]
+struct Waits {
+    at: u64,
+}
+
+fn waits_file(id: &str) -> Result<String, String> {
+    Ok(format!("{WAITING}/{}", hex_of(id, 32)?))
+}
+
+fn waits(d: &Device, id: &str, at: u64) -> bool {
+    waits_file(id).is_ok_and(|f| matches!(note_at::<Waits>(&d.dir.join(f), "whether a draft waits"), Ok(Some(w)) if w.at == at))
+}
+
+/// Written before it is tried, so that an app that ends meanwhile goes on
+pub(crate) fn wait(d: &Device, draft: &DraftRef) -> Result<(), String> {
+    let Some((t, _, _)) = texts(&saves(d), &name_of(&draft.id)?)?.into_iter().next() else { return Ok(()) };
+    let bytes = serde_json::to_vec(&Waits { at: t.at }).map_err(|e| e.to_string())?;
+    atomic_write(&d.dir, &waits_file(&draft.id)?, &bytes, None).map_err(|e| e.to_string())
+}
+
+pub(crate) fn waits_no_more(d: &Device, id: &str) {
+    let Ok(file) = waits_file(id) else { return };
+    match std::fs::remove_file(d.dir.join(file)) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => eprintln!("mail: a draft still said to wait: {e}"),
+        _ => {}
+    }
+}
+
+/// The drafts that wait, as they are now
+pub(crate) fn waiting(d: &Device) -> Result<Vec<(DraftRef, DraftText)>, String> {
+    let all = match std::fs::read_dir(d.dir.join(WAITING)) {
+        Ok(all) => all,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(vec![]),
+        Err(e) => return Err(format!("what waits to be sent cannot be read now: {e}")),
+    };
+    let mut out = Vec::new();
+    for entry in all.flatten() {
+        let id = entry.file_name().to_string_lossy().into_owned();
+        let Ok(name) = name_of(&id) else { continue };
+        // (one that cannot be read now waits on)
+        let Ok(mut texts) = texts(&saves(d), &name) else { continue };
+        match texts.len() {
+            1 if waits(d, &id, texts[0].0.at) => {
+                let (t, stamp, _) = texts.remove(0);
+                out.push((DraftRef { id, stamp: stamp.to_string() }, t.text));
+            }
+            _ => waits_no_more(d, &id),
+        }
+    }
+    Ok(out)
 }
 
 fn finish_sends(d: &Device) -> Vec<String> {
