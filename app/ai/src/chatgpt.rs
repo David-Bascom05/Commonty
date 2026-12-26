@@ -336,7 +336,7 @@ fn with_token<T>(d: &Device, mut f: impl FnMut(&str) -> Result<T, Fail>) -> Resu
     match f(&t) {
         Ok(v) => Ok(v),
         Err(Fail::Said(why)) => Err(why),
-        Err(Fail::Token) => match f(&*access(d, Some(&t))?) {
+        Err(Fail::Token) => match f(&access(d, Some(&t))?) {
             Ok(v) => Ok(v),
             Err(Fail::Said(why)) => Err(why),
             Err(Fail::Token) => Err("ChatGPT refused the sign-in".into()),

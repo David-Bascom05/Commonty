@@ -42,7 +42,7 @@ pub(crate) fn sealing_of(d: &Device, k: &Key) -> Result<Sealing, String> {
 }
 
 pub(crate) fn seal_with(sealing: &Sealing, k: &Key) -> Result<Key, String> {
-    let sealed = crypto::seal(&**sealing, &about(k), k.secret.as_bytes()).map_err(|e| e.to_string())?;
+    let sealed = crypto::seal(sealing, &about(k), k.secret.as_bytes()).map_err(|e| e.to_string())?;
     Ok(Key { secret: hex::encode(sealed), ..k.clone() })
 }
 

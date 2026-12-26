@@ -290,7 +290,8 @@ fn refusal(status: u16, body: &[u8]) -> Fail {
     let is = |w: &str| [&e["code"], &e["type"], &v["code"]].iter().any(|c| *c == w);
     Fail::Said(match status {
         401 => return Fail::Token,
-        429 if is("subscription_sharing_usage_limit_exceeded") => "Your ChatGPT plan is used up for now".into(),
+        // before an answer or in the middle of one
+        _ if is("subscription_sharing_usage_limit_exceeded") => "Your ChatGPT plan is used up for now".into(),
         429 => "ChatGPT is asked too much at the moment".into(),
         403 => ELSEWHERE.into(),
         _ => format!("ChatGPT answered {status}{}", e["code"].as_str().map_or(String::new(), |c| format!(" ({})", code_of(c)))),
@@ -392,16 +393,16 @@ pub fn run(http: &dyn Http, reach: &Reach, access: &str, model: &str, job: &Job,
             }
             "response.completed" => return Ok((Done { usage, finish: Finish::Stop }, id)),
             "response.incomplete" => return Ok((Done { usage, finish: Finish::Length }, id)),
-            "response.failed" => return Err(refusal(200, json!({ "error": of["error"] }).to_string().as_bytes())).map_err(failed),
-            "error" => return Err(refusal(200, json!({ "error": { "code": v["code"] } }).to_string().as_bytes())).map_err(failed),
+            "response.failed" => return Err(failed(&of["error"])),
+            "error" => return Err(failed(&v)),
             _ => {}
         }
     }
 }
 
 // begun and then failed: there is no status to tell of
-fn failed(f: Fail) -> Fail {
-    match f {
+fn failed(e: &Value) -> Fail {
+    match refusal(200, json!({ "error": e }).to_string().as_bytes()) {
         Fail::Said(s) => Fail::Said(s.replacen("ChatGPT answered 200", "ChatGPT failed to answer", 1)),
         f => f,
     }
@@ -523,6 +524,9 @@ mod tests {
         let said = |status, body: &str| asked(&fake(status, body), hi()).1.unwrap_err();
         assert_eq!(said(429, r#"{"error":{"code":"subscription_sharing_usage_limit_exceeded","message":"m"}}"#), Fail::Said("Your ChatGPT plan is used up for now".into()));
         assert_ne!(said(429, "{}"), said(429, r#"{"error":{"type":"subscription_sharing_usage_limit_exceeded"}}"#));
+        for middle in [r#"{"type":"response.failed","response":{"error":{"code":"subscription_sharing_usage_limit_exceeded"}}}"#, r#"{"type":"error","code":"subscription_sharing_usage_limit_exceeded"}"#] {
+            assert_eq!(said(200, &format!("data: {middle}\n")), Fail::Said("Your ChatGPT plan is used up for now".into()));
+        }
         assert_eq!(said(403, ""), Fail::Said(ELSEWHERE.into()));
         assert_eq!(said(401, ""), Fail::Token);
     }

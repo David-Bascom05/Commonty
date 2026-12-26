@@ -90,7 +90,7 @@ function chatgptButton() {
 
 function chatgptRow() {
   const { signedIn, email, waiting, said } = ai.state.chatgpt;
-  const sent = "OpenAI gets the messages of chats that use it, and this device's made-up id.";
+  const sent = "Sent to OpenAI: chats that use it, and a random id for this device";
   if (signedIn) {
     const row = rowOf({ icon: "spark", title: "ChatGPT", meta: [email, sent].filter(Boolean).join(" · "), action: "Sign out",
       onaction: () => confirmPopup({ title: "Sign out of ChatGPT?", text: "Chats that use it wait until another model is picked.", yes: "Sign out", onyes: () => ask({ do: "chatgptSignOut" }).then(reload) }) });
