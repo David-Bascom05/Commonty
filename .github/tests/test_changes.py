@@ -330,6 +330,19 @@ class Asked(Case):
             self.assertEqual((app["mode"], app["walk"], app["lint"]), ("cache", "[]", ""))
         self.assertNotIn("macos", self.plan("app", event="push")["platforms"])
         self.assertIn("macos-15-intel", self.plan("app", event="schedule")["platforms"])
+        # the daily run takes no Mac from a complete run of main, nor after one by hand
+        def macs(title, status, conclusion, **env):
+            run = {"event": "workflow_dispatch", "display_title": title, "status": status, "conclusion": conclusion}
+            with mock.patch.dict(os.environ, env):
+                return self.plan("app", event="schedule", runs=[run])["platforms"] != "[]"
+        by_hand = "app by hand the Macs caches"
+        self.assertFalse(macs("app", "queued", None))
+        self.assertTrue(macs("app", "completed", "success"))
+        self.assertFalse(macs(by_hand, "completed", "success"))
+        self.assertTrue(macs(by_hand, "completed", "failure"))
+        self.assertTrue(macs(f"app queue/base {BASE}", "in_progress", None))
+        self.assertTrue(macs("app", "queued", None, MACS="true"))
+        self.assertIn(by_hand, there(changes.APP_YML))
         # the queue's dispatch after a merge says a base; a complete run none
         self.assertEqual(changes.plan("storage", BASE, NOW, ref=MAIN)["mode"], "cache")
         self.assertEqual(self.plan("storage")["mode"], "test")

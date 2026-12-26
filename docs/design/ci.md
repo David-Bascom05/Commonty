@@ -1046,7 +1046,9 @@ runs in one of three ways:
 - **a complete run**, started by hand without a base: asks for everything. A
   release needs one of its commit (repository-ci.md, The gate);
 - **a cache run**, on main after a merge or on the daily schedule: tests
-  nothing and builds the caches later runs restore.
+  nothing and builds the caches later runs restore. The daily one builds the
+  Macs', but not while a complete run of main is going, nor within 12 hours of
+  one asked for by hand (`macs_wait`).
 
 What is asked for and already passed is left out. A job, a crate, a section of
 the walk or a VM test does not run when its newest result, in a dispatched run

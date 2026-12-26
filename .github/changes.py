@@ -345,6 +345,15 @@ def desktop_units(plan):
     return some + [n for n in audits if n in DESKTOP and n not in some]
 
 
+def macs_wait(now=None):
+    """Whether the daily run leaves the Macs alone: a complete run of main needs
+    them now, or their caches were built in the last 12 hours"""
+    since = (now or datetime.datetime.now(datetime.timezone.utc)) - datetime.timedelta(hours=12)
+    runs = gh(f"actions/workflows/app.yml/runs?branch=main&per_page=100&created=%3E{since:%Y-%m-%dT%H:%M:%SZ}", "workflow_runs")
+    return any(r["event"] == "workflow_dispatch" and (r["display_title"] == "app" and r["status"] != "completed"
+               or r["display_title"] == "app by hand the Macs caches" and r["conclusion"] == "success") for r in runs)
+
+
 def app(base, head, mode, event):
     out = {}
     linux = sorted(set(NAMES.values()) - set(STORAGE))
@@ -352,6 +361,9 @@ def app(base, head, mode, event):
     if mode == "cache":
         # after a merge no Mac, the scarce machines: the daily run builds theirs
         systems = systems[1:] if event == "schedule" else systems[:1]
+        # those asked for by hand are built (app.yml, `macs`)
+        if event == "schedule" and os.environ.get("MACS") != "true" and macs_wait():
+            systems = []
         return {"linux": " ".join(linux), "app_build": True, "walk": "[]", "lint": "", "android": True,
                 "platforms": json.dumps([{"os": s, "units": " ".join(DESKTOP)} for s in systems])}
     past = History("app", head)
