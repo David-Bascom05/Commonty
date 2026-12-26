@@ -98,8 +98,8 @@ pub struct Remote {
     blocks: Mutex<VecDeque<Block>>,
     start: Arc<Mutex<Vec<Block>>>,
     coming: Arc<(Mutex<Coming>, Condvar)>,
-    // the parts on their way behind the one that plays (`read_on`): from, and up to
-    onward: (Mutex<Option<(u64, u64)>>, Condvar),
+    // the parts on their way, for the player or behind the one that plays (`read_on`): from, and up to
+    onward: (Mutex<Vec<(u64, u64)>>, Condvar),
     // the part a player read last
     at: AtomicU64,
 }
@@ -374,12 +374,23 @@ impl Remote {
         drop(c);
         // on its way already: it is waited for, as long as it is wanted
         let mut on = self.onward.0.lock().unwrap_or_else(|e| e.into_inner());
-        while on.is_some_and(|(a, b)| a <= i && i < b) && !self.here(i) {
+        while on.iter().any(|(a, b)| *a <= i && i < *b) && !self.here(i) {
             if !wanted() { return Err(let_go()); }
             on = self.onward.1.wait_timeout(on, Duration::from_millis(100)).unwrap_or_else(|e| e.into_inner()).0;
         }
+        // on its way now: `read_on` does not ask for it beside this
+        on.push((i, i + 1));
         drop(on);
-        self.ask(i, two, wanted)
+        let got = self.ask(i, two, wanted);
+        self.landed((i, i + 1));
+        got
+    }
+
+    /// `parts` are not on their way any more.
+    fn landed(&self, parts: (u64, u64)) {
+        let mut on = self.onward.0.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(k) = on.iter().position(|p| *p == parts) { on.remove(k); }
+        self.onward.1.notify_all();
     }
 
     fn ask(&self, i: u64, two: bool, wanted: Wanted) -> io::Result<Vec<u8>> {
@@ -437,11 +448,12 @@ impl Remote {
         // two parts in a row: a player that reads the tag and goes past the picture does not ask for the picture
         if i == 0 || next * BLOCK >= self.size || self.here(next) || !self.here(i - 1) || next < HEAD && !self.listed { return; }
         let mut on = self.onward.0.lock().unwrap_or_else(|e| e.into_inner());
-        if on.is_some() || self.here(next) { return; }
+        if !on.is_empty() || self.here(next) { return; }
         // the head's parts are waited for where its answer is kept (`Coming`)
-        *on = Some(if next < HEAD { (0, 0) } else { (next, next + ONWARD) });
+        let parts = if next < HEAD { (0, 0) } else { (next, next + ONWARD) };
+        on.push(parts);
         drop(on);
-        let (file, left, again, feeding, coming) = (self.clone(), left.clone(), behind.clone(), Feeding::new(), OnItsWay(self.clone()));
+        let (file, left, again, feeding, coming) = (self.clone(), left.clone(), behind.clone(), Feeding::new(), OnItsWay(self.clone(), parts));
         behind(Box::new(move |sitting| {
             let _feeding = feeding;
             let wanted = || !left.load(Ordering::Acquire) && sitting();
@@ -455,11 +467,10 @@ impl Remote {
 }
 
 /// While parts are on their way behind the player; dropped, they are not, also when that work never began.
-struct OnItsWay(Arc<Remote>);
+struct OnItsWay(Arc<Remote>, (u64, u64));
 impl Drop for OnItsWay {
     fn drop(&mut self) {
-        *self.0.onward.0.lock().unwrap_or_else(|e| e.into_inner()) = None;
-        self.0.onward.1.notify_all();
+        self.0.landed(self.1);
     }
 }
 
@@ -721,6 +732,8 @@ pub(crate) mod tests {
             if i == 4 { assert!(sent() < four + 3 * BLOCK as usize, "played before the whole answer is in: {}", sent()); }
         }
         assert!(whole == file, "every byte, once, in its place");
+        let t = std::time::Instant::now();
+        while sent() < file.len() { assert!(t.elapsed().as_secs() < 20); std::thread::sleep(Duration::from_millis(2)); } // it counts what it has sent
         assert_eq!(sent(), file.len(), "and none asked for twice");
     }
 
@@ -748,7 +761,7 @@ pub(crate) mod tests {
         let after = sent.load(Ordering::SeqCst);
         std::thread::sleep(Duration::from_millis(300));
         assert_eq!(sent.load(Ordering::SeqCst), after, "nothing more came after the lock");
-        assert!(first.file.onward.0.lock().unwrap().is_none(), "and nobody waits for it");
+        assert!(first.file.onward.0.lock().unwrap().is_empty(), "and nobody waits for it");
         // locked, none begins, and none is waited for
         assert!(!(net.behind)(Box::new(|_| unreachable!("locked"))));
     }
