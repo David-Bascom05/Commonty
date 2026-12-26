@@ -127,17 +127,22 @@ fn a_note_is_typed_locked_and_still_there() {
 }
 // page: end
 
-// Connecting apps: Notes shows a draft of Mail's, and reads it again once told
-#[test]
-fn a_draft_of_mails_is_shown_and_read_again() {
+// a stand-in for the Mail app, for this crate's tests
+pub(crate) fn register_mail() {
     struct Mail;
     impl Service for Mail {
         fn forget(&self, _: &Device, _: u64) {}
     }
+    hooks::register("mail", &Mail);
+}
+
+// Connecting apps: Notes shows a draft of Mail's, and reads it again once told
+#[test]
+fn a_draft_of_mails_is_shown_and_read_again() {
     let dir = tempfile::tempdir().unwrap();
     let device = commonty_app_device::testing::alone(dir.path());
     register();
-    hooks::register("mail", &Mail);
+    register_mail();
     device.unlock(Some(commonty_app_device::testing::PIN)).unwrap();
     let shown = || notes(&device, &json!({ "do": "draft" })).unwrap();
     let (page, told) = std::sync::mpsc::channel();
@@ -146,7 +151,7 @@ fn a_draft_of_mails_is_shown_and_read_again() {
     let mail = device.saves("mail");
     let mut on = None;
     for text in ["Dear Ann", "Dear Ann, yes"] {
-        on = Some(mail.save_now(DRAFT, text.as_bytes(), on).unwrap());
+        on = Some(mail.save(DRAFT, text.as_bytes(), on).unwrap());
         // Notes is told by the device, behind Mail's save, and tells its page:
         // what the page then asks for is the new text
         assert_eq!(told.recv_timeout(std::time::Duration::from_secs(30)).unwrap(), [APP]);
