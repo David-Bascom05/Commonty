@@ -97,8 +97,23 @@ async function popup(p) {
   // over a page that is no site: only whether the app is open
   const look = async (person) => site ? fits(site, false, person) : { ...(await fits("https://commonty.invalid", false, person)), site: null };
   const say = (v) => { try { p.postMessage(v); } catch { /* the popup is gone */ } };
+  const page = async (m) => {
+    // the document that is there now, and only if it is still that site
+    top ??= (await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: FILES }))[0].documentId;
+    if (origin((await chrome.tabs.get(tab.id)).url) !== site) return null;
+    return chrome.tabs.sendMessage(tab.id, m, { documentId: top }).catch(() => null);
+  };
   p.onMessage.addListener(async (m) => {
-    if (m.do === "find") {
+    if (m.do === "make") {
+      const [v, wants] = await Promise.all([ask({ do: "passwords.make", length: Number(m.length), digits: m.digits === true, symbols: m.symbols === true }),
+        site ? page({ do: "wants", fresh: true }).catch(() => null) : null]);
+      say({ ...v, made: m.n, field: wants?.fresh === true });
+    } else if (m.do === "copied" || m.do === "put") {
+      // the one shown there; the app keeps it a while, if it made it
+      const now = String(m.password);
+      ask({ do: "passwords.used", password: now });
+      if (m.do === "put") say({ put: await page({ do: "fill", fresh: true, values: { fresh: now } }).catch(() => null) === true });
+    } else if (m.do === "find") {
       const text = String(m.text);
       const v = await ask({ do: "passwords.find", text, ...(site && { origin: site }) });
       if (v.ok) found = v.ok.logins;
@@ -110,12 +125,7 @@ async function popup(p) {
       if (to) await chrome.tabs.create({ url: to }); else await ask({ do: "passwords.open" }, true);
     }
   });
-  serve(p, () => site, false, async (m) => {
-    // the document that is there now, and only if it is still that site
-    top ??= (await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: FILES }))[0].documentId;
-    if (origin((await chrome.tabs.get(tab.id)).url) !== site) return null;
-    return chrome.tabs.sendMessage(tab.id, m, { documentId: top }).catch(() => null);
-  }, look);
+  serve(p, () => site, false, page, look);
   say(await look(false));
 }
 

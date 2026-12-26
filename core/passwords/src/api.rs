@@ -456,7 +456,7 @@ impl Api {
             }
             // a new password for a form that asks for one: nothing of the vault
             Some("make") => {
-                let p = crate::made::password(action["length"].as_u64().unwrap_or(20) as usize, action["symbols"] != false);
+                let p = crate::made::password(action["length"].as_u64().unwrap_or(20) as usize, action["digits"] != false, action["symbols"] != false);
                 if o.made.len() >= crate::recent::MOST {
                     o.made.remove(0);
                 }

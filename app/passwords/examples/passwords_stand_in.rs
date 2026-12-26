@@ -60,9 +60,9 @@ impl Backend for StandIn {
             Request::PasswordsKnown { origin, user, password } => json!({ "do": "known", "origin": origin, "user": user, "password": password }),
             Request::PasswordsKeep { origin, user, password, name, id } => json!({ "do": "keep", "origin": origin, "user": user, "password": password, "name": name, "id": id }),
             // nothing of the vault, and nothing to ask
-            Request::PasswordsMake { length, symbols } => {
-                println!("make {length} {symbols}");
-                return Ok(Reply::Json(json!({ "password": commonty_passwords::made::password(length as usize, symbols) })));
+            Request::PasswordsMake { length, symbols, digits } => {
+                println!("make {length} {symbols} {digits}");
+                return Ok(Reply::Json(json!({ "password": commonty_passwords::made::password(length as usize, digits, symbols) })));
             }
             Request::PasswordsUsed { password } => {
                 println!("used {password}");

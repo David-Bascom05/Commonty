@@ -3,6 +3,7 @@
 import { draw, note } from "./list.js";
 const list = document.getElementById("list"), find = document.getElementById("find");
 const port = chrome.runtime.connect({ name: "popup" });
+const $ = (id) => document.getElementById(id), gen = $("gen");
 let first = null, asked = "", wait, byKey = false;
 const words = () => find.value.trim();
 const press = (e, m) => { if (e.isTrusted || byKey) port.postMessage(m); };
@@ -11,13 +12,16 @@ const show = (v) => {
   draw(list, v, press);
 };
 port.onMessage.addListener((v) => {
-  if (v.filled) return window.close();
+  if (v.filled || v.put) return window.close();
+  if (v.put === false) return void ($("said").textContent = "There is no field for a new password on this page");
+  if (v.made !== undefined) return made(v);
   if (v.filled === false) return list.replaceChildren(note("There is no login form on this page"));
   // an answer to words that have changed since
   if (v.found !== undefined && v.found !== words()) return;
   if (v.found === undefined) {
     first = v;
-    if (!v.ok) find.value = asked = "";
+    if (!v.ok) { find.value = asked = ""; making(false); }
+    $("foot").hidden = !v.ok;
     // nothing to look through until the app is open
     if (find.hidden && v.ok) { find.hidden = false; find.focus(); } else find.hidden = !v.ok;
   }
@@ -31,7 +35,7 @@ find.addEventListener("input", () => {
   else { asked = ""; if (first) show(first); }
 });
 addEventListener("keydown", (e) => {
-  if (!e.isTrusted) return;
+  if (!e.isTrusted || !gen.hidden) return;
   const rows = [...list.querySelectorAll("button")], i = rows.indexOf(document.activeElement);
   if (e.key === "Enter" && e.target === find && !e.isComposing) {
     // the words as they are now, not an answer to those before
@@ -42,4 +46,33 @@ addEventListener("keydown", (e) => {
     if (to < 0 && !find.hidden) find.focus(); else rows[Math.min(Math.max(to, 0), rows.length - 1)].focus();
   }
 });
-document.getElementById("open").onclick = (e) => { if (e.isTrusted) port.postMessage({ do: "open" }); };
+$("open").onclick = (e) => { if (e.isTrusted) port.postMessage({ do: "open" }); };
+
+// ---- a new password: made by the app, shown here, kept in the app once it is taken ----
+let turn = 0, soon;
+const make = () => port.postMessage({ do: "make", n: ++turn, length: Number($("length").value), digits: $("digits").checked, symbols: $("symbols").checked });
+function making(on) {
+  gen.hidden = !on;
+  list.hidden = on;
+  find.hidden = on || !first?.ok;
+  $("new").textContent = on ? "Back to logins" : "New password";
+  $("pw").textContent = $("said").textContent = "";
+  if (on) { make(); $("another").focus(); } else if (!find.hidden) find.focus();
+}
+function made(v) {
+  if (gen.hidden || v.made !== turn) return; // closed, or asked for another since
+  if (!v.ok) { making(false); $("foot").hidden = find.hidden = true; return draw(list, v, press); }
+  $("pw").textContent = v.ok.password;
+  $("put").hidden = !v.field;
+}
+$("new").onclick = () => making(gen.hidden);
+$("length").oninput = () => { $("long").textContent = $("length").value; clearTimeout(soon); soon = setTimeout(make, 80); };
+for (const id of ["digits", "symbols", "another"]) $(id).addEventListener(id === "another" ? "click" : "change", () => { $("said").textContent = ""; make(); });
+$("copy").onclick = async (e) => {
+  const password = $("pw").textContent;
+  if (!e.isTrusted || !password) return;
+  try { await navigator.clipboard.writeText(password); } catch { $("said").textContent = "It could not be copied"; return; }
+  port.postMessage({ do: "copied", password });
+  $("said").textContent = "Copied";
+};
+$("put").onclick = (e) => { if (e.isTrusted && $("pw").textContent) port.postMessage({ do: "put", password: $("pw").textContent }); };

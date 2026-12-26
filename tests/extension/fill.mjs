@@ -498,6 +498,54 @@ test("search in the popup", async () => {
   await last.close();
 });
 
+test("a new password from the popup", async () => {
+  const p = await visit("/join"), w = ctx.serviceWorkers()[0];
+  const open = async (over) => { const [pop] = await Promise.all([ctx.waitForEvent("page"), over.bringToFront().then(() => w.evaluate(() => chrome.tabs.create({ url: "popup.html", active: false })))]); await pop.waitForSelector("#new"); await pop.click("#new"); await until(() => pop.locator("#pw").textContent(), "made"); return pop; };
+  const pop = await open(p);
+  const pw = () => pop.locator("#pw").textContent();
+  // changed and then shown: the password that `want` asks for
+  const shows = async (want) => until(async () => want.test(await pw()) && pw(), `${want}`);
+  await shows(/^[!-~]{20}$/);
+  assert.equal(await pop.locator("#find").isVisible() || await pop.locator("#list").isVisible(), false);
+  if (shots) await pop.screenshot({ path: join(shots, "generator.png") });
+  seen = [];
+  await pop.uncheck("#symbols"); await shows(/^[A-Za-z0-9]{20}$/);
+  await pop.uncheck("#digits"); await shows(/^[A-Za-z]{20}$/);
+  await pop.focus("#length"); await pop.keyboard.press("End");
+  const long = await shows(/^[A-Za-z]{64}$/);
+  await pop.click("#another");
+  const next = await until(async () => { const t = await pw(); return t !== long && t; }, "another");
+  await wait(200);
+  assert.ok(!seen.some((l) => l.startsWith("used")), "none is kept before it is taken");
+  // put into both fields, and kept in the app
+  await pop.click("#put");
+  await until(async () => (await values(p))[1], "filled");
+  assert.deepEqual([(await values(p))[1], await p.locator("#q").inputValue()], [next, next]);
+  await until(() => seen.includes(`used ${next}`), "kept in the app");
+  // over a login there is no field for one: only copied
+  const q = await visit("/"), other = await open(q);
+  await until(() => other.locator("#pw").textContent());
+  assert.equal(await other.locator("#put").isVisible(), false);
+  await ctx.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await other.bringToFront();
+  await other.click("#copy");
+  await until(async () => (await other.locator("#said").textContent()) === "Copied");
+  const copied = await other.locator("#pw").textContent();
+  assert.equal(await other.evaluate(() => navigator.clipboard.readText()), copied);
+  await until(() => seen.includes(`used ${copied}`), "kept in the app");
+  assert.deepEqual(await values(q), ["", ""], "nothing in the login");
+  await other.click("#new");
+  assert.ok(await other.locator("#find").isVisible() && await other.locator(".row").count());
+  // locked while it is open
+  await other.click("#new"); await until(() => other.locator("#pw").textContent());
+  await say("lock");
+  await other.click("#another");
+  await until(async () => /locked/.test(await other.locator(".note").textContent().catch(() => "")), "locked, said");
+  assert.equal(await other.locator("#pw").textContent(), "");
+  await say("unlock");
+  await other.close();
+});
+
 test("a site without encryption is pressed twice", async () => {
   const p = await visit("/", "http://plain.test");
   await p.click("#u");
