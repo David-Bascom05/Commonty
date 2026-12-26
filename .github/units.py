@@ -14,7 +14,7 @@ import tomllib
 ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 
 # The walk's sections (app/tauri/src/walk.rs, SECTIONS); "shell" always walks
-SECTIONS = ["shell", "mail", "photos", "music", "movies", "files", "git", "settings", "games", "projects", "computers", "pages", "passwords", "org"]
+SECTIONS = ["shell", "mail", "photos", "music", "movies", "files", "git", "settings", "games", "projects", "computers", "pages", "passwords", "backups", "org"]
 
 # what each app crate's code is walked by. The device's settings and files
 # screens are its own; app-core's commands are every screen's. The window's
@@ -39,13 +39,13 @@ WALKED = {
     # the viewer the apps share: every app that shows a PDF walks when it changes
     "commonty-shared-pdf": ["files", "pages", "mail"],
     "commonty-app-updater": ["shell"],
-    # nothing in the window uses it yet: its page brings a section of its own
-    "commonty-app-backup": ["shell"],
+    "commonty-app-backup": ["backups"],
 }
 
 # the window's pages: a service's screens are its section's; the rest of
 # the pages (app.js, the kit, styles, fonts) are every section's
 SCREENS = {
+    "app/web/screens/backups": ["backups"],
     "app/web/screens/computers": ["computers"],
     "app/web/screens/images": ["computers"],
     "app/web/screens/files": ["files"],
@@ -85,6 +85,7 @@ WALK_FILES = {
     "app/tauri/src/walk_computers.rs": ["computers"],
     "app/tauri/src/walk_ssh.rs": ["computers"],
     "app/tauri/src/walk_org.rs": ["org"],
+    "app/tauri/src/walk_backups.rs": ["backups"],
 }
 WALK_ALL = ["app/tauri/src/walk.rs", "app/tauri/src/walk_layout.js", "app/check-native-ui.sh",
             "tests/photos/samples.sh", "tests/movies/walk-film.sh"]
@@ -277,7 +278,7 @@ def plan(files, names, deps, walked=None):
 # own window)
 SHARDS = 5
 SECONDS = {"mail": 65, "photos": 330, "movies": 325, "files": 220, "git": 290, "settings": 230, "games": 165,
-           "computers": 145, "org": 100, "passwords": 375, "pages": 520, "projects": 370, "music": 375}
+           "computers": 145, "org": 100, "passwords": 375, "pages": 520, "projects": 370, "music": 375, "backups": 20}
 # the agent, locked-app and mail-frame tests, on the first machine
 AGENT = 130
 # organisations' steps start from Settings (walk.rs, NEEDS)

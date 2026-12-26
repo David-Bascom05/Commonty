@@ -44,6 +44,7 @@
     "allow-network",
     "allow-computers",
     "allow-crash",
+    "allow-backups",
     "allow-buckets",
     "allow-git-keys",
     "allow-git-save",

@@ -1179,6 +1179,14 @@ pub fn projects(app: tauri::AppHandle, device: State<'_, Device>, action: serde_
     }
 })}
 
+/// Device backups (docs/design/device-backups.md): the devices and their
+/// backups, the size first, start, pause, browse, restore, delete, settings
+#[tauri::command(async)]
+pub fn backups(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
+    use crate::backups::BackupsExt;
+    device.backups(&app, &action)
+})}
+
 #[cfg(test)]
 mod registered {
     // a command in COMMANDS the handler list in lib.rs lacks fails in the window only

@@ -1487,6 +1487,7 @@ dependencies = [
  "commonty-accounts-worker",
  "commonty-agent",
  "commonty-app-authn",
+ "commonty-app-backup",
  "commonty-app-computers",
  "commonty-app-core",
  "commonty-app-device",
@@ -1589,6 +1590,7 @@ dependencies = [
  "commonty-backup",
  "commonty-storage",
  "libc",
+ "serde",
  "serde_json",
  "tempfile",
 ]

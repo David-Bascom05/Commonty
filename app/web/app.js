@@ -36,6 +36,7 @@ import * as musicScreens from "./screens/music/music.js";
 import * as pagesScreens from "./screens/pages/pages.js";
 import * as filesStore from "./screens/files/store.js";
 import * as passwordsScreens from "./screens/passwords/passwords.js";
+import * as backupScreens from "./screens/backups/backups.js";
 import * as moviesSettingsScreens from "./screens/movies/settings.js";
 import * as musicSettingsScreens from "./screens/music/settings.js";
 import * as pagesSettingsScreens from "./screens/pages/settings.js";
@@ -128,6 +129,7 @@ const screens = {
   ...musicScreens.screens,
   ...pagesScreens.screens,
   ...passwordsScreens.screens,
+  ...backupScreens.screens,
   docs: docsScreens.docs,
   // an app's own settings page (screens/appsettings.js): no tab of Commonty's Settings
   ...moviesSettingsScreens.screens,
@@ -201,7 +203,7 @@ installMontyW9(go, hasScreen);
 function spaceBar(screen) {
   const list = spaceList();
   // Settings is the person's own, outside spaces
-  if (list.length < 2 || screen.service === "Settings" || screen.service === "Docs") return null;
+  if (list.length < 2 || screen.service === "Settings" || screen.service === "Docs" || screen.service === "Backups") return null;
   return { list, current: currentSpace()?.id ?? null };
 }
 
@@ -228,7 +230,7 @@ function settle() {
   // every app's page starts empty where no one is let in: Photos' picture
   // addresses show nothing now
   const forget = () => {
-    [photosScreens, moviesScreens, musicScreens, projectsScreens, passwordsScreens, games, computerScreens].forEach((p) => p.forgetSession());
+    [photosScreens, moviesScreens, musicScreens, projectsScreens, passwordsScreens, games, computerScreens, backupScreens].forEach((p) => p.forgetSession());
     // Pages hands over what it holds, and empties its own
     window.dispatchEvent(new CustomEvent("commonty-locked"));
     // what went wrong may name what is locked now. Once: what the lock and the
@@ -613,7 +615,10 @@ header.addEventListener("search", (e) => {
 header.addEventListener("settings", () => go("settings"));
 header.wrong = () => recent().length > 0;
 header.addEventListener("errors", () => popup({ title: "Recent errors", body: failures() }));
-// Docs keeps where the person was, for its Back
+// Backups and Docs keep where the person was, for their Back
+header.addEventListener("backups", () => {
+  if (current?.name !== "backups") go("backups", { from: current && { name: current.name, params: current.params } });
+});
 header.addEventListener("docs", () => {
   if (current?.name !== "docs") go("docs", { from: current && { name: current.name, params: current.params } });
 });

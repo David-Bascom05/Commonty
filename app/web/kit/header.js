@@ -40,7 +40,7 @@ class Header extends Kit {
     const item = (label, name) => el("button", { type: "button", role: "menuitem", text: label, onclick: () => { this.close(); fire(name); } });
     // an app's own settings first, under its name, then Commonty's Settings
     const own = this.opt("appSettings", "");
-    this.menu = el("div", { role: "menu", hidden: true }, own ? item(own, "appsettings") : null, item("Settings", "settings"), item("Docs", "docs"), this.errors = item("Recent errors", "errors"), item("Lock", "lock"));
+    this.menu = el("div", { role: "menu", hidden: true }, own ? item(own, "appsettings") : null, item("Settings", "settings"), item("Backups", "backups"), item("Docs", "docs"), this.errors = item("Recent errors", "errors"), item("Lock", "lock"));
     this.meButton = el("button", { type: "button", className: "me", ariaLabel: this.opt("name", "Account"), ariaHasPopup: "menu", ariaExpanded: "false",
       text: (this.opt("name", "") || "?").slice(0, 1).toUpperCase(),
       onclick: () => (this.menu.hidden ? this.open() : this.close()) });

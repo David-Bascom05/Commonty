@@ -1,9 +1,10 @@
 # Device backups
 
 Status: designed 2026-12-20 from David's decisions and answers below. The
-engine and storage's side are built (Built and not yet, at the end); nobody can
-make a backup yet: the page and the readers of a running system are not in. What
-is still open for David is listed near the end.
+engine, storage's side, and backups of folders with their page are built (Built
+and not yet, at the end). The readers of a running system are not in, so no
+whole computer is backed up yet. What is still open for David is listed near the
+end.
 
 This page covers backing up a member's computers and phones into their own
 Commonty storage, and getting them back: a whole computer onto a new
@@ -1150,8 +1151,7 @@ through its `BackupStore` trait, with an in-memory store for tests):
   erase-permit test in Threats, and engine-level `restore_keeps_disk_and_partition_ids`,
   `restore_recreates_boot_entry`, `shrink_refused_for_xfs`.
 
-Built (folder backups, `app/backup`, `commonty-app-backup`; no page yet, nothing
-in the window calls it):
+Built (folder backups, `app/backup`, `commonty-app-backup`):
 
 - `folders.rs`: the chosen folders scanned and read live, file by file. A file
   that changed while it was read is read again, up to three times. One that is
@@ -1169,7 +1169,29 @@ in the window calls it):
   boxes in memory: back up twice, restore on another device; a stop; a box that
   is away; damage.
 
-Not yet: the Backups page, the readers of a
+Built (the Backups page, `app/tauri/src/backups.rs` and
+`app/web/screens/backups`), for computers:
+
+- Choosing folders, the size first, a backup with its progress, pause and stop,
+  the read-back after it and what it said, the table with each backup's check
+  and how much it left out, the schedule, going on after a lock.
+- Browsing, search, versions; putting back where it was (what stands there is
+  kept beside it), into a folder, or into Files, where a file's chunks are the
+  member's own and none is sent again. What could not be put back is named.
+- Deleting, and Recently deleted.
+- The settings every device shares (`.commonty/backup-settings`): each writes
+  over the version it read, and keeps what a later version of the app added.
+- **Nothing is thinned.** Every backup stays until the member deletes it: the
+  retention rule is built and nothing runs it, so the page has no setting for it.
+- Tests: the walk draws every state of the page (`walk_backups.rs`), and
+  `--door-test` makes a backup, checks it, puts it back over a changed file and
+  into Files, deletes it and brings it back, with the window's own code, a real
+  device and boxes that are folders on the disk (`backupstest.rs`).
+- Not on the page yet, as it does not exist: whole computers, phones, "Make a
+  restore USB", keeping one backup from thinning, the monthly check, an upload
+  limit, background priority, the tray's progress.
+
+Not yet: the readers of a
 running system (VSS and the helper on Windows, the Linux helper), multi-device
 btrfs and LUKS inside an LVM volume (kept as non-zero blocks), the USB, phones
 (Build plan).

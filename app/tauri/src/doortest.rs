@@ -11,7 +11,8 @@
 //! - every call answers within CALL_MOST.
 //!
 //! Between the two, the device is unlocked with its PIN and the marker is
-//! read back, so the two locked rounds cannot pass on an empty device.
+//! read back, so the two locked rounds cannot pass on an empty device; a
+//! backup is made and put back too (backupstest.rs).
 #[allow(unused_imports)]
 use crate::services::prelude::*;
 use commonty_app_core::commands::WHILE_LOCKED;
@@ -354,6 +355,10 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         ("control", &["claim", "joined", "change", "publishKey", "adminBoxes", "adminBoxesKept", "removeBox", "runJob", "collectJobs", "claimTicket", "completeClaims"]),
         ("apps", &["read", "set", "order", "stop"]),
         ("crash", &["next", "send", "discard", "always"]),
+        ("backups", &[
+            "view", "estimate", "start", "pause", "resume", "cancel", "dismiss", "browse", "search", "versions", "restore",
+            "delete", "undelete", "settings", "suggest", "chooseFolders", "addFolders",
+        ]),
         ("network", &["status", "forward", "unforward", "system", "invites"]),
         ("computers", &["list", "known", "create", "now", "access", "allowance", "terminal", "terminalHere", "terminalTake", "terminalType", "terminalSize", "terminalClose", "start", "stop", "restart", "rebuild", "restore", "delete", "purge"]),
         ("games", &["servers", "server", "create", "configure", "console", "command", "say", "modSearch", "modInstall", "backupNow", "rollBack", "download", "start", "stop", "delete", "purge", "revoke", "ban", "kick", "modRemove", "modSwitch", "invite", "manager", "resize", "upload", "dont-wait", "keep"]),
@@ -686,6 +691,12 @@ pub fn run(app: tauri::AppHandle) {
         match ask(&window, n, "list_things", &json!({})) {
             Some((true, t)) if t.contains(MARKER) => {}
             other => bad.push(format!("unlocked, the marked file is not listed: {other:?}")),
+        }
+        // the one place with a real device in a real window: a backup through it
+        #[cfg(desktop)]
+        if let Err(e) = crate::backupstest::whole(&app) {
+            eprintln!("door test: {e}");
+            bad.push(e);
         }
         n += 1;
         match ask(&window, n, "lock", &json!({})) {

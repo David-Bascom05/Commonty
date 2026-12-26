@@ -41,6 +41,10 @@ mod walk_save;
 #[cfg(target_os = "linux")]
 mod walk_dialog;
 mod walk_crash;
+mod walk_backups;
+mod backups;
+#[cfg(desktop)]
+mod backupstest;
 mod projects;
 mod save;
 mod walk_movies;
@@ -125,6 +129,7 @@ fn handler() -> Handler {
         commands::network,
         commands::computers,
         commands::crash,
+        commands::backups,
         commands::buckets,
         commands::git_keys,
         commands::git_save,
@@ -509,6 +514,8 @@ pub fn run() {
                     let device = handle.state::<Device>();
                     device.photos_backup_pass(device::now() as i64);
                     device.photos_resume();
+                    // device backups' schedule, and one a lock stopped (backups.rs)
+                    backups::BackupsExt::backups_tick(&*device, &handle);
                 });
             }
 

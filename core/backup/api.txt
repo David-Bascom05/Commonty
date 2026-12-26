@@ -204,6 +204,7 @@ crate::files: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Restore
 crate::files: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Restored :: pub links: u64
 crate::files: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Restored :: pub renamed: Vec<(String, PathBuf)>
 crate::files: impl Restored
+crate::files: impl Restored :: pub fn add(&mut self, one: Restored)
 crate::files: impl Restored :: pub fn whole(&self) -> bool
 crate::files: impl Work<'_>
 crate::files: pub fn restore_backup(store: &dyn BackupStore, device: &str, time: &str, into: &Path) -> Result<Restored>
@@ -509,6 +510,7 @@ crate::snapshot: pub fn commit(store: &mut dyn BackupStore, session: &str, snap:
 crate::snapshot: pub fn decode_chunk_list(b: &[u8]) -> Result<BTreeSet<ChunkId>>
 crate::snapshot: pub fn encode_chunk_list(ids: &BTreeSet<ChunkId>) -> Vec<u8>
 crate::snapshot: pub fn load(store: &dyn BackupStore, device: &str, time: &str) -> Result<Snapshot>
+crate::snapshot: pub fn with_checks(mut s: Snapshot, later: Vec<CheckRecord>) -> Snapshot
 crate::store: #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub enum ChunkCheck
 crate::store: #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub enum ChunkCheck :: Bad
 crate::store: #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub enum ChunkCheck :: Good
