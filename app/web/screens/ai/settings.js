@@ -1,5 +1,5 @@
 // AI's first page, and its settings (docs/design/ai.md): the models on this
-// device, provider keys, and programs on this computer. The account's
+// device and the person's boxes, provider keys, and programs on this computer. The account's
 // choices, the same on every device; the models and the address for
 // programs are this device's. A key is pasted once and never shown again:
 // only its last four characters come back
@@ -8,7 +8,7 @@
 import { el } from "../../kit/dom.js";
 import { popup, confirmPopup } from "../../kit/popup.js";
 import { fail, size, toast, when } from "../../app.js";
-import { ai, ask, loadChats, loadState, localModels } from "./state.js";
+import { ai, ask, loadChats, loadState, boxes, localModels, readyBox, readyModel } from "./state.js";
 
 const reload = () => loadState().then(() => ai.draw?.()).catch(fail);
 const act = (p) => p.then(reload).catch(fail);
@@ -66,25 +66,49 @@ function modelRow(m, first = false) {
   return item;
 }
 
+// AI on a box: the switch, and its model while it is on
+function boxRows(b) {
+  return [el("c-row", { icon: "box", title: `AI on ${b.name}`, meta: "Reads a chat while it answers",
+    end: toggle(`AI on ${b.name}`, b.on, (on) => act(ask({ do: on ? "boxOn" : "boxOff", box: b.id }))) }), b.on ? boxRow(b) : null];
+}
+
+// a box's model; what it got is read again while it downloads (boxes.rs)
+function boxRow(b) {
+  const m = b.model;
+  const to = (what) => act(ask({ do: what, box: b.id }));
+  const [action, onaction] = m.ready ? ["Remove", () => confirmPopup({ title: `Remove ${m.name}?`, text: `${size(m.size)} on ${b.name} is freed.`, yes: "Remove", onyes: () => ask({ do: "boxRemove", box: b.id }).then(reload) })]
+    : b.getting ? ["Pause", () => to("boxStop")]
+    : [m.got ? "Resume" : "Download", () => act((ai.state.settings.on ? Promise.resolve() : setOn(true)).then(() => ask({ do: "boxGet", box: b.id })))];
+  const row = rowOf({ icon: "spark", title: m.name, action, onaction,
+    meta: [b.name, m.got && !m.ready ? `${size(m.got)} of ${size(m.size)}` : size(m.size), m.ready || b.getting ? "" : takes(m), m.licence].filter(Boolean).join(" · ") });
+  const item = el("div", { className: "ai-model" }, row,
+    b.getting || (m.got && !m.ready) ? el("progress", { className: "ai-progress", max: m.size, value: m.got, ariaLabel: `${m.name} downloaded` }) : null,
+    b.error ? el("c-notice", { tone: "warn", text: b.error }) : null);
+  item.progress = () => {};
+  return item;
+}
+
 // Until there is something to answer: this computer's own model, which needs
-// no account, or a provider key. Off with something there: only on again
+// no account, a box's, or a provider key. Off with something there: only on again
 export function start() {
   const { local, settings, keys } = ai.state;
   const title = (text) => el("h1", { className: "ai-title", text });
-  if (!settings.on && (keys.length || localModels().some((m) => m.ready))) {
+  if (!settings.on && (keys.length || readyModel() || readyBox())) {
     return el("div", { className: "ai-start" }, title("AI is off"), el("c-button", { label: "Turn on AI", full: true, onclick: () => act(setOn(true)) }));
   }
   const some = localModels().find((m) => m.id === local.getting || m.got);
-  if (settings.on && some) {
-    const row = modelRow(some, true);
-    const box = el("div", { className: "ai-start" }, title(local.getting ? "Downloading" : "Download paused"), el("div", { className: "card rows" }, row),
+  const onBox = boxes().find((b) => b.getting || (b.model?.got && !b.model.ready));
+  if (settings.on && (some || onBox)) {
+    const row = some ? modelRow(some, true) : boxRow(onBox);
+    const box = el("div", { className: "ai-start" }, title((some ? local.getting : onBox.getting) ? "Downloading" : "Download paused"), el("div", { className: "card rows" }, row),
       el("c-button", { label: "Add a provider key", variant: "quiet", onclick: () => addKey() }));
     box.progress = row.progress;
     return box;
   }
   const own = localModels().find((m) => m.id === local.suits);
-  if (own) {
-    return el("div", { className: "ai-start" }, title("Download a model"), el("div", { className: "card rows" }, modelRow(own, true)),
+  const ways = [...(own ? [modelRow(own, true)] : []), ...boxes().flatMap(boxRows).filter(Boolean)];
+  if (ways.length) {
+    return el("div", { className: "ai-start" }, title("Download a model"), el("div", { className: "card rows" }, ...ways),
       el("c-button", { label: "Add a provider key", variant: "quiet", onclick: () => addKey({ first: true }) }));
   }
   const form = keyForm(async () => { await setOn(true); await reload(); });
@@ -168,6 +192,7 @@ function sections() {
     action: "Revoke", onaction: () => ask1(`Revoke ${a.name}?`, "Its key stops working on every device.", "Revoke", () => ask({ do: "revokeApp", id: a.id })) }));
   return [
     section("AI", el("c-row", { icon: "power", title: "Use AI", end: toggle("Use AI", s.settings.on, (on) => act(setOn(on))) })),
+    boxes().length ? section("Models on your boxes", ...boxes().flatMap(boxRows).filter(Boolean)) : null,
     s.local.offered ? section("Models on this device", ...[...localModels()].sort((a, b) => (b.id === s.local.suits) - (a.id === s.local.suits)).map((m) => modelRow(m))) : null,
     section("Provider keys", ...keys, rowOf({ icon: "plus", title: "Add a key", action: "Add", onaction: () => addKey() })),
     s.endpoint.offered ? section("Programs on this computer",

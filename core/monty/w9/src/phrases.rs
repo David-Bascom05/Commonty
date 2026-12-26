@@ -23,7 +23,7 @@ pub const PHRASES: &[(&str, &[&str])] = &[
     ("devices.add", &["add a new phone", "sign in another computer", "add a device", "sign in my tablet", "pair a new laptop"]),
     ("devices.add-passkey", &["add a passkey", "set up a passkey", "use my fingerprint to sign in", "add a passkey to my account", "set up face unlock sign in"]),
     ("devices.add-key", &["add a security key", "register my yubikey", "hardware key sign in", "add a hardware key", "use a usb key to sign in"]),
-    ("devices.add-device", &["walk me through adding a device", "help me add my phone", "guide me to sign in a new laptop", "help me sign in a new phone", "guide me through adding my laptop"]),
+    ("settings.add-device", &["walk me through adding a device", "help me add my phone", "guide me to sign in a new laptop", "help me sign in a new phone", "guide me through adding my laptop"]),
     ("computers.open", &["show my computers", "open computers", "remote computers", "open my remote computers", "computers page"]),
     ("computers.list", &["list my computers", "what computers do I have", "names of my computers", "which computers do I have", "give me my computers' names"]),
     ("computers.reach", &["how do I reach my build computer", "what is the internal name of my computer", "can I reach my computer from here", "how can I connect to my dev computer", "is my computer reachable only through the app"]),

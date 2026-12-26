@@ -30,6 +30,7 @@ crate::worker: impl Turn<'_> :: pub fn load(&self, sha256: &str, path: &Path, gp
 crate::worker: impl Turn<'_> :: pub fn run(&self, job: &Job, out: &mut dyn FnMut(Event) -> Flow) -> Result<Done, String>
 crate::worker: impl Worker
 crate::worker: impl Worker :: pub fn end(&self)
+crate::worker: impl Worker :: pub fn forget_start(&self)
 crate::worker: impl Worker :: pub fn new(program: Program) -> Worker
 crate::worker: impl Worker :: pub fn running(&self) -> bool
 crate::worker: impl Worker :: pub fn turn(&self) -> Turn<'_>

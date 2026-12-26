@@ -9,7 +9,7 @@ import { el } from "../../kit/dom.js";
 import { markdown } from "../../kit/markdown.js";
 import { confirmPopup } from "../../kit/popup.js";
 import { go, fail, toast, status } from "../../app.js";
-import { ai, ask, canAnswer, draft, dropDraft, loadChats, loadState, localModels, openChat, readyModel, words, sendNow, forgetSession as forget } from "./state.js";
+import { ai, ask, canAnswer, draft, dropDraft, loadChats, loadState, modelName, openChat, readyBox, readyModel, words, sendNow, forgetSession as forget } from "./state.js";
 import { aiSettings, start } from "./settings.js";
 
 const PLACE = { device: "This device", helpers: "Your", own: "Your box", family: "Family box", community: "Community box" };
@@ -18,7 +18,7 @@ const PLACE = { device: "This device", helpers: "Your", own: "Your box", family:
 export function provenanceLine(p) {
   if (!p) return "";
   const place = p.route === "provider" ? `${p.name} · your key` : p.route === "community" ? PLACE.community : `${PLACE[p.route] ?? ""} ${p.name}`.trim();
-  const model = p.model ? localModels().find((m) => m.id === p.model.id)?.name ?? p.model.id : p.providerModel ?? "";
+  const model = p.model ? modelName(p.model.id) : p.providerModel ?? "";
   const bits = [place, model];
   if (p.proof === "promised") bits.push("signed image, not proven");
   if (p.leftOut?.length) bits.push(`${p.leftOut.join(", ")} left out`);
@@ -67,22 +67,24 @@ const answered = (live) => live.text ? body(live.text) : live.far ? reading(live
 
 const writing = (chatId) => [...ai.live.values()].find((l) => chatId && l.chat === chatId) ?? null;
 
-// Where the next answer runs: this device's model, or a key and its model.
+// Where the next answer runs: the person's box, this device's model, or a key and its model.
 // The chat's own, else what the person last picked here, else the first
 let picked = null;
 function picker(meta, changed) {
   const sel = el("c-select", { className: "ai-pick", label: "Model", bare: true, size: "small", options: [] });
-  const value = (p) => (p?.provider ? `${p.provider}\n${p.model}` : "");
+  const value = (p) => (p?.provider ? `${p.provider}\n${p.model}` : p?.routes?.[0] === "own" ? "own" : "");
   const pin = () => {
     const [provider, model] = (sel.value ?? "").split("\n");
-    return provider ? { provider, model } : {};
+    return provider === "own" ? { routes: ["own"] } : provider ? { provider, model } : {};
   };
   let mine = meta?.pin ?? picked;
   sel.onchange = () => { mine = picked = pin(); changed(pin()); };
   let made = "";
   const fill = async () => {
     const own = readyModel();
-    const opts = own ? [{ value: "", label: `${own.name} · this device` }] : [];
+    const box = readyBox();
+    const opts = box ? [{ value: "own", label: `${box.model.name} · your box` }] : [];
+    if (own) opts.push({ value: "", label: `${own.name} · this device` });
     for (const k of ai.state?.keys ?? []) {
       if (!ai.names.has(k.id)) {
         try { ai.names.set(k.id, (await ask({ do: "models", key: k.id })).models); } catch { continue; }
@@ -94,7 +96,7 @@ function picker(meta, changed) {
   };
   // filled again when a model or a key came or went
   const refresh = () => {
-    const now = JSON.stringify([readyModel()?.id, (ai.state?.keys ?? []).map((k) => k.id)]);
+    const now = JSON.stringify([readyModel()?.id, readyBox()?.model.id, (ai.state?.keys ?? []).map((k) => k.id)]);
     if (now !== made) { made = now; fill(); }
   };
   return { el: sel, pin, refresh };
@@ -128,7 +130,8 @@ function composer(chatId, meta) {
   };
   const attach = el("c-iconbutton", { icon: "plus", label: "Attach a picture", className: "ai-attach", onclick: () => fileIn.click() });
   const act = el("c-iconbutton", { className: "ai-send", variant: "primary" });
-  // this device's model reads text only
+  // a device's and a box's model read text only
+  const elsewhere = () => { const p = where.pin(); return Boolean(p.provider || p.routes); };
   const where = picker(meta, (pin) => { attach.hidden = !pin.provider; ahead(); });
   // A long text is read by this device's model as soon as it is there, not only once it is sent
   const LONG = 800;
@@ -154,7 +157,7 @@ function composer(chatId, meta) {
       if (!box.isConnected || writing(chatId)) return;
       if (read.refused !== null && !text.startsWith(read.refused)) read.refused = null;
       const goesOn = read.text && text.startsWith(read.text) && parent === read.parent;
-      if (text.length < LONG || where.pin().provider || !readyModel() || read.refused !== null) { if (!goesOn || where.pin().provider) stopAhead(); return; }
+      if (text.length < LONG || elsewhere() || !readyModel() || read.refused !== null) { if (!goesOn || elsewhere()) stopAhead(); return; }
       if (goesOn && text.length - read.text.length < LONG) return;
       Object.assign(read, { text, parent, done: false });
       try {

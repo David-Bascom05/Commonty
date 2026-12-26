@@ -23,5 +23,6 @@ pub mod persona;
 pub mod prompt;
 pub mod route;
 pub mod session;
+pub mod short;
 pub mod routines;
 pub mod types;
