@@ -211,10 +211,13 @@ fn unhex(text: &str) -> Result<[u8; 32], String> {
     Ok(out)
 }
 
-/// The links site (fleet.json `linksUrl`). Empty: there is none, and the app
-/// offers no links.
+/// The links site (fleet.json `linksUrl`), once `links` there is true. Else
+/// there is none, and the app offers no links; a test's own is on this machine.
 fn site() -> String {
-    fleet()["linksUrl"].as_str().unwrap_or_default().trim_end_matches('/').to_string()
+    let fleet = fleet();
+    let site = fleet["linksUrl"].as_str().unwrap_or_default();
+    let on = fleet["links"] == true || site.starts_with("http://127.0.0.1:");
+    if on { site.trim_end_matches('/').to_string() } else { String::new() }
 }
 
 fn link_of(r: &Record) -> Result<Link, String> {

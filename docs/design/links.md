@@ -104,8 +104,8 @@ behind the window:
   the next step, not once all is sent. The app says "Saved" when it is ordered,
   and until then that the link opens as it did.
 - "Copy link" is there only while the links site answers with its page
-  (`linksUrl` in `fleet.json`; empty: no links are offered). So nobody sends a
-  link that opens nowhere.
+  and `links` in `fleet.json` is true. So nobody sends a link that opens
+  nowhere.
 - What was deleted leaves the link two minutes later, since another device's
   changes may arrive in halves.
 - That a link ended is kept for good, without its name, address or password: a

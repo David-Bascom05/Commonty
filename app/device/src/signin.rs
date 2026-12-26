@@ -50,9 +50,14 @@ pub fn use_pinned() {
 /// The local stand-ins a test names in a pinned address's place
 static STAND_INS: std::sync::Mutex<Vec<(&str, &str)>> = std::sync::Mutex::new(Vec::new());
 
+fn on_this_machine(address: &str) -> bool {
+    address.strip_prefix("http://127.0.0.1:").is_some_and(|port| port.parse::<u16>().is_ok())
+}
+
 /// For a process given no pinned address: `address` (on this machine) is
 /// what `name` says
 pub fn stand_in(name: &'static str, address: &'static str) {
+    assert!(on_this_machine(address), "{address}: a test asks this machine only");
     STAND_INS.lock().unwrap_or_else(|e| e.into_inner()).push((name, address));
 }
 
@@ -422,7 +427,8 @@ mod tests {
             }
         }
         for name in super::PINNED {
-            assert!(may[name].is_null(), "{name}");
+            // but what a test beside this one put in its place, on this machine
+            assert!(may[name].is_null() || may[name].as_str().is_some_and(on_this_machine), "{name}");
         }
         let c = super::Config::from_fleet();
         assert!(c.users_url.is_none() && c.storage_url.is_none() && c.mail_url.is_none());
