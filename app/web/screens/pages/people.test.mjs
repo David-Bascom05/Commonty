@@ -14,7 +14,7 @@ test("each person once, by name, read once", async () => {
   assert.equal(asked, 2);
   assert.deepEqual(named(c.now(), "").map((x) => x.name), ["ann", "sam", "david"]);
   assert.deepEqual(named(c.now(), "SA").map((x) => x.key), ["1"]);
-  assert.deepEqual(named(c.now(), "x"), []);
+  for (const q of ["x", "sam ", "sam and"]) assert.deepEqual(named(c.now(), q), []);
 });
 
 test("a space that cannot be read is asked for again, the others are there", async () => {

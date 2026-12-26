@@ -27,8 +27,9 @@ export function crowd(read) {
   };
 }
 
-// those whose names begin with the words; the person's own last
+// those whose names begin with the words; the person's own last. No name has a space:
+// behind one the question is over
 export const named = (people, query, most = 5) => {
-  const q = query.trim().toLowerCase();
+  const q = query.toLowerCase();
   return people.filter((p) => p.name.toLowerCase().startsWith(q)).sort((a, b) => Number(a.me) - Number(b.me)).slice(0, most);
 };

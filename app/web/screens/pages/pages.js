@@ -1390,7 +1390,9 @@ const hostOf = (v, aside) => ({
     if (!who && spacesOf().length) people.load(spacesOf()).then((l) => { if (l.length) v.ed.ask(); });
     const only = v.who === q.from;
     const of = named(who ?? [], q.query, only ? 50 : 5).map((p, i) => ({ person: p.key, group: i ? null : "People", icon: "person", label: `@${p.name}`, hint: p.me ? "You" : "", from: q.from, to: at }));
-    return { query: q.query, hits: only ? of : [...of, ...pagesFor(tree, q.query).map((n, i) => ({ group: i || !of.length ? null : "Pages", link: n.id, label: `${n.icon ? `${n.icon} ` : ""}${n.title || "Untitled"}`, hint: "", from: q.from, to: at }))] };
+    const hits = only ? of : [...of, ...pagesFor(tree, q.query).map((n, i) => ({ group: i || !of.length ? null : "Pages", link: n.id, label: `${n.icon ? `${n.icon} ` : ""}${n.title || "Untitled"}`, hint: "", from: q.from, to: at }))];
+    // (nothing is called so: the words may go on, and a command stand in them)
+    return hits.length ? { query: q.query, hits } : null;
   },
   choose: (k, b, mirror) => (k.person ? v.ed.putLink(b, k.from, k.to, k.label, k.person, "mention") : linkTo(b, mirror, k.link, k.from, k.to)),
   async useOwn(id, mirror) {
