@@ -760,8 +760,11 @@ Titles are cleaned of the label's number and the maker's name.
 **Search** sends a source the words typed, after a pause of 250 ms and only
 if no letter was typed since. Each search carries a number that grows; an
 answer a newer one overtook says so and carries nothing. The last word may
-be half typed, and a word of four letters or more may have one wrong. The
-order is how well a record matches, then how popular it is. With "Your
+be half typed, and a word of four letters or more may have one wrong; where
+that finds nothing, a word of seven or more is asked for once more with two.
+The order is how well a record matches, then how popular it is. Where the
+source has nothing, the records this device has seen that nearly match are
+shown: what the suggestions name is found below them too. With "Your
 music" chosen in place of "Everything" (on the search's page, and before a
 letter is typed) no source is asked and the words stay on the device; the
 choice is kept on the device.

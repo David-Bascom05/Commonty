@@ -28,6 +28,8 @@ const NOT_NOW: &str = "that could not be opened just now";
 const REST: u64 = 20;
 /// The pause in typing before a source is asked.
 pub(crate) const PAUSE: Duration = Duration::from_millis(250);
+/// Most records of this device shown for words the source has nothing for.
+const MOST_LIKE: usize = 25;
 const MOST_RECENT: usize = 30;
 const MOST_PLAYED: usize = 100;
 /// What the mix is made from: this many of what was played last.
@@ -306,10 +308,21 @@ impl Shelf {
             s.search(&Through { shelf: self, at, still: &still }, &typed)
         }, Clone::clone);
         Ok(match got {
-            Ok((items, _)) if still() => answer(list(&items.unwrap_or_default()), false),
-            Err(Trouble::Missing) if still() => answer(Vec::new(), false),
+            Ok((items, _)) if still() => answer(list(&items.filter(|i| !i.is_empty()).unwrap_or_else(|| self.like(source, &typed))), false),
+            Err(Trouble::Missing) if still() => answer(list(&self.like(source, &typed)), false),
             _ => answer(Vec::new(), true),
         })
+    }
+
+    /// The records of `source` this device has seen that nearly have these words, the best first: what
+    /// the suggestions name is found below them too, where the source itself finds nothing.
+    fn like(&self, source: &str, typed: &str) -> Vec<Found> {
+        let mut known = held(&self.known);
+        if known.is_none() { *known = self.on_disk().ok(); }
+        let mut all: Vec<(u32, &Found)> = known.iter().flat_map(|k| k.values()).filter(|f| f.source == source)
+            .map(|f| (super::suggest::fits(typed, &f.title, &f.by), f)).filter(|(fit, _)| *fit > 0).collect();
+        all.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| (&a.1.title, &a.1.id).cmp(&(&b.1.title, &b.1.id))));
+        all.into_iter().map(|(_, f)| f.clone()).take(MOST_LIKE).collect()
     }
 
     // ---- albums, artists, playing ---------------------------------------
@@ -686,6 +699,27 @@ mod tests {
         s.clock.fetch_add(101, SeqCst);
         s.shelf.search("a", "night", 2, false, &|| {}).unwrap();
         assert_eq!(s.table.asked().len(), before + 1);
+    }
+
+    #[test]
+    fn a_search_the_source_has_nothing_for_shows_what_the_suggestions_name() {
+        let s = set(&[("a.test/popular", "Beethoven Street,Two,Three,Four"), ("a.test/search/bethofen", ""), ("a.test/search/two", "Other")]);
+        s.shelf.row("a", "popular", false).unwrap();
+        let found = |source: &str, words: &str, turn, kept| {
+            let v = s.shelf.search(source, words, turn, kept, &|| {}).unwrap();
+            assert_eq!(v["late"], false, "{v}");
+            v["items"].as_array().unwrap().iter().map(|i| i["title"].as_str().unwrap().to_string()).collect::<Vec<_>>()
+        };
+        // two letters wrong, and half typed: at once from this device, and still there once the source has said "nothing"
+        assert_eq!(s.shelf.suggest("Bethofen", 0, Vec::new)["names"][0]["title"], "Beethoven Street");
+        for (turn, kept) in [(1, true), (2, false), (3, true)] { assert_eq!(found("a", "Bethofen", turn, kept), ["Beethoven Street"]); }
+        // what the source did find stands alone, and another source's records are not this one's
+        assert_eq!(found("a", "two", 4, false), ["Other"]);
+        assert!(found("b", "Bethofen", 5, true).is_empty());
+        assert!(found("a", "zzqx", 6, true).is_empty());
+        // an answer overtaken by a newer letter still carries nothing
+        let v = s.shelf.search("a", "Bethofen", 5, true, &|| {}).unwrap();
+        assert_eq!((v["late"].as_bool(), v["items"].as_array().unwrap().len()), (Some(true), 0));
     }
 
     #[test]
