@@ -71,6 +71,13 @@ fn photos_answer_only_unlocked_and_hidden_ones_ask_again() {
     assert!((f.width(), f.height()) == (133, 100) && keep);
     for bad in ["v/0x100", "v/160x", "v/99999x100", "v/160x100x3", "v"] { assert!(pic(bad, &id).is_err(), "{bad}"); }
     assert!(laptop.photo_bytes(&format!("/{}/g/{id}", "0".repeat(32))).is_err(), "another opening's token");
+    // a screen of them as one small picture, never kept, only by this
+    // opening's token, and never a list longer than a screen
+    let (sheet, kind, keep) = pic("gs", &format!("{id}-{secret}")).unwrap();
+    let s = image::load_from_memory(&sheet).unwrap();
+    assert!((s.width(), s.height()) == (192, 96) && kind == "image/jpeg" && !keep);
+    assert!(laptop.photo_bytes(&format!("/{}/gs/{id}", "0".repeat(32))).is_err());
+    for bad in [String::new(), "x".into(), format!("{id}-"), vec![id.as_str(); 161].join("-")] { assert!(pic("gs", &bad).is_err()); }
     // zoomed into: the original's own pixels, piece by piece, until it is left
     assert!(pic("d/0/0-0", &id).is_err(), "no piece before it is asked for");
     assert_eq!(ask(serde_json::json!({ "do": "deep", "id": id })).unwrap(), serde_json::json!({ "width": 320, "height": 240 }));
@@ -121,6 +128,12 @@ fn photos_answer_only_unlocked_and_hidden_ones_ask_again() {
     let token = ask(serde_json::json!({ "do": "session" })).unwrap()["token"].as_str().unwrap().to_string();
     let pic = |size: &str, i: &str| laptop.photo_bytes(&format!("/{token}/{size}/{i}"));
 
+    // how long Trash keeps photos is read back as it was set
+    let kept = || ask(serde_json::json!({ "do": "trashKept" })).unwrap()["days"].as_u64();
+    assert_eq!(kept(), Some(30));
+    ask(serde_json::json!({ "do": "trashDays", "days": 90 })).unwrap();
+    assert_eq!(kept(), Some(90));
+
     // Hidden: with it closed, every action is walked and nothing of the
     // hidden photo leaks: no id, no count, no byte
     ask(serde_json::json!({ "do": "albumNew", "album": "a".repeat(32), "name": "Both" })).unwrap();
@@ -138,13 +151,14 @@ fn photos_answer_only_unlocked_and_hidden_ones_ask_again() {
     assert!(ask(serde_json::json!({ "do": "summary", "view": "hidden" })).unwrap().as_array().unwrap().is_empty());
     let albums = ask(serde_json::json!({ "do": "albums" })).unwrap();
     assert!(!leaks(&albums) && albums[0]["count"] == 1);
-    for action in ["deep", "pixels", "details", "favourite", "hide", "trash", "restore", "caption"] {
+    for action in ["deep", "shot", "pixels", "details", "favourite", "hide", "trash", "restore", "caption"] {
         assert!(ask(serde_json::json!({ "do": action, "id": secret, "on": false, "text": "x" })).is_err(), "{action}");
     }
     assert!(ask(serde_json::json!({ "do": "edit", "id": secret, "recipe": null })).is_err());
     assert!(ask(serde_json::json!({ "do": "albumRemove", "album": "a".repeat(32), "ids": [secret] })).is_err());
     assert!(ask(serde_json::json!({ "do": "albumAdd", "album": "a".repeat(32), "ids": [secret] })).is_err());
-    for size in ["g", "g2", "s", "v/160x100"] { assert!(pic(size, &secret).is_err()); }
+    for size in ["g", "g2", "gs", "s", "v/160x100"] { assert!(pic(size, &secret).is_err()); }
+    assert!(pic("gs", &format!("{id}-{secret}")).is_err(), "a sheet with a hidden photo among others");
     // asked ahead while closed, it is never made for later
     ask(serde_json::json!({ "do": "ahead", "ids": [secret], "fit": "160x100" })).unwrap();
     // open: there, never kept by the window's cache; Empty Trash with it in
@@ -155,6 +169,11 @@ fn photos_answer_only_unlocked_and_hidden_ones_ask_again() {
     assert!(!keep, "a hidden picture is no-store");
     let (_, _, keep) = pic("v/160x100", &secret).unwrap();
     assert!(!keep, "a hidden fitted picture is no-store");
+    // every name it keeps is one it declares (names.rs): Files shows none
+    for l in laptop.with_client(|c| Ok(c.list())).unwrap().into_iter().filter(|l| l.path.starts_with("photos/")) {
+        assert_eq!(commonty_app_core::names::keeper(&l.path), Some("photos"), "{}", l.path);
+    }
+    assert!(laptop.personal_things().unwrap().is_empty());
     // a hidden photo zoomed into is let go as Hidden closes
     ask(serde_json::json!({ "do": "deep", "id": secret })).unwrap();
     assert!(pic("d/0/0-0", &secret).is_ok());
@@ -164,8 +183,12 @@ fn photos_answer_only_unlocked_and_hidden_ones_ask_again() {
     assert!(pic("d/0/0-0", &secret).is_err(), "nothing of it was kept");
     ask(serde_json::json!({ "do": "trash", "id": secret })).unwrap();
     ask(serde_json::json!({ "do": "deep", "id": id })).unwrap();
+    // the grid's glances: a view's, never Hidden's though it is open
+    assert!(pic("gl", "timeline").is_ok_and(|(b, _, keep)| b.len() > 4 && !keep));
+    assert!(pic("gl", "hidden").is_err() && pic("gl", "all").is_err());
     laptop.lock(Why::Asked);
     assert!(ask(serde_json::json!({ "do": "summary" })).is_err());
+    assert!(pic("gl", "timeline").is_err());
     assert!(pic("d/0/0-0", &id).is_err());
     assert!(pic("g", &id).is_err());
     assert!(pic("v/160x100", &id).is_err());

@@ -366,6 +366,47 @@ in
         mv log $out
       '';
 
+  # where one came from in Git, and the way back there
+  git-ui =
+    pkgs.runCommand "git-ui-test"
+      {
+        nativeBuildInputs = [ pkgs.nodejs ];
+      }
+      ''
+        mkdir -p screens/git
+        cp ${../app/web/screens/git/trail.js} screens/git/trail.js
+        cp ${../app/web/screens/git/trail.test.mjs} screens/git/trail.test.mjs
+        HOME=$TMPDIR node --test screens/git/trail.test.mjs
+        touch $out
+      '';
+
+  # every page of the app's screens reached, and left to its parent, by the
+  # links that show (tests/ui/crawl.js), and a repository's settings used with a
+  # box that answers late or not at all (tests/ui/settings.js), and its front page
+  # over runs run again and a count still going (tests/ui/front.js), and a pull
+  # request's files with comments on their lines (tests/ui/pull.js)
+  ui-crawl =
+    pkgs.runCommand "ui-crawl"
+      {
+        # a screen with form fields needs a font to measure, or Chromium stops
+        FONTCONFIG_FILE = pkgs.makeFontsConf { fontDirectories = [ pkgs.dejavu_fonts ]; };
+        nativeBuildInputs = [
+          pkgs.python3
+          pkgs.curl
+        ];
+      }
+      ''
+        bash ${./ui/crawl-test.sh} ${./ui} ${../app/web} ${pkgs.chromium}/bin/chromium crawl ${../app/site} > log || { cat log; exit 1; }
+        rm -rf served home
+        bash ${./ui/crawl-test.sh} ${./ui} ${../app/web} ${pkgs.chromium}/bin/chromium settings ${../app/site} >> log || { cat log; exit 1; }
+        rm -rf served home
+        bash ${./ui/crawl-test.sh} ${./ui} ${../app/web} ${pkgs.chromium}/bin/chromium front ${../app/site} >> log || { cat log; exit 1; }
+        rm -rf served home
+        bash ${./ui/crawl-test.sh} ${./ui} ${../app/web} ${pkgs.chromium}/bin/chromium pull ${../app/site} >> log || { cat log; exit 1; }
+        cat log
+        mv log $out
+      '';
+
   # Photos' video player in a real Chromium, on phone-like samples made with
   # ffmpeg (tests/photos/video-test.sh)
   photos-video =
@@ -838,6 +879,7 @@ in
         cp -r ${../app/web/fonts} site/app/web/fonts
         mkdir -p site/app/web/screens/docs
         cp ${../app/web/screens/docs/guide.js} site/app/web/screens/docs/guide.js
+        cp ${../app/web/screens/docs/find.js} site/app/web/screens/docs/find.js
         mkdir -p site/app/tauri site/app/android
         cp ${../app/sign-sums.sh} site/app/sign-sums.sh
         # /add leads into the app: the Android links file, one copy
@@ -1016,6 +1058,18 @@ in
         cat log
         mv log $out
       '';
+  # the sidebar's tree in a real Chromium: keys, presses and drags, in Docs and
+  # in Git (tests/window/tree.mjs)
+  tree-window =
+    pkgs.runCommand "tree-window"
+      {
+        nativeBuildInputs = [ pkgs.nodejs ];
+      }
+      ''
+        HOME=$TMPDIR node ${./window}/tree.mjs ${../app/web} ${pkgs.chromium}/bin/chromium > log
+        cat log
+        mv log $out
+      '';
   # Photos at a phone's and a window's sizes in a real Chromium: its photos
   # show below the menu (tests/window/photos.mjs)
   photos-window =
@@ -1025,6 +1079,38 @@ in
       }
       ''
         HOME=$TMPDIR node ${./window}/photos.mjs ${../app/web} ${pkgs.chromium}/bin/chromium > log
+        cat log
+        mv log $out
+      '';
+  # the file viewers in a real Chromium: parts drawn, compared, and their text
+  # where they can't be (tests/window/previews.mjs)
+  previews-window =
+    pkgs.runCommand "previews-window"
+      {
+        nativeBuildInputs = [ pkgs.nodejs ];
+        # without a system font a file's text is there, but not drawn
+        FONTCONFIG_FILE = pkgs.makeFontsConf { fontDirectories = [ pkgs.dejavu_fonts.minimal ]; };
+      }
+      ''
+        mkdir -p window web/preview
+        cp ${./window/corner.mjs} window/corner.mjs
+        cp ${./window/previews.mjs} window/previews.mjs
+        cp ${./web/preview/shapes.mjs} web/preview/shapes.mjs
+        cp ${./web/preview/pictures.mjs} web/preview/pictures.mjs
+        cp ${./web/preview/kicad.mjs} web/preview/kicad.mjs
+        HOME=$TMPDIR node window/previews.mjs ${../app/web} ${pkgs.chromium}/bin/chromium > log
+        cat log
+        mv log $out
+      '';
+  # Docs in a real Chromium with the real guides: folders fold, a guide has the
+  # window's width, results are short and open (tests/window/docs.mjs)
+  docs-window =
+    pkgs.runCommand "docs-window"
+      {
+        nativeBuildInputs = [ pkgs.nodejs ];
+      }
+      ''
+        HOME=$TMPDIR node ${./window}/docs.mjs ${../app/web} ${../docs/guide} ${pkgs.chromium}/bin/chromium > log
         cat log
         mv log $out
       '';
@@ -1040,6 +1126,30 @@ in
         cat log
         mv log $out
       '';
+  # the text editor every app has: its parts, then the whole of it in a real
+  # Chromium, Markdown in and out (tests/window/editor.mjs)
+  editor-window =
+    pkgs.runCommand "editor-window"
+      {
+        nativeBuildInputs = [ pkgs.nodejs ];
+        # the emoji and signs in its texts: Chromium ends on one that no font has
+        FONTCONFIG_FILE = pkgs.makeFontsConf {
+          fontDirectories = [
+            pkgs.dejavu_fonts.minimal
+            pkgs.noto-fonts-color-emoji
+          ];
+        };
+      }
+      ''
+        mkdir -p web/shared/kit web/kit
+        cp ${../app/web/shared/kit/tones.js} web/shared/kit/tones.js
+        cp -r ${../app/web/shared/editor} web/shared/editor
+        cp ${../app/web/kit/mdparts.js} web/kit/mdparts.js
+        HOME=$TMPDIR node --test web/shared/editor/kinds.test.mjs web/shared/editor/lines.test.mjs web/shared/editor/marks.test.mjs web/shared/editor/nest.test.mjs web/shared/editor/table.test.mjs web/shared/editor/take.test.mjs web/shared/editor/undo.test.mjs
+        HOME=$TMPDIR node ${./window}/editor.mjs ${../app/web} ${pkgs.chromium}/bin/chromium > log
+        cat log
+        mv log $out
+      '';
   # what Settings, Devices and the other W9 apps publish to Monty
   monty-w9 = pkgs.callPackage ../core/monty/w9/package.nix { runTests = true; };
   # the window's side of W9: where its places are, and the state Settings and Home share
@@ -1049,7 +1159,9 @@ in
         nativeBuildInputs = [ pkgs.nodejs ];
       }
       ''
-        mkdir -p kit screens
+        mkdir -p kit screens/pages shared/editor
+        cp ${../app/web/shared/editor/take.js} shared/editor/take.js
+        cp ${../app/web/shared/editor/marks.js} shared/editor/marks.js
         cp ${../app/web/kit/monty.js} kit/monty.js
         cp ${../app/web/screens/monty-w9.js} screens/monty-w9.js
         cp ${../app/web/screens/monty-w9.test.mjs} screens/monty-w9.test.mjs
@@ -1057,26 +1169,33 @@ in
         cp ${../app/web/screens/settings/about-text.test.mjs} screens/about-text.test.mjs
         cp ${../app/web/screens/photos/added.js} screens/added.js
         cp ${../app/web/screens/photos/added.test.mjs} screens/added.test.mjs
+        cp ${../app/web/screens/photos/glances.js} screens/glances.js
+        cp ${../app/web/screens/photos/glances.test.mjs} screens/glances.test.mjs
+        HOME=$TMPDIR node --test screens/glances.test.mjs
         cp ${../app/web/screens/settings/box-meta.js} screens/box-meta.js
         cp ${../app/web/screens/settings/box-meta.test.mjs} screens/box-meta.test.mjs
-        cp ${../app/web/screens/pages/edits.js} screens/edits.js
-        cp ${../app/web/screens/pages/edits.test.mjs} screens/edits.test.mjs
-        cp ${../app/web/screens/pages/take.js} screens/take.js
-        cp ${../app/web/screens/pages/take.test.mjs} screens/take.test.mjs
-        cp ${../app/web/screens/pages/cell.js} screens/cell.js
-        cp ${../app/web/screens/pages/cell.test.mjs} screens/cell.test.mjs
-        cp ${../app/web/screens/pages/kinds.js} screens/kinds.js
-        cp ${../app/web/screens/pages/kinds.test.mjs} screens/kinds.test.mjs
-        cp ${../app/web/screens/pages/links.js} screens/links.js
-        cp ${../app/web/screens/pages/links.test.mjs} screens/links.test.mjs
-        cp ${../app/web/screens/pages/files.js} screens/files.js
-        cp ${../app/web/screens/pages/files.test.mjs} screens/files.test.mjs
-        cp ${../app/web/screens/pages/emoji.js} screens/emoji.js
-        cp ${../app/web/screens/pages/iconsearch.js} screens/iconsearch.js
-        cp ${../app/web/screens/pages/icons.test.mjs} screens/icons.test.mjs
+        cp ${../app/web/screens/pages/edits.js} screens/pages/edits.js
+        cp ${../app/web/screens/pages/edits.test.mjs} screens/pages/edits.test.mjs
+        cp ${../app/web/screens/pages/fields.js} screens/pages/fields.js
+        cp ${../app/web/screens/pages/fields.test.mjs} screens/pages/fields.test.mjs
+        cp ${../app/web/screens/pages/history.js} screens/pages/history.js
+        cp ${../app/web/screens/pages/filter.js} screens/pages/filter.js
+        cp ${../app/web/screens/pages/filter.test.mjs} screens/pages/filter.test.mjs
+        cp ${../app/web/screens/pages/history.test.mjs} screens/pages/history.test.mjs
+        cp ${../app/web/screens/pages/cell.js} screens/pages/cell.js
+        cp ${../app/web/screens/pages/cell.test.mjs} screens/pages/cell.test.mjs
+        cp ${../app/web/screens/pages/links.js} screens/pages/links.js
+        cp ${../app/web/screens/pages/links.test.mjs} screens/pages/links.test.mjs
+        cp ${../app/web/screens/pages/files.js} screens/pages/files.js
+        cp ${../app/web/screens/pages/files.test.mjs} screens/pages/files.test.mjs
+        cp ${../app/web/shared/emoji/list.js} screens/list.js
+        cp ${../app/web/shared/emoji/search.js} screens/search.js
+        cp ${../app/web/shared/emoji/search.test.mjs} screens/search.test.mjs
         cp ${../app/web/kit/within.js} screens/within.js
         cp ${../app/web/kit/within.test.mjs} screens/within.test.mjs
         cp ${../app/web/screens/photos/steps.js} screens/steps.js
+        cp ${../app/web/screens/photos/facts.js} screens/facts.js
+        cp ${../app/web/screens/photos/facts.test.mjs} screens/facts.test.mjs
         cp ${../app/web/screens/photos/steps.test.mjs} screens/steps.test.mjs
         cp ${../app/web/shared/photo/look.js} screens/look.js
         cp ${../app/web/shared/photo/look.test.mjs} screens/look.test.mjs
@@ -1085,7 +1204,7 @@ in
         cp ${../app/web/screens/photos/frame.test.mjs} screens/frame.test.mjs
         cp ${../app/web/screens/photos/edit.test.mjs} screens/edit.test.mjs
         HOME=$TMPDIR node --test screens/frame.test.mjs screens/edit.test.mjs
-        HOME=$TMPDIR node --test screens/monty-w9.test.mjs screens/about-text.test.mjs screens/added.test.mjs screens/box-meta.test.mjs screens/edits.test.mjs screens/take.test.mjs screens/cell.test.mjs screens/kinds.test.mjs screens/files.test.mjs screens/links.test.mjs screens/icons.test.mjs screens/within.test.mjs screens/look.test.mjs screens/steps.test.mjs
+        HOME=$TMPDIR node --test screens/monty-w9.test.mjs screens/about-text.test.mjs screens/added.test.mjs screens/box-meta.test.mjs screens/pages/edits.test.mjs screens/pages/fields.test.mjs screens/pages/filter.test.mjs screens/pages/history.test.mjs screens/pages/cell.test.mjs screens/pages/files.test.mjs screens/pages/links.test.mjs screens/search.test.mjs screens/within.test.mjs screens/look.test.mjs screens/steps.test.mjs screens/facts.test.mjs
         touch $out
       '';
   # the apps' pages in a real Chromium, filled, empty, refused and not answered
@@ -1235,7 +1354,7 @@ in
       };
     in
     pkgs.runCommand "cargo-nix-current" { nativeBuildInputs = [ pkgs.crate2nix pkgs.cargo ]; } ''
-      cp -r ${rust.cargoSource [ ]} src
+      cp -r ${rust.manifests} src
       chmod -R u+w src
       cd src
       export CARGO_HOME=$TMPDIR/cargo-home

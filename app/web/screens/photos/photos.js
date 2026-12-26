@@ -8,6 +8,7 @@
 
 import "../../kit/pin.js";
 import { el, icon } from "../../kit/dom.js";
+import { confirmPopup } from "../../kit/popup.js";
 import { invoke, go, fail, toast, when, status, take } from "../../app.js";
 
 // a shared change that is made and seen, of which this device kept no copy
@@ -16,7 +17,9 @@ import { ahead as videoAhead, hold as holdVideo, letGo as letVideosGo } from "./
 import { photoMap } from "./map.js";
 import { addedText } from "./added.js";
 import { photo, playIn } from "./viewer.js";
+import { arrows } from "../../shared/photo/parts.js";
 import { photoEdit } from "./editor.js";
+import { read as readAll, colours as coloursOf, complete, SIDE } from "./glances.js";
 
 // where the `photo:` scheme answers on this system (photo://localhost/ on
 // Linux and Mac, http://photo.localhost/ on Windows and Android), under this
@@ -35,6 +38,18 @@ const hi = devicePixelRatio > 1.5;
 // where the map's tiles are, under this opening's token (map.js)
 export const tileBase = () => base;
 export const tileUrl = (id) => `${base}${hi ? "g2" : "g"}/${id}`;
+// a screen of tiles as one small picture (commonty-photos-render, sheet):
+// each SHEET_CELL pixels square, SHEET_ACROSS to a row
+const sheetUrl = (ids) => `${base}gs/${ids.join("-")}`;
+// every photo of a view in 16 colours (glances.js): kept with its months, so
+// forgotten with them
+const glancesOf = (view) => months.get(`${view}/glances`);
+function glanceOf(rgba) {
+  const c = el("canvas", { className: "glance", width: SIDE, height: SIDE });
+  c.getContext("2d", { willReadFrequently: true }).putImageData(new ImageData(rgba, SIDE, SIDE), 0, 0);
+  return c;
+}
+const SHEET_CELL = 96, SHEET_ACROSS = 8, SHEET_MOST = 160;
 export const screenUrl = (id) => `${base}s/${id}`;
 // a piece of a photo's original at its own size, for a zoomed view (look.js)
 export const deepUrl = (id, level, c, r) => `${base}d/${level}/${c}-${r}/${id}`;
@@ -199,6 +214,18 @@ function tilePicture(url, px) {
   const r = tileEntry(url, px, true);
   pumpTiles();
   return r.p;
+}
+// tiles no longer wanted (their row was scrolled past): those not begun yet
+// never are, so what is on screen now does not wait behind them
+function dropTiles(urls) {
+  for (const u of urls) {
+    const r = tiles.get(u);
+    if (!r?.waiting) continue;
+    waiting.splice(waiting.indexOf(r), 1);
+    tiles.delete(u);
+    tileBytes -= r.px * r.px * 4;
+    r.resolve(null);
+  }
 }
 // the tiles to read ahead, nearest first, in place of the last such list
 function readAhead(urls, px) {
@@ -399,8 +426,16 @@ export const photos = {
     const add = el("button", { type: "button", className: "ph-btn primary", text: "Add photos", onclick: async () => {
       try { const r = await invoke("photos", { action: { do: "add" } }); if (!r.length) return; forgetMonths(); toast(...addedText(r)); go("photos", { view }); } catch (e) { fail(e); }
     } });
-    const empty = view === "trash" ? el("button", { type: "button", className: "ph-btn", text: "Empty Trash", dataset: { monty: "photos.empty-trash" }, onclick: async () => {
-      try { await invoke("photos", { action: { do: "emptyTrash" } }); forgetMonths(); go("photos", { view }); } catch (e) { fail(e); }
+    const empty = view === "trash" ? el("button", { type: "button", className: "ph-btn", text: "Empty Trash", dataset: { monty: "photos.empty-trash" }, onclick: () => {
+      const ask = confirmPopup({ title: "Empty Trash?", yes: "Empty Trash",
+        text: `Everything in Trash will be deleted for good${count.textContent ? `: ${count.textContent}` : ""}. This cannot be undone.`,
+        onyes: async () => {
+          try { await invoke("photos", { action: { do: "emptyTrash" } }); } catch (e) { fail(e); throw e; }
+          forgetMonths();
+          go("photos", { view });
+        } });
+      // a second Enter on the button that asked is not an answer
+      ask.el.querySelector(".quiet").focus();
     } }) : null;
     const count = el("span", { className: "ph-count" });
     const head = el("div", { className: "ph-head" }, el("h1", { text: title }), count, el("span", { className: "grow" }), empty, view === "timeline" ? add : null);
@@ -428,13 +463,32 @@ export const photos = {
     let frame = began;
     const watch = (t) => { window.__photos.gap = Math.max(window.__photos.gap, t - frame); frame = t; if (window.__photos.first < 0) requestAnimationFrame(watch); };
     requestAnimationFrame(watch);
-    let lastTop = 0, lastT = performance.now(), speed = 0;
+    let lastTop = 0, lastT = performance.now(), speed = 0, far = false, quick = false, anew = false;
     // the scroller as the last frame read it, once: reading it again after
     // the page changed would lay the page out again in the middle of a frame
     const at = { top: 0, h: 0, w: 0 };
     // one draw a frame however many scroll events came in it
     let drawing = false;
     const drawSoon = () => { if (!drawing) { drawing = true; requestAnimationFrame(() => { drawing = false; draw(); }); } };
+    // the grid moved: drawn at once, so that what comes on screen has its
+    // tiles in this very frame; more in the same frame waits for the next
+    let drewNow = false;
+    const drawNow = () => {
+      if (drewNow || drawing) { drawSoon(); return; }
+      drewNow = true;
+      requestAnimationFrame(() => { drewNow = false; });
+      draw();
+    };
+    // the view's glances: read once the first screen has drawn, and again in
+    // a drag while some are still being made
+    let glancesAt = -Infinity, reading = false;
+    const readGlances = (wait = 5000) => {
+      if (view === "hidden" || !base || reading || performance.now() - glancesAt < wait || complete(glancesOf(view), summary)) return;
+      glancesAt = performance.now();
+      reading = true;
+      fetch(`${base}gl/${view}`).then(async (a) => { if (a.ok) { const g = readAll(await a.arrayBuffer()); if (!left) months.set(`${view}/glances`, g); } })
+        .catch((e) => console.info("photos: glances", e)).then(() => { reading = false; });
+    };
 
     function build() {
       builtFor = sizer.clientWidth;
@@ -457,6 +511,7 @@ export const photos = {
       for (const r of rows.values()) r.remove();
       rows.clear();
       aheadRows = "";
+      anew = true;
       draw();
     }
     const phoneish = () => scroller.clientWidth < 600;
@@ -467,7 +522,26 @@ export const photos = {
       return lo;
     }
 
-    async function fill(rowEl, r) {
+    // a tile, before it is known whose
+    function place() {
+      const b = el("button", { type: "button", className: "ph-tile" });
+      b.style.width = b.style.height = `${tile}px`;
+      return b;
+    }
+    // `rough`: a small picture first, from the screen's sheet (`sheets`), and
+    // the tiles' own once that is there
+    async function fill(rowEl, r, rough) {
+      // in this frame, before its month is read: the tiles in their colours
+      const early = [];
+      if (quick) {
+        const seen = Array.from({ length: Math.min(cols, r.count - r.start) }, (_, c) => coloursOf(glancesOf(view), r.month, r.count, r.start + c));
+        if (seen.some(Boolean)) for (const g of seen) {
+          const b = place();
+          if (g) b.append(glanceOf(g));
+          early.push(b);
+        }
+        rowEl.append(...early);
+      }
       let entries;
       try { entries = await month(view, r.month, r.count); } catch { return; }
       // a row taken out meanwhile (scrolled past, the grid built again or
@@ -476,13 +550,17 @@ export const photos = {
       const gone = () => left || rowEl.parentNode !== sizer;
       if (gone()) return;
       const part = entries.slice(r.start, r.start + cols);
-      for (const e of part) {
-        const b = el("button", { type: "button", className: "ph-tile", ariaLabel: `Photo, ${when(e.taken, false)}`,
-          dataset: { id: e.id },
-          onpointerdown: () => picture(e.id),
-          onclick: () => go("photo", { view, id: e.id, month: r.month, media: e.media, tapped: performance.now() }) });
-        b.style.width = b.style.height = `${tile}px`;
-        rowEl.append(b);
+      rowEl.tiles = part.map((e) => tileUrl(e.id));
+      const own = [];
+      rowEl.sharpen = () => { rowEl.sharpen = null; for (const f of own) f(); };
+      for (const b of early.splice(part.length)) b.remove();
+      for (const [i, e] of part.entries()) {
+        const b = early[i] ?? place();
+        b.ariaLabel = `Photo, ${when(e.taken, false)}`;
+        b.dataset.id = e.id;
+        b.onpointerdown = () => picture(e.id);
+        b.onclick = () => go("photo", { view, id: e.id, month: r.month, media: e.media, tapped: performance.now() });
+        if (!early[i]) rowEl.append(b);
         // nothing the grid can draw (a video, HEIC, a file too large to
         // read whole): a tile that says what it is, never an empty place
         const none = () => {
@@ -493,21 +571,62 @@ export const photos = {
         };
         if (e.tile === false) none();
         if (window.__photos.first < 0) window.__photos.asked++;
-        tilePicture(tileUrl(e.id), tilePx(tile)).then((pic) => {
+        own.push(() => tilePicture(tileUrl(e.id), tilePx(tile)).then((pic) => {
           if (gone()) return;
+          for (const c of b.querySelectorAll(".rough, .glance")) c.remove();
           if (!pic) { none(); return; }
           if (b.classList.contains("none")) { b.classList.remove("none"); b.replaceChildren(); }
           // the drawn picture itself, never a copy that would decode again
           b.prepend(pic.isConnected && pic.tagName === "IMG" ? pic.cloneNode() : pic);
           // drawn: now the rest of what is near, and the screen's pictures and videos ahead
-          if (window.__photos.first < 0) { window.__photos.first = performance.now() - began; drawSoon(); setTimeout(onScreen, 0); }
+          if (window.__photos.first < 0) { window.__photos.first = performance.now() - began; drawSoon(); setTimeout(onScreen, 0); setTimeout(() => readGlances(0), 200); }
           // a video's opening read ahead only while the grid moves slowly
           // enough to look at (a megabyte each, for tiles a fling passes)
           if (e.media === 1) { b.append(el("span", { className: "ph-dur", text: duration(e.duration) })); if (speed <= 0.3) { tileStats.videosAhead++; videoAhead(videoUrl(e.id)); } }
           if (e.flags & 1) b.append(el("span", { className: "ph-fav", ariaHidden: "true" }));
-        });
+        }));
       }
+      // or the drag ended while its month was read
+      if (!rough || !far) rowEl.sharpen();
     }
+
+    // The screen while the scroll bar is dragged: its photos small, as one
+    // picture. A tile each is a read and a decode each, some 50 ms a screen,
+    // and the bar passes a screen a frame. Two at a time; of the screens that
+    // wait, the newest alone. The tiles' own come when no screen waits
+    let sheetsOut = 0, sheetNext = null;
+    function sheets(list) {
+      sheetNext = list;
+      if (sheetsOut >= 2) return;
+      sheetNext = null;
+      sheetsOut++;
+      // one that did not come: the tiles' own pictures come all the same
+      sheet(list).catch((e) => console.info("photos: sheet", e)).then(() => {
+        sheetsOut--;
+        if (left) return;
+        if (sheetNext) sheets(sheetNext); else if (!sheetsOut) sharpen();
+      });
+    }
+    async function sheet(list) {
+      await Promise.all(list.map((x) => x.filled));
+      const want = list.filter((x) => x.parentNode === sizer)
+        .flatMap((x) => [...x.children]).filter((b) => b.dataset.id && bare(b)).slice(0, SHEET_MOST);
+      if (!want.length) return;
+      const answer = await fetch(sheetUrl(want.map((b) => b.dataset.id)));
+      if (!answer.ok) return;
+      const all = await createImageBitmap(await answer.blob());
+      want.forEach((b, i) => {
+        if (!bare(b) || !b.isConnected) return;
+        const c = el("canvas", { className: "rough", width: SHEET_CELL, height: SHEET_CELL });
+        c.getContext("2d", { willReadFrequently: true })
+          .drawImage(all, (i % SHEET_ACROSS) * SHEET_CELL, Math.floor(i / SHEET_ACROSS) * SHEET_CELL, SHEET_CELL, SHEET_CELL, 0, 0, SHEET_CELL, SHEET_CELL);
+        b.replaceChildren(c);
+      });
+      all.close();
+    }
+    // no picture yet, its colours at most
+    const bare = (b) => !b.firstElementChild || b.firstElementChild.className === "glance";
+    const sharpen = () => { for (const r of rows.values()) r.sharpen?.(); };
 
     function draw() {
       if (!layout.length) return;
@@ -520,7 +639,7 @@ export const photos = {
       for (const [i, rowEl] of rows) {
         const r = layout[i];
         if (r.kind !== "row" || r.top + tile <= at.top || r.top >= at.top + at.h) continue;
-        for (const t of rowEl.children) if (!t.firstElementChild) window.__photos.blank++;
+        for (const t of rowEl.children) if (t.dataset.id && !t.firstElementChild) window.__photos.blank++;
       }
     }
     // the read-ahead rows as last asked for: asked again only when they change
@@ -529,14 +648,25 @@ export const photos = {
       at.top = scroller.scrollTop; at.h = scroller.clientHeight; at.w = scroller.clientWidth;
       const top = at.top, h = at.h;
       const now = performance.now();
-      speed = Math.abs(top - lastTop) / Math.max(1, now - lastT); // px per ms
+      const moved = top - lastTop;
+      speed = Math.abs(moved) / Math.max(1, now - lastT); // px per ms
       lastTop = top; lastT = now;
       // what is drawn: the screen and a screen either side, the screen alone
       // until it has drawn; what is decoded ahead: more the faster it
       // moves, in its direction
-      const side = window.__photos.first < 0 ? 0 : h;
+      // more than a screen since the last frame (the scroll bar dragged
+      // through a large library: one of its pixels is a screen or two): the
+      // screen alone, its pictures and no others, until it settles
+      far = Math.abs(moved) > h;
+      // so quick that a picture may come late: its colours stand there first
+      quick = anew || Math.abs(moved) > h / 4;
+      anew = false;
+      if (quick) readGlances();
+      const side = window.__photos.first < 0 || far ? 0 : h;
       const from = find(Math.max(0, top - side)), to = find(top + h + side);
-      for (const [i, r] of rows) if (i < from || i > to) { r.remove(); rows.delete(i); }
+      for (const [i, r] of rows) if (i < from || i > to) { r.remove(); rows.delete(i); if (r.tiles) dropTiles(r.tiles); }
+      const rough = far && typeof createImageBitmap !== "undefined";
+      if (!rough) sharpen();
       for (let i = from; i <= to; i++) {
         if (rows.has(i)) continue;
         const r = layout[i];
@@ -544,12 +674,20 @@ export const photos = {
         rowEl.style.top = `${r.top}px`;
         rowEl.style.height = `${r.height}px`;
         if (r.kind === "head") rowEl.textContent = r.label;
-        else fill(rowEl, r);
+        else rowEl.filled = fill(rowEl, r, rough);
         sizer.append(rowEl);
         rows.set(i, rowEl);
       }
+      if (rough) sheets([...rows.values()].filter((x) => x.filled));
       // the screen's own tiles go first: read ahead once it has drawn
       if (window.__photos.first < 0) return;
+      if (far) {
+        // what is next in the way it goes: its records, so its pictures are asked for at once
+        const next = layout[find(Math.max(0, top + 2 * moved))];
+        month(view, next.month, summary.find((m) => m.month === next.month)?.count).catch(() => {}); // asked again when it is on screen
+        aheadRows = "";
+        return;
+      }
       const ahead = h * (2 + Math.min(6, speed * 4));
       const lo = find(Math.max(0, top - ahead / 2)), hiRow = find(top + h + ahead);
       const key = `${lo}-${hiRow}`;
@@ -591,15 +729,17 @@ export const photos = {
       if (window.__photos.ahead < 0) window.__photos.ahead = performance.now() - began;
       near((ids, videos) => { fitAhead(ids); ahead(ids); readyVideos(videos); window.__photos.aheadAt = performance.now(); });
     };
+    // stopped: the screens either side too, when only this one was drawn
+    const settled = () => { if (far) drawSoon(); onScreen(); };
     scroller.addEventListener("scroll", () => {
       window.__photos.scrolledAt = performance.now();
-      drawSoon();
+      drawNow();
       // the viewer's pictures fitted ahead only while the grid moves slowly
       // enough to look at: in a fling they would be gone before they came
       if (speed <= 0.3 && performance.now() - told > 100) { told = performance.now(); near(fitAhead); }
       clearTimeout(settle);
       if (speed > 0.3) wanted = [];
-      settle = setTimeout(onScreen, speed > 0.3 ? 80 : 16);
+      settle = setTimeout(settled, speed > 0.3 ? 80 : 16);
     }, { passive: true });
     // laid out again only when the width (and so the columns) changes; a
     // height that changes (the head's note, the window) only draws what is
@@ -635,6 +775,7 @@ export const photos = {
       const first = !layout.length;
       ro.observe(scroller);
       build();
+      if (!first) readGlances(0);
       if (first && p.at) scroller.scrollTop = p.at;
     };
     const kept = opens.get(view);
@@ -880,10 +1021,10 @@ export const photoShared = {
         else if (x) decoded(sharedUrl(album, "s", x.id));
       }
       const step = (d) => { if (entries[at + d]) { at += d; drawPhoto(); } };
-      body.replaceChildren(el("div", { className: "ph-shared-view" },
-        el("button", { type: "button", className: "ph-act", ariaLabel: "Previous", onclick: () => step(-1) }, icon("back", 20)),
-        el("div", { className: "ph-shared-mid" }, stage),
-        el("button", { type: "button", className: "ph-act ph-next", ariaLabel: "Next", onclick: () => step(1) }, icon("back", 20))));
+      const [before, after] = arrows(step);
+      before.hidden = !entries[at - 1];
+      after.hidden = !entries[at + 1];
+      body.replaceChildren(el("div", { className: "ph-shared-view" }, el("div", { className: "ph-shared-mid" }, stage), before, after));
       if (e.media === 1) stopVideo = playIn(stage, sharedUrl(album, "m", e.id), e.id, asked, { album, id: e.id });
       photoShared.key = (k) => { if (k === "ArrowLeft") step(-1); else if (k === "ArrowRight") step(1); else if (k === "Escape") { mode = "grid"; draw(); } };
     }
@@ -989,9 +1130,16 @@ export const photoSettings = {
   frame: "app",
   service: "Photos",
   render() {
-    const days = el("select", { id: "trash-days", onchange: async () => {
-      try { await invoke("photos", { action: { do: "trashDays", days: Number(days.value) } }); toast("Saved"); } catch (e) { fail(e); }
-    } }, ...[7, 30, 90, 365].map((d) => el("option", { value: d, text: d === 365 ? "1 year" : `${d} days`, selected: d === 30 })));
+    // nothing is chosen until this device has said what is set
+    let kept = 0;
+    const days = el("select", { id: "trash-days", disabled: true, onchange: async () => {
+      try { await invoke("photos", { action: { do: "trashDays", days: Number(days.value) } }); kept = Number(days.value); toast("Saved"); } catch (e) { days.value = kept; fail(e); }
+    } });
+    ready().then(() => invoke("photos", { action: { do: "trashKept" } })).then((k) => {
+      kept = k.days;
+      days.append(...[...new Set([7, 30, 90, 365, kept])].sort((a, b) => a - b).map((d) => el("option", { value: d, text: d === 365 ? "1 year" : d === 1 ? "1 day" : `${d} days`, selected: d === kept })));
+      days.disabled = false;
+    }).catch(fail);
     const card = (title, ...body) => el("section", { className: "ph-card" }, el("h2", { text: title }), ...body);
     // this computer's watched folders (photos_backup.rs)
     const folders = el("div", { className: "ph-folders" });

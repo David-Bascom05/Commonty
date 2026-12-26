@@ -68,8 +68,16 @@ class Web(unittest.TestCase):
     def test_the_example_screen(self):
         self.run_node("tests/web/example_screen.test.mjs")
 
+    def test_the_photos_editor(self):
+        self.run_node("tests/web/photos_editor.test.mjs")
+
     def test_markdown_from_anyone(self):
         self.run_node("tests/web/markdown.test.mjs")
+
+    def test_file_previews_of_any_bytes(self):
+        self.run_node("tests/web/preview.test.mjs")
+        self.run_node("tests/web/pictures.test.mjs")
+        self.run_node("tests/web/kicad.test.mjs")
 
     def test_movies_refresh_behind_the_page(self):
         self.run_node("tests/web/movies.test.mjs")
@@ -79,6 +87,8 @@ class Web(unittest.TestCase):
 
     def test_musics_late_answers(self):
         self.run_node("tests/web/music.test.mjs")
+    def test_computers_numbers(self):
+        self.run_node("tests/web/computers.test.mjs")
     def test_the_start_reads_no_late_part(self):
         kit = ROOT / "app/web/kit"
         late = {kit / m for m in ("late.js", "menu.js", "layer.js")}
@@ -108,6 +118,12 @@ class Web(unittest.TestCase):
                 if now > had:
                     more.append(f"{name}: {now}, {had} before. {instead}, or say why in a comment on its line")
         self.assertEqual(more, [], "\n" + "\n".join(more))
+
+    def test_the_terminals_reader(self):
+        self.run_node("tests/web/terminal.test.mjs")
+
+    def test_the_terminal_on_the_page(self):
+        self.run_node("tests/web/terminal_view.test.mjs")
 
     def test_projects_filters(self):
         self.run_node("tests/web/projects_filters.test.mjs")

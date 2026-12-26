@@ -1,10 +1,15 @@
-import { Kit, el, prop } from "./dom.js";
+import { Kit, el, link, prop } from "./dom.js";
 
-// tabs: [{ key, label }]; `active` is a key; picking one fires "change"
+// tabs: [{ key, label, href }]; `active` is a key; picking one fires "change",
+// or with an address is a link to it ("go", dom.js link)
 class Tabs extends Kit {
   build() {
     this.role = "tablist";
     for (const t of this._tabs ?? []) {
+      if (t.href) {
+        this.append(link(t.href, { role: "tab", text: t.label, ariaSelected: String(t.key === this._active) }));
+        continue;
+      }
       this.append(el("button", {
         type: "button", role: "tab", text: t.label, ariaSelected: String(t.key === this._active),
         onclick: () => {

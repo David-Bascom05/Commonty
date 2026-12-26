@@ -247,7 +247,18 @@ export WALK_VIDEO=$samples/walk-pixel.mp4 WALK_VIDEO_HEVC=$samples/walk-iphone.m
 # a film as films come, for Movies' player (rewrapped by ffmpeg on the path)
 bash "$(dirname "$0")/../tests/movies/walk-film.sh" ffmpeg "$samples/walk-film.mkv"
 export WALK_MOVIE=$samples/walk-film.mkv
-WALK_PLAYER=apart run_case walk 1300 1400x900
+# the walk's computer is met over real ssh (tauri/src/walk_ssh.rs)
+sshd=$(command -v sshd || echo /usr/sbin/sshd)
+if [[ -x $sshd ]]; then
+  export WALK_SSHD=$sshd
+elif [[ -n ${CI:-} ]]; then
+  echo "no ssh server for the walk's computer" >&2; exit 1
+else
+  echo "no ssh server: the walk's computer is a shell of this machine" >&2
+fi
+# Photos' buttons, keys and scroll bar by xdotool, read as core X events
+WALK_PLAYER=apart GDK_CORE_DEVICE_EVENTS=1 run_case walk 1300 1400x900
+[[ -z ${WALK_SSHD:-} ]] || ! grep -q '^walk: ComputerTerminalWay' "$ui_logs/walk.log" || grep -q 'way: ssh on ' "$ui_logs/walk.log"
 grep -Eq '^walk: [0-9]+ screens, no errors$' "$ui_logs/walk.log"
 if [[ -z ${WALK_SECTIONS:-} || ,$WALK_SECTIONS, == *,movies,* ]]; then
   WALK_PLAYER=only WALK_SECTIONS=movies run_case walk 600 1400x900 walk-player
