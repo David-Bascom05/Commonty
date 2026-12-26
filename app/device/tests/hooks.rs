@@ -50,7 +50,7 @@ impl Service for Ear {
     fn take_staged(&self, _: &Device) {
         heard("take_staged");
     }
-    fn revoked(&self) {
+    fn revoked(&self, _: &Device) {
         heard("revoked");
     }
     fn users_ready(&self, _: &Device) {

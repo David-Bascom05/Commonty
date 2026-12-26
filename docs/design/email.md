@@ -152,6 +152,9 @@ where the list's one file allows:
   synced. They are taken when a message is read anyway, and behind the window
   from those still on this device; none is fetched for it. A deleted
   message's text goes with it, and the file lost or damaged is made again.
+  The key is random, made on the device and sealed to its device key. A
+  device that learns it was removed from the account deletes both; one signed
+  in again, under another device key, begins anew.
   Messages it does not have are read themselves, at most 300 a page, newest
   first.
 - New mail is shown and opens before it is saved, from the sitting's memory.

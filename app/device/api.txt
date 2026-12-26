@@ -472,7 +472,7 @@ crate::hooks: pub trait Service: Sync + Send :: fn forget(&self, device: &Device
 crate::hooks: pub trait Service: Sync + Send :: fn held(&self, _device: &Device) -> u64
 crate::hooks: pub trait Service: Sync + Send :: fn keep_keys(&self, _sitting: &Sitting, _client: &Client)
 crate::hooks: pub trait Service: Sync + Send :: fn records_changed(&self, _device: &Device)
-crate::hooks: pub trait Service: Sync + Send :: fn revoked(&self)
+crate::hooks: pub trait Service: Sync + Send :: fn revoked(&self, _device: &Device)
 crate::hooks: pub trait Service: Sync + Send :: fn running(&self, _device: &Device) -> Vec<serde_json::Value>
 crate::hooks: pub trait Service: Sync + Send :: fn shared_changed(&self, _device: &Device, _ns: &Namespace) -> Option<Result<(), String>>
 crate::hooks: pub trait Service: Sync + Send :: fn stop(&self, _device: &Device, _ids: &[String]) -> Result<(), String>

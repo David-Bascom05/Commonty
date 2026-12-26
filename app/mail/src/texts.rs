@@ -24,6 +24,9 @@ const LONGEST: usize = 64 << 10;
 /// came in, before they are put together
 const LOOSE: usize = 64;
 
+/// in the app's folder, with the account after it
+const FOLDER: &str = "mail-search-";
+
 const IDS: &[u8] = b"commonty mail search 1: ids";
 const TEXTS: &[u8] = b"commonty mail search 1: texts";
 
@@ -60,15 +63,30 @@ fn with<R>(d: &Device, f: impl FnOnce(&mut Shelf) -> R) -> Option<R> {
     let key = d.with_client(|c| Ok(c.device_key())).ok()?;
     d.this_sitting()?.memory(|o: &mut Opened| {
         o.0.get_or_insert_with(|| {
-            let dir = d.dir.join(format!("mail-search-{}", hex::encode(account)));
-            std::fs::create_dir_all(&dir)
-                .map_err(|e| e.to_string())
-                .and_then(|()| key_in(&dir, key.as_ref()).map_err(|e| e.to_string()))
+            let dir = d.dir.join(format!("{FOLDER}{}", hex::encode(account)));
+            let key = || {
+                std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+                key_in(&dir, key.as_ref()).map_err(|e| e.to_string())
+            };
+            // signed in again, this device has another key and never opens
+            // what is under the one before
+            key().or_else(|_| std::fs::remove_dir_all(&dir).map_err(|e| e.to_string()).and_then(|()| key()))
                 .and_then(|k| Shelf::open(dir.join("texts"), k).map_err(|e| e.to_string()))
                 .inspect_err(|e| eprintln!("mail: a search reads the messages themselves: {e}"))
                 .ok()
         }).as_mut().map(f)
     })?
+}
+
+/// This device is no longer the account's: the texts go, and their key
+pub(crate) fn remove(d: &Device) {
+    for e in std::fs::read_dir(&d.dir).into_iter().flatten().flatten() {
+        if e.file_name().to_string_lossy().starts_with(FOLDER) {
+            if let Err(e) = std::fs::remove_dir_all(e.path()) {
+                eprintln!("mail: the search's texts not removed: {e}");
+            }
+        }
+    }
 }
 
 impl Shelf {
