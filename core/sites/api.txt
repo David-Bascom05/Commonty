@@ -41,10 +41,12 @@ crate::detect: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Not :: Unknown
 crate::detect: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Plan
 crate::detect: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Plan :: pub build: Option<String>
 crate::detect: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Plan :: pub cache: Option<(&'static str, &'static str)>
+crate::detect: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Plan :: pub folder: String
 crate::detect: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Plan :: pub framework: Option<&'static str>
 crate::detect: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Plan :: pub install: Option<String>
 crate::detect: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Plan :: pub output: String
 crate::detect: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Plan :: pub rules: Rules
+crate::detect: pub const LOCKS: [&str; 5]
 crate::detect: pub fn detect(files: &[&str], read: impl Fn(&str) -> Option<String>) -> Result<Plan, Not>
 crate::host: #[derive(Debug, PartialEq, Eq)] pub enum Told
 crate::host: #[derive(Debug, PartialEq, Eq)] pub enum Told :: Missing(String)

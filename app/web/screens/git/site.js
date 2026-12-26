@@ -91,6 +91,20 @@ export function sitePage(p, host, main, show) {
     const install = input("Install", plan.install, "nothing to install");
     const build = input("Build", plan.build, "nothing to build");
     const output = input("Folder with the built files", plan.output);
+    const folder = input("Folder in the repository", plan.folder, "the whole repository");
+    const about = note("");
+    const drawAbout = (found) => {
+      about.textContent = found.framework ? `${found.framework} found${found.folder ? ` in ${found.folder}` : ""}. These settings fit most ${found.framework} sites.` : "No known framework was found. Say what to run, if anything.";
+    };
+    drawAbout(plan);
+    // another folder that was found comes with its own settings
+    const inFolder = () => folder.value.trim().replace(/^\/+|\/+$/g, "");
+    folder.addEventListener("input", () => {
+      const found = v.plans?.find((f) => f.folder === inFolder());
+      if (!found) return;
+      for (const [f, value] of [[install, found.install], [build, found.build], [output, found.output]]) f.value = value ?? "";
+      drawAbout(found);
+    });
     const said = el("div", { hidden: true });
     const go = el("c-button", { type: "submit", size: "tiny", label: "Make the site" });
     const form = el("form", { className: "site-form", onsubmit: async (e) => {
@@ -98,13 +112,12 @@ export function sitePage(p, host, main, show) {
       said.hidden = true;
       go.disabled = true;
       try {
-        draw(await host.data.changeSite(p.repo, { to: "setUp", name: name.value.trim(), install: install.value.trim(), build: build.value.trim(), output: output.value.trim() }));
+        draw(await host.data.changeSite(p.repo, { to: "setUp", name: name.value.trim(), install: install.value.trim(), build: build.value.trim(), output: output.value.trim(), ...(inFolder() && { folder: inFolder() }) }));
         host.toast("Site made");
       } catch (err) { said.replaceChildren(el("c-notice", { failure: err })); said.hidden = false; go.disabled = false; }
-    } }, name, address, install, build, output, el("div", { className: "buttons" }, go), said);
+    } }, name, address, folder, install, build, output, el("div", { className: "buttons" }, go), said);
     return card("Make a site from this repository",
-      note(plan.framework ? `${plan.framework} found. These settings fit most ${plan.framework} sites.` : "No known framework was found. Say what to run, if anything."),
-      form, note(`Pushes to ${v.branch} go live. site.yml is added to the repository and builds each push; you can change it.`),
+      about, form, note(`Pushes to ${v.branch} go live. site.yml is added to the repository and builds each push; you can change it.`),
       note("Builds run only on your own boxes, so that nobody else can change the files before they are published."),
       note("Anyone can read everything in the built folder, also when the repository is private. Hidden files such as .env are left out."));
   }
