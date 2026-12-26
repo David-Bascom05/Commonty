@@ -94,7 +94,7 @@
 .fv-mid .prev { left: 14px; } .fv-mid .next { right: 14px; } .fv-mid .next .icon { transform: rotate(180deg); }
 .fv-mid [hidden] { display: none; }
 .fv-stage { flex: 1; min-width: 0; min-height: 0; display: flex; align-items: center; justify-content: center; padding: 0 20px 20px; outline: 0 !important; overflow: auto; }
-.fv-stage:is([data-kind=text], [data-kind=code], [data-kind=markdown]) { align-items: stretch; }
+.fv-stage[data-kind=text], .fv-stage[data-kind=code], .fv-stage[data-kind=markdown] { align-items: stretch; }
 .fv-page { width: 860px; max-width: 100%; overflow: auto; background: var(--paper); color: var(--ink); border-radius: var(--r-sm); }
 .fv-page.plain { padding: 32px 40px; font: var(--t-sm)/1.6 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 .fv-page.md { padding: 32px 48px; font-size: var(--t-md); line-height: 1.6; }
@@ -138,6 +138,10 @@
   .fs-foot, .fs-sending { padding: 0 84px 0 16px; }
   .fs-sending { gap: 6px; }
   .fs-sending .q, .fs-sending > .icon { display: none; }
+  /* what names already there ask: the words, and the answers under them */
+  .fs-sending:has(.fs-small) { flex-wrap: wrap; height: auto; padding-top: 10px; padding-bottom: 10px; }
+  .fs-sending:has(.fs-small) .grow { flex-basis: 100%; }
+  .fs-sending .fs-small > button { padding: 0 10px; }
   .fs-row .fs-bar { grid-column: 2; grid-row: 2; align-self: start; margin-top: 7px; }
   .fs-row .fs-ask { grid-column: 2 / 4; grid-row: 2; align-self: start; width: 0; min-width: 100%; }
   .fs-row:has(.fs-ask) { height: 76px; }
