@@ -53,6 +53,9 @@ impl Service for Ear {
     fn revoked(&self) {
         heard("revoked");
     }
+    fn removed(&self, _: &Device) {
+        heard("removed");
+    }
     fn users_ready(&self, _: &Device) {
         heard("users_ready");
     }
@@ -178,6 +181,7 @@ fn every_call_reaches_a_registered_service() {
     assert_eq!(hooks::update_ready(), None);
     assert_eq!(hooks::running(&device)["ear"], serde_json::json!([7]));
     assert_eq!(hooks::stop_running(&device, "ear", &[]), Ok(()));
+    hooks::removed(&device);
     hooks::revoked(&device);
     device.lock(Why::Asked);
 

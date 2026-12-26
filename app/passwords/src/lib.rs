@@ -29,6 +29,10 @@ impl Service for Passwords {
     fn revoked(&self) {
         passwords::left();
     }
+    // unfinished entries go only here: a new setup of the same device keeps them
+    fn removed(&self, device: &Device) {
+        commonty_passwords::draft::drop_all(&device.dir);
+    }
     // a sync or a change of the member's own space: the open index reads its records again
     fn records_changed(&self, device: &Device) {
         passwords::synced(&device.dir);

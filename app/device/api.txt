@@ -441,6 +441,7 @@ crate::hooks: pub fn keep_keys(device: &Device)
 crate::hooks: pub fn on_unclean(f: Unclean)
 crate::hooks: pub fn records_changed(device: &Device)
 crate::hooks: pub fn register<S: Service>(name: &'static str, service: &'static S)
+crate::hooks: pub fn removed(device: &Device)
 crate::hooks: pub fn revoked(device: &Device)
 crate::hooks: pub fn running(device: &Device) -> serde_json::Map<String, serde_json::Value>
 crate::hooks: pub fn services() -> Vec<(&'static str, &'static dyn Service)>
@@ -462,6 +463,7 @@ crate::hooks: pub trait Service: Sync + Send :: fn forget(&self, device: &Device
 crate::hooks: pub trait Service: Sync + Send :: fn held(&self, _device: &Device) -> u64
 crate::hooks: pub trait Service: Sync + Send :: fn keep_keys(&self, _sitting: &Sitting, _client: &Client)
 crate::hooks: pub trait Service: Sync + Send :: fn records_changed(&self, _device: &Device)
+crate::hooks: pub trait Service: Sync + Send :: fn removed(&self, _device: &Device)
 crate::hooks: pub trait Service: Sync + Send :: fn revoked(&self)
 crate::hooks: pub trait Service: Sync + Send :: fn running(&self, _device: &Device) -> Vec<serde_json::Value>
 crate::hooks: pub trait Service: Sync + Send :: fn shared_changed(&self, _device: &Device, _ns: &Namespace) -> Option<Result<(), String>>

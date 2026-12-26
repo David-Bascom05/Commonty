@@ -252,6 +252,9 @@ pub struct Parts {
     // how often `left` let go of what is kept
     #[cfg(test)]
     pub(crate) lefts: std::sync::atomic::AtomicUsize,
+    // how often it was found removed
+    #[cfg(test)]
+    pub(crate) removals: std::sync::atomic::AtomicUsize,
     /// the live change feed: signals from the box followed (feed.rs)
     pub feed: crate::feed::Feed,
     /// sends what was saved here (send.rs)
@@ -578,6 +581,8 @@ impl Device {
             queued: Default::default(),
             #[cfg(test)]
             lefts: Default::default(),
+            #[cfg(test)]
+            removals: Default::default(),
             feed: Default::default(),
             sender: Default::default(),
             homes_short: Default::default(),
@@ -1306,7 +1311,7 @@ impl Device {
                 crate::hooks::client_synced(self);
                 crate::hooks::boxes_known(self, boxes);
             }
-            Err(_) => self.left(),
+            Err(_) => self.removed(),
         }
         steps.done("services");
         if after.is_ok() {
@@ -1387,6 +1392,16 @@ impl Device {
         #[cfg(target_os = "android")]
         crate::notify::forget();
         crate::hooks::revoked(self);
+    }
+
+    /// This device is found removed from the account: also what the person had
+    /// not finished goes, which a new setup of the same device leaves. Never
+    /// when nobody answered
+    pub(crate) fn removed(&self) {
+        #[cfg(test)]
+        self.removals.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        crate::hooks::removed(self);
+        self.left();
     }
 
     // what a sync does once the catalogs are in, with the client: the

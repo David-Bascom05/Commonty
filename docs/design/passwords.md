@@ -716,8 +716,16 @@ A draft is lost only by Save or Discard of that draft: a form drops only the
 draft it wrote or opened, so a blank New item and Cancel leave an older draft
 alone, and after Passwords closes by itself the form opens again by itself.
 
-It goes when the entry is saved, discarded or trashed, when Passwords is turned
-off on this device, when its key no longer opens it, and after thirty days. A
+Turning Passwords off on this device saves every draft first, as if Save were
+pressed on each. One that cannot be saved now (Passwords is closed, the entry was
+changed on another device since, its folder is gone) keeps Passwords on: the
+person is told how many would be lost, and only their own second answer loses
+them.
+
+It goes when the entry is saved, discarded or trashed, when Passwords has been
+turned off on this device, when this device is found removed from the account
+(not when it is set up again, nor when nobody answered), when its key no longer
+opens it, and after thirty days. A
 draft of an entry another device deleted is not lost: it comes back as a new
 entry, and says so. A shared-folder entry is not kept. Nothing typed goes to a
 log or an error text. A version without this ignores the folder.

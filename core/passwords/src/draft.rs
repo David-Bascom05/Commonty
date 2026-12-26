@@ -10,8 +10,9 @@
 //! this device's own data folder, never in the vault's storage, so it never
 //! syncs and no Bitwarden app sees it. It is written as the person types (sealed
 //! on every change, so nothing is sealed at the lock) and goes when the entry is
-//! saved or discarded, when Passwords is turned off, and after thirty days. A
-//! version without this ignores the folder
+//! saved or discarded, when Passwords is turned off, when this device is found
+//! removed from the account (not when it is set up again), and after thirty
+//! days. A version without this ignores the folder
 
 use crate::crypto::{EncString, SymKey};
 use crate::vault::now_ms;
@@ -159,7 +160,18 @@ pub fn drop_one(dir: &Path, user: &SymKey, name: &str) {
     }
 }
 
-/// Removes every draft (Passwords turned off)
+/// How many drafts there are, whether or not they open now. A folder that is
+/// there and cannot be read is an error: never taken for none
+pub fn held(dir: &Path) -> Result<usize, String> {
+    match std::fs::read_dir(folder(dir)) {
+        Ok(d) => d.map(|e| e.map(|e| usize::from(e.path().extension().is_none_or(|x| x != "tmp")))).sum::<std::io::Result<usize>>().map_err(|e| e.to_string()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(0),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+/// Removes every draft (Passwords turned off, with none left that was not
+/// saved or that the person agreed to lose; the device removed from the account)
 pub fn drop_all(dir: &Path) {
     let _ = std::fs::remove_dir_all(folder(dir));
 }

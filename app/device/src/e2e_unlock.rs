@@ -212,13 +212,14 @@ fn another_reads_answer_is_not_an_answer_about_this_device() {
     drop(phone);
     let phone = w.device_over("phone", net.clone());
     let lefts = |d: &Device| d.lefts.load(Ordering::SeqCst);
+    let removals = |d: &Device| d.removals.load(Ordering::SeqCst);
     let before = phone.users_answered();
     // no answer, one cut off, a service that fails: nothing the device keeps goes
     for mode in [DROPS, FAILS, AWAY] {
         net.set(mode);
         phone.lock(Why::Asked);
         phone.unlock_now(Some(PIN), &|k| phone.check_standing(k.as_ref())).unwrap();
-        assert_eq!(lefts(&phone), 0, "not reachable: nothing deleted ({mode})");
+        assert_eq!((lefts(&phone), removals(&phone)), (0, 0), "not reachable: nothing deleted ({mode})");
     }
     // the service is back, and the first to hear from it is not the asking
     net.set(UP);
@@ -226,13 +227,13 @@ fn another_reads_answer_is_not_an_answer_about_this_device() {
     assert!(phone.users_answered() > before);
     assert!(!phone.confirm_standing(before, &|_| {}, &|_| {}), "a removed device is found removed");
     assert!(phone.session().is_none(), "a removed device locks");
-    assert_eq!(lefts(&phone), 1, "the late answer: what it kept goes");
+    assert_eq!((lefts(&phone), removals(&phone)), (1, 1), "the late answer: what it kept goes");
     // found at the unlock itself, with no sync at all
     drop(phone);
     let phone = w.device_over("phone", net.clone());
     assert!(phone.unlock_now(Some(PIN), &|k| phone.check_standing(k.as_ref())).unwrap_err().contains("removed"));
-    assert_eq!((lefts(&phone), phone.session()), (1, None));
-    assert_eq!(lefts(&laptop), 1, "its own setting up, and nothing since");
+    assert_eq!((lefts(&phone), removals(&phone), phone.session()), (1, 1, None));
+    assert_eq!((lefts(&laptop), removals(&laptop)), (1, 0), "its own setting up, and nothing since");
 }
 
 // A sync under a service that gives no answer, in each way it can: with the log

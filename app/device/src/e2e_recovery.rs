@@ -272,6 +272,7 @@ fn a_forgotten_pin_a_cleared_tpm_and_every_device_lost_all_come_back() {
     assert!(s.done, "{s:?}");
     assert!(laptop.status().unlocked);
     assert_eq!(lefts(), before + 1, "set up again");
+    assert_eq!(laptop.removals.load(std::sync::atomic::Ordering::SeqCst), 0, "set up again is no removal: unfinished entries stay");
     let second_key = key_of(&laptop);
     assert_ne!(second_key, first_key, "a new device key");
     assert_eq!(laptop.view("notes.txt").unwrap().text.as_deref(), Some("ann's notes"));
