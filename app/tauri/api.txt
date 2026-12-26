@@ -102,7 +102,7 @@ crate::commands: pub fn photos(app: tauri::AppHandle, device: State<'_, Device>,
 crate::commands: pub fn projects(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
 crate::commands: pub fn remove_box(device: State<'_, Device>, id: String) -> Result<(), String>
 crate::commands: pub fn rename_box(device: State<'_, Device>, id: String, name: String) -> Result<BoxView, String>
-crate::commands: pub fn scan_code(device: State<'_, Device>) -> Result<String, String>
+crate::commands: pub fn scan_code() -> Result<String, String>
 crate::commands: pub fn set_setting(app: tauri::AppHandle, device: State<'_, Device>, name: String, value: serde_json::Value) -> Result<Settings, String>
 crate::commands: pub fn sign_in(device: State<'_, Device>, way: SignIn) -> Result<Step, String>
 crate::commands: pub fn status(device: State<'_, Device>) -> Status
