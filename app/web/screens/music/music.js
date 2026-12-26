@@ -974,10 +974,8 @@ function serverView() {
   const head = el("div", { className: "mu-hero" }, el("div", {}, el("span", { className: "kind", text: "Server" }), el("h1", { text: name })));
   head.style.setProperty("--h", hue(name));
   body.append(head, find,
-    el("div", { className: "mu-actions" }, el("button", { type: "button", className: "mu-btn", text: "Remove this server", onclick: () => {
-      if (!confirm(`Remove ${name}? Its albums stay on the server; only this link to it goes.`)) return;
-      ask({ do: "serverRemove", id }).then(() => ask({ do: "servers" })).then((p) => { servers = p.servers; drawSide(whole(lib)); show({ kind: "home" }); }, fail);
-    } })), list);
+    el("div", { className: "mu-actions" }, el("button", { type: "button", className: "mu-btn", text: "Remove this server", onclick: () => confirmPopup({ title: `Remove ${name}?`, text: "Its albums stay on the server; only this link to it goes.", yes: "Remove", safe: true,
+      onyes: () => ask({ do: "serverRemove", id }).then(() => ask({ do: "servers" })).then((p) => { servers = p.servers; drawSide(whole(lib)); show({ kind: "home" }); }, fail) }) })), list);
   load("");
   return body;
 }

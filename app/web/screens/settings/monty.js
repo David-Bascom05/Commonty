@@ -3,6 +3,7 @@
 "use strict";
 
 import { el } from "../../kit/dom.js";
+import { confirmPopup } from "../../kit/popup.js";
 import { invoke, fail } from "../../app.js";
 
 export function montyTab() {
@@ -33,7 +34,8 @@ export function montyTab() {
   }
 
   const clear = el("c-button", { label: "Delete all", variant: "danger", size: "small" });
-  clear.addEventListener("click", () => { if (window.confirm("Delete everything Monty remembers?")) call({ do: "memory_delete_all" }); });
+  clear.addEventListener("click", () => confirmPopup({ title: "Delete everything?", text: "Monty forgets everything he remembers about you.", yes: "Delete all", safe: true,
+    onyes: () => call({ do: "memory_delete_all" }) }));
 
   tab.append(
     el("section", { className: "sect" }, el("h2", { text: "Memory" }), switchRow),
