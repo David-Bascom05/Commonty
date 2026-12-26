@@ -145,7 +145,8 @@ export function make({ of, root, body, size, tools, offer, ask, plainly }) {
     if (about.layers.length) {
       list.ariaLabel = "Layers";
       list.replaceChildren(...about.layers.map((l) => {
-        const row = el("button", { type: "button", ariaPressed: "true", onclick: () => { if (off.delete(l.name)) row.ariaPressed = "true"; else { off.add(l.name); row.ariaPressed = "false"; } anew(); } }, el("i"), el("span", { text: l.label })); // a whole row: a layer's colour and name
+        if (l.off) off.add(l.name); // as the file has it
+        const row = el("button", { type: "button", ariaPressed: String(!l.off), onclick: () => { if (off.delete(l.name)) row.ariaPressed = "true"; else { off.add(l.name); row.ariaPressed = "false"; } anew(); } }, el("i"), el("span", { text: l.label })); // a whole row: a layer's colour and name
         row.style.setProperty("--c", l.colour);
         return row;
       }));
@@ -158,7 +159,7 @@ export function make({ of, root, body, size, tools, offer, ask, plainly }) {
     }
     return list.childElementCount > 0;
   }
-  const measure = (f) => (f.page ? null : f.count !== null ? `${f.count.toLocaleString("en")} ${f.count === 1 ? "symbol" : "symbols"}` : `${long(f.cut[2] - f.cut[0])} × ${long(f.cut[3] - f.cut[1])} mm`);
+  const measure = (f) => (f.page ? null : f.count !== null ? `${f.count.toLocaleString("en")} ${f.count === 1 ? "symbol" : "symbols"}` : `${long(f.cut[2] - f.cut[0])} × ${long(f.cut[3] - f.cut[1])} ${f.unit}`.trim());
   const looks = new ResizeObserver(() => { if (at && fitted) fit(); else if (at) stir(); });
 
   return {
