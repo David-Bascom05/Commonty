@@ -314,3 +314,22 @@ fn after_an_agreement(seen: &[(LogId, u64)]) -> ([bool; 2], Result<(), commonty_
     let shows = |d: &Device| d.cells().record("t", &[9; 16]).iter().any(|(_, v)| v.iter().any(|v| v.bytes == b"b's own"));
     ([shows(&a), shows(&b)], b.write(other("again"), 0).map(|_| ()))
 }
+
+/// A member replaces a value without saying it had seen it. Whichever of the
+/// two reaches a device first, all show the same and agree to a checkpoint
+#[test]
+fn what_replaces_a_value_unseen_reads_the_same_in_any_order() {
+    let acc = access(&[A, B, C, H]);
+    let (mut a, mut b, mut c) = (device(A, &acc), device(B, &acc), device(C, &acc));
+    let both = |v: &str| set("t", R, "f", Kind::Both, b"", Some(v.as_bytes()));
+    a.write(vec![both("a's own")], 0).unwrap();
+    let replacing = Op { replaces: vec![commonty_records::OpRef { log: A, n: 0, index: 0 }], ..both("h's") };
+    let mut h = Liar::new(H);
+    give(&a, &mut b);
+    h.say(5, &[], None, vec![replacing], &mut [&mut a, &mut b, &mut c]);
+    give(&a, &mut c);
+    assert_eq!(a.applied(), c.applied());
+    assert_eq!(b.cells(), c.cells(), "the same batches, in another order");
+    let cp = a.make_checkpoint().unwrap();
+    assert!(b.verify(&cp) && c.verify(&cp));
+}
