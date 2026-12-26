@@ -501,7 +501,7 @@ impl MoviesExt for Device {
                 let id = id_of(action, "id")?.to_string();
                 self.with_movies(&space, true, |b, _| {
                     let mut m = o.lib.write().unwrap_or_else(|e| e.into_inner());
-                    m.change_title(b, &id, |t| { t.name = name; t.year = year; t.unmatched = unmatched; t.tmdb = None; })?;
+                    m.change_title(b, &id, |t| { t.name.clone_from(&name); t.year = year; t.unmatched = unmatched; t.tmdb = None; })?;
                     // asked again with the new name
                     m.set_details(b, &id, Details { looked: 0, found: None })
                 })?;
@@ -515,7 +515,7 @@ impl MoviesExt for Device {
                 self.with_movies(&space, true, |b, _| {
                     let mut m = o.lib.write().unwrap_or_else(|e| e.into_inner());
                     let name = m.put_art(b, &format!("still {id}"), &jpeg)?;
-                    m.change_title(b, &id, |t| t.still = Some(name))
+                    m.change_title(b, &id, |t| t.still = Some(name.clone()))
                 })?;
                 Ok(json!({ "ok": true }))
             }
@@ -727,7 +727,7 @@ impl MoviesExt for Device {
                         let mut m = o.lib.write().unwrap_or_else(|e| e.into_inner());
                         if m.library().titles.get(&title).is_some_and(|t| t.still.is_none()) {
                             let name = m.put_art(b, &format!("still {title}"), &jpeg)?;
-                            m.change_title(b, &title, |t| t.still = Some(name))?;
+                            m.change_title(b, &title, |t| t.still = Some(name.clone()))?;
                         }
                     }
                 }
