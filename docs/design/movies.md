@@ -358,7 +358,12 @@ The Import screen (M4):
   in picture where the window can, the whole screen. Each is an icon with its
   name for a pointer that rests on it. All fade after 3 s of a still pointer.
 - Paused, the picture steps back behind the film's name, its year, length and
-  quality, and what it is about.
+  quality, what it is about, and what to do: Play, Start over and, for an
+  episode, Next episode (also in the row while it plays). They stand low at the
+  left; nothing stands in the middle of the picture, and the captions move over
+  the words, however many lines these take.
+- The bar is thin until a pointer is on it; its knob stands where the played part
+  ends, and shows under a pointer, by the keyboard and while paused.
 - While it plays the overlay stays small and is drawn once: each large
   see-through layer over the picture made a jump 50 to 100 ms slower where no
   graphics chip draws (2026-12-26).
@@ -594,8 +599,7 @@ drawn first on a canvas for David:
   back and on, the sound (mute and a level, kept in the person's
   choices), subtitles, cast, the whole screen. The controls and the
   cursor go after three seconds with the pointer still while it plays and
-  come back with any movement or key; paused, a play button stands in the
-  middle and the controls stay. A click on the picture plays or pauses, a
+  come back with any movement or key; paused, the controls stay. A click on the picture plays or pauses, a
   double click is the whole screen, and Space or K pauses whichever
   control was used last. The element is held to what the person asked:
   a play from anything else (a player readied ahead, a stream begun
