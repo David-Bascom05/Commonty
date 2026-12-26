@@ -6,6 +6,7 @@ pub mod music;
 mod music_archive;
 mod music_cast;
 mod music_cast_serve;
+mod music_folders;
 mod music_lookup;
 mod music_network;
 mod music_podcast;
@@ -32,6 +33,10 @@ impl Service for Music {
     // locked: the library is let go, a queue kept whole plays on, any other stops
     fn forget(&self, device: &Device, _ended: u64) {
         music::forget(device);
+    }
+    // new songs in the watched folders come in
+    fn after_unlock(&self, device: &Device) {
+        music_folders::look(device);
     }
     // the queue and the place in its song go up with the last send
     fn closing(&self, device: &Device) {

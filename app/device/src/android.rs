@@ -3,8 +3,9 @@
 //! and open dialogs, notifications, the installer. The window reaches none
 //! of them directly; each is behind one of its narrow commands, or the app's
 //! own work (updates, new mail)
-use jni::objects::{JByteArray, JClass, JObject, JString, JValue};
+use jni::objects::{JClass, JObject, JString, JValue};
 use jni::{JNIEnv, JavaVM};
+use commonty_shared_take::picked::Picked;
 use serde_json::Value;
 
 const PHONE: &str = "org.commonty.app.Phone";
@@ -125,61 +126,24 @@ pub fn save(name: &str, mime: &str, bytes: &[u8]) -> Result<(), String> {
 /// The file `save` wrote last, in the app the person opens such files with
 pub fn open_saved() -> Result<(), String> { call("openSaved", "").map(|_| ()) }
 
-/// Files the person picks in the system's dialog, read only while all of
-/// them together stay within `most` bytes: (name, bytes)
-pub fn pick_files(most: usize) -> Result<Vec<(String, Vec<u8>)>, String> {
-    let picked = call("pickFiles", "")?;
+/// Files the person picks in the system's dialog; each is opened when it is
+/// read
+pub fn pick_files() -> Result<Vec<Picked>, String> { picked_by("pickFiles") }
+
+/// Every file in a folder the person picks, and in the folders in it
+pub fn pick_folder() -> Result<Vec<Picked>, String> { picked_by("pickFolder") }
+
+fn picked_by(ask: &str) -> Result<Vec<Picked>, String> {
+    let picked = call(ask, "")?;
     let list = picked["files"].as_array().cloned().unwrap_or_default();
-    // too large together, by the sizes the providers give: nothing is read
-    let said = list.iter().filter_map(|f| f["size"].as_u64()).fold(0u64, u64::saturating_add);
-    if said > most as u64 {
-        return Err("too large: a message is at most 25 MB, files included, once encoded".into());
-    }
-    let mut files = Vec::new();
-    let mut left = most;
-    for f in &list {
-        let (Some(name), Some(index)) = (f["name"].as_str(), f["index"].as_u64()) else {
-            continue;
-        };
-        let bytes = with_phone(|env, class, context| {
-            let out: JByteArray = env
-                .call_static_method(class, "read", "(Landroid/content/Context;IJ)[B", &[JValue::Object(context), JValue::Int(index as i32), JValue::Long(left as i64)])?
-                .l()?
-                .into();
-            if out.is_null() {
-                return Ok(None);
-            }
-            env.convert_byte_array(out).map(Some)
-        })?
-        .ok_or("too large: a message is at most 25 MB, files included, once encoded")?;
-        left = left.saturating_sub(bytes.len());
-        files.push((name.to_string(), bytes));
-    }
-    Ok(files)
-}
-
-/// A file of another app's that the person picked: its name, and its address
-/// with the phone, good while Commonty runs. Nothing of it is copied
-pub struct Document {
-    pub name: String,
-    uri: String,
-}
-
-impl Document {
-    /// It, to read: a descriptor of its own
-    pub fn open(&self) -> Result<std::fs::File, String> {
-        use std::os::fd::FromRawFd;
-        let fd = call("openDocument", &self.uri)?["fd"].as_i64().and_then(|n| i32::try_from(n).ok()).filter(|n| *n >= 0).ok_or("that file could not be opened")?;
-        // detached on the phone's side: this one owns it
-        Ok(unsafe { std::fs::File::from_raw_fd(fd) })
-    }
-}
-
-/// Files, or a folder with all in it, picked in the system's dialog; none when the person went back
-pub fn pick_documents(folder: bool) -> Result<Vec<Document>, String> {
-    let picked = call(if folder { "pickFolder" } else { "pickDocuments" }, "")?;
-    let list = picked["files"].as_array().map(Vec::as_slice).unwrap_or_default();
-    Ok(list.iter().filter_map(|f| Some(Document { name: f["name"].as_str()?.into(), uri: f["uri"].as_str()?.into() })).collect())
+    Ok(list.iter().filter_map(|f| {
+        let (name, uri) = (f["name"].as_str()?, f["uri"].as_str()?.to_string());
+        Some(Picked::new(name.into(), f["size"].as_u64(), f["modified"].as_i64().unwrap_or(0) / 1000, move || {
+            let fd = call("openFile", &uri).map_err(std::io::Error::other)?["fd"].as_i64().and_then(|fd| i32::try_from(fd).ok()).ok_or(std::io::ErrorKind::NotFound)?;
+            // the phone let go of it (Phone.kt): this file's alone, closed with it
+            Ok(unsafe { std::os::fd::FromRawFd::from_raw_fd(fd) })
+        }))
+    }).collect())
 }
 
 /// Whether the phone counts what goes over its network now

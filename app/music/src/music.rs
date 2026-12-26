@@ -19,6 +19,7 @@ use commonty_music_core::rights::Standing;
 use commonty_music_core::tags::{self, Tags};
 use crate::music_servers::Ask as _;
 use commonty_music_play::{Error as PlayError, FileHandle, Item, Library as Items, LockedQueue, Player, RangeSource, Refused, Repeat};
+use commonty_shared_take::picked::{Picked, ReadSeek};
 use commonty_music_store::mine::{FreeSong, FREE};
 use commonty_music_store::{Blobs, CacheAsk, Mine, Music, OfflineFile, Quality};
 use serde_json::{json, Value};
@@ -636,10 +637,10 @@ fn trash_json(lib: &Music) -> Value {
 
 // ---- Import --------------------------------------------------------------
 
-struct FileSource(Mutex<std::fs::File>, u64);
+struct FileSource(Mutex<Box<dyn ReadSeek>>, u64);
 impl FileSource {
-    fn new(f: std::fs::File) -> std::io::Result<FileSource> {
-        let n = f.metadata()?.len();
+    fn new(mut f: Box<dyn ReadSeek>) -> std::io::Result<FileSource> {
+        let n = std::io::Seek::seek(&mut f, std::io::SeekFrom::End(0))?;
         Ok(FileSource(Mutex::new(f), n))
     }
     fn at(&self, at: u64, len: usize) -> std::io::Result<Vec<u8>> {
@@ -664,29 +665,14 @@ impl RangeSource for FileSource {
     }
 }
 
-/// A song to import: a file here, or on a phone a document of another app's, by its address
-pub trait Song: Send {
-    fn name(&self) -> String;
-    fn open(&self) -> std::io::Result<std::fs::File>;
-}
-impl Song for PathBuf {
-    fn name(&self) -> String { self.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default() }
-    fn open(&self) -> std::io::Result<std::fs::File> { std::fs::File::open(self) }
-}
-#[cfg(target_os = "android")]
-impl Song for commonty_app_device::android::Document {
-    fn name(&self) -> String { self.name.clone() }
-    fn open(&self) -> std::io::Result<std::fs::File> { commonty_app_device::android::Document::open(self).map_err(std::io::Error::other) }
-}
-
-fn is_audio(p: &Path) -> bool {
+pub(crate) fn is_audio(p: &Path) -> bool {
     p.extension().and_then(|e| e.to_str()).is_some_and(|e| AUDIO.contains(&e.to_ascii_lowercase().as_str()))
 }
 
 /// The audio files under what the person picked (folders walked, at most
 /// `MOST_DEPTH` deep and `MOST_FILES` found, links not followed).
 #[cfg(test)]
-pub(crate) fn audio_files(picked: &[PathBuf]) -> Vec<PathBuf> { walk_audio(picked).0 }
+pub(crate) fn audio_files(picked: &[PathBuf]) -> Vec<Picked> { walk_audio(picked).0.into_iter().map(Picked::at).collect() }
 
 /// The same, and what could not be read on the way (a folder, an entry of one,
 /// a file's kind), each with why: Import says it, never skips it unsaid.
@@ -729,43 +715,46 @@ pub(crate) struct Imported {
 
 /// Add each file to `lib`: tags and cover read, the original streamed in,
 /// the small Opus copy made here when the library wants one.
-pub(crate) fn import_files<S: Song>(lib: &RwLock<Music>, b: &dyn Blobs, files: &[S], now: i64, progress: &dyn Fn(usize)) -> Imported {
+pub(crate) fn import_files(lib: &RwLock<Music>, b: &dyn Blobs, files: &[Picked], now: i64, progress: &dyn Fn(usize)) -> Imported {
     let mut out = Imported::default();
     // a big folder writes this device's state every so often, not after each song
-    let (held, free) = (|| lib.read().unwrap_or_else(|e| e.into_inner()), || lib.write().unwrap_or_else(|e| e.into_inner()));
+    let held = || lib.read().unwrap_or_else(|e| e.into_inner());
     held().hold_saves();
     for (i, song) in files.iter().enumerate() {
         progress(i);
-        let name = song.name();
-        let one = || -> Result<String, String> {
-            let src = song.open().and_then(FileSource::new).map_err(|e| e.to_string())?;
-            let mut read = tags::read(&src).map_err(|e| match e { tags::Error::Unknown => "not a song file we play".to_string(), tags::Error::Broken => "a damaged file".to_string() })?;
-            read.tags.fill_from_name(&name);
-            let want = Track::from_read("import", "0000000000000000", src.1, &read, now);
-            let small = if held().library_settings().small_copies && want.wants_small() {
-                let mut bytes = Vec::new();
-                let made = commonty_music_play::encode_small(&want, Arc::new(song.open().and_then(FileSource::new).map_err(|e| e.to_string())?), &mut bytes);
-                // a file the player cannot decode is still kept, as it came
-                made.ok().map(|_| bytes)
-            } else { None };
-            let open = || -> std::io::Result<Box<dyn Read>> { Ok(Box::new(song.open()?)) };
-            let small_open = small.map(|bytes| move || -> std::io::Result<Box<dyn Read>> { Ok(Box::new(Cursor::new(bytes.clone()))) });
-            // stored with the library free: the screens and the player go on
-            let adder = held().adder(b)?;
-            let added = adder.store(b, &open, &read, Tags::default(), small_open.as_ref().map(|f| f as &dyn Fn() -> std::io::Result<Box<dyn Read>>), now, &|fp| held().holds(fp))?;
-            free().added(added)
-        };
-        match one() {
+        match import_one(lib, b, song, now) {
             Ok(id) => out.added.push(id),
-            Err(e) => out.failed.push((name, e)),
+            Err(e) => out.failed.push((song.name.clone(), e)),
         }
     }
     if let Err(e) = held().release_saves() { out.failed.push(("this device's list of songs".into(), e)); }
     out
 }
 
+/// One of them: the id of the song it became
+pub(crate) fn import_one(lib: &RwLock<Music>, b: &dyn Blobs, song: &Picked, now: i64) -> Result<String, String> {
+    let (held, free) = (|| lib.read().unwrap_or_else(|e| e.into_inner()), || lib.write().unwrap_or_else(|e| e.into_inner()));
+    let source = || song.open_parts().and_then(FileSource::new).map_err(|e| e.to_string());
+    let src = source()?;
+    let mut read = tags::read(&src).map_err(|e| match e { tags::Error::Unknown => "not a song file we play".to_string(), tags::Error::Broken => "a damaged file".to_string() })?;
+    read.tags.fill_from_name(&song.name);
+    let want = Track::from_read("import", "0000000000000000", src.1, &read, now);
+    let small = if held().library_settings().small_copies && want.wants_small() {
+        let mut bytes = Vec::new();
+        let made = commonty_music_play::encode_small(&want, Arc::new(source()?), &mut bytes);
+        // a file the player cannot decode is still kept, as it came
+        made.ok().map(|_| bytes)
+    } else { None };
+    let open = || -> std::io::Result<Box<dyn Read>> { Ok(Box::new(song.open()?)) };
+    let small_open = small.map(|bytes| move || -> std::io::Result<Box<dyn Read>> { Ok(Box::new(Cursor::new(bytes.clone()))) });
+    // stored with the library free: the screens and the player go on
+    let adder = held().adder(b)?;
+    let added = adder.store(b, &open, &read, Tags::default(), small_open.as_ref().map(|f| f as &dyn Fn() -> std::io::Result<Box<dyn Read>>), now, &|fp| held().holds(fp))?;
+    free().added(added)
+}
+
 /// Import, behind the screen: the files that could not be looked at are named with those that did not go in
-fn import<S: Song + 'static>(device: &Device, files: Vec<S>, unread: Vec<(String, String)>) -> Result<Value, String> {
+fn import(device: &Device, files: Vec<Picked>, unread: Vec<(String, String)>) -> Result<Value, String> {
     let o = opened(device)?;
     let sitting = device.this_sitting().ok_or("Commonty is locked")?;
     let total = files.len();
@@ -803,7 +792,7 @@ fn fingerprint_key(c: &commonty_storage::client::Client) -> Result<zeroize::Zero
     Ok(zeroize::Zeroizing::new(blake3::derive_key("commonty music fingerprint v1", &gen0.data)))
 }
 
-fn opened(device: &Device) -> Result<Opened, String> {
+pub(crate) fn opened(device: &Device) -> Result<Opened, String> {
     if let Some(o) = open().lock().unwrap_or_else(|e| e.into_inner()).get(&device.dir) { return Ok(o.clone()); }
     let _one = OPENING.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(o) = open().lock().unwrap_or_else(|e| e.into_inner()).get(&device.dir) { return Ok(o.clone()); }
@@ -951,8 +940,10 @@ pub trait MusicExt {
     fn music_does(&self, app: &tauri::AppHandle, action: &Value, pin: &Option<zeroize::Zeroizing<String>>) -> Result<Value, String>;
     fn music_import_picked(&self, picked: Vec<PathBuf>) -> Result<Value, String>;
     #[cfg(target_os = "android")]
-    fn music_import_documents(&self, picked: Vec<commonty_app_device::android::Document>) -> Result<Value, String>;
+    fn music_import_files(&self, picked: Vec<Picked>) -> Result<Value, String>;
     fn music_import_state(&self) -> Value;
+    fn music_folders_add(&self, folders: Vec<PathBuf>) -> Result<Value, String>;
+    fn music_folders_look(&self);
     fn music_art(&self, path: &str) -> Result<Vec<u8>, String>;
 }
 
@@ -1196,7 +1187,7 @@ impl MusicExt for Device {
                     m.change_settings(&mine, now() as i64, &|s| s.lookups = on)?;
                 }
                 let m = o.lib.read().unwrap_or_else(|e| e.into_inner());
-                Ok(json!({ "smallCopies": m.library_settings().small_copies, "lookups": m.settings().looks_up(), "originalOnData": m.settings().original_on_data, "songs": m.tracks().count(), "trash": m.trash().len() }))
+                Ok(json!({ "smallCopies": m.library_settings().small_copies, "lookups": m.settings().looks_up(), "originalOnData": m.settings().original_on_data, "folders": cfg!(not(target_os = "android")), "songs": m.tracks().count(), "trash": m.trash().len() }))
             }
             Some("lyrics") => {
                 let id = action["track"].as_str().ok_or("no track")?;
@@ -1561,6 +1552,9 @@ impl MusicExt for Device {
                 Ok(json!({ "ok": true }))
             }
             Some("subsonic") => crate::music_server::act(self, app, &o, action, pin),
+            Some("foldersView") => crate::music_folders::view(self),
+            Some("foldersRemove") => crate::music_folders::remove(self, action["at"].as_u64().and_then(|n| usize::try_from(n).ok()).unwrap_or(usize::MAX)),
+            Some("foldersNow") => { crate::music_folders::look(self); Ok(json!({ "ok": true })) }
             Some("importState") => Ok(self.music_import_state()),
             _ => Err("no such action".into()),
         };
@@ -1574,14 +1568,21 @@ impl MusicExt for Device {
     fn music_import_picked(&self, picked: Vec<PathBuf>) -> Result<Value, String> {
         self.unlocked_here()?;
         let (files, unread) = walk_audio(&picked);
-        import(self, files, unread)
+        import(self, files.into_iter().map(Picked::at).collect(), unread)
     }
 
     #[cfg(target_os = "android")]
-    fn music_import_documents(&self, picked: Vec<commonty_app_device::android::Document>) -> Result<Value, String> {
+    fn music_import_files(&self, picked: Vec<Picked>) -> Result<Value, String> {
         self.unlocked_here()?;
         import(self, picked.into_iter().filter(|d| is_audio(Path::new(&d.name))).take(MOST_FILES).collect(), Vec::new())
     }
+
+    fn music_folders_add(&self, folders: Vec<PathBuf>) -> Result<Value, String> {
+        self.unlocked_here()?;
+        crate::music_folders::add(self, folders)
+    }
+    /// The watched folders looked through for new songs, behind the window
+    fn music_folders_look(&self) { crate::music_folders::look(self); }
 
     fn music_import_state(&self) -> Value {
         let s = self.this_sitting().and_then(|s| s.memory(|st: &mut Importing| st.clone())).unwrap_or_default();
@@ -1628,7 +1629,7 @@ pub(crate) mod tests {
     }
 
     #[derive(Default)]
-    struct Mem(Mutex<BTreeMap<String, Vec<u8>>>);
+    pub(crate) struct Mem(Mutex<BTreeMap<String, Vec<u8>>>);
     impl Blobs for Mem {
         fn get(&self, n: &str) -> Result<Vec<u8>, String> { self.0.lock().unwrap().get(n).cloned().ok_or_else(|| format!("no {n}")) }
         fn put(&self, n: &str, b: &[u8]) -> Result<(), String> { self.0.lock().unwrap().insert(n.into(), b.to_vec()); Ok(()) }
@@ -1647,7 +1648,7 @@ pub(crate) mod tests {
     }
 
     // a one-second mono tone as a WAV file
-    fn wav(rate: u32, seconds: u32, pitch: f64) -> Vec<u8> {
+    pub(crate) fn wav(rate: u32, seconds: u32, pitch: f64) -> Vec<u8> {
         let n = rate * seconds;
         let mut d = Vec::new();
         for i in 0..n { d.extend_from_slice(&(((i as f64 * pitch).sin() * 8000.0) as i16).to_le_bytes()); }
@@ -1677,7 +1678,7 @@ pub(crate) mod tests {
         let lib = RwLock::new(Music::open(db.path(), [1; 32], [2; 32], [3; 32], ME, Whose::Personal(ME.into()), ME).unwrap());
         let done = import_files(&lib, &*mem, &audio_files(std::slice::from_ref(&file)), 100, &|_| {});
         assert_eq!((done.added.len(), done.failed), (1, Vec::new()));
-        let mut d = commonty_music_play::decode::Decoder::open(Arc::new(FileSource::new(std::fs::File::open(&file).unwrap()).unwrap()), 0, 0, None).unwrap();
+        let mut d = commonty_music_play::decode::Decoder::open(Arc::new(FileSource::new(Box::new(std::fs::File::open(&file).unwrap())).unwrap()), 0, 0, None).unwrap();
         let mut out = Vec::new();
         while d.read(&mut out).unwrap() {}
         assert_eq!((d.rate(), d.channels()), (44_100, 2));
@@ -1744,7 +1745,7 @@ pub(crate) mod tests {
         let d = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(d.path().join("a/b")).unwrap();
         for f in ["a/one.flac", "a/b/two.MP3", "a/notes.txt", "a/cover.jpg", "three.opus"] { std::fs::write(d.path().join(f), b"x").unwrap(); }
-        let got = audio_files(&[d.path().to_path_buf()]);
+        let got = walk_audio(&[d.path().to_path_buf()]).0;
         let names: Vec<_> = got.iter().map(|p| p.strip_prefix(d.path()).unwrap().to_string_lossy().replace('\\', "/")).collect();
         assert_eq!(names, ["a/b/two.MP3", "a/one.flac", "three.opus"]);
         // a file picked by name that is not a song is not taken
@@ -1861,7 +1862,7 @@ pub(crate) mod tests {
         std::fs::write(src.path().join("tone.wav"), wav(8000, 2, 0.05)).unwrap();
         let lib = RwLock::new(Music::open(&tmp.path().join("m"), [1; 32], [2; 32], [3; 32], ME, Whose::Personal(ME.into()), ME).unwrap());
         let store = Store(&d);
-        let done = import_files(&lib, &store, &[src.path().join("tone.wav")], 100, &|_| {});
+        let done = import_files(&lib, &store, &[Picked::at(src.path().join("tone.wav"))], 100, &|_| {});
         assert_eq!((done.added.len(), done.failed.len()), (1, 0), "{done:?}");
         put(theirs[0]);
         let standing = |_: &str, _: u64| Standing { role: None, rung: None, rights: Default::default() };
@@ -1959,7 +1960,7 @@ pub(crate) mod tests {
         assert_eq!(p.set_queue(queue(&done.added), 0).err(), Some(Refused::Locked));
         // another queue, one track of it not kept: the lock drops it
         std::fs::write(src.path().join("c.wav"), wav(8000, 8, 0.2)).unwrap();
-        let more = import_files(&lib, &*mem, &[src.path().join("c.wav")], 100, &|_| {});
+        let more = import_files(&lib, &*mem, &[Picked::at(src.path().join("c.wav"))], 100, &|_| {});
         let (out, clock) = NullOutput::new(OutFormat { rate: 8000, channels: 2 });
         let q = Player::new(Box::new(out), 7).unwrap();
         q.set_queue(queue(&[done.added[0].clone(), more.added[0].clone()]), 0).unwrap();

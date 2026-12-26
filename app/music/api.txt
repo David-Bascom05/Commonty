@@ -59,7 +59,6 @@ crate::catalogue::shelf: impl Shelf :: pub fn suggest(&self, words: &str, stamp:
 crate::catalogue::suggest: impl Index
 crate::catalogue::suggest: impl Index :: pub fn find(&self, typed: &str, most: usize) -> Vec<&Name>
 crate::catalogue::suggest: impl Index :: pub fn new(names: impl IntoIterator<Item = Name>) -> Index
-crate::music: #[cfg(target_os = "android")] impl Song for commonty_app_device::android::Document
 crate::music: impl Backend for DeviceBackend
 crate::music: impl Backend for NoStorage
 crate::music: impl Blobs for Store<'_>
@@ -70,7 +69,6 @@ crate::music: impl Items for Maker
 crate::music: impl MusicExt for Device
 crate::music: impl RangeSource for Bytes
 crate::music: impl RangeSource for FileSource
-crate::music: impl Song for PathBuf
 crate::music: impl commonty_app_device::sitting::OfSitting for Going
 crate::music: impl commonty_app_device::sitting::OfSitting for Importing
 crate::music: impl commonty_app_device::sitting::OfSitting for NetworkNow
@@ -81,16 +79,15 @@ crate::music: impl tags::Source for FileSource
 crate::music: pub fn forget(device: &Device)
 crate::music: pub fn revoked()
 crate::music: pub trait MusicExt
-crate::music: pub trait MusicExt :: #[cfg(target_os = "android")] fn music_import_documents(&self, picked: Vec<commonty_app_device::android::Document>) -> Result<Value, String>
+crate::music: pub trait MusicExt :: #[cfg(target_os = "android")] fn music_import_files(&self, picked: Vec<Picked>) -> Result<Value, String>
 crate::music: pub trait MusicExt :: fn music(&self, app: &tauri::AppHandle, action: &Value, pin: &Option<zeroize::Zeroizing<String>>) -> Result<Value, String>
 crate::music: pub trait MusicExt :: fn music_art(&self, path: &str) -> Result<Vec<u8>, String>
 crate::music: pub trait MusicExt :: fn music_does(&self, app: &tauri::AppHandle, action: &Value, pin: &Option<zeroize::Zeroizing<String>>) -> Result<Value, String>
+crate::music: pub trait MusicExt :: fn music_folders_add(&self, folders: Vec<PathBuf>) -> Result<Value, String>
+crate::music: pub trait MusicExt :: fn music_folders_look(&self)
 crate::music: pub trait MusicExt :: fn music_import_picked(&self, picked: Vec<PathBuf>) -> Result<Value, String>
 crate::music: pub trait MusicExt :: fn music_import_state(&self) -> Value
 crate::music: pub trait MusicExt :: fn music_unlocked(&self) -> Result<(), String>
-crate::music: pub trait Song: Send
-crate::music: pub trait Song: Send :: fn name(&self) -> String
-crate::music: pub trait Song: Send :: fn open(&self) -> std::io::Result<std::fs::File>
 crate::music_cast: impl Cast
 crate::music_cast: impl Cast :: pub fn lock(slot: &mut Option<Cast>)
 crate::music_cast: impl Cast :: pub fn pause(&self) -> Result<(), String>
@@ -114,6 +111,8 @@ crate::music_cast_serve: impl Serve :: pub fn start(source: Arc<dyn RangeSource>
 crate::music_cast_serve: impl Serve :: pub fn url(&self) -> String
 crate::music_cast_serve: pub struct Serve
 crate::music_cast_serve: pub struct Serve :: pub addr: SocketAddr
+crate::music_folders: impl OfSitting for Folders
+crate::music_folders: impl Take for Taking<'_>
 crate::music_lookup: impl Fetch for Http
 crate::music_lookup: impl commonty_app_device::sitting::OfSitting for Looking
 crate::music_podcast: impl Feeds for Web

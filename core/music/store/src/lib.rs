@@ -439,6 +439,17 @@ pub struct Added {
 impl Adder {
     /// As `Music::add_file`; `same` answers `Music::holds`.
     #[allow(clippy::too_many_arguments)]
+    /// These bytes' fingerprint, for `Music::holds`
+    pub fn print(&self, bytes: &mut dyn Read) -> std::io::Result<String> {
+        let mut fp = fingerprint::Hasher::new(&self.fp_key);
+        let mut buf = vec![0u8; 1 << 20];
+        loop {
+            let n = bytes.read(&mut buf)?;
+            if n == 0 { return Ok(fingerprint::text(&fp.finish())); }
+            fp.update(&buf[..n]);
+        }
+    }
+
     pub fn store(&self, b: &dyn Blobs, open: &dyn Fn() -> std::io::Result<Box<dyn Read>>, read: &tags::Read, edited: Tags,
         small: Option<&dyn Fn() -> std::io::Result<Box<dyn Read>>>, now: i64, same: &dyn Fn(&str) -> Option<String>) -> Result<Added, String> {
         let io = |e: std::io::Error| e.to_string();

@@ -9,6 +9,7 @@ rust-version = "1.92"
 [dependencies]
 commonty-app-core = { path = "../core" }
 commonty-app-device = { path = "../device" }
+commonty-shared-take = { path = "../shared/take" }
 commonty-music-core = { path = "../../core/music/core" }
 commonty-music-store = { path = "../../core/music/store" }
 commonty-music-play = { path = "../../core/music/play" }
