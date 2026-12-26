@@ -1,5 +1,5 @@
 // Settings' pages and the pages of their own they open, in a real window
-// (tests/window/look.mjs). Network and API keys have files of their own.
+// (tests/window/look.mjs). Network, API keys and Monty have files of their own.
 //   node states/settings.mjs <app/web> <chromium> [folder for pictures]
 import { look } from "../look.mjs";
 

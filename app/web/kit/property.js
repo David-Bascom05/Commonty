@@ -49,9 +49,12 @@ class Property extends Kit {
   }
   open() {
     if (!this._list) { this.dispatchEvent(new CustomEvent("open")); return; }
-    import("./picker.js").then((m) => { if (this.isConnected) m.picker(this, { label: this.opt("label", ""), ...this._list() }); });
+    import("./picker.js").then((m) => {
+      if (!this.isConnected) return;
+      const list = this._list();
+      this.expanded = Boolean(m.picker(this, { label: this.opt("label", ""), ...list, onclose: () => { this.expanded = false; list.onclose?.(); } }));
+    });
   }
-  // told by what is opened at it
   get expanded() { return this.button?.ariaExpanded === "true"; }
   set expanded(v) { if (this.button) this.button.ariaExpanded = String(Boolean(v)); }
   focus(o) { this.button?.focus(o); }

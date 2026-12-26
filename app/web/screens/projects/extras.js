@@ -13,6 +13,7 @@ import * as time from "./time.js";
 import * as reports from "./reports.js";
 import * as importer from "./import.js";
 import { act, field, note } from "./parts.js";
+import { SYMBOLS, itemsOf, symbol } from "./symbols.js";
 
 export const ask = (action) => invoke("projects", { action });
 export const { startTimer } = time;
@@ -52,6 +53,17 @@ export async function save(action) {
 }
 
 // the bar every extras page starts with
+// which project or cycle a page is of: a symbol that opens its list. `none`:
+// what the page shows where none is chosen
+export function chooser(name, m, value, onpick, none = null) {
+  const p = SYMBOLS[name], items = itemsOf(p, m).filter((i) => i.value !== null);
+  const b = symbol(name, m, value, { p: { ...p, hot: null, word: (t, v) => p.word(t, v) || none || "" }, cls: "pj-chooser", onclick: async () => {
+    const { picker } = await import("../../kit/picker.js");
+    if (b.isConnected) picker(b, { label: name, items: none ? [{ value: null, label: none, icon: "cycle", key: "0" }, ...items] : items, value, onpick });
+  } });
+  return b;
+}
+
 export function bar(title, ...rest) {
   return el("div", { className: "pj-bar" }, el("h1", { className: "pj-title", text: title }), ...rest);
 }
@@ -63,9 +75,9 @@ export function loading() {
 // the nav items the extras add under a team
 export function navItems(t, navItem) {
   return [
-    navItem("Gantt", { kind: "gantt", team: t.id }, { ic: "pull", sub: true }),
+    navItem("Gantt", { kind: "gantt", team: t.id }, { ic: "gantt", sub: true }),
     navItem("Time and money", { kind: "time", team: t.id }, { ic: "clock", sub: true }),
-    navItem("Reports", { kind: "reports", team: t.id }, { ic: "filter", sub: true }),
+    navItem("Reports", { kind: "reports", team: t.id }, { ic: "chart", sub: true }),
     navItem("Import", { kind: "import", team: t.id }, { ic: "upload", sub: true }),
   ];
 }
@@ -81,7 +93,7 @@ export function issueProps(v, prop, ids) {
   const r = v.issue;
   const out = (m.fields ?? []).map((f) => {
     const words = customWords(f, r.custom?.[f.id], m);
-    return prop(f.name, words, () => customPick(f, r, ids));
+    return prop(f.name, words || el("span", { className: "plain", text: "None" }), () => customPick(f, r, ids));
   });
   const e = v.extras;
   if (e?.extras?.gantt) {
@@ -89,15 +101,27 @@ export function issueProps(v, prop, ids) {
     const schedSet = (change) => schedule(r.id, e, change);
     out.push(prop("Schedule", MODE_WORD[e.mode] ?? "Automatic", () => schedSet({ mode: manual ? "automatic" : "manual" })));
     if (manual) {
-      out.push(prop("Start", e.start ? x.shortDate(e.start) : null, () => dateAsk("Start", (d) => schedSet({ start: d }))));
-      out.push(prop("Finish", e.finish ? x.shortDate(e.finish) : null, () => dateAsk("Finish", (d) => schedSet({ finish: d }))));
+      out.push(prop("Start", e.start ? x.shortDate(e.start) : "None", () => dateAsk("Start", (d) => schedSet({ start: d }))));
+      out.push(prop("Finish", e.finish ? x.shortDate(e.finish) : "None", () => dateAsk("Finish", (d) => schedSet({ finish: d }))));
     } else {
-      out.push(prop("Not before", e.notBefore ? x.shortDate(e.notBefore) : null, () => dateAsk("Not before", (d) => schedSet({ notBefore: d }))));
+      out.push(prop("Not before", e.notBefore ? x.shortDate(e.notBefore) : "None", () => dateAsk("Not before", (d) => schedSet({ notBefore: d }))));
       out.push(prop("Duration", `${e.duration} working day${e.duration === 1 ? "" : "s"}`, () => durationAsk(e.duration, (n) => schedSet({ duration: n }))));
-      if (e.start) out.push(prop("Dates", `${x.shortDate(e.start)} to ${x.shortDate(e.finish)}${e.spans ? ", its sub-issues" : ""}`));
+      if (e.start) out.push(el("div", { className: "pj-prop" }, el("span", { className: "k", text: "Dates" }), el("span", { className: "plain", text: `${x.shortDate(e.start)} to ${x.shortDate(e.finish)}${e.spans ? ", its sub-issues" : ""}` })));
     }
   }
   return out;
+}
+
+// the team's own fields of several picked issues: what they agree on, or mixed
+export function customProps(m, rows, prop) {
+  return (m.fields ?? []).map((f) => {
+    const all = new Map(rows.map((r) => [JSON.stringify(r.custom?.[f.id] ?? null), r.custom?.[f.id] ?? null]));
+    const mixed = all.size > 1, now = mixed ? undefined : [...all.values()][0];
+    const line = prop(f.name, mixed ? "Mixed" : customWords(f, now, m) || el("span", { className: "plain", text: "None" }),
+      () => customPick(f, { team: m.id, custom: { [f.id]: now } }, rows.map((r) => r.id)));
+    if (mixed) { line.classList.add("mixed"); line.querySelector(".v").title = `${f.name}: mixed: ${[...all.values()].map((v) => customWords(f, v, m) || "none").join(", ")}`; }
+    return line;
+  });
 }
 
 // loops, too-early starts and cross-team lateness, above the description
