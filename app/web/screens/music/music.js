@@ -623,9 +623,11 @@ function homeParts(l) {
   const quick = [...recent.slice(0, 4).map((a) => ({ name: a.title, art: a.art, to: { kind: "album", id: a.id } })),
     ...l.playlists.slice(0, 2).map((p) => ({ name: p.name, art: artOf(l, p.tracks), to: { kind: "playlist", id: p.id } }))].slice(0, 6);
   const { rows = [], played = [], songs: some = [], asking = true } = shelves ?? {};
-  const makers = [...new Map(played.filter((r) => r.by).map((r) => [r.by, r])).values()].slice(0, 6);
-  const listen = !l.songs.length && !played.length ? [] : [card("mix", { name: "Your mix", sub: "From what you played" }, playMix, false, playMix),
-    ...makers.map((r) => card(`radio:${r.source}/${r.id}`, { name: `${r.by} radio`, sub: "Radio", art: r.art }, () => radioRecord(r), false, () => radioRecord(r))),
+  // the makers of what was played, then of what is popular: there is something to go on with from the first visit
+  const makers = [...new Map([...played, ...some.map((x) => x.found), ...(rows[0]?.items ?? [])].filter((r) => r.by).reverse().map((r) => [r.by, r])).values()].reverse().slice(0, 6);
+  const own = l.songs.length > 0 || played.length > 0;
+  const listen = !own && !makers.length ? [] : [card("mix", { name: "Your mix", sub: own ? "From what you played" : "From what is popular", art: makers[0]?.art }, playMix, false, playMix),
+    ...makers.map((r) => card(`radio:${r.source}/${r.id}`, { name: `${r.by} radio`, sub: "Radio", art: r.art }, () => radioRecord(r), false, () => radioRecord(r), null, () => warmRecord(r))),
     ...l.artists.slice(0, 6).map((a) => card(`radio:${a.id}`, { name: `${a.name} radio`, sub: "Radio", art: artOf(l, a.tracks) }, () => radioOwn(oneOf(a.tracks)), false, () => radioOwn(oneOf(a.tracks)), a.tracks))];
   const row = (r) => shelfPart(r.title, r.items.map(recordCard), () => show({ kind: "row", source: r.source, key: r.key, title: r.title }), `row:${r.source}:${r.key}`);
   return [
