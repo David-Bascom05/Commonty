@@ -405,12 +405,18 @@ fn what_is_held_in_memory_is_bounded() {
     let (p, clock) = player(R, 2);
     p.set_queue(LockedQueue::build(&lib, &[ra, rb]).unwrap(), 0).unwrap();
     clock.take(441);
-    p.pause();
-    let cap = 2 * AHEAD_MS + 2 * 4096 * 1000 / u64::from(R) + 100;
-    eventually("the decoder fills its buffer", || p.status().buffered_ms >= AHEAD_MS - 100);
-    std::thread::sleep(std::time::Duration::from_millis(100));
-    let b = p.status().buffered_ms;
-    assert!(b <= cap, "{b} ms decoded ahead, cap {cap}");
+    // the next track is made ready once this one has enough and plays on;
+    // looked at once both decoders have stopped at a full buffer
+    eventually("the decoder fills its buffer", || p.status().buffered_ms >= AHEAD_MS / 2 + 500);
+    clock.take(441);
+    let held = std::cell::Cell::new(0);
+    eventually("the decoders fill their buffers", || {
+        let before = held.replace(p.status().buffered_ms);
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        held.get() > 2 * AHEAD_MS - 300 && held.get() == before
+    });
+    let held = held.get();
+    assert!(held <= 2 * AHEAD_MS, "{held} ms decoded ahead, no more than {} may be", 2 * AHEAD_MS);
 }
 
 /// A file whose reads wait until the test lets them go: a decoder stuck in

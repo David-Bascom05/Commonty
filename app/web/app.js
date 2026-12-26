@@ -51,6 +51,7 @@ import { hold, holdsAny } from "./leaving.js";
 import { within } from "./kit/within.js";
 import * as docsScreens from "./screens/docs/stub.js";
 import * as monty from "./monty/monty.js";
+import { opens } from "./monty/corner.js";
 import { cornerState } from "./kit/monty.js";
 
 // An answer that is an error is a failure (kit/failure.js): what was asked,
@@ -182,6 +183,7 @@ export function go(name, params = {}, sure = false) {
   renderBanner();
   renderOffline();
   const view = $("view");
+  opens(screen.service ?? name);
   view.replaceChildren(screen.render(params));
   view.scrollTop = 0;
   const first = view.querySelector("[autofocus]");
@@ -483,15 +485,31 @@ async function askLeaving(what, go) {
       : ["Files is not done", `If you ${word} now, what is not done is left.`];
   confirmPopup({ title, text, anytime: true,
     yes: word[0].toUpperCase() + word.slice(1),
-    onyes: async () => { gone = true; try { await go(); } catch (e) { gone = false; fail(e); throw e; } },
+    onyes: async () => { gone = true; pagesScreens.letGo(); try { await go(); } catch (e) { gone = false; fail(e); throw e; } },
     onclose: () => { if (!gone) invoke("leave", { holds: holdsAny() }).catch(fail); } });
 }
 // what was typed (a screen's own unsaved words too) and what was changed in
 // Files is with the app, or 2 s have passed: a lock never hangs on it
-const sent = () => within(Promise.all([current?.screen.flush?.(), pagesScreens.sendNow(), filesStore.settled()]), 2000).catch(() => {});
+// The page takes nothing more meanwhile: what stands in it is what was handed
+// over. `covered`: the computer locks, and nothing of it shows until the lock
+// screen does
+const still = (on) => { document.body.inert = on; };
+const cover = (on) => {
+  const c = $("cover");
+  if (c.matches(":popover-open") !== on) c.togglePopover(on);
+};
+window.addEventListener("commonty-locked", () => { still(false); cover(false); });
+const sent = async (covered = false) => {
+  still(true);
+  if (covered) cover(true);
+  else setTimeout(() => { if (!$("cover").matches(":popover-open")) still(false); }, 3000);
+  await within(Promise.all([current?.screen.flush?.(), pagesScreens.sendNow(), filesStore.settled()]), 2000).catch(() => {});
+};
 // closing, quitting or locking from outside the window waits for this
-window.addEventListener("commonty-ending", async () => {
-  await sent();
+window.addEventListener("commonty-ending", async ({ detail }) => {
+  // asked twice (the screen locks, the computer sleeps), and locked by now
+  if (detail?.covered && !status?.unlocked) return;
+  await sent(detail?.covered);
   invoke("leave", { holds: holdsAny(), go: "sent" }).catch(fail);
 });
 async function lockNow() {
@@ -500,11 +518,13 @@ async function lockNow() {
 }
 export async function lock() {
   await sent();
-  if (holdsAny()) await askLeaving("lock", lockNow);
+  if (holdsAny()) { still(false); await askLeaving("lock", lockNow); }
   else await lockNow();
 }
-window.addEventListener("commonty-leaving", ({ detail }) =>
-  askLeaving(detail, detail === "lock" ? lockNow : () => invoke("leave", { holds: false, go: detail })));
+window.addEventListener("commonty-leaving", ({ detail }) => {
+  still(false);
+  askLeaving(detail, detail === "lock" ? lockNow : () => invoke("leave", { holds: false, go: detail }));
+});
 
 // a short word after an action, or what went wrong (tone "error": the error
 // itself, so that it can be copied whole; `undo`: what takes it back, or
