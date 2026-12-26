@@ -440,6 +440,8 @@ button.pj-sym:hover, button.pj-sym[aria-expanded="true"] { background: var(--pic
 
 /* links on an issue and a project (Integrations): chips */
 .pj-at { font-weight: 600; color: var(--accent); }
+/* read as it is written: the editor's bullet, and code on its ground */
+.pj-written ul { list-style-type: "•  "; } .pj-written :not(pre) > code { padding: 1px 4px; border-radius: 4px; background: var(--panel); font: .9em var(--mono); }
 /* a link and an issue in a text wear their symbol, but not in the line being written in: that one is as it is kept */
 :is(.etext .blk .txt, .pj-written) .pj-web { font-weight: 500; color: var(--link); text-decoration: none; } :is(.etext .blk .txt, .pj-written) .pj-web:hover { text-decoration: underline; }
 /* (the symbol in the room before the first word, so a line never ends between them) */

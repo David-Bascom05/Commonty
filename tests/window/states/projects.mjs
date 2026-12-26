@@ -377,6 +377,7 @@ async function displayed(p) {
     m.go("projects", { place: { kind: "issue", id: "i2" } }); await wait(400); const line = $(".pj-desc .txt"), webs = () => [...line.querySelectorAll(".pj-web")], shows = (e) => Boolean(e?.getClientRects().length);
     no("a link in a text has no symbol", webs().length === 2 && webs().every((a) => shows(a.querySelector(".icon"))) && webs()[1].querySelector(".i-pull") && !shows(webs()[1].querySelector(".scheme")));
     no("an issue in a text is not shown by its status and title", line.querySelectorAll(".pj-named").length === 1 && line.querySelector(".pj-named .pj-dot") && line.querySelector(".pj-named").title);
+    no("code in a line has no ground of its own", line.querySelector("code") && getComputedStyle(line.querySelector("code")).backgroundColor !== "rgba(0, 0, 0, 0)");
     line.focus(); await wait(60); no("the line written in is not as it is kept", shows(webs()[1].querySelector(".scheme")) && !shows(webs()[0].querySelector(".icon")) && !shows(line.querySelector(".pj-named .icon")));
     window.__sent.length = 0; getSelection().selectAllChildren(line); getSelection().collapseToEnd(); document.execCommand("insertText", false, " now"); await wait(100); line.blur(); await wait(400);
     no("a text saved is not what was written: " + JSON.stringify(window.__sent.find((a) => a.field === "description")?.value), window.__sent.some((a) => a.do === "set" && a.field === "description" && a.value === window.__said + " now"));
