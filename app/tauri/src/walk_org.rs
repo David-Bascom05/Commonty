@@ -197,6 +197,8 @@ pub(crate) const DESKTOP: &[(&str, &str, &str)] = &[
     ("OrgGrantAdded", "__w.click('.org-flow c-choice .opt', 'Files'); __w.click('.org-flow c-choice .opt', 'Read'); __w.type('#again input', '123456'); __w.click('.org-flow c-button button', 'Save')",
      "=document.querySelectorAll('.org-tab .sect')[1]?.querySelectorAll('c-row').length === 2"),
     ("OrgAddPerson", "__w.click('.org-who .back-link'); setTimeout(() => __w.click('c-button button', 'Add a person'), 400)", "c-field#org-username"),
+    // friends are offered before anything is typed; sam, a friend too, is in it already
+    ("OrgOffers", "", "=[...document.querySelectorAll('.org-flow .people-offers .pname')].map((n) => n.textContent).join() === 'cleo'"),
     ("OrgPersonAdded", "__w.type('#org-username input', 'tom'); __w.click('.org-flow c-choice .opt', 'Everything'); setTimeout(() => { __w.click('.org-flow c-choice .opt', 'Member'); __w.type('#again input', '123456'); __w.click('.org-flow c-button button', 'Add'); }, 300)",
      "=[...document.querySelectorAll('.org-tab c-row .title .text')].some((t) => t.textContent === 'tom')"),
     ("OrgNewTeam", "__w.click('c-button button', 'New team')", "c-field#team-name"),
@@ -229,7 +231,7 @@ pub(crate) const DESKTOP: &[(&str, &str, &str)] = &[
     ("SpaceGit", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Git'), 300)",
      "=document.querySelector('.git-home .main-col .empty')?.textContent === 'No repositories yet' && Boolean(document.querySelector('.git-home .head a.gbtn'))"),
     ("SpaceSearch", "__w.click('c-header .home'); setTimeout(() => { __w.type('.big-search input', 'lake'); document.querySelector('.big-search input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' })); }, 300)",
-     "=[...document.querySelectorAll('.results c-tabs button')].map((b) => b.textContent).join().startsWith('Everywhere,david,ourfamily,acme,studio') && [...document.querySelectorAll('.results .sect h2')].map((h) => h.textContent).join() === 'Mail,Games,Files' && document.querySelector('.results .hit .space-of')?.textContent === 'david'"),
+     "=[...document.querySelectorAll('.results c-tabs button')].map((b) => b.textContent).join().startsWith('Everywhere,david,ourfamily,acme,studio') && [...document.querySelectorAll('.results .sect h2')].map((h) => h.textContent).join() === 'Mail,Games,People,Files' && document.querySelector('.results .hit .space-of')?.textContent === 'david'"),
     ("SpaceFilter", "__w.click('.results c-tabs button', 'acme')",
      "=[...document.querySelectorAll('.results .sect h2')].map((h) => h.textContent).join() === 'Files,Git' && [...document.querySelectorAll('.results .empty')].every((e) => e.textContent === 'Nothing found')"),
     ("SpaceGitOnly", "import('./space.js').then((m) => m.pickSpace('b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3')).then(() => __w.click('c-header .home'))", "=[...document.querySelectorAll('.home-page .app > span:last-child')].map((a) => a.textContent).join() === 'Git'"),

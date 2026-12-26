@@ -42,6 +42,7 @@ crate::account: impl Device :: pub fn ask_again(&self, p: &Option<Zeroizing<Stri
 crate::account: impl Device :: pub fn bound(&self) -> Option<Bound>
 crate::account: impl Device :: pub fn check_standing(&self, key: &dyn KeySigner) -> Result<(), String>
 crate::account: impl Device :: pub fn confirm_standing(&self, before: u64, pause: &dyn Fn(Duration), offline: &dyn Fn(bool)) -> bool
+crate::account: impl Device :: pub fn confirmed_now(&self) -> Option<u64>
 crate::account: impl Device :: pub fn contest_after_sync(&self)
 crate::account: impl Device :: pub fn fresh_state(&self) -> Result<State, String>
 crate::account: impl Device :: pub fn keep_device_public(&self, key: &Key)
@@ -517,14 +518,17 @@ crate::net: impl Net :: pub fn connect(&self, c: &mut Client) -> usize
 crate::net: impl Net :: pub fn feed_boxes(&self) -> Vec<commonty_transport::NodeAddr>
 crate::net: impl Net :: pub fn feed_transport(&self) -> Option<(Arc<dyn commonty_transport::Transport>, tokio::runtime::Handle)>
 crate::net: impl Net :: pub fn learn(&self, c: &mut Client, url: Option<&str>, key: Option<&Key>) -> usize
+crate::net: impl Net :: pub fn leave(&self, c: &Client, by: &ed25519_dalek::SigningKey, owner: &Key, body: &[u8]) -> commonty_storage_net::people::Left
 crate::net: impl Net :: pub fn locate(&self, c: &mut Client)
 crate::net: impl Net :: pub fn place_service(&self, c: &Client, ask: &commonty_storage_net::copies::Ask, gen: u64, held: &[Key], tokens: &mut dyn FnMut(u32, Option<[u8; 32]>) -> Vec<String>) -> Result<(commonty_storage_net::copies::Placement, usize), String>
 crate::net: impl Net :: pub fn probe(&self) -> usize
 crate::net: impl Net :: pub fn reset(&self)
 crate::net: impl Net :: pub fn router(&self) -> Option<(Arc<commonty_network::Router>, tokio::runtime::Handle, usize)>
 crate::net: impl Net :: pub fn say_spent(&self, say: bool)
+crate::net: impl Net :: pub fn stamp_key(&self, c: &Client, by: &ed25519_dalek::SigningKey, owner: &Key) -> Option<Key>
 crate::net: impl Net :: pub fn start_transport(&self, secret: &[u8; 32], via: &[String], epoch: u64)
 crate::net: impl Net :: pub fn stop_transport(&self, epoch: u64)
+crate::net: impl Net :: pub fn stores(&self) -> Vec<(u64, Arc<Reach>)>
 crate::net: impl Net :: pub fn tell(&self, c: &Client) -> bool
 crate::net: impl Pass
 crate::net: impl PieceStore for Reach
@@ -584,6 +588,9 @@ crate::played: pub struct Played :: pub bytes: Vec<u8>
 crate::played: pub struct Played :: pub start: u64
 crate::played: pub struct Played :: pub total: u64
 crate::privnet: #[cfg(target_os = "linux")] pub use system::helper
+crate::privnet: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct ServerList
+crate::privnet: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct ServerList :: pub invited: Vec<[u8; 32]>
+crate::privnet: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct ServerList :: pub managers: Vec<[u8; 32]>
 crate::privnet: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings
 crate::privnet: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub forwards: Vec<Forward>
 crate::privnet: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub system: bool
@@ -599,13 +606,16 @@ crate::privnet: impl Drop for Running
 crate::privnet: impl Ports
 crate::privnet: impl Privnet
 crate::privnet: impl Privnet :: pub fn forward(&self, name: &str, port: u16) -> Result<Forward, String>
+crate::privnet: impl Privnet :: pub fn has_server(&self, owner: &[u8; 32], name: &str) -> bool
 crate::privnet: impl Privnet :: pub fn held(&self) -> Option<Arc<Keeper>>
 crate::privnet: impl Privnet :: pub fn keeper(&self, dir: &Path, signers: Option<Signers>) -> Option<Arc<Keeper>>
 crate::privnet: impl Privnet :: pub fn ledger_due(&self) -> bool
 crate::privnet: impl Privnet :: pub fn ledger_tried(&self)
 crate::privnet: impl Privnet :: pub fn offered(&self, log: &[commonty_accounts_worker::wire::Record], head: Option<commonty_accounts_worker::wire::SignedHead>, access: &[([u8; 32], Vec<commonty_accounts_worker::orgs::Stored>)]) -> Vec<Vec<u8>>
+crate::privnet: impl Privnet :: pub fn one_list(&self) -> std::sync::MutexGuard<'_, ()>
 crate::privnet: impl Privnet :: pub fn reach(&self, name: &str) -> Option<(Arc<Stack>, std::net::IpAddr)>
 crate::privnet: impl Privnet :: pub fn run(&self, router: Option<(Arc<Router>, tokio::runtime::Handle, usize)>)
+crate::privnet: impl Privnet :: pub fn server_list(&self, owner: &[u8; 32], name: &str) -> Option<ServerList>
 crate::privnet: impl Privnet :: pub fn set_invites(&self, rec: Vec<u8>)
 crate::privnet: impl Privnet :: pub fn set_ledger(&self, record: &Value, read: bool)
 crate::privnet: impl Privnet :: pub fn set_system(&self, on: bool) -> Result<(), String>
@@ -641,6 +651,7 @@ crate::reads: pub const DEFERRABLE: &[&str]
 crate::reads: pub const KEPT: &[&str]
 crate::reads: pub const MAIL_FILTER: &str
 crate::reads: pub const MAIL_INDEX: &str
+crate::reads: pub const MAIL_WORDS: &str
 crate::reads: pub const READ_DEADLINE: Duration
 crate::reads: pub const SAVE_FILE_MAX: usize
 crate::reads: pub fn apps_of(name: &str) -> impl Iterator<Item = &'static str> + use<>
@@ -842,6 +853,7 @@ crate::testing: pub fn runtime() -> tokio::runtime::Runtime
 crate::testing: pub fn second(d: &Device, dir: &Path, slow: &std::sync::Arc<Slow>) -> commonty_storage::client::Client
 crate::testing: pub fn ssh_key(dir: &Path) -> (PathBuf, String)
 crate::testing: pub fn that_knows(dir: &Path, how: Known) -> Device
+crate::testing: pub fn told_the_time(dir: &Path, ahead: std::sync::Arc<std::sync::Mutex<Option<i64>>>) -> Device
 crate::testing: pub fn typed_elsewhere(device: &Device, name: &str, text: &[u8])
 crate::testing: pub fn typed_groups(shown: &commonty_app_core::commands::Step) -> Zeroizing<String>
 crate::testing: pub fn until_a_sync_waits(d: &Device, slow: &Slow)

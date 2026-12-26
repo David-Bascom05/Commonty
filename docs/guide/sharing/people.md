@@ -13,6 +13,8 @@ Open **Settings**, then **Organisations**, then your group.
 4. Under **How much**, choose what they can do: **Read**, **Comment**, **Write** or **Manage**, or a role for everything.
 5. Click **Add**.
 
+Your [friends](friends.md) are offered under **Username**: click one instead of typing.
+
 ## Roles
 
 Click **Change** beside a person. **Guest** sees, **Member** changes content, **Admin** handles settings and sharing, and **Owner** can also delete and hand over. **Add a grant** gives access to one more thing.

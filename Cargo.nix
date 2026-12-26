@@ -303,6 +303,16 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-app-people" = rec {
+      packageId = "commonty-app-people";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-app-people";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-app-photos" = rec {
       packageId = "commonty-app-photos";
       build = internal.buildRustCrateWithFeatures {
@@ -883,6 +893,36 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-pdf" = rec {
+      packageId = "commonty-pdf";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-pdf";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
+    "commonty-pdf-edit" = rec {
+      packageId = "commonty-pdf-edit";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-pdf-edit";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
+    "commonty-people" = rec {
+      packageId = "commonty-people";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-people";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-photos-codecs" = rec {
       packageId = "commonty-photos-codecs";
       build = internal.buildRustCrateWithFeatures {
@@ -977,6 +1017,26 @@ rec {
       packageId = "commonty-provenance";
       build = internal.buildRustCrateWithFeatures {
         packageId = "commonty-provenance";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
+    "commonty-shapes" = rec {
+      packageId = "commonty-shapes";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-shapes";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
+    "commonty-shared-pdf" = rec {
+      packageId = "commonty-shared-pdf";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-shared-pdf";
       };
 
       # Debug support which might change between releases.
@@ -5831,6 +5891,10 @@ rec {
             packageId = "commonty-app-passwords";
           }
           {
+            name = "commonty-app-people";
+            packageId = "commonty-app-people";
+          }
+          {
             name = "commonty-app-photos";
             packageId = "commonty-app-photos";
           }
@@ -5904,6 +5968,10 @@ rec {
             packageId = "commonty-network";
           }
           {
+            name = "commonty-pdf";
+            packageId = "commonty-pdf";
+          }
+          {
             name = "commonty-photos-core";
             packageId = "commonty-photos-core";
           }
@@ -5922,6 +5990,10 @@ rec {
           {
             name = "commonty-projects";
             packageId = "commonty-projects";
+          }
+          {
+            name = "commonty-shared-pdf";
+            packageId = "commonty-shared-pdf";
           }
           {
             name = "commonty-storage";
@@ -6826,6 +6898,10 @@ rec {
             packageId = "commonty-git-keys";
           }
           {
+            name = "commonty-shapes";
+            packageId = "commonty-shapes";
+          }
+          {
             name = "commonty-storage";
             packageId = "commonty-storage";
           }
@@ -6998,6 +7074,10 @@ rec {
         src = lib.cleanSourceWith { filter = sourceFilter;  src = ./app/mail; };
         libName = "commonty_app_mail";
         dependencies = [
+          {
+            name = "base64";
+            packageId = "base64 0.22.1";
+          }
           {
             name = "blake3";
             packageId = "blake3";
@@ -7566,6 +7646,109 @@ rec {
           {
             name = "tempfile";
             packageId = "tempfile";
+          }
+        ];
+
+      };
+      "commonty-app-people" = rec {
+        crateName = "commonty-app-people";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./app/people; };
+        libName = "commonty_app_people";
+        dependencies = [
+          {
+            name = "base64";
+            packageId = "base64 0.22.1";
+          }
+          {
+            name = "blake3";
+            packageId = "blake3";
+          }
+          {
+            name = "commonty-accounts";
+            packageId = "commonty-accounts";
+          }
+          {
+            name = "commonty-accounts-core";
+            packageId = "commonty-accounts-core";
+          }
+          {
+            name = "commonty-accounts-worker";
+            packageId = "commonty-accounts-worker";
+          }
+          {
+            name = "commonty-app-device";
+            packageId = "commonty-app-device";
+          }
+          {
+            name = "commonty-people";
+            packageId = "commonty-people";
+          }
+          {
+            name = "commonty-storage";
+            packageId = "commonty-storage";
+          }
+          {
+            name = "commonty-storage-net";
+            packageId = "commonty-storage-net";
+          }
+          {
+            name = "ed25519-dalek";
+            packageId = "ed25519-dalek 2.2.0";
+          }
+          {
+            name = "hex";
+            packageId = "hex";
+          }
+          {
+            name = "serde";
+            packageId = "serde";
+            features = [ "derive" ];
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+          }
+        ];
+        devDependencies = [
+          {
+            name = "commonty-accounts-guests";
+            packageId = "commonty-accounts-guests";
+          }
+          {
+            name = "commonty-app-core";
+            packageId = "commonty-app-core";
+          }
+          {
+            name = "commonty-app-device";
+            packageId = "commonty-app-device";
+            features = [ "testing" ];
+          }
+          {
+            name = "commonty-app-keystore";
+            packageId = "commonty-app-keystore";
+          }
+          {
+            name = "commonty-feed";
+            packageId = "commonty-feed";
+          }
+          {
+            name = "commonty-network";
+            packageId = "commonty-network";
+          }
+          {
+            name = "tempfile";
+            packageId = "tempfile";
+          }
+          {
+            name = "tokio";
+            packageId = "tokio";
+            features = [ "rt-multi-thread" "net" ];
+          }
+          {
+            name = "zeroize";
+            packageId = "zeroize";
           }
         ];
 
@@ -9983,6 +10166,10 @@ rec {
         libName = "commonty_movies_core";
         dependencies = [
           {
+            name = "flate2";
+            packageId = "flate2";
+          }
+          {
             name = "regex";
             packageId = "regex";
           }
@@ -10623,6 +10810,131 @@ rec {
         ];
 
       };
+      "commonty-pdf" = rec {
+        crateName = "commonty-pdf";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/pdf; };
+        libName = "commonty_pdf";
+        dependencies = [
+          {
+            name = "flate2";
+            packageId = "flate2";
+          }
+          {
+            name = "image";
+            packageId = "image";
+            usesDefaultFeatures = false;
+            features = [ "jpeg" ];
+          }
+          {
+            name = "png";
+            packageId = "png";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "ttf-parser";
+            packageId = "ttf-parser";
+            usesDefaultFeatures = false;
+            features = [ "std" "glyph-names" "variable-fonts" ];
+          }
+          {
+            name = "weezl";
+            packageId = "weezl";
+          }
+        ];
+        devDependencies = [
+          {
+            name = "sha2";
+            packageId = "sha2 0.10.9";
+          }
+        ];
+
+      };
+      "commonty-pdf-edit" = rec {
+        crateName = "commonty-pdf-edit";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/pdf/edit; };
+        libName = "commonty_pdf_edit";
+        dependencies = [
+          {
+            name = "commonty-pdf";
+            packageId = "commonty-pdf";
+          }
+          {
+            name = "flate2";
+            packageId = "flate2";
+          }
+          {
+            name = "image";
+            packageId = "image";
+            usesDefaultFeatures = false;
+            features = [ "jpeg" ];
+          }
+        ];
+        devDependencies = [
+          {
+            name = "commonty-storage";
+            packageId = "commonty-storage";
+          }
+          {
+            name = "tempfile";
+            packageId = "tempfile";
+          }
+        ];
+
+      };
+      "commonty-people" = rec {
+        crateName = "commonty-people";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/people; };
+        libName = "commonty_people";
+        dependencies = [
+          {
+            name = "base64";
+            packageId = "base64 0.22.1";
+          }
+          {
+            name = "blake3";
+            packageId = "blake3";
+          }
+          {
+            name = "crypto_box";
+            packageId = "crypto_box";
+            features = [ "seal" "std" ];
+          }
+          {
+            name = "ed25519-dalek";
+            packageId = "ed25519-dalek 2.2.0";
+          }
+          {
+            name = "getrandom";
+            packageId = "getrandom 0.2.17";
+          }
+          {
+            name = "hex";
+            packageId = "hex";
+          }
+          {
+            name = "serde";
+            packageId = "serde";
+            features = [ "derive" ];
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+          }
+        ];
+        devDependencies = [
+          {
+            name = "proptest";
+            packageId = "proptest";
+          }
+        ];
+
+      };
       "commonty-photos-codecs" = rec {
         crateName = "commonty-photos-codecs";
         version = "0.1.0";
@@ -11026,6 +11338,42 @@ rec {
         ];
 
       };
+      "commonty-shapes" = rec {
+        crateName = "commonty-shapes";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/shapes; };
+        libName = "commonty_shapes";
+        devDependencies = [
+          {
+            name = "tempfile";
+            packageId = "tempfile";
+          }
+        ];
+
+      };
+      "commonty-shared-pdf" = rec {
+        crateName = "commonty-shared-pdf";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./app/shared/pdf; };
+        libName = "commonty_shared_pdf";
+        dependencies = [
+          {
+            name = "commonty-pdf";
+            packageId = "commonty-pdf";
+          }
+          {
+            name = "commonty-pdf-edit";
+            packageId = "commonty-pdf-edit";
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+          }
+        ];
+
+      };
       "commonty-storage" = rec {
         crateName = "commonty-storage";
         version = "0.1.0";
@@ -11272,6 +11620,10 @@ rec {
           {
             name = "commonty-network";
             packageId = "commonty-network";
+          }
+          {
+            name = "commonty-people";
+            packageId = "commonty-people";
           }
           {
             name = "commonty-storage";

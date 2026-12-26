@@ -34,6 +34,7 @@ import * as moviesScreens from "./screens/movies/movies.js";
 import * as projectsScreens from "./screens/projects/projects.js";
 import * as musicScreens from "./screens/music/music.js";
 import * as pagesScreens from "./screens/pages/pages.js";
+import * as peopleScreens from "./screens/people/people.js";
 import * as filesStore from "./screens/files/store.js";
 import * as passwordsScreens from "./screens/passwords/passwords.js";
 import * as moviesSettingsScreens from "./screens/movies/settings.js";
@@ -45,7 +46,7 @@ import { install as installMontyW9 } from "./screens/monty-w9.js";
 import { askCrash } from "./crash.js";
 import { confirmPopup, onlyWhile, popup } from "./kit/popup.js";
 import { failure, failures, forget as forgetErrors, keep, past, places, recent, tells } from "./kit/failure.js";
-import { holdsAny } from "./leaving.js";
+import { hold, holdsAny } from "./leaving.js";
 import { within } from "./kit/within.js";
 import * as docsScreens from "./screens/docs/stub.js";
 import * as monty from "./monty/monty.js";
@@ -102,7 +103,8 @@ export let status = null;
 
 // Each screen: { frame: "gate" | "locked" | "app", service, search,
 // placeholder, monty (the search's mark for Monty), sub (or sub(params)), render(params) -> element, leave(),
-// back(), onSearch(text) for a search of its own }
+// back(), onSearch(text) for a search of its own, unsaved() while it has changes
+// not saved: the person is asked before it is left }
 const screens = {
   welcome: signin.welcome, typeCode: signin.typeCode, login: signin.login, approve: signin.approve, securityKey: signin.securityKey, recovery: signin.recovery,
   join: signin.join, pickName: signin.pickName, guestName: signin.guestName, recoveryShow: signin.recoveryShow, recoveryCheck: signin.recoveryCheck,
@@ -126,6 +128,7 @@ const screens = {
   ...musicScreens.screens,
   ...pagesScreens.screens,
   ...passwordsScreens.screens,
+  ...peopleScreens.screens,
   docs: docsScreens.docs,
   // an app's own settings page (screens/appsettings.js): no tab of Commonty's Settings
   ...moviesSettingsScreens.screens,
@@ -148,7 +151,7 @@ function syncMonty() {
 
 // show a screen; `params` are its own. An app turned off (Settings, Apps)
 // shows Home instead
-export function go(name, params = {}) {
+export function go(name, params = {}, sure = false) {
   let screen = screens[name];
   if (!screen) throw new Error(`no screen ${name}`);
   if (screen.frame === "app" && !screenOn(screen.service)) {
@@ -156,6 +159,11 @@ export function go(name, params = {}) {
   }
   // a screen with something not saved asks first; a lock waits for nothing
   if (status?.unlocked && current?.screen.asks?.(() => go(name, params))) return;
+  if (!sure && screen.frame === "app" && current?.screen.unsaved?.()) {
+    confirmPopup({ title: "Discard your changes?", text: "You changed something here and have not saved it.", yes: "Discard",
+      onyes: async () => go(name, params, true) });
+    return;
+  }
   current?.screen.leave?.();
   current = { name, screen, params };
   document.body.className = `frame-${screen.frame}`;
@@ -166,7 +174,7 @@ export function go(name, params = {}) {
     const space = spaceBar(screen);
     header.update({ service: screen.service ?? "Commonty", search: screen.search !== false && !status?.guest,
       placeholder: screen.placeholder ?? "", monty: screen.monty ?? "",
-      name: status?.username ?? "", sub: Boolean(sub), query: params.query ?? "", spaces: space,
+      name: status?.username ?? "", sub: Boolean(sub), query: params.query ?? "", spaces: space, friends: asks,
       appSettings: screen.settings ? `${screen.service} settings` : "" });
   } else if (header.monty) header.monty = "";
   renderBanner();
@@ -192,8 +200,8 @@ installMontyW9(go, hasScreen);
 // organisation (space.js; docs/design/app.md, Spaces)
 function spaceBar(screen) {
   const list = spaceList();
-  // Settings is the person's own, outside spaces
-  if (list.length < 2 || screen.service === "Settings" || screen.service === "Docs") return null;
+  // Settings and Friends are the person's own, outside spaces
+  if (list.length < 2 || ["Settings", "Friends", "Docs"].includes(screen.service)) return null;
   return { list, current: currentSpace()?.id ?? null };
 }
 
@@ -204,6 +212,24 @@ onSpaces(() => {
   if (scoped.includes(current.name)) go(current.name, current.params);
   else header.update({ spaces: spaceBar(current.screen) });
 });
+
+// asks to be friends that wait (docs/design/people.md), for the header; null
+// for who has no Friends: a guest, no account, or before the boxes and the
+// users service can take an ask
+export let asks = null;
+export function friendsWait(n) {
+  if (n === asks) return;
+  asks = n;
+  window.dispatchEvent(new CustomEvent("commonty-friends"));
+  if (current?.screen.frame === "app") header.update({ friends: asks });
+}
+async function countFriends() {
+  if (!status?.unlocked || !status.account || status.account.closed || status.guest) { friendsWait(null); return; }
+  try {
+    const { count } = await invoke("people", { action: { do: "count" } });
+    if (status?.unlocked) friendsWait(count);
+  } catch { /* locked meanwhile: read again at the next unlock */ }
+}
 
 // an app turned on or off, here or on another device: what shows it is drawn
 // again; a screen of one turned off goes Home
@@ -293,6 +319,7 @@ export async function refresh() {
   if (status.unlocked) loadSpaces();
   syncMonty();
   settle();
+  countFriends();
   renderBanner();
   offline = Boolean(status.offline);
   clockWrong = Boolean(status.clockWrong);
@@ -344,6 +371,7 @@ function renderOffline() {
 window.addEventListener("commonty-changed", (e) => {
   const services = e.detail?.services ?? [];
   if (services.includes("bell")) window.dispatchEvent(new CustomEvent("commonty-bell"));
+  if (services.includes("people")) countFriends();
   if (!current || current.screen.frame !== "app") return;
   if (current.screen.changed) return current.screen.changed(services);
   const mine = String(current.screen.service ?? "").toLowerCase();
@@ -440,6 +468,9 @@ function renderBanner() {
   }
 }
 
+const unsaved = () => Boolean(current?.screen.unsaved?.());
+hold("screen", unsaved);
+
 // locking, closing or quitting while something is not saved. An entry or a Send in
 // Passwords, then a photo's edits, ask to be saved first (Save, Discard, Keep editing);
 // what Pages holds no page took, or a change in Files not made yet, goes only on the
@@ -451,14 +482,16 @@ async function askLeaving(what, go) {
     return;
   }
   const inPages = pagesScreens.holds();
-  if (!inPages && !filesStore.holds()) {
+  if (!inPages && !unsaved() && !filesStore.holds()) {
     try { await go(); } catch (e) { fail(e); }
     return;
   }
   let gone = false;
   const word = { lock: "lock", close: "close", quit: "quit" }[what];
-  confirmPopup({ title: inPages ? "Something you typed is not saved" : "Files is not done",
-    text: inPages ? `Pages could not save it on this device. If you ${word} now, it is gone.` : `If you ${word} now, what is not done is left.`, anytime: true,
+  const [title, text] = inPages ? ["Something you typed is not saved", `Pages could not save it on this device. If you ${word} now, it is gone.`]
+    : unsaved() ? ["Your changes are not saved", `You changed something here and have not saved it. If you ${word} now, it is gone.`]
+      : ["Files is not done", `If you ${word} now, what is not done is left.`];
+  confirmPopup({ title, text, anytime: true,
     yes: word[0].toUpperCase() + word.slice(1),
     onyes: async () => { gone = true; try { await go(); } catch (e) { gone = false; fail(e); throw e; } },
     onclose: () => { if (!gone) invoke("leave", { holds: holdsAny() }).catch(fail); } });
@@ -498,7 +531,7 @@ export async function toast(text, tone = "", undo = null) {
   const what = wrong ? keep(wrong) : text, mine = locks;
   toasts ??= await import("./kit/toast.js");
   // not on a lock that came meanwhile
-  if (mine === locks) return toasts.toast(what, tone === "error" ? { tone } : { ...(Array.isArray(undo) ? { actions: undo } : { undo }), ms: ["long", "signin"].includes(tone) ? 12000 : undo ? 7000 : 4000 });
+  return mine === locks ? toasts.toast(what, tone === "error" ? { tone } : { ...(Array.isArray(undo) ? { actions: undo } : { undo }), ms: ["long", "signin"].includes(tone) ? 12000 : undo ? 7000 : 4000 }) : null;
 }
 let locks = 0;
 function clear() { locks++; toasts?.clear(); }
@@ -538,6 +571,11 @@ export function when(secs, withTime = true) {
   return write(d.getFullYear() === now.getFullYear() ? "day" : "date", d);
 }
 
+// a day and its time, for one thing looked at by itself
+export function moment(secs) {
+  return isToday(secs) ? when(secs) : `${when(secs)}, ${write("time", new Date(secs * 1000))}`;
+}
+
 export function isToday(secs) {
   return new Date(secs * 1000).toDateString() === new Date().toDateString();
 }
@@ -557,6 +595,7 @@ header.addEventListener("search", (e) => {
   if (current?.screen.onSearch) current.screen.onSearch(e.detail);
   else go("search", { query: e.detail });
 });
+header.addEventListener("friends", () => go("friends"));
 header.addEventListener("settings", () => go("settings"));
 header.wrong = () => recent().length > 0;
 header.addEventListener("errors", () => popup({ title: "Recent errors", body: failures() }));

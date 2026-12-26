@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { join } from "node:path";
-import { around, folders, frontMatter, resolve, sections, slug, unpack } from "../../app/web/screens/docs/guide.js";
+import { around, folders, frontMatter, resolve, sections, slug, unpack, without } from "../../app/web/screens/docs/guide.js";
 import { find, marked, passages } from "../../app/web/screens/docs/find.js";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
@@ -32,6 +32,22 @@ test("the sidebar's folders hold every guide, and tell where each is", () => {
   assert.equal(around(tree, "apps/photos/none"), null);
   const paths = (list) => list.flatMap((e) => [e.path, ...paths(e.kids ?? [])]);
   assert.equal(new Set(paths(tree)).size, paths(tree).length);
+});
+
+test("before Friends works no guide says a word of it, and none is left broken", () => {
+  const all = JSON.parse(readFileSync(join(guide, "order.json"), "utf8"));
+  const { order, pages: left } = without("friends", all, pages);
+  assert.deepEqual([...pages.keys()].filter((id) => !left.has(id)).sort(), ["apps/games/friends", "sharing/friends"]);
+  assert.deepEqual(sections(order).flatMap((s) => s.pages).sort(), [...left.keys()].sort());
+  for (const [id, p] of left) {
+    const said = `${p.title}\n${p.description}\n${p.body}`;
+    assert.ok(!/friends?\.md|\*\*Friends\b|Friends' servers|\bto friends\b|your friends are/i.test(said), `${id} speaks of Friends`);
+    assert.ok(!/^## .*\n+(## |$(?![\s\S]))/m.test(p.body), `${id} has a heading with nothing under it`);
+    const shown = pages.get(id);
+    if (!/friends\.md/.test(shown.body)) assert.equal(p.body, shown.body, id);
+  }
+  // and with it, all is there
+  for (const id of ["apps/games/index", "apps/games/invite", "sharing/index", "sharing/people"]) assert.match(pages.get(id).body, /friends\.md/);
 });
 
 test("every link and picture in a guide is there", () => {
@@ -62,7 +78,7 @@ const FRAME = scripts.filter((s) => !s.f.startsWith("screens/") || /^screens\/[^
 // an app's name on Home, and the folder of its screens
 const APPS = new Map([...readFileSync(join(web, "apps.js"), "utf8").matchAll(/\{ key: "(\w+)", name: "([^"]+)"/g)].map((m) => [m[2], m[1]]));
 APPS.set("Settings", "settings");
-const SCREENS = new Map([...APPS.values()].map((key) => [key, inside(`screens/${key}`)]));
+const SCREENS = new Map([...APPS.values()].map((key) => [key, inside(`screens/${key === "friends" ? "people" : key}`)]));
 // signing in and Settings are what the guides outside an app are about
 const GENERAL = [inside("screens/signin"), SCREENS.get("settings")];
 // a whole string as written: "Name", 'Name' or `Name`

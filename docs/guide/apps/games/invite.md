@@ -16,6 +16,8 @@ If the server is asleep, click **Join** to wake it.
 
 On the server's page, under **Who can join**, type their exact username and click **Invite**.
 
+Your [friends](../../sharing/friends.md) are offered first. To let any friend join without inviting each, [show the server to friends](friends.md).
+
 ## Invite a friend
 
 1. On the server's page, find **Who can join**.

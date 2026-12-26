@@ -76,7 +76,7 @@ crate::strength: pub fn check(password: &str, about: &[&str]) -> Result<(), Weak
 crate::strength: pub fn leaked(password: &str) -> bool
 crate::tokens: impl Kept
 crate::tokens: impl Wallet
-crate::tokens: impl Wallet :: pub fn at(path: PathBuf) -> Result<Wallet, String>
+crate::tokens: impl Wallet :: pub fn at(path: PathBuf, kind: &'static Kind) -> Result<Wallet, String>
 crate::tokens: impl Wallet :: pub fn left(&self) -> usize
 crate::tokens: impl Wallet :: pub fn refill(&self, users: &Users, account: &[u8; 32], by: &dyn Speaker, witness: &[u8; 32]) -> Result<usize, String>
 crate::tokens: impl Wallet :: pub fn refill_with(&self, t: u64, issue: &mut dyn FnMut(&Pending) -> Result<Vec<Token>, String>) -> Result<usize, String>
@@ -116,8 +116,6 @@ crate::users: impl Users :: pub fn add_way_proven_signed(&self, st: &State, acco
 crate::users: impl Users :: pub fn admin_bytes(&self, act: &Act) -> Vec<u8>
 crate::users: impl Users :: pub fn admin_signed(&self, act: &Act, armour: String) -> Signed
 crate::users: impl Users :: pub fn admins(&self) -> &[String]
-crate::users: impl Users :: pub fn allowance_issue(&self, account: &Key, by: &dyn Speaker, pending: &commonty_accounts_worker::allowance::Pending, witness: &[u8; 32]) -> Result<Vec<commonty_accounts_worker::allowance::Token>, String>
-crate::users: impl Users :: pub fn allowance_key(&self, month: u32) -> Result<[u8; 32], String>
 crate::users: impl Users :: pub fn answered(&self) -> u64
 crate::users: impl Users :: pub fn ask_root(&self, account: &Key, by: &dyn Speaker, new: &dyn Speaker) -> Result<(), String>
 crate::users: impl Users :: pub fn ban_member(&self, account: &Key, by: &dyn Speaker, target: &Key) -> Result<(), String>
@@ -177,8 +175,11 @@ crate::users: impl Users :: pub fn sign_up(&self, invite: &dyn Speaker, name: &s
 crate::users: impl Users :: pub fn signed(&self, act: &Act, by: &dyn Speaker) -> Signed
 crate::users: impl Users :: pub fn signed_head(&self) -> Option<SignedHead>
 crate::users: impl Users :: pub fn state(&self) -> Result<State, String>
+crate::users: impl Users :: pub fn state_now(&self) -> Result<State, String>
 crate::users: impl Users :: pub fn submit(&self, entries: Vec<Signed>, extra: Value) -> Result<Vec<Record>, String>
 crate::users: impl Users :: pub fn tmdb_token(&self, account: &Key, by: &dyn Speaker, now: u64) -> Result<Option<String>, String>
+crate::users: impl Users :: pub fn token_issue(&self, kind: &Kind, account: &Key, by: &dyn Speaker, pending: &commonty_accounts_worker::allowance::Pending, witness: &[u8; 32]) -> Result<Vec<commonty_accounts_worker::allowance::Token>, String>
+crate::users: impl Users :: pub fn token_key(&self, kind: &Kind, month: u32) -> Result<[u8; 32], String>
 crate::users: impl Users :: pub fn unreachable(e: &str) -> bool
 crate::users: impl Users :: pub fn verified_mail_key(&self, st: &State, account: &Key) -> Result<(u64, Key), String>
 crate::users: pub const ROTATION_GOOD_FOR: u64

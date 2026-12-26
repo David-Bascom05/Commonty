@@ -1,0 +1,18 @@
+[package]
+name = "commonty-pdf-edit"
+description = "The editor's half of Commonty's own PDF library: writes a changed PDF back as an update after the original bytes, which stay as they are, and reads it back before anyone gets it (docs/design/pdf-edit.md). Built on commonty-pdf's document model; hostile input, so safe Rust only"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+commonty-pdf = { path = ".." }
+# object streams made small, as the library reads them
+flate2 = "1"
+# a photo written again without what was under a box: as the library reads them
+image = { version = "0.25", default-features = false, features = ["jpeg"] }
+
+[dev-dependencies]
+commonty-storage = { path = "../../storage/store" }
+tempfile = "3"

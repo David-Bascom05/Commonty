@@ -274,7 +274,8 @@ page shows the banner on every screen of the app while one does not answer.
   opened with the generation it names; the message kept as `mail/<id>.eml`
   and its entry in `mail/index.json` (the account's own sealed files,
   synced); then the box's copy deleted. Those files are left out of the home
-  screen's list.
+  screen's list. The list's first words are in `mail/words.json` (`words.rs`),
+  apart from the list because an older app would drop them from it.
 - Spam: `mail/filter.json`, naive Bayes trained only by the member's marks
   (`core/src/spam.rs`); filtered mail is marked spam with the label
   `filtered`, which a mark of the member's replaces. Member mail is never

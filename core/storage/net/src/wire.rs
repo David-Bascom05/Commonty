@@ -72,6 +72,11 @@ pub enum Op {
     // Never taken through the Cloudflare relay: which boxes hold copies of
     // one thing is not Cloudflare's to see
     Place = 29,
+    // something left in a person's inbox by someone who is not them
+    // (people.rs): body the door it comes by and the sealed item; with `a` 1,
+    // the key stamps are made under this month. Never through the Cloudflare
+    // relay: whose inbox was written to is not Cloudflare's to see
+    People = 30,
 }
 
 impl Op {
@@ -106,6 +111,7 @@ impl Op {
             27 => Op::RecoveryCommitListed,
             28 => Op::Home,
             29 => Op::Place,
+            30 => Op::People,
             _ => return None,
         })
     }

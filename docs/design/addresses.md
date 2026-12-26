@@ -197,7 +197,9 @@ anything else here, and the controller must not learn where copies are:
 - Allowance on others' boxes is paid with anonymous one-time tokens: the
   users Worker issues an account's month in one batch (VOPRF, the `voprf`
   crate), a box takes a copy for a token, and boxes have tokens checked for
-  reuse in fixed-size hourly batches padded with dummies.
+  reuse in fixed-size hourly batches padded with dummies. Stamps for asking
+  someone to be a friend (people.md) are the same tokens under a key of their
+  own, five at a time and thirty a month, checked while an ask waits.
 - The controller keeps releases, rollouts, jobs and CI (nothing spread over
   homes), the registry and admin orders. It has no home for a box.
   "Reduced redundancy: every copy in one home" is the boxes' and the app's.
