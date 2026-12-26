@@ -3,7 +3,8 @@
 // been false first, before the act or once it began, or it would pass
 // whatever the act did. One that holds all along says why (still): it is for
 // what an act must leave as it is, and is looked at after SETTLE, the time
-// what must not happen is given to happen.
+// what must not happen is given to happen. The steps of a section that is
+// not stepped yet (walk.rs, UNSTEPPED) are looked at then too.
 //
 // The page is at rest when no call to the app is unanswered, no timer of
 // SETTLE or less is due, nothing is moving, and two frames have been drawn
@@ -52,13 +53,13 @@
     window.__note = note;
   };
 
-  window.__look = async (step, check, still, most) => {
+  window.__look = async (step, check, still, unstepped, most) => {
     const t0 = Date.now(), e0 = window.__errors.length;
     const was = window.__heldBefore;
     let ok = false, why = "";
     for (;;) {
       const late = Date.now() - t0 >= SETTLE;
-      if (late || !still) {
+      if (late || !(still || unstepped)) {
         // rest first, then the check: what the check sees is what stays
         let rest = !busy();
         if (rest && !late) { await frame(); await frame(); rest = !busy(); }
@@ -68,12 +69,14 @@
       await new Promise((done) => set(done, 10));
     }
     const wrong = !ok ? "did not hold"
-      : was && !still ? "held all along, whatever its act did: ask for what the act changes, or say why it holds (still)"
+      : was && !still && !unstepped ? "held all along, whatever its act did: ask for what the act changes, or say why it holds (still)"
       : "";
     if (wrong) {
       const last = window.__errors.length > e0 ? window.__errors.at(-1) : why;
       window.__note = wrong + (window.__note ? ": " + window.__note : "") + (last ? "; last error: " + last : "");
     }
+    // a section not stepped yet (walk.rs, UNSTEPPED): said, not failed
+    if (!wrong && was && !still && unstepped) window.__note = "held before its act" + (window.__note ? ": " + window.__note : "");
     window.__steps.push([step, !wrong]);
     if (window.__note) { await tell("walk-note", String(window.__note)); window.__note = null; }
     tell("walk-step", { step, held: !wrong });

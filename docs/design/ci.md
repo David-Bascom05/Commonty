@@ -1326,6 +1326,11 @@ of its act, and the step fails. A step for what an act must leave as it is says
 why (`still`), and is looked at after 1.4 s, so what must not happen has time
 to.
 
+Four sections still wait those 1.4 s at every step, and may hold before their
+act: Games, Git, Computers and Pages (`UNSTEPPED` in walk.rs). The log says
+which of their steps held before ("held before its act"). A section leaves the
+list when its steps pass without it.
+
 ## Required proofs
 
 Targets to prove in Lean, like storage's and git's rules; not yet implemented

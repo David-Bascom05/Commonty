@@ -1229,14 +1229,16 @@ struct Step {
     // why the check holds before the act too, for what an act must leave as
     // it is; "" for a check the act makes true (walk_look.js)
     still: &'static str,
+    // in a section that is not stepped yet (UNSTEPPED)
+    unstepped: bool,
 }
 
 const fn s(name: &'static str, act: &'static str, expect: &'static str) -> Step {
-    Step { name, act, expect, still: "" }
+    Step { name, act, expect, still: "", unstepped: false }
 }
 
 const fn still(name: &'static str, act: &'static str, expect: &'static str, why: &'static str) -> Step {
-    Step { name, act, expect, still: why }
+    Step { name, act, expect, still: why, unstepped: false }
 }
 
 // small page helpers the steps use: click by text or selector, type, and the world changed
@@ -2721,6 +2723,13 @@ const PHONE_SECTIONS: &[(&str, &str)] = &[
     ("PhoneLocked", "shell"),
 ];
 
+/// The sections whose steps are first looked at 1.4 s after the act, as all
+/// were until 2026-12-26, and may hold before it: steps of theirs, here or in
+/// work not on main yet, still count on that wait. A section leaves the list
+/// once its steps pass without it; what held before its act is said in the log
+#[cfg(not(target_os = "android"))]
+const UNSTEPPED: &[&str] = &["games", "git", "computers", "pages"];
+
 /// What a section's steps find left by another's: walked with it, in the
 /// walk's order. The organisations' steps start from Settings (the phone's
 /// from its side list) and expect Home as Settings' steps arranged it
@@ -2750,12 +2759,13 @@ fn in_sections(steps: Vec<Step>, table: &[(&str, &str)], orgs: &[(&str, &str, &s
     let mut section = "shell";
     steps
         .into_iter()
-        .filter(|st| {
+        .filter_map(|mut st| {
             if let Some((_, s)) = table.iter().find(|(n, _)| *n == st.name) {
                 section = s;
             }
             let here = if orgs.iter().any(|(n, _, _)| *n == st.name) { "org" } else { section };
-            chosen.as_ref().is_none_or(|c| c.contains(&here))
+            st.unstepped = UNSTEPPED.contains(&here);
+            chosen.as_ref().is_none_or(|c| c.contains(&here)).then_some(st)
         })
         .collect()
 }
@@ -2917,7 +2927,7 @@ pub fn run(app: tauri::AppHandle) {
                 // looked at by the page's own clock, until it holds or
                 // STEP_MOST has gone by; the page says when, so a slow
                 // machine waits longer instead of failing
-                let _ = w.eval(format!("window.__look({:?}, () => ({check}), {}, {})", st.name, !st.still.is_empty(), STEP_MOST.as_millis()));
+                let _ = w.eval(format!("window.__look({:?}, () => ({check}), {}, {}, {})", st.name, !st.still.is_empty(), st.unstepped, STEP_MOST.as_millis()));
                 if !step_seen(st.name, STEP_MOST + Duration::from_secs(15)) {
                     eprintln!("walk: {} not reported: the page stopped answering", st.name);
                     STEP_HELD.store(false, std::sync::atomic::Ordering::SeqCst);
@@ -3474,6 +3484,9 @@ mod sections {
                 assert!(steps.iter().any(|st| st.name == *name), "{name} is not a step");
                 assert!(SECTIONS.contains(section), "{section} is not a section");
             }
+        }
+        for s in UNSTEPPED {
+            assert!(SECTIONS.contains(s), "{s} is not a section");
         }
         for (s, n) in NEEDS {
             assert!(SECTIONS.contains(s) && SECTIONS.contains(n), "{s} needs {n}");
