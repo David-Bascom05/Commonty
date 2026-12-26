@@ -290,6 +290,8 @@ of a space is an item of its own: it is renamed there, and not moved.
   queue of saves is unchanged, so app 0.14 still sends what is in it.
 - What was saved here before a rename is sent before it. A file saved after it
   is saved under the name the space still has, and goes first too.
+- A new file saved under the name one was renamed from is a file of its own: it
+  goes after the rename (`names_before`).
 - A taken name gets a number, when it is asked and when it is sent. Nothing is
   written over. A file that somebody else deleted or renamed meanwhile stays
   as they left it.
@@ -314,6 +316,7 @@ of a space is an item of its own: it is renamed there, and not moved.
 | A rename falls on another item's file of that name | by the item's id | `a_rename_is_shown_on_its_own_item_and_on_what_was_saved_before_it`, `a_rename_with_no_connection_shows_at_once_and_is_sent_with_what_is_saved` |
 | It is lost at a restart, or its names can be read on the disk | kept sealed to the device key | the latter |
 | It writes over, or brings back, what somebody else did meanwhile | a taken name gets a number; what is gone stays gone | `a_rename_that_comes_second_takes_nobodys_file` |
+| A new file under the old name lands on the renamed one | it waits for the rename, and is made from nothing | `a_new_file_under_the_name_one_was_renamed_from_is_a_file_of_its_own` |
 | It goes out of the shared folder, to people who could not read it | refused on the device | `a_rename_with_no_connection_shows_at_once_and_is_sent_with_what_is_saved` |
 | One the space refuses is tried for ever, or dropped in silence | the users service's own word lets it go, and Files says so | `a_rename_the_space_refuses_is_said_and_let_go` |
 | Who renames another's file may then take it back, for good | the author's own signature goes with the file | `a_renamed_file_stays_its_authors` |

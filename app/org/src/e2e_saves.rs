@@ -386,6 +386,37 @@ fn a_rename_with_no_connection_shows_at_once_and_is_sent_with_what_is_saved() {
     });
 }
 
+// Renamed, and then a new file saved under the name it had: two files
+#[test]
+fn a_new_file_under_the_name_one_was_renamed_from_is_a_file_of_its_own() {
+    a_shared_save_and_again(Kind::Plain, |ann, id, _, cut| {
+        ann.set_setting("space", &json!(id)).unwrap();
+        for n in ["trip/a.txt", "top.txt"] { ann.shared_save_file(id, n, b"old").unwrap(); }
+        within("the list has them", || ann.space_things(id).unwrap().iter().filter(|t| !t.unsent).count() == 3);
+        let name = |from: &str, to: &str| {
+            let thing = ann.things().unwrap().into_iter().find(|t| t.name == from).unwrap().namespace;
+            ann.files(&serde_json::from_value(json!({ "do": "name", "space": id, "names": [{ "thing": thing, "from": from, "to": to }] })).unwrap()).unwrap();
+        };
+        cut.store(true, SeqCst);
+        name("trip/a.txt", "trip/b.txt");
+        name("top.txt", "top2.txt");
+        for n in ["trip/a.txt", "top.txt"] {
+            ann.shared_save_file(id, n, b"new").unwrap();
+            ann.shared_save_file(id, n, b"newer").unwrap();
+        }
+        let now = ["plan.txt", "top.txt", "top2.txt", "trip/a.txt", "trip/b.txt"];
+        let shown = || { let mut l: Vec<_> = ann.things().unwrap().into_iter().map(|t| t.name).collect(); l.sort(); l };
+        assert_eq!(shown(), now);
+        cut.store(false, SeqCst);
+        reached(&ann);
+        within("sent", || { let _ = ann.shared_maintenance(); println!("there: {:?}", there(&ann, id)); there(&ann, id) == now && !ann.things().unwrap().iter().any(|t| t.unsent) });
+        for (n, text) in [("trip/a.txt", "newer"), ("trip/b.txt", "old"), ("top.txt", "newer"), ("top2.txt", "old")] {
+            assert_eq!(reads(&ann, id, n).as_deref(), Some(text), "{n}");
+        }
+        assert_eq!(ann.uploads().unwrap()["waits"], json!([]));
+    });
+}
+
 // Somebody else took the name, or the file, before the rename came
 #[test]
 fn a_rename_that_comes_second_takes_nobodys_file() {

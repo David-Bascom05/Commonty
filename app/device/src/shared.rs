@@ -472,7 +472,10 @@ impl Device {
     pub(crate) fn shared_save_reader(&self,record:&str,name:&str,input:&mut dyn std::io::Read)->Result<(),String>{
         // renamed here and not sent yet: saved under the name it has there, and
         // sent before the rename
-        let (name,renames)=self.space_was(record,name).unwrap_or_else(|e|{eprintln!("shared: what is renamed here is not known: {e}");(name.into(),Vec::new())});let name=name.as_str();
+        let was=self.space_was(record,name).unwrap_or_else(|e|{eprintln!("shared: what is renamed here is not known: {e}");Some((name.into(),Vec::new()))});
+        let Some((name,renames))=was else{
+            self.queue_shared_reader(record,name,input,None,None)?;self.shared_send();return Ok(());
+        };let name=name.as_str();
         let edit=self.shared_file_namespace(record,name).and_then(|namespace|self.with_shared(namespace,false,|content|content.file_edit(name,&[],now()))).ok();
         let (edit,after)=self.space_over(record,name,edit)?;
         let kept=self.queue_shared_reader(record,name,input,edit,after)?;
@@ -867,11 +870,12 @@ impl Device {
         // older one; after three failures the rest wait for the next pass
         // (away from the boxes each would fail slowly)
         let (mut tried, mut held) = (std::collections::BTreeSet::new(), std::collections::BTreeSet::new());
+        let behind = self.names_before()?;
         let mut failures = Vec::new();
         while tried.len() < 32 && failures.len() < 3 {
             let Some(path)=commonty_storage::outbox::next_intent(&self.dir.join("shared/outbox-data"),&dir).map_err(|e|e.to_string())? else { break };
             // one that waits for another gets its turn once that one is sent
-            if self.is_refused(&path) || self.is_held(&path) {
+            if self.is_refused(&path) || self.is_held(&path) || path.file_name().and_then(|n| n.to_str()).is_some_and(|n| behind.contains(n)) {
                 if !held.insert(path) { break; }
                 continue;
             }

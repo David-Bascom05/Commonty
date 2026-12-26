@@ -213,19 +213,29 @@ impl Device {
     }
 
     /// The name on the boxes, or in the queue, of what is shown as `name`,
-    /// and the renames between the two
-    pub(super) fn space_was(&self, record: &str, name: &str) -> Result<(String, Vec<String>), String> {
+    /// and the renames between the two. None: what had the name was renamed
+    /// away, so a save of it is a new file
+    pub(super) fn space_was(&self, record: &str, name: &str) -> Result<Option<(String, Vec<String>)>, String> {
         let left = self.space_names(record)?;
-        if left.is_empty() { return Ok((name.into(), Vec::new())); }
+        if left.is_empty() { return Ok(Some((name.into(), Vec::new()))); }
         for w in self.space_all()?.iter().rev().filter(|w| w.record == record) {
             let (now, by) = shown_as(&left, w.namespace.as_deref(), Some(&w.kept), &w.name);
-            if now == name { return Ok((w.name.clone(), by)); }
+            if now == name { return Ok(Some((w.name.clone(), by))); }
         }
         for (thing, was) in self.space_listed(record)? {
             let (now, by) = shown_as(&left, Some(&thing), None, &was);
-            if now == name { return Ok((was, by)); }
+            if now == name { return Ok(Some((was, by))); }
         }
-        Ok((name.into(), Vec::new()))
+        Ok((!left.iter().any(|(_, m)| covers(&m.from, name))).then(|| (name.into(), Vec::new())))
+    }
+
+    /// The saves of a new file whose name a rename is still to free: they go
+    /// after it, or they would land on the file that had the name
+    pub(super) fn names_before(&self) -> Result<BTreeSet<String>, String> {
+        let left = self.all_names()?;
+        if left.is_empty() { return Ok(BTreeSet::new()); }
+        Ok(self.space_all()?.into_iter().filter(|w| left.iter().any(|(_, m)| m.record == w.record && covers(&m.from, &w.name)
+            && (w.namespace.is_none() || w.namespace == m.thing) && !m.saves.contains(&w.kept))).map(|w| w.kept).collect())
     }
 
     /// `kept` was saved over what those renames are about: it goes before them
