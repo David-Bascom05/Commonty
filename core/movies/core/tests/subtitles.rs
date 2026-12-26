@@ -1,4 +1,4 @@
-use commonty_movies_core::subtitles::{mkv_text, mp4_text, parse_text, vtt, Cue};
+use commonty_movies_core::subtitles::{mkv_text, mkv_text_by_index, mp4_text, parse_text, vtt, Cue};
 use proptest::prelude::*;
 
 #[test]
@@ -31,6 +31,7 @@ proptest! {
         prop_assert!(out.starts_with("WEBVTT"));
         let _ = mkv_text(&b);
         let _ = mp4_text(&b);
+        let _ = mkv_text_by_index(&b);
     }
 }
 

@@ -473,13 +473,17 @@ M7:
   waits on a sync or a slow box. One that cannot be loaded is said in the
   player, and playback goes on.
 - The timed text (tx3g) of an MP4 is read the same way, from its index and the
-  text's own places. Films added before it was read have it read behind the
-  window from the stored original, a film at a time, with nothing held.
+  text's own places. A film added before its own subtitles could be read (an
+  MP4's, or compressed ones in a Matroska file, of which nothing was said) has
+  them read behind the window from the stored original, a film at a time, with
+  nothing held: a Matroska file's by its index, never the whole film. One the
+  index does not list is said.
 - Sidecar .srt, .vtt and .ass files ("Film.en.srt", "Film.English.srt",
   "Film.en.forced.srt", "Film.srt"), in UTF-8, UTF-16 or windows-1252, are
   kept with the video and listed by their language.
 - Image subtitles (PGS, VobSub) are shown by having them burned in by a
-  converting box or device, for that viewing only.
+  converting box or device, for that viewing only; where nothing converts, the
+  menu says so.
 - Optional OpenSubtitles search, off by default (Settings, Movies): the
   device asks with the title, year, season, episode and language, never
   the file or its hash, and keeps the chosen file with the video. It needs

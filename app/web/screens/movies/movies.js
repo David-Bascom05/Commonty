@@ -737,7 +737,8 @@ function play(t, v, resume, convert = false, burn = null) {
         ask({ do: "prefs", language: lib?.subtitles?.language || "", size: k }).catch(() => {});
       } })));
     // what the file holds and this cannot read, said and never left out
-    const unread = (v.unread || []).map((u) => el("div", { className: "item unread", role: "menuitem", ariaDisabled: "true", text: `${langName(u.lang) || "Subtitles"}: cannot be read here (${u.why})` }));
+    const pictures = lib?.converts ? [] : (v.burn || []).map((b) => ({ lang: b.lang, why: "pictures, which a computer that converts films has to draw in" }));
+    const unread = [...(v.unread || []), ...pictures].map((u) => el("div", { className: "item unread", role: "menuitem", ariaDisabled: "true", text: `${langName(u.lang) || "Subtitles"}: cannot be read here (${u.why})` }));
     const lookRow = el("div", { className: "sizes bg", role: "group", ariaLabel: "Subtitle background" }, el("span", { text: "Background" }),
       ...looks.map(([k, label]) => btn({ text: label, ariaLabel: label, ariaPressed: String(overlay.dataset.subsbg === k), onclick: (e) => {
         overlay.dataset.subsbg = k;

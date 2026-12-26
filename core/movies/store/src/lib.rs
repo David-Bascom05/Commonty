@@ -60,26 +60,36 @@ impl commonty_movies_core::probe::At for StoredFile<'_> {
     }
 }
 
-/// A video whose MP4 subtitles were not read when it was added.
+/// A video whose own subtitles were not all read, nor said, when it was added.
 pub struct Wordless { pub id: String, content: String, container: String, size: u64 }
 
 /// A video's subtitles as WebVTT, and those that cannot be read: each one's
 /// language, then its text or why.
 pub struct Words { pub read: Vec<(String, String)>, pub unread: Vec<(String, String)> }
 
-// what an import before MP4's timed text was read said of it
-fn old_reason(why: &str) -> bool { why.starts_with("tx3g subtitles in a .") }
+// what an import before MP4's timed text, or a zlib track, was read said of it
+fn old_reason(why: &str) -> bool { why.starts_with("tx3g subtitles in a .") || why == "zlib compression" }
+
+// a video whose file holds more text tracks than were kept or said of it: an
+// import before they were read says nothing of them
+fn is_wordless(v: &Video) -> bool {
+    use commonty_movies_core::subtitles::is_text;
+    let holds = v.tracks.iter().filter(|t| t.kind == "text" && (is_text(&t.codec) || t.codec == "tx3g")).count();
+    v.trashed.is_none() && (v.unread.iter().any(|u| old_reason(&u.1)) || v.subtitles.len() + v.unread.len() < holds)
+}
 
 /// The subtitles of a stored original, read from its index and its text's
 /// own places, never the whole film; None when storage does not answer.
 pub fn read_words(b: &dyn Blobs, v: &Wordless) -> Option<Words> {
-    use commonty_movies_core::subtitles::{texts, vtt, UNREACHED};
+    use commonty_movies_core::subtitles::{mkv_text_by_index, mp4_text, vtt, UNREACHED};
     let f = StoredFile { b, name: original(&v.content), size: v.size };
-    let tracks = texts(&v.container, &f);
+    let tracks = if matches!(v.container.as_str(), "mkv" | "webm") { mkv_text_by_index(&f) } else { mp4_text(&f) };
     if tracks.is_empty() || tracks.iter().any(|t| t.unread.as_deref() == Some(UNREACHED)) { return None; }
     let mut w = Words { read: Vec::new(), unread: Vec::new() };
     for t in tracks {
-        if let Some(why) = t.unread { w.unread.push((t.language, why)); } else if !t.cues.is_empty() { w.read.push((t.language, vtt(&t.cues))); }
+        if let Some(why) = t.unread { w.unread.push((t.language, why)); }
+        else if t.cues.is_empty() { w.unread.push((t.language, "no lines in it".into())); }
+        else { w.read.push((t.language, vtt(&t.cues))); }
     }
     Some(w)
 }
@@ -559,11 +569,11 @@ impl Movies {
         self.save()
     }
 
-    /// Videos added while an MP4's subtitles could not be read, at most
+    /// Videos added before their own subtitles could be read, at most
     /// `most`: what `read_words` needs to read them with nothing held.
     pub fn wordless(&self, most: usize) -> Vec<Wordless> {
         self.local.lib.videos.values()
-            .filter(|v| v.trashed.is_none() && v.unread.iter().any(|u| old_reason(&u.1)))
+            .filter(|v| is_wordless(v))
             .take(most)
             .map(|v| Wordless { id: v.id.clone(), content: v.content.clone(), container: v.container.clone(), size: v.size })
             .collect()
@@ -573,10 +583,12 @@ impl Movies {
     /// subtitle's words first, then the entry naming them.
     pub fn set_words(&mut self, b: &dyn Blobs, id: &str, words: Words) -> Result<(), String> {
         Self::writable(b)?;
-        let had = match self.local.lib.videos.get(id) { Some(v) if v.unread.iter().any(|u| old_reason(&u.1)) => v.subtitles.len(), _ => return Ok(()) };
+        let had: Vec<(String, String)> = match self.local.lib.videos.get(id) { Some(v) if is_wordless(v) => v.subtitles.clone(), _ => return Ok(()) };
+        // one of several kept already is not kept twice
+        let known: Vec<Vec<u8>> = had.iter().map(|s| self.disk.get(&s.1).map_or_else(|| b.get(&s.1), Ok)).collect::<Result<_, _>>()?;
         let mut found = Vec::new();
-        for (n, (lang, text)) in (had..32).zip(&words.read) {
-            if text.len() > commonty_movies_core::subtitles::MOST_FILE { continue; }
+        let new = words.read.iter().filter(|w| w.1.len() <= commonty_movies_core::subtitles::MOST_FILE && !known.iter().any(|k| k == w.1.as_bytes()));
+        for (n, (lang, text)) in (had.len()..32).zip(new) {
             b.put(&subtitle_name(id, n), text.as_bytes())?;
             let _ = self.disk.put(&subtitle_name(id, n), text.as_bytes());
             found.push((lang.clone(), subtitle_name(id, n)));

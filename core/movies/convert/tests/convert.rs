@@ -372,6 +372,25 @@ fn import_reads_a_matroska_files_text_tracks() {
         assert_eq!(t.cues[0].end_ms, 2500);
         assert!(vtt(&t.cues).contains("00:00:01.000 --> 00:00:02.500\nFirst line"));
     }
+    // by the file's index the same, with little of the film read, and nothing passed off as
+    // all of it when a part does not answer
+    struct Counted<'a>(&'a [u8], std::cell::Cell<usize>, usize);
+    impl commonty_movies_core::probe::At for Counted<'_> {
+        fn size(&self) -> u64 { self.0.len() as u64 }
+        fn read_at(&self, at: u64, len: usize) -> Option<Vec<u8>> {
+            self.1.set(self.1.get() + 1);
+            (self.1.get() != self.2).then(|| self.0[at as usize..self.0.len().min(at as usize + len)].to_vec())
+        }
+    }
+    let quick = commonty_movies_core::subtitles::mkv_text_by_index;
+    let f = Counted(&bytes, Default::default(), 0);
+    let found = quick(&f);
+    assert_eq!(found.iter().map(|t| (&t.language, &t.cues)).collect::<Vec<_>>(), tracks.iter().map(|t| (&t.language, &t.cues)).collect::<Vec<_>>());
+    for silent in 1..=f.1.get() {
+        for t in quick(&Counted(&bytes, Default::default(), silent)) {
+            assert!(t.cues.is_empty() && t.unread.is_some() || t.cues.len() == 2, "read {silent} not answered: {t:?}");
+        }
+    }
 }
 
 // the timed text tracks of an MP4 ffmpeg wrote, its index at either end, and

@@ -223,6 +223,7 @@ crate::subtitles: pub const UNREACHED: &str
 crate::subtitles: pub fn is_image(codec: &str) -> bool
 crate::subtitles: pub fn is_text(codec: &str) -> bool
 crate::subtitles: pub fn mkv_text(f: &dyn At) -> Vec<TextTrack>
+crate::subtitles: pub fn mkv_text_by_index(f: &dyn At) -> Vec<TextTrack>
 crate::subtitles: pub fn mp4_text(f: &dyn At) -> Vec<TextTrack>
 crate::subtitles: pub fn parse_text(bytes: &[u8]) -> Vec<Cue>
 crate::subtitles: pub fn texts(container: &str, f: &dyn At) -> Vec<TextTrack>

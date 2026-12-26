@@ -332,19 +332,7 @@ fn mkv_text_inner(f: &dyn At) -> Option<Vec<TextTrack>> {
                 match cid {
                     0xE7 => if let Some(b) = f.read_at(cbody, clen.unwrap_or(0).min(8) as usize) { time = uint(&b) },
                     0xA3 if !tracks.is_empty() => block(f, cbody, clen?, None, time, scale, &mut tracks),
-                    0xA0 if !tracks.is_empty() && clen? <= MOST_BLOCK * 2 => {
-                        let g = f.read_at(cbody, clen? as usize)?;
-                        let (mut blk, mut dur) = (None, None);
-                        let mut i = 0;
-                        while i < g.len() {
-                            let Some((gid, a)) = ebml_id(&g, i) else { break };
-                            let Some((Some(gl), gb)) = ebml_size(&g, a) else { break };
-                            let ge = gb.saturating_add(gl as usize).min(g.len());
-                            match gid { 0xA1 => blk = Some((gb, ge)), 0x9B => dur = Some(uint(&g[gb..ge])), _ => {} }
-                            i = ge;
-                        }
-                        if let Some((s, e)) = blk { block(f, cbody + s as u64, (e - s) as u64, dur, time, scale, &mut tracks); }
-                    }
+                    0xA0 if !tracks.is_empty() && clen? <= MOST_BLOCK * 2 => group(f, cbody, clen?, time, scale, &mut tracks)?,
                     _ => {}
                 }
                 c = cend;
@@ -377,6 +365,125 @@ fn mkv_text_inner(f: &dyn At) -> Option<Vec<TextTrack>> {
         if let Enc::Unreadable(why) = &t.enc { t.unread = Some(why.clone()); }
     }
     Some(tracks)
+}
+
+/// The same tracks found by the file's own index (its Cues), as mkvmerge and
+/// ffmpeg write one for every subtitle: a few small reads, for a film that is
+/// not on this device's disk. A track the index does not list is said.
+pub fn mkv_text_by_index(f: &dyn At) -> Vec<TextTrack> {
+    let mut tracks = Vec::new();
+    // what was found stands only when nothing on the way was out of reach
+    if by_index(f, &mut tracks).is_none() {
+        for t in &mut tracks { t.cues.clear(); t.unread = Some(UNREACHED.into()); }
+        return tracks;
+    }
+    for t in &mut tracks {
+        t.cues.sort_by_key(|c| c.start_ms);
+        if let Enc::Unreadable(why) = &t.enc { t.unread = Some(why.clone()); }
+        else if t.cues.is_empty() { t.unread = Some("not listed in the film's index".into()); }
+    }
+    tracks
+}
+
+// the elements inside `b`: each one's id and body
+fn inside(b: &[u8]) -> Vec<(u32, &[u8])> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < b.len() {
+        let Some((id, a)) = ebml_id(b, i) else { break };
+        let Some((Some(len), s)) = ebml_size(b, a) else { break };
+        let e = s.saturating_add(usize::try_from(len).unwrap_or(usize::MAX)).min(b.len());
+        out.push((id, &b[s.min(e)..e]));
+        i = e;
+    }
+    out
+}
+
+fn by_index(f: &dyn At, tracks: &mut Vec<TextTrack>) -> Option<()> {
+    const SEEK_HEAD: u32 = 0x114D_9B74;
+    const CUES: u32 = 0x1C53_BB6B;
+    let (id, ebml_len, body) = head_at(f, 0)?;
+    if id != 0x1A45_DFA3 { return Some(()); }
+    let (id, _, seg) = head_at(f, body.checked_add(ebml_len?)?)?;
+    if id != SEGMENT { return Some(()); }
+    let whole = |at: u64, len: u64| -> Option<Vec<u8>> {
+        if len > 16 << 20 { return None; }
+        f.read_at(at, len as usize).filter(|b| b.len() as u64 == len)
+    };
+    let mut scale = 1_000_000u64;
+    let mut cues = None;
+    let mut at = seg;
+    // the film's head: everything before its first pictures
+    for _ in 0..64 {
+        if at >= f.size() { break; }
+        let (id, len, body) = head_at(f, at)?;
+        let (true, Some(len)) = (id != CLUSTER, len) else { break };
+        match id {
+            TRACKS => *tracks = text_tracks(&whole(body, len)?),
+            INFO => if let Some(s) = inside(&whole(body, len)?).iter().find(|e| e.0 == 0x2A_D7B1) { scale = uint(s.1).max(1); },
+            CUES => cues = Some(at),
+            SEEK_HEAD => for (_, one) in inside(&whole(body, len)?).iter().filter(|e| e.0 == 0x4DBB) {
+                let one = inside(one);
+                let get = |k: u32| one.iter().find(|e| e.0 == k).map(|e| uint(e.1));
+                if get(0x53AB) == Some(u64::from(CUES)) { cues = get(0x53AC).and_then(|p| seg.checked_add(p)); }
+            },
+            _ => {}
+        }
+        at = body.checked_add(len)?;
+    }
+    if tracks.is_empty() { return Some(()); }
+    // none: each track is said not to be in it
+    let Some(cues) = cues else { return Some(()) };
+    let (id, len, body) = head_at(f, cues)?;
+    if id != CUES { return Some(()); }
+    let index = whole(body, len?)?;
+    // a cluster's own time, read once for the cues in it
+    let mut cluster: Option<(u64, u64, u64)> = None;
+    let mut left = MOST_CUES;
+    for (_, point) in inside(&index).iter().filter(|e| e.0 == 0xBB) {
+        for (_, place) in inside(point).iter().filter(|e| e.0 == 0xB7) {
+            let place = inside(place);
+            let get = |k: u32| place.iter().find(|e| e.0 == k).map(|e| uint(e.1));
+            let (Some(track), Some(from), Some(rel)) = (get(0xF7), get(0xF1), get(0xF0)) else { continue };
+            if !tracks.iter().any(|t| t.number == track) { continue; }
+            if left == 0 { return Some(()); }
+            left -= 1;
+            let from = seg.checked_add(from)?;
+            if cluster.is_none_or(|c| c.0 != from) {
+                let (id, _, body) = head_at(f, from)?;
+                if id != CLUSTER { continue; }
+                let time = inside(&f.read_at(body, 64)?).iter().find(|e| e.0 == 0xE7).map_or(0, |e| uint(e.1));
+                cluster = Some((from, body, time));
+            }
+            let Some((_, body, time)) = cluster else { continue };
+            let (id, len, b) = head_at(f, body.checked_add(rel)?)?;
+            let len = len.filter(|l| *l <= MOST_BLOCK * 2)?;
+            // read whole here, so a part out of reach is never a line left out
+            let words = whole(b, len)?;
+            match id {
+                0xA3 => block(&words, 0, len, None, time, scale, tracks),
+                0xA0 => group(&words, 0, len, time, scale, tracks)?,
+                _ => {}
+            }
+        }
+    }
+    Some(())
+}
+
+// a BlockGroup: its block, and how long it stands
+fn group(f: &dyn At, at: u64, len: u64, time: u64, scale: u64, tracks: &mut [TextTrack]) -> Option<()> {
+    let g = f.read_at(at, len as usize)?;
+    let (mut blk, mut dur) = (None, None);
+    let mut i = 0;
+    while i < g.len() {
+        let Some((gid, a)) = ebml_id(&g, i) else { break };
+        let Some((Some(gl), gb)) = ebml_size(&g, a) else { break };
+        let ge = gb.saturating_add(gl as usize).min(g.len());
+        match gid { 0xA1 => blk = Some((gb, ge)), 0x9B => dur = Some(uint(&g[gb..ge])), _ => {} }
+        i = ge;
+    }
+    if let Some((s, e)) = blk { block(f, at + s as u64, (e - s) as u64, dur, time, scale, tracks); }
+    Some(())
 }
 
 fn text_tracks(b: &[u8]) -> Vec<TextTrack> {

@@ -181,6 +181,55 @@ fn an_older_mp4s_subtitles_are_read_from_storage() {
     assert_eq!(m.subtitle(&lib, &v, 1).unwrap(), ("deu".into(), "WEBVTT\n\n00:00:01.000 --> 00:00:03.000\nHallo\n\n".into()));
 }
 
+// a Matroska film added before its compressed subtitles were read, of which
+// nothing was kept or said: read by its index, once, beside those it has; one
+// whose index lists none is said, and not asked again
+#[test]
+fn an_older_matroska_films_subtitles_are_read_by_its_index() {
+    fn el(id: u32, body: &[u8]) -> Vec<u8> {
+        let id: Vec<u8> = id.to_be_bytes().iter().copied().skip_while(|b| *b == 0).collect();
+        [id, vec![0x01], (body.len() as u64).to_be_bytes()[1..].to_vec(), body.to_vec()].concat()
+    }
+    let track = |n: u8, lang: &[u8]| el(0xAE, &[el(0xD7, &[n]), el(0x86, b"S_TEXT/UTF8"), el(0x22_B59C, lang)].concat());
+    let film = |listed: bool| -> Vec<u8> {
+        let tracks = el(0x1654_AE6B, &[track(2, b"eng"), track(3, b"ger")].concat());
+        let cue = |n: u8, text: &[u8]| el(0xA0, &[el(0xA1, &[&[0x80 | n, 0x03, 0xE8, 0][..], text].concat()), el(0x9B, &2000u16.to_be_bytes())].concat());
+        let (time, one, two) = (el(0xE7, &60_000u32.to_be_bytes()), cue(2, b"Hello"), cue(3, b"Hallo"));
+        let cluster = el(0x1F43_B675, &[time.clone(), one.clone(), two].concat());
+        let seek = |at: u64| el(0x114D_9B74, &el(0x4DBB, &[el(0x53AB, &0x1C53_BB6Bu32.to_be_bytes()), el(0x53AC, &at.to_be_bytes())].concat()));
+        let from = (seek(0).len() + tracks.len()) as u64;
+        let point = |n: u8, rel: usize| el(0xBB, &el(0xB7, &[el(0xF7, &[n]), el(0xF1, &from.to_be_bytes()), el(0xF0, &(rel as u64).to_be_bytes())].concat()));
+        let index = el(0x1C53_BB6B, &if listed { [point(2, time.len()), point(3, time.len() + one.len())].concat() } else { point(1, 0) });
+        [el(0x1A45_DFA3, &el(0x4282, b"matroska")), el(0x1853_8067, &[seek(from + cluster.len() as u64), tracks, cluster, index].concat())].concat()
+    };
+    let text = |lang: &str| commonty_movies_core::library::Track { kind: "text".into(), codec: "S_TEXT/UTF8".into(), language: lang.into(), width: 0, height: 0 };
+    let dir = tempfile::tempdir().unwrap();
+    let lib = Mem::default();
+    let mut m = Movies::open(dir.path(), [1; 32], [2; 32], "me").unwrap();
+    for (name, listed) in [("Heat (1995).mkv", true), ("Ronin (1998).mkv", false)] {
+        let file = film(listed);
+        let f2 = file.clone();
+        let open = move || -> std::io::Result<Box<dyn std::io::Read>> { Ok(Box::new(std::io::Cursor::new(f2.clone()))) };
+        // (its English was not compressed: kept then)
+        let english = "WEBVTT\n\n00:01:01.000 --> 00:01:03.000\nHello\n\n".to_string();
+        let a = Adding { container: "mkv".into(), tracks: vec![text("eng"), text("ger")], subtitles: if listed { vec![("eng".into(), english)] } else { vec![] }, ..adding(name, file.len() as u64) };
+        let t = m.title_for(&lib, a.kind, &a.title, a.year, 100).unwrap();
+        let v = m.add_file(&lib, &open, a, &t, 100).unwrap();
+        let due = m.wordless(10);
+        assert_eq!(due.len(), 1, "{name}");
+        let w = commonty_movies_store::read_words(&lib, &due[0]).expect("read");
+        m.set_words(&lib, &v, w).unwrap();
+        assert!(m.wordless(10).is_empty(), "read once: {name}");
+        let kept = &m.library().videos[&v];
+        if listed {
+            assert_eq!(kept.subtitles.iter().map(|s| s.0.as_str()).collect::<Vec<_>>(), ["eng", "ger"]);
+            assert!(m.subtitle(&lib, &v, 1).unwrap().1.contains("00:01:01.000 --> 00:01:03.000\nHallo"));
+        } else {
+            assert!(kept.subtitles.is_empty() && kept.unread.len() == 2, "{:?}", kept.unread);
+        }
+    }
+}
+
 // a download: parts sealed on this device, played from them with no
 // storage at all, gone when removed; room made from the oldest watched
 // downloads only
