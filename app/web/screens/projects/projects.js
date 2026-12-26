@@ -2095,7 +2095,7 @@ function drawProject() {
   } });
   const bar = el("div", { className: "pj-bar" }, backTo(), el("span", { className: "pj-crumb", text: m.name }), starButton("project", p.id, m.id, p.name), links.projectFollow(p.id),
     more,
-    el("c-button", { className: "pj-make", label: "New issue", icon: "plus", variant: "secondary", size: "tiny", onclick: () => createIssue({ team: m.id, project: p.id }) }));
+    el("c-iconbutton", { className: "pj-make", label: "New issue in this project", icon: "plus", variant: "edge", size: "small", onclick: () => createIssue({ team: m.id, project: p.id }) }));
   const syms = Object.entries(PROJECT_SYMBOLS).map(([name, x]) => symbol(name, m, p[x.key], { p: x, words: "always", onclick: () => pickForProject(name, p, m, () => root.querySelector(`.pj-doc-syms [data-prop="${name}"]`)) }));
   // how it goes, as its last update says: said anew by writing the next
   const last = v.updates[0], goes = last ? symbol("Health", m, last.health, { p: HEALTH, words: "always", onclick: () => root.querySelector(".pj-update-new .txt")?.focus() }) : null;

@@ -101,7 +101,7 @@ export const PROJECT_SYMBOLS = {
   Lead: { key: "lead", mark: (m, v) => (v ? face(personIn(m, v)) : icon("nobody", 20)), word: (m, v) => (v ? personIn(m, v) : ""),
     items: (m, p) => [{ value: null, label: "No lead", icon: "nobody" }, ...people(m, p)] },
   Members: { key: "members", many: true, mark: (m, v) => (v?.length ? el("span", { className: "pj-marks" }, ...v.slice(0, 4).map((a) => face(personIn(m, a)))) : icon("team", 16)),
-    word: (m, v) => (v ?? []).map((a) => personIn(m, a)).join(", "), short: (m, v) => `${v.length} member${v.length === 1 ? "" : "s"}`, items: people },
+    word: (m, v) => (v ?? []).map((a) => personIn(m, a)).join(", "), short: (m, v) => (v.length > 4 ? `+${v.length - 4}` : ""), items: people },
   Start: { key: "start", ...dated("Start"), items: (m, p) => [{ value: null, label: "No start", icon: "minus" }, ...days(p.start)] },
   Target: { key: "target", ...dated("Target"), items: (m, p) => [{ value: null, label: "No target", icon: "minus" }, ...days(p.target)] },
 };
@@ -129,7 +129,7 @@ export function dress(b, name, m, value, { p = SYMBOLS[name], words = "set" } = 
   b.ariaLabel = `${name}: ${word || "none"}`;
   b.title = `${name}: ${word || "none"}${p.hot && b.matches("button") ? ` (${p.hot})` : ""}`;
   if (name === "Labels" && word) b.replaceChildren(...labelMarks(m, value, words));
-  else b.replaceChildren(p.mark(m, value), ...(words && word ? [el("span", { className: "w", text: p.short?.(m, value) ?? word })] : words === "always" ? [el("span", { className: "w", text: name })] : []));
+  else b.replaceChildren(p.mark(m, value), ...(words && word ? [p.short?.(m, value) ?? word].filter(Boolean).map((text) => el("span", { className: "w", text })) : words === "always" ? [el("span", { className: "w", text: name })] : []));
 }
 
 // up to three that look different: a day's is a calendar, whichever day
