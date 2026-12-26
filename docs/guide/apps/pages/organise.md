@@ -29,3 +29,12 @@ Type in **Search pages** at the top and press Enter. Click a result to open it.
 ## If something goes wrong
 
 - A note says changes from another device could not be taken: open it to read which.
+
+## Share pages with your family or organization
+
+1. In the list of pages, point at the name of your family or organization.
+2. Press the plus beside it.
+
+Everyone there who can change files can read and change the page. Two people can write in it at the same time. People who can only read files there can read the page and not change it.
+
+Pictures and files cannot be added to these pages yet.

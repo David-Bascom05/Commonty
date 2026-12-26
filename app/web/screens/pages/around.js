@@ -70,7 +70,7 @@ export function around(host) {
     p?.el.querySelector("input").select();
   }
   // a page's menu in the list; `at`: its row
-  const items = (n, at) => [
+  const items = (n, at) => n.reads ? [{ label: "Copy link", icon: "clip", onpick: () => host.copy(n.id) }] : [
     { label: "Rename", icon: "pen", onpick: () => rename(n, at).catch(host.fail) },
     { label: "Duplicate", icon: "copy", onpick: () => host.duplicate(n.id) },
     { label: "Copy link", icon: "clip", onpick: () => host.copy(n.id) },

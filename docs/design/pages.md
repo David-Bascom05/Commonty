@@ -458,6 +458,19 @@ keeps Owner.
   delete, never a tree move; edits made offline to the old copy are taken
   into the new one when their device next syncs (the old namespace keeps a
   signed forward pointer for 30 days).
+- As built (`app/pages/src/shared.rs`): a family's or organisation's section is
+  one shared content under its access record, of the service `files` with a
+  random id, as Buckets makes its own: no new service, so no older app finds a
+  word in the record it does not know. Whoever has Write on the space's files
+  writes its pages, whoever has Read reads them. The objects are those of
+  Storage and sync, the author of each checked by shared content against the
+  record before the engine sees it. What waits to be sent is on this device's
+  disk; a turn is written whole or not at all, and one that lost to another
+  person's is read again and written once more. A space sends 10 seconds after
+  the first word, for each turn asks the users Worker. An app from before this
+  lists the objects in the space's Files under `.commonty/pages/`. Not yet:
+  a page of its own people, comments for those who may only comment, files in
+  a shared page.
 - Writes are checked twice. A box takes a write only with a ticket
   (shared-content.md, rule 6); comment access gets a ticket only for
   `pages/<doc>/c/` objects, a second change to rule 6. Every device takes
@@ -1221,7 +1234,7 @@ hand beside Notion's clicks and keys. The code, the icons and the words are ours
 Left out: Notion's AI, its plans and the controls of its business plans, its
 connections to other companies' services, its API and its marketplace.
 
-297 lines: 123 are the same, 29 differ, 145 are missing. A pull request that closes
+297 lines: 123 are the same, 30 differ, 144 are missing. A pull request that closes
 one changes its line here.
 
 The order: what a person meets in the first ten minutes (typing, "/", the handle,
@@ -1498,7 +1511,7 @@ then the rest from the top.
 | In Notion | Here | |
 |---|---|---|
 | Share with people: full, edit, comment, view | missing |  |
-| Share with a space | missing |  |
+| Share with a space | differs | a page made in the space is its people's; one's own page cannot be moved there yet |
 | Passed on to the pages inside, or cut off | missing |  |
 | Change and take away access | missing |  |
 | Ask for access | missing |  |

@@ -34,6 +34,7 @@ crate::pages: #[derive(Default, Clone, Debug, PartialEq)] pub struct Prefs :: pu
 crate::pages: impl Pages
 crate::pages: impl Pages :: pub fn edited_elsewhere(&mut self, page: &str, device: DeviceKey, edits: &Value) -> Result<(), String>
 crate::pages: impl Pages :: pub fn handle(&mut self, action: &Value) -> Result<Value, String>
+crate::pages: impl Pages :: pub fn holds(&self, page: &str) -> bool
 crate::pages: impl Pages :: pub fn new(device: DeviceKey) -> Pages
 crate::pages: impl Pages :: pub fn set_spaces(&mut self, spaces: Vec<(String, String)>)
 crate::pages: pub const DEEPEST: u64
@@ -102,9 +103,11 @@ crate::pages::sync_: impl Pages :: pub fn restore(&mut self, o: &dyn Objects) ->
 crate::pages::sync_: impl Pages :: pub fn restore_from(&mut self, state: Option<Vec<u8>>, journal: Option<Vec<u8>>) -> Result<bool, String>
 crate::pages::sync_: impl Pages :: pub fn save(&mut self, o: &mut dyn Objects, full: bool) -> Result<(), String>
 crate::pages::sync_: impl Pages :: pub fn unread(&self, o: &dyn Objects) -> Vec<String>
+crate::pages::sync_: impl Pages :: pub fn unsent(&self) -> bool
 crate::pages::sync_: impl Pages :: pub fn why_behind(&self) -> String
 crate::pages::sync_: impl Record for Chain
 crate::pages::sync_: pub const ROOT: &str
+crate::pages::sync_: pub fn parse_object(path: &str) -> Option<DeviceKey>
 crate::pages::sync_: pub trait Objects
 crate::pages::sync_: pub trait Objects :: fn age_secs(&self, _path: &str) -> Option<u64>
 crate::pages::sync_: pub trait Objects :: fn chain(&self) -> Chain
@@ -124,6 +127,7 @@ crate::pages_boxes: impl Objects for Disk<'_>
 crate::pages_boxes: impl Objects for Fetched<'_>
 crate::pages_boxes: pub fn keep_file(dir: &Path, seal: &Key, name: &str, bytes: &[u8], faults: Option<&Faults>) -> Result<(), String>
 crate::pages_boxes: pub fn restored(b: &Boxes) -> Result<Pages, String>
+crate::pages_boxes: pub fn restored_in(dir: &Path, device: [u8; 32], unseal: &dyn Fn(&[u8]) -> Result<Vec<u8>, String>) -> Result<Pages, String>
 crate::pages_boxes: pub struct Boxes<'a>
 crate::pages_boxes: pub struct Boxes<'a> :: pub client: &'a mut Client
 crate::pages_boxes: pub struct Boxes<'a> :: pub dir: &'a Path
@@ -174,3 +178,7 @@ crate::preview: #[derive(Debug, PartialEq)] pub struct Preview :: pub title: Str
 crate::preview: pub const WAIT: Duration
 crate::preview: pub fn at(url: &str) -> Option<String>
 crate::preview: pub fn read(f: &dyn Fetch, url: &str) -> Result<Preview, String>
+crate::shared: impl Drop for Place
+crate::shared: impl Objects for Space<'_>
+crate::shared: impl OfSitting for Places
+crate::shared: impl Places

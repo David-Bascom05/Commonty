@@ -999,11 +999,11 @@ function childrenOf(parent, section) {
 
 // a section's pages, each with those inside it
 function sideTree(section, title, page) {
-  const entry = (n) => ({ name: n.title || "Untitled", path: n.id, mark: markOf(n), icon: n.kind === "database" ? "all" : "file", fixed: n.section === "shared", kids: childrenOf(n.id, n.section).map(entry) });
+  const entry = (n) => ({ name: n.title || "Untitled", path: n.id, mark: markOf(n), icon: n.kind === "database" ? "all" : "file", fixed: n.section === "shared" || Boolean(n.reads), kids: childrenOf(n.id, n.section).map(entry) });
   return el("c-tree", { label: title, items: childrenOf(null, section).map(entry), open, current: page, drag: ".pghead",
     pick: (e) => go("pages", { page: e.path }),
     acts: (e) => [el("button", { type: "button", className: "ptadd ptmore", ariaLabel: `Menu of ${e.name}`, ariaHasPopup: "menu", onclick: () => moving.menuFor(e.path) }, icon("more", 14)),
-      el("button", { type: "button", className: "ptadd", ariaLabel: `Add a page inside ${e.name}`, onclick: () => newPage(e.path, section) }, icon("plus", 14))],
+      tree.find((n) => n.id === e.path)?.reads ? null : el("button", { type: "button", className: "ptadd", ariaLabel: `Add a page inside ${e.name}`, onclick: () => newPage(e.path, section) }, icon("plus", 14))].filter(Boolean),
     move: (id, into, head) => {
       if (into) movePage(id, into, page);
       else if (head.dataset.section === section) movePage(id, null, page);
@@ -1087,10 +1087,10 @@ function sidebar(page, spaces) {
         if (key === "shared" && !top.length) continue;
         parts.push(el("div", { className: "pgroup" },
           el("div", { className: "pghead", dataset: { section } }, el("span", { text: title }),
-            key === "shared" || inSpace ? null : el("span", { className: "pgacts" },
+            key === "shared" || top.some((n) => n.reads) ? null : el("span", { className: "pgacts" },
               el("button", { type: "button", className: "ptadd", ariaLabel: `New page in ${title}`, title: "New page",
                 onclick: () => newPage(null, section) }, icon("plus", 14)))),
-          top.length ? sideTree(section, title, page) : el("span", { className: "none", text: inSpace ? "Pages in a shared space are not available yet" : held ? "Not read yet" : "No pages yet" }),
+          top.length ? sideTree(section, title, page) : el("span", { className: "none", text: held && section === PRIVATE_SECTION ? "Not read yet" : "No pages yet" }),
           deleted[section] ? el("button", { type: "button", className: "plain-btn", onclick: (e) => deletedPages(section, e.currentTarget) }, icon("trash", 14), "Deleted") : null));
       }
     }
@@ -1159,7 +1159,7 @@ async function historyBar(page) {
 const pastShown = () => Boolean(past?.panel.isConnected && past.past());
 // The page with the lines of another time, drawn as the page is: only read, and
 // copied from. `lines`: [{ b, how }]
-async function pastEl(page, lines) {
+async function pastEl(page, lines, now = false) {
   const tables = await Promise.all(lines.map(({ b }) => ((b.inline || b.type === "shown") && tree.some((n) => n.id === b.page && n.kind === "database") ? pastTable(b).catch(() => null) : null))); // its line stands there
   const of = (gone) => ({ id: page, v: view, blocks: lines.filter((x) => (x.how === "gone") === gone).map((x) => (x.b.inline ? { ...x.b, inline: false } : x.b.type === "shown" ? { ...x.b, type: "text" } : x.b)) });
   const kept = of(false), gone = of(true), at = { true: 0, false: 0 };
@@ -1171,7 +1171,7 @@ async function pastEl(page, lines) {
   const deep = depths(lines.map((x) => x.b));
   rows.forEach((r, i) => { if (deep[i]) r.classList.add(`in${deep[i]}`); });
   const n = tree.find((x) => x.id === page);
-  const body = el("div", { className: "blocks", ariaLabel: "The page then" }, ...view.ed.aside(lines.map((x) => x.b), rows));
+  const body = el("div", { className: "blocks", ariaLabel: now ? "The page" : "The page then" }, ...view.ed.aside(lines.map((x) => x.b), rows));
   for (const x of [body, ...body.querySelectorAll("*")]) {
     delete x.dataset.id;
     if (x.isContentEditable || x.contentEditable === "plaintext-only") { x.contentEditable = "false"; x.role = null; x.dataset.placeholder = ""; }
@@ -1179,13 +1179,23 @@ async function pastEl(page, lines) {
   }
   // nothing in it is pressed; words can be chosen, films and sounds played
   for (const type of ["click", "pointerdown", "mousedown", "keydown", "input", "beforeinput", "change", "paste", "drop"]) {
-    body.addEventListener(type, (e) => { if (!e.target.closest("video, audio")) { e.stopPropagation(); if (type === "click") e.preventDefault(); } }, true);
+    body.addEventListener(type, (e) => { if (!e.target.closest(now ? "video, audio, a.plink" : "video, audio")) { e.stopPropagation(); if (type === "click") e.preventDefault(); } }, true);
   }
   // (in its own size, so that the title stays where it is)
   const head = iconButton({ current: n?.icon ?? "", sign: n?.own ? signOf.image(n) : null, used: () => [], choose: () => null });
   head.inert = true;
   if (!n?.icon && !n?.own) head.classList.add("pthenbare");
   return el("article", { className: "pbody pthen" }, head, el("h1", { className: "ptitle", text: n?.title || "Untitled" }), body);
+}
+
+// a page the person may read and not change
+async function readEl(page, data) {
+  if (tree.find((n) => n.id === page)?.kind === "database") {
+    const b = await pastTable({ page });
+    b.querySelector(".pititle").remove();
+    return el("article", { className: "pbody pthen pwide" }, el("h1", { className: "ptitle", text: tree.find((n) => n.id === page)?.title || "Untitled" }), b);
+  }
+  return pastEl(page, data.blocks.map((b) => ({ b, how: "" })), true);
 }
 
 // a table that stands in such a page, with the rows it has today: they are what
@@ -1221,6 +1231,10 @@ function menuOf(page, spaces, aside = false) {
   const space = spaces.find((s) => s.id === node?.section)?.title;
   const words = node?.kind !== "database";
   const at = () => sheets().find((v) => v.mirror.id === page);
+  if (node?.reads) return pageMenu([
+    { note: `Shared with ${space ?? "you"}, only to read`, icon: "team" }, "-",
+    { label: "Copy link", icon: "clip", run: () => copyAddress(page) },
+    words && { label: "Export", icon: "file", run: () => exportPopup(page) }]);
   return pageMenu([
     !aside && { note: space ? `Shared with ${space}` : node?.section === "shared" ? "Shared with you" : "Private", icon: space || node?.section === "shared" ? "team" : "lock" }, !aside && "-",
     words && { label: "Undo", icon: "undo", run: () => turnBack("undo", at()) },
@@ -1913,7 +1927,9 @@ function hear(o) {
   drawHeld();
   shortcuts = o.prefs?.shortcuts !== false;
   recent = o.prefs?.icons ?? [];
-  return o.spaces ?? [];
+  // a family's or organisation's pages are among its files: every space the person has those in
+  const named = spaceList().filter((s) => s.id && s.sections.includes("files")).map((s) => ({ id: s.id, title: s.title }));
+  return [...named, ...(o.spaces ?? []).filter((s) => !named.some((x) => x.id === s.id))];
 }
 
 // whether these parameters are of a page, or of a search: not the list alone
@@ -1995,7 +2011,8 @@ export const pages = {
       if (!page) {
         wrap.classList.add("none");
         main.replaceChildren(inSpace
-          ? el("div", { className: "none-yet" }, icon("file", 40), el("b", { text: `No pages in ${currentSpace().title} yet` }), el("span", { text: "Pages in a shared space are not available yet." }))
+          ? el("div", { className: "none-yet" }, icon("file", 40), el("b", { text: `No pages in ${currentSpace().title} yet` }),
+            el("c-button", { label: "New page", onclick: () => newPage(null, currentSpace().id) }))
           : held ? el("div", { className: "none-yet" }, icon("file", 40), el("b", { text: "Your pages are still to be read from your boxes" }))
           : el("div", { className: "none-yet" }, icon("file", 40), el("b", { text: "No pages yet" }),
             el("c-button", { label: "New page", onclick: () => newPage(null, "private") }),
@@ -2004,6 +2021,11 @@ export const pages = {
       }
       shown = page;
       seen.add(page);
+      const only = tree.find((n) => n.id === page)?.reads;
+      if (only && tree.find((n) => n.id === page).kind === "database") {
+        main.replaceChildren(...[menuOf(page, spaces), pathOf(page), await readEl(page)].filter(Boolean));
+        return;
+      }
       if (tree.find((n) => n.id === page)?.kind === "database") {
         main.replaceChildren(...[menuOf(page, spaces), pathOf(page), await databaseView(page, wrap)].filter(Boolean));
         const from = el("div", { className: "pfrom" });
@@ -2016,7 +2038,9 @@ export const pages = {
         const got = await readWhole(page, () => wrap.isConnected);
         if (!got) return;
         const { data, copy } = got;
-        main.replaceChildren(...[menuOf(page, spaces), pathOf(page), pageView(page, data)].filter(Boolean));
+        const whole = pageView(page, data);
+        main.replaceChildren(...[menuOf(page, spaces), pathOf(page), only ? await readEl(page, data) : whole].filter(Boolean));
+        if (only) return;
         if (data.more) takeLater();
         // the window's own copy, as its edits wait: read once they are taken
         if (copy) takeLater();

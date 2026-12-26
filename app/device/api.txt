@@ -277,6 +277,7 @@ crate::device: impl Device :: pub fn set_up(&self) -> bool
 crate::device: impl Device :: pub fn settings(&self) -> Settings
 crate::device: impl Device :: pub fn signin_dir(&self) -> PathBuf
 crate::device: impl Device :: pub fn sitting(&self) -> Option<u64>
+crate::device: impl Device :: pub fn space_things(&self, record: &str) -> Result<Vec<Thing>, String>
 crate::device: impl Device :: pub fn status(&self) -> Status
 crate::device: impl Device :: pub fn storage_dir(&self) -> PathBuf
 crate::device: impl Device :: pub fn sync_behind(&self)

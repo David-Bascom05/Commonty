@@ -2267,9 +2267,14 @@ impl Device {
 
     pub fn things(&self) -> Result<Vec<Thing>, String> {
         if let Some(record) = self.settings().space {
-            return self.shared_things(&record);
+            return self.space_things(&record);
         }
         self.personal_things()
+    }
+
+    /// A space's files, without what Pages keeps among them
+    pub fn space_things(&self, record: &str) -> Result<Vec<Thing>, String> {
+        Ok(self.shared_things(record)?.into_iter().filter(|t| !t.name.starts_with(".commonty/pages/")).collect())
     }
 
     pub fn personal_things(&self) -> Result<Vec<Thing>, String> {

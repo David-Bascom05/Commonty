@@ -11,6 +11,7 @@ use std::sync::Mutex;
 
 static LOST: AtomicBool = AtomicBool::new(false);
 static PROBLEMS: AtomicBool = AtomicBool::new(false);
+static READS: AtomicBool = AtomicBool::new(false);
 static WORLD: Mutex<Option<Pages>> = Mutex::new(None);
 // what the window sent to edit: (page, how many edits, their kinds), in order
 static SENT: Mutex<Vec<Value>> = Mutex::new(Vec::new());
@@ -21,12 +22,14 @@ static OPENED: Mutex<Value> = Mutex::new(Value::Null);
 static PLACES: Mutex<Option<Export>> = Mutex::new(None);
 fn places<R>(f: impl FnOnce(&mut Export) -> R) -> R { f(PLACES.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_default()) }
 
-/// The walk-world setting Pages reads: `pagesProblems` (Pages is on Home
+/// The walk-world settings Pages reads: `pagesReads` (the space's pages may only be read) and
+/// `pagesProblems` (Pages is on Home
 /// as every app is: `pages` in the world is no switch)
 pub fn set(world: &Value) {
     if let Some(on) = world["pagesProblems"].as_bool() {
         PROBLEMS.store(on, Ordering::SeqCst);
     }
+    if let Some(on) = world["pagesReads"].as_bool() { READS.store(on, Ordering::SeqCst); }
 }
 
 fn id(v: &Value) -> String {
@@ -206,6 +209,9 @@ pub fn pages(action: &Value, spaces: impl FnOnce() -> Value) -> Result<Value, St
     }
     let mut out = p.handle(action)?;
     if action["edits"][0]["do"] == "put_back_row" && LOST.swap(false, Ordering::SeqCst) { out["lost"] = json!([action["edits"][0]["row"]]); }
+    if action["do"] == "open" && READS.load(Ordering::SeqCst) {
+        for n in out["tree"].as_array_mut().into_iter().flatten().filter(|n| n["section"] != "private") { n["reads"] = json!(true); }
+    }
     if action["do"] == "open" && PROBLEMS.load(Ordering::SeqCst) {
         out["problems"] = json!(["…/0000000000000099 (an update) not a Pages object (its header is missing or wrong)"]);
     }
