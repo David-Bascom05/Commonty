@@ -860,18 +860,18 @@ impl Api {
                     None => (crate::sends::open(&req, &o.keys.user_key, None)?, false),
                 };
                 if keep {
-                    return Err("Enter the Send's password again to change what it holds".into());
+                    return Err("Enter the shared link's password again to change what it holds".into());
                 }
                 r["hasPassword"] = false.into();
                 let password = action["password"].as_str().filter(|p| !p.is_empty());
                 match self.send_publish(o, links.as_ref(), r, None, password, None) {
                     Ok(v) => v,
-                    Err(_) => return Err("the link page did not take the Send".into()),
+                    Err(_) => return Err("the link page did not take it".into()),
                 }
             }
             Some("sendDelete") => {
                 let id = id()?;
-                let r = o.vault.sends.get(&id).cloned().ok_or("no such Send")?;
+                let r = o.vault.sends.get(&id).cloned().ok_or("no such shared link")?;
                 if let Some(links) = self.host.links() {
                     links.withdraw(r["accessId"].as_str().unwrap_or_default())?;
                 }
