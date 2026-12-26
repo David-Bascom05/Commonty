@@ -77,6 +77,8 @@ pub enum Shape {
     Note([f64; 2]),
     /// lines drawn by hand, each through its points, and how wide
     Draw { lines: Vec<Vec<[f64; 2]>>, width: f64 },
+    /// a line, or a figure between two corners, and how wide its line is
+    Figure { figure: Figure, from: [f64; 2], to: [f64; 2], width: f64 },
     /// the mark's words on the page itself: the left and top of their box, how
     /// large the letters are, and how wide the box is
     Text { at: [f64; 2], size: f64, wide: f64 },
@@ -84,6 +86,23 @@ pub enum Shape {
     Stamp { at: [f64; 2], size: f64 },
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Figure {
+    Line,
+    /// its head is at the second place
+    Arrow,
+    Rect,
+    Ellipse,
+}
+
+/// How long each side of an arrow's head is, for a line this wide, and how far it leans from the line, as (along, aside)
+pub fn head(width: f64) -> f64 {
+    3.0 * width + 4.0
+}
+const LEAN: (f64, f64) = (0.88, 0.475);
+
+// how wide a figure's line may be
+const WIDTHS: std::ops::RangeInclusive<f64> = 0.1..=100.0;
 // the name our stamps go by, among those of other programs, which are left to the page's picture
 const STAMP: &str = "CommontyWords";
 const STAMP_LINES: usize = 3;
@@ -326,6 +345,10 @@ fn read(doc: &Document, page: &Page, d: &Dict) -> Option<Mark> {
         let width = style.or(numbers(doc, d, "Border").get(2).copied()).filter(|w| w.is_finite()).unwrap_or(1.0).clamp(0.0, 100.0);
         return if lines.is_empty() { None } else { made(Shape::Draw { lines, width }) };
     }
+    if ["Line", "Square", "Circle"].iter().any(|k| kind.as_name().is_some_and(|n| n == *k)) {
+        let (figure, from, to, width) = figured(doc, d, page, kind.as_name()?.as_str()?)?;
+        return made(Shape::Figure { figure, from, to, width });
+    }
     let line = match kind.as_name()?.as_str()? {
         "Underline" => Some(false),
         "StrikeOut" => Some(true),
@@ -356,6 +379,46 @@ fn read(doc: &Document, page: &Page, d: &Dict) -> Option<Mark> {
         Some(through) => Shape::Line { boxes, through },
         None => Shape::Highlight(boxes),
     })
+}
+
+// a line, a rectangle or an ellipse (12.5.6.7, 12.5.6.8), where it is no more
+// than that: one filled, dashed, clouded or measured is left to the page's picture
+fn figured(doc: &Document, d: &Dict, page: &Page, kind: &str) -> Option<(Figure, [f64; 2], [f64; 2], f64)> {
+    let has = |k: &str| doc.dict_get(d, k).is_some_and(|o| !matches!(&*o, Object::Null) && o.as_array().is_none_or(|a| !a.is_empty()));
+    let intent = doc.dict_get(d, "IT").is_none_or(|i| i.as_name().is_some_and(|i| i == "LineArrow"));
+    let measured = doc.dict_get(d, "LL").and_then(|l| l.as_f64()).is_some_and(|l| l != 0.0) || matches!(doc.dict_get(d, "Cap").as_deref(), Some(Object::Bool(true)));
+    if !has("C") || ["IC", "BE", "RD"].iter().any(|k| has(k)) || !intent || measured {
+        return None;
+    }
+    let style = doc.dict_get(d, "BS").and_then(|s| s.as_dict().cloned());
+    if style.as_ref().and_then(|s| doc.dict_get(s, "S")).is_some_and(|s| s.as_name().is_none_or(|s| s != "S")) || doc.dict_get(d, "Border").is_some_and(|b| b.as_array().is_some_and(|b| b.len() > 3)) {
+        return None;
+    }
+    let width = style.and_then(|s| doc.dict_get(&s, "W")?.as_f64()).or(numbers(doc, d, "Border").get(2).copied()).unwrap_or(1.0);
+    if !WIDTHS.contains(&width) {
+        return None;
+    }
+    // as finely as it is written
+    let seen = |x: f64, y: f64| { let (x, y) = page.to_view(x, y); [x, y].map(|v| (v * 100.0).round() / 100.0) };
+    if kind == "Line" {
+        let [a, b, c, e] = numbers(doc, d, "L")[..] else { return None };
+        let ends = doc.dict_get(d, "LE");
+        let ends: Vec<Name> = ends.as_deref().and_then(Object::as_array).unwrap_or_default().iter().filter_map(|n| doc.resolve(n).as_name().cloned()).collect();
+        let (from, to) = (seen(a, b), seen(c, e));
+        return match ends.iter().map(|n| n.as_str().unwrap_or_default()).collect::<Vec<_>>()[..] {
+            [] | ["None", "None"] => Some((Figure::Line, from, to, width)),
+            ["None", "OpenArrow"] => Some((Figure::Arrow, from, to, width)),
+            ["OpenArrow", "None"] => Some((Figure::Arrow, to, from, width)),
+            _ => None,
+        };
+    }
+    let [a, b, c, e] = numbers(doc, d, "Rect")[..] else { return None };
+    let ([l, b, r, t], half) = (bounds((a, b), (c, e)), width / 2.0);
+    if r - l < width - 0.01 || t - b < width - 0.01 {
+        return None;
+    }
+    let [l, t, r, b] = to_view(page, [l + half, b + half, r - half, t - half]).map(|v| (v * 100.0).round() / 100.0);
+    Some((if kind == "Square" { Figure::Rect } else { Figure::Ellipse }, [l, t], [r, b], width))
 }
 
 // a mark's colour on white paper: grey, RGB or CMYK, made lighter by its opacity
@@ -574,6 +637,7 @@ fn written(m: &Mark, page: &Page) -> Result<(Dict, Stream), Refused> {
         Shape::Line { boxes, through } => lined(m.color, boxes, *through, page),
         Shape::Note(at) => note(m.color, *at, page),
         Shape::Draw { lines, width } => drawing(m.color, lines, *width, page),
+        Shape::Figure { figure, from, to, width } => figure_on(m.color, *figure, *from, *to, *width, page),
         Shape::Text { at, size, wide } => text_box(m, *at, *size, *wide, page),
         Shape::Stamp { at, size } => stamp(m, *at, *size, page),
     }
@@ -735,6 +799,59 @@ fn drawing(color: [u8; 3], lines: &[Vec<[f64; 2]>], width: f64, page: &Page) -> 
     let mut d = annotation("Ink", &rect, rgb, page);
     d.insert(key("InkList"), Object::Array(lines.iter().map(|l| reals(&l.iter().flat_map(|(x, y)| [*x, *y]).collect::<Vec<_>>())).collect()));
     d.insert(key("BS"), Object::Dict(Dict::from([(key("W"), Object::Real(width))])));
+    Ok((d, form(look, &rect, Dict::new())))
+}
+
+fn figure_on(color: [u8; 3], figure: Figure, from: [f64; 2], to: [f64; 2], width: f64, page: &Page) -> Result<(Dict, Stream), Refused> {
+    let (w, h) = page.size();
+    if !WIDTHS.contains(&width) || from.iter().chain(&to).any(|x| !x.is_finite()) {
+        return Err(Refused::TooMuch);
+    }
+    // an end off the page is on its edge
+    let on = |[x, y]: [f64; 2]| from_view(page, x.clamp(0.0, w), y.clamp(0.0, h));
+    let (a, b) = (on(from), on(to));
+    let long = (b.0 - a.0).hypot(b.1 - a.1);
+    if long < 0.1 {
+        return Err(Refused::OffPage);
+    }
+    let rgb = rgb(color);
+    let mut look = format!("{:.3} {:.3} {:.3} RG {width:.2} w 1 J 1 j\n", rgb[0], rgb[1], rgb[2]);
+    let (mut most, kind) = (bounds(a, b), match figure { Figure::Line | Figure::Arrow => "Line", Figure::Rect => "Square", Figure::Ellipse => "Circle" });
+    let [l, low, r, t] = most;
+    match figure {
+        Figure::Line | Figure::Arrow => {
+            look += &format!("{:.2} {:.2} m {:.2} {:.2} l S\n", a.0, a.1, b.0, b.1);
+            if figure == Figure::Arrow {
+                let by = head(width).min(long) / long;
+                let back = ((a.0 - b.0) * by, (a.1 - b.1) * by);
+                let [p, q] = [1.0, -1.0].map(|s| (b.0 + back.0 * LEAN.0 - s * back.1 * LEAN.1, b.1 + back.1 * LEAN.0 + s * back.0 * LEAN.1));
+                look += &format!("{:.2} {:.2} m {:.2} {:.2} l {:.2} {:.2} l S\n", p.0, p.1, b.0, b.1, q.0, q.1);
+                for (x, y) in [p, q] {
+                    most = [most[0].min(x), most[1].min(y), most[2].max(x), most[3].max(y)];
+                }
+            }
+        }
+        // its corners are sharp
+        Figure::Rect => look += &format!("0 j {l:.2} {low:.2} {:.2} {:.2} re S\n", r - l, t - low),
+        Figure::Ellipse => {
+            let (x, y, rx, ry) = ((l + r) / 2.0, (low + t) / 2.0, (r - l) / 2.0, (t - low) / 2.0);
+            // a quarter of a circle as one curve
+            const K: f64 = 0.552_284_75;
+            look += &format!("{r:.2} {y:.2} m\n");
+            for [(ax, ay), (bx, by), (cx, cy)] in [[(1.0, K), (K, 1.0), (0.0, 1.0)], [(-K, 1.0), (-1.0, K), (-1.0, 0.0)], [(-1.0, -K), (-K, -1.0), (0.0, -1.0)], [(K, -1.0), (1.0, -K), (1.0, 0.0)]] {
+                look += &format!("{:.2} {:.2} {:.2} {:.2} {:.2} {:.2} c\n", x + ax * rx, y + ay * ry, x + bx * rx, y + by * ry, x + cx * rx, y + cy * ry);
+            }
+            look += "s\n";
+        }
+    }
+    let half = width / 2.0;
+    let rect = [most[0] - half, most[1] - half, most[2] + half, most[3] + half];
+    let mut d = annotation(kind, &rect, rgb, page);
+    d.insert(key("BS"), Object::Dict(Dict::from([(key("W"), Object::Real(width))])));
+    if kind == "Line" {
+        d.insert(key("L"), reals(&[a.0, a.1, b.0, b.1]));
+        d.insert(key("LE"), Object::Array(vec![name("None"), name(if figure == Figure::Arrow { "OpenArrow" } else { "None" })]));
+    }
     Ok((d, form(look, &rect, Dict::new())))
 }
 

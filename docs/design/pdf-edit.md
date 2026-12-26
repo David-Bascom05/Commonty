@@ -79,9 +79,13 @@ with who made it, its comment and the answers to it.
   is not written into the file either.
 - Comments in the viewer's bar lists the marks that hold words, or answers, page after page (`comments`, in portions as
   the search is). One leads to its place. A mark that says nothing is not in it.
-- A drawing is the PDF's own `Ink` annotation, one for each line, so Undo and Delete take one line. 2 points
+- A drawing is the PDF's own `Ink` annotation, one for each line, so Undo and Delete take one line. 1, 2 or 4 points
   wide, round ends; a click is a dot. One finger draws and two scroll. There is no drawing from the keyboard;
   a line drawn can be picked, coloured and deleted from it. At most 50,000 points a drawing.
+- A shape is the PDF's own `Line`, with `/LE` for an arrow's head, `Square` or `Circle`: a line 1, 2 or 4 points
+  wide, and nothing in it. A picked one is held by its ends or corners. Enter puts one in the middle of what is seen,
+  and the arrow keys move it, with Shift its end. Another program's that is filled, dashed, clouded, measured or has
+  another head stays in the picture as it looks, and cannot be changed yet.
 - Text on the page is the PDF's own `FreeText` annotation, in Helvetica, which every program has: no font goes
   into the file. It has the letters of Western Europe only, and another letter is refused with which one, before
   it is on the page. `lines.rs` breaks lines, for the window too (`lay`), and is where another font would go.

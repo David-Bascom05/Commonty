@@ -1,7 +1,7 @@
 //! Marks put on a page and taken off, as other programs read them too
 mod support;
 use commonty_pdf::{Cancel, Document, Limits, Name};
-use commonty_pdf_edit::{laid, mark, marks, save, stamped, words, Answer, Arrangement, Bounds, Change, Mark, Refused, Shape};
+use commonty_pdf_edit::{laid, mark, marks, save, stamped, words, Answer, Arrangement, Bounds, Change, Figure, Mark, Refused, Shape};
 use support::{objects, open, shown, stream, swap, table};
 
 const YELLOW: [u8; 3] = [255, 230, 109];
@@ -373,6 +373,61 @@ fn a_drawing_is_where_it_was_drawn_however_the_page_is_turned() {
     assert_eq!(on(&d, 0), [(0, Mark { color: [0, 0, 255], ..blue(vec![vec![[1.0, 10.0], [2.0, 9.0]]], 3.0) })]);
 }
 
+const FIGURES: [Figure; 4] = [Figure::Line, Figure::Arrow, Figure::Rect, Figure::Ellipse];
+
+fn figure(figure: Figure, from: [f64; 2], to: [f64; 2], width: f64) -> Mark {
+    Mark { color: [200, 30, 30], shape: Shape::Figure { figure, from, to, width }, text: String::new() }
+}
+
+#[test]
+fn a_figure_is_where_it_was_drawn_however_the_page_is_turned() {
+    for turn in 0..4 {
+        let mut a = Arrangement::of(2);
+        a.rotate(0, turn);
+        let d = open(table(&objects(2)));
+        let d = if turn > 0 { save(&d, &a, &Cancel::new()).unwrap() } else { d };
+        for f in FIGURES {
+            let one = Mark { text: "Too high".into(), ..figure(f, [10.25, 20.0], [130.1, 60.7], 1.5) };
+            let new = put(&d, &[], &[(0, one.clone())]).unwrap();
+            assert_eq!(on(&new, 0), [(0, one.clone())], "turn {turn}");
+            // made larger, and its words kept
+            let other = Mark { shape: figure(f, [10.0, 20.0], [90.0, 90.0], 4.0).shape, ..one };
+            let new = change(&new, &[(0, Change::To(0, other.clone()))]).unwrap();
+            assert_eq!(on(&new, 0), [(0, other)], "turn {turn}");
+            assert!(mark(&new, &[(0, Change::Off(0))], &Cancel::new()).is_ok_and(|n| on(&n, 0).is_empty()));
+        }
+    }
+    let d = open(table(&objects(1)));
+    // drawn to the left and up: a line keeps its direction, a figure its corners
+    let back = put(&d, &[], &[(0, figure(Figure::Arrow, [90.0, 80.0], [10.0, 20.0], 2.0)), (0, figure(Figure::Rect, [90.0, 80.0], [10.0, 20.0], 2.0))]).unwrap();
+    assert_eq!(on(&back, 0).into_iter().map(|m| m.1).collect::<Vec<_>>(), [figure(Figure::Arrow, [90.0, 80.0], [10.0, 20.0], 2.0), figure(Figure::Rect, [10.0, 20.0], [90.0, 80.0], 2.0)]);
+    for (from, to, width, why) in [
+        ([10.0, 10.0], [10.0, 10.0], 2.0, Refused::OffPage),
+        ([-9.0, 10.0], [-5.0, 10.0], 2.0, Refused::OffPage),
+        ([f64::NAN, 0.0], [9.0, 9.0], 2.0, Refused::TooMuch),
+        ([0.0, 0.0], [9.0, 9.0], 0.0, Refused::TooMuch),
+        ([0.0, 0.0], [9.0, 9.0], f64::INFINITY, Refused::TooMuch),
+    ] {
+        for f in FIGURES {
+            assert_eq!(put(&d, &[], &[(0, figure(f, from, to, width))]).err(), Some(why.clone()));
+        }
+    }
+}
+
+#[test]
+fn another_programs_figure_is_taken_only_where_it_is_no_more_than_one() {
+    let red = |f, from, to, width| Mark { color: [255, 0, 0], ..figure(f, from, to, width) };
+    let d = with("[<< /Subtype /Line /Rect [0 0 99 99] /C [1 0 0] /L [10 390 50 350] /LE [/OpenArrow /None] /IT /LineArrow >> << /Subtype /Circle /Rect [10 300 60 340] /C [1 0 0] /BS << /W 4 /S /S >> >>]", &[]);
+    assert_eq!(on(&d, 0), [(0, red(Figure::Arrow, [50.0, 50.0], [10.0, 10.0], 1.0)), (1, red(Figure::Ellipse, [12.0, 62.0], [58.0, 98.0], 4.0))]);
+    for more in ["/IC [1 1 0]", "/BE << /S /C /I 1 >>", "/RD [3 3 3 3]", "/BS << /W 2 /S /D /D [3] >>", "/Border [0 0 1 [3]]", "/BS << /W 0 >>", "/BS << /W 60 >>", "/F 2"] {
+        assert!(on(&with(&format!("[<< /Subtype /Square /Rect [10 10 50 50] /C [1 0 0] {more} >>]"), &[]), 0).is_empty(), "{more}");
+    }
+    for more in ["/LE [/ClosedArrow /None]", "/LE [/OpenArrow /OpenArrow]", "/LL 12", "/Cap true", "/IT /LineDimension", "/L [1 2 3]"] {
+        assert!(on(&with(&format!("[<< /Subtype /Line /Rect [10 10 50 50] /C [1 0 0] {} {more} >>]", if more.starts_with("/L ") { "" } else { "/L [10 10 50 50]" }), &[]), 0).is_empty(), "{more}");
+    }
+    assert!(on(&with("[<< /Subtype /Square /Rect [10 10 50 50] >> << /Subtype /Square /Rect [10 10 50 50] /C [] >>]", &[]), 0).is_empty());
+}
+
 #[test]
 fn text_on_a_page_is_where_and_what_was_typed() {
     let said = "Zoë paid 850 €\n(half) \\ in “March”";
@@ -493,37 +548,59 @@ fn a_text_on_a_page_turned_after_is_left_as_it_lies() {
     assert!(on(&save(&one, &a, &Cancel::new()).unwrap(), 0).is_empty());
 }
 
+// where poppler draws red on the first page, in points from its top left: [left, top, right, bottom], and how much of it. None: it is not here
+fn red_in_poppler(d: &Document, name: &str) -> Option<(Bounds, usize)> {
+    if std::process::Command::new("pdftoppm").arg("-v").output().is_err() {
+        assert!(std::env::var_os("COMMONTY_PDF_TOOLS").is_none(), "pdftoppm is not installed");
+        return None;
+    }
+    let dir = std::env::temp_dir().join(format!("{name}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (pdf, ppm) = (dir.join("a.pdf"), dir.join("a"));
+    std::fs::write(&pdf, d.data()).unwrap();
+    assert!(std::process::Command::new("pdftoppm").args(["-r", "144", "-f", "1", "-l", "1", "-singlefile"]).arg(&pdf).arg(&ppm).status().unwrap().success());
+    let raw = std::fs::read(dir.join("a.ppm")).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    let page = &d.pages(&Cancel::new()).unwrap()[0];
+    let wide = (page.size().0 * 2.0).ceil() as usize;
+    let high = (page.size().1 * 2.0).ceil() as usize;
+    let data = &raw[raw.len() - wide * high * 3..];
+    let red: Vec<(f64, f64)> = data.chunks(3).enumerate().filter(|(_, p)| p[0] > 150 && p[1] < 80).map(|(i, _)| ((i % wide) as f64 / 2.0, (i / wide) as f64 / 2.0)).collect();
+    Some((red.iter().fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |b, (x, y)| [b[0].min(*x), b[1].min(*y), b[2].max(*x), b[3].max(*y)]), red.len()))
+}
+
+fn turned(turn: i32) -> Document {
+    let mut a = Arrangement::of(2);
+    a.rotate(0, turn);
+    let d = open(stream(&objects(2)));
+    if turn > 0 { save(&d, &a, &Cancel::new()).unwrap() } else { d }
+}
+
+fn about(is: Bounds, want: Bounds, what: &str) {
+    assert!(is.iter().zip(&want).all(|(a, b)| (a - b).abs() < 1.5), "{what}: {is:?} for {want:?}");
+}
+
 // upright and in its place there too, however the page is turned
 #[test]
 fn a_stamp_is_drawn_alike_by_poppler() {
-    if std::process::Command::new("pdftoppm").arg("-v").output().is_err() {
-        assert!(std::env::var_os("COMMONTY_PDF_TOOLS").is_none(), "pdftoppm is not installed");
-        return;
-    }
-    let dir = std::env::temp_dir().join(format!("stamp-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
     for turn in 0..4 {
-        let mut a = Arrangement::of(2);
-        a.rotate(0, turn);
-        let d = open(stream(&objects(2)));
-        let d = if turn > 0 { save(&d, &a, &Cancel::new()).unwrap() } else { d };
         let m = Mark { color: [200, 30, 30], shape: Shape::Stamp { at: [60.0, 40.0], size: 24.0 }, text: "PAID\n26 Dec 2026".into() };
-        let one = put(&d, &[], &[(0, m)]).unwrap();
         let laid = stamped("PAID\n26 Dec 2026", 24.0).unwrap();
-        let (pdf, ppm) = (dir.join("a.pdf"), dir.join("a"));
-        std::fs::write(&pdf, one.data()).unwrap();
-        assert!(std::process::Command::new("pdftoppm").args(["-r", "144", "-f", "1", "-l", "1", "-singlefile"]).arg(&pdf).arg(&ppm).status().unwrap().success());
-        let raw = std::fs::read(dir.join("a.ppm")).unwrap();
-        let page = &one.pages(&Cancel::new()).unwrap()[0];
-        let wide = (page.size().0 * 2.0).ceil() as usize;
-        let high = (page.size().1 * 2.0).ceil() as usize;
-        let data = &raw[raw.len() - wide * high * 3..];
-        let red: Vec<(f64, f64)> = data.chunks(3).enumerate().filter(|(_, p)| p[0] > 150 && p[1] < 80).map(|(i, _)| ((i % wide) as f64 / 2.0, (i / wide) as f64 / 2.0)).collect();
-        let ends = |of: fn(&(f64, f64)) -> f64| (red.iter().map(of).fold(f64::MAX, f64::min), red.iter().map(of).fold(f64::MIN, f64::max));
-        let ((x0, x1), (y0, y1)) = (ends(|p| p.0), ends(|p| p.1));
-        for (is, want) in [(x0, 60.0), (x1, 60.0 + laid.wide), (y0, 40.0), (y1, 40.0 + laid.tall)] {
-            assert!((is - want).abs() < 1.5, "turn {turn}: {is} for {want}");
+        let Some((red, _)) = red_in_poppler(&put(&turned(turn), &[], &[(0, m)]).unwrap(), "stamp") else { return };
+        about(red, [60.0, 40.0, 60.0 + laid.wide, 40.0 + laid.tall], &format!("turn {turn}"));
+    }
+}
+
+#[test]
+fn figures_are_drawn_alike_by_poppler() {
+    for turn in 0..4 {
+        let d = turned(turn);
+        for (f, long) in [(Figure::Rect, 2.0 * (100.0 + 60.0)), (Figure::Ellipse, 255.3), (Figure::Line, 116.6), (Figure::Arrow, 116.6 + 20.0)] {
+            let Some((red, dots)) = red_in_poppler(&put(&d, &[], &[(0, figure(f, [40.0, 50.0], [140.0, 110.0], 2.0))]).unwrap(), "figure") else { return };
+            about(red, [39.0, 49.0, 141.0, 111.0], &format!("{f:?}, turn {turn}"));
+            // as much ink as a line this long, 2 points wide, four dots to a point
+            let want = long * 2.0 * 4.0;
+            assert!((dots as f64 - want).abs() < want * 0.15, "{f:?}, turn {turn}: {dots} dots for {want}");
         }
     }
-    std::fs::remove_dir_all(&dir).unwrap();
 }

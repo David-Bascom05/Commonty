@@ -1,6 +1,6 @@
 ---
 title: Mark and change a PDF
-description: Highlight, underline, write notes and text, draw, put PDFs together, split one, and move, turn or delete pages.
+description: Highlight, underline, write notes and text, draw, add arrows and shapes, put PDFs together, split one, and move, turn or delete pages.
 ---
 
 You can mark a PDF in Files and change its pages. What you save is in the PDF itself, so other programs show it too, and anyone you send it to can read it.
@@ -19,13 +19,14 @@ Commonty does not keep the password. It asks again each time you open the PDF. A
    - **Underline** or **Strike out**: drag over the words, or click one.
    - **Note**: click where it goes and write.
    - **Draw**: draw with the mouse, a pen or a finger. Two fingers scroll.
+   - **Shapes**: pick **Arrow**, **Line**, **Rectangle** or **Ellipse** and drag from one end to the other. With Shift a line stays straight, and a shape is as high as it is wide.
    - **Text**: click where it goes and write. Choose its size and colour.
    - **Stamp**: click where it goes. Pick **Approved**, **Paid**, **Draft**, **Confidential** or **Void**, or write your own words. The day can stand under them.
    - **Signature**: click where it goes and draw it.
 3. Choose **Save**. You stay in the marks, and can choose another symbol.
 4. Choose **Done**, or the pressed symbol again, to go back to reading.
 
-To change a mark, click it. A highlight, an underline or a drawn line then has **Comment**, **Delete** and the colours. To move a note, a text or a stamp, choose **Note**, **Text** or **Stamp** and drag it.
+To change a mark, click it. A highlight, an underline, a drawn line or a shape then has **Comment**, **Delete** and the colours. Drag a shape to move it, or one of its round handles to change its size. To move a note, a text or a stamp, choose **Note**, **Text** or **Stamp** and drag it.
 
 **Undo** takes back one step at a time. **Cancel** leaves without saving.
 

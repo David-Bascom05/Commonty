@@ -15,7 +15,7 @@
 
 use commonty_pdf::{Cancel, Document, Error, Goal, Limits, Link, Places};
 use commonty_pdf_edit::lines::{lines, width, PAD};
-use commonty_pdf_edit::{fields, fill, has_form, has_sums, join, laid, mark, marks, tall, may_delete, may_save, redact, retype, save, stamped, typed, unmarked, words, Arrangement, Bounds, Change, Field, Kind, Mark, Placed, Refused, Shape, BOLD, FRAME};
+use commonty_pdf_edit::{fields, fill, has_form, has_sums, join, laid, mark, marks, tall, may_delete, may_save, redact, retype, save, stamped, typed, unmarked, words, Arrangement, Bounds, Change, Field, Figure, Kind, Mark, Placed, Refused, Shape, BOLD, FRAME};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::mpsc::Receiver;
@@ -485,6 +485,10 @@ impl Viewer {
                 Shape::Highlight(boxes) => (out["kind"], out["boxes"]) = (json!("highlight"), json!(boxes)),
                 Shape::Line { boxes, through } => (out["kind"], out["boxes"]) = (json!(if *through { "strike" } else { "underline" }), json!(boxes)),
                 Shape::Note(spot) => (out["kind"], out["spot"]) = (json!("note"), json!(spot)),
+                Shape::Figure { figure, from, to, width } => {
+                    (out["kind"], out["figure"]) = (json!("shape"), json!(FIGURES.iter().find(|(_, f)| f == figure).map(|(n, _)| n)));
+                    (out["from"], out["to"], out["width"]) = (json!(from), json!(to), json!(width));
+                }
                 Shape::Draw { lines, width } => (out["kind"], out["lines"], out["width"]) = (json!("draw"), json!(lines), json!(width)),
             }
             out
@@ -835,9 +839,12 @@ fn rowed(rows: &[String], size: f64) -> Value {
     rows.iter().map(|r| json!([r, width(r, size)])).collect()
 }
 
+// a figure as the window names it
+const FIGURES: [(&str, Figure); 4] = [("line", Figure::Line), ("arrow", Figure::Arrow), ("rect", Figure::Rect), ("ellipse", Figure::Ellipse)];
+
 /// The marks the window asks to save: `{ "gone": [[page, at]], "new": [{ "page", "kind", "color", "text", ... }] }`,
 /// a highlight, an underline and a strike (a line through) with their `boxes`, a note with its `spot`, a
-/// drawing with its `lines` and `width`, a text box with its `spot`, `size` and how `wide` it is, a stamp with its `spot` and `size`. One in `new` with `was` is the mark at that place, changed.
+/// drawing with its `lines` and `width`, a shape with its `figure`, the places it goes `from` and `to` and its `width`, a text box with its `spot`, `size` and how `wide` it is, a stamp with its `spot` and `size`. One in `new` with `was` is the mark at that place, changed.
 /// `"answers": [[page, at, text]]` are said to the marks at those places; an answer goes by `gone`
 pub fn marked(marks: &Value) -> Option<Vec<(usize, Change)>> {
     let int = |v: &Value| usize::try_from(v.as_u64()?).ok();
@@ -849,6 +856,12 @@ pub fn marked(marks: &Value) -> Option<Vec<(usize, Change)>> {
             "underline" | "strike" => Shape::Line { boxes: boxes()?, through: m["kind"] == "strike" },
             "draw" => Shape::Draw {
                 lines: serde_json::from_value(m["lines"].clone()).ok()?,
+                width: m["width"].as_f64()?,
+            },
+            "shape" => Shape::Figure {
+                figure: FIGURES.iter().find(|(n, _)| m["figure"] == *n)?.1,
+                from: serde_json::from_value(m["from"].clone()).ok()?,
+                to: serde_json::from_value(m["to"].clone()).ok()?,
                 width: m["width"].as_f64()?,
             },
             "text" => Shape::Text {

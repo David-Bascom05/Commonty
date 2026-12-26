@@ -307,6 +307,22 @@ fn marks_the_window_draws_are_put_on_and_read_again() {
     }
     let drew = put(json!({ "gone": [], "new": [drawn] })).unwrap();
     assert!(drew.tile(0, 1.0, &Cancel::new()).unwrap() == bare && whole(&drew) != bare);
+    let shape = json!({ "page": 0, "kind": "shape", "figure": "arrow", "color": "#c81e1e", "text": "", "width": 2.0, "from": [10.0, 20.0], "to": [60.0, 40.0] });
+    for figure in ["line", "arrow", "rect", "ellipse"] {
+        let mut m = shape.clone();
+        m["figure"] = json!(figure);
+        let shaped = put(json!({ "gone": [], "new": [m] })).unwrap();
+        let got = shaped.marks(0).unwrap();
+        for k in ["kind", "figure", "from", "to", "width", "color"] {
+            assert_eq!(got[0][k], m[k], "{figure} {k}");
+        }
+        assert!(shaped.tile(0, 1.0, &Cancel::new()).unwrap() == bare && whole(&shaped) != bare);
+    }
+    for (k, bad) in [("figure", json!("star")), ("from", json!([1])), ("to", json!([1, "2"])), ("to", json!([10, 20])), ("width", json!(0)), ("width", json!("2"))] {
+        let mut m = shape.clone();
+        m[k] = bad;
+        assert!(put(json!({ "gone": [], "new": [m] })).is_err(), "{k}");
+    }
     let typed = json!({ "page": 0, "kind": "text", "color": "#1a1a1a", "text": "Paid\n850", "spot": [10, 20], "size": 12, "wide": 40 });
     let got = put(json!({ "gone": [], "new": [typed] })).unwrap().marks(0).unwrap();
     assert_eq!((&got[0]["kind"], &got[0]["text"], got[0]["rows"].as_array().unwrap().len(), &got[0]["rows"][1][0]), (&json!("text"), &typed["text"], 2, &json!("850")));

@@ -117,6 +117,11 @@ crate::lines: pub const RISE: f64
 crate::lines: pub fn code(c: char) -> Option<u8>
 crate::lines: pub fn lines(text: &str, size: f64, room: f64) -> Vec<String>
 crate::lines: pub fn width(s: &str, size: f64) -> f64
+crate::marks: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Figure
+crate::marks: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Figure :: Arrow
+crate::marks: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Figure :: Ellipse
+crate::marks: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Figure :: Line
+crate::marks: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Figure :: Rect
 crate::marks: #[derive(Clone, Debug, PartialEq)] pub enum Change
 crate::marks: #[derive(Clone, Debug, PartialEq)] pub enum Change :: Answer(usize, String)
 crate::marks: #[derive(Clone, Debug, PartialEq)] pub enum Change :: Off(usize)
@@ -124,6 +129,7 @@ crate::marks: #[derive(Clone, Debug, PartialEq)] pub enum Change :: On(Mark)
 crate::marks: #[derive(Clone, Debug, PartialEq)] pub enum Change :: To(usize, Mark)
 crate::marks: #[derive(Clone, Debug, PartialEq)] pub enum Shape
 crate::marks: #[derive(Clone, Debug, PartialEq)] pub enum Shape :: Draw { lines: Vec<Vec<[f64; 2]>>, width: f64 }
+crate::marks: #[derive(Clone, Debug, PartialEq)] pub enum Shape :: Figure { figure: Figure, from: [f64; 2], to: [f64; 2], width: f64 }
 crate::marks: #[derive(Clone, Debug, PartialEq)] pub enum Shape :: Highlight(Vec<Bounds>)
 crate::marks: #[derive(Clone, Debug, PartialEq)] pub enum Shape :: Line { boxes: Vec<Bounds>, through: bool }
 crate::marks: #[derive(Clone, Debug, PartialEq)] pub enum Shape :: Note([f64; 2])
@@ -160,6 +166,7 @@ crate::marks: pub const THICK: f64
 crate::marks: pub const THROUGH: f64
 crate::marks: pub const UNDER: f64
 crate::marks: pub fn from_view(page: &Page, x: f64, y: f64) -> (f64, f64)
+crate::marks: pub fn head(width: f64) -> f64
 crate::marks: pub fn laid(text: &str, size: f64, x: f64, page_wide: f64) -> Result<(Vec<String>, f64), Refused>
 crate::marks: pub fn mark(doc: &Document, changes: &[(usize, Change)], cancel: &Cancel) -> Result<Document, Refused>
 crate::marks: pub fn marks(doc: &Document, page: &Page) -> Vec<Found>
