@@ -11,7 +11,7 @@ use crate::gitcli::Git;
 use crate::record::hex;
 use crate::repo;
 use crate::storage::Storage;
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
 /// At most this much, and a twentieth of the repository

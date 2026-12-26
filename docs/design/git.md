@@ -1159,7 +1159,9 @@ to 256 KB, at most a twentieth of the repository and small enough to be
 taken in first (4 MiB). It is made once, behind the page, for private
 repositories only, from what is there already, and is a pack like any other:
 nothing is changed or removed, and 0.14 reads the repository as before. Two
-devices that make it at once leave two of them. Nothing but these reads ever sees the cuts, and they go once the
+devices that make it at once leave two of them. Measured 2026-12-26 with 320
+MB in the old order on the line below: folders, Go to file and code went from
+58 s to 0.7 s with a front of 3.9 MB, made in 0.1 s. Nothing but these reads ever sees the cuts, and they go once the
 copy is whole. git names an object by its hash, and the branches' tips are
 signed, so a cut needs no check of its own. No count of commits is shown
 while some are missing. The list of repositories is drawn from their records
