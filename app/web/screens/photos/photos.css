@@ -4,6 +4,9 @@
 .ph-main { flex: 1; min-width: 0; display: flex; flex-direction: column; padding: 20px 28px 0; gap: 16px; }
 .ph-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .ph-head h1 { font-size: 22px; }
+/* a photo's button, on the page's light ground */
+.ph-head .ph-act { color: inherit; }
+.ph-head .ph-act:hover { background: var(--picked); }
 .ph-count { color: var(--ink-4); font-size: 14px; }
 .grow { flex: 1; }
 .ph-btn { height: 38px; padding: 0 14px; border-radius: var(--r); border: 1px solid var(--edge); background: var(--paper); font: 600 14px var(--sans); color: var(--navy); cursor: pointer; }
@@ -117,13 +120,12 @@
 .ph-sq img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .ph-sq.picked { outline: 3px solid var(--green); outline-offset: -3px; }
 .ph-sq.picked::after { content: ""; position: absolute; inset: 0; background: rgba(47, 133, 90, .18); }
-.ph-shared-view { display: grid; grid-template-columns: 48px 1fr 48px; align-items: center; height: calc(100vh - var(--header) - 120px); }
+.ph-shared-view { position: relative; height: calc(100vh - var(--header) - 120px); }
 .ph-shared-mid { height: 100%; min-width: 0; display: flex; flex-direction: column; }
 .ph-shared-stage { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; min-width: 0; }
 .ph-shared-mid .ph-controls { color: inherit; padding: 8px 16px 0; }
 .ph-shared-mid .ph-controls .ph-act, .ph-shared-mid .ph-cannot .ph-btn { color: inherit; border-color: var(--line); }
 .ph-shared-stage img { max-width: 100%; max-height: 100%; object-fit: contain; }
-.ph-next svg { transform: scaleX(-1); }
 .ph-people { display: flex; flex-direction: column; gap: 6px; }
 .ph-person { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 1.4fr) auto; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--line); }
 .ph-person > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
