@@ -567,6 +567,34 @@ async function uncovered(p, width) {
   await p.resize(1280, 720); await p.run("window.__many = 0; new Promise((r) => setTimeout(r, 200))");
   return found;
 }
+// By the keyboard alone: Shift and an arrow pick on and back, Ctrl A picks all,
+// left and right go between a board's columns, up and down between projects
+async function keyed(p) {
+  return p.run(`(async () => {
+    const m = await import("./app.js"), found = [], wait = (ms) => new Promise((r) => setTimeout(r, ms)), $ = (q) => document.querySelector(q), no = (what, ok) => { if (!ok) found.push("keys: " + what); };
+    const key = async (k, more = {}) => { const e = new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true, ...more }); (document.activeElement ?? document).dispatchEvent(e); await wait(60); return e; };
+    const go = async (place) => { m.go("projects", { place }); await wait(350); document.activeElement?.blur(); }, seg = async (t) => { [...document.querySelectorAll(".pj-bar button")].find((b) => b.textContent === t).click(); await wait(250); document.activeElement?.blur(); };
+    const picked = () => [...document.querySelectorAll(".pj-list:not(.away) .pj-row.picked")].map((r) => r.dataset.id).join();
+    await go({ kind: "list", team: "T", scope: "" }); await seg("List");
+    const ids = [...document.querySelectorAll(".pj-list:not(.away) .pj-row")].map((r) => r.dataset.id);
+    for (let i = 0; i < 4; i++) await key("ArrowUp");
+    await key("ArrowDown", { shiftKey: true }); await key("ArrowDown", { shiftKey: true }); no("Shift Down picks " + picked(), picked() === ids.slice(0, 3).join());
+    await key("ArrowUp", { shiftKey: true }); no("Shift Up leaves " + picked(), picked() === ids.slice(0, 2).join() && $(".pj-row.cursor").dataset.id === ids[1]);
+    await key("Escape"); const all = await key("a", { ctrlKey: true }); no("Ctrl A picks " + picked(), picked() === ids.join() && all.defaultPrevented); await key("Escape"); no("Esc keeps them", !picked());
+    await seg("Board"); await key("ArrowUp"); await key("ArrowUp"); await key("ArrowUp");
+    const col = () => $(".pj-card.cursor")?.closest(".pj-cell-col").dataset.key, from = col();
+    await key("ArrowRight"); no("Right stays in " + col(), col() && col() !== from); await key("ArrowRight"); const last = col(); await key("ArrowLeft"); no("Left does not go back from " + last, col() === from);
+    await seg("List");
+    for (const place of [{ kind: "projects", team: "T" }, { kind: "initiatives" }]) {
+      await go(place); await key("ArrowDown"); const one = document.activeElement.closest(".pj-project-row")?.dataset.id; await key("ArrowDown"); const row = document.activeElement.closest(".pj-project-row");
+      no(place.kind + ": down goes nowhere", one && row && row.dataset.id !== one); if (!row) continue;
+      document.activeElement.click(); await wait(300); no(place.kind + ": Enter opens no project", $(".pj-project")); document.activeElement?.blur(); await key("Escape"); await wait(250);
+      no(place.kind + ": Esc does not come back to it", document.activeElement.closest(".pj-project-row")?.dataset.id === row.dataset.id);
+    }
+    await go({ kind: "cycles", team: "T" }); await key("ArrowDown"); await key("ArrowDown"); no("cycles: down goes nowhere", document.activeElement.dataset.id === "c2");
+    await go({ kind: "roadmap" }); await key("ArrowDown"); no("the roadmap: down goes nowhere", document.activeElement.matches(".pj-tl-name"));
+    return found; })()`);
+}
 // a line's handle in a long text stays inside the page
 async function handles(p) {
   return p.run(`(async () => {
@@ -600,7 +628,7 @@ await look({
   app: APP,
   views,
   also: async (p, mode, width) => {
-    if (mode === "full") return [...await wideSettings(p, width), ...await uncovered(p, width), ...await commands(p), ...await board(p, mode), ...await symbols(p, width), ...await picked(p, width), ...await document_(p), ...await reading(p), ...await finding(p), ...await displayed(p), ...await beside(p, width), ...await rowsOfProjects(p, width), ...await oneRow(p), ...await related(p), ...await choosers(p), ...await handles(p), ...await named(p), ...await answered(p), ...await pictured(p), ...await remembered(p)];
+    if (mode === "full") return [...await wideSettings(p, width), ...await uncovered(p, width), ...await commands(p), ...await board(p, mode), ...await symbols(p, width), ...await picked(p, width), ...await document_(p), ...await reading(p), ...await finding(p), ...await displayed(p), ...await beside(p, width), ...await rowsOfProjects(p, width), ...await keyed(p), ...await oneRow(p), ...await related(p), ...await choosers(p), ...await handles(p), ...await named(p), ...await answered(p), ...await pictured(p), ...await remembered(p)];
     if (mode === "waiting") return board(p, mode);
     if (mode === "empty") return bare(p);
     const wait = "new Promise((r) => setTimeout(r, 200))", read = () => p.run("document.querySelector('.pj-main').innerText"), found = [];

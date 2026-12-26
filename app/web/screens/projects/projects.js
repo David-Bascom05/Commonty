@@ -229,6 +229,9 @@ function moveTo(p, saved = null) {
   draw();
   // back from an issue: at its row, where the list was
   if (was.kind === "issue" && shownRows.includes(was.id)) { cursor = shownRows.indexOf(was.id); markCursor(); }
+  // and from a project or a cycle, at it
+  if (was.kind === "project") stopAt(was.project);
+  if (p.kind === "cycles" && was.scope?.startsWith("cycle:")) stopAt(was.scope.slice(6));
   if (saved) behindPage(saved); else refresh();
 }
 
@@ -255,6 +258,7 @@ function draw() {
   drawnAt = at;
   const down = root.querySelector(":scope > .pj-picked")?.scrollTop ?? 0, noted = root.querySelector(".pj-inbox")?.scrollTop ?? 0;
   shownRows = []; // a page with no list has none for the keys to act on
+  const stop = document.activeElement?.matches(STOPS) && root.contains(document.activeElement) ? stopId(document.activeElement) : null;
   const nav = drawNav();
   const main = el("section", { className: "pj-main", ariaLabel: "Issues" });
   if (!home) main.append(el("div", { className: "pj-empty", text: "" }));
@@ -283,6 +287,7 @@ function draw() {
   for (const [q, x, y] of were) root.querySelector(q)?.scrollTo(x, y);
   if (noted) root.querySelector(".pj-inbox")?.scrollTo(0, noted);
   showPicked(pickedPanel(), down);
+  stopAt(stop);
   liftToast();
 }
 
@@ -1146,12 +1151,17 @@ function onKey(e) {
   if (document.querySelector(".c-veil, .c-menu, .c-picker, .c-popover")) return;
   if (typing(e)) return;
   if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "z") { e.preventDefault(); undoLast(e.shiftKey); return; }
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "a" && shownRows.length) { e.preventDefault(); selected = new Set(shownRows); draw(); return; }
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "b") { e.preventDefault(); copyBranch(); return; }
   if (e.altKey && e.shiftKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) { e.preventDefault(); stepRow(e.key === "ArrowUp" ? -1 : 1); return; }
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   const k = e.key;
+  // projects, initiatives' projects and cycles: up and down go from one to the next
+  if (["ArrowDown", "ArrowUp", "j", "k"].includes(k) && !shownRows.length && stepAmong(k === "ArrowDown" || k === "j" ? 1 : -1)) { e.preventDefault(); return; }
   // the list's own keys: with no list they scroll, and Enter presses what it is on
   if (["ArrowDown", "ArrowUp", "Enter", "x", "X"].includes(k) && !shownRows.length) return;
+  if (["ArrowLeft", "ArrowRight"].includes(k)) { if (stepAcross(k === "ArrowLeft" ? -1 : 1)) e.preventDefault(); return; }
+  if (e.shiftKey && ["ArrowDown", "ArrowUp"].includes(k)) { e.preventDefault(); pickOn(k === "ArrowDown" ? 1 : -1); return; }
   if (k === "Enter" && e.target.closest?.("button, a, summary")) return;
   if (pendingG && Date.now() - pendingG < 1200) {
     pendingG = 0;
@@ -1184,6 +1194,47 @@ function step(d) {
   cursor = Math.max(0, Math.min(shownRows.length - 1, cursor + d));
   markCursor();
 }
+
+// Shift with an arrow: the row at hand is picked and the next with it; back
+// the way it came, the one left is picked no more
+function pickOn(d) {
+  const from = shownRows[cursor], to = shownRows[cursor + d];
+  if (!selected.has(from)) { selected.add(from); anchor = from; }
+  const at = shownRows.indexOf(anchor);
+  if (to && selected.has(to) && at >= 0 && Math.abs(cursor + d - at) < Math.abs(cursor - at)) selected.delete(from);
+  else if (to) selected.add(to);
+  if (to) cursor += d;
+  draw();
+  markCursor();
+}
+
+// left or right on a board: the card as far down in the next column that has any
+function stepAcross(d) {
+  const card = root.querySelector(".pj-board:not(.away) .pj-card.cursor"), cell = card?.closest(".pj-cell-col");
+  if (!cell) return false;
+  const cards = (c) => [...c.querySelectorAll(".pj-card")], down = cards(cell).indexOf(card);
+  let next = cell;
+  do next = d < 0 ? next.previousElementSibling : next.nextElementSibling; while (next && !cards(next).length);
+  if (!next) return true;
+  cursor = shownRows.indexOf((cards(next)[down] ?? cards(next).at(-1)).dataset.id);
+  markCursor();
+  return true;
+}
+
+// the projects or cycles of a page without issues, the roadmap's names too, each a button of its own:
+// Enter opens the one the keyboard is at
+const STOPS = ".pj-project-row > .name, .pj-cycle, .pj-tl-name";
+const stopId = (e) => e?.closest("[data-id]")?.dataset.id;
+function stepAmong(d) {
+  const all = [...root.querySelectorAll(`.pj-main :is(${STOPS})`)], row = document.activeElement?.closest(".pj-project-row"), at = all.indexOf(row?.querySelector(".name") ?? document.activeElement);
+  if (!all.length) return false;
+  const to = all[at < 0 ? 0 : Math.max(0, Math.min(all.length - 1, at + d))];
+  to.focus({ preventScroll: true });
+  to.scrollIntoView({ block: "nearest" });
+  return true;
+}
+// at the one it was at, when the page is drawn again or come back to
+const stopAt = (id) => id && [...root.querySelectorAll(STOPS)].find((e) => stopId(e) === id)?.focus({ preventScroll: true });
 
 // down or up: a row in a list, an issue on an issue's page
 function onward(d) {
@@ -1224,7 +1275,7 @@ function backTo() {
 }
 
 const KEYS = [
-  ["C", "New issue"], ["J / K", "Down / up, or the next / previous issue"], ["Alt Shift ↑ / ↓", "Move the issue up / down"], ["X", "Pick"], ["Shift X", "Pick a range"], ["Enter", "Open"], ["Esc", "Back"],
+  ["C", "New issue"], ["J / K", "Down / up, or the next / previous issue"], ["← / →", "The column beside, on a board"], ["Alt Shift ↑ / ↓", "Move the issue up / down"], ["X", "Pick"], ["Shift X", "Pick a range"], ["Shift ↑ / ↓", "Pick on from here"], ["Ctrl A", "Pick all"], ["Enter", "Open"], ["Esc", "Back"],
   ["S", "Status"], ["P", "Priority"], ["A", "Assign"], ["I", "Assign to me"], ["L", "Labels"], ["E", "Estimate"], ["Shift D", "Due date"], ["M", "Relation"], ["Shift P", "Parent issue"],
   ["Ctrl B", "Copy branch name"], ["Ctrl Z", "Undo"], ["Ctrl Shift Z", "Do again"], ["G then I", "Inbox"], ["G then M", "My issues"], ["G then T", "Triage"], ["G then R", "Roadmap"], ["Shift V", "Display"], ["U / H / Backspace", "In the inbox: unread / snooze / archive"], ["F", "Filter"], ["/", "Find in this list"], ["Ctrl K", "Find anything"], ["?", "These keys"],
 ];
@@ -2158,7 +2209,7 @@ function drawCycles() {
     return box;
   }
   if (!v) { box.append(el("div", { className: "pj-loading", ariaBusy: "true" })); return box; }
-  box.append(el("div", { className: "pj-cycles" }, ...v.cycles.map((c) => el("button", { type: "button", className: `pj-cycle${c.current ? " now" : ""}${c.past ? " past" : ""}`,
+  box.append(el("div", { className: "pj-cycles" }, ...v.cycles.map((c) => el("button", { type: "button", className: `pj-cycle${c.current ? " now" : ""}${c.past ? " past" : ""}`, dataset: { id: c.id },
     onclick: () => moveTo({ kind: "list", team: place.team, scope: `cycle:${c.id}` }) },
   el("span", { className: "name", text: `Cycle ${c.number}` }), el("span", { className: "dates", text: `${shortDate(c.start)} to ${shortDate(c.end)}` }),
   progress(c.done, c.issues), c.carried ? el("c-badge", { className: "pj-tag", tone: "amber", text: `${c.carried} carried over` }) : el("span")))));

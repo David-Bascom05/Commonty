@@ -368,7 +368,9 @@ links         Git links, page links, attachments (Integrations)
   whole comes first. What was opened last is forgotten at a lock.
 - Keys, Linear's: `C` new issue, `A` assign, `I` assign to me, `S` status,
   `P` priority, `L` labels, `E` estimate, `Shift+D` due date, `Ctrl+B`
-  copy branch name, `J`/`K` move, `X` select, `Shift+X` select range,
+  copy branch name, `J`/`K` or the arrows move (left and right between a board's columns, and
+  from project to project where projects are listed), `X` select, `Shift+X` select range,
+  `Shift` and an arrow select on, `Ctrl+A` select all,
   `Enter` open, `Esc` back (to the issue's row, the list where it was), `G` then `I` inbox, `G` then `M` my issues,
   `G` then `T` triage, `/` filter, `?` the list of keys. Every one works on
   a selection of many issues.
