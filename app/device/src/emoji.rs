@@ -37,7 +37,10 @@ fn read_here(c: &Client) -> Result<Here, String> {
     }
     let mut all = c.versions_of(FILE);
     all.retain(|v| !v.deleted && !c.is_forgotten(v.id) && c.version_here(v));
-    let newest = all.into_iter().max_by_key(|v| (v.time, v.id)).and_then(|v| Some((Record::decode(&c.read_version(&v).ok()?)?.0, v.id)));
+    // what was changed on this device stands before a later one: another's clock may be ahead
+    let me = c.devices().into_iter().find(|d| d.3).map(|d| d.0);
+    let standing: Vec<VersionId> = c.heads_of(FILE).iter().map(|v| v.id).collect();
+    let newest = all.into_iter().max_by_key(|v| (Some(v.id.device) == me && standing.contains(&v.id), v.time, v.id)).and_then(|v| Some((Record::decode(&c.read_version(&v).ok()?)?.0, v.id)));
     let (list, of) = newest.map_or_else(Default::default, |(l, id)| (l, Some(id)));
     Ok(Here { list, of, to_come: true })
 }
@@ -304,5 +307,35 @@ mod tests {
         let mut stand: Vec<Vec<u8>> = d.with_client(|c| c.heads_of(FILE).iter().map(|v| c.read_version(v).map_err(say)).collect()).unwrap();
         stand.sort();
         assert_eq!(stand, [named("puss"), named("tom")], "beside the other's, for the next reading to join");
+    }
+
+    // another device's clock is ahead, an older list of its is here and its
+    // newest only on the box: what is added here shows, and can be renamed
+    #[test]
+    fn what_was_added_here_shows_beside_a_clock_ahead() {
+        use crate::testing::{second, until_whole, with_slow_box};
+        let tmp = tempfile::tempdir().unwrap();
+        let (d, slow) = with_slow_box(tmp.path());
+        let cat = add(&d, "cat", 1).unwrap();
+        until_whole(&d);
+        let at = tempfile::tempdir().unwrap();
+        let mut other = second(&d, at.path(), &slow);
+        other.clock = Some(now() + 3600);
+        let was = Record::decode(&other.get(FILE).unwrap()).unwrap().0;
+        for name in ["tom", "puss"] {
+            let mut l = was.clone();
+            l.emoji.get_mut(&cat).unwrap().name = name.into();
+            other.put(FILE, &emoji::bytes(&l)).unwrap();
+            other.sync().unwrap();
+            d.sync_whole().unwrap();
+            if name == "tom" { assert_eq!(Record::decode(&d.get_file(FILE).unwrap()).unwrap().0, l); }
+        }
+        slow.hold();
+        assert!(!d.with_client(|c| Ok(merged::here(c, FILE))).unwrap());
+        let dog = add(&d, "dog", 2).unwrap();
+        assert_eq!(names(&d), ["dog", "tom"]);
+        d.emoji(&json!({ "do": "rename", "id": dog, "name": "hound" })).unwrap();
+        assert_eq!(names(&d), ["hound", "tom"]);
+        slow.release();
     }
 }
