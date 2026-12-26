@@ -9,6 +9,7 @@ crate: #[derive(Clone, Debug, PartialEq, Deserialize)] pub enum Ask :: Find { na
 crate: #[derive(Clone, Debug, PartialEq, Deserialize)] pub enum Ask :: JoinServer { id: String }
 crate: #[derive(Clone, Debug, PartialEq, Deserialize)] pub enum Ask :: Link
 crate: #[derive(Clone, Debug, PartialEq, Deserialize)] pub enum Ask :: List
+crate: #[derive(Clone, Debug, PartialEq, Deserialize)] pub enum Ask :: ListAgain
 crate: #[derive(Clone, Debug, PartialEq, Deserialize)] pub enum Ask :: Look { link: String }
 crate: #[derive(Clone, Debug, PartialEq, Deserialize)] pub enum Ask :: Open { link: String }
 crate: #[derive(Clone, Debug, PartialEq, Deserialize)] pub enum Ask :: Remove { person: String }
@@ -19,6 +20,7 @@ crate: #[derive(Clone, Debug, PartialEq, Deserialize)] pub enum Ask :: Unblock {
 crate: #[derive(Clone, Debug, PartialEq, Deserialize)] pub enum Ask :: Unlink { address: String }
 crate: #[derive(Clone, Debug, PartialEq, Deserialize)] pub enum Ask :: Who { who: Who }
 crate: #[derive(Clone, Debug, PartialEq, Deserialize)] pub enum Ask :: Withdraw { person: String }
+crate: impl Looks for Device
 crate: impl Maker for Device
 crate: impl OfSitting for Held
 crate: impl PeopleExt for Device
