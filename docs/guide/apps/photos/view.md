@@ -29,6 +29,15 @@ Click **Details**, or scroll down. You see when it was taken, the file's name an
 
 A video shows its length on its tile, and plays when you open it.
 
+## Save a photo to your computer
+
+1. Open the photo.
+2. Click **Download** at the top.
+3. If you edited the photo, choose **With your edits** or **Original, without them**.
+4. Pick where to save it.
+
+With your edits it is saved as a new JPEG, without the camera and place the original has. A phone has no **Download** yet.
+
 ## If something goes wrong
 
 - The buttons are gone while you are zoomed in: double-click the picture to fit it to the window again.
