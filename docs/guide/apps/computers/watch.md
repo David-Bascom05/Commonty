@@ -13,6 +13,8 @@ Open **Computers** from Home. The line at the top says how many are running and 
 2. Under **Now** are its processor, **Memory**, **System disk** and **Home disk**.
 3. Under **Activity** is what happened to it, the newest first, such as **Started**, **Stopped** or **Connected from this device**.
 
+The processor says **under 1%** for a computer that does next to nothing, and **unknown** if its box gave no number.
+
 Your files are on the home disk. When it is full, delete some from a terminal.
 
 ## What the activity can say

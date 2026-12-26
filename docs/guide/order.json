@@ -15,6 +15,7 @@
   ] },
   { "title": "Sharing", "pages": ["sharing/index", "sharing/organisations", "sharing/people", "sharing/folders-and-albums"] },
   { "title": "Your boxes", "pages": ["your-boxes/index", "your-boxes/add-a-box", "your-boxes/storage", "your-boxes/away", "your-boxes/replace"] },
+  { "title": "Settings", "pages": ["settings/index", "settings/account", "settings/apps", "settings/this-device", "settings/network", "settings/programs", "settings/monty", "settings/admin"] },
   { "title": "Developers", "groups": [
     { "title": "First steps", "pages": ["developers/index", "developers/start/set-up"] },
     { "title": "Command line", "pages": ["developers/cli/index", "developers/cli/install", "developers/cli/examples", "developers/cli/errors", "developers/cli/git", "developers/cli/pr", "developers/cli/issue", "developers/cli/queue", "developers/cli/files", "developers/cli/mail", "developers/cli/photos", "developers/cli/computer"] },
