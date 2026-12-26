@@ -68,6 +68,7 @@ c-tabs.pj-tabs { padding: 0 var(--s6); background: var(--paper); }
 .pj-list.away, .pj-board.away { position: absolute; height: 0; padding: 0; overflow: hidden; }
 .pj-list { padding-bottom: var(--s10); }
 .pj-group { position: sticky; top: 57px; z-index: 1; display: flex; align-items: center; gap: var(--s2); box-sizing: border-box; height: 37px; padding: 0 var(--s6); background: var(--bar); border-bottom: 1px solid var(--line-soft); font-size: 13px; font-weight: 600; color: var(--ink-2); }
+.pj-group { cursor: default; } .pj-fold { display: grid; place-items: center; width: 20px; height: 20px; margin-left: -20px; padding: 0; border: 0; border-radius: calc(var(--r-sm) - 2px); background: none; color: var(--ink-5); cursor: pointer; } .pj-fold:hover { background: var(--line-soft); color: var(--ink-2); } .pj-fold[aria-expanded="false"] .icon { transform: rotate(-90deg); }
 .pj-group .n { font: 600 12px var(--mono); color: var(--ink-5); }
 .pj-group .wip { font-size: 12px; color: var(--ink-5); font-weight: 500; }
 .pj-group.over .wip, .pj-colhead.over .n { color: var(--danger); font-weight: 700; }
@@ -281,7 +282,7 @@ button.pj-sym:hover, button.pj-sym[aria-expanded="true"] { background: var(--pic
 .pj-progress .fill { display: block; height: 100%; background: var(--green); }
 .pj-progress .n { font: 600 12px var(--mono); color: var(--ink-4); }
 .pj-project-issues .pj-row, .pj-project-issues .pj-group { padding: 0 var(--s2); } .pj-project-issues .pj-row { padding-left: 26px; }
-.pj-project-issues .pj-group { position: static; }
+.pj-project-issues .pj-group { position: static; padding-left: 26px; }
 /* a project's page: one column, read from the top */
 .pj-doc { box-sizing: border-box; display: flex; flex-direction: column; gap: var(--s6); width: 100%; max-width: 940px; margin: 0 auto; padding: var(--s8) var(--s6) var(--s10); }
 .pj-project .pj-bar .pj-follow { margin-left: auto; }

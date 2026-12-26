@@ -56,7 +56,7 @@ const shapes = new Map();
 export function forgetSession() {
   home = null; broken = null; metas.clear(); lists.clear(); shapes.clear(); kept.clear(); issues.clear(); roadmapAns = null; projectAns.clear(); cycleAns.clear();
   place = { kind: "mine" }; root = null; selected = new Set(); cursor = 0; anchor = null; shownRows = []; pendingG = 0; trail = []; recent = [];
-  forgetWritten(); views.clear(); changedAt.clear(); whole = 0; held = null; seenAt.clear(); drafts.clear(); answering.clear(); gave = EMOJI; halfUpdates.clear(); unmade.clear(); saidMany = null; stopped = null; displayButton = null; shownFor = null; drawnAt = ""; dragged = [];
+  forgetWritten(); views.clear(); changedAt.clear(); whole = 0; held = null; seenAt.clear(); drafts.clear(); answering.clear(); gave = EMOJI; halfUpdates.clear(); unmade.clear(); foldedAt.clear(); saidMany = null; stopped = null; displayButton = null; shownFor = null; drawnAt = ""; dragged = [];
   inbox.forget(); links.forget(); ex.forget(); forgetCalendar(); settings.forget();
 }
 
@@ -817,7 +817,7 @@ function rowEl(r, depth, triage) {
 function drawRows(ans, triage) {
   const { group, hide } = shape();
   queueMicrotask(() => markCursor(false));
-  return keptView("list", ans, `${group} ${hide}`, (had, used) => buildRows(ans, triage, had, used),
+  return keptView("list", ans, `${group} ${hide} ${[...foldedHere()]}`, (had, used) => buildRows(ans, triage, had, used),
     place.kind === "mine" ? null : (v, ids) => renewRows(v, ids, triage)); // there a group wears its first issue's mark
 }
 
@@ -829,10 +829,34 @@ function renewRows(v, ids, triage) {
     if (!ids.has(id)) continue;
     const depth = v.ans.groups.flatMap((x) => x.rows).find((x) => x[0] === id)?.[1] ?? 0;
     const row = rowFor(v.ans.rows[id], depth, triage, null, new Map());
+    row.dataset.of = old.dataset.of;
     if (old.draggable) { row.draggable = true; row.dataset.g = g; }
     old.replaceWith(row);
     v.cards.delete(id); // made again at the next whole build
   }
+}
+
+// The groups of a list folded to their heads, by place and grouping, until the
+// app is locked: a press on the head, or T at one of its issues
+const foldedAt = new Map();
+function foldedHere() {
+  const k = `${placeKey()} ${shape().group}`;
+  if (!foldedAt.has(k)) foldedAt.set(k, new Set());
+  return foldedAt.get(k);
+}
+function fold(key) {
+  const f = foldedHere(), at = shownRows[cursor];
+  if (!f.delete(key)) f.add(key);
+  draw();
+  // the keyboard stays where it was, or at the head its issue went into
+  cursor = Math.max(0, shownRows.indexOf(at));
+  markCursor(false);
+  [...root.querySelectorAll(".pj-list:not(.away) .pj-group")].find((h) => h.dataset.key === key)?.querySelector(".pj-fold")?.focus({ preventScroll: true });
+}
+// the group the keyboard is at: its head's, else its issue's
+function foldHere() {
+  const head = document.activeElement?.closest?.(".pj-group"), g = listNow()?.groups?.[head?.dataset.g ?? root.querySelector(".pj-list:not(.away) .pj-row.cursor")?.dataset.of];
+  if (g && shape().group !== "none") fold(g.key);
 }
 
 function buildRows(ans, triage, had, used) {
@@ -846,12 +870,15 @@ function buildRows(ans, triage, had, used) {
     if (!g.rows.length && (g.key === "" || place.kind === "mine")) continue;
     // Triage has its own page: its empty column is not a group of the list
     if (!g.rows.length && !triage && m?.statuses.find((x) => x.id === g.key)?.kind === "triage") continue;
+    const shut = shape().group !== "none" && foldedHere().has(g.key);
     if (shape().group !== "none") {
-      frag.append(el("div", { className: `pj-group${g.over ? " over" : ""}`, role: "rowgroup", dataset: { g: gi } },
+      frag.append(el("div", { className: `pj-group${g.over ? " over" : ""}`, role: "rowgroup", dataset: { g: gi, key: g.key }, onclick: (e) => { if (!e.target.closest(".pj-add")) fold(g.key); } },
+        el("button", { type: "button", className: "pj-fold", ariaExpanded: String(!shut), ariaLabel: g.name || "Issues", title: `${shut ? "Unfold" : "Fold"} (T)` }, icon("down", 12)), // small, one to each group: not the kit's
         groupMark(m, g.key, ans.rows[g.rows[0]?.[0]]), el("span", { className: "name", text: g.name || "Issues" }), el("span", { className: "n", text: String(g.count) }),
         g.wip ? el("span", { className: "wip", text: `limit ${g.wip}` }) : null,
         place.team && place.scope !== "deleted" ? newIn(g) : null));
     }
+    if (shut) continue;
     // fifty at a time: of a long list only what is near the view is laid out and painted
     const known = g.rows.filter(([id]) => ans.rows[id]);
     for (let i = 0; i < known.length; i += 50) {
@@ -859,12 +886,13 @@ function buildRows(ans, triage, had, used) {
       shownRows.push(...part.map(([id]) => id));
       frag.append(el("div", { className: "rows-block", role: "presentation", style: `--rows:${part.length}` }, ...part.map(([id, depth]) => {
         const row = rowFor(ans.rows[id], depth, triage, had, used);
+        row.dataset.of = gi;
         if (drags) { row.draggable = true; row.dataset.g = gi; }
         return row;
       })));
     }
   }
-  if (!shownRows.length) frag.append(el("div", { className: "pj-none", text: triage ? "Nothing to triage" : place.scope === "deleted" ? "No deleted issues" : "No issues here" }));
+  if (!shownRows.length && !ans.groups.some((g) => g.rows.length && foldedHere().has(g.key))) frag.append(el("div", { className: "pj-none", text: triage ? "Nothing to triage" : place.scope === "deleted" ? "No deleted issues" : "No issues here" }));
   list.append(frag);
   return list;
 }
@@ -1237,7 +1265,7 @@ function onKey(e) {
     Enter: () => shownRows[cursor] && openIssue(shownRows[cursor]), Escape: () => back(),
     a: () => setByKey("Assignee"), i: () => setField(targets(), "assignee", home?.me), s: () => setByKey("Status"),
     p: () => setByKey("Priority"), l: () => setByKey("Labels"), e: () => setByKey("Estimate"), D: () => setByKey("Due date"),
-    m: () => addRelation(rowOf(targets()[0])), P: () => pickParent(rowOf(targets()[0])),
+    m: () => addRelation(rowOf(targets()[0])), t: () => foldHere(), P: () => pickParent(rowOf(targets()[0])),
     f: () => root.querySelector(".pj-filter") && filterMenu(shape()), V: () => displayButton?.isConnected && openDisplay(), g: () => { pendingG = Date.now(); },
     ...(besideInbox() ? { u: () => inbox.does("unread"), h: () => inbox.does("snooze"), Backspace: () => inbox.does("archive") } : {}), "/": () => root.querySelector(".pj-filter")?.focus(), "?": () => keyList(),
   }[k];
@@ -1340,7 +1368,7 @@ function backTo() {
 }
 
 const KEYS = [
-  ["C", "New issue"], ["↑ / ↓ or J / K", "Up / down, or the previous / next issue"], ["← / →", "The column beside, on a board"], ["Alt Shift ↑ / ↓", "Move the issue up / down"], ["X", "Pick"], ["Shift X", "Pick a range"], ["Shift ↑ / ↓", "Pick on from here"], ["Ctrl A", "Pick all"], ["Enter", "Open"], ["Esc", "Back"],
+  ["C", "New issue"], ["↑ / ↓ or J / K", "Up / down, or the previous / next issue"], ["← / →", "The column beside, on a board"], ["Alt Shift ↑ / ↓", "Move the issue up / down"], ["X", "Pick"], ["Shift X", "Pick a range"], ["Shift ↑ / ↓", "Pick on from here"], ["Ctrl A", "Pick all"], ["T", "Fold the group, or unfold it"], ["Enter", "Open"], ["Esc", "Back"],
   ["S", "Status"], ["P", "Priority"], ["A", "Assign"], ["I", "Assign to me"], ["L", "Labels"], ["E", "Estimate"], ["Shift D", "Due date"], ["M", "Relation"], ["Shift P", "Parent issue"],
   ["Ctrl B", "Copy branch name"], ["Ctrl Z", "Undo"], ["Ctrl Shift Z", "Do again"], ["G then I", "Inbox"], ["G then M", "My issues"], ["G then T", "Triage"], ["G then R", "Roadmap"], ["Shift V", "Display"], ["U / H / Backspace", "In the inbox: unread / snooze / archive"], ["F", "Filter"], ["/", "Find in this list"], ["Ctrl K", "Find anything"], ["?", "These keys"],
 ];

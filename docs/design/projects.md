@@ -156,8 +156,9 @@ built in; a line goes when it is.
 
 ```
                     here                                  missing
-List and board      grouped, lanes, order, shown symbols, groups that fold
-                    parts (All, Active, Backlog), drag
+List and board      grouped, lanes, order, shown symbols, groups staying folded after a lock
+                    parts (All, Active, Backlog), drag,
+                    groups that fold
 An issue            title, text, symbols, comments with   copying its key or text, making a
                     answers and reactions, activity       copy, deleting it from its own page
 Sub-issues          under their parent, progress, made    typed in place one after another,
@@ -179,8 +180,8 @@ Project updates     health and text, notified             changing or deleting o
 Keyboard            every action, Find                    -
 ```
 
-Three need a new stored form, and wait for David: a project update changed,
-deleted or answered; projects from a template; issues archived by a rule of
+Four need a new stored form, and wait for David: which groups are folded; a
+project update changed, deleted or answered; projects from a template; issues archived by a rule of
 the team's own.
 
 ## How it fits together
@@ -391,6 +392,8 @@ links         Git links, page links, attachments (Integrations)
 - A team's issues are shown all, those planned or under way (Active) or those
   in the backlog, a press apart in the list's bar; a part never shown before is
   shown as the one it was pressed on. The layouts are symbols beside it.
+- A list's group folds to its head by a press on it, or `T` at one of its
+  issues, and is as it was left until the app is locked.
 - Projects: the list of a team's projects with progress, lead and target;
   a project page read from the top like a document: its icon and name, a
   summary of a line or two, its properties as symbols, its resources (web

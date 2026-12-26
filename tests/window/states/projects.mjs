@@ -434,6 +434,13 @@ async function displayed(p) {
       const whole = keys(); await layout("Board"); await part("Active"); no("Active is not the board it was pressed on", $(".pj-board:not(.away)") && keys() === whole && $(".pj-which [aria-selected=true]").textContent === "Active");
       no("the sidebar loses the place in a part of the issues", $(".pj-nav-item.on")?.textContent === "Issues");
       await part("Backlog"); no("Backlog shows what is begun", keys() === ""); await part("All"); await layout("List"); no("All is not all", keys() === whole); }
+    // a group folds to its head and opens again, by a press or T, and the arrows pass it by
+    { const list = () => $(".pj-list:not(.away)"), head = (w) => [...list().querySelectorAll(".pj-group")].find((g) => g.querySelector(".name").textContent === w), rows = () => list().querySelectorAll(".pj-row").length, press = async (k) => { document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true })); await wait(80); };
+      m.go("projects", { place: { kind: "list", team: "T", scope: "" } }); await wait(250); const had = rows(), todo = Number(head("Todo").querySelector(".n").textContent);
+      head("Todo").click(); await wait(80); no("a press on a group's head does not fold it", rows() === had - todo && head("Todo").querySelector(".pj-fold").ariaExpanded === "false" && head("Todo").querySelector(".n").textContent === String(todo));
+      no("the keyboard is not at the folded group", document.activeElement === head("Todo").querySelector(".pj-fold")); await press("t"); no("T does not unfold it", rows() === had);
+      document.activeElement.blur(); await press("ArrowDown"); const g = list().querySelector(".cursor").dataset.of; await press("t"); no("T folds no group", rows() < had && ![...list().querySelectorAll(".pj-row")].some((r) => r.dataset.of === g)); await press("t");
+      head("Todo").querySelector(".pj-add").click(); await wait(200); no("a group's + folds it", rows() === had && $(".pj-create")); $(".c-popup-x").click(); await wait(100); }
     // Settings: what a thing of a list has done to it is a symbol, a label wears its colour, and taking one away asks first
     m.go("projects", { place: { kind: "settings", team: "T" } }); await wait(300); const things = [...document.querySelectorAll(".pj-settings .pj-item")], home1 = things.find((x) => x.querySelector(".title").textContent === "home");
     no("a thing in settings has words for buttons", things.length > 3 && things.every((x) => !x.querySelector("button")?.textContent) && !$(".pj-settings c-row") && !$('.pj-settings .pj-set-row c-button:not(.pj-addline)'));
