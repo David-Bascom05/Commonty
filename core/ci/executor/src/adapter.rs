@@ -370,6 +370,10 @@ pub fn reconcile(config: &Config, request: &Request) -> Result<Reply, String> {
         crate::AttemptStore::recover_inactive(&journal_path(config, a), a)?;
         journal = Some(read_json(&journal_path(config, a))?);
     }
+    // lost: its supervisor may have gone before it could take its log away
+    if journal.as_ref().is_some_and(|j| j.state == State::Unknown) {
+        drop_live(config, &id);
+    }
     if matches!(request.action, Action::Ensure)
         && !config.private_dir.join("draining").exists()
         && !cancellation.exists()
@@ -496,6 +500,18 @@ pub fn failing_mark(config: &Config, id: &str) -> PathBuf {
 /// one who sent the job; gone when it ends
 pub fn live_log(config: &Config, id: &str) -> PathBuf {
     config.spool.join(format!("{id}.live"))
+}
+
+/// The same, half written
+pub(crate) fn live_partial(config: &Config, id: &str) -> PathBuf {
+    config.spool.join(format!("{id}.live-partial"))
+}
+
+/// An attempt that is over has no log so far
+pub(crate) fn drop_live(config: &Config, id: &str) {
+    for path in [live_log(config, id), live_partial(config, id)] {
+        let _ = std::fs::remove_file(path);
+    }
 }
 
 /// The key of this box's owner and its version (when the box joined), which

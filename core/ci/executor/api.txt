@@ -203,8 +203,10 @@ crate::guest::windows: pub struct Disks :: pub request: Disk
 crate::guest::windows: pub struct Disks :: pub source: Disk
 crate::guest::windows: pub struct SectorWriter
 crate::host: impl Drop for Ephemeral
+crate::host: impl Drop for LiveLog
 crate::host: impl Drop for Machine
 crate::host: impl Drop for Watch
+crate::host: impl LiveLog
 crate::host: impl Machine
 crate::host: impl Read for DeadlineStream
 crate::host: impl Watch

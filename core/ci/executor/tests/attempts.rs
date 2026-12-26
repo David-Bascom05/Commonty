@@ -325,16 +325,24 @@ fn status_recovers_a_dead_unit_without_mutating_a_live_supervisor() {
         assignment: a,
         action: adapter::Action::Status,
     };
+    // the end of its log so far, one of it half written, and another attempt's
+    let live = adapter::live_log(&config, &adapter::id(&request.assignment));
+    let (partial, other) = (live.with_extension("live-partial"), adapter::live_log(&config, "other"));
+    for file in [&live, &partial, &other] {
+        std::fs::write(file, b"sealed").unwrap();
+    }
     // Even with a stale/inactive unit observation the process lock is decisive.
     assert_eq!(
         adapter::reconcile(&config, &request).unwrap().state,
         "running"
     );
+    assert!(live.exists() && partial.exists());
     drop(store);
     assert_eq!(
         adapter::reconcile(&config, &request).unwrap().state,
         "unknown"
     );
+    assert!(!live.exists() && !partial.exists() && other.exists());
     request.action = adapter::Action::Ensure;
     assert_eq!(
         adapter::reconcile(&config, &request).unwrap().state,

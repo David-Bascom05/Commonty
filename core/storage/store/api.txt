@@ -1238,6 +1238,7 @@ crate::mine: pub fn slot_key(g: &GenKeys, id: &Key) -> SigningKey
 crate::mine: pub trait Slots
 crate::mine: pub trait Slots :: fn list(&self) -> Result<Vec<(Key, Vec<u8>)>, String>
 crate::mine: pub trait Slots :: fn put(&self, by: SigningKey, id: &Key, slot: &Key, sealed: Option<&[u8]>) -> Result<(), String>
+crate::nofollow: #[cfg(unix)] pub fn give(root: &Path, parts: &[&str]) -> io::Result<()>
 crate::nofollow: impl DirEntry
 crate::nofollow: impl DirEntry :: pub fn file_name(&self) -> std::ffi::OsString
 crate::nofollow: impl DirEntry :: pub fn file_type(&self) -> io::Result<std::fs::FileType>

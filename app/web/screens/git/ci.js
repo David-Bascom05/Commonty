@@ -72,7 +72,7 @@ export function followLog(p, host, { commit, workflow }) {
   const says = el("p", { className: "note" });
   const pre = el("pre", { tabIndex: 0, ariaLabel: label, hidden: true });
   const body = el("div", { className: "run-log", hidden: true }, says, pre);
-  const button = el("button", { type: "button", className: "out", text: label, onclick: () => show(body.hidden) });
+  const button = opener(label, () => show(body.hidden));
   let timer = 0;
   const say = (text) => { says.textContent = text; says.hidden = !text; };
   const look = async () => {
@@ -99,15 +99,16 @@ export function followLog(p, host, { commit, workflow }) {
     followed = on ? its : "";
     if (on) { if (pre.hidden) say("Nothing yet."); look(); }
   };
-  button.ariaExpanded = "false";
   if (followed === its) queueMicrotask(() => show(true));
   return [button, body];
 }
 
+const opener = (label, onclick) => el("button", { type: "button", className: "out", text: label, ariaExpanded: "false", onclick });
+
 // a button, and what it shows under itself once asked for, and hides again
 function shown(label, className, host, load) {
   const body = el("div", { className, hidden: true });
-  const button = el("button", { type: "button", className: "out", text: label, ariaExpanded: "false", onclick: async () => {
+  const button = opener(label, async () => {
     if (body.childNodes.length) body.hidden = !body.hidden;
     else {
       button.disabled = true;
@@ -116,7 +117,7 @@ function shown(label, className, host, load) {
       finally { button.disabled = false; }
     }
     button.ariaExpanded = String(!body.hidden);
-  } });
+  });
   return [button, body];
 }
 

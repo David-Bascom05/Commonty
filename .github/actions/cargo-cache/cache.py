@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
 # The cargo caches' own steps (action.yml, docs/design/ci.md, Caches from main):
+#   cache.py lock
+#       what of Cargo.lock and Cargo.toml decides the outside crates' builds,
+#       and the cargo that builds them, as the key names it
 #   cache.py restore <target> <matched-key or "">
 #       says whether it was a hit, warns on a miss, and marks the time, so
 #       report can count what was compiled after it. Then every tracked file
@@ -16,6 +19,7 @@
 #       main's caches: the newest of each job and system kept, older ones
 #       and the caches no workflow writes any more deleted (GH_TOKEN with
 #       actions: write; at most LIMIT deletions a run)
+import hashlib
 import json
 import os
 import re
@@ -26,6 +30,8 @@ import time
 import urllib.request
 
 FILES = ".commonty-files"
+# the Cargo.lock and Cargo.toml our own crates in the target were built by
+OWN = ".commonty-own"
 LIMIT = 600
 RESTORED = ".commonty-restored"
 GB = 10**9
@@ -52,6 +58,47 @@ NIX = ("nix-crates-", "nix-kept-", "nix-passed-")
 
 def git(*args):
     return subprocess.run(["git", *args], capture_output=True, text=True)
+
+
+def packages():
+    """Cargo.lock's packages: the outside ones as they stand, and our own's names"""
+    with open("Cargo.lock", encoding="utf-8") as f:
+        every = f.read().split("[[package]]")[1:]
+    outside = [p for p in every if "\nsource = " in p]
+    return outside, {re.search(r'^name = "(.+)"', p, re.M)[1] for p in every if p not in outside}
+
+
+def lock():
+    """A line about our own crates changes no outside one: a merge that adds
+    one of ours to another made main build all 900 crates again"""
+    with open("Cargo.toml", encoding="utf-8") as f:
+        tables = re.split(r"(?m)^(?=\[)", f.read())
+    built = [t for t in tables if re.match(r"\[+(profile|patch|replace)\b", t)]
+    cargo = subprocess.run(["cargo", "-V"], capture_output=True, text=True, check=True).stdout
+    return hashlib.sha256(json.dumps([packages()[0], built, cargo]).encode()).hexdigest()[:16]
+
+
+def own_afresh(target):
+    """Main, over a build by other Cargo files: our own crates go from it, so
+    what those built and these do not is not saved for good"""
+    path, now = os.path.join(target, OWN), hashlib.sha256()
+    for name in ("Cargo.lock", "Cargo.toml"):
+        with open(name, "rb") as f:
+            now.update(f.read())
+    was = ""
+    if os.path.isfile(path):
+        with open(path) as f:
+            was = f.read()
+    if was != now.hexdigest():
+        ours, gone = packages()[1], 0
+        for root, dirs, _ in os.walk(target):
+            # cargo's layout: <profile>/build/<crate>/<hash>
+            if os.path.basename(root) == "build":
+                gone += sum(drop(os.path.join(root, d)) for d in dirs if d in ours)
+                dirs.clear()
+        print(f"cache: our own crates are built afresh, {gone} files of theirs left out", file=sys.stderr)
+    with open(path, "w") as f:
+        f.write(now.hexdigest())
 
 
 def said(matched, primary, prefix):
@@ -99,6 +146,8 @@ def restore(target, matched, primary="", prefix=""):
         print("::warning title=no cache::nothing restored for this job: everything is compiled "
               "(docs/design/ci.md, Caches from main)", flush=True)
     mark(target)
+    if os.environ.get("GITHUB_REF") == "refs/heads/main":
+        own_afresh(target)
     now, path, known = time.time_ns(), os.path.join(target, FILES), {}
     if matched and os.path.isfile(path):
         with open(path) as f:
@@ -267,7 +316,9 @@ def tidy():
 
 def main():
     cmd = sys.argv[1]
-    if cmd == "restore":
+    if cmd == "lock":
+        print(lock())
+    elif cmd == "restore":
         restore(sys.argv[2], *sys.argv[3:6])
     elif cmd == "report":
         report(sys.argv[2])

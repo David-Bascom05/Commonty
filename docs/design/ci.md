@@ -1132,6 +1132,11 @@ A fault only they show is found before the release and not before the merge.
 Every gate job (`app-required`, `os-required`, `proofs-required`,
 `cargo-deny`, `storage-required`, `vm-required`) passes when the plan passed
 and no job failed or was cancelled; a skipped job is one the plan left out.
+But for `cargo-deny`, which is the test itself, a gate job runs only to say
+what is wrong, and fails. Where all passed it is skipped, and the run ends
+without waiting for one more machine; so it is the run that says it passed
+(`success`), and a skipped gate counts only in such a run: a cancelled run
+skips it too.
 No workflow listens to pull requests but the label's, so a push to one starts
 nothing, and a pull request from outside starts nothing at all. No workflow
 uses `pull_request_target` or a runner of ours. `.github/tests` holds these.
@@ -1192,6 +1197,10 @@ index's.
   sources, so a merge that changed no Rust builds nothing. It holds the whole
   target folder without incremental state and the tests' executables: a run
   tests what changed, and links that again.
+- Main builds on its last cache while the outside crates, the profiles and the
+  toolchain are the same, and from nothing when one of them changed. Where only
+  a line about our own crates in `Cargo.lock` or `Cargo.toml` did, our own are
+  built afresh and the outside ones kept.
 - After a merge Linux's, Android's and Windows' are built; the Macs', the
   scarce machines, once a day, or by hand (`gh workflow run app.yml -f macs=true`).
 - Cargo decides by file times and a checkout makes every file new, so the
@@ -1300,7 +1309,7 @@ queue-label.yml   actions: write, no secret
 
 ## VM tests of this repository
 
-A test is a job, `vm (<name>)`, sixteen at a time, the longest first: it
+A test is a job, `vm (<name>)`, fifteen at a time, the longest first: it
 evaluates its test, builds what is not there yet, and runs it away from the
 network (`.github/vm-plan.py`). Where the test's machines are the same as at a
 commit where it passed, it runs nothing. A test whose cases need nothing of
@@ -1417,7 +1426,8 @@ The log of a private or public job can be read while it runs. The guest has
 the engine say what each step prints (`--stream-output`), keeps the last
 64 KB, masks it as the log is, and sends it at most every two seconds, sealed
 with the delivery's output key (`private::seal_live`), ahead of its result
-(guest protocol 5). The host keeps the newest and `commonty-ci-executor
+(guest protocol 5). The host writes the newest every two seconds at most,
+however often a guest sends, and `commonty-ci-executor
 local-live` gives it to the box's agent, which looks every three seconds
 while jobs run and writes it to `ci/live/<job>` in the sender's space on this
 box. One name, written over, deleted when the job is over: the whole log is
