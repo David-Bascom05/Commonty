@@ -95,3 +95,67 @@ impl Pages {
         Ok(any)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::pages::tests::{edit, first, mem, public, two, World};
+    use crate::pages::{Objects, Pages};
+    use serde_json::{json, Value};
+
+    fn say(p: &mut Pages, page: &str, id: &str, text: &str) {
+        edit(p, page, json!([{ "do": "add_block", "after": null, "new": id, "type": "text" }, { "do": "set_text", "block": id, "text": text }]));
+    }
+    fn words(p: &mut Pages, page: &str) -> Vec<String> {
+        p.handle(&json!({ "do": "read", "page": page })).unwrap()["blocks"].as_array().unwrap().iter().map(|b: &Value| b["text"].as_str().unwrap_or_default().to_string()).collect()
+    }
+
+    // what both of a person's devices wrote goes along, also in a page too large for one object
+    // and after a lock before it was sent; what the other writes late comes after
+    #[test]
+    fn a_page_goes_whole_with_what_every_device_wrote_and_writes_late() {
+        for large in [false, true] {
+            let (mut ma, mut mb, _) = two();
+            let (mut a, mut b) = (Pages::new(ma.device()), Pages::new(mb.device()));
+            let (page, _) = first(&mut a);
+            say(&mut a, &page, "a1", "from the laptop");
+            a.push(&mut ma).unwrap();
+            b.pull(&mb).unwrap();
+            // (words that do not press together)
+            let mut x = 1u64;
+            let noise: String = (0..if large { 5 << 20 } else { 10 }).map(|_| { x ^= x << 13; x ^= x >> 7; x ^= x << 17; char::from(b'!' + (x % 90) as u8) }).collect();
+            for (i, part) in noise.as_bytes().chunks(50_000).enumerate() { say(&mut b, &page, &format!("n{i}"), std::str::from_utf8(part).unwrap()); }
+            say(&mut b, &page, "b1", "from the phone");
+            b.push(&mut mb).unwrap();
+            a.pull(&ma).unwrap();
+
+            let w = World::default();
+            let mut there = mem(&w, 1, vec![vec![public(1)]]);
+            let mut p = Pages::new(there.device());
+            p.take_in(a.whole(&page).unwrap()).unwrap();
+            p.save(&mut there, true).unwrap();
+            let mut p = Pages::new(there.device());
+            assert!(p.restore(&there).unwrap() && p.unsent());
+            p.pull(&there).unwrap();
+            p.push(&mut there).unwrap();
+            assert!(!p.unsent());
+
+            // somebody else, who has only what is there
+            let (mc, mut c) = (mem(&w, 3, vec![vec![public(1), public(3)]]), Pages::new(public(3)));
+            c.pull(&mc).unwrap();
+            let all = words(&mut a, &page);
+            assert!(all.contains(&"from the phone".to_string()));
+            assert!(words(&mut c, &page) == all, "large: {large}");
+
+            a.handle(&json!({ "do": "delete_page", "page": page })).unwrap();
+            say(&mut b, &page, "b2", "typed on the train");
+            b.push(&mut mb).unwrap();
+            a.push(&mut ma).unwrap();
+            a.pull(&ma).unwrap();
+            assert!(p.take_late(a.later_than(&p.versions())).unwrap());
+            assert!(!p.take_late(a.later_than(&p.versions())).unwrap(), "once");
+            p.push(&mut there).unwrap();
+            c.pull(&mc).unwrap();
+            assert!(words(&mut c, &page).contains(&"typed on the train".to_string()), "large: {large}");
+        }
+    }
+}

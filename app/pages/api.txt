@@ -122,6 +122,14 @@ crate::pages::sync_: pub trait Objects :: fn sign(&self, message: &[u8]) -> [u8;
 crate::pages::sync_: pub trait Objects :: fn stamps(&self, _prefix: &str) -> HashMap<String, (u64, u64)>
 crate::pages::table: pub const MAX_CELLS: usize
 crate::pages::table: pub const NOTE: &str
+crate::pages::whole: impl Pages
+crate::pages::whole: impl Pages :: pub fn later_than(&self, there: &[(DocId, Vec<u8>)]) -> Vec<Late>
+crate::pages::whole: impl Pages :: pub fn take_in(&mut self, w: Whole) -> Result<(), String>
+crate::pages::whole: impl Pages :: pub fn take_late(&mut self, late: Vec<Late>) -> Result<bool, String>
+crate::pages::whole: impl Pages :: pub fn versions(&self) -> Vec<(DocId, Vec<u8>)>
+crate::pages::whole: impl Pages :: pub fn whole(&self, page: &str) -> Result<Whole, String>
+crate::pages::whole: pub struct Late
+crate::pages::whole: pub struct Whole
 crate::pages_boxes: impl Objects for Boxes<'_>
 crate::pages_boxes: impl Objects for Disk<'_>
 crate::pages_boxes: impl Objects for Fetched<'_>
@@ -181,4 +189,5 @@ crate::preview: pub fn read(f: &dyn Fetch, url: &str) -> Result<Preview, String>
 crate::shared: impl Drop for Place
 crate::shared: impl Objects for Space<'_>
 crate::shared: impl OfSitting for Places
+crate::shared: impl Place
 crate::shared: impl Places
