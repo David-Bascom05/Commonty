@@ -902,9 +902,6 @@ in
   # the users Worker as Cloudflare runs it: the wasm builds
   accounts-worker = pkgs.callPackage ../core/accounts/worker.nix { };
 
-  # the shared model runtime, Dictation's core and the ggml engine, tests run
-  # (docs/design/dictation.md, Tests)
-  ai = pkgs.callPackage ../core/ai/package.nix { };
   # buckets: the S3 interface, and the AWS CLI, rclone and restic against it
   # (docs/design/buckets.md)
   buckets = pkgs.callPackage ../core/buckets/package.nix { runTests = true; };
@@ -930,6 +927,10 @@ in
   # triage, numbers from blocks, timer rules, the filter language
   # (docs/design/projects.md, Threats and tests)
   projects = pkgs.callPackage ../core/projects/package.nix { runTests = true; };
+  # Commonty AI: the runtime and its model store, the engine and its process
+  # with small models, routing, providers, chat and the endpoint's shapes
+  # (docs/design/ai.md)
+  ai = pkgs.callPackage ../core/ai/package.nix { runTests = true; };
   # a game server's VM image evaluates: the runner, SteamCMD, Wine and the
   # runtimes eggs call (building it is the image's own job)
   games-guest = pkgs.writeText "games-guest" (

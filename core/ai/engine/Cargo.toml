@@ -7,6 +7,10 @@ license.workspace = true
 rust-version = "1.91"
 build = "build.rs"
 
+[features]
+# the GPU through Vulkan, the system's loader opened at run time (glslc and SPIRV-Headers to build)
+vulkan = []
+
 [dependencies]
 commonty-ai-runtime = { path = "../runtime" }
 

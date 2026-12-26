@@ -169,6 +169,32 @@ fn a_subtitle_made_later_joins_the_video_once_per_language() {
     assert!(m.add_subtitle(&lib, "nope", "de", "WEBVTT\n").is_err());
 }
 
+// made ones take the place of made ones alone: a film's own subtitles, in the same
+// language too, stay for everyone in the library
+#[test]
+fn subtitles_made_anyway_leave_the_ones_that_came_with_the_film() {
+    let dir = tempfile::tempdir().unwrap();
+    let lib = Mem::default();
+    let mut m = Movies::open(dir.path(), [1; 32], [2; 32], "me").unwrap();
+    let file = bytes(1 << 16, 6);
+    let f2 = file.clone();
+    let open = move || -> std::io::Result<Box<dyn std::io::Read>> { Ok(Box::new(std::io::Cursor::new(f2.clone()))) };
+    let a = Adding { subtitles: vec![("en".into(), "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nThe film's own\n".into())], ..adding("Heat (1995).mkv", file.len() as u64) };
+    let t = m.title_for(&lib, a.kind, &a.title, a.year, 100).unwrap();
+    let v = m.add_file(&lib, &open, a, &t, 100).unwrap();
+    for words in ["Made", "Made again"] {
+        assert_eq!(m.add_subtitle(&lib, &v, "en", &format!("WEBVTT\n\n00:00:01.000 --> 00:00:02.000\n{words}\n")).unwrap(), 1);
+        // read by a device that kept nothing
+        let there = tempfile::tempdir().unwrap();
+        let mut other = Movies::open(there.path(), [1; 32], [2; 32], "me").unwrap();
+        other.refresh(&lib, &Mine(&Mem::default())).unwrap();
+        assert!(other.subtitle(&lib, &v, 0).unwrap().1.contains("The film's own"));
+        assert!(other.subtitle(&lib, &v, 1).unwrap().1.contains(&format!("{words}\n")));
+        assert!(other.subtitle(&lib, &v, 2).is_err());
+    }
+    assert_eq!(lib.list("movies/s/").unwrap().len(), 2);
+}
+
 // a download: parts sealed on this device, played from them with no
 // storage at all, gone when removed; room made from the oldest watched
 // downloads only

@@ -608,7 +608,8 @@ function play(t, v, resume, convert = false, burn = null) {
   // subtitles: off, each text track kept with the video, each picture track
   // burned in by a converter; the choice is the person's, on every device.
   // Drawn by the page over the picture, never by the window's own tracks
-  const choices = [{ label: "Off" }, ...(v.subs || []).map((lang, n) => ({ label: langName(lang) || `Subtitles ${n + 1}`, lang, n })),
+  const madeName = (lang) => `${langName(lang) || lang} (made here)`;
+  const choices = [{ label: "Off" }, ...(v.subs || []).map((lang, n) => ({ label: v.made?.includes(n) ? madeName(lang) : langName(lang) || `Subtitles ${n + 1}`, lang, n })),
     ...(lib?.converts ? (v.burn || []).map((b) => ({ label: `${langName(b.lang) || "Subtitles"} (picture)`, lang: b.lang, burn: b.n })) : [])];
   let lastLook = 0;
   let chosen = burn !== null ? Math.max(0, choices.findIndex((c) => c.burn === burn)) : 0;
@@ -678,10 +679,14 @@ function play(t, v, resume, convert = false, burn = null) {
       toast("Making subtitles from the sound. This can take a while.");
       try {
         const r = await ask({ do: "makeSubtitles", video: v.id, anyway: hasSubs });
-        let n = (v.subs || []).indexOf(r.lang);
-        if (n < 0) { v.subs = [...(v.subs || []), r.lang]; n = v.subs.length - 1; choices.splice(1 + n, 0, { label: `${langName(r.lang) || r.lang} (made here)`, lang: r.lang, n }); }
+        // beside the film's own, or in place of the ones made before
+        if (r.n >= (v.subs || []).length) {
+          v.subs = [...(v.subs || []), r.lang];
+          v.made = [...(v.made || []), r.n];
+          choices.splice(1 + r.n, 0, { label: madeName(r.lang), lang: r.lang, n: r.n });
+        }
         subsBtn.hidden = false;
-        showSubs(1 + n, true);
+        showSubs(1 + r.n, true);
         toast("Subtitles are ready");
       } catch (e) { fail(e); }
     } });

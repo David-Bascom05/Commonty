@@ -89,6 +89,7 @@ crate: pub enum Range
 crate: pub enum Range :: Here(Vec<u8>, u64)
 crate: pub enum Range :: Stored { name: String, at: u64, len: u64, total: u64 }
 crate: pub fn art_name(name: &str) -> String
+crate: pub fn made_subtitle(name: &str) -> bool
 crate: pub struct Adding
 crate: pub struct Adding :: pub container: String
 crate: pub struct Adding :: pub duration_ms: u64

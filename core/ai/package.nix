@@ -1,67 +1,35 @@
 {
   lib,
   pkgs,
+  # the check runs every test of the crates; the package alone skips them
+  runTests ? false,
 }:
-# The shared runtime, Dictation's core and the ggml engine, each crate with
-# its unit and integration tests run (docs/design/dictation.md, Tests). The
-# engine builds whisper.cpp from the vendored source with CMake; its test
-# model is the pinned file, fetched by hash (the sandbox has no network).
+# The shared runtime, the ggml engine that Dictation, AI and Monty use, models
+# on this device, chat, and Dictation's core (docs/design/dictation.md, Tests)
 let
   rust = import ../rust.nix { inherit pkgs lib; };
-  crate =
-    dir: extra:
-    lib.fileset.toSource {
-      root = dir;
-      fileset = lib.fileset.unions (
-        [
-          (dir + "/Cargo.toml")
-          (dir + "/src")
-        ]
-        ++ extra
-      );
-    };
-  members =
-    lib.getAttrs [ "commonty-ai-runtime" "commonty-voice" "commonty-ai-engine" "commonty-voice-mic" "commonty-voice-run" "commonty-voice-typex" "commonty-voice-portal" "commonty-voice-typewin" "commonty-voice-typemac" ]
-      (rust.workspace {
-        commonty-ai-runtime = crate ./runtime [ ];
-        commonty-voice = crate ../voice [ ];
-        commonty-voice-mic = crate ../voice/mic [ ];
-        commonty-voice-typewin = crate ../voice/typewin [ ];
-        commonty-voice-typemac = crate ../voice/typemac [ ];
-        commonty-voice-portal = crate ../voice/portal [ ../voice/portal/tests ];
-        commonty-voice-typex = crate ../voice/typex [ ../voice/typex/tests ];
-        commonty-voice-run = crate ../voice/run [ ../voice/run/tests ];
-        commonty-ai-engine = crate ./engine [
-          ./engine/build.rs
-          ./engine/native
-          ./engine/vendor
-          ./engine/tests
-        ];
-      }).workspaceMembers;
-  model = pkgs.fetchurl {
-    url = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.en.bin";
-    sha256 = "921e4cf8686fdd993dcd081a5da5b6c365bfde1162e72b08d75ac75289920b1f";
-  };
-  chatModel = pkgs.fetchurl {
-    url = "https://huggingface.co/bartowski/SmolLM2-135M-Instruct-GGUF/resolve/main/SmolLM2-135M-Instruct-Q8_0.gguf";
-    sha256 = "5a1395716f7913741cc51d98581b9b1228d80987a9f7d3664106742eb06bba83";
-  };
-  vadModel = pkgs.fetchurl {
-    url = "https://huggingface.co/ggml-org/whisper-vad/resolve/main/ggml-silero-v5.1.2.bin";
-    sha256 = "29940d98d42b91fbd05ce489f3ecf7c72f0a42f027e4875919a28fb4c04ea2cf";
-  };
-  # Qwen3-ASR and its audio part, at the commit the app pins them to (about 1 GB: the speech model's tests need them)
-  asrModel = pkgs.fetchurl {
-    url = "https://huggingface.co/ggml-org/Qwen3-ASR-0.6B-GGUF/resolve/b98bf4381df3b400b929dcaff0dc83b6dafe221b/Qwen3-ASR-0.6B-Q8_0.gguf";
-    sha256 = "05c9e10cecb37f6fc0cac0e786195dba82f12c15021f0b8a09473dbf3b6f090d";
-  };
-  asrProjector = pkgs.fetchurl {
-    url = "https://huggingface.co/ggml-org/Qwen3-ASR-0.6B-GGUF/resolve/b98bf4381df3b400b929dcaff0dc83b6dafe221b/mmproj-Qwen3-ASR-0.6B-Q8_0.gguf";
-    sha256 = "3b5e371a03e7d14bc1b5a66f38ff3c5eec3a99b3f96deb72b3814da9adafb16d";
-  };
-  tested = m: ((rust.tested m).override (old: {
-    testPreRun = old.testPreRun + "\nexport COMMONTY_TEST_WHISPER_MODEL=${model}\nexport COMMONTY_TEST_CHAT_MODEL=${chatModel}\nexport COMMONTY_TEST_VAD_MODEL=${vadModel}\nexport COMMONTY_TEST_ASR_MODEL=${asrModel}\nexport COMMONTY_TEST_ASR_PROJECTOR=${asrProjector}";
-  })).test;
+  models = import ./models.nix { inherit (pkgs) fetchurl; };
+  members = (rust.workspace { }).workspaceMembers;
+  # the engine's test models, by hash
+  tested =
+    m:
+    ((rust.tested m).override (old: {
+      crateOverrides = old.crateOverrides // {
+        # its test shares the engine's test models (tests/worker.rs)
+        commonty-ai-device =
+          attrs:
+          old.crateOverrides.commonty-ai-device attrs
+          // {
+            postUnpack = "mkdir -p engine && cp -r ${./engine/tests} engine/tests";
+          };
+      };
+    })).test.overrideAttrs (old: {
+      COMMONTY_TEST_CHAT_MODEL = models.chat;
+      COMMONTY_TEST_WHISPER_MODEL = models.whisper;
+      COMMONTY_TEST_VAD_MODEL = models.vad;
+      COMMONTY_TEST_ASR_MODEL = models.asr;
+      COMMONTY_TEST_ASR_PROJECTOR = models.asrProjector;
+    });
   # engine/vendor is what upstream's two commits and our patches make, and no file of it was changed by hand
   upstream = name: hash: let v = lib.head (lib.filter (u: u.name == name) vendored); in pkgs.fetchzip {
     url = "${v.url}/archive/${v.commit}.tar.gz";
@@ -84,11 +52,18 @@ let
     touch $out
   '';
 in
+if !runTests then
+  members.commonty-ai.build
+else
 pkgs.linkFarm "commonty-ai-tests" [
   { name = "engine-vendor"; path = vendorIsUpstream; }
-  { name = "runtime"; path = (rust.tested members.commonty-ai-runtime).test; }
-  { name = "voice"; path = (rust.tested members.commonty-voice).test; }
-  { name = "voice-mic"; path = (rust.tested members.commonty-voice-mic).test; }
+  { name = "runtime"; path = tested members.commonty-ai-runtime; }
+  { name = "ai"; path = tested members.commonty-ai; }
+  { name = "engine"; path = tested members.commonty-ai-engine; }
+  { name = "device"; path = tested members.commonty-ai-device; }
+  { name = "voice"; path = tested members.commonty-voice; }
+  { name = "voice-mic"; path = tested members.commonty-voice-mic; }
+  { name = "voice-run"; path = tested members.commonty-voice-run; }
   # typing into a real X11 window: a private Xvfb, xev, and the X libraries found at run time
   {
     name = "voice-typex";
@@ -115,6 +90,4 @@ pkgs.linkFarm "commonty-ai-tests" [
         testInputs = [ pkgs.dbus ];
       })).test;
   }
-  { name = "voice-run"; path = tested members.commonty-voice-run; }
-  { name = "engine"; path = tested members.commonty-ai-engine; }
 ]

@@ -1011,8 +1011,8 @@ One recogniser, in `core/ai/engine`, for both the speech (Qwen3-ASR) and the cha
   quietest moment of its last five. The quiet between and after the words is given to nobody. How quiet a pause is, is measured against how loud this person speaks; in a room where nothing is
   that quiet no pause is found, and all of the sound is recognised.
 - **A slow computer** keeps up less well and has more left at the end. When one pass takes over four seconds (1.1 s for Whisper, which begins anew each time), the thread stops and the rest is done at the end.
-- **Graphics cards.** No package has a graphics backend yet, so its sources are not in the tree: Dictation computes on the processor. In a build that has one, the device is the strongest by
-  memory of its own (a discrete card before an integrated one), chosen before anything is loaded, for the speech model, its audio part, Whisper and the chat model alike.
+- **Graphics cards.** The Linux packages have the Vulkan backend, the others compute on the processor. The device is the discrete card with the most memory of its own, chosen before anything is
+  loaded, for the speech model, its audio part, Whisper, the clean-up model and AI's chat alike; graphics that share the computer's memory are not used until they are measured.
   The card makes its programs the first time it is asked (6 to 9 s on the RTX): that is done at load, with a second of quiet, so that the first dictation does not
   pay for it. When a process does not answer, the next one is started with `COMMONTY_ENGINE_CPU=1`: the card may be what failed.
 
@@ -1078,7 +1078,7 @@ Built (the speech and clean-up models are the built-in set until a signed list n
   claims; settings.
 
 - `core/ai/engine`: whisper.cpp v1.9.6 and llama.cpp b9999 vendored with one
-  ggml (the processor's backend only; `vendor.py` writes the folder, docs/internal/dependencies.md),
+  ggml (the processor's backend and Vulkan's; `vendor.py` writes the folder, docs/internal/dependencies.md),
   llama.cpp's audio input
   (`mtmd`), our own C layers, the runtime's `Backend` over them (speech to text with
   Qwen3-ASR or Whisper, chat), and Silero voice activity. Tested on the CPU.

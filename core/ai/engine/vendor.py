@@ -27,9 +27,8 @@ UPSTREAM = {
         "tag": "b9999",
         "commit": "47c786924ad1ab7e91da2cdc72fcdb563780c2bd",
         # What Linux, Windows and both Macs compile, and what CMake reads to do it. Not taken: the other processors
-        # (loongarch, powerpc, riscv, s390, wasm), the graphics cards, the plugin builds' cpu-feats, mtmd-helper (it opens
+        # (loongarch, powerpc, riscv, s390, wasm), graphics cards but through Vulkan, the plugin builds' cpu-feats, mtmd-helper (it opens
         # sound and picture files, with miniaudio and stb), examples, tools, servers, tests.
-        # A graphics card through Vulkan, for a build that ships it: ggml/include/ggml-vulkan.h, ggml/src/ggml-vulkan/**
         "files": """
             LICENSE CMakeLists.txt
             cmake/build-info.cmake cmake/common.cmake cmake/license.cmake cmake/llama-config.cmake.in cmake/llama.pc.in
@@ -44,6 +43,7 @@ UPSTREAM = {
             ggml/src/ggml-cpu/CMakeLists.txt ggml/src/ggml-cpu/*.c ggml/src/ggml-cpu/*.cpp ggml/src/ggml-cpu/*.h
             ggml/src/ggml-cpu/amx/* ggml/src/ggml-cpu/llamafile/*
             ggml/src/ggml-cpu/arch/arm/* ggml/src/ggml-cpu/arch/x86/*
+            ggml/include/ggml-vulkan.h ggml/src/ggml-vulkan/**/*
         """,
         "not": """
             src/llama-quant.h

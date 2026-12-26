@@ -638,8 +638,8 @@ impl MoviesExt for Device {
         let pcm = commonty_movies_convert::audio::pcm_of(&container, size, read, std::time::Duration::from_secs(4 * 3600))
             .ok_or("This computer cannot decode that video safely")?;
         let (lang, vtt) = transcribe(&pcm, &|| sitting.now())?;
-        self.with_movies(&space, true, |b, _| o.lib.write().unwrap_or_else(|e| e.into_inner()).add_subtitle(b, &video, &lang, &vtt))?;
-        Ok(json!({ "lang": lang }))
+        let n = self.with_movies(&space, true, |b, _| o.lib.write().unwrap_or_else(|e| e.into_inner()).add_subtitle(b, &video, &lang, &vtt))?;
+        Ok(json!({ "lang": lang, "n": n }))
     }
 
     /// Files and folders the person picked, read for the Import screen:
@@ -1128,6 +1128,8 @@ fn video_json(m: &Movies, v: &library::Video, now: i64) -> Value {
             w if w >= 3800 => Some("4K"), w if w >= 1900 => Some("1080p"), w if w >= 1260 => Some("720p"), w if w > 0 => Some("SD"), _ => None }),
         "mime": commonty_movies_core::probe::mime(&v.tracks, v.container == "webm"),
         "subs": v.subtitles.iter().map(|(lang, _)| lang).collect::<Vec<_>>(),
+        // which of them were made from the sound
+        "made": v.subtitles.iter().enumerate().filter(|(_, (_, name))| commonty_movies_store::made_subtitle(name)).map(|(n, _)| n).collect::<Vec<_>>(),
         // text tracks in it this could not read: language and why
         "unread": v.unread.iter().map(|(lang, why)| json!({ "lang": lang, "why": why })).collect::<Vec<_>>(),
         // picture subtitles inside the file, burned in by a converter

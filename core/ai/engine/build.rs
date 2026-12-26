@@ -36,6 +36,7 @@ fn main() {
         .arg("-S").arg(manifest.join("native"))
         .arg("-B").arg(&out)
         .arg("-DCMAKE_BUILD_TYPE=Release")
+        .arg(format!("-DCOMMONTY_VULKAN={}", if std::env::var_os("CARGO_FEATURE_VULKAN").is_some() { "ON" } else { "OFF" }))
         .arg("-DCMAKE_POLICY_VERSION_MINIMUM=3.5");
     if os == "macos" {
         // the processor this app is for, which may be the other Mac's
@@ -54,6 +55,7 @@ fn main() {
         "mtmd" | "whisper" => 1,
         "llama" => 2,
         "ggml" => 3,
+        "ggml-vulkan" => 4,
         "ggml-cpu" => 4,
         "ggml-base" => 5,
         _ => 5,

@@ -22,6 +22,9 @@ fn pinned(env: &str, file: &str, url: &str, sha: &str) -> PathBuf {
         assert_eq!(sha_hex(&std::fs::read(&path).unwrap()), sha, "the given model is not the pinned file");
         return path;
     }
+    // one test fetches it, the others wait: two writing the same file took it from under each other
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
     let dir = option_env!("CARGO_TARGET_TMPDIR").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
     let path = dir.join(file);
     if let Ok(b) = std::fs::read(&path) {
@@ -33,7 +36,7 @@ fn pinned(env: &str, file: &str, url: &str, sha: &str) -> PathBuf {
     let mut body = Vec::new();
     ureq::get(url).call().expect("model download").into_body().into_reader().read_to_end(&mut body).unwrap();
     assert_eq!(sha_hex(&body), sha, "the downloaded model is not the pinned file");
-    let tmp = path.with_extension("part");
+    let tmp = path.with_extension(format!("part-{}", std::process::id()));
     std::fs::write(&tmp, &body).unwrap();
     std::fs::rename(&tmp, &path).unwrap();
     path
@@ -50,8 +53,30 @@ pub fn whisper_model() -> PathBuf {
     pinned("COMMONTY_TEST_WHISPER_MODEL", "ggml-tiny.en.bin", WHISPER_URL, WHISPER_SHA)
 }
 
+/// One model answers at a time: each uses every core, and several at once only wait for each other.
+pub fn alone() -> std::sync::MutexGuard<'static, ()> {
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    ONE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 pub fn chat_model() -> PathBuf {
     pinned("COMMONTY_TEST_CHAT_MODEL", "smollm2-135m-q8.gguf", CHAT_URL, CHAT_SHA)
+}
+
+/// This test program again, running its test `the_engine` alone: with what the test harness prints sent to the
+/// errors, and the engine's answers, which that test writes to descriptor 3, read where the app reads them
+pub fn as_engine() -> std::process::Command {
+    let mut c = std::process::Command::new("sh");
+    c.args(["-c", "exec \"$0\" \"$@\" 3>&1 1>&2"]).arg(std::env::current_exe().unwrap());
+    c.args(["--exact", "the_engine", "--nocapture"]).env(ENGINE, "1");
+    c
+}
+const ENGINE: &str = "COMMONTY_TEST_ENGINE";
+
+/// What `the_engine` writes to, None in an ordinary run of the tests
+pub fn engine_out() -> Option<std::fs::File> {
+    std::env::var_os(ENGINE)?;
+    Some(std::fs::OpenOptions::new().write(true).open("/dev/fd/3").unwrap())
 }
 
 /// the public-domain sample: 16 kHz mono, 11 s

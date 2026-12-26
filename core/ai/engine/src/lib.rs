@@ -1,13 +1,13 @@
 //! The ggml engine (docs/design/dictation.md, Engines and Dependencies):
-//! whisper.cpp, vendored at one pinned release, behind our own thin C layer
-//! (`native/shim.cpp`). This crate is the only place with `unsafe` for it.
+//! whisper.cpp and llama.cpp, vendored at one pinned release each, behind our
+//! own thin C layer (`native/`), for Dictation, AI and Monty. This crate is the only place with `unsafe` for it.
 //! Nothing here reaches the network or the disk beyond opening the model
 //! file it is given, and it never translates.
 pub mod asr_lang;
 pub mod backend;
 pub use backend::Ggml;
 use std::hash::{DefaultHasher, Hasher};
-use std::ffi::{CStr, CString, c_char, c_float, c_int, c_longlong};
+use std::ffi::{CStr, CString, c_char, c_float, c_int, c_longlong, c_uint, c_ulonglong, c_void};
 use std::path::Path;
 use std::sync::atomic::AtomicI32;
 
@@ -56,7 +56,21 @@ native! {
     fn ce_llama_open(path: *const c_char, n_ctx: c_int, n_gpu_layers: c_int, threads: c_int) -> *mut Raw;
     fn ce_llama_close(l: *mut Raw);
     fn ce_llama_chat(l: *mut Raw, system: *const c_char, user: *const c_char, max_new: c_int, out: *mut c_char, cap: c_int) -> c_int;
+    fn ce_llama_forget(l: *mut Raw);
+    fn ce_llama_answer(l: *mut Raw, roles: *const *const c_char, texts: *const *const c_char, n: c_int, max_new: c_int, room: c_int, temp: c_float, top_p: c_float, seed: c_uint, said: Told, to: *mut c_void, done: *mut RawDone) -> c_int;
+    fn ce_gpu_memory(name: *mut c_char, cap: c_int) -> c_ulonglong;
 }
+
+type Told = unsafe extern "C" fn(*mut c_void, *const c_char, c_int) -> c_int;
+
+#[repr(C)]
+#[derive(Default)]
+struct RawDone {
+    prompt: c_int,
+    reused: c_int,
+    output: c_int,
+}
+
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Error {
@@ -463,7 +477,69 @@ impl Drop for Vad {
     }
 }
 
-/// A chat model (GGUF) run greedily: temperature 0, no sampling choices.
+/// How an answer is written: `temperature` 0 always takes the likeliest word.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Sampling {
+    pub temperature: f32,
+    pub top_p: f32,
+    pub seed: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ended {
+    Whole,
+    /// cut at the limit asked, or where the context ended
+    Limit,
+    Stopped,
+}
+
+/// Tokens: of the conversation, how many of those were read before and not again, and of the answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Answered {
+    pub ended: Ended,
+    pub prompt: u32,
+    pub reused: u32,
+    pub output: u32,
+}
+
+/// The largest GPU this build can use, its name and its memory in bytes; None: models run on the processor.
+pub fn gpu() -> Option<(String, u64)> {
+    let mut name = [0 as c_char; 128];
+    // SAFETY: name holds 128 bytes; the layer writes at most that, with a NUL.
+    let memory = unsafe { ce_gpu_memory(name.as_mut_ptr(), name.len() as c_int) };
+    // SAFETY: NUL-terminated by the layer, and all zero before.
+    (memory > 0).then(|| (unsafe { CStr::from_ptr(name.as_ptr()) }.to_string_lossy().into_owned(), memory))
+}
+
+/// What the C layer tells `answer`: whole characters go on, a character cut between two pieces waits for the rest.
+struct Teller<'a> {
+    out: &'a mut dyn FnMut(&str) -> bool,
+    part: Vec<u8>,
+}
+
+impl Teller<'_> {
+    fn take(&mut self, bytes: &[u8]) -> bool {
+        self.part.extend_from_slice(bytes);
+        let whole = match std::str::from_utf8(&self.part) {
+            Ok(_) => self.part.len(),
+            // not the start of a character still coming: shown as a replacement mark, never held for ever
+            Err(e) if e.error_len().is_some() => self.part.len(),
+            Err(e) => e.valid_up_to(),
+        };
+        let text = String::from_utf8_lossy(&self.part[..whole]).into_owned();
+        self.part.drain(..whole);
+        (self.out)(&text)
+    }
+}
+
+unsafe extern "C" fn said(to: *mut c_void, bytes: *const c_char, n: c_int) -> c_int {
+    // SAFETY: `to` is the Teller `answer` holds for the whole call, on this thread; bytes are valid for n.
+    let (t, b) = unsafe { (&mut *(to as *mut Teller), std::slice::from_raw_parts(bytes as *const u8, n.max(0) as usize)) };
+    // a panic must not cross the C layer: it ends the answer
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| t.take(b))).map_or(1, |go| c_int::from(!go))
+}
+
+/// A chat model (GGUF).
 pub struct Llama {
     raw: *mut Raw,
     n_ctx: usize,
@@ -501,6 +577,46 @@ impl Llama {
         }
         out.truncate(n as usize);
         Ok(String::from_utf8_lossy(&out).into_owned())
+    }
+
+    /// Answers a conversation (role and words, oldest first), telling `out` each piece as it is written; `out`
+    /// answers whether to go on, and is asked with an empty piece while the conversation is still being read.
+    /// A last message of the "assistant" is an answer cut short: only what comes after it is told.
+    /// What was read stays in the model's memory until `forget`, `chat` or a conversation that does not go on
+    /// from it, so the next message of the same one is not read from the start. `Error::Audio` is a conversation
+    /// too long for the context.
+    pub fn answer(&mut self, messages: &[(&str, &str)], max_new: usize, how: Sampling, out: &mut dyn FnMut(&str) -> bool) -> Result<Answered, Error> {
+        if messages.is_empty() || max_new == 0 {
+            return Err(Error::Audio);
+        }
+        let own = |s: &str| CString::new(s).map_err(|_| Error::Language);
+        let roles = messages.iter().map(|m| own(m.0)).collect::<Result<Vec<_>, _>>()?;
+        // a NUL cannot be typed, and would end the C layer's text there
+        let texts = messages.iter().map(|m| own(&m.1.replace('\0', ""))).collect::<Result<Vec<_>, _>>()?;
+        let (r, t): (Vec<_>, Vec<_>) = (roles.iter().map(|c| c.as_ptr()).collect(), texts.iter().map(|c| c.as_ptr()).collect());
+        let mut teller = Teller { out, part: Vec::new() };
+        let mut done = RawDone::default();
+        let max_new = max_new.min(self.n_ctx);
+        // room for a real answer, or the caller is told to leave the oldest messages out
+        let room = max_new.min(self.n_ctx / 4);
+        // SAFETY: every pointer lives until the call returns; `said` is called on this thread, only during it.
+        let rc = unsafe {
+            ce_llama_answer(self.raw, r.as_ptr(), t.as_ptr(), messages.len() as c_int, max_new as c_int, room as c_int, how.temperature, how.top_p, how.seed, said, (&raw mut teller).cast(), &mut done)
+        };
+        let ended = match rc {
+            0 => Ended::Whole,
+            1 => Ended::Limit,
+            2 => Ended::Stopped,
+            -2 => return Err(Error::Audio),
+            _ => return Err(Error::Engine),
+        };
+        Ok(Answered { ended, prompt: done.prompt as u32, reused: done.reused as u32, output: done.output as u32 })
+    }
+
+    /// Nothing of any conversation is left in the model's memory.
+    pub fn forget(&mut self) {
+        // SAFETY: raw is live while self is.
+        unsafe { ce_llama_forget(self.raw) }
     }
 }
 

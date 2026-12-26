@@ -252,6 +252,13 @@ fn on_the_graphics_device_the_words_are_the_same_and_the_first_answer_is_not_the
     let t = Instant::now();
     let first = hear(&g, &pcm, &[], &[]);
     let first_s = t.elapsed().as_secs_f32();
+    // while it is spoken: its beginning, then all of it, going on from there
+    g.clear(0).unwrap();
+    hear(&g, &pcm[..5 * 16_000], &[], &[]);
+    let on = hear(&g, &pcm, &[], &[]);
+    assert_eq!(words(&first[0].2), words(&on[0].2));
+    // and all of it anew
+    g.clear(0).unwrap();
     let t = Instant::now();
     let second = hear(&g, &pcm, &[], &[]);
     let second_s = t.elapsed().as_secs_f32();

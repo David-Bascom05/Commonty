@@ -107,15 +107,10 @@ ce_asr * ce_asr_open(const char * model_path, const char * mmproj_path, int use_
     // the strongest graphics device alone (the model and its audio part both on it), or the processor
     ggml_backend_dev_t gpu = use_gpu ? ce_pick_gpu(nullptr, nullptr) : nullptr;
     ggml_backend_dev_t only[2] = {gpu, nullptr};
-    if (gpu) {
-        mp.devices = only;
-        mp.n_gpu_layers = 999;
-        mp.main_gpu = 0;
-        set_device(ggml_backend_dev_name(gpu));
-    } else {
-        mp.n_gpu_layers = 0;
-        set_device(nullptr);
-    }
+    // (with no device named, llama.cpp would take a card's memory and give it work even with no layer on it)
+    mp.devices = only;
+    mp.n_gpu_layers = gpu ? 999 : 0;
+    set_device(gpu ? ggml_backend_dev_name(gpu) : nullptr);
     use_gpu = gpu != nullptr;
     mp.use_mmap = true;
     llama_model * m = llama_model_load_from_file(model_path, mp);
