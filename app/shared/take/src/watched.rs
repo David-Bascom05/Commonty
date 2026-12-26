@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 use crate::picked::Picked;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, UNIX_EPOCH};
+use std::time::Duration;
 
 /// How often an app looks through its folders while it is unlocked
 pub const EVERY: Duration = Duration::from_secs(300);
@@ -220,6 +220,7 @@ fn sha256(file: &Picked) -> std::io::Result<String> {
 mod tests {
     use super::*;
     use std::cell::{Cell, RefCell};
+    use std::time::UNIX_EPOCH;
 
     // an app that wants songs; `left` files are taken before the device locks
     struct Songs {
