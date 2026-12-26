@@ -42,6 +42,10 @@ Under **What friends see of you**, type a name and click **Save**, or click **Ch
 
 Game servers show only when you [turn that on](../apps/games/friends.md).
 
+## Invite a friend to your game server
+
+Click **Invite to play** beside their name, then **Invite** beside the server. It is there when you have a server of your own.
+
 ## Remove or block someone
 
 - **Remove** takes you off each other's lists.

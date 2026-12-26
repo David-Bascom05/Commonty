@@ -145,7 +145,8 @@ function friendCard(s, done) {
     : btn("Join", async () => { try { done(await people({ do: "joinServer", id: s.id })); } catch (e) { fail(e); } });
   return el("div", { className: "server", dataset: { friend: s.id } }, cover(g),
     el("span", { className: "who" }, el("span", { className: "name", text: s.name }), el("span", { className: "game", text: g?.name ?? "" }),
-      el("span", { className: "game", text: `${s.owner}'s` }), join));
+      el("span", { className: "game", text: `${s.owner}'s` }), join,
+      s.asked ? el("span", { className: "game", text: "Opens once their device is on", title: `One of ${s.owner}'s devices lets you in` }) : null));
 }
 
 // the owner's choice for this one server
