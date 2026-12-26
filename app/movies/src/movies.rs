@@ -131,6 +131,7 @@ impl Blobs for Store<'_> {
     fn get(&self, name: &str) -> Result<Vec<u8>, String> { self.saves().range(name, 0, u64::MAX) }
     // a small file by core's saves, larger ones as the uploader does
     fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
+        commonty_app_core::apps::declared("movies", name)?;
         commonty_app_device::plans::changed(&self.0.dir, name);
         if bytes.len() <= commonty_app_device::reads::SAVE_FILE_MAX {
             return self.saves().write(name, bytes);
@@ -143,6 +144,7 @@ impl Blobs for Store<'_> {
     }
     // on this device's disk when it returns, a sync under way or not
     fn update(&self, name: &str, join: merged::Join, change: &mut merged::Change) -> Result<Option<Vec<u8>>, String> {
+        commonty_app_core::apps::declared("movies", name)?;
         commonty_app_device::plans::changed(&self.0.dir, name);
         self.saves().update_joined(name, join, change)
     }
@@ -150,11 +152,15 @@ impl Blobs for Store<'_> {
         let mut all = self.0.with_client(|c| Ok(c.list_under(prefix).into_iter()
             .map(|l| (l.name, format!("{}.{}", l.version.device, l.version.seq))).collect()))?;
         self.saves().overlay(prefix, &mut all)?;
+        // its own names only: any other file there is the person's, never read,
+        // joined or freed as the app's
+        all.retain(|(n, _): &(String, String)| commonty_app_core::apps::own_file(n));
         Ok(all)
     }
     fn put_reader(&self, name: &str, r: &mut dyn std::io::Read) -> Result<(), String> {
+        commonty_app_core::apps::declared("movies", name)?;
         commonty_app_device::plans::changed(&self.0.dir, name);
-        self.0.by("movies").with_client_mut_bg(|c| c.put_reader(name, r).map(|_| ()).map_err(|e| e.to_string()))
+        self.0.by("movies").take_file(name, r)
     }
     fn get_range(&self, name: &str, offset: u64, len: u64) -> Result<Vec<u8>, String> { self.saves().range(name, offset, len) }
     fn age(&self) -> Option<i64> {
@@ -176,6 +182,7 @@ impl InShared<'_, '_> {
 impl Blobs for InShared<'_, '_> {
     fn get(&self, name: &str) -> Result<Vec<u8>, String> { self.c.lock().unwrap_or_else(|e| e.into_inner()).get(name) }
     fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
+        commonty_app_core::apps::declared("movies", name)?;
         self.c.lock().unwrap_or_else(|e| e.into_inner()).put(name, bytes, now_ms())?;
         self.wrote();
         Ok(())
@@ -188,11 +195,12 @@ impl Blobs for InShared<'_, '_> {
         Ok(())
     }
     fn list(&self, prefix: &str) -> Result<Vec<(String, String)>, String> {
-        Ok(self.c.lock().unwrap_or_else(|e| e.into_inner()).entries().into_iter().filter(|e| e.name.starts_with(prefix))
+        Ok(self.c.lock().unwrap_or_else(|e| e.into_inner()).entries().into_iter().filter(|e| e.name.starts_with(prefix) && commonty_app_core::apps::own_file(&e.name))
             .map(|e| (e.name, format!("{}.{}", e.size, e.time))).collect())
     }
     fn age(&self) -> Option<i64> { Some(0) }
     fn put_reader(&self, name: &str, r: &mut dyn std::io::Read) -> Result<(), String> {
+        commonty_app_core::apps::declared("movies", name)?;
         self.c.lock().unwrap_or_else(|e| e.into_inner()).put_reader(name, r, now_ms())?;
         self.wrote();
         Ok(())
@@ -210,13 +218,14 @@ struct Own<'c> {
 }
 impl Blobs for Own<'_> {
     fn get(&self, name: &str) -> Result<Vec<u8>, String> { self.c.lock().unwrap_or_else(|e| e.into_inner()).get(name).map_err(|e| e.to_string()) }
-    fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String> { self.c.lock().unwrap_or_else(|e| e.into_inner()).put(name, bytes).map(|_| ()).map_err(|e| e.to_string()) }
+    fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String> { commonty_app_core::apps::declared("movies", name)?; self.c.lock().unwrap_or_else(|e| e.into_inner()).put(name, bytes).map(|_| ()).map_err(|e| e.to_string()) }
     fn delete(&self, name: &str) -> Result<(), String> { self.c.lock().unwrap_or_else(|e| e.into_inner()).delete(name).map(|_| ()).map_err(|e| e.to_string()) }
     fn update(&self, name: &str, join: merged::Join, change: &mut merged::Change) -> Result<Option<Vec<u8>>, String> {
+        commonty_app_core::apps::declared("movies", name)?;
         merged::update(&mut self.c.lock().unwrap_or_else(|e| e.into_inner()), name, join, change)
     }
     fn list(&self, prefix: &str) -> Result<Vec<(String, String)>, String> {
-        Ok(self.c.lock().unwrap_or_else(|e| e.into_inner()).list_under(prefix).into_iter()
+        Ok(self.c.lock().unwrap_or_else(|e| e.into_inner()).list_under(prefix).into_iter().filter(|l| commonty_app_core::apps::own_file(&l.name))
             .map(|l| (l.name, format!("{}.{}", l.version.device, l.version.seq))).collect())
     }
     fn age(&self) -> Option<i64> { self.age }
@@ -234,7 +243,7 @@ impl Blobs for Lazy<'_> {
     fn put(&self, _: &str, _: &[u8]) -> Result<(), String> { Err("not written from here".into()) }
     fn delete(&self, _: &str) -> Result<(), String> { Err("not written from here".into()) }
     fn list(&self, prefix: &str) -> Result<Vec<(String, String)>, String> {
-        self.d.with_shared(family(&self.space)?, false, |c| Ok(c.entries().into_iter().filter(|e| e.name.starts_with(prefix)).map(|e| (e.name, format!("{}.{}", e.size, e.time))).collect()))
+        self.d.with_shared(family(&self.space)?, false, |c| Ok(c.entries().into_iter().filter(|e| e.name.starts_with(prefix) && commonty_app_core::apps::own_file(&e.name)).map(|e| (e.name, format!("{}.{}", e.size, e.time))).collect()))
     }
     fn age(&self) -> Option<i64> { Some(0) }
     fn get_range(&self, name: &str, offset: u64, len: u64) -> Result<Vec<u8>, String> {
@@ -1198,7 +1207,7 @@ mod kept_when_busy {
         crate::register();
         commonty_app_device::testing::between(|d| {
             let s = Store(d);
-            let mut all: Vec<_> = s.list("movies/x/").unwrap().into_iter().map(|(n, _)| (n.clone(), String::from_utf8(s.get(&n).unwrap()).unwrap())).collect();
+            let mut all: Vec<_> = d.with_client(|c| Ok(c.list_under("movies/x/"))).unwrap().into_iter().map(|l| l.name).map(|n| (n.clone(), String::from_utf8(s.get(&n).unwrap()).unwrap())).collect();
             all.sort();
             let all: Vec<_> = all.iter().map(|(n, t)| (n.as_str(), t.as_str())).collect();
             assert_eq!(all, [("movies/x/file", "two"), ("movies/x/made", "changed"), ("movies/x/record", "three")]);
@@ -1211,10 +1220,10 @@ mod kept_when_busy {
     fn a_change_is_there_whichever_step_the_app_ends_at() {
         use commonty_app_device::testing::{ended_at_every_step, hold_client};
         crate::register();
-        let (one, gone, new) = ("movies/x/one".to_string(), "movies/x/gone".to_string(), "movies/x/new".to_string());
+        let (one, gone, new) = (format!("movies/m/{}", "1".repeat(32)), format!("movies/m/{}", "2".repeat(32)), format!("movies/m/{}", "3".repeat(32)));
         let shows = |d: &Device| {
             let s = Store(d);
-            let all: Vec<String> = s.list("movies/x/").unwrap().into_iter().map(|(n, _)| format!("{n} {}", String::from_utf8(s.get(&n).unwrap()).unwrap())).collect();
+            let all: Vec<String> = s.list("movies/m/").unwrap().into_iter().map(|(n, _)| format!("{n} {}", String::from_utf8(s.get(&n).unwrap()).unwrap())).collect();
             format!("{all:?}")
         };
         let before = |d: &Device| {
@@ -1242,31 +1251,32 @@ mod kept_when_busy {
         let d = alone(tmp.path());
         d.unlock(Some(PIN)).unwrap();
         let s = Store(&d);
-        let listed = || s.list("movies/x/").unwrap().into_iter().map(|l| l.0).collect::<Vec<_>>();
-        s.put("movies/x/changed", b"one").unwrap();
-        s.put("movies/x/gone", b"old").unwrap();
-        assert_eq!(s.get("movies/x/changed").unwrap(), b"one");
+        let (changed, gone) = (format!("movies/m/{}", "c".repeat(32)), format!("movies/m/{}", "d".repeat(32)));
+        let listed = || s.list("movies/m/").unwrap().into_iter().map(|l| l.0).collect::<Vec<_>>();
+        s.put(&changed, b"one").unwrap();
+        s.put(&gone, b"old").unwrap();
+        assert_eq!(s.get(&changed).unwrap(), b"one");
 
         let sync = hold_client(&d);
-        s.put("movies/x/changed", b"two").unwrap();
-        s.delete("movies/x/gone").unwrap();
-        assert_eq!(s.get("movies/x/changed").unwrap(), b"two", "read back at once");
-        assert_eq!(s.get_range("movies/x/changed", 1, 9).unwrap(), b"wo", "a part of it too, to its end");
-        assert!(s.get_range("movies/x/gone", 0, 1).is_err());
-        assert!(s.get("movies/x/gone").is_err(), "deleted at once");
-        assert_eq!(listed(), ["movies/x/changed"]);
+        s.put(&changed, b"two").unwrap();
+        s.delete(&gone).unwrap();
+        assert_eq!(s.get(&changed).unwrap(), b"two", "read back at once");
+        assert_eq!(s.get_range(&changed, 1, 9).unwrap(), b"wo", "a part of it too, to its end");
+        assert!(s.get_range(&gone, 0, 1).is_err());
+        assert!(s.get(&gone).is_err(), "deleted at once");
+        assert_eq!(listed(), [changed.as_str()]);
         drop(sync);
 
         // given to storage before the next change there
         d.with_client_mut(|c| {
-            assert_eq!(c.get("movies/x/changed").map_err(|e| e.to_string())?, b"two");
-            assert!(c.heads_of("movies/x/gone").is_empty(), "the delete reached storage");
+            assert_eq!(c.get(&changed).map_err(|e| e.to_string())?, b"two");
+            assert!(c.heads_of(&gone).is_empty(), "the delete reached storage");
             Ok(())
         })
         .unwrap();
-        assert_eq!(s.get("movies/x/changed").unwrap(), b"two");
-        assert!(s.get("movies/x/gone").is_err());
-        assert_eq!(listed(), ["movies/x/changed"]);
+        assert_eq!(s.get(&changed).unwrap(), b"two");
+        assert!(s.get(&gone).is_err());
+        assert_eq!(listed(), [changed.as_str()]);
     }
 
     #[test]
@@ -1276,16 +1286,17 @@ mod kept_when_busy {
         let d = alone(tmp.path());
         d.unlock(Some(PIN)).unwrap();
         let s = Store(&d);
-        s.put("movies/x/f", b"one").unwrap();
+        let f = format!("movies/m/{}", "f".repeat(32));
+        s.put(&f, b"one").unwrap();
         let sync = hold_client(&d);
-        s.put("movies/x/f", b"two").unwrap();
+        s.put(&f, b"two").unwrap();
         drop(sync);
         // the storage is free again, and what was kept still waits
-        s.put("movies/x/f", b"three").unwrap();
-        assert_eq!(s.get("movies/x/f").unwrap(), b"three");
+        s.put(&f, b"three").unwrap();
+        assert_eq!(s.get(&f).unwrap(), b"three");
         d.with_client_mut(|c| {
-            assert_eq!(c.get("movies/x/f").map_err(|e| e.to_string())?, b"three");
-            assert_eq!(c.heads_of("movies/x/f").len(), 1, "no copy beside it");
+            assert_eq!(c.get(&f).map_err(|e| e.to_string())?, b"three");
+            assert_eq!(c.heads_of(&f).len(), 1, "no copy beside it");
             Ok(())
         })
         .unwrap();
@@ -1390,5 +1401,26 @@ mod tests {
         let names: Vec<&str> = m.library().titles.values().map(|t| t.name.as_str()).collect();
         for want in ["Mine 1", "Mine 2", "Mine 3", "Meanwhile", "Theirs"] { assert!(names.contains(&want), "{want} is not in {names:?}"); }
         assert!(m.library().titles.contains_key(&theirs));
+    }
+}
+
+#[cfg(all(test, unix, not(target_os = "android")))]
+mod whose {
+    use super::*;
+
+    // a person may have a folder called movies: what is in it is no concern of
+    // the app's, which reads, joins and frees what it lists
+    #[test]
+    fn an_app_lists_its_own_files_alone() {
+        crate::register();
+        let tmp = tempfile::tempdir().unwrap();
+        let d = commonty_app_device::testing::alone(tmp.path());
+        d.unlock(Some("654321")).unwrap();
+        let own = format!("movies/o/{id}", id = "a".repeat(32));
+        for n in [own.as_str(), "movies/o/film.mkv", "movies/film.mkv", "movies/s/one/1"] {
+            d.save_file(n, b"1").unwrap();
+        }
+        let names: Vec<String> = Store(&d).list("movies/").unwrap().into_iter().map(|(n, _)| n).collect();
+        assert_eq!(names, [own]);
     }
 }

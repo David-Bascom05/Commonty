@@ -17,6 +17,7 @@ pub mod crash;
 pub mod device;
 pub mod devkey;
 pub mod feed;
+pub mod files;
 pub mod guest_words;
 pub mod hooks;
 #[cfg(not(target_os = "android"))]
@@ -35,6 +36,7 @@ pub mod shared;
 pub mod signin;
 pub mod sitting;
 pub mod trust;
+pub mod uploads;
 
 // what the end-to-end tests of the device and its services share
 #[cfg(all(any(test, feature = "testing"), unix))]
@@ -59,6 +61,8 @@ mod e2e_no_lock;
 mod e2e_adding;
 #[cfg(all(test, unix))]
 mod e2e_back;
+#[cfg(all(test, unix))]
+mod e2e_take;
 #[cfg(all(test, unix))]
 mod e2e_recovery;
 #[cfg(all(test, unix))]
