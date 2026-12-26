@@ -355,5 +355,18 @@ test("the built site: every page, nothing inline, nothing from elsewhere, every 
   assert.deepEqual(JSON.parse(readFileSync(join(out, "version.json"), "utf8")), { version: "0.12" });
   const stripped = { ...rel, files: { ...rel.files, deb: { ...rel.files.deb, sha256: null } } };
   assert.throws(() => build(join(out, "..", "again"), stripped), /Commonty_0.12.0_amd64.deb is not signed/);
+  // the sidebar's folders: those of the shown page are open, and only those
+  const albums = readFileSync(join(out, "docs", "apps", "photos", "albums", "index.html"), "utf8");
+  assert.deepEqual([...albums.matchAll(/<details data-folder="([^"]*)" open>/g)].map((m) => m[1]), ["Apps", "Apps/Photos"]);
+  assert.equal(albums.match(/ aria-current="page"/g).length, 1);
+  // the search's words, and where on its page each heading is
+  const index = JSON.parse(readFileSync(join(out, "docs", "search.json"), "utf8"));
+  assert.ok(files.includes(/data-search="([^"]+)"/.exec(albums)[1]), "the search's script");
+  for (const p of index) {
+    const html = readFileSync(join(out, p.url, "index.html"), "utf8");
+    assert.ok(p.passages.length && p.place, p.url);
+    for (const [head, id] of Object.entries(p.ids)) assert.ok(html.includes(` id="${id}"`), `${p.url}: ${head}`);
+    for (const { head } of p.passages) assert.ok(!head || p.ids[head], `${p.url}: ${head}`);
+  }
   assert.match(readFileSync(join(out, "_redirects"), "utf8"), /^\/docs\/ \/docs\/start-here\/what-commonty-is\/ 302$/m);
 });

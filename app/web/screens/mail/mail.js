@@ -678,6 +678,10 @@ document.addEventListener("visibilitychange", () => { if (document.hidden) flush
 window.addEventListener("pagehide", flush);
 window.addEventListener("commonty-closing", () => { flush(); discardNow(); });
 
+// whose words are being saved: they go with a sign-out, a lock keeps them
+let person = {};
+window.addEventListener("commonty-locked", () => { if (!status.setUp) person = {}; });
+
 export const compose = {
   frame: "app",
   service: "Mail",
@@ -705,7 +709,9 @@ export const compose = {
       const a = [to, subject, body].includes(document.activeElement) ? document.activeElement : body;
       return { id, field: a.id, start: a.selectionStart, end: a.selectionEnd, top: body.scrollTop };
     };
+    const whose = person;
     const write = async ({ draft, at }) => {
+      if (whose !== person) return;
       // nothing typed yet is no draft
       if (!stamp && blank(draft)) return;
       try {
@@ -725,7 +731,7 @@ export const compose = {
       } catch (e) {
         mine.failed = true;
         unsaved(String(e));
-        if (!mine.closed) keeper.changed();
+        if (!mine.closed && whose === person) keeper.changed();
       }
     };
     const idle = () => { if (again) { again = false; reload(); } };
