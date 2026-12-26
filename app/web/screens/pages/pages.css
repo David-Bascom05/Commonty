@@ -112,7 +112,7 @@
 @media (pointer: coarse) { .pages-screen .ptoc button { min-height: 44px; } }
 /* a plain table: as wide as its cells need, scrolled in itself */
 .pages-screen .blk.tablecard { padding: 8px 0; }
-.pages-screen .ptable { position: relative; flex: 1; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr) 36px; }
+.pages-screen .ptable { position: relative; flex: 1; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr) 24px; gap: 4px; }
 .pages-screen .ptscroll { overflow-x: auto; }
 .pages-screen .ptable table { width: 100%; border-collapse: collapse; }
 .pages-screen .ptable td,
@@ -122,13 +122,29 @@
 .pages-screen .ptable td:focus-within,
 .pages-screen .ptable th:focus-within { outline: 2px solid var(--green); outline-offset: -2px; }
 .pages-screen .ptable .txt { min-height: 1.6em; }
-.pages-screen .ptmore { position: relative; }
-.pages-screen .ptmore c-iconbutton { position: absolute; top: var(--row, 0); left: 4px; }
-.pages-screen .ptable:not(:focus-within) .ptmore { visibility: hidden; }
-.pages-screen .ptadds { display: flex; gap: 4px; margin-top: 4px; opacity: 0; }
-.pages-screen .ptable:hover .ptadds,
-.pages-screen .ptable:focus-within .ptadds { opacity: 1; }
-@media (pointer: coarse) { .pages-screen .ptadds { opacity: 1; } }
+/* on the table's edges: a handle for the row and one for the column, and what adds one */
+.pages-screen .ptgrip { position: absolute; z-index: 1; transform: translate(-50%, -50%); touch-action: none; cursor: grab; }
+.pages-screen .ptgrip.row { left: 0; }
+.pages-screen .ptgrip.col { top: 0; }
+.pages-screen .ptgrip button { width: 16px; height: 28px; }
+.pages-screen .ptgrip.col button { width: 28px; height: 16px; }
+.pages-screen .ptgrip .icon { width: 14px; height: 14px; }
+.pages-screen .ptgrip.col .icon { transform: rotate(90deg); }
+.pages-screen .ptgrip[hidden],
+.pages-screen .ptable:not(.on) .ptgrip:not(:focus-within):not(:has([aria-expanded="true"])) { display: none; }
+.pages-screen .ptdrop { position: absolute; border-radius: 2px; background: var(--accent); pointer-events: none; }
+.pages-screen .ptdrop.row { left: 0; right: 28px; top: var(--at); height: 3px; }
+.pages-screen .ptdrop.col { top: 0; bottom: 28px; left: var(--at); width: 3px; }
+.pages-screen .ptplus { opacity: 0; }
+.pages-screen .ptplus button { width: 100%; height: 100%; min-height: 24px; background: var(--panel); }
+.pages-screen .ptable:hover .ptplus,
+.pages-screen .ptable:focus-within .ptplus { opacity: 1; }
+@media (pointer: coarse) {
+  .pages-screen .ptable { grid-template-columns: minmax(0, 1fr) 36px; }
+  .pages-screen .ptplus { opacity: 1; }
+  .pages-screen .ptplus.row button { min-height: 44px; }
+  .pages-screen .ptgrip button::after { content: ""; position: absolute; inset: -12px; }
+}
 .pages-screen .blk.cardwords { flex-direction: column; align-items: stretch; gap: 0; }
 .pages-screen hr.divider { border: 0; border-top: 1px solid var(--edge); margin: 12px 0; width: 100%; }
 .pages-screen .tail { height: 120px; margin-top: 8px; border: 0; background: none; cursor: text; width: 100%; }
