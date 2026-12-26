@@ -59,12 +59,27 @@ pub(crate) static LIST_HANGS: std::sync::atomic::AtomicBool = std::sync::atomic:
 /// the controller's list failing with this, the last answer kept
 pub(crate) static LIST_FAILS: Mutex<Option<String>> = Mutex::new(None);
 
+/// what dev's box says of its CPU while set: a share, or null for not known
+pub(crate) static CPU: Mutex<Option<Value>> = Mutex::new(None);
+/// dev's numbers as kept on the device from three minutes ago
+fn kept_nows() -> Value {
+    let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0) - 180;
+    let gib = 1u64 << 30;
+    let v = json!({ "running": true, "since": 1_796_837_200u64, "cpuMillis": 4000, "cpu": 0.61, "memory": { "used": 3 * gib, "total": 8 * gib },
+        "root": { "used": 6 * gib, "total": 16 * gib }, "home": { "used": 18 * gib, "total": 48 * gib }, "events": [] });
+    let mut v = commonty_app_computers::computers::now_shown(&v, &[]);
+    v["at"] = json!(at);
+    json!({ "0123456789abcdef": v })
+}
+
 fn listed(w: &[Made]) -> Value {
     let all = json!({
         "computers": w.iter().map(raw).collect::<Vec<_>>(),
         "room": { "any": { "cpuMillis": 28000, "memory": 120u64 << 30, "box": "home2" }, "mine": { "cpuMillis": 6000, "memory": 24u64 << 30, "box": "home3" } },
     });
-    commonty_app_computers::computers::list_shown(&all, "david")
+    let mut v = commonty_app_computers::computers::list_shown(&all, "david");
+    v["nows"] = kept_nows();
+    v
 }
 
 pub(crate) fn computers(action: &Value) -> Result<Value, String> {
@@ -91,9 +106,10 @@ pub(crate) fn computers(action: &Value) -> Result<Value, String> {
             let t = 1_797_100_000u64;
             // a little movement each look, as a live page would see
             let wobble = (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0) % 7) as f64 / 100.0;
+            let cpu = CPU.lock().unwrap_or_else(|e| e.into_inner()).clone();
             let v = json!({
                 "running": running, "since": if running { json!(t - 3 * 86_400 - 3600) } else { Value::Null },
-                "cpuMillis": m.c["cpuMillis"], "cpu": if running { json!(0.23 + wobble) } else { Value::Null },
+                "cpuMillis": m.c["cpuMillis"], "cpu": if running { cpu.unwrap_or(json!(0.23 + wobble)) } else { Value::Null },
                 "memory": { "used": if running { json!(m.c["memory"].as_u64().unwrap_or(0) / 100 * 41) } else { Value::Null }, "total": m.c["memory"] },
                 "root": if running { json!({ "used": 6 * gib, "total": 16 * gib }) } else { Value::Null },
                 "home": if running { json!({ "used": 19 * gib, "total": 48 * gib }) } else { Value::Null },
@@ -104,7 +120,9 @@ pub(crate) fn computers(action: &Value) -> Result<Value, String> {
                     { "at": t - 9 * 86_400, "what": "created" },
                 ],
             });
-            Ok(commonty_app_computers::computers::now_shown(&v, &[t - 7200]))
+            let mut v = commonty_app_computers::computers::now_shown(&v, &[t - 7200]);
+            v["at"] = json!(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0));
+            Ok(v)
         }
         "terminal" if REFUSES.swap(false, std::sync::atomic::Ordering::SeqCst) =>
             Err("No terminal found on this computer. Install one (GNOME Terminal, Konsole, xterm…), or set TERMINAL to yours".into()),

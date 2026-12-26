@@ -11,7 +11,9 @@ crate::computers: #[cfg(target_os = "linux")] pub fn open_terminal_linux(cmd: &s
 crate::computers: #[cfg(target_os = "linux")] pub fn terminals(chosen: Option<String>) -> Vec<(String, Vec<&'static str>)>
 crate::computers: #[derive(Default)] pub struct Paced
 crate::computers: impl ComputersExt for Device
+crate::computers: impl KeptNows
 crate::computers: impl OfSitting for KeptKey
+crate::computers: impl OfSitting for KeptNows
 crate::computers: impl OfSitting for Said
 crate::computers: impl Paced
 crate::computers: impl Paced :: pub const fn new() -> Paced
@@ -46,6 +48,10 @@ crate::computers: pub trait ComputersExt :: fn computers_kept(&self, username: &
 crate::computers: pub trait ComputersExt :: fn computers_listed(&self, sitting: &Sitting, username: &str) -> Result<(Value, Option<String>), String>
 crate::computers: pub trait ComputersExt :: fn controller_key(&self) -> Result<std::sync::Arc<dyn DeviceKey>, String>
 crate::computers: pub trait ComputersExt :: fn keep_computers(&self, username: &str, all: &Value)
+crate::computers: pub trait ComputersExt :: fn keep_now(&self, sitting: &Sitting, username: &str, id: &str, v: &Value)
+crate::computers: pub trait ComputersExt :: fn nows_kept(&self, sitting: &Sitting, username: &str) -> Value
+crate::computers: pub trait ComputersExt :: fn seal_kept(&self, file: &str, v: &Value)
+crate::computers: pub trait ComputersExt :: fn unsealed(&self, file: &str, username: &str) -> Option<Value>
 crate::computers: pub use commonty_app_device::ask_pace::openssh_public
 crate::images: impl ImagesExt for Device
 crate::images: pub fn attach(answer: &mut Value, builds: &Value)
