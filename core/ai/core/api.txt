@@ -93,16 +93,20 @@ crate::chatgpt: #[derive(Clone, Debug)] pub struct Reach :: pub authorize: Strin
 crate::chatgpt: #[derive(Clone, Debug)] pub struct Reach :: pub configuration: String
 crate::chatgpt: #[derive(Clone, Debug)] pub struct Reach :: pub issuer: String
 crate::chatgpt: #[derive(Clone, Debug)] pub struct Reach :: pub token: String
+crate::chatgpt: #[derive(Clone, Debug, PartialEq)] pub struct Why
+crate::chatgpt: #[derive(Clone, Debug, PartialEq)] pub struct Why :: pub details: Option<String>
+crate::chatgpt: #[derive(Clone, Debug, PartialEq)] pub struct Why :: pub words: String
 crate::chatgpt: #[derive(Debug, PartialEq)] pub enum Came
 crate::chatgpt: #[derive(Debug, PartialEq)] pub enum Came :: Code { code: String, client: String }
 crate::chatgpt: #[derive(Debug, PartialEq)] pub enum Came :: Other
-crate::chatgpt: #[derive(Debug, PartialEq)] pub enum Came :: Refused(String)
+crate::chatgpt: #[derive(Debug, PartialEq)] pub enum Came :: Refused(Why)
 crate::chatgpt: #[derive(Debug, PartialEq)] pub enum Fail
-crate::chatgpt: #[derive(Debug, PartialEq)] pub enum Fail :: Said(String)
-crate::chatgpt: #[derive(Debug, PartialEq)] pub enum Fail :: Token
+crate::chatgpt: #[derive(Debug, PartialEq)] pub enum Fail :: Said(Why)
+crate::chatgpt: #[derive(Debug, PartialEq)] pub enum Fail :: Token(Why)
 crate::chatgpt: #[derive(Debug, PartialEq)] pub enum No
-crate::chatgpt: #[derive(Debug, PartialEq)] pub enum No :: Now(String)
-crate::chatgpt: #[derive(Debug, PartialEq)] pub enum No :: Refused
+crate::chatgpt: #[derive(Debug, PartialEq)] pub enum No :: Now(Why)
+crate::chatgpt: #[derive(Debug, PartialEq)] pub enum No :: Refused(Why)
+crate::chatgpt: impl From<&str> for Why
 crate::chatgpt: impl SignIn
 crate::chatgpt: impl SignIn :: pub fn address(&self, reach: &Reach, host: &str) -> String
 crate::chatgpt: impl SignIn :: pub fn came(&self, target: &str) -> Came

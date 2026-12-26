@@ -261,7 +261,7 @@ function message(c, r, comp, redraw, edit) {
   const at = sib.findIndex((x) => x.id === r.id);
   return el("div", { className: "ai-answer" },
     words(r) ? body(words(r)) : null,
-    r.error ? r.provenance?.name === "ChatGPT" && ai.state?.chatgpt.unknown?.line === r.error ? chatgptUnknown() : el("c-notice", { tone: "warn", text: r.error }) : null,
+    r.error ? ai.state?.chatgpt.unknown?.line === r.error ? chatgptUnknown() : el("c-notice", { tone: "warn", text: r.error }) : null,
     el("div", { className: "ai-foot" },
       sib.length > 1 ? el("span", { className: "ai-branch" },
         el("c-iconbutton", { icon: "back", label: "Previous answer", size: "small", disabled: at === 0, onclick: () => { if (at > 0) { c.leaf = leafUnder(c, sib[at - 1].id); redraw(); } } }),
