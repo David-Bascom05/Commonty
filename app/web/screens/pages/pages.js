@@ -475,7 +475,7 @@ function viewTabs({ page, state, keep, draw }) {
     const on = form === "board" ? state.group : (cols.find((c) => c.id === v.date) ?? cols[0])?.id;
     return [
       { label: "Rename", icon: "pen", onpick: () => rename(v, tab) },
-      { label: "Columns shown", icon: "read", onpick: () => shownColumns(v, tab) },
+      { label: "Columns shown", onpick: () => shownColumns(v, tab) },
       { label: "Duplicate", icon: "copy", onpick: () => { const view = newId(); made([{ do: "set_view", view, set: { ...known(rest), ...partsOf(rest), name: `${nameOf(v)} 2`, at: last() } }], view); } },
       ...(i > 0 ? [{ label: "Move left", onpick: () => move(i, -1) }] : []), ...(i < state.views.length - 1 ? [{ label: "Move right", onpick: () => move(i, 1) }] : []),
       ...(state.views.length > 1 ? [{ label: "Delete", icon: "trash", danger: true, onpick: () => drop(v) }] : []),
@@ -651,10 +651,10 @@ function databaseBox(page, inside = false, at = { view: lookedAt(page), keep: (v
   const inView = (anchor, c) => {
     const i = state.laid.findIndex((x) => x.id === c.id), wide = () => Math.round(cellsOf(c.id)[0].getBoundingClientRect().width), by = (n) => keep({ [`wide/${c.id}`]: Math.min(WIDE, Math.max(NARROW, wide() + n)) });
     return [
-      { label: "Count or sum", icon: "all", onpick: () => sums(anchor, c) },
-      { label: "Width", icon: "crop", onpick: () => openMenu(anchor(), [{ label: "Wider", onpick: () => by(60) }, { label: "Narrower", onpick: () => by(-60) }, ...(wideOf(now(), c.id) ? [{ label: "Usual width", onpick: () => keep({ [`wide/${c.id}`]: null }) }] : [])], { label: `Width of ${c.name}` }) },
+      { label: "Count or sum", onpick: () => sums(anchor, c) },
+      { label: "Width", onpick: () => openMenu(anchor(), [{ label: "Wider", onpick: () => by(60) }, { label: "Narrower", onpick: () => by(-60) }, ...(wideOf(now(), c.id) ? [{ label: "Usual width", onpick: () => keep({ [`wide/${c.id}`]: null }) }] : [])], { label: `Width of ${c.name}` }) },
       ...(i > 1 ? [{ label: "Move left", onpick: () => place(c.id, state.laid[i - 1].id) }] : []), ...(i > 0 && i < state.laid.length - 1 ? [{ label: "Move right", onpick: () => place(c.id, state.laid[i + 1].id) }] : []),
-      ...(i > 0 ? [{ label: "Hide in this view", icon: "read", onpick: async () => { await keep({ [`hide/${c.id}`]: true }); toast(`${c.name} is hidden in this view`, "", () => keep({ [`hide/${c.id}`]: null })); } }] : [])];
+      ...(i > 0 ? [{ label: "Hide in this view", onpick: async () => { await keep({ [`hide/${c.id}`]: true }); toast(`${c.name} is hidden in this view`, "", () => keep({ [`hide/${c.id}`]: null })); } }] : [])];
   };
   // a heading is drawn onto another one, and stands there
   const headOf = (b, c) => {
