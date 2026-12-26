@@ -441,7 +441,8 @@ await look({
       await see(`[...document.querySelectorAll(".c-toast button")].some((b) => b.textContent === "Undo")`, "a draft discarded has no Undo");
       await p.run(`[...document.querySelectorAll(".c-toast button")].find((b) => b.textContent === "Undo")?.click()`);
       await see(`document.querySelector("#compose-body")?.value === "a long letter"`, "Undo does not bring the draft back");
-      if (await p.run(`window.__mail.some((a) => a.do === "draftRemove")`)) found.push("a draft discarded is removed before its Undo has passed");
+      // (of this letter: one discarded before it may be going just now, its ten seconds over)
+      if (await p.run(`window.__mail.some((a) => a.do === "draftRemove" && window.__mail.some((b) => b.do === "draftSave" && b.id === a.draft.id && b.text.body === "a long letter"))`)) found.push("a draft discarded is removed before its Undo has passed");
       await p.run(`[...document.querySelectorAll(".compose-bar button")].find((b) => b.textContent.includes("Close"))?.click()`);
       await pause();
       // a list that stands stays when it cannot be read again; another folder never shows it as its own
