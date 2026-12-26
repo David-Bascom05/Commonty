@@ -2043,3 +2043,201 @@ fn a_device_that_never_saw_the_others_catalogs_deletes_nothing_of_theirs() {
     assert_eq!(r.get("laptop's").unwrap(), theirs);
     assert_eq!(r.get("phone's").unwrap(), mine);
 }
+
+// Taking a file in step by step (take.rs). `bytes` of it are all different,
+// so none of it dedups against itself.
+fn film(bytes: usize) -> Vec<u8> {
+    let mut out = vec![0u8; bytes];
+    blake3::Hasher::new().update(b"film").finalize_xof().fill(&mut out);
+    out
+}
+
+// Stopped part way, as a lock or a crash stops it: no file. Taken in again,
+// what was stored or sent before is neither a second time; never taken in
+// again, cleanup takes it all once its pins have run out
+#[test]
+fn a_file_stopped_part_way_leaves_no_file_and_is_not_sent_again() {
+    use commonty_storage::boxes::{MemStore, PieceStore};
+    use commonty_storage::client::{take_reader, TakeStep, STEP};
+    use std::sync::{atomic::Ordering, Arc};
+    let data = film(80 << 20);
+    let t = tempfile::TempDir::new().unwrap();
+    let store = Arc::new(MemStore::default());
+    store.capacity.store(1 << 32, Ordering::SeqCst);
+    let attach = |c: &mut Client| c.attach(100, "claimed", "claimed", "box0", store.clone());
+    let sent = || -> u64 { store.list("pieces/").unwrap().iter().map(|n| store.get(n).unwrap().len() as u64).sum() };
+    let dir = t.path().join("a");
+    let (mut c, key) = Client::init(&dir, "a").unwrap();
+    attach(&mut c);
+    c.sync().unwrap();
+    // eight steps, each entering no more than one step's bytes, then the end
+    let mut steps = 0;
+    let out = take_reader("film", &data[..], &mut |step: &mut TakeStep<'_>| {
+        if steps == 8 {
+            return Err(commonty_storage::Error::Refused("locked".into()));
+        }
+        steps += 1;
+        let before = c.kept_bytes();
+        step(&mut c)?;
+        let entered = c.kept_bytes() - before;
+        assert!(entered <= (STEP + (2 << 20)) as u64, "{entered} bytes in one step");
+        Ok(())
+    });
+    assert!(out.is_err());
+    assert!(c.get("film").is_err(), "half a file");
+    let entered = c.kept_bytes();
+    assert!(entered > STEP as u64, "{entered}");
+    c.flush().unwrap();
+    let first = sent();
+    drop(c);
+    let mut c = Client::open(&dir).unwrap();
+    attach(&mut c);
+    assert!(c.get("film").is_err(), "half a file after opening again");
+    c.put_reader("film", &data[..]).unwrap();
+    c.flush().unwrap();
+    assert_eq!(c.get("film").unwrap(), data);
+    // no chunk twice: what is kept and what was sent are one file's worth
+    assert!(c.kept_bytes() < data.len() as u64 + (1 << 20), "{}", c.kept_bytes());
+    assert!(sent() < data.len() as u64 + (2 << 20), "{} after {first}", sent());
+
+    // another, stopped and never taken in again
+    let other = {
+        let mut d = data.clone();
+        d.iter_mut().for_each(|b| *b ^= 0x5a);
+        d
+    };
+    let before = c.kept_bytes();
+    let mut steps = 0;
+    assert!(take_reader("other", &other[..], &mut |step: &mut TakeStep<'_>| {
+        steps += 1;
+        if steps > 8 {
+            return Err(commonty_storage::Error::Refused("locked".into()));
+        }
+        step(&mut c)
+    })
+    .is_err());
+    assert!(c.kept_bytes() > before);
+    c.flush().unwrap();
+    c.clock = Some(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() + 2 * commonty_storage::client::PIN_FOR);
+    c.gc().unwrap();
+    c.gc().unwrap();
+    assert_eq!(c.kept_bytes(), before, "space of a file that is not there");
+    drop(key);
+}
+
+// One that ends with an error keeps none of its chunks from cleanup, whether
+// it is its reader, a step or the last save that fails
+#[test]
+fn a_file_that_fails_lets_go_of_its_pins() {
+    use commonty_storage::client::{take_reader, TakeStep};
+    struct Fails<'a>(&'a [u8]);
+    impl std::io::Read for Fails<'_> {
+        fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+            if self.0.is_empty() {
+                return Err(std::io::Error::other("the stick was pulled out"));
+            }
+            self.0.read(out)
+        }
+    }
+    let t = tempfile::TempDir::new().unwrap();
+    let (mut c, _) = Client::init(&t.path().join("a"), "a").unwrap();
+    // past one read ahead, so part of it is in when the reader fails
+    let data = film(70 << 20);
+    assert!(take_reader("film", Fails(&data), &mut |step: &mut TakeStep<'_>| step(&mut c)).is_err());
+    assert_eq!(c.cat.pins.len(), 0, "the reader failed");
+    // no room for a step, with a client lent and with one's own
+    let data = &data[..12 << 20];
+    c.limit = Some(1);
+    let other: Vec<u8> = data.iter().map(|b| b ^ 0x5a).collect();
+    assert!(take_reader("other", &other[..], &mut |step: &mut TakeStep<'_>| step(&mut c)).is_err());
+    assert_eq!(c.cat.pins.len(), 0, "a step failed");
+    assert!(c.put_reader("other", &other[..]).is_err());
+    assert!(c.put("other", b"small, and no room for it").is_err());
+    assert_eq!(c.cat.pins.len(), 0, "a save failed");
+    // the client gone too (locked): the error is still the first one
+    let mut left = 3;
+    let out = take_reader("film 2", &other[..], &mut |step: &mut TakeStep<'_>| {
+        if left == 0 {
+            return Err(commonty_storage::Error::Refused("locked".into()));
+        }
+        left -= 1;
+        step(&mut c)
+    });
+    assert!(out.is_err());
+}
+
+// Another device marks for cleanup what a file being taken in relies on:
+// before the step that enters it, it is sealed again; after, the file is
+// refused, and goes in when it is given again
+#[test]
+fn a_part_marked_for_cleanup_meanwhile_is_sealed_again_or_refused() {
+    use commonty_storage::boxes::MemStore;
+    use commonty_storage::client::{take_reader, TakeStep};
+    use std::sync::{atomic::Ordering, Arc};
+    for before_its_step in [true, false] {
+        let t = tempfile::TempDir::new().unwrap();
+        let store = Arc::new(MemStore::default());
+        store.capacity.store(1 << 32, Ordering::SeqCst);
+        let (mut c, _) = Client::init(&t.path().join("a"), "a").unwrap();
+        c.attach(100, "claimed", "claimed", "box0", store);
+        c.sync().unwrap();
+        let data = film(12 << 20);
+        c.put("known", &data).unwrap();
+        c.flush().unwrap();
+        // as the mark comes in with a sync between two steps
+        let mark = |c: &mut Client| {
+            let all: Vec<_> = c.cat.bundles.iter().map(|(id, _)| *id).collect();
+            for id in all {
+                c.cat.condemned.entry(id).or_default();
+            }
+        };
+        let last = |c: &mut Client| {
+            let mut n = 0;
+            take_reader("steps", &data[..], &mut |step: &mut TakeStep<'_>| { n += 1; step(c) }).unwrap();
+            n
+        };
+        let steps = last(&mut c);
+        // asked what stood there, for its key and for what is known; then the parts
+        let at = if before_its_step { 4 } else { steps };
+        let mut n = 0;
+        let out = take_reader("film", &data[..], &mut |step: &mut TakeStep<'_>| {
+            n += 1;
+            if n == at {
+                mark(&mut c);
+            }
+            step(&mut c)
+        });
+        if before_its_step {
+            out.unwrap();
+        } else {
+            assert!(out.unwrap_err().to_string().contains("cleaned up meanwhile"));
+            assert!(c.get("film").is_err(), "a file with parts that go");
+            take_reader("film", &data[..], &mut |step: &mut TakeStep<'_>| step(&mut c)).unwrap();
+        }
+        assert_eq!(c.get("film").unwrap(), data);
+        let v = c.resolve("film").unwrap().content;
+        for r in c.cat.manifests.get(&v).unwrap().iter() {
+            assert!(!c.cat.condemned.contains_key(&c.cat.chunks.get(&r.id).unwrap().bundle), "it relies on what goes");
+        }
+    }
+}
+
+// A save of the same name made while a file is taken in stays beside it
+#[test]
+fn a_save_made_while_a_file_is_taken_in_is_not_written_over() {
+    use commonty_storage::client::{take_reader, TakeStep};
+    let t = tempfile::TempDir::new().unwrap();
+    let (mut c, _) = Client::init(&t.path().join("a"), "a").unwrap();
+    let data = film(12 << 20);
+    let mut steps = 0;
+    take_reader("notes", &data[..], &mut |step: &mut TakeStep<'_>| {
+        steps += 1;
+        if steps == 3 {
+            c.put("notes", b"typed meanwhile").unwrap();
+        }
+        step(&mut c)
+    })
+    .unwrap();
+    let all: Vec<_> = c.list().into_iter().filter(|l| l.name.starts_with("notes")).map(|l| c.get(&l.name).unwrap()).collect();
+    assert!(all.contains(&data) && all.contains(&b"typed meanwhile".to_vec()), "{} of the two", all.len());
+}

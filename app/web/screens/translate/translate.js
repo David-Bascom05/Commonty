@@ -173,6 +173,7 @@ function draw() {
 }
 
 const translate = {
+  settings: "translateSettings",
   frame: "app",
   service: "Translate",
   search: false,

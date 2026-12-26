@@ -1665,7 +1665,7 @@ function commandMenu() {
   if (ids.length) {
     cmds.unshift(...issueActions(ids).map(([label, run]) => [`Set ${label.toLowerCase()}`, run]), ["Assign to me", () => setField(ids, "assignee", home?.me)],
       ["Copy branch name", () => copyBranch()], ["Link pull request", () => links.linkPull(ids[0])],
-      ["Start timer", () => { toast("Timer started"); behindPage(ask({ do: "timerStart", issue: ids[0] })); }],
+      ["Start timer", () => ex.startTimer(ids[0], refresh)],
       ["Subscribe or unsubscribe", () => (place.kind === "issue" ? links.toggleSubscribe(ids[0]) : openIssue(ids[0]))], ["Delete", () => deleteIssues(ids)]);
   }
   picker("Commands", cmds.map(([label, run], i) => ({ value: i, label })), { onpick: (i) => setTimeout(() => cmds[i][1](), 0) });

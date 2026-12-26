@@ -1,0 +1,23 @@
+// Pages' own settings page (docs/design/pages.md), opened from Pages' side bar, with a way
+// back to Pages: choices that are the same on every device of the account. Moved out of
+// Commonty's Settings.
+"use strict";
+
+import { el } from "../../kit/dom.js";
+import { invoke, fail } from "../../app.js";
+import { appSettings, section, toggle } from "../appsettings.js";
+
+const ask = (action) => invoke("pages", { action });
+
+export const pagesSettings = appSettings({ app: "pages", label: "Pages", load: async () => {
+  const p = await ask({ do: "prefs_read" });
+  const save = (change) => { Object.assign(p, change); ask({ do: "prefs", ...change }).catch(fail); };
+  return [
+    section("Opening", el("c-row", { icon: "file", title: "Open where I left off", meta: "Otherwise Pages opens on your first page",
+      end: toggle("Open where I left off", p.resume !== false, (on) => save({ resume: on })) })),
+    section("Typing", el("c-row", { icon: "code", title: "Markdown shortcuts", meta: "# for a heading, - for a list, [] for a to-do",
+      end: toggle("Markdown shortcuts", p.shortcuts !== false, (on) => save({ shortcuts: on })) })),
+  ];
+} });
+
+export const screens = { pagesSettings };
