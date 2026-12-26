@@ -106,8 +106,11 @@ static SILENT: AtomicBool = AtomicBool::new(false);
 static MUTE: AtomicBool = AtomicBool::new(false);
 // or only after a while (`gamesSlow`)
 static SLOW: AtomicBool = AtomicBool::new(false);
+// the controller answers as those up to 0.48 do (`gamesOld`)
+static OLD: AtomicBool = AtomicBool::new(false);
 
 pub fn set(value: &Value) {
+    if let Some(on) = value["gamesOld"].as_bool() { OLD.store(on, Ordering::SeqCst); }
     if let Some(on) = value["gamesSilent"].as_bool() { SILENT.store(on, Ordering::SeqCst); }
     if let Some(on) = value["gamesMute"].as_bool() { MUTE.store(on, Ordering::SeqCst); }
     if let Some(on) = value["gamesSlow"].as_bool() { SLOW.store(on, Ordering::SeqCst); }
@@ -133,6 +136,8 @@ impl Source for Stand {
         let mut w = world();
         match op {
             "games" => Ok(json!({ "games": w.games, "chippedIn": w.chips, "elsewhere": { "running": 1, "most": 1, "free": { "cpuMillis": 2000, "memory": 4096u64 << 20 } } })),
+            // as the controllers up to 0.48 say it (`gamesOld`)
+            "game-create" if p["game"] == "satisfactory" && OLD.load(Ordering::SeqCst) => Err("409: no-box: past your allowance on other people's boxes, with what was chipped in".into()),
             "game-create" if p["game"] == "satisfactory" => Err("refused no-box: this server needs 12 GB of memory and 4 cores. The most free on one box is 3 GB of memory and 2 cores on your boxes, and 6 GB of memory and 8 cores on other people's. No box is large enough: it needs a larger one added.".into()),
             "game-create" => {
                 let id = p["id"].as_str().unwrap_or_default();

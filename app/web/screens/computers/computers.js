@@ -231,7 +231,7 @@ function newComputer() {
   const size = amount("Disk", "GB", { min: 16, max: 1024, step: 1, value: 32 }, () => sum());
   const limit = el("p", { className: "cp-limit mono" });
   const warn = el("p", { className: "cp-warn", text: LESS_SECURE });
-  const half = el("p", { className: "note cp-half", text: "My hardware only reserves up to half of what your boxes have, all together." });
+  const half = el("p", { className: "note cp-half", text: "My hardware only reserves up to a share of what your boxes have." });
   const where = el("c-choice", { ariaLabel: "Runs on", value: "any", options: [{ value: "any", label: "Any box" }, { value: "mine", label: "My hardware only" }] });
   where.addEventListener("change", () => fit());
   const line = el("p", { className: "cp-foot-sum mono" });
