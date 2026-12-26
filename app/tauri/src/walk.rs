@@ -1500,7 +1500,7 @@ const GIT_COLD: &str = "__w.world({ gitCold: true }).then(() => { window.dispatc
 
 // the sound that is heard is the file's: one tone (WALK_SOUND, 220 Hz) and
 // nothing beside it, for three seconds. A window hears its own sound from
-// 1.1 s on; one told to play before it is known is heard from 2.2 s, or not at all
+// 1.1 s on; one told to play before it is known is mostly heard from 2.2 s, or not at all
 const FILE_SOUND: &str = r#"window.__heard = { right: 0, wrong: [], c: new AudioContext() };
 import('./app.js').then(async (app) => {
   // listening already as the file is opened
@@ -1524,15 +1524,25 @@ import('./app.js').then(async (app) => {
     h.n = heard.get(a);
     if (h.n) document.createElement = make;
     if (h.n && a?.currentTime > 0) {
-      const f = new Float32Array(h.n.frequencyBinCount), at = (i) => i * h.c.sampleRate / 4096;
-      h.n.getFloatFrequencyData(f);
-      let top = 0, beside = -200;
-      f.forEach((v, i) => { if (v > f[top]) top = i; });
-      f.forEach((v, i) => { if (Math.abs(at(i) - 220) > 80) beside = Math.max(beside, v); });
-      const right = f[top] > -90 && Math.abs(at(top) - 220) < 15 && beside < f[top] - 25;
-      if (right) { h.right++; h.first ??= a.currentTime; }
+      const t = new Float32Array(4096); h.n.getFloatTimeDomainData(t);
+      // a block that came late to this listener, not to the person: Web Audio
+      // hands on the one before it again, bit for bit, which 220 Hz never does
+      const x = []; let late = 0;
+      for (let k = 0; k < 4096; k += 128) {
+        let again = k > 0 && t[k] !== 0;
+        for (let i = k; again && i < k + 128; i++) again = t[i] === t[i - 128];
+        if (again) late++; else for (let i = k; i < k + 128; i++) x.push(t[i]);
+      }
+      // the 220 Hz that fits best, and what is left without it
+      let ss = 0, cc = 0, sc = 0, xs = 0, xc = 0, all = 0;
+      const w = 2 * Math.PI * 220 / h.c.sampleRate;
+      x.forEach((v, i) => { const p = Math.sin(w * i), q = Math.cos(w * i); ss += p * p; cc += q * q; sc += p * q; xs += v * p; xc += v * q; all += v * v; });
+      const d = ss * cc - sc * sc, p = (xs * cc - xc * sc) / d, q = (xc * ss - xs * sc) / d;
+      const loud = Math.hypot(p, q), beside = Math.sqrt(Math.max(0, all - p * xs - q * xc) / x.length);
+      h.late = Math.max(h.late ?? 0, late);
+      if (loud > 0.01 && beside < loud / 20) { h.right++; h.first ??= a.currentTime; h.most = Math.max(h.most ?? 0, beside / loud); }
       // an edge as it begins is none
-      else if (a.currentTime > h.first + 0.1) h.wrong.push(`${Math.round(at(top))} Hz at ${f[top].toFixed()} dB and ${beside.toFixed()} dB beside it at ${a.currentTime.toFixed(2)} s`);
+      else if (a.currentTime > h.first + 0.1) h.wrong.push(`220 Hz at ${loud.toFixed(4)} and ${beside.toFixed(4)} beside it at ${a.currentTime.toFixed(2)} s`);
     }
     if (!(a?.currentTime > 3)) setTimeout(look, 40);
   };
@@ -1540,8 +1550,8 @@ import('./app.js').then(async (app) => {
 })"#;
 const FILE_HEARD: &str = r#"=(() => {
   const a = document.querySelector('.fv-box audio'), h = window.__heard;
-  if (a?.currentTime > 3 && h.first < 1.7 && !h.wrong.length) { window.__note = `heard from ${h.first.toFixed(2)} s, right ${h.right} times`; return true; }
-  throw new Error(a ? `heard from ${h.first} s, right ${h.right} times, wrong ${h.wrong.length}: ${h.wrong.slice(0, 3).join('; ')}; error ${a.error?.code}, paused ${a.paused}, ready ${a.readyState}, at ${a.currentTime} of ${a.duration}, ${h.c?.state}` : `shows ${document.querySelector('.fv-stage')?.textContent}`);
+  if (a?.currentTime > 3 && h.first < 1.7 && h.late < 2 && !h.wrong.length) { window.__note = `heard from ${h.first.toFixed(2)} s, right ${h.right} times, at most ${(100 * h.most).toFixed(1)} % beside it, ${h.late} block late`; return true; }
+  throw new Error(a ? `heard from ${h.first} s, right ${h.right} times, wrong ${h.wrong.length}: ${h.wrong.slice(0, 3).join('; ')}; ${h.late} blocks late; error ${a.error?.code}, paused ${a.paused}, ready ${a.readyState}, at ${a.currentTime} of ${a.duration}, ${h.c?.state}` : `shows ${document.querySelector('.fv-stage')?.textContent}`);
 })()"#;
 
 fn desktop() -> Vec<Step> {
