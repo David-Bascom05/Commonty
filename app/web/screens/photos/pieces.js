@@ -215,6 +215,16 @@ export function withoutLeading(piece) {
   return write(piece, trafs.map((t) => ({ id: t.id, ticks: 0, picture: true, samples: cutLeading(t.samples) })), 0);
 }
 
+/// A piece of a film's pictures `by` ticks sooner. Pictures shown in another
+/// order than they are decoded begin that much after 0 in the file, whose edit
+/// list says so; the window reads no edit list of a piece.
+export function sooner(piece, by) {
+  const trafs = by > 0 ? piece1(piece, new Map()) : null;
+  if (!trafs) return piece;
+  return write(piece, trafs.map((t) => ({ id: t.id, ticks: 0, picture: true,
+    samples: (t.samples.length ? pack(t.samples, by) : []).map((s) => ({ ...s, dts: s.dts - by, shown: Math.max(s.shown - by, s.dts - by) })) })), 0);
+}
+
 // a moof and its mdat anew: each track one run, every sample saying all of
 // itself. A picture is shown `later` than it was and decoded when it was; a
 // sound, which is shown as it is decoded, is all of it later

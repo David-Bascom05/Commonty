@@ -4,7 +4,7 @@
 //   node --test tests/movies/pieces.test.mjs
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { edgeAt, hasLeading, joined, ready, timesOf, tracksOf, withoutLeading, endsBy } from "../../app/web/screens/photos/pieces.js";
+import { edgeAt, hasLeading, joined, ready, sooner, timesOf, tracksOf, withoutLeading, endsBy } from "../../app/web/screens/photos/pieces.js";
 
 const LATE = { later: 0.5, early: 0 };
 
@@ -169,4 +169,24 @@ test("a jump to where the held film ends is known", () => {
   assert.ok(!endsBy(held, 40));
   assert.ok(!endsBy(held, 70));
   assert.ok(!endsBy(held, 80));
+});
+
+// two pictures late in the file, as x264 and phones write them: the first
+// shown at 1000 of 500 a picture
+const LAG = [[500, 1000, true], [500, 2500, false], [500, 1000, false], [500, 0, false], [500, 500, false], [500, 2500, false]];
+test("a film's first pictures are moved to 0, in order, none decoded before 0 or after it is shown", () => {
+  const was = read(piece(LAG, { start: 0 })).pictures, now = read(sooner(piece(LAG, { start: 0 }), 1000)).pictures;
+  assert.deepEqual(now.map((p) => p.shown), was.map((p) => p.shown - 1000));
+  assert.equal(now[0].dts, 0);
+  now.forEach((p, i) => { assert.ok(p.dts <= p.shown); assert.ok(i === 0 || p.dts > now[i - 1].dts); });
+  // from where they no longer bunch, each is decoded when it was less the same
+  assert.deepEqual(now.slice(3).map((p) => p.dts), was.slice(3).map((p) => p.dts - 1000));
+});
+
+test("a later piece of it follows on without a gap", () => {
+  const next = read(sooner(piece(LAG, { start: 3000 }), 1000)).pictures;
+  assert.deepEqual(next.map((p) => p.dts), [2000, 2500, 3000, 3500, 4000, 4500]);
+  assert.equal(next[0].shown, 3000);
+  const same = piece(LAG);
+  assert.equal(sooner(same, 0), same);
 });

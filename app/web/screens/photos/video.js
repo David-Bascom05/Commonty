@@ -7,7 +7,7 @@
 "use strict";
 
 import { createFile, Log, MP4BoxBuffer } from "../../vendor/mp4box/mp4box.js";
-import { edgeAt, endsBy, joined, NEAR, withoutLeading } from "./pieces.js";
+import { edgeAt, endsBy, joined, NEAR, sooner, withoutLeading } from "./pieces.js";
 
 // mp4box.js's errors go to the file's own onError, which says so on the
 // page; one it has no file for (its box parser on bytes that are not a
@@ -35,6 +35,15 @@ function leads(samples = []) {
     else key = null;
   }
   return false;
+}
+
+// How many ticks after 0 a track's first picture is in the file, where its edit
+// list says that the film begins there. (One that begins later still is a film
+// cut at its start: played whole, as ever; and ticks too coarse to decode the
+// first pictures closer together leave it as it is)
+export function lagOf(edits, samples = []) {
+  const at = edits?.length === 1 ? edits[0].media_time : 0;
+  return at > 0 && samples[0]?.duration >= 16 && at <= samples[0].cts ? at : 0;
 }
 
 // The opening range of the videos on screen, asked for before a tap (photos.md,
@@ -122,6 +131,8 @@ function player(video, source, url) {
   let picture = null, jumped = false, openGroups = false;
   // each track's ticks a second, for pieces.js
   let times = null;
+  // the picture's track, and how many ticks late it is in the file (lagOf)
+  let pictures = 0, lag = 0;
 
   const within = (b, t) => { for (let i = 0; i < b.length; i++) if (b.start(i) <= t + NEAR && t < b.end(i)) return true; return false; };
   // each track's SourceBuffer takes its segments one after another
@@ -267,6 +278,8 @@ function player(video, source, url) {
       for (const seg of file.initializeSegmentation("per-track")) { seg.user.queue.push(seg.buffer); feed(seg.user); }
     } catch (e) { fail(String(e)); return; }
     times = new Map(tracks.map((t) => [t.id, { ticks: t.timescale }]));
+    pictures = videoTrack.id;
+    lag = lagOf(videoTrack.edits, file.getTrackSamplesInfo(pictures));
     openGroups = /^avc/.test(videoTrack.codec) && leads(file.getTrackSamplesInfo(videoTrack.id));
     ready = true;
     file.start();
@@ -276,10 +289,11 @@ function player(video, source, url) {
     // a jump begins with nothing its decoder cannot make (pieces.js)
     const first = sb === picture && jumped;
     if (first) jumped = false;
-    sb.queue.push(first ? withoutLeading(buffer) : buffer);
+    const piece = first ? withoutLeading(buffer) : buffer;
+    sb.queue.push(sb === picture && lag ? sooner(piece, lag) : piece);
     feed(sb);
     const last = file.getTrackSamplesInfo(id)[sampleNumber - 1];
-    if (last) readTo = Math.max(readTo, last.cts / last.timescale);
+    if (last) readTo = Math.max(readTo, (last.cts - (id === pictures ? lag : 0)) / last.timescale);
     file.releaseUsedSamples(id, sampleNumber);
   };
 
@@ -292,6 +306,19 @@ function player(video, source, url) {
     for (let i = 0; i < b.length; i++) if (b.start(i) <= Math.min(t, from) + NEAR && Math.max(t, from) < b.end(i)) return true;
     return false;
   });
+  // where in the file the reading begins for a place: each track at its own time
+  const placeOf = (t) => {
+    if (!lag) return file.seek(t, true);
+    let offset = Infinity, time = Infinity;
+    for (const [id, { ticks }] of times) {
+      const trak = file.getTrackById(id), later = id === pictures ? lag / ticks : 0;
+      if (t + later > file.getTrackDuration(trak)) continue;
+      const got = file.seekTrack(t + later, true, trak);
+      offset = Math.min(offset, got.offset);
+      time = Math.min(time, got.time - later);
+    }
+    return offset === Infinity ? file.seek(t, true) : { offset, time };
+  };
   // a seek elsewhere reads from the keyframe before it
   const seeking = () => {
     if (!ready || stopped) return;
@@ -306,7 +333,7 @@ function player(video, source, url) {
       if (sb.removing) sb.resets = true;
       else if (source.readyState === "open") sb.abort();
     }
-    const { offset, time } = file.seek(video.currentTime, true);
+    const { offset, time } = placeOf(video.currentTime);
     readTo = from = time ?? video.currentTime;
     next = offset;
     jumped = true;

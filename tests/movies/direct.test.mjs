@@ -11,9 +11,15 @@ const from = text.indexOf("function player(");
 const code = text.slice(from, text.indexOf("\n}\n", from) + 2);
 assert.ok(from > 0 && code.includes("const seeking = ()"), "the reader is where this test looks");
 
+const lagFrom = text.indexOf("export function lagOf(");
+const lagOf = new Function(`${text.slice(lagFrom + 7, text.indexOf("\n}\n", lagFrom) + 2)}; return lagOf;`)();
+
 const soon = () => new Promise((ok) => setTimeout(ok, 0));
 
-function world(t) {
+// a film whose pictures begin 1000 of 15360 ticks after 0, as its edit list says
+const lagging = { edits: [{ segment_duration: 0, media_time: 1024 }], timescale: 15360, samples: [{ cts: 1024, duration: 512, timescale: 15360 }] };
+
+function world(t, { edits, timescale = 24, samples = [] } = {}) {
   const log = [];
   // the window's buffer. It says that an update is over (`updating`) a moment
   // before it tells of it (`updateend`): `over` and `tell` are those two steps
@@ -35,14 +41,15 @@ function world(t) {
   const sb = new Buffer();
   const source = Object.assign(new EventTarget(), { readyState: "open", addSourceBuffer: () => sb });
   const video = Object.assign(new EventTarget(), { currentTime: 0, seeking: false });
-  const track = { id: 1, codec: "avc1.640028", type: "video", timescale: 24, nb_samples: 240, duration: 240 };
-  const file = { setSegmentOptions() {}, initializeSegmentation: () => [{ user: sb, buffer: "head" }], getTrackSamplesInfo: () => [],
+  const track = { id: 1, codec: "avc1.640028", type: "video", timescale, nb_samples: 240, duration: 10 * timescale, edits };
+  const file = { setSegmentOptions() {}, initializeSegmentation: () => [{ user: sb, buffer: "head" }], getTrackSamplesInfo: () => samples, getTrackById: (id) => id, getTrackDuration: () => 1000,
+    seekTrack: (at) => { log.push(`seek ${at.toFixed(4)}`); return { offset: 0, time: at }; },
     releaseUsedSamples() {}, start() {}, stop() {}, seek: (at) => ({ offset: 0, time: at }) };
-  const names = ["createFile", "NEAR", "edgeAt", "endsBy", "joined", "withoutLeading", "leads", "turn", "early", "taken", "fetch", "window", "MediaSource", "release", "CHUNK", "AHEAD", "BEHIND", "MP4BoxBuffer"];
+  const names = ["lagOf", "sooner", "createFile", "NEAR", "edgeAt", "endsBy", "joined", "withoutLeading", "leads", "turn", "early", "taken", "fetch", "window", "MediaSource", "release", "CHUNK", "AHEAD", "BEHIND", "MP4BoxBuffer"];
   const engine = { isTypeSupported: () => true };
   const make = new Function(...names, `${code}; return player;`);
   // (its bytes never come: the pieces are given by hand)
-  const p = make(() => file, 0.1, () => false, () => false, null, (x) => x, () => false, () => 0, new Map(), null, () => new Promise(() => {}), { MediaSource: engine }, engine, () => {}, 1, 20, 30, null)(video, source, "film");
+  const p = make(lagOf, (x, by) => `${x} ${by} sooner`, () => file, 0.1, () => false, () => false, null, (x) => x, () => false, () => 0, new Map(), null, () => new Promise(() => {}), { MediaSource: engine }, engine, () => {}, 1, 20, 30, null)(video, source, "film");
   const stop = p.start((why) => log.push(`cannot ${why}`));
   t.after(stop);
   file.onReady({ videoTracks: [track], duration: 240, timescale: 24 });
@@ -79,4 +86,25 @@ test("a jump while the window takes a piece of the old place ends that one, and 
   w.piece("150 s");
   assert.equal(w.log.at(-1), "append 150 s");
   assert.deepEqual(w.sb.cut, ["1 s"]);
+});
+
+// Without it a jump to a key picture's own second began a second before it:
+// the window made 30 pictures and threw them away (MoviesSeek, 121 and 141 ms)
+test("pictures that begin after 0 in the file are given at their own time, and a jump reads from there", (t) => {
+  const w = world(t, lagging);
+  w.piece("1 s");
+  assert.equal(w.log.at(-1), "append 1 s 1024 sooner");
+  w.sb.done();
+  w.video.currentTime = 150;
+  w.video.dispatchEvent(new Event("seeking"));
+  assert.equal(w.log.at(-1), `seek ${(150 + 1024 / 15360).toFixed(4)}`);
+});
+
+test("a film cut at its start, or with no edit list, is played as it is", () => {
+  const s = [{ cts: 1024, duration: 512 }];
+  assert.equal(lagOf([{ media_time: 1024 }], s), 1024);
+  assert.equal(lagOf([{ media_time: 90000 }], s), 0);
+  assert.equal(lagOf([{ media_time: -1 }, { media_time: 1024 }], s), 0);
+  assert.equal(lagOf(undefined, s), 0);
+  assert.equal(lagOf([{ media_time: 2 }], [{ cts: 2, duration: 1 }]), 0);
 });
