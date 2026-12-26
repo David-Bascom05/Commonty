@@ -324,6 +324,10 @@ stays instant.
   with why and Try again; the worlds kept in storage, the invites and what
   the box last said of settings, mods and backups stay (test:
   `what_a_silent_box_said_stays_and_try_again_asks_at_once`).
+- A controller up to 0.48 names a rule and no numbers: the app then says
+  what the game needs and the most one box offers the member now, from the
+  same controller's list. It cannot know a box's true size or what runs
+  there, so it advises nothing the list does not show would help.
 - A server that cannot start is refused in numbers, by the controller: what
   it needs, the most free on one of the member's boxes and on one of other
   people's (or what is left of the half rule or of their allowance), and
