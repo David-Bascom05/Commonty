@@ -581,7 +581,8 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
                 std::thread::sleep(Duration::from_millis(50));
             }
             // the question with a PIN goes on waiting until it is right
-            if AGENT_PIN.load(Ordering::SeqCst) && args["action"]["do"] == "answer" {
+            let proof = AGENT_PIN.load(Ordering::SeqCst) || AGENT_CARD.lock().is_ok_and(|c| c.as_ref().is_some_and(|r| r.proof()));
+            if proof && args["action"]["do"] == "answer" {
                 if args["action"]["allow"] == true && args["pin"] != "123456" {
                     return Err("wrong PIN".into());
                 }
@@ -611,8 +612,8 @@ static AGENT_PHOTOS: Mutex<(bool, Option<commonty_agent::proto::Grant>)> = Mutex
 // a browser fills a login that asks for the PIN (extension.md)
 static AGENT_PIN: AtomicBool = AtomicBool::new(false);
 // a browser fills a card on a shop's page: the question in the app's own
-// words, for this site
-static AGENT_CARD: Mutex<Option<(String, Option<String>)>> = Mutex::new(None);
+// words, for this site; or keeps a passkey it made for one, after the PIN
+static AGENT_CARD: Mutex<Option<commonty_agent::proto::Risk>> = Mutex::new(None);
 
 fn agent(action: &Value) -> Value {
     let mut a = AGENT.lock().unwrap_or_else(|e| e.into_inner());
@@ -637,8 +638,7 @@ fn agent(action: &Value) -> Value {
             "albums": [{ "id": "a".repeat(32), "name": "Grandma 90", "count": 86 }, { "id": "b".repeat(32), "name": "Acadia 2025", "count": 212 }] }))
     } else if AGENT_PIN.load(Ordering::SeqCst) {
         Some(json!({ "id": 3, "words": "Chromium wants to fill \u{201c}Bank\u{201d} on bank.example", "path": "/usr/bin/chromium", "risk": true, "pin": true }))
-    } else if let Some((site, inside)) = AGENT_CARD.lock().ok().and_then(|c| c.clone()) {
-        let risk = commonty_agent::proto::Risk::GiveDetails { name: "Everyday".into(), site, inside, card: true, pin: false, gives: ["number", "expiry date", "security code"].map(String::from).into() };
+    } else if let Some(risk) = AGENT_CARD.lock().ok().and_then(|c| c.clone()) {
         Some(json!({ "id": 4, "words": format!("Chromium wants to {}", risk.words()), "site": risk.site(), "path": "/usr/bin/chromium", "risk": true, "pin": risk.proof() }))
     } else {
         a.1.then(|| json!({ "id": 1, "words": "kitty wants to use Git", "path": "/usr/bin/kitty", "risk": false }))
@@ -1234,11 +1234,13 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
                 }
             }
         }
-        let card = value["agentAskCard"].as_str();
+        let card = value["agentAskCard"].as_str().map(|site| commonty_agent::proto::Risk::GiveDetails { name: "Everyday".into(), site: site.into(), inside: value["agentCardOn"].as_str().map(str::to_string), card: true, pin: false,
+            gives: ["number", "expiry date", "security code"].map(String::from).into() });
+        let card = card.or_else(|| value["agentAskPasskey"].as_str().map(|site| commonty_agent::proto::Risk::PinNewPasskey { login: "Bank".into(), site: site.into() }));
         if value["agentAsk"].as_bool() == Some(true) || value["agentAskPin"].as_bool() == Some(true) || card.is_some() {
             match value["agentAskPin"].as_bool() {
                 Some(true) => AGENT_PIN.store(true, Ordering::SeqCst),
-                _ if card.is_some() => *AGENT_CARD.lock().unwrap_or_else(|e| e.into_inner()) = card.map(|c| (c.to_string(), value["agentCardOn"].as_str().map(str::to_string))),
+                _ if card.is_some() => *AGENT_CARD.lock().unwrap_or_else(|e| e.into_inner()) = card,
                 _ => AGENT.lock().unwrap_or_else(|e| e.into_inner()).1 = true,
             }
             if let Some(app) = APP.get() {
@@ -3669,6 +3671,10 @@ fn desktop() -> Vec<Step> {
         s("PasswordsCardFrameDeny", "__w.click('#agent-ask button', 'Deny'); setTimeout(() => window.dispatchEvent(new CustomEvent('commonty-agent')), 400)", "=!document.querySelector('#agent-ask')"),
         s("PasswordsCardLongName", "__w.world({ agentAskCard: 'www.known-shop.com.' + 'checkout-secure-pay.'.repeat(9) + 'xn--pypal-4ve.example' })", "=(() => { const b = document.querySelector('#agent-ask .ask-site b'), c = document.querySelector('#agent-ask .agent-card'); if (b?.textContent !== 'xn--pypal-4ve.example') return false; const r = b.getBoundingClientRect(), k = c.getBoundingClientRect(); return r.left >= k.left && r.right <= k.right && r.top >= k.top && r.bottom <= Math.min(k.bottom, innerHeight) && c.scrollWidth <= c.clientWidth && document.querySelector('#agent-ask .words').textContent.includes('www.known-shop.com.checkout-secure-pay.'); })()"),
         s("PasswordsCardDeny", "__w.click('#agent-ask button', 'Deny'); setTimeout(() => window.dispatchEvent(new CustomEvent('commonty-agent')), 400)", "=!document.querySelector('#agent-ask')"),
+        // a passkey made for a site that wants its person proven: the PIN, here and nowhere else; a wrong one keeps nothing
+        s("PasswordsPasskeyAsk", "__w.world({ agentAskPasskey: 'www.bank.example' })", "=document.querySelector('#agent-ask .words')?.textContent === 'Chromium wants to save a passkey for www.bank.example in \u{201c}Bank\u{201d}' && document.querySelector('#agent-ask .ask-site b')?.textContent === 'bank.example' && !!document.activeElement?.closest('#agent-ask c-pin')"),
+        s("PasswordsPasskeyWrong", "setTimeout(() => { __w.type('#agent-ask c-pin input', '111111'); __w.click('#agent-ask button', 'Allow'); }, 1200)", "=document.querySelector('.c-toast')?.textContent.includes('wrong PIN') && document.querySelector('#agent-ask c-pin').value === ''"),
+        s("PasswordsPasskeyRight", "__w.type('#agent-ask c-pin input', '123456'); __w.click('#agent-ask button', 'Allow'); setTimeout(() => window.dispatchEvent(new CustomEvent('commonty-agent')), 300)", "=!document.querySelector('#agent-ask')"),
         s("PasswordsSettings", "document.activeElement?.blur(); __w.menu('Passwords settings')", "=document.querySelector('.pw-set-head h1')?.textContent === 'Passwords settings' && ['Stay open after unlock', 'Website icons', 'Bitwarden apps', 'Import and export', 'Emergency access', 'Turn off on this device'].every((t) => [...document.querySelectorAll('.pw-set c-row .title')].some((r) => r.textContent === t))"),
         // the Bitwarden apps' server and certificate: said first, and nothing done after a no
         s("PasswordsAppsAsk", "[...document.querySelectorAll('.pw-set c-row')].find((r) => r.querySelector('.title').textContent === 'Bitwarden apps').querySelector('.act').click()", "=__w.popped('Set up the Bitwarden apps?') && document.querySelector('.c-popup-text').textContent.includes('certificate')"),

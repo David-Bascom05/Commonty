@@ -136,7 +136,7 @@ if (!globalThis.commonty.page) {
     close();
     const token = fresh();
     const f = other ? { fresh: [] } : formOf(field, as);
-    const up = chrome.runtime.sendMessage({ do: "menu", token, code: !f.username && !f.password, fresh: f.fresh.length > 0, details: other?.kind, asked: Boolean(as) }).catch(() => null);
+    const up = chrome.runtime.sendMessage({ do: "menu", token, code: !f.username && !f.password, fresh: f.fresh.length > 0, details: other?.kind, asked: Boolean(as), passkey: f.username || f.password ? globalThis.commontyUnder?.() : null }).catch(() => null);
     show(field, token, as); // of no height until its page has something to show
     if (await up !== true && open?.token === token) close();
   };

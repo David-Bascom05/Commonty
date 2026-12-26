@@ -1214,13 +1214,13 @@ const CHALLENGE = "bWFkZS11cC1jaGFsbGVuZ2UtMTIz";
 // what a site's own page does; the outcome is left in `window.got`
 const press = (p) => p.locator("body").click({ position: { x: 3, y: 3 } });
 const wants = async (p, over = {}) => { await press(p); await asks(p, over); };
-const asks = (p, over = {}) => p.evaluate(([challenge, over]) => {
+const asks = (p, over = {}, mediation) => p.evaluate(([challenge, over, mediation]) => {
   const bytes = (s) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
   window.got = null; window.stop = new AbortController();
   const { allow, ...more } = over;
-  navigator.credentials.get({ signal: stop.signal, publicKey: { challenge: bytes(challenge), rpId: "library.test", userVerification: "preferred", ...(allow && { allowCredentials: allow.map((id) => ({ type: "public-key", id: bytes(id) })) }), ...more } })
+  navigator.credentials.get({ signal: stop.signal, ...(mediation && { mediation }), publicKey: { challenge: bytes(challenge), rpId: "library.test", userVerification: "preferred", ...(allow && { allowCredentials: allow.map((id) => ({ type: "public-key", id: bytes(id) })) }), ...more } })
     .then((c) => { window.got = { ...c.toJSON(), is: c instanceof PublicKeyCredential && c.response instanceof AuthenticatorAssertionResponse, same: c.rawId.byteLength, user: c.response.userHandle?.byteLength }; }, (e) => { window.got = { error: e.name }; });
-}, [CHALLENGE, over]);
+}, [CHALLENGE, over, mediation]);
 const got = (p) => until(() => p.evaluate(() => window.got), "an outcome");
 // as a site checks it
 const signed = (v, origin, verified) => {
@@ -1265,13 +1265,68 @@ test("signs in with a passkey", async () => {
   await p.evaluate(() => stop.abort());
   assert.equal((await got(p)).error, "AbortError");
   await until(() => !askOf(p), "gone with the request");
-  // under a field and by itself, or locked: the browser's alone
+  // under a field: nothing before the menu there; locked: the browser's alone
   seen = [];
   await p.evaluate(() => { navigator.credentials.get({ mediation: "conditional", signal: stop.signal, publicKey: { challenge: new Uint8Array(20), rpId: "library.test" } }).catch(() => {}); });
   await wait(500); assert.deepEqual(seen, []);
   await say("lock"); await wants(p); await wait(700);
   assert.ok(!askOf(p) && !seen.includes("unlock window"));
   await say("unlock");
+});
+
+// a site that waits for one from the start, as most do that take them
+const waits = async (p, over = {}) => { await asks(p, { ...over }, "conditional"); await wait(200); };
+
+test("a passkey in the menu under the field", async () => {
+  await freshCounts(); seen = [];
+  const p = await visit("/"); await browsers(p);
+  await waits(p);
+  await wait(900); assert.deepEqual([seen, await p.evaluate(() => window.got)], [[], null], "neither the app nor the page hears of it");
+  await p.click("#u"); let m = await menuUp(p);
+  const rows = () => m.locator(".row").evaluateAll((all) => all.map((r) => [r.querySelector(".name").textContent, r.querySelector(".sub").textContent]));
+  const both = await rows();
+  assert.deepEqual(both.slice(0, 2), [["Library, Ana", "Passkey · ana@library.test"], ["Library, family", "Passkey · family"]]);
+  assert.ok(both.length > 2 && !both.slice(2).some(([, s]) => s.includes("Passkey")), "the logins after them");
+  await shot(p, "passkey-menu", 420);
+  // typing narrows these too, and the one pressed is still the one meant
+  await p.keyboard.type("fam"); await until(async () => (await rows()).every(([n]) => n.includes("family")), "narrowed");
+  await wait(400); await m.locator(".row", { hasText: "Passkey" }).click();
+  const v = await got(p);
+  signed(v, "https://library.test", false);
+  assert.equal(v.id, Buffer.from("1f0e0d0c0b0a49088706050403020101", "hex").toString("base64url"));
+  await until(() => !menuOf(p), "gone");
+  assert.equal(await p.inputValue("#p"), "", "no password with it");
+  // the PIN where the site wants the person proven, for the request as it is now
+  await waits(p, { userVerification: "required" });
+  await p.fill("#u", ""); await p.click("h1, body", { position: { x: 3, y: 3 } }); await p.click("#u"); m = await menuUp(p);
+  assert.match((await rows())[0][1], /Asks for your PIN/);
+  seen = []; await wait(300); await m.locator(".row").first().click();
+  signed(await got(p), "https://library.test", true);
+  assert.equal(seen.filter((l) => l.startsWith("asked ") && l.includes("sign in to library.test with the passkey of")).length, 1);
+  // the login is still filled as before
+  await waits(p); await press(p); await p.click("#u"); m = await menuUp(p); await wait(300);
+  await m.locator(".row", { hasNotText: "Passkey" }).first().click();
+  await until(async () => (await p.inputValue("#p")) !== "", "filled");
+  assert.equal(await p.evaluate(() => window.got), null, "it goes on waiting");
+  // the page's own end of it: no passkey in the menu any more
+  await p.evaluate(() => stop.abort()); assert.equal((await got(p)).error, "AbortError");
+  await press(p); await p.click("#u"); m = await menuUp(p);
+  assert.ok(!(await rows()).some(([, s]) => s.includes("Passkey")));
+});
+
+test("a_page_waiting_for_a_passkey_gets_no_other", async () => {
+  await freshCounts(); seen = [];
+  // another site's: the menu there has none, whatever the page says
+  const p = await visit("/", "evil.test"); await browsers(p);
+  await p.evaluate((challenge) => dispatchEvent(new CustomEvent("commonty-passkey", { detail: JSON.stringify({ n: 7, under: true, rp: "library.test", origin: "https://library.test", challenge, allow: [], verify: false }) })), CHALLENGE);
+  await p.click("#u"); await noMenu(p);
+  assert.ok(!seen.some((l) => l.startsWith("signed")));
+  // a no to the PIN: nothing for the page, and the menu says so
+  const q = await visit("/"); await browsers(q);
+  await waits(q, { userVerification: "required" }); await q.click("#u"); const m = await menuUp(q); await wait(300);
+  seen = []; await say("deny"); await m.locator(".row").first().click();
+  await until(() => seen.some((l) => l.startsWith("asked ")), "asked"); await wait(500); await say("allow");
+  assert.deepEqual([await q.evaluate(() => window.got), seen.filter((l) => l.startsWith("signed"))], [null, []]);
 });
 
 test("a site that wants its person proven gets the PIN's word for one request", async () => {
