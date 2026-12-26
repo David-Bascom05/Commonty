@@ -20,6 +20,7 @@ import "../../kit/ring.js";
 import "../../kit/copyfield.js";
 import { strength, ageWords } from "../../kit/strength.js";
 import { sections, firstScreen, emptyList } from "./views.js";
+import { KINDS, typeOf, fresh, asKind, fields, filled, under } from "./kinds.js";
 import { reconcile, toKeep, newName, inOrder } from "./draft.js";
 import { totp, halves } from "./codes.js";
 import { within } from "../../kit/within.js";
@@ -35,6 +36,7 @@ let shown = new Set();
 // Shared links (Sends), only where the link page exists
 let sends = null;
 let sendPicked = null;
+let others = {}; // a new entry as the kinds it was before, while it is typed: { of: its name, 1: entry, ... }
 let sendEditing = null;
 // what an entry or a Send being typed was when it was opened: a change from it is unsaved
 let editBase = null;
@@ -67,7 +69,7 @@ function endEdit(which = "both", locking = false) {
   if (which !== "send") {
     // saved, discarded or trashed: the draft this edit wrote or opened goes (no other); at a lock it stays
     if (editing && editWrote && !locking) dropDraft(editName);
-    editing = null; editBase = null; editName = null; editWrote = false;
+    editing = null; editBase = null; editName = null; editWrote = false; others = {};
   }
   if (which !== "item") { sendEditing = null; sendBase = null; }
 }
@@ -150,7 +152,7 @@ function sidebar(page) {
 function listPane(page) {
   const search = el("c-search", { id: "pw-search", label: "Search (press /)", value: query, wait: 0, size: "small" });
   search.addEventListener("input", (e) => { query = e.detail ?? ""; picked = null; redrawList(page); });
-  const add = async () => { if (!(await settleEdits())) return; startEditing({ type: 1, name: "", login: { username: "", password: "", uris: [] } }); picked = null; redraw(page); };
+  const add = async () => { if (!(await settleEdits())) return; startEditing(fresh(typeOf(kind))); picked = null; redraw(page); };
   // in Shared links the new thing is a link (a Send), everywhere else an entry
   const addLink = async () => { if (!(await settleEdits())) return; startSend({ name: "", text: "", deleteInDays: 7, maxAccessCount: null, hidden: false }); redraw(page); };
   const top = el("div", { className: "pw-top" }, search, el("c-button", { label: kind === "links" ? "New link" : "New", onclick: kind === "links" ? addLink : add }));
@@ -172,14 +174,14 @@ function listRows(page, add) {
   }
   const open = (d) => el("c-listitem", { className: "pw-unfinished", title: d.item.name || "New item", meta: "Not saved yet", badge: "Unfinished", tone: "amber",
     onpick: async () => { if (!(await settleEdits())) return; openDraft(d); redraw(page); } });
-  return [...unfinished.map(open), ...rows.map((r) => el("c-listitem", { title: r.name, meta: [r._shared ? `Shared · ${r._shared.name}` : null, r.login?.username || TYPE_WORD[r.type] || "", r.goes ? `Goes ${day(r.goes)}` : null].filter(Boolean).join(" · "), badge: r.editable ? undefined : "Conflict", selected: picked === r.id && !editing,
+  return [...unfinished.map(open), ...rows.map((r) => el("c-listitem", { title: r.name, meta: [r._shared ? `Shared · ${r._shared.name}` : null, r.login?.username || under(r) || TYPE_WORD[r.type] || "", r.goes ? `Goes ${day(r.goes)}` : null].filter(Boolean).join(" · "), badge: r.editable ? undefined : "Conflict", selected: picked === r.id && !editing,
     onpick: async () => { if (!(await settleEdits())) return; picked = r.id; endEdit("item"); shown = new Set(); redraw(page); } }))];
 }
 
 // only the list again, while typing in the search (the search keeps its focus)
 function redrawList(page) {
   const list = page.querySelector("#pw-list");
-  if (list) list.replaceChildren(...listRows(page, async () => { if (!(await settleEdits())) return; startEditing({ type: 1, name: "", login: { username: "", password: "", uris: [] } }); picked = null; redraw(page); }));
+  if (list) list.replaceChildren(...listRows(page, async () => { if (!(await settleEdits())) return; startEditing(fresh(typeOf(kind))); picked = null; redraw(page); }));
 }
 
 // ---- attachments: a file kept with an item (own items; up to 50 MB) ----
@@ -390,11 +392,7 @@ function detail(page, r) {
     rows.push(field);
   }
   for (const p of login.fido2Credentials ?? []) rows.push(cf({ label: "Passkey", value: `Saved on this item · ${p.rpId ?? ""}`, copy: "" }));
-  if (r.type === 3 && r.card) {
-    if (r.card.number) rows.push(cf({ ...copying("Number", r.card.number), secret: true, mono: true }));
-    if (r.card.expMonth || r.card.expYear) rows.push(cf({ label: "Expires", value: `${r.card.expMonth ?? ""}/${r.card.expYear ?? ""}`, copy: "" }));
-    if (r.card.code) rows.push(cf({ ...copying("Security code", r.card.code), secret: true, mono: true }));
-  }
+  for (const f of filled(r)) rows.push(cf({ ...copying(f.label, f.value), secret: f.secret, mono: f.mono }));
   for (const u of login.uris ?? []) if (u.uri) rows.push(cf({ label: "Website", value: u.uri, copy: "", open: /^https?:\/\//.test(u.uri) ? "Open site" : undefined }));
   if (r.notes) rows.push(cf({ label: "Notes", value: r.notes, copy: "" }));
   for (const f of r.fields ?? []) if (f.name) rows.push(cf({ ...copying(f.name, f.value ?? ""), secret: f.type === 1 }));
@@ -446,7 +444,8 @@ function leaving(page, r) {
 
 // ---- new and edit, in place: the same fields as inputs, the generator beside the password ----
 function editor(page, r) {
-  const login = (r.login ??= { username: "", password: "", uris: [] });
+  // (what is not a login never gets the parts of one)
+  const login = r.type === 1 ? (r.login ??= { username: "", password: "", uris: [] }) : { uris: [] };
   const text = (label, value, onput, opts = {}) => {
     const f = el("c-field", { label, mono: opts.mono, placeholder: opts.placeholder, lines: opts.lines });
     f.value = value ?? "";
@@ -498,13 +497,27 @@ function editor(page, r) {
   };
   const folderChoice = r._shared ? el("c-empty", { quiet: true, title: `Shared · ${r._shared.name}` }) : el("c-select", { label: "Folder", options: [{ value: "", label: "None" }, ...data.folders.map((f) => ({ value: f.id, label: f.name }))], value: r.folderId ?? "" });
   if (!r._shared) folderChoice.addEventListener("change", (e) => { r.folderId = e.detail || null; typed(); }); // the select's change stays with it
-  const card = el("div", { className: "card pw-form" },
+  const notes = text("Notes", r.notes, (v) => { r.notes = v || null; }, { lines: r.type === 2 ? 10 : 4 });
+  // a new entry can be made another kind; what was typed for the one before is there again on going back
+  const ofKind = !r.id && !r._gone && !r._shared ? el("c-select", { label: "Kind", options: KINDS.map(([v, label]) => ({ value: String(v), label })), value: String(r.type) }) : null;
+  ofKind?.addEventListener("change", (e) => {
+    const typedIn = dirtyItem(), type = Number(e.detail);
+    if (others.of !== editName) others = { of: editName };
+    others[r.type] = r;
+    editing = { ...(others[type] ?? asKind(r, type)), name: r.name, notes: r.notes ?? null, folderId: r.folderId ?? null };
+    editBase = snap(typedIn ? fresh(type) : editing);
+    if (typedIn) keepDraft();
+    redraw(page);
+    page.querySelector(".pw-form c-select")?.focus();
+  });
+  const half = (list) => { const out = []; for (const x of list) { const e = text(x.label, x.value, x.set, { mono: x.mono, placeholder: x.placeholder }); if (x.half && out.at(-1)?.className === "pw-two" && out.at(-1).children.length < 2) out.at(-1).append(e); else out.push(x.half ? el("div", { className: "pw-two" }, e) : e); } return out; };
+  const card = r.type !== 1 ? el("div", { className: "card pw-form" }, ofKind, ...(r.type === 2 ? [notes] : half(fields(r))), folderChoice, r.type === 2 ? null : notes) : el("div", { className: "card pw-form" }, ofKind,
     text("Username", login.username, (v) => { login.username = v; }),
     el("div", { className: "pw-pwrow" }, pw, generator), panel, meter,
     text("One-time code key", login.totp, (v) => { login.totp = v || null; }, { mono: true }),
     siteFields, el("div", {}, moreSites),
     folderChoice,
-    text("Notes", r.notes, (v) => { r.notes = v || null; }, { lines: 4 }));
+    notes);
   const save = () => saveEntry(page, r);
   const trash = r.id ? el("c-row", { icon: "trash", title: r._shared ? "Shared folder" : "Remove this item", action: r._shared ? "Delete" : "Move to Trash", danger: true, confirm: r._shared ? "Delete it for everyone the folder is shared with?" : "Move to Trash?" }) : null;
   if (trash) trash.onaction = async () => {
@@ -529,7 +542,7 @@ function firstView(page) {
     a.formats ? el("div", { className: "pw-formats" }, ...a.formats.map((x) => el("c-badge", { text: x, tone: "grey" }))) : null,
     a.steps ? el("ol", {}, ...a.steps.map((t) => el("li", { text: t }))) : null,
     el("c-button", { label: a.button, full: true, onclick: () => {
-      if (a.key === "add") { startEditing({ type: 1, name: "", login: { username: "", password: "", uris: [] } }); redraw(page); }
+      if (a.key === "add") { startEditing(fresh(1)); redraw(page); }
       else if (a.key === "import") go("passwordsSettings", { page: "import" });
       else ask({ do: "setUp" }).then(() => go("passwordsSettings", { page: "apps" })).catch(fail);
     } }));
@@ -651,7 +664,7 @@ async function keys(e) {
   const at = rows.findIndex((r) => r.id === picked);
   const r = rows[at];
   if (e.key === "/") { e.preventDefault(); document.querySelector("#pw-search input")?.focus(); }
-  else if (e.key === "n") { if (!(await settleEdits())) return; startEditing({ type: 1, name: "", login: { username: "", password: "", uris: [] } }); picked = null; redraw(page); }
+  else if (e.key === "n") { if (!(await settleEdits())) return; startEditing(fresh(typeOf(kind))); picked = null; redraw(page); }
   else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
     if (!rows.length) return;
     e.preventDefault();

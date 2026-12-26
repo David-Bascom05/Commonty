@@ -35,7 +35,7 @@ const APP = `(() => {
   const answers = {
     status: () => ({ on: true, open: true, setUp: true, signedIn: [], running: true }), items: () => ({ items: window.__items, folders: [], shared: [], revision: 1 }), sends: () => ({ available: true, sends: [] }), emergency: () => ({ available: false }), draftRead: () => ({ drafts: [] }), madeRead: () => ({ made: window.__made }),
     madeKeep: (a) => { window.__made.unshift({ password: a.password, at: Date.now() }); }, madeClear: () => { window.__made = []; },
-    save: (a) => { const at = window.__items.findIndex((r) => r.id === a.item.id); const r = { ...a.item, id: a.item.id ?? "new" }; if (at < 0) window.__items.push(r); else window.__items[at] = r; return r; },
+    save: (a) => { const at = window.__items.findIndex((r) => r.id === a.item.id); const r = { ...a.item, id: a.item.id ?? "new" + window.__items.length, editable: true }; if (at < 0) window.__items.push(r); else window.__items[at] = r; return r; },
   };
   window.__TAURI__ = { core: { convertFileSrc: () => "", invoke: (name, args) => {
     if (name === "status") return Promise.resolve({ setUp: true, unlocked: true, username: "ann", account: { name: "ann" }, apps: ["passwords"], settings: {} });
@@ -201,6 +201,66 @@ await step("an empty section, and the settings", async (p) => {
   assert.ok(row.top - last.bottom < 20, "just under the sections");
   await p.run(`document.querySelector(".pw-settings").click()`);
   await p.until(`document.querySelector(".pw-set-head h1")?.textContent === "Passwords settings"`, "the settings");
+});
+
+// the kinds that are not logins: made, shown and changed, each as the Bitwarden apps keep it
+await step("a card, an identity and a note", async (p, { sent, press }) => {
+  const section = async (label) => { await p.run(`[...document.querySelectorAll(".pw-side [role=tab]")].find((x) => x.querySelector(".label").textContent === "${label}").click()`); await p.until(`document.querySelector(".pw-side [aria-selected=true] .label").textContent === "${label}"`, label); };
+  const type = (label, text) => p.run(`(() => { const f = [document.querySelector(".pw-name-input"), ...document.querySelectorAll(".pw-form c-field")].find((x) => (x.label ?? x.getAttribute("label")) === ${JSON.stringify(label)}); if (!f) throw new Error("no field " + ${JSON.stringify(label)}); window.__type(f, ${JSON.stringify(text)}); })()`);
+  const shot = async (name) => { if (process.env.SHOTS) writeFileSync(`${process.env.SHOTS}/${name}.png`, await p.shot()); };
+  const item = async () => { const a = (await sent("save")).item; await p.run("window.__sent.length = 0"); return a; };
+  const view = () => p.run(`document.querySelector(".pw-view").innerText`);
+  await section("Cards");
+  await press("Add a card");
+  await p.until(`document.querySelector(".pw-form")`, "the form");
+  assert.ok(!/Username|Password|Website/.test(await p.run(`document.querySelector(".pw-form").innerText`)), "a card's form, not a login's");
+  await type("Name", "Blue card"); await type("Name on the card", "Ana Moreno"); await type("Number", "4111 1111 1111 1234"); await type("Expires, month", "03"); await type("Expires, year", "29"); await type("Security code", "987");
+  await shot("card-form");
+  await press("Save");
+  const card = await item();
+  assert.deepEqual(card, { type: 3, name: "Blue card", notes: null, card: { cardholderName: "Ana Moreno", number: "4111 1111 1111 1234", expMonth: "3", expYear: "2029", code: "987" } });
+  await p.until(`document.querySelector(".pw-it h1")?.textContent === "Blue card"`, "the card");
+  assert.match(await view(), /Ana Moreno[^]*3\/2029/);
+  assert.ok(!/4111|987/.test(await view()), "its number and code covered until Show");
+  assert.match(await p.run(`document.querySelector(".pw-list").innerText`), /•••• 1234/);
+  await shot("card");
+  // changed: only what was changed, and nothing of a login
+  await press("Edit");
+  await type("Security code", "111");
+  await press("Save");
+  const again = await item();
+  assert.deepEqual([again.card, "login" in again], [{ ...card.card, code: "111" }, false]);
+  await section("Identities");
+  await press("Add an identity");
+  await p.until(`document.querySelector(".pw-form")`, "the form");
+  await type("Name", "Me"); await type("First name", "Ana"); await type("Last name", "Moreno"); await type("City", "Zug"); await type("Passport number", "X1234567");
+  await press("Save");
+  assert.deepEqual((await item()).identity, { firstName: "Ana", lastName: "Moreno", city: "Zug", passportNumber: "X1234567" });
+  await p.until(`document.querySelector(".pw-it h1")?.textContent === "Me"`, "the identity");
+  assert.match(await view(), /First name[^]*Ana[^]*City[^]*Zug/);
+  assert.ok(!(await view()).includes("X1234567"));
+  await shot("identity");
+  await section("Notes");
+  await press("Add a note");
+  await p.until(`document.querySelector(".pw-form")`, "the form");
+  await type("Name", "Alarm"); await type("Notes", "Up the stairs");
+  await press("Save");
+  assert.deepEqual(await item(), { type: 2, name: "Alarm", notes: "Up the stairs", secureNote: { type: 0 } });
+  // another kind while it is typed: what was typed is there on going back
+  await section("All");
+  await press("New");
+  await p.until(`document.querySelector(".pw-form c-select")`, "the kind");
+  const kind = (v) => p.run(`(() => { const s = document.querySelector(".pw-form c-select select"); s.value = "${v}"; s.dispatchEvent(new Event("change", { bubbles: true })); })()`);
+  await kind(3); await p.until(`document.querySelector(".pw-form").innerText.includes("Security code")`, "a card");
+  assert.ok(await p.run(`document.querySelector(".pw-unsaved").hidden`), "nothing typed yet");
+  await kind(1); await p.until(`document.querySelector(".pw-form").innerText.includes("Website")`, "a login");
+  await type("Name", "Gym"); await type("Username", "bea");
+  await kind(3); await p.until(`document.querySelector(".pw-form").innerText.includes("Security code")`, "a card");
+  await type("Number", "42");
+  await kind(1); await p.until(`document.querySelector(".pw-form").innerText.includes("Website")`, "a login again");
+  await press("Save");
+  const gym = await item();
+  assert.deepEqual([gym.type, gym.name, gym.login.username, "card" in gym], [1, "Gym", "bea", false]);
 });
 
 await b.close();
