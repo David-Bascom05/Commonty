@@ -948,6 +948,11 @@ function onKey(ev) {
   // a key a popup or a menu took, or one typed into a field, is not the list's
   if (!screen?.root.isConnected || ev.defaultPrevented || ev.ctrlKey || ev.metaKey || ev.altKey) return;
   if (document.querySelector(".c-veil, .c-menu") || ev.target.closest?.("input, textarea, select, c-select, [contenteditable]")) return;
+  // a PDF covers the mail: nothing behind it is acted on
+  if (pdf?.over) {
+    if (ev.key === "Escape") { ev.preventDefault(); shutPdf(); }
+    return;
+  }
   const press = (b) => () => { if (!b.disabled) b.click(); };
   const on = (many, b) => () => (screen.picked.size && listShows() ? many() : press(b)());
   const act = {

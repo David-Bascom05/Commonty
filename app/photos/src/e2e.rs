@@ -133,7 +133,7 @@ fn photos_answer_only_unlocked_and_hidden_ones_ask_again() {
     // that save nor taken away with it
     let newer = serde_json::json!({ "turns": 2 });
     let held = crate::photos::library_of(&laptop).unwrap();
-    let saving = held.write().unwrap();
+    let saving = held.write();
     std::thread::scope(|s| {
         let (said, hears) = std::sync::mpsc::channel();
         let (ask, id, newer) = (&ask, &id, &newer);
@@ -306,7 +306,7 @@ fn photos_an_older_library_upgrades_without_waiting_or_losing_anything() {
     let token = laptop.photos(&serde_json::json!({ "do": "session" })).unwrap()["token"].as_str().unwrap().to_string();
     for id in &ids { laptop.photo_bytes(&format!("/{token}/s/{id}")).unwrap(); }
     // what a read keeps is written behind it
-    crate::photos::library_of(&laptop).unwrap().read().unwrap().flush_kept();
+    crate::photos::library_of(&laptop).unwrap().read().flush_kept();
     // "Keep recently viewed" now far below what the older version kept
     laptop.set_setting("cacheMb", &serde_json::json!(1)).unwrap();
     let cache = laptop.dir.join("photos/cache");

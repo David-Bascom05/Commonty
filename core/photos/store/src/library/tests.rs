@@ -918,3 +918,16 @@ fn storage_is_read_with_the_library_let_go_and_nothing_new_writes_nothing() {
     let look = two.look().read(&b).unwrap();
     assert!(two.take(look).is_some() && two.lib.get(&a[0]).unwrap().favourite);
 }
+
+// a read holds no lock, so its bytes can come after a change let them go
+#[test]
+fn a_read_begun_before_a_change_keeps_nothing_of_what_it_let_go() {
+    let dir = tempfile::tempdir().unwrap();
+    let before = Photos::open(dir.path(), [1; 32], [2; 32]).unwrap();
+    let mut change = before.clone();
+    change.turn += 1;
+    change.let_go("photos/s/gone");
+    let kept = |p: &Photos, name: &str| { let mut k = false; p.keeping(name, || k = true); k };
+    assert!(!kept(&before, "photos/s/gone"), "kept after its photo was gone");
+    assert!(kept(&before, "photos/s/other") && kept(&change, "photos/s/gone"));
+}
