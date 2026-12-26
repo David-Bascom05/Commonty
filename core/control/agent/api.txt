@@ -63,6 +63,7 @@ crate::private: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] p
 crate::private: pub const IMAGE_NOT_READY: &str
 crate::private: pub fn checked(job: &Running, mut report: JobReport, store: &dyn PieceStore, key: &ed25519_dalek::SigningKey, now: u64) -> Result<JobReport, String>
 crate::private: pub fn claimed(owner: bool, left: bool) -> bool
+crate::private: pub fn ended(running: &[JobAssignment], told: &mut std::collections::BTreeSet<String>, exec: &mut impl Executor) -> bool
 crate::private: pub fn failing(assignment: &JobAssignment, job: &str, told: &mut bool, exec: &mut impl Executor) -> Option<JobReport>
 crate::private: pub fn poll(job: &Running, store: &dyn PieceStore, exec: &mut impl Executor) -> Result<Option<JobReport>, String>
 crate::private: pub fn poll_public(job: &PublicRunning, store: &dyn PieceStore, exec: &mut impl Executor, key: &ed25519_dalek::SigningKey, now: u64) -> Result<Option<JobReport>, String>

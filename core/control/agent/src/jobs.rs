@@ -98,6 +98,19 @@ pub fn running(journal_path: &Path) -> bool {
     })
 }
 
+/// Each running job's assignment
+fn assignments(journal_path: &Path) -> Vec<commonty_control_worker::protocol::JobAssignment> {
+    let read = |f: &str| std::fs::read(journal_path.with_file_name(f)).ok();
+    let private: Vec<private::Running> = read("private-jobs.json").and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    let public: Vec<private::PublicRunning> = read("public-jobs.json").and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    private.into_iter().map(|r| r.assignment).chain(public.into_iter().map(|r| r.assignment)).collect()
+}
+
+/// Whether one of them ended and was not told of yet (private.rs)
+pub fn ended(journal_path: &Path, told: &mut std::collections::BTreeSet<String>) -> bool {
+    private::ended(&assignments(journal_path), told, &mut super::Installed(EXECUTOR.into()))
+}
+
 pub fn tick(config: &Config, journal: &Journal, journal_path: &Path, key: &SigningKey) -> Result<(), String> {
     if config.storage_dir.is_empty() || !Path::new(EXECUTOR).exists() {
         return Ok(());
