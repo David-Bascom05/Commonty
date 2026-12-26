@@ -90,8 +90,10 @@ window.__TAURI__ = { core: { invoke: async (command, args) => answers[command]?.
 const hold = () => { let go; device.held = new Promise((d) => { go = d; }); return () => { device.held = null; go(); }; };
 const waits = () => document.querySelector(".fs-foot:not([hidden])") !== null;
 
-const row = (id) => document.querySelector(`.fs-body [data-id="${CSS.escape(id)}"]`);
-const names = () => all(".fs-body [data-id]").map((r) => r.dataset.id);
+// a row in a shared space is known by its item's id and its name
+const nameIn = (r) => r.dataset.id.replace(/^[0-9a-f]{64}\//, "");
+const row = (id) => document.querySelector(`.fs-body [data-id="${CSS.escape(id)}"]`) ?? all(".fs-body [data-id]").find((r) => nameIn(r) === id);
+const names = () => all(".fs-body [data-id]").map(nameIn);
 const picked = () => all(".fs-body [data-id].on").map((r) => r.dataset.id);
 const click = (id, more = {}) => row(id).dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, ...more }));
 const key = (k, more = {}) => (document.activeElement?.closest(".fs") ? document.activeElement : document.querySelector(".fs-body")).dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true, ...more }));
