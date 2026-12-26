@@ -536,6 +536,14 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
         "network" => crate::walk_games::network(&args["action"]),
         "projects" => crate::walk_projects::projects(&args["action"]),
         "computers" => crate::walk_computers::computers(&args["action"]),
+        // the clipboard is the real one, Xvfb's; two seconds stand for the ninety
+        #[cfg(desktop)]
+        "passwords" if args["action"]["do"] == "copy" => match (APP.get(), args["action"]["text"].as_str()) {
+            (Some(app), Some(t)) => crate::copying::copy(app, zeroize::Zeroizing::new(t.to_string()), std::time::Duration::from_secs(2)).map(|()| json!({ "copied": true })),
+            _ => Err("copy what".into()),
+        },
+        #[cfg(desktop)]
+        "passwords" if args["action"]["do"] == "walk_clipboard" => APP.get().ok_or("no window".to_string()).and_then(|a| crate::copying::walk_clipboard(a, args["action"]["put"].as_str())),
         "passwords" => crate::walk_passwords::passwords(&args["action"]),
         "pages" => {
             let spaces = || crate::walk_org::org(json!({ "do": "spaces" }), world().needs_pin).unwrap_or(Value::Null);
@@ -572,7 +580,8 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
                 std::thread::sleep(Duration::from_millis(50));
             }
             // the question with a PIN goes on waiting until it is right
-            if AGENT_PIN.load(Ordering::SeqCst) && args["action"]["do"] == "answer" {
+            let proof = AGENT_PIN.load(Ordering::SeqCst) || AGENT_CARD.lock().is_ok_and(|c| c.as_ref().is_some_and(|r| r.proof()));
+            if proof && args["action"]["do"] == "answer" {
                 if args["action"]["allow"] == true && args["pin"] != "123456" {
                     return Err("wrong PIN".into());
                 }
@@ -601,6 +610,9 @@ static AGENT_PHOTOS: Mutex<(bool, Option<commonty_agent::proto::Grant>)> = Mutex
 
 // a browser fills a login that asks for the PIN (extension.md)
 static AGENT_PIN: AtomicBool = AtomicBool::new(false);
+// a browser fills a card on a shop's page: the question in the app's own
+// words, for this site; or keeps a passkey it made for one, after the PIN
+static AGENT_CARD: Mutex<Option<commonty_agent::proto::Risk>> = Mutex::new(None);
 
 fn agent(action: &Value) -> Value {
     let mut a = AGENT.lock().unwrap_or_else(|e| e.into_inner());
@@ -615,6 +627,7 @@ fn agent(action: &Value) -> Value {
                     albums: action["albums"].as_array().map(|x| x.iter().filter_map(|v| v.as_str().map(str::to_string)).collect()) });
             }
         }
+        Some("answer") if AGENT_CARD.lock().is_ok_and(|mut c| c.take().is_some()) => {}
         Some("answer") => a.1 = false,
         Some("stop") => a.2 = false,
         _ => {}
@@ -624,6 +637,8 @@ fn agent(action: &Value) -> Value {
             "albums": [{ "id": "a".repeat(32), "name": "Grandma 90", "count": 86 }, { "id": "b".repeat(32), "name": "Acadia 2025", "count": 212 }] }))
     } else if AGENT_PIN.load(Ordering::SeqCst) {
         Some(json!({ "id": 3, "words": "Chromium wants to fill \u{201c}Bank\u{201d} on bank.example", "path": "/usr/bin/chromium", "risk": true, "pin": true }))
+    } else if let Some(risk) = AGENT_CARD.lock().ok().and_then(|c| c.clone()) {
+        Some(json!({ "id": 4, "words": format!("Chromium wants to {}", risk.words()), "site": risk.site(), "path": "/usr/bin/chromium", "risk": true, "pin": risk.proof() }))
     } else {
         a.1.then(|| json!({ "id": 1, "words": "kitty wants to use Git", "path": "/usr/bin/kitty", "risk": false }))
     };
@@ -1213,9 +1228,13 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
                 }
             }
         }
-        if value["agentAsk"].as_bool() == Some(true) || value["agentAskPin"].as_bool() == Some(true) {
+        let card = value["agentAskCard"].as_str().map(|site| commonty_agent::proto::Risk::GiveDetails { name: "Everyday".into(), site: site.into(), inside: value["agentCardOn"].as_str().map(str::to_string), card: true, pin: false,
+            gives: ["number", "expiry date", "security code"].map(String::from).into() });
+        let card = card.or_else(|| value["agentAskPasskey"].as_str().map(|site| commonty_agent::proto::Risk::PinNewPasskey { login: "Bank".into(), site: site.into() }));
+        if value["agentAsk"].as_bool() == Some(true) || value["agentAskPin"].as_bool() == Some(true) || card.is_some() {
             match value["agentAskPin"].as_bool() {
                 Some(true) => AGENT_PIN.store(true, Ordering::SeqCst),
+                _ if card.is_some() => *AGENT_CARD.lock().unwrap_or_else(|e| e.into_inner()) = card,
                 _ => AGENT.lock().unwrap_or_else(|e| e.into_inner()).1 = true,
             }
             if let Some(app) = APP.get() {
@@ -3448,6 +3467,12 @@ fn desktop() -> Vec<Step> {
         // Items, Sends or Emergency; a login is added from it, the list and its detail follow, search that
         // finds nothing says so, "/" goes to the search, and the settings page holds Emergency access
         s("PasswordsStarted", "__w.type('.locked.over c-pin input', '123456'); __w.click('.locked.over form c-button button')", "=document.querySelector('.pw-first h1')?.textContent === 'Your passwords start here' && document.querySelectorAll('.pw-act').length === 3 && new Set([...document.querySelectorAll('.pw-act')].map((c) => Math.round(c.getBoundingClientRect().top))).size === 1 && getComputedStyle(document.querySelector('.pw-listcol')).display === 'none' && document.querySelector('c-sidenav [aria-selected=true]')?.textContent.includes('All') && !/\\b(Items|Sends|Emergency)\\b/.test(document.querySelector('.pw').innerText) && !document.querySelector('.locked.over')"),
+        // each section with nothing in it says so with its one action, and stands out as the one chosen
+        s("PasswordsEmptySections", "window.__empty = []; (async () => { for (const [name, words, act] of [['Logins', 'No logins yet', 'Add a login'], ['Passkeys', 'No passkeys yet', 'Add a login'], ['Cards', 'No cards yet', 'Add a card'], ['Notes', 'No notes yet', 'Add a note'], ['Identities', 'No identities yet', 'Add an identity'], ['Shared links', 'No shared links yet', 'Share a secret']]) { __w.click('.pw-side c-sidenav button', name); await new Promise((r) => setTimeout(r, 250)); const e = document.querySelector('#pw-list c-empty'); if (!e?.checkVisibility() || !e.textContent.includes(words) || e.querySelector('c-button')?.textContent.trim() !== act || !document.querySelector('.pw-side [aria-selected=true]')?.textContent.includes(name)) window.__empty.push(name); } window.__empty.push('done'); })()", "=window.__empty.join() === 'done' && !/\\b(Items?|Sends?|Emergency)\\b/.test(document.querySelector('.pw').innerText)"),
+        s("PasswordsEmptyCards", "__w.click('.pw-side c-sidenav button', 'Cards')", "=document.querySelector('#pw-list c-empty b')?.textContent === 'No cards yet'"),
+        s("PasswordsEmptyLink", "__w.click('.pw-side c-sidenav button', 'Shared links'); setTimeout(() => __w.click('#pw-list c-empty c-button', 'Share a secret'), 300)", "=document.querySelectorAll('.pw-form c-field').length === 3 && !!document.querySelector('.pw-form c-select') && !document.querySelector('.pw input:not(c-field input, c-search input), .pw select:not(c-select select)')"),
+        s("PasswordsEmptyLinkCancel", "__w.click('.pw-ihead c-button', 'Cancel')", "=!document.querySelector('.pw-form') && !!document.querySelector('#pw-list c-empty')"),
+        s("PasswordsEmptyAll", "__w.click('.pw-side c-sidenav button', 'All')", "=document.querySelectorAll('.pw-act').length === 3"),
         s("PasswordsAddLogin", "__w.click('.pw-act c-button', 'Add a login')", "=!!document.querySelector('.pw-name-input')"),
         s("PasswordsSaved", "__w.type('.pw-name-input', 'Bank'); __w.click('.pw-ihead c-button', 'Save')", "=/^\\d{3} \\d{3}$/.test(document.querySelector('.pw-totp')?.textContent ?? '') && document.querySelector('c-listitem[aria-selected=true] .title')?.textContent === 'Bank' && document.querySelector('c-sidenav [aria-selected=true] .count')?.textContent === '1'"),
         s("PasswordsSearchNone", "__w.type('#pw-search input', 'zzzz')", "=document.querySelector('c-empty b')?.textContent === 'Nothing matches “zzzz”' && !!document.querySelector('c-empty c-button')"),
@@ -3468,9 +3493,13 @@ fn desktop() -> Vec<Step> {
         s("PasswordsKeyN", "document.activeElement?.blur(); document.dispatchEvent(new KeyboardEvent('keydown', { key: 'n', bubbles: true }))", "=!!document.querySelector('.pw-name-input') && !document.querySelector('c-listitem[aria-selected=true]')"),
         s("PasswordsKeyNCancel", "__w.click('.pw-ihead c-button', 'Cancel')", "=!document.querySelector('.pw-form')"),
         s("PasswordsKeyEnter", "document.activeElement?.blur(); document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))", "=document.querySelector('c-listitem[aria-selected=true] .title')?.textContent === 'Bank'"),
-        // c and u copy the picked item's password and username: the walk's page may refuse the clipboard, so
-        // either answer proves the key reached copy(), and the toast names what was copied
-        s("PasswordsKeyC", "document.activeElement?.blur(); document.dispatchEvent(new KeyboardEvent('keydown', { key: 'c', bubbles: true }))", "=/Password (copied|could not be copied)/.test(document.body.innerText)"),
+        // c copies the picked item's password, really, and it is gone after its time; one copied by another
+        // program meanwhile stays
+        s("PasswordsKeyC", "document.activeElement?.blur(); document.dispatchEvent(new KeyboardEvent('keydown', { key: 'c', bubbles: true })); window.__clip = (put) => import('./app.js').then((m) => m.invoke('passwords', { action: { do: 'walk_clipboard', put } })); setTimeout(() => __clip().then((t) => { window.__had = t; }), 500)", "=/Password copied/.test(document.body.innerText) && typeof __had === 'string' && __had.length > 5"),
+        s("PasswordsCopyGone", "window.__now = 1; setTimeout(() => __clip().then((t) => { window.__now = t; }), 2600)", "=__now === null"),
+        s("PasswordsCopyOthers", "window.__now = 1; document.dispatchEvent(new KeyboardEvent('keydown', { key: 'c', bubbles: true })); setTimeout(() => __clip('from elsewhere'), 500); setTimeout(() => __clip().then((t) => { window.__now = t; }), 3200)", "=__now === 'from elsewhere'"),
+        // u the username, by the page: the walk's page may refuse the clipboard, so either answer proves the key
+        // reached copy(), and the toast names what was copied
         s("PasswordsKeyU", "document.activeElement?.blur(); document.dispatchEvent(new KeyboardEvent('keydown', { key: 'u', bubbles: true }))", "=/Username (copied|could not be copied)/.test(document.body.innerText)"),
         // the arrows: the walk's world holds one item, so ArrowDown and ArrowUp keep it picked (they stop at the ends)
         s("PasswordsArrows", "document.activeElement?.blur(); for (const k of ['ArrowDown', 'ArrowDown', 'ArrowUp']) document.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true }))", "=document.querySelector('c-listitem[aria-selected=true] .title')?.textContent === 'Bank' && document.querySelectorAll('c-listitem').length === 1"),
@@ -3506,7 +3535,7 @@ fn desktop() -> Vec<Step> {
         s("PasswordsSaveIt", "__w.click('.c-popup c-button', 'Save')", "=!document.querySelector('.c-popup') && !document.querySelector('.pw-name-input') && /Saved/.test(document.body.innerText)"),
         s("PasswordsSendTyped", "__w.click('c-sidenav button', 'Shared links')", "=!!document.querySelector('#pw-list c-empty c-button')"),
         s("PasswordsSendNew", "__w.click('#pw-list c-empty c-button')", "=!!document.querySelector('.pw-name-input')"),
-        s("PasswordsSendTypedText", "__w.type('.pw-name-input', 'Note'); __w.click('.pw-ihead c-button', 'Cancel')", "=document.querySelector('.c-popup h2')?.textContent === 'Save this Send?' && !!document.querySelector('.pw-name-input')"),
+        s("PasswordsSendTypedText", "__w.type('.pw-name-input', 'Note'); __w.click('.pw-ihead c-button', 'Cancel')", "=document.querySelector('.c-popup h2')?.textContent === 'Save this shared link?' && !!document.querySelector('.pw-name-input')"),
         s("PasswordsSendDiscard", "__w.click('.c-popup c-button', 'Discard')", "=!document.querySelector('.c-popup') && !document.querySelector('.pw-name-input')"),
         s("PasswordsItemsTab", "__w.click('c-sidenav button', 'All')", "=document.querySelector('c-sidenav [aria-selected=true]')?.textContent.includes('All') && !!document.querySelector('.pw-ihead c-button')"),
         // a save that worked counts as saved though the list cannot be read again; two questions are one; typed during
@@ -3594,6 +3623,31 @@ fn desktop() -> Vec<Step> {
         s("PasswordsDraftFolderKept", "import('./app.js').then((m) => m.invoke('passwords', { action: { do: 'draftRead' } })).then((r) => { document.body.dataset.folder = String(r.drafts[0]?.item.folderId); })", "=document.body.dataset.folder === 'f1'"),
         s("PasswordsDraftFolderCancel", "__w.click('.pw-ihead c-button', 'Cancel')", ".pw-ask"),
         s("PasswordsDraftFolderDiscard", "__w.click('.pw-ask c-button', 'Discard')", "=!document.querySelector('.pw-name-input') && !document.querySelector('.pw-unfinished')"),
+        // a browser asks for a card, over whatever shows: what is given, and whose site gets it, however long its name
+        s("PasswordsCardAsk", "__w.world({ agentAskCard: 'shop.example' })", "=document.querySelector('#agent-ask .words')?.textContent === 'Chromium wants to give shop.example your card \u{201c}Everyday\u{201d}: number, expiry date and security code' && document.querySelector('#agent-ask .ask-site b')?.textContent === 'shop.example' && document.querySelector('#agent-ask .path')?.textContent === '/usr/bin/chromium'"),
+        s("PasswordsCardAllow", "setTimeout(() => __w.click('#agent-ask button', 'Allow'), 1200); setTimeout(() => window.dispatchEvent(new CustomEvent('commonty-agent')), 1600)", "=!document.querySelector('#agent-ask')"),
+        // a payment company's frame in a shop: the company is the one that gets it
+        s("PasswordsCardFrame", "__w.world({ agentAskCard: 'js.pay.example', agentCardOn: 'www.shop.example' })", "=document.querySelector('#agent-ask .words')?.textContent === 'Chromium wants to give js.pay.example, shown on www.shop.example, your card \u{201c}Everyday\u{201d}: number, expiry date and security code' && document.querySelector('#agent-ask .ask-site b')?.textContent === 'pay.example'"),
+        s("PasswordsCardFrameDeny", "__w.click('#agent-ask button', 'Deny'); setTimeout(() => window.dispatchEvent(new CustomEvent('commonty-agent')), 400)", "=!document.querySelector('#agent-ask')"),
+        s("PasswordsCardLongName", "__w.world({ agentAskCard: 'www.known-shop.com.' + 'checkout-secure-pay.'.repeat(9) + 'xn--pypal-4ve.example' })", "=(() => { const b = document.querySelector('#agent-ask .ask-site b'), c = document.querySelector('#agent-ask .agent-card'); if (b?.textContent !== 'xn--pypal-4ve.example') return false; const r = b.getBoundingClientRect(), k = c.getBoundingClientRect(); return r.left >= k.left && r.right <= k.right && r.top >= k.top && r.bottom <= Math.min(k.bottom, innerHeight) && c.scrollWidth <= c.clientWidth && document.querySelector('#agent-ask .words').textContent.includes('www.known-shop.com.checkout-secure-pay.'); })()"),
+        s("PasswordsCardDeny", "__w.click('#agent-ask button', 'Deny'); setTimeout(() => window.dispatchEvent(new CustomEvent('commonty-agent')), 400)", "=!document.querySelector('#agent-ask')"),
+        // a passkey made for a site that wants its person proven: the PIN, here and nowhere else; a wrong one keeps nothing
+        s("PasswordsPasskeyAsk", "__w.world({ agentAskPasskey: 'www.bank.example' })", "=document.querySelector('#agent-ask .words')?.textContent === 'Chromium wants to save a passkey for www.bank.example in \u{201c}Bank\u{201d}' && document.querySelector('#agent-ask .ask-site b')?.textContent === 'bank.example' && !!document.activeElement?.closest('#agent-ask c-pin')"),
+        s("PasswordsPasskeyWrong", "setTimeout(() => { __w.type('#agent-ask c-pin input', '111111'); __w.click('#agent-ask button', 'Allow'); }, 1200)", "=document.querySelector('.c-toast')?.textContent.includes('wrong PIN') && document.querySelector('#agent-ask c-pin').value === ''"),
+        s("PasswordsPasskeyRight", "__w.type('#agent-ask c-pin input', '123456'); __w.click('#agent-ask button', 'Allow'); setTimeout(() => window.dispatchEvent(new CustomEvent('commonty-agent')), 300)", "=!document.querySelector('#agent-ask')"),
+        // fifty entries: the list stays where it was when one far down is picked, and the arrow keys stay in sight
+        s("PasswordsFifty", "import('./app.js').then((m) => m.invoke('passwords', { action: { do: 'fifty', on: true } }).then(() => m.go('home'))).then(() => setTimeout(() => __w.click('.apps .app[data-key=passwords]'), 400))", "=document.querySelectorAll('#pw-list c-listitem').length === 50 && document.querySelector('.pw-side [aria-selected=true]').textContent.includes('50') && !/\\b(Items?|Sends?|Emergency)\\b/.test(document.querySelector('.pw').innerText)"),
+        s("PasswordsFiftyPick", "document.querySelectorAll('#pw-list c-listitem')[40].scrollIntoView(); window.__at = document.querySelector('#pw-list').scrollTop; document.querySelectorAll('#pw-list c-listitem')[40].click()", "=window.__at > 500 && Math.abs(document.querySelector('#pw-list').scrollTop - window.__at) < 2 && document.querySelectorAll('#pw-list c-listitem')[40].ariaSelected === 'true'"),
+        s("PasswordsFiftyArrows", "document.activeElement?.blur(); (async () => { for (let i = 0; i < 8; i++) { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })); await new Promise((r) => setTimeout(r, 60)); } })()", "=document.querySelectorAll('#pw-list c-listitem')[48].ariaSelected === 'true' && (() => { const r = document.querySelector('#pw-list [aria-selected=true]')?.getBoundingClientRect(), l = document.querySelector('#pw-list').getBoundingClientRect(); return r && r.top >= l.top - 1 && r.bottom <= l.bottom + 1; })()"),
+        s("PasswordsFiftyEdit", "__w.click('.pw-ihead c-button', 'Edit')", "=!!document.querySelector('.pw-form') && document.querySelectorAll('#pw-list c-listitem')[48].ariaSelected === 'true' && (() => { const r = document.querySelector('#pw-list [aria-selected=true]')?.getBoundingClientRect(), l = document.querySelector('#pw-list').getBoundingClientRect(); return r && r.top >= l.top - 1 && r.bottom <= l.bottom + 1; })()"),
+        s("PasswordsFiftyEditCancel", "__w.click('.pw-ihead c-button', 'Cancel')", "=!document.querySelector('.pw-form') && document.querySelectorAll('#pw-list c-listitem')[48].ariaSelected === 'true'"),
+        s("PasswordsFiftyCards", "__w.click('.pw-side c-sidenav button', 'Cards')", "=document.querySelector('.pw-side [aria-selected=true]').textContent.includes('Cards') && document.querySelectorAll('#pw-list c-listitem').length === 5 && document.querySelector('#pw-list').scrollTop === 0"),
+        s("PasswordsFiftyTrash", "__w.click('.pw-side c-sidenav button', 'Trash')", "=document.querySelector('.pw-it h1')?.textContent === 'Old forum' && !document.querySelector('.pw-top c-button')"),
+        s("PasswordsFiftyLink", "__w.click('.pw-side c-sidenav button', 'Shared links')", "=document.querySelector('.pw-it h1')?.textContent === 'Wifi for guests' && document.querySelectorAll('.pw-card c-copyfield').length === 4 && !/\\b(Items?|Sends?|Emergency)\\b/.test(document.querySelector('.pw').innerText)"),
+        s("PasswordsFiftyLinkEdit", "__w.click('.pw-ihead c-button', 'Edit'); setTimeout(() => { __w.type('.pw-name-input', 'Wifi'); __w.click('.pw-ihead c-button', 'Cancel'); }, 300)", "=document.querySelector('.c-popup h2')?.textContent === 'Save this shared link?' && [...document.querySelectorAll('.c-popup c-button')].map((b) => b.textContent.trim()).join() === 'Keep editing,Discard,Save'"),
+        s("PasswordsFiftyLinkGone", "__w.click('.c-popup c-button', 'Discard')", "=!document.querySelector('.c-popup') && !document.querySelector('.pw-form')"),
+        s("PasswordsFiftyLinkSearch", "__w.type('#pw-search input', 'zzzz')", "=document.querySelector('#pw-list c-empty b')?.textContent === 'Nothing matches \u{201c}zzzz\u{201d}'"),
+        s("PasswordsFiftyOver", "import('./app.js').then((m) => m.invoke('passwords', { action: { do: 'fifty', on: false } }).then(() => m.go('home'))).then(() => setTimeout(() => __w.click('.apps .app[data-key=passwords]'), 400))", "=[...document.querySelectorAll('#pw-list c-listitem')].some((r) => r.textContent.includes('Bank')) && document.querySelectorAll('#pw-list c-listitem').length < 5"),
         s("PasswordsSettings", "document.activeElement?.blur(); __w.menu('Passwords settings')", "=document.querySelector('.pw-set-head h1')?.textContent === 'Passwords settings' && ['Stay open after unlock', 'Website icons', 'Bitwarden apps', 'Import and export', 'Emergency access', 'Turn off on this device'].every((t) => [...document.querySelectorAll('.pw-set c-row .title')].some((r) => r.textContent === t))"),
         // the Bitwarden apps' server and certificate: said first, and nothing done after a no
         s("PasswordsAppsAsk", "[...document.querySelectorAll('.pw-set c-row')].find((r) => r.querySelector('.title').textContent === 'Bitwarden apps').querySelector('.act').click()", "=__w.popped('Set up the Bitwarden apps?') && document.querySelector('.c-popup-text').textContent.includes('certificate')"),
@@ -3625,7 +3679,7 @@ fn desktop() -> Vec<Step> {
         s("PasswordsTurnOff", "import('./app.js').then((m) => m.go('passwordsSettings')).then(() => new Promise((r) => setTimeout(r, 400))).then(() => __w.click('.pw-set c-row .act', 'Turn off'))", ".pw-set c-row .act.danger"),
         s("PasswordsOffAgain", "__w.click('.pw-set c-row .act.danger')", "=!!document.querySelector('.home-page .apps .app[data-key=passwords]')"),
         s("PasswordsFirstAgain", "__w.click('.apps .app[data-key=passwords]')", "=document.querySelector('.locked.over .state')?.textContent.includes('Set up Passwords')"),
-        s("PasswordsCancelled", "__w.click('.locked.over .link')", "=!document.querySelector('.locked.over') && !!document.querySelector('.home-page .apps')"),
+        s("PasswordsCancelled", "__w.click('.locked.over c-button button', 'Cancel')", "=!document.querySelector('.locked.over') && !!document.querySelector('.home-page .apps')"),
         s("Locked", "__w.menu('Lock')", ".locked c-pin#pin"),
         // unlocked on a slow network: Home within 300 ms of pressing Unlock,
         // nothing on the network waited for (device.rs, an_unlock_waits_on_no_box)
@@ -3703,6 +3757,14 @@ fn phone() -> Vec<Step> {
         s("PhonePasswordsName", "__w.type('.pw-name-input', 'Phone one')", "=document.querySelector('.pw-name-input')?.value === 'Phone one'"),
         s("PhonePasswordsSaved", "__w.click('.pw-ihead c-button', 'Save')", "=document.querySelector('.pw-it h1')?.textContent === 'Bank' && !document.querySelector('#pw-list c-listitem')?.checkVisibility()"),
         s("PhonePasswordsBack", "__w.click('.pw-view c-button', 'Back')", "=document.querySelector('#pw-list c-listitem')?.checkVisibility() && document.querySelector('#pw-list').textContent.includes('Bank') && !document.querySelector('.pw-it h1')?.checkVisibility()"),
+        // fifty entries: a section picked brings its list into view, and Back leads to the same place in it
+        s("PhonePasswordsFifty", "import('./app.js').then((m) => m.invoke('passwords', { action: { do: 'fifty', on: true } }).then(() => m.go('home'))).then(() => setTimeout(() => import('./app.js').then((m) => m.go('passwords')), 400))", "=document.querySelectorAll('#pw-list c-listitem').length === 50"),
+        s("PhonePasswordsFiftyLogins", "__w.click('.pw-side c-sidenav button', 'Logins')", "=(() => { const l = document.querySelectorAll('#pw-list c-listitem'), r = l[3]?.getBoundingClientRect(); return l.length === 38 && r.top > 0 && r.bottom < innerHeight && document.querySelector('#pw-search input').placeholder === 'Search Logins'; })()"),
+        s("PhonePasswordsFiftyPick", "document.querySelectorAll('#pw-list c-listitem')[30].scrollIntoView(); window.__top = document.querySelector('.pw-page').scrollTop; document.querySelectorAll('#pw-list c-listitem')[30].click()", "=document.querySelector('.pw-it h1')?.checkVisibility() && document.querySelector('.pw-page').scrollTop === 0"),
+        s("PhonePasswordsFiftyBack", "__w.click('.pw-view c-button', 'Back')", "=window.__top > 500 && Math.abs(document.querySelector('.pw-page').scrollTop - window.__top) < 2"),
+        s("PhonePasswordsFiftyLink", "__w.click('.pw-side c-sidenav button', 'Shared links'); setTimeout(() => __w.click('#pw-list c-listitem', 'Wifi for guests'), 400)", "=document.querySelector('.pw-it h1')?.textContent === 'Wifi for guests' && document.querySelector('.pw-it h1').checkVisibility()"),
+        s("PhonePasswordsFiftyLinkBack", "__w.click('.pw-view c-button', 'Back')", "=!!document.querySelector('#pw-list c-listitem')?.checkVisibility()"),
+        s("PhonePasswordsFiftyOver", "import('./app.js').then((m) => m.invoke('passwords', { action: { do: 'fifty', on: false } }))", "=true"),
         s("PhonePasswordsLeft", "window.__TAURI__.core.invoke('passwords', { action: { do: 'turn', on: false } }).then(() => import('./app.js')).then((m) => m.go('home'))", ".home-page .apps"),
         s("PhoneSettings", "__w.menu('Settings')", "=document.querySelector('.settings:not(.open) c-sidenav') && getComputedStyle(document.querySelector('.settings > .page')).display === 'none' && !document.querySelector('c-header').classList.contains('sub')"),
         s("PhoneSettingsOpen", "__w.click('c-sidenav button', 'This device')", "=document.querySelector('.settings.open c-toggle') && document.querySelector('.settings .page-title').textContent === 'This device' && getComputedStyle(document.querySelector('.settings > .side')).display === 'none' && document.querySelector('c-header').classList.contains('sub')"),

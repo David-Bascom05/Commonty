@@ -488,7 +488,7 @@ export const recoveryCheck = {
 // one card. `unlock(pin)` gets the PIN taken from the field (emptied before
 // it is awaited, so nothing in the page keeps it) and throws to show why
 // not; `below` are links under the button
-export function lockCard({ id, state, unlock, below = [], action = "Unlock" }) {
+export function lockCard({ id, state, unlock, below = [], action = "Unlock", icon: mark = "lock" }) {
   const who = status?.username ?? "";
   const problem = el("c-notice", { tone: "warn", hidden: true });
   const f = el("form", { noValidate: true },
@@ -510,7 +510,7 @@ export function lockCard({ id, state, unlock, below = [], action = "Unlock" }) {
   return el("div", { className: "card-in" },
     el("span", { className: "avatar", text: (who || "?").slice(0, 1).toUpperCase() }),
     el("div", { className: "who" }, el("h1", { text: who }),
-      el("span", { className: "state" }, icon("lock"), state)),
+      el("span", { className: "state" }, icon(mark), state)),
     f);
 }
 
