@@ -6,6 +6,7 @@
 //! it are left out, its size is capped, and it is unpacked beside the mods and
 //! moved in whole.
 use crate::confined::Folder;
+use crate::ids;
 use commonty_games_core::catalogue::{is_inside, Lies, ListForm, ModSource, Mods};
 use std::io::{Read, Seek};
 
@@ -31,6 +32,24 @@ pub struct Installed {
     /// as the mod says it itself, where its kind does
     #[serde(skip_serializing_if = "Option::is_none")]
     pub version: Option<String>,
+    /// what a mod named by its id is called, and the names it goes by in the
+    /// game where it has several
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub parts: Vec<Part>,
+}
+
+#[derive(Debug, PartialEq, Eq, serde::Serialize)]
+pub struct Part {
+    pub name: String,
+    pub on: bool,
+}
+
+impl Installed {
+    fn file(name: String, on: bool, version: Option<String>) -> Installed {
+        Installed { name, on, version, title: None, parts: vec![] }
+    }
 }
 
 pub fn is_mod_name(s: &str) -> bool {
@@ -73,6 +92,9 @@ struct Staged {
 pub fn install_from<R: Read + Seek>(server: &Folder, m: &Mods, name: &str, file: R, replace: bool) -> std::io::Result<Put> {
     if !is_mod_name(name) {
         return Err(err("not a name a mod file can have"));
+    }
+    if m.ids.is_some() {
+        return Err(err("this game fetches its mods itself: add one by its id"));
     }
     // a mod of one build can stop a server of another from starting: with the
     // build not known, nothing here is touched
@@ -214,7 +236,8 @@ fn put(server: &Folder, m: &Mods, s: Staged) -> std::io::Result<Installed> {
         return Err(e);
     }
     let _ = server.remove(OLD);
-    Ok(Installed { version: version_of(server, m, &to, &s.name), name: s.name, on })
+    let version = version_of(server, m, &to, &s.name);
+    Ok(Installed::file(s.name, on, version))
 }
 
 fn ends(name: &str, ext: &str) -> bool {
@@ -272,6 +295,9 @@ fn tell_game(server: &Folder, m: &Mods, gone: Option<&str>) -> std::io::Result<(
 
 /// Ours in the order the game is to load them
 pub fn order(server: &Folder, m: &Mods, names: &[String]) -> std::io::Result<()> {
+    if let Some(i) = &m.ids {
+        return ids::order(server, i, names);
+    }
     let mut ours = recorded(server);
     if m.list.as_ref().is_none_or(|l| !l.ordered) {
         return Err(err("this game's mods have no order"));
@@ -369,10 +395,13 @@ fn unpack_from<R: Read + Seek>(server: &Folder, into: &str, archive: R) -> std::
 }
 
 pub fn list(server: &Folder, m: &Mods) -> std::io::Result<Vec<Installed>> {
+    if let Some(i) = &m.ids {
+        return ids::list(server, i);
+    }
     if by_file(m) {
         // those that go with another are not listed beside it
         let first = |n: &String| m.kind != Lies::Files || ends(n, &m.ext[0]);
-        let is = |n: String| place(server, m, &n).map(|(_, on)| Installed { name: n, on, version: None });
+        let is = |n: String| place(server, m, &n).map(|(_, on)| Installed::file(n, on, None));
         return Ok(recorded(server).into_iter().filter(first).filter_map(is).collect());
     }
     let mut out = Vec::new();
@@ -391,13 +420,19 @@ pub fn list(server: &Folder, m: &Mods) -> std::io::Result<Vec<Installed>> {
             .collect();
         names.sort();
         names.dedup();
-        out.extend(names.into_iter().filter(|(n, _)| is_mod_name(n)).map(|(name, at)| Installed { version: version_of(server, m, &at, &name), name, on }));
+        out.extend(names.into_iter().filter(|(n, _)| is_mod_name(n)).map(|(name, at)| {
+            let version = version_of(server, m, &at, &name);
+            Installed::file(name, on, version)
+        }));
     }
     out.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(out)
 }
 
 pub fn switch(server: &Folder, m: &Mods, name: &str, on: bool) -> std::io::Result<()> {
+    if let Some(i) = &m.ids {
+        return ids::switch(server, i, name, on);
+    }
     for part in parts(server, m, name)? {
         let (at, is) = place(server, m, &part).ok_or_else(|| err("no mod by that name"))?;
         if is != on {
@@ -409,6 +444,9 @@ pub fn switch(server: &Folder, m: &Mods, name: &str, on: bool) -> std::io::Resul
 }
 
 pub fn remove(server: &Folder, m: &Mods, name: &str) -> std::io::Result<()> {
+    if m.ids.is_some() {
+        return ids::remove(server, name);
+    }
     // one already gone is no error; one of the game's own is
     let all = parts(server, m, name)?;
     for part in &all {
@@ -465,7 +503,7 @@ mod tests {
     use std::io::Write;
 
     fn mods() -> Mods {
-        Mods { source: ModSource::Thunderstore, folder: "BepInEx/plugins".into(), loader: None, community: Some("valheim".into()), build: None, players: Default::default(), kind: Default::default(), ext: vec![], list: None }
+        Mods { source: ModSource::Thunderstore, folder: "BepInEx/plugins".into(), loader: None, community: Some("valheim".into()), build: None, players: Default::default(), kind: Default::default(), ext: vec![], list: None, ids: None }
     }
 
     fn zip_of(entries: &[(&str, &[u8])]) -> Vec<u8> {
@@ -485,11 +523,11 @@ mod tests {
         install(&s, &m, "Jotunn.zip", &zip_of(&[("manifest.json", b"{}"), ("plugins/Jotunn.dll", b"dll")])).unwrap();
         install(&s, &m, "Extra.dll", b"MZ").unwrap();
         assert!(install(&s, &m, "Extra.dll", b"MZ").is_err());
-        assert_eq!(list(&s, &m).unwrap(), vec![Installed { name: "Extra.dll".into(), on: true, version: None }, Installed { name: "Jotunn".into(), on: true, version: None }]);
+        assert_eq!(list(&s, &m).unwrap(), vec![Installed::file("Extra.dll".into(), true, None), Installed::file("Jotunn".into(), true, None)]);
         assert_eq!(s.read("BepInEx/plugins/Jotunn/plugins/Jotunn.dll").unwrap(), b"dll");
         switch(&s, &m, "Jotunn", false).unwrap();
         assert!(!s.exists("BepInEx/plugins/Jotunn"));
-        assert!(list(&s, &m).unwrap().contains(&Installed { name: "Jotunn".into(), on: false, version: None }));
+        assert!(list(&s, &m).unwrap().contains(&Installed::file("Jotunn".into(), false, None)));
         switch(&s, &m, "Jotunn", true).unwrap();
         remove(&s, &m, "Jotunn").unwrap();
         assert_eq!(list(&s, &m).unwrap().len(), 1);
@@ -517,7 +555,7 @@ mod tests {
     }
 
     fn satisfactory() -> Mods {
-        Mods { source: ModSource::Ficsit, folder: "FactoryGame/Mods".into(), loader: None, community: None, build: Some("Engine/Binaries/Linux/FactoryServer-Linux-Shipping.version".into()), players: Default::default(), kind: Default::default(), ext: vec![], list: None }
+        Mods { source: ModSource::Ficsit, folder: "FactoryGame/Mods".into(), loader: None, community: None, build: Some("Engine/Binaries/Linux/FactoryServer-Linux-Shipping.version".into()), players: Default::default(), kind: Default::default(), ext: vec![], list: None, ids: None }
     }
 
     #[test]
@@ -528,7 +566,7 @@ mod tests {
         s.write(m.build.as_ref().unwrap(), b"{\"Changelist\":520140}").unwrap();
         let sml = |v: &str| zip_of(&[("SML.uplugin", format!("\u{feff}{{\"SemVersion\":\"{v}\"}}").as_bytes()), ("Binaries/Linux/libSML.so", v.as_bytes())]);
         // whatever it was sent as, its folder is its plugin's name
-        assert_eq!(install(&s, &m, "other.zip", &sml("3.12.0")).unwrap(), Put { installed: vec![Installed { name: "SML".into(), on: true, version: Some("3.12.0".into()) }], left_out: 0 });
+        assert_eq!(install(&s, &m, "other.zip", &sml("3.12.0")).unwrap(), Put { installed: vec![Installed::file("SML".into(), true, Some("3.12.0".into()))], left_out: 0 });
         assert!(s.exists("FactoryGame/Mods/SML/SML.uplugin"));
         let feature = zip_of(&[("Deep.uplugin", b"{\"VersionName\":\"1.0.0\",\"GameFeature\":true}")]);
         install(&s, &m, "Deep.zip", &feature).unwrap();
@@ -544,7 +582,7 @@ mod tests {
         assert!(install(&s, &m, "SML.zip", &sml("3.12.1")).is_err());
         switch(&s, &m, "SML", false).unwrap();
         install_from(&s, &m, "SML.zip", std::io::Cursor::new(sml("3.12.1")), true).unwrap();
-        assert_eq!(list(&s, &m).unwrap(), [Installed { name: "SML".into(), on: false, version: Some("3.12.1".into()) }]);
+        assert_eq!(list(&s, &m).unwrap(), [Installed::file("SML".into(), false, Some("3.12.1".into()))]);
         // a bad one leaves the one that was there, and nothing of its own
         for bad in [zip_of(&[("readme.txt", b"x")]), zip_of(&[("A.uplugin", b"{}"), ("B.uplugin", b"{}")]), zip_of(&[("SML.uplugin", b"not json")]), zip_of(&[("SML.uplugin", b"{}"), ("../../x", b"x")]), b"MZ".to_vec()] {
             assert!(install_from(&s, &m, "SML.zip", std::io::Cursor::new(bad), true).is_err());
@@ -554,7 +592,7 @@ mod tests {
     }
 
     fn by_files(folder: &str, kind: Lies, ext: &[&str]) -> Mods {
-        Mods { source: ModSource::Files, folder: folder.into(), loader: None, community: None, build: None, players: Default::default(), kind, ext: ext.iter().map(|e| e.to_string()).collect(), list: None }
+        Mods { source: ModSource::Files, folder: folder.into(), loader: None, community: None, build: None, players: Default::default(), kind, ext: ext.iter().map(|e| e.to_string()).collect(), list: None, ids: None }
     }
 
     fn names(s: &Folder, m: &Mods) -> Vec<String> {

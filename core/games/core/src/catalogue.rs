@@ -128,7 +128,8 @@ pub enum Ours {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Mods {
     pub source: ModSource,
-    // where mods go, under the server's folder
+    // where mods go, under the server's folder; none for mods named by id
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub folder: String,
     // Modrinth's loader name (fabric, forge, neoforge, paper), or Thunderstore's community
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -149,6 +150,102 @@ pub struct Mods {
     // the game loads only the mods this file names
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub list: Option<ModList>,
+    // the server fetches its mods itself, told which by id
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ids: Option<ModIds>,
+}
+
+/// Mods a game's server fetches itself, and how it is told which.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct ModIds {
+    pub site: Site,
+    /// all of these say the same mods
+    pub tell: Vec<Tell>,
+    /// their order matters
+    #[serde(default)]
+    pub ordered: bool,
+    /// the install script fetches them, each into this folder (`{id}` in it):
+    /// it runs again when they change
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fetched: Option<String>,
+}
+
+/// Where an id is from.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Site {
+    Steam,
+    CurseForge,
+    ModIo,
+    /// Arma Reforger's own Workshop
+    Reforger,
+}
+
+impl Site {
+    /// Digits, or Reforger's sixteen hex: nothing a config file or a startup
+    /// line could read as anything else
+    pub fn is_id(self, s: &str) -> bool {
+        match self {
+            Site::Reforger => s.len() == 16 && s.bytes().all(|b| b.is_ascii_digit() || (b'A'..=b'F').contains(&b)),
+            _ => (1..=20).contains(&s.len()) && !s.starts_with('0') && s.bytes().all(|b| b.is_ascii_digit()),
+        }
+    }
+}
+
+/// One place that names a server's mods. Files are under the server's folder,
+/// a setting in their path written `{{VAR}}`; what else stands in them stays.
+/// `make` is what a file that is not there starts as; none: the game makes it
+/// at its first start, and the mods wait for that.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(tag = "as", rename_all = "lowercase")]
+pub enum Tell {
+    /// a variable of the startup line or the install script
+    Var { var: String, sep: String },
+    /// `line` for each, `{id}` in it: under the first line that begins with
+    /// `under`, or at the end. `empty` is that block as one line and what
+    /// closes it, for a block still empty
+    Lines {
+        file: String,
+        line: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        under: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        empty: Option<(String, String)>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        make: Option<String>,
+    },
+    /// all in one line that begins with `key`
+    Key {
+        file: String,
+        key: String,
+        sep: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        make: Option<String>,
+    },
+    /// a JSON array at `at` (dots between keys): of numbers, or of objects
+    /// with the id and the mod's name under these two keys
+    Json {
+        file: String,
+        at: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        named: Option<(String, String)>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        make: Option<String>,
+    },
+    /// Space Engineers' `<ModItem>`s
+    Items { file: String },
+    /// Project Zomboid's second list: the names each item says itself, in the
+    /// `mod.info` files it brought to `at`; `log` says which game version runs
+    Names { file: String, key: String, sep: String, at: String, log: String },
+}
+
+impl Tell {
+    pub fn file(&self) -> Option<&str> {
+        match self {
+            Tell::Var { .. } => None,
+            Tell::Lines { file, .. } | Tell::Key { file, .. } | Tell::Json { file, .. } | Tell::Items { file } | Tell::Names { file, .. } => Some(file),
+        }
+    }
 }
 
 /// How a mod lies in its folder.
@@ -210,6 +307,8 @@ pub enum ModSource {
     Ficsit,
     // files dropped or linked only
     Files,
+    // named by id: the server fetches them itself
+    Ids,
 }
 
 /// RCON as Valve's Source protocol, spoken by the runner on the VM's loopback.
@@ -361,7 +460,22 @@ pub fn check_game(g: &Game) -> Result<(), Invalid> {
         if !m.ext.iter().all(ending) || (m.kind == Lies::Files && m.ext.is_empty()) || m.list.as_ref().is_some_and(|l| !is_inside(&l.file)) {
             return bad("the mods' files");
         }
-        if !is_inside(&m.folder) || m.build.as_ref().is_some_and(|b| !is_inside(b)) {
+        // a variable stands where a name would
+        let ids = |i: &ModIds| {
+            let path = |p: &str| is_inside(&p.replace("{{", "").replace("}}", "").replace("{id}", "0"));
+            !i.tell.is_empty()
+                && i.fetched.as_ref().is_none_or(|p| path(p) && p.contains("{id}"))
+                && i.tell.iter().all(|t| t.file().is_none_or(path) && match t {
+                    Tell::Var { var, .. } => is_var(var),
+                    Tell::Lines { line, .. } => line.contains("{id}"),
+                    Tell::Names { at, log, .. } => path(at) && at.contains("{id}") && path(log),
+                    _ => true,
+                })
+        };
+        if (m.source == ModSource::Ids) != m.ids.is_some() || !m.ids.as_ref().is_none_or(ids) {
+            return bad("the mods' ids");
+        }
+        if (m.ids.is_none() && !is_inside(&m.folder)) || m.build.as_ref().is_some_and(|b| !is_inside(b)) {
             return bad("the mods folder");
         }
     }

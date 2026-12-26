@@ -40,6 +40,9 @@ pub enum Request {
     ModInstall { name: String, bytes_b64: String },
     // one of any size, a piece at a time; the last says the whole's sha256
     ModWrite { name: String, offset: u64, bytes_b64: String, end: bool, #[serde(default)] sha256: String, #[serde(default)] replace: bool },
+    // one the game fetches itself, by its id at the catalogue's site; `names`
+    // as its page says it goes by in the game
+    ModId { id: String, #[serde(default)] title: String, #[serde(default)] names: Vec<String> },
     ModSwitch { name: String, on: bool },
     ModRemove { name: String },
     // all of them, in the order the game is to load them
@@ -327,14 +330,20 @@ impl Control {
                 json!({"status": s.status()})
             }
             // `pieces`: it takes mods with mod-write; `files`: as the
-            // catalogue says they lie, those a person puts in too
-            Request::Mods => json!({"mods": mods::list(&s.folder, self.mods_of()?).map_err(io)?, "build": mods::build(&s.folder, self.mods_of()?), "pieces": true, "files": true}),
+            // catalogue says they lie, those a person puts in too; `ids`: mod-id
+            Request::Mods => json!({"mods": mods::list(&s.folder, self.mods_of()?).map_err(io)?, "build": mods::build(&s.folder, self.mods_of()?), "pieces": true, "files": true, "ids": true}),
             Request::ModWrite { name, offset, bytes_b64, end, sha256, replace } => self.mod_write(&name, offset, &bytes_b64, end.then_some(sha256.as_str()), replace)?,
             Request::ModInstall { name, bytes_b64 } => {
                 let bytes = base64_decode(&bytes_b64).ok_or("not base64")?;
                 let _one = self.incoming.lock().unwrap();
                 let put = mods::install(&s.folder, self.mods_of()?, &name, &bytes).map_err(io)?;
                 json!({"installed": put.installed.first(), "restart": true})
+            }
+            Request::ModId { id, title, names } => {
+                let _one = self.incoming.lock().unwrap();
+                let by_id = self.mods_of()?.ids.as_ref().ok_or("this game's mods are not added by id")?;
+                crate::ids::add(&s.folder, by_id, &id, &title, &names).map_err(io)?;
+                json!({"restart": true})
             }
             Request::ModSwitch { name, on } => {
                 let _one = self.incoming.lock().unwrap();
@@ -504,7 +513,7 @@ mod tests {
             c.handle(Request::ModWrite { name: "SML.zip".into(), offset: offset as u64, bytes_b64: base64_encode(bytes), end, sha256: sha256.into(), replace: true })
         };
         let on = || c.handle(Request::Mods).unwrap();
-        assert_eq!(on(), json!({"mods": [], "build": null, "pieces": true, "files": true}));
+        assert_eq!(on(), json!({"mods": [], "build": null, "pieces": true, "files": true, "ids": true}));
         // the build not known: refused whole, and nothing in the mod folder
         put(0, a, false, "").unwrap();
         assert_eq!(put(a.len(), b, true, &sum).unwrap_err(), mods::NO_BUILD);

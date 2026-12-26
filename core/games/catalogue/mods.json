@@ -4,7 +4,7 @@
   "kind": "package",
   "players": "some"
  },
- "abiotic-factor": {},
+ "abiotic-factor": {"players": "some", "ids": {"site": "modio", "tell": [{"as": "var", "var": "MOD_IDS", "sep": ";"}]}, "startup": ["-SandboxIniPath=\"{{SANDBOX_INI_PATH}}\"", "-SandboxIniPath=\"{{SANDBOX_INI_PATH}}\" $( [ -z \"$MOD_IDS\" ] || printf %s \"-Mods=$MOD_IDS\" )"]},
  "american-truck-simulator": {},
  "among-us-impostor": {
   "ext": [
@@ -14,12 +14,12 @@
   "kind": "files",
   "players": "none"
  },
- "ark-survival-ascended": {},
- "ark-survival-evolved": {},
- "arma-reforger": {},
+ "ark-survival-ascended": {"players": "sent", "say": "For a mod that is a map, set Server Map in Settings to its map's name too.", "ids": {"site": "curseforge", "tell": [{"as": "var", "var": "MOD_IDS", "sep": ","}], "ordered": true}},
+ "ark-survival-evolved": {"players": "sent", "say": "For a mod that is a map, set Server Map in Settings to its map's name too.", "ids": {"site": "steam", "tell": [{"as": "var", "var": "MOD_ID", "sep": ","}], "ordered": true}},
+ "arma-reforger": {"players": "sent", "ids": {"site": "reforger", "tell": [{"as": "json", "file": "config.json", "at": "game.mods", "named": ["modId", "name"]}]}},
  "astro-colony": {},
  "astroneer": {},
- "avorion": {},
+ "avorion": {"players": "sent", "ids": {"site": "steam", "tell": [{"as": "lines", "file": "galaxy/{{GALAXY_NAME}}/modconfig.lua", "line": "{workshopid = \"{id}\"},", "under": "mods = {", "empty": ["mods = {}", "}"]}]}},
  "banana-shooter": {},
  "barotrauma": {},
  "battalion-legacy": {},
@@ -75,7 +75,7 @@
   "say": "Maps go in here. To play one, set Server Map in Settings to its name."
  },
  "dead-matter": {},
- "don-t-starve-together": {},
+ "don-t-starve-together": {"players": "sent", "ids": {"site": "steam", "tell": [{"as": "lines", "file": "mods/dedicated_server_mods_setup.lua", "line": "ServerModSetup(\"{id}\")", "make": ""}, {"as": "lines", "file": "DoNotStarveTogether/config/server/Master/modoverrides.lua", "line": "[\"workshop-{id}\"] = { enabled = true },", "under": "return {", "empty": ["return {}", "}"], "make": "return {\n}\n"}, {"as": "lines", "file": "DoNotStarveTogether/config/server/Caves/modoverrides.lua", "line": "[\"workshop-{id}\"] = { enabled = true },", "under": "return {", "empty": ["return {}", "}"], "make": "return {\n}\n"}]}},
  "eco": {
   "folder": "Mods",
   "kind": "package",
@@ -108,7 +108,7 @@
  },
  "foundry": {},
  "frozen-flame": {},
- "ground-branch": {},
+ "ground-branch": {"players": "sent", "ids": {"site": "steam", "tell": [{"as": "lines", "file": "GroundBranch/ServerConfig/mods.txt", "line": "{id}", "make": ""}]}},
  "holdfast-naw": {},
  "humanitz": {
   "ext": [
@@ -302,12 +302,12 @@
  "plains-of-pain": {},
  "portal-knights": {},
  "post-scriptum": {},
- "project-zomboid": {},
+ "project-zomboid": {"players": "sent", "ids": {"site": "steam", "tell": [{"as": "key", "file": ".cache/Server/{{SERVER_NAME}}.ini", "key": "WorkshopItems=", "sep": ";", "make": ""}, {"as": "names", "file": ".cache/Server/{{SERVER_NAME}}.ini", "key": "Mods=", "sep": ";", "at": "steamapps/workshop/content/108600/{id}", "log": ".cache/server-console.txt"}], "ordered": true}},
  "puck": {},
  "qanga": {
   "no": "The game does not support mods at present."
  },
- "quake-live": {},
+ "quake-live": {"players": "sent", "ids": {"site": "steam", "tell": [{"as": "lines", "file": "baseq3/workshop.txt", "line": "{id}", "make": ""}]}},
  "resonite": {
   "ext": [
    "dll"
@@ -403,9 +403,9 @@
   "kind": "files",
   "players": "none"
  },
- "space-engineers": {},
- "space-engineers-torch": {},
- "squad": {},
+ "space-engineers": {"players": "sent", "ids": {"site": "steam", "tell": [{"as": "items", "file": "config/Saves/{{WORLD_NAME}}/Sandbox_config.sbc"}], "ordered": true}},
+ "space-engineers-torch": {"players": "sent", "ids": {"site": "steam", "tell": [{"as": "items", "file": "Instance/Saves/{{WORLD_NAME}}/Sandbox_config.sbc"}], "ordered": true}},
+ "squad": {"players": "sent", "say": "A mod's layers are played once they stand in the server's layer rotation.", "ids": {"site": "steam", "tell": [{"as": "var", "var": "WORKSHOP_ITEMS", "sep": ","}], "fetched": "SquadGame/Plugins/Mods/{id}"}},
  "starbound": {
   "ext": [
    "pak"
@@ -437,7 +437,7 @@
  "subnautica": {
   "no": "This server loads none: Subnautica's mods run in each player's own game."
  },
- "subsistence": {},
+ "subsistence": {"players": "some", "ids": {"site": "steam", "tell": [{"as": "var", "var": "MODS", "sep": ","}]}},
  "supertuxkart": {},
  "sven-co-op": {},
  "swords-n-magic-and-stuff": {},
@@ -499,7 +499,7 @@
  },
  "the-ship-murder-party": {},
  "tower-unite": {},
- "unturned": {},
+ "unturned": {"players": "sent", "ids": {"site": "steam", "tell": [{"as": "json", "file": "Servers/{{SRV_ID}}/WorkshopDownloadConfig.json", "at": "File_IDs", "make": "{}"}]}},
  "v-rising": {
   "say": "Mods need BepInEx: make a V Rising (BepInEx) server for them."
  },

@@ -149,6 +149,20 @@
    "egg": "games-steamcmd/abiotic_factor/egg-pterodactyl-abiotic-factor.json",
    "id": "abiotic-factor",
    "memory_mib": 8192,
+   "mods": {
+    "ids": {
+     "site": "modio",
+     "tell": [
+      {
+       "as": "var",
+       "sep": ";",
+       "var": "MOD_IDS"
+      }
+     ]
+    },
+    "players": "some",
+    "source": "ids"
+   },
    "name": "Abiotic Factor",
    "ports": {
     "QUERY_PORT": 27015,
@@ -158,7 +172,7 @@
     "files": {},
     "install": "#!/bin/bash\n# steamcmd Base Installation Script\n#\n# Server Files: /mnt/server\n# Image to install with is 'ghcr.io/parkervcp/installers:debian'\n\n\n# Install packages. Default packages below are not required if using our existing install image thus speeding up the install process.\n#apt -y update\n#apt -y --no-install-recommends install curl lib32gcc-s1 ca-certificates\n\n## just in case someone removed the defaults.\nif [[ \"${STEAM_USER}\" == \"\" ]] || [[ \"${STEAM_PASS}\" == \"\" ]]; then\n    echo -e \"steam user is not set.\\n\"\n    echo -e \"Using anonymous user.\\n\"\n    STEAM_USER=anonymous\n    STEAM_PASS=\"\"\n    STEAM_AUTH=\"\"\nelse\n    echo -e \"user set to ${STEAM_USER}\"\nfi\n\n## download and install steamcmd\ncd /tmp\nmkdir -p /mnt/server/steamcmd\ncurl -sSL -o steamcmd.tar.gz https://steamcdn-a.akamaihd.net/client/installer/steamcmd_linux.tar.gz\ntar -xzvf steamcmd.tar.gz -C /mnt/server/steamcmd\nmkdir -p /mnt/server/steamapps # Fix steamcmd disk write error when this folder is missing\ncd /mnt/server/steamcmd\n\n# SteamCMD fails otherwise for some reason, even running as root.\n# This is changed at the end of the install process anyways.\nchown -R root:root /mnt\nexport HOME=/mnt/server\n\n## install game using steamcmd\n./steamcmd.sh +force_install_dir /mnt/server +login ${STEAM_USER} ${STEAM_PASS} ${STEAM_AUTH} $( [[ \"${WINDOWS_INSTALL}\" == \"1\" ]] && printf %s '+@sSteamCmdForcePlatformType windows' ) +app_update ${SRCDS_APPID} $( [[ -z ${SRCDS_BETAID} ]] || printf %s \"-beta ${SRCDS_BETAID}\" ) $( [[ -z ${SRCDS_BETAPASS} ]] || printf %s \"-betapassword ${SRCDS_BETAPASS}\" ) ${INSTALL_FLAGS} validate +quit ## other flags may be needed depending on install. looking at you cs 1.6\n\n## set up 32 bit libraries\nmkdir -p /mnt/server/.steam/sdk32\ncp -v linux32/steamclient.so ../.steam/sdk32/steamclient.so\n\n## set up 64 bit libraries\nmkdir -p /mnt/server/.steam/sdk64\ncp -v linux64/steamclient.so ../.steam/sdk64/steamclient.so\n\n## download the default server settings file\nmkdir -p /mnt/server/AbioticFactor/Saved/Config/WindowsServer/\ncurl -sS -o /mnt/server/AbioticFactor/Saved/Config/WindowsServer/SandboxSettings.ini https://raw.githubusercontent.com/DFJacob/AbioticFactorDedicatedServer/refs/heads/main/SandboxSettings.ini\n\n## install end\necho \"-----------------------------------------\"\necho \"Installation completed...\"\necho \"-----------------------------------------\"",
     "ready": "LogInit: Display: Engine is initialized.",
-    "startup": "cd /home/container/AbioticFactor/Binaries/Win64; xvfb-run -a proton run ./AbioticFactorServer-Win64-Shipping.exe -log -useperfthreads -NoAsyncLoadingThread -MaxServerPlayers={{NUM_PLAYERS}} -Port={{SERVER_PORT}} -QueryPort={{QUERY_PORT}} -ServerPassword=\"{{SERVER_PASSWORD}}\" -SteamServerName=\"{{SERVER_NAME}}\" -SandboxIniPath=\"{{SANDBOX_INI_PATH}}\" & AF_PID=$!; tail -c0 -F /home/container/AbioticFactor/Saved/Logs/AbioticFactor.log --pid=$AF_PID",
+    "startup": "cd /home/container/AbioticFactor/Binaries/Win64; xvfb-run -a proton run ./AbioticFactorServer-Win64-Shipping.exe -log -useperfthreads -NoAsyncLoadingThread -MaxServerPlayers={{NUM_PLAYERS}} -Port={{SERVER_PORT}} -QueryPort={{QUERY_PORT}} -ServerPassword=\"{{SERVER_PASSWORD}}\" -SteamServerName=\"{{SERVER_NAME}}\" -SandboxIniPath=\"{{SANDBOX_INI_PATH}}\" $( [ -z \"$MOD_IDS\" ] || printf %s \"-Mods=$MOD_IDS\" ) & AF_PID=$!; tail -c0 -F /home/container/AbioticFactor/Saved/Logs/AbioticFactor.log --pid=$AF_PID",
     "stop": "^C"
    },
    "settings": [
@@ -402,6 +416,21 @@
    "egg": "games-steamcmd/ark_survival_ascended/egg-a-r-k--survival-ascended.json",
    "id": "ark-survival-ascended",
    "memory_mib": 16384,
+   "mods": {
+    "ids": {
+     "ordered": true,
+     "site": "curseforge",
+     "tell": [
+      {
+       "as": "var",
+       "sep": ",",
+       "var": "MOD_IDS"
+      }
+     ]
+    },
+    "players": "sent",
+    "source": "ids"
+   },
    "name": "ARK: Survival Ascended",
    "ports": {
     "RCON_PORT": 37015,
@@ -567,6 +596,21 @@
    "egg": "games-steamcmd/ark_survival_evolved/egg-ark--survival-evolved.json",
    "id": "ark-survival-evolved",
    "memory_mib": 16384,
+   "mods": {
+    "ids": {
+     "ordered": true,
+     "site": "steam",
+     "tell": [
+      {
+       "as": "var",
+       "sep": ",",
+       "var": "MOD_ID"
+      }
+     ]
+    },
+    "players": "sent",
+    "source": "ids"
+   },
    "name": "Ark: Survival Evolved",
    "ports": {
     "QUERY_PORT": 27015,
@@ -719,6 +763,24 @@
    "egg": "games-steamcmd/arma/arma_reforger/egg-arma-reforger.json",
    "id": "arma-reforger",
    "memory_mib": 6144,
+   "mods": {
+    "ids": {
+     "site": "reforger",
+     "tell": [
+      {
+       "as": "json",
+       "at": "game.mods",
+       "file": "config.json",
+       "named": [
+        "modId",
+        "name"
+       ]
+      }
+     ]
+    },
+    "players": "sent",
+    "source": "ids"
+   },
    "name": "Arma Reforger",
    "ports": {
     "SERVER_PORT": 27015
@@ -1228,6 +1290,25 @@
    "egg": "games-steamcmd/avorion/egg-avorion.json",
    "id": "avorion",
    "memory_mib": 6144,
+   "mods": {
+    "ids": {
+     "site": "steam",
+     "tell": [
+      {
+       "as": "lines",
+       "empty": [
+        "mods = {}",
+        "}"
+       ],
+       "file": "galaxy/{{GALAXY_NAME}}/modconfig.lua",
+       "line": "{workshopid = \"{id}\"},",
+       "under": "mods = {"
+      }
+     ]
+    },
+    "players": "sent",
+    "source": "ids"
+   },
    "name": "Avorion",
    "ports": {
     "QUERY_PORT": 27003,
@@ -3295,6 +3376,43 @@
    "egg": "games-steamcmd/dont_starve/egg-don-t-starve-together.json",
    "id": "don-t-starve-together",
    "memory_mib": 2048,
+   "mods": {
+    "ids": {
+     "site": "steam",
+     "tell": [
+      {
+       "as": "lines",
+       "file": "mods/dedicated_server_mods_setup.lua",
+       "line": "ServerModSetup(\"{id}\")",
+       "make": ""
+      },
+      {
+       "as": "lines",
+       "empty": [
+        "return {}",
+        "}"
+       ],
+       "file": "DoNotStarveTogether/config/server/Master/modoverrides.lua",
+       "line": "[\"workshop-{id}\"] = { enabled = true },",
+       "make": "return {\n}\n",
+       "under": "return {"
+      },
+      {
+       "as": "lines",
+       "empty": [
+        "return {}",
+        "}"
+       ],
+       "file": "DoNotStarveTogether/config/server/Caves/modoverrides.lua",
+       "line": "[\"workshop-{id}\"] = { enabled = true },",
+       "make": "return {\n}\n",
+       "under": "return {"
+      }
+     ]
+    },
+    "players": "sent",
+    "source": "ids"
+   },
    "name": "Don't Starve Together",
    "ports": {
     "SERVER_PORT": 10999
@@ -4676,6 +4794,21 @@
    "egg": "games-steamcmd/ground_branch/egg-ground-branch.json",
    "id": "ground-branch",
    "memory_mib": 8192,
+   "mods": {
+    "ids": {
+     "site": "steam",
+     "tell": [
+      {
+       "as": "lines",
+       "file": "GroundBranch/ServerConfig/mods.txt",
+       "line": "{id}",
+       "make": ""
+      }
+     ]
+    },
+    "players": "sent",
+    "source": "ids"
+   },
    "name": "Ground Branch",
    "ports": {
     "QUERY_PORT": 27016,
@@ -10755,6 +10888,31 @@
    "egg": "games-steamcmd/project_zomboid/egg-project-zomboid.json",
    "id": "project-zomboid",
    "memory_mib": 6144,
+   "mods": {
+    "ids": {
+     "ordered": true,
+     "site": "steam",
+     "tell": [
+      {
+       "as": "key",
+       "file": ".cache/Server/{{SERVER_NAME}}.ini",
+       "key": "WorkshopItems=",
+       "make": "",
+       "sep": ";"
+      },
+      {
+       "as": "names",
+       "at": "steamapps/workshop/content/108600/{id}",
+       "file": ".cache/Server/{{SERVER_NAME}}.ini",
+       "key": "Mods=",
+       "log": ".cache/server-console.txt",
+       "sep": ";"
+      }
+     ]
+    },
+    "players": "sent",
+    "source": "ids"
+   },
    "name": "Project Zomboid",
    "ports": {
     "SERVER_PORT": 16261,
@@ -11024,6 +11182,21 @@
    "egg": "games-steamcmd/quake_live/egg-quake-live.json",
    "id": "quake-live",
    "memory_mib": 1024,
+   "mods": {
+    "ids": {
+     "site": "steam",
+     "tell": [
+      {
+       "as": "lines",
+       "file": "baseq3/workshop.txt",
+       "line": "{id}",
+       "make": ""
+      }
+     ]
+    },
+    "players": "sent",
+    "source": "ids"
+   },
    "name": "Quake Live",
    "ports": {
     "SERVER_PORT": 27015
@@ -13731,6 +13904,20 @@
    "egg": "games-steamcmd/space_engineers/default/egg-space-engineers.json",
    "id": "space-engineers",
    "memory_mib": 6144,
+   "mods": {
+    "ids": {
+     "ordered": true,
+     "site": "steam",
+     "tell": [
+      {
+       "as": "items",
+       "file": "config/Saves/{{WORLD_NAME}}/Sandbox_config.sbc"
+      }
+     ]
+    },
+    "players": "sent",
+    "source": "ids"
+   },
    "name": "Space Engineers",
    "ports": {
     "REMOTEAPI_PORT": 8081,
@@ -13996,6 +14183,20 @@
    "egg": "games-steamcmd/space_engineers/torch/egg-pterodactyl-space-engineers--torch-server.json",
    "id": "space-engineers-torch",
    "memory_mib": 6144,
+   "mods": {
+    "ids": {
+     "ordered": true,
+     "site": "steam",
+     "tell": [
+      {
+       "as": "items",
+       "file": "Instance/Saves/{{WORLD_NAME}}/Sandbox_config.sbc"
+      }
+     ]
+    },
+    "players": "sent",
+    "source": "ids"
+   },
    "name": "Space Engineers - Torch",
    "ports": {
     "REMOTEAPI_PORT": 8081,
@@ -14199,6 +14400,21 @@
    "egg": "games-steamcmd/squad/egg-squad-wine.json",
    "id": "squad",
    "memory_mib": 8192,
+   "mods": {
+    "ids": {
+     "fetched": "SquadGame/Plugins/Mods/{id}",
+     "site": "steam",
+     "tell": [
+      {
+       "as": "var",
+       "sep": ",",
+       "var": "WORKSHOP_ITEMS"
+      }
+     ]
+    },
+    "players": "sent",
+    "source": "ids"
+   },
    "name": "Squad",
    "ports": {
     "BEACON_PORT": 27016,
@@ -15389,6 +15605,20 @@
    "egg": "games-steamcmd/subsistence/pterodactyl-egg-subsistence.json",
    "id": "subsistence",
    "memory_mib": 8192,
+   "mods": {
+    "ids": {
+     "site": "steam",
+     "tell": [
+      {
+       "as": "var",
+       "sep": ",",
+       "var": "MODS"
+      }
+     ]
+    },
+    "players": "some",
+    "source": "ids"
+   },
    "name": "Subsistence",
    "ports": {
     "QUERY_PORT": 27015,
@@ -18030,6 +18260,21 @@
    "egg": "games-steamcmd/unturned/egg-unturned.json",
    "id": "unturned",
    "memory_mib": 2048,
+   "mods": {
+    "ids": {
+     "site": "steam",
+     "tell": [
+      {
+       "as": "json",
+       "at": "File_IDs",
+       "file": "Servers/{{SRV_ID}}/WorkshopDownloadConfig.json",
+       "make": "{}"
+      }
+     ]
+    },
+    "players": "sent",
+    "source": "ids"
+   },
    "name": "Unturned",
    "ports": {
     "SERVER_PORT": 27015

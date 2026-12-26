@@ -5,7 +5,9 @@ no network.
 
 mods.json has every game by its id: `folder`, `kind`, `ext`, `players` and
 `list` as commonty_games_core::catalogue::Mods has them, for mods a person puts
-in as files; `say`, what else the person must do, shown over them; `no`, why a
+in as files; `ids`, for those its server fetches itself, with `startup` where the
+startup line has no place for them: a piece of it, and what stands there
+instead; `say`, what else the person must do, shown over them; `no`, why a
 server takes none; or nothing, where a mod can't be added here yet."""
 import json
 import os
@@ -23,9 +25,16 @@ if set(takes) != ids:
 library = {g["id"]: g for g in json.load(open(library_path))}
 for g in catalogue["games"]:
     t = takes[g["id"]]
-    has = {k: v for k, v in t.items() if k not in ("say", "no")}
+    has = {k: v for k, v in t.items() if k not in ("say", "no", "startup")}
     if has:
-        g["mods"] = {"source": "files", **g.get("mods", {}), **has}
+        g["mods"] = {"source": "ids" if "ids" in has else "files", **g.get("mods", {}), **has}
+    if "startup" in t:
+        old, new = t["startup"]
+        line = g["recipe"]["startup"]
+        if new not in line:
+            if line.count(old) != 1:
+                sys.exit(f"{g['id']}: its startup line is another now")
+            g["recipe"]["startup"] = line.replace(old, new)
     m = g.get("mods")
     if m and "no" in t:
         sys.exit(f"{g['id']} has mods and says it takes none")
@@ -36,7 +45,9 @@ for g in catalogue["games"]:
     seen["noMods"] = t.get("no")
     # whole folders may be its mods, and it may have an order
     seen["modFolders"] = bool(m) and m.get("kind", "package") == "package" and m["source"] in ("files", "ficsit", "thunderstore")
-    seen["modOrdered"] = bool(m and m.get("list", {}).get("ordered"))
+    seen["modOrdered"] = bool(m and (m.get("list") or m.get("ids") or {}).get("ordered"))
+    # where the ids of its mods are from
+    seen["modSite"] = m and m.get("ids", {}).get("site")
 with open(catalogue_path, "w") as f:
     json.dump(catalogue, f, indent=1, sort_keys=True)
     f.write("\n")
