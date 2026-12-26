@@ -199,29 +199,50 @@ pub fn mine(c: &dyn Storage) -> Vec<(String, String)> {
     v
 }
 
-// The list on the member's own page, shown or hidden: said once for the
-// stars to come, and again in each star given, since that is what a box
-// reads. Asked again it goes on with those that failed.
-pub fn list_shown(c: &mut dyn Storage, local: &Local, show: bool) -> Result<Value, String> {
+// The list on the member's own page, shown or hidden: said here for the stars
+// to come, at once and whatever the site does. The stars given already say it
+// too, since that is what a box reads: each is read from the site first, so
+// they follow behind (`go_on`)
+pub fn list_shown(c: &mut dyn Storage, local: &Local, show: bool) -> Result<(), String> {
+    keep_left(local, &mine(c))?;
     if show && hidden(c) {
         c.delete(HIDDEN)?;
     } else if !show && !hidden(c) {
         c.put(HIDDEN, b"")?;
     }
-    c.sync()?;
+    c.sync()
+}
+
+const LEFT: &str = "stars-left.json";
+
+/// The starred repositories that do not say yet whether the list shows, on
+/// this device
+pub fn left(local: &Local) -> Vec<(String, String)> {
+    std::fs::read(local.dir.join(LEFT)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+}
+
+fn keep_left(local: &Local, l: &[(String, String)]) -> Result<(), String> {
+    std::fs::create_dir_all(&local.dir).map_err(|e| e.to_string())?;
+    let b = serde_json::to_vec(l).map_err(|e| e.to_string())?;
+    commonty_storage::boxes::atomic_write(&local.dir, LEFT, &b, None).map_err(|e| e.to_string())
+}
+
+/// One of `left` brought to what the member chose last. An error when the
+/// site did not answer: it stays, for the next look
+pub fn go_on(c: &mut dyn Storage, local: &Local, owner: &str, repo: &str) -> Result<(), String> {
     let me = c.owner();
-    let mut failed = Vec::new();
-    for (o, r) in mine(c) {
-        let done = match counted(c, local, &o, &r, false) {
-            Ok(Some(mut k)) if k.held.fold.stars.iter().any(|s| s.who == me) => set(c, &mut k, &r, &me, if show { 1 } else { 2 }),
-            Ok(_) => Ok(()),
-            Err(e) => Err(e),
-        };
-        if done.is_err() {
-            failed.push(format!("{o}/{r}"));
-        }
+    let value = if hidden(c) { 2 } else { 1 };
+    match counted(c, local, owner, repo, false) {
+        Ok(Some(mut k)) if k.held.fold.stars.iter().any(|s| s.who == me) => set(c, &mut k, repo, &me, value)?,
+        Ok(_) => {}
+        // gone from the site, and with it from every list there
+        Err(e) if e.contains("404") => {}
+        Err(e) => return Err(e),
     }
-    Ok(json!({ "shown": show, "failed": failed }))
+    let mut l = left(local);
+    l.retain(|x| x.0 != owner || x.1 != repo);
+    keep_left(local, &l)?;
+    c.sync()
 }
 
 // who starred one of the member's own repositories, for their notifications

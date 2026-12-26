@@ -384,7 +384,14 @@ fn stars_are_given_counted_hidden_and_taken_back() {
 
     // his list hidden: the count stays, his page says nothing
     let kept = w.bob.run(&mut w.client("bob"), Action::Stars { show: Some(false), tell: None }).unwrap();
-    assert_eq!((&kept["shown"], &kept["repos"][0]["owner"], &kept["failed"]), (&false.into(), &"ann".into(), &serde_json::json!([])), "{kept}");
+    assert_eq!((&kept["shown"], &kept["repos"][0]["owner"], &kept["left"]), (&false.into(), &"ann".into(), &1.into()), "{kept}");
+    // the star given before follows by itself, once the site answers
+    let away = Local::new(&w.p("bob-git"), "bob").with_site("http://127.0.0.1:1").with_names(w.names.clone());
+    assert_eq!(commonty_git::stars::left(&away), [("ann".to_string(), "tide-clock".to_string())]);
+    commonty_git::stars::go_on(&mut w.client("bob"), &away, "ann", "tide-clock").unwrap_err();
+    assert_eq!(commonty_git::stars::left(&w.bob).len(), 1);
+    commonty_git::stars::go_on(&mut w.client("bob"), &w.bob, "ann", "tide-clock").unwrap();
+    assert!(commonty_git::stars::left(&w.bob).is_empty());
     w.scanner.scan();
     assert_eq!(w.json(r)["stars"], 2);
     assert!(of(&w.json("/api/v1/users/bob/stars")).is_empty());

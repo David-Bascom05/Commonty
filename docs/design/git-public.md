@@ -149,6 +149,9 @@ the same 404, word for word.
 - A member can hide the list on their profile. That hides the list, not the
   stars: each repository still counts them and its records name who gave
   them, so the setting says so. The star itself says whether it is listed.
+  The choice is kept at once; the stars given before are written again behind
+  the window, one at a time, and what the site did not answer for goes on at
+  the next look.
 - The owner may be told of a star; off by default. Watch stays apart.
 - A star needs the repository's id, which its owner's app gives it when it
   goes public or is next refreshed.

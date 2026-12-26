@@ -668,7 +668,8 @@ function starsShown(host, mine) {
     box.disabled = true;
     try {
       const r = await host.data.stars({ show: box.checked });
-      host.toast(r.failed.length ? `Not changed yet for ${r.failed.join(", ")}. Try again later.` : r.shown ? "Shown on your page" : "Hidden from your page");
+      const soon = r.left ? " soon" : "";
+      host.toast(r.shown ? `Shown on your page${soon}` : `Hidden from your page${soon}`);
     } catch (e) { box.checked = !box.checked; host.fail(e); }
     box.disabled = false;
   });

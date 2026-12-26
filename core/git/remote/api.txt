@@ -1003,8 +1003,10 @@ crate::signed: pub type Moved = (Vec<(String, Vec<u8>)>, BTreeMap<String, u64>)
 crate::stars: pub const MOST_CHANGES: u64
 crate::stars: pub const PAGE: usize
 crate::stars: pub fn given(c: &mut dyn Storage, local: &Local, repo: &str) -> Vec<collab::Star>
+crate::stars: pub fn go_on(c: &mut dyn Storage, local: &Local, owner: &str, repo: &str) -> Result<(), String>
 crate::stars: pub fn hidden(c: &dyn Storage) -> bool
-crate::stars: pub fn list_shown(c: &mut dyn Storage, local: &Local, show: bool) -> Result<Value, String>
+crate::stars: pub fn left(local: &Local) -> Vec<(String, String)>
+crate::stars: pub fn list_shown(c: &mut dyn Storage, local: &Local, show: bool) -> Result<(), String>
 crate::stars: pub fn mine(c: &dyn Storage) -> Vec<(String, String)>
 crate::stars: pub fn only(records: &[Body]) -> Option<bool>
 crate::stars: pub fn star(c: &mut dyn Storage, local: &Local, owner: &str, repo: &str, on: Option<bool>) -> Result<Value, String>

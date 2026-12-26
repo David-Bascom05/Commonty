@@ -1568,15 +1568,14 @@ impl Local {
                 crate::stars::star(c, self, &owner, &repo, on)
             }
             Action::Stars { show, tell } => {
-                let failed = match show {
-                    Some(s) => crate::stars::list_shown(c, self, s)?["failed"].clone(),
-                    None => json!([]),
-                };
+                if let Some(s) = show {
+                    crate::stars::list_shown(c, self, s)?;
+                }
                 if let Some(t) = tell {
                     crate::notify::set_stars(self, t)?;
                 }
                 let names: Vec<Value> = crate::stars::mine(c).into_iter().map(|(o, r)| json!({ "owner": o, "name": r })).collect();
-                Ok(json!({ "shown": !crate::stars::hidden(c), "tell": crate::notify::stars_told(self), "failed": failed, "repos": names }))
+                Ok(json!({ "shown": !crate::stars::hidden(c), "tell": crate::notify::stars_told(self), "left": crate::stars::left(self).len(), "repos": names }))
             }
             Action::Revise { repo, number } => {
                 let h = crate::collabapp::held(c, self, &self.username.clone(), &repo, false)?.ok_or("no such pull request")?;

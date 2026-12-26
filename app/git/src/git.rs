@@ -248,6 +248,30 @@ fn count_behind(device: &Device, me: &str, action: &Action, answer: &Result<Valu
     });
 }
 
+// The stars given before the member chose to show or hide their list, each
+// read from the site and written again: one after another, the client let go
+// between them. What the site did not answer for stays for the next fresh look
+fn stars_follow(d: &Device, me: &str) {
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut local = local(d, &d.dir.join("git"), me);
+    let left = commonty_git::stars::left(&local);
+    if left.is_empty() {
+        return;
+    }
+    if let Ok(users) = d.users() {
+        local = local.with_names(std::sync::Arc::new(NamesLog { users, state: std::sync::OnceLock::new() }));
+    }
+    for (owner, repo) in left {
+        match d.git_behind(|c| commonty_git::stars::go_on(c, &local, &owner, &repo)) {
+            Some(Ok(())) => {}
+            Some(Err(e)) => eprintln!("git: the star of {owner}/{repo} does not say yet whether the list shows: {e}"),
+            // locked meanwhile
+            None => return,
+        }
+    }
+}
+
 /// What git.rs adds to the device (an extension: the device itself is commonty-app-device's)
 pub trait GitExt {
     fn git(&self, action: Action) -> Result<Value, String>;
@@ -324,6 +348,10 @@ impl GitExt for Device {
             self.git_beside(run)
         };
         count_behind(self, &me, &action, &answer);
+        if matches!(action, Action::Stars { show: Some(_), .. }) && answer.is_ok() {
+            let me = me.clone();
+            self.behind("git", move |sitting| stars_follow(sitting.device(), &me));
+        }
         if let Action::Refresh { repo } = &action {
             self.sync_behind();
             self.git_tidy(&me, repo.clone());
@@ -362,6 +390,9 @@ impl GitExt for Device {
             });
             if let Err(e) = done {
                 eprintln!("git: not finished at the boxes: {e}");
+            }
+            if repo.is_none() {
+                stars_follow(d, &me);
             }
         });
     }
