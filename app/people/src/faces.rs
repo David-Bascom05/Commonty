@@ -91,6 +91,10 @@ fn change<T>(sitting: &Sitting, change: impl FnOnce(&mut Faces, &Faces) -> T) ->
     let mut mine = had.clone();
     let out = change(&mut mine, &all);
     if mine != had {
+        // as in `changing`
+        if !sitting.now() {
+            return Err("locked".into());
+        }
         device.by("people").save_file(&own, &serde_json::to_vec(&mine).map_err(|e| e.to_string())?)?;
     }
     Ok(out)
@@ -185,8 +189,8 @@ pub(crate) fn tell(sitting: &Sitting, me: &Key, away: bool) -> Result<(), String
                 let Some(send) = record.tell(r.pair(*me, them), Say::Face(hash), d.at) else { return false };
                 // what was not sent yet is old now; what no box knew the key of
                 // stays, for its time to run out
-                r.mine.out.retain(|o| o.unknown || o.send.item.to != them || !matches!(o.send.item.say, Say::Face(_)));
-                r.mine.out.push(Out { send, link: None, stamp: None, text: None, sealed: None, unknown: false });
+                r.mine.out.retain(|o| o.unknown_since.is_some() || o.send.item.to != them || !matches!(o.send.item.say, Say::Face(_)));
+                r.mine.out.push(Out { send, link: None, stamp: None, text: None, sealed: None, unknown_since: None });
                 true
             });
             Ok(())

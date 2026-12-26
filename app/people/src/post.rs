@@ -40,6 +40,8 @@ pub(crate) struct Memory {
     looked: Option<Instant>,
     // the month whose asks are used up, as the users service said
     pub(crate) used_up: Option<u32>,
+    // something waits for the newest key of the one it goes to
+    pub(crate) no_key: bool,
 }
 
 /// The names log this device holds, asked whether a signature is a member's
@@ -338,11 +340,21 @@ fn take(sitting: &Sitting, me: &Key, n: &Named, item: &Item) -> Result<bool, Str
     })
 }
 
+/// What a person may hear of as not sent yet: neither what no box knows the key
+/// of, nor what comes after it under the same key. That is for the other side to
+/// take or not, and nothing here is missing for it
+pub(crate) fn waits(out: &[Out]) -> Vec<&Out> {
+    let by = |o: &Out| key(o).ok().map(|k| k.verifying_key().to_bytes());
+    let not_known: BTreeSet<Option<Key>> = out.iter().filter(|o| o.unknown_since.is_some()).map(by).collect();
+    out.iter().filter(|o| !not_known.contains(&by(o))).collect()
+}
+
 // What waits to be sent. To one person in the order it was made: what comes
 // after something not taken yet waits with it. What waits for a box to know its
 // key holds up only what goes under the same one
 fn send(sitting: &Sitting) -> Result<(), String> {
     let (mut held, mut unknown): (BTreeSet<Key>, BTreeSet<Key>) = Default::default();
+    let mut no_key = false;
     for o in crate::reading(sitting)?.mine.out {
         let to = o.send.item.to;
         let by = key(&o)?.verifying_key().to_bytes();
@@ -352,7 +364,16 @@ fn send(sitting: &Sitting) -> Result<(), String> {
         if !sitting.now() {
             return Err("locked".into());
         }
-        match deliver(sitting, &o) {
+        let theirs = match their_key(sitting, &to) {
+            Ok(k) => k,
+            Err(why) => {
+                eprintln!("people: something waits for their key: {why}");
+                no_key = true;
+                held.insert(to);
+                continue;
+            }
+        };
+        match deliver(sitting, &o, &theirs) {
             Ok(Left::Taken) => done(sitting, &o, false)?,
             Ok(Left::Gone) => done(sitting, &o, true)?,
             Ok(Left::Unknown) => {
@@ -364,6 +385,9 @@ fn send(sitting: &Sitting) -> Result<(), String> {
                 held.insert(to);
             }
         }
+    }
+    if sitting.memory(|h: &mut Held| std::mem::replace(&mut h.post.no_key, no_key)) == Some(!no_key) {
+        sitting.device().tell_page(crate::APP);
     }
     Ok(())
 }
@@ -390,20 +414,63 @@ fn done(sitting: &Sitting, o: &Out, refused: bool) -> Result<(), String> {
 }
 
 fn note_unknown(sitting: &Sitting, o: &Out) -> Result<(), String> {
-    let them = &o.send.item.to;
-    let shows = changing(sitting, |r| {
-        let mut new = false;
-        if let Some(x) = r.mine.out.iter_mut().find(|x| same(x, o)) {
-            new = !std::mem::replace(&mut x.unknown, true);
-        }
-        let before = r.all.of(them).state;
-        r.end_unknown(now());
-        Ok(new || r.all.of(them).state != before)
-    })?;
-    if shows {
+    if changing(sitting, |r| Ok(r.unknown(o, now())))? {
         sitting.device().tell_page(crate::APP);
     }
     Ok(())
+}
+
+// Of the account `to`, what the names log says of keys that count no more: its
+// recovery key and the devices taken off, from the day that is asked, which is
+// when the key moves; done a day or more later, it says the same. Also how many
+// there were, None: never one. A device more changes no key
+fn taken_off(st: &Names, to: &Key) -> Option<(String, Option<u64>)> {
+    let w = &st.signin.accounts[signin::find(&st.signin, to)?];
+    let gone: BTreeSet<Key> = w.removed.iter().copied().chain(w.pending.iter().map(|p| p.key)).collect();
+    // one asked and called off since is in neither list, and may have moved the key
+    let asked = w.asks.iter().map(|a| a.n).sum::<u64>();
+    let all = [&w.root[..], &w.asked_at.to_be_bytes(), &asked.to_be_bytes(), &gone.iter().flatten().copied().collect::<Vec<u8>>()].concat();
+    // a recovery key replaced is among them
+    let n = gone.len() as u64;
+    let ever = n > 0 || w.asked_at > 0 || asked > 0;
+    Some((blake3::hash(&all).to_hex().to_string(), ever.then_some(n)))
+}
+
+// The key what goes to `to` is sealed to. Asking the users Worker for it tells
+// it that this account writes to that one, so it is kept, and asked for only
+// where there is none, theirs may have changed, or a message was not delivered.
+// Each device taken off owes a newer key: which one a newer key was for, nothing
+// says, so none is final before as many came, and until then it is asked for before
+// each message. Without an answer that message waits: a device taken off may have
+// the key read last
+fn their_key(sitting: &Sitting, to: &Key) -> Result<Key, String> {
+    let device = sitting.device();
+    let names = device.fresh_state()?;
+    let (ways, gone) = taken_off(&names, to).ok_or("that account has no ways in")?;
+    let (who, t) = (hex::encode(to), now());
+    let had = crate::reading(sitting)?.all.keys.get(&who).cloned();
+    let same = had.as_ref().filter(|h| h.ways == ways);
+    if let Some(h) = same.filter(|h| !h.doubt && h.owed == 0) {
+        return commonty_accounts::users::hex32(&h.key);
+    }
+    let (gen, key) = device.users()?.verified_mail_key(&names, to)?;
+    let n = gone.unwrap_or(0);
+    let owed = match (&had, same) {
+        (_, Some(h)) => h.owed,
+        (Some(h), _) => h.owed + n.saturating_sub(h.gone).max(1),
+        // which of them the key now there is from is not known
+        (None, _) => gone.map_or(0, |n| n.max(1)),
+    };
+    let owed = owed.saturating_sub(had.as_ref().map_or(0, |h| gen.saturating_sub(h.gen)));
+    let new = crate::kept::Theirs {
+        key: hex::encode(key), gen, ways, gone: n, owed, doubt: false,
+        at: had.as_ref().map_or(t, |h| t.max(h.at + 1)),
+    };
+    changing(sitting, |r| {
+        r.mine.keys.insert(who, new);
+        Ok(())
+    })?;
+    Ok(key)
 }
 
 // what an item is written with
@@ -414,7 +481,7 @@ fn key(o: &Out) -> Result<ed25519_dalek::SigningKey, String> {
     })
 }
 
-fn deliver(sitting: &Sitting, o: &Out) -> Result<Left, String> {
+fn deliver(sitting: &Sitting, o: &Out, theirs: &Key) -> Result<Left, String> {
     let device = sitting.device();
     let to = o.send.item.to;
     let by = key(o)?;
@@ -426,7 +493,9 @@ fn deliver(sitting: &Sitting, o: &Out) -> Result<Left, String> {
         None => space(&device.fresh_state()?).ok_or("that person has no space on the boxes")?,
     };
     let mut o = o.clone();
-    if o.sealed.is_none() {
+    // one that did not go yet is sealed anew when their key moved meanwhile
+    let to_key = hex::encode(theirs);
+    if o.sealed.as_ref().is_none_or(|s| s.to != to_key) {
         let text = match (&o.text, o.send.item.say) {
             (Some(t), _) => t.clone().into_bytes(),
             (None, Say::Face(hash)) => match crate::faces::beside(sitting, &hash)? {
@@ -436,10 +505,17 @@ fn deliver(sitting: &Sitting, o: &Out) -> Result<Left, String> {
             },
             _ => vec![],
         };
-        let users = device.users()?;
-        let (_, key) = users.verified_mail_key(&device.fresh_state()?, &to)?;
         let signer = device.with_client(|c| Ok(c.device_key()))?;
-        o.sealed = Some(STANDARD.encode(o.send.item.seal_with(&text, &key, &signer.public(), &|m| signer.sign(m))?));
+        let item = STANDARD.encode(o.send.item.seal_with(&text, theirs, &signer.public(), &|m| signer.sign(m))?);
+        let mut before = vec![];
+        if let Some(mut s) = o.sealed.take() {
+            before.append(&mut s.before);
+            let was = STANDARD.decode(&s.item).map_err(|e| e.to_string())?;
+            before.push(blake3::hash(&was).to_hex().to_string());
+        }
+        // one under a pass is read and gone, and may come twice
+        before.retain(|_| !matches!(o.send.with, With::Pass(_)));
+        o.sealed = Some(crate::kept::Sealed { to: to_key, item, before });
     }
     // a stamp of a month that is over buys nothing: another
     if is_ask(&o) {
@@ -455,13 +531,16 @@ fn deliver(sitting: &Sitting, o: &Out) -> Result<Left, String> {
         }
         Ok(())
     })?;
-    let sealed = STANDARD.decode(o.sealed.as_deref().unwrap_or_default()).map_err(|e| e.to_string())?;
+    let sealed = STANDARD.decode(o.sealed.as_ref().map_or("", |s| &s.item)).map_err(|e| e.to_string())?;
     let door = match o.send.with {
         With::Stamp(_) | With::Sent(_) => By::Stamp,
         With::Pass(_) => By::Pass,
         With::Link => By::Link,
     };
-    device.with_client(|c| Ok(device.net.leave(c, &by, &owner, &body(door, o.stamp.as_deref(), &sealed))))
+    let change = matches!(o.send.with, With::Sent(_));
+    let mut had: BTreeSet<Key> = o.sealed.iter().flat_map(|s| &s.before).filter_map(|h| commonty_accounts::users::hex32(h).ok()).collect();
+    had.extend(change.then(|| *blake3::hash(&sealed).as_bytes()));
+    device.with_client(|c| Ok(device.net.leave(c, &by, &owner, &body(door, o.stamp.as_deref(), &sealed), &had, change)))
 }
 
 // One stamp, a few more asked for when this device has none

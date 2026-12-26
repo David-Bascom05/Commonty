@@ -9,7 +9,7 @@ use commonty_people::list::{Record, Send, Settings, State, With, ASK_LIFE, QUIET
 use commonty_people::servers::{Mine, Shown};
 use commonty_people::{Key, DAY, SKEW};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub const FOLDER: &str = ".commonty/people/";
 
@@ -28,18 +28,33 @@ pub struct Out {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub sealed: Option<String>,
-    /// no box known here knows its key yet. It is sent again until its time is
-    /// over, and holds up nothing under another key
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub unknown: bool,
+    pub sealed: Option<Sealed>,
+    /// since when no box known here knew its key, by the first that said so. It
+    /// is sent again until that is over, and holds up nothing under another key
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unknown_since: Option<u64>,
+}
+
+/// An item as it goes, and the key of theirs it is sealed to
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Sealed {
+    pub to: String,
+    pub item: String,
+    /// the hashes of what it was before, sealed to a key of theirs that moved: a
+    /// box may have taken one, and its answer been lost
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub before: Vec<String>,
 }
 
 impl Out {
-    // from when the other side lets nobody in by its key any more
+    // Whether a box that does not know its key now is an answer for good. A link
+    // is over a day after it was made, whoever heard of it. Of a pass, a box may
+    // have yet to hear, for as long as it keeps an item
     fn over(&self, now: u64) -> bool {
-        let life = if self.send.with == With::Link { LIFE + SKEW } else { ASK_LIFE };
-        now >= self.send.item.at.saturating_add(life)
+        match self.send.with {
+            With::Link => now >= self.send.item.at.saturating_add(LIFE + SKEW),
+            _ => self.unknown_since.is_some_and(|t| now >= t.saturating_add(ASK_LIFE)),
+        }
     }
 }
 
@@ -60,6 +75,27 @@ pub struct Kept {
     pub theirs: BTreeMap<String, Told>,
     /// what this person asked to join, by the id it was shown under, and when
     pub joins: BTreeMap<String, u64>,
+    /// the published key of each account written to, so that the users Worker
+    /// is not asked for it, and told who writes to whom, at every message
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub keys: BTreeMap<String, Theirs>,
+}
+
+/// Another account's published mail key, as this person's devices last read it
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Theirs {
+    pub key: String,
+    pub gen: u64,
+    /// what the names log said then of the devices taken off that account
+    /// (`post::taken_off`), and how many: when that changes, so does the key
+    pub ways: String,
+    pub gone: u64,
+    /// how many newer keys are still to come for those; 0: this one stands
+    pub owed: u64,
+    /// when this was last read, or found to be in doubt
+    pub at: u64,
+    /// a message under it was not delivered: read again before the next one
+    pub doubt: bool,
 }
 
 /// The servers one person showed another, and when that was said
@@ -96,6 +132,11 @@ impl Kept {
             let mine = self.joins.entry(id.clone()).or_default();
             *mine = (*mine).max(*at);
         }
+        for (k, t) in &other.keys {
+            if self.keys.get(k).is_none_or(|m| (t.at, t.gen, &t.key) > (m.at, m.gen, &m.key)) {
+                self.keys.insert(k.clone(), t.clone());
+            }
+        }
     }
 
     pub fn link(&mut self, l: Link) {
@@ -127,7 +168,13 @@ impl Kept {
         self.links.retain(|l| now < l.made.saturating_add(ASK_LIFE + DAY));
         // unanswered as long as an ask: it may be said again
         self.joins.retain(|_, at| now < at.saturating_add(ASK_LIFE));
-        self.out.retain(|o| now < o.send.item.at.saturating_add(ASK_LIFE));
+        // one whose key no box knew ends by the answer to it alone
+        self.out.retain(|o| o.unknown_since.is_some() || now < o.send.item.at.saturating_add(ASK_LIFE));
+        let done = |k: &String| self.people.get(k).is_some_and(|r| matches!(r.state_at(now), State::Nothing | State::Declined | State::Removed | State::Blocked));
+        // the end itself is still to be sealed to it
+        let waits: BTreeSet<String> = self.out.iter().map(|o| hex::encode(o.send.item.to)).collect();
+        let over: Vec<String> = self.keys.keys().filter(|k| done(k) && !waits.contains(*k)).cloned().collect();
+        over.iter().for_each(|k| drop(self.keys.remove(k)));
     }
 }
 
@@ -138,19 +185,32 @@ pub struct Read {
 }
 
 impl Read {
-    /// What no box ever knew the key of, and whose time is over: a yes, or what
-    /// is said to a friend, was for something over on the other side, and is over
-    /// here too
-    pub fn end_unknown(&mut self, now: u64) {
-        let (over, left) = std::mem::take(&mut self.mine.out).into_iter().partition::<Vec<_>, _>(|o| o.unknown && o.over(now));
-        self.mine.out = left;
-        for o in over {
-            let them = &o.send.item.to;
-            if let Some(record) = self.all.of(them).refused(&o.send) {
-                self.all.people.insert(hex::encode(them), record.clone());
-                self.mine.people.insert(hex::encode(them), record);
-            }
+    /// No box knew the key of `o`, now. The first time is noted; once that is
+    /// long enough ago, a yes, or what is said to a friend, was for something
+    /// over on the other side, and is over here too. Never without this answer:
+    /// a device that was off asks again before it ends anything. Whether the
+    /// window shows a difference
+    pub fn unknown(&mut self, o: &Out, now: u64) -> bool {
+        let Some(i) = self.mine.out.iter().position(|x| x.send == o.send) else { return false };
+        let new = self.mine.out[i].unknown_since.is_none();
+        self.mine.out[i].unknown_since.get_or_insert(now);
+        let k = hex::encode(o.send.item.to);
+        // it was not delivered: their key is read again before the next one, once
+        if let Some(t) = self.all.keys.get(&k).filter(|t| new && !t.doubt) {
+            let t = Theirs { doubt: true, at: now.max(t.at + 1), ..t.clone() };
+            self.all.keys.insert(k.clone(), t.clone());
+            self.mine.keys.insert(k.clone(), t);
         }
+        if !self.mine.out[i].over(now) {
+            return new;
+        }
+        self.mine.out.remove(i);
+        if let Some(record) = self.all.of(&o.send.item.to).refused(&o.send) {
+            self.all.people.insert(k.clone(), record.clone());
+            self.mine.people.insert(k, record);
+            return true;
+        }
+        new
     }
 }
 

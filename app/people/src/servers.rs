@@ -102,7 +102,7 @@ pub(crate) fn join(sitting: &Sitting, me: &Key, id: &str) -> Result<(), String> 
         let record = r.all.of(&them);
         let send = record.tell(r.pair(*me, them), Say::Join(key), t.max(record.floor + 1)).ok_or(GONE)?;
         r.mine.joins.insert(id.into(), t);
-        r.mine.out.push(Out { send, link: None, stamp: None, text: None, sealed: None, unknown: false });
+        r.mine.out.push(Out { send, link: None, stamp: None, text: None, sealed: None, unknown_since: None });
         Ok(())
     })
 }
@@ -235,9 +235,9 @@ pub(crate) fn tell(sitting: &Sitting, me: &Key) -> Result<(), String> {
                 // no pass to them yet: told when there is
                 let Some(send) = record.tell(r.pair(*me, them), Say::Servers(*blake3::hash(&beside).as_bytes()), at) else { continue };
                 // what was not sent yet is old now (as in faces.rs)
-                r.mine.out.retain(|o| o.unknown || o.send.item.to != them || !matches!(o.send.item.say, Say::Servers(_)));
+                r.mine.out.retain(|o| o.unknown_since.is_some() || o.send.item.to != them || !matches!(o.send.item.say, Say::Servers(_)));
                 let text = Some(String::from_utf8(beside).map_err(|e| e.to_string())?);
-                r.mine.out.push(Out { send, link: None, stamp: None, text, sealed: None, unknown: false });
+                r.mine.out.push(Out { send, link: None, stamp: None, text, sealed: None, unknown_since: None });
             }
             r.mine.told.insert(w.clone(), Told { at, servers });
         }

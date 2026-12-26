@@ -20,14 +20,14 @@ use commonty_people::servers::Shown;
 use commonty_storage::boxes::{owner_prefix, DirStore, PieceStore};
 use commonty_storage::catalog::BoxRec;
 use commonty_storage_net::allowance::BoxEntry;
-use commonty_storage_net::people::{Door, Inboxes, Named, INBOX};
+use commonty_storage_net::people::{Door, Inboxes, Named, INBOX, PASSES};
 use commonty_storage_net::remote::{spec, Route};
 use commonty_storage_net::server::PieceServer;
 use ed25519_dalek::SigningKey;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use zeroize::Zeroizing;
@@ -42,16 +42,23 @@ struct Box {
     spec: String,
     // moves on a minute at each check, as the box's clock would
     checks: std::sync::atomic::AtomicU64,
+    // what is lost on the way between it and the devices
+    loses: Arc<AtomicU8>,
 }
 
 // a device's way to the users service, which a test cuts
 struct Cut {
     http: Http,
     down: Arc<AtomicBool>,
+    // whose published keys the device asked for
+    keys: Arc<Mutex<Vec<String>>>,
 }
 
 impl Transport for Cut {
     fn call(&self, method: &str, path: &str, body: &[u8]) -> Result<Answer, String> {
+        if let Some(who) = path.strip_prefix("/v1/mail-key/") {
+            self.keys.lock().unwrap().push(who.into());
+        }
         if self.down.load(Ordering::SeqCst) {
             return Err("the users service did not answer: no network".into());
         }
@@ -61,6 +68,7 @@ impl Transport for Cut {
 
 struct World {
     down: Mutex<BTreeMap<String, Arc<AtomicBool>>>,
+    keys: Mutex<BTreeMap<String, Arc<Mutex<Vec<String>>>>>,
     // how far on the users service's clock is
     ahead: Arc<std::sync::atomic::AtomicU64>,
     tmp: tempfile::TempDir,
@@ -89,8 +97,48 @@ fn a_box(rt: &tokio::runtime::Runtime, dir: &Path, n: u8, accounts: &[[u8; 32]],
     let listener = rt.block_on(tokio::net::TcpListener::bind("127.0.0.1:0")).unwrap();
     let addr = listener.local_addr().unwrap();
     rt.spawn(commonty_storage_net::service::direct(listener, Arc::new(server), key.clone()));
-    let spec = spec(&key.verifying_key().to_bytes(), &[Route::Direct(format!("http://{addr}"))]);
-    Box { key, store, people, spec, checks: 0.into() }
+    let loses = Arc::new(AtomicU8::new(NOTHING));
+    let spec = spec(&key.verifying_key().to_bytes(), &[Route::Direct(format!("http://{}", between(addr, loses.clone())))]);
+    Box { key, store, people, spec, checks: 0.into(), loses }
+}
+
+const NOTHING: u8 = 0;
+const ANSWERS: u8 = 1;
+const ITEMS: u8 = 2;
+
+// What stands between a box and the devices, and loses the items they send, or
+// only the box's answers to them
+fn between(to: std::net::SocketAddr, loses: Arc<AtomicU8>) -> std::net::SocketAddr {
+    use std::io::{Read, Write};
+    use std::net::{Shutdown, TcpListener, TcpStream};
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = l.local_addr().unwrap();
+    std::thread::spawn(move || {
+        for from in l.incoming().map_while(Result::ok) {
+            let Ok(there) = TcpStream::connect(to) else { continue };
+            // sent since the box last answered
+            let sent = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let pass = |mut a: TcpStream, mut b: TcpStream, answers: bool| {
+                let (sent, loses) = (sent.clone(), loses.clone());
+                std::thread::spawn(move || {
+                    let mut buf = [0; 16 * 1024];
+                    while let Ok(n @ 1..) = a.read(&mut buf) {
+                        let (size, what) = if answers { (sent.swap(0, Ordering::SeqCst), ANSWERS) } else { (sent.fetch_add(n, Ordering::SeqCst) + n, ITEMS) };
+                        if size > SEALED && loses.load(Ordering::SeqCst) == what {
+                            break;
+                        }
+                        if b.write_all(&buf[..n]).is_err() {
+                            break;
+                        }
+                    }
+                    let _ = (a.shutdown(Shutdown::Both), b.shutdown(Shutdown::Both));
+                })
+            };
+            pass(from.try_clone().unwrap(), there.try_clone().unwrap(), false);
+            pass(there, from, true);
+        }
+    });
+    addr
 }
 
 impl World {
@@ -127,7 +175,7 @@ impl World {
         let laptop = SigningKey::from_bytes(&[6; 32]);
         let david = users.sign_up(&first, "david", &SigningKey::from_bytes(&[4; 32]), &laptop, None).unwrap();
         let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
-        let mut w = World { tmp, url, admin, names_key, boxes: vec![], users, david, laptop, spent: Default::default(), down: Default::default(), ahead, _rt: rt };
+        let mut w = World { tmp, url, admin, names_key, boxes: vec![], users, david, laptop, spent: Default::default(), down: Default::default(), keys: Default::default(), ahead, _rt: rt };
         // signed up before there are boxes: whom they serve is known then
         let people: Vec<Device> = names.iter().map(|n| w.sign_up(n)).collect();
         let accounts: Vec<[u8; 32]> = people.iter().map(|d| d.with_client(|c| Ok(c.owner())).unwrap()).collect();
@@ -142,11 +190,13 @@ impl World {
         let dir = self.tmp.path().join(name);
         let down = Arc::new(AtomicBool::new(false));
         self.down.lock().unwrap().insert(name.into(), down.clone());
+        let keys = Arc::new(Mutex::new(vec![]));
+        self.keys.lock().unwrap().insert(name.into(), keys.clone());
         let d = Device::with_parts(
             &dir,
             std::boxed::Box::new(FileStore::with_cost(dir.join("keys"), 8 * 1024, 1)),
             Config {
-                transport: Arc::new(Cut { http: Http::new(&self.url), down }),
+                transport: Arc::new(Cut { http: Http::new(&self.url), down, keys }),
                 owner: Some(OWNER),
                 admins: vec![self.admin.clone()],
                 boxes: vec![],
@@ -174,8 +224,24 @@ impl World {
         d
     }
 
+    fn lose(&self, what: u8) {
+        self.boxes.iter().for_each(|b| b.loses.store(what, Ordering::SeqCst));
+    }
+
+    // what waits at the boxes in the inbox of `of` that came by `door`
+    fn left(&self, of: &Device, door: &str) -> usize {
+        let space = format!("{}people/", owner_prefix(&of.with_client(|c| Ok(c.owner())).unwrap()));
+        let is = |n: &String| n.starts_with(&format!("{space}in/{door}.")) || (door == "a" && n.starts_with(&format!("{space}new/")));
+        self.boxes.iter().map(|b| b.store.list("").unwrap().iter().filter(|n| is(n)).count()).sum()
+    }
+
     fn cut(&self, name: &str, down: bool) {
         self.down.lock().unwrap()[name].store(down, Ordering::SeqCst);
+    }
+
+    // how often the device of `name` has asked the users service for `of`'s key
+    fn asked_key(&self, name: &str, of: &Device) -> usize {
+        self.keys.lock().unwrap()[name].lock().unwrap().iter().filter(|k| **k == id(of)).count()
     }
 
     // straight into `to`'s inbox on the first box, as if written with `pass`
@@ -233,7 +299,7 @@ impl World {
             if began.elapsed() > Duration::from_secs(60) {
                 let lists: Vec<String> = all.iter().map(|d| list(d).to_string()).collect();
                 let stored: Vec<Vec<String>> = self.boxes.iter().map(|b| b.store.list("").unwrap().into_iter().filter(|n| n.contains("/people/")).collect()).collect();
-                panic!("never: {what}\n{}\n{stored:?}", lists.join("\n"));
+                panic!("never: {what}\n{}\n{stored:?}\n{}", lists.join("\n"), all.iter().map(|d| waiting(d)).collect::<Vec<_>>().join("\n"));
             }
             for d in all {
                 d.people_post();
@@ -494,11 +560,14 @@ impl Phone {
     }
     // asked, and done once its day is over
     fn off(&self, w: &World, ben: &Device) {
-        let signer = ben.with_client(|c| Ok(c.device_key())).unwrap();
         for _ in 0..2 {
-            ben.users().unwrap().remove_way(&self.me, &Speak(signer.as_ref()), &self.key.verifying_key().to_bytes()).unwrap();
+            self.ask_off(ben);
             w.ahead.fetch_add(commonty_people::DAY + 60, Ordering::SeqCst);
         }
+    }
+    fn ask_off(&self, ben: &Device) {
+        let signer = ben.with_client(|c| Ok(c.device_key())).unwrap();
+        ben.users().unwrap().remove_way(&self.me, &Speak(signer.as_ref()), &self.key.verifying_key().to_bytes()).unwrap();
     }
     fn says(&self, say: Say) -> Vec<u8> {
         self.says_with(say, b"")
@@ -507,6 +576,14 @@ impl Phone {
         let item = Item { from: self.me, to: self.to.0, id: self.ask, at: now() + 1, say };
         item.seal_with(text, &self.to.1, &self.key.verifying_key().to_bytes(), &|m| ed25519_dalek::Signer::sign(&self.key, m).to_bytes()).unwrap()
     }
+}
+
+fn waiting(d: &Device) -> String {
+    let (r, t) = (crate::kept::read(d).unwrap(), now() as i64);
+    let ago = |at: u64| format!("{}s ago", t - at as i64);
+    let out: Vec<String> = r.mine.out.iter().map(|o| format!("{} to {} made {}, key unknown since {:?}", format!("{:?}", o.send.item.say).chars().take(12).collect::<String>(), &hex::encode(o.send.item.to)[..6], ago(o.send.item.at), o.unknown_since.map(ago))).collect();
+    let looked = std::fs::read_to_string(d.dir.join("friends-looked")).ok().and_then(|t| t.parse().ok()).map(ago);
+    format!("{} waits to send {out:?}; inbox read {looked:?}", d.username().unwrap())
 }
 
 fn rounds(d: &Device) {
@@ -551,8 +628,9 @@ fn a_yes_at_a_box_with_an_older_list_waits_and_ends_nothing() {
     w.until(&[ann, ben, cat], "and are done with", || out(ben) + out(cat) == 0);
 }
 
-// a yes no box knew the key of until its time was over was for something over:
-// ended here too, and one that waits for another reason ends nothing
+// a yes no box knew the key of, for as long as a box keeps an item since the first
+// that said so, was for something over: ended here too. Its own date says nothing,
+// and one that waits for another reason ends nothing
 #[test]
 fn a_yes_never_known_ends_when_its_time_is_over() {
     let (w, p) = World::new(&["ann", "ben"]);
@@ -564,12 +642,18 @@ fn a_yes_never_known_ends_when_its_time_is_over() {
     let yes = r.all.of(&ann_key).accept(r.pair(ben.account_key().unwrap(), ann_key), now()).unwrap();
     r.keep(&ann_key, yes, None).unwrap();
     let mut o = r.mine.out.pop().unwrap();
-    let late = o.send.item.at + commonty_people::list::ASK_LIFE;
-    for (unknown, at, state) in [(false, late, State::Friend), (true, late - 1, State::Friend), (true, late, State::Nothing)] {
-        o.unknown = unknown;
+    let month = commonty_people::list::ASK_LIFE;
+    let first = o.send.item.at + 20 * commonty_people::DAY;
+    for (since, at, state) in [(None, first + month, State::Friend), (Some(first), first + month - 1, State::Friend), (Some(first), first + month, State::Nothing)] {
+        o.unknown_since = since;
         r.mine.out = vec![o.clone()];
-        r.end_unknown(at);
+        r.unknown(&o, at);
         assert_eq!((r.all.of(&ann_key).state, r.mine.out.is_empty()), (state, state == State::Nothing));
+        // kept with nobody asked: nothing ends by the time alone
+        if since.is_some() && state == State::Friend {
+            crate::kept::write(ben, &mut r.mine, at + 2 * month).unwrap();
+            assert!(r.mine.out.len() == 1 && r.all.of(&ann_key).state == State::Friend);
+        }
     }
 }
 
@@ -744,11 +828,12 @@ fn letting_a_friend_in_does_not_bring_back_whom_the_owner_takes_off_at_that_mome
     sign(&[cat.account_key().unwrap()]);
     show(ann, true);
     w.until(&all, "it shows", || seen(ben).len() == 1);
-    join(ben);
-    rounds(ben);
     std::thread::scope(|s| {
-        // the owner's change is under way: the list is read, and not signed yet
+        // the owner's change is under way before ben joins: the list is read, and
+        // not signed yet
         let one = ann.privnet.one_list();
+        join(ben);
+        rounds(ben);
         let other = s.spawn(|| rounds(ann));
         std::thread::sleep(Duration::from_millis(700));
         assert!(!on_list(ann, ben), "the round waits for it");
@@ -912,7 +997,8 @@ fn another_devices_name_is_told_and_a_damaged_file_stops_nothing_else() {
 // when it last read its inbox; it is off and on again
 fn days_later(d: &Device, days: u64) {
     // A round still under way has read the lists already, and would save them as
-    // they were before these days: it ends first, in the line of all changes
+    // they were before these days: it ends first, in the line of all changes, and
+    // one that waits there finds its sitting over
     in_line(d, || {
         d.lock(commonty_app_core::lock::Why::Asked);
         d.unlock(Some("654321")).unwrap();
@@ -933,7 +1019,7 @@ fn age(d: &Device, days: u64) {
     fn older(v: &mut Value, by: u64) {
         match v {
             Value::Object(o) => o.iter_mut().for_each(|(k, v)| match v.as_u64() {
-                Some(t) if ["at", "chosen", "floor", "made"].contains(&k.as_str()) => *v = json!(t.saturating_sub(by)),
+                Some(t) if ["at", "chosen", "floor", "made", "since", "unknown_since"].contains(&k.as_str()) => *v = json!(t.saturating_sub(by)),
                 _ => older(v, by),
             }),
             Value::Array(a) => a.iter_mut().for_each(|v| older(v, by)),
@@ -989,8 +1075,25 @@ fn a_device_off_for_longer_than_a_box_keeps_an_end_still_learns_of_it() {
     w.until(&all, "a friend's name is back", || face(ben, cat) == json!({ "name": "Cat" }));
     rounds(ben);
     assert_eq!(list(ben)["unsent"], 0, "nothing for ben to do or to see");
+    // what is on its way gets no older with the days: cat has read it before they pass
+    let to_cat = format!("{}{INBOX}/", owner_prefix(&cat.with_client(|c| Ok(c.owner())).unwrap()));
+    w.until(&all, "cat reads what ben said", || {
+        let told = crate::faces::faces(&ben.this_sitting().unwrap()).unwrap().told[&id(cat)].at;
+        now() < told + commonty_people::DAY && sent(ben) && w.boxes.iter().all(|b| b.store.list(&to_cat).unwrap().is_empty())
+    });
+    // ten days on ben sets a name. What tells ann waits behind what no box took, and is nothing for
+    // him to hear of; cat is told all the same
+    for d in all {
+        days_later(d, 10);
+        w.reach(d);
+    }
+    ben.people(&Ask::SetName { name: "Ben".into() }).unwrap();
+    w.until(&all, "cat is told", || face(cat, ben) == json!({ "name": "Ben" }));
+    rounds(ben);
+    let to_ann = crate::kept::read(ben).unwrap().mine.out.iter().filter(|o| hex::encode(o.send.item.to) == id(ann)).count();
+    assert_eq!((to_ann, &list(ben)["unsent"]), (2, &json!(0)));
     // a box may have yet to hear of a key: it takes as long as for a yes
-    days_later(ben, 31);
+    days_later(ben, 21);
     w.reach(ben);
     w.until(&all, "ben hears of the end", || names(ben, "friends") == ["cat"]);
     rounds(ben);
@@ -1067,4 +1170,334 @@ fn a_link_opened_and_never_answered_leaves_no_friend_on_one_side() {
         w.until(&[ben], "it is sent", || sent(ben));
         ann.unlock(Some("654321")).unwrap();
     });
+}
+
+// One box said once that it does not know the key, and the device was off for a
+// month after that: it asks again before it ends anything, and by now the box knows
+#[test]
+fn a_device_back_after_one_unknown_answer_asks_again_before_it_ends_a_friendship() {
+    let (w, p) = World::new(&["ann", "ben"]);
+    let (ann, ben) = (&p[0], &p[1]);
+    befriend(&w, ann, ben, &[ann, ben]);
+    rounds(ben);
+    // the boxes have a list of ben's from before ann, as ones put back would
+    let list = format!("{}{PASSES}", owner_prefix(&ben.with_client(|c| Ok(c.owner())).unwrap()));
+    let right: Vec<Vec<u8>> = w.boxes.iter().map(|b| b.store.get(&list).unwrap()).collect();
+    for b in &w.boxes {
+        b.store.put(&list, &[7; 64 * 32]).unwrap();
+    }
+    ann.people(&Ask::SetName { name: "Ann Lee".into() }).unwrap();
+    let waits = || crate::kept::read(ann).unwrap().mine.out.iter().any(|o| o.unknown_since.is_some());
+    w.until(&[ann], "a box does not know the key", waits);
+    for (b, l) in w.boxes.iter().zip(&right) {
+        b.store.put(&list, l).unwrap();
+    }
+    days_later(ann, 40);
+    w.reach(ann);
+    // a change of ann's own ends nothing before a box was asked
+    ann.people(&Ask::Who { who: Who::Link }).unwrap();
+    assert_eq!(names(ann, "friends"), ["ben"]);
+    w.until(&[ann], "it is sent after all", || !waits());
+    rounds(ann);
+    assert_eq!(names(ann, "friends"), ["ben"]);
+}
+
+// The users Worker hears whom somebody writes to when their key is asked for: once
+// for a friend, and again only when a device of theirs is taken off, until the key
+// that follows is there, or when a box did not take what was sent
+#[test]
+fn a_friends_key_is_asked_for_once_and_again_only_when_it_may_have_changed() {
+    let (w, p) = World::new(&["ann", "ben"]);
+    let (ann, ben) = (&p[0], &p[1]);
+    let all = [ann, ben];
+    ann.people(&Ask::Ask { person: id(ben) }).unwrap();
+    w.until(&all, "the ask comes", || names(ben, "asks") == ["ann"]);
+    // a device more changes no key
+    let phone = Phone::of(ben, ann);
+    phone.on(ben);
+    // the helper looked it up itself
+    let before = w.asked_key("ben", ann);
+    ben.people(&Ask::Accept { person: id(ann) }).unwrap();
+    w.until(&all, "the yes comes", || names(ann, "friends") == ["ben"]);
+    let mut n = 0;
+    let mut told = |what: &str| {
+        n += 1;
+        let name = format!("Ann {n}");
+        ann.people(&Ask::SetName { name: name.clone() }).unwrap();
+        w.until(&all, what, || face(ben, ann)["name"] == name.as_str());
+        w.asked_key("ann", ben)
+    };
+    assert_eq!(told("a name"), 1);
+    for _ in 0..3 {
+        for d in all {
+            days_later(d, 9);
+            w.reach(d);
+        }
+        assert_eq!(told("a name again"), 1);
+    }
+    assert_eq!(w.asked_key("ben", ann), before + 1);
+    // the phone is taken off: the key is asked for until the next one is there
+    phone.off(&w, ben);
+    assert_eq!(told("after the phone"), 2);
+    assert_eq!(told("the same key still"), 3);
+    let (key, gen, _) = ben.test_mail_key();
+    ben.test_publish_mail_key(gen + 1, key);
+    assert_eq!(told("the new key"), 4);
+    assert_eq!(told("and no more"), 4);
+    // what no box takes puts it in doubt
+    not_taken(ann, ben);
+    assert_eq!((told("after it was not taken"), told("and then no more")), (5, 5));
+    // the friendship over, no key is kept; the end itself asked for none
+    ann.people(&Ask::Remove { person: id(ben) }).unwrap();
+    w.until(&all, "the end comes", || names(ben, "friends").is_empty());
+    rounds(ann);
+    assert_eq!(w.asked_key("ann", ben), 5);
+    assert!(crate::kept::read(ann).unwrap().all.keys.is_empty());
+}
+
+// something ann said to ben, of which no box knew the key
+fn not_taken(ann: &Device, ben: &Device) {
+    in_line(ann, || {
+        let r = crate::kept::read(ann).unwrap();
+        let item = r.all.of(&ben.account_key().unwrap()).tell(r.pair(ann.account_key().unwrap(), ben.account_key().unwrap()), Say::Face([1; 32]), now()).unwrap();
+        let mut mine = r.mine;
+        let o = crate::kept::Out { send: item, link: None, stamp: None, text: None, sealed: None, unknown_since: None };
+        mine.out.push(o.clone());
+        let mut r = crate::kept::Read { all: r.all, mine };
+        assert!(r.unknown(&o, now()));
+        r.mine.out.clear();
+        crate::kept::write(ann, &mut r.mine, now()).unwrap();
+    });
+}
+
+// ann and ben are friends and ben takes `n` devices off: asked for, and not done yet.
+// Then ann, what she says next, and the key she says it under
+fn asked_off(n: u8, what: impl Fn(&World, &Device, &Device, &dyn Fn(u64), &dyn Fn() -> u64)) {
+    let (w, p) = World::new(&["ann", "ben"]);
+    let (ann, ben) = (&p[0], &p[1]);
+    befriend(&w, ann, ben, &[ann, ben]);
+    let first = Phone::of(ben, ann);
+    let more: Vec<Phone> = (0..n).map(|i| Phone { key: SigningKey::from_bytes(&[60 + i; 32]), pass: Pass(first.pass.0), ..first }).collect();
+    more.iter().for_each(|m| m.on(ben));
+    let said = std::cell::Cell::new(0);
+    let gen = || {
+        said.set(said.get() + 1);
+        let name = format!("Ann {}", said.get());
+        ann.people(&Ask::SetName { name: name.clone() }).unwrap();
+        w.until(&[ann, ben], "ben reads it", || face(ben, ann)["name"] == name.as_str());
+        crate::kept::read(ann).unwrap().all.keys[&id(ben)].gen
+    };
+    let (key, now, _) = ben.test_mail_key();
+    assert_eq!(gen(), now);
+    more.iter().for_each(|m| m.ask_off(ben));
+    let moved = |by: u64| ben.test_publish_mail_key(now + by, key);
+    what(&w, ann, ben, &moved, &|| gen() - now);
+}
+
+// A removal is done a day after it is asked, and the key moves when it is asked
+#[test]
+fn a_friends_new_key_is_used_while_the_removal_is_only_asked_for() {
+    for n in [1, 2] {
+        asked_off(n, |_, _, _, moved, says| {
+            moved(1);
+            assert_eq!(says(), 1, "{n} taken off");
+        });
+    }
+}
+
+// However late the new key comes, and with two devices taken off, after the first
+// new key the second: neither is missed. The users service is asked before each message
+#[test]
+fn a_friends_new_key_is_used_however_late_it_comes() {
+    for n in [1, 2] {
+        asked_off(n, |w, ann, ben, moved, says| {
+            let asked = || w.asked_key("ann", ben);
+            let week = || {
+                for d in [ann, ben] {
+                    days_later(d, 8);
+                    w.reach(d);
+                }
+            };
+            for by in 1..=u64::from(n) {
+                assert_eq!(says(), by - 1);
+                week();
+                assert_eq!(says(), by - 1, "still the one before");
+                let before = asked();
+                assert_eq!((says(), asked()), (by - 1, before + 1), "asked for every one");
+                not_taken(ann, ben);
+                assert_eq!((says(), asked()), (by - 1, before + 2));
+                moved(by);
+                week();
+                assert_eq!(says(), by, "{n} taken off");
+            }
+            // as many came as were taken off: that one stands
+            let before = asked();
+            week();
+            assert_eq!((says(), asked()), (u64::from(n), before));
+        });
+    }
+}
+
+// The key read six days after a device was taken off is not the one of the day
+// after it: no day passes on which it is used unasked
+#[test]
+fn a_key_that_may_have_moved_is_never_used_unasked() {
+    asked_off(1, |w, ann, ben, moved, says| {
+        let days = |n: u64| {
+            for d in [ann, ben] {
+                days_later(d, n);
+                w.reach(d);
+            }
+        };
+        assert_eq!(says(), 0);
+        days(6);
+        assert_eq!(says(), 0);
+        moved(1);
+        days(2);
+        assert_eq!(says(), 1);
+    });
+}
+
+// The users service is silent, for however long: what is said to a friend who took
+// a device off waits, says so, and goes by itself once there is an answer
+#[test]
+fn without_an_answer_a_message_waits_for_the_newest_key_and_goes_by_itself() {
+    asked_off(1, |w, ann, ben, moved, says| {
+        assert_eq!(says(), 0);
+        w.cut("ann", true);
+        moved(1);
+        ann.people(&Ask::SetName { name: "Waits".into() }).unwrap();
+        let old = crate::kept::read(ann).unwrap().all.keys[&id(ben)].key.clone();
+        for _ in 0..5 {
+            rounds(ann);
+            rounds(ben);
+            assert_ne!(face(ben, ann)["name"], "Waits");
+            let r = crate::kept::read(ann).unwrap();
+            assert!(!r.mine.out.is_empty() && r.mine.out.iter().all(|o| o.sealed.is_none()), "nothing is sealed to {old}");
+            assert_eq!((&list(ann)["unsent"], &list(ann)["noKey"], &list(ann)["away"]), (&json!(1), &json!(true), &json!(false)));
+            for d in [ann, ben] {
+                days_later(d, 8);
+                w.reach(d);
+            }
+        }
+        w.cut("ann", false);
+        w.until(&[ann, ben], "it goes", || face(ben, ann)["name"] == "Waits" && sent(ann));
+        assert_eq!((&list(ann)["noKey"], crate::kept::read(ann).unwrap().all.keys[&id(ben)].owed), (&json!(false), 0));
+    });
+}
+
+// `d` says `ask`, the boxes take it, and `d` never hears so; then the key of `to`
+// moves, `times` over, the answers to what is sent again being lost as well
+fn lost_and_moved(w: &World, d: &Device, to: &Device, ask: Ask, door: &str, times: u8) {
+    let extra: Vec<Phone> = (0..times).map(|i| Phone { key: SigningKey::from_bytes(blake3::hash(format!("{i} {}", id(to)).as_bytes()).as_bytes()), pass: Pass([0; 32]), ask: [0; 16], to: ([0; 32], [0; 32]), me: to.account_key().unwrap() }).collect();
+    extra.iter().for_each(|p| p.on(to));
+    let (own, gen, _) = to.test_mail_key();
+    let waits = || crate::kept::read(d).unwrap().mine.out.first().and_then(|o| o.sealed.clone()).map(|s| s.to);
+    w.lose(ANSWERS);
+    d.people(&ask).unwrap();
+    w.until(&[d], "a box has it", || w.left(to, door) > 0);
+    assert!(waits().is_some(), "sent, and no answer heard");
+    for i in 0..times {
+        extra[usize::from(i)].ask_off(to);
+        // of more than one the last is one they can read with
+        let key = if i > 0 && i + 1 == times { own } else { [90 + i; 32] };
+        to.test_publish_mail_key(gen + 1 + u64::from(i), key);
+        // sent under the new key, or known to be there
+        w.until(&[d], "it goes on", || waits().is_none_or(|k| k == hex::encode(key)));
+    }
+    w.lose(NOTHING);
+    w.until(&[d], "it is done with", || crate::kept::read(d).unwrap().mine.out.is_empty());
+}
+
+// The answer to a link is at a box, whose own answer was lost, and the key it was
+// sealed to moves: sealed anew the box calls the link used, which is by this one
+#[test]
+fn an_answer_a_box_has_already_ends_no_friendship_when_their_key_moves() {
+    for times in [1, 2] {
+        let (w, p) = World::new(&["ann", "ben"]);
+        let (ann, ben) = (&p[0], &p[1]);
+        let link = ann.people(&Ask::Link).unwrap()["made"]["address"].as_str().unwrap().to_string();
+        rounds(ann);
+        lost_and_moved(&w, ben, ann, Ask::Open { link }, "l", times);
+        assert_eq!(names(ben, "friends"), ["ann"]);
+        w.until(&[ann, ben], "ann has it", || names(ann, "friends") == ["ben"]);
+        rounds(ben);
+        assert_eq!((names(ann, "friends"), names(ben, "friends")), (vec!["ben".to_string()], vec!["ann".to_string()]));
+    }
+}
+
+// An ask changes once at a box, and that is for taking it back
+#[test]
+fn an_ask_a_box_has_already_is_not_changed_when_their_key_moves() {
+    let (w, p) = World::new(&["ann", "ben", "cat"]);
+    let (ann, ben, cat) = (&p[0], &p[1], &p[2]);
+    lost_and_moved(&w, ann, ben, Ask::Ask { person: id(ben) }, "a", 2);
+    w.until(&[ann, ben], "ben is asked", || names(ben, "asks") == ["ann"]);
+    ben.people(&Ask::Accept { person: id(ann) }).unwrap();
+    w.until(&[ann, ben], "friends", || names(ann, "friends") == ["ben"] && names(ben, "friends") == ["ann"]);
+    lost_and_moved(&w, ann, cat, Ask::Ask { person: id(cat) }, "a", 2);
+    w.until(&[ann, cat], "cat is asked", || names(cat, "asks") == ["ann"]);
+    ann.people(&Ask::Withdraw { person: id(cat) }).unwrap();
+    w.until(&[ann, cat], "it is taken back", || names(cat, "asks").is_empty());
+}
+
+// Sealed and taken by no box yet, and a device taken off before it went: it is
+// sealed anew, to the newest key
+#[test]
+fn what_waits_for_a_box_goes_under_the_newest_key() {
+    let (w, p) = World::new(&["ann", "ben"]);
+    let (ann, ben) = (&p[0], &p[1]);
+    befriend(&w, ann, ben, &[ann, ben]);
+    let phone = Phone::of(ben, ann);
+    phone.on(ben);
+    w.lose(ITEMS);
+    ann.people(&Ask::Remove { person: id(ben) }).unwrap();
+    let to = || crate::kept::read(ann).unwrap().mine.out.first().and_then(|o| o.sealed.clone()).map(|s| s.to);
+    let (key, gen, _) = ben.test_mail_key();
+    w.until(&[ann], "it is sealed", || to() == Some(hex::encode(key)));
+    phone.ask_off(ben);
+    let new = [9; 32];
+    ben.test_publish_mail_key(gen + 1, new);
+    w.until(&[ann], "and anew", || to() == Some(hex::encode(new)));
+    // ben's own again, to read it with
+    let other = Phone { key: SigningKey::from_bytes(&[61; 32]), ..phone };
+    other.on(ben);
+    w.ahead.fetch_add(3700, Ordering::SeqCst);
+    other.ask_off(ben);
+    ben.test_publish_mail_key(gen + 2, key);
+    w.until(&[ann], "and once more", || to() == Some(hex::encode(key)));
+    w.lose(NOTHING);
+    w.until(&[ann, ben], "it goes", || names(ben, "friends").is_empty() && sent(ann));
+}
+
+// A round reads the list, and the device is locked and unlocked before it saves:
+// what was chosen meanwhile stands
+#[test]
+fn a_round_of_a_sitting_that_is_over_saves_nothing() {
+    let (_w, p) = World::new(&["ann"]);
+    let ann = &p[0];
+    ann.people(&Ask::Who { who: Who::Nobody }).unwrap();
+    let late = crate::changing(&ann.this_sitting().unwrap(), |_| {
+        ann.lock(commonty_app_core::lock::Why::Asked);
+        ann.unlock(Some("654321")).unwrap();
+        ann.people(&Ask::Who { who: Who::Link })?;
+        Ok(())
+    });
+    assert_eq!(late, Err("locked".into()));
+    assert_eq!(list(ann)["who"], "link");
+}
+
+// The page says that something waits for a box only while there is none
+#[test]
+fn what_waits_is_said_to_wait_for_a_box_only_without_one() {
+    let (w, p) = World::new(&["ann", "ben"]);
+    let (ann, ben) = (&p[0], &p[1]);
+    ann.lock(commonty_app_core::lock::Why::Asked);
+    ann.unlock(Some("654321")).unwrap();
+    ann.people(&Ask::Ask { person: id(ben) }).unwrap();
+    rounds(ann);
+    assert_eq!((&list(ann)["unsent"], &list(ann)["away"]), (&json!(1), &json!(true)));
+    w.reach(ann);
+    assert_eq!(list(ann)["away"], false);
+    w.until(&[ann, ben], "it goes", || names(ben, "asks") == ["ann"] && sent(ann));
 }

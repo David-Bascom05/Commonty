@@ -144,7 +144,10 @@ pub(crate) fn changing<T>(sitting: &Sitting, change: impl FnOnce(&mut Read) -> R
         (r.mine.settings, r.all.settings) = (Some(new), Some(new));
     }
     let out = change(&mut r)?;
-    r.end_unknown(now());
+    // a round of a sitting that is over saves nothing into the next one
+    if !sitting.now() {
+        return Err("locked".into());
+    }
     kept::write(device, &mut r.mine, now())?;
     Ok(out)
 }
@@ -167,7 +170,7 @@ impl Read {
         passes(self.all.people.values(), &self.settings().secret, now())?;
         self.mine.people.insert(k, c.record);
         if let Some(send) = c.send {
-            self.mine.out.push(Out { send, link, stamp: None, text: None, sealed: None, unknown: false });
+            self.mine.out.push(Out { send, link, stamp: None, text: None, sealed: None, unknown_since: None });
         }
         Ok(())
     }
@@ -179,7 +182,7 @@ fn card(st: &Names, k: &str, r: &Record) -> Value {
 }
 
 // what the screen shows. A name is None for an account the log no longer has
-fn shown(device: &Device, me: &Key, all: &Kept, st: &Names, unsent: usize, used_up: bool) -> Value {
+fn shown(device: &Device, me: &Key, all: &Kept, st: &Names, (unsent, used_up, no_key): (usize, bool, bool)) -> Value {
     let t = now();
     let of = |s: State| {
         let mut v: Vec<Value> = all.people.iter().filter(|(_, r)| r.state_at(t) == s).map(|(k, r)| card(st, k, r)).collect();
@@ -196,7 +199,11 @@ fn shown(device: &Device, me: &Key, all: &Kept, st: &Names, unsent: usize, used_
         "links": links,
         "who": all.settings.map(|s| s.who).unwrap_or_default(),
         "unsent": unsent,
+        // whether what is unsent waits for a box
+        "away": !device.net.stores().iter().any(|(_, r)| !r.is_away()),
         "usedUp": used_up,
+        // whether it waits for the newest key of the one it goes to
+        "noKey": no_key,
     })
 }
 
@@ -211,8 +218,11 @@ impl PeopleExt for Device {
         let t = now();
         let list = || {
             let r = reading(&sitting)?;
-            let used_up = sitting.memory(|h: &mut Held| h.post.used_up) == Some(Some(month_of(t)));
-            let mut v = shown(self, &me, &r.all, &st, r.mine.out.iter().filter(|o| !o.unknown).count(), used_up);
+            let month_full = sitting.memory(|h: &mut Held| h.post.used_up) == Some(Some(month_of(t)));
+            let no_key = sitting.memory(|h: &mut Held| h.post.no_key) == Some(true);
+            let waits = post::waits(&r.mine.out);
+            let used_up = month_full && waits.iter().any(|o| is_ask(o) && o.stamp.is_none());
+            let mut v = shown(self, &me, &r.all, &st, (waits.len(), used_up, no_key));
             // names and pictures that cannot be read hide no friend
             let faces = faces::faces(&sitting).unwrap_or_else(|e| {
                 eprintln!("people: {e}");
