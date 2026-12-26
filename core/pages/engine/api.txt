@@ -37,6 +37,7 @@ crate: #[derive(Debug, Clone, PartialEq, Eq)] pub enum Error :: TooLarge
 crate: #[derive(Debug, Clone, PartialEq, Eq)] pub enum Error :: Waiting
 crate: impl Doc
 crate: impl Doc :: pub fn add_block(&mut self, parent: Option<&str>, index: usize, kind: &str) -> Result<String, Error>
+crate: impl Doc :: pub fn add_block_with(&mut self, parent: Option<&str>, index: usize, kind: &str, key: &str, value: &serde_json::Value) -> Result<String, Error>
 crate: impl Doc :: pub fn add_page(&mut self, parent: Option<&str>, index: usize, page: &str, title: &str, kind: &str) -> Result<String, Error>
 crate: impl Doc :: pub fn add_row(&mut self, row: &str, index: usize) -> Result<(), Error>
 crate: impl Doc :: pub fn behind(&self, id: &str) -> Option<(Option<String>, usize, String)>
@@ -83,7 +84,6 @@ crate: impl Doc :: pub fn put_back_row(&mut self, row: &str) -> Result<(), Error
 crate: impl Doc :: pub fn put_back_schema(&mut self, prop: &str) -> Result<(), Error>
 crate: impl Doc :: pub fn put_entry(&mut self, map: &str, key: &str, v: &serde_json::Value) -> Result<(), Error>
 crate: impl Doc :: pub fn reaches(&self, ends: &[u8]) -> bool
-crate: impl Doc :: pub fn redo(&mut self) -> Result<bool, Error>
 crate: impl Doc :: pub fn remove_schema(&mut self, prop: &str) -> Result<(), Error>
 crate: impl Doc :: pub fn rows(&self) -> BTreeMap<String, BTreeMap<String, Value>>
 crate: impl Doc :: pub fn schema(&self) -> BTreeMap<String, serde_json::Value>
@@ -100,8 +100,6 @@ crate: impl Doc :: pub fn some_of(&self, device: &DeviceKey, from: i32) -> Resul
 crate: impl Doc :: pub fn splice(&mut self, id: &str, pos: usize, delete: usize, insert: &str) -> Result<(), Error>
 crate: impl Doc :: pub fn state_hash(&self) -> [u8; 32]
 crate: impl Doc :: pub fn take(&mut self) -> Result<Option<Vec<u8>>, Error>
-crate: impl Doc :: pub fn track_undo(&mut self)
-crate: impl Doc :: pub fn undo(&mut self) -> Result<bool, Error>
 crate: impl Doc :: pub fn version(&self) -> Vec<u8>
 crate: impl Doc :: pub fn views(&self) -> BTreeMap<String, serde_json::Value>
 crate: impl Doc :: pub fn waiting(&self) -> bool
@@ -116,3 +114,18 @@ crate: pub fn loro_json(v: &LoroValue) -> serde_json::Value
 crate: pub fn loro_to_value(v: &LoroValue) -> Value
 crate: pub fn value_to_loro(v: &Value) -> LoroValue
 crate: pub struct Doc
+crate: pub use undo::
+crate::undo: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Undone
+crate::undo: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Undone :: pub at: Option<(String, usize)>
+crate::undo: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Undone :: pub other: Vec<(String, String, String)>
+crate::undo: #[derive(Debug, Default)] pub struct Tracked(Vec<Did>)
+crate::undo: impl Doc
+crate::undo: impl Doc :: pub fn can_undo(&self) -> (bool, bool)
+crate::undo: impl Doc :: pub fn keep_step(&mut self, t: Tracked, key: Option<u64>)
+crate::undo: impl Doc :: pub fn redo(&mut self) -> Result<Option<Undone>, Error>
+crate::undo: impl Doc :: pub fn track_other(&mut self, what: &str, was: &str, now: &str)
+crate::undo: impl Doc :: pub fn track_undo(&mut self)
+crate::undo: impl Doc :: pub fn tracked(&mut self) -> Tracked
+crate::undo: impl Doc :: pub fn undo(&mut self) -> Result<Option<Undone>, Error>
+crate::undo: impl Steps
+crate::undo: pub const MAX_STEPS: usize

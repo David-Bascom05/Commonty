@@ -165,6 +165,11 @@ pub fn calls() -> Vec<(&'static str, Value)> {
     let mut all = vec![
         ("status", json!({})),
         ("explain", json!({ "text": "x" })),
+        ("emoji", json!({ "action": { "do": "list" } })),
+        ("emoji", json!({ "action": { "do": "pictures", "ids": [id] } })),
+        ("emoji", json!({ "action": { "do": "add", "name": "party", "base64": "" } })),
+        ("emoji", json!({ "action": { "do": "rename", "id": id, "name": "party" } })),
+        ("emoji", json!({ "action": { "do": "remove", "id": id } })),
         ("buckets", json!({ "action": { "do": "list" } })),
         ("buckets", json!({ "action": { "do": "make", "name": "my-backups" } })),
         ("buckets", json!({ "action": { "do": "forget", "name": "my-backups" } })),
@@ -296,11 +301,12 @@ pub fn calls() -> Vec<(&'static str, Value)> {
     }
     let by_do: &[(&str, &[&str])] = &[
         ("pages", &[
-            "open", "read", "behind", "add_page", "edit", "export", "import", "history", "history_view", "history_restore", "import_folder", "import_enex",
+            "open", "read", "behind", "add_page", "edit", "undo", "redo", "export", "open_link", "import", "history", "history_view", "history_restore", "import_folder", "import_enex",
             "duplicate", "comment_add", "comment_reply", "comment_resolve", "comment_list", "db_read", "db_edit", "search", "move_page",
             "delete_page", "deleted", "put_back", "prefs_read", "prefs", "html", "markdown", "set_title", "set_icon", "set_text", "mark", "set_type", "set_prop",
             "add_block", "split", "merge", "delete_block", "move_block", "add_row", "delete_row", "put_back_row", "set_cell", "add_column", "set_column", "remove_column", "put_back_column", "db_deleted",
-            "links_to", "link", "files", "file_put", "file_show", "file_add", "file_dropped", "file_save",
+            "add_table", "add_col", "open_row", "copy_blocks",
+            "links_to", "link", "files", "file_put", "file_show", "file_add", "file_dropped", "file_save", "emoji_use",
         ]),
         ("passwords", &[
             "status", "turn", "setUp", "fingerprint", "trust", "unlock", "approve", "refuse", "signOut", "close", "authorityFile", "remove",
