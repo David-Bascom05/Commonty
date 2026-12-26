@@ -880,12 +880,13 @@ export class Fleet {
       return wait(paused.why, now() + ask);
     }
     if (urgent) return go();
-    // past half of a free daily limit, or on pace to run out (checkUsage):
-    // boxes' restarts, reports and repairs would burn the rest; the release
-    // waits for the next UTC day
+    // past half of a free daily limit, or on pace to run out (checkUsage): a
+    // box goes only where what is left of the day has room for it (roomToday)
     const today = new Date(now() * 1000).toISOString().slice(0, 10);
     if ((await this.storage.get('usage-burning')) === today) {
-      return wait("Cloudflare's free day is being burned: the rollout waits for tomorrow", Math.floor(now() / 86_400 + 1) * 86_400);
+      const last = await this.storage.get('turn');
+      const held = roomToday(await this.storage.get('usage-day'), last && last.box !== box ? last.at : 0, now());
+      if (held) return wait(held.why, held.after);
     }
     // a rollout that began before waves has its waves from now
     if (!Object.hasOwn(waves, counter)) {
@@ -1132,8 +1133,12 @@ export class Fleet {
 
   // past half of a free limit: said once a day for each, to every owner
   async usage({ date, over, totals }) {
-    // a day being burned holds rollouts back until it is over (rollout)
-    if ((await this.storage.get('usage-burning')) !== date) await this.storage.put('usage-burning', date);
+    // a day being burned holds back the rollouts it has no room for (rollout),
+    // by the newest reading, until it is over
+    const burning = (await this.storage.get('usage-burning')) === date;
+    if (!over.length && !burning) return text(200);
+    if (!burning) await this.storage.put('usage-burning', date);
+    await this.storage.put('usage-day', { date, at: now(), totals });
     const told = (await this.storage.get('usage-told')) ?? { date: '', limits: [] };
     const already = told.date === date ? told.limits : [];
     const limit = (k) => k.replace(/:pace$/, '');
@@ -1381,6 +1386,40 @@ export async function brake(env, totals, at = new Date()) {
   if (fresh) console.log(`brake: slow and quiet until ${until} (${over.join(', ')} past ${over.map((k) => brakeAt(k) * 100).join('/')}%)`);
   return { until: Number(until), over };
 }
+// One box's update, three times what one took of each limit on 2026-12-25
+// (its download, restart, reports and the other boxes' checks of it)
+export const UPDATE_COST = {
+  workerRequests: 1_000,
+  objectRequests: 1_000,
+  objectDuration: 10,
+  rowsRead: 5_000,
+  rowsWritten: 300,
+  kvReads: 100,
+  kvWrites: 10,
+};
+// a reading older than this says nothing of the day: two were missed
+const USAGE_FRESH = 40 * 60;
+// a box's own use shows in a reading this long after it was let go
+const USAGE_SHOWS = 15 * 60;
+// Why no box may start a release now on a day being burned, or null. What
+// the day would take by midnight UTC at its pace so far, with one more
+// update, stays under quiet mode and the brake for every limit; and each box
+// waits for a reading that shows what the one before it (let go at `last`)
+// took, so a release that burns the day stops at its first box. Without a
+// fresh reading the rollout waits for tomorrow
+export function roomToday(day, last, at) {
+  const midnight = Math.floor(at / 86_400 + 1) * 86_400;
+  const tomorrow = (why) => ({ why: `Cloudflare's free day is being burned${why}: the rollout waits for tomorrow`, after: midnight });
+  if (!day || day.date !== new Date(at * 1000).toISOString().slice(0, 10) || at - day.at > USAGE_FRESH || day.at > at ||
+      !Object.keys(FREE).every((k) => Number.isFinite(day.totals?.[k]))) return tomorrow(' and its use cannot be read');
+  const gone = (day.at % 86_400) / 86_400;
+  const full = Object.entries(FREE).filter(([k, limit]) => !(day.totals[k] / gone + UPDATE_COST[k] < brakeAt(k) * limit));
+  if (full.length) return tomorrow(` (${full.map(([k]) => LIMIT_NAMES[k]).join(', ')})`);
+  if (day.at < last + USAGE_SHOWS) {
+    return { why: "Cloudflare's free day is past half: the next box waits for what the last one's update took of it", after: Math.max(last + USAGE_SHOWS, at) + USAGE_SHOWS };
+  }
+  return null;
+}
 const LIMIT_NAMES = {
   workerRequests: 'Worker requests',
   objectRequests: 'Durable Object requests (incoming WebSocket messages count 1 in 20)',
@@ -1448,10 +1487,10 @@ export async function checkUsage(env, at = new Date()) {
   const over = overHalf(totals, at);
   // quiet mode is told to the owners once a day, with the limits past it
   if (braked) over.push(['quiet', Math.max(...braked.over.map((k) => totals[k] / FREE[k])), braked.until, braked.over]);
-  if (over.length) {
-    const told = await tell(env.FLEET, 'fleet', '/usage', { date, over, totals });
-    if (!told.ok) throw new Error(`usage warning not sent: ${told.status} ${(await told.text()).slice(0, 200)}`);
-  }
+  // every reading: one with nothing past its limit tells a rollout held
+  // earlier in the day that there is room again
+  const told = await tell(env.FLEET, 'fleet', '/usage', { date, over, totals });
+  if (!told.ok) throw new Error(`usage warning not sent: ${told.status} ${(await told.text()).slice(0, 200)}`);
   return over;
 }
 

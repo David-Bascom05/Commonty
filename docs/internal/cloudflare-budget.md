@@ -161,6 +161,7 @@ or not on this page). Counts are a day at 100 members and 40 boxes.
 path                                        DO req a day   cap                                       test
 alerts: box reports (on change, heartbeat)       9,600     report timer, one a box a heartbeat       alerts worker.test
 alerts: rollout questions and views                480     a question every 5 min, rollouts only     alerts worker.test
+alerts: usage check (the brake and quiet mode)       96     the cron in fleet/workers.json             alerts worker.test
 users: names log read by busy boxes              2,880     LOG_EVERY a box, FRESH_SECS kept          budget test
 storage: roots and ban tables read by the fleet object
                                                  2,880     ROOTS_EVERY, POLICY_EVERY an isolate      budget test
@@ -275,7 +276,7 @@ source                                     every              1 member, 3 boxes 
                                                               Worker / DO / rows wr.    Worker / DO / rows read / rows wr.
 alerts: box reports (on change, heartbeat) 540 s              480 / 720 / 720           6,400 / 9,600 / 70,400 / 9,600
 alerts: rollout questions and views        60 min a week      5 / 36 / 5                69 / 480 / 2,057 / 69
-alerts: usage check (brake, quiet mode)    15 min             96 / 0 / 0                96 / 0 / 0 / 0
+alerts: usage check (brake, quiet mode)    15 min             96 / 96 / 96              96 / 96 / 96 / 96
 unlock: box check-in (KV 3 reads)          1 h                72 / 0 / 0                960 / 0 / 0 / 0
 users: names log read by busy boxes        300 s              432 / 432 / 0             5,760 / 2,880 / 0 / 0
 storage: roots and ban tables              60 s / 120 s       1,080 / 2,880 / 0         1,080 / 2,880 / 0 / 0
@@ -468,6 +469,30 @@ row. Until midnight:
 - the routes snapshot is written only when trust is taken away;
 - nothing optional is written: no hourly clock or demand windows, no
   collection, and a busy alarm comes back in 120 s, not 30 s.
+
+## Rollouts on a day being burned
+
+A day past half of any limit, or on pace to run out, is being burned until
+midnight UTC. On such a day a box takes a release (an urgent one aside) only
+if the rest of the day has room for its update (`roomToday` in
+`workers/alerts/worker.js`):
+
+- for every limit, what the day would take by midnight at its pace so far,
+  with one more update (`UPDATE_COST`), stays under the share at which quiet
+  mode or the brake goes on (60% and 70%);
+- the reading of the day is at most 40 minutes old, and names every limit.
+  Otherwise the rollout waits for the next UTC day;
+- the box let go before it has had 15 minutes to show in a reading. So a
+  wave goes one box every 15 to 30 minutes, and a release that burns the day
+  stops at the box that shows it.
+
+What one box's update took, 2026-12-25, 20 minutes around it, above what the
+same three boxes use at rest (`UPDATE_COST` is about three times it):
+
+```
+Worker requests 240   Durable Object requests 310   duration 2 GB-s
+rows read 1,000       rows written 95               KV reads 25, writes 2
+```
 
 ## The fleet's guard
 

@@ -1475,6 +1475,70 @@ test("a day burning Cloudflare's free limits holds rollouts back until the next 
   assert.equal((await ask(w(5))).go, true);
 });
 
+test('on a day past half a box goes where the rest of the day has room for its update, one a reading', async () => {
+  const [s, keys] = await fleet('a', 'b');
+  const w = JSON.stringify({ counter: 5, rev: 'r', created: 1, boxes: {}, order: ['a', 'b'] });
+  const ask = async (box) => JSON.parse((await s.post('/api/rollout', question(box, keys[box], { release: w, releaseSig: admin.sign(w, 'commonty-release') })))[1]);
+  const { FREE } = await import('./worker.js');
+  // ten to midnight UTC less two hours: nine tenths of the day gone
+  later(86400 - (now() % 86400) + 0.9 * 86400);
+  const read = async (share, over = [['objectRequests', share]], totals = {}) => {
+    const all = { ...Object.fromEntries(Object.keys(FREE).map((k) => [k, 0])), objectRequests: share * FREE.objectRequests, ...totals };
+    const body = { date: new Date(now() * 1000).toISOString().slice(0, 10), over, totals: all };
+    assert.equal((await s.env.FLEET.get('fleet').fetch('https://object/usage', { method: 'POST', body: JSON.stringify(body) })).status, 200);
+  };
+  // 58% used, 64% by midnight: past quiet mode
+  await read(0.58);
+  const held = await ask('a');
+  assert.equal(held.go, false);
+  assert.match(held.why, /being burned \(Durable Object requests.*waits for tomorrow/);
+  assert.equal(held.after % 86400, 0);
+  // any one limit without room holds it, one that was not read too
+  await read(0.51, undefined, { rowsWritten: 0.69 * FREE.rowsWritten });
+  assert.match((await ask('a')).why, /SQLite rows written/);
+  await read(0.51, undefined, { kvWrites: null });
+  assert.match((await ask('a')).why, /cannot be read/);
+  // 51% used, 57% by midnight: room for a box
+  await read(0.51);
+  assert.equal((await ask('a')).go, true);
+  // the next waits until a reading shows what that one took
+  later(60);
+  const next = await ask('b');
+  assert.equal(next.go, false);
+  assert.match(next.why, /next box waits/);
+  assert.ok(next.after - now() <= 30 * 60);
+  // the first box's update burned the day: the rollout stops there
+  later(15 * 60);
+  await read(0.9);
+  assert.match((await ask('b')).why, /waits for tomorrow/);
+});
+
+test('a day past half whose use is no longer read holds every box back, and one with room again none', async () => {
+  const [s, keys] = await fleet('a');
+  const w = JSON.stringify({ counter: 5, rev: 'r', created: 1, boxes: {}, order: ['a'] });
+  const ask = async () => JSON.parse((await s.post('/api/rollout', question('a', keys.a, { release: w, releaseSig: admin.sign(w, 'commonty-release') })))[1]);
+  const { roomToday, FREE } = await import('./worker.js');
+  later(86400 - (now() % 86400) + 0.5 * 86400);
+  const none = Object.fromEntries(Object.keys(FREE).map((k) => [k, 0]));
+  const read = async (over, used) => s.env.FLEET.get('fleet').fetch('https://object/usage', { method: 'POST',
+    body: JSON.stringify({ date: new Date(now() * 1000).toISOString().slice(0, 10), over, totals: { ...none, ...used } }) });
+  await read([['workerRequests:pace', 0.5, 1]], { workerRequests: 50_000 });
+  assert.equal((await ask()).go, false);
+  later(41 * 60);
+  assert.match((await ask()).why, /cannot be read/);
+  // read again, and nothing past its limit any more
+  await read([], { workerRequests: 25_000 });
+  assert.equal((await ask()).go, true);
+  // no reading, one of yesterday, one from ahead, one at midnight itself
+  const at = 1_800_000_000 - (1_800_000_000 % 86400) + 43200;
+  const day = { date: new Date(at * 1000).toISOString().slice(0, 10), at, totals: none };
+  assert.equal(roomToday(day, 0, at), null);
+  for (const bad of [undefined, null, { ...day, date: '2020-01-01' }, { ...day, at: at + 60 }, { ...day, totals: undefined }, { ...day, at: at - 43200 }]) {
+    assert.match(roomToday(bad, 0, at).why, /waits for tomorrow/);
+  }
+  assert.match(roomToday({ ...day, at: at - 43200 }, 0, at - 43200).why, /waits for tomorrow/);
+});
+
 const mains = { name: 'power', ok: true, detail: '' };
 const battery = (n = 80) => ({ name: 'power', ok: false, detail: `running on battery, ${n}%` });
 
