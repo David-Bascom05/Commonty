@@ -1,7 +1,7 @@
-// The editor (docs/design/photos.md, Editing): the photo over the window, one
-// strip of controls under it, for turning, adjusting or marking up. What is
+// The editor (docs/design/photos.md, Editing): the photo over the window, its
+// tabs and the ways out above it, and one strip with the tab's tools under it. What is
 // done is a recipe; the original is never touched. Every step can be undone,
-// "Revert to original" too, and nothing is kept until Save. Loaded by
+// Reset too, and nothing is kept until Save. Loaded by
 // photos.js only.
 "use strict";
 
@@ -19,6 +19,9 @@ import { markup } from "./markup.js";
 // the room left around the photo, on the page
 const EDGE = 16;
 const PER_DEGREE = 8; // the angle dial's pixels to a degree
+// the tabs, and what Adjust adjusts: each a symbol
+const PARTS = [["Rotate", "turn"], ["Adjust", "adjust"], ["Markup", "pen"]];
+const ADJUSTS = [["Brightness", "brightness"], ["Contrast", "contrast"], ["Warmth", "warmth"], ["Saturation", "saturation"]];
 
 let open = null; // the editor on the page: what is unsaved, and the question about it
 
@@ -180,6 +183,17 @@ export const photoEdit = {
       show();
       return el("div", { className: "ph-angle" }, el("span", { text: "Angle" }), dial, number, el("span", { className: "ph-degrees", text: "°" }));
     }
+    // one adjustment at a time: its symbol, then its slider beside them all. A
+    // dot under a symbol says it is not at 0
+    let adjusting = "brightness";
+    function adjusts() {
+      const picks = ADJUSTS.map(([label, key]) => Object.assign(act(label, key, () => { adjusting = key; controls(); }), { value: key }));
+      const dots = () => { for (const b of picks) { b.ariaPressed = String(b.value === adjusting); b.classList.toggle("set", recipe[b.value] !== 0); } };
+      const [label] = ADJUSTS.find(([, key]) => key === adjusting), s = slider(label, adjusting);
+      s.addEventListener("input", dots);
+      dots();
+      return [...picks, el("i", { className: "ph-ed-line" }), s];
+    }
     const slider = (label, key) => el("c-slider", { label, min: -100, max: 100, from: 0, reset: 0, value: Math.round(recipe[key] * 100),
       oninput: (e) => { recipe = { ...recipe, [key]: e.detail / 100 }; draw(); }, onchange: () => ed.done() });
     function controls() {
@@ -189,7 +203,7 @@ export const photoEdit = {
         if (stage.classList.contains("turning")) return;
         strip.replaceChildren(act("Turn left", "turn-left", () => quarter(-1)), act("Turn right", "turn-right", () => quarter(1)),
           act("Flip", "flip", () => { stepped(); turnTo({ flip: !recipe.flip, turns: (4 - recipe.turns) % 4, straighten: -recipe.straighten }); ed.done(); }), el("i", { className: "ph-ed-line" }), angle());
-      } else if (part === "Adjust") strip.replaceChildren(slider("Brightness", "brightness"), slider("Contrast", "contrast"), slider("Warmth", "warmth"), slider("Saturation", "saturation"));
+      } else if (part === "Adjust") strip.replaceChildren(...adjusts());
       else strip.replaceChildren(marks.tools);
       fit();
     }
@@ -198,13 +212,13 @@ export const photoEdit = {
     // (what is in hand is put down first: words being typed are a step too)
     const to = (way) => { stepped(); marks.let(); const r = history[way](); if (!r) return; recipe = r; paint(); controls(); buttons(); };
     const undo = act("Undo", "undo", () => to("undo"), "Ctrl+Z"), redo = act("Redo", "redo", () => to("redo"), "Ctrl+Shift+Z");
-    const revert = el("c-button", { label: "Revert to original", variant: "secondary", size: "tiny", onclick: () => { stepped(); marks.let(); recipe = plain(); paint(); controls(); ed.done(); } });
+    const reset = act("Reset", "reset", () => { stepped(); marks.let(); recipe = plain(); paint(); controls(); ed.done(); });
     const save = el("c-button", { label: "Save", size: "tiny", onclick: () => done() });
     const unsaved = () => Boolean(src) && (marks.typed() || !same(recipe, saved));
     function buttons() {
       undo.disabled = !history.canUndo && !marks.typed();
       redo.disabled = !history.canRedo;
-      revert.disabled = !src || (!marks.typed() && same(recipe, plain()));
+      reset.disabled = !src || (!marks.typed() && same(recipe, plain()));
       save.disabled = !unsaved();
       tell(invoke, fail);
       drafted();
@@ -314,7 +328,7 @@ export const photoEdit = {
         return answer === "discard";
       },
     };
-    const parts = el("c-tabs", { className: "ph-ed-parts", tabs: ["Rotate", "Adjust", "Markup"].map((name) => ({ key: name, label: name })), active: part, onchange: (e) => {
+    const parts = el("c-tabs", { className: "ph-ed-parts", tabs: PARTS.map(([name, ic]) => ({ key: name, label: name, icon: ic })), active: part, onchange: (e) => {
       part = e.detail;
       marks.let();
       controls();
@@ -337,7 +351,7 @@ export const photoEdit = {
       if (k === "+" || k === "=") hit(() => eye.by(1.5));
       else if (k === "-") hit(() => eye.by(1 / 1.5));
       else if (k === "0") hit(() => eye.fit());
-      // nothing in hand to put down first: the way out, as Close
+      // nothing in hand to put down first: the way out, as Cancel
       else if (k === "escape" && !e.defaultPrevented) hit(back);
     };
     document.addEventListener("keydown", keys);
@@ -406,7 +420,8 @@ export const photoEdit = {
     }, fail);
     buttons();
     return el("div", { className: "ph-edit c-dark" },
-      el("div", { className: "ph-ed-top" }, act("Close", "x", back), parts, el("span", { className: "grow" }), undo, redo, revert, save), stage, strip);
+      // the same five in the same places whatever the tab
+      el("div", { className: "ph-ed-top" }, act("Cancel", "x", back, "Esc"), parts, el("div", { className: "ph-ed-do" }, undo, redo, reset, save)), stage, strip);
   },
 };
 hold("photos", photoEdit.holds);
