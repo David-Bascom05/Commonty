@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { asked, linkOf, pageIn, pagesFor } from "./links.js";
+import { asked, goneWords, linkOf, pageIn, pagesFor } from "./links.js";
 
 test("a page is asked for behind @ and [[, right before the cursor", () => {
   const ask = (t, at = t.length) => asked(t, at);
@@ -25,4 +25,11 @@ test("a page's link is known when it is pasted, alone", () => {
   const id = "ab".repeat(16);
   assert.equal(pageIn(` ${linkOf(id)}\n`), id);
   for (const t of [`see ${linkOf(id)}`, "commonty://ann/garden", linkOf("ab")]) assert.equal(pageIn(t), null);
+});
+
+test("a deleted page is said with the pages inside it, at any depth", () => {
+  const tree = [["a", null], ["b", "a"], ["c", "b"], ["d", null], ["e", "d"], ["f", null]].map(([id, parent]) => ({ id, parent }));
+  assert.equal(goneWords(tree, "a", "Reno"), "Reno and the 2 pages inside it are in Deleted");
+  assert.equal(goneWords(tree, "d", ""), "Untitled and the page inside it are in Deleted");
+  assert.equal(goneWords(tree, "f", "Costs"), "Costs is in Deleted");
 });
