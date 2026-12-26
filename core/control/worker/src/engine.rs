@@ -690,7 +690,7 @@ impl Engine {
                                     return Err(refuse(400, "bad-site", "that is no site of yours"));
                                 }
                                 let ours: Vec<&str> = engine.own_domains.iter().map(String::as_str).chain([sites.domain.as_str()]).collect();
-                                engine.domains.add(&account, &storage, &wish.site, &domain, &ours, &limits, now)
+                                engine.domains.add((&account, &storage), &wish.site, &domain, &ours, &limits, now)
                             } else {
                                 engine.domains.remove(&account, &domain, now)
                             };

@@ -210,7 +210,7 @@ mod tests {
             let mut d = self.domains.borrow_mut();
             let domain = || Domain::read(p["domain"].as_str().unwrap()).unwrap();
             let done = match op {
-                "site-domain-add" => d.add("ada", "aa", p["site"].as_str().unwrap(), &domain(), &["sites.example"], &limits, 1_000),
+                "site-domain-add" => d.add(("ada", "aa"), p["site"].as_str().unwrap(), &domain(), &["sites.example"], &limits, 1_000),
                 "site-domain-remove" => d.remove("ada", &domain(), 1_000),
                 _ => Ok(()),
             };

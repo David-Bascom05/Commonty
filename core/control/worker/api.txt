@@ -402,7 +402,7 @@ crate::domains: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] p
 crate::domains: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Limits :: pub fleet: usize
 crate::domains: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Limits :: pub per_member: usize
 crate::domains: impl Domains
-crate::domains: impl Domains :: pub fn add(&mut self, account: &str, storage: &str, site: &str, domain: &Domain, ours: &[&str], limits: &Limits, now: u64) -> Result<(), String>
+crate::domains: impl Domains :: pub fn add(&mut self, (account, storage): (&str, &str), site: &str, domain: &Domain, ours: &[&str], limits: &Limits, now: u64) -> Result<(), String>
 crate::domains: impl Domains :: pub fn did(&mut self, step: &Step, did: Did, now: u64)
 crate::domains: impl Domains :: pub fn due(&self, limits: &Limits, now: u64) -> Option<Step>
 crate::domains: impl Domains :: pub fn is_empty(&self) -> bool

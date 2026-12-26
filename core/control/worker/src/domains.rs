@@ -310,8 +310,9 @@ impl Domains {
     }
 
     /// `account` wants `domain` to show `site`; said again, it is looked at
-    /// at once, and the site or the first name of the two changes
-    pub fn add(&mut self, account: &str, storage: &str, site: &str, domain: &Domain, ours: &[&str], limits: &Limits, now: u64) -> Result<(), String> {
+    /// at once, and the site or the first name of the two changes. With the
+    /// account, the key its storage goes by
+    pub fn add(&mut self, (account, storage): (&str, &str), site: &str, domain: &Domain, ours: &[&str], limits: &Limits, now: u64) -> Result<(), String> {
         if ours.iter().any(|o| within(&domain.base, o) || within(o, &domain.base)) {
             return Err("that domain is Commonty's own".into());
         }

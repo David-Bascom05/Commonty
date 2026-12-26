@@ -50,7 +50,7 @@ impl World {
     }
     fn add(&mut self, account: &str, site: &str, domain: &str) -> Result<(), String> {
         let d = Domain::read(domain).unwrap();
-        self.domains.add(account, &format!("{account}-storage"), site, &d, &["sites.example", "commonty.org"], &self.limits, self.now)
+        self.domains.add((account, &format!("{account}-storage")), site, &d, &["sites.example", "commonty.org"], &self.limits, self.now)
     }
     /// what a member puts in their DNS
     fn prove(&mut self, account: &str, base: &str) {

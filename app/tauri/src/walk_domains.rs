@@ -56,7 +56,7 @@ impl Controller for Made {
             w.now += 60;
             let domain = || Domain::read(p["domain"].as_str().unwrap_or(""));
             match op {
-                "site-domain-add" => w.domains.add("david", "aa", p["site"].as_str().unwrap_or(""), &domain()?, &["sites.example"], &LIMITS, w.now)?,
+                "site-domain-add" => w.domains.add(("david", "aa"), p["site"].as_str().unwrap_or(""), &domain()?, &["sites.example"], &LIMITS, w.now)?,
                 "site-domain-remove" => w.domains.remove("david", &domain()?, w.now)?,
                 _ => {}
             }
