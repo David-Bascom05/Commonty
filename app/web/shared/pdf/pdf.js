@@ -755,7 +755,7 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
   });
   const crop = pdfCrop(root, pages, {
     ask, sizes: () => sizes,
-    onSaved: (id, now) => { session = id; sizes = now; lay(); },
+    onSaved: (id, now) => { const at = spot(0); session = id; sizes = now; lay(); putBack(at); },
     onDone: (says) => { reading(); if (says) why.replaceChildren(el("c-notice", { tone: "ok", text: says })); },
   });
   // the pages as they are with text changed and not saved yet
