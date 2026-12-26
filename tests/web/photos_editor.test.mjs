@@ -60,7 +60,7 @@ globalThis.page = {
   popup: ({ title, foot, onclose }) => (question = { title, foot, close: () => { question = null; onclose(); } }),
   look: () => ({ view: { s: 1, x: 0, y: 0 }, pic: { w: 400, h: 300 }, original: { w: 400, h: 300 }, box: () => ({ w: 900, h: 600 }), resize() {}, show() {}, fit() {}, by() {} }),
   fitted: () => ({ w: 400, h: 300 }), deep() {},
-  markup: (ed) => ({ get whole() { return ed.recipe; }, tools: el("div"), idle: () => true, key: () => false, let() {}, leave() {}, draw() {}, drop() {}, typed: () => false }),
+  markup: (ed) => ({ get whole() { return ed.recipe; }, tools: el("div"), idle: () => true, key: () => false, let() {}, leave() {}, draw() {}, blurs() {}, drop() {}, typed: () => false }),
 };
 const code = readFileSync(new URL("../../app/web/screens/photos/editor.js", import.meta.url), "utf8")
   .replace(/^import \{(.*)\} from .*$/gm, "const {$1} = globalThis.page;");

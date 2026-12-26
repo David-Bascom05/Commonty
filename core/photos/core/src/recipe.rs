@@ -56,6 +56,10 @@ pub enum Mark {
     Arrow { from: Point, to: Point, color: String, width: f32, #[serde(default, skip_serializing_if = "Option::is_none")] opacity: Option<f32> },
     Rect { rect: Rect, color: String, width: f32, #[serde(default, skip_serializing_if = "Option::is_none")] opacity: Option<f32> },
     Ellipse { rect: Rect, color: String, width: f32, #[serde(default, skip_serializing_if = "Option::is_none")] opacity: Option<f32> },
+    /// The photo under it made unreadable; `size`: how far, a fraction of the
+    /// picture's width. Never in an entry (`solid`): versions before it could
+    /// not read one.
+    Blur { rect: Rect, size: f32 },
 }
 
 impl Mark {
@@ -63,6 +67,7 @@ impl Mark {
     pub fn alpha(&self) -> f32 {
         match self {
             Mark::Pen { highlighter: true, opacity, .. } => opacity.unwrap_or(0.45),
+            Mark::Blur { .. } => 1.0,
             Mark::Pen { opacity, .. } | Mark::Text { opacity, .. } | Mark::Arrow { opacity, .. } | Mark::Rect { opacity, .. } | Mark::Ellipse { opacity, .. } => opacity.unwrap_or(1.0),
         }
     }
@@ -70,12 +75,26 @@ impl Mark {
     pub fn opacity(&self) -> Option<f32> {
         match self {
             Mark::Pen { opacity, .. } | Mark::Text { opacity, .. } | Mark::Arrow { opacity, .. } | Mark::Rect { opacity, .. } | Mark::Ellipse { opacity, .. } => *opacity,
+            Mark::Blur { .. } => None,
         }
     }
     pub fn set_opacity(&mut self, to: Option<f32>) {
         match self {
             Mark::Pen { opacity, .. } | Mark::Text { opacity, .. } | Mark::Arrow { opacity, .. } | Mark::Rect { opacity, .. } | Mark::Ellipse { opacity, .. } => *opacity = to,
+            Mark::Blur { .. } => {}
         }
+    }
+    // what a version that knows no blur draws in its place: a cover over all
+    // of it, in strokes up and down. Never nothing: what was blurred would show
+    fn covered(&self) -> Option<Mark> {
+        let Mark::Blur { rect: r, .. } = self else { return None };
+        let n = (r.w / 0.02).ceil().max(1.0) as usize;
+        let points = (0..=n).flat_map(|i| {
+            let x = (r.x + r.w * i as f32 / n as f32).clamp(0.0, 1.0);
+            let (top, foot) = (r.y.clamp(0.0, 1.0), (r.y + r.h).clamp(0.0, 1.0));
+            if i % 2 == 0 { [Point { x, y: top }, Point { x, y: foot }] } else { [Point { x, y: foot }, Point { x, y: top }] }
+        }).collect();
+        Some(Mark::Pen { points, color: "#5A6672".into(), width: 0.03, highlighter: false, opacity: None })
     }
 }
 
@@ -85,15 +104,24 @@ const MOST_POINTS: usize = 20_000;
 fn unit(v: f32) -> bool { v.is_finite() && (0.0..=1.0).contains(&v) }
 fn colour(c: &str) -> bool { c.len() == 7 && c.starts_with('#') && c[1..].bytes().all(|b| b.is_ascii_hexdigit()) }
 fn size(v: f32) -> bool { v.is_finite() && v > 0.0 && v <= 0.5 }
+/// The least a blur is: less would leave words to be read.
+pub const LEAST_BLUR: f32 = 0.005;
 
 impl Recipe {
     pub fn is_empty(&self) -> bool { *self == Recipe::default() }
 
-    /// As an entry keeps it: without its marks' opacities.
+    /// As an entry keeps it, for every version: without its marks' opacities,
+    /// a blur as a cover.
     pub fn solid(mut self) -> Self {
-        for m in &mut self.markup { m.set_opacity(None); }
+        for m in &mut self.markup {
+            m.set_opacity(None);
+            if let Some(c) = m.covered() { *m = c; }
+        }
         self
     }
+
+    /// Whether something in it is blurred.
+    pub fn blurs(&self) -> bool { self.markup.iter().any(|m| matches!(m, Mark::Blur { .. })) }
 
     /// A recipe from the window is checked before it is kept.
     pub fn check(&self) -> Result<(), String> {
@@ -118,6 +146,7 @@ impl Recipe {
                 Mark::Arrow { from, to, color, width, .. } => [from.x, from.y, to.x, to.y].into_iter().all(unit) && colour(color) && size(*width),
                 Mark::Rect { rect, color, width, .. } | Mark::Ellipse { rect, color, width, .. } =>
                     [rect.x, rect.y, rect.w, rect.h].into_iter().all(unit) && colour(color) && size(*width),
+                Mark::Blur { rect, size: s } => [rect.x, rect.y, rect.w, rect.h].into_iter().all(unit) && size(*s) && *s >= LEAST_BLUR,
             };
             if !ok || !unit(m.alpha()) { return bad("markup"); }
         }
@@ -167,6 +196,23 @@ mod tests {
             Recipe { markup: vec![Mark::Rect { rect: Rect { x: 0.0, y: 0.0, w: 1.0, h: 1.0 }, color: "red".into(), width: 0.01, opacity: None }], ..Default::default() }] {
             assert!(bad.check().is_err(), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn a_blur_is_kept_as_a_cover_every_version_reads() {
+        let blur = |size| Recipe { markup: vec![Mark::Blur { rect: Rect { x: 0.25, y: 0.1, w: 0.5, h: 0.8 }, size }], ..Default::default() };
+        blur(0.02).check().unwrap();
+        assert!(blur(0.02).blurs() && !blur(0.02).solid().blurs());
+        for bad in [0.0, 0.001, 0.6, f32::NAN] { assert!(blur(bad).check().is_err(), "{bad}"); }
+        let kept = blur(0.02).solid();
+        kept.check().unwrap();
+        let json = serde_json::to_value(&kept).unwrap();
+        assert_eq!((json["markup"].as_array().unwrap().len(), json["markup"][0]["kind"].as_str()), (1, Some("pen")));
+        // strokes nearer than they are wide, over its whole width and height
+        let Mark::Pen { points, width, opacity: None, highlighter: false, .. } = &kept.markup[0] else { panic!("not a cover") };
+        assert!(points.windows(2).all(|p| (p[1].x - p[0].x).abs() < *width / 1.4));
+        assert_eq!((points[0].x, points[points.len() - 1].x), (0.25, 0.75));
+        assert!(points.chunks(2).all(|p| (p[0].y - p[1].y).abs() > 0.79));
     }
 
     #[test]
