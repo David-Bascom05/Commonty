@@ -2,7 +2,8 @@
 //! test. The stand-in's words come from the real lines, commits and threads.
 
 use crate::pack::{self, File, Part};
-use crate::standin::{Plan, SCRIPT};
+use crate::engine::{Models, Translator};
+use crate::standin::{Plan, Script, SCRIPT};
 use crate::{Engine, Error, Event, Lang, Talk};
 use std::collections::BTreeMap;
 use std::sync::mpsc::Receiver;
@@ -334,4 +335,38 @@ fn solid_words_say_how_long_after_their_sound_they_came() {
         had.clone_from(solid);
     }
     assert!(told > 0);
+}
+
+/// Always the same translation; the second time it stops on the way until told
+struct Halting(usize, Receiver<()>);
+
+impl Translator for Halting {
+    fn translate(&mut self, _: Lang, _: Lang, _: &str, _: &str, _: bool, made: &mut dyn FnMut(&str)) -> Result<String, Error> {
+        self.0 += 1;
+        made("Hello there my");
+        if self.0 == 2 {
+            let _ = self.1.recv_timeout(Duration::from_secs(10));
+        }
+        Ok("Hello there my friend".into())
+    }
+}
+
+#[test]
+fn solid_words_are_sent_while_the_rest_is_still_made() {
+    let (go, wait) = std::sync::mpsc::channel();
+    let engine = Engine::of(Models { recogniser: Box::new(Script::default()), translator: Box::new(Halting(0, wait)) });
+    let events = engine.start(TALK, &thread).unwrap();
+    let from = Instant::now();
+    let solid = loop {
+        // a little at a time: only the newest words of a line are translated
+        engine.feed(&[0; SECOND / 10]);
+        match events.recv_timeout(Duration::from_millis(100)) {
+            Ok(Event::Translated { solid, .. }) if !solid.is_empty() => break solid,
+            _ => assert!(from.elapsed() < Duration::from_secs(8)),
+        }
+    };
+    // the last word may still grow
+    assert_eq!(solid, "Hello there");
+    go.send(()).unwrap();
+    engine.abandon();
 }

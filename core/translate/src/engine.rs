@@ -90,8 +90,9 @@ impl std::error::Error for Error {}
 /// Translates a line that may still grow
 pub trait Translator: Send {
     /// A translation of `source` that starts with `committed`. `last`: the
-    /// line is over.
-    fn translate(&mut self, from: Lang, to: Lang, source: &str, committed: &str, last: bool) -> Result<String, Error>;
+    /// line is over. `made` is told beginnings of it while the rest is made;
+    /// the last word of each may still grow.
+    fn translate(&mut self, from: Lang, to: Lang, source: &str, committed: &str, last: bool, made: &mut dyn FnMut(&str)) -> Result<String, Error>;
 }
 
 pub(crate) struct Models {

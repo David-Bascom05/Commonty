@@ -128,7 +128,17 @@ In this order, each measured on the talk by COMET and by the slowest tenth:
    with the GPU at 85%, so heat over 30 minutes has to be shown.
 3. **A small judge of which words stay**, trained on our own logs: each
    translation and what became of it. Half of step 3's gain is 0.23 s.
-4. **The translator's step**: one token less after the batch, about 0.06 s.
+4. **The translator's step** (built): what is final does not wait for the
+   tokens after the batch. The draft's check settles it, so it is sent then,
+   and the same words are final after each step as before. At a line's end each
+   word is sent as it is made. The real translator over four minutes of a
+   meeting each way, on a cloud machine's CPU: 70% of the words that became
+   final in the talk were known right after the batch into Mandarin, 81% into
+   English, and a word was final after about 0.65 of the time into the step it
+   took before (all words, line ends included). On the phone, whose step is 0.31 s and its
+   batch 0.18 s, that would be about 0.1 s; not measured there. Making 1
+   token after the batch instead of 3 leaves nearly half fewer words final
+   before the line ends; making 6 gives 7% more or none, in longer steps.
 
 If 2, 3 and 4 all give this, 1.35 becomes about 0.9 s, before microphone and
 screen. None of it is certain; 3 needs training and is the one that decides.

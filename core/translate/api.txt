@@ -15,6 +15,7 @@ crate::audio: pub const RATE: usize
 crate::audio: pub fn speech_end(pcm: &[i16], threshold: f32) -> Option<usize>
 crate::commit: #[derive(Debug, Default)] pub struct Committer
 crate::commit: impl Committer
+crate::commit: impl Committer :: pub fn begin(&mut self, made: &str, last: bool)
 crate::commit: impl Committer :: pub fn committed(&self) -> String
 crate::commit: impl Committer :: pub fn offer(&mut self, translation: &str, last: bool)
 crate::engine: #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)] pub struct Talk
@@ -51,7 +52,7 @@ crate::engine: impl std::error::Error for Error
 crate::engine: impl std::fmt::Display for Error
 crate::engine: pub struct Engine
 crate::engine: pub trait Translator: Send
-crate::engine: pub trait Translator: Send :: fn translate(&mut self, from: Lang, to: Lang, source: &str, committed: &str, last: bool) -> Result<String, Error>
+crate::engine: pub trait Translator: Send :: fn translate(&mut self, from: Lang, to: Lang, source: &str, committed: &str, last: bool, made: &mut dyn FnMut(&str)) -> Result<String, Error>
 crate::engine: pub type Begin<'a> = &'a dyn Fn(Box<dyn FnOnce() + Send>) -> bool
 crate::listen: #[derive(Debug, Clone, PartialEq)] pub struct Phrase
 crate::listen: #[derive(Debug, Clone, PartialEq)] pub struct Phrase :: pub lang: Lang

@@ -272,19 +272,29 @@ fn translate(phrases: &Phrases, events: &Sender<Event>, mut translator: Box<dyn 
         send(Event::Heard { line: n, lang, solid: phrase.text.clone(), open: String::new() });
         if !(talk.listen_only && lang == talk.mine) {
             let to = if lang == talk.mine { talk.theirs } else { talk.mine };
-            let solid = line.committer.committed();
-            let made = translator.translate(lang, to, &phrase.text, &solid, phrase.last)?;
-            line.committer.offer(&made, phrase.last);
-            let had = solid.len();
-            let solid = line.committer.committed();
+            let before = line.committer.committed();
+            let mut had = before.len();
             let since = *line.since.get_or_insert(fed);
-            let mut after_ms = 0;
-            if solid.len() > had {
-                after_ms = since.elapsed().as_millis() as u64;
-                line.since = None;
-            }
-            let open = made.strip_prefix(&solid).unwrap_or_default().to_string();
-            send(Event::Translated { line: n, lang: to, solid, open, after_ms });
+            let mut tell = |line: &mut Line, made: &str, whole: bool| {
+                let solid = line.committer.committed();
+                let new = solid.len() > had;
+                if new {
+                    had = solid.len();
+                    line.since = None;
+                }
+                if new || whole {
+                    let open = made.strip_prefix(&solid).unwrap_or_default().to_string();
+                    let after_ms = if new { since.elapsed().as_millis() as u64 } else { 0 };
+                    send(Event::Translated { line: n, lang: to, solid, open, after_ms });
+                }
+            };
+            // what is final already does not wait for the rest to be made
+            let made = translator.translate(lang, to, &phrase.text, &before, phrase.last, &mut |made| {
+                line.committer.begin(made, phrase.last);
+                tell(&mut line, made, false);
+            })?;
+            line.committer.offer(&made, phrase.last);
+            tell(&mut line, &made, true);
         }
         if line.committer.committed().is_empty() {
             line.lang = None; // nothing is written yet: the next words may still say otherwise
