@@ -11,14 +11,25 @@ const APP = `(() => {
     apps: () => ({ apps: {}, running: {} }), org: () => [],
     files: (a) => ({ list: { things: some([{ name: deep + "/report.pdf", size: 1.2e6, time: now - 9e5 }, { name: "Work/notes.txt", size: 300, time: now - 90 },
       { name: "a-file-with-a-very-long-name-that-has-no-space-in-it-at-all-and-goes-on-for-ever-and-ever.tar.gz", size: 5e9, time: now },
-      ...Array.from({ length: window.__many ?? 0 }, (_, i) => ({ name: "z" + i + ".txt", size: 9, time: now }))]), folders: some(["Empty/"]), apps: [] },
+      ...Array.from({ length: window.__many ?? 0 }, (_, i) => ({ name: "z" + i + ".txt", size: 9, time: now }))]), folders: some(["Empty/"]), token: "t", apps: [] },
       uploads: { active: false, paused: false, count: full() ? 1 : 0, done: 0, total: 9, sent: 0, left: null, asks: full() ? 2 : 0,
         items: some([{ id: 1, name: "Work/a film.mp4", size: 9, sent: 0, state: "failed", why: "The file could not be read: Permission denied (os error 13), and more words than a phone is wide" }]),
         down: { active: false, count: 2, done: 1, sent: 0, total: 9, missing: full() ? 1 : 0, failed: some([{ name: "Work/letter.eml", why: "The disk is full (os error 28), and more words than a phone is wide" }]) } },
       trash: some([{ name: deep + "/old list.txt", version: "a.1", size: 20, time: now - 60 }]) })[a.do],
     open_thing: () => (full() ? { text: "Some words\\nand more", size: 20 } : { text: null, size: 123456 }),
   };
-  window.__TAURI__ = { core: { convertFileSrc: () => "", invoke: (name, args) => {
+  // a table's and a model's bytes, as the app hands them over
+  const bytes = { csv: "Month,For,Planned,Paid\\n" + Array.from({ length: 60 }, (_, i) => "May,Firewood " + i + "," + i * 7 + ",12").join("\\n"),
+    stl: "solid wedge\\n" + ["0 0 0,0 20 0,30 0 0", "0 0 0,30 0 0,0 0 10", "0 0 0,0 0 10,0 20 0", "30 0 0,0 20 0,0 0 10"].map((f) => "facet normal 0 0 0\\nouter loop\\n" + f.split(",").map((v) => "vertex " + v).join("\\n") + "\\nendloop\\nendfacet").join("\\n") + "\\nendsolid wedge" };
+  const real = window.fetch;
+  window.fetch = async (u, o) => {
+    const at = /^photo-test[/]t[/](fv|fs)[/][^/]+[/](\\w+)$/.exec(u);
+    if (!at) return real(u, o);
+    const name = new TextDecoder().decode(Uint8Array.from(at[2].match(/../g), (h) => parseInt(h, 16))), all = bytes[name.split(".").pop()];
+    if (!full() || !all) return new Response("This kind of file can't be drawn on this computer yet.", { status: 404 });
+    return new Response(all, { status: 206, headers: { "content-range": "bytes 0-" + (all.length - 1) + "/" + all.length } });
+  };
+  window.__TAURI__ = { core: { convertFileSrc: () => "photo-test/", invoke: (name, args) => {
     if (["files", "open_thing"].includes(name)) {
       if (window.__mode === "refused") return Promise.reject("the disk does not answer");
       if (window.__mode === "waiting") return new Promise(() => {});
@@ -38,6 +49,9 @@ await look({
     ["folder", "files", { folder: deep }, "import('./screens/files/files.js').then((m) => m.files.look({ grid: false }))", { full: [["report.pdf", true]], empty: [["Empty folder", true]], refused: [["Empty folder", false], ...refused] }],
     ["trash", "files", { view: "trash" }, "", { full: [["old list.txt", true]], empty: [["Trash is empty", true]], refused: [["Trash is empty", false], ...refused], waiting: [["Trash is empty", false]] }],
     ["file", "file", { name: "Work/notes.txt" }, "", { full: [["Some words", true]], empty: [["Text", true]], refused: [["notes.txt", true], ...refused] }],
+    ["table", "file", { name: "Work/sums.csv", size: 900, time: 5 }, "", { full: [["Firewood 3", true], ["60 rows", true]] }],
+    ["model", "file", { name: "Work/wedge.stl", size: 900, time: 5 }, "", { full: [["wedge.stl", true]] }],
+    ["step", "file", { name: "Work/arm.step", size: 900, time: 5 }, "", { full: [["can't be drawn on this computer yet", true], ["Some words", true]] }],
     ["blend", "file", { name: "Work/model.blend", size: 148e6 }, "", { empty: [["File, 148.0 MB", true], ["Download", true]] }],
     ["mail", "file", { name: "Work/letter.eml", size: 12e3 }, "", { full: [["Mail, 12.0 KB", true], ["Not saved", true]] }],
     ["settings", "filesSettings"],

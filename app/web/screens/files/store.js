@@ -31,6 +31,8 @@ export async function known(t) {
 export const tileOf = (t) => (t.id ? photosAt && `${photosAt}g/${t.id}` : address("ft", t));
 export const pictureOf = (t) => address("fp", t);
 export const bytesOf = (t) => address("fv", t);
+// what the app draws of a file no page can read: a STEP file, a DWG drawing
+export const shapesOf = (t) => address("fs", t);
 let sending = null; // files on their way in, read last
 let looking = false;
 let cut = null; // how far the uploads were that a lock ended, until it is closed or more come: { done, count, whole }

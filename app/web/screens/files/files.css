@@ -196,3 +196,17 @@
 .fs-pane .fs-past .fact { align-items: center; }
 .fs-pane .fs-past .fact .grow, .fs-pane .fs-past .fact .grow span { color: var(--ink); text-align: left; }
 .fs-past small { display: block; font-size: var(--t-sm); color: var(--ink-4); }
+/* a shared viewer has the whole room: a table no more than it needs */
+.fv-stage.full { padding: 0; }
+.fv-box c-preview { flex: 1; min-width: 0; overflow: auto; background: var(--paper); color: var(--ink); }
+.fv-box c-preview > .pv { display: flex; flex-direction: column; height: 100%; border: 0; border-radius: 0; }
+/* not drawn: why, and the text right under it */
+.fv-box c-preview[data-state=plain] > .pv { height: auto; }
+.fv-box .pv > .pv-head { flex: none; }
+.fv-box .pv > .pv-body:not([hidden]) { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.fv-box .pv-body > * { flex: 1; min-height: 0; }
+.fv-box .pv .pv-3d, .fv-box .pv .pv-pic { height: auto; }
+.fv-box .pv-3d .pv-canvas { position: absolute; inset: 0; }
+.fv-box .pv .pv-table { max-height: none; }
+.fv-box .pv > .pv-plain { flex: 1; min-height: 0; overflow: auto; }
+.fv-box .pv-plain .fv-page { width: auto; }

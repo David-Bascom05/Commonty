@@ -2504,6 +2504,15 @@ fn desktop() -> Vec<Step> {
         s("FilePicture", "import('./app.js').then((a) => a.go('file', { name: 'lake.jpg' }))", "=document.querySelector('.fv-pic')?.naturalWidth > 1000"),
         s("FileVideo", "import('./app.js').then((a) => a.go('file', { name: 'swim race.mp4' }))", "=document.querySelector('.fv-video')?.videoWidth > 0 && document.querySelector('.fv-video').currentTime > 0"),
         s("FileSound", FILE_SOUND, FILE_HEARD),
+        // what the shared viewers open: a table, a model turned by its keys, a STEP file as
+        // the app draws it, a drawing; and one the app cannot draw leaves its text
+        s("FileTable", "import('./app.js').then((a) => a.go('file', { name: 'Summer/Budget 2027.csv' }))", "=(() => { const t = document.querySelector('.fv-box .pv-table'); return t?.innerText.includes('Firewood') && t.getBoundingClientRect().bottom <= innerHeight && document.querySelector('.fv-bar .prev'); })()"),
+        s("FileModel", "import('./app.js').then((a) => a.go('file', { name: 'School/bracket.stl' }))", "=(() => { const c = document.querySelector('.fv-box .pv-canvas'), p = document.querySelector('.fv-box c-preview'); return p?.dataset.state === 'done' && c.clientHeight > innerHeight / 2 && document.querySelector('.fv-box .size').textContent.includes('80'); })()"),
+        s("FileModelTurned", "(() => { const c = document.querySelector('.fv-box .pv-canvas'); c.focus(); c.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true })); })()", "=document.querySelector('.fv-bar .name').textContent === 'bracket.stl' && document.querySelector('.fv-box .pv-canvas')"),
+        s("FileStep", "import('./app.js').then((a) => a.go('file', { name: 'School/bracket.step' }))", "=document.querySelector('.fv-box c-preview')?.dataset.state === 'done' && document.querySelector('.fv-box .pv-canvas')"),
+        s("FileStepNot", "import('./app.js').then((a) => a.go('file', { name: 'School/old.step' }))", "=document.querySelector('.fv-box .pv-said')?.innerText.includes(\"can't be read as a 3D model\") && document.querySelector('.fv-box .fv-page')?.textContent.startsWith('ISO-10303-21')"),
+        s("FileDrawing", "import('./app.js').then((a) => a.go('file', { name: 'School/porch.dxf' }))", "=document.querySelector('.fv-box c-preview')?.dataset.state === 'done' && document.querySelector('.fv-box .pv-plan canvas')?.clientHeight > innerHeight / 2"),
+        s("FileSvg", "import('./app.js').then((a) => a.go('file', { name: 'School/sign.svg' }))", "=document.querySelector('.fv-box c-preview')?.dataset.state === 'done' && document.querySelector('.fv-box .pv-pic canvas')?.clientHeight > innerHeight / 2"),
         s("FileOther", "import('./app.js').then((a) => a.go('file', { name: 'model.blend' }))", "=document.querySelector('.fv-other b')?.textContent === 'model.blend'"),
         // a PDF: its pages moved, turned, deleted, undone; not left without a word, and Save stays here
         s("FilePdf", "import('./app.js').then((a) => { a.go('files', { folder: 'Taxes 2026' }); setTimeout(() => document.querySelector('[data-id=\"Taxes 2026/lease.pdf\"]').dispatchEvent(new MouseEvent('dblclick', { bubbles: true })), 400); })", "=document.querySelectorAll('.pdfv-page').length === 4 && document.querySelector('.pdfv-tile')?.naturalWidth > 0 && document.querySelector('.pdfv').offsetWidth > innerWidth / 2"),
@@ -4704,6 +4713,13 @@ pub fn video(path: &str, start: u64, len: u64) -> Result<commonty_app_photos::ph
         let to = at.saturating_add(len.min(1 << 20) as usize).min(junk.len());
         if at >= to { return Err("past the video's end".into()); }
         return Ok(commonty_app_photos::photos::Played { bytes: junk[at..to].to_vec(), start, total: junk.len() as u64 });
+    }
+    // Files' tables, models and drawings
+    if let Some(b) = path.strip_prefix("/walk/fv/").and_then(crate::walk_files::bytes) {
+        let at = (start as usize).min(b.len());
+        let to = at.saturating_add(len as usize).min(b.len());
+        if at >= to { return Err("past the file's end".into()); }
+        return Ok(commonty_app_photos::photos::Played { bytes: b[at..to].to_vec(), start, total: b.len() as u64 });
     }
     // Files' sound (its name ends in ".m4a", in hex); an iPhone's HEVC video,
     // for ids ending "eeee"; a Pixel's H.264 for the rest

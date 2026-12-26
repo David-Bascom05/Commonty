@@ -4,7 +4,7 @@
 
 import { el, icon } from "../../kit/dom.js";
 import { go, size } from "../../app.js";
-import { kindOf, viewerOf } from "./kinds.js";
+import { isFull, kindOf, viewerOf } from "./kinds.js";
 import { base, download, list, look, remove, spaceKey, upload, uploads, watch } from "./store.js";
 import { copyDetails, failure, keep } from "../../kit/failure.js";
 
@@ -72,8 +72,9 @@ export const file = {
       count.textContent = among.length > 1 ? `${at + 1} of ${among.length}` : "";
       prev.hidden = at <= 0; next.hidden = at >= among.length - 1;
       stage.dataset.kind = kindOf(t.name); // no style name: `mail` and `other` are Mail's own
-      // over a PDF's pages they would cover what is read or marked there
-      if (kindOf(t.name) === "pdf") count.after(prev, next); else mid.append(prev, next);
+      // over a PDF's pages, a model or a table they would cover what is read there
+      stage.classList.toggle("full", isFull(t.name));
+      if (isFull(t.name)) count.after(prev, next); else mid.append(prev, next);
       stage.replaceChildren();
       // what the app itself answered is said, and asked again; an Error is the
       // viewer's own: this file is not one it shows
@@ -106,6 +107,8 @@ export const file = {
     const page = el("div", { className: "fv", onkeydown: (e) => {
       // in a PDF every key is its viewer's: Delete there takes a page or a mark, never the file
       if (stop && kindOf(among[at].name) === "pdf") return;
+      // a key that turned a model or moved a drawing was its viewer's
+      if (e.defaultPrevented) return;
       if (e.key === "ArrowRight") step(1); else if (e.key === "ArrowLeft") step(-1); else if (e.key === "Escape") up();
       else if (e.key === "Delete" && mayDrop) drop();
     } },

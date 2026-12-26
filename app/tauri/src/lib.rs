@@ -371,7 +371,7 @@ pub fn run() {
                 let kind = path.split('/').nth(2).unwrap_or_default().to_string();
                 // a shared album's video: "/<token>/a/<album>/m/<id>"
                 let shared = kind == "a" && path.split('/').nth(4) == Some("m");
-                if kind == "m" || kind == "mv" || kind == "mc" || kind == "fv" || shared {
+                if kind == "m" || kind == "mv" || kind == "mc" || kind == "fv" || kind == "fs" || shared {
                     let cors = |b: tauri::http::response::Builder| match &origin {
                         Some(o) => b.header("access-control-allow-origin", o.as_str()).header("access-control-allow-headers", "range")
                             .header("access-control-expose-headers", "content-range").header("vary", "origin"),
@@ -390,6 +390,16 @@ pub fn run() {
                             Err(e) if e == movies_convert::NOT_YET => cors(tauri::http::Response::builder()).status(503).body(Vec::new()),
                             // why it ended, in the window's own words (movies_convert.rs)
                             Err(e) => cors(tauri::http::Response::builder()).status(404).body(e.into_bytes()),
+                        };
+                        if let Ok(a) = answer { responder.respond(a); }
+                        return;
+                    }
+                    // a STEP file or a DWG drawing of Files as the app draws it, or why not
+                    if kind == "fs" {
+                        let got = if walk::on() { crate::walk_files::shapes(&path) } else { crate::files_pictures::shapes(&device, &path) };
+                        let answer = match got {
+                            Ok(b) => cors(tauri::http::Response::builder()).header("content-type", "application/octet-stream").header("cache-control", "no-store").body(b),
+                            Err(e) => cors(tauri::http::Response::builder()).status(404).header("cache-control", "no-store").body(e.into_bytes()),
                         };
                         if let Ok(a) = answer { responder.respond(a); }
                         return;

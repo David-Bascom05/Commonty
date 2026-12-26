@@ -534,6 +534,60 @@ tests["photos are shown by their names, opened, and changed nowhere here"] = asy
   } finally { doing.list = list; status.settings.filesApps = false; go("files"); }
 };
 
+// whatever a shared viewer opens anywhere opens from Files, in the whole room
+tests["every kind the shared viewers know opens in them here"] = async () => {
+  const { go } = await import("/app.js"), { kindOf } = await import("/shared/preview/preview.js"), kinds = await import("/screens/files/kinds.js");
+  const own = ["png", "jpg", "jpeg", "gif", "webp"]; // drawn by the device
+  const ends = ["stl", "3mf", "obj", "urdf", "step", "stp", "iges", "igs", "x_t", "x_b", "fg", "dwg", "dxf", "gbr", "gtl", "drl", "kicad_pcb", "kicad_mod", "kicad_sch", "kicad_sym", "csv", "tsv", "svg", "avif", "bmp", "ico", ...own];
+  check("the viewers know them", ends.every((e) => kindOf(`a.${e}`)), ends.filter((e) => !kindOf(`a.${e}`)));
+  check("none is left out", ends.every((e) => own.includes(e) || kinds.isFull(`a.${e}`)) && !kinds.isFull("a.txt"), ends.filter((e) => !kinds.isFull(`a.${e}`)));
+  check("each says what it is", kinds.kindOf("a.STEP", true) === "3D model" && kinds.kindOf("a.gtl", true) === "Drawing" && kinds.kindOf("a.csv", true) === "Table", ends.map((e) => kinds.kindOf(`a.${e}`, true)));
+  const facet = (a, b, c) => `facet normal 0 0 0\nouter loop\n${[a, b, c].map((v) => `vertex ${v.join(" ")}`).join("\n")}\nendloop\nendfacet`;
+  const o = [0, 0, 0], x = [30, 0, 0], y = [0, 20, 0], z = [0, 0, 10];
+  const files = {
+    "sums.csv": "For,Paid\nFirewood,231\nPaint,45\n",
+    "wedge.stl": `solid wedge\n${[[o, y, x], [o, x, z], [o, z, y], [x, y, z]].map((f) => facet(...f)).join("\n")}\nendsolid wedge\n`,
+    "arm.obj": "mtllib arm.mtl\nv 0 0 0\nv 30 0 0\nv 0 20 0\nv 0 0 10\nusemtl red\nf 1 3 2\nf 1 2 4\nf 1 4 3\nf 2 3 4\n", "arm.mtl": "newmtl red\nKd 1 0 0\n",
+    "old.step": "ISO-10303-21;",
+    "sign.svg": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 60 30"><rect width="50" height="20" fill="#2d6a4f"/></svg>',
+    "porch.dxf": ["0", "SECTION", "2", "ENTITIES", ...[[0, 0, 40, 0], [40, 0, 40, 25], [40, 25, 0, 0]].flatMap(([a, b, c, d]) => ["0", "LINE", "8", "Walls", "10", a, "20", b, "11", c, "21", d]), "0", "ENDSEC", "0", "EOF", ""].join("\n"),
+  };
+  const real = window.fetch, got = [], name = (u) => new TextDecoder().decode(Uint8Array.from(u.split("/").pop().match(/../g), (h) => parseInt(h, 16)));
+  window.fetch = async (u, o) => {
+    const [, kind] = /^\/photo\/t\/(fv|fs)\//.exec(u) ?? [];
+    if (!kind) return real(u, o);
+    got.push(`${kind} ${name(u)}`);
+    if (kind === "fs") return new Response("This file can't be read as a 3D model.", { status: 404 });
+    // a part at a time, as the app gives them
+    const all = new TextEncoder().encode(files[name(u)]), at = Number(/=(\d+)/.exec(o.headers.Range)[1]), part = all.slice(at, at + 40);
+    return new Response(part, { status: 206, headers: { "content-range": `bytes ${at}-${at + part.length - 1}/${all.length}` } });
+  };
+  const seen = () => document.querySelector(".fv-box c-preview"), title = () => document.querySelector(".fv-bar .name").textContent;
+  try {
+    await fresh(Object.keys(files));
+    const list = doing.list().things, open = async (n) => { go("file", { ...list.find((t) => t.name === n), among: list.map((t) => ({ ...t })) }); await until(n, () => seen()?.dataset.state && title() === n); };
+    await open("sums.csv");
+    await until("the table's rows", () => seen().querySelector(".pv-table")?.textContent.includes("Firewood"));
+    await open("wedge.stl");
+    check("the model is drawn", seen().dataset.state !== "plain", seen().textContent);
+    // each fills the room under its bar, and none of it is out of sight
+    const fills = (n) => {
+      const stage = document.querySelector(".fv-stage").getBoundingClientRect(), r = seen().querySelector(".pv-body canvas").getBoundingClientRect();
+      check(`${n} has the whole room`, stage.bottom - r.bottom >= -1 && stage.bottom - r.bottom < 60 && r.height > stage.height / 2 && r.width > stage.width / 2, [r.top, r.bottom, r.width, stage.top, stage.bottom, stage.width]);
+    };
+    for (const n of ["sign.svg", "porch.dxf", "wedge.stl"]) { await open(n); check(`${n} is drawn`, seen().dataset.state !== "plain", seen().textContent); await frame(); fills(n); }
+    const c = seen().querySelector("canvas.pv-canvas");
+    c.focus(); c.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }));
+    check("a key that turns the model stays with it", title() === "wedge.stl", title());
+    document.querySelector(".fv-stage").dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }));
+    check("one beside it goes to the next file", title() !== "wedge.stl", title());
+    await open("arm.obj");
+    await until("its materials, from the file beside it", () => got.includes("fv arm.mtl"));
+    await open("old.step");
+    check("why the app draws none, and its text", seen().dataset.state === "plain" && seen().textContent.includes("can't be read as a 3D model") && got.includes("fs old.step"), seen().textContent);
+  } finally { window.fetch = real; go("files"); }
+};
+
 async function run() {
   await until("the app", () => document.querySelector(".home-page, .apps"));
   for (const [name, test] of Object.entries(tests)) {

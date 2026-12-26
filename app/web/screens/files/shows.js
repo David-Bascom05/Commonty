@@ -27,6 +27,20 @@ export async function video(stage, t, cannot) {
   return play(v, source, url, cannot);
 }
 
+// the file at `url` in the parts the app gives it in, while `go` says so
+export async function fetched(url, go = () => true) {
+  const parts = [];
+  for (let at = 0, all = 1; go() && at < all;) {
+    const r = await fetch(url, { headers: { Range: `bytes=${at}-` } });
+    if (!r.ok) throw new Error("not here");
+    const b = await r.arrayBuffer();
+    if (!b.byteLength) throw new Error("not here");
+    parts.push(b); at += b.byteLength;
+    all = Number(r.headers.get("content-range")?.split("/")[1]) || at;
+  }
+  return parts;
+}
+
 // read a part at a time, then played: a song is a few megabytes
 const SOUND = 300e6;
 export async function audio(stage, asked, cannot) {
@@ -37,15 +51,7 @@ export async function audio(stage, asked, cannot) {
   let on = true;
   const stop = () => { on = false; a.onerror = null; a.pause(); if (a.src) URL.revokeObjectURL(a.src); a.removeAttribute("src"); };
   (async () => {
-    const parts = [];
-    for (let at = 0, all = 1; on && at < all;) {
-      const r = await fetch(url, { headers: { Range: `bytes=${at}-` } });
-      if (!r.ok) throw new Error("not here");
-      const b = await r.arrayBuffer();
-      if (!b.byteLength) throw new Error("not here");
-      parts.push(b); at += b.byteLength;
-      all = Number(r.headers.get("content-range")?.split("/")[1]) || at;
-    }
+    const parts = await fetched(url, () => on);
     if (!on) return;
     // what it is first, then played: told to play at once, WebKit on Linux
     // loses the first two seconds, or says it cannot play it (2.52, 2026-12-26;
@@ -57,7 +63,7 @@ export async function audio(stage, asked, cannot) {
   return stop;
 }
 
-async function words({ name, namespace }) {
+export async function words({ name, namespace }) {
   const v = await invoke("open_thing", { name, namespace: namespace ?? null });
   if (v.text === null) throw new Error("not text");
   return v.text;

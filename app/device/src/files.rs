@@ -362,6 +362,21 @@ fn put_back(c: &mut Client, items: &[Gone], folders: &[String], arranges: bool) 
 }
 
 impl Device {
+    /// Another of the person's own files, for a viewer whose file names it: its
+    /// bytes, or of a folder ("parts/") its files' names, one on each line.
+    /// None where there is none, or a larger one than `most`
+    pub fn file_beside(&self, name: &str, most: u64) -> Result<Option<Vec<u8>>, String> {
+        let all = entries(&*self.read_copy()?);
+        if is_folder(name) {
+            let names: Vec<_> = all.iter().filter_map(|e| e.shown.strip_prefix(name)).filter(|n| !n.is_empty() && !n.contains(['/', '\n'])).collect();
+            return Ok(Some(names.join("\n").into_bytes()).filter(|n| !n.is_empty() && n.len() as u64 <= most));
+        }
+        if !all.iter().any(|e| e.shown == name && e.size <= most) {
+            return Ok(None);
+        }
+        self.file_whole(name, most).map(Some)
+    }
+
     /// What Files' screen asks for and changes, in the person's own files
     pub fn files(&self, action: &Action) -> Result<Value, String> {
         match action {
@@ -747,6 +762,19 @@ mod tests {
             assert!(ask(&d, bad.clone()).is_err(), "{bad}");
             assert_eq!(all(&d), before);
         }
+    }
+
+    // what a viewer asks for beside a file is the person's own, and no app's
+    #[test]
+    fn a_file_beside_another_is_the_persons_own() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = opened(tmp.path());
+        put(&d, &["parts/arm.stl", "parts/more/leg.stl", "parts/base.stl", "photos/state", "a.txt"]);
+        let of = |n: &str, most| d.file_beside(n, most).unwrap();
+        assert_eq!(of("parts/arm.stl", 100).unwrap(), b"parts/arm.stl");
+        assert_eq!(of("parts/", 100).unwrap(), b"arm.stl\nbase.stl");
+        for none in ["parts/none.stl", "none/", "photos/state", "photos/", "../a.txt", "/a.txt"] { assert!(of(none, 100).is_none(), "{none}"); }
+        assert!(of("parts/arm.stl", 3).is_none() && of("parts/", 3).is_none());
     }
 
     // every version, also from before a rename; one put back is the newest,

@@ -12,6 +12,8 @@ use std::sync::{Arc, Condvar, Mutex};
 
 /// A larger file is not read for its picture
 const MOST: u64 = 100 << 20;
+/// Nor one this large to be drawn as a model or a drawing (core/shapes)
+const MOST_SHAPES: u64 = 64 << 20;
 /// Pictures kept, in bytes: the oldest goes first
 const KEPT: usize = 64 << 20;
 /// Small ones kept on disk, in bytes: past it the oldest half goes
@@ -137,6 +139,14 @@ pub fn picture(device: &Device, path: &str) -> Result<Vec<u8>, String> {
     if let Some(d) = &disk { d.keep(what, &b, ON_DISK).unwrap_or_else(|e| eprintln!("files: a small picture is not kept: {e}")); }
     s.memory(|p: &mut Pictures| p.keep(path.into(), b.clone())).ok_or("locked")?;
     Ok(b)
+}
+
+/// What the program that draws STEP files, DWG drawings and the like makes of
+/// a person's file, as Git has it made; ended by a lock
+pub fn shapes(device: &Device, path: &str) -> Result<Vec<u8>, String> {
+    let (_, name) = device.files_address(path)?;
+    let file = device.file_whole(&name, MOST_SHAPES)?;
+    commonty_app_git::local::shapes(device)(&name, file, &mut |p| device.file_beside(p, MOST_SHAPES))
 }
 
 // this sitting's hold on the disk's; none: they are drawn each time
