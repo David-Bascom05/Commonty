@@ -17,9 +17,7 @@ use commonty_accounts_worker::service::State;
 use commonty_app_core::spam;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 pub(crate) enum Sent {
@@ -185,18 +183,25 @@ pub(crate) fn send(d: &Device, l: &Letter, draft: Option<&DraftRef>, check: bool
 /// The mails that wait, sent if the mail service answers now: how many went
 /// and still wait, and what the person has to look at
 pub(crate) fn send_waiting(d: &Device, but: &[String]) -> Result<Value, String> {
-    // one at a time, by the device's folder
-    static BUSY: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
-    struct Free<'a>(&'a Path);
-    impl Drop for Free<'_> {
-        fn drop(&mut self) {
-            BUSY.lock().unwrap_or_else(|e| e.into_inner()).remove(self.0);
-        }
-    }
-    if !BUSY.lock().unwrap_or_else(|e| e.into_inner()).insert(d.dir.clone()) {
+    // one at a time
+    let sitting = d.this_sitting().ok_or("locked")?;
+    if sitting.memory(|t: &mut Trying| std::mem::replace(&mut t.0, true)) != Some(false) {
         return Ok(json!({ "sent": 0, "waiting": 1, "problems": [] }));
     }
-    let _free = Free(&d.dir);
+    let out = try_waiting(d, but);
+    sitting.memory(|t: &mut Trying| t.0 = false);
+    out
+}
+
+/// Whether what waits is being sent now
+#[derive(Default)]
+struct Trying(bool);
+
+impl commonty_app_device::sitting::OfSitting for Trying {
+    const APP: &'static str = "mail";
+}
+
+fn try_waiting(d: &Device, but: &[String]) -> Result<Value, String> {
     let (mut sent, mut waiting, mut problems) = (0, 0, Vec::new());
     let mut heard = true;
     for (draft, t) in drafts::waiting(d)? {
