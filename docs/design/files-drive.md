@@ -731,4 +731,19 @@ For David:
 
 ## Built and not yet
 
-Nothing built yet.
+Built: the folder to read, on Linux (The folder to read).
+
+## Not there yet
+
+As of 2026-12-26.
+
+| Missing | Who has it | State |
+|---|---|---|
+| Changes in the folder: save, make, rename, move, delete (Changes both ways) | the backups session | designed, not built: the folder is read-only |
+| Windows and Android | nobody yet | designed, not built |
+| macOS | nobody yet | waits for the signing question (Open, 1) |
+| Photos in the folder, and the spaces | nobody yet | designed, not built |
+| "Keep on this device" | nobody yet; the offline session has offline in the app | designed, not built |
+
+A backup of the computer's own folders is another thing than this folder:
+files.md, Not there yet.
