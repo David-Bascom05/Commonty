@@ -63,7 +63,7 @@ picture() {
     GameInvite) echo apps/games/invite ;;
     GameWorlds) echo apps/games/worlds ;;
     GameMods) echo apps/games/mods ;;
-    GameConsole) echo apps/games/console ;;
+    GameConsoleTerminal) echo apps/games/console ;;
     MailDrafts) echo apps/mail/drafts ;;
     PhotoDetails) echo apps/photos/details ;;
     PhotoMap) echo apps/photos/map ;;
