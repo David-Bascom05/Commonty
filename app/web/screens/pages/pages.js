@@ -832,6 +832,15 @@ async function newPage(parent, section) {
   } catch (e) { fail(e); }
 }
 
+// the page list, where it was scrolled to and with the open page in sight
+let listTop = 0;
+function putList(wrap, nav) {
+  wrap.firstChild.replaceWith(nav);
+  if (narrow.matches) return;
+  nav.scrollTop = listTop;
+  nav.querySelector(".leaf.on")?.scrollIntoView({ block: "nearest" });
+  nav.addEventListener("scroll", () => { listTop = nav.scrollTop; });
+}
 function sidebar(page, spaces) {
   const nav = el("nav", { className: "side pages-side", ariaLabel: "Pages" });
   const draw = () => {
@@ -1488,6 +1497,11 @@ export const pages = {
       e.preventDefault();
       turnBack(e.inputType === "historyUndo" ? "undo" : "redo");
     });
+    // the empty space under a page, all of it: a line to write on
+    wrap.addEventListener("click", (e) => {
+      const v = e.target.closest(".pbeside") ? beside : view, end = v?.ed.tail.getBoundingClientRect();
+      if (end?.height && e.clientY > end.bottom && e.target.matches(".pcol, .pmain, .pbody, .pbeside") && getSelection().isCollapsed) v.ed.atEnd();
+    });
     wrap.addEventListener("compositionstart", () => { composing = true; });
     // its last input event comes with it: after that
     wrap.addEventListener("compositionend", () => setTimeout(() => {
@@ -1501,7 +1515,7 @@ export const pages = {
       drawn = p;
       const spaces = hear(o);
       if (p.query) {
-        wrap.firstChild.replaceWith(sidebar(null, spaces));
+        putList(wrap, sidebar(null, spaces));
         const r = await ask({ do: "search", query: p.query });
         // in a shared space, only that space's pages are found
         if (inSpace) r.hits = r.hits.filter((h) => h.section === currentSpace().id);
@@ -1514,7 +1528,7 @@ export const pages = {
       }
       const page = (inSpace ? tree.find((n) => n.id === p.page)?.id ?? null : p.page) ?? (inSpace ? null : o.last) ?? tree.find((n) => !n.parent)?.id ?? null;
       for (let n = tree.find((x) => x.id === page); n?.parent; n = tree.find((x) => x.id === n.parent)) open.add(n.parent);
-      wrap.firstChild.replaceWith(sidebar(page, spaces));
+      putList(wrap, sidebar(page, spaces));
       const main = wrap.querySelector(".pmain");
       if (!page) {
         wrap.classList.add("none");
@@ -1574,7 +1588,7 @@ export const pages = {
     const spaces = hear(o);
     const on = view?.title.isConnected ? view.mirror.id : redrawTable ? shown : null;
     if (on && tree.some((n) => n.id === on)) {
-      wrap.firstChild.replaceWith(sidebar(on, spaces));
+      putList(wrap, sidebar(on, spaces));
       redrawTable?.();
       if (beside && !tree.some((n) => n.id === beside.mirror.id)) shutBeside(false);
       takeIn();
