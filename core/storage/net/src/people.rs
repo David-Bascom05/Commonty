@@ -563,6 +563,10 @@ pub fn leave_again(boxes: &[Reached], link: Option<&Arc<crate::link::Link>>, by:
     if there || changed.contains(&Left::Taken) {
         return Left::Taken;
     }
+    // another device's change came first everywhere, and no box is left to try
+    if free.is_empty() && !silent && !changed.is_empty() {
+        return Left::Gone;
+    }
     match leave(&free, link, by, owner, body) {
         Left::Gone | Left::Unknown if silent => Left::Later("a box did not say whether it has this already".into()),
         l => l,

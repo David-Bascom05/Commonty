@@ -337,8 +337,10 @@ function liftToast(on = selected.size > 0) {
   document.querySelector(".c-toasts").style.bottom = up ? `${up + 12}px` : "";
   // the page's end goes up by the sheet's height: its last rows can be scrolled
   // above it, and what was pressed stays where it is
-  const main = root?.querySelector(":scope > .pj-main");
-  if (main) main.style.paddingBottom = up && phone.matches ? `${up}px` : "";
+  const main = root?.querySelector(":scope > .pj-main"), end = up && phone.matches;
+  // a list ends with the room for Monty's corner already (monty/corner.css)
+  const room = end && main ? parseFloat(getComputedStyle(main.querySelector(":scope > .pj-listwrap") ?? main).borderBottomWidth) || 0 : 0;
+  if (main) main.style.paddingBottom = end ? `${Math.max(up - room, 0)}px` : "";
 }
 for (const m of [sheet, phone]) m.addEventListener("change", () => { if (root?.isConnected) liftToast(); });
 

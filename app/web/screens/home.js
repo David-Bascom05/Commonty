@@ -204,13 +204,20 @@ export const search = {
       list("People");
       const said = { friend: "Your friend", asked: "Asked to be your friend", wants: "Asks to be your friend", blocked: "Blocked" };
       const name = q.replace(/^@/u, "").toLowerCase();
+      // by the name they set and their username, as in Friends
+      const person = (f) => {
+        const is = said[f.state] ?? "Add as a friend";
+        const h = hit(null, "person", f.face?.name || f.name, f.face?.name ? `${f.name} · ${is}` : is, "", () => go("friends", { find: f.name }));
+        h.classList.add("person");
+        return h;
+      };
       jobs.push(Promise.all([invoke("people", { action: { do: "list" } }),
         invoke("people", { action: { do: "find", name, here: true } }).catch(() => null), // nobody has it: friends alone show
       ]).then(([l, one]) => {
         const found = l.friends.filter((f) => f.name && [f.name, f.face?.name ?? ""].some((n) => n.toLowerCase().includes(name)))
           .map((f) => ({ ...f, state: "friend" }));
         if (one && !one.me && !found.some((f) => f.id === one.id)) found.unshift(one);
-        show("People", found.length ? found.map((f) => hit(null, "person", f.name, said[f.state] ?? "Add as a friend", "", () => go("friends", { find: f.name })))
+        show("People", found.length ? found.map(person)
           : [hit(null, "person", "Add a friend", "By username or link", "", () => go("friends"))]);
       }));
     }
