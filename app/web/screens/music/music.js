@@ -251,6 +251,7 @@ function readShelves(kept) {
   // beside the library, which the first screen waits for alone
   invoke("music", { action: { do: "catalogueHome", kept } }).then((h) => {
     shelves = h;
+    if (!kept) page?.querySelector(".mu-home")?.__anew();
     if (page?.isConnected && lib && view.kind === "home") drawHome();
   }, () => { shelves ??= { rows: [], played: [], asking: false }; if (page?.isConnected && lib && view.kind === "home") drawHome(); });
 }
@@ -671,11 +672,13 @@ function lookupChoice() {
 }
 
 // Home is a list of parts (`fill`): what did not change stays as it stands, scrolled where the person left it
-function homeParts(l) {
+function homeParts(l, played) {
   const recent = [...l.albums].sort((a, b) => (b.added ?? 0) - (a.added ?? 0));
   const quick = [...recent.slice(0, 4).map((a) => ({ name: a.title, art: a.art, to: { kind: "album", id: a.id } })),
     ...l.playlists.slice(0, 2).map((p) => ({ name: p.name, art: artOf(l, p.tracks), to: { kind: "playlist", id: p.id } }))].slice(0, 6);
-  const { rows = [], played = [], songs: some = [], asking = true } = shelves ?? {};
+  const { rows = [], songs: some = [], asking = true } = shelves ?? {};
+  // the first time: a row on its way has its place already, so what stands under it stays there
+  const coming = (name, here) => asking && !here && { name: `coming:${name}`, draw: comingShelf };
   // the makers of what was played, then of what is popular: there is something to go on with from the first visit
   const makers = [...new Map([...played, ...some.map((x) => x.found), ...(rows[0]?.items ?? [])].filter((r) => r.by).reverse().map((r) => [r.by, r])).values()].reverse().slice(0, 6);
   const own = l.songs.length > 0 || played.length > 0;
@@ -687,18 +690,26 @@ function homeParts(l) {
     // nothing of one's own and no row either: the songs of this computer are what there is
     !l.songs.length && !rows.length && !asking && !l.pending && { name: "start", of: lookups, draw: startCard },
     quick.length > 0 && { name: "quick", draw: () => el("div", { className: "mu-quick" }), again: (n) => fill(n, quick.map((q) => ({ name: `${q.to.kind}:${q.to.id}`, of: [q.name, q.art], draw: () => el("button", { type: "button", className: "mu-qt", onclick: () => show(q.to) }, cover(q.name, q.art), el("b", { text: q.name })) }))) },
-    shelfPart("Keep listening", listen),
-    shelfPart("Popular songs", some.map((x) => { const id = `${x.found.source}/${x.found.id}/${x.id}`, go = () => radioRecord(x.found, x); return card(id, { name: x.title, sub: x.by, art: x.found.art, is: among([id]) }, go, false, go, null, () => warmRecord(x.found, x)); }).map((c, i) => ({ ...c, again: (n) => { n.__more = (b) => songMenu(b, some[i].found, some[i]); } }))),
+    shelfPart("Keep listening", listen) || coming("listen", false),
+    shelfPart("Popular songs", some.map((x) => { const id = `${x.found.source}/${x.found.id}/${x.id}`, go = () => radioRecord(x.found, x); return card(id, { name: x.title, sub: x.by, art: x.found.art, is: among([id]) }, go, false, go, null, () => warmRecord(x.found, x)); }).map((c, i) => ({ ...c, again: (n) => { n.__more = (b) => songMenu(b, some[i].found, some[i]); } }))) || coming("songs", false),
     shelfPart("Played lately", played.slice(0, 20).map(recordCard)),
     shelfPart("Saved", l.saved.slice(0, 20).map(recordCard)),
     ...rows.slice(0, 2).map(row),
-    // the first time: the places of the rows that are on their way
-    !rows.length && asking && { name: "coming", draw: () => el("div", { ariaHidden: "true", className: "mu-coming" }, ...[0, 1].map(() => el("div", { className: "mu-cards" }, ...Array.from({ length: 8 }, () => el("span", { className: "mu-card" }, el("i", { className: "mu-art" }), el("i")))))) },
+    coming("first", rows.length > 0), coming("second", rows.length > 1),
     shelfPart("Recently added", recent.slice(0, 12).map((a) => listCard(a.id, albumItem(a), a.tracks, { kind: "album", id: a.id })), recent.length > 12 ? () => show({ kind: "songs" }) : null),
     shelfPart("Artists", l.artists.slice(0, 12).map((a) => listCard(a.id, { name: a.name, sub: plural(a.tracks.length, "song"), art: artOf(l, a.tracks) }, a.tracks, { kind: "artist", id: a.id }, true))),
     shelfPart("Playlists", l.playlists.map((p) => listCard(p.id, { name: p.name, sub: plural(p.tracks.length, "song"), art: artOf(l, p.tracks) }, p.tracks, { kind: "playlist", id: p.id }))),
     shelfPart("Songs", l.songs.slice(0, 12).map((x) => { const go = () => play(lib.songs.map((y) => y.id), lib.songs.findIndex((y) => y.id === x.id), ALL); return card(x.id, { name: x.title, sub: x.artist || "Unknown artist", art: x.art, is: among([x.id]) }, go, false, go); }), () => show({ kind: "songs" })),
     ...rows.slice(2).map(row)];
+}
+
+// the place of a row that is on its way, as high as the row
+function comingShelf() {
+  const n = shelf("\u00a0", Array.from({ length: 8 }, (_, i) => ({ name: String(i), draw: () => el("span", { className: "mu-card" }, el("i", { className: "mu-art" }), el("b", { text: "\u00a0" }), el("small", { text: "\u00a0" })) })));
+  n.ariaHidden = "true";
+  n.inert = true;
+  n.classList.add("mu-coming");
+  return n;
 }
 
 function startCard() {
@@ -710,7 +721,13 @@ function startCard() {
 
 function homeView() {
   const home = el("div", { className: "mu-home" });
-  home.__again = (l) => fill(home, homeParts(l));
+  // a press held keeps every row where it is: one that came just then would take the press from its card
+  let held = false;
+  home.addEventListener("pointerdown", () => { held = true; letGo(() => { held = false; if (home.isConnected && lib) drawHome(); }); });
+  // a song played now is in the rows at the next visit: they do not move under the pointer that started it
+  let played = null;
+  home.__again = (l) => { if (!held) { if (shelves) played ??= shelves.played ?? []; fill(home, homeParts(l, played ?? [])); } return home; };
+  home.__anew = () => { played = null; };
   return home;
 }
 function drawHome() { page.querySelector(".mu-home")?.__again(whole(lib)); markNow(); }
@@ -1167,12 +1184,14 @@ function fillSearch(body = page.querySelector(".mu-results"), l = whole(lib)) {
   const got = new Map();
   let drawn = "";
   list.classList.add("old");
+  if (list.querySelector(":scope > .mu-empty")) list.replaceChildren(); // said of the words before
+  const short = /^[ -~]$/.test(words); // one letter is only for the suggestions (`Shelf::search`): nothing was looked for
   const draw = (last) => {
     const items = [...got.values()].flatMap((r) => r.items);
     const now = JSON.stringify(items);
     if (items.length && now !== drawn) fill(list, [{ name: "title", draw: () => el("h2", { className: "mu-h2", text: "Albums and records" }) }, { name: "cards", draw: () => el("div", { className: "mu-cards all" }), again: (n) => fill(n, items.map(recordCard)) }]);
     else if (!items.length && last) list.replaceChildren([...got.values()].some((r) => r.late) ? el("p", { className: "mu-empty", text: "The free catalogue did not answer. Your own music is searched all the same." })
-      : own() ? "" : none());
+      : own() || short ? "" : none());
     if (items.length || last) { list.classList.remove("old"); drawn = now; }
   };
   const sources = search.sources ? Promise.resolve(search.sources)
@@ -1408,7 +1427,11 @@ document.addEventListener("fullscreenchange", () => { if (page?.isConnected) dra
 let pressing = false;
 function holdBar() {
   pressing = true;
-  const over = () => { removeEventListener("pointerup", over, true); removeEventListener("pointercancel", over, true); setTimeout(() => { pressing = false; if (page?.isConnected) drawBar(); }); }; // after the click
+  letGo(() => { pressing = false; if (page?.isConnected) drawBar(); });
+}
+// `then` once the pointer is let go of, after its click
+function letGo(then) {
+  const over = () => { removeEventListener("pointerup", over, true); removeEventListener("pointercancel", over, true); setTimeout(then); };
   addEventListener("pointerup", over, true);
   addEventListener("pointercancel", over, true);
 }
@@ -1427,7 +1450,7 @@ function drawBar() {
   page.classList.toggle("opened", open);
   for (const under of page.querySelectorAll(".mu-body, .mu-tabs")) under.inert = open;
   const full = Boolean(document.fullscreenElement);
-  const { by, of } = on ? names(s, cur) : {}, from = on ? fromOf(s) : null, at = of ?? by; // `at`: where the title and the cover lead
+  const { by, of } = on ? names(s, cur) : {}, from = on ? fromOf(s) : null, at = of ?? by; // `at`: where the title leads
   const shape = JSON.stringify([on, cur?.title, cur?.artist, cur?.art, by, of, from, Boolean(cur?.lyrics), s?.track, s?.at, Math.min(2, s?.queue?.length ?? 0), open || panel === "queue" ? s?.order?.map((i) => s.queue[i]) : 0, Boolean(s?.length), panel, open, full, s?.shuffle, s?.repeat, castTo, String(s?.error || outputError || "")]);
   if ((shape !== barShape && !pressing) || !bar.firstChild || !bar.contains(barBits?.big)) {
     barShape = shape;
@@ -1445,7 +1468,7 @@ function drawBar() {
     const held = bar.contains(document.activeElement) && document.activeElement.matches("button, input") ? [kind(document.activeElement), named(document.activeElement)] : null;
     bar.replaceChildren(
       el("div", { className: "mu-now" }, on ? el("button", { type: "button", className: "mu-up", ariaLabel: open ? "Close the player" : "Open the player", ariaExpanded: String(open), onclick: () => openPlayer(!open) }) : null,
-        at && pic ? el("button", { type: "button", className: "mu-tocover", ariaLabel: `Open ${at.name}`, onclick: () => show(at.to) }, pic) : pic,
+        pic, // under `mu-up`: a press on it opens the player
         on && (s?.podcast ? s.podcast.record?.song : cur) ? round("Add this song to a playlist", "plus", (e) => keepPlaying(e.currentTarget), "mu-keep") : null,
         el("span", {}, el("b", {}, at && cur ? lead({ name: cur.title, to: at.to }, "title") : cur?.title ?? (on ? "A song no longer in your music" : "Nothing playing")), el("small", {}, by?.name ? lead(by, "by") : cur ? cur.artist || "Unknown artist" : ""), of ? lead(of, "of") : null,
           from ? el("small", { className: "mu-from-line", title: `Playing from ${from.name}` }, "Playing from ", lead(from, "from")) : null)),
