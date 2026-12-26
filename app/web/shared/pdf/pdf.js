@@ -513,8 +513,8 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
         img.addEventListener("load", () => st.number?.remove());
         const last = st.img;
         st.img = img;
-        // the one before stays until this one is there
-        if (last) img.addEventListener("load", () => { if (st.img === img) { box.querySelectorAll(".pdfv-tile").forEach((t) => t.remove()); box.prepend(img); st.drawn?.(); st.drawn = null; } });
+        // the one before stays until this one is there; a page scrolled away meanwhile takes neither
+        if (last) img.addEventListener("load", () => { if (state.get(i) === st && st.img === img) { box.querySelectorAll(".pdfv-tile").forEach((t) => t.remove()); box.prepend(img); st.drawn?.(); st.drawn = null; } });
         else box.prepend(img);
         letters(i, st);
         return img;
