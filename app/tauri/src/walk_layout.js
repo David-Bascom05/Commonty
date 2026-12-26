@@ -155,7 +155,9 @@ window.__layoutCheck = (scope = document.body) => {
     }
     const wide = t.right > r.right + 1.5 || t.left < r.left - 1.5;
     const tall = t.bottom > r.bottom + 2 || t.top < r.top - 2;
-    if (wide && s.textOverflow === "ellipsis" && clips(s.overflowX)) {
+    // cut after so many lines, which draws an ellipsis too
+    const lines = tall && !wide && s.webkitLineClamp !== "none" && s.display.includes("box") && clips(s.overflowY);
+    if (lines || (wide && s.textOverflow === "ellipsis" && clips(s.overflowX))) {
       if (!e.closest("[title]")) out.add(`cut short without a title: ${say(it.node)}`);
     } else if ((wide && !scrolls(s.overflowX)) || (tall && !scrolls(s.overflowY) && clips(s.overflowY))) {
       const at = (b) => [b.left, b.top, b.right, b.bottom].map(Math.round).join(",");
