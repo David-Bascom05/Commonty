@@ -1299,7 +1299,7 @@ pull request), **in main**.
    - How: The catalogue, Search. Built in `app/music/src/catalogue` and
      Music's page.
    - Stands on: nothing outside Music.
-   - State: open (#1639).
+   - State: built (#1639).
 2. **The phone's controls, and the car.**
    - Does: play, pause, next, previous and seek on the lock screen, in the
      notification and on headphones; the music plays on after the lock. After
