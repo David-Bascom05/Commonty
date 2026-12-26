@@ -794,6 +794,8 @@ impl MusicExt for Device {
                 let store = Store(self);
                 let mine = Mine(&store);
                 refresh_library(&o.lib, &store, &mine, now() as i64)?;
+                // what was emptied from Trash a week ago is freed; while that cannot be, it waits, and nobody is told
+                if let Err(e) = o.lib.write().unwrap_or_else(|e| e.into_inner()).finish_emptied(&store, &mine, now() as i64, &nobody) { eprintln!("music: Trash is emptied later: {e}"); }
                 Ok(json!({ "ok": true }))
             }
             Some("status") => {
@@ -852,6 +854,13 @@ impl MusicExt for Device {
                 let store = Store(self);
                 o.lib.write().unwrap_or_else(|e| e.into_inner()).restore(&store, action["track"].as_str().ok_or("no track")?)?;
                 Ok(json!({ "ok": true }))
+            }
+            // what the person saw in Trash and said yes to, and nothing that came there since
+            Some("emptyTrash") => {
+                let store = Store(self);
+                let ids: Vec<String> = action["tracks"].as_array().ok_or("no songs")?.iter().filter_map(|t| t.as_str().map(String::from)).collect();
+                let gone = o.lib.write().unwrap_or_else(|e| e.into_inner()).empty_trash(&store, &ids, now() as i64)?;
+                Ok(json!({ "gone": gone }))
             }
             Some("trash") => Ok(trash_json(&o.lib.read().unwrap_or_else(|e| e.into_inner()))),
             // the library's own settings (the small copies Import makes) and what it holds

@@ -69,8 +69,10 @@ crate: impl Music :: pub fn downloaded_bytes(&self) -> u64
 crate: impl Music :: pub fn downloads(&self) -> &BTreeMap<String, Download>
 crate: impl Music :: pub fn drop_cache(&mut self) -> Result<(), String>
 crate: impl Music :: pub fn edit(&mut self, b: &dyn Blobs, track: &str, f: impl FnOnce(&mut Track)) -> Result<(), String>
+crate: impl Music :: pub fn empty_trash(&mut self, b: &dyn Blobs, ids: &[String], now: i64) -> Result<usize, String>
 crate: impl Music :: pub fn entry(&self, id: &str) -> Option<&Entry>
 crate: impl Music :: pub fn fetch(from: Snapshot, b: &dyn Blobs, mine: &Mine) -> Result<Fetched, String>
+crate: impl Music :: pub fn finish_emptied(&mut self, b: &dyn Blobs, mine: &Mine, now: i64, standing: &dyn Fn(&str, u64) -> Standing) -> Result<usize, String>
 crate: impl Music :: pub fn folders(&self) -> &Folders
 crate: impl Music :: pub fn free(&self) -> &Free
 crate: impl Music :: pub fn grouped(&self) -> commonty_music_core::group::Grouped

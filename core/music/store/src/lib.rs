@@ -338,6 +338,10 @@ struct Local {
     // mark is freed on only after a week by its own date and by this one
     #[serde(default)]
     seen_marks: BTreeMap<String, i64>,
+    // what a person emptied from Trash, on any device: each track with the
+    // Trash time it was emptied for. Put back or in Trash again, it is not emptied
+    #[serde(default)]
+    emptied: BTreeMap<String, i64>,
 }
 
 /// Counted up with each new kind of record of the person's (`Own`): a version
@@ -351,6 +355,7 @@ pub struct Fetched {
     tracks: Vec<(String, String)>,
     lyrics: Vec<(String, String)>,
     details: Vec<(String, String)>,
+    gone: Vec<(String, String)>,
     got: BTreeMap<String, Vec<u8>>,
     settings: Option<Vec<u8>>,
     mine: Vec<(String, String, Vec<u8>)>,
@@ -360,6 +365,16 @@ pub struct Fetched {
 /// many changes it had made then.
 #[derive(Clone)]
 pub struct Snapshot { stamps: BTreeMap<String, String>, mine_stamps: BTreeMap<String, String>, changes: u64 }
+
+/// The word a mark (`music/gone/<id>`) ends with when a person emptied Trash.
+const EMPTIED: &str = "emptied";
+/// A mark's words: the time it was made, the Trash time it is for, and
+/// whether a person emptied Trash.
+fn mark_of(bytes: &[u8]) -> Option<(i64, i64, bool)> {
+    let text = String::from_utf8_lossy(bytes);
+    let mut it = text.split_whitespace();
+    Some((it.next()?.parse().ok()?, it.next()?.parse().ok()?, it.next() == Some(EMPTIED)))
+}
 
 const STATE: &str = "music/state";
 /// Changes held back at most while saves are held (`Music::hold_saves`)
@@ -604,8 +619,9 @@ impl Music {
     pub fn grouped(&self) -> commonty_music_core::group::Grouped { commonty_music_core::group::group(self.tracks()) }
     /// What is in Trash, and since when.
     pub fn trash(&self) -> Vec<(&Track, i64)> {
-        self.local.tracks.values().filter(|t| !t.entry.freed).filter_map(|t| Some((&t.entry.track, t.entry.trashed?))).collect()
+        self.local.tracks.values().filter(|t| !t.entry.freed && !self.is_emptied(&t.entry)).filter_map(|t| Some((&t.entry.track, t.entry.trashed?))).collect()
     }
+    fn is_emptied(&self, e: &Entry) -> bool { e.trashed.is_some() && self.local.emptied.get(&e.track.id).copied() == e.trashed }
     /// Versions written against the library's rights and not taken, newest last.
     pub fn refused(&self) -> &[Refused] { &self.local.refused }
     pub fn lyrics(&self, track: &str) -> Option<&StoredLyrics> { self.local.lyrics.get(track).map(|l| &l.signed.body) }
@@ -632,7 +648,7 @@ impl Music {
     pub fn fetch(from: Snapshot, b: &dyn Blobs, mine: &Mine) -> Result<Fetched, String> {
         let mut got = BTreeMap::new();
         let mut lists = Vec::new();
-        for (prefix, kind) in [("music/t/", Kind::Track), ("music/l/", Kind::Lyrics), ("music/m/", Kind::LookedUp)] {
+        for (prefix, kind) in [("music/t/", Kind::Track), ("music/l/", Kind::Lyrics), ("music/m/", Kind::LookedUp), ("music/gone/", Kind::Gone)] {
             // conflict copies too: storage keeps both versions of an object two devices changed at once
             let listed: Vec<(String, String)> = b.list(prefix)?.into_iter().filter(|(n, _)| names::parse_copy(n).is_some_and(|(k, _, _)| k == kind)).collect();
             for (n, stamp) in &listed {
@@ -659,10 +675,11 @@ impl Music {
             if from.mine_stamps.get(&n) == Some(&stamp) { continue; }
             own.push((n.clone(), stamp, mine.0.get(&n)?));
         }
+        let gone = lists.pop().unwrap_or_default();
         let details = lists.pop().unwrap_or_default();
         let lyrics = lists.pop().unwrap_or_default();
         let tracks = lists.pop().unwrap_or_default();
-        Ok(Fetched { from, tracks, lyrics, details, got, settings, mine: own })
+        Ok(Fetched { from, tracks, lyrics, details, gone, got, settings, mine: own })
     }
 
     /// What `fetch` read, taken in. True when nothing of this library
@@ -720,6 +737,14 @@ impl Music {
                     let d = Held { signed: d, ingested: self.position };
                     let prev = self.local.details.get(&id).cloned();
                     if let Some(v) = self.fold_signed(&format!("details {id}"), prev, d, standing, &as_edit) { self.local.details.insert(id, v); }
+                }
+                self.local.stamps.insert(n, stamp);
+            }
+            for (n, stamp) in f.gone {
+                let Some((_, id, false)) = names::parse_copy(&n) else { continue };
+                if let Some((_, trashed, true)) = f.got.get(&n).and_then(|b| mark_of(b)) {
+                    self.local.emptied.insert(id.to_string(), trashed);
+                    self.local.seen_marks.entry(id.to_string()).or_insert(now);
                 }
                 self.local.stamps.insert(n, stamp);
             }
@@ -974,8 +999,11 @@ impl Music {
         Ok(Adder { fp_key: self.fp_key, disk: self.disk.clone(), me: self.me.clone(), position: self.position, small_copies: self.library_settings().small_copies })
     }
 
-    /// The stored original with this fingerprint, if a track still names it.
-    pub fn holds(&self, fp: &str) -> Option<String> { self.local.prints.get(fp).filter(|c| self.refers(c)).cloned() }
+    /// The stored original with this fingerprint, if a track that is not in Trash names it: one
+    /// that is may be freed, by a device that does not know of the add yet.
+    pub fn holds(&self, fp: &str) -> Option<String> {
+        self.local.prints.get(fp).filter(|c| self.local.tracks.values().any(|t| !t.entry.freed && t.entry.trashed.is_none() && t.entry.track.original == **c)).cloned()
+    }
 
     /// A stored add taken into this device's view of the library.
     pub fn added(&mut self, a: Added) -> Result<String, String> {
@@ -1105,6 +1133,37 @@ impl Music {
     /// them. Anything unsure is kept: a mark from the future (a clock that
     /// disagrees) frees nothing at all. Owner only in a shared library.
     pub fn purge(&mut self, b: &dyn Blobs, mine: &Mine, now: i64, standing: &dyn Fn(&str, u64) -> Standing) -> Result<usize, String> {
+        self.free_due(b, mine, now, standing, true)
+    }
+
+    /// A person emptied Trash of these tracks. They leave Trash at once, on
+    /// every device that reads the mark; nothing is destroyed yet, so nothing
+    /// is waited for and it works offline. `finish_emptied` frees them. One
+    /// no longer in Trash is left alone. How many were emptied.
+    pub fn empty_trash(&mut self, b: &dyn Blobs, ids: &[String], now: i64) -> Result<usize, String> {
+        self.writable(b)?;
+        if !self.may_free() { return Err("only an owner empties Trash".into()); }
+        let these: Vec<(String, i64)> = self.trash().into_iter().filter(|(t, _)| ids.contains(&t.id)).map(|(t, at)| (t.id.clone(), at)).collect();
+        for (id, trashed) in &these {
+            Self::put_json_text(b, &name(Library::gone(id))?, &format!("{now} {trashed} {EMPTIED}"))?;
+            self.local.emptied.insert(id.clone(), *trashed);
+            self.local.seen_marks.insert(id.clone(), now);
+        }
+        self.save()?;
+        Ok(these.len())
+    }
+
+    /// Frees what a person emptied a week ago or more, by the same rules as
+    /// `purge`, and nothing else: what only lies in Trash stays. Asks
+    /// storage nothing while there is nothing to free.
+    pub fn finish_emptied(&mut self, b: &dyn Blobs, mine: &Mine, now: i64, standing: &dyn Fn(&str, u64) -> Standing) -> Result<usize, String> {
+        let week = |id: &str| self.local.seen_marks.get(id).is_some_and(|at| now.saturating_sub(*at) >= GRACE);
+        if !self.local.tracks.values().any(|t| !t.entry.freed && self.is_emptied(&t.entry) && week(&t.entry.track.id)) { return Ok(0); }
+        self.free_due(b, mine, now, standing, false)
+    }
+
+    // `aged`: what has been in Trash for its days too, not only what a person emptied
+    fn free_due(&mut self, b: &dyn Blobs, mine: &Mine, now: i64, standing: &dyn Fn(&str, u64) -> Standing, aged: bool) -> Result<usize, String> {
         Self::fresh(b)?;
         if !self.may_free() { return Err("only an owner empties Trash".into()); }
         // nothing is destroyed on a stale view of the access record
@@ -1115,18 +1174,21 @@ impl Music {
         if self.stale || stale_view(self) { return Err("Music is catching up with the organisation's record; try again in a moment".into()); }
         let days = i64::from(TRASH_DAYS) * 86_400;
         let due: BTreeMap<String, Entry> = self.local.tracks.iter()
-            .filter(|(_, t)| !t.entry.freed && t.entry.trashed.is_some_and(|at| at + days <= now))
+            .filter(|(_, t)| !t.entry.freed && ((aged && t.entry.trashed.is_some_and(|at| at + days <= now)) || self.is_emptied(&t.entry)))
             .map(|(id, t)| (id.clone(), t.entry.clone())).collect();
-        // the marks in storage: "<day marked> <Trash time it was marked for>"
+        // the marks in storage (`mark_of`); one that no person made is `purge`'s alone
         let mut marks: BTreeMap<String, (i64, i64)> = BTreeMap::new();
         for (n, _) in b.list("music/gone/")? {
             let Some((names::Kind::Gone, id, false)) = names::parse_copy(&n) else { continue };
-            let text = b.get(&n).map(|x| String::from_utf8_lossy(&x).into_owned()).unwrap_or_default();
-            let mut it = text.split_whitespace().map(|x| x.parse::<i64>());
-            if let (Some(Ok(when)), Some(Ok(trashed))) = (it.next(), it.next()) { marks.insert(id.to_string(), (when, trashed)); } else { b.delete(&n)?; }
+            match b.get(&n).ok().and_then(|x| mark_of(&x)) {
+                Some((when, trashed, by_person)) => { if aged || by_person { marks.insert(id.to_string(), (when, trashed)); } }
+                None => b.delete(&n)?,
+            }
         }
         let doubt = marks.values().any(|(when, _)| *when > now.saturating_add(CLOCK_DOUBT));
-        self.local.seen_marks.retain(|id, _| marks.contains_key(id));
+        if aged { self.local.seen_marks.retain(|id, _| marks.contains_key(id)); }
+        // emptied, yet its mark is not in storage: it is in Trash again, for the person to say
+        self.local.emptied.retain(|id, _| marks.contains_key(id));
         let mut ready: Vec<Entry> = Vec::new();
         // a mark whose track is not due (brought back, or in Trash again since) goes; each due track has one
         for (id, (when, trashed)) in marks.clone() {
@@ -1141,7 +1203,7 @@ impl Music {
             if !doubt && now.saturating_sub(when) >= GRACE && now.saturating_sub(first) >= GRACE { if let Some(e) = due.get(&id) { ready.push(e.clone()); } }
         }
         for (id, e) in &due {
-            if marks.contains_key(id) { continue; }
+            if marks.contains_key(id) || !aged { continue; }
             let trashed = e.trashed.unwrap_or(0);
             Self::put_json_text(b, &name(Library::gone(id))?, &format!("{now} {trashed}"))?;
             self.local.seen_marks.insert(id.clone(), now);

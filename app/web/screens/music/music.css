@@ -27,6 +27,8 @@
 .mu-add { display: flex; align-items: center; gap: 12px; padding: 8px 12px; border: 0; background: none; color: var(--mu-muted); font: 600 var(--t-sm) var(--sans); cursor: pointer; text-align: left; }
 .mu-add:hover { color: var(--mu-ink); }
 .mu-add[hidden] { display: none; }
+.mu-trashtop { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-right: 20px; }
+.mu-trashtop [hidden] { display: none; }
 .mu-gonerow { display: flex; align-items: center; gap: 12px; padding: 8px 20px; }
 .mu-gonerow .mu-art { width: 40px; height: 40px; flex: none; }
 .mu-gonerow > span:not(.mu-art) { flex: 1; min-width: 0; display: grid; }
