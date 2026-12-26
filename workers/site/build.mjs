@@ -10,7 +10,8 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { headersFile } from "./headers.mjs";
 import { KINDS, REPO, longDate, megabytes } from "./release.mjs";
-import { frontMatter, resolve, sections } from "../../app/web/screens/docs/guide.js";
+import { around, folders, frontMatter, resolve, sections } from "../../app/web/screens/docs/guide.js";
+import { passages } from "../../app/web/screens/docs/find.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, "..", "..");
@@ -178,6 +179,8 @@ export function build(out, rel, { root = ROOT } = {}) {
   };
   const css = asset("site.css", readFileSync(join(HERE, "static", "site.css")));
   const js = asset("site.js", readFileSync(join(HERE, "static", "site.js")));
+  // the docs' search, the app's own
+  const find = `/assets/${asset("find.js", readFileSync(join(root, "app", "web", "screens", "docs", "find.js")))}`;
   // made by app/logo/generate.py
   const icon = asset("icon.svg", readFileSync(join(HERE, "static", "icon.svg")));
   const touch = asset("apple-touch-icon.png", readFileSync(join(HERE, "static", "apple-touch-icon.png")));
@@ -215,7 +218,8 @@ export function build(out, rel, { root = ROOT } = {}) {
 
   // the docs, in the order of docs/guide/order.json (the app's too)
   const guideDir = join(root, "docs", "guide");
-  const listed = sections(JSON.parse(readFileSync(join(guideDir, "order.json"), "utf8")));
+  const order = JSON.parse(readFileSync(join(guideDir, "order.json"), "utf8"));
+  const listed = sections(order);
   const written = readdirSync(guideDir, { recursive: true }).map((f) => f.replace(/\\/g, "/")).filter((f) => f.endsWith(".md"));
   const address = (id) => `/docs/${id.replace(/\/index$/, "")}/`;
   const ordered = listed.flatMap((s) => s.pages.map((id) => {
@@ -237,7 +241,7 @@ export function build(out, rel, { root = ROOT } = {}) {
     });
     // pictures lie beside the guides and are served from the same folders
     md.html = md.html.replace(/<img src="(?!https?:|\/)/g, `<img src="/docs/${id.slice(0, id.lastIndexOf("/") + 1)}`);
-    return { id, file, ...meta, section: s.titles.join(" · "), md };
+    return { id, file, ...meta, section: s.titles.join(" > "), md, passages: passages(filled) };
   }));
   const unlisted = written.filter((f) => !ordered.some((d) => d.file === f));
   if (unlisted.length) throw new Error(`not in order.json: ${unlisted.join(", ")}`);
@@ -245,24 +249,30 @@ export function build(out, rel, { root = ROOT } = {}) {
     mkdirSync(join(out, "docs", dirname(f)), { recursive: true });
     copyFileSync(join(guideDir, f), join(out, "docs", f));
   }
+  // the sidebar: folders that open and close, those of the shown page open
+  const tree = folders(order, new Map(ordered.map((d) => [d.id, d])));
+  const list = (entries, d, shown) => `<ul>${entries.map((e) => `<li>${e.kids
+    ? `<details data-folder="${escape(e.path)}"${shown.includes(e.path) ? " open" : ""}><summary>${escape(e.name)}</summary>${list(e.kids, d, shown)}</details>`
+    : `<a href="${address(e.path)}"${e.path === d.id ? ' aria-current="page"' : ""}>${escape(e.name)}</a>`}</li>`).join("")}</ul>`;
   const index = [];
   ordered.forEach((d, n) => {
     const href = address(d.id);
-    const nav = [...new Set(ordered.map((x) => x.section))].map((s) => `    <h2>${escape(s)}</h2>\n    <ul>${ordered.filter((x) => x.section === s).map((x) =>
-      `<li><a href="${address(x.id)}"${x === d ? ' aria-current="page"' : ""}>${escape(x.title)}</a></li>`).join("")}</ul>`).join("\n");
+    const shown = around(tree, d.id);
+    const nav = `    ${list(tree, d, shown)}`;
     const toc = d.md.headings.length
       ? `    <ul>${d.md.headings.map((h) => `<li><a href="#${h.id}">${h.html}</a></li>`).join("")}</ul>`
       : "";
     const prev = ordered[n - 1], next = ordered[n + 1];
     page(href, "doc", {
       title: `${d.title} · Commonty Docs`, description: d.description, theme: "#16304F",
-      heading: d.title, section: d.section, body: d.md.html, nav, toc,
+      heading: d.title, section: d.section, body: d.md.html, nav, toc, find,
       prev: prev ? `<a href="${address(prev.id)}">← ${escape(prev.title)}</a>` : "",
       next: next ? `<a href="${address(next.id)}">Next: ${escape(next.title)} →</a>` : "",
       edit: `${EDIT}docs/guide/${d.file}`,
     });
-    index.push({ title: d.title, section: d.section, url: href, summary: d.description,
-      headings: d.md.headings.map((h) => ({ id: h.id, text: h.html.replace(/<[^>]+>/g, "") })), text: d.md.text });
+    // each heading's place on the page, by its words
+    const ids = Object.fromEntries(d.passages.filter((p) => p.text === p.head).map((p) => [p.head, slug(escape(p.head))]));
+    index.push({ title: d.title, place: d.section, url: href, description: d.description, ids, passages: d.passages });
   });
   if (!ordered.length) throw new Error("no docs");
 
