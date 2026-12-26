@@ -76,7 +76,7 @@
 .cutting { cursor: grab; } .cutting.framing { cursor: grabbing; }
 .cutting[data-grab="n"], .cutting[data-grab="s"] { cursor: ns-resize; } .cutting[data-grab="e"], .cutting[data-grab="w"] { cursor: ew-resize; }
 .cutting[data-grab="nw"], .cutting[data-grab="se"] { cursor: nwse-resize; } .cutting[data-grab="ne"], .cutting[data-grab="sw"] { cursor: nesw-resize; }
-.ph-looks { display: flex; gap: 2px; min-width: 0; overflow-x: auto; }
+.ph-looks { display: flex; gap: 2px; min-width: 0; padding-bottom: 12px; overflow-x: auto; } /* its scroll bar is under the names */
 .ph-looks .ph-look { width: 68px; height: auto; flex: none; padding: 5px 0; display: flex; flex-direction: column; align-items: center; gap: 4px; font: 600 var(--t-xs) var(--sans); }
 .ph-look canvas { width: 56px; height: 56px; border-radius: var(--r-sm); }
 .ph-looks + .ph-ed-line + c-slider { width: 180px; }
@@ -144,6 +144,8 @@
 .ph-line { display: flex; align-items: center; gap: 12px; }
 .ph-line span { flex: 1; }
 .ph-line select { height: 38px; border: 1px solid var(--edge); border-radius: var(--r-sm); font: 15px var(--sans); padding: 0 10px; }
+/* its tools are in rows here: a line between two is no line between them */
+@media (max-width: 1080px) { .ph-ed-strip .ph-ed-line { display: none; } }
 @media (max-width: 720px) {
   .ph-page.ph-full { height: auto; overflow: visible; }
   .ph-full .ph-main { height: auto; }
@@ -163,12 +165,13 @@
   .ph-ed-parts button { flex: 1; }
   /* above Monty's corner, in as many rows as it takes */
   .ph-ed-strip { width: auto; left: 8px; right: 8px; bottom: 80px; max-width: none; transform: none; }
-  .ph-ed-strip .ph-ed-line { display: none; }
   .ph-dial { width: 140px; }
   .ph-angle { gap: 8px; padding: 0 4px; }
   .ph-angle > span:first-child { display: none; }
   .ph-info-in { grid-template-columns: minmax(0, 1fr); gap: 20px; padding: 20px 16px; }
 }
+/* low, and wide enough: beside Monty's corner, so the photo keeps the room */
+@media (min-width: 560px) and (max-width: 720px) and (max-height: 620px) { .ph-ed-strip { right: 88px; bottom: 8px; } }
 .ph-picked { flex: 2; color: var(--ink-4); font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ph-progress { width: 100%; height: 10px; accent-color: var(--green); }
 .ph-status { font-size: 14px; }
