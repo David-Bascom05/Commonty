@@ -99,6 +99,8 @@ export function files({ ask, fail, el, icon, size, open, put, remove }) {
   function place(mirror, b, list) {
     const at = b ?? mirror.blocks.at(-1);
     const empty = Boolean(at) && at.type === "text" && (!at.text || at.text.startsWith("/"));
+    // (the person writes on under them)
+    if (b) mirror.v.under = list.at(-1).name;
     return put(mirror, putEdits(at?.id ?? null, empty, list, undefined, at && mirror.v.ed.columnOf(at, mirror)));
   }
   return {

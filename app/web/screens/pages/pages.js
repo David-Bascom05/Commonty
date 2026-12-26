@@ -195,6 +195,10 @@ function drawTaken(v, data) {
   if (same) { ed.drawContents(mirror); return; }
   ed.closeMenu();
   ed.redraw(mirror, place && on, place);
+  const put = v.under && mirror.blocks.find((b) => b.name === v.under);
+  if (!put) return;
+  v.under = null;
+  if (document.activeElement === document.body || ed.body.contains(document.activeElement)) ed.below(put);
 }
 
 // Ctrl+Z, and Ctrl+Shift+Z or Ctrl+Y: the last step this device made in the open
@@ -1381,12 +1385,14 @@ async function pickFile(b, mirror) {
     const q = find.value.trim().toLowerCase();
     const hits = things.filter((t) => t.name.toLowerCase().includes(q)).slice(0, 100);
     list.replaceChildren(...(hits.length ? hits.map((t) => el("button", { type: "button", className: "fcard", onclick: () => {
+      const first = !b.name;
       b.name = t.name;
       b.namespace = t.namespace ?? null;
       mirror.v.send({ do: "set_prop", block: b.id, key: "name", value: t.name });
       mirror.v.send({ do: "set_prop", block: b.id, key: "namespace", value: b.namespace });
       p.close();
       mirror.v.ed.redraw(mirror, null, 0);
+      if (first) mirror.v.ed.below(b);
     } }, icon("file", 16), el("span", { className: "fname", text: t.name, title: t.name }))) : [el("div", { className: "empty", text: "No file matches" })]));
   };
   find.oninput = draw;
@@ -1400,10 +1406,12 @@ async function pickPhoto(b, mirror) {
   try { await photosReady(); open = await invoke("photos", { action: { do: "open", view: "timeline", dpr: devicePixelRatio } }); } catch (e) { fail(e); return; }
   const entries = (open.first?.entries ?? []).filter((e) => e.id).slice(0, 120);
   const grid = el("div", { className: "ppick" }, ...(entries.length ? entries.map((e) => el("button", { type: "button", className: "ppicktile", ariaLabel: "Use this photo", onclick: () => {
+    const first = !b.photo;
     b.photo = e.id;
     mirror.v.send({ do: "set_prop", block: b.id, key: "photo", value: e.id });
     p.close();
     mirror.v.ed.redraw(mirror, null, 0);
+    if (first) mirror.v.ed.below(b);
   } }, el("img", { src: tileUrl(e.id), alt: "", loading: "lazy" }))) : [el("div", { className: "empty", text: "No photos yet" })]));
   const p = await atLine(b, mirror, "Choose a photo", grid);
 }

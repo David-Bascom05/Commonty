@@ -989,6 +989,15 @@ export function editor(host) {
     const n = where === "end" ? t.textContent.length : Math.min(where, t.textContent.length);
     select(t, { start: n, end: n });
   }
+  // the cursor on the line under one that takes no words, such as a file: the
+  // next one, or a new one
+  function below(b) {
+    const i = now.blocks.indexOf(b), next = now.blocks[near(now, i, 1)];
+    if (next && rowOf(next.id) && columnOf(next, now) === columnOf(b, now)) { focusAt(next.id, 0); return; }
+    const d = depths(now.blocks), nb = addLine(now, behind(d, i), b);
+    setDepth(nb, d[i]);
+    redraw(now, nb.id, 0);
+  }
   // the lines, drawn anew; then the cursor in the line `focus`
   function redraw(mirror, focus, at) {
     now = mirror;
@@ -1025,7 +1034,7 @@ export function editor(host) {
 
   return { holder: grip.holder, body, tail, redraw, line: blockEl, aside, columnOf, setColumn,
     pictureOf: async (file) => { await readEmoji(file); return drawnEmoji.get(file); },
-    focusAt, whole, atEnd, rowOf, paintText, near, addLine, takeOut, sendText, setDepth, drawContents, putLink, ask, putHere,
+    focusAt, below, whole, atEnd, rowOf, paintText, near, addLine, takeOut, sendText, setDepth, drawContents, putLink, ask, putHere,
     closeMenu: closeSlash, shutBar: bar.shut, composing: () => composing,
     // the cursor or the selection, and the line it is in
     cursor() {
