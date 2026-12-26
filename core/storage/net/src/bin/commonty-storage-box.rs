@@ -239,6 +239,9 @@ fn run(cli: Cli) -> Result<(), Error> {
             listed.set_peers(peers.clone());
             // one daemon: its disks share peer observations and one repair allowance
             let peer_cache = Arc::new(commonty_storage_net::resource::PeerCache::kept_in(cfg.state()));
+            // what was asked over the relay today is not asked again at a start
+            peer_cache.asks_kept_in(cfg.state());
+            commonty_storage_net::relay_budget::global().keep_in(cfg.state(), commonty_storage_net::wire::now());
             let throttle = Arc::new(commonty_storage::repair::Throttle::new(cfg.repair_rate));
             for (d, store) in stores {
                 let Some(store) = store else {

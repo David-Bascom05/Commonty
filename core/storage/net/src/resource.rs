@@ -141,8 +141,28 @@ pub struct PeerCache {
     pub off: u64,
     /// what each peer last said: it stands while the peer is not asked
     pub told: Mutex<HashMap<Key, Told>>,
+    // where the times of asking over the relay are kept (asks_kept_in)
+    kept: std::sync::OnceLock<std::path::PathBuf>,
 }
-#[derive(Clone, Default)]
+/// What the boxes only the relay reaches last said, in the state directory
+pub const TOLD: &str = "relay-told.json";
+const MOST_KEPT: u64 = 1 << 20;
+
+/// A file of a box's own state, whole or not at all; one that is not there,
+/// too long or not to be read is none
+pub fn read_kept<T: serde::de::DeserializeOwned>(dir: &std::path::Path, name: &str) -> Option<T> {
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    std::fs::File::open(dir.join(name)).ok()?.take(MOST_KEPT + 1).read_to_end(&mut bytes).ok()?;
+    (bytes.len() as u64 <= MOST_KEPT).then(|| serde_json::from_slice(&bytes).ok())?
+}
+pub fn keep<T: serde::Serialize>(dir: &std::path::Path, name: &str, what: &T) {
+    let bytes = serde_json::to_vec(what).map_err(std::io::Error::other);
+    if let Err(e) = bytes.and_then(|b| commonty_storage::boxes::atomic_write(dir, name, &b, None)) {
+        eprintln!("{name} not kept: {e}");
+    }
+}
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct Told {
     pub free: u64,
     pub disks: Vec<DiskSaid>,
@@ -151,6 +171,8 @@ pub struct Told {
     disks_at: u64,
     next: u64,
     pub relay: bool,
+    // whether it answered when last asked over the relay
+    answered: bool,
 }
 // A box only the relay reaches is asked for its room every three hours, less
 // often when there are many, so all of them take a frame an hour at most; for
@@ -161,11 +183,29 @@ const DISKS_EVERY: u64 = 86_400;
 const SILENCES: &str = "repair-silences.json";
 impl Default for PeerCache {
     fn default() -> PeerCache {
-        PeerCache { slots: Mutex::default(), silences: Mutex::new(Silences::new(now())), off: 0, told: Mutex::default() }
+        PeerCache { slots: Mutex::default(), silences: Mutex::new(Silences::new(now())), off: 0, told: Mutex::default(), kept: Default::default() }
     }
 }
 type PeerSlot = Arc<std::sync::Mutex<Option<(std::time::Instant, PeerObservation)>>>;
 impl PeerCache {
+    /// What the boxes behind the relay say is kept in `dir` from here on, and
+    /// one that answered there is not asked again before its time. One that did
+    /// not answer is on no such list: it is asked in the first round
+    pub fn asks_kept_in(&self, dir: &std::path::Path) {
+        let mut told = self.told.lock().unwrap_or_else(|e| e.into_inner());
+        if self.kept.set(dir.to_path_buf()).is_err() {
+            return;
+        }
+        let t = now();
+        for (k, mut was) in read_kept::<std::collections::BTreeMap<String, Told>>(dir, TOLD).unwrap_or_default() {
+            // after a clock was set back it is asked within a day all the same
+            was.next = was.next.min(t + DISKS_EVERY);
+            if let Some(k) = crate::wire::unhex32(&k).filter(|_| was.disks_at <= t) {
+                told.entry(k).or_insert(was);
+            }
+        }
+    }
+
     /// The silences as `save` left them in `dir`; from now on when there are
     /// none. The same when they cannot be read, which is said: a rebuild only
     /// comes later for it, never too early, and the next round keeps them anew
@@ -264,8 +304,16 @@ impl PeerCache {
         let mut told = self.told.lock().unwrap_or_else(|e| e.into_inner());
         let known = told.entry(*key).or_default();
         known.next = t + pause / scale;
-        if let Said::Is(_) = disks {
-            known.disks_at = t;
+        if let Said::Is(n) = free {
+            known.free = n;
+        }
+        if let Said::Is(d) = &disks {
+            (known.disks, known.disks_at) = (d.clone(), t);
+        }
+        known.answered = matches!(free, Said::Is(_));
+        if let Some(dir) = self.kept.get() {
+            let list: std::collections::BTreeMap<String, &Told> = told.iter().filter(|(_, k)| k.relay && k.answered).map(|(k, v)| (crate::wire::hex(k), v)).collect();
+            keep(dir, TOLD, &list);
         }
         (free, disks)
     }
@@ -318,6 +366,32 @@ mod tests {
         assert_eq!(fetched.load(Ordering::SeqCst), 1, "fleet polling multiplied by disk count");
         assert_eq!(cache.observe(key, PeerCache::HOLD, || unreachable!()).0, Said::Is(5));
         assert_eq!(PeerCache::default().observe(key, PeerCache::HOLD, || (Said::Silent, Said::Silent)).0, Said::Silent, "another daemon's cache is its own");
+    }
+    #[test]
+    fn a_start_goes_on_from_what_the_boxes_last_said() {
+        let dir = tempfile::tempdir().unwrap();
+        let t = now();
+        let told = |next, disks_at| Told { free: 5, disks: vec![(1, 2, 3, true)], disks_at, next, relay: true, answered: true };
+        let kept: std::collections::BTreeMap<String, Told> = [
+            // of a fleet of 40, asked every 40 hours
+            ([1; 32], told(t + 40 * PEER_HOUR, t)),
+            // from a clock that was ahead
+            ([2; 32], told(t + 90 * DISKS_EVERY, t + 89 * DISKS_EVERY)),
+        ].map(|(k, v)| (crate::wire::hex(&k), v)).into();
+        keep(dir.path(), TOLD, &kept);
+        let started = || {
+            let c = PeerCache::default();
+            c.asks_kept_in(dir.path());
+            let told = c.told.lock().unwrap().clone();
+            told
+        };
+        let got = started();
+        assert_eq!((got.len(), got[&[1; 32]].free, got[&[1; 32]].disks.len()), (1, 5, 1));
+        assert!((t + PEER_HOUR..=now() + DISKS_EVERY).contains(&got[&[1; 32]].next), "asked within a day");
+        std::fs::write(dir.path().join(TOLD), b"[]").unwrap();
+        assert!(started().is_empty());
+        std::fs::write(dir.path().join(TOLD), vec![b' '; MOST_KEPT as usize + 1]).unwrap();
+        assert!(started().is_empty());
     }
     #[test]
     fn fleet_polling_has_fixed_worker_width_and_keeps_order() {
