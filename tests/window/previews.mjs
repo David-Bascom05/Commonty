@@ -533,6 +533,33 @@ for (const [width, height, coarse] of [[1100, 800, false], [390, 844, true]]) {
   }
   await p.close();
 }
+// a change is as high as its window: brought to the top, all of it is seen
+for (const [width, height, coarse] of [[1280, 800, false], [1024, 600, false], [390, 844, true]]) {
+  const p = await open({ width, height, coarse });
+  await p.run(`(async () => { const { el } = await import("/kit/dom.js"); document.body.style.margin = 0;
+    const show = window.show; window.show = async (...a) => { await show(...a); const view = el("div"); view.style.cssText = "height: 100vh; overflow: auto"; const gap = (px) => { const g = el("div"); g.style.height = px + "px"; return g; };
+      document.body.replaceChildren(view); view.append(gap(420), window.p, gap(40)); }; })()`);
+  // (a table is as high as its rows, at most this)
+  const all = "(() => { const { top, bottom } = p.querySelector('.pv').getBoundingClientRect(), pic = p.querySelector('.pv-3d, .pv-pic, .pv-table').getBoundingClientRect(); return Math.round(top) === 12 && bottom <= innerHeight && bottom > innerHeight - 30 && pic.height > innerHeight * 0.45 && pic.bottom <= bottom ? '' : [top, bottom, pic.height, pic.bottom, innerHeight].map(Math.round).join(); })()";
+  for (const names of [["plate.stl", "plate2.stl"], ["lamp.kicad_pcb", "lamp2.kicad_pcb"], ["stand.step", "stand2.step"], ["board.png", "board2.png"], ["stock.csv", "stock2.csv"]]) {
+    await p.show(...names);
+    await p.run("p.querySelector('.pv-path').click()");
+    await p.rest();
+    const off = await p.run(all);
+    hold(off === "" || (names[0] === "stock.csv" && +off.split(",")[1] <= height), `${names.join(" and ")} fill a window of ${width}x${height}: ${off}`);
+    await p.keep(`fit-${names[0].split(".").pop()}-${width}`);
+    if (names[0] === "stock.csv") continue;
+    // both fill their half, where their names are, in a window of another size too
+    await p.resize(700, 900);
+    await p.rest(); await p.rest();
+    const then = await p.run(all);
+    hold(then === "", `${names.join(" and ")} stay whole in a window made 700x900: ${then}`);
+    await p.keep(`fit-${names[0].split(".").pop()}-${width}-then`);
+    await p.resize(width, height);
+    await p.rest();
+  }
+  await p.close();
+}
 await b.close();
 site.close();
 if (failed.length) { console.error(`${failed.length} of the viewers' checks failed`); process.exit(1); }

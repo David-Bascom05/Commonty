@@ -16,13 +16,13 @@ const STALE = 160; // ms after which a newer look goes before one asked for
 
 adopt("preview-plan", `
 .pv-plan .pv-pic { height: clamp(300px, calc(100vh - 330px), 900px); }
-.pv.change .pv-plan .pv-pic { height: clamp(300px, 56vh, 640px); }
 .pv-plan canvas { display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; } .pv-plan canvas.held { cursor: grabbing; } .pv-plan canvas:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .pv-plan .pv-pic { position: relative; overflow: hidden; }
 .pv-plan.dark .pv-names span { color: #c6d2df; } .pv-plan.dark .pv-names span + span { border-color: #33455a; }
 @media (max-width: 640px) {
-  .pv-plan .pv-pic, .pv.change .pv-plan .pv-pic { height: min(62vh, 460px); }
+  .pv-plan .pv-pic { height: min(62vh, 460px); }
 }
+.pv.change .pv-plan .pv-pic { height: 100%; min-height: 0; }
 `);
 
 const long = (v) => (v >= 100 ? v.toFixed(1) : v.toFixed(2)).replace(/\.?0+$/, "");

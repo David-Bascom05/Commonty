@@ -167,6 +167,25 @@ const TESTS = {
     const without = all(".pull-file").map((f, i) => (f.firstElementChild.localName === "c-preview" ? "" : names[i] ?? "a.txt")).filter(Boolean);
     must(all(".pull-file").length === names.length + 1 && without.join() === "a.txt", `without: ${without}`);
   },
+  async "a file chosen in the list is brought to the top, and one drawn again stays"() {
+    const many = Array.from({ length: 60 }, (_, i) => ({ ...FILES[0], path: `beds${i}.txt` }));
+    const lines = Array.from({ length: 200 }, (_, i) => line("add", null, i + 1, "a bed"));
+    const changes = [{ ...FILES[0], path: "long.txt", hunks: [{ header: "@@ -0,0 +1,200 @@", lines }] }, ...many];
+    box.style.cssText = "height: 400px; overflow: auto";
+    try {
+      const p = await page(files, { changes });
+      box.addEventListener("go", (e) => p.went.push(e.detail), { once: true });
+      box.querySelectorAll(".pull-file-row")[1].click();
+      const at = to.pullFiles("ann", "garden", 2, "long.txt");
+      must(p.went[0] === at, `to ${p.went}`);
+      const top = () => Math.round(all(".pull-file")[0].getBoundingClientRect().top - box.getBoundingClientRect().top);
+      await page(at, { changes });
+      must(top() === 12, `${top()} from the top`);
+      box.scrollTop = 0;
+      await page(at, { changes });
+      must(box.scrollTop === 0, "drawn again it moved");
+    } finally { box.style.cssText = ""; }
+  },
   async "another member's files are not read for a viewer"() {
     let called = 0;
     await page(files, { host: { me: () => "bob", changed: () => { called += 1; return null; } } });

@@ -40,6 +40,8 @@ never held for more than about 50 ms.
 - Nothing is asked of the card until it has done what it was asked before (a
   fence), so its queue never makes the page wait.
 - In a long commit at most six viewers are open: those near the window.
+- A change's viewer is as high as the window. A file chosen in a pull request's
+  list is brought to the top, and so is one whose name is pressed.
 - Edges that would cover the faces are drawn faintly, and not while moving.
 
 Measured on 2026-12-25 on a Ryzen 7 8745HX, headless Chrome drawing in

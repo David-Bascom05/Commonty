@@ -7,9 +7,14 @@
 import { el } from "../../kit/dom.js";
 import { adopt } from "../../kit/style.js";
 
+// a change is as high as the window it is read in, but for this above and below:
+// brought to the top, all of it is seen
+const GAP = 12, LEAST = 340; // px
+
 adopt("preview-place", `
-c-preview { display: block; min-width: 0; }
+c-preview { display: block; min-width: 0; scroll-margin-top: ${GAP}px; }
 .pv-wait { display: grid; place-items: center; height: 300px; color: var(--ink-4); }
+c-preview.change > .pv-wait { height: var(--pv-room, 300px); }
 `);
 
 // a name's ending, and how it is shown
@@ -38,12 +43,40 @@ const OPEN = 6;
 const open = new Set();
 const near = new IntersectionObserver((seen) => { for (const { target, isIntersecting } of seen) target.near(isIntersecting); }, { rootMargin: "400px" });
 
+// what `e` is scrolled in
+function scroller(e) {
+  for (let up = e.parentElement; up && up !== document.body; up = up.parentElement) if (/auto|scroll/.test(getComputedStyle(up).overflowY)) return up;
+  return null; // the page itself: the window
+}
+// the one brought to the top stays there in a window of another size, until it is scrolled away
+let brought = null;
+const placeOf = (p) => (p.within ?? document.documentElement).scrollTop;
+// where it was put, or as far down as the page still goes
+function stays({ p, at }) {
+  const { scrollTop, scrollHeight, clientHeight } = p.within ?? document.documentElement;
+  return p.isConnected && (scrollTop === at || (scrollTop < at && scrollTop >= scrollHeight - clientHeight - 1));
+}
+const fitAll = () => {
+  if (brought && !stays(brought)) brought = null;
+  for (const p of kept.values()) p.fit();
+  brought?.p.bring();
+};
+const rooms = new ResizeObserver(fitAll);
+window.addEventListener("resize", fitAll);
+
 class Preview extends HTMLElement {
   connectedCallback() {
     clearTimeout(this.leaving);
     near.observe(this);
+    this.classList.toggle("change", Boolean(this.of?.change));
+    if (this.of?.change) { this.within = scroller(this); if (this.within) rooms.observe(this.within); this.fit(); }
     if (!this.firstChild) this.append(el("div", { className: "pv-wait", text: "Loading…" }));
   }
+  bring() {
+    this.scrollIntoView({ block: "start" });
+    brought = { p: this, at: placeOf(this) };
+  }
+  fit() { if (this.of?.change) this.style.setProperty("--pv-room", `${Math.max(LEAST, (this.within ?? document.documentElement).clientHeight - 2 * GAP)}px`); }
   near(yes) {
     this.away = yes ? null : performance.now();
     if (yes) this.begin();
@@ -71,11 +104,15 @@ class Preview extends HTMLElement {
   }
   disconnectedCallback() {
     near.unobserve(this);
+    const { within } = this;
+    this.within = null;
+    if (within && ![...kept.values()].some((p) => p.within === within)) rooms.unobserve(within);
     this.leaving = setTimeout(() => this.end(), KEEP);
   }
   // nothing of the file stays: its reader, its picture, its text, the way to it
   end() {
     clearTimeout(this.leaving);
+    if (brought?.p === this) brought = null;
     near.unobserve(this);
     this.over = true;
     if (kept.get(this.key) === this) kept.delete(this.key);
