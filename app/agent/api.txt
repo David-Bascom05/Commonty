@@ -228,6 +228,9 @@ crate::proto: #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash,
 crate::proto: #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)] pub enum Service :: Mail
 crate::proto: #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)] pub enum Service :: Passwords
 crate::proto: #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)] pub enum Service :: Photos
+crate::proto: #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)] pub enum Part
+crate::proto: #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)] pub enum Part :: Code
+crate::proto: #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)] pub enum Part :: Password
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: ComputersConnect { name: String }
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: ComputersKey
@@ -280,6 +283,7 @@ crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: MailRead { id: String }
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: MailSend { to: String, subject: String, body: String, confirm: Option<String>}
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PasswordsCode { origin: String, id: String, near: bool}
+crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PasswordsCopy { origin: String, id: String, what: Part }
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PasswordsFill { origin: String, id: String, near: bool}
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PasswordsFind { text: String, origin: Option<String>}
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PasswordsFits { origin: String }
@@ -287,7 +291,7 @@ crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PasswordsKnown { origin: String, user: String, password: String }
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PasswordsMake { length: u32, symbols: bool, digits: bool}
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PasswordsOpen
-crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PasswordsUsed { password: String }
+crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PasswordsUsed { password: String, copy: bool}
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PhotosAlbumAdd { album: String, ids: Vec<String> }
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PhotosAlbumRemove { album: String, ids: Vec<String> }
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PhotosAlbums
@@ -343,6 +347,8 @@ crate::proto: impl Grant :: pub fn all() -> Grant
 crate::proto: impl Grant :: pub fn check(&self) -> Result<(), String>
 crate::proto: impl Grant :: pub fn read_only() -> Grant
 crate::proto: impl Grant :: pub fn words(&self) -> String
+crate::proto: impl Part
+crate::proto: impl Part :: pub fn word(self) -> (&'static str, &'static str)
 crate::proto: impl Request
 crate::proto: impl Request :: pub fn check(&self) -> Result<(), String>
 crate::proto: impl Request :: pub fn in_owner(self, owner: Option<&str>) -> Self
@@ -358,6 +364,7 @@ crate::proto: impl Risk :: pub fn proof(&self) -> bool
 crate::proto: impl Risk :: pub fn words(&self) -> String
 crate::proto: impl Service
 crate::proto: impl Service :: pub fn name(self) -> &'static str
+crate::proto: pub const COPY_IN_FRONT: &str
 crate::proto: pub const IN_THE_APP: &str
 crate::proto: pub const MOST_BODY: usize
 crate::proto: pub const MOST_DATA_FRAME: usize

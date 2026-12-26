@@ -6019,7 +6019,7 @@ rec {
             name = "objc2-app-kit";
             packageId = "objc2-app-kit";
             target = { target, features }: ("macos" == target."os" or null);
-            features = [ "NSWorkspace" ];
+            features = [ "NSPasteboard" "NSWorkspace" ];
           }
           {
             name = "objc2-foundation";
@@ -6125,7 +6125,7 @@ rec {
             name = "windows";
             packageId = "windows";
             target = { target, features }: (target."windows" or false);
-            features = [ "Win32_Foundation" "Win32_Graphics_Gdi" "Win32_System_LibraryLoader" "Win32_System_RemoteDesktop" "Win32_UI_WindowsAndMessaging" ];
+            features = [ "Win32_Foundation" "Win32_Graphics_Gdi" "Win32_System_DataExchange" "Win32_System_LibraryLoader" "Win32_System_Memory" "Win32_System_RemoteDesktop" "Win32_UI_WindowsAndMessaging" ];
           }
           {
             name = "zbus";
