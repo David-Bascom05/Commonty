@@ -1,5 +1,5 @@
-# The flake's quick checks, every box's evaluation, the repository's own
-# scripts, and the builds no other workflow makes (docs/design/ci.md)
+# The flake's checks but the VM tests, every box's evaluation and the
+# repository's own scripts (docs/design/ci.md)
 name: os
 # the merge queue checks the base in a run's name (.github/queue.py); a run
 # without one is a complete run, which a release needs
@@ -27,7 +27,6 @@ jobs:
       contents: read
       actions: read
     outputs:
-      builds: ${{ steps.plan.outputs.builds }}
       ci_windows: ${{ steps.plan.outputs.ci_windows }}
       engine: ${{ steps.plan.outputs.engine }}
     steps:
@@ -46,7 +45,7 @@ jobs:
 
   os-required:
     if: ${{ !cancelled() }}
-    needs: [changes, checks, builds, ci-windows, engine]
+    needs: [changes, checks, ci-windows, engine]
     runs-on: ubuntu-24.04
     steps:
       # a job the plan left out is skipped; anything else but a pass fails
@@ -54,13 +53,12 @@ jobs:
           CHANGES: ${{ needs.changes.result }}
           RESULTS: ${{ join(needs.*.result, ' ') }}
         run: |
-          echo "changes, checks, builds, ci-windows, engine: $RESULTS"
+          echo "changes, checks, ci-windows, engine: $RESULTS"
           [ "$CHANGES" = success ] && ! grep -qE 'failure|cancelled' <<<"$RESULTS"
 
   checks:
     runs-on: ubuntu-24.04
-    # its runs take 12 to 20 minutes: a hang shows within half an hour
-    timeout-minutes: 30
+    timeout-minutes: 60
     permissions:
       contents: read
       actions: read
@@ -70,7 +68,14 @@ jobs:
           persist-credentials: false
       - name: No live service
         run: python3 .github/no_live.py
+      - id: steps
+        env:
+          BASE: ${{ inputs.base }}
+        run: |
+          [ -z "$BASE" ] || git fetch -q --depth=1 origin "$BASE" || echo "no commit $BASE: every step runs"
+          python3 -B .github/changes.py steps
       - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+      - uses: ./.github/actions/nix-crates
       # the flake's inputs, which an evaluation of every check downloads on a
       # fresh runner (disko, lanzaboote, sops-nix, the released tree and more,
       # each pinned by flake.lock): fetched here first, a failed download tried
@@ -85,53 +90,30 @@ jobs:
           exit 1
       - name: The workflows', the release's, the runner's and the storage list's own tests
         env:
-          VM_PLAN_NEEDS_NIX: 1
+          # two minutes: what the flake's own files decide
+          VM_PLAN_NEEDS_NIX: ${{ steps.steps.outputs.flake == 'true' && '1' || '' }}
         run: |
           for d in tests release runner storage; do python3 -B -m unittest discover -s ".github/$d" -p 'test_*.py'; done
       - name: The storage guarantees, and what tests each
         run: python3 .github/storage/coverage.py | tee -a "$GITHUB_STEP_SUMMARY"
-      # test_checks_run.py holds the list complete
+      # the names of what passed in a run that is merged (passed.yml)
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/passed
+          key: nix-passed-
+          restore-keys: nix-passed-
+      # a complete run, which a release needs, builds all of them
       - name: Checks
-        run: >-
-          nix build -L --no-link --keep-going
-          .#checks.x86_64-linux.merge-queue
-          .#checks.x86_64-linux.public-facts
-          .#checks.x86_64-linux.fleet-keys
-          .#checks.x86_64-linux.storage-alone
-          .#checks.x86_64-linux.power-report
-          .#checks.x86_64-linux.icon-lines
-          .#checks.x86_64-linux.bar-end
-          .#checks.x86_64-linux.docs-links
-          .#checks.x86_64-linux.no-addresses
-          .#checks.x86_64-linux.scripts
-          .#checks.x86_64-linux.cookies
-          .#checks.x86_64-linux.image-builds-say
-          .#checks.x86_64-linux.firmware
-          .#checks.x86_64-linux.early-boot
-          .#checks.x86_64-linux.worker
-          .#checks.x86_64-linux.git-site
-          .#checks.x86_64-linux.photos-video
-          .#checks.x86_64-linux.app-errors
-          .#checks.x86_64-linux.long-lists
-          .#checks.x86_64-linux.app-states
-          .#checks.x86_64-linux.arm
-          .#checks.x86_64-linux.storage-config
-          .#checks.x86_64-linux.mail-config
-          .#checks.x86_64-linux.buckets-config
-          .#checks.x86_64-linux.games-guest
-          .#checks.x86_64-linux.ci-images
-          .#checks.x86_64-linux.cargo-nix
-          .#checks.x86_64-linux.shipped-features
-          .#checks.x86_64-linux.logo
-          .#checks.x86_64-linux.vm-builds
-          .#checks.x86_64-linux.monty-ui
-          .#checks.x86_64-linux.monty-corner
-          .#checks.x86_64-linux.photos-window
-          .#checks.x86_64-linux.tips-window
-          .#checks.x86_64-linux.projects
-          .#checks.x86_64-linux.monty-window
-          .#checks.x86_64-linux.monty-w9-ui
-          .#checks.x86_64-linux.ci-windows-lean-capability
+        env:
+          RECORD: ${{ inputs.base && format('{0}/passed/checks', runner.temp) }}
+        run: python3 -B .github/nixchecks.py build "$RECORD" "$RUNNER_TEMP/list/passed"
+      # main takes it once this run is green and merged
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: nix-passed
+          path: ${{ runner.temp }}/list/passed
+          if-no-files-found: error
+          retention-days: 14
       - name: Each box's toplevel, instantiated
         shell: bash
         run: |
@@ -174,30 +156,8 @@ jobs:
       # enrolling a box's disks, with a power cut at every step: it needs
       # mounts of its own, which a Nix build may not make
       - name: The disk keys, cut off at every step
+        if: steps.steps.outputs.disks == 'true'
         run: sudo python3 -I tests/disks/sim/sim.py
-
-  # what only Nix builds: the Workers' WebAssembly, today's storage and control
-  # beside the released ones, and buckets against the real AWS, rclone, restic
-  # and Nix clients
-  builds:
-    needs: changes
-    if: needs.changes.outputs.builds == 'true'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 90
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: No live service
-        run: python3 .github/no_live.py
-      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
-      - run: >-
-          nix build -L --no-link --keep-going
-          .#checks.x86_64-linux.accounts-worker
-          .#checks.x86_64-linux.buckets
-          .#checks.x86_64-linux.control-worker
-          .#checks.x86_64-linux.control-way-back
-          .#checks.x86_64-linux.storage-released
 
   # Commonty's own CI must take these workflows as they are written: a job
   # its planner or engine refuses fails here
