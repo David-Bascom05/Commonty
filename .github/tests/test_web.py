@@ -86,6 +86,8 @@ class Web(unittest.TestCase):
 
     def test_musics_late_answers(self):
         self.run_node("tests/web/music.test.mjs")
+    def test_computers_numbers(self):
+        self.run_node("tests/web/computers.test.mjs")
     def test_the_start_reads_no_late_part(self):
         kit = ROOT / "app/web/kit"
         late = {kit / m for m in ("late.js", "menu.js", "layer.js")}
@@ -130,6 +132,12 @@ class Web(unittest.TestCase):
                 if ASKS.search(re.sub(r"(^|\s)//.*", "", line)):
                     found.append(f"{name}:{n}: ask with confirmPopup (kit/popup.js), or say it with toast")
         self.assertEqual(found, [], "\n" + "\n".join(found))
+
+    def test_the_terminals_reader(self):
+        self.run_node("tests/web/terminal.test.mjs")
+
+    def test_the_terminal_on_the_page(self):
+        self.run_node("tests/web/terminal_view.test.mjs")
 
     def test_projects_filters(self):
         self.run_node("tests/web/projects_filters.test.mjs")
