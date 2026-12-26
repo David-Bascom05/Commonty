@@ -464,8 +464,7 @@ M7:
   2013) are read by the device at import and shown by the page as WebVTT
   cues; ASS's styling is dropped, its text kept. A track in a compression
   this cannot undo (bzip2, lzo, encryption), one that unpacks to more than
-  64 KB a line or 16 MB in all and the text tracks of an MP4
-  (mov_text, not read) are kept as unreadable with the reason, and the
+  64 KB a line or 16 MB in all, and those of an MP4 stored in pieces are kept as unreadable with the reason, and the
   Subtitles menu lists them as such: a film whose subtitles cannot be shown
   says so, it never shows nothing, and one without any says "No captions in
   this film".
@@ -473,6 +472,9 @@ M7:
   of one that came from another device, and read from there: a read never
   waits on a sync or a slow box. One that cannot be loaded is said in the
   player, and playback goes on.
+- The timed text (tx3g) of an MP4 is read the same way, from its index and the
+  text's own places. Films added before it was read have it read behind the
+  window from the stored original, a film at a time, with nothing held.
 - Sidecar .srt, .vtt and .ass files ("Film.en.srt", "Film.English.srt",
   "Film.en.forced.srt", "Film.srt"), in UTF-8, UTF-16 or windows-1252, are
   kept with the video and listed by their language.
@@ -796,7 +798,7 @@ Not yet:
   library, its members' boxes: they need the box to know whose it is,
   which it does not, and the metered allowance); the phone-friendly copy;
   hardware encoders on a computer (a box takes `commonty.movies.encoder`).
-- MP4 timed text (tx3g) tracks; OpenSubtitles search (off by default,
+- OpenSubtitles search (off by default,
   needs the person's own account in Settings); the subtitle size and
   language and size are also in Settings, Movies.
 - Casting a film that needs converting (relaying converted pieces to the

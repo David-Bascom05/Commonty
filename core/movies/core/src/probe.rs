@@ -56,12 +56,12 @@ pub fn mime(tracks: &[Track], webm: bool) -> Option<String> {
 }
 
 
-fn be32(b: &[u8], at: usize) -> Option<u32> { Some(u32::from_be_bytes(b.get(at..at + 4)?.try_into().ok()?)) }
-fn be64(b: &[u8], at: usize) -> Option<u64> { Some(u64::from_be_bytes(b.get(at..at + 8)?.try_into().ok()?)) }
+pub(crate) fn be32(b: &[u8], at: usize) -> Option<u32> { Some(u32::from_be_bytes(b.get(at..at + 4)?.try_into().ok()?)) }
+pub(crate) fn be64(b: &[u8], at: usize) -> Option<u64> { Some(u64::from_be_bytes(b.get(at..at + 8)?.try_into().ok()?)) }
 fn be16(b: &[u8], at: usize) -> Option<u16> { Some(u16::from_be_bytes(b.get(at..at + 2)?.try_into().ok()?)) }
 
 // the boxes inside `b`: each one's type and its body
-fn boxes(b: &[u8]) -> Vec<([u8; 4], &[u8])> {
+pub(crate) fn boxes(b: &[u8]) -> Vec<([u8; 4], &[u8])> {
     let mut out = Vec::new();
     let mut at = 0usize;
     while at + 8 <= b.len() && out.len() < 4096 {
@@ -79,16 +79,16 @@ fn boxes(b: &[u8]) -> Vec<([u8; 4], &[u8])> {
     out
 }
 
-fn child<'a>(b: &'a [u8], kind: &[u8; 4]) -> Option<&'a [u8]> {
+pub(crate) fn child<'a>(b: &'a [u8], kind: &[u8; 4]) -> Option<&'a [u8]> {
     boxes(b).into_iter().find(|(k, _)| k == kind).map(|(_, v)| v)
 }
 
-fn path<'a>(b: &'a [u8], kinds: &[&[u8; 4]]) -> Option<&'a [u8]> {
+pub(crate) fn path<'a>(b: &'a [u8], kinds: &[&[u8; 4]]) -> Option<&'a [u8]> {
     kinds.iter().take(MOST_DEPTH).try_fold(b, |b, k| child(b, k))
 }
 
 // the top-level moov, wherever it sits
-fn moov(f: &dyn At) -> Option<Vec<u8>> {
+pub(crate) fn moov(f: &dyn At) -> Option<Vec<u8>> {
     let size = f.size();
     let mut at = 0u64;
     for _ in 0..1024 {
@@ -108,7 +108,7 @@ fn moov(f: &dyn At) -> Option<Vec<u8>> {
     None
 }
 
-fn language(code: u16) -> String {
+pub(crate) fn language(code: u16) -> String {
     // ISO 639-2/T packed in three five-bit letters; "und" says nothing
     let l: String = [(code >> 10) & 31, (code >> 5) & 31, code & 31].iter().map(|c| char::from(b'`' + *c as u8)).collect();
     if l == "und" || !l.chars().all(|c| c.is_ascii_lowercase()) { String::new() } else { l }

@@ -298,6 +298,7 @@ pub trait MoviesExt {
     fn movies_import_state(&self) -> Value;
     fn movies_import_run(&self, action: &Value) -> Result<(), String>;
     fn movies_lookup(&self, action: &Value);
+    fn movies_words(&self, space: &str);
     fn tmdb_token(&self) -> Option<String>;
     fn forget_tmdb_token(&self);
     fn movies_download(&self, action: &Value);
@@ -696,23 +697,14 @@ impl MoviesExt for Device {
                 // its length and tracks, from its index alone (probe.rs)
                 let local = LocalFile::open(&path);
                 let found = local.as_ref().and_then(|f| commonty_movies_core::probe::probe(&container, f)).unwrap_or_default();
-                // its subtitles: sidecar files beside it, and a Matroska file's text tracks
+                // its subtitles: sidecar files beside it, and the text tracks of a Matroska file or an MP4
                 let mut subtitles = sidecars(&path);
                 // text tracks the file holds that this cannot read, each said (the player's
                 // Subtitles menu shows them as unreadable, never leaves them out)
                 let mut unread: Vec<(String, String)> = Vec::new();
-                if matches!(container.as_str(), "mkv" | "webm") {
-                    if let Some(f) = &local {
-                        for t in commonty_movies_core::subtitles::mkv_text(f) {
-                            if let Some(why) = t.unread { unread.push((t.language, why)); }
-                            else if !t.cues.is_empty() { subtitles.push((t.language, commonty_movies_core::subtitles::vtt(&t.cues))); }
-                        }
-                    }
-                } else {
-                    // a kind of file whose text tracks are not read here (MP4's mov_text)
-                    for t in found.tracks.iter().filter(|t| t.kind == "text" && !commonty_movies_core::subtitles::is_image(&t.codec) && !t.codec.is_empty() && t.codec != "text") {
-                        unread.push((t.language.clone(), format!("{} subtitles in a .{container} file", t.codec)));
-                    }
+                for t in local.as_ref().map(|f| commonty_movies_core::subtitles::texts(&container, f)).unwrap_or_default() {
+                    if let Some(why) = t.unread { unread.push((t.language, why)); }
+                    else if !t.cues.is_empty() { subtitles.push((t.language, commonty_movies_core::subtitles::vtt(&t.cues))); }
                 }
                 let adding = Adding { name: file.clone(), size, parsed, kind, title: name.clone(), year, container, tracks: found.tracks, duration_ms: found.duration_ms, subtitles, unread };
                 let ms = adding.duration_ms;
@@ -747,12 +739,27 @@ impl MoviesExt for Device {
         Ok(())
     }
 
+    /// The subtitles of films added before an MP4's were read, a film at a
+    /// time from its stored original, with nothing held while they are read.
+    fn movies_words(&self, space: &str) {
+        let Ok(o) = opened(self, space) else { return };
+        if space != ME && self.movies_rights_held(space)["write"] != json!(true) { return; }
+        let due = o.lib.read().unwrap_or_else(|e| e.into_inner()).wordless(20);
+        for v in due {
+            if self.movies_unlocked().is_err() { return; }
+            let Some(words) = commonty_movies_store::read_words(self.movies_reader(space).as_ref(), &v) else { continue };
+            let kept = self.with_movies(space, true, |b, _| o.lib.write().unwrap_or_else(|e| e.into_inner()).set_words(b, &v.id, words));
+            if let Err(e) = kept { eprintln!("movies: a film's subtitles not kept: {e}"); }
+        }
+    }
+
     /// Ask TMDB about every title due (movies.md, Metadata): the title and
     /// year only, from this device, with the fleet's read token (from the
     /// users Worker). Pictures
     /// are kept in the library. Nothing is asked without a token.
     fn movies_lookup(&self, action: &Value) {
         let Ok(space) = space_of(action) else { return };
+        self.movies_words(&space);
         let Some(key) = self.tmdb_token() else { return };
         let Ok(o) = opened(self, &space) else { return };
         // off in Settings, Movies: nothing is asked of TMDB

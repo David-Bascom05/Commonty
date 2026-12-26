@@ -136,6 +136,51 @@ fn subtitles_are_kept_with_their_video() {
     assert!(lib.list("movies/s/").unwrap().is_empty(), "gone with the video");
 }
 
+// an MP4 added when its subtitles were not read yet: read later from the
+// stored original, kept as an import keeps them, once; nothing of it is
+// kept or lost while storage does not answer
+#[test]
+fn an_older_mp4s_subtitles_are_read_from_storage() {
+    fn bx(kind: &[u8; 4], body: &[u8]) -> Vec<u8> { [&((8 + body.len()) as u32).to_be_bytes()[..], kind, body].concat() }
+    fn nums(n: &[u32]) -> Vec<u8> { n.iter().flat_map(|v| v.to_be_bytes()).collect() }
+    struct Silent<'a>(&'a Mem, u64);
+    impl Blobs for Silent<'_> {
+        fn get(&self, n: &str) -> Result<Vec<u8>, String> { self.0.get(n) }
+        fn put(&self, n: &str, b: &[u8]) -> Result<(), String> { self.0.put(n, b) }
+        fn delete(&self, n: &str) -> Result<(), String> { self.0.delete(n) }
+        fn list(&self, p: &str) -> Result<Vec<(String, String)>, String> { self.0.list(p) }
+        fn age(&self) -> Option<i64> { Some(0) }
+        // the words' own place does not answer, the index does
+        fn get_range(&self, n: &str, o: u64, l: u64) -> Result<Vec<u8>, String> { if l == self.1 { Err("offline".into()) } else { self.0.get_range(n, o, l) } }
+    }
+    // a pause of 1 s, then "Hallo" for 2 s, in one chunk at byte 24
+    let words = [&[0u8, 0, 0, 5][..], b"Hallo"].concat();
+    let stbl = [bx(b"stsd", &[nums(&[0, 1]), bx(b"tx3g", &[0; 38])].concat()), bx(b"stts", &nums(&[0, 2, 1, 1000, 1, 2000])), bx(b"stsz", &nums(&[0, 0, 2, 2, 7])),
+        bx(b"stsc", &nums(&[0, 1, 1, 2, 1])), bx(b"stco", &nums(&[0, 1, 24]))].concat();
+    let mdia = [bx(b"mdhd", &[nums(&[0, 0, 0, 1000, 3000]), vec![0x10, 0xb5, 0, 0]].concat()), bx(b"hdlr", &[nums(&[0, 0]), b"sbtl".to_vec(), vec![0; 13]].concat()),
+        bx(b"minf", &bx(b"stbl", &stbl))].concat();
+    let moov = bx(b"moov", &[bx(b"mvhd", &[nums(&[0, 0, 0, 1000, 3000]), vec![0; 80]].concat()), bx(b"trak", &bx(b"mdia", &mdia))].concat());
+    let file = [bx(b"ftyp", b"isomisom"), bx(b"mdat", &words), moov].concat();
+    let dir = tempfile::tempdir().unwrap();
+    let lib = Mem::default();
+    let mut m = Movies::open(dir.path(), [1; 32], [2; 32], "me").unwrap();
+    let f2 = file.clone();
+    let open = move || -> std::io::Result<Box<dyn std::io::Read>> { Ok(Box::new(std::io::Cursor::new(f2.clone()))) };
+    let a = Adding { subtitles: vec![("fr".into(), "WEBVTT\n".into())], unread: vec![("deu".into(), "tx3g subtitles in a .mp4 file".into())], ..adding("Heat (1995).mp4", file.len() as u64) };
+    let t = m.title_for(&lib, a.kind, &a.title, a.year, 100).unwrap();
+    let v = m.add_file(&lib, &open, a, &t, 100).unwrap();
+    let due = m.wordless(10);
+    assert_eq!(due.len(), 1);
+    assert!(commonty_movies_store::read_words(&Silent(&lib, 7), &due[0]).is_none(), "asked again another time");
+    let w = commonty_movies_store::read_words(&lib, &due[0]).expect("read");
+    m.set_words(&lib, &v, w).unwrap();
+    assert!(m.wordless(10).is_empty(), "read once");
+    let kept = &m.library().videos[&v];
+    assert!(kept.unread.is_empty());
+    assert_eq!(kept.subtitles.iter().map(|s| s.0.as_str()).collect::<Vec<_>>(), ["fr", "deu"]);
+    assert_eq!(m.subtitle(&lib, &v, 1).unwrap(), ("deu".into(), "WEBVTT\n\n00:00:01.000 --> 00:00:03.000\nHallo\n\n".into()));
+}
+
 // a download: parts sealed on this device, played from them with no
 // storage at all, gone when removed; room made from the oldest watched
 // downloads only

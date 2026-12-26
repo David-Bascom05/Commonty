@@ -114,7 +114,7 @@ fn film() -> Option<&'static Film> {
         let size = std::fs::metadata(&path).ok()?.len();
         let container = if path.extension().is_some_and(|e| e == "mp4") { "mp4" } else { "mkv" };
         let found = commonty_movies_core::probe::probe(container, &f)?;
-        let subs = commonty_movies_core::subtitles::mkv_text(&f).into_iter().filter(|t| !t.cues.is_empty())
+        let subs = commonty_movies_core::subtitles::texts(container, &f).into_iter().filter(|t| !t.cues.is_empty())
             .map(|t| (t.language, commonty_movies_core::subtitles::vtt(&t.cues))).collect();
         let parsed = commonty_movies_core::name::parse(&path.file_name()?.to_string_lossy());
         Some(Film { path, container, size, tracks: found.tracks, ms: found.duration_ms, subs, name: parsed.title, year: parsed.year.unwrap_or(2010) })

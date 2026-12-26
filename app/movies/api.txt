@@ -53,6 +53,7 @@ crate::movies: pub trait MoviesExt :: fn movies_space(&self) -> String
 crate::movies: pub trait MoviesExt :: fn movies_token(&self) -> Result<String, String>
 crate::movies: pub trait MoviesExt :: fn movies_unlocked(&self) -> Result<(), String>
 crate::movies: pub trait MoviesExt :: fn movies_warm(&self, action: &Value)
+crate::movies: pub trait MoviesExt :: fn movies_words(&self, space: &str)
 crate::movies: pub trait MoviesExt :: fn tmdb_token(&self) -> Option<String>
 crate::movies: pub trait MoviesExt :: fn with_movies<T>(&self, space: &str, writing: bool, f: impl FnOnce(&dyn Blobs, &Mine) -> Result<T, String>) -> Result<T, String>
 crate::movies_airplay: #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)] pub struct Paired
