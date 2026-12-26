@@ -114,6 +114,15 @@ with subtest("one turned off or removed is gone at the next start, the game's ow
     again(files)
     assert files.succeed("cat /home/container/loaded.txt").split() == ["c.pak", "own.pak"]
 
+with subtest("a backup holds what the server made or changed, not the install or the mods"):
+    files.succeed("mkdir -p /home/container/Saves && echo day1 > /home/container/Saves/a.sav")
+    n = ok(files, {"do": "save"})["save"]
+    kept = files.succeed("cd /home/commonty-game/saves/%012d && find . -type f | sort" % n).split()
+    assert kept == ["./.complete", "./Saves/a.sav", "./loaded.txt"], kept
+    files.succeed("echo changed > /home/container/world/index.html")
+    n = ok(files, {"do": "save"})["save"]
+    files.succeed("grep -c changed /home/commonty-game/saves/%012d/world/index.html" % n)
+
 with subtest("a mod by id reaches the game at its next start, beside the person's own"):
     for bad in ["1;2", "$(touch /tmp/escape)", "../1", ""]:
         assert "error" in channel(ids, {"do": "mod-id", "mod": bad}), bad

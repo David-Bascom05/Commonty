@@ -3,7 +3,7 @@
 //! know when it is ready, take commands, and stop it the egg's way.
 use crate::confined::Folder;
 use crate::console::Console;
-use crate::{files, ids, players};
+use crate::{files, ids, players, shipped};
 use commonty_games_core::render;
 use commonty_games_core::settings::Env;
 use commonty_games_core::state::Status;
@@ -165,6 +165,7 @@ impl Server {
         let script = self.spec.game.recipe.install.replace("\r\n", "\n").replace('\r', "\n");
         let stubs = "chown() { :; }; apt() { :; }; apt-get() { :; }; sudo() { \"$@\"; }\nexport -f chown apt apt-get sudo\n";
         self.console.push("== installing");
+        shipped::begin(&self.folder).map_err(|e| e.to_string())?;
         let mut child = self.command(&format!("{stubs}{script}")).stdin(Stdio::null()).spawn().map_err(|e| format!("the install could not start: {e}"))?;
         let readers = self.pipe_output(&mut child, None, None);
         let status = child.wait().map_err(|e| e.to_string())?;
@@ -174,6 +175,7 @@ impl Server {
         if !status.success() {
             return Err(format!("the install script failed ({status})"));
         }
+        shipped::end(&self.folder).map_err(|e| e.to_string())?;
         self.folder.write(Self::INSTALLED, b"").map_err(|e| e.to_string())?;
         if let Some(i) = self.by_id() {
             ids::fetched(&self.folder, i).map_err(|e| e.to_string())?;

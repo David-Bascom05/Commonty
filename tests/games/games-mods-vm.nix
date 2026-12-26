@@ -27,7 +27,8 @@ let
       };
       ports.SERVER_PORT = 8080;
       rcon = null;
-      world = [ "world" ];
+      # no folders named: a backup is what the install did not put there
+      world = [ ];
       commands = { };
     };
   spec =

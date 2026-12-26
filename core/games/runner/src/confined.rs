@@ -3,9 +3,13 @@
 //! an absolute path or a link, whatever the game or a mod planted in it. A
 //! file read or replaced must be a plain file, never a link; new files are
 //! written under a fresh random name made with create_new, then renamed.
-use cap_std::fs::{Dir, OpenOptions};
+use cap_std::fs::{Dir, MetadataExt, OpenOptions};
+use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::path::Path;
+
+/// A file's size, and when it last changed: seconds and nanoseconds
+pub type Mark = (u64, i64, i64);
 
 pub struct Folder {
     dir: Dir,
@@ -152,6 +156,22 @@ impl Folder {
             }
         }
         out.sort();
+        Ok(out)
+    }
+
+    /// Every file here with its size and when it last changed in any way (its
+    /// ctime, which no program sets), links left out. One that goes meanwhile
+    /// is left out too.
+    pub fn marks(&self) -> std::io::Result<BTreeMap<String, Mark>> {
+        let mut out = BTreeMap::new();
+        for name in self.top()? {
+            let files = if self.is_dir(&name) { self.files_under(&name)?.into_iter().map(|f| f.0).collect() } else { vec![name] };
+            for f in files {
+                if let Ok(m) = self.dir.symlink_metadata(check(&f)?) {
+                    out.insert(f, (m.len(), m.ctime(), m.ctime_nsec()));
+                }
+            }
+        }
         Ok(out)
     }
 
