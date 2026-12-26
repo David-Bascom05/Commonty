@@ -48,13 +48,14 @@ fn main() {
 
     let mut libs = Vec::new();
     find_libs(&out, &mut libs);
-    // consumers before what they use: engine, whisper, then ggml's parts
+    // consumers before what they use: engine, whisper and mtmd, llama (which mtmd uses), then ggml's parts
     let rank = |name: &str| match name {
         "commonty_engine" => 0,
-        "mtmd" | "whisper" | "llama" => 1,
-        "ggml" => 2,
-        "ggml-cpu" => 3,
-        "ggml-base" => 4,
+        "mtmd" | "whisper" => 1,
+        "llama" => 2,
+        "ggml" => 3,
+        "ggml-cpu" => 4,
+        "ggml-base" => 5,
         _ => 5,
     };
     let mut names: Vec<(i32, String, PathBuf)> = libs
