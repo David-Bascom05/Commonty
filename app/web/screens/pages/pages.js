@@ -1302,7 +1302,7 @@ async function showPreview(b, mirror, url) {
   try { r = await ask({ do: "web_preview", page: mirror.id, url }); } catch (e) { fail(e); return; } finally { said.remove(); }
   const l = mirrors.get(mirror.id)?.blocks.find((x) => x.id === b.id) ?? b;
   // (the line went on meanwhile: the card stands under it)
-  await mirror.v.own.keep(mirror, cardEdits(l, url, r, { own: alone(l) && linkIn(l) === url, column: mirror.v.ed.columnOf(l, mirror) }));
+  await mirror.v.own.keep(mirror, cardEdits(l, url, r, { own: alone(l) && (linkIn(l) ?? url) === url, column: mirror.v.ed.columnOf(l, mirror) }));
 }
 async function askPreview(b, mirror) {
   const url = linkIn(b);
