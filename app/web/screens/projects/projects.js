@@ -55,7 +55,7 @@ const shapes = new Map();
 export function forgetSession() {
   home = null; broken = null; metas.clear(); lists.clear(); issues.clear(); roadmapAns = null; projectAns.clear(); cycleAns.clear();
   place = { kind: "mine" }; root = null; selected = new Set(); cursor = 0; anchor = null; shownRows = []; pendingG = 0; trail = []; recent = [];
-  views.clear(); changedAt.clear(); held = null; seenAt.clear(); drafts.clear(); halfUpdates.clear(); unmade.clear(); saidMany = null; displayButton = null; shownFor = null; drawnAt = ""; dragged = [];
+  views.clear(); changedAt.clear(); whole = 0; held = null; seenAt.clear(); drafts.clear(); halfUpdates.clear(); unmade.clear(); saidMany = null; displayButton = null; shownFor = null; drawnAt = ""; dragged = [];
   inbox.forget(); links.forget(); ex.forget(); forgetCalendar(); settings.forget();
 }
 
