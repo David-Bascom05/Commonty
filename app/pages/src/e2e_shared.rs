@@ -142,18 +142,18 @@ fn a_familys_pages_are_read_and_written_by_its_people() { two(|Two { ann, ravi, 
     // something of ravi's under the name of ann's next object: her words go out all the same
     let of_family = |n: &commonty_accounts_worker::content::Namespace| n.record == family;
     let ns = ann.shared_namespaces(&family, commonty_accounts_core::access::Service::Files).unwrap().into_iter().find(of_family).unwrap();
-    write(&ann, &page, "still hers").unwrap();
-    let next = shared::next_out(&ann, &ns.thing);
+    write(ann, &page, "still hers").unwrap();
+    let next = shared::next_out(ann, &ns.thing);
     ravi.with_shared(ns.clone(), true, |c| { c.put(&next, b"not a page", 1)?; c.commit().map(|_| ()) }).unwrap();
-    shared::all(&ann).unwrap();
-    shared::all(&ravi).unwrap();
-    assert!(lines(&ravi, &page).contains(&"still hers".to_string()));
+    shared::all(ann).unwrap();
+    shared::all(ravi).unwrap();
+    assert!(lines(ravi, &page).contains(&"still hers".to_string()));
 
     // each sees their own comment as theirs, and the other's as another's
     ann.pages(&serde_json::json!({ "do": "comment_add", "page": page, "text": "from ann" })).unwrap();
-    shared::all(&ann).unwrap();
-    shared::all(&ravi).unwrap();
-    for (d, mine) in [(&ann, true), (&ravi, false)] {
+    shared::all(ann).unwrap();
+    shared::all(ravi).unwrap();
+    for (d, mine) in [(ann, true), (ravi, false)] {
         let l = d.pages(&serde_json::json!({ "do": "comment_list", "page": page })).unwrap();
         assert_eq!((l["threads"][0]["replies"][0]["text"].as_str(), l["threads"][0]["replies"][0]["mine"].as_bool()), (Some("from ann"), Some(mine)));
     }
