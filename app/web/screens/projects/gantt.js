@@ -10,7 +10,7 @@
 import { el } from "../../kit/dom.js";
 import { popup } from "../../kit/popup.js";
 import { fail, toast } from "../../app.js";
-import { ask, x, again, bar, loading, crossNote } from "./extras.js";
+import { ask, x, again, bar, chooser, loading, crossNote } from "./extras.js";
 import { span, ruler, toDays, fromDays } from "./timeline.js";
 import { field, note } from "./parts.js";
 
@@ -30,11 +30,9 @@ export async function load(p) {
 export function draw(p, ans) {
   const m = x.meta(p.team);
   const project = projectOf(p);
-  const pick = el("label", { className: "pj-select" }, el("span", { text: "Project" }),
-    el("select", { ariaLabel: "Project", onchange: (e) => x.moveTo({ ...p, project: e.target.value }) },
-      ...(m?.projects ?? []).map((q) => el("option", { value: q.id, text: q.name, selected: q.id === project }))));
-  const box = el("div", { className: "pj-listwrap pj-gantt" }, bar(`${m?.name ?? ""} · Gantt`, pick, el("span", { className: "pj-gap" }),
-    ans && !ans.none && ans.extras?.gantt ? el("c-button", { label: "Add dependency", variant: "secondary", size: "small", onclick: () => addFollows(p, ans) }) : null));
+  const pick = m?.projects.length ? chooser("Project", m, project, (to) => x.moveTo({ ...p, project: to })) : null;
+  const box = el("div", { className: "pj-listwrap pj-gantt" }, bar(`${m?.name ?? ""} · Gantt`, pick,
+    ans && !ans.none && ans.extras?.gantt ? el("c-button", { className: "pj-make", label: "Add dependency", icon: "plus", variant: "secondary", size: "tiny", onclick: () => addFollows(p, ans) }) : null));
   if (!ans) { box.append(loading()); return box; }
   if (ans.none) { box.append(el("div", { className: "pj-none", text: "No projects yet" })); return box; }
   if (!ans.extras?.gantt) {
@@ -58,8 +56,7 @@ export function draw(p, ans) {
     ...ans.relations.filter((r) => r.aside).map((r) => note(`${keyOf.get(r.from) ?? ""} follows ${keyOf.get(r.to) ?? ""}: this dependency makes a loop and is set aside`)));
   box.append(el("div", { className: "pj-legend" },
     el("span", { className: "pj-key auto", text: "Automatic: follows what it depends on" }), el("span", { className: "pj-key manual", text: "Manual dates" }),
-    el("span", { className: "pj-key late", text: "Late or too early" }), el("span", { className: "pj-key span", text: "Spans its sub-issues" }),
-    el("span", { className: "pj-hint", text: "Drag a bar to set “not before”, its end to set the length. Weekends and holidays are skipped." })),
+    el("span", { className: "pj-key late", text: "Late or too early" }), el("span", { className: "pj-key span", text: "Spans its sub-issues" })),
   notes, chart(ans.rows, ans.relations, ans.today, {
     open: (r) => x.openIssue(r.id),
     place: (r) => send(p, r, { notBefore: ans.today }),

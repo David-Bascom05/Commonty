@@ -98,6 +98,7 @@ crate: pub struct Adding :: pub size: u64
 crate: pub struct Adding :: pub subtitles: Vec<(String, String)>
 crate: pub struct Adding :: pub title: String
 crate: pub struct Adding :: pub tracks: Vec<library::Track>
+crate: pub struct Adding :: pub unread: Vec<(String, String)>
 crate: pub struct Adding :: pub year: Option<u32>
 crate: pub struct Fetched
 crate: pub struct Mine<'a>(pub &'a dyn Blobs)

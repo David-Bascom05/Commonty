@@ -4,8 +4,7 @@ import { Kit, el, icon, prop } from "./dom.js";
 // A `danger` action asks in the row itself first (`confirm`, Keep, the
 // action again); with `askPin` the device PIN is asked there too, in the
 // field with id "again". `rename` makes the second action an in-place
-// rename with Save and Cancel (true, or what its field is given: its
-// ariaLabel, its maxLength). Handlers: onaction, onaction2, onrename(name)
+// rename with Save and Cancel. Handlers: onaction, onaction2, onrename(name)
 let asking = null;
 
 class Row extends Kit {
@@ -15,7 +14,7 @@ class Row extends Kit {
     const title = this.opt("title", "");
     const body = el("span", { className: "body" });
     if (this.mode === "editing") {
-      this.field = el("input", { className: "rename", ariaLabel: "Name", ...this._rename, value: this.draft ?? title,
+      this.field = el("input", { className: "rename", ariaLabel: "Name", value: this.draft ?? title,
         onkeydown: (e) => { if (e.key === "Enter") this.save(); if (e.key === "Escape") this.set("normal"); } });
       body.append(this.field);
     } else {
