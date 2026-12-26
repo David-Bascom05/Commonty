@@ -39,6 +39,7 @@ crate::account: impl Device :: pub fn ask_again(&self, p: &Option<Zeroizing<Stri
 crate::account: impl Device :: pub fn bound(&self) -> Option<Bound>
 crate::account: impl Device :: pub fn check_standing(&self, key: &dyn KeySigner) -> Result<(), String>
 crate::account: impl Device :: pub fn confirm_standing(&self, before: u64, pause: &dyn Fn(Duration), offline: &dyn Fn(bool)) -> bool
+crate::account: impl Device :: pub fn confirmed_now(&self) -> Option<u64>
 crate::account: impl Device :: pub fn contest_after_sync(&self)
 crate::account: impl Device :: pub fn fresh_state(&self) -> Result<State, String>
 crate::account: impl Device :: pub fn keep_device_public(&self, key: &Key)
@@ -792,6 +793,7 @@ crate::testing: pub fn runtime() -> tokio::runtime::Runtime
 crate::testing: pub fn second(d: &Device, dir: &Path, slow: &std::sync::Arc<Slow>) -> commonty_storage::client::Client
 crate::testing: pub fn ssh_key(dir: &Path) -> (PathBuf, String)
 crate::testing: pub fn that_knows(dir: &Path, how: Known) -> Device
+crate::testing: pub fn told_the_time(dir: &Path, ahead: std::sync::Arc<std::sync::Mutex<Option<i64>>>) -> Device
 crate::testing: pub fn typed_elsewhere(device: &Device, name: &str, text: &[u8])
 crate::testing: pub fn typed_groups(shown: &commonty_app_core::commands::Step) -> Zeroizing<String>
 crate::testing: pub fn until_a_sync_waits(d: &Device, slow: &Slow)

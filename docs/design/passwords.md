@@ -286,6 +286,12 @@ passwords/vault/                     (and the same in each shared folder)
   the entry, by an older version too, starts its days again. An entry that has
   a conflict copy, and the copy itself, go only when a person deletes them.
   Older versions ignore these files.
+- By itself nothing is noted and nothing goes unless the time is confirmed: the
+  users service has just told it, and this device's clock says the same within
+  the two minutes a box allows. Offline, or with a clock that is off, Trash
+  waits for a later look. A note from before the entry was made, or from the
+  future, counts for nothing and is made anew. A person's Delete forever asks
+  for no time.
 - Conflicts: two devices changing one record both keep their version, as
   storage keeps both versions of a file (storage.md, Devices; in a shared
   folder, the change that lost the head's compare-and-swap rebases and

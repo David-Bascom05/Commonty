@@ -616,32 +616,41 @@ impl Vault {
         note["item"] == id && self.items.get(id).is_some_and(|r| r["revisionDate"].is_string() && r["revisionDate"] == note["revisionDate"])
     }
 
-    fn first_seen(&self, id: &str) -> Option<i64> {
-        self.seen.values().flatten().filter(|n| self.is_of(n, id)).filter_map(|n| n["at"].as_i64()).min()
+    // a note from a time that cannot be true, before the entry was made or
+    // later than `now`, is none (five minutes: two clocks are never quite one)
+    fn first_seen(&self, id: &str, now: i64) -> Option<i64> {
+        let made = self.items.get(id)?["creationDate"].as_str().and_then(parse_iso).filter(|t| *t <= now);
+        let near = 5 * 60 * 1000;
+        (self.seen.values().flatten().filter(|n| self.is_of(n, id)).filter_map(|n| n["at"].as_i64()))
+            .filter(|at| *at <= now.saturating_add(near) && made.is_none_or(|t| *at >= t.saturating_sub(near)))
+            .min()
     }
 
     /// When an entry in Trash goes for good, in milliseconds since 1970: 30
     /// days after it was moved there or was first seen there by a version that
     /// empties Trash, whichever is later. None: it does not go by itself
     pub fn goes_at(&self, id: &str) -> Option<i64> {
+        self.goes_by(id, now_ms())
+    }
+
+    fn goes_by(&self, id: &str, now: i64) -> Option<i64> {
         let trashed = self.trashed_at(id)?;
-        Some(trashed.max(self.first_seen(id).unwrap_or_else(now_ms)).saturating_add(TRASH_MS))
+        Some(trashed.max(self.first_seen(id, now).unwrap_or(now)).saturating_add(TRASH_MS))
     }
 
     /// The entries whose time in Trash is over: they go (`Api::empty_trash`).
-    /// Never one that is seen there for the first time
-    pub fn long_in_trash(&self) -> Vec<String> {
-        let now = now_ms();
-        self.items.keys().filter(|id| self.first_seen(id).is_some() && self.goes_at(id).is_some_and(|t| t < now)).cloned().collect()
+    /// Never one that is seen there for the first time. `now`: a confirmed
+    /// time, never only this device's clock
+    pub fn long_in_trash(&self, now: i64) -> Vec<String> {
+        self.items.keys().filter(|id| self.first_seen(id, now).is_some() && self.goes_by(id, now).is_some_and(|t| t < now)).cloned().collect()
     }
 
     /// Notes what is seen in Trash for the first time, and drops notes of what
     /// is there no more. A new file each time, never one changed: two devices
-    /// that look at once leave no conflict
-    pub fn note_trash(&mut self, store: &dyn Store) -> Result<(), VaultError> {
-        let now = now_ms();
+    /// that look at once leave no conflict. `now`: a confirmed time
+    pub fn note_trash(&mut self, store: &dyn Store, now: i64) -> Result<(), VaultError> {
         let new: Vec<Value> = (self.items.iter())
-            .filter(|(id, _)| self.trashed_at(id).is_some() && self.first_seen(id).is_none())
+            .filter(|(id, _)| self.trashed_at(id).is_some() && self.first_seen(id, now).is_none())
             .map(|(id, r)| json!({ "item": id, "revisionDate": r["revisionDate"], "at": now }))
             .collect();
         let over: Vec<String> = (self.seen.iter())
