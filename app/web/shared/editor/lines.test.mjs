@@ -53,6 +53,17 @@ test("what is typed is said, never read as something else", () => {
   assert.equal(inline({ text: "2 * 3, snake_case, 5 < 6 [x]" }), "2 * 3, snake_case, 5 < 6 [x]");
 });
 
+test("a person's own emoji is a named picture within the words", () => {
+  const cat = "files/a_b/1.png", e = (text, ...marks) => ({ text, marks, emoji: cat }), w = (text) => ({ text, marks: [] });
+  for (const [md, spans] of [[`Good ![:party_cat:](${cat}) day`, [w("Good "), e(":party_cat:"), w(" day")]], [`![:cat:](${cat})`, [e(":cat:")]], [`![:cat:](${cat})![:cat:](${cat})!`, [e(":cat::cat:"), w("!")]], [`**![:cat:](${cat})**`, [e(":cat:", "bold")]]]) {
+    const { blocks } = lines(md);
+    assert.deepEqual([blocks.length, blocks[0].type, blocks[0].spans], [1, "text", spans], md);
+    for (const type of ["text", "bullet", "h1", "quote"]) assert.deepEqual(lines(markdownOf([{ id: "a", type, text: blocks[0].text, spans }])).blocks[0].spans, spans, `${type} ${md}`);
+  }
+  // any other picture, and a name alone, are what they were
+  assert.deepEqual([lines("![a cat](b.png)").blocks[0].type, lines(":cat:").blocks[0].spans], ["image", undefined]);
+});
+
 test("marks are written and read, beside and in each other", () => {
   const m = (text, ...marks) => ({ text, marks });
   for (const spans of [[m("a "), m("b", "bold"), m(" c")], [m("a", "bold"), m("b", "bold", "italic"), m("c", "bold")], [m("a ", "bold"), m("b")], [m("x`", "code")], [m("see "), { ...m("here", "bold"), link: "https://x.org/a_b" }, m("!")], [m("a", "italic"), m("b", "strike")]]) {
