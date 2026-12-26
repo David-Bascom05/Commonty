@@ -75,6 +75,7 @@ picture() {
     RecoveryShow) echo start-here/recovery-key ;;
     Home) echo start-here/home ;;
     SettingsDevice) echo start-here/this-device ;;
+    SettingsAccount) echo settings/account ;;
     AddDevice) echo start-here/add-device ;;
     AddDeviceAsks) echo start-here/approve ;;
     Locked) echo start-here/locked ;;
