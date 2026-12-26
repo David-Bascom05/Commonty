@@ -11,6 +11,7 @@
 //   note    a word beside the name ("2 of 7")
 //   id      which bytes these are: another one for a changed file
 //   save()  saves it where the person says; `saving` an element that says how far
+//   plain()  how the app itself shows its text, beside what is drawn; link(path)  the page of another file
 //   text()  its text; throws an Error where it is none, or what the app answered
 //   url()   where its bytes answer to ranges, or null: for video, sound and what is drawn
 //   shapes()  the same for what the app makes of a 3D file or a DWG

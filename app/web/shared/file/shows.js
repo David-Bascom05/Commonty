@@ -74,11 +74,11 @@ export async function drawn(stage, file) {
   const url = await file.url?.(), words = hasWords(file.name) && file.text;
   if (!url) { if (words) { await text(stage, file); return undefined; } throw new Error("not here"); }
   // the text is asked for when it is looked at
-  const plain = () => {
+  const plain = file.plain ?? (() => {
     const at = el("div", { className: "fv-page plain" });
     file.text().then((t) => { at.textContent = t; }, (e) => says(at, e));
     return at;
-  };
+  });
   // a photo too large for the page, or of a kind it can't read: as the device draws it
   const own = isDrawn(file.name) ? await file.picture?.() : null;
   const none = own ? (why) => {
@@ -87,7 +87,7 @@ export async function drawn(stage, file) {
     return at;
   } : undefined;
   const shapes = await file.shapes?.();
-  const p = preview({ id: file.id, name: file.name, size: file.size, text: Boolean(words), plain: words ? plain : undefined, fill: true, none,
+  const p = preview({ id: file.id, name: file.name, size: file.size, text: Boolean(words || file.plain), plain: words || file.plain ? plain : undefined, link: file.link, fill: true, none,
     bytes: () => whole(url, DRAWN), shapes: shapes ? () => whole(shapes, DRAWN) : undefined,
     beside: file.beside ? async (path) => { const at = await file.beside(path); return at ? whole(at, DRAWN) : null; } : undefined });
   if (!p) throw new Error("not shown here");

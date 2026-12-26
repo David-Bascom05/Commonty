@@ -442,7 +442,7 @@ fn from_device(command: &str, args: &Value) -> bool {
     let what = args["action"]["do"].as_str().unwrap_or_default();
     match command {
         "status" | "unlock" | "lock" | "leave" | "activity" | "set_setting" => true,
-        "list_things" | "open_thing" | "files" | "open_pdf" | "open_mail_pdf" | "pdf" => true,
+        "list_things" | "open_thing" | "files" | "open_pdf" | "open_mail_pdf" | "open_git_pdf" | "file_token" | "pdf" => true,
         "mail" => matches!(what, "list" | "read" | "drafts" | "draftLastOpen" | "draftKeepOpen" | "draftSave"),
         "photos" => matches!(what, "open" | "month"),
         "movies" => what == "open",
@@ -477,6 +477,8 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
                 None => crate::walk_files::files(&args["action"]),
             }
         }
+        "file_token" => Ok(json!("walk")),
+        "open_git_pdf" => crate::walk_pdf::open(args["path"].as_str().unwrap_or_default(), serde_json::from_value(args["room"].clone()).ok()),
         "open_pdf" | "open_mail_pdf" => crate::walk_pdf::open(args["name"].as_str().unwrap_or_default(), serde_json::from_value(args["room"].clone()).ok()),
         "pdf" => crate::walk_pdf::handle(&args["action"]),
         "unlock" => unlock(args["pin"].as_str().map(String::from)).map(|_| Value::Null),
@@ -915,7 +917,7 @@ fn walk_git() -> Result<&'static commonty_app_git::gitworld::World, String> {
     Ok(WORLD_GIT.get_or_init(|| w))
 }
 
-fn git(action: Value, space: Option<&str>) -> Result<Value, String> {
+pub fn git(action: Value, space: Option<&str>) -> Result<Value, String> {
     let a = commonty_app_git::git::action(action)?;
     let picked = world().space.clone();
     if space.or(picked.as_deref()).is_some_and(|s| !s.is_empty()) && !matches!(&a, commonty_git::app::Action::Public { .. }) {
@@ -2735,6 +2737,9 @@ fn desktop() -> Vec<Step> {
         s("GitPart", "__w.world({ gitPart: 'hedge' }).then(() => __w.click('c-repohead .tabs a', 'Code'))", "=[...document.querySelectorAll('.tree-card .frow .fname')].some((f) => f.textContent === 'part.stl')"),
         s("GitPartDrawn", "__w.click('.frow .fname', 'part.stl')", "=(window.__note = `${document.querySelector('c-preview')?.dataset.state} in ${Math.round(document.querySelector('c-preview')?.took)} ms: ${document.querySelector('c-preview .size, c-preview .pv-said')?.textContent}`) && document.querySelector('c-preview')?.dataset.state === 'done' && document.querySelector('c-preview .size').textContent === '60 × 40 × 18 mm'"),
         s("GitPartText", "__w.click('c-preview [role=tab]', 'Text')", "=document.querySelector('c-preview c-code .lines')?.textContent.includes('solid post')"),
+        // a PDF in the same viewer, let go of when its page is left; Save is there for every file
+        s("GitPdf", "__w.click('c-repohead .tabs a', 'Code'); setTimeout(() => __w.click('.frow .fname', 'plans.pdf'), 500)", "=document.querySelector('.git .opened .pdfv-tile')?.naturalWidth > 0 && document.querySelector('.opened .fv-bar .name').textContent === 'plans.pdf' && document.querySelector('.opened .fv-bar [aria-label=Save]').offsetWidth > 0 && document.querySelector('.opened').offsetHeight >= 420 && document.querySelector('.last-bar').parentElement.offsetHeight >= 48"),
+        s("GitPdfLeft", "window.__pdf = Number(new URL(document.querySelector('.pdfv-tile').src).pathname.split('/')[1]); __w.click('c-repohead .tabs a', 'Code'); setTimeout(() => window.__TAURI__.core.invoke('pdf', { action: { do: 'info', session: window.__pdf } }).then(() => { window.__let = 'still open'; }, () => { window.__let = 'closed'; }), 600); window.__let = ''", "=window.__pdf > 0 && window.__let === 'closed' && !document.querySelector('.pdfv')"),
         // drawn, and not only said to be: its picture holds this colour
         s("GitBoard", "__w.click('c-repohead .tabs a', 'Code')", "=[...document.querySelectorAll('.tree-card .frow .fname')].some((f) => f.textContent === 'board.kicad_pcb')"),
         s("GitBoardDrawn", "__w.click('.frow .fname', 'board.kicad_pcb')", "=(window.__note = `${document.querySelector('c-preview')?.dataset.state} in ${Math.round(document.querySelector('c-preview')?.took)} ms: ${document.querySelector('c-preview .size, c-preview .pv-said')?.textContent}`) && document.querySelector('c-preview')?.dataset.state === 'done' && document.querySelector('c-preview .size').textContent === '40 × 30 mm' && ((c) => { const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 0; i < d.length; i += 4) if (d[i] > 150 && d[i + 1] < 90 && d[i + 2] < 90) n++; return n > 500; })(document.querySelector('c-preview canvas'))"),
@@ -4764,6 +4769,11 @@ static NO_VIDEO: std::sync::Once = std::sync::Once::new();
 /// app check makes one with ffmpeg): its opening seconds at once, as from
 /// this device's disk, and anything later after a slow network's delay.
 pub fn video(path: &str, start: u64, len: u64) -> Result<commonty_app_photos::photos::Played, String> {
+    // a file of a repository of the walk's, as in the app
+    if let Some((kind @ ("gv" | "gs"), name)) = path.strip_prefix("/walk/").and_then(|r| Some((r.split('/').next()?, r.splitn(3, '/').nth(2)?))) {
+        let name = hex::decode(name).ok().and_then(|n| String::from_utf8(n).ok()).ok_or("no such file")?;
+        return crate::opened::git_part(&|a| git(a, None), &name, kind == "gs", start, len);
+    }
     if let Some(b) = crate::walk_files::bytes(path) {
         let b = b?;
         let (at, total) = ((start as usize).min(b.len()), b.len() as u64);

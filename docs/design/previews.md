@@ -28,8 +28,8 @@ inline script, so the public pages' content policy can take it as it is.
 ## A file open
 
 An app opens a file in one place, `app/web/shared/file/file.js`, whatever kind
-it is. Files does, a page's file opens there too, and so does a mail's
-attachment; Git doesn't yet (below).
+it is. Files does, a page's file opens there too, and so do a mail's
+attachment and a file of the member's own repositories in Git.
 
 - One bar everywhere: Back, the name, what the app itself does with the file,
   and Save. Under it is the kind's viewer with its own buttons.
@@ -46,6 +46,12 @@ attachment; Git doesn't yet (below).
   other files a key away. Its bytes come by an address of their own that names
   the message and the place in it (`attachment_part` in `app/mail`), its text by
   `look`. A PDF can be read and saved there, not changed. A HEIC has no View.
+- In Git the viewer stands in the file's page, under its branch and path, for all
+  but what is read as text: that keeps its numbered lines. Its address names the
+  repository, the commit and the path, so another version never answers there,
+  and the files it names are of the same commit. `inapp.js` hands it to `git.js`:
+  the public pages, which run the same `git.js`, have none. Two versions side by
+  side stay `changed`'s. A file over 64 MB is not shown or saved there.
 - In a shared space only text, code and Markdown open, and a table as its text.
 
 | What could go wrong | What holds it | Test |
@@ -56,39 +62,23 @@ attachment; Git doesn't yet (below).
 | an attachment names the person's own files | only the files of its own message are looked up, and none for what the app makes of it | none |
 | a large attachment fills the memory | a message is 25 MB at most (`message.rs`), and one attachment is held, until its last part is given | the bound: `tests/contract.rs` in `app/mail` |
 | a key acts on the mail behind an open file | keys are the viewer's while one is open | `tests/window/states/mail.mjs` |
+| a file moves to another commit while it is read or saved | the address and Save name the commit, and two versions are never put together | `a_repositorys_file_comes_in_parts_and_whole_of_one_version` |
 | stepping through a folder leaves a row of programs running | the next file's shapes end the one before | none |
 
-### Git, not done yet
+### An app that opens files
 
-It still opens files its own way. What whoever takes it on needs to know:
-
-**The shared part.** `fileViewer({ back, before, after })` gives `node`,
-`show(file)`, `stop()`, `holds()` and `takes(e)`; the head of `file.js` lists
-what a file may hand over. `screens/files/view.js` is the example to follow,
-and `holds()` must be asked before the screen is left: a PDF may be unsaved.
-Kinds with a viewer read by address (`url`), a range at a time, not from the
-`bytes()` that `preview` takes.
-
-**Git** (`screens/git/git.js`, where a file is drawn; `inapp.js`)
-- The public pages run the same `git.js`. They get no viewer because `preview` is
-  handed over by `inapp.js` alone: hand the file viewer over the same way, and
-  never import it in `git.js`.
-- Only the person's own repositories have previews. A PDF and a video say
-  "not text". Download is there only for a file that can't be shown.
-- A file belongs to a version: the address must name the blob, not the path, and
-  `beside` must read the same version.
-- `changed` (two versions side by side) stays as it is; it is not a file open.
-
-**With it**
+- Hand the viewer the file as `screens/files/view.js` does; the head of `file.js`
+  lists what it takes. `stop()` it when the screen is left: only so many PDFs
+  are held open. Ask `holds()` first where a PDF can be changed.
 - Add the app to `app/web/shared/file` in `.github/units.py`, or its tests are
   not run when the shared part changes. Apps don't import each other
   (`test_web_layers.py`).
 - The limits in this document stay. Another person's repository
   and an attachment are the most hostile files there are.
-- A new address or action gets its line in `doortest.rs`, and each kind a step
-  in the walk (`FilePicture` to `FileOfPage` are Files').
+- A new address or action gets its line in `doortest.rs`, and each app a step in
+  the walk for what it opens.
 - STEP, .fg and DWG need the `commonty-shapes` program beside the app. Without it
-  the window says so; they were not seen drawn in Files.
+  the window says so.
 
 ## Smooth on any machine
 
