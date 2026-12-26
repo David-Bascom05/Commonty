@@ -1256,7 +1256,8 @@ each other lists them (`parts`): each is a job, `vm (<name>) (<part>)`, and
 the test passed only if every one did. No job takes anything another one
 built, but three slow parts that only `flake.lock` changes (the ZFS module,
 the boot signer, the secrets' reader: `tests/kept.nix`), which main keeps in
-its cache by store path (`kept.yml`). All on GitHub's own runners; what they need of one is in
+its cache by store path (`kept.yml`), as it does the outside crates of
+`os.yml`'s checks, each a derivation of its own. All on GitHub's own runners; what they need of one is in
 [repository-ci.md](repository-ci.md), VM tests.
 
 ## Units and their promises
