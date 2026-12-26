@@ -86,7 +86,7 @@ impl commonty_shared_notify::System for Phone {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use commonty_shared_notify::{Board, Shown, System};
