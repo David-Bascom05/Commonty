@@ -474,6 +474,51 @@ await look({
         await see(`document.querySelector("#compose-body")?.value.includes("Forwarded message") && document.querySelector(".compose").innerText.includes("Adding files")`, "a forward waits for its files");
         await p.run("window.__held = null; window.__answer()");
         await see(`document.querySelector(".compose").innerText.includes("plan.pdf") && !document.querySelector(".compose").innerText.includes("Adding files")`, "a forward's files do not come");
+        // Send waits for files on their way; they do not come: it stays, and says why
+        const all = `[...document.querySelectorAll(".compose button")].filter((b) => b.checkVisibility())`, button = (name) => p.run(`${all}.find((b) => b.textContent.trim() === "${name}").click()`);
+        const last = `window.__mail.findLast((a) => a.do === "draftSave")`, went = `window.__mail.some((a) => /^(checkSend|send)$/u.test(a.do))`;
+        const forwards = async () => {
+          await mail();
+          await p.run(`document.querySelector('.items .msg[data-id="2"]').click()`);
+          await see(shows("A subject that", "2"), "the message does not open");
+          await p.run(`window.__held = "forward"; [...document.querySelectorAll(".cmdbar button")].find((b) => b.textContent.trim() === "Forward").click()`);
+          await see(`document.querySelector("#compose-to") && document.querySelector(".compose").innerText.includes("Adding files")`, "a forward does not open");
+          await p.run(`(() => { window.__mail = window.__mail.filter((a) => !/^(checkSend|send)$/u.test(a.do)); const to = document.querySelector("#compose-to"); to.value = "bob"; to.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+        };
+        const asks = `/plan\.pdf/u.test(document.querySelector(".compose")?.innerText)`, missing = `document.querySelector(".compose")?.innerText.includes("are not in this mail")`;
+        await forwards();
+        await button("Send");
+        await see(`${all}.some((b) => b.textContent.trim() === "Sending")`, "Send does not wait for the files");
+        await p.run(`window.__held = null; window.__answer("the box is away")`);
+        await see(`document.querySelector(".compose")?.innerText.includes("the box is away") && ${missing} && ${all}.some((b) => b.textContent.trim() === "Send")`, "a forward without its files does not say so");
+        await button("Send");
+        await p.run("new Promise((r) => setTimeout(r, 300))");
+        if (await p.run(went)) found.push("a mail went without its files");
+        await button("Add them");
+        await see(`${asks} && !(${missing}) && ${last}.text.files.length === 3 && !${last}.text.filesOf`, "the files are not added when asked for");
+        // files picked that cannot be read: the same
+        await p.run(`window.__held = "attach"; 0`);
+        await button("Attach");
+        await button("Send");
+        await p.run(`new Promise((r) => setTimeout(r, 100)).then(() => { window.__held = null; window.__answer("the file cannot be read"); })`);
+        await see(`document.querySelector(".compose")?.innerText.includes("the file cannot be read")`, "a file that cannot be added is not said to be");
+        if (await p.run(went)) found.push("a mail went without a file that was picked");
+        // locked while they come: the draft knows whose files it lacks
+        await forwards();
+        await see(`${last}.text.filesOf === "2" && ${last}.text.to === "bob"`, "a draft without its files does not say so");
+        const again = async () => { await p.run(`(() => { const d = ${last}.id; return import("./app.js").then((m) => { m.go("mail"); m.go("compose", { draft: d }); }); })()`); };
+        await p.run(`window.__held = null; window.__fails = "forward"; window.__why = "no box"`);
+        await again();
+        await see(missing, "opened again it does not say that files are missing");
+        await p.run("window.__fails = null");
+        await again();
+        await see(asks, "opened again its files do not come");
+        await forwards();
+        await p.run(`window.__held = null; window.__answer("no box")`);
+        await see(missing, "its files are not said to be missing");
+        await button("Leave them out");
+        await button("Send");
+        await see(`${went} && !(window.__mail.findLast((a) => a.do === "checkSend").files.length)`, "a forward without files does not go when asked to");
         // searched as it is typed: what is typed is left alone
         await mail();
         await p.run(`(() => { const i = document.querySelector("header input[type=search], c-header input[type=search], #header input[type=search]"); i.focus(); i.value = "boiler "; i.dispatchEvent(new Event("input", { bubbles: true })); })()`);
