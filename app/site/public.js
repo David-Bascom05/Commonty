@@ -185,23 +185,7 @@ function threadBelow(p, t) {
   return [box];
 }
 
-// ---- tags, contributors, blame
-
-function tags(p, h, root) {
-  repoPage(p, h, root, "tags", (main) => {
-    const list = el("div", { className: "card" }, loading());
-    main.append(el("div", { className: "tools" }, el("h1", { text: "Tags" })), list);
-    h.data.tags(p.owner, p.repo).then((all) => {
-      const at = (t, kind) => `/${encodeURIComponent(p.owner)}/${encodeURIComponent(p.repo)}/archive/${t.split("/").map(encodeURIComponent).join("/")}.${kind}`;
-      list.replaceChildren(...(all.length ? all.map((t) => el("div", { className: "brow tag" },
-        el("span", { className: "bname" }, link(to.tree(p.owner, p.repo, t.name, ""), { className: "mono", text: t.name, title: t.name })),
-        t.commit ? link(to.commit(p.owner, p.repo, t.commit.id), { className: "cmsg", text: t.commit.summary, title: t.commit.summary }) : el("span"),
-        el("span", { className: "when", text: ago(t.commit?.committer?.time) }),
-        el("span", { className: "end" }, ["zip", "tar.gz"].map((k) => el("a", { href: at(t.name, k), download: "", rel: "nofollow", text: k })))))
-        : [nothing("No tags yet")]));
-    }).catch((e) => problem(e, root));
-  });
-}
+// ---- contributors, blame
 
 function contributors(p, h, root) {
   repoPage(p, h, root, "contributors", (main) => {
@@ -213,7 +197,7 @@ function contributors(p, h, root) {
         el("div", { className: "what" }, el("b", { text: x.name }), el("span", { className: "by", text: `Last commit ${ago(x.last)}` })),
         el("span", { text: plural(x.commits, "commit") }))) : [nothing("No commits yet")]));
       if (c.total > c.contributors.length) list.after(el("p", { className: "muted", text: `And ${(c.total - c.contributors.length).toLocaleString("en-US")} more.` }));
-    }).catch((e) => problem(e, root));
+    }).catch((e) => problem(e, main));
   });
 }
 
@@ -236,7 +220,7 @@ function blame(p, h, root) {
 export function siteHost(base) {
   host = {
     ...base,
-    screens: { home, tags, contributors, blame, newIssue: needs("Open an issue", THEN.issue), newPull: needs("Open a pull request", THEN.pull) },
+    screens: { home, contributors, blame, newIssue: needs("Open an issue", THEN.issue), newPull: needs("Open a pull request", THEN.pull) },
     beside, cloneMore, threadEnd, threadSide, threadBelow,
     imageHref: (o, r, ref, path) => `/api/v1/repos/${encodeURIComponent(o)}/${encodeURIComponent(r)}/image?${new URLSearchParams({ ref, path })}`,
   };

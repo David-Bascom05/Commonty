@@ -263,4 +263,8 @@ fn a_front_pages_count_is_made_behind_it() {
     let garden = all["repos"].as_array().unwrap().iter().find(|r| r["name"] == "garden").unwrap();
     assert_eq!((&garden["days"], &garden["counting"], &all["elsewhere"]), (&counted["days"], &json!(false), &json!(0)), "{all}");
     assert_eq!(garden["days"][0][1], 1);
+    // one pushed to since its copy was made is still on this device
+    commonty_git::app::tell_moved("garden");
+    let all = a.git(action(json!({ "do": "activity" })).unwrap()).unwrap();
+    assert_eq!((&all["repos"][0]["days"], &all["elsewhere"]), (&counted["days"], &json!(0)), "{all}");
 }
