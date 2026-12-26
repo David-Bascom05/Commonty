@@ -1071,7 +1071,7 @@ crate::siteapp: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] p
 crate::siteapp: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Change :: MineOnly { on: bool }
 crate::siteapp: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Change :: Previews { open: bool }
 crate::siteapp: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Change :: Remove
-crate::siteapp: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Change :: SetUp { name: String, install: String, build: String, output: String}
+crate::siteapp: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Change :: SetUp { name: String, install: String, build: String, folder: String, output: String}
 crate::siteapp: impl Change
 crate::siteapp: impl Change :: pub fn check(&self) -> Result<(), String>
 crate::siteapp: pub const FILE: &str

@@ -8,6 +8,9 @@ yet). What a site is, where it runs and its addresses are decided in
 
 1. **Set up.** The device reads the repository's top folder and finds the
    framework, package manager, commands and output folder (`detect.rs`).
+   A site in a folder is found too: the folders in the top one and the
+   packages in `apps`, `packages` and `sites` are looked in, and the member can
+   name any other. It is built there.
    Nothing of the repository is run. A repository that needs a server is told
    what would make it static. The member can change every field. Setting it up
    commits `.commonty/workflows/site.yml` to the default branch, whose build is

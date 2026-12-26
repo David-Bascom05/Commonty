@@ -10,7 +10,7 @@ use crate::sites::{self, Now};
 use crate::storage::Storage;
 use commonty_git_view::Repo;
 use commonty_sites::build::workflow;
-use commonty_sites::detect::{detect, Not, Plan};
+use commonty_sites::detect::{detect, Not, Plan, LOCKS};
 use commonty_sites::rules::Rules;
 use commonty_storage::kept;
 use serde::{Deserialize, Serialize};
@@ -30,6 +30,9 @@ pub enum Change {
         install: String,
         #[serde(default)]
         build: String,
+        /// Where in the repository it is built, the repository itself if empty.
+        #[serde(default)]
+        folder: String,
         output: String,
     },
     /// Builds the newest push once more, also one that was built: a download
@@ -50,8 +53,8 @@ impl Change {
     pub fn check(&self) -> Result<(), String> {
         let id = |s: &str| s.len() == 64 && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
         match self {
-            Change::SetUp { name, install, build, output } => {
-                if name.len() > 63 || output.len() > 1_024 || install.len() > 4_096 || build.len() > 4_096 {
+            Change::SetUp { name, install, build, folder, output } => {
+                if name.len() > 63 || output.len() > 1_024 || folder.len() > 1_024 || install.len() > 4_096 || build.len() > 4_096 {
                     return Err("the site's name, commands or folder are too long".into());
                 }
                 Ok(())
@@ -66,12 +69,65 @@ fn view(e: commonty_git_view::Error) -> String {
     e.to_string()
 }
 
-// what the default branch's top folder says it is built with
-fn plan(local: &Local, repo: &str, branch: &str) -> Result<Result<Plan, Not>, String> {
-    let r = Repo::open(&local.bare(repo)).map_err(view)?;
-    let top = r.tree(None, branch, "").map_err(view)?;
-    let names: Vec<&str> = top.entries.iter().map(|e| e.name.as_str()).collect();
-    Ok(detect(&names, |n| r.blob(None, branch, n).ok().and_then(|b| b.text)))
+// what a folder of the default branch says it is built with, "" for the top one
+fn plan(r: &Repo, branch: &str, folder: &str) -> Result<Result<Plan, Not>, String> {
+    let read = |name: &str| r.blob(None, branch, name).ok().and_then(|b| b.text);
+    let names = |folder: &str| -> Result<Vec<String>, String> { Ok(r.tree(None, branch, folder).map_err(view)?.entries.into_iter().map(|e| e.name).collect()) };
+    let mut files = names(folder)?;
+    // a package of a workspace is installed from the workspace's own lock
+    if !folder.is_empty() && !files.iter().any(|f| LOCKS.contains(&f.as_str())) {
+        let top = names("")?;
+        let package = || read("package.json").and_then(|t| serde_json::from_str::<Value>(&t).ok());
+        if top.iter().any(|f| f == "pnpm-workspace.yaml") || package().is_some_and(|p| !p["workspaces"].is_null()) {
+            files.extend(top.into_iter().filter(|f| LOCKS.contains(&f.as_str())));
+        }
+    }
+    let files: Vec<&str> = files.iter().map(String::as_str).collect();
+    let found = detect(&files, |n| read(&if folder.is_empty() { n.into() } else { format!("{folder}/{n}") }));
+    Ok(found.map(|p| Plan { folder: folder.into(), ..p }))
+}
+
+// how many folders are looked in for a site
+const FOLDERS: usize = 40;
+
+// the plans the repository has, the likeliest first: its top folder's, and
+// those of the folders in it and of a workspace's packages
+fn plans(r: &Repo, branch: &str) -> Result<Result<Vec<Plan>, Not>, String> {
+    let folders = |of: &str| -> Vec<String> {
+        let all = r.tree(None, branch, of).map(|t| t.entries).unwrap_or_default();
+        all.into_iter().filter(|e| e.kind == "dir" && !e.name.starts_with('.') && e.name != "node_modules").map(|e| e.name).collect()
+    };
+    let top = plan(r, branch, "")?;
+    let (mut found, mut not) = (vec![], None);
+    let mut within = vec![];
+    for f in folders("") {
+        if matches!(f.as_str(), "apps" | "packages" | "sites") {
+            within.extend(folders(&f).into_iter().map(|p| format!("{f}/{p}")));
+        }
+        within.push(f);
+    }
+    for f in within.into_iter().take(FOLDERS) {
+        match plan(r, branch, &f)? {
+            Ok(p) => found.push(p),
+            Err(Not::NeedsServer(a, b)) => not = not.or(Some(Not::NeedsServer(a, b))),
+            Err(Not::Unknown) => {}
+        }
+    }
+    found.sort_by_key(|p| p.framework.is_none());
+    Ok(match top {
+        // a script that builds all of a workspace is no site's
+        Ok(p) if p.framework.is_none() && p.build.is_some() && found.first().is_some_and(|f| f.framework.is_some()) => {
+            found.push(p);
+            Ok(found)
+        }
+        Ok(p) => {
+            found.insert(0, p);
+            Ok(found)
+        }
+        Err(Not::Unknown) if !found.is_empty() => Ok(found),
+        Err(Not::Unknown) => Err(not.unwrap_or(Not::Unknown)),
+        Err(needs) => Err(needs),
+    })
 }
 
 // what a build that could not be deployed leaves beside its log: the reason
@@ -134,12 +190,14 @@ pub fn address(c: &mut dyn Storage, local: &Local, repo: &str, pull: Option<u32>
 
 fn show(local: &Local, repo: &str, branch: &str, at: Option<Now>, builds: &[RunRecord]) -> Result<Value, String> {
     let Some(at) = at else {
-        let found = match plan(local, repo, branch) {
-            Ok(Ok(p)) => json!({ "framework": p.framework, "install": p.install, "build": p.build, "output": p.output }),
-            Ok(Err(Not::NeedsServer(name, instead))) => json!({ "framework": name, "needsServer": instead }),
-            Ok(Err(Not::Unknown)) | Err(_) => json!({ "output": "." }),
+        let all = Repo::open(&local.bare(repo)).map_err(view).and_then(|r| plans(&r, branch));
+        let said = |p: &Plan| json!({ "framework": p.framework, "folder": p.folder, "install": p.install, "build": p.build, "output": p.output });
+        let (found, all) = match all {
+            Ok(Ok(all)) => (said(&all[0]), all.iter().map(said).collect()),
+            Ok(Err(Not::NeedsServer(name, instead))) => (json!({ "framework": name, "needsServer": instead }), vec![]),
+            Ok(Err(Not::Unknown)) | Err(_) => (json!({ "folder": "", "output": "." }), vec![]),
         };
-        return Ok(json!({ "site": null, "domain": local.sites, "name": suggested(repo), "branch": branch, "plan": found }));
+        return Ok(json!({ "site": null, "domain": local.sites, "name": suggested(repo), "branch": branch, "plan": found, "plans": all }));
     };
     let (failed, refused) = (failed(builds, &at.deployments), refused(builds, &at.deployments));
     let building = building(local, repo);
@@ -272,7 +330,7 @@ pub fn run(c: &mut dyn Storage, local: &Local, repo: &str, change: Option<Change
     change.check()?;
     let fresh = Fresh::sync(c, Settings::seen(&local.dir, repo)?);
     match change {
-        Change::SetUp { name, install, build, output } => {
+        Change::SetUp { name, install, build, folder, output } => {
             if local.sites.is_none() {
                 return Err("sites are not open yet".into());
             }
@@ -286,7 +344,8 @@ pub fn run(c: &mut dyn Storage, local: &Local, repo: &str, change: Option<Change
             if labels(c).contains(&label) {
                 return Err(format!("another repository of yours has the site {name}"));
             }
-            let found = plan(local, repo, &branch)?;
+            let folder = folder.trim().trim_matches('/').to_string();
+            let found = plan(&Repo::open(&local.bare(repo)).map_err(view)?, &branch, &folder).map_err(|_| format!("the repository has no folder {folder}"))?;
             if let Err(Not::NeedsServer(what, instead)) = &found {
                 return Err(format!("{what} makes pages when they are asked for, and sites are only files for now: {instead}"));
             }
@@ -294,6 +353,7 @@ pub fn run(c: &mut dyn Storage, local: &Local, repo: &str, change: Option<Change
             let said = |s: String| Some(s).filter(|s| !s.trim().is_empty());
             let plan = Plan {
                 framework: None,
+                folder,
                 install: said(install),
                 build: said(build),
                 output,

@@ -333,9 +333,12 @@ fn site_change(args: &[String], now: impl Fn(&str) -> Result<Value, String>) -> 
             if let Some(instead) = v["plan"]["needsServer"].as_str() {
                 return Err(format!("{} needs a server, and sites are only files for now: {instead}", v["plan"]["framework"].as_str().unwrap_or("this")));
             }
+            // the folder named, as it was found, else the likeliest
+            let folder = named.get("folder").map(|f| f.trim_matches('/'));
+            let plan = folder.and_then(|f| v["plans"].as_array()?.iter().find(|p| p["folder"] == f)).unwrap_or(&v["plan"]);
             let or = |flag: &str, found: &Value| named.get(flag).cloned().unwrap_or_else(|| found.as_str().unwrap_or("").into());
-            Some(json!({ "to": "setUp", "name": or("name", &v["name"]), "install": or("install", &v["plan"]["install"]),
-                "build": or("build", &v["plan"]["build"]), "output": or("output", &v["plan"]["output"]) }))
+            Some(json!({ "to": "setUp", "name": or("name", &v["name"]), "install": or("install", &plan["install"]),
+                "build": or("build", &plan["build"]), "folder": or("folder", &plan["folder"]), "output": or("output", &plan["output"]) }))
         }
         "build" => Some(json!({ "to": "build" })),
         "live" => Some(json!({ "to": "live", "id": id()?, "hold": named.contains_key("hold") })),
@@ -1350,12 +1353,14 @@ mod tests {
 
     #[test]
     fn site_commands_are_changes_the_protocol_takes_and_asks_about() {
-        let now = |_: &str| Ok(json!({ "name": "blog", "plan": { "install": "npm ci", "build": "npm run build", "output": "dist" },
+        let now = |_: &str| Ok(json!({ "name": "blog", "plan": { "folder": "", "install": "npm ci", "build": "npm run build", "output": "dist" },
+            "plans": [{ "folder": "web", "install": "pnpm install", "build": "pnpm run build", "output": "out" }],
             "site": { "deployments": [{ "id": "ab12" }, { "id": "ab34" }] } }));
         let of = |s: &str| site_change(&words(s), now);
         assert_eq!(of("show me/Blog").unwrap(), ("Blog".into(), None));
         assert_eq!(of("set-up blog --output out").unwrap().1.unwrap(),
-            json!({ "to": "setUp", "name": "blog", "install": "npm ci", "build": "npm run build", "output": "out" }));
+            json!({ "to": "setUp", "name": "blog", "install": "npm ci", "build": "npm run build", "folder": "", "output": "out" }));
+        assert_eq!(of("set-up blog --folder web/").unwrap().1.unwrap()["build"], "pnpm run build");
         assert_eq!(of("live blog ab1 --hold").unwrap().1.unwrap(), json!({ "to": "live", "id": "ab12", "hold": true }));
         assert_eq!(of("mine-only blog off").unwrap().1.unwrap(), json!({ "to": "mineOnly", "on": false }));
         for wrong in ["live blog ab", "live blog zz", "forget blog", "previews blog maybe", "nothing blog", "remove"] {

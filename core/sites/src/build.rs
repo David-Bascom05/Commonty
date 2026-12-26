@@ -31,19 +31,30 @@ fn exactly(branch: &str) -> String {
 /// `production` is the branch whose pushes go live.
 pub fn workflow(plan: &Plan, production: &str) -> Result<String, String> {
     if plan.output != "." && !name_ok(&plan.output) {
-        return Err(format!("{}: the output folder is one inside the repository", plan.output));
+        return Err(format!("{}: the folder with the built files is one inside the repository", plan.output));
     }
+    if !plan.folder.is_empty() && !name_ok(&plan.folder) {
+        return Err(format!("{}: the site's folder is one inside the repository", plan.folder));
+    }
+    let output = match (plan.folder.as_str(), plan.output.as_str()) {
+        ("", o) => o.to_string(),
+        (f, ".") => f.to_string(),
+        (f, o) => format!("{f}/{o}"),
+    };
+    // in a folder, or beside the workspace it is of
+    let locks = if plan.folder.is_empty() { "" } else { "**/" };
+    let within = if plan.folder.is_empty() { String::new() } else { format!("        working-directory: {}\n", text(&plan.folder)?) };
     let mut steps = String::from("      - uses: actions/checkout@v4\n");
     if let Some((path, lock)) = plan.cache {
         steps += &format!(
             "      - uses: actions/cache@v4\n        with:\n          path: {}\n          key: site-${{{{ hashFiles({}) }}}}\n          restore-keys: site-\n",
             text(path)?,
-            format_args!("'{lock}'"),
+            format_args!("'{locks}{lock}'"),
         );
     }
     for (name, command) in [("Install", &plan.install), ("Build", &plan.build)] {
         if let Some(c) = command {
-            steps += &format!("      - name: {name}\n        run: {}\n", text(c)?);
+            steps += &format!("      - name: {name}\n        run: {}\n{within}", text(c)?);
         }
     }
     Ok(format!(
@@ -69,6 +80,6 @@ jobs:
           if-no-files-found: error
 ",
         branch = text(&exactly(production))?,
-        output = text(&plan.output)?,
+        output = text(&output)?,
     ))
 }

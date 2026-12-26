@@ -210,6 +210,24 @@ fn a_command_or_branch_cannot_become_another_part_of_the_workflow() {
         p.output = out.into();
         assert!(workflow(&p, "main").is_err(), "{out}");
     }
+    p.output = ".".into();
+    for folder in ["../..", "/etc", "a/../b", "a\nb"] {
+        p.folder = folder.into();
+        assert!(workflow(&p, "main").is_err(), "{folder}");
+    }
+}
+
+#[test]
+fn a_site_in_a_folder_is_built_there() {
+    let package = r#"{"scripts":{"build":"vite build"},"devDependencies":{"vite":"7"}}"#;
+    let mut p = detect(&["package.json", "package-lock.json"], |_| Some(package.into())).unwrap();
+    assert!(!workflow(&p, "main").unwrap().contains("working-directory"));
+    p.folder = "apps/web".into();
+    let w = workflow(&p, "main").unwrap();
+    assert_eq!(w.matches("        working-directory: \"apps/web\"\n").count(), 2, "{w}");
+    assert!(w.contains("path: \"apps/web/dist\"") && w.contains("hashFiles('**/package-lock.json')"), "{w}");
+    p.output = ".".into();
+    assert!(workflow(&p, "main").unwrap().contains("path: \"apps/web\""));
 }
 
 // ---- taking what a build made
