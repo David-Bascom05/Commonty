@@ -41,7 +41,7 @@ export const about = (l) => [files(l.files), size(l.size), l.until ? `ends ${whe
 export function endLink(l, ended) {
   return confirmPopup({ title: `End the link to ${l.title}?`, yes: "End link", safe: true,
     text: "Nobody can open it from then on. What someone already downloaded stays with them.",
-    onyes: async () => { try { ended?.(await ask({ do: "end", id: l.id })); toast("Link ended"); } catch (e) { fail(e); throw e; } } });
+    onyes: async () => { try { const now = await ask({ do: "end", id: l.id }); ended?.(now); toast("Link ended"); } catch (e) { fail(e); throw e; } } });
 }
 
 // the day's end, where the person is
@@ -71,7 +71,7 @@ export function options(link, changed) {
     const until = ends.t.checked ? (day.value ? dayEnd(day.value) : NaN) : 0;
     if (Number.isNaN(until)) { day.error = "Choose a day"; return; }
     save.disabled = true;
-    try { changed?.(await ask({ do: "set", id: l.id, until, password })); toast("Saved"); p.close(); } catch (e) { fail(e); save.disabled = false; }
+    try { const now = await ask({ do: "set", id: l.id, until, password }); changed?.(now); toast("Saved"); p.close(); } catch (e) { fail(e); save.disabled = false; }
   } });
   const end = el("c-button", { label: "End link", variant: "danger", onclick: () => { p.close(); endLink(l, changed); } });
   const p = popup({ title: l.title, className: "lk-popup", body: el("div", { className: "lk-body" }, address, said, ends.row, locks.row), foot: [end, save] });

@@ -34,9 +34,13 @@ export const links = {
       el("div", { className: "files-top" }, el("h1", {},
         el("button", { type: "button", className: "up", text: "Files", onclick: () => go("files") }), // a part of the heading, as in Buckets
         el("span", { className: "sep", text: "/" }), el("span", { text: "Links" }))), body);
-    const read = async (first) => { try { draw(await ask({ do: "list" })); } catch (e) { if (first) fail(e); } };
-    read(true);
-    const again = setInterval(() => { if (page.isConnected) read(false); else clearInterval(again); }, 3000);
+    const read = async () => {
+      try { draw(await ask({ do: "list" })); } catch (e) {
+        if (drawn === null) body.replaceChildren(el("c-empty", { failure: e, action: el("c-button", { label: "Try again", variant: "secondary", onclick: read }) }));
+      }
+    };
+    read();
+    const again = setInterval(() => { if (!page.isConnected) clearInterval(again); else if (drawn !== null) read(); }, 3000);
     return page;
   },
 };

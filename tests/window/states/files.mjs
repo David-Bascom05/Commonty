@@ -5,6 +5,7 @@ import { look } from "../look.mjs";
 const APP = `(() => {
   const now = Math.floor(Date.now() / 1000), full = () => window.__mode === "full", some = (l) => (full() ? l : []);
   const deep = "Work/Reports of the whole house/2026/A folder with a rather long name of its own";
+  const address = "https://links.example.org/#AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyAh";
   const answers = {
     status: () => ({ setUp: true, unlocked: true, username: "ann", apps: ["files"], settings: {}, account: { username: "ann" },
       filesFolder: { path: "/home/ann/Commonty", mounted: full(), problem: window.__mode === "empty" ? "not-empty" : null } }),
@@ -15,10 +16,14 @@ const APP = `(() => {
       uploads: { active: false, paused: false, count: full() ? 1 : 0, done: 0, total: 9, sent: 0, left: null, asks: 0,
         items: some([{ id: 1, name: "Work/a film.mp4", size: 9, sent: 0, state: "failed", why: "The file could not be read: Permission denied (os error 13), and more words than a phone is wide" }]) },
       trash: some([{ name: deep + "/old list.txt", version: "a.1", size: 20, time: now - 60 }]) })[a.do],
+    links: (a) => ((window.__asked ??= []).push(a), { made: a.do === "make" ? "2" : null, links: some([
+      { id: "1", app: "files", from: [deep + "/"], title: "A folder with a rather long name of its own", files: 1234, size: 5e9, until: now + 9e6, password: "abcd-efgh-jkmn-pqrs", state: "ready", address, sent: 0, of: 0, failed: null },
+      { id: "2", app: "files", from: ["Work/notes.txt"], title: "notes.txt", files: 1, size: 300, until: 0, password: null, state: "sending", address, sent: 100, of: 300, failed: "the links site: Connection refused (os error 111), and more words than a phone is wide" },
+      { id: "3", app: "files", from: ["old.pdf"], title: "old.pdf", files: 1, size: 9, until: 0, password: null, state: "ending", address, sent: 0, of: 0, failed: null }]) }),
     open_thing: () => (full() ? { text: "Some words\\nand more", size: 20 } : { text: null, size: 123456 }),
   };
   window.__TAURI__ = { core: { convertFileSrc: () => "", invoke: (name, args) => {
-    if (["files", "open_thing"].includes(name)) {
+    if (["files", "links", "open_thing"].includes(name)) {
       if (window.__mode === "refused") return Promise.reject("the disk does not answer");
       if (window.__mode === "waiting") return new Promise(() => {});
     }
@@ -38,10 +43,21 @@ await look({
     ["trash", "files", { view: "trash" }, "", { full: [["old list.txt", true]], empty: [["Trash is empty", true]], refused: [["Trash is empty", false], ...refused], waiting: [["Trash is empty", false]] }],
     ["file", "file", { name: "Work/notes.txt" }, "", { full: [["Some words", true]], empty: [["Text", true]], refused: [["notes.txt", true], ...refused] }],
     ["settings", "filesSettings"],
+    ["links", "links", {}, "", { full: [["password", true], ["Waiting", true], ["Ending", true]], empty: [["No links", true]], refused: [["No links", false], ...refused, ["Links", true]], waiting: [["No links", false], ["Links", true]] }],
+    ["link", "links", {}, "setTimeout(() => document.querySelector('.links c-iconbutton button')?.click(), 60)", { full: [["Anyone with this link", true], ["End date", true], ["End link", true]] }],
+    ["link ends", "links", {}, "setTimeout(() => [...document.querySelectorAll('.links .act')].find((b) => b.textContent === 'End')?.click(), 60)", { full: [["Nobody can open it from then on", true]] }],
   ],
   // the way back stands where nothing could be read, and Try again asks again
   also: async (p, mode) => {
     if (mode === "full") {
+      // what is chosen right after Copy link is asked of the app, with nothing told of it elsewhere
+      const told = await p.run(`Promise.all([import("./app.js"), import("./shared/links.js")]).then(async ([a, l]) => { const wait = () => new Promise((r) => setTimeout(r, 200));
+        const press = (words) => [...document.querySelectorAll(".c-popup-foot button")].findLast((b) => b.textContent.trim() === words).click();
+        a.go("files"); l.linksWith(a); window.__asked = []; await l.linkPopup("files", ["Work/notes.txt"]); await wait();
+        document.querySelectorAll(".lk-switch c-toggle button")[1].click(); press("Save"); await wait();
+        await l.linkPopup("files", ["Work/notes.txt"]); await wait(); press("End link"); await wait(); press("End link"); await wait();
+        const set = window.__asked.find((x) => x.do === "set"); return [set?.id, /^([a-z2-9]{4}-){3}[a-z2-9]{4}$/.test(set?.password), window.__asked.find((x) => x.do === "end")?.id].join(); })`);
+      if (told !== "2,true,2") return [`Save and End link after Copy link asked the app for: ${told}`];
       // scrolled to its end, the list leaves its last row clear of Monty
       const under = await p.run(`import("./app.js").then(async (m) => { const wait = () => new Promise((r) => setTimeout(r, 300)); window.__many = 60; document.documentElement.classList.add("monty-out");
         const out = []; for (const grid of [false, true]) { (await import("./screens/files/files.js")).files.look({ grid }); m.go("files", { view: "trash" }); await wait(); m.go("files", {}); await wait();
