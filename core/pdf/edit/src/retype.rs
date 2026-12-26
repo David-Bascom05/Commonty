@@ -251,7 +251,7 @@ fn read(doc: &Document, page: &Page, cancel: &Cancel) -> Result<Lines, Refused> 
                     Some(d) => Some(doc.resolve(d)),
                     None => None,
                 };
-                let other = about.and_then(|d| Some(["ActualText", "Alt", "E"].iter().any(|k| d.as_dict().is_some_and(|d| d.contains_key(&key(k)))))) == Some(true);
+                let other = about.is_some_and(|d| ["ActualText", "Alt", "E"].iter().any(|k| d.as_dict().is_some_and(|d| d.contains_key(&key(k)))));
                 said.push(other.then_some(at));
             }
             b"EMC" => { marked.end(); said.pop(); }
@@ -439,7 +439,7 @@ struct Plan {
     places: Vec<Bounds>,
 }
 
-fn plan(doc: &Document, page: &Page, r: &Lines, line: std::ops::Range<usize>, new: &str, to: &mut Plan, taken: &dyn Fn(&str) -> Name, cancel: &Cancel) -> Result<(), Refused> {
+fn plan(page: &Page, r: &Lines, line: std::ops::Range<usize>, new: &str, to: &mut Plan, other: &dyn Fn(&Font) -> (&'static str, Name, Lettered)) -> Result<(), Refused> {
     let old = r.text(&line);
     let all = &r.letters[line.clone()];
     // what is the same at either end stays
@@ -473,9 +473,9 @@ fn plan(doc: &Document, page: &Page, r: &Lines, line: std::ops::Range<usize>, ne
                 q += 1;
             }
             by = style(p, q)?;
-            let (base, other) = like(&r.shows[by].font.1.font, doc, cancel);
-            let w = coded(&r.shows[by], &other, &new[kept..left]).map_err(Refused::Letter)?;
-            font = Some(to.fonts.entry(base).or_insert_with(|| taken(base)).clone());
+            let (base, key, letters) = other(&r.shows[by].font.1.font);
+            let w = coded(&r.shows[by], &letters, &new[kept..left]).map_err(Refused::Letter)?;
+            font = Some(to.fonts.entry(base).or_insert(key).clone());
             w
         }
     };
@@ -494,14 +494,14 @@ fn plan(doc: &Document, page: &Page, r: &Lines, line: std::ops::Range<usize>, ne
         return Err(Refused::OffPage);
     }
     to.places.extend([was, now]);
-    for i in p..q {
+    for (i, l) in all.iter().enumerate().take(q).skip(p) {
         to.gone.insert(line.start + i);
-        to.touched.extend(all[i].show);
+        to.touched.extend(l.show);
     }
     if shift != 0.0 {
-        for i in q..all.len() {
+        for (i, l) in all.iter().enumerate().skip(q) {
             to.moved.insert(line.start + i, shift);
-            to.touched.extend(all[i].show);
+            to.touched.extend(l.show);
         }
     }
     if !words.is_empty() {
@@ -600,10 +600,14 @@ pub fn retype(doc: &Document, changes: &[(usize, usize, String)], cancel: &Cance
         let mut res = doc.dict_get(&page.dict, "Resources").and_then(|r| r.as_dict().cloned()).unwrap_or_default();
         let mut fonts = doc.dict_get(&res, "Font").and_then(|f| f.as_dict().cloned()).unwrap_or_default();
         let taken = |base: &str| (0..).map(|i| key(&format!("Cm{}{i}", base.replace('-', "")))).find(|k| !fonts.contains_key(k)).unwrap_or_else(|| key(base));
+        let other = |f: &Font| {
+            let (base, letters) = like(f, doc, cancel);
+            (base, taken(base), letters)
+        };
         let mut to = Plan::default();
         for (line, text) in lines {
             let line = r.lines.get(line).ok_or(Refused::OtherFile)?.clone();
-            plan(doc, page, &r, line, text, &mut to, &taken, cancel)?;
+            plan(page, &r, line, text, &mut to, &other)?;
         }
         if to.touched.is_empty() {
             continue;
