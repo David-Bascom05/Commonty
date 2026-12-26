@@ -7,6 +7,7 @@
 //! keep a change waiting: it reads the boxes with nothing held.
 use crate::library::Note;
 use crate::{Blobs, Photos};
+use commonty_photos_core::pack::Size;
 use commonty_storage::merged;
 use std::collections::BTreeMap;
 use std::ops::{Deref, DerefMut};
@@ -32,6 +33,18 @@ impl Shared {
     pub fn new(p: Photos) -> Shared { Shared { now: RwLock::new(Arc::new(p)), changing: Mutex::default(), refreshing: Mutex::default() } }
 
     pub fn read(&self) -> Arc<Photos> { self.now.read().unwrap_or_else(|e| e.into_inner()).clone() }
+
+    /// `Photos::image` of the library as it stands. A change under way can
+    /// have put a tile in another pack already and not be in place yet: a tile
+    /// not found waits for that change, and is looked for once more.
+    pub fn image(&self, b: &dyn Blobs, size: Size, id: &[u8; 32], open: bool) -> Result<Vec<u8>, String> {
+        let before = self.read();
+        let got = before.image(b, size, id, open);
+        if got.is_ok() || !matches!(size, Size::Grid | Size::Grid2x) || before.get(id, open).is_none() { return got; }
+        drop(self.changing.lock());
+        let now = self.read();
+        if Arc::ptr_eq(&before, &now) { got } else { now.image(b, size, id, open) }
+    }
 
     /// Waits for the change under way, never for a read.
     pub fn write(&self) -> Change<'_> {

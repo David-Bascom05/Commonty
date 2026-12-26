@@ -845,7 +845,7 @@ impl PhotosExt for Device {
             if ids.len() > commonty_photos_render::SHEET_MOST { return Err("no such picture".into()); }
             let shown = self.hidden_open();
             o.lib.read().check(&ids, shown)?;
-            let tiles: Vec<_> = ids.iter().map(|i| o.lib.read().image(&Store(self), Size::Grid, i, shown).ok()).collect();
+            let tiles: Vec<_> = ids.iter().map(|i| o.lib.image(&Store(self), Size::Grid, i, shown).ok()).collect();
             return Ok((commonty_photos_render::sheet(&tiles)?, "image/jpeg", false));
         }
         let (size, fitted, id) = match kind {
@@ -865,7 +865,7 @@ impl PhotosExt for Device {
             lib.check(&[i], shown)?;
             lib.cacheable(&i)
         };
-        let screen = |size| o.lib.read().image(&Store(self), size, &i, shown);
+        let screen = |size| o.lib.image(&Store(self), size, &i, shown);
         match fitted {
             // a hidden photo's fitted picture is made each time, never kept
             Some(fit) if keep => Ok((o.fitted.get(id, fit, screen)?.to_vec(), "image/jpeg", keep)),
