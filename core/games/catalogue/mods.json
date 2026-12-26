@@ -1,0 +1,566 @@
+{
+ "7-days-to-die": {
+  "folder": "Mods",
+  "kind": "package",
+  "players": "some"
+ },
+ "abiotic-factor": {},
+ "american-truck-simulator": {},
+ "among-us-impostor": {
+  "ext": [
+   "dll"
+  ],
+  "folder": "plugins",
+  "kind": "files",
+  "players": "none"
+ },
+ "ark-survival-ascended": {},
+ "ark-survival-evolved": {},
+ "arma-reforger": {},
+ "astro-colony": {},
+ "astroneer": {},
+ "avorion": {},
+ "banana-shooter": {},
+ "barotrauma": {},
+ "battalion-legacy": {},
+ "black-mesa": {},
+ "brickadia": {},
+ "citadel-forged-with-fire": {
+  "no": "The game has no mod support."
+ },
+ "colony-survival": {},
+ "conan-exiles-enhanced": {
+  "ext": [
+   "pak"
+  ],
+  "folder": "ConanSandbox/Mods",
+  "kind": "whole",
+  "list": {
+   "file": "ConanSandbox/Mods/modlist.txt",
+   "form": "files",
+   "ordered": true
+  },
+  "players": "same"
+ },
+ "core-keeper": {
+  "folder": "CoreKeeperServer_Data/StreamingAssets/Mods",
+  "kind": "package",
+  "players": "some"
+ },
+ "counter-strike-2": {},
+ "counter-strike-source": {
+  "ext": [
+   "bsp",
+   "nav"
+  ],
+  "folder": "cstrike/maps",
+  "kind": "files",
+  "players": "sent",
+  "say": "Maps go in here. To play one, set World in Settings to its name."
+ },
+ "craftopia": {},
+ "cryofall": {},
+ "cubic-odyssey": {
+  "no": "The game has no mod support."
+ },
+ "custom-hlds-engine-game": {},
+ "custom-rehlds-engine-game": {},
+ "ddnet": {
+  "ext": [
+   "map"
+  ],
+  "folder": "maps",
+  "kind": "files",
+  "players": "sent",
+  "say": "Maps go in here. To play one, set Server Map in Settings to its name."
+ },
+ "dead-matter": {},
+ "don-t-starve-together": {},
+ "eco": {
+  "folder": "Mods",
+  "kind": "package",
+  "players": "sent"
+ },
+ "empyrion-galactic-survival": {
+  "folder": "Content/Mods",
+  "kind": "package",
+  "players": "none"
+ },
+ "enshrouded": {},
+ "euro-truck-simulator-2": {},
+ "factorio": {
+  "ext": [
+   "zip"
+  ],
+  "folder": "mods",
+  "kind": "whole",
+  "players": "same"
+ },
+ "fof": {
+  "ext": [
+   "bsp",
+   "nav"
+  ],
+  "folder": "fof/maps",
+  "kind": "files",
+  "players": "sent",
+  "say": "Maps go in here. To play one, set World in Settings to its name."
+ },
+ "foundry": {},
+ "frozen-flame": {},
+ "ground-branch": {},
+ "holdfast-naw": {},
+ "humanitz": {
+  "ext": [
+   "pak",
+   "ucas",
+   "utoc"
+  ],
+  "folder": "TSSGame/Content/Paks/~mods",
+  "kind": "files",
+  "players": "some"
+ },
+ "hurtworld": {},
+ "icarus": {
+  "ext": [
+   "pak",
+   "ucas",
+   "utoc"
+  ],
+  "folder": "Icarus/Content/Paks/mods",
+  "kind": "files",
+  "players": "same",
+  "say": "Several mods at once usually have to be merged into one file first."
+ },
+ "insurgency": {
+  "ext": [
+   "bsp",
+   "nav"
+  ],
+  "folder": "insurgency/maps",
+  "kind": "files",
+  "players": "sent",
+  "say": "Maps go in here. To play one, set World in Settings to its name."
+ },
+ "insurgency-sandstorm": {},
+ "iosoccer": {
+  "ext": [
+   "bsp"
+  ],
+  "folder": "iosoccer/maps",
+  "kind": "files",
+  "players": "sent",
+  "say": "Maps go in here. To play one, set World in Settings to its name."
+ },
+ "killing-floor-2": {},
+ "left-4-dead": {
+  "ext": [
+   "vpk"
+  ],
+  "folder": "left4dead/addons",
+  "kind": "whole",
+  "players": "same",
+  "say": "To play a campaign you add, set World in Settings to its first map."
+ },
+ "left-4-dead-2": {
+  "ext": [
+   "vpk"
+  ],
+  "folder": "left4dead2/addons",
+  "kind": "whole",
+  "players": "same",
+  "say": "To play a campaign you add, set World in Settings to its first map."
+ },
+ "longvinter": {},
+ "midnight-ghost-hunt": {},
+ "military-conflict-vietnam": {
+  "ext": [
+   "bsp",
+   "nav"
+  ],
+  "folder": "vietnam/maps",
+  "kind": "files",
+  "players": "same",
+  "say": "Maps go in here. To play one, set Default Map in Settings to its name."
+ },
+ "mindustry": {
+  "ext": [
+   "jar",
+   "zip"
+  ],
+  "folder": "config/mods",
+  "kind": "whole",
+  "players": "some"
+ },
+ "minecraft": {
+  "ext": [
+   "zip"
+  ],
+  "folder": "world/datapacks",
+  "kind": "whole",
+  "players": "none",
+  "say": "Data packs go in here. For mods or plugins, make a Minecraft server with Fabric, Forge, NeoForge or Paper."
+ },
+ "minecraft-bedrock": {},
+ "minecraft-fabric": {
+  "ext": [
+   "jar"
+  ],
+  "kind": "whole"
+ },
+ "minecraft-forge": {
+  "ext": [
+   "jar"
+  ],
+  "kind": "whole"
+ },
+ "minecraft-modpack": {
+  "ext": [
+   "jar"
+  ],
+  "kind": "whole"
+ },
+ "minecraft-neoforge": {
+  "ext": [
+   "jar"
+  ],
+  "kind": "whole"
+ },
+ "minecraft-paper": {
+  "ext": [
+   "jar"
+  ],
+  "kind": "whole"
+ },
+ "minetest": {},
+ "modiverse": {},
+ "mordhau": {},
+ "mount-blade-ii-bannerlord": {},
+ "myth-of-empires": {},
+ "necesse": {
+  "ext": [
+   "jar"
+  ],
+  "folder": "mods",
+  "kind": "whole",
+  "players": "same"
+ },
+ "neosvr": {
+  "ext": [
+   "dll"
+  ],
+  "folder": "nml_mods",
+  "kind": "files",
+  "players": "some",
+  "say": "Turn on Enable Mod Loader in Settings first: without it the game loads no mods."
+ },
+ "night-of-the-dead": {},
+ "nightingale": {
+  "no": "The game's makers do not support mods, and its server loads none."
+ },
+ "nmrih": {
+  "ext": [
+   "bsp",
+   "nav"
+  ],
+  "folder": "nmrih/maps",
+  "kind": "files",
+  "players": "sent",
+  "say": "Maps go in here. To play one, set World in Settings to its name."
+ },
+ "no-love-lost": {},
+ "no-one-survived": {},
+ "nova-life-amboise": {
+  "ext": [
+   "dll"
+  ],
+  "folder": "Plugins",
+  "kind": "files",
+  "players": "none"
+ },
+ "onset": {},
+ "open-fortress": {
+  "ext": [
+   "bsp",
+   "nav"
+  ],
+  "folder": "open_fortress/maps",
+  "kind": "files",
+  "players": "sent",
+  "say": "Maps go in here. To play one, set World in Settings to its name."
+ },
+ "openra": {},
+ "openttd": {},
+ "operation-harsh-doorstop": {
+  "folder": "HarshDoorstop/Mods",
+  "kind": "package",
+  "players": "sent"
+ },
+ "palworld": {},
+ "pavlov-vr": {},
+ "pixark": {},
+ "plains-of-pain": {},
+ "portal-knights": {},
+ "post-scriptum": {},
+ "project-zomboid": {},
+ "puck": {},
+ "qanga": {
+  "no": "The game does not support mods at present."
+ },
+ "quake-live": {},
+ "resonite": {
+  "ext": [
+   "dll"
+  ],
+  "folder": "Headless/rml_mods",
+  "kind": "files",
+  "players": "some",
+  "say": "Turn on Enable Mod Loader in Settings first: without it the game loads no mods."
+ },
+ "rising-world-java-legacy": {
+  "folder": "plugins",
+  "kind": "package",
+  "players": "none"
+ },
+ "rising-world-unity": {},
+ "risk-of-rain-2": {},
+ "runescape-dragonwilds": {
+  "ext": [
+   "pak",
+   "ucas",
+   "utoc"
+  ],
+  "folder": "RSDragonwilds/Content/Paks/~mods",
+  "kind": "files",
+  "players": "some",
+  "say": "A mod needs its .pak, .ucas and .utoc together: drop its zip or all three."
+ },
+ "rust": {
+  "ext": [
+   "cs"
+  ],
+  "folder": "oxide/plugins",
+  "kind": "files",
+  "players": "none",
+  "say": "Set Modding Framework in Settings to Oxide first: without it the game loads no plugins."
+ },
+ "rust-autowipe": {
+  "ext": [
+   "cs"
+  ],
+  "folder": "oxide/plugins",
+  "kind": "files",
+  "players": "none",
+  "say": "Set Modding Framework in Settings to Oxide first: without it the game loads no plugins."
+ },
+ "rust-staging": {
+  "ext": [
+   "cs"
+  ],
+  "folder": "carbon/plugins",
+  "kind": "files",
+  "players": "none"
+ },
+ "satisfactory": {},
+ "scp-sl": {
+  "ext": [
+   "dll"
+  ],
+  "folder": ".config/SCP Secret Laboratory/LabAPI/plugins/global",
+  "kind": "files",
+  "players": "none"
+ },
+ "scp-sl-exiled": {
+  "ext": [
+   "dll"
+  ],
+  "folder": ".config/EXILED/Plugins",
+  "kind": "files",
+  "players": "none"
+ },
+ "smalland-survive-the-wilds": {},
+ "solace-crafting": {},
+ "soldat": {
+  "ext": [
+   "pms"
+  ],
+  "folder": "maps",
+  "kind": "files",
+  "list": {
+   "file": "mapslist.txt",
+   "form": "stems"
+  },
+  "players": "sent",
+  "say": "Maps go in here, and into the rotation."
+ },
+ "sons-of-the-forest": {},
+ "soulmask": {},
+ "sourcecoop": {
+  "ext": [
+   "smx"
+  ],
+  "folder": "bms/addons/sourcemod/plugins",
+  "kind": "files",
+  "players": "none"
+ },
+ "space-engineers": {},
+ "space-engineers-torch": {},
+ "squad": {},
+ "starbound": {
+  "ext": [
+   "pak"
+  ],
+  "folder": "mods",
+  "kind": "whole",
+  "players": "same"
+ },
+ "starrupture": {
+  "ext": [
+   "pak",
+   "ucas",
+   "utoc"
+  ],
+  "folder": "StarRupture/Content/Paks",
+  "kind": "files",
+  "players": "some"
+ },
+ "stationeers": {},
+ "stationeers-bepinex": {
+  "ext": [
+   "dll"
+  ],
+  "folder": "BepInEx/plugins",
+  "kind": "package",
+  "players": "same"
+ },
+ "stormworks-build-and-rescue": {},
+ "subnautica": {
+  "no": "This server loads none: Subnautica's mods run in each player's own game."
+ },
+ "subsistence": {},
+ "supertuxkart": {},
+ "sven-co-op": {},
+ "swords-n-magic-and-stuff": {},
+ "team-fortress-2-classic": {
+  "ext": [
+   "bsp",
+   "nav"
+  ],
+  "folder": "tf2classic/maps",
+  "kind": "files",
+  "players": "sent",
+  "say": "Maps go in here. To play one, set World in Settings to its name."
+ },
+ "teeworlds": {},
+ "terraria": {
+  "no": "The plain Terraria server loads none. Make a Terraria: tModLoader or Terraria: TShock server for them."
+ },
+ "terraria-tmodloader": {
+  "ext": [
+   "tmod"
+  ],
+  "folder": "mods",
+  "kind": "whole",
+  "list": {
+   "file": "mods/enabled.json",
+   "form": "json"
+  },
+  "players": "sent"
+ },
+ "terraria-tshock": {
+  "ext": [
+   "dll"
+  ],
+  "folder": "ServerPlugins",
+  "kind": "files",
+  "players": "none"
+ },
+ "terratech-worlds": {},
+ "the-battle-for-wesnoth": {
+  "no": "This server only passes games between players: add-ons are installed in each player's own game."
+ },
+ "the-bus": {
+  "folder": "TheBus/Mods",
+  "kind": "package",
+  "players": "some"
+ },
+ "the-forest": {},
+ "the-front": {},
+ "the-isle": {},
+ "the-lord-of-the-rings-return-to-moria": {
+  "ext": [
+   "pak",
+   "ucas",
+   "utoc"
+  ],
+  "folder": "Moria/Content/Paks/Mods",
+  "kind": "files",
+  "players": "some"
+ },
+ "the-ship-murder-party": {},
+ "tower-unite": {},
+ "unturned": {},
+ "v-rising": {
+  "say": "Mods need BepInEx: make a V Rising (BepInEx) server for them."
+ },
+ "v-rising-bepinex": {
+  "ext": [
+   "dll"
+  ]
+ },
+ "valheim": {
+  "say": "Mods need BepInEx: make a Valheim (BepInEx) server for them."
+ },
+ "valheim-bepinex": {
+  "ext": [
+   "dll"
+  ]
+ },
+ "valheim-plus-mod": {
+  "ext": [
+   "dll"
+  ]
+ },
+ "vein": {},
+ "veloren": {
+  "ext": [
+   "plugin.tar"
+  ],
+  "folder": "assets/plugins",
+  "kind": "whole",
+  "players": "same"
+ },
+ "vintage-story": {
+  "ext": [
+   "zip",
+   "dll",
+   "cs"
+  ],
+  "folder": "data/Mods",
+  "kind": "whole",
+  "players": "sent"
+ },
+ "voyagers-of-nera": {},
+ "windrose": {
+  "ext": [
+   "pak",
+   "ucas",
+   "utoc"
+  ],
+  "folder": "R5/Content/Paks/~mods",
+  "kind": "files",
+  "players": "same"
+ },
+ "wreckfest": {},
+ "wreckfest-2": {},
+ "wurm-unlimited": {},
+ "xonotic": {
+  "ext": [
+   "pk3"
+  ],
+  "folder": ".xonotic/data",
+  "kind": "whole",
+  "players": "some"
+ },
+ "zombie-survival-game-online": {}
+}

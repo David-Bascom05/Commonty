@@ -13,7 +13,7 @@ use commonty_app_device::device::Device;
 use commonty_app_device::sitting::{Held, Sitting};
 use base64::Engine;
 use commonty_accounts_guests::access::{may, Action, Place};
-use commonty_games_core::catalogue::{bundled, Catalogue, Game, ModSource};
+use commonty_games_core::catalogue::{bundled, Catalogue, Game, ModSource, Mods};
 use commonty_games_core::state::{word, Status, Word};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -97,6 +97,8 @@ pub trait Source: Send + Sync {
     fn ssh_key(&self) -> Result<String, String>;
     /// a GET from a mod source (commonty_games_mods::fetch)
     fn mods_get(&self, url: &str) -> Result<Vec<u8>, String>;
+    /// what was just dropped on the window, taken once
+    fn dropped(&self) -> Vec<std::path::PathBuf> { vec![] }
     /// the last answers as kept on this device, readable to it alone and only
     /// while unlocked; None: none, or kept in memory only
     fn kept(&self) -> Result<Option<Vec<u8>>, String>;
@@ -767,7 +769,10 @@ impl Games {
         p["backupFailed"] = json!(took);
         // a world from another host: the owner's, where it can be laid out
         let takes = crate::games_worlds::Uploads::of(p["game"].as_str().unwrap_or_default()).is_some();
-        p["modsOlder"] = json!(heard.mods["older"] == true);
+        // a box of an older release: it knows no mods for this game, or not how its files lie
+        let files = catalogue().game(p["game"].as_str().unwrap_or_default()).and_then(|g| g.mods.as_ref()).is_some_and(|m| m.source == ModSource::Files);
+        p["modsOlder"] = json!(heard.mods["older"] == true || (files && heard.mods.is_object() && heard.mods["files"] != true));
+        p["can"]["modFiles"] = json!(cfg!(not(target_os = "android")) && p["can"]["mods"] == true);
         p["can"]["upload"] = json!(cfg!(not(target_os = "android")) && takes && p["owner"].is_null());
         // one tap for someone already on another server of theirs; anyone else
         // is invited by typing their exact username. The page is never given
@@ -974,10 +979,15 @@ impl Games {
             }
             "modSearch" => self.mod_search(&*src, id, a["q"].as_str().unwrap_or_default()),
             "modInstall" => self.mod_install(&*src, id, a["mod"]["project"].as_str().unwrap_or_default()),
-            what @ ("modSwitch" | "modRemove") => {
+            "modDropped" => self.mods_put(&*src, id, &src.dropped()),
+            what @ ("modSwitch" | "modRemove" | "modOrder") => {
                 let k = self.known(&*src, id)?;
                 let name = a["name"].as_str().unwrap_or_default();
-                let req = if what == "modSwitch" { json!({ "do": "mod-switch", "name": name, "on": a["on"] == true }) } else { json!({ "do": "mod-remove", "name": name }) };
+                let req = match what {
+                    "modSwitch" => json!({ "do": "mod-switch", "name": name, "on": a["on"] == true }),
+                    "modOrder" => json!({ "do": "mod-order", "names": a["names"] }),
+                    _ => json!({ "do": "mod-remove", "name": name }),
+                };
                 self.ask(&*src, &k, node_ask(&k.node, req), LOOK_WAIT)?;
                 self.at(&*src, |st| st.look_again(id))?;
                 Ok(json!({ "restart": true }))
@@ -1370,13 +1380,9 @@ impl Games {
     /// server's mod folder; the server asks to be restarted
     fn mod_install(&self, src: &dyn Source, id: &str, project: &str) -> Result<Value, String> {
         use commonty_games_mods::{check, ficsit, modrinth, thunderstore, with_dependencies, Error};
-        let k = self.known(src, id)?;
-        if !may(k.place, Action::Mods) {
-            return Err("only the server's owner and managers may".into());
-        }
-        let (g, m) = self.mods_of(src, &k)?;
+        let (k, m, on) = self.mods_open(src, id)?;
+        let (g, _) = self.mods_of(src, &k)?;
         let form = self.at(src, |st| st.form_heard(id))?;
-        let on = self.mods_on(src, &k)?;
         let get = |url: &str| -> Result<Value, Error> { serde_json::from_slice(&src.mods_get(url).map_err(Error::Network)?).map_err(|_| Error::Answer("not JSON")) };
         let files = match m.source {
             ModSource::Modrinth => {
@@ -1414,22 +1420,40 @@ impl Games {
         Ok(json!({ "restart": true, "installed": installed }))
     }
 
+    // a server whose mods this member may change, and what is on it now
+    pub(crate) fn mods_open(&self, src: &dyn Source, id: &str) -> Result<(Known, &'static Mods, Value), String> {
+        let k = self.known(src, id)?;
+        if !may(k.place, Action::Mods) {
+            return Err("only the server's owner and managers may".into());
+        }
+        let (_, m) = self.mods_of(src, &k)?;
+        let on = self.mods_on(src, &k)?;
+        Ok((k, m, on))
+    }
+
+    pub(crate) fn look_soon(&self, src: &dyn Source, id: &str) -> Result<(), String> {
+        self.at(src, |st| st.look_again(id))
+    }
+
     /// One mod file to the server's box, in pieces where it takes them
-    fn mod_send(&self, src: &dyn Source, k: &Known, name: &str, bytes: &[u8], pieces: bool, replace: bool) -> Result<(), String> {
+    pub(crate) fn mod_send(&self, src: &dyn Source, k: &Known, name: &str, bytes: &[u8], pieces: bool, replace: bool) -> Result<Value, String> {
         let b64 = |b: &[u8]| base64::engine::general_purpose::STANDARD.encode(b);
         if !pieces {
-            self.ask(src, k, node_ask(&k.node, json!({ "do": "mod-install", "name": name, "bytes_b64": b64(bytes) })), CHANGE_WAIT)?;
-            return Ok(());
+            if bytes.len() > MOD_MOST {
+                return Err(format!("{name} is larger than the 6 MB its box takes before its update"));
+            }
+            return self.ask(src, k, node_ask(&k.node, json!({ "do": "mod-install", "name": name, "bytes_b64": b64(bytes) })), CHANGE_WAIT);
         }
         let sha256 = commonty_games_mods::sha256(bytes);
+        let mut said = Value::Null;
         let last = bytes.len().div_ceil(MOD_PIECE).max(1) - 1;
         for n in 0..=last {
             let at = n * MOD_PIECE;
             let piece = &bytes[at..bytes.len().min(at + MOD_PIECE)];
             let ask = json!({ "do": "mod-write", "name": name, "offset": at, "bytes_b64": b64(piece), "end": n == last, "sha256": sha256, "replace": replace });
-            self.ask(src, k, node_ask(&k.node, ask), CHANGE_WAIT)?;
+            said = self.ask(src, k, node_ask(&k.node, ask), CHANGE_WAIT)?;
         }
-        Ok(())
+        Ok(said)
     }
 }
 
@@ -1708,6 +1732,10 @@ impl Source for Live {
     fn ssh_key(&self) -> Result<String, String> {
         let k = self.on()?.ssh_key()?;
         Ok(commonty_app_device::ask_pace::openssh_public(&k.verifying_key().to_bytes()))
+    }
+
+    fn dropped(&self) -> Vec<std::path::PathBuf> {
+        self.on().map(crate::games_mods::take_dropped).unwrap_or_default()
     }
 
     fn mods_get(&self, url: &str) -> Result<Vec<u8>, String> {
@@ -2045,6 +2073,29 @@ mod tests {
             let e = r.unwrap_err();
             assert!(e.contains(why) && sent.is_empty(), "{e}");
         }
+    }
+
+    #[test]
+    fn a_mod_by_file_waits_for_a_box_that_knows_how_it_lies() {
+        let (g, f, src) = fake(1);
+        g.list_heard(&*src, Ok(json!({ "games": [{ "id": "00000000000000a1", "name": "days", "game": "7-days-to-die", "boxKey": hex::encode([2u8; 32]) }] })));
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::create_dir(tmp.path().join("Better")).unwrap();
+        std::fs::write(tmp.path().join("Better/ModInfo.xml"), "x").unwrap();
+        let put = |on: Value, name: &str| {
+            *f.mods.lock().unwrap() = Some(Ok(on));
+            f.sent.lock().unwrap().clear();
+            let r = g.mods_put(&*src, "00000000000000a1", &[tmp.path().join("Better"), tmp.path().join(name)]);
+            (r, f.sent.lock().unwrap().len())
+        };
+        let new = json!({ "mods": [], "build": null, "pieces": true, "files": true });
+        std::fs::write(tmp.path().join("a.zip"), "PK").unwrap();
+        assert_eq!(put(new.clone(), "a.zip").1, 2);
+        // one that can't be read stops all before any goes
+        let (r, sent) = put(new, "gone.zip");
+        assert!(r.is_err() && sent == 0);
+        let (r, sent) = put(json!({ "mods": [], "pieces": true }), "a.zip");
+        assert!(r.unwrap_err().contains("after its update") && sent == 0);
     }
 
     #[test]

@@ -146,3 +146,6 @@
 .games-page .restart { padding: 10px 14px; background: var(--panel); border-radius: var(--r-sm); }
 .games-page .row.confirm { margin-top: 0; }
 .games-page .spanel .spec { max-width: 60ch; margin-top: 6px; }
+.games-page .mod-drop { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 12px 0; padding: 16px 18px; border: 2px dashed var(--edge); border-radius: var(--r-md); background: var(--panel); }
+.games-page .mod-drop .grow { flex: 1; min-width: 160px; color: var(--ink-2); }
+.games-page .mod-drop.over { border-color: var(--green); }

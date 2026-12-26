@@ -27,6 +27,12 @@
    "egg": "games-steamcmd/7_days_to_die/egg-7-days-to-die.json",
    "id": "7-days-to-die",
    "memory_mib": 8192,
+   "mods": {
+    "folder": "Mods",
+    "kind": "package",
+    "players": "some",
+    "source": "files"
+   },
    "name": "7 Days To Die",
    "ports": {
     "SERVER_PORT": 26900,
@@ -336,6 +342,15 @@
    "egg": "games-standalone/among_us/impostor_server/egg-among-us--impostor-server.json",
    "id": "among-us-impostor",
    "memory_mib": 512,
+   "mods": {
+    "ext": [
+     "dll"
+    ],
+    "folder": "plugins",
+    "kind": "files",
+    "players": "none",
+    "source": "files"
+   },
    "name": "Among Us (Impostor)",
    "ports": {
     "SERVER_PORT": 22023
@@ -2019,6 +2034,20 @@
    "egg": "games-steamcmd/conan_exiles/pterodactyl-egg-conan-exiles-enhanced.json",
    "id": "conan-exiles-enhanced",
    "memory_mib": 6144,
+   "mods": {
+    "ext": [
+     "pak"
+    ],
+    "folder": "ConanSandbox/Mods",
+    "kind": "whole",
+    "list": {
+     "file": "ConanSandbox/Mods/modlist.txt",
+     "form": "files",
+     "ordered": true
+    },
+    "players": "same",
+    "source": "files"
+   },
    "name": "Conan Exiles Enhanced",
    "ports": {
     "QUERY_PORT": 27015,
@@ -2095,6 +2124,12 @@
    "egg": "games-steamcmd/core_keeper/egg-core-keeper.json",
    "id": "core-keeper",
    "memory_mib": 2048,
+   "mods": {
+    "folder": "CoreKeeperServer_Data/StreamingAssets/Mods",
+    "kind": "package",
+    "players": "some",
+    "source": "files"
+   },
    "name": "Core Keeper",
    "ports": {
     "SERVER_PORT": 27015
@@ -2393,6 +2428,16 @@
    "egg": "games-steamcmd/counter_strike/counter_strike_source/egg-pterodactyl-counter--strike--source.json",
    "id": "counter-strike-source",
    "memory_mib": 2048,
+   "mods": {
+    "ext": [
+     "bsp",
+     "nav"
+    ],
+    "folder": "cstrike/maps",
+    "kind": "files",
+    "players": "sent",
+    "source": "files"
+   },
    "name": "Counter-Strike: Source",
    "ports": {
     "SERVER_PORT": 27015
@@ -3032,6 +3077,15 @@
    "egg": "games-steamcmd/ddnet/egg-d-d-net.json",
    "id": "ddnet",
    "memory_mib": 512,
+   "mods": {
+    "ext": [
+     "map"
+    ],
+    "folder": "maps",
+    "kind": "files",
+    "players": "sent",
+    "source": "files"
+   },
    "name": "DDNet",
    "ports": {
     "SERVER_PORT": 8303
@@ -3387,6 +3441,12 @@
    "egg": "games-steamcmd/eco/egg-eco.json",
    "id": "eco",
    "memory_mib": 4096,
+   "mods": {
+    "folder": "Mods",
+    "kind": "package",
+    "players": "sent",
+    "source": "files"
+   },
    "name": "Eco",
    "ports": {
     "RCON_PORT": 3001,
@@ -3621,6 +3681,12 @@
    "egg": "games-steamcmd/empyrion/egg-empyrion--galactic-survival.json",
    "id": "empyrion-galactic-survival",
    "memory_mib": 8192,
+   "mods": {
+    "folder": "Content/Mods",
+    "kind": "package",
+    "players": "none",
+    "source": "files"
+   },
    "name": "Empyrion: Galactic Survival",
    "ports": {
     "SERVER_PORT": 27015,
@@ -4017,7 +4083,11 @@
    "join": "In Factorio, choose Multiplayer, then Connect to address, and paste it.",
    "memory_mib": 2048,
    "mods": {
+    "ext": [
+     "zip"
+    ],
     "folder": "mods",
+    "kind": "whole",
     "players": "same",
     "source": "files"
    },
@@ -4211,6 +4281,16 @@
    "egg": "games-steamcmd/fof/egg-fof.json",
    "id": "fof",
    "memory_mib": 6144,
+   "mods": {
+    "ext": [
+     "bsp",
+     "nav"
+    ],
+    "folder": "fof/maps",
+    "kind": "files",
+    "players": "sent",
+    "source": "files"
+   },
    "name": "Fistful of Frags",
    "ports": {
     "SERVER_PORT": 27015
@@ -4874,6 +4954,17 @@
    "egg": "games-steamcmd/humanitz/egg-humanit-z.json",
    "id": "humanitz",
    "memory_mib": 6144,
+   "mods": {
+    "ext": [
+     "pak",
+     "ucas",
+     "utoc"
+    ],
+    "folder": "TSSGame/Content/Paks/~mods",
+    "kind": "files",
+    "players": "some",
+    "source": "files"
+   },
    "name": "HumanitZ",
    "ports": {
     "QUERY_PORT": 27015,
@@ -5527,6 +5618,17 @@
    "egg": "games-steamcmd/icarus/pterodactyl-egg-icarus.json",
    "id": "icarus",
    "memory_mib": 8192,
+   "mods": {
+    "ext": [
+     "pak",
+     "ucas",
+     "utoc"
+    ],
+    "folder": "Icarus/Content/Paks/mods",
+    "kind": "files",
+    "players": "same",
+    "source": "files"
+   },
    "name": "Icarus",
    "ports": {
     "QUERY_PORT": 27015,
@@ -5605,6 +5707,16 @@
    "egg": "games-steamcmd/insurgency/pterodactyl-egg-insurgency.json",
    "id": "insurgency",
    "memory_mib": 6144,
+   "mods": {
+    "ext": [
+     "bsp",
+     "nav"
+    ],
+    "folder": "insurgency/maps",
+    "kind": "files",
+    "players": "sent",
+    "source": "files"
+   },
    "name": "Insurgency",
    "ports": {
     "SERVER_PORT": 27015
@@ -5788,6 +5900,15 @@
    "egg": "games-steamcmd/iosoccer/egg-iosoccer-server.json",
    "id": "iosoccer",
    "memory_mib": 6144,
+   "mods": {
+    "ext": [
+     "bsp"
+    ],
+    "folder": "iosoccer/maps",
+    "kind": "files",
+    "players": "sent",
+    "source": "files"
+   },
    "name": "IOSoccer",
    "ports": {
     "SERVER_PORT": 27015
@@ -6062,6 +6183,15 @@
    "egg": "games-steamcmd/left4dead/egg-left4-dead.json",
    "id": "left-4-dead",
    "memory_mib": 2048,
+   "mods": {
+    "ext": [
+     "vpk"
+    ],
+    "folder": "left4dead/addons",
+    "kind": "whole",
+    "players": "same",
+    "source": "files"
+   },
    "name": "Left 4 Dead",
    "ports": {
     "SERVER_PORT": 27015
@@ -6132,6 +6262,15 @@
    "egg": "games-steamcmd/left4dead_2/egg-left4-dead2.json",
    "id": "left-4-dead-2",
    "memory_mib": 2048,
+   "mods": {
+    "ext": [
+     "vpk"
+    ],
+    "folder": "left4dead2/addons",
+    "kind": "whole",
+    "players": "same",
+    "source": "files"
+   },
    "name": "Left 4 Dead 2",
    "ports": {
     "SERVER_PORT": 27015
@@ -6718,6 +6857,16 @@
    "egg": "games-steamcmd/military_conflict_vietnam/pterodactyl-egg-military-conflict-vietnam.json",
    "id": "military-conflict-vietnam",
    "memory_mib": 6144,
+   "mods": {
+    "ext": [
+     "bsp",
+     "nav"
+    ],
+    "folder": "vietnam/maps",
+    "kind": "files",
+    "players": "same",
+    "source": "files"
+   },
    "name": "Military Conflict: Vietnam",
    "ports": {
     "SERVER_PORT": 27015
@@ -6831,6 +6980,16 @@
    "egg": "games-standalone/mindustry/egg-mindustry.json",
    "id": "mindustry",
    "memory_mib": 1024,
+   "mods": {
+    "ext": [
+     "jar",
+     "zip"
+    ],
+    "folder": "config/mods",
+    "kind": "whole",
+    "players": "some",
+    "source": "files"
+   },
    "name": "Mindustry",
    "ports": {
     "SERVER_PORT": 6567
@@ -6901,6 +7060,15 @@
    "id": "minecraft",
    "join": "In Minecraft, choose Multiplayer, then Add Server, and paste the address.",
    "memory_mib": 3072,
+   "mods": {
+    "ext": [
+     "zip"
+    ],
+    "folder": "world/datapacks",
+    "kind": "whole",
+    "players": "none",
+    "source": "files"
+   },
    "name": "Minecraft",
    "ports": {
     "SERVER_PORT": 25565
@@ -7137,7 +7305,11 @@
    "join": "In Minecraft, choose Multiplayer, then Add Server, and paste the address.",
    "memory_mib": 8192,
    "mods": {
+    "ext": [
+     "jar"
+    ],
     "folder": "mods",
+    "kind": "whole",
     "source": "modrinth"
    },
    "name": "Minecraft: a Modrinth modpack",
@@ -7236,7 +7408,11 @@
    "join": "In Minecraft, choose Multiplayer, then Add Server, and paste the address.",
    "memory_mib": 8192,
    "mods": {
+    "ext": [
+     "jar"
+    ],
     "folder": "mods",
+    "kind": "whole",
     "loader": "fabric",
     "source": "modrinth"
    },
@@ -7352,7 +7528,11 @@
    "join": "In Minecraft, choose Multiplayer, then Add Server, and paste the address.",
    "memory_mib": 8192,
    "mods": {
+    "ext": [
+     "jar"
+    ],
     "folder": "mods",
+    "kind": "whole",
     "loader": "forge",
     "source": "modrinth"
    },
@@ -7473,7 +7653,11 @@
    "join": "In Minecraft, choose Multiplayer, then Add Server, and paste the address.",
    "memory_mib": 8192,
    "mods": {
+    "ext": [
+     "jar"
+    ],
     "folder": "mods",
+    "kind": "whole",
     "loader": "neoforge",
     "source": "modrinth"
    },
@@ -7572,7 +7756,11 @@
    "join": "In Minecraft, choose Multiplayer, then Add Server, and paste the address.",
    "memory_mib": 3072,
    "mods": {
+    "ext": [
+     "jar"
+    ],
     "folder": "plugins",
+    "kind": "whole",
     "loader": "paper",
     "players": "none",
     "source": "modrinth"
@@ -8175,6 +8363,15 @@
    "egg": "games-steamcmd/necesse/egg-necesse.json",
    "id": "necesse",
    "memory_mib": 2048,
+   "mods": {
+    "ext": [
+     "jar"
+    ],
+    "folder": "mods",
+    "kind": "whole",
+    "players": "same",
+    "source": "files"
+   },
    "name": "Necesse",
    "ports": {
     "SERVER_PORT": 14159
@@ -8279,6 +8476,15 @@
    "egg": "games-steamcmd/neosvr/egg-neos-v-r.json",
    "id": "neosvr",
    "memory_mib": 6144,
+   "mods": {
+    "ext": [
+     "dll"
+    ],
+    "folder": "nml_mods",
+    "kind": "files",
+    "players": "some",
+    "source": "files"
+   },
    "name": "NeosVR",
    "ports": {
     "SERVER_PORT": 27015
@@ -8782,6 +8988,16 @@
    "egg": "games-steamcmd/nmrih/egg-nmrih.json",
    "id": "nmrih",
    "memory_mib": 6144,
+   "mods": {
+    "ext": [
+     "bsp",
+     "nav"
+    ],
+    "folder": "nmrih/maps",
+    "kind": "files",
+    "players": "sent",
+    "source": "files"
+   },
    "name": "No More Room in Hell",
    "ports": {
     "SERVER_PORT": 27015
@@ -9085,6 +9301,15 @@
    "egg": "games-steamcmd/novalife_amboise/egg-nova--life--amboise.json",
    "id": "nova-life-amboise",
    "memory_mib": 6144,
+   "mods": {
+    "ext": [
+     "dll"
+    ],
+    "folder": "Plugins",
+    "kind": "files",
+    "players": "none",
+    "source": "files"
+   },
    "name": "Nova-Life: Amboise",
    "ports": {
     "SERVER_PORT": 27015
@@ -9243,6 +9468,16 @@
    "egg": "games-steamcmd/open_fortress/egg-open-fortress.json",
    "id": "open-fortress",
    "memory_mib": 6144,
+   "mods": {
+    "ext": [
+     "bsp",
+     "nav"
+    ],
+    "folder": "open_fortress/maps",
+    "kind": "files",
+    "players": "sent",
+    "source": "files"
+   },
    "name": "Open Fortress",
    "ports": {
     "SERVER_PORT": 27015
@@ -9514,6 +9749,12 @@
    "egg": "games-steamcmd/operation_harsh_doorstop/egg-operation-harsh-doorstop.json",
    "id": "operation-harsh-doorstop",
    "memory_mib": 6144,
+   "mods": {
+    "folder": "HarshDoorstop/Mods",
+    "kind": "package",
+    "players": "sent",
+    "source": "files"
+   },
    "name": "Operation Harsh Doorstop",
    "ports": {
     "QUERY_PORT": 27005,
@@ -10887,6 +11128,15 @@
    "egg": "games-steamcmd/resonite/egg-resonite.json",
    "id": "resonite",
    "memory_mib": 6144,
+   "mods": {
+    "ext": [
+     "dll"
+    ],
+    "folder": "Headless/rml_mods",
+    "kind": "files",
+    "players": "some",
+    "source": "files"
+   },
    "name": "Resonite",
    "ports": {
     "SERVER_PORT": 27015
@@ -11000,6 +11250,12 @@
    "egg": "games-steamcmd/rising_world/legacy/egg-rising-world-java-legacy.json",
    "id": "rising-world-java-legacy",
    "memory_mib": 6144,
+   "mods": {
+    "folder": "plugins",
+    "kind": "package",
+    "players": "none",
+    "source": "files"
+   },
    "name": "Rising World Java Legacy",
    "ports": {
     "RCON_PORT": 4253,
@@ -11455,6 +11711,17 @@
    "egg": "games-steamcmd/runescape_dragonwilds/egg-pterodactyl-runescape-dragonwilds.json",
    "id": "runescape-dragonwilds",
    "memory_mib": 6144,
+   "mods": {
+    "ext": [
+     "pak",
+     "ucas",
+     "utoc"
+    ],
+    "folder": "RSDragonwilds/Content/Paks/~mods",
+    "kind": "files",
+    "players": "some",
+    "source": "files"
+   },
    "name": "RuneScape: Dragonwilds",
    "ports": {
     "SERVER_PORT": 27015
@@ -11578,6 +11845,15 @@
    "egg": "games-steamcmd/rust/vanilla/egg-pterodactyl-rust.json",
    "id": "rust",
    "memory_mib": 10240,
+   "mods": {
+    "ext": [
+     "cs"
+    ],
+    "folder": "oxide/plugins",
+    "kind": "files",
+    "players": "none",
+    "source": "files"
+   },
    "name": "Rust",
    "ports": {
     "APP_PORT": 28082,
@@ -11790,6 +12066,15 @@
    "egg": "games-steamcmd/rust/rust_autowipe/egg-pterodactyl-rust-autowipe.json",
    "id": "rust-autowipe",
    "memory_mib": 10240,
+   "mods": {
+    "ext": [
+     "cs"
+    ],
+    "folder": "oxide/plugins",
+    "kind": "files",
+    "players": "none",
+    "source": "files"
+   },
    "name": "Rust Autowipe",
    "ports": {
     "APP_PORT": 28082,
@@ -12010,6 +12295,15 @@
    "egg": "games-steamcmd/rust/rust_staging/egg-pterodactyl-rust-staging.json",
    "id": "rust-staging",
    "memory_mib": 10240,
+   "mods": {
+    "ext": [
+     "cs"
+    ],
+    "folder": "carbon/plugins",
+    "kind": "files",
+    "players": "none",
+    "source": "files"
+   },
    "name": "Rust Staging",
    "ports": {
     "APP_PORT": 28082,
@@ -12336,6 +12630,15 @@
    "egg": "games-steamcmd/scpsl/dedicated/egg-s-c-p--s-l.json",
    "id": "scp-sl",
    "memory_mib": 6144,
+   "mods": {
+    "ext": [
+     "dll"
+    ],
+    "folder": ".config/SCP Secret Laboratory/LabAPI/plugins/global",
+    "kind": "files",
+    "players": "none",
+    "source": "files"
+   },
    "name": "SCP:SL",
    "ports": {
     "SERVER_PORT": 7777
@@ -12419,6 +12722,15 @@
    "egg": "games-steamcmd/scpsl/exiled/pterodactyl-egg-s-c-p-s-l-exiled.json",
    "id": "scp-sl-exiled",
    "memory_mib": 6144,
+   "mods": {
+    "ext": [
+     "dll"
+    ],
+    "folder": ".config/EXILED/Plugins",
+    "kind": "files",
+    "players": "none",
+    "source": "files"
+   },
    "name": "SCP:SL - Exiled",
    "ports": {
     "SERVER_PORT": 7777
@@ -12720,6 +13032,19 @@
    "egg": "games-steamcmd/soldat/egg-soldat.json",
    "id": "soldat",
    "memory_mib": 512,
+   "mods": {
+    "ext": [
+     "pms"
+    ],
+    "folder": "maps",
+    "kind": "files",
+    "list": {
+     "file": "mapslist.txt",
+     "form": "stems"
+    },
+    "players": "sent",
+    "source": "files"
+   },
    "name": "Soldat",
    "ports": {
     "SERVER_PORT": 27015
@@ -13138,6 +13463,15 @@
    "egg": "games-steamcmd/sourcecoop/egg-source-coop.json",
    "id": "sourcecoop",
    "memory_mib": 6144,
+   "mods": {
+    "ext": [
+     "smx"
+    ],
+    "folder": "bms/addons/sourcemod/plugins",
+    "kind": "files",
+    "players": "none",
+    "source": "files"
+   },
    "name": "SourceCoop",
    "ports": {
     "SERVER_PORT": 27015
@@ -14117,6 +14451,15 @@
    "egg": "games-steamcmd/starbound/egg-starbound.json",
    "id": "starbound",
    "memory_mib": 2048,
+   "mods": {
+    "ext": [
+     "pak"
+    ],
+    "folder": "mods",
+    "kind": "whole",
+    "players": "same",
+    "source": "files"
+   },
    "name": "Starbound",
    "ports": {
     "SERVER_PORT": 21025
@@ -14212,6 +14555,17 @@
    "egg": "games-steamcmd/star_rupture/egg-star-rupture.json",
    "id": "starrupture",
    "memory_mib": 8192,
+   "mods": {
+    "ext": [
+     "pak",
+     "ucas",
+     "utoc"
+    ],
+    "folder": "StarRupture/Content/Paks",
+    "kind": "files",
+    "players": "some",
+    "source": "files"
+   },
    "name": "StarRupture",
    "ports": {
     "QUERY_PORT": 27015,
@@ -14571,6 +14925,15 @@
    "egg": "games-steamcmd/stationeers/stationeers_bepinex/egg-stationeers--bep-in-ex.json",
    "id": "stationeers-bepinex",
    "memory_mib": 6144,
+   "mods": {
+    "ext": [
+     "dll"
+    ],
+    "folder": "BepInEx/plugins",
+    "kind": "package",
+    "players": "same",
+    "source": "files"
+   },
    "name": "Stationeers (BepInEx)",
    "ports": {
     "SERVER_PORT": 27015,
@@ -15759,6 +16122,16 @@
    "egg": "games-steamcmd/team_fortress_2_classic/egg-team-fortress2-classic.json",
    "id": "team-fortress-2-classic",
    "memory_mib": 2048,
+   "mods": {
+    "ext": [
+     "bsp",
+     "nav"
+    ],
+    "folder": "tf2classic/maps",
+    "kind": "files",
+    "players": "sent",
+    "source": "files"
+   },
    "name": "Team Fortress 2 Classic",
    "ports": {
     "SERVER_PORT": 27015
@@ -16077,6 +16450,19 @@
    "id": "terraria-tmodloader",
    "join": "In Terraria, choose Multiplayer, then Join via IP: paste the address, then the port.",
    "memory_mib": 2048,
+   "mods": {
+    "ext": [
+     "tmod"
+    ],
+    "folder": "mods",
+    "kind": "whole",
+    "list": {
+     "file": "mods/enabled.json",
+     "form": "json"
+    },
+    "players": "sent",
+    "source": "files"
+   },
    "name": "Terraria: tModLoader",
    "ports": {
     "SERVER_PORT": 7777
@@ -16244,7 +16630,11 @@
    "join": "In Terraria, choose Multiplayer, then Join via IP: paste the address, then the port.",
    "memory_mib": 1024,
    "mods": {
+    "ext": [
+     "dll"
+    ],
     "folder": "ServerPlugins",
+    "kind": "files",
     "players": "none",
     "source": "files"
    },
@@ -16492,6 +16882,12 @@
    "egg": "games-steamcmd/the_bus/egg-the-bus.json",
    "id": "the-bus",
    "memory_mib": 6144,
+   "mods": {
+    "folder": "TheBus/Mods",
+    "kind": "package",
+    "players": "some",
+    "source": "files"
+   },
    "name": "The Bus",
    "ports": {
     "SERVER_PORT": 27015
@@ -17241,6 +17637,17 @@
    "egg": "games-steamcmd/lotr_moria/egg-the-lord-of-the-rings-return-to-moria.json",
    "id": "the-lord-of-the-rings-return-to-moria",
    "memory_mib": 8192,
+   "mods": {
+    "ext": [
+     "pak",
+     "ucas",
+     "utoc"
+    ],
+    "folder": "Moria/Content/Paks/Mods",
+    "kind": "files",
+    "players": "some",
+    "source": "files"
+   },
    "name": "The Lord of the Rings: Return to Moria",
    "ports": {
     "SERVER_PORT": 27015
@@ -18075,6 +18482,9 @@
    "memory_mib": 4096,
    "mods": {
     "community": "v-rising",
+    "ext": [
+     "dll"
+    ],
     "folder": "BepInEx/plugins",
     "source": "thunderstore"
    },
@@ -18602,6 +19012,9 @@
    "memory_mib": 4096,
    "mods": {
     "community": "valheim",
+    "ext": [
+     "dll"
+    ],
     "folder": "BepInEx/plugins",
     "source": "thunderstore"
    },
@@ -18808,6 +19221,9 @@
    "memory_mib": 4096,
    "mods": {
     "community": "valheim",
+    "ext": [
+     "dll"
+    ],
     "folder": "BepInEx/plugins",
     "source": "thunderstore"
    },
@@ -19141,6 +19557,15 @@
    "egg": "games-standalone/veloren/egg-veloren.json",
    "id": "veloren",
    "memory_mib": 2048,
+   "mods": {
+    "ext": [
+     "plugin.tar"
+    ],
+    "folder": "assets/plugins",
+    "kind": "whole",
+    "players": "same",
+    "source": "files"
+   },
    "name": "Veloren",
    "ports": {
     "METRICS_PORT": 14005,
@@ -19207,6 +19632,17 @@
    "egg": "games-standalone/vintage_story/egg-vintage-story.json",
    "id": "vintage-story",
    "memory_mib": 3072,
+   "mods": {
+    "ext": [
+     "zip",
+     "dll",
+     "cs"
+    ],
+    "folder": "data/Mods",
+    "kind": "whole",
+    "players": "sent",
+    "source": "files"
+   },
    "name": "Vintage Story",
    "ports": {
     "SERVER_PORT": 42420
@@ -19408,6 +19844,17 @@
    "egg": "games-steamcmd/windrose/egg-windrose.json",
    "id": "windrose",
    "memory_mib": 8192,
+   "mods": {
+    "ext": [
+     "pak",
+     "ucas",
+     "utoc"
+    ],
+    "folder": "R5/Content/Paks/~mods",
+    "kind": "files",
+    "players": "same",
+    "source": "files"
+   },
    "name": "Windrose",
    "ports": {
     "DIRECT_CONNECTION_PORT": 7777,
@@ -19982,6 +20429,15 @@
    "egg": "games-standalone/xonotic/egg-xonotic.json",
    "id": "xonotic",
    "memory_mib": 1024,
+   "mods": {
+    "ext": [
+     "pk3"
+    ],
+    "folder": ".xonotic/data",
+    "kind": "whole",
+    "players": "some",
+    "source": "files"
+   },
    "name": "Xonotic",
    "ports": {
     "SERVER_PORT": 26000

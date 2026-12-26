@@ -42,6 +42,8 @@ pub enum Request {
     ModWrite { name: String, offset: u64, bytes_b64: String, end: bool, #[serde(default)] sha256: String, #[serde(default)] replace: bool },
     ModSwitch { name: String, on: bool },
     ModRemove { name: String },
+    // all of them, in the order the game is to load them
+    ModOrder { names: Vec<String> },
     AutoStop { enabled: bool, after_secs: u64 },
     // the saves kept here, read out and put in a piece at a time, and one
     // put back over the world with the server stopped and started again
@@ -267,7 +269,8 @@ impl Control {
             mods::install_from(&self.server.folder, m, name, f, replace).map_err(io)
         })();
         let _ = self.transfer.remove(MOD);
-        Ok(json!({"installed": put?, "restart": true}))
+        let put = put?;
+        Ok(json!({"installed": put.installed, "left_out": put.left_out, "restart": true}))
     }
 
     fn mods_of(&self) -> Result<&commonty_games_core::catalogue::Mods, String> {
@@ -323,19 +326,29 @@ impl Control {
                 self.asleep.store(false, Ordering::SeqCst);
                 json!({"status": s.status()})
             }
-            // `pieces`: it takes mods with mod-write
-            Request::Mods => json!({"mods": mods::list(&s.folder, self.mods_of()?).map_err(io)?, "build": mods::build(&s.folder, self.mods_of()?), "pieces": true}),
+            // `pieces`: it takes mods with mod-write; `files`: as the
+            // catalogue says they lie, those a person puts in too
+            Request::Mods => json!({"mods": mods::list(&s.folder, self.mods_of()?).map_err(io)?, "build": mods::build(&s.folder, self.mods_of()?), "pieces": true, "files": true}),
             Request::ModWrite { name, offset, bytes_b64, end, sha256, replace } => self.mod_write(&name, offset, &bytes_b64, end.then_some(sha256.as_str()), replace)?,
             Request::ModInstall { name, bytes_b64 } => {
                 let bytes = base64_decode(&bytes_b64).ok_or("not base64")?;
-                json!({"installed": mods::install(&s.folder, self.mods_of()?, &name, &bytes).map_err(io)?, "restart": true})
+                let _one = self.incoming.lock().unwrap();
+                let put = mods::install(&s.folder, self.mods_of()?, &name, &bytes).map_err(io)?;
+                json!({"installed": put.installed.first(), "restart": true})
             }
             Request::ModSwitch { name, on } => {
+                let _one = self.incoming.lock().unwrap();
                 mods::switch(&s.folder, self.mods_of()?, &name, on).map_err(io)?;
                 json!({"restart": true})
             }
             Request::ModRemove { name } => {
+                let _one = self.incoming.lock().unwrap();
                 mods::remove(&s.folder, self.mods_of()?, &name).map_err(io)?;
+                json!({"restart": true})
+            }
+            Request::ModOrder { names } => {
+                let _one = self.incoming.lock().unwrap();
+                mods::order(&s.folder, self.mods_of()?, &names).map_err(io)?;
                 json!({"restart": true})
             }
             Request::AutoStop { enabled, after_secs } => {
@@ -491,7 +504,7 @@ mod tests {
             c.handle(Request::ModWrite { name: "SML.zip".into(), offset: offset as u64, bytes_b64: base64_encode(bytes), end, sha256: sha256.into(), replace: true })
         };
         let on = || c.handle(Request::Mods).unwrap();
-        assert_eq!(on(), json!({"mods": [], "build": null, "pieces": true}));
+        assert_eq!(on(), json!({"mods": [], "build": null, "pieces": true, "files": true}));
         assert!(put(9, b, true, &sum).is_err(), "not from its start");
         put(0, a, false, "").unwrap();
         assert!(put(a.len(), b"another end", true, &sum).unwrap_err().contains("whole"));

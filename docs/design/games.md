@@ -476,6 +476,21 @@ Built:
   whole, in the place of an older one. A redirect of a download is followed
   only to a source's own hosts. Tested on recorded answers; not yet on a real
   server.
+- Mods by file (`core/games/catalogue/mods.json`, `core/games/runner/src/mods.rs`,
+  `app/games/src/games_mods.rs`): on the Mods tab a person drops or picks a
+  file, a zip or a folder. mods.json says for each of the 147 games where mods
+  go, what they end in and how they lie (`package`: a folder of its own;
+  `files`: loose files, a .pak with its .ucas and .utoc as one mod; `whole`:
+  the archive itself), what the person must still set (`say`), or why the
+  server takes none (`no`). A game with none of these says that mods can't be
+  added here yet. The box unpacks and checks: a mod folder can hold the game's
+  own files, so the box keeps which it put in (`.commonty/mods.json`) and
+  lists, switches, replaces and removes only those. Where a game loads only
+  what its own list names (Conan Exiles' modlist.txt, tModLoader's
+  enabled.json, Soldat's mapslist.txt) the box keeps that list, and for Conan
+  Exiles the order. The folders come from each game's documentation; none has
+  been tried on a real server yet. Not covered: games that need a line in
+  their own config or a loader the catalogue does not install.
 - Mods from their sources (`core/games/mods`, `commonty-games-mods`):
   Modrinth search by loader and game version, the newest matching version's
   primary file and its required dependencies; Thunderstore search by
@@ -693,6 +708,6 @@ Not yet:
   and an invite list carried with a chip-in held to the request's size
   (about 200 accounts).
 - A custom server from an egg or a
-  Dockerfile, dropped or linked mod files, the players'
+  Dockerfile, mod files by link, the players'
   modpack code, scheduled restarts, logs kept in
   storage, and everything else.

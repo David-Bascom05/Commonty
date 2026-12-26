@@ -140,6 +140,49 @@ pub struct Mods {
     pub build: Option<String>,
     #[serde(default)]
     pub players: Playing,
+    // how a mod lies in the folder, and what its files end in; none said: any
+    #[serde(default)]
+    pub kind: Lies,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ext: Vec<String>,
+    // the game loads only the mods this file names
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub list: Option<ModList>,
+}
+
+/// How a mod lies in its folder.
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Lies {
+    /// a folder of its own, or one file
+    #[default]
+    Package,
+    /// loose files straight in it: one of the first ending, with those of the
+    /// others that share its name
+    Files,
+    /// each file as it came, archives too
+    Whole,
+}
+
+/// The file in which a game names its mods.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct ModList {
+    pub file: String,
+    pub form: ListForm,
+    /// their order in it matters
+    #[serde(default)]
+    pub ordered: bool,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum ListForm {
+    /// a file's name on each line
+    Files,
+    /// its name without the ending on each line
+    Stems,
+    /// the same in a JSON array
+    Json,
 }
 
 /// What those who play need of a server's mods on their own computers.
@@ -153,6 +196,8 @@ pub enum Playing {
     Some,
     /// nothing: they are the server's alone
     None,
+    /// nothing by hand: the server sends them to who joins
+    Sent,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -311,6 +356,10 @@ pub fn check_game(g: &Game) -> Result<(), Invalid> {
         return bad("a world folder");
     }
     if let Some(m) = &g.mods {
+        let ending = |e: &String| !e.is_empty() && e.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '.');
+        if !m.ext.iter().all(ending) || (m.kind == Lies::Files && m.ext.is_empty()) || m.list.as_ref().is_some_and(|l| !is_inside(&l.file)) {
+            return bad("the mods' files");
+        }
         if !is_inside(&m.folder) || m.build.as_ref().is_some_and(|b| !is_inside(b)) {
             return bad("the mods folder");
         }

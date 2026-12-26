@@ -375,3 +375,6 @@ with open(os.path.join(app_dir, "library.json"), "w") as f:
     json.dump([library(g) for g in games], f, separators=(",", ":"), sort_keys=True)
     f.write("\n")
 print(len(games), "games,", sum(g["cover"] for g in games), "with covers,", sum(g["wine"] for g in games), "under Wine")
+
+# what each takes for mods
+subprocess.run([sys.executable, os.path.join(here, "mods.py")], check=True)

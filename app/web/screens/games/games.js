@@ -606,15 +606,45 @@ const modsForPlayers = (needs, game) => el("p", { className: "spec", text: {
   same: `Everyone who plays needs these mods on their own computer too, at the same versions.${game === "satisfactory" ? " Satisfactory Mod Manager puts them in." : ""}`,
   some: "Players may need some of these too: each mod's own page says which.",
   none: "Only the server needs these. Players install nothing.",
+  sent: "The server sends these to those who join. Players install nothing by hand.",
 }[needs] });
 
 // a mod's name with its version, and its page where the app knows one
 const modName = (m) => [el("span", { text: m.version ? `${m.name} ${m.version}` : m.name }),
   m.page ? btn("Its page", () => { ask({ do: "modPage", url: m.page }).catch(fail); }) : null];
 
+// the mods tab that takes what is dropped on the window (lib.rs keeps the
+// paths; the page only hears that something came)
+let modZone = null;
+window.addEventListener("commonty-drop", (e) => { if (modZone?.isConnected) modZone.took(e.detail); });
+
+function modDrop(s, g, kept, changed) {
+  const said = el("span", { className: "grow", text: g.modFolders ? "Drop a mod here: its file, zip or folder" : "Drop a mod's file here" });
+  const add = async (action) => {
+    if (kept.adding) return;
+    kept.adding = true;
+    zone.busy();
+    try {
+      const r = await ask({ id: s.id, ...action });
+      if (r?.leftOut) toast(`${r.leftOut} file${r.leftOut === 1 ? "" : "s"} in it ${r.leftOut === 1 ? "is" : "are"} no mod of this game and stayed out`);
+      if (r?.restart) kept.added?.();
+    } catch (err) { fail(err); } finally { kept.adding = false; if (modZone?.isConnected) modZone.busy(); }
+  };
+  const zone = el("div", { className: "mod-drop" }, said,
+    btn("Choose files", () => add({ do: "modPick" })),
+    g.modFolders ? btn("Choose a folder", () => add({ do: "modPick", folder: true })) : null);
+  const words = said.textContent;
+  zone.busy = () => { said.textContent = kept.adding ? "Adding…" : words; for (const b of zone.querySelectorAll("c-button")) b.disabled = kept.adding; };
+  zone.took = (what) => { zone.classList.toggle("over", what === true); if (what === "dropped") add({ do: "modDropped" }); };
+  kept.added = changed;
+  modZone = zone;
+  if (kept.adding) zone.busy();
+  return zone;
+}
+
 function modsSection(s, again) {
   const g = byId.get(s.game);
-  if (!g?.mods) return el("p", { className: "spec", text: "Mods for this game can't be added here yet." });
+  if (!g?.mods) return el("p", { className: "spec", text: g?.noMods ? `This game's server takes no mods. ${g.noMods}` : g?.modSay ?? "Mods for this game can't be added here yet." });
   if (s.modsOlder) return el("p", { className: "spec", text: "This server's box takes mods for this game after its update." });
   const kept = modded.get(s.id) ?? { q: "", found: [], restart: false };
   modded.set(s.id, kept);
@@ -635,11 +665,15 @@ function modsSection(s, again) {
       kept.show();
     } catch (err) { fail(err); }
   });
+  const names = s.mods.map((m) => m.name);
+  const earlier = (i) => doing("Earlier", { do: "modOrder", id: s.id, names: names.with(i, names[i - 1]).with(i - 1, names[i]) }, changed);
   return el("div", {},
-    s.can.mods && g.mods !== "files" ? q : null, results, restart,
+    g.modSay ? el("p", { className: "spec", text: g.modSay }) : null,
+    s.can.mods && g.mods !== "files" ? q : null, results, s.can.modFiles ? modDrop(s, g, kept, changed) : null, restart,
     s.unheard && !s.mods.length ? null : el("h3", { text: s.can.mods || g.modded === "none" ? "On this server" : "Install these to play" }),
     s.mods.length ? modsForPlayers(g.modded, g.id) : null,
-    el("ul", { className: "plist" }, ...s.mods.map((m) => el("li", {}, ...modName(m),
+    el("ul", { className: "plist" }, ...s.mods.map((m, i) => el("li", {}, ...modName(m),
+      s.can.mods && g.modOrdered && i ? earlier(i) : null,
       s.can.mods ? doing(m.on ? "Turn off" : "Turn on", { do: "modSwitch", id: s.id, name: m.name, on: !m.on }, changed) : el("span", { className: "kind", text: m.on ? "" : "off" }),
       s.can.mods ? doing("Remove", { do: "modRemove", id: s.id, name: m.name }, changed) : null))));
 }

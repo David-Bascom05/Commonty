@@ -6,12 +6,14 @@
 //! it are left out, its size is capped, and it is unpacked beside the mods and
 //! moved in whole.
 use crate::confined::Folder;
-use commonty_games_core::catalogue::{is_inside, ModSource, Mods};
+use commonty_games_core::catalogue::{is_inside, Lies, ListForm, ModSource, Mods};
 use std::io::{Read, Seek};
 
 const OFF: &str = ".commonty/mods-off";
 const NEW: &str = ".commonty/mods-new";
 const OLD: &str = ".commonty/mods-old";
+// what was put in as files, in the order it loads
+const RECORD: &str = ".commonty/mods.json";
 const MAX_ENTRIES: usize = 10_000;
 const MAX_UNPACKED: u64 = 1 << 30;
 /// a mod file at most, as the app fetches them
@@ -31,8 +33,8 @@ pub struct Installed {
 pub fn is_mod_name(s: &str) -> bool {
     !s.is_empty()
         && s.len() <= 128
-        && !s.starts_with('.')
-        && s.chars().all(|c| c.is_ascii_alphanumeric() || "._-+() ".contains(c))
+        && !s.starts_with(['.', ' ']) && !s.ends_with(' ')
+        && s.chars().all(|c| c.is_ascii_alphanumeric() || "._-+()[]',&!@#=~ ".contains(c))
 }
 
 fn off_dir(m: &Mods) -> String {
@@ -43,65 +45,229 @@ fn err(why: &str) -> std::io::Error {
     std::io::Error::new(std::io::ErrorKind::InvalidData, why.to_string())
 }
 
-/// Put a mod in, switched on. A zip becomes a folder named after it; any
-/// other file goes in as it is.
-pub fn install(server: &Folder, m: &Mods, name: &str, bytes: &[u8]) -> std::io::Result<Installed> {
+/// Put a mod in, switched on, as a file or a zip of it.
+pub fn install(server: &Folder, m: &Mods, name: &str, bytes: &[u8]) -> std::io::Result<Put> {
     install_from(server, m, name, std::io::Cursor::new(bytes), false)
+}
+
+/// What one file brought: a zip may hold several mods, and files that are no
+/// mod of this game
+#[derive(Debug, PartialEq, Eq, serde::Serialize)]
+pub struct Put {
+    pub installed: Vec<Installed>,
+    pub left_out: usize,
+}
+
+// one mod as it lies unpacked, before it goes in
+struct Staged {
+    from: String,
+    name: String,
+    deeper: bool,
 }
 
 /// The same from a file. With `replace` it takes the place of one of its name,
 /// on or off as that was, once all of it is there.
-pub fn install_from<R: Read + Seek>(server: &Folder, m: &Mods, name: &str, mut file: R, replace: bool) -> std::io::Result<Installed> {
+pub fn install_from<R: Read + Seek>(server: &Folder, m: &Mods, name: &str, file: R, replace: bool) -> std::io::Result<Put> {
     if !is_mod_name(name) {
         return Err(err("not a name a mod file can have"));
     }
+    server.remove(NEW)?;
+    let made = stage(server, m, name, file).and_then(|(staged, left_out)| {
+        let mut ours = recorded(server);
+        for s in &staged {
+            if !is_mod_name(&s.name) {
+                return Err(err("not a name a mod can have"));
+            }
+            let had = place(server, m, &s.name).is_some();
+            if had && by_file(m) && !ours.contains(&s.name) {
+                return Err(err(&format!("{} is the game's own", s.name)));
+            }
+            if had && !replace {
+                return Err(err("a mod by that name is already in"));
+            }
+        }
+        let mut installed = Vec::new();
+        for s in staged {
+            // recorded first: a mod is never in the folder without a name to take it out by
+            if by_file(m) && !ours.contains(&s.name) {
+                ours.push(s.name.clone());
+                record(server, &ours)?;
+            }
+            installed.push(put(server, m, s)?);
+        }
+        tell_game(server, m, None)?;
+        Ok(Put { installed, left_out })
+    });
+    let _ = server.remove(NEW);
+    made
+}
+
+// the mods of a file, unpacked beside the mod folder, and how many of its
+// files belong to none
+fn stage<R: Read + Seek>(server: &Folder, m: &Mods, name: &str, mut file: R) -> std::io::Result<(Vec<Staged>, usize)> {
+    let at = format!("{NEW}/mod");
     let mut head = [0u8; 4];
     let zipped = file.read_exact(&mut head).is_ok() && &head == b"PK\x03\x04";
     file.rewind()?;
     let is_zip = zipped && name.to_ascii_lowercase().ends_with(".zip");
-    let _ = server.remove(NEW);
-    let made = (|| {
-        let (target, deeper) = if m.source == ModSource::Ficsit {
-            if !is_zip {
-                return Err(err("not a mod of this game"));
+    let one = |name: &str| (vec![Staged { from: at.clone(), name: name.to_string(), deeper: false }], 0);
+    if m.source == ModSource::Ficsit {
+        if !is_zip {
+            return Err(err("not a mod of this game"));
+        }
+        unpack_from(server, &at, file)?;
+        let own = plugin_of(server, &at)?;
+        return Ok((vec![Staged { from: at, name: own.name, deeper: own.feature }], 0));
+    }
+    if !is_zip || m.kind == Lies::Whole {
+        if by_file(m) && m.ext.is_empty() {
+            return Err(err("this game's mods are folders: put in the whole folder, or a zip of it"));
+        }
+        if !m.ext.is_empty() && !m.ext.iter().any(|e| ends(name, e)) {
+            return Err(err(&format!("this game's mods end in {}", m.ext.iter().map(|e| format!(".{e}")).collect::<Vec<_>>().join(", "))));
+        }
+        let mut out = server.create(&at)?;
+        std::io::copy(&mut file, &mut out)?;
+        out.sync_all()?;
+        return Ok(one(name));
+    }
+    unpack_from(server, &at, file)?;
+    let stem = &name[..name.len() - 4];
+    if !by_file(m) {
+        return Ok(one(stem));
+    }
+    let files: Vec<String> = server.files_under(&at)?.into_iter().map(|(p, _)| p).collect();
+    if m.kind == Lies::Files {
+        let mut staged: Vec<Staged> = Vec::new();
+        let mut left_out = 0;
+        for p in &files {
+            let own = p.rsplit('/').next().unwrap_or(p);
+            if !m.ext.iter().any(|e| ends(own, e)) {
+                left_out += usize::from(!is_paper(own));
+            } else if staged.iter().any(|s| s.name.eq_ignore_ascii_case(own)) {
+                return Err(err("two files of one name in it: put in the one you want by itself"));
+            } else {
+                staged.push(Staged { from: p.clone(), name: own.to_string(), deeper: false });
             }
-            unpack_from(server, &format!("{NEW}/mod"), file)?;
-            let own = plugin_of(server, &format!("{NEW}/mod"))?;
-            (own.name, own.feature)
-        } else if is_zip {
-            unpack_from(server, &format!("{NEW}/mod"), file)?;
-            (name[..name.len() - 4].to_string(), false)
-        } else {
-            let mut out = server.create(&format!("{NEW}/mod"))?;
-            std::io::copy(&mut file, &mut out)?;
-            out.sync_all()?;
-            (name.to_string(), false)
-        };
-        if !is_mod_name(&target) {
-            return Err(err("not a name a mod can have"));
         }
-        let had = place(server, m, &target);
-        if had.is_some() && !replace {
-            return Err(err("a mod by that name is already in"));
+        if !staged.iter().any(|s| ends(&s.name, &m.ext[0])) {
+            return Err(err(&format!("no .{} in it", m.ext[0])));
         }
-        let on = had.as_ref().is_none_or(|(_, on)| *on);
-        let base = if on { m.folder.clone() } else { off_dir(m) };
-        let to = if deeper { format!("{base}/{FEATURES}/{target}") } else { format!("{base}/{target}") };
-        server.remove(OLD)?;
+        return Ok((staged, left_out));
+    }
+    // a package: the folder it was packed in is it; one packed with the game's
+    // mod folder around it, or folders side by side, are each mod in them
+    let mut root = at.clone();
+    let mut own = stem.to_string();
+    loop {
+        let mut dirs = std::collections::BTreeSet::new();
+        let mut loose = 0;
+        for p in &files {
+            let Some(rest) = p.strip_prefix(&format!("{root}/")) else { continue };
+            match rest.split_once('/') {
+                Some((d, _)) => { dirs.insert(d.to_string()); }
+                None => loose += usize::from(!is_paper(rest)),
+            }
+        }
+        if loose > 0 || dirs.is_empty() {
+            return Ok((vec![Staged { from: root, name: own, deeper: false }], 0));
+        }
+        let first = dirs.first().cloned().unwrap_or_default();
+        if dirs.len() > 1 {
+            return Ok((dirs.into_iter().map(|d| Staged { from: format!("{root}/{d}"), name: d, deeper: false }).collect(), 0));
+        }
+        // only one folder: a mod, unless it is the game's own mod folder
+        let around = m.folder.split('/').any(|f| f.eq_ignore_ascii_case(&first));
+        root = format!("{root}/{first}");
+        if !around {
+            return Ok((vec![Staged { from: root, name: first, deeper: false }], 0));
+        }
+        own = stem.to_string();
+    }
+}
+
+fn put(server: &Folder, m: &Mods, s: Staged) -> std::io::Result<Installed> {
+    let had = place(server, m, &s.name);
+    let on = had.as_ref().is_none_or(|(_, on)| *on);
+    let base = if on { m.folder.clone() } else { off_dir(m) };
+    let to = if s.deeper { format!("{base}/{FEATURES}/{}", s.name) } else { format!("{base}/{}", s.name) };
+    server.remove(OLD)?;
+    if let Some((at, _)) = &had {
+        server.rename(at, &format!("{OLD}/mod"))?;
+    }
+    if let Err(e) = server.rename(&s.from, &to) {
         if let Some((at, _)) = &had {
-            server.rename(at, &format!("{OLD}/mod"))?;
+            server.rename(&format!("{OLD}/mod"), at)?;
         }
-        if let Err(e) = server.rename(&format!("{NEW}/mod"), &to) {
-            if let Some((at, _)) = &had {
-                server.rename(&format!("{OLD}/mod"), at)?;
-            }
-            return Err(e);
-        }
-        let _ = server.remove(OLD);
-        Ok(Installed { version: version_of(server, m, &to, &target), name: target, on })
-    })();
-    let _ = server.remove(NEW);
-    made
+        return Err(e);
+    }
+    let _ = server.remove(OLD);
+    Ok(Installed { version: version_of(server, m, &to, &s.name), name: s.name, on })
+}
+
+fn ends(name: &str, ext: &str) -> bool {
+    name.to_ascii_lowercase().ends_with(&format!(".{ext}"))
+}
+
+// what comes with a mod for a person to read
+fn is_paper(name: &str) -> bool {
+    ["txt", "md", "pdf", "html", "url", "png", "jpg"].iter().any(|e| ends(name, e)) || name.eq_ignore_ascii_case("license")
+}
+
+// A game whose mods a person puts in as files: its folder may hold files of
+// the game's own, so only what was put in here is listed, switched and removed
+fn by_file(m: &Mods) -> bool {
+    m.source == ModSource::Files
+}
+
+fn recorded(server: &Folder) -> Vec<String> {
+    server.read(RECORD).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+}
+
+fn record(server: &Folder, names: &[String]) -> std::io::Result<()> {
+    server.write(RECORD, &serde_json::to_vec(names)?)
+}
+
+/// The game's own list of its mods, where it has one: ours that are on, in our
+/// order, first; what else stands in it stays. `gone` is one just taken out
+fn tell_game(server: &Folder, m: &Mods, gone: Option<&str>) -> std::io::Result<()> {
+    let Some(l) = &m.list else { return Ok(()) };
+    let said = |n: &String| match l.form {
+        ListForm::Files => n.clone(),
+        ListForm::Stems | ListForm::Json => n.rsplit_once('.').map_or(n.clone(), |(s, _)| s.to_string()),
+    };
+    let ours = recorded(server);
+    let mut of_ours: Vec<String> = ours.iter().map(said).collect();
+    of_ours.extend(gone.map(|g| said(&g.to_string())));
+    let old = match server.read(&l.file) {
+        Ok(b) => String::from_utf8_lossy(&b).into_owned(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(e),
+    };
+    let others: Vec<String> = match l.form {
+        ListForm::Json if old.trim().is_empty() => vec![],
+        ListForm::Json => serde_json::from_str(&old).map_err(|_| err("the game's list of mods can't be read"))?,
+        _ => old.lines().map(|x| x.trim_end().to_string()).filter(|x| !x.is_empty()).collect(),
+    };
+    let on = ours.iter().filter(|n| place(server, m, n).is_some_and(|(_, on)| on)).filter(|n| m.ext.first().is_none_or(|e| ends(n, e)));
+    let all: Vec<String> = on.map(said).chain(others.into_iter().filter(|x| !of_ours.contains(x))).collect();
+    let text = match l.form {
+        ListForm::Json => serde_json::to_string_pretty(&all)?,
+        _ => all.iter().map(|x| format!("{x}\n")).collect(),
+    };
+    server.write(&l.file, text.as_bytes())
+}
+
+/// Ours in the order the game is to load them
+pub fn order(server: &Folder, m: &Mods, names: &[String]) -> std::io::Result<()> {
+    let mut ours = recorded(server);
+    if m.list.as_ref().is_none_or(|l| !l.ordered) {
+        return Err(err("this game's mods have no order"));
+    }
+    // one put in or taken out meanwhile keeps its place behind the rest
+    ours.sort_by_key(|n| names.iter().position(|x| x == n).unwrap_or(usize::MAX));
+    record(server, &ours)?;
+    tell_game(server, m, None)
 }
 
 // where a mod is, and whether it is on
@@ -110,6 +276,19 @@ fn place(server: &Folder, m: &Mods, name: &str) -> Option<(String, bool)> {
         .into_iter()
         .flat_map(|(dir, on)| [(format!("{dir}/{name}"), on), (format!("{dir}/{FEATURES}/{name}"), on)])
         .find(|(p, _)| (m.source == ModSource::Ficsit || !p.contains(FEATURES)) && server.exists(p))
+}
+
+// a mod's files: itself, and those of its name with the kind's other endings
+fn parts(server: &Folder, m: &Mods, name: &str) -> std::io::Result<Vec<String>> {
+    if !is_mod_name(name) || (by_file(m) && !recorded(server).iter().any(|n| n == name)) {
+        return Err(err("no mod by that name"));
+    }
+    let mut all = vec![name.to_string()];
+    if m.kind == Lies::Files && ends(name, &m.ext[0]) {
+        let stem = &name[..name.len() - m.ext[0].len() - 1];
+        all.extend(recorded(server).into_iter().filter(|n| m.ext[1..].iter().any(|e| n.strip_prefix(stem).is_some_and(|r| r.eq_ignore_ascii_case(&format!(".{e}"))))));
+    }
+    Ok(all)
 }
 
 struct Plugin {
@@ -176,6 +355,12 @@ fn unpack_from<R: Read + Seek>(server: &Folder, into: &str, archive: R) -> std::
 }
 
 pub fn list(server: &Folder, m: &Mods) -> std::io::Result<Vec<Installed>> {
+    if by_file(m) {
+        // those that go with another are not listed beside it
+        let first = |n: &String| m.kind != Lies::Files || ends(n, &m.ext[0]);
+        let is = |n: String| place(server, m, &n).map(|(_, on)| Installed { name: n, on, version: None });
+        return Ok(recorded(server).into_iter().filter(first).filter_map(is).collect());
+    }
     let mut out = Vec::new();
     for (dir, on) in [(m.folder.clone(), true), (off_dir(m), false)] {
         let mut names: Vec<(String, String)> = server
@@ -199,23 +384,28 @@ pub fn list(server: &Folder, m: &Mods) -> std::io::Result<Vec<Installed>> {
 }
 
 pub fn switch(server: &Folder, m: &Mods, name: &str, on: bool) -> std::io::Result<()> {
-    if !is_mod_name(name) {
-        return Err(err("not a mod name"));
+    for part in parts(server, m, name)? {
+        let (at, is) = place(server, m, &part).ok_or_else(|| err("no mod by that name"))?;
+        if is != on {
+            let (from, to) = if on { (off_dir(m), m.folder.clone()) } else { (m.folder.clone(), off_dir(m)) };
+            server.rename(&at, &at.replacen(&from, &to, 1))?;
+        }
     }
-    let (at, is) = place(server, m, name).ok_or_else(|| err("no mod by that name"))?;
-    if is == on {
-        return Ok(());
-    }
-    let (from, to) = if on { (off_dir(m), m.folder.clone()) } else { (m.folder.clone(), off_dir(m)) };
-    server.rename(&at, &at.replacen(&from, &to, 1))
+    tell_game(server, m, None)
 }
 
 pub fn remove(server: &Folder, m: &Mods, name: &str) -> std::io::Result<()> {
-    if !is_mod_name(name) {
-        return Err(err("not a mod name"));
+    // one already gone is no error; one of the game's own is
+    let all = parts(server, m, name)?;
+    for part in &all {
+        while let Some((at, _)) = place(server, m, part) {
+            server.remove(&at)?;
+        }
     }
-    while let Some((at, _)) = place(server, m, name) {
-        server.remove(&at)?;
+    if by_file(m) {
+        let ours: Vec<String> = recorded(server).into_iter().filter(|n| !all.contains(n)).collect();
+        record(server, &ours)?;
+        tell_game(server, m, Some(name))?;
     }
     Ok(())
 }
@@ -234,7 +424,7 @@ mod tests {
     use std::io::Write;
 
     fn mods() -> Mods {
-        Mods { source: ModSource::Thunderstore, folder: "BepInEx/plugins".into(), loader: None, community: Some("valheim".into()), build: None, players: Default::default() }
+        Mods { source: ModSource::Thunderstore, folder: "BepInEx/plugins".into(), loader: None, community: Some("valheim".into()), build: None, players: Default::default(), kind: Default::default(), ext: vec![], list: None }
     }
 
     fn zip_of(entries: &[(&str, &[u8])]) -> Vec<u8> {
@@ -286,7 +476,7 @@ mod tests {
     }
 
     fn satisfactory() -> Mods {
-        Mods { source: ModSource::Ficsit, folder: "FactoryGame/Mods".into(), loader: None, community: None, build: Some("Engine/Binaries/Linux".into()), players: Default::default() }
+        Mods { source: ModSource::Ficsit, folder: "FactoryGame/Mods".into(), loader: None, community: None, build: Some("Engine/Binaries/Linux".into()), players: Default::default(), kind: Default::default(), ext: vec![], list: None }
     }
 
     #[test]
@@ -296,7 +486,7 @@ mod tests {
         let m = satisfactory();
         let sml = |v: &str| zip_of(&[("SML.uplugin", format!("\u{feff}{{\"SemVersion\":\"{v}\"}}").as_bytes()), ("Binaries/Linux/libSML.so", v.as_bytes())]);
         // whatever it was sent as, its folder is its plugin's name
-        assert_eq!(install(&s, &m, "other.zip", &sml("3.12.0")).unwrap(), Installed { name: "SML".into(), on: true, version: Some("3.12.0".into()) });
+        assert_eq!(install(&s, &m, "other.zip", &sml("3.12.0")).unwrap(), Put { installed: vec![Installed { name: "SML".into(), on: true, version: Some("3.12.0".into()) }], left_out: 0 });
         assert!(s.exists("FactoryGame/Mods/SML/SML.uplugin"));
         let feature = zip_of(&[("Deep.uplugin", b"{\"VersionName\":\"1.0.0\",\"GameFeature\":true}")]);
         install(&s, &m, "Deep.zip", &feature).unwrap();
@@ -319,6 +509,85 @@ mod tests {
         }
         assert_eq!(list(&s, &m).unwrap()[0].version.as_deref(), Some("3.12.1"));
         assert!(!s.exists(NEW) && !s.exists(OLD));
+    }
+
+    fn by_files(folder: &str, kind: Lies, ext: &[&str]) -> Mods {
+        Mods { source: ModSource::Files, folder: folder.into(), loader: None, community: None, build: None, players: Default::default(), kind, ext: ext.iter().map(|e| e.to_string()).collect(), list: None }
+    }
+
+    fn names(s: &Folder, m: &Mods) -> Vec<String> {
+        list(s, m).unwrap().into_iter().map(|i| i.name).collect()
+    }
+
+    #[test]
+    fn a_package_is_the_folder_it_came_in() {
+        let tmp = tempfile::tempdir().unwrap();
+        let s = Folder::open(tmp.path()).unwrap();
+        let m = by_files("Mods", Lies::Package, &["dll"]);
+        s.write("Mods/0_Own/ModInfo.xml", b"the game's").unwrap();
+        let add = |name: &str, entries: &[&str]| {
+            let put = install(&s, &m, name, &zip_of(&entries.iter().map(|e| (*e, &b"x"[..])).collect::<Vec<_>>())).unwrap();
+            put.installed.into_iter().map(|i| i.name).collect::<Vec<_>>()
+        };
+        assert_eq!(add("Better-1-2.zip", &["Better/ModInfo.xml", "Better/Config/a.xml", "README.txt"]), ["Better"]);
+        assert_eq!(add("Bare.zip", &["ModInfo.xml", "Config/a.xml"]), ["Bare"]);
+        assert_eq!(add("Two.zip", &["Mods/One/ModInfo.xml", "Mods/Other/ModInfo.xml"]), ["One", "Other"]);
+        assert!(s.exists("Mods/Better/ModInfo.xml") && s.exists("Mods/Bare/ModInfo.xml") && s.exists("Mods/Other/ModInfo.xml"));
+        assert_eq!(names(&s, &m), ["Better", "Bare", "One", "Other"]);
+        // the game's own is not listed, replaced, switched or removed
+        let own = zip_of(&[("0_Own/ModInfo.xml", b"x")]);
+        assert!(install_from(&s, &m, "0_Own.zip", std::io::Cursor::new(own), true).is_err());
+        assert!(switch(&s, &m, "0_Own", false).is_err() && remove(&s, &m, "0_Own").is_err());
+        assert_eq!(s.read("Mods/0_Own/ModInfo.xml").unwrap(), b"the game's");
+        assert!(install(&s, &m, "a.exe", b"MZ").unwrap_err().to_string().contains(".dll"));
+    }
+
+    #[test]
+    fn loose_files_go_in_flat_with_those_of_their_name() {
+        let tmp = tempfile::tempdir().unwrap();
+        let s = Folder::open(tmp.path()).unwrap();
+        let m = by_files("Paks/~mods", Lies::Files, &["pak", "ucas", "utoc"]);
+        let zip = zip_of(&[("Big/Big.pak", b"p"), ("Big/Big.ucas", b"c"), ("Big/Big.utoc", b"t"), ("Big/notes.txt", b"x"), ("Big/run.lua", b"x")]);
+        let put = install(&s, &m, "Big.zip", &zip).unwrap();
+        assert_eq!((put.installed.len(), put.left_out), (3, 1));
+        assert_eq!(names(&s, &m), ["Big.pak"]);
+        switch(&s, &m, "Big.pak", false).unwrap();
+        assert!(!s.exists("Paks/~mods/Big.pak") && !s.exists("Paks/~mods/Big.ucas") && !s.exists("Paks/~mods/Big.utoc"));
+        assert!(!list(&s, &m).unwrap()[0].on);
+        remove(&s, &m, "Big.pak").unwrap();
+        assert!(names(&s, &m).is_empty() && s.files_under(OFF).unwrap().is_empty());
+        assert!(install(&s, &m, "none.zip", &zip_of(&[("a.ucas", b"x")])).unwrap_err().to_string().contains("no .pak in it"));
+        assert!(install(&s, &m, "twice.zip", &zip_of(&[("a/a.pak", b"x"), ("b/A.pak", b"y")])).is_err());
+        // an archive that is itself the mod stays one
+        let whole = by_files("mods", Lies::Whole, &["zip"]);
+        install(&s, &whole, "flib_1.0.zip", &zip_of(&[("flib/info.json", b"{}")])).unwrap();
+        assert!(s.read("mods/flib_1.0.zip").unwrap().starts_with(b"PK"));
+    }
+
+    #[test]
+    fn the_games_own_list_names_them_in_order() {
+        let tmp = tempfile::tempdir().unwrap();
+        let s = Folder::open(tmp.path()).unwrap();
+        let mut m = by_files("ConanSandbox/Mods", Lies::Files, &["pak"]);
+        m.list = Some(commonty_games_core::catalogue::ModList { file: "ConanSandbox/Mods/modlist.txt".into(), form: ListForm::Files, ordered: true });
+        let said = || String::from_utf8(s.read("ConanSandbox/Mods/modlist.txt").unwrap()).unwrap();
+        s.write("ConanSandbox/Mods/modlist.txt", b"theirs.pak\r\n").unwrap();
+        install(&s, &m, "a.pak", b"x").unwrap();
+        install(&s, &m, "b.pak", b"x").unwrap();
+        assert_eq!(said(), "a.pak\nb.pak\ntheirs.pak\n");
+        order(&s, &m, &["b.pak".into(), "a.pak".into()]).unwrap();
+        assert_eq!((said().as_str(), names(&s, &m)), ("b.pak\na.pak\ntheirs.pak\n", vec!["b.pak".to_string(), "a.pak".into()]));
+        switch(&s, &m, "b.pak", false).unwrap();
+        assert_eq!(said(), "a.pak\ntheirs.pak\n");
+        remove(&s, &m, "a.pak").unwrap();
+        assert_eq!(said(), "theirs.pak\n");
+        // tModLoader's: names without their ending, as JSON
+        m.folder = "mods".into();
+        m.ext = vec!["tmod".into()];
+        m.list = Some(commonty_games_core::catalogue::ModList { file: "mods/enabled.json".into(), form: ListForm::Json, ordered: false });
+        install(&s, &m, "CalamityMod.tmod", b"x").unwrap();
+        assert_eq!(serde_json::from_slice::<Vec<String>>(&s.read("mods/enabled.json").unwrap()).unwrap(), ["CalamityMod"]);
+        assert!(order(&s, &m, &[]).is_err());
     }
 
     #[test]

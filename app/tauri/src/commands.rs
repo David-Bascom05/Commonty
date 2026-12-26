@@ -459,6 +459,15 @@ pub fn games(app: tauri::AppHandle, device: State<'_, Device>, action: serde_jso
         let id = action["id"].as_str().unwrap_or_default();
         return crate::games::live().download(&crate::games::Live::new(&device), id, &action, &path);
     }
+    // mods the person picks for a server
+    #[cfg(not(target_os = "android"))]
+    if action["do"] == "modPick" {
+        use tauri_plugin_dialog::DialogExt;
+        let d = app.dialog().file();
+        let picked = if action["folder"] == true { d.set_title("Add mod folders").blocking_pick_folders() } else { d.set_title("Add mods").blocking_pick_files() };
+        let paths = picked.unwrap_or_default().into_iter().map(|p| p.into_path()).collect::<Result<Vec<_>, _>>().map_err(|e| format!("picking a file is not built on this system: {e}"))?;
+        return crate::games::live().mods_put(&crate::games::Live::new(&device), action["id"].as_str().unwrap_or_default(), &paths);
+    }
     // a world from another host, the zip the person picks
     #[cfg(not(target_os = "android"))]
     if action["do"] == "upload" {

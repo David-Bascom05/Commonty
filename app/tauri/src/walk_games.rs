@@ -33,6 +33,7 @@ struct World {
     boxes: BTreeMap<String, Server>,
     seeded: bool,
     invites: u32,
+    dropped: Vec<std::path::PathBuf>,
     chips: Vec<Value>,
     // members invited from a server's page
     added: Vec<[u8; 32]>,
@@ -64,7 +65,7 @@ fn entry(id: &str, name: &str, game: &str, memory_mib: u64) -> Value {
 }
 
 fn world() -> std::sync::MutexGuard<'static, World> {
-    static W: Mutex<World> = Mutex::new(World { games: vec![], boxes: BTreeMap::new(), seeded: false, invites: 0, chips: vec![], added: vec![], store: BTreeMap::new(), seq: 0 });
+    static W: Mutex<World> = Mutex::new(World { games: vec![], boxes: BTreeMap::new(), seeded: false, invites: 0, dropped: vec![], chips: vec![], added: vec![], store: BTreeMap::new(), seq: 0 });
     let mut w = W.lock().unwrap_or_else(|e| e.into_inner());
     if !w.seeded {
         w.seeded = true;
@@ -120,11 +121,21 @@ pub fn set(value: &Value) {
             let mut s = server("satisfactory", &[], vec![]);
             s.settings = json!({});
             w.boxes.insert("plant.david".into(), s);
+            w.games.push(entry("00000000000000e5", "exiles", "conan-exiles-enhanced", 8192));
+            let mut s = server("conan-exiles-enhanced", &[], vec![json!({ "name": "Pippi.pak", "on": true })]);
+            s.settings = json!({});
+            w.boxes.insert("exiles.david".into(), s);
         } else {
             let mut s = server("valheim-bepinex", &[], vec![]);
             s.settings = json!({ "SERVER_NAME": "Quiet hall" });
             w.boxes.insert("quiet.david".into(), s);
         }
+    }
+    // a mod's file dropped on the window (`gamesDrop`)
+    if let Some(name) = value["gamesDrop"].as_str() {
+        let at = std::env::temp_dir().join(name);
+        std::fs::write(&at, b"a mod").unwrap();
+        world().dropped = vec![at];
     }
     if let Some(on) = value["gamesOld"].as_bool() { OLD.store(on, Ordering::SeqCst); }
     if let Some(on) = value["gamesSilent"].as_bool() { SILENT.store(on, Ordering::SeqCst); }
@@ -242,7 +253,7 @@ impl Source for Stand {
             "status" if !s.vm => json!({ "vm": false, "spec": false, "status": null, "want_running": !s.asleep, "asleep": s.asleep, "game": s.game }),
             "status" => json!({ "vm": true, "spec": true, "status": { "status": "running" }, "want_running": true, "asleep": false, "game": s.game }),
             "players" => json!({ "players": s.players }),
-            "mods" => json!({ "mods": s.mods, "build": "520140", "pieces": true }),
+            "mods" => json!({ "mods": s.mods, "build": "520140", "pieces": true, "files": true }),
             "console" => {
                 let after = req["after"].as_u64().unwrap_or(0) as usize;
                 json!({ "lines": s.console.iter().enumerate().skip(after).map(|(n, l)| json!([n, l])).collect::<Vec<_>>(), "next": s.console.len() })
@@ -265,8 +276,13 @@ impl Source for Stand {
                 if req["end"] == true {
                     let name = req["name"].as_str().unwrap_or_default().trim_end_matches(".zip");
                     s.mods.retain(|m| m["name"] != name);
-                    s.mods.push(json!({ "name": name, "on": true, "version": if name == "SML" { "3.12.1" } else { "35.1.8" } }));
+                    s.mods.push(json!({ "name": name, "on": true, "version": match name { "SML" => Some("3.12.1"), "SmartFoundations" => Some("35.1.8"), _ => None } }));
                 }
+                json!({ "restart": true })
+            }
+            "mod-order" => {
+                let names = req["names"].as_array().cloned().unwrap_or_default();
+                s.mods.sort_by_key(|m| names.iter().position(|n| *n == m["name"]));
                 json!({ "restart": true })
             }
             "mod-switch" => {
@@ -336,6 +352,7 @@ impl Source for Stand {
         Ok("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEdI+TVBXYlu7jmlev7EteKTU0Y8HmuLpbvNrIoEhYri".into())
     }
 
+    fn dropped(&self) -> Vec<std::path::PathBuf> { std::mem::take(&mut world().dropped) }
     fn mods_get(&self, url: &str) -> Result<Vec<u8>, String> {
         // ficsit.app's answers, two mods of them
         if url.starts_with("https://api.ficsit.app/v2/query?") {
