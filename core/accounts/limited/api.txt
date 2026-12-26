@@ -8,6 +8,7 @@ crate: pub mod proof
 crate: pub mod rules
 crate: pub mod services
 crate: pub mod space
+crate: pub mod store
 crate: pub mod testing
 crate: pub mod token
 crate::asks: #[derive(Debug)] pub struct Limits<K>
@@ -252,6 +253,29 @@ crate::space: impl SpaceKeys :: pub fn lets(&self, id: &str, member: &Key) -> bo
 crate::space: impl SpaceKeys :: pub fn register(&mut self, record: &Access, member: &Key, id: &str, grant: &Grant) -> Result<(), Refused>
 crate::space: impl SpaceKeys :: pub fn set_allowed(&mut self, record: &Access, by: &Key, allowed: bool) -> Result<(), Refused>
 crate::space: impl SpaceKeys :: pub fn switch_off(&mut self, record: &Access, by: &Key, id: &str) -> Result<(), Refused>
+crate::store: #[derive(Debug, Serialize)] pub struct Made
+crate::store: #[derive(Debug, Serialize)] pub struct Made :: pub id: String
+crate::store: #[derive(Debug, Serialize)] pub struct Made :: pub secret: String
+crate::store: #[derive(Default)] pub struct Live
+crate::store: #[derive(Default)] pub struct Live :: pub list: KeyList
+crate::store: #[derive(Default)] pub struct Live :: pub secrets: HashMap<String, String>
+crate::store: #[derive(Default)] pub struct Live :: pub seen: Seen
+crate::store: impl Store
+crate::store: impl Store :: pub fn head(&self) -> Head
+crate::store: impl Store :: pub fn keep_fresh(&self, time: u64)
+crate::store: impl Store :: pub fn keep_used(&self) -> Result<(), String>
+crate::store: impl Store :: pub fn keys(&self) -> Vec<(String, Grant, Option<u64>)>
+crate::store: impl Store :: pub fn make(&self, grant: Grant, now: u64) -> Result<Made, String>
+crate::store: impl Store :: pub fn open(keep: Box<dyn Keep>) -> Result<Store, String>
+crate::store: impl Store :: pub fn replace(&self, old: &str, now: u64) -> Result<Made, String>
+crate::store: impl Store :: pub fn stop(&self, id: &str, now: u64) -> Result<(), String>
+crate::store: impl Store :: pub fn stop_where(&self, pick: impl Fn(&Grant) -> bool, now: u64) -> Result<(), String>
+crate::store: pub struct Store
+crate::store: pub struct Store :: pub live: Arc<RwLock<Live>>
+crate::store: pub struct Store :: pub used: Arc<Mutex<BTreeMap<String, u64>>>
+crate::store: pub trait Keep: Send + Sync
+crate::store: pub trait Keep: Send + Sync :: fn load(&self) -> Result<Option<Vec<u8>>, String>
+crate::store: pub trait Keep: Send + Sync :: fn save(&self, state: &[u8]) -> Result<(), String>
 crate::testing: pub const NOW: u64
 crate::testing: pub const OTHER: Thing
 crate::testing: pub const OUTSIDE: &str

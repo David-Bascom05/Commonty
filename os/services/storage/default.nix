@@ -557,7 +557,11 @@ in
     });
     # All processes serving storage share the original quarter-of-RAM ceiling.
     # Child limits are additional isolation, not additive entitlements.
+    # what members' computers never take from storage (os/services/compute/
+    # capability.nix); a slice's protection needs its parent's
+    systemd.slices.commonty.sliceConfig.MemoryMin = "2G";
     systemd.slices.commonty-storage.sliceConfig = {
+      MemoryMin = "2G";
       MemoryMax = "25%";
       MemorySwapMax = 0;
       TasksMax = 256;

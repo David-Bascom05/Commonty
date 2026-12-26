@@ -8,6 +8,7 @@ import { Kit, el, icon, prop } from "./dom.js";
 let asking = null;
 
 class Row extends Kit {
+  static handlers = ["onaction", "onaction2", "onrename"];
   build() {
     this.mode ??= "normal";
     const title = this.opt("title", "");

@@ -54,14 +54,15 @@ export function css(src, r, k) {
   return `translate(${(0.5 - c.x) * t.w * k}px, ${(0.5 - c.y) * t.h * k}px) rotate(${r.straighten + 90 * r.turns}deg) scale(${cover(t, r.straighten)}) scaleX(${r.flip ? -1 : 1}) translate(${(-src.w * k) / 2}px, ${(-src.h * k) / 2}px)`;
 }
 
-const unit = (v) => Math.min(1, Math.max(0, v));
 // marks drawn on one edit's picture, where they belong on another's: they
-// stay on what they mark when the photo is turned, flipped or straightened
+// stay on what they mark when the photo is turned, flipped or straightened.
+// One that then stands outside the picture keeps its place there, so turning
+// back brings it back as it was
 export function carried(marks, src, from, to) {
   const [a, b] = [left(src, from), left(src, to)];
-  const p = (q) => { const o = fromSource(toSource(q, src, from), src, to); return { x: unit(o.x), y: unit(o.y) }; };
+  const p = (q) => fromSource(toSource(q, src, from), src, to);
   const grow = (cover(turned(src, to), to.straighten) / cover(turned(src, from), from.straighten));
-  const wide = (v) => Math.min(0.5, ((v * a.w) / b.w) * grow);
+  const wide = (v) => ((v * a.w) / b.w) * grow;
   const across = (to.turns - from.turns) % 2 !== 0;
   return marks.map((m) => {
     const n = { ...m };
@@ -72,9 +73,28 @@ export function carried(marks, src, from, to) {
     if (m.rect) {
       const o = fromSource(toSource({ x: m.rect.x + m.rect.w / 2, y: m.rect.y + m.rect.h / 2 }, src, from), src, to);
       const [pw, ph] = [m.rect.w * a.w * grow, m.rect.h * a.h * grow];
-      const w = Math.min(1, (across ? ph : pw) / b.w), h = Math.min(1, (across ? pw : ph) / b.h);
-      n.rect = { x: Math.min(1 - w, unit(o.x - w / 2)), y: Math.min(1 - h, unit(o.y - h / 2)), w, h };
+      const w = (across ? ph : pw) / b.w, h = (across ? pw : ph) / b.h;
+      n.rect = { x: o.x - w / 2, y: o.y - h / 2, w, h };
+      if (m.kind === "blur") {
+        n.size = wide(m.size);
+        // over all it hid, whatever the angle: as large as its turned corners reach
+        if (to.straighten !== from.straighten) {
+          const c = [[0, 0], [1, 0], [0, 1], [1, 1]].map(([x, y]) => p({ x: m.rect.x + x * m.rect.w, y: m.rect.y + y * m.rect.h })), xs = c.map((q) => q.x), ys = c.map((q) => q.y);
+          n.rect = { x: Math.min(...xs), y: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) };
+        }
+      }
     }
     return n;
+  });
+}
+
+// the marks as they are saved: where they were drawn, in the crop or not (the
+// device cuts what older versions read, recipe.rs), no wider than the device
+// takes, and a blur never too weak to hide
+export function keptMarks(marks, crop) {
+  const most = 0.5 / (crop?.w ?? 1);
+  return marks.map((m) => {
+    if (m.kind === "blur") return { ...m, size: Math.min(most, Math.max(0.005, m.size)) };
+    return { ...m, ...(m.width ? { width: Math.min(most, m.width) } : {}), ...(m.size ? { size: Math.min(most, m.size) } : {}) };
   });
 }

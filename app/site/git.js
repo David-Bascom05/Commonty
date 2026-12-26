@@ -6,9 +6,11 @@
 import "../kit/header.js";
 import "../kit/notice.js";
 import "../kit/select.js";
+import "../kit/search.js";
 import { tells } from "../kit/failure.js";
 import { toast as say } from "../kit/toast.js";
 import { render, to, title, parse, webData } from "../screens/git/git.js";
+import { siteHost } from "./public.js";
 
 const header = document.getElementById("header");
 const view = document.getElementById("view");
@@ -20,7 +22,7 @@ const toast = (text, tone = "") => say(text, { tone });
 
 const here = () => location.pathname + location.search;
 
-const host = {
+const host = siteHost({
   web: true,
   me: () => null,
   data: webData(),
@@ -30,13 +32,17 @@ const host = {
   toast,
   fail: (e) => toast(e, "error"),
   rawHref: (o, r, ref, path) => `/api/v1/repos/${encodeURIComponent(o)}/${encodeURIComponent(r)}/raw?${new URLSearchParams({ ref, path })}`,
-};
+});
 
+// the first page's title came with it, its issue's own words included
+let first = true;
 function draw() {
   const at = here();
   const p = parse(at);
-  document.title = `${title(at)} · Commonty Git`;
-  header.update({ query: p.view === "search" ? p.q : "" });
+  if (!first || document.title === "Git") document.title = p.view === "home" ? "Commonty Git: public repositories" : `${title(at)} · Commonty Git`;
+  first = false;
+  // the front page has its own, larger search
+  header.update({ query: p.view === "search" ? p.q : "", search: p.view !== "home" });
   view.replaceChildren(render(at, host));
   window.scrollTo(0, 0);
   document.documentElement.dataset.drawn = p.view;

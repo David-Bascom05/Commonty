@@ -36,6 +36,8 @@ pub fn fleet_origins(fleet: &Value) -> Result<Vec<String>, String> {
 /// device (photos.rs); nothing remote. `connect-src photo:` and
 /// `media-src blob:`: its videos, whose bytes the page reads from the same
 /// place and plays through a MediaSource (screens/photos/video.js).
+/// `img-src pdf:`: a PDF's pages as pictures, drawn by the app itself
+/// (commonty-shared-pdf); nothing remote.
 /// `img-src data:`: a message's own images, which the app decodes and hands
 /// the mail frame as data (crate::message); nothing remote. The mail frame's
 /// one script by its hash, as the frame inherits this policy and must be
@@ -47,7 +49,7 @@ pub fn expected_csp(fleet: &Value) -> Result<String, String> {
         .collect::<Vec<_>>();
     connect.extend(fleet_origins(fleet)?);
     Ok(format!(
-        "default-src 'self'; script-src 'self' {}; connect-src {}; img-src 'self' data: photo: http://photo.localhost; media-src blob:; object-src 'none'",
+        "default-src 'self'; script-src 'self' {}; connect-src {}; img-src 'self' data: photo: http://photo.localhost pdf: http://pdf.localhost; media-src blob:; object-src 'none'",
         crate::message::FRAME_SCRIPT_HASH,
         connect.join(" ")
     ))
@@ -281,8 +283,20 @@ pub const VENDORED: &[Vendored] = &[
 /// posting to its worker, or as the worker back to the page, as often as
 /// reviewed. Any other `postMessage` in the app's code still fails
 ///
-/// None now. A new worker is reviewed and listed here first
-pub const OWN_WORKER_CALLS: &[(&str, &str, usize)] = &[];
+/// A new worker is reviewed and listed here first. The file viewers'
+/// (docs/design/previews.md), reviewed 2026-12-25: a file's bytes and its
+/// kind go in, a picture's numbers or a sentence shown as text come out;
+/// tests/web/preview.test.mjs holds the worker to reaching nothing else
+pub const OWN_WORKER_CALLS: &[(&str, &str, usize)] =
+    &[
+        ("shared/preview/fg-worker.js", "postMessage(", 1),
+        ("shared/preview/open.js", "worker?.postMessage(", 3),
+        ("shared/preview/picture-worker.js", "postMessage(", 1),
+        ("shared/preview/plan-worker.js", "postMessage(", 3),
+        ("shared/preview/read/given.js", "postMessage(", 1),
+        ("shared/preview/solid-worker.js", "postMessage(", 1),
+        ("shared/preview/table-worker.js", "postMessage(", 3),
+    ];
 
 fn vendored(v: &Vendored, text: &str) -> Vec<String> {
     use sha2::{Digest, Sha256};
@@ -320,7 +334,7 @@ pub fn audit_page(html: &str, scripts: &[(&str, &str)]) -> Vec<String> {
 }
 
 /// `audit_page` with the table of the app's own workers' calls given (the
-/// tests' own, to hold the mechanism to its promise while the app has none)
+/// tests' own, to hold the mechanism to its promise)
 fn audit_page_with(html: &str, scripts: &[(&str, &str)], worker_calls: &[(&str, &str, usize)]) -> Vec<String> {
     let mut bad = Vec::new();
     let mut no = |cond: bool, why: String| {
@@ -392,7 +406,7 @@ mod tests {
             "app": {
                 "windows": [{ "label": "main", "url": "index.html" }],
                 "security": {
-                    "csp": format!("default-src 'self'; script-src 'self' {}; connect-src 'self' ipc: http://ipc.localhost photo: http://photo.localhost; img-src 'self' data: photo: http://photo.localhost; media-src blob:; object-src 'none'", crate::message::FRAME_SCRIPT_HASH),
+                    "csp": format!("default-src 'self'; script-src 'self' {}; connect-src 'self' ipc: http://ipc.localhost photo: http://photo.localhost; img-src 'self' data: photo: http://photo.localhost pdf: http://pdf.localhost; media-src blob:; object-src 'none'", crate::message::FRAME_SCRIPT_HASH),
                     "freezePrototype": true,
                     "pattern": { "use": "isolation", "options": { "dir": "../isolation" } },
                     "capabilities": ["main"]
@@ -571,7 +585,7 @@ window.addEventListener("message", (e) => { if (!e.source || e.source !== frame.
     // alone, as often as reviewed; nothing else in its file or any other
     #[test]
     fn the_apps_own_worker_calls_are_held_to_their_review() {
-        // a table of the test's own: the app has no worker now
+        // a table of the test's own
         const REVIEWED: &[(&str, &str, usize)] = &[
             ("screens/photos/photos.js", "worker.postMessage(", 1),
             ("screens/photos/tiles.js", "self.postMessage(", 3),
@@ -585,10 +599,15 @@ window.addEventListener("message", (e) => { if (!e.source || e.source !== frame.
         assert!(!page("screens/other.js", "worker.postMessage(a);").is_empty(), "another file");
     }
 
-    // with no worker reviewed, any call to one fails
+    // an unlisted worker, or one call more than listed, still fails
     #[test]
     fn the_app_has_no_worker_of_its_own_unreviewed() {
-        assert!(OWN_WORKER_CALLS.is_empty());
+        for (file, call, reviewed) in OWN_WORKER_CALLS {
+            let calls = |n: usize| format!("{call}x);").repeat(n);
+            assert_eq!(audit_page(PAGE, &[("main.js", CODE), (file, &calls(*reviewed))]), Vec::<String>::new());
+            assert!(!audit_page(PAGE, &[("main.js", CODE), (file, &calls(reviewed + 1))]).is_empty(), "{file}: one more");
+            assert!(!audit_page(PAGE, &[("main.js", CODE), ("shared/other.js", &calls(*reviewed))]).is_empty(), "{call} elsewhere");
+        }
         assert!(!audit_page(PAGE, &[("main.js", CODE), ("screens/photos/photos.js", "worker.postMessage({ job });")]).is_empty());
     }
 

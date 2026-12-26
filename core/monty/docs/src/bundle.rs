@@ -89,9 +89,19 @@ impl Bundle {
         let mut pages = Vec::new();
         for f in files {
             let text = std::fs::read_to_string(&f).map_err(|e| BundleError::Io(format!("{}: {e}", f.display())))?;
-            let stem = f.file_stem().and_then(|s| s.to_str()).unwrap_or("");
-            let in_guide = f.parent().and_then(|d| d.file_name()).is_some_and(|n| n == "guide");
-            match parse_page(stem, &text, in_guide) {
+            let path = f.strip_prefix(root).unwrap_or(&f).with_extension("");
+            let mut names: Vec<_> = path.iter().filter_map(|n| n.to_str()).collect();
+            // a guide page is called by its path, as on the website: a folder's index by the folder
+            let in_guide = names.first() == Some(&"guide") && names.len() > 1;
+            if in_guide {
+                names.remove(0);
+                if names.len() > 1 && names.last() == Some(&"index") {
+                    names.pop();
+                }
+            } else {
+                names.drain(..names.len().saturating_sub(1));
+            }
+            match parse_page(&names.join("/"), &text, in_guide) {
                 Ok(Some(p)) => pages.push(p),
                 Ok(None) => {}
                 Err(e) => return Err(BundleError::Format(format!("{}: {e}", f.display()))),

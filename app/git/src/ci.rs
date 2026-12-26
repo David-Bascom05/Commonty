@@ -69,6 +69,11 @@ struct Pending {
 }
 const PENDING: &str = "control-jobs";
 
+// the controller has this job from another device
+fn taken(e: &str) -> bool {
+    e.contains("job-taken")
+}
+
 impl Ci<'_> {
     /// Pins the controller for statements of who owns a check's runner and
     /// lets git ask it with this device's key (commonty_git::checks)
@@ -147,7 +152,7 @@ impl Ci<'_> {
             resolved: None, cache: None,
         };
         let input = for_box(input, image, &job.runs_on, &offer, box_key)?;
-        let (kept, sent) = self.send_to_box(&control, &a, &offer, input, &bare, String::new(), &[])?;
+        let (kept, sent) = self.send_to_box(&control, &a, &offer, input, &bare, String::new(), &[], false)?;
         let job = kept.job.clone();
         self.remember(Pending {
             kept, repo: repo.into(), box_key: box_key.into(), revision,
@@ -204,6 +209,7 @@ impl Ci<'_> {
         bare: &std::path::Path,
         assignment: String,
         secrets: &[(String, Zeroizing<String>, String)],
+        once: bool,
     ) -> Result<(commonty_ci_client::private::Kept, u64), String> {
         use commonty_ci_client::private;
         let box_key = a.box_key.as_str();
@@ -251,7 +257,7 @@ impl Ci<'_> {
             ))
         })?;
         let notice = commonty_control_worker::jobs::JobNotice {
-            job: prepared.kept.job.clone(), box_key: box_key.into(), space, delivery, source, assignment, sent: 0,
+            job: prepared.kept.job.clone(), box_key: box_key.into(), space, delivery, source, assignment, sent: 0, once,
         };
         self.owner_call(control, a, "job-send", serde_json::to_string(&notice).map_err(|e| e.to_string())?)?;
         Ok((prepared.kept.clone(), at))
@@ -259,22 +265,44 @@ impl Ci<'_> {
 
     /// What a queued job may read: the secrets its text names that its ref
     /// and workflow may have. None for a fork's pull request
+    fn secret_names(&self, local: &commonty_git::app::Local, spec: &commonty_git::dispatch::JobSpec) -> Result<std::collections::BTreeSet<String>, String> {
+        let source = git_in(&local.bare(&spec.repo), &["show", &format!("{}:{}", spec.commit, spec.workflow)])?;
+        commonty_ci_workflow::secrets::referenced(&source, &spec.job_name)
+    }
+
+    /// What a job about to be sent gets. The caller has passed it through
+    /// `gated`, which is what lets it have its environment's
     fn secrets_of(&self, local: &commonty_git::app::Local, spec: &commonty_git::dispatch::JobSpec) -> Result<Vec<(String, Zeroizing<String>, String)>, String> {
         if spec.fork || spec.secrets == "none" {
             return Ok(vec![]);
         }
-        let source = git_in(&local.bare(&spec.repo), &["show", &format!("{}:{}", spec.commit, spec.workflow)])?;
-        let names = commonty_ci_workflow::secrets::referenced(&source, &spec.job_name)?;
+        let names = self.secret_names(local, spec)?;
         let git_ref = spec.context.github["ref"].as_str().unwrap_or_default();
-        let given = self.git_beside(|c| commonty_git::secrets::for_job(c, &spec.repo, &names, git_ref, &spec.workflow, spec.fork))?;
+        let given = self.git_beside(|c| commonty_git::secrets::for_job(c, &spec.repo, &names, git_ref, &spec.workflow, spec.fork, spec.environment.as_deref()))?;
         Ok(given.into_iter().map(|g| (g.name, g.value, g.reference)).collect())
+    }
+
+    /// The waiting jobs that may be sent (environments.rs). A refused one
+    /// fails, saying why
+    fn gated(&self, queue: &commonty_git::dispatch::Queue, waiting: Vec<commonty_git::dispatch::JobSpec>) -> Result<Vec<commonty_git::dispatch::JobSpec>, String> {
+        if waiting.iter().all(|s| s.environment.is_none()) {
+            return Ok(waiting);
+        }
+        let (go, refused) = self.git_change(|c| commonty_git::environments::sift(c, queue, waiting.clone()))?;
+        for (spec, why) in refused {
+            self.unrun_run(&spec, "failure", &why)?;
+            queue.take(&spec.job)?;
+            self.report_run(&spec, false, BTreeMap::new())?;
+        }
+        Ok(go)
     }
 
     /// The queued jobs that run on this account's own hardware, each sent to
     /// a box that has its image and nothing of ours to run
     fn send_queued(&self, control: &Control, local: &commonty_git::app::Local) -> Result<(), String> {
         let queue = commonty_git::dispatch::Queue::at(&local.dir);
-        let waiting: Vec<_> = queue.list().into_iter().filter(goes_home).collect();
+        let runs = queue.runs();
+        let waiting = self.gated(&queue, queue.list().into_iter().filter(goes_home).filter(|s| !runs.waits(s)).collect())?;
         if waiting.is_empty() {
             return Ok(());
         }
@@ -329,6 +357,9 @@ impl Ci<'_> {
                     }
                 };
                 let mut input = public_input(&spec).ok_or("no runner image")?;
+                if spec.once.is_some() {
+                    input.job = spec.job.clone();
+                }
                 input.private = true;
                 input.cache = cache_of(&spec);
                 input.network = commonty_ci_client::Network::Outbound;
@@ -343,7 +374,7 @@ impl Ci<'_> {
                 let check = commonty_git::dispatch::assignment(&spec, &local.username, &a.box_key, now()).sign_with(key.public(), &sign)?;
                 let stub = serde_json::json!({ "assignment": check, "event": spec.event }).to_string();
                 let secrets = self.secrets_of(local, &spec)?;
-                let (kept, sent) = self.send_to_box(control, a, offer, input, &bare, stub, &secrets)?;
+                let (kept, sent) = self.send_to_box(control, a, offer, input, &bare, stub, &secrets, spec.once.is_some())?;
                 self.remember(Pending {
                     kept, repo: spec.repo.clone(), box_key: a.box_key.clone(), revision: spec.commit.clone(),
                     workflow: spec.workflow.clone(), job_name: spec.job_name.clone(), sent, spec: Some(spec.clone()),
@@ -355,6 +386,8 @@ impl Ci<'_> {
                     loads.entry(a.box_key.clone()).or_default().add(size_on(image, &spec.runs_on, offer), image.box_licence);
                     queue.take(&spec.job)?;
                 }
+                // another device sent it: the run is that device's
+                Err(e) if spec.once.is_some() && taken(&e) => queue.runs().leave(&spec, &queue)?,
                 Err(e) => eprintln!("job {} of {}: not sent: {e}", spec.job_name, spec.repo),
             }
         }
@@ -460,7 +493,13 @@ impl Ci<'_> {
             Some(spec) => {
                 let me = self.bound().filter(|b| !b.joining).map(|b| b.username).ok_or("not signed in")?;
                 let local = crate::local::local(self, &self.dir.join("git"), &me);
-                self.secrets_of(&local, spec)?.into_iter().map(|s| s.1.to_string()).collect()
+                if spec.fork || spec.secrets == "none" {
+                    vec![]
+                } else {
+                    let names = self.secret_names(&local, spec)?;
+                    let values = self.with_client_mut(|c| commonty_git::secrets::values(c, &spec.repo, &names, spec.environment.as_deref()))?;
+                    values.into_iter().map(|v| v.to_string()).collect()
+                }
             }
             None => vec![],
         };
@@ -558,16 +597,21 @@ impl Ci<'_> {
     /// The record of a job stopped for another's failure: neither cancelled
     /// nor failed, so nobody looks for a second fault
     fn stopped_run(&self, spec: &commonty_git::dispatch::JobSpec, because: &str) -> Result<(), String> {
+        self.unrun_run(spec, "stopped", &format!("stopped, because {because} failed"))
+    }
+
+    /// The record of a job that was never sent, its log saying why
+    fn unrun_run(&self, spec: &commonty_git::dispatch::JobSpec, conclusion: &str, why: &str) -> Result<(), String> {
         let tmp = self.dir.join("ci-tmp");
         std::fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
         let log = tmp.join(format!("{}.stopped", &spec.job[..16]));
-        std::fs::write(&log, format!("stopped, because {because} failed\n")).map_err(|e| e.to_string())?;
+        std::fs::write(&log, format!("{why}\n")).map_err(|e| e.to_string())?;
         let run = commonty_git::ci::Run {
             run: spec.job[..32].to_string(),
             commit: spec.commit.clone(),
             workflow: spec.workflow.clone(),
             job: spec.name.clone().unwrap_or_else(|| spec.job_name.clone()),
-            conclusion: "stopped".into(),
+            conclusion: conclusion.into(),
             started: now(),
             finished: now(),
         };
@@ -808,10 +852,11 @@ fn goes_public(spec: &commonty_git::dispatch::JobSpec) -> bool {
 }
 
 /// Whether it goes to the owner's own hardware now: approved, with a runner
-/// image, and needing nothing the sender cannot give yet (an OIDC token, an
-/// environment). A secret goes only this way
+/// image, and needing nothing the sender cannot give yet (an OIDC token). A
+/// secret goes only this way. One that names an environment then passes
+/// `gated`
 fn goes_home(spec: &commonty_git::dispatch::JobSpec) -> bool {
-    spec.runs != "wait" && !goes_public(spec) && !spec.oidc && spec.environment.is_none() && spec.image.is_some()
+    spec.runs != "wait" && !goes_public(spec) && !spec.oidc && spec.image.is_some()
 }
 
 impl Ci<'_> {
@@ -858,6 +903,13 @@ impl Ci<'_> {
             for repo in repos {
                 if let Some(Err(e)) = self.git_behind(|c| commonty_git::queue::run(c, &local, &repo)) {
                     eprintln!("merge queue of {repo}: {e}");
+                }
+                // one never opened here is not fetched whole to look for them
+                if local.cold(&repo) {
+                    continue;
+                }
+                if let Some(Err(e)) = self.git_behind(|c| commonty_git::schedules::tick(c, &local, &repo, at)) {
+                    eprintln!("schedules of {repo}: {e}");
                 }
             }
         }
@@ -906,7 +958,8 @@ impl Ci<'_> {
             return Ok(());
         }
         let mut list = pending?;
-        for mut spec in queue.list().into_iter().filter(goes_public) {
+        let runs = queue.runs();
+        for mut spec in queue.list().into_iter().filter(goes_public).filter(|s| !runs.waits(s)) {
             // another's box is asked for what boxes carry
             let images = commonty_ci_workflow::images::builtin();
             if let Some(image) = commonty_ci_workflow::images::candidates(&images, &spec.runs_on).last() {
@@ -947,6 +1000,7 @@ impl Ci<'_> {
                     self.save_public_pending(&list)?;
                     queue.take(&spec.job)?;
                 }
+                Err(e) if spec.once.is_some() && taken(&e) => queue.runs().leave(&spec, &queue)?,
                 Err(e) => eprintln!("public job {}: not submitted: {e}", spec.job_name),
             }
         }
@@ -1200,13 +1254,17 @@ mod sender_tests {
         assert!(!goes_public(&vm) && goes_home(&vm));
         let windows = spec(&["windows-latest"]);
         assert!(!goes_public(&windows) && goes_home(&windows));
-        for hold in ["wait", "oidc", "environment", "macos"] {
+        // one that names an environment is never a public box's: it goes home,
+        // where the environment's rules are asked
+        let mut deploy = spec(&["ubuntu-24.04"]);
+        deploy.environment = Some("production".into());
+        assert!(!goes_public(&deploy) && goes_home(&deploy));
+        for hold in ["wait", "oidc", "macos"] {
             let mut s = spec(if hold == "macos" { &["no-such-label"] } else { &["ubuntu-24.04"] });
             s.runs = "owner-hardware".into();
             match hold {
                 "wait" => s.runs = "wait".into(),
                 "oidc" => s.oidc = true,
-                "environment" => s.environment = Some("production".into()),
                 _ => {}
             }
             assert!(!goes_public(&s) && !goes_home(&s), "{hold}");

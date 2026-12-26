@@ -439,6 +439,9 @@ pub fn reconcile(config: &Config, request: &Request) -> Result<Reply, String> {
                 .args([
                     "--property=Type=exec",
                     "--property=MemorySwapMax=0",
+                    // short of memory, a job (it runs again) goes before a
+                    // member's computer (600, os/services/compute)
+                    "--property=OOMScoreAdjust=800",
                     "--property=KillMode=control-group",
                     "--property=TimeoutStopSec=5",
                     "--property=UMask=0077",

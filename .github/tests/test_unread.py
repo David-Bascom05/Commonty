@@ -96,7 +96,6 @@ HARMLESS = {
     "core/control/agent/src/observe.rs": 9,
     "core/games/runner/src/game.rs": 1,
     "core/games/runner/src/players.rs": 1,
-    "core/git/box/src/http.rs": 1,
     "core/git/box/src/scan.rs": 2,
     "core/git/remote/src/app.rs": 4,
     "core/git/remote/src/helper.rs": 1,

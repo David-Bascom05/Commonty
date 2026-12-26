@@ -10,6 +10,10 @@ export const fitted = (box, size) => {
   const k = Math.min(box.w / size.w, box.h / size.h);
   return { w: size.w * k, h: size.h * k };
 };
+// what the size is called: "Fit" while all of it is shown, however large that is
+export const called = (s, percent) => (s === 1 && percent !== 100 ? "Fit" : `${percent} %`);
+// on the screen's own pixels, so that one of a photo's at 100 % is one of them
+export const onPixel = (n, dpr) => Math.round(n * dpr) / dpr;
 // how many times the fitted size 100 % is
 export const whole = (pic, original, dpr) => Math.max(1, original.w / (pic.w * dpr));
 // kept over its box: in the middle where it is smaller, never past an edge
@@ -29,12 +33,22 @@ export function swiped(dx, dy, ms) {
   return dx < 0 ? 1 : -1;
 }
 
-// The hands on `stage`: Ctrl and the wheel or a pinch zooms around the
-// pointer, a drag or the plain wheel moves a zoomed picture. `drawn(view)`
+// A mouse's wheel turns by whole notches, 120 each; two fingers on a touchpad
+// come as whatever they moved
+export const notched = (e) => !e.deltaX && Boolean(e.wheelDeltaY) && e.wheelDeltaY % 120 === 0;
+// The wheel's turns closer together than this are one, and do one thing: out
+// to "Fit" does not run on into the page, nor the page's way up into zooming
+export const TURN = 250;
+
+// The hands on `stage`: the wheel or a pinch zooms around the pointer, a drag
+// or two fingers on a touchpad move a zoomed picture. `drawn(view)`
 // is called for each change, `swipe(way)` for a finger's swipe over a picture
 // that is not zoomed; `mine(e)` says whether a press moves the picture (the
-// editor's tools take the others), `twice` whether a double click zooms.
-export function look(stage, { drawn, swipe = null, mine = () => true, twice = true, room = () => ({ l: 0, t: 0, r: 0, b: 0 }) }) {
+// editor's tools take the others), `twice` whether a double click zooms, `over`
+// what the wheel and a pinch are heard on, where more than the stage; `there`
+// says whether there is a picture to zoom, `below(down)` whether the page has
+// somewhere to go that way with the picture fitted: the wheel is then its own.
+export function look(stage, { drawn, swipe = null, mine = () => true, twice = true, over = stage, there = () => true, below = () => false, room = () => ({ l: 0, t: 0, r: 0, b: 0 }) }) {
   let v = { s: 1, x: 0, y: 0 }, box = { w: 1, h: 1 }, pic = { w: 1, h: 1 }, original = { w: 1, h: 1 }, off = { l: 0, t: 0 };
   const downs = new Map();
   let was = null, from = null, held = 0;
@@ -43,6 +57,10 @@ export function look(stage, { drawn, swipe = null, mine = () => true, twice = tr
   const say = (to, at = null) => { full = at; v = to; stage.classList.toggle("zoomed", v.s > 1); drawn(api); };
   const point = (e) => { const r = stage.getBoundingClientRect(); return [e.clientX - r.left - off.l, e.clientY - r.top - off.t]; };
   const middle = () => [box.w / 2, box.h / 2];
+  const fit = () => within({ s: 1, x: 0, y: 0 }, box, pic);
+  // from fitted to 100 % at a point; twice as big where it has no more
+  // pixels than the screen shows
+  const own = (at) => { const w = whole(pic, original, devicePixelRatio); say(zoomed(fit(), w > 1.05 ? w : 2, ...at, box, pic, most()), at); };
   const api = {
     get view() { return { ...v, x: v.x + off.l, y: v.y + off.t }; },
     get pic() { return pic; },
@@ -50,7 +68,7 @@ export function look(stage, { drawn, swipe = null, mine = () => true, twice = tr
     get moving() { return downs.size > 0 && Boolean(from?.moved || downs.size > 1); },
     percent: () => Math.round((100 * v.s * pic.w * devicePixelRatio) / original.w),
     // the picture there now: its size on the page when fitted, and its original's
-    show(p, o) { pic = p; original = o; say(within({ s: 1, x: 0, y: 0 }, box, pic)); },
+    show(p, o) { pic = p; original = o; say(fit()); },
     // its original's size learnt, or the box changed: the same place kept
     known(o) {
       original = o;
@@ -58,35 +76,54 @@ export function look(stage, { drawn, swipe = null, mine = () => true, twice = tr
       const h = (pic.w * o.h) / o.w;
       if (Math.abs(h - pic.h) < 2) pic = { w: pic.w, h };
       // 100 % is the learnt original's, not the size its record had
-      if (full) say(zoomed(within({ s: 1, x: 0, y: 0 }, box, pic), whole(pic, original, devicePixelRatio), ...full, box, pic, most()), full);
+      if (full) own(full);
       else say(zoomed(v, v.s, ...middle(), box, pic, most()));
     },
     resize(p) {
       const r = room();
+      const old = fit(), spot = full && [(full[0] - old.x) / pic.w, (full[1] - old.y) / pic.h];
       const mid = [(box.w / 2 - v.x) / (pic.w * v.s), (box.h / 2 - v.y) / (pic.h * v.s)];
       off = { l: r.l, t: r.t };
       box = { w: Math.max(1, stage.clientWidth - r.l - r.r), h: Math.max(1, stage.clientHeight - r.t - r.b) };
       if (p) pic = p(box);
+      // the same place of the photo, still at 100 %
+      if (spot) { const now = fit(); own([now.x + spot[0] * pic.w, now.y + spot[1] * pic.h]); return; }
       say(within({ s: v.s, x: box.w / 2 - mid[0] * pic.w * v.s, y: box.h / 2 - mid[1] * pic.h * v.s }, box, pic));
     },
     box: () => box,
-    fit: () => say(within({ s: 1, x: 0, y: 0 }, box, pic)),
+    fit: () => say(fit()),
     by: (k, at = middle()) => say(zoomed(v, v.s * k, ...at, box, pic, most())),
     pan: (dx, dy) => say(within({ s: v.s, x: v.x + dx, y: v.y + dy }, box, pic)),
     // 100 % at that point, and back
     toggle(at = middle()) {
       if (v.s > 1) { api.fit(); return; }
-      const w = whole(pic, original, devicePixelRatio);
-      say(zoomed(v, w > 1.05 ? w : 2, ...at, box, pic, most()), at);
+      own(at);
     },
     point,
   };
-  stage.addEventListener("wheel", (e) => {
+  // one pinch or turn of the wheel is reckoned from the view it began with: a
+  // small picture is centred again at each step, and would leave the pointer
+  let began = v, grown = 1, left = null, stepped = -Infinity;
+  const grow = (k, at, time) => {
+    if (left !== v || time - stepped > TURN) { began = v; grown = 1; }
+    stepped = time;
+    say(zoomed(began, began.s * grown * k, ...at, box, pic, most()));
+    grown = v.s / began.s;
+    left = v;
+  };
+  let turned = -Infinity, page = false; // the wheel's last turn, and whether it is the page's
+  over.addEventListener("wheel", (e) => {
+    if (!there()) return;
     const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? box.h : 1;
     const [dx, dy] = [e.deltaX * unit, e.deltaY * unit];
-    if (e.ctrlKey || e.metaKey) {
+    const wheel = notched(e) && !e.shiftKey;
+    if (wheel) {
+      if (e.timeStamp - turned > TURN) page = v.s === 1 && below(dy > 0);
+      turned = e.timeStamp;
+    }
+    if (e.ctrlKey || e.metaKey || (wheel && !page)) {
       e.preventDefault();
-      api.by(Math.exp(-Math.max(-30, Math.min(30, dy)) / 100), point(e));
+      grow(Math.exp(-Math.max(-30, Math.min(30, dy)) / 100), point(e), e.timeStamp);
     } else if (v.s > 1) {
       e.preventDefault();
       if (e.shiftKey && !dx) api.pan(-dy, 0); else api.pan(-dx, -dy);
@@ -94,8 +131,8 @@ export function look(stage, { drawn, swipe = null, mine = () => true, twice = tr
   }, { passive: false });
   // a Mac's touchpad pinch comes as WebKit's own gesture events
   let pinched = 1;
-  stage.addEventListener("gesturestart", (e) => { e.preventDefault(); pinched = v.s; });
-  stage.addEventListener("gesturechange", (e) => { e.preventDefault(); api.by((pinched * e.scale) / v.s, point(e)); });
+  over.addEventListener("gesturestart", (e) => { e.preventDefault(); if (!there()) return; pinched = v.s; });
+  over.addEventListener("gesturechange", (e) => { e.preventDefault(); if (!there()) return; grow((pinched * e.scale) / v.s, point(e), e.timeStamp); });
   const spread = () => {
     const [a, b] = [...downs.values()];
     return { d: Math.max(1, Math.hypot(a[0] - b[0], a[1] - b[1])), at: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2] };

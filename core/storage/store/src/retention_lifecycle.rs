@@ -574,14 +574,37 @@ mod tests {
     fn cycle(store:&DirStore,mid:u64)->Status {
         poll_with(store,|p,n|Ok(evidence(p,n,mid))).unwrap()
     }
+    // On a slow machine the count of the disk is left to the next call, which
+    // says so; that one goes on with the same count, where it stopped
+    fn until_counted<T>(store:&DirStore,mut call:impl FnMut()->Result<T,String>)->T {
+        let mut before=(0,0);
+        for _ in 0..1000 {
+            let pending=match call() {Ok(done)=>return done,Err(e)=>e};
+            let now=crate::usage_index::progress(store.root()).expect("the count was thrown away");
+            assert!(before.0==0 || (now.0==before.0 && now.1>before.1),"no further, {before:?} then {now:?}: {pending}");
+            before=now;
+        }
+        panic!("not counted in 1000 calls");
+    }
+    fn reclaims(store:&DirStore,mid:u64) {
+        until_counted(store,||{
+            let status=cycle(store,mid);
+            if status.reclaimed==1 {return Ok(());}
+            assert!(status.reclaimed==0 && status.reconciliation_pending,"{:?}",status.warnings);
+            Err(status.warnings.join(", "))
+        });
+    }
+    fn used(store:&DirStore)->std::collections::BTreeMap<String,crate::retention_rpc::Usage> {
+        until_counted(store,||store.retained_usage().map_err(|e|{assert_eq!(e.kind(),io::ErrorKind::WouldBlock,"{e}");e.to_string()}))
+    }
     #[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
     #[test]
     fn authorized_expiry_reclaims_canonical_only_after_last_name() {
         let dir=tempfile::tempdir().unwrap();let store=DirStore::create_local(dir.path()).unwrap().with_retention_policy(policy()).unwrap();
         let bytes=vec![9;256*1024];let digest=blake3::hash(&bytes).to_hex().to_string();let object=dir.path().join(format!(".retained-v1/objects/{digest}"));
         store.put("o/a/one",&bytes).unwrap();store.put("o/a/two",&bytes).unwrap();store.delete("o/a/one").unwrap();
-        cycle(&store,1000);assert_eq!(cycle(&store,1002+commonty_storage_core::retention::MINIMUM_SECONDS).reclaimed,1);assert!(object.exists());assert_eq!(store.get("o/a/two").unwrap(),bytes);
-        store.delete("o/a/two").unwrap();cycle(&store,20_000_000);assert_eq!(cycle(&store,20_000_002+commonty_storage_core::retention::MINIMUM_SECONDS).reclaimed,1);assert!(!object.exists());
+        cycle(&store,1000);reclaims(&store,1002+commonty_storage_core::retention::MINIMUM_SECONDS);assert!(object.exists());assert_eq!(store.get("o/a/two").unwrap(),bytes);
+        store.delete("o/a/two").unwrap();cycle(&store,20_000_000);reclaims(&store,20_000_002+commonty_storage_core::retention::MINIMUM_SECONDS);assert!(!object.exists());
         store.put("o/a/one",&bytes).unwrap();assert!(object.exists());assert_eq!(store.get("o/a/one").unwrap(),bytes);
     }
     // a pending task as the journal holds it, without the time machinery
@@ -665,14 +688,14 @@ mod tests {
         // given to a file written after the reclaim (lifecycle-status was)
         let payload=fs::File::open(dir.path().join("o/a/one")).unwrap();
         let m=payload.metadata().unwrap();let inode=(m.dev(),m.ino());
-        let charged=|store:&DirStore|store.retained_usage().unwrap().get("o/a").map_or(0,|u|u.payload_bytes);
+        let charged=|store:&DirStore|used(store).get("o/a").map_or(0,|u|u.payload_bytes);
         assert!(charged(&store)>=bytes.len() as u64);
         store.delete("o/a/one").unwrap();cycle(&store,1000);
-        assert_eq!(cycle(&store,1002+commonty_storage_core::retention::MINIMUM_SECONDS).reclaimed,1);
+        reclaims(&store,1002+commonty_storage_core::retention::MINIMUM_SECONDS);
         let mut found=Vec::new();links_to(dir.path(),inode,&mut found);
         assert!(found.is_empty()&&payload.metadata().unwrap().nlink()==0,"expired payload still linked at {found:?}");
         assert_eq!(charged(&store),0);
-        let system=store.retained_usage().unwrap().get("system").map_or(0,|u|u.payload_bytes+u.metadata_bytes);
+        let system=used(&store).get("system").map_or(0,|u|u.payload_bytes+u.metadata_bytes);
         assert!(system<bytes.len() as u64,"expired payload moved into system accounting ({system} bytes)");
     }
     // audit-retention-hardware P2: an identical write read the payload six times
@@ -763,7 +786,7 @@ mod tests {
         let boundary=1001+commonty_storage_core::retention::MINIMUM_SECONDS;
         assert_eq!(cycle(&store,boundary).reclaimed,0); // radius still overlaps boundary
         assert_eq!(store.get("o/owner/piece").unwrap(),b"only copy");
-        assert_eq!(cycle(&store,boundary+1).reclaimed,1);
+        reclaims(&store,boundary+1);
         assert!(store.get("o/owner/piece").is_err());
         assert!(store.retained_versions().unwrap().is_empty());
     }
@@ -851,7 +874,7 @@ mod tests {
         store.with_authority_lock(|s|observe_delete(s.root(),name,&policy())).unwrap();
         cycle(&store,1000);
         let end=1002+commonty_storage_core::retention::MINIMUM_SECONDS;
-        assert_eq!(cycle(&store,end).reclaimed,1);
+        reclaims(&store,end);
         store.put(name,bytes).unwrap();
         let old=tempfile::tempdir().unwrap();copy_tree(dir.path(),old.path());
         store.with_authority_lock(|s|observe_delete(s.root(),name,&policy())).unwrap();

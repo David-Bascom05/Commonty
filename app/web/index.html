@@ -10,6 +10,7 @@
   <link rel="stylesheet" href="screens/signin/signin.css">
   <link rel="stylesheet" href="screens/home.css">
   <link rel="stylesheet" href="shared/photo/viewer.css">
+  <link rel="stylesheet" href="shared/editor/editor.css">
   <link rel="stylesheet" href="screens/photos/photos.css">
   <link rel="stylesheet" href="screens/movies/movies.css">
   <link rel="stylesheet" href="screens/music/music.css">
@@ -17,6 +18,7 @@
   <link rel="stylesheet" href="screens/passwords/passwords.css">
   <link rel="stylesheet" href="screens/mail/mail.css">
   <link rel="stylesheet" href="screens/files/files.css">
+  <link rel="stylesheet" href="screens/appsettings.css">
   <link rel="stylesheet" href="screens/settings/settings.css">
   <link rel="stylesheet" href="screens/settings/org.css">
   <link rel="stylesheet" href="screens/git/git.css">
@@ -24,7 +26,9 @@
   <link rel="stylesheet" href="screens/computers/computers.css">
   <link rel="stylesheet" href="screens/projects/projects.css">
   <link rel="stylesheet" href="screens/images/images.css">
+  <link rel="stylesheet" href="shared/pdf/pdf.css">
   <link rel="stylesheet" href="monty/monty.css">
+  <link rel="stylesheet" href="monty/corner.css">
   <script type="module" src="app.js"></script>
 </head>
 <body>
@@ -33,6 +37,7 @@
   <div id="offline" class="banner offline" role="status" hidden></div>
   <main id="view"></main>
   <div class="c-toasts" role="status" aria-live="polite"></div>
+  <div id="cover" popover="manual"></div>
   <!-- the one frame: mail's HTML as the app cleaned it, scripts alone
        allowed and its policy running the app's one click script only; the
        mail screen moves it into its reading pane -->

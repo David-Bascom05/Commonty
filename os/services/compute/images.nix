@@ -40,6 +40,11 @@ let
         fi
         old=""
         [ -L "$roots/$os" ] && old=$(readlink "$roots/$os")
+        if ! room ${toString b.memoryGiB}; then
+          echo "$os: not built now, computers hold the memory"
+          kept "$os" waiting "the computers running here hold the memory"
+          continue
+        fi
         say "$os" building
         # local store: the build runs here, under this unit's limits
         if ! new=$(NIX_REMOTE=local nix --extra-experimental-features 'nix-command flakes' build \

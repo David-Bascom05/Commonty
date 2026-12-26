@@ -4,7 +4,7 @@
 // there. The last one is remembered on this device (the `space` setting)
 "use strict";
 
-import { invoke, status, settingsWrite } from "./app.js";
+import { invoke, isOpen, status, settingsWrite } from "./app.js";
 
 let spaces = null;
 let picked;
@@ -38,7 +38,7 @@ export function hasService(s) {
 export function onSpaces(fn) { watchers.add(fn); }
 
 export async function loadSpaces() {
-  if (!status?.account || !status.unlocked || !status.organisations) return;
+  if (!isOpen() || !status.account || !status.organisations) return;
   try {
     const r = await invoke("org", { action: { do: "spaces" } });
     const was = JSON.stringify([spaces, currentSpace()?.id]);

@@ -72,7 +72,7 @@ fn the_same_items_are_the_same_pages() {
     for (seed, sealed) in (1..=12u64).zip([true, false].into_iter().cycle()) {
         let k = sealed.then(keys);
         let k = k.as_ref();
-        let mut rnd = Rnd(seed * 0x9e3779b97f4a7c15);
+        let mut rnd = Rnd(seed.wrapping_mul(0x9e3779b97f4a7c15));
         let (space, most) = ([100, 4_000, 40_000][seed as usize % 3], [8, 200, 3_000][(seed as usize + 1) % 3]);
         let (mut root, mut held, mut model) = (Root::default(), Held::default(), Model::new());
         let mut live = std::collections::BTreeSet::new();

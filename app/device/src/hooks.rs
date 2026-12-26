@@ -37,6 +37,15 @@ pub trait Service: Sync + Send {
     /// default: each service says what it holds, or that it holds nothing. It may come after the next unlock, late: what is
     /// given only once a sitting stays (`Held` sees to it); keys are given again
     fn forget(&self, device: &Device, ended: u64);
+    /// What the service has running for the person, which turning its app off
+    /// may stop: each an id and a name
+    fn running(&self, _device: &Device) -> Vec<serde_json::Value> {
+        Vec::new()
+    }
+    /// Stops those of `ids` it has running
+    fn stop(&self, _device: &Device, _ids: &[String]) -> Result<(), String> {
+        Err("nothing of it is running".into())
+    }
     /// What its copies take of the recently viewed budget (Settings,
     /// cacheMb), in bytes
     fn held(&self, _device: &Device) -> u64 {
@@ -48,8 +57,12 @@ pub trait Service: Sync + Send {
     /// The unlock's sync, with the account's content: what was kept aside
     /// before this sitting goes into storage
     fn take_staged(&self, _device: &Device) {}
-    /// This device is no longer a member of the account
+    /// This device is no longer a member of the account, or was just set up
+    /// (anew): nothing kept of an earlier membership is to stay
     fn revoked(&self) {}
+    /// The window closes or the app quits, still unlocked: what the service
+    /// has not saved yet is saved now, before the last send
+    fn closing(&self, _device: &Device) {}
     /// The unlock's sync, with the users service asked: what the service
     /// needs of it while unlocked (Git: its records' order)
     fn users_ready(&self, _device: &Device) {}
@@ -388,6 +401,15 @@ fn answers<T: Send + 'static>(what: &'static str, dir: &Path, f: impl Fn(One) ->
     asked.into_iter().map(|(name, a)| (name, a.until(end, WAIT))).collect()
 }
 
+/// What each app's service has running, by app
+pub fn running(device: &Device) -> serde_json::Map<String, serde_json::Value> {
+    services().into_iter().map(|(n, s)| (n.to_string(), s.running(device))).filter(|(_, r)| !r.is_empty()).map(|(n, r)| (n, r.into())).collect()
+}
+
+pub fn stop_running(device: &Device, name: &str, ids: &[String]) -> Result<(), String> {
+    services().into_iter().find(|(n, _)| *n == name).map_or_else(|| Err(format!("nothing of {name} is running")), |(_, s)| s.stop(device, ids))
+}
+
 /// What the recently viewed copies of every service but those named hold; a
 /// service that does not answer still holds what it last said
 pub fn held_except(device: &Device, except: &[&str]) -> u64 {
@@ -593,6 +615,10 @@ pub fn client_synced(device: &Device) {
             a.until(end, WAIT_BEHIND);
         }
     }
+}
+
+pub fn closing(device: &Device) {
+    tell_sitting(device, SITTING, "closing", WAIT, |s, d| s.closing(d));
 }
 
 pub fn take_staged(device: &Device) {

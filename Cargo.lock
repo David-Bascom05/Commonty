@@ -1519,11 +1519,13 @@ dependencies = [
  "commonty-movies-store",
  "commonty-music-core",
  "commonty-network",
+ "commonty-pdf",
  "commonty-photos-core",
  "commonty-photos-import",
  "commonty-photos-render",
  "commonty-photos-store",
  "commonty-projects",
+ "commonty-shared-pdf",
  "commonty-storage",
  "commonty-storage-net",
  "commonty-transport",
@@ -1531,6 +1533,7 @@ dependencies = [
  "ed25519-dalek 2.2.0",
  "futures-util",
  "getrandom 0.2.17",
+ "gtk",
  "hex",
  "image",
  "minisign",
@@ -1594,6 +1597,7 @@ dependencies = [
  "getrandom 0.2.17",
  "hex",
  "image",
+ "libc",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -1710,6 +1714,7 @@ dependencies = [
  "tokio",
  "ureq",
  "zeroize",
+ "zip",
 ]
 
 [[package]]
@@ -1718,14 +1723,18 @@ version = "0.1.0"
 dependencies = [
  "commonty-accounts",
  "commonty-accounts-core",
+ "commonty-accounts-limited",
  "commonty-accounts-worker",
  "commonty-agent",
+ "commonty-app-authn",
  "commonty-app-core",
  "commonty-app-device",
  "commonty-ci-client",
  "commonty-ci-workflow",
  "commonty-control-worker",
  "commonty-git",
+ "commonty-git-keys",
+ "commonty-shapes",
  "commonty-storage",
  "ed25519-dalek 2.2.0",
  "getrandom 0.2.17",
@@ -1765,6 +1774,7 @@ dependencies = [
 name = "commonty-app-mail"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "blake3",
  "commonty-accounts",
  "commonty-accounts-core",
@@ -1789,6 +1799,7 @@ dependencies = [
  "tempfile",
  "ureq",
  "zeroize",
+ "zstd",
 ]
 
 [[package]]
@@ -1834,6 +1845,9 @@ name = "commonty-app-music"
 version = "0.1.0"
 dependencies = [
  "blake3",
+ "commonty-accounts-core",
+ "commonty-accounts-worker",
+ "commonty-app-authn",
  "commonty-app-core",
  "commonty-app-device",
  "commonty-loopback",
@@ -1896,6 +1910,7 @@ dependencies = [
 name = "commonty-app-passwords"
 version = "0.1.0"
 dependencies = [
+ "commonty-agent",
  "commonty-app-core",
  "commonty-app-device",
  "commonty-app-keystore",
@@ -1946,6 +1961,7 @@ dependencies = [
 name = "commonty-app-projects"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "commonty-accounts-worker",
  "commonty-app-authn",
  "commonty-app-core",
@@ -2380,6 +2396,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "commonty-git-keys"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "base64 0.22.1",
+ "commonty-accounts-limited",
+ "commonty-agent",
+ "commonty-git",
+ "commonty-git-core",
+ "commonty-git-testing",
+ "commonty-storage",
+ "flate2",
+ "futures-util",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
 name = "commonty-git-monty"
 version = "0.1.0"
 dependencies = [
@@ -2559,6 +2595,7 @@ dependencies = [
 name = "commonty-movies-core"
 version = "0.1.0"
 dependencies = [
+ "flate2",
  "proptest",
  "regex",
  "serde",
@@ -2748,6 +2785,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "commonty-pdf"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "image",
+ "png",
+ "sha2 0.10.9",
+ "ttf-parser",
+ "weezl",
+]
+
+[[package]]
+name = "commonty-pdf-edit"
+version = "0.1.0"
+dependencies = [
+ "commonty-pdf",
+ "commonty-storage",
+ "flate2",
+ "image",
+ "tempfile",
+]
+
+[[package]]
 name = "commonty-photos-codecs"
 version = "0.1.0"
 dependencies = [
@@ -2902,6 +2962,22 @@ dependencies = [
  "ed25519-dalek 2.2.0",
  "rustix",
  "tempfile",
+]
+
+[[package]]
+name = "commonty-shapes"
+version = "0.1.0"
+dependencies = [
+ "tempfile",
+]
+
+[[package]]
+name = "commonty-shared-pdf"
+version = "0.1.0"
+dependencies = [
+ "commonty-pdf",
+ "commonty-pdf-edit",
+ "serde_json",
 ]
 
 [[package]]
