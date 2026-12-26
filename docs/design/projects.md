@@ -345,10 +345,13 @@ links         Git links, page links, attachments (Integrations)
   and not made is kept until it is made, discarded or the app is locked, one
   for new issues and one under each parent.
 - Projects: the list of a team's projects with progress, lead and target;
-  a project page read from the top like a document: its icon and name,
-  its properties as symbols, what is linked in the other apps, its text,
+  a project page read from the top like a document: its icon and name, a
+  summary of a line or two, its properties as symbols, its resources (web
+  pages by their titles, and what is linked in the other apps), its text,
   milestones with progress, updates and issues. Each is changed where it
-  stands.
+  stands. A web page is a register of the project's (`resource:<id>`: an
+  http or https address, its title, a symbol and when it was added), so two added at
+  once both stay; nothing is fetched from it.
 - Roadmap: the space's projects on a time line, grouped by team, dragged to
   move their dates.
 - Triage: issues with the triage kind (created by guests, imports, or anyone
@@ -1061,10 +1064,22 @@ sections above:
   it; a Triage column with nothing in it is left out, as in the list.
 - My issues has three lists over every team: assigned to me, created by me and
   those I am subscribed to, each of open issues.
+- A list's layout, grouping, lanes, order, filter and hidden symbols are
+  remembered per person and place, on every device of theirs, and stored as
+  they are chosen; nothing waits for it. Each is kept among
+  the person's own views, under `shape:<place>`, as a view with no team, so an
+  app that does not know of it keeps it: the later choice wins, 500 places at
+  most. A saved view stays as it was saved.
+  Fields of that file an app does not know are kept as they are.
 - The inbox stands beside the issue opened from it (a window under 1000px and
   a phone show one at a time). J and K go on through its issues, each once; one
   that is opened is read. U, H and Backspace mark unread, snooze and archive
   all that is said of the open issue, and the next opens; archiving has Undo.
+- Descriptions, comments, updates and a new issue's text are written in the
+  editor every app shares (app.md, The editor): "/" commands, headings,
+  checklists, tables, and an address is a link by itself. What is stored stays
+  plain Markdown. A description is one text, written where it stands and saved
+  when it is left, or before the page is drawn anew, locked or closed.
 - Mentions are `@account` in plain text descriptions and comments until
   Pages' mention atoms replace them.
 - A project's updates reach its lead unless they unfollow, and whoever
