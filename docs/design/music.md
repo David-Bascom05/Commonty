@@ -1342,11 +1342,9 @@ pull request), **in main**.
    - How: the phone gives each file's name and address; Import opens one
      after another by its descriptor and reads it by range, as a file on a
      computer. No copy is made on the phone's storage.
-   - Stands on: one picker of the phone's files (`app/device`, `Phone.kt`),
-     the same for Photos and Music.
-   - State: Music's "Add songs" and "Add a folder" use it. It is compiled, and
-     not yet tried on a phone. Photos still takes the older one, which reads
-     every file whole into memory.
+   - Stands on: the apps' shared picked files (`app/shared/take`, `picked.rs`)
+     and the phone's picker (`app/device`, `Phone.kt`), as Photos and Mail.
+   - State: built, a whole folder too. Not yet tried on a phone.
 6. **Download.**
    - Does: a song, an album or a playlist kept on the device, to play without
      a network; what is kept and its size in Music's settings.
@@ -1360,11 +1358,14 @@ pull request), **in main**.
 7. **A watched folder** on a computer.
    - Does: songs put into a folder the person chose are added by themselves.
      It goes one way: a file deleted there stays in Music.
-   - How: the watcher Photos' backup has (`photos_backup.rs`: looked through
-     after each unlock and every few minutes, a file still being written
-     waits, what was sent is remembered), handing its files to Import.
-   - Stands on: that watcher, moved by Photos to `app/shared/`.
-   - State: waiting for the move.
+   - How: looked through after each unlock and every few minutes; a file still
+     being written waits, and what was taken is remembered, sealed on this
+     device (`music_folders.rs`). A file whose very bytes are a song in the
+     library already is not added again; one deleted in Music does not come
+     back. The folders are chosen in Music's settings.
+   - Stands on: the apps' shared watcher (`app/shared/take`, `watched.rs`,
+     `app/web/shared/take/watched.js`), as Photos' backup.
+   - State: built.
 8. **Chromecast.**
    - Does: plays on a Google Cast speaker or TV, chosen where the other
      speakers are.
