@@ -633,7 +633,6 @@ c-repohead .forked a { color: var(--link); }
 .git .run-job .job-took { color: var(--ink-3); font-size: var(--t-sm); }
 .git .run-job .note { margin: 0; }
 .git .run-job .outs { display: flex; flex-wrap: wrap; gap: 8px; }
-.git .run-job .out { font: 13px var(--mono); color: var(--link); background: none; border: 1px solid var(--line-soft); border-radius: var(--r-sm); padding: 2px 8px; cursor: pointer; }
 .git .log-find { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 6px; padding: 6px 0; background: var(--paper); }
 .git .log-find c-search { flex: 0 1 320px; min-width: 0; }
 .git .log-find .before .icon { transform: rotate(180deg); }
@@ -651,7 +650,7 @@ c-repohead .forked a { color: var(--link); }
 .git .log-body .note { padding: 10px 12px; }
 .git .log-lines { padding: 8px 0; overflow-x: auto; background: var(--panel); }
 .git .log-lines .piece { display: flex; content-visibility: auto; }
-.git .log-lines pre { margin: 0; font: 13px/20px var(--mono); white-space: pre; tab-size: 8; }
+.git .log-lines pre { margin: 0; font: var(--t-sm)/1.5 var(--mono); white-space: pre; tab-size: 8; }
 .git .log-lines .n { flex: none; min-width: 52px; padding: 0 12px; text-align: right; color: var(--ink-4); user-select: none; }
 .git .log-lines mark { background: var(--mark); color: inherit; border-radius: 2px; }
 .git .log-lines mark.current { outline: 2px solid var(--focus); }

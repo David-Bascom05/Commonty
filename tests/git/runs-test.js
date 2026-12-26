@@ -61,6 +61,10 @@ try {
   is(all('.log-step[aria-expanded="true"]').length, 2, "the steps found in are open");
   await press("Next match");
   is(work.querySelector("mark.current")?.textContent, "Needle", "the next one");
+  for (const at of ["1 of 2", "2 of 2"]) {
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    is(work.querySelector(".log-find .count").textContent, at, "Enter goes to the next");
+  }
   // drawn again while the run goes on: what is open and looked for stays
   page.jobs[1].legs[0].state = "success";
   await new Promise((r) => { setTimeout(r, 3300); });

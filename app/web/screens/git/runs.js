@@ -7,8 +7,6 @@
 import { el, icon, link } from "../../kit/dom.js";
 import "../../kit/badge.js";
 import "../../kit/button.js";
-import "../../kit/search.js";
-import "../../kit/select.js";
 import { says } from "../../kit/failure.js";
 import { atEnd, follow, summaryOf } from "./ci.js";
 
@@ -171,7 +169,8 @@ function graph(jobs, picked, pick) {
     const over = job.legs.filter((l) => !["running", "queued", "waiting"].includes(l.state)).length;
     const node = el("div", { className: "node", role: "group", ariaLabel: job.needs?.length ? `${job.id}, after ${job.needs.join(", ")}` : job.id },
       many ? el("div", { className: "of" }, el("b", { text: job.id, title: job.id }), el("span", { text: `${over} of ${job.legs.length}` })) : null,
-      el("div", { className: "legs" }, ...legsOf(job).map((leg) => el("button", { type: "button", className: "leg", ariaPressed: String(leg.name === picked), title: leg.name, onclick: () => pick(leg.name) },
+      el("div", { className: "legs" }, ...legsOf(job).map((leg) => el("button", { // a row of the graph: mark, name and time in one press
+         type: "button", className: "leg", ariaPressed: String(leg.name === picked), title: leg.name, onclick: () => pick(leg.name) },
         mark(leg.state), el("span", { className: "name", text: leg.name }), el("span", { className: "took", text: span(leg) })))));
     Object.assign(node.style, { marginLeft: `${box.x}px`, marginTop: `${box.y}px`, width: `${box.w}px`, height: `${box.h}px` });
     plane.append(node);
@@ -217,7 +216,7 @@ function lined(text, hits, length, current) {
     }
     code.append(whole.slice(at));
     const piece = el("div", { className: "piece" }, el("pre", { className: "n", ariaHidden: "true", text: part.map((_, i) => from + i + 1).join("\n") }), code);
-    piece.style.containIntrinsicSize = `auto ${part.length * 20}px`;
+    piece.style.containIntrinsicSize = `auto ${part.length * 21}px`;
     // WebKit does not scroll to a place in a piece it has not laid out
     if (code.querySelector(".current")) piece.style.contentVisibility = "visible";
     body.append(piece);
@@ -236,7 +235,8 @@ export function logView(steps, kept) {
   let hits = [], at = 0;
   const rows = steps.map((s, i) => {
     const body = el("div", { className: "log-body" });
-    const head = el("button", { type: "button", className: "log-step", onclick: () => { if (kept.open.has(i)) kept.open.delete(i); else kept.open.add(i); draw(i); } },
+    const head = el("button", { // a step's whole row opens it
+       type: "button", className: "log-step", onclick: () => { if (kept.open.has(i)) kept.open.delete(i); else kept.open.add(i); draw(i); } },
       icon("down", 14), s.conclusion ? mark(s.conclusion) : icon("info", 14), el("span", { className: "name", text: s.name || "Runner" }), el("span", { className: "took", text: s.ms >= 1000 ? took(s.ms / 1000) : "" }));
     list.append(el("div", { className: "log-part" }, head, body));
     return { head, body };
@@ -264,8 +264,8 @@ export function logView(steps, kept) {
   const go = (by) => { if (!hits.length) return; const was = hits[at].step; at = (at + by + hits.length) % hits.length; show(was); };
   kept.query ??= "";
   const search = el("c-search", { label: "Search the log", size: "small", wait: 150, value: kept.query,
-    oninput: (e) => { if (typeof e.detail !== "string") return; kept.query = e.detail; look(); },
-    onenter: () => go(1) });
+    oninput: (e) => { if (typeof e.detail !== "string") return; kept.query = e.detail; look(); } });
+  search.addEventListener("enter", (e) => { if (e.detail !== kept.query) { kept.query = e.detail; look(); } else go(1); });
   const tools = el("div", { className: "log-find" }, search, count,
     el("c-iconbutton", { className: "before", icon: "down", label: "Previous match", size: "small", onclick: () => go(-1) }), el("c-iconbutton", { icon: "down", label: "Next match", size: "small", onclick: () => go(1) }));
   look();
@@ -383,7 +383,7 @@ export function runPage(p, host, main, { to, short, ago, size, wrong, loading, a
       return;
     }
     const files = shown.outputs ?? [];
-    if (files.length) job.append(el("div", { className: "outs" }, ...files.map((o) => el("button", { type: "button", className: "out", text: `${o.name === "log" ? "Whole log" : o.name} · ${size(o.size)}`, onclick: save(o) }))),
+    if (files.length) job.append(el("div", { className: "outs" }, ...files.map((o) => el("c-button", { variant: "secondary", size: "tiny", icon: "download", label: `${o.name === "log" ? "Whole log" : o.name} · ${size(o.size)}`, onclick: save(o) }))),
       ...summaryOf(p, host, shown));
     if (!files.some((o) => o.name === "log")) { job.append(el("p", { className: "note", text: WHY[shown.conclusion] ?? "It left no log" })); return; }
     const place = el("div", {}, loading());
