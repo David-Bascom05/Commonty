@@ -73,7 +73,7 @@ function lost(text) {
   for (const m of text.matchAll(/\bel\("(c-[\w-]+)",\s*(?=\{)/g)) {
     const part = parts.get(m[1]);
     for (const n of given(text, m.index + m[0].length)) {
-      if (/^on[a-z]/.test(n) && !PAGE.has(n) && !part?.fires.has(n) && !part?.names.has(n)) out.push(`${m[1]} ${n}`);
+      if (/^on[a-z]/.test(n) && n !== "one" && !PAGE.has(n) && !part?.fires.has(n) && !part?.names.has(n)) out.push(`${m[1]} ${n}`);
     }
   }
   // set as a property, only the page's own and those a part calls are heard

@@ -2,7 +2,7 @@ import { Kit, el, icon, link, prop } from "./dom.js";
 
 // The top of a repository's pages: owner/name, Public or Private, what it is
 // about, and its tabs. `links`: { owner, repo } hrefs; `tabs`: [{ key,
-// label, href }]; `active`: a tab's key. Its links fire "go" (dom.js link)
+// label, href, count }] (a count of 0 or none is not shown); `active`: a tab's key. Its links fire "go" (dom.js link)
 class RepoHead extends Kit {
   build() {
     const links = this._links ?? {};
@@ -16,7 +16,8 @@ class RepoHead extends Kit {
         el("c-badge", { text: pub ? "Public" : "Private", tone: pub ? "green" : "amber" })),
       about ? el("p", { className: "about", text: about }) : null,
       el("nav", { className: "tabs", role: "tablist", ariaLabel: "Repository" },
-        (this._tabs ?? []).map((t) => link(t.href, { role: "tab", text: t.label, ariaSelected: String(t.key === this.opt("active")) }))),
+        (this._tabs ?? []).map((t) => link(t.href, { role: "tab", ariaSelected: String(t.key === this.opt("active")) },
+          el("span", { text: t.label }), t.count ? el("span", { className: "count", text: t.count.toLocaleString("en-US") }) : null))),
     ].filter(Boolean));
   }
 }

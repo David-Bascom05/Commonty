@@ -19,6 +19,7 @@ import os
 import re
 import subprocess
 import sys
+import tomllib
 
 import units
 from units import matches
@@ -80,8 +81,10 @@ ASKED_BY = {("storage", "tests"): RUST + closure(STORAGE) + [".github/test-run.p
 # what runs a VM test
 VM_JOB = [".github/actions/vm-test", ".github/vm-plan.py", ".github/kept.py", ".github/workflows/vm.yml", ".github/apt-install.sh"]
 # the VM tests (tests/default.nix, by folder) a change starts in the queue, by
-# the longest path that holds the file; a path that is not here starts all.
-# Of those, only the ones whose machines the change alters run (vm-plan.py)
+# the longest path that holds the file. A path that is not here starts none in
+# a crate that is in no box (boxes, below), those of the box's crates built from
+# it in one that is, and all anywhere else. Of those, only the ones whose
+# machines the change alters run (vm-plan.py)
 AREAS = {
     ".github": [], "app": [], "app/agent": ["git"], "fleet/fleet.json": ["access", "install"],
     "core/storage": ["storage"], "os/services/storage": ["storage"], "workers/storage": ["storage"],
@@ -91,9 +94,10 @@ AREAS = {
     # every service's sign-in; what it changes for one shows in that one's promises
     "core/accounts": ["access", "control"], "core/held": ["git"],
     "core/control": ["control"], "os/services/control": ["control"], "core/ci": ["ci"], "os/services/ci": ["ci"],
+    # no VM test has a machine with it (test_changes.py)
+    "core/buckets": [],
     "core/compute": ["compute", "games"], "os/services/compute": ["compute", "games"], "os/services/images": ["compute"],
-    "core/vmm": ["ci", "compute", "games"], "core/photos": [], "core/pages": [], "core/passwords": [], "core/monty": [],
-    "core/projects": [], "core/loopback": [], "core/music": [], "core/updates": ["updates"],
+    "core/vmm": ["ci", "compute", "games"], "core/monty": [], "core/updates": ["updates"],
     "core/cli": ["access", "alerts", "disks", "install", "memory", "updates"],
     "os/base/access": ["access"], "os/base/alerts": ["alerts", "memory"], "os/base/disks": ["disks", "install"],
     "os/base/updates": ["updates"], "os/installer": ["install"],
@@ -308,6 +312,81 @@ def steps(base, head):
     return {step: files is None or needs(files, reads) for step, reads in STEPS.items()}
 
 
+@functools.cache
+def boxes():
+    """The crates a box or a VM test's machine is built from, and what their Nix files read"""
+    def under(d):
+        return [os.path.relpath(os.path.join(at, f), ROOT) for at, _, fs in os.walk(os.path.join(ROOT, d)) for f in fs]
+    todo = [f for d in ["os", "tests/lib"] + [f"tests/{t}" for t in {*tests().values()}] for f in under(d)]
+    read, text = set(), []
+    while todo:
+        f = os.path.normpath(todo.pop())
+        f = os.path.join(f, "default.nix") if os.path.isfile(os.path.join(ROOT, f, "default.nix")) else f
+        # Cargo.nix names every crate there is
+        if f in read or f in SHARED or f.startswith(".."):
+            continue
+        read.add(f)
+        if f.endswith(".nix") and os.path.isfile(os.path.join(ROOT, f)):
+            with open(os.path.join(ROOT, f)) as t:
+                nix = re.sub(r"(?m)#.*$", "", t.read())
+            text.append(nix)
+            todo += [os.path.join(os.path.dirname(f), p) for p in re.findall(r"(?<![\w$}])(\.\.?/[\w./-]+)", nix)]
+    names, deps = units.graph(("dependencies", "build-dependencies"))
+    named = {n for t in text for n in re.findall(r"(?<![\w-])commonty(?:-[a-z0-9]+)*(?![\w-])", t)}
+    todo, crates = [d for d, n in names.items() if n in named], set()
+    while todo:
+        d = todo.pop()
+        if d not in crates:
+            crates.add(d)
+            todo += deps[d]
+    return crates, read, deps
+
+
+# what the whole workspace shares: it counts by what a box's crates use of it
+SHARED = ["Cargo.toml", "Cargo.lock", "Cargo.nix"]
+
+
+def shared(base, head):
+    """The box's crates that a change to the workspace's lock or manifest reaches; None: any"""
+    crates = boxes()[0]
+
+    def of(commit):
+        root, lock = (tomllib.loads(git("show", f"{commit}:{f}") or "") for f in SHARED[:2])
+        there = {}
+        for p in lock.get("package", []):
+            there.setdefault(p["name"], []).append(p)
+
+        def one(said):
+            name, version, source = (said.split(" ", 2) + ["", ""])[:3]
+            return next(p for p in there[name] if version in ("", p["version"]) and source in ("", f"({p.get('source')})"))
+
+        def reached(name):
+            out, todo = {}, [name]
+            while todo:
+                p = one(todo.pop())
+                key = (p["name"], p["version"], p.get("source"))
+                if key not in out:
+                    on = [one(d) for d in p.get("dependencies", [])]
+                    out[key] = (p.get("checksum"), sorted((q["name"], q["version"], q.get("source", "")) for q in on))
+                    todo += p.get("dependencies", [])
+            return out
+        uses = root.get("workspace", {})
+        uses.pop("members", None)
+        return uses.pop("dependencies", {}), root, reached
+
+    (was, rest, old), (now, still, new) = of(base), of(head)
+    if not rest or rest != still:
+        return None
+    altered, out = {n for n in {*was, *now} if was.get(n) != now.get(n)}, set()
+    for d in crates:
+        try:
+            if old(NAMES[d]) != new(NAMES[d]) or altered & set(re.findall(r"(?m)^\"?([\w-]+)", git("show", f"{head}:{d}/Cargo.toml") or "")):
+                out.add(d)
+        except (KeyError, StopIteration):
+            out.add(d)
+    return out
+
+
 def areas(files):
     """The folders of VM tests a change starts; None: all of them"""
     files = [f for f in files if not needs([f], NOTES)]
@@ -325,8 +404,24 @@ def areas(files):
             # a folder of VM tests, or a check's own files
             out.update({f.split("/")[1]} & {*tests().values()})
         else:
-            return None
+            some = unplaced(f)
+            if some is None:
+                return None
+            out.update(some)
     return out
+
+
+def unplaced(f):
+    """The folders for a file no area names, by its crate; None: all of them"""
+    crates, read, deps = boxes()
+    d = units.unit_of(f, DIRS.values())
+    if d is None or any(matches(f, p) for p in read if p != d):
+        return None
+    if d not in crates:
+        return set()
+    users = units.up([d], units.dependents(deps)) & crates
+    hits = [max((p for p in AREAS if matches(u, p)), key=len, default=None) for u in users]
+    return {a for p in hits if p for a in AREAS[p]} or None
 
 
 def vm(base, head):
@@ -336,7 +431,10 @@ def vm(base, head):
     names = [n for n in all_tests if not n.startswith("ci-vm-windows") and n != IMAGE]
     if files is not None:
         changed = redefined(base, head) if "tests/default.nix" in files else set()
-        some = None if changed is None else areas([f for f in files if f != "tests/default.nix"])
+        rest = [f for f in files if f not in ["tests/default.nix"] + SHARED]
+        # Cargo.nix is made from the lock and the manifests; alone, by another crate2nix
+        reached = shared(base, head) if {*files} & {*SHARED[:2]} else None if "Cargo.nix" in files and not needs(files, ["*Cargo.toml"]) else set()
+        some = None if changed is None or reached is None else areas(rest + [f"{d}/Cargo.lock" for d in reached])
         own = (changed or set()) | {n for n in names if any(re.fullmatch(rf"tests/{all_tests[n]}/({all_tests[n]}-)?{n.removeprefix(all_tests[n] + '-')}\.(nix|py)", f) for f in files)}
         names = [n for n in names if n in own or n not in LONG and (some is None or all_tests[n] in some)]
         names += [IMAGE] if needs(files, IMAGE_READS) else []

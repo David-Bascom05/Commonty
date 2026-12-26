@@ -292,11 +292,12 @@ crate::tun: pub fn remove(name: &str) -> io::Result<()>
 crate::userspace: impl Device for Wire
 crate::userspace: impl RxToken for Rx
 crate::userspace: impl Stack
-crate::userspace: impl Stack :: pub async fn carry(&self, mut local: TcpStream, to: SocketAddr)
+crate::userspace: impl Stack :: pub async fn carry(&self, local: TcpStream, to: SocketAddr)
 crate::userspace: impl Stack :: pub async fn forward(self: Arc<Self>, listener: TcpListener, to: SocketAddr)
 crate::userspace: impl Stack :: pub async fn open(&self, to: SocketAddr) -> Option<(mpsc::Sender<Vec<u8>>, mpsc::Receiver<Vec<u8>>)>
+crate::userspace: impl Stack :: pub fn computer(router: Arc<Router>, port: Port, taken: u16, by: SocketAddr) -> Option<Arc<Stack>>
 crate::userspace: impl Stack :: pub fn resolve(&self, name: &str) -> Option<IpAddr>
-crate::userspace: impl Stack :: pub fn start(router: Arc<Router>, mut port: Port) -> Option<Arc<Stack>>
+crate::userspace: impl Stack :: pub fn start(router: Arc<Router>, port: Port) -> Option<Arc<Stack>>
 crate::userspace: impl TxToken for Tx<'_>
 crate::userspace: pub struct Stack
 crate::vm: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings

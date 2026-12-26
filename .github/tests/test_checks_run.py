@@ -77,6 +77,7 @@ FILES = {
     "app/web/kit/monty.test.mjs": ("tests/default.nix", "${../app/web/kit/monty.test.mjs}"),
     "app/web/kit/within.test.mjs": ("tests/default.nix", "${../app/web/kit/within.test.mjs}"),
     "app/web/monty/model.test.mjs": ("tests/default.nix", "${../app/web/monty/model.test.mjs}"),
+    "app/web/screens/git/trail.test.mjs": ("tests/default.nix", "${../app/web/screens/git/trail.test.mjs}"),
     "app/web/monty/place.test.mjs": ("tests/default.nix", "${../app/web/monty/place.test.mjs}"),
     "app/web/screens/monty-w9.test.mjs": ("tests/default.nix", "${../app/web/screens/monty-w9.test.mjs}"),
     "app/web/screens/pages/cell.test.mjs": ("tests/default.nix", "${../app/web/screens/pages/cell.test.mjs}"),
@@ -100,9 +101,12 @@ FILES = {
     "tests/web/pictures.test.mjs": (".github/tests/test_web.py", "tests/web/pictures.test.mjs"),
     "tests/web/kicad.test.mjs": (".github/tests/test_web.py", "tests/web/kicad.test.mjs"),
     "tests/web/music.test.mjs": (".github/tests/test_web.py", "tests/web/music.test.mjs"),
+    "tests/web/computers.test.mjs": (".github/tests/test_web.py", "tests/web/computers.test.mjs"),
     "tests/web/movies.test.mjs": (".github/tests/test_web.py", "tests/web/movies.test.mjs"),
     "tests/web/projects_filters.test.mjs": (".github/tests/test_web.py", "tests/web/projects_filters.test.mjs"),
     "tests/web/projects_written.test.mjs": (".github/tests/test_web.py", "tests/web/projects_written.test.mjs"),
+    "tests/web/terminal.test.mjs": (".github/tests/test_web.py", "tests/web/terminal.test.mjs"),
+    "tests/web/terminal_view.test.mjs": (".github/tests/test_web.py", "tests/web/terminal_view.test.mjs"),
     "tests/web/markdown.test.mjs": (".github/tests/test_web.py", "tests/web/markdown.test.mjs"),
     "tests/kit/*.test.mjs": (".github/tests/test_web.py", '(ROOT / "tests/kit").glob("*.test.mjs")'),
     "tests/alerts/boxes-list.sh": ("tests/default.nix", "${./alerts/boxes-list.sh}"),
@@ -114,6 +118,7 @@ FILES = {
     "tests/firmware.sh": ("tests/default.nix", "${./firmware.sh}"),
     "tests/git/site-test.sh": ("tests/default.nix", "${./git/site-test.sh}"),
     "tests/photos/video-test.sh": ("tests/default.nix", "${./photos/video-test.sh}"),
+    "tests/ui/crawl-test.sh": ("tests/default.nix", "${./ui/crawl-test.sh}"),
     "tests/kit/icon-lines.sh": ("tests/default.nix", "${./kit/icon-lines.sh}"),
     "tests/errors/errors.sh": ("tests/default.nix", "${./errors/errors.sh}"),
     "tests/web/lists-test.sh": ("tests/default.nix", "${./web/lists-test.sh}"),
@@ -138,6 +143,8 @@ FILES = {
 # tests/ that is Python or JavaScript is read by a check (a VM test's
 # <area>/<name>.py, a helper a .nix or .sh names), as Scripts holds
 UNUSED = {
+    # makes the recordings that tests/web/terminal.test.mjs reads
+    "tests/web/terminal/record.py": "by hand, as root: runs vim, htop and tmux",
     # a debugging run of the Windows guest that ends by raising; no check
     # names it
     "tests/ci/ci-vm-windows-debug.py": "a debugging script, not a test",

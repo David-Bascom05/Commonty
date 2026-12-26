@@ -340,7 +340,7 @@ pub fn music(action: &Value) -> Result<Value, String> {
         "queued" => Ok(PLAYER.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|p| p.0.iter().filter_map(|id| Some((id.clone(), look(id)?))).collect::<serde_json::Map<_, _>>()).unwrap_or_default().into()),
         "prefs" => {
             if let Some(on) = action["lookups"].as_bool() { LOOKUPS.store(on, Ordering::SeqCst); }
-            Ok(json!({ "smallCopies": true, "lookups": LOOKUPS.load(Ordering::SeqCst), "songs": SONGS.len(), "trash": 0 }))
+            Ok(json!({ "smallCopies": true, "lookups": LOOKUPS.load(Ordering::SeqCst), "songs": SONGS.len(), "trash": 3 }))
         }
         _ => Err("no such action".into()),
     }

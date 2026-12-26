@@ -17,6 +17,8 @@ commonty-ci-client = { path = "../../core/ci/client" }
 commonty-ci-workflow = { path = "../../core/ci/workflow" }
 commonty-control-worker = { path = "../../core/control/worker", features = ["library"] }
 commonty-git = { path = "../../core/git/remote" }
+commonty-git-keys = { path = "../../core/git/keys" }
+commonty-accounts-limited = { path = "../../core/accounts/limited" }
 commonty-storage = { path = "../../core/storage/store" }
 ed25519-dalek = "2"
 getrandom = "0.2"
@@ -26,6 +28,8 @@ serde_json = "1"
 zeroize = { version = "1", features = ["serde"] }
 
 [dev-dependencies]
+commonty-accounts-worker = { path = "../../core/accounts/worker" }
+commonty-app-authn = { path = "../authn" }
 commonty-app-device = { path = "../device", features = ["testing"] }
 tempfile = "3"
 image = { version = "0.25", default-features = false, features = ["jpeg"] }

@@ -853,7 +853,7 @@ fn trash_cleanup_frees_after_the_week_when_it_is_still_in_trash() {
 // A person empties Trash: the songs named leave it at once, here and on the other device, and only they
 // are freed, a week later
 #[test]
-fn emptying_trash_takes_the_songs_named_at_once_and_frees_only_them_after_a_week() {
+fn emptying_trash_takes_the_songs_named_at_once_and_frees_only_them_after_a_month() {
     let t = Two::new();
     let (mut a, mut b) = (t.one(), t.two());
     let ids: Vec<String> = (0..4).map(|i| add(&mut a, &t.lib, &bytes(4000, 20 + i), None, "Song")).collect();
@@ -871,12 +871,12 @@ fn emptying_trash_takes_the_songs_named_at_once_and_frees_only_them_after_a_week
     t.look(&mut b, 210);
     assert_eq!(in_trash(&b), std::slice::from_ref(late), "the other device's Trash too");
     assert!(whole(&t, &a, gone), "nothing is destroyed at the click");
-    assert_eq!(a.finish_emptied(&t.lib, &Mine(&t.mine), 200 + 6 * DAY, &none).unwrap(), 0);
+    assert_eq!(a.finish_emptied(&t.lib, &Mine(&t.mine), 200 + 29 * DAY, &none).unwrap(), 0);
     // the other device puts one back meanwhile: it stays
     b.restore(&t.lib, back).unwrap();
     // read again from disk, as after a restart
     let mut a = t.one();
-    assert_eq!(a.finish_emptied(&t.lib, &Mine(&t.mine), 200 + 8 * DAY, &none).unwrap(), 1);
+    assert_eq!(a.finish_emptied(&t.lib, &Mine(&t.mine), 200 + 31 * DAY, &none).unwrap(), 1);
     assert!(t.lib.get_range(&bytes_of, 0, 1).is_err() && a.entry(gone).is_none(), "freed");
     assert!(whole(&t, &a, back) && a.entry(back).unwrap().trashed.is_none(), "put back: kept");
     assert!(whole(&t, &a, kept) && whole(&t, &a, late));
@@ -913,7 +913,7 @@ fn a_file_added_again_after_its_song_was_emptied_has_its_own_original() {
     assert_ne!(object(&a, &new), was, "another original");
     // the second device is not told of the import
     assert!(b.entry(&new).is_none());
-    assert_eq!(b.finish_emptied(&Late(&t.lib, new.clone()), &Mine(&t.mine), 200 + 8 * DAY, &none).unwrap(), 1);
+    assert_eq!(b.finish_emptied(&Late(&t.lib, new.clone()), &Mine(&t.mine), 200 + 31 * DAY, &none).unwrap(), 1);
     assert!(t.lib.get_range(&was, 0, 1).is_err(), "the emptied song is freed");
     assert!(whole(&t, &a, &new), "the new one plays");
     // the same for a song only in Trash; one in the library is still stored once
@@ -922,6 +922,106 @@ fn a_file_added_again_after_its_song_was_emptied_has_its_own_original() {
     assert_ne!(object(&a, &third), object(&a, &new));
     let fourth = add(&mut a, &t.lib, &file, None, "Song");
     assert_eq!(object(&a, &fourth), object(&a, &third));
+}
+
+// An entry that came but cannot be read may name any file: nothing is freed while it is there, as with one
+// that cannot be fetched, and it is read again until it can be
+#[test]
+fn an_entry_that_cannot_be_read_frees_nothing() {
+    let t = Two::new();
+    let mut a = t.one();
+    let id = add(&mut a, &t.lib, &bytes(4000, 50), None, "Song");
+    let was = a.stored(&t.lib, &id, Quality::Original).unwrap().0;
+    // another song of the same file, from a device that saw this one before it went to Trash
+    let mut second: serde_json::Value = serde_json::from_slice(&t.lib.get(&format!("music/t/{id}")).unwrap()).unwrap();
+    let other = "b".repeat(32);
+    second["track"]["id"] = serde_json::json!(other);
+    let whole_entry = serde_json::to_vec(&second).unwrap();
+    a.remove(&t.lib, &id, 100).unwrap();
+    a.empty_trash(&t.lib, std::slice::from_ref(&id), 200).unwrap();
+    t.lib.put(&format!("music/t/{other}"), &whole_entry[..whole_entry.len() / 2]).unwrap();
+    t.look(&mut a, 300);
+    // the same after a restart
+    let mut a = { drop(a); t.one() };
+    for day in [31, 40] {
+        assert!(a.finish_emptied(&t.lib, &Mine(&t.mine), 200 + day * DAY, &none).is_err());
+        assert!(t.lib.get_range(&was, 0, 1).is_ok() && a.entry(&id).is_some(), "nothing is freed");
+    }
+    t.lib.put(&format!("music/t/{other}"), &whole_entry).unwrap();
+    assert_eq!(a.finish_emptied(&t.lib, &Mine(&t.mine), 200 + 41 * DAY, &none).unwrap(), 1);
+    assert!(a.entry(&id).is_none() && whole(&t, &a, &other), "the emptied song goes, the file the other names stays");
+}
+
+// Storage as a device away for months had it, and what it wrote meanwhile
+struct Away { b: Mem }
+impl Blobs for Away {
+    fn get(&self, n: &str) -> Result<Vec<u8>, String> { self.b.get(n) }
+    fn put(&self, n: &str, b: &[u8]) -> Result<(), String> { self.b.put(n, b) }
+    fn delete(&self, n: &str) -> Result<(), String> { self.b.delete(n) }
+    fn list(&self, p: &str) -> Result<Vec<(String, String)>, String> { self.b.list(p) }
+    fn age(&self) -> Option<i64> { Some(60 * DAY) }
+}
+
+// A device away for longer than emptied songs are held put one back, and added another's file again. What it
+// holds it stores again; a song whose file nobody holds is not shown as there, on any device
+#[test]
+fn a_device_long_away_brings_back_its_songs_with_their_files_and_none_without() {
+    let t = Two::new();
+    let (mut a, mut b) = (t.one(), t.two());
+    let (put_back, again, nowhere) = (bytes(5 << 20, 60), bytes(4000, 61), bytes(4000, 62));
+    let ids = [add(&mut a, &t.lib, &put_back, Some(&bytes(3000, 63)), "Put back"), add(&mut b, &t.lib, &again, None, "Added again"), add(&mut a, &t.lib, &nowhere, None, "Nowhere")];
+    t.look(&mut a, 10);
+    t.look(&mut b, 10);
+    // the second device keeps the first song on it, and goes away
+    let object = b.download_start(&t.lib, &ids[0], Quality::Original, "g", 10, u64::MAX).unwrap();
+    let mut i = 0;
+    while !b.download_part(&t.lib, &object, i).unwrap() { i += 1; }
+    b.download_done(&object).unwrap();
+    for id in &ids { a.remove(&t.lib, id, 100).unwrap(); }
+    t.look(&mut b, 110);
+    let away = Away { b: Mem(Mutex::new(t.lib.0.lock().unwrap().clone())) };
+    a.empty_trash(&t.lib, &ids, 200).unwrap();
+    b.restore(&away, &ids[0]).unwrap();
+    b.restore(&away, &ids[2]).unwrap();
+    b.restore(&away, &ids[1]).unwrap();
+    let second = add(&mut b, &away, &again, None, "Added again");
+    assert_ne!(b.entry(&second).unwrap().track.original, b.entry(&ids[1]).unwrap().track.original, "its own file: this view is old");
+    assert_eq!(a.finish_emptied(&t.lib, &Mine(&t.mine), 200 + 31 * DAY, &none).unwrap(), 3);
+    // it is back: what it wrote lies beside what was written meanwhile
+    for (n, _) in away.b.list("music/").unwrap() {
+        let bytes = away.b.get(&n).unwrap();
+        match t.lib.get(&n) {
+            Err(_) if ids.iter().any(|id| b.entry(id).is_some_and(|e| n.ends_with(&e.track.original))) => {} // freed there
+            Err(_) => t.lib.put(&n, &bytes).unwrap(),
+            Ok(there) if there != bytes => t.lib.put(&format!("{n} (conflict from away)"), &bytes).unwrap(),
+            Ok(_) => {}
+        }
+    }
+    let shown = |m: &Music| m.tracks().map(|t| t.id.clone()).collect::<std::collections::BTreeSet<_>>();
+    for m in [&mut a, &mut b] {
+        t.look(m, 200 + 60 * DAY);
+        assert_eq!(shown(m), [second.clone()].into(), "nothing is shown whose file is gone");
+        assert!(m.trash().is_empty());
+    }
+    assert!(a.lost_files().is_empty(), "it does not hold the file");
+    let held = b.lost_files();
+    assert_eq!(held.len(), 1);
+    held[0].store(&t.lib).unwrap();
+    b.found(&t.lib, &held[0]).unwrap();
+    for m in [&mut b, &mut a] {
+        t.look(m, 200 + 60 * DAY + 10);
+        assert_eq!(shown(m), [second.clone(), ids[0].clone()].into());
+        assert!(whole(&t, m, &ids[0]) && whole(&t, m, &second));
+        let (_, total) = m.track_range(&t.lib, &ids[0], Quality::Small, 0, 10).unwrap();
+        assert_eq!(total, put_back.len() as u64, "without its small copy the original plays");
+    }
+    // a device that never knew any of it says the same
+    let d3 = tempfile::tempdir().unwrap();
+    let mut c = own(d3.path(), 3);
+    t.look(&mut c, 200 + 60 * DAY + 20);
+    assert_eq!(shown(&c), [second, ids[0].clone()].into());
+    let (got, _) = c.track_range(&t.lib, &ids[0], Quality::Original, (4 << 20) + 5, 1000).unwrap();
+    assert_eq!(got, put_back[(4 << 20) + 5..(4 << 20) + 1005], "the file as it was");
 }
 
 // Emptying waits for no other device; what destroys does, and says so to no person
@@ -934,13 +1034,13 @@ fn emptying_trash_works_offline_and_a_song_put_in_trash_again_is_there_again() {
     a.remove(&lib, &id, 100).unwrap();
     assert_eq!(a.empty_trash(&lib, std::slice::from_ref(&id), 200).unwrap(), 1);
     assert!(a.trash().is_empty());
-    assert!(a.finish_emptied(&lib, &Mine(&mine), 200 + 8 * DAY, &none).is_err());
+    assert!(a.finish_emptied(&lib, &Mine(&mine), 200 + 31 * DAY, &none).is_err());
     assert!(there(&a, &id), "never on what this device alone knows");
     // Undo after emptying, then Trash again: a new time there, so it is not emptied
     a.restore(&lib.0, &id).unwrap();
     a.remove(&lib.0, &id, 300).unwrap();
     assert_eq!(a.trash().len(), 1);
-    assert_eq!(a.finish_emptied(&lib.0, &Mine(&mine), 200 + 9 * DAY, &none).unwrap(), 0);
+    assert_eq!(a.finish_emptied(&lib.0, &Mine(&mine), 200 + 32 * DAY, &none).unwrap(), 0);
     assert!(there(&a, &id));
 }
 
