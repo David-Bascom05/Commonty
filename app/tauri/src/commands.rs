@@ -791,48 +791,63 @@ pub fn pages(app: tauri::AppHandle, device: State<'_, Device>, action: serde_jso
         return Ok(serde_json::json!({ "ok": true }));
     }
     let out = match page_dialog(&app, &device, &action) { Some(done) => done?, None => device.pages(&action)? };
-    // an export goes where the person says, in the system's own dialog
-    if action["do"].as_str() == Some("export") {
-        return save_export(&app, &out);
-    }
     if commonty_app_pages::writes(&action) {
         sync_soon(&app);
     }
     Ok(out)
 })}
 
-// a page's export written where the person picks; `ok` false when they pick nowhere
-#[cfg_attr(target_os = "android", allow(unused_variables))]
-fn save_export(app: &tauri::AppHandle, out: &serde_json::Value) -> Result<serde_json::Value, String> {
-    let (name, bytes) = commonty_app_pages::exported(out)?;
-    #[cfg(target_os = "android")]
-    return match commonty_app_device::android::save(&name, commonty_app_core::message::mime_for(&name), &bytes) {
-        Ok(()) => Ok(serde_json::json!({ "ok": true })),
-        Err(e) if e == "not saved" => Ok(serde_json::json!({ "ok": false })),
-        Err(e) => Err(e),
-    };
-    #[cfg(not(target_os = "android"))]
-    {
-        use tauri_plugin_dialog::DialogExt;
-        let Some(place) = app.dialog().file().set_title("Export the page").set_file_name(&name).blocking_save_file() else {
-            return Ok(serde_json::json!({ "ok": false }));
-        };
-        let path = place.into_path().map_err(|e| format!("saving here is not built on this system: {e}"))?;
-        std::fs::write(&path, bytes).map_err(|e| format!("the export could not be written: {e}"))?;
-        Ok(serde_json::json!({ "ok": true }))
-    }
-}
-
 /// What a page asks of the system's dialogs. The window never names a file to
 /// read, nor a place to write
 fn page_dialog(app: &tauri::AppHandle, device: &Device, action: &serde_json::Value) -> Option<Result<serde_json::Value, String>> {
     let page = action["page"].as_str().unwrap_or_default();
     match action["do"].as_str() {
+        Some("export_place" | "export" | "export_open" | "export_show") => Some(page_export(app, device, action)),
         Some("file_add") => Some(page_files_add(app, device, page)),
         #[cfg(not(target_os = "android"))]
         Some("file_dropped") => Some(page_files_from(device, page, device.page_files_take_dropped())),
         Some("file_save") => Some(page_file_save(app, device, action["name"].as_str().unwrap_or_default())),
         _ => None,
+    }
+}
+
+// a page saved as a file (page_export.rs): `export_place` asks where, `export`
+// writes it there, and the other two open what was written
+#[cfg(not(target_os = "android"))]
+fn page_export(app: &tauri::AppHandle, device: &Device, action: &serde_json::Value) -> Result<serde_json::Value, String> {
+    use crate::page_export::{self as x, Export};
+    device.unlocked_here()?;
+    let s = device.this_sitting().ok_or("locked")?;
+    match action["do"].as_str() {
+        Some("export_place") => {
+            let name = device.pages(action)?["name"].as_str().ok_or("no name")?.to_string();
+            let place = x::ask(app, &name, s.memory(|e: &mut Export| e.folder()).flatten())?;
+            s.memory(|e: &mut Export| e.choose(place)).ok_or("locked".into())
+        }
+        Some("export") => {
+            let place = s.memory(|e: &mut Export| e.take(&action["at"])).ok_or("locked")??;
+            x::write(&place, &commonty_app_pages::exported(&device.pages(action)?)?.1)?;
+            s.memory(|e: &mut Export| e.wrote(place)).ok_or("locked".into())
+        }
+        way => x::open(app, &s.memory(|e: &mut Export| e.saved()).ok_or("locked")??, way == Some("export_show")),
+    }
+}
+// the phone's dialog gives a place to write to once: the file is made first
+#[cfg(target_os = "android")]
+fn page_export(_: &tauri::AppHandle, device: &Device, action: &serde_json::Value) -> Result<serde_json::Value, String> {
+    use commonty_app_device::android as phone;
+    device.unlocked_here()?;
+    match action["do"].as_str() {
+        Some("export_place") => Ok(serde_json::json!({ "ok": true, "name": device.pages(action)?["name"] })),
+        Some("export") => {
+            let (name, bytes) = commonty_app_pages::exported(&device.pages(action)?)?;
+            match phone::save(&name, commonty_app_core::message::mime_for(&name), &bytes) {
+                Ok(()) => Ok(serde_json::json!({ "ok": true, "name": name })),
+                Err(e) if e == "not saved" => Ok(serde_json::json!({ "ok": false })),
+                Err(e) => Err(format!("{name} was not saved: {e}")),
+            }
+        }
+        _ => phone::open_saved().map(|()| serde_json::json!({ "ok": true })),
     }
 }
 

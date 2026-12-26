@@ -15,6 +15,7 @@ import { currentSpace } from "../../space.js";
 import { hold, tell } from "../../leaving.js";
 import { cell as cellOf } from "./cell.js";
 import { sender, unsaved } from "./edits.js";
+import { exportPage } from "./export.js";
 import { files, isOwn } from "./files.js";
 import { emojiFor, iconButton, ownFor, pickEmoji } from "../../shared/emoji/picker.js";
 import { ownImage, picture } from "../../shared/emoji/own.js";
@@ -650,26 +651,10 @@ function sidebar(page, spaces) {
   return nav;
 }
 
-// a page saved as a file: its format, whether the pages inside it go along, and
-// then the system asks where
+// a page saved as a file (export.js)
 function exportPopup(page) {
   const under = (id) => tree.filter((n) => n.parent === id).reduce((n, k) => n + 1 + under(k.id), 0);
-  const count = under(page);
-  const format = el("c-choice", { cols: 1, value: "pdf", options: [{ value: "pdf", label: "PDF", line: "To read or print, the same everywhere" }, { value: "html", label: "HTML", line: "A web page, opened by any browser" },
-    { value: "markdown", label: "Markdown", line: "Plain text, for another app" }] });
-  let as = "pdf", inside = false;
-  format.onchange = (e) => { as = e.detail; };
-  const p = popup({ title: "Export", className: "pages-pop small", body: el("div", { className: "pexport" }, format,
-    count ? el("c-row", { title: "With the pages inside it", icon: "file", meta: `${count} page${count === 1 ? "" : "s"}, in the same file`, end: el("c-toggle", { label: "With the pages inside it", onchange: (e) => { inside = e.detail; } }) }) : null),
-    foot: [el("c-button", { label: "Cancel", variant: "quiet", onclick: () => p.close() }), el("c-button", { label: "Export", onclick: async (e) => {
-      const b = e.currentTarget;
-      b.disabled = true;
-      try {
-        await flush();
-        if ((await ask({ do: "export", page, format: as, inside })).ok) p.close();
-      } catch (err) { fail(err); }
-      b.disabled = false;
-    } })] });
+  exportPage(page, { ask, ready: flush, fail, toast, inside: under(page) });
 }
 
 async function copyPage(page) {
