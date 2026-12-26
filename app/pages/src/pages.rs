@@ -1896,7 +1896,7 @@ pub(crate) mod tests {
         let (_, n) = drawn(&mut a, &page, None);
         assert_eq!(on(&mut a, &page, n, json!([{ "do": "set_text", "block": "w2", "text": "bcdef" }]))["done"], 1);
         assert_eq!(texts(&mut a, &page), "Xa|bcdef");
-        a.after_edit(&mut ma, 0).unwrap();
+        a.after_edit(&mut ma).unwrap();
         a.push(&mut ma).unwrap();
         b.pull(&mb).unwrap();
         assert_eq!(texts(&mut b, &page), "Xa|bcdef");

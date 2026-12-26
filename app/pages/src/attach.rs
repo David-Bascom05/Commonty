@@ -388,8 +388,6 @@ pub fn is_page_file(name: &str) -> bool { name.starts_with(ROOT) && file_parts(n
 
 #[cfg(test)]
 mod tests {
-    #[cfg(unix)]
-    use super::*;
     use std::cell::RefCell;
 
     type Step = Box<dyn FnOnce()>;
