@@ -559,7 +559,14 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
     if (copying) return;
     copying = true;
     why.replaceChildren();
-    try { await ask({ do: "copy" }); }
+    try {
+      const { saved } = await ask({ do: "copy" });
+      if (saved && !closed) {
+        const n = el("c-notice", { text: "The copy is saved." });
+        why.replaceChildren(n);
+        setTimeout(() => n.remove(), 5000);
+      }
+    }
     catch (e) { if (!closed) why.replaceChildren(el("c-notice", { failure: `No copy was saved: ${String(e)}` })); }
     copying = false;
   }
