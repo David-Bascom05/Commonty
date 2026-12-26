@@ -70,7 +70,23 @@ with who made it, its comment and the answers to it.
 - Undo, Save, Done and Cancel are as in the Pages view. Places are sent as on the page as shown, and turned
   back into the page's own space here.
 
-## Threats, each with its test (`tests/safe.rs`, `gone.rs` and `marks.rs`; the last two in `app/tauri/src/pdf.rs`)
+## Forms
+
+`fields` says where a form is filled in and `fill` puts values there (`core/pdf/edit/src/forms.rs`); the window's
+half is `app/web/shared/pdf/fill.js`, opened with Fill in, which the bar has only for a PDF with a form.
+
+- Text, tick boxes, one of several, and lists. Not offered: what the form locks, passwords (they would be kept in
+  the file), buttons, and signatures.
+- A value goes into the field with a new look for each of its places, in Helvetica as text on a page is, so the same
+  letters can be typed. A state of a tick box that has its own look uses it.
+- An old value is words taken off: the file is then written anew without it, unless it is signed. A copy of the form
+  in XML (XFA) would still say the old values, so it goes too.
+- No script of a form is run. One that works out its own totals (`/CO`) says so on the screen.
+- What the file has shows in the page's picture. The kit's field over it is seen through until it is typed in or
+  holds something not saved, or the file has a value and no look for it.
+- Making new fields, and fixing a form's answers into the page, are not built.
+
+## Threats, each with its test (`tests/safe.rs`, `gone.rs`, `marks.rs` and `forms.rs`; the last two in `app/tauri/src/pdf.rs`)
 
 | What could go wrong | What holds |
 |---|---|

@@ -15,7 +15,7 @@
 
 use commonty_pdf::{Cancel, Document, Error, Limits};
 use commonty_pdf_edit::lines::{lines, width, PAD};
-use commonty_pdf_edit::{laid, mark, marks, tall, may_delete, may_save, save, unmarked, words, Arrangement, Bounds, Change, Mark, Placed, Refused, Shape};
+use commonty_pdf_edit::{fields, fill, has_form, has_sums, laid, mark, marks, tall, may_delete, may_save, save, unmarked, words, Arrangement, Bounds, Change, Field, Kind, Mark, Placed, Refused, Shape};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -251,14 +251,30 @@ impl Viewer {
     }
 
     /// This PDF as the window asks to save it: its pages (`"pages"`, see
-    /// `placed`), or marks put on and taken off (`"marks"`, see `marked`)
+    /// `placed`), marks put on and taken off (`"marks"`, see `marked`), or a
+    /// form filled in (`"fields"`: `[[of, value]]`, see `fields`)
     pub fn changed(&self, action: &Value, cancel: &Cancel) -> Result<Viewer, Failure> {
+        if !action["fields"].is_null() {
+            let values: Vec<(u32, String)> = serde_json::from_value(action["fields"].clone()).map_err(|_| Refused::OtherFile)?;
+            let make = std::panic::AssertUnwindSafe(|| fill(&self.doc, &values, cancel));
+            return Viewer::of(std::panic::catch_unwind(make).map_err(|_| Failure::Crashed)??, cancel);
+        }
         if action["marks"].is_null() {
             return self.arranged(placed(&action["pages"]).ok_or(Refused::OtherFile)?, cancel);
         }
         let changes = marked(&action["marks"]).ok_or(Refused::OtherFile)?;
         let make = std::panic::AssertUnwindSafe(|| mark(&self.doc, &changes, cancel));
         Viewer::of(std::panic::catch_unwind(make).map_err(|_| Failure::Crashed)??, cancel)
+    }
+
+    /// Where its form is filled in, page by page, and whether the form would
+    /// work something out itself
+    pub fn fields(&self) -> Result<Value, Failure> {
+        let read = std::panic::AssertUnwindSafe(|| {
+            let pages: Vec<Vec<Value>> = self.pages.iter().map(|p| fields(&self.doc, p).iter().map(shown).collect()).collect();
+            json!({ "pages": pages, "sums": has_sums(&self.doc) })
+        });
+        std::panic::catch_unwind(read).map_err(|_| Failure::Crashed)
     }
 
     /// The marks page `n` has, as the window draws them; `at` names one to take off
@@ -360,7 +376,7 @@ impl Sessions {
         self.next.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// One action from the window (`{ "do": "info" | "text" | "search" | "marks" | "words" | "arrange" | "delete" | "close", "session": id }`).
+    /// One action from the window (`{ "do": "info" | "text" | "search" | "marks" | "words" | "fields" | "arrange" | "delete" | "close", "session": id }`).
     /// `save` is the shell's, which has the storage: it makes the new PDF with `Viewer::changed`
     pub fn handle(&self, action: &Value) -> Result<Value, String> {
         let id = action["session"].as_u64().ok_or("no session")?;
@@ -372,6 +388,7 @@ impl Sessions {
                     "title": i.title,
                     "pages": i.sizes(),
                     "warnings": i.warnings,
+                    "form": has_form(v.document()),
                 }))
             }
             Some("text") => {
@@ -396,6 +413,10 @@ impl Sessions {
                 let v = self.get(id).ok_or("this PDF is not open")?;
                 lay(&v, action).map_err(|e| e.to_string())
             }
+            Some("fields") => {
+                let v = self.get(id).ok_or("this PDF is not open")?;
+                v.fields().map_err(|e| e.to_string())
+            }
             // may the person change it? Refused here with why, or fine
             Some("arrange") => {
                 let v = self.get(id).ok_or("this PDF is not open")?;
@@ -414,6 +435,16 @@ impl Sessions {
             _ => Err("unknown action".into()),
         }
     }
+}
+
+fn shown(f: &Field) -> Value {
+    let mut out = json!({ "of": f.of, "name": f.name, "box": f.bounds, "value": f.value, "locked": f.locked, "required": f.required, "size": f.size, "align": f.align, "drawn": f.drawn });
+    match &f.kind {
+        Kind::Text { lines, most, .. } => (out["kind"], out["lines"], out["most"]) = (json!("text"), json!(lines), json!(most)),
+        Kind::Tick { state, one } => (out["kind"], out["state"], out["one"]) = (json!("tick"), json!(state), json!(one)),
+        Kind::Choice { options, typed, .. } => (out["kind"], out["options"], out["typed"]) = (json!("choice"), json!(options), json!(typed)),
+    }
+    out
 }
 
 /// The pages the window asks to save: `[{ "page": n, "turn": quarters }]`

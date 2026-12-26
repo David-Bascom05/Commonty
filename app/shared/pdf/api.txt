@@ -40,6 +40,7 @@ crate: impl Viewer
 crate: impl Viewer :: pub fn arranged(&self, pages: Vec<Placed>, cancel: &Cancel) -> Result<Viewer, Failure>
 crate: impl Viewer :: pub fn changed(&self, action: &Value, cancel: &Cancel) -> Result<Viewer, Failure>
 crate: impl Viewer :: pub fn document(&self) -> &Document
+crate: impl Viewer :: pub fn fields(&self) -> Result<Value, Failure>
 crate: impl Viewer :: pub fn info(&self) -> &Info
 crate: impl Viewer :: pub fn marks(&self, n: usize) -> Result<Value, Failure>
 crate: impl Viewer :: pub fn may_arrange(&self, cancel: &Cancel) -> Result<(), Failure>

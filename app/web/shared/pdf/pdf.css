@@ -35,6 +35,20 @@
 .pdfv .pdfv-marking .pdfv-said { flex: 1 1 240px; }
 .pdfv .pdfv-marking .pdfv-acts { flex-wrap: nowrap; align-items: center; }
 .pdfv .pdfv-marking c-tabs { gap: 16px; width: auto; border: 0; }
+/* a form's fields (fill.js), over the page's picture: seen through until something in them is not in it yet */
+.pdfv .pdfv-fill { position: absolute; inset: 0; pointer-events: none; }
+.pdfv .pdfv-place { position: absolute; pointer-events: auto; --behind: color-mix(in srgb, var(--picked) 45%, transparent); --letters: transparent; --mix: multiply; }
+.pdfv .pdfv-place:focus-within, .pdfv .pdfv-new, .pdfv .pdfv-kept, .pdfv .pdfv-tick { --behind: var(--paper); --letters: var(--ink); --mix: normal; }
+.pdfv .pdfv-place > *, .pdfv .pdfv-place label, .pdfv .pdfv-place .box { display: block; width: 100%; height: 100%; margin: 0; padding: 0; }
+.pdfv .pdfv-place input, .pdfv .pdfv-place textarea, .pdfv .pdfv-place select { display: block; width: 100%; height: 100%; min-height: 0; margin: 0; padding: 0 2px; border: 1px solid var(--edge); border-radius: 2px;
+  background: var(--behind); color: var(--letters); mix-blend-mode: var(--mix); font: calc(var(--size) * var(--pt)) var(--sans); line-height: 1.2; text-align: var(--align); resize: none; }
+.pdfv .pdfv-place .icon { right: 2px; }
+.pdfv .pdfv-place input:focus, .pdfv .pdfv-place textarea:focus, .pdfv .pdfv-place select:focus { outline: 2px solid var(--navy); outline-offset: -2px; }
+/* a box too small to type in grows while it is */
+.pdfv .pdfv-typed:focus-within { z-index: 3; min-width: 120px; min-height: 30px; }
+.pdfv .pdfv-typed input:focus, .pdfv .pdfv-typed textarea:focus { font-size: max(calc(var(--size) * var(--pt)), var(--t-sm)); }
+.pdfv .pdfv-tick label { position: relative; }
+.pdfv .pdfv-tick label::after { content: ""; position: absolute; inset: -6px; }
 /* the Pages view (arrange.js), in the place of the page being read */
 .pdfv [hidden] { display: none; }
 .pdfv .pdfv-arrange { flex: 1; min-height: 0; display: flex; flex-direction: column; }
