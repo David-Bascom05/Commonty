@@ -122,7 +122,7 @@ export async function manage() {
     rows.replaceChildren(...(all.length ? all.map(row) : [el("p", { className: "sub-note", text: all.toCome ? "Your emoji are still being fetched" : "None yet. Any picture can be an emoji, in every app and on all your devices." })]));
   };
   await draw();
-  const changed = (e) => { if ((e.detail?.services ?? []).includes("emoji") && !rows.contains(document.activeElement)) draw().catch(() => {}); };
+  const changed = (e) => { if ((e.detail?.services ?? []).includes("emoji") && !rows.contains(document.activeElement)) draw().catch(() => {}); }; // the rows shown stay as they are, and the next change draws them
   window.addEventListener("commonty-changed", changed);
   return new Promise((done) => {
     popup({ title: "Your emoji", onclose: () => { window.removeEventListener("commonty-changed", changed); done(); }, body: el("div", {},
