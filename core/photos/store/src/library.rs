@@ -299,6 +299,8 @@ pub(crate) fn original(content: &str) -> String { format!("photos/o/{content}") 
 /// The file as it was added, from where `Photos::original_at` said.
 pub fn read_original(b: &dyn Blobs, name: &str) -> Result<Vec<u8>, String> { kept::restore(&b.get(name)?, &CODECS) }
 fn mark(content: &str) -> String { format!("photos/gone/{content}") }
+// the original a mark, or a copy of one, is about
+fn marked(name: &str) -> &str { let of = name.trim_start_matches("photos/gone/"); of.split_once(" (conflict from ").map_or(of, |(c, _)| c) }
 pub fn screen_name(id: &[u8; 32]) -> String { format!("photos/s/{}", hex::encode(id)) }
 pub(crate) fn half_name(id: &[u8; 32]) -> String { format!("photos/h/{}", hex::encode(id)) }
 
@@ -1666,11 +1668,14 @@ impl Photos {
         }
         // the same of any other not read, a pack or a copy
         if let Some(name) = self.unread.difference(&changed).next() { return Err(format!("{name} could not be read, so nothing is freed")); }
-        let mut marks = Vec::new();
+        // two devices that marked one at the same time left a copy beside the
+        // mark: the later date counts, and one not read keeps the original
+        let mut marks: BTreeMap<String, Option<i64>> = BTreeMap::new();
         for (name, _) in b.list("photos/gone/")? {
-            let content = name.trim_start_matches("photos/gone/").to_string();
-            let Ok(Ok(when)) = b.get(&name).map(|x| String::from_utf8_lossy(&x).parse::<i64>()) else { continue };
-            marks.push((name, content, when));
+            let content = marked(&name).to_string();
+            let when = b.get(&name).ok().and_then(|x| String::from_utf8_lossy(&x).parse::<i64>().ok());
+            let last = marks.entry(content).or_insert(Some(i64::MIN));
+            *last = last.zip(when).map(|(a, b)| a.max(b));
         }
         // what was kept of the marks of photos another version deleted for good
         for (name, _) in b.list(marks::FOLDER)? {
@@ -1679,16 +1684,27 @@ impl Photos {
         }
         // a mark from this device's future: its clock or another's is wrong,
         // so this pass frees nothing at all
-        let doubt = marks.iter().any(|(_, _, when)| *when > now.saturating_add(CLOCK_DOUBT));
-        let listed: BTreeSet<String> = marks.iter().map(|(_, c, _)| c.clone()).collect();
-        self.seen_marks.retain(|c, _| listed.contains(c));
+        let doubt = marks.values().any(|when| when.is_some_and(|w| w > now.saturating_add(CLOCK_DOUBT)));
+        self.seen_marks.retain(|c, _| marks.contains_key(c));
         let mut freed = 0;
-        for (name, content, when) in marks {
+        for (content, when) in marks {
+            let Some(when) = when else { continue };
             let first = *self.seen_marks.entry(content.clone()).or_insert(now);
-            if referenced.contains(&content) { b.delete(&name)?; self.seen_marks.remove(&content); continue; }
+            // copies first, listed anew: a copy's name passes to another one
+            // once one is gone
+            let unmark = || -> Result<(), String> {
+                while let Some((n, _)) = b.list(&mark(&content))?.into_iter().rfind(|(n, _)| marked(n) == content) { b.delete(&n)?; }
+                Ok(())
+            };
+            if referenced.contains(&content) { unmark()?; self.seen_marks.remove(&content); continue; }
             if doubt || now.saturating_sub(when) < GRACE || now.saturating_sub(first) < GRACE { continue; }
+            // no such original here: nothing to free, and no other waits for it
+            if !b.list(&original(&content))?.iter().any(|(n, _)| *n == original(&content)) {
+                eprintln!("photos: {} is marked to be freed and not there: left", original(&content));
+                continue;
+            }
             b.delete(&original(&content))?;
-            b.delete(&name)?;
+            unmark()?;
             self.seen_marks.remove(&content);
             freed += 1;
         }

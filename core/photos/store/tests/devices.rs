@@ -796,12 +796,12 @@ fn an_order_to_empty_trash_lies_sealed_with_the_library() {
     }
 }
 
-// a device's storage that notes which entries it deletes
+// a device's storage that notes what it deletes
 struct Notes<'a>(&'a Device, Mutex<Vec<String>>);
 impl Blobs for Notes<'_> {
     fn get(&self, n: &str) -> Result<Vec<u8>, String> { self.0.get(n) }
     fn put(&self, n: &str, b: &[u8]) -> Result<(), String> { self.0.put(n, b) }
-    fn delete(&self, n: &str) -> Result<(), String> { if n.starts_with("photos/e/") { self.1.lock().unwrap().push(n.into()); } self.0.delete(n) }
+    fn delete(&self, n: &str) -> Result<(), String> { self.1.lock().unwrap().push(n.into()); self.0.delete(n) }
     fn list(&self, p: &str) -> Result<Vec<(String, String)>, String> { self.0.list(p) }
     fn age(&self) -> Option<i64> { Some(0) }
     fn update(&self, n: &str, join: merged::Join, change: &mut merged::Change) -> Result<Option<Vec<u8>>, String> { self.0.update(n, join, change) }
@@ -841,6 +841,8 @@ fn trash_emptied_on_two_devices_keeps_what_either_put_back() {
         for id in &goes { assert_eq!(deleted.iter().filter(|n| **n == name(id)).count(), 1 + usize::from(heard), "heard {heard}: {deleted:?}"); }
         for d in [0, 1, 0, 1] { sync(d); }
         for now in [T + WEEK, T + 3 * WEEK, T + 5 * WEEK] { for d in [0, 1] { libs[d].weekly(&on[d], now).unwrap(); sync(d); } }
+        // what both marked to be freed is freed once, and no mark stays
+        for d in [0, 1] { assert_eq!((on[d].list("photos/o/").unwrap().len(), on[d].list("photos/gone/").unwrap().len()), (2, 0), "heard {heard}, device {d}"); }
         for d in [0, 1] {
             libs[d].refresh(&on[d]).unwrap();
             let p = libs[d].read();
@@ -852,4 +854,88 @@ fn trash_emptied_on_two_devices_keeps_what_either_put_back() {
             }
         }
     }
+}
+
+// The first freeing pass in weeks, over marks that waited: what is freed is
+// what no entry on any device refers to and whose time is up, each once. A
+// photo put back elsewhere, one in an album, and one marked lately keep their
+// originals; a mark with no original keeps no other from being freed
+#[test]
+fn the_first_freeing_pass_in_weeks_frees_only_what_is_deleted_everywhere() {
+    use commonty_photos_store::Shared;
+    const DAY: i64 = 86_400;
+    let mut w = world();
+    let seeds = [29, 31, 37, 41, 43, 47];
+    let up = |seed: u32| Upload { name: format!("{seed}.jpg"), bytes: jpeg(seed), from: None, modified: T, given: Given::default() };
+    let ids: Vec<[u8; 32]> = { let (b, p) = &mut w.devices[0]; p.add(b, seeds.map(up).into(), T).unwrap().iter().map(|a| match a { Added::Entry { id, .. } => *id, Added::Failed(e) => panic!("{e}") }).collect() };
+    let [twice, old, older, back, shown, lately] = ids[..] else { panic!() };
+    w.album(0, |l| l.album_add("summer", &[shown]));
+    w.sync();
+    let of: Vec<String> = ids.iter().map(|i| w.devices[0].1.library().get(i).unwrap().content.clone()).collect();
+    let kept: Vec<String> = [w.id, w.other].iter().map(|i| w.devices[0].1.library().get(i).unwrap().content.clone()).collect();
+    let libs = [0, 1].map(|d| Shared::new(Photos::open(&w._dir.path().join(format!("p{d}")), [1; 32], [2; 32]).unwrap()));
+    let on = [0, 1].map(|d| Notes(&w.devices[d].0, Mutex::default()));
+    let sync = || for d in [0, 1, 0, 1] { w.devices[d].0.client().sync().unwrap(); };
+    let trash = |d: usize, id: &[u8; 32], at: i64| libs[d].write().change(&on[d], id, at, |l| l.trash(id, at)).unwrap();
+    let emptied = |d: usize, at: i64| { libs[d].write().empty(at, None, false).unwrap(); libs[d].emptied(&on[d], Some(at + 1), at + 1).unwrap() };
+    for id in [&older, &old] { trash(0, id, T + 1); }
+    assert_eq!(emptied(0, T + 2), 2);
+    sync();
+    // one deleted on both, neither having heard of the other's
+    trash(0, &twice, T + DAY);
+    sync();
+    for l in [0, 1] { libs[l].refresh(&on[l]).unwrap(); assert_eq!(emptied(l, T + DAY + 2), 1); }
+    sync();
+    let marks = |d: usize, c: &str| on[d].list(&format!("photos/gone/{c}")).unwrap().len();
+    assert_eq!(marks(0, &of[0]), 2, "nothing tested");
+    // one deleted here while the other device puts it back
+    trash(0, &back, T + 2 * DAY);
+    sync();
+    libs[1].refresh(&on[1]).unwrap();
+    assert_eq!(emptied(0, T + 2 * DAY + 2), 1);
+    libs[1].write().change(&on[1], &back, T + 2 * DAY + 3, |l| l.restore(&back)).unwrap();
+    sync();
+    // marks of one that is in an album, and of an original that is not there
+    let none = "0".repeat(64);
+    for c in [&of[4], &none] { on[0].put(&format!("photos/gone/{c}"), T.to_string().as_bytes()).unwrap(); }
+    let now = T + 70 * DAY;
+    trash(0, &lately, now - DAY);
+    assert_eq!(emptied(0, now - DAY + 2), 1);
+    sync();
+    for o in &on { o.1.lock().unwrap().clear(); }
+    let freed = |d: usize| { let mut n: Vec<String> = on[d].1.lock().unwrap().iter().filter_map(|n| n.strip_prefix("photos/o/")).map(str::to_string).collect(); n.sort(); n };
+    let mut due = of[..3].to_vec();
+    due.sort();
+    assert_eq!(libs[0].weekly(&on[0], now).unwrap().unwrap().originals, 3);
+    assert_eq!(freed(0), due);
+    // the other's pass, and the next ones: nothing of it twice
+    sync();
+    libs[1].weekly(&on[1], now).unwrap().unwrap();
+    assert_eq!(freed(1), Vec::<String>::new());
+    sync();
+    for d in [0, 1] {
+        for c in kept.iter().chain([&of[3], &of[4], &of[5]]) { assert!(on[d].get(&format!("photos/o/{c}")).is_ok(), "device {d}: {c}"); }
+        for (c, n) in [(&of[0], 0), (&of[1], 0), (&of[2], 0), (&of[3], 0), (&of[4], 0), (&of[5], 1), (&none, 1)] { assert_eq!(marks(d, c), n, "device {d}: {c}"); }
+        libs[d].refresh(&on[d]).unwrap();
+        assert!(libs[d].read().get(&back, false).unwrap().trashed.is_none());
+    }
+}
+
+// A pass that stopped with an original gone and its mark there: the next one
+// frees the others as ever
+#[test]
+fn a_mark_left_without_its_original_keeps_no_other_from_being_freed() {
+    use commonty_photos_store::Shared;
+    let mut w = world();
+    for id in [w.id, w.other] { let (b, p) = &mut w.devices[0]; p.change(b, &id, T + 1, |l| l.trash(&id, T + 1)).unwrap(); }
+    let lib = Shared::new(Photos::open(&w._dir.path().join("p0"), [1; 32], [2; 32]).unwrap());
+    let b = &w.devices[0].0;
+    lib.write().empty(T + 2, None, false).unwrap();
+    assert_eq!(lib.emptied(b, Some(T + 3), T + 3).unwrap(), 2);
+    let marked = b.list("photos/gone/").unwrap();
+    assert_eq!(marked.len(), 2);
+    b.delete(&marked[0].0.replace("photos/gone/", "photos/o/")).unwrap();
+    for week in [1, 3, 5] { lib.weekly(b, T + week * 7 * 86_400).unwrap(); }
+    assert!(b.list("photos/o/").unwrap().is_empty());
+    assert_eq!(b.list("photos/gone/").unwrap(), marked[..1]);
 }
