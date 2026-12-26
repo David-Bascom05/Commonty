@@ -224,6 +224,7 @@ fn an_edit_is_there_whichever_step_the_app_ends_at() {
 // a sync has the storage: there when this device's own copy of Pages is gone
 #[test]
 fn the_icons_chosen_last_are_kept_with_the_choices() {
+    crate::register();
     let tmp = tempfile::TempDir::new().unwrap();
     let d = alone(tmp.path());
     d.unlock(Some(PIN)).unwrap();
