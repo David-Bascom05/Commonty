@@ -80,6 +80,13 @@ struct Open {
     staged: Option<Staged>,
     /// one-use download addresses given out, by token
     downloads: std::collections::HashMap<String, (String, String, Instant)>,
+    /// what a browser asked for (rush.rs)
+    rush: crate::rush::Rush,
+    /// when logins were kept from a browser, in the last minute
+    kept: Vec<Instant>,
+    // the passwords made for a browser since the opening, the newest last:
+    // only one of these can be kept from there as used
+    made: Vec<String>,
 }
 
 /// An import shown before it is written: what the file holds, less the duplicates
@@ -194,7 +201,7 @@ impl Api {
         let org_key = org_key(&keys);
         let opening = {
             let mut i = self.inner();
-            i.open = Some(Open { keys, vault, store, until, org_key, code: None, user_key_id: None, pending: Default::default(), pending_sends: Default::default(), staged: None, downloads: Default::default() });
+            i.open = Some(Open { keys, vault, store, until, org_key, code: None, user_key_id: None, pending: Default::default(), pending_sends: Default::default(), staged: None, downloads: Default::default(), rush: Default::default(), kept: Vec::new(), made: Vec::new() });
             self.opening.fetch_add(1, Ordering::SeqCst) + 1
         };
         if let Some(t) = until {
@@ -216,6 +223,44 @@ impl Api {
                 .map_err(|e| e.to_string())?;
         }
         Ok(())
+    }
+
+    /// What is seen in Trash for the first time is noted, its 30 days begin
+    /// (`Vault::goes_at`). What was there for all of them goes, one at a time,
+    /// so that nothing else waits for it; ends when Passwords closes. `now`,
+    /// in milliseconds since 1970, is confirmed by another computer: a wrong
+    /// clock here would erase what was deleted today, on every device
+    pub fn empty_trash(&self, now: i64) {
+        let old = {
+            let mut i = self.inner();
+            let Some(o) = i.open.as_mut() else { return };
+            let store = o.store.clone();
+            // not noted now (no room): its days begin at the next look, later
+            let _ = o.vault.note_trash(store.as_ref(), now);
+            o.vault.long_in_trash(now)
+        };
+        if old.is_empty() {
+            return;
+        }
+        for id in old {
+            let mut i = self.inner();
+            let Some(o) = i.open.as_mut() else { return };
+            // taken out of Trash since it was listed: it stays
+            if o.vault.long_in_trash(now).contains(&id) {
+                let store = o.store.clone();
+                // not deleted now (no room, or changed on another device meanwhile): the next opening looks again
+                let _ = o.vault.purge(store.as_ref(), &id);
+            }
+        }
+        let user = self.inner().open.as_ref().map(|o| o.keys.user.clone());
+        if let Some(user) = user {
+            self.hub.sync_vault(&user);
+        }
+    }
+
+    /// Whether anything is in Trash, while open
+    pub fn has_trash(&self) -> bool {
+        self.inner().open.as_ref().is_some_and(|o| o.vault.items.values().any(|r| r["deletedDate"].is_string()))
     }
 
     pub fn is_open(&self) -> bool {
@@ -269,6 +314,86 @@ impl Api {
         self.inner().signins.pending(Instant::now()).into_iter().map(|(id, app)| (id, app.words())).collect()
     }
 
+    /// Every unfinished entry saved as if Save were pressed on it, before
+    /// Passwords is turned off on this device; how many are left that could not
+    /// be: all of them while closed, one changed on another device since, one
+    /// in a folder that is gone, or none written at all. Those stay as they are
+    pub fn save_unfinished(&self, dir: &std::path::Path) -> Result<usize, String> {
+        let read = self.draft(dir, &json!({ "do": "draftRead" })).map(|mut v| v["drafts"].take());
+        for d in read.ok().as_ref().and_then(Value::as_array).into_iter().flatten() {
+            let mut item = d["item"].clone();
+            let gone = item["id"].as_str().is_some_and(|id| self.inner().open.as_ref().is_some_and(|o| !o.vault.items.contains_key(id)));
+            if let Some(m) = item.as_object_mut() {
+                // what the screen adds to an entry is not of it
+                m.retain(|k, _| !k.starts_with('_'));
+                // one deleted elsewhere is a new entry, as the screen has it
+                if gone {
+                    m.remove("id");
+                    m.remove("revisionDate");
+                }
+                if m.get("name").and_then(Value::as_str).is_none_or(|n| n.trim().is_empty()) {
+                    m.insert("name".into(), "New item".into());
+                }
+            }
+            let known = item["revisionDate"].clone();
+            if self.screen(&json!({ "do": "save", "item": item, "revisionDate": known })).is_ok() {
+                self.draft(dir, &json!({ "do": "draftDrop", "name": d["name"] }))?;
+            }
+        }
+        crate::draft::held(dir)
+    }
+
+    /// Unfinished entries kept on this device over a lock (draft.rs): `draftKeep`
+    /// (a draft's name and the item), `draftRead` (every draft, newest first) and
+    /// `draftDrop` (a draft's name), in `dir`, the device's own data
+    /// folder (the caller names it: the host's own lock is not taken here). Only
+    /// while open, for the keys are the opening's; nothing here reaches the apps
+    pub fn draft(&self, dir: &std::path::Path, action: &Value) -> Result<Value, String> {
+        let i = self.inner();
+        let o = i.open.as_ref().ok_or("Passwords is closed")?;
+        let name = || action["name"].as_str().ok_or_else(|| "which draft".to_string());
+        match action["do"].as_str() {
+            Some("draftKeep") => crate::draft::keep(dir, &o.keys.user_key, name()?, &action["item"]).map(|_| Value::Null),
+            Some("draftRead") => Ok(json!({ "drafts": crate::draft::read_all(dir, &o.keys.user_key) })),
+            Some("draftDrop") => {
+                crate::draft::drop_one(dir, &o.keys.user_key, name()?);
+                Ok(Value::Null)
+            }
+            _ => Err("not an unfinished-entry action".into()),
+        }
+    }
+
+    /// The passwords made last, kept on this device (recent.rs): `madeKeep` (one
+    /// that was used), `madeUsed` (the same from a browser: only one that was made
+    /// for it, so nothing else is written from there), `madeRead` (newest first) and `madeClear`, in `dir` as for
+    /// `draft`, and only while open
+    pub fn made(&self, dir: &std::path::Path, action: &Value) -> Result<Value, String> {
+        let i = self.inner();
+        let o = i.open.as_ref().ok_or("Passwords is closed")?;
+        match action["do"].as_str() {
+            Some("madeKeep") => crate::recent::keep(dir, &o.keys.user_key, action["password"].as_str().unwrap_or_default()).map(|_| Value::Null),
+            Some("madeUsed") => match action["password"].as_str().filter(|p| o.made.iter().any(|m| m == p)) {
+                Some(p) => crate::recent::keep(dir, &o.keys.user_key, p).map(|_| Value::Null),
+                None => Err("not a password that was made here".into()),
+            },
+            Some("madeRead") => Ok(json!({ "made": crate::recent::read(dir, &o.keys.user_key)? })),
+            Some("madeClear") => {
+                crate::recent::drop_all(dir);
+                Ok(Value::Null)
+            }
+            _ => Err("not an action of the passwords made".into()),
+        }
+    }
+
+    /// The thirty days of the passwords made, while open (`recent::age`)
+    pub fn age_made(&self, dir: &std::path::Path, now: i64) {
+        let i = self.inner();
+        if let Some(o) = i.open.as_ref() {
+            // not read or written now: the next look does it, later
+            let _ = crate::recent::age(dir, &o.keys.user_key, now);
+        }
+    }
+
     /// The Passwords screen's reads and writes (passwords.md, The Passwords
     /// screen): the same records, plain, only while Passwords is open. A
     /// change made here reaches the connected Bitwarden apps as SyncVault
@@ -281,12 +406,128 @@ impl Api {
         let changed = |r: Result<Value, VaultError>| r.map_err(|e| e.to_string());
         let out = match action["do"].as_str() {
             Some("items") => {
-                let items: Vec<Value> = o.vault.all_items().into_iter().map(|(mut r, editable)| { r["editable"] = editable.into(); r }).collect();
+                let items: Vec<Value> = o.vault.all_items().into_iter().map(|(mut r, editable)| {
+                    r["editable"] = editable.into();
+                    if editable && r["deletedDate"].is_string() {
+                        r["goes"] = r["id"].as_str().and_then(|id| o.vault.goes_at(id)).into();
+                    }
+                    r
+                }).collect();
                 let folders: Vec<Value> = o.vault.folders.values().cloned().collect();
                 // folders shared with the member: their items, read-only below Write
                 let shared: Vec<Value> = self.host.shared().map(|sh| sh.folders().into_iter().map(|f| json!({
                     "id": f.id, "name": f.name, "account": f.account_name, "write": f.rung == crate::sharing::Rung::Write, "items": f.items })).collect()).unwrap_or_default();
                 return Ok(json!({ "items": items, "folders": folders, "shared": shared, "revision": o.vault.revision }));
+            }
+            // the browser extension (extension.md): what fits the browser's
+            // site, without a secret; then one login's values after a press.
+            // `ask` in an answer: what the app asks the person first; the
+            // answer comes back as `answered`, and the request again
+            Some("fits") => {
+                let page = crate::fit::Site::origin(action["origin"].as_str().unwrap_or_default()).ok_or("not a site")?;
+                if let Err(h) = o.rush.site(Instant::now(), &page.host) {
+                    return crate::rush::say(h);
+                }
+                return Ok(json!({ "logins": crate::fit::list(o.vault.items.values(), &page) }));
+            }
+            // the popup's search: logins by their words, no secret; what fits
+            // the site open is told as `fits` tells it, and counts as that
+            Some("find") => {
+                let page = action["origin"].as_str().map(|s| crate::fit::Site::origin(s).ok_or("not a site")).transpose()?;
+                let now = Instant::now();
+                if let Some(h) = page.as_ref().and_then(|p| o.rush.site(now, &p.host).err()) {
+                    return crate::rush::say(h);
+                }
+                let logins = crate::fit::find(o.vault.items.values(), page.as_ref(), action["text"].as_str().unwrap_or_default());
+                if let Err(h) = o.rush.found(now, crate::fit::others(&logins)) {
+                    return crate::rush::say(h);
+                }
+                return Ok(json!({ "logins": logins }));
+            }
+            Some(what @ ("fill" | "code")) => {
+                let page = crate::fit::Site::origin(action["origin"].as_str().unwrap_or_default()).ok_or("not a site")?;
+                let id = id()?;
+                let r = o.vault.items.get(&id).ok_or("no such login")?;
+                let sure = action["near"] == true;
+                match what {
+                    "code" => crate::fit::has_code(r, &page, sure)?,
+                    _ => crate::fit::may(r, &page, sure)?,
+                }
+                // a browser that asks for one login after another is not a person filling forms
+                let now = Instant::now();
+                if let Err(h) = o.rush.login(now, &id) {
+                    return crate::rush::say(h);
+                }
+                let proved = o.rush.take(now, &id, &page.host, what);
+                if crate::fit::asks(r) && !proved {
+                    return Ok(json!({ "ask": { "what": "pin", "name": r["name"], "site": page.host } }));
+                }
+                return match what {
+                    "code" => crate::fit::code(r, &page, sure, proved, (crate::vault::now_ms() / 1000) as u64),
+                    _ => crate::fit::values(r, &page, sure, proved),
+                };
+            }
+            Some("answered") => {
+                use crate::rush::Many;
+                let (now, yes) = (Instant::now(), action["yes"] == true);
+                match action["what"].as_str() {
+                    Some("sites") => o.rush.answered(now, Many::Sites, yes),
+                    Some("logins") => o.rush.answered(now, Many::Logins, yes),
+                    Some("found") => o.rush.answered(now, Many::Found, yes),
+                    Some("pin") if yes => {
+                        let page = crate::fit::Site::origin(action["origin"].as_str().unwrap_or_default()).ok_or("not a site")?;
+                        o.rush.given(now, &id()?, &page.host);
+                    }
+                    Some("pin") => {}
+                    _ => return Err("not a question".into()),
+                }
+                return Ok(Value::Null);
+            }
+            // a new password for a form that asks for one: nothing of the vault
+            Some("make") => {
+                let p = crate::made::password(action["length"].as_u64().unwrap_or(20) as usize, action["digits"] != false, action["symbols"] != false);
+                if o.made.len() >= crate::recent::MOST {
+                    o.made.remove(0);
+                }
+                o.made.push(p.clone());
+                return Ok(json!({ "password": p }));
+            }
+            // a login just sent in the browser: known, changed or new; then
+            // kept after a press, the password before it kept too
+            Some("known") => {
+                let page = crate::fit::Site::origin(action["origin"].as_str().unwrap_or_default()).ok_or("not a site")?;
+                if let Err(h) = o.rush.site(Instant::now(), &page.host) {
+                    return crate::rush::say(h);
+                }
+                if let Err(h) = o.rush.compare(Instant::now(), &page.host) {
+                    return crate::rush::say(h);
+                }
+                return Ok(crate::fit::known(o.vault.items.values(), &page, action["user"].as_str().unwrap_or_default(), action["password"].as_str().unwrap_or_default()));
+            }
+            Some("keep") => {
+                let page = crate::fit::Site::origin(action["origin"].as_str().unwrap_or_default()).ok_or("not a site")?;
+                let (user, password) = (action["user"].as_str().unwrap_or_default(), action["password"].as_str().filter(|p| !p.is_empty()).ok_or("no password")?);
+                let now = Instant::now();
+                o.kept.retain(|t| now.duration_since(*t) < std::time::Duration::from_secs(60));
+                if o.kept.len() >= crate::rush::AT_ONCE {
+                    return Err("many logins were saved just now: wait a minute".into());
+                }
+                let made = match action["id"].as_str() {
+                    Some(id) => {
+                        let old = o.vault.items.get(id).ok_or("no such login")?;
+                        let r = crate::fit::changed(old, &page, user, password, &crate::vault::iso(crate::vault::now_ms()))?;
+                        changed(o.vault.update(store.as_ref(), id, r, None))?
+                    }
+                    None => {
+                        if crate::fit::known(o.vault.items.values(), &page, user, password)["state"] == "same" {
+                            return Err("this login is saved already".into());
+                        }
+                        changed(o.vault.create(store.as_ref(), crate::fit::fresh(&page, action["name"].as_str().unwrap_or_default(), user, password)))?
+                    }
+                };
+                o.kept.push(now);
+                // its id alone: the answer goes to a browser
+                json!({ "id": made["id"] })
             }
             Some("save") => {
                 let mut record = action["item"].clone();
@@ -295,9 +536,15 @@ impl Api {
                 }
                 if let Some(m) = record.as_object_mut() {
                     m.remove("editable");
+                    m.remove("goes");
                 }
                 match record.get("id").and_then(Value::as_str).map(str::to_string) {
-                    Some(id) => changed(o.vault.update(store.as_ref(), &id, record, action["revisionDate"].as_str()))?,
+                    Some(id) => {
+                        if let Some(old) = o.vault.items.get(&id) {
+                            keep_password_before(old, &mut record);
+                        }
+                        changed(o.vault.update(store.as_ref(), &id, record, action["revisionDate"].as_str()))?
+                    }
                     None => changed(o.vault.create(store.as_ref(), record))?,
                 }
             }
@@ -434,6 +681,9 @@ impl Api {
                 }
                 if let Some(m) = r.as_object_mut() {
                     m.remove("editable");
+                }
+                if let Some(old) = &old {
+                    keep_password_before(old, &mut r);
                 }
                 r["id"] = old.as_ref().map(|o| o["id"].clone()).unwrap_or_else(|| crate::keys::uuid().into());
                 r["creationDate"] = old.as_ref().map(|o| o["creationDate"].clone()).unwrap_or_else(|| iso(now_ms()).into());
@@ -1325,6 +1575,23 @@ impl Api {
             }
         })();
         r.unwrap_or_else(|e| e)
+    }
+}
+
+// a login's password changed on the screen: the one before goes on top of its
+// older ones, which are those of the record and not what the page sends (the
+// Bitwarden apps keep them themselves)
+fn keep_password_before(old: &Value, new: &mut Value) {
+    let before = old["login"]["password"].as_str().unwrap_or_default();
+    if before.is_empty() || new["login"]["password"].as_str().unwrap_or_default() == before {
+        return;
+    }
+    let now = iso(now_ms());
+    let mut all = vec![json!({ "password": before, "lastUsedDate": now })];
+    all.extend(old["passwordHistory"].as_array().cloned().unwrap_or_default());
+    new["passwordHistory"] = all.into();
+    if new["login"].is_object() {
+        new["login"]["passwordRevisionDate"] = now.into();
     }
 }
 
