@@ -6,6 +6,7 @@
 // animation frame. Nothing here holds a key or a document: the app does
 "use strict";
 
+import { carry } from "../../kit/carry.js";
 import "../../kit/tree.js";
 import { el, icon } from "../../kit/dom.js";
 import { popup } from "../../kit/popup.js";
@@ -541,6 +542,22 @@ function databaseBox(page, inside = false) {
     try { await dbEdit(page, [{ do: "set_view", view, set }]); } catch { return; } // `dbEdit` said why
     draw();
   };
+  // the handle of a row: drawn, it takes it to another place; pressed, what can be done with it
+  const gripOf = (r, i, rows, sorted) => {
+    const place = async (after) => { try { await dbEdit(page, [{ do: "move_row", row: r.id, after }]); } catch { return; } draw(); }; // `dbEdit` said why
+    const no = () => toast("These rows are sorted. Take the sort away to move them");
+    const b = el("c-iconbutton", { icon: "grip", size: "small", className: "dbgrip", label: `Row ${r.cells.name || "Untitled"}`, popup: "menu", onclick: () => openMenu(b, [
+      { label: "Open", icon: "full", onpick: () => openRow(page, r) },
+      ...(!sorted && i > 0 ? [{ label: "Move up", onpick: () => place(rows[i - 2]?.id ?? null) }] : []), ...(!sorted && i < rows.length - 1 ? [{ label: "Move down", onpick: () => place(rows[i + 1].id) }] : []),
+      { label: "Delete", icon: "trash", danger: true, onpick: () => dropRow(page, r, draw) }], { label: r.cells.name || "Untitled" }) });
+    // onto a row: before it from below, behind it from above
+    carry(b, { over: (x, y) => { const tr = document.elementFromPoint(x, y)?.closest("tr[data-row]"); return tr && area.contains(tr) && tr.dataset.row !== r.id ? tr : null; }, drop: (tr) => {
+      if (sorted) { no(); return; }
+      const to = rows.findIndex((x) => x.id === tr.dataset.row);
+      place(to > i ? rows[to].id : rows[to - 1]?.id ?? null);
+    } });
+    return b;
+  };
   const tabs = viewTabs({ page, state, keep, draw });
   const show = (d) => {
     state.views = d.views;
@@ -568,7 +585,7 @@ function databaseBox(page, inside = false) {
         onclick: () => columnsOf.change(() => heads(c.id), page, c, d.columns, { sorted: sorted(c), done: draw, sort: (way) => keep({ sort: way ? [{ prop: c.id, descending: way === "down" }] : null }) }) },
       c.name, sorted(c) ? el("span", { className: "arrow", text: sorted(c) === "down" ? "↓" : "↑", ariaHidden: "true" }) : null))),
     el("th", { dataset: { column: "" } }, el("button", { type: "button", className: "plain-btn", ariaHasPopup: "menu", onclick: () => columnsOf.add(() => heads(""), page, d.columns, draw) }, icon("plus", 14), "Column")));
-    const body = d.rows.map((r) => el("tr", { dataset: { row: r.id } }, ...d.columns.map((c) => el("td", {}, c.id !== "name" ? cellInput(page, c, r, state) : el("div", { className: "dbname" }, cellInput(page, c, r, state),
+    const body = d.rows.map((r, i) => el("tr", { dataset: { row: r.id } }, ...d.columns.map((c) => el("td", {}, c.id !== "name" ? cellInput(page, c, r, state) : el("div", { className: "dbname" }, gripOf(r, i, d.rows, Boolean(sort)), cellInput(page, c, r, state),
       el("c-iconbutton", { icon: "full", size: "small", label: `Open ${r.cells.name || "Untitled"}`, onclick: () => openRow(page, r) })))),
       el("td", {}, el("button", { type: "button", className: "dbx", ariaLabel: "Delete row", onclick: () => dropRow(page, r, draw) }, icon("trash", 14)))));
     const board = state.mode === "board" ? boardView(page, d, state, draw)
@@ -744,6 +761,16 @@ function calendarView(page, d, state, redraw) {
   // whole weeks: the last one is filled too
   const cells = [...Array(lead).fill(null), ...Array.from({ length: days }, (_, i) => i + 1), ...Array((7 - (lead + days) % 7) % 7).fill(null)];
   const names = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+  // drawn to another day, it is on that one
+  const entry = (r) => {
+    const b = el("button", { type: "button", className: "calrow", title: r.cells.name || "", text: r.cells.name || "Untitled", onclick: () => openRow(page, r) });
+    carry(b, { over: (x, y) => document.elementFromPoint(x, y)?.closest(".calday[data-day]") ?? null, drop: async (to) => {
+      if (to.parentElement !== b.closest(".calgrid") || to === b.parentElement) return;
+      try { await dbEdit(page, [{ do: "set_cell", row: r.id, prop: col.id, value: { date: Date.UTC(yr, mo - 1, Number(to.dataset.day)) } }]); } catch { return; } // `dbEdit` said why
+      redraw();
+    } });
+    return b;
+  };
   return el("div", { className: "cal" },
     el("div", { className: "calbar" },
       el("button", { type: "button", className: "plain-btn", ariaLabel: "Previous month", onclick: () => step(-1) }, "‹"),
@@ -751,7 +778,7 @@ function calendarView(page, d, state, redraw) {
       el("button", { type: "button", className: "plain-btn", ariaLabel: "Next month", onclick: () => step(1) }, "›")),
     el("div", { className: "calgrid" },
       ...names.map((n) => el("div", { className: "calh", text: n })),
-      ...cells.map((day) => day === null ? el("div", { className: "calday blank" }) : el("div", { className: "calday" },
+      ...cells.map((day) => day === null ? el("div", { className: "calday blank" }) : el("div", { className: "calday", dataset: { day: String(day) } },
         el("button", { type: "button", className: "calnum", ariaLabel: `Add a row on day ${day}`, text: String(day),
           onclick: async () => {
             const id = newId();
@@ -760,7 +787,7 @@ function calendarView(page, d, state, redraw) {
           } }),
         // on a phone, where the month is a list
         el("span", { className: "calwd", ariaHidden: "true", text: names[(lead + day - 1) % 7] }),
-        ...on(day).map((r) => el("button", { type: "button", className: "calrow", title: r.cells.name || "", text: r.cells.name || "Untitled", onclick: () => openRow(page, r) }))))));
+        ...on(day).map(entry)))));
 }
 
 // the timeline: a bar a row, from its first Date column to its second (or a day)
@@ -790,23 +817,32 @@ function timelineView(page, d, redraw) {
     ...(spans.some((s) => s.none) ? [el("p", { className: "tlnone", text: `${spans.filter((s) => s.none).length} row(s) have no ${from.name} date and are not shown` })] : []));
 }
 
-// the board: a column for each value of the Select column, a card for each row; a card moves by its own menu
+// the board: a lane for each value of the Select column, a card for each row. A card is
+// drawn to another lane, or goes there by its menu
 function boardView(page, d, state, redraw) {
   const col = d.columns.find((c) => c.id === state.group);
   const byId = new Map(d.rows.map((r) => [r.id, r]));
   const keys = [...(col.options ?? []), null];
   const lanes = keys.map((k) => ({ key: k, rows: (d.groups.find((g) => (g.key ?? null) === k)?.rows ?? []) }));
-  const move = async (row, value) => { await dbEdit(page, [{ do: "set_cell", row, prop: col.id, value }]); redraw(); };
+  const move = async (r, value) => {
+    if ((r.cells[col.id] || null) === value) return;
+    try { await dbEdit(page, [{ do: "set_cell", row: r.id, prop: col.id, value }]); } catch { return; } // `dbEdit` said why
+    redraw();
+  };
+  const card = (r, key) => {
+    const more = el("c-iconbutton", { icon: "more", size: "small", label: `More for ${r.cells.name || "Untitled"}`, popup: "menu", onclick: () => openMenu(more, [
+      { label: "Open", icon: "full", onpick: () => openRow(page, r) }, "-", { heading: "Move to" },
+      ...keys.map((k) => ({ label: k ?? "No value", checked: k === key, onpick: () => move(r, k) })), "-",
+      { label: "Delete", icon: "trash", danger: true, onpick: () => dropRow(page, r, redraw) }], { label: r.cells.name || "Untitled" }) });
+    const c = el("div", { className: "card-b", dataset: { row: r.id } }, el("div", { className: "cardhead" }, el("button", { type: "button", className: "cardname", text: r.cells.name || "Untitled", onclick: () => openRow(page, r) }), more),
+      ...firstCells(d, r, col.id));
+    carry(c, { over: (x, y) => document.elementFromPoint(x, y)?.closest(".lane") ?? null, drop: (lane) => { if (lane.parentElement === c.closest(".lanes")) move(r, keys[Number(lane.dataset.lane)]); } });
+    return c;
+  };
   return el("div", { className: "board" },
-    el("div", { className: "lanes" }, ...lanes.map((l) => el("section", { className: "lane", ariaLabel: l.key ?? "No value" },
-      el("h3", { text: l.key ?? "No value" }),
-      ...l.rows.map((id) => {
-        const r = byId.get(id);
-        const s = el("select", { ariaLabel: "Move card", onchange: () => move(id, s.value || null) }, el("option", { value: "", text: "No value" }),
-          ...(col.options ?? []).map((o) => el("option", { value: o, text: o })));
-        s.value = r.cells[col.id] ?? "";
-        return el("div", { className: "card-b" }, el("button", { type: "button", className: "cardname", text: r.cells.name || "Untitled", onclick: () => openRow(page, r) }), s);
-      }),
+    el("div", { className: "lanes" }, ...lanes.map((l, i) => el("section", { className: "lane", ariaLabel: l.key ?? "No value", dataset: { lane: String(i) } },
+      el("h3", {}, l.key === null ? "No value" : tag(col, l.key), el("span", { className: "many", text: String(l.rows.length) })),
+      ...l.rows.map((id) => card(byId.get(id), l.key)),
       el("button", { type: "button", className: "plain-btn", onclick: async () => {
         const id = newId();
         await dbEdit(page, [{ do: "add_row", row: id }, ...(l.key ? [{ do: "set_cell", row: id, prop: col.id, value: l.key }] : [])]);

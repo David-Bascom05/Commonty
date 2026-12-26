@@ -852,6 +852,16 @@ impl Doc {
         Ok(())
     }
 
+    /// A row to right behind another, or before all of them. Nothing where one is not there
+    pub fn place_row(&mut self, row: &str, after: Option<&str>) -> Result<(), Error> {
+        let order = self.doc.get_movable_list("order");
+        let at = |id: &str| (0..order.len()).find(|i| self.order_at(&order, *i).as_deref() == Some(id));
+        let Some(from) = at(row) else { return Ok(()) };
+        let to = match after { None => 0, Some(a) => match at(a) { Some(i) if i < from => i + 1, Some(i) => i, None => return Ok(()) } };
+        if from == to { return Ok(()); }
+        self.move_row(from, to)
+    }
+
     /// Takes a row off the table: its cells stay, so it can be put back
     pub fn delete_row(&mut self, row: &str) -> Result<(), Error> {
         let order = self.doc.get_movable_list("order");
