@@ -257,3 +257,101 @@ fn a_purged_file_starts_again() {
     w.set(0, &[("b", true)]);
     assert_eq!(w.get(0), marks(&[("b", true)]));
 }
+
+// all marks of either, for records changed with no box asked
+fn join(base: Option<&[u8]>, a: &[u8], b: &[u8]) -> Option<Vec<u8>> {
+    let base = base.and_then(Marks::decode);
+    Some(Marks::merge(base.as_ref(), &Marks::decode(a)?, &Marks::decode(b)?).encode())
+}
+
+fn on(names: &[&str]) -> Vec<u8> {
+    Marks(names.iter().map(|n| (n.to_string(), true)).collect()).encode()
+}
+
+// Made on what is there, joined with what is there and on this device, or
+// saved beside what only the box has and joined by the next update: no box is
+// asked for any of it, and every device ends with both changes
+#[test]
+fn a_change_asks_no_box_and_ends_joined() {
+    use std::sync::atomic::Ordering::SeqCst;
+    for (theirs, here) in [(false, true), (true, true), (true, false)] {
+        let mut w = world(2);
+        w.devices[1].keep_prefixes = vec!["mail/".into()];
+        let first = w.devices[0].put(PATH, &on(&["was"])).unwrap();
+        w.sync(&[0, 1]);
+        assert_eq!(w.devices[1].get(PATH).unwrap(), on(&["was"]));
+        if theirs {
+            w.devices[0].put(PATH, &on(&["was", "theirs"])).unwrap();
+            w.devices[0].sync().unwrap();
+            w.devices[1].sync().unwrap();
+            if here { w.devices[1].get(PATH).unwrap(); }
+        }
+        let reads = w.store.reads.load(SeqCst);
+        let (id, now) = merged::change_on(&mut w.devices[1], PATH, join, Some(first), &on(&["was"]), &on(&["mine", "was"])).unwrap();
+        assert_eq!(w.store.reads.load(SeqCst), reads, "the box was asked: {theirs} {here}");
+        assert_eq!(merged::of_stamp(&merged::stamp(id)), Some(id));
+        let shown: &[&str] = if theirs && here { &["mine", "theirs", "was"] } else { &["mine", "was"] };
+        assert_eq!(now, on(shown), "{theirs} {here}");
+        w.sync(&[1, 0]);
+        let want = if theirs { on(&["mine", "theirs", "was"]) } else { on(&["mine", "was"]) };
+        for d in [1, 0] {
+            assert_eq!(merged::update(&mut w.devices[d], PATH, join, &mut |_| Ok(None)).unwrap(), Some(want.clone()), "device {d}: {theirs} {here}");
+            w.sync(&[1, 0]);
+        }
+        assert_eq!(w.devices[0].list().iter().filter(|l| l.name.starts_with("mail/")).count(), 1, "one record is left");
+    }
+}
+
+#[test]
+fn a_change_of_a_record_removed_meanwhile_is_refused() {
+    let mut w = world(1);
+    let c = &mut w.devices[0];
+    let first = c.put(PATH, &on(&["was"])).unwrap();
+    c.delete(PATH).unwrap();
+    assert!(merged::change_on(c, PATH, join, Some(first), &on(&["was"]), &on(&["mine", "was"])).is_err());
+    assert!(c.get(PATH).is_err());
+}
+
+// Prepared beside the client, written only on what it was made from
+#[test]
+fn what_was_prepared_is_not_written_over_a_later_version() {
+    let mut w = world(1);
+    let c = &mut w.devices[0];
+    c.put(PATH, &on(&["was"])).unwrap();
+    let mut add = |now: Option<&[u8]>| Ok(join(None, now.unwrap(), &on(&["mine"])));
+    let made = merged::prepare(c, PATH, join, &mut add).unwrap();
+    c.put(PATH, &on(&["later", "was"])).unwrap();
+    assert_eq!(made.write(c, PATH).unwrap(), None);
+    assert_eq!(c.get(PATH).unwrap(), on(&["later", "was"]));
+    let made = merged::prepare(c, PATH, join, &mut add).unwrap();
+    assert!(made.write(c, PATH).unwrap().is_some());
+    assert_eq!(c.get(PATH).unwrap(), on(&["later", "mine", "was"]));
+}
+
+// Two copies on this device with what they were made from are joined at once,
+// whatever older versions only the box has; without that nothing is asked for
+// and the change waits beside them
+#[test]
+fn two_copies_are_here_with_what_they_were_made_from() {
+    use std::sync::atomic::Ordering::SeqCst;
+    for base_here in [true, false] {
+        let mut w = world(3);
+        w.devices[2].keep_prefixes = vec!["mail/".into()];
+        for marks in [&["oldest"][..], &["older", "oldest"], &["older", "oldest", "was"]] { w.devices[0].put(PATH, &on(marks)).unwrap(); }
+        w.sync(&[0, 1, 2]);
+        if base_here { w.devices[2].get(PATH).unwrap(); }
+        for (d, own) in [(0, "one"), (1, "two")] { w.devices[d].put(PATH, &on(&["older", "oldest", own, "was"])).unwrap(); }
+        w.sync(&[0, 1, 2]);
+        let c = &mut w.devices[2];
+        assert!(!merged::here(c, PATH), "not read yet");
+        for name in c.kept_missing() { c.get(&name).unwrap(); }
+        assert_eq!(merged::here(c, PATH), base_here);
+        let reads = w.store.reads.load(SeqCst);
+        let add = |now: Option<&[u8]>| Ok(Some(now.map_or(on(&["three"]), |now| join(None, now, &on(&["three"])).unwrap())));
+        let made = merged::update_here(c, PATH, join, &mut { add }).unwrap().unwrap();
+        assert_eq!(w.store.reads.load(SeqCst), reads, "the box was asked, base here {base_here}");
+        let all = on(&["older", "oldest", "one", "three", "two", "was"]);
+        assert_eq!(made, if base_here { all.clone() } else { on(&["three"]) });
+        assert_eq!(merged::update(c, PATH, join, &mut |_| Ok(None)).unwrap(), Some(all), "base here {base_here}");
+    }
+}

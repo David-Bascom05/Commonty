@@ -55,6 +55,8 @@ mod example_app;
 #[cfg(all(test, unix))]
 mod e2e_no_answer;
 #[cfg(all(test, unix))]
+mod e2e_no_wait;
+#[cfg(all(test, unix))]
 mod careless;
 #[cfg(test)]
 mod e2e_no_lock;

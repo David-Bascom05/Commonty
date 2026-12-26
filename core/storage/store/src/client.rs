@@ -4617,6 +4617,11 @@ impl Client {
         self.cat.manifests.get(&v.content).is_some_and(|refs| refs.iter().all(|r| self.chunk_here(r)))
     }
 
+    /// The same of one version
+    pub fn version_here(&self, v: &Version) -> bool {
+        self.cat.manifests.get(&v.content).is_some_and(|refs| refs.iter().all(|r| self.chunk_here(r)))
+    }
+
     // a chunk readable here with no box: kept, or in its bundle's cache
     fn chunk_here(&self, r: &ChunkRef) -> bool {
         if self.dir.join(KEEP).join(hex(&r.id)).exists() {
