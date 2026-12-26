@@ -9,6 +9,7 @@ use commonty_app_keystore::{self as keystore, KeyStore};
 use commonty_storage::client::Client;
 use commonty_storage::inbox;
 use commonty_storage::keys::{DeviceKey, Keys};
+use commonty_storage::merged;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -80,6 +81,9 @@ pub struct Inner {
     // the last sync that took in what the others wrote (`view_age`): when it
     // began, by this device's clock; 0 when not read from the disk yet
     pub(crate) heard: u64,
+    // when the newest sync began in which every box answered and every other
+    // device's catalog was read, and in which sitting (`heard_whole`)
+    pub(crate) heard_whole: Option<(u64, std::time::Instant)>,
     // when a sync last ended, whatever it brought; 0 for none since the start
     ended: u64,
     // whether that one ended well
@@ -375,6 +379,9 @@ pub struct By<'a> {
     app: &'static str,
 }
 
+// a record that changes under every one of so many reads is left for later
+const UPDATES: usize = 5;
+
 impl By<'_> {
     pub fn with_client_mut<T>(&self, f: impl FnOnce(&mut Client) -> Result<T, String>) -> Result<T, String> {
         self.device.client_change(true, Some(self.app), f)
@@ -394,6 +401,51 @@ impl By<'_> {
 
     pub fn take_file(&self, name: &str, reader: &mut dyn std::io::Read) -> Result<(), String> {
         self.device.take_file_by(Some(self.app), name, false, reader)
+    }
+
+    // one of the app's own records, about to be written here
+    fn writes(&self, name: &str) -> Result<(), String> {
+        commonty_app_core::apps::declared(self.app, name)?;
+        crate::plans::changed(&self.device.dir, name);
+        Ok(())
+    }
+
+    /// `merged::update` of one of the app's records: read and changed with no
+    /// client held, then written if nothing arrived meanwhile; else read again
+    pub fn update(&self, name: &str, join: merged::Join, change: &mut merged::Change) -> Result<Option<Vec<u8>>, String> {
+        commonty_app_core::apps::declared(self.app, name)?;
+        for _ in 0..UPDATES {
+            let made = self.device.with_client(|c| merged::prepare(c, name, join, change))?;
+            if !made.writes() {
+                return Ok(made.now);
+            }
+            crate::plans::changed(&self.device.dir, name);
+            if self.with_client_mut(|c| made.write(c, name))?.is_some() {
+                return Ok(made.now);
+            }
+        }
+        Err(format!("{name} changed all the while"))
+    }
+
+    /// `merged::update_here`: with no box asked
+    pub fn update_here(&self, name: &str, join: merged::Join, change: &mut merged::Change) -> Result<Option<Vec<u8>>, String> {
+        self.writes(name)?;
+        self.with_client_mut(|c| merged::update_here(c, name, join, change))
+    }
+
+    /// `merged::change_on`: what a person changed, made from `before`, which
+    /// had the stamp `seen` (`merged::stamp`) when it was read. No box is
+    /// asked. The record's stamp now, and the record
+    pub fn change(&self, name: &str, join: merged::Join, seen: Option<&str>, before: &[u8], mine: &[u8]) -> Result<(String, Vec<u8>), String> {
+        self.writes(name)?;
+        let seen = seen.and_then(merged::of_stamp);
+        self.with_client_mut(|c| merged::change_on(c, name, join, seen, before, mine)).map(|(id, now)| (merged::stamp(id), now))
+    }
+
+    /// A new file, and its stamp
+    pub fn put_stamped(&self, name: &str, bytes: &[u8]) -> Result<String, String> {
+        self.writes(name)?;
+        self.with_client_mut(|c| c.put(name, bytes).map_err(|e| self.device.write_failed(e))).map(merged::stamp)
     }
 
     /// A new file, never a new version of one: what has the name by the time
@@ -594,6 +646,7 @@ impl Device {
                 settings,
                 synced: 0,
                 heard: 0,
+                heard_whole: None,
                 ended: 0,
                 network: None,
                 seen: seen.clone(),
@@ -1343,7 +1396,7 @@ impl Device {
         steps.done("boxes tried");
         let reading_only = self.bound().is_some() && self.require_account_purpose(commonty_accounts_core::policy::Purpose::ContentWrite).is_err();
         self.content_ok.store(!reading_only, std::sync::atomic::Ordering::SeqCst);
-        let asked = now();
+        let (asked, began) = (now(), std::time::Instant::now());
         let took = self.client_away(wait, |client| {
             if self.bound().is_some() {
                 client.set_reading_only(reading_only);
@@ -1358,6 +1411,7 @@ impl Device {
             Ok(t) => match self.client_away(wait, |client| client.sync_finish(t)) {
                 Some(Ok(done)) => {
                     whole = done.whole;
+                    self.note_heard_whole(whole, began);
                     if done.took_in() && !self.giving.left_calls() {
                         self.took_in(asked);
                     } else {
@@ -1745,6 +1799,25 @@ impl Device {
         if let Err(e) = commonty_storage::boxes::atomic_write(view.dir(), TAKEN_IN, asked.to_string().as_bytes(), None) {
             eprintln!("sync: when it was is not kept: {e}");
         }
+    }
+
+    // A sync begun at `began` has ended: noted for `heard_whole` if it was
+    // whole and left no call for someone. That is only looked at (`left_calls`):
+    // whoever ends the pass still has to be told of it (`gave_way`)
+    fn note_heard_whole(&self, whole: bool, began: std::time::Instant) {
+        if whole && !self.giving.left_calls() {
+            let sitting = self.session();
+            self.inner().heard_whole = sitting.map(|s| (s, began));
+        }
+    }
+
+    /// When the newest sync of this sitting began in which a box answered,
+    /// and all of them did, and every other device's catalog was read: what
+    /// goes for good goes by that, not by what this device alone knows. None
+    /// before the first
+    pub fn heard_whole(&self) -> Option<std::time::Instant> {
+        let sitting = self.session()?;
+        self.inner().heard_whole.filter(|(s, _)| *s == sitting).map(|(_, at)| at)
     }
 
     /// Seconds since this device last took in what the others wrote, in this
@@ -4805,6 +4878,25 @@ pub(crate) mod tests {
         assert!(d.unlocked_now().is_ok());
         assert_eq!(d.sync_whole(), Ok(true));
         assert_eq!(d.get_file("beans.txt").unwrap(), b"beans");
+    }
+
+    // A sync that left a call for someone is not whole, for what goes for good
+    // by it and for everyone who asks after that
+    #[cfg(unix)]
+    #[test]
+    fn a_sync_that_left_a_call_is_whole_to_nobody() {
+        use commonty_storage::boxes::PieceStore as _;
+        let tmp = tempfile::tempdir().unwrap();
+        let (d, slow) = crate::testing::with_slow_box(tmp.path());
+        let box_ = crate::net::Reach::new(slow);
+        d.giving.wait_begins();
+        assert!(d.giving.within(|| box_.free()).is_err(), "left");
+        d.giving.wait_ends();
+        let before = d.heard_whole();
+        assert_eq!(d.sync_whole(), Ok(false), "taken for a whole one after the look");
+        assert_eq!(d.heard_whole(), before, "noted as whole");
+        assert_eq!(d.sync_whole(), Ok(true));
+        assert!(d.heard_whole() > before);
     }
 
     // Someone changes something all the time: the sync still ends, and what

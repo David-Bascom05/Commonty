@@ -542,6 +542,8 @@ sharing link, as Photos' "anyone with the link" links are (photos.md):
   discoverable, dates.
 - Signature counters: the record keeps the highest counter seen. A conflict
   keeps both item versions as for any item, and both passkeys still work.
+- Commonty's own browser extension signs in with them (extension.md,
+  Passkeys).
 - The Passwords screen shows passkeys and deletes them; it does not use
   them itself. Moving passkeys in and out by the FIDO Credential Exchange
   format is later.
@@ -565,6 +567,15 @@ sharing link, as Photos' "anyone with the link" links are (photos.md):
 - Files are fetched to a device when first opened (phones do not keep every
   attachment), the same as other storage files; the record lists the id,
   name and size under `commontyAttachments`, which an app cannot set.
+- An attachment taken off, or its entry deleted for good, is gone for the
+  person at once; its file goes later, as another device may have put the entry
+  back or changed it meanwhile. It goes after a sync of this sitting that began
+  when no version of the entry named it any more, in which every box answered
+  and every other device's catalog was read, and if then no version of any
+  entry names it, conflict copies and Trash included. An entry that cannot be
+  read counts as naming it. Otherwise it stays until the next sync, and nobody
+  is told. A device that was away the whole time and put the entry back without
+  having told any box cannot be known of.
 - Limit: 500 MB a file, Bitwarden's own. An app's upload and download are
   streamed, never held whole. The loopback server reads the head, admits it,
   and only for a signed-in sender's attachment upload keeps the body in a file
@@ -730,6 +741,28 @@ turned off on this device, when its key no longer opens it, and after thirty day
 draft of an entry another device deleted is not lost: it comes back as a new
 entry, and says so. A shared-folder entry is not kept. Nothing typed goes to a
 log or an error text. A version without this ignores the folder.
+
+### Copying
+
+A password, code or other secret copied in the app, or from the browser
+extension's popup, stays on the clipboard for 90 seconds and is then taken
+away, if it is still the one put there; it goes when the app is closed too. A
+user name or a link stays. What others copied is never read: the system says
+whether the clipboard is still ours (`clipboard.rs`).
+
+```
+Linux, X11          by who owns the clipboard
+GNOME on Wayland    the same, through its X11 side: by its own way GNOME keeps
+                    a copy, and takes none from a window behind
+KDE and others on   the same, while Commonty is in front; from the browser's
+Wayland             popup it is not possible, and that is said
+Windows, macOS      by the clipboard's count of changes; kept out of its
+                    history, and on Windows off the person's other computers
+Android             copied by the page, and not taken away
+```
+
+Tried on X11, and on GNOME 46 and KDE 5.27 under Wayland. A clipboard history that
+ignores the mark password managers use may keep it.
 
 ### Passwords made
 
