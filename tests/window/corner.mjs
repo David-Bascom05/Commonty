@@ -352,6 +352,8 @@ async function main(web, chromium, pictures) {
       for (const x of e.querySelectorAll("[data-css]")) x.style.cssText = x.dataset.css; document.body.append(e); })()`);
     const FAB = `<div class="mail" data-css="position:absolute;inset:60px 0 0 0;background:#fff"><button class="fab" id="it">+</button></div>`;
     const LIST = `<div data-css="position:fixed;inset:60px 0 0 0;display:flex;background:#fff"><div class="items" id="list"><div data-css="height:2000px;flex:none"></div><button id="it" data-css="flex:none;align-self:flex-end;width:90px;height:40px">Save</button></div></div>`;
+    // a PDF's page thumbnails, the last one at the grid's end
+    const PAGES = `<div data-css="position:fixed;inset:60px 0 0 0;background:#fff"><div class="pdfv"><div class="pdfv-sheet" id="list"><div class="pdfv-grid">${Array.from({ length: 24 }, (_, i) => `<button class="pdfv-small"${i === 23 ? " id='it'" : ""}><span class="pdfv-paper"></span><span>${i + 1}</span></button>`).join("")}</div></div></div></div>`;
     const place = async (q) => { const r = await box(q, "#monty .m-btn"); return await q.run(`innerWidth - ${r.right} === 20 && innerHeight - ${r.bottom} === 20`); };
     const clear = async (q, what) => {
       await q.rest();
@@ -447,6 +449,10 @@ async function main(web, chromium, pictures) {
     await put(p, LIST);
     await p.run("(() => { const l = document.querySelector('#list'); l.scrollTop = l.scrollHeight; })()");
     await clear(p, "a button at a list's end");
+    await put(p, PAGES);
+    await p.run("(() => { const l = document.querySelector('#list'); l.scrollTop = l.scrollHeight; })()");
+    hold(await p.run("document.querySelector('#list').scrollTop > 0"), "the pages scroll");
+    await clear(p, "the last page of a PDF");
     await p.close();
 
     // a finger
