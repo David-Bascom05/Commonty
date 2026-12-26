@@ -20,8 +20,9 @@ look and logic are ported, nothing of their runtime is carried.
   join, with no router settings, no ports and no command line.
 - The library opens instantly and stays instant: the old Games page's look
   and its speed, in the app.
-- Most servers run on the members' own hardware; light games fit the free
-  allowance on other people's boxes.
+- A server runs on any box with room, the member's own first; a member may
+  run as much as all the hardware they added, anywhere (compute.md,
+  Allowance).
 - Nobody reaches a server they were not invited to. Someone invited can be
   cut off at once.
 - Worlds are never lost: every backup is kept with history, and an old world
@@ -262,13 +263,13 @@ its config like any other setting.
 
 Decided 2026-12-08 (David).
 
-- Mostly on the members' own hardware, where the allowance is unlimited
-  (compute.md, Allowance). The placement choice is the same as a remote
-  computer's: Any box, or My hardware only.
-- On other people's boxes, the free allowance (2 cores and 4 GB) fits light
-  games: Terraria, Factorio, vanilla Minecraft. Heavier games need the
-  member's own hardware or others chipping in (Chip in). The library says
-  which games fit the free allowance.
+- The placement choice is the same as a remote computer's: Any box (the
+  member's own first, else any with room), or My hardware only, which has the
+  half rule (compute.md, Where things run).
+- What a member may run is the whole of every box they added, wherever it
+  runs, and never less than 2 cores and 4 GB (compute.md, Allowance): with
+  as much hardware as a game needs, it runs on any box with nobody chipping
+  in. The line under the choice says what the one chosen means.
 - Auto-stop when empty (decided 2026-12-19, David): a server with no
   players for a while backs up its world and stops; it is then asleep. Each
   game has a default in the catalogue (on or off, and the delay), and each
@@ -318,16 +319,20 @@ stays instant.
   without Valve's written consent. For the games Steam has no cover for
   the app ships our own drawings (`screens/games/art/`), of no game's logo,
   character or texture.
-- A server no box has room for is refused in numbers, by the controller: what
-  it needs, the most a box that may run it has free, and whether something
-  running there holds it. The card keeps the words by its button.
-- Opening a game opens a card over the library (decided 2026-12-25, David:
-  a popup, with the library behind it blurred and still recognisable): the
-  cover on the left, the name, a description capped at three lines, the
-  settings scrolling inside with a fade that is gone at the end, and Start
-  on the right. Escape or the veil closes it. The blur is on each thing on
-  screen: WebKitGTK without compositing draws nothing for a filter over the
-  whole library.
+- A server that cannot start is refused in numbers, by the controller: what
+  it needs, the most free on one of the member's boxes and on one of other
+  people's (or what is left of the half rule or of their allowance), and
+  what they can do now: stop something on the box named, choose Any box, or
+  add a larger one. The ribbon keeps the words by its button.
+- Opening a game opens the ribbon over the library (David, 2026-12-25: the
+  old look, not a card): a 460 px ribbon the full width of the window, the
+  450 px rounded cover standing proud of it on the left, the name, a
+  description capped at three lines, the settings scrolling inside the
+  ribbon with a fade that is gone at the end, and Start at the far right.
+  Behind it is the library where it was scrolled, blurred and still
+  recognisable, and it is there again on closing. Escape or the veil closes
+  it. The blur is on each thing on screen: WebKitGTK without compositing
+  draws nothing for a filter over the whole library.
 - My servers: a row above the library, each server's cover, name and state
   (running, starting, stopped, failed), and the servers one is invited to.
 - A server's page: its address and how to join, state and Start/Stop, then
@@ -339,7 +344,7 @@ stays instant.
   already there, the servers list is drawn from the device's last copy and
   refreshed behind it, and nothing on the screen waits on the network. Failing targets in the app's
   walk: the library's first paint under 100 ms, a search keystroke filtering
-  the grid within one frame (16 ms), a game's card open under 50 ms, a
+  the grid within one frame (16 ms), a game's ribbon open under 50 ms, a
   server's page from My servers under 100 ms.
 
 ## Mods
@@ -569,11 +574,12 @@ Built:
   others'. Computers' requests never see a game server, nor Games' a
   computer.
 - The allowance on other people's boxes: a running server takes from its
-  owner's free allowance (fleet.json's `alwaysOn`, less what their other
-  things there take and what they gave away), and what members chipped in
-  to it adds to that; a stopped one takes nothing. One running server per
-  member there, fleet.json's `gamesElsewhere`. Starting one there again is
-  admitted again. A server the box put to sleep stays running in the
+  owner's allowance (all the hardware they added, at least fleet.json's
+  `alwaysOn`, less all they run and what they gave away), and what members
+  chipped in to it adds to that; a stopped one takes nothing. One running
+  server per member there, fleet.json's `gamesElsewhere`, which counts none
+  on their own boxes. A running server is not stopped because a box of its
+  owner's stops counting. Starting one there again is admitted again. A server the box put to sleep stays running in the
   controller's record, holding its place and room, so a wake needs no
   admission.
 - Chip in (`game-chip-in`): a member (never a guest: the names log's
