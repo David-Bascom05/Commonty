@@ -198,7 +198,7 @@ pub fn handle(with: With, local: &Local, req: Request, input: Option<&Path>, con
             if let Err(e) = c.sync() {
                 eprintln!("git: not synced first: {e}");
             }
-            Ok(Reply::Json(crate::queue::again(c, local, &repo, &commit, all)?))
+            Ok(Reply::Json(crate::queue::again(c, local, &repo, &commit, all, None)?))
         }),
         Request::GitWorkflows { repo, at } => run(with, |c| {
             if let Err(e) = c.sync() {
