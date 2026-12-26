@@ -140,13 +140,12 @@ const points = (places) => ({
   type: "FeatureCollection",
   features: places.map(([id, lat, lon, taken, month]) => ({ type: "Feature", properties: { id, taken, month }, geometry: { type: "Point", coordinates: [lon, lat] } })),
 });
-function clusters(map, places) {
-  map.addSource("photos", { type: "geojson", cluster: true, clusterRadius: 48, clusterMaxZoom: 16, data: points(places) });
+// their data goes to the worker while the land is on its way: grouping
+// thousands of places takes it a while
+const grouped = (map, places) => { map.addSource("photos", { type: "geojson", cluster: true, clusterRadius: 48, clusterMaxZoom: 16, data: points(places) }); phase("grouping"); };
+function clusters(map) {
   map.addLayer({ id: "photo-clusters", type: "circle", source: "photos", filter: ["has", "point_count"],
     paint: { "circle-color": GREEN, "circle-radius": ["step", ["get", "point_count"], 16, 10, 18, 100, 22, 1000, 26], "circle-stroke-width": 2, "circle-stroke-color": "#FFFFFF" } });
-  map.addLayer({ id: "photo-counts", type: "symbol", source: "photos", filter: ["has", "point_count"],
-    layout: { "text-field": ["get", "point_count_abbreviated"], "text-font": ["Noto Sans Medium"], "text-size": 13, "text-overlap": "always" },
-    paint: { "text-color": "#FFFFFF" } });
   map.addLayer({ id: "photo-one", type: "circle", source: "photos", filter: ["!", ["has", "point_count"]],
     paint: { "circle-color": GREEN, "circle-radius": 8, "circle-stroke-width": 2, "circle-stroke-color": "#FFFFFF" } });
   const source = map.getSource("photos");
@@ -166,6 +165,13 @@ function clusters(map, places) {
   }
 }
 
+// how many are in each: letters, so after the circles, which wait for none
+function counts(map) {
+  map.addLayer({ id: "photo-counts", type: "symbol", source: "photos", filter: ["has", "point_count"],
+    layout: { "text-field": ["get", "point_count_abbreviated"], "text-font": ["Noto Sans Medium"], "text-size": 13, "text-overlap": "always" },
+    paint: { "text-color": "#FFFFFF" } });
+}
+
 // the view that holds every photo with a place
 function bounds(places) {
   let [w, s, e, n] = [180, 90, -180, -90];
@@ -178,7 +184,7 @@ function make([m, s], list) {
   const box = el("div", { className: "ph-map", role: "region", ariaLabel: "Map of photos with places" });
   // `look`: where the map starts, all of its photos if nobody has moved it yet
   const look = () => last ?? (list.length ? { bounds: bounds(list), fitBoundsOptions: { padding: 60, maxZoom: 12 } } : { center: [0, 20], zoom: 1.5 });
-  return { box, places: list, style: s, from: null, drawn: false, refit: false, onDrawn: null, away: null,
+  return { box, places: list, style: s, from: null, drawn: false, shown: false, refit: false, onDrawn: null, away: null,
     // the size of its box; resizing empties the canvas, so it is drawn again
     // at once and no frame is blank
     size() {
@@ -189,6 +195,17 @@ function make([m, s], list) {
       if (this.refit) map.fitBounds(bounds(list), { padding: 60, maxZoom: 12, animate: false });
       this.refit = false;
       if (map.isStyleLoaded() || this.drawn) map.redraw();
+    },
+    // `then` once what `add` puts on the photos is drawn, or the map has
+    // nothing left to do (it has no photos)
+    next(add, then) {
+      const { map } = this;
+      let over = false;
+      const go = () => { if (over) return; over = true; map.off("sourcedata", put); map.off("idle", go); if (made === this) then(); };
+      const put = (e) => { if (e.tile && e.sourceId === "photos" && map.isSourceLoaded("photos")) { map.off("sourcedata", put); map.once("render", () => setTimeout(go)); } };
+      add();
+      map.on("sourcedata", put);
+      map.on("idle", go);
     },
     // into the page, from out of sight or from the last visit
     show(holder, first) {
@@ -223,15 +240,19 @@ function make([m, s], list) {
     seen.observe(box);
     map.once("remove", () => seen.disconnect());
     map.on("zoomend", () => { box.dataset.zoom = map.getZoom().toFixed(2); });
-    // the photos and the rest of the map after the land is on screen: what
-    // draws them takes a while to build, and would hold the first frame up
+    // the photos after the land is on screen, and the rest of the map after
+    // them: what draws each takes a while to build, and would hold up the
+    // frame before it
+    map.once("style.load", () => grouped(map, this.places));
     let whole = false;
     const rest = () => {
       if (whole || made !== this) return;
       whole = true;
       phase("photos");
-      clusters(map, this.places);
-      toPlanet(this, planet);
+      this.next(() => clusters(map), () => this.next(() => { phase("shown"); counts(map); }, () => {
+        this.shown = true;
+        toPlanet(this, planet);
+      }));
     };
     map.once("idle", rest); // also when no part of the land came
     const some = (e) => {
@@ -259,7 +280,7 @@ function settled(it) {
 // The planet turned out to be there, or no longer: its layers put over the
 // world's, or taken off, with everything drawn staying where it is
 function toPlanet(it, has) {
-  if (it.from === has || !it.drawn || !it.map.getLayer("photo-clusters")) return;
+  if (it.from === has || !it.shown) return;
   const was = it.from;
   it.from = has;
   const { map, style: s } = it;

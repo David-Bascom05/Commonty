@@ -396,7 +396,8 @@ way.
   (the walk holds both). Its library and style are loaded, and the planet
   looked for, once the grid has readied what it shows. The map itself starts
   out of sight as its button is come to. The land is drawn first and waits
-  for no names. The world built into the app always lies under the planet,
+  for no names, the photos next, then how many are in each, then the names.
+  The photos are grouped while the land is on its way. The world built into the app always lies under the planet,
   so a tile still on its way shows the world and never a gap; a planet found
   late is laid over what is drawn. Left, the map is kept out of the page
   with its view for five minutes, its stylesheet off; a lock lets it go and
