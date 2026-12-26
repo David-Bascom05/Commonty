@@ -223,7 +223,7 @@ async fn member_site(copies: &Copies, sites: &MemberSites, label: &str, transpor
     if let (Some(door), Some(transport)) = (door.filter(|d| !d.mine_only), transport) {
         let first = [door.copy.as_bytes(), b"\n", &head].concat();
         let book = copies.listed.book();
-        let holders = door.boxes.iter().filter_map(|k| key(k)).filter(|k| *k != copies.me).collect();
+        let holders = door.boxes.iter().filter_map(|k| key(k)).filter(|k| *k != copies.me && sites.may_hold(k)).collect();
         for to in copies.doors.order(holders) {
             let reached = tokio::time::timeout(REACH, async {
                 let conn = transport.dial(&addr_of(&book, &to), ALPN).await.ok()?;

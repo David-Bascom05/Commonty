@@ -31,6 +31,12 @@ impl OfSitting for Previews {
     const APP: &'static str = "git";
 }
 
+/// The boxes a site that keeps to `mine` may not be on, also where an earlier
+/// placement names one: those taken out, and every other of the fleet's.
+fn not_for<'a>(out: &'a BTreeSet<[u8; 32]>, all: impl Iterator<Item = &'a [u8; 32]>, mine: &BTreeSet<[u8; 32]>) -> BTreeSet<[u8; 32]> {
+    all.filter(|k| !mine.contains(*k)).chain(out).copied().collect()
+}
+
 /// Brings the boxes up to the site's records; what came of it, for a person.
 pub fn show(device: &Device, repo: &str) -> Result<String, String> {
     let mut c = device.read_copy()?.read_copy();
@@ -51,6 +57,13 @@ pub fn show(device: &Device, repo: &str) -> Result<String, String> {
     }
     let label = at.site.label.as_str();
     let placer = c.read_copy();
+    let mine_only = at.site.mine_only || device.sites_owner_only();
+    // whose a box is, it never says itself: one that lies would say yes
+    let mine = match device.sites_own_boxes(&placer) {
+        Err(e) if mine_only => return Err(e),
+        own => own.unwrap_or_default(),
+    };
+    let out = if mine_only { not_for(&at.site.out, on.keys(), &mine) } else { at.site.out.clone() };
     let mut place = |wanted: &_, gen, held: &[[u8; 32]]| {
         let mut tokens = |n: u32, key: Option<[u8; 32]>| match key.map(|k| device.take_tokens(n as usize, &k)) {
             Some(Ok(t)) => t,
@@ -60,12 +73,12 @@ pub fn show(device: &Device, repo: &str) -> Result<String, String> {
             }
             None => vec![],
         };
-        device.net.place_service(&placer, wanted, gen, held, &at.site.out, &mut tokens)
+        device.net.place_service(&placer, wanted, gen, held, commonty_app_device::net::Which { mine: &mine, out: &out }, &mut tokens)
     };
     let signers = c.signers();
     let mut tell = |b: &OnBox| sites::tell(&mut c, repo, b).map(|_| ());
     let ways = Ways { there: &there, place: &mut place, tell: &mut tell };
-    bring_up(label, at.site.mine_only || device.sites_owner_only(), &at.site.out, &signers, commonty_app_device::device::now(), &boxes, ways)
+    bring_up(label, mine_only, &out, &signers, commonty_app_device::device::now(), &boxes, ways)
 }
 
 /// What the controller was last told of the sites' names in this sitting.
@@ -257,6 +270,14 @@ pub fn check_all(device: &Device, local: &commonty_git::app::Local, repos: &[Str
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // the fleet's file lists box 1 and 2 as the owner's; 3 is a member's
+    #[test]
+    fn a_site_of_the_owners_alone_is_on_no_other_box() {
+        let k = |n: u8| [n; 32];
+        assert_eq!(not_for(&BTreeSet::from([k(2)]), [k(1), k(2), k(3)].iter(), &BTreeSet::from([k(1), k(2)])), BTreeSet::from([k(2), k(3)]));
+        assert_eq!(not_for(&BTreeSet::new(), [k(1)].iter(), &BTreeSet::new()), BTreeSet::from([k(1)]), "none listed: none");
+    }
 
     #[test]
     fn names_are_said_again_until_all_work() {

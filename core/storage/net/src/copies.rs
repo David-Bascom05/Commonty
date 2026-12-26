@@ -473,6 +473,16 @@ pub struct MemberSites {
     // Commonty's services (sites.md, Under commonty.org for now)
     #[serde(default)]
     pub owner_only: bool,
+    // with it, the owner's boxes that hold sites, keys in hex: no visitor is
+    // sent to any other, whatever a placement says
+    #[serde(default)]
+    pub boxes: BTreeSet<String>,
+}
+
+impl MemberSites {
+    pub fn may_hold(&self, k: &Key) -> bool {
+        !self.owner_only || self.boxes.contains(&hex(k))
+    }
 }
 
 #[derive(Clone, Debug, serde::Deserialize, serde::Serialize, PartialEq, Eq)]

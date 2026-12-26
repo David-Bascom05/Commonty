@@ -449,6 +449,7 @@ in
           member_sites = {
             inherit (sites) domain;
             owner_only = sites.ownerOnly;
+            inherit (sites) boxes;
             local = "127.0.0.1:${toString sites.port}";
             doors = "/run/commonty-sites/doors.json";
             # the sites' tunnel comes in here, and to nothing else of the box

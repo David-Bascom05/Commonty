@@ -38,6 +38,12 @@ impl Device {
         Ok(boxes.into_iter().map(|b| self.shown(b)).collect())
     }
 
+    /// Their storage keys, as far as this device's catalog has them
+    pub fn my_box_keys(&self, c: &Client) -> Result<std::collections::BTreeSet<[u8; 32]>, String> {
+        let places: Vec<u64> = commonty_storage::mine::list_boxes(c, &slots(c)?)?.into_iter().filter_map(|b| b.place).collect();
+        Ok(c.cat.boxes.iter().filter(|b| places.contains(&b.place)).filter_map(|b| parse_spec(&b.path)).map(|(k, _)| k).collect())
+    }
+
     /// Boxes taken off the account that answer and still keep its files, for
     /// the Hardware tab alone: they are not the account's any more. One that
     /// is off cannot hand its files on: repair rebuilds them

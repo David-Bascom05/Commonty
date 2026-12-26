@@ -729,6 +729,15 @@ fn with_book(
     book.apply(boxes);
 }
 
+/// Whose the boxes are that a service may be placed at.
+#[derive(Clone, Copy)]
+pub struct Which<'a> {
+    /// the member's own: all that `mine_only` may name
+    pub mine: &'a std::collections::BTreeSet<Key>,
+    /// not chosen, and told to let go if they held it
+    pub out: &'a std::collections::BTreeSet<Key>,
+}
+
 impl Net {
     fn reached(&self) -> std::sync::MutexGuard<'_, Reached> {
         self.reached.lock().unwrap_or_else(|e| e.into_inner())
@@ -1076,7 +1085,6 @@ impl Net {
     /// choice signed with the device key, handed to each box named over the
     /// transport or a shared network and never the Cloudflare relay; a box
     /// that is not the member's is paid with allowance tokens (`tokens`).
-    /// Those in `out` are not chosen, and told to let go if they held it.
     /// Fewer than two homes for a service that wants two is said by the
     /// caller from `homes_used` ("reduced redundancy: every copy in one home").
     // no page places an always-on service yet (sites and databases are
@@ -1087,7 +1095,7 @@ impl Net {
         ask: &commonty_storage_net::copies::Ask,
         gen: u64,
         held: &[Key],
-        out: &std::collections::BTreeSet<Key>,
+        Which { mine, out }: Which,
         tokens: &mut dyn FnMut(u32, Option<[u8; 32]>) -> Vec<String>,
     ) -> Result<(commonty_storage_net::copies::Placement, usize), String> {
         use commonty_storage_net::copies::place_member;
@@ -1100,8 +1108,7 @@ impl Net {
         out.iter().for_each(|k| if let Some(r) = book.records.get_mut(k) { r.room = None });
         let (reached, link) = self.ways(c);
         let keys: Vec<Key> = reached.iter().map(|r| r.key).collect();
-        let mine: std::collections::BTreeSet<Key> = keys.iter().copied().collect();
-        let p = place_member(c.device_key(), c.owner(), ask, gen, &book, &reached, &keys, &mine, held, link, tokens)?;
+        let p = place_member(c.device_key(), c.owner(), ask, gen, &book, &reached, &keys, mine, held, link, tokens)?;
         let homes = book.homes_of(&keys, &keys, commonty_storage_net::wire::now());
         let used = commonty_storage::homes::homes_used(&p.boxes, &homes);
         Ok((p, used))
