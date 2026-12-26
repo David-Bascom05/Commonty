@@ -191,6 +191,9 @@ await Promise.all(SIZES.map(async ([width, height]) => {
     if (after !== before) failed.push(`a section that grew moved others: ${before} to ${after}`);
     // the same page in a window made narrow: one column, in order
     await p.send("Emulation.setDeviceMetricsOverride", { width: 1000, height: 800, deviceScaleFactor: 1, mobile: false });
+    await p.until("innerWidth === 1000", "the window made narrow");
+    // the page is placed in the frame after the one that tells its new size
+    await p.run("new Promise((r) => { let n = 3; const next = () => (n-- ? requestAnimationFrame(next) : r()); next(); })");
     await p.rest();
     for (const w of await p.run(WRONG(PAGES[0].room, false))) failed.push(`Settings made narrow: ${w}`);
   } catch (e) { failed.push(`a section that grows: ${e.message}`); }

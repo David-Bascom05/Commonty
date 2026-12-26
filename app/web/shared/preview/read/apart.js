@@ -87,14 +87,15 @@ export function surface(s, near) {
   };
 }
 
-// `s` in two: [what `on` has too, what it has not]
+// `s` in two: [what `on` has too, what it has not, whether `on` had every
+// place of it that was looked at]
 function parted(s, on, fine) {
   let same = new Float32Array(s.length + 9), other = new Float32Array(Math.min(s.length, 9216) + 9), a = 0, b = 0;
   const put = (yes, t) => {
     if (yes) { if (a + 9 > same.length) { const x = new Float32Array(same.length * 2); x.set(same); same = x; } same.set(t, a); a += 9; }
     else { if (b + 9 > other.length) { const x = new Float32Array(other.length * 2); x.set(other); other = x; } other.set(t, b); b += 9; }
   };
-  let pieces = s.length / 9;
+  let pieces = s.length / 9, every = true;
   const at = (t, u, v) => {
     const w = 1 - u - v;
     return on(t[0] * w + t[3] * u + t[6] * v, t[1] * w + t[4] * u + t[7] * v, t[2] * w + t[5] * u + t[8] * v);
@@ -109,6 +110,7 @@ function parted(s, on, fine) {
         && at(t, 0.48, 0.04) === yes && at(t, 0.04, 0.48) === yes && at(t, 0.48, 0.48) === yes;
       const side = [[0, 3], [3, 6], [6, 0]].map(([p, q]) => Math.hypot(t[p] - t[q], t[p + 1] - t[q + 1], t[p + 2] - t[q + 2]));
       const k = side.indexOf(Math.max(...side));
+      if (!yes || !agree || (pieces >= MOST_PIECES && side[k] > 24 * fine)) every = false;
       // a large triangle that agrees at seven places may still hold a hole
       if (side[k] <= (agree ? 24 : 1) * fine || pieces >= MOST_PIECES) { put(yes, t); continue; }
       pieces++;
@@ -118,7 +120,7 @@ function parted(s, on, fine) {
       stack.push(Float32Array.of(...P, ...mid, ...R), Float32Array.of(...mid, ...Q, ...R));
     }
   }
-  return [same.slice(0, a), other.slice(0, b)];
+  return [same.slice(0, a), other.slice(0, b), every];
 }
 
 const flatNormals = (pos) => {
@@ -150,12 +152,17 @@ export function apart(old, now, middle, edges) {
   const a = flat(old, middle), b = flat(now, middle);
   const span = Math.max(...[0, 1, 2].map((k) => Math.max(old.max[k], now.max[k]) - Math.min(old.min[k], now.min[k])));
   // finer than any print or cut, coarser than two exports' roundings
-  const near = Math.max(1e-4, span * 1e-4), fine = span / 200;
-  const [, gone] = parted(a, surface(b, near), fine);
-  const [same, added] = parted(b, surface(a, near), fine);
+  const near = Number(Math.max(1e-4, span * 1e-4).toPrecision(2)), fine = span / 200;
+  const inOld = surface(a, near), inNow = surface(b, near);
+  const [, gone, all] = parted(a, inNow, fine);
+  const [same, added, every] = parted(b, inOld, fine);
+  // nothing to show is one thing, nothing there another: that needs every
+  // place to agree, the corners too
+  const corners = (s, on) => { for (let i = 0; i < s.length; i += 3) if (!on(s[i], s[i + 1], s[i + 2])) return false; return true; };
+  const agrees = all && every && corners(a, inNow) && corners(b, inOld);
   const m = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
   const none = new Float32Array(0);
   const parts = [["same", same], ["added", added], ["removed", gone]].map(([is, pos]) => ({ name: "", is, colour: null, paint: null, pos, nor: flatNormals(pos), edges: is === "same" ? edges : none }));
   return { middle, min: [0, 1, 2].map((k) => Math.min(old.min[k], now.min[k])), max: [0, 1, 2].map((k) => Math.max(old.max[k], now.max[k])),
-    triangles: (same.length + added.length + gone.length) / 9, changed: added.length + gone.length > 0, parts, placed: parts.map((p, part) => ({ part, name: "", m })) };
+    triangles: (same.length + added.length + gone.length) / 9, changed: added.length + gone.length > 0, near, agrees, parts, placed: parts.map((p, part) => ({ part, name: "", m })) };
 }

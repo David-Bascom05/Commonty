@@ -22,7 +22,8 @@ adopt("preview-picture", `
 .pv-pic .swipe::after { content: ""; position: absolute; left: 11px; top: 50%; width: 22px; height: 22px; margin-top: -11px; border-radius: 50%; background: var(--navy); box-shadow: 0 0 0 2px #fff; }
 .pv-pic .swipe:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .pv-fade { width: 150px; }
-@media (max-width: 640px) { .pv-pic, .pv.change .pv-pic { height: min(62vh, 460px); } .pv-fade { width: 110px; } }
+@media (max-width: 640px) { .pv-pic { height: min(62vh, 460px); } .pv-fade { width: 110px; } }
+.pv.change .pv-pic { height: 100%; min-height: 0; }
 `);
 
 export function make({ of, root, body, size, tools, offer, plainly }) {
