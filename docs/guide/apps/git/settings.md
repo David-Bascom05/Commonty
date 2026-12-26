@@ -21,17 +21,6 @@ Its releases, packages and check results become public too. Runs from before sta
 
 In **Settings**, under **General**, you can change the **Description** and the **Topics**, words that help others find it. A change is kept when you leave the field, and **Saved** shows.
 
-## Rename it
-
-1. Open your repository, then **Settings**, then **General**.
-2. Under **Name**, type the new name and click **Rename**.
-
-The old address stops working. In each clone, give git the new one:
-
-```
-git remote set-url origin commonty://<you>/<repo>
-```
-
 ## If something goes wrong
 
 - **Settings** is not there: the repository is another member's, or you are on a phone.
