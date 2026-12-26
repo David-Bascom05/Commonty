@@ -309,7 +309,7 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         let was_writer = |log: &LogId| self.access.since(log).is_some_and(|since| since <= version);
         // a writer removed since may have agreed past where it was cut
         let said = |log: &LogId| {
-            base.acks.get(log).is_some_and(|a| self.seal.open(log, a.n, &a.sealed).as_deref().and_then(Batch::decode).is_some_and(|b| b.log == *log && b.n == a.n && b.ack == base.id))
+            base.acks.get(log).is_some_and(|a| self.seal.open(log, a.n, &a.sealed).as_deref().and_then(Batch::decode).is_some_and(|b| b.log == *log && b.n == a.n && b.ack == base.id && self.saw_under(&b, &base.checkpoint)))
         };
         self.access.open().filter(|log| was_writer(log)).all(said) && base.acks.keys().any(|log| was_writer(log) && said(log))
     }
@@ -559,6 +559,13 @@ impl<D: Disk, S: Seal> Replica<D, S> {
     fn saw_all(&self, b: &Batch, needs: impl Iterator<Item = (LogId, u64)>) -> bool {
         let needs: Vec<Need> = needs.map(|(log, c)| Need { seen: b.saw(&log), need: c, upto: self.upto(&log) }).collect();
         rules::saw_all(&needs)
+    }
+
+    /// Whether the writer of an agreement had seen all it agrees to. One that
+    /// had not is no agreement: what it wrote could not stand on what the
+    /// checkpoint forgets
+    fn saw_under(&self, b: &Batch, checkpoint: &Checkpoint) -> bool {
+        self.saw_all(b, checkpoint.frontier.iter().map(|(log, h)| (*log, h.count)))
     }
 
     fn ready(&self, fold: &Fold, held: &Held) -> bool {
@@ -837,7 +844,11 @@ impl<D: Disk, S: Seal> Replica<D, S> {
             }
         }
         let num = self.fold.applied.values().map(|h| h.num).max().unwrap_or(0).max(self.after).saturating_add(1);
-        let batch = Batch { log: self.log, n, num, prev: head.last, seen, ack: self.ack, ops };
+        let mut batch = Batch { log: self.log, n, num, prev: head.last, seen, ack: self.ack, ops };
+        // what it is to agree to may have been undone by a fork since
+        if self.candidate.as_ref().is_some_and(|(id, cp)| batch.ack == Some(*id) && !self.saw_under(&batch, cp)) {
+            batch.ack = None;
+        }
         let plain = batch.encode();
         let long = |o: &Op| o.table.len() > MOST_NAME || o.field.len() > MOST_NAME || o.member.len() > MOST_MEMBER;
         if plain.len() > MOST_BATCH || batch.ops.iter().any(long) {
@@ -954,7 +965,7 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         }
         // the batch that said so, of the ones this log may have under that number
         let said = |log: &LogId, n: u64| {
-            let held = self.held.get(&(*log, n))?.iter().find(|h| h.batch.ack == Some(id))?;
+            let held = self.held.get(&(*log, n))?.iter().find(|h| h.batch.ack == Some(id) && self.saw_under(&h.batch, cp))?;
             Some((*log, Agreed { n, sealed: held.sealed.clone() }))
         };
         let acks: BTreeMap<LogId, Agreed> = acks.iter().filter_map(|(log, n)| said(log, *n)).collect();
