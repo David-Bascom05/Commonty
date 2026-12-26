@@ -46,8 +46,8 @@ BUDGET = {
 ROOM = 9 * GB
 # storage.yml's own cache (Swatinem/rust-cache), kept like the others
 STORAGE = "v0-rust-storage-feedback-"
-# kept.yml's
-NIX = ("nix-crates-", "nix-kept-")
+# kept.yml's, and passed.yml's
+NIX = ("nix-crates-", "nix-kept-", "nix-passed-")
 
 
 def git(*args):
