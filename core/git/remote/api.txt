@@ -596,6 +596,7 @@ crate::notify: pub fn read_up_to(local: &Local, upto: u64) -> Result<(), String>
 crate::notify: pub fn set_stars(local: &Local, on: bool) -> Result<(), String>
 crate::notify: pub fn set_watch(local: &Local, owner: &str, repo: &str, w: Watch) -> Result<(), String>
 crate::notify: pub fn stars_told(local: &Local) -> bool
+crate::notify: pub fn together(answers: Vec<Value>, most: usize) -> Value
 crate::notify: pub fn took_part(local: &Local, owner: &str, repo: &str)
 crate::notify: pub fn watch_of(local: &Local, owner: &str, repo: &str) -> Watch
 crate::order: impl Order for NotThere
@@ -1080,6 +1081,7 @@ crate::stars: pub fn hidden(c: &dyn Storage) -> bool
 crate::stars: pub fn is_star(r: &Body) -> bool
 crate::stars: pub fn left(local: &Local) -> Result<Vec<(String, String)>, String>
 crate::stars: pub fn list_shown(c: &mut dyn Storage, local: &Local, show: bool) -> Result<(), String>
+crate::stars: pub fn listed(c: &mut dyn Storage, owner: &str, repo: &str, on: bool) -> Result<(), String>
 crate::stars: pub fn mine(c: &dyn Storage) -> Vec<(String, String)>
 crate::stars: pub fn only(records: &[Body]) -> Option<bool>
 crate::stars: pub fn star(c: &mut dyn Storage, local: &Local, owner: &str, repo: &str, on: Option<bool>) -> Result<Value, String>
