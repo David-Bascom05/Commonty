@@ -355,6 +355,11 @@ links         Git links, page links, attachments (Integrations)
   stands. A web page is a register of the project's (`resource:<id>`: an
   http or https address, its title, a symbol and when it was added), so two added at
   once both stay; nothing is fetched from it.
+- What has a symbol is shown by it: a line of activity wears the property it
+  changed, a cycle whether it has ended, is under way or is to come, a
+  project on the roadmap its icon and health. New project and New initiative
+  ask as New issue does. A rate or a cost is asked for in a popup, so the
+  money page holds only what is known.
 - Roadmap: the space's projects on a time line, grouped by team, dragged to
   move their dates.
 - Triage: issues with the triage kind (created by guests, imports, or anyone

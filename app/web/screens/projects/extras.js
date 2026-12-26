@@ -6,7 +6,7 @@
 // (core/projects); money only on a device holding the team's grant
 "use strict";
 
-import { el } from "../../kit/dom.js";
+import { el, icon } from "../../kit/dom.js";
 import { invoke, fail, toast } from "../../app.js";
 import * as gantt from "./gantt.js";
 import * as time from "./time.js";
@@ -43,6 +43,8 @@ export async function again(p) {
   try { await load(p); } catch (e) { fail(e); }
   x.redraw(p);
 }
+
+export const csvButton = (onclick) => el("c-iconbutton", { icon: "download", label: "Export CSV", size: "small", onclick });
 
 // a CSV or an export, saved where the person picks
 export async function save(action) {
@@ -135,15 +137,18 @@ export function issueNotes(v) {
   return out;
 }
 
-export function crossNote(c, issue, after, label = "") {
+// one line of a page of them: a symbol and its words, and what can be done
+export const slimNote = (text, bad = true) => el("div", { className: `pj-slim${bad ? " bad" : ""}`, role: "note" }, icon(bad ? "warn" : "info", 16), el("span", { text }));
+
+export function crossNote(c, issue, after, label = "", slim = false) {
   const answer2 = async (accept) => {
     line.remove();
     try { await ask({ do: accept ? "crossAccept" : "crossDismiss", issue, relation: c.relation }); } catch (err) { fail(err); }
     after();
   };
   const text = `${label}${c.text}${c.by ? `: ${c.by} ${c.byTitle}` : ""}`;
-  const line = el("div", { className: "pj-cross" }, c.hidden ? el("c-notice", { text }) : note(text),
-    c.hidden ? null : act("Accept", () => answer2(true), { variant: "primary" }), c.hidden ? null : act("Dismiss", () => answer2(false)));
+  const line = el("div", { className: "pj-cross" }, slim ? slimNote(text, !c.hidden) : c.hidden ? el("c-notice", { text }) : note(text),
+    c.hidden ? null : act("Accept", () => answer2(true), { variant: slim ? "secondary" : "primary" }), c.hidden ? null : act("Dismiss", () => answer2(false)));
   return line;
 }
 

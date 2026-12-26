@@ -47,7 +47,7 @@ const APP = `(() => {
       comment: () => { said.push({ id: "c" + (said.length + 1), text: a.text, by: "ann", name: "Ann", at: now, mine: true, to: a.to ?? null, reactions: [] }); return { id: "x", cannotRead: [] }; },
       search: () => ({ rows: issues }),
       shape: () => ({ at: 7 }),
-      issue: () => ({ issue: issues[1], description: "Two coats", creator: "ann", creatorName: "Ann", subs: [issues[0]], relations: [{ id: "r", kind: "blocks", outgoing: true, other: "i3", key: "HM-3", title: "Buy the paint", status: "s2" }], comments: said, activity: [], branch: "ann/hm-2-an-issue-with-a-title-that-is-a-good-deal-longer", parentIssue: null, declineReason: null, team: team(), extras: null }),
+      issue: () => ({ issue: issues[1], description: "Two coats", creator: "ann", creatorName: "Ann", subs: [issues[0]], relations: [{ id: "r", kind: "blocks", outgoing: true, other: "i3", key: "HM-3", title: "Buy the paint", status: "s2" }], comments: said, activity: [{ at: now - 9000, by: "ann", name: "Ann", field: "priority", from: 0, to: 2 }, { at: now - 7200, by: "ann", name: "Ann", field: "label:l1", to: true }], branch: "ann/hm-2-an-issue-with-a-title-that-is-a-good-deal-longer", parentIssue: null, declineReason: null, team: team(), extras: null }),
       issueLinks: () => ({ links: [], rung: "owner", subscribed: true, muted: false }), projectLinks: () => ({ links: some([{ id: "w1", kind: "web", url: "https://example.com/plan", title: "The floor plan, as the builder drew it in the end", open: true }, { id: "w2", kind: "web", url: "https://www.example.com/a/b", title: "", open: true }, { id: "w3", kind: "page", ref: "p", title: "House rules", open: true }]), pulls: [], rung: "owner", subscribed: true }),
       project: () => ({ project: projects[1], milestones: [{ id: "m", name: "Keys", date: day(9), issues: 4, done: 1 }], updates: [{ id: "u", health: "onTrack", text: "On the way", by: "ann", name: "Ann", at: now - 9e4 }], team: team(), today: day(0), extras: {} }),
       roadmap: () => ({ projects: some([projects[0], { ...projects[1], name: "Garden" }]), initiatives: some([{ id: "I", team: "T", name: "A new house", description: "By summer", target: day(90), rung: "owner" }]), today: day(0) }),
@@ -525,12 +525,36 @@ async function wideSettings(p, width) {
     if (columns !== (${width} > 1100 ? 2 : 1)) found.push("Settings has " + columns + " columns");
     return found; })()`);
 }
+// What has a symbol is shown by it, and a page uses the room it has
+async function polished(p, width) {
+  return p.run(`(async () => {
+    const m = await import("./app.js"), found = [], wait = (ms) => new Promise((r) => setTimeout(r, ms)), $ = (q) => document.querySelector(q), all = (q) => [...document.querySelectorAll(q)], no = (what, ok) => { if (!ok) found.push(what); };
+    const go = async (place) => { m.go("projects", { place }); await wait(400); };
+    await go({ kind: "issue", id: "i2" });
+    no("activity has no symbols", all(".pj-act-line").length === 2 && all(".pj-act-line .mark > :first-child").length === 2);
+    no("a comment is changed or deleted by a word", all(".pj-edit button, .pj-drop-it button").length === 2 && all(".pj-edit button, .pj-drop-it button").every((b) => b.ariaLabel && !b.textContent));
+    const box = $(".pj-thread > .pj-comment-box").getBoundingClientRect(), send = $(".pj-thread > .pj-comment-box .foot c-button").getBoundingClientRect(); no("Comment is outside its box", send.right < box.right && send.bottom < box.bottom);
+    await go({ kind: "cycles", team: "T" }); no("a cycle does not show whether it is under way", all(".pj-cycle .mark").map((x) => x.ariaLabel).includes("Current"));
+    await go({ kind: "roadmap" }); no("the roadmap ends before its page does", $(".pj-tl-body").offsetWidth >= $(".pj-tl-scroll").clientWidth); no("the roadmap's projects have no symbols", all(".pj-tl-name").every((b) => b.querySelector(".icon")));
+    await go({ kind: "gantt", team: "T" }); no("the Gantt chart's notes are banners", all(".pj-gt-notes .pj-slim").length > 1 && all(".pj-gt-notes > *").every((x) => x.offsetHeight < (${width} > 720 ? 40 : 90)));
+    await go({ kind: "time", team: "T" }); no("hours are grouped by a browser's list", !$(".pj-tm select") && $(".pj-tm .pj-chooser")?.textContent === "Person");
+    await go({ kind: "time", team: "T", tab: "money" }); no("money has forms standing open", !$(".pj-tm :is(input, select)")); no("a cost is cut off", all(".pj-tm .pj-tile").every((t) => t.scrollWidth <= t.clientWidth));
+    $('.pj-tm [aria-label="New cost"]').click(); await wait(200); no("a cost has nothing to write in", all(".c-popup input").length >= 2); all(".c-popup-foot button").at(-1).click(); await wait(60); no("a cost of nothing is sent", $(".c-popup"));
+    all(".c-popup input")[0].value = "12"; window.__sent.length = 0; all(".c-popup-foot button").at(-1).click(); await wait(200); no("a cost is not sent: " + JSON.stringify(window.__sent), window.__sent.find((a) => a.do === "addCost")?.amount === 12);
+    await go({ kind: "inbox" }); no("the inbox has a raw date", all(".pj-due-row time").length && all(".pj-due-row time").every((t) => !/\\d{4}-/.test(t.textContent)));
+    await go({ kind: "projects", team: "T" }); $(".pj-make button").click(); await wait(200);
+    no("New project is a form: " + all(".c-popup .pj-sym").map((b) => b.dataset.prop), !$('.c-popup input[type="date"]') && all(".c-popup .pj-sym").map((b) => b.dataset.prop).join() === "Lead,Start,Target");
+    $(".c-popup input").value = "Shed"; $('.c-popup [data-prop="Target"]').click(); await wait(200); all(".pj-opt, [role=option]").find((o) => o.textContent.includes("Tomorrow"))?.click(); await wait(200);
+    window.__sent.length = 0; all(".c-popup-foot button").at(-1).click(); await wait(200); const made = window.__sent.find((a) => a.do === "newProject");
+    no("a new project is sent as " + JSON.stringify(made), made?.name === "Shed" && made.lead === "ann" && made.start === "" && /^\\d{4}-/.test(made.target));
+    return found; })()`);
+}
 // Every long text says that "/" has commands, and has them: an update, a
 // comment, one changed, an initiative's description, which reads as written
 async function commands(p) {
   return p.run(`(async () => {
     const m = await import("./app.js"), found = [], wait = (ms) => new Promise((r) => setTimeout(r, ms)), $ = (q) => document.querySelector(q);
-    const go = async (place) => { m.go("projects", { place }); await wait(400); }, press = async (q, words = "") => { [...document.querySelectorAll(q)].find((b) => b.textContent.includes(words))?.click(); await wait(250); };
+    const go = async (place) => { m.go("projects", { place }); await wait(400); }, press = async (q, words = "") => { [...document.querySelectorAll(q)].find((b) => (b.textContent + " " + (b.ariaLabel ?? "")).includes(words))?.click(); await wait(250); };
     const look = async (what, q) => {
       const e = $(q), hint = e?.querySelector("[data-placeholder]")?.dataset.placeholder ?? ""; if (!e?.text) { found.push(what + " is not written in the editor"); return; }
       const was = e.text.me.value; e.text.me.value = ""; await wait(30);
@@ -635,7 +659,7 @@ await look({
   app: APP,
   views,
   also: async (p, mode, width) => {
-    if (mode === "full") return [...await wideSettings(p, width), ...await uncovered(p, width), ...await commands(p), ...await board(p, mode), ...await symbols(p, width), ...await picked(p, width), ...await document_(p), ...await reading(p), ...await finding(p), ...await displayed(p), ...await beside(p, width), ...await rowsOfProjects(p, width), ...await keyed(p), ...await oneRow(p), ...await related(p), ...await choosers(p), ...await handles(p), ...await named(p), ...await answered(p), ...await pictured(p), ...await remembered(p)];
+    if (mode === "full") return [...await wideSettings(p, width), ...await uncovered(p, width), ...await commands(p), ...await polished(p, width), ...await board(p, mode), ...await symbols(p, width), ...await picked(p, width), ...await document_(p), ...await reading(p), ...await finding(p), ...await displayed(p), ...await beside(p, width), ...await rowsOfProjects(p, width), ...await keyed(p), ...await oneRow(p), ...await related(p), ...await choosers(p), ...await handles(p), ...await named(p), ...await answered(p), ...await pictured(p), ...await remembered(p)];
     if (mode === "waiting") return board(p, mode);
     if (mode === "empty") return bare(p);
     const wait = "new Promise((r) => setTimeout(r, 200))", read = () => p.run("document.querySelector('.pj-main').innerText"), found = [];

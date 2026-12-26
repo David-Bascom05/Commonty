@@ -19,7 +19,7 @@ import * as ex from "./extras.js";
 import * as initiatives from "./initiatives.js";
 import { description, forgetWritten, longText, settle, written } from "./written.js";
 import { landing, moved, nudge, stays } from "./order.js";
-import { HEALTH_WORD, OTHER_DAY, PRIORITY, PROJECT_ICONS, PROJECT_SYMBOLS, STATE_WORD, SYMBOLS, dayFrom, dot, dress, face, healthMark, initials, itemsOf, markOfStatus, priorityMark, projectIcon, shortDate, symbol } from "./symbols.js";
+import { HEALTH_WORD, OTHER_DAY, PRIORITY, PROJECT_ICONS, PROJECT_SYMBOLS, STATE_WORD, SYMBOLS, dayFrom, dot, dress, face, healthMark, initials, itemsOf, markOfStatus, priorityMark, projectIcon, shortDate, sign, statusMark, symbol } from "./symbols.js";
 import { finder } from "./finder.js";
 import { act, addLine, backLink, drawIdle, field, growing, inPlace, note, seg } from "./parts.js";
 
@@ -266,7 +266,7 @@ function draw() {
   else if (besideInbox()) main.append(inbox.split(drawIssue()));
   else if (place.kind === "issue") main.append(drawIssue());
   else if (place.kind === "roadmap") main.append(drawRoadmap());
-  else if (place.kind === "initiatives") main.append(initiatives.page(roadmapAns, { ...kit, teams: () => home.teams.map((t) => meta(t.id)).filter(Boolean), shortDate, progress, openSite, behind: behindPage, undo: () => undoLast(),
+  else if (place.kind === "initiatives") main.append(initiatives.page(roadmapAns, { ...kit, teams: () => home.teams.map((t) => meta(t.id)).filter(Boolean), shortDate, progress, openSite, openList, askDay, behind: behindPage, undo: () => undoLast(),
     projectRow: (p) => projectRow(p, { kind: "initiatives" }) }));
   else if (place.kind === "projects") main.append(drawProjects());
   else if (place.kind === "project") main.append(drawProject());
@@ -771,7 +771,7 @@ function rowEl(r, depth, triage) {
   el("span", { className: "pj-cell title", style: depth ? `padding-left:${depth * 20}px` : undefined },
     depth ? el("span", { className: "pj-sub", text: "↳ " }) : null, el("span", { className: "t", text: r.title }),
     r.blocked ? blockedMark() : null, r.subs ? el("span", { className: "pj-subcount", text: `${r.subsDone}/${r.subs}` }) : null,
-    r.carried ? el("c-badge", { className: "pj-tag", tone: "amber", text: "Carried over" }) : null,
+    r.carried ? sign("redo", "Carried over") : null,
     r.clash ? el("c-badge", { className: "pj-tag", tone: "amber", text: "Gets a new number" }) : null),
   el("span", { className: "pj-cell pj-syms" }, ...rowSymbols(r, m, still)),
   symbol("Assignee", m, r.assignee, { words: "", still, cls: "who" }));
@@ -810,6 +810,7 @@ function buildRows(ans, triage, had, used) {
   const m = meta(place.team);
   const drags = !triage && place.scope !== "deleted" && ["list", "project"].includes(place.kind);
   if (drags) dragRows(list, ans);
+  list.style.setProperty("--key", Object.values(ans.rows).reduce((n, r) => Math.max(n, r.key?.length ?? 0), 4)); // the column of keys, as wide as they are
   for (const [gi, g] of ans.groups.entries()) {
     if (!g.rows.length && (g.key === "" || place.kind === "mine")) continue;
     // Triage has its own page: its empty column is not a group of the list
@@ -1767,7 +1768,7 @@ function drawIssue() {
   const desc = description({ text: v.description, open: openSite, fail, people: () => m.people, team: () => m.id, save: (text) => { v.description = text; return ask({ do: "set", ids, field: "description", value: text }).catch(fail); } });
   const bar = el("aside", { className: "pj-props", ariaLabel: "Properties" },
     line("Status"), line("Priority"), line("Assignee"), line("Labels"), m.scale.length ? line("Estimate") : null,
-    line("Cycle", r.carried ? el("c-badge", { className: "pj-tag", tone: "amber", text: "Carried over" }) : null),
+    line("Cycle", r.carried ? sign("redo", "Carried over") : null),
     line("Project"), milestonesOf(ids).length ? line("Milestone") : null, line("Due date"),
     ...ex.issueProps(v, prop, ids),
     el("div", { className: "pj-prop" }, el("span", { className: "k", text: "Created" }), el("span", { className: "plain", text: `${v.creatorName}, ${when(r.created)}` })));
@@ -1866,6 +1867,17 @@ function activityWords(a, m) {
   return FIELD_WORD[a.field] ?? `changed ${a.field}`;
 }
 
+// what changed, as the property itself looks; anything else by its symbol
+const FIELD_ICON = { estimate: "estimate", cycle: "cycle", due: "calendar", milestone: "milestone", parent: "issue", accepted: "check", declineReason: "x", snoozed: "clock", archived: "box" };
+function activityMark(a, m) {
+  if (a.field.startsWith("label:")) return dot(m.labels.find((x) => x.id === a.field.slice(6))?.color ?? "var(--ink-off)");
+  if (a.field === "status" || a.field === "priority" || (a.field === "assignee" && a.to)) return SYMBOLS[a.field[0].toUpperCase() + a.field.slice(1)].mark(m, a.to);
+  if (a.field === "assignee") return icon("nobody", 16);
+  if (a.field === "project") return SYMBOLS.Project.mark(m, a.to);
+  if (a.field === "deleted") return icon(a.to ? "trash" : "undo", 16);
+  return icon(FIELD_ICON[a.field] ?? "pen", 16);
+}
+
 // what in Git moved an issue: a pull request by name and with the way to it,
 // for those who read its repository
 function movedBy(g) {
@@ -1934,7 +1946,7 @@ const halfUpdates = new Map(); // project id -> an update not posted yet
 function drawThread(v) {
   const m = v.team;
   const items = [
-    ...v.activity.map((a) => ({ at: a.at, el: el("li", { className: "pj-act-line" }, el("strong", { text: a.name }), ` ${activityWords(a, m)}`, a.git ? movedBy(a.git) : null, " ", el("time", { text: when(a.at) })) })),
+    ...v.activity.map((a) => ({ at: a.at, el: el("li", { className: "pj-act-line" }, el("span", { className: "mark", ariaHidden: "true" }, activityMark(a, m)), el("span", {}, el("strong", { text: a.name }), ` ${activityWords(a, m)}`, a.git ? movedBy(a.git) : null, " ", el("time", { text: when(a.at) }))) })),
     ...v.comments.filter((c) => !c.to).map((c) => ({ at: c.at, el: one(c, v.comments.filter((a) => a.to === c.id)) })),
   ].sort((a, b) => a.at - b.at);
   return el("section", { className: "pj-thread" }, el("h3", { text: "Activity" }), el("ol", {}, ...items.map((i) => i.el)), writeComment(v));
@@ -1946,8 +1958,8 @@ function drawThread(v) {
         el("span", { className: "gap" }),
         saved ? el("c-iconbutton", { className: "pj-react", icon: "smile", label: "React", size: "small", onclick: () => chooseReaction(v, c).catch(fail) }) : null,
         saved && answers ? el("c-iconbutton", { className: "pj-answer", icon: "reply", label: "Reply", size: "small", onclick: () => { answering.add(c.id); draw(); root.querySelector(`.pj-comment[data-id="${c.id}"] .pj-comment-box .etext`)?.text.me.focus(); } }) : null,
-        c.mine && !c.deleted ? act("Edit", (e) => editComment(v.issue.id, c, e.target.closest(".pj-comment")), { variant: "quiet", cls: "pj-edit" }) : null,
-        c.mine && !c.deleted ? el("button", { type: "button", className: "pj-x", ariaLabel: "Delete comment", onclick: () => { c.deleted = true; draw(); behindPage(ask({ do: "deleteComment", issue: v.issue.id, id: c.id })); } }, icon("trash", 12)) : null),
+        c.mine && !c.deleted ? el("c-iconbutton", { className: "pj-edit", icon: "pen", label: "Edit", size: "small", onclick: (e) => editComment(v.issue.id, c, e.target.closest(".pj-comment")) }) : null,
+        c.mine && !c.deleted ? el("c-iconbutton", { className: "pj-drop-it", icon: "trash", label: "Delete comment", size: "small", onclick: () => { c.deleted = true; draw(); behindPage(ask({ do: "deleteComment", issue: v.issue.id, id: c.id })); } }) : null),
       c.deleted ? el("p", { className: "gone", text: "Comment deleted" }) : written(c.text, { open: openSite, people: m.people }),
       c.deleted ? null : reactions(v, c),
       answers?.length ? el("ol", { className: "pj-answers" }, ...answers.map((a) => one(a))) : null,
@@ -1979,7 +1991,7 @@ function writeComment(v, to = null) {
   };
   box.el.addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); send(); }
     if (to && e.key === "Escape" && !box.value.trim()) { e.stopPropagation(); shut(); } });
-  return el("div", { className: "pj-comment-box" }, box.el, el("div", { className: "foot" },
+  return el("div", { className: "pj-comment-box framed" }, box.el, el("div", { className: "foot" },
     to ? el("c-button", { label: "Cancel", size: "small", variant: "quiet", onclick: shut }) : null, el("c-button", { label: to ? "Reply" : "Comment", size: "small", onclick: send })));
 }
 
@@ -2029,19 +2041,25 @@ function drawProjects() {
 
 function newProject(was = {}) {
   const team = was.team ?? place.team;
-  const name = field("Name", { value: was.name ?? "", autofocus: true });
-  const start = field("Start", { type: "date", value: was.start ?? "" });
-  const target = field("Target", { type: "date", value: was.target ?? "" });
-  const p = popup({ title: "New project", className: "small", body: el("div", { className: "pj-form" }, name, start, target),
-    foot: el("c-button", { label: "Create project", onclick: async () => {
-      const made_ = { team, name: name.value.trim(), start: start.value, target: target.value };
+  const d = { lead: home.me, start: null, target: null, ...was, members: [] };
+  const name = el("input", { className: "pj-in-title", placeholder: "Project name", ariaLabel: "Name", autofocus: true, maxLength: 200, value: was.name ?? "", onkeydown: (e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); make(); } } });
+  const syms = ["Lead", "Start", "Target"].map((prop) => {
+    const x = PROJECT_SYMBOLS[prop], take = (v) => { d[x.key] = v; dress(b, prop, meta(team), v, { p: x, words: "always" }); };
+    const b = symbol(prop, meta(team), d[x.key], { p: x, words: "always", onclick: () => openList(() => b, { label: prop, items: itemsOf(x, meta(team), d), value: d[x.key],
+      onpick: (v) => (v === OTHER_DAY ? askDay(d[x.key], take, prop) : take(v)) }) });
+    return b;
+  });
+  const p = popup({ title: "New project", className: "small", body: el("div", { className: "pj-create-body" }, name, el("div", { className: "pj-create-syms", role: "group", ariaLabel: "Properties" }, ...syms)),
+    foot: el("c-button", { label: "Create project", onclick: () => make() }) });
+  async function make() {
+      const made_ = { team, name: name.value.trim(), lead: d.lead, start: d.start ?? "", target: d.target ?? "" };
       if (!made_.name) { name.focus(); return; }
       p.close();
       const m = meta(team);
       m?.projects.push({ id: "new", state: "planned", ...made_ });
       draw();
       try {
-        const r = await ask({ do: "newProject", ...made_, lead: home.me });
+        const r = await ask({ do: "newProject", ...made_, lead: d.lead ?? undefined });
         roadmapAns = null;
         moveTo({ kind: "project", team, project: r.id });
       } catch (e) {
@@ -2050,7 +2068,7 @@ function newProject(was = {}) {
         fail(e);
         newProject(made_);
       }
-    } }) });
+  }
 }
 
 // A project's page, read from the top like a document: its icon and name, what
@@ -2178,7 +2196,7 @@ function drawRoadmap() {
   const box = el("div", { className: "pj-listwrap" }, el("div", { className: "pj-bar" }, el("h1", { className: "pj-title", text: "Roadmap" })));
   if (!roadmapAns) { box.append(el("div", { className: "pj-loading", ariaBusy: "true" })); return box; }
   const items = roadmapAns.projects.map((p) => ({ id: p.id, group: p.teamName, label: p.name, start: p.start, end: p.target, done: p.issues ? p.done / p.issues : 0,
-    tone: p.health ?? p.state, open: () => moveTo({ kind: "project", team: p.team, project: p.id, from: { kind: "roadmap" } }),
+    tone: p.health ?? p.state, mark: () => [icon(projectIcon(p), 16), el("span", { className: "t", text: p.name }), p.health ? healthMark(p.health) : null], open: () => moveTo({ kind: "project", team: p.team, project: p.id, from: { kind: "roadmap" } }),
     move: async (start, end) => {
       p.start = start; p.target = end;
       draw();
@@ -2190,6 +2208,12 @@ function drawRoadmap() {
     } }));
   box.append(timeline(items, roadmapAns.today));
   return box;
+}
+
+// a cycle that has been, is under way or is to come
+function cycleMark(c) {
+  const i = statusMark(c.past ? "completed" : c.current ? "started" : "unstarted");
+  return el("span", { className: "mark", role: "img", ariaLabel: c.past ? "Ended" : c.current ? "Current" : "Upcoming", title: c.past ? "Ended" : c.current ? "Current" : "Upcoming" }, i);
 }
 
 function drawCycles() {
@@ -2215,8 +2239,8 @@ function drawCycles() {
   if (!v) { box.append(el("div", { className: "pj-loading", ariaBusy: "true" })); return box; }
   box.append(el("div", { className: "pj-cycles" }, ...v.cycles.map((c) => el("button", { type: "button", className: `pj-cycle${c.current ? " now" : ""}${c.past ? " past" : ""}`, dataset: { id: c.id },
     onclick: () => moveTo({ kind: "list", team: place.team, scope: `cycle:${c.id}` }) },
-  el("span", { className: "name", text: `Cycle ${c.number}` }), el("span", { className: "dates", text: `${shortDate(c.start)} to ${shortDate(c.end)}` }),
-  progress(c.done, c.issues), c.carried ? el("c-badge", { className: "pj-tag", tone: "amber", text: `${c.carried} carried over` }) : el("span")))));
+  cycleMark(c), el("span", { className: "name" }, el("span", { text: `Cycle ${c.number}` }), c.carried ? sign("redo", `${c.carried} carried over`, c.carried) : null),
+  el("span", { className: "dates" }, icon("calendar", 14), el("span", { text: `${shortDate(c.start)} to ${shortDate(c.end)}` })), progress(c.done, c.issues)))));
   return box;
 }
 
