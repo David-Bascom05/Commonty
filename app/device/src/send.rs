@@ -160,6 +160,8 @@ impl Device {
                 Ok(false) => std::thread::sleep(Duration::from_millis(200)),
                 Err(e) => {
                     eprintln!("upload: {e}");
+                    // the network may be gone: found out now (online.rs)
+                    self.online.ask_soon(crate::device::now());
                     self.upload_log(&e);
                     self.sender.set(|s| s.error = Some(e.clone()));
                     self.sender.failures.fetch_add(1, Ordering::SeqCst);

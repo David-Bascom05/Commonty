@@ -3,8 +3,9 @@
 # device, signed up with an invite at a made-up fleet's users service on this
 # machine (commonty-users-local, reached over `adb reverse`; the app takes its
 # address from test-fleet.json, which only a debuggable build reads). Then the
-# first unlock, an hour away, and the service gone and back. No box: nothing
-# uploads here. Sourced by walk.sh after signin.sh
+# first unlock, an hour away, the service gone and back, and the network lost
+# and regained with the app open. No box: nothing uploads here. Sourced by
+# walk.sh after signin.sh
 
 port=8788
 : > users.log
@@ -106,6 +107,24 @@ online() { ! says "Offline. Showing"; }
 most=60 until_ok "back online" online || { dump >&2; log >&2; exit 1; }
 at_home || { say "after: back online, something left Home"; dump >&2; exit 1; }
 say "after: the service back, and no longer offline"
+
+# the network lost and regained with the app open, nobody touching it: said
+# and taken back by the app's own look (online.rs). adb, and what is reached
+# over it, outlives the emulator's network, so the service goes with it: its
+# port first, which nothing notices until something asks, and the services
+# were asked a moment ago, so only the lost network asks within the hour
+network() { $adb shell svc wifi "$1" >&2; $adb shell svc data "$1" >&2; }
+routes() { $adb shell 'ip route show table all; dumpsys connectivity | grep -i "default network"' >&2 || true; }
+$adb reverse --remove "tcp:$port"
+network disable
+most=20 until_ok "offline said, the network lost" says "Offline. Showing" || { routes; dump >&2; log >&2; exit 1; }
+at_home || { say "after: network lost, something left Home"; dump >&2; exit 1; }
+say "after: the network lost: offline said by itself, and nothing left Home"
+reach
+network enable
+most=90 until_ok "online again, the network back" online || { routes; dump >&2; log >&2; exit 1; }
+at_home || { say "after: network back, something left Home"; dump >&2; exit 1; }
+say "after: the network back: no longer offline, nothing pressed"
 
 # nothing of this left for the walk
 kill "$userspid"
