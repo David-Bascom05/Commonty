@@ -83,7 +83,6 @@ crate::commands: #[derive(Debug, Clone, Default, Deserialize, PartialEq)] pub st
 crate::commands: #[derive(Debug, Clone, Default, Deserialize, PartialEq)] pub struct MailFilter :: pub unread: bool
 crate::commands: #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)] pub struct Begun
 crate::commands: #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)] pub struct Begun :: pub had: Vec<Had>
-crate::commands: #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)] pub struct Begun :: pub one: Option<String>
 crate::commands: #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)] pub struct Begun :: pub words: String
 crate::commands: #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)] pub struct DraftText
 crate::commands: #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)] pub struct DraftText :: pub bcc: String
@@ -91,7 +90,6 @@ crate::commands: #[derive(Debug, Clone, Default, Serialize, Deserialize, Partial
 crate::commands: #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)] pub struct DraftText :: pub body: String
 crate::commands: #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)] pub struct DraftText :: pub cc: String
 crate::commands: #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)] pub struct DraftText :: pub files: Vec<DraftFile>
-crate::commands: #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)] pub struct DraftText :: pub several: bool
 crate::commands: #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)] pub struct DraftText :: pub subject: String
 crate::commands: #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)] pub struct DraftText :: pub to: String
 crate::commands: #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)] pub struct Had

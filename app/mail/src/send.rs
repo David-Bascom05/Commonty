@@ -57,28 +57,6 @@ struct Person {
     key: Key,
 }
 
-// The id of a draft's message: from the draft's own random id, which no one
-// else learns, and everything the message says
-fn send_id(what: &str, draft: &DraftRef, to: &Key, address: &str, subject: &str, body: &str, files: &[Attached]) -> Id {
-    let mut h = blake3::Hasher::new_derive_key("commonty mail 2026-12-24 the id of a draft's message");
-    let mut part = |p: &[u8]| {
-        h.update(&(p.len() as u64).to_le_bytes());
-        h.update(p);
-    };
-    for p in [what, &draft.id, address, subject, body] {
-        part(p.as_bytes());
-    }
-    part(to);
-    for f in files {
-        part(f.name.as_bytes());
-        part(&f.bytes);
-    }
-    let mut id = Id::default();
-    let n = id.len();
-    id.copy_from_slice(&h.finalize().as_bytes()[..n]);
-    id
-}
-
 // The person's own emoji that a text names, with their pictures. One that
 // cannot be read now stays the name it is in the text: no mail waits for it
 fn emoji_in(d: &Device, body: &str) -> Vec<message::Picture> {
@@ -102,7 +80,7 @@ fn named(d: &Device, all: &[(String, Role)], reader: &str) -> People {
 }
 
 fn words_of(l: &Letter) -> String {
-    let mut h = blake3::Hasher::new_derive_key("commonty mail 2026-12-26 the words of a mail to several");
+    let mut h = blake3::Hasher::new_derive_key("commonty mail 2026-12-26 the words of a mail");
     let mut part = |p: &[u8]| {
         h.update(&(p.len() as u64).to_le_bytes());
         h.update(p);
@@ -116,12 +94,12 @@ fn words_of(l: &Letter) -> String {
     h.finalize().to_hex().to_string()
 }
 
-// The id of what a draft to several sends one person: from the draft's own
+// The id of what a draft sends one person, alone or with others: from its own
 // random id and the person, and from nothing it says. So one draft is one
 // message to each of them for good: another with that id is dropped where it
 // arrives, whatever device sent it and whatever this one knew
 fn id_for(what: &str, draft: &DraftRef, whom: &[&str]) -> Id {
-    let mut h = blake3::Hasher::new_derive_key("commonty mail 2026-12-26 the id of a mail to several");
+    let mut h = blake3::Hasher::new_derive_key("commonty mail 2026-12-26 the id of a draft's message");
     for p in [&[what, draft.id.as_str()], whom].concat() {
         h.update(&(p.len() as u64).to_le_bytes());
         h.update(p.as_bytes());
@@ -198,18 +176,21 @@ pub(crate) fn send(d: &Device, l: &Letter, draft: Option<&DraftRef>, check: bool
             }
         }
     }
-    let was = draft.map(|draft| drafts::to_several(d, draft)).transpose()?.unwrap_or_default();
-    let begun = was.begun.unwrap_or_default();
-    let several = all.len() > 1 || was.several || !begun.words.is_empty();
+    let begun = draft.map(|draft| drafts::begun(d, draft)).transpose()?.unwrap_or_default();
     if all.is_empty() {
         return Err("Who is it to? A member's username.".into());
     }
-    if several && draft.is_none() {
+    if all.len() > 1 && draft.is_none() {
         return Err("a mail to several is sent from a saved draft, and this one is not saved".into());
     }
     let words = words_of(l);
     if !begun.words.is_empty() && begun.words != words {
-        return Err("Some already have this mail with other words. Write a new one.".into());
+        return Err(if begun.had.is_empty() {
+            "This may already have been sent with other words. Write a new one."
+        } else {
+            "Some already have this mail with other words. Write a new one."
+        }
+        .into());
     }
     // those who have it stay named, whatever was changed since
     for h in &begun.had {
@@ -253,48 +234,25 @@ pub(crate) fn send(d: &Device, l: &Letter, draft: Option<&DraftRef>, check: bool
         kept.inspect_err(|e| eprintln!("sent mail, the copy not kept: {e}")).err()
     };
 
-    if !several {
+    // no draft, one person: each send is its own
+    let Some(draft) = draft else {
         let p = &people[0];
-        // the same draft with the same words to the same member: the same
-        // message, however often it is sent. Without a draft each is its own
-        let mut random = [0u8; 16];
-        getrandom::getrandom(&mut random).map_err(|e| e.to_string())?;
-        let of = |what: &str| draft.map_or(random, |draft| send_id(what, draft, &p.account, &p.name, l.subject, l.body, l.files));
-        let raw = compose(&named(d, &all, &p.name), of("message-id"))?;
-        if let Some(draft) = draft {
-            drafts::sending(d, draft, Some(hex::encode(of("message"))))?;
-        }
-        match post.deliver(p, of("message"), draft.is_some(), &summary, &raw) {
-            Went::Arrived => {}
-            Went::Refused(why) => {
-                if let Some(draft) = draft {
-                    drafts::not_sent(d, &draft.id);
-                }
-                return Err(why);
-            }
-            Went::Unknown(why) => return Err(why),
-        }
-        // Before the draft is let go: a stop in between leaves the draft, and
-        // sending it again adds nothing and keeps the copy
-        let kept = keep(of("copy"), &all);
-        if let Some(draft) = draft {
-            drafts::delivered(d, draft);
-        }
-        return Ok(Sent::Done(kept));
-    }
+        let random = || commonty_mail::sealed::random_id().map_err(|e| format!("{e:?}"));
+        let raw = compose(&named(d, &all, &p.name), random()?)?;
+        return match post.deliver(p, random()?, false, &summary, &raw) {
+            Went::Arrived => Ok(Sent::Done(keep(random()?, &all))),
+            Went::Refused(why) | Went::Unknown(why) => Err(why),
+        };
+    };
 
-    let draft = draft.ok_or("not saved")?;
     // That it began, and with which words, is in the draft before the first
     // copy goes, and who has it after each: sealed, and with every device
     let mut on = drafts::Going { d, draft: draft.clone(), begun };
     // (a try before this that was not heard of may have reached someone)
     let first = on.begun.words.is_empty();
-    if first {
-        on.begun.one = drafts::went_to_one(d, &draft.id);
-    }
     on.begun.words = words;
     on.save()?;
-    drafts::sending(d, &on.draft, None)?;
+    drafts::sending(d, &on.draft)?;
     let mut kept = None;
     // Sent has one copy, which names all who have it: once more have, one
     // that names them too takes the place of the one before
@@ -336,9 +294,7 @@ pub(crate) fn send(d: &Device, l: &Letter, draft: Option<&DraftRef>, check: bool
         }
         let whom = hex::encode(p.account);
         let raw = compose(&named(d, &all, &p.name), id_for("message-id", draft, &[&whom]))?;
-        let alone = send_id("message", draft, &p.account, &p.name, l.subject, l.body, l.files);
-        let id = if on.begun.one == Some(hex::encode(alone)) { alone } else { id_for("message", draft, &[&whom]) };
-        match post.deliver(p, id, true, &summary, &raw) {
+        match post.deliver(p, id_for("message", draft, &[&whom]), true, &summary, &raw) {
             Went::Arrived => {
                 #[cfg(all(test, unix))]
                 stop::here(d)?;
@@ -365,13 +321,16 @@ pub(crate) fn send(d: &Device, l: &Letter, draft: Option<&DraftRef>, check: bool
     if !unknown {
         drafts::not_sent(d, &on.draft.id);
         // nobody has it: it can be changed again
-        if first && on.begun.one.is_none() && on.begun.had.is_empty() {
+        if first && on.begun.had.is_empty() {
             on.begun = Default::default();
             on.save()?;
         }
     }
     let have = on.begun.had.iter().map(|h| h.name.as_str()).collect::<Vec<_>>().join(", ");
     let why = missing[0].1.clone();
+    if all.len() == 1 {
+        return Err(why);
+    }
     let left = missing.iter().map(|m| m.0).collect::<Vec<_>>().join(", ");
     Err(if have.is_empty() { format!("Not sent to {left}: {why}") } else { format!("Sent to {have}. Not sent to {left}: {why}") })
 }
@@ -535,25 +494,22 @@ fn keep_sent(d: &Device, id: Id, account: &Key, signer: &Signer, me: &str, st: &
 #[cfg(all(test, unix))]
 pub(crate) mod stop {
     use super::Device;
+    use std::collections::BTreeMap;
     use std::path::PathBuf;
     use std::sync::Mutex;
-    // whose device, and after how many copies
-    static AT: Mutex<Option<(PathBuf, usize)>> = Mutex::new(None);
+    // after how many copies, by the device's folder
+    static AT: Mutex<BTreeMap<PathBuf, usize>> = Mutex::new(BTreeMap::new());
     pub(crate) fn after(d: &Device, copies: usize) {
-        *AT.lock().unwrap() = Some((d.dir.clone(), copies));
+        AT.lock().unwrap().insert(d.dir.clone(), copies);
     }
     pub(super) fn here(d: &Device) -> Result<(), String> {
         let mut at = AT.lock().unwrap();
-        match at.as_mut().filter(|(dir, _)| *dir == d.dir) {
-            Some((_, 1)) => {
-                *at = None;
-                Err("stopped".into())
-            }
-            Some((_, n)) => {
-                *n -= 1;
-                Ok(())
-            }
-            None => Ok(()),
+        let Some(n) = at.get_mut(&d.dir) else { return Ok(()) };
+        *n -= 1;
+        if *n > 0 {
+            return Ok(());
         }
+        at.remove(&d.dir);
+        Err("stopped".into())
     }
 }

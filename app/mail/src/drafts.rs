@@ -181,7 +181,7 @@ pub(crate) fn list(d: &Device) -> Result<Vec<Value>, String> {
 
 // a text as the window shows it
 fn shown(t: &DraftText, stamp: Stamp) -> Value {
-    json!({ "to": t.to, "cc": t.cc, "bcc": t.bcc, "subject": t.subject, "body": t.body, "files": t.files, "several": t.several, "begun": t.begun, "stamp": stamp.to_string() })
+    json!({ "to": t.to, "cc": t.cc, "bcc": t.bcc, "subject": t.subject, "body": t.body, "files": t.files, "begun": t.begun, "stamp": stamp.to_string() })
 }
 
 /// The draft as the window opens it, another device's text beside it; none
@@ -304,9 +304,6 @@ fn bring_back(d: &Device, hash: &str) -> Result<Vec<u8>, String> {
 struct Sending {
     stamp: String,
     delivered: bool,
-    /// the id of the message, where it goes to one
-    #[serde(default)]
-    one: Option<String>,
 }
 
 fn sending_file(id: &str) -> Result<String, String> {
@@ -318,19 +315,18 @@ fn sending_of(d: &Device, id: &str) -> Result<Option<Sending>, Unread> {
     note_at(&d.dir.join(file), "whether a draft was sent")
 }
 
-fn note(d: &Device, draft: &DraftRef, delivered: bool, one: Option<String>) -> Result<(), String> {
-    let bytes = serde_json::to_vec(&Sending { stamp: draft.stamp.clone(), delivered, one }).map_err(|e| e.to_string())?;
+fn note(d: &Device, draft: &DraftRef, delivered: bool) -> Result<(), String> {
+    let bytes = serde_json::to_vec(&Sending { stamp: draft.stamp.clone(), delivered }).map_err(|e| e.to_string())?;
     atomic_write(&d.dir, &sending_file(&draft.id)?, &bytes, None).map_err(|e| e.to_string())
 }
 
-/// What a draft knows of its going to several, every version of it together
-pub(crate) fn to_several(d: &Device, draft: &DraftRef) -> Result<DraftText, String> {
-    let mut out = DraftText::default();
+/// What a draft knows of its going, every version of it together
+pub(crate) fn begun(d: &Device, draft: &DraftRef) -> Result<Begun, String> {
+    let mut out: Option<Begun> = None;
     for (t, _, _) in texts(&saves(d), &name_of(&draft.id)?)? {
-        out.several |= t.text.several;
         let Some(b) = t.text.begun else { continue };
-        match &mut out.begun {
-            None => out.begun = Some(b),
+        match &mut out {
+            None => out = Some(b),
             Some(all) => {
                 for h in b.had {
                     match all.had.iter_mut().find(|x| x.account == h.account) {
@@ -341,10 +337,10 @@ pub(crate) fn to_several(d: &Device, draft: &DraftRef) -> Result<DraftText, Stri
             }
         }
     }
-    Ok(out)
+    Ok(out.unwrap_or_default())
 }
 
-/// A draft on its way to several: who has it, kept in it
+/// A draft on its way: who has it, kept in it
 pub(crate) struct Going<'a> {
     pub d: &'a Device,
     pub draft: DraftRef,
@@ -359,7 +355,6 @@ impl Going<'_> {
         for _ in 0..3 {
             let Some(now) = s.read(&name)? else { return Ok(()) };
             let mut text = decode(&now.bytes).ok_or("this draft cannot be read by this version")?;
-            text.text.several = true;
             text.text.begun = (!self.begun.words.is_empty()).then(|| self.begun.clone());
             let bytes = serde_json::to_vec(&text).map_err(|e| e.to_string())?;
             match s.save_now(&name, &bytes, Some(now.stamp)) {
@@ -375,16 +370,11 @@ impl Going<'_> {
     }
 }
 
-/// The id under which this draft went to one, no answer heard
-pub(crate) fn went_to_one(d: &Device, id: &str) -> Option<String> {
-    sending_of(d, id).ok().flatten().filter(|s| !s.delivered)?.one
-}
-
-/// The message of this draft is about to go: `one`, its id, where to one
-pub(crate) fn sending(d: &Device, draft: &DraftRef, one: Option<String>) -> Result<(), String> {
+/// The message of this draft is about to go
+pub(crate) fn sending(d: &Device, draft: &DraftRef) -> Result<(), String> {
     match sending_of(d, &draft.id) {
         Err(u) if u.now => Err(u.say),
-        _ => note(d, draft, false, one),
+        _ => note(d, draft, false),
     }
 }
 
@@ -399,7 +389,7 @@ pub(crate) fn not_sent(d: &Device, id: &str) {
 /// The mail service has it: the draft is let go. Cut off here, the next look
 /// at the drafts does it
 pub(crate) fn delivered(d: &Device, draft: &DraftRef) {
-    if let Err(e) = note(d, draft, true, None) {
+    if let Err(e) = note(d, draft, true) {
         eprintln!("mail: sent, not written down: {e}");
     }
     finish(d, &draft.id, &draft.stamp);

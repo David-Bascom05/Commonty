@@ -606,19 +606,16 @@ pub struct DraftText {
     pub subject: String,
     pub body: String,
     pub files: Vec<DraftFile>,
-    // what follows is left out of a mail to one, which is saved as before
+    // what follows is left out where there is none: saved as before
     #[serde(skip_serializing_if = "String::is_empty")]
     pub cc: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub bcc: String,
-    /// it was to several at some time
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub several: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub begun: Option<Begun>,
 }
 
-/// A mail to several that began to go: its words stand, and who has it is
+/// A mail that began to go: its words stand, and who has it is
 /// not sent it again
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
@@ -626,10 +623,6 @@ pub struct Begun {
     /// the hash of its subject, text and files
     pub words: String,
     pub had: Vec<Had>,
-    /// the id of the message, when it had gone to one alone before and no
-    /// answer was heard: that person's copy keeps it
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub one: Option<String>,
 }
 
 /// Someone who has it
