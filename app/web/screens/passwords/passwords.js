@@ -15,6 +15,7 @@ import { popup } from "../../kit/popup.js";
 import { hold, tell } from "../../leaving.js";
 import "../../kit/sidenav.js";
 import "../../kit/listitem.js";
+import "../../kit/empty.js";
 import "../../kit/meter.js";
 import "../../kit/ring.js";
 import "../../kit/copyfield.js";
@@ -29,6 +30,7 @@ const ask = (action) => invoke("passwords", { action });
 
 // what the screen holds while open: drawn from it at once, refreshed behind
 let data = null;
+let failed = null; // why the entries could not be read, until they are
 let kind = "all";
 let picked = null;
 let editing = null;
@@ -142,7 +144,9 @@ const found = () => {
   return inView().filter((r) => !q || [r.name, r.login?.username, ...(r.login?.uris ?? []).map((u) => u.uri)].filter(Boolean).join(" ").toLowerCase().includes(q));
 };
 // the one shown when none is chosen: the first of the list, or of every entry while nothing is searched for
-const first = () => (query.trim() ? found()[0] : inView()[0] ?? live().sort((a, b) => a.name.localeCompare(b.name))[0])?.id ?? null;
+// the entry shown without being pressed: only where it stands beside the list, never in its place (a phone)
+const wide = () => matchMedia("(min-width: 901px)").matches;
+const first = () => !wide() ? null : (query.trim() ? found()[0] : inView()[0] ?? live().sort((a, b) => a.name.localeCompare(b.name))[0])?.id ?? null;
 
 function sidebar(page) {
   const items = live();
@@ -150,8 +154,8 @@ function sidebar(page) {
     card: items.filter((r) => r.type === 3).length, note: items.filter((r) => r.type === 2).length, identity: items.filter((r) => r.type === 4).length };
   const folders = (data?.folders ?? []).map((f) => ({ id: f.id, name: f.name, count: items.filter((r) => r.folderId === f.id).length }));
   const sects = sections({ counts, folders, trash: everyItem().filter((r) => r.deletedDate).length, links: sends?.available ? sends.sends.length : null });
-  const nav = el("c-sidenav", { className: "strong", label: "Passwords", tabs: sects.map((x) => ({ key: x.key, label: x.label, icon: x.icon, count: x.count })), active: kind });
-  nav.addEventListener("change", async (e) => { if (!(await settleEdits())) { redraw(page); return; } kind = e.detail; endEdit(); query = ""; picked = kind === "links" ? null : inView()[0]?.id ?? null; redraw(page); nav.focusActive?.(); });
+  const nav = el("c-sidenav", { className: "strong", label: "Passwords", tabs: sects.map((x) => ({ key: x.key, label: x.label, icon: x.icon, count: data ? x.count : undefined })), active: kind });
+  nav.addEventListener("change", async (e) => { if (!(await settleEdits())) { redraw(page); return; } kind = e.detail; endEdit(); query = ""; picked = kind === "links" || !wide() ? null : inView()[0]?.id ?? null; redraw(page); nav.focusActive?.(); });
   return [nav];
 }
 
@@ -167,7 +171,7 @@ function listPane(page) {
 }
 
 function listRows(page, add) {
-  if (!data) return [];
+  if (!data) return failed === null ? [] : [el("c-empty", { failure: failed, action: el("c-button", { label: "Try again", variant: "secondary", onclick: () => begin(page) }) })];
   if (kind === "links" && sends?.sends?.length) return sends.sends.map((x) => el("c-listitem", { title: x.name, meta: x.type === 1 ? "File" : "Text", selected: sendPicked === x.id, onpick: async () => { if (!(await settleEdits())) return; sendPicked = x.id; endEdit("send"); redraw(page); } }));
   const q = query.trim().toLowerCase();
   const rows = found();
@@ -551,7 +555,7 @@ function firstView(page) {
 }
 
 // nothing to list in this section, and nothing being typed
-const bare = () => Boolean(data) && !editing && !sendEditing && !query && !starts() && (kind === "links" ? Boolean(sends) && !sends.sends?.length : !inView().length && (kind === "trash" || !drafts.length));
+const bare = () => data ? !editing && !sendEditing && !query && !starts() && (kind === "links" ? Boolean(sends) && !sends.sends?.length : !inView().length && (kind === "trash" || !drafts.length)) : failed !== null && !editing && !sendEditing;
 const starts = () => Boolean(data) && !editing && !live().length && !query && kind === "all";
 
 function viewPane(page) {
@@ -574,9 +578,21 @@ function redraw(page) {
   if (none) picked = null;
   else if (data && !picked && !editing && !sendEditing && kind !== "links") picked = first();
   // and the first shared link, where it has a place beside the list
-  if (kind === "links" && !sendPicked && !sendEditing && matchMedia("(min-width: 901px)").matches) sendPicked = sends?.sends?.[0]?.id ?? null;
+  if (kind === "links" && !sendPicked && !sendEditing && wide()) sendPicked = sends?.sends?.[0]?.id ?? null;
   const showing = Boolean(editing || sendEditing || picked || (kind === "links" && sendPicked));
   page.replaceChildren(frame(sidebar(page), listPane(page), viewPane(page), showing, starts() && !drafts.length, none));
+}
+
+// the page as it is opened: closed, its lock card; what cannot be read says so where the entries would be
+function begin(page) {
+  failed = null;
+  redraw(page);
+  const not = (e) => { if (data) return fail(e); failed = e; redraw(page); };
+  ask({ do: "status" }).then((s) => {
+    // the Bitwarden apps are set up apart, in Passwords' settings, by those who want them
+    if (s.open) return load(page).then(async () => { if (kind === "links") { sends = await ask({ do: "sends" }); redraw(page); } });
+    unlockOver(page, !s.on);
+  }).catch(not);
 }
 
 async function load(page) {
@@ -684,12 +700,7 @@ export const passwords = {
     const page = el("div", { className: "pw" });
     document.removeEventListener("keydown", keys);
     document.addEventListener("keydown", keys);
-    redraw(page);
-    ask({ do: "status" }).then((s) => {
-      // the Bitwarden apps are set up apart, in Passwords' settings, by those who want them
-      if (s.open) load(page).then(async () => { if (kind === "links") { sends = await ask({ do: "sends" }); redraw(page); } }).catch(fail);
-      else unlockOver(page, !s.on);
-    }).catch(fail);
+    begin(page);
     return page;
   },
   // another device changed the passwords (the change feed): read again and

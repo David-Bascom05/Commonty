@@ -8,7 +8,7 @@
 
 import { el, icon } from "../../kit/dom.js";
 import "../../kit/codebox.js";
-import { says } from "../../kit/failure.js";
+import "../../kit/empty.js";
 import "../../kit/pin.js";
 import { popup } from "../../kit/popup.js";
 import { invoke, fail, toast, take, go, isOpen } from "../../app.js";
@@ -79,7 +79,7 @@ export const passwordsSettings = {
   frame: "app",
   service: "Passwords",
   render(p = {}) {
-    const body = el("div", { className: "pw-set" }, el("div", { className: "empty", text: "" }));
+    const body = el("div", { className: "pw-set" });
     let page = ["apps", "import"].includes(p.page) ? p.page : "main";
     let last = null;
     let emergency = null;
@@ -323,9 +323,13 @@ export const passwordsSettings = {
       if (page === "emergency" && !emergency) page = "main";
       body.replaceChildren(...(page === "apps" ? apps(s) : page === "import" ? importPage(s) : page === "emergency" ? emergencyPage() : main(s)));
     };
-    ask({ do: "status" }).then(draw).catch((e) => {
-      body.replaceChildren(says(el("div", { className: "empty" }), `Passwords could not be read: ${e}`));
-    });
+    // its name and the way back are there from the start, whatever comes of it
+    const start = (...more) => body.replaceChildren(head("Passwords settings", "Passwords", () => go("passwords")), ...more);
+    const read = () => {
+      start();
+      ask({ do: "status" }).then(draw).catch((e) => start(el("c-empty", { failure: e, action: el("c-button", { label: "Try again", variant: "secondary", onclick: read }) })));
+    };
+    read();
     return body;
   },
 };
