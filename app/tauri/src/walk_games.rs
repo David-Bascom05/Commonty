@@ -459,19 +459,12 @@ pub fn guests(action: &Value) -> Result<Value, String> {
         }
         Some("server") => {
             let status = Stand.ask(&HOME, &json!({ "node": "craft.sam", "req": { "do": "status" } }), Duration::ZERO).ok();
-            Ok(json!({ "thing": action["thing"], "name": "craft", "owner": "sam", "address": "craft.sam.internal", "online": [], "mods": [],
+            Ok(json!({ "thing": action["thing"], "name": "craft", "owner": "sam", "address": "craft.sam.internal", "online": ["sam"], "mods": [],
                 "state": commonty_app_games::games::guests_state(status.as_ref()), "up": status.is_some_and(|v| v["vm"] == true) }))
         }
         Some("list") | Some("revoke") => Ok(json!({ "guests": if action.to_string().contains("midgard") { gus() } else { json!([]) } })),
         // what a guest's own app asks: the servers they reach, and one's page
         Some("servers") => Ok(json!({ "servers": [guests_craft()] })),
-        Some("server") => {
-            let mut s = guests_craft();
-            s["state"] = json!({ "label": "Running", "tone": "ok" });
-            s["online"] = json!(["sam"]);
-            s["mods"] = json!([]);
-            Ok(s)
-        }
         _ => Err("not a guest step".into()),
     }
 }
