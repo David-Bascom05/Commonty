@@ -155,7 +155,8 @@ def read(screen, box, size=FILM, right=None):
 def judge(jump, readings):
     """The readings during a jump that are neither from before it nor of its
     place, and how long after it landed the picture from before still stood
-    (that is what a slow decoder shows; the jump is bad when it is LATE)."""
+    (that is what a slow decoder shows; the jump is bad when it is LATE).
+    The readings in runs: those of a run came one straight after another."""
     until = jump["landed"] or jump["seen"][-1][0]
     out, run, stood = [], [], 0
     # what was on the screen when it began (the one before this jump may have
@@ -166,7 +167,7 @@ def judge(jump, readings):
         # the display's memory read while a picture is copied into it shows the
         # old one below the new; a broken picture stands far longer
         if len(run) > 1 and not (run[-1][0] - run[0][0] < 100 and all(w == ["bars half way"] for _, _, w in run)):
-            out.extend(run)
+            out.append(list(run))
     for when, n, wrong in readings:
         if not jump["t0"] <= when <= jump["seen"][-1][0]:
             continue
@@ -189,17 +190,18 @@ def judge(jump, readings):
     return out, stood
 
 
-def black_and_wrong(wrong):
-    """Of a jump's wrong readings: how long the screen was black in all, ms,
+def black_and_wrong(runs):
+    """Of a jump's runs of wrong readings: how long the screen was black in all, ms,
     and those that show something wrong. (One between the two is the screen
     read while it is drawn)"""
     black, rest = 0, []
-    for dark, group in itertools.groupby(wrong, lambda w: "black" in w[2] and "green" not in w[2]):
-        group = list(group)
-        if dark:
-            black += group[-1][0] - group[0][0] + 16
-        elif len(group) > 1:
-            rest += group
+    for run in runs:
+        for dark, group in itertools.groupby(run, lambda w: "black" in w[2] and "green" not in w[2]):
+            group = list(group)
+            if dark:
+                black += group[-1][0] - group[0][0] + 16
+            elif len(group) > 1:
+                rest += group
     return black, rest
 
 
@@ -296,7 +298,8 @@ def one(app, case, a, root, logs):
                     readings.append((now, *read(screen, box, pixels, right)))
                     count += 1
                     # a wrong moment kept as it was seen
-                    if readings[-1][2] and shots < 5 and len(readings) > 1 and readings[-2][2]:
+                    odd = [w for _, _, w in readings[-2:] if w and not (a.black and w == ["black"])]
+                    if len(odd) > 1 and shots < 5:
                         shots += 1
                         screen.save(logs / f"{case}-{shots}.png")
                         rights.append((shots, readings[-1][1]))
@@ -323,12 +326,13 @@ def one(app, case, a, root, logs):
                     if not j["landed"]:
                         late += 1
                         bad.append((j, "did not land in 15 s"))
-                    wrong, stood = judge(j, readings)
+                    runs, stood = judge(j, readings)
+                    wrong = [w for run in runs for w in run]
                     with open(logs / f"{case}-readings.txt", "a") as f:
                         print(f"RAW {j['i']}", " ".join(f"{w[0] - j['t0']:.0f}:{w[1]}{'g' if 'green' in w[2] else 'k' if 'black' in w[2] else 'x' if w[2] else ''}" for w in readings if w[0] >= j["t0"] - 100), file=f)
                     stands.append(stood)
                     if a.black:
-                        black, wrong = black_and_wrong(wrong)
+                        black, wrong = black_and_wrong(runs)
                         if black:
                             blacks.append(black)
                         if black > a.black:
@@ -368,7 +372,8 @@ def one(app, case, a, root, logs):
         lines.append(f"      black for a moment in {len(blacks)} of {jumps} jumps" + (f", {sorted(blacks)[len(blacks) // 2]:.0f} ms in the middle, {max(blacks):.0f} at the longest" if blacks else ""))
     if took:
         lines.append(f"      {times(took)}")
-    for j, why in bad[:8]:
+    # what was wrong before what was only black for long: eight are named
+    for j, why in sorted(bad, key=lambda b: b[1].startswith("black for"))[:8]:
         lines.append(f"      jump {j['i']} (kind {j['kind']}), {j['from'] / 1000:.2f} to {j['to'] / 1000:.2f}, landed after {(j['landed'] or 0) - j['t0']:.0f} ms: {why}" if j else f"      {why}")
     lines.append("      decoded with {}; out came {}".format(*player(logs, case)))
     if right and shots:
