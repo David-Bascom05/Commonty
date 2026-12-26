@@ -532,13 +532,14 @@ mod tests {
 
     // put back with its name free or taken since the Trash was drawn, its bytes
     // here or on a box that says nothing: at once, whole after a restart, and
-    // stored as a file saved there
+    // where Files arranges nothing, stored as a file saved there
     #[test]
     fn a_file_is_put_back_beside_a_box_that_says_nothing() {
         use crate::testing::{again, let_go, until_whole, with_slow_box};
-        for (here, taken) in [(true, false), (true, true), (false, false), (false, true)] {
+        for (arranges, here, taken) in [false, true].into_iter().flat_map(|a| [(a, true, false), (a, true, true), (a, false, false), (a, false, true)]) {
             let tmp = tempfile::tempdir().unwrap();
             let (d, slow) = with_slow_box(tmp.path());
+            d.arranges.store(arranges, std::sync::atomic::Ordering::Relaxed);
             let was = [b'a'; 5000];
             d.save_file("a.txt", &was).unwrap();
             ask(&d, json!({ "do": "delete", "names": ["a.txt"] })).unwrap();
@@ -553,8 +554,8 @@ mod tests {
             let done = told.recv_timeout(std::time::Duration::from_millis(500));
             slow.release();
             let name = if taken { "a (2).txt" } else { "a.txt" };
-            assert_eq!(done.expect("it waits for the box"), Ok(json!({ "names": [name] })), "its bytes here {here}, its name taken {taken}");
-            assert_eq!(d.with_client(|c| Ok(new_form(c))).unwrap(), [""; 0]);
+            assert_eq!(done.expect("it waits for the box"), Ok(json!({ "names": [name] })), "its bytes here {here}, its name taken {taken}, arranges {arranges}");
+            if !arranges { assert_eq!(d.with_client(|c| Ok(new_form(c))).unwrap(), [""; 0]); }
             until_whole(&d);
             drop(d);
             let d = again(tmp.path());
