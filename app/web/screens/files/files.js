@@ -68,6 +68,7 @@ export const files = {
   frame: "app",
   service: "Files",
   placeholder: "Search files",
+  monty: "files.search",
   sub: (p) => Boolean(p.folder) || Boolean(p.view && p.view !== "mine"),
   onSearch(q) { go("files", q ? { view: "search", query: q } : {}); },
   render(p) {

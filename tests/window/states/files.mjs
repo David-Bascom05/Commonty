@@ -42,7 +42,11 @@ await look({
       const over = await p.run(`import("./app.js").then((m) => { m.go("files", { view: "trash" }); return new Promise((r) => setTimeout(r, 300)); }).then(() => {
         const row = document.querySelector(".fs-row"), words = row.querySelector(".nm").getBoundingClientRect(), button = row.querySelector(".fs-small").getBoundingClientRect();
         return words.right > button.left; })`);
-      return over ? ["Put back lies over the name in Trash"] : [];
+      // on a phone the box is behind a button: that is what he points at
+      const points = await p.run(`Promise.all([import("./app.js"), import("./kit/monty.js")]).then(([a, m]) => { a.go("files");
+        const e = m.findControl(document, "files.search"), r = e?.getBoundingClientRect();
+        return Boolean(e) && r.width > 20 && e.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)); })`);
+      return [...(over ? ["Put back lies over the name in Trash"] : []), ...(points ? [] : ["Monty has no search to point at"])];
     }
     if (mode !== "refused") return [];
     const wrong = [], wait = "new Promise((r) => setTimeout(r, 300))", read = "document.querySelector('#view').innerText";

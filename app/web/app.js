@@ -94,7 +94,7 @@ export function take(id) { const v = $(id).value; $(id).value = ""; return v; }
 export let status = null;
 
 // Each screen: { frame: "gate" | "locked" | "app", service, search,
-// placeholder, sub (or sub(params)), render(params) -> element, leave(),
+// placeholder, monty (the search's mark for Monty), sub (or sub(params)), render(params) -> element, leave(),
 // back(), onSearch(text) for a search of its own }
 const screens = {
   welcome: signin.welcome, typeCode: signin.typeCode, login: signin.login, approve: signin.approve, securityKey: signin.securityKey, recovery: signin.recovery,
@@ -152,9 +152,9 @@ export function go(name, params = {}) {
     const sub = typeof screen.sub === "function" ? screen.sub(params) : screen.sub;
     const space = spaceBar(screen);
     header.update({ service: screen.service ?? "Commonty", search: screen.search !== false && !status?.guest,
-      placeholder: screen.placeholder ?? "",
+      placeholder: screen.placeholder ?? "", monty: screen.monty ?? "",
       name: status?.username ?? "", sub: Boolean(sub), query: params.query ?? "", spaces: space });
-  }
+  } else if (header.monty) header.monty = "";
   renderBanner();
   renderOffline();
   const view = $("view");

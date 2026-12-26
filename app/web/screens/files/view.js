@@ -12,6 +12,7 @@ export const file = {
   service: "Files",
   sub: true,
   placeholder: "Search files",
+  monty: "files.search",
   onSearch(q) { go("files", q ? { view: "search", query: q } : {}); },
   render(p) {
     const among = p.among ?? [{ name: p.name, namespace: p.namespace }];

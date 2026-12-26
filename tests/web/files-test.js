@@ -226,6 +226,33 @@ const tests = {
     check("one folder left", names().join() === "In", names().length);
     go(); await until("done", () => device.asked.length === 3 && !store.holds());
   },
+  async "Monty points at the header's search in Files, and a click on it is a click on the control"() {
+    const { go } = await import("/app.js");
+    const { findControl } = await import("/kit/monty.js");
+    const box = () => findControl(document, "files.search");
+    const clicked = [], hear = (e) => clicked.push(e.target.closest("[data-monty]")?.dataset.monty);
+    await fresh(["a.txt"]);
+    document.addEventListener("click", hear);
+    try {
+      for (const [screen, params] of [["files", {}], ["files", { folder: "Work" }], ["file", { name: "a.txt" }]]) {
+        go(screen, params);
+        const r = box()?.getBoundingClientRect();
+        check(`${screen}: it is the header's box`, box()?.matches("c-header .search") && r.width > 100 && r.height > 20);
+        for (const x of [r.left + 20, r.left + r.width / 2]) {
+          const at = document.elementFromPoint(x, r.top + r.height / 2);
+          clicked.length = 0;
+          at.click();
+          check(`${screen}: a click in it counts`, clicked.length > 0 && clicked.every((id) => id === "files.search"), clicked);
+        }
+      }
+      for (const screen of ["home", "whatsNew", "locked"]) {
+        go(screen);
+        check(`${screen}: no mark`, box() === null);
+        go("files");
+        check(`back from ${screen}`, box() !== null);
+      }
+    } finally { document.removeEventListener("click", hear); }
+  },
   async "ten thousand files stay as they are while others come in"() {
     const many = Array.from({ length: 10_000 }, (_, i) => `f${String(i).padStart(5, "0")}.txt`);
     await fresh(many);
