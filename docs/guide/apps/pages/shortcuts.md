@@ -21,6 +21,12 @@ On a Mac use Command where it says Ctrl.
 | Ctrl + Alt + T | Folds or opens every toggle |
 | Ctrl + Shift + M | Comment on the line |
 | Ctrl + / | The line's menu |
+| Ctrl + K or Ctrl + P | Search, with the pages you saw last |
+| Ctrl + N | A new page |
+| Ctrl + L | Copies the page's link |
+| Ctrl + [ and Ctrl + ] | Back and forward |
+| Ctrl + Shift + U | To the page this one is in |
+| Ctrl + \\ | Hides or shows the list of pages |
 | Esc | Chooses the line |
 | Shift + up or down | Chooses more lines |
 | Ctrl + A, twice | Chooses every line |
