@@ -51,7 +51,7 @@ export function mount(invoke, where = () => ({ app: "", place: "", title: "", su
     part("m-mark"), part("m-eyes", eye(), eye()), part("m-o"), part("m-wand"), part("m-hat"), part("m-z", "z"));
   const arrow = el("button", { className: "m-arrow", type: "button", ariaLabel: "Hide Monty", onclick: (e) => tuck(!tucked, e.detail === 0) }, part("m-arrow-i"));
   // the way to the setting of who answers
-  const withEl = el("button", { className: "m-chip", type: "button", hidden: true, onclick: () => document.dispatchEvent(new CustomEvent("monty-models")) });
+  const withEl = el("c-button", { className: "m-with", label: "", variant: "quiet", size: "small", hidden: true, onclick: () => document.dispatchEvent(new CustomEvent("monty-models")) });
   const log = el("div", { className: "m-log", role: "log", ariaLive: "polite" });
   const input = el("input", { className: "m-in", type: "text", ariaLabel: "Message to Monty", placeholder: "Ask, or say where to go", autocomplete: "off", maxLength: 1000 });
   let who = null;
@@ -102,7 +102,7 @@ export function mount(invoke, where = () => ({ app: "", place: "", title: "", su
     }
     for (const o of st.others) log.append(el("c-button", { label: `Ask ${o.label}`, variant: "secondary", size: "small", onclick: () => instead(o) }));
     if (st.others.length) log.append(el("c-button", { label: "Choose a model", variant: "quiet", size: "small", onclick: () => document.dispatchEvent(new CustomEvent("monty-models")) }));
-    withEl.textContent = who ? `Answers with ${who.name}` : "";
+    withEl.update({ label: `Answers with ${who?.name ?? ""}` });
     withEl.hidden = !who?.name;
     const w = sees();
     chipEl.textContent = chip(w.app, w.title, w.selected);
@@ -119,7 +119,7 @@ export function mount(invoke, where = () => ({ app: "", place: "", title: "", su
       st = applyAll(st, r.events || []);
       if (r.why) {
         st = failed(st, r.why, []);
-        const others = await minds?.others(who?.value ?? "").catch(() => []) ?? [];
+        const others = await minds?.others(who?.value ?? "").catch(() => []) ?? []; // his line stands, with the way to the setting
         if (mine !== turn) return;
         st = { ...st, others };
       }
