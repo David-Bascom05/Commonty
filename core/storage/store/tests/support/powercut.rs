@@ -19,7 +19,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 use tempfile::TempDir;
 
@@ -50,6 +50,9 @@ pub enum Event {
 pub struct Call {
     pub name: String,
     pub nth: usize,
+    /// How many changes the disk and the marks had before the call, and
+    /// after it: two calls that agree leave a killed box the same disk
+    pub changes: (usize, usize),
 }
 
 pub struct Trace {
@@ -127,6 +130,11 @@ pub fn strace(command: &Command, faults: &[String], log: &Path) -> String {
     let mut strace = Command::new("strace");
     strace.args(["-f", "-y", "-xx", "-s", "2000000", "-o"]).arg(log);
     strace.arg("-e").arg(format!("trace={TRACED}"));
+    // the kernel stops only at the traced calls, a quarter off the run time;
+    // under it strace 6.8 does not land its kills
+    if !faults.iter().any(|f| f.contains("signal=")) {
+        strace.arg("--seccomp-bpf");
+    }
     for fault in faults {
         strace.arg("-e").arg(format!("inject={fault}"));
     }
@@ -243,7 +251,8 @@ pub fn parse(log: &str, store: &Path, marks: &Path, before: &Image) -> Trace {
             out.injected = true;
         }
         if name != "lseek" {
-            out.calls.push(Call { name: name.into(), nth });
+            let so_far = out.events.len();
+            out.calls.push(Call { name: name.into(), nth, changes: (so_far, so_far) });
         }
         if failed {
             continue;
@@ -329,6 +338,9 @@ pub fn parse(log: &str, store: &Path, marks: &Path, before: &Image) -> Trace {
                 }
             }
             _ => {}
+        }
+        if name != "lseek" {
+            out.calls.last_mut().expect("pushed above").changes.1 = out.events.len();
         }
     }
     out
@@ -685,21 +697,35 @@ pub fn kill(call: &Call) -> Option<String> {
 /// Every call a whole run of the store makes, broken as `how` says
 pub fn faults(on: &impl Promises, how: fn(&Call) -> Option<String>) -> Vec<String> {
     let bench = Bench::new(on);
-    bench.history(&bench.run(0, &[])).calls.iter().filter_map(how).collect()
+    let mut calls = bench.history(&bench.run(0, &[])).calls;
+    let all = calls.len();
+    // a kill leaves only the disk: of the calls between the same changes, one
+    // stands for all. A call that fails is another matter for each
+    if calls.first().and_then(how).is_some_and(|f| f.contains("signal=")) {
+        let mut seen = HashSet::new();
+        calls.retain(|c| seen.insert(c.changes));
+    }
+    eprintln!("{} of {all} calls broken", calls.len());
+    calls.iter().filter_map(how).collect()
 }
 
 /// One run for each of `faults`, then the power cut once the writes are
 /// answered, on each of `disks`. What broke, each with how many faults broke it
-/// and the first; and how many faults reached the store
-pub fn broken_by<P: Promises>(on: &P, faults: &[String], restart: bool, disks: &[(Disk, P::Allowed)]) -> (Vec<String>, usize) {
+/// and the first; and how many faults reached the store. With `until`, no
+/// more faults are tried once one broke something that says it
+pub fn broken_by<P: Promises>(on: &P, faults: &[String], restart: bool, disks: &[(Disk, P::Allowed)], until: Option<&str>) -> (Vec<String>, usize) {
     let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
     let broke = Mutex::new(BTreeMap::<String, (usize, String)>::new());
     let landed = AtomicUsize::new(0);
+    let found = AtomicBool::new(false);
     std::thread::scope(|scope| {
         for part in faults.chunks(faults.len().div_ceil(threads)) {
-            let (broke, landed) = (&broke, &landed);
+            let (broke, landed, found) = (&broke, &landed, &found);
             scope.spawn(move || {
                 for fault in part {
+                    if found.load(Ordering::Relaxed) {
+                        break;
+                    }
                     let bench = Bench::new(on);
                     let mut logs = bench.run(0, std::slice::from_ref(fault));
                     let mut traced = bench.history(&logs);
@@ -713,6 +739,7 @@ pub fn broken_by<P: Promises>(on: &P, faults: &[String], restart: bool, disks: &
                     }
                     for (disk, allowed) in disks {
                         for line in cut(on, &bench, *disk, allowed.clone(), &traced.events, false).0 {
+                            found.fetch_or(until.is_some_and(|said| line.contains(said)), Ordering::Relaxed);
                             broke.lock().unwrap().entry(format!("{disk:?}: {line}")).or_insert((0, fault.clone())).0 += 1;
                         }
                     }
@@ -728,7 +755,7 @@ pub fn broken_by<P: Promises>(on: &P, faults: &[String], restart: bool, disks: &
 pub fn every_call<P: Promises>(on: &P, how: fn(&Call) -> Option<String>, restart: bool, disks: &[(Disk, P::Allowed)]) {
     let faults = faults(on, how);
     assert!(faults.len() > 50, "only {} calls to break", faults.len());
-    let (said, landed) = broken_by(on, &faults, restart, disks);
+    let (said, landed) = broken_by(on, &faults, restart, disks, None);
     println!("{} faults, {landed} seen in the store", faults.len());
     assert!(said.is_empty(), "{} broken promises:\n{}", said.len(), said.join("\n"));
     assert!(landed * 10 >= faults.len() * 9, "only {landed} of {} faults reached the store", faults.len());

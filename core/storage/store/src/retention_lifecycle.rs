@@ -2,7 +2,7 @@
 //! filesystem lock as publication/deletion; never accept a caller's clock or
 //! assertion that references are gone. Network evidence is collected outside
 //! that lock and all barriers are checked again before unlinking.
-use crate::{boxes::{atomic_write, DirStore}, retention, time_evidence as time};
+use crate::{boxes::{atomic_write, DirStore}, retention, retention_queue as queue, time_evidence as time};
 use serde::{Deserialize, Serialize};
 use std::{io, path::Path};
 
@@ -49,8 +49,10 @@ fn start(root:&Path,record:Record,policy:&time::Policy)->io::Result<()> {
     // the successor index entry first: a crash before the task leaves only
     // an entry that names no pending task, which lookups ignore
     if let Record::Commit{predecessor,successor,..}=&record {index_successor(root,successor,predecessor)?;}
+    let name=path.strip_prefix(TASKS).unwrap().trim_start_matches('/').to_string();
     atomic_write(root,&path,&encoded(&Task{record,retirement:retirement.id})?,None)?;
-    retention::sync_parents(root,&root.join(TASKS))
+    retention::sync_parents(root,&root.join(TASKS))?;
+    queue::add(root,&name,0)
 }
 
 // Which pending commit retirements name a commit as their successor: one
@@ -241,14 +243,12 @@ fn key_bytes(bytes:&[u8])->String {blake3::hash(bytes).to_hex().to_string()}
 
 #[derive(Clone,Debug,Default,Serialize,Deserialize)]
 pub struct Status {pub pending:usize,pub reclaimed:usize,pub warnings:Vec<String>,#[serde(default)]pub pending_is_lower_bound:bool,#[serde(default)]pub reconciliation_pending:bool}
-type AuditBatches=std::collections::BTreeMap<std::path::PathBuf,(Vec<Task>,usize,retention::PinAudit)>;
-thread_local! {static TASK_CURSORS:std::cell::RefCell<std::collections::BTreeMap<std::path::PathBuf,crate::nofollow::ReadDir>>=Default::default();static AUDIT_BATCHES:std::cell::RefCell<AuditBatches>=Default::default();}
-fn tasks(root:&Path,limit:usize)->io::Result<(Vec<Task>,usize)> {
-    let directory=retention::checked(root,TASKS)?;
-    let read=|entries:&mut crate::nofollow::ReadDir|->io::Result<Vec<Task>>{let mut out=Vec::new();for entry in entries.take(limit){let entry=entry?;if !entry.file_type()?.is_file(){return Err(bad("invalid lifecycle journal entry"));}let task:Task=serde_json::from_slice(&read_bounded(entry.path())?).map_err(bad)?;if entry.path()!=root.join(slot(&task.record)){return Err(bad("lifecycle identity mismatch"));}out.push(task);}Ok(out)};
-    if limit==usize::MAX{return match crate::nofollow::read_dir(directory){Ok(mut entries)=>{let out=read(&mut entries)?;let count=out.len();Ok((out,count))},Err(e) if e.kind()==io::ErrorKind::NotFound=>Ok((vec![],0)),Err(e)=>Err(e)};}
-    TASK_CURSORS.with(|cursors|{let mut cursors=cursors.borrow_mut();if !cursors.contains_key(root){if cursors.len()>=32{return Err(bad("lifecycle cursor root budget exceeded"));}match crate::nofollow::read_dir(&directory){Ok(entries)=>{cursors.insert(root.to_path_buf(),entries);},Err(e) if e.kind()==io::ErrorKind::NotFound=>return Ok((vec![],0)),Err(e)=>return Err(e)}}
-        let out=read(cursors.get_mut(root).unwrap())?;if out.len()<limit{cursors.remove(root);}let count=out.len();Ok((out,count))})
+fn read_task(path:&Path)->io::Result<Task>{serde_json::from_slice(&read_bounded(path)?).map_err(bad)}
+fn tasks(root:&Path)->io::Result<Vec<Task>> {
+    let entries=match crate::nofollow::read_dir(retention::checked(root,TASKS)?){Ok(e)=>e,Err(e) if e.kind()==io::ErrorKind::NotFound=>return Ok(vec![]),Err(e)=>return Err(e)};
+    let mut out=Vec::new();
+    for entry in entries{let entry=entry?;if !entry.file_type()?.is_file(){return Err(bad("invalid lifecycle journal entry"));}let task=read_task(&entry.path())?;if entry.path()!=root.join(slot(&task.record)){return Err(bad("lifecycle identity mismatch"));}out.push(task);}
+    Ok(out)
 }
 /// This local clock only suppresses early/repeated polling. It never supplies
 /// evidence or authorizes deletion; corrupt scheduling can only delay cleanup.
@@ -261,81 +261,353 @@ pub fn defer_retry(root:&Path,id:&str,seconds:u64)->io::Result<()> {
     let now=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs();
     atomic_write(root,&format!(".retained-v1/retirements/{id}/retry-after"),now.saturating_add(seconds.min(86400)).to_string().as_bytes(),None)
 }
-/// Safe with a caller-provided collector because all returned evidence is
-/// independently authenticated using the policy frozen at retirement.
-pub fn poll_with(store:&DirStore,collect:impl FnMut(&time::Policy,&[u8;32])->io::Result<time::Evidence>)->io::Result<Status> {poll_internal(store,collect,false)}
-fn poll_internal(store:&DirStore,mut collect:impl FnMut(&time::Policy,&[u8;32])->io::Result<time::Evidence>,scheduled:bool)->io::Result<Status> {
-    let cached=if scheduled{AUDIT_BATCHES.with(|b|b.borrow_mut().remove(store.root()))}else{None};
-    let (pending,total,mut audit)=match cached{Some(batch)=>batch,None=>{
-        let (pending,total)=store.with_authority_lock(|s|tasks(s.root(),if scheduled{3}else{usize::MAX}))?;
-        let names=pending.iter().filter(|task|!scheduled || retry_due(store.root(),&task.retirement)).filter_map(|task|match &task.record{Record::Version{name,..}=>Some(name.clone()),_=>None}).collect();
-        let audit=retention::PinAudit::begin(store.root(),names)?;(pending,total,audit)
-    }};
-    let mut status=Status{pending:total,pending_is_lower_bound:scheduled,..Status::default()};
+fn write_status(store:&DirStore,status:&Status)->io::Result<()> {
+    store.with_authority_lock(|s|{let bytes=encoded(status)?;if read_bounded(s.root().join(".retained-v1/lifecycle-status")).is_ok_and(|old|old==bytes){return Ok(());}atomic_write(s.root(),".retained-v1/lifecycle-status",&bytes,None)})
+}
+/// Under the authority lock, once signed time may allow it: reclaim what
+/// `task` retires and drop it. None: republished or replaced meanwhile.
+/// Some(false): not yet, by signed time or a reference.
+fn finish(store:&DirStore,task:&Task,r:&time::Retirement,evidence:&time::Evidence,nonce:&[u8;32],pins:&mut retention::PinEvidence,read:&mut usize)->io::Result<Option<bool>> {
+    store.with_authority_lock(|s| {
+        let root=s.root();
+        // A concurrent republish/delete may have replaced this task.
+        let Some(now)=read_optional(root,&slot(&task.record))? else{return Ok(None)};
+        let now:Task=serde_json::from_slice(&now).map_err(bad)?;
+        if now.retirement!=task.retirement || now.record!=task.record{return Ok(None);}
+        if !time::authorize(root,&r.id,evidence)? {return Ok(Some(false));}
+        let anchor=r.start.as_ref().ok_or_else(||bad("missing time anchor"))?;
+        let before=time::verify(&r.policy,&r.nonce,anchor)?;
+        let after=time::verify(&r.policy,nonce,evidence)?;
+        // what saves have pinned since the audit
+        *read+=pins.catch_up(root,&mut |_|{})?;
+        let done=reclaim(root,&task.record,&task.retirement,before.upper,after.lower,pins)?;
+        // the task first: a crash between leaves an index entry
+        // naming no pending task, which lookups ignore
+        if done {remove(root,&slot(&task.record))?;unindex_successor(root,&task.record)?;}
+        Ok(Some(done))
+    })
+}
+fn retirement_of(store:&DirStore,task:&Task)->io::Result<time::Retirement> {
+    let r=store.with_authority_lock(|s|time::load(s.root(),&task.retirement))?;
+    if r.record!=encoded(&task.record)? {return Err(bad("retirement record does not match lifecycle task"));}
+    Ok(r)
+}
+/// Every pending retirement, at once. Safe with a caller-provided collector
+/// because all returned evidence is independently authenticated using the
+/// policy frozen at retirement. The daemon goes by `Cleaner` instead.
+pub fn poll_with(store:&DirStore,mut collect:impl FnMut(&time::Policy,&[u8;32])->io::Result<time::Evidence>)->io::Result<Status> {
+    let pending=store.with_authority_lock(|s|tasks(s.root()))?;
+    let names=pending.iter().filter_map(|task|match &task.record{Record::Version{name,..}=>Some(name.clone()),_=>None}).collect();
+    let mut audit=retention::PinAudit::begin(store.root(),names)?;
+    let mut status=Status{pending:pending.len(),..Status::default()};
     // a purge a crash left part way finishes first
     if let Err(e)=store.with_authority_lock(|s|crate::purge::resume(s.root())) {status.warnings.push(format!("a public copy's purge did not finish: {e}"));}
-    let mut pace=ReadPacer::new(if scheduled{10*1024*1024}else{0});
-    loop {if audit.advance(store.root(),&mut |n|pace.charge(n))?{break;}
-    if scheduled{
-        AUDIT_BATCHES.with(|b|b.borrow_mut().insert(store.root().to_path_buf(),(pending,total,audit)));
-        status.reconciliation_pending=true;status.warnings.push("independent pin audit reconciliation pending".into());
-        store.with_authority_lock(|s|{let bytes=encoded(&status)?;if read_bounded(s.root().join(".retained-v1/lifecycle-status")).is_ok_and(|old|old==bytes){return Ok(());}atomic_write(s.root(),".retained-v1/lifecycle-status",&bytes,None)})?;return Ok(status);
-    }}
-    let pin_evidence=audit.finish()?;
-    let mut retries=Vec::new();
+    while !audit.advance(store.root(),&mut |_|{})? {}
+    let mut pins=audit.finish()?;
     for task in pending {
         let result=(||->io::Result<bool>{
-            let r=store.with_authority_lock(|s|time::load(s.root(),&task.retirement))?;
-            if r.record!=encoded(&task.record)? {return Err(bad("retirement record does not match lifecycle task"));}
-            if scheduled && !retry_due(store.root(),&r.id){return Ok(false);}
+            let r=retirement_of(store,&task)?;
             if r.start.is_none() {
                 let evidence=collect(&r.policy,&r.nonce)?;
                 store.with_authority_lock(|s|time::anchor(s.root(),&r.id,evidence))?;
-                if scheduled{store.with_authority_lock(|s|defer_retry(s.root(),&r.id,86400))?;}
                 return Ok(false);
             }
             let nonce=store.with_authority_lock(|s|time::new_expiry_challenge(s.root(),&r.id))?;
             let evidence=collect(&r.policy,&nonce)?;
-            store.with_authority_lock(|s| {
-                let root=s.root();
-                // A concurrent republish/delete may have replaced this task.
-                let Some(now)=read_optional(root,&slot(&task.record))? else{return Ok(false)};
-                let now:Task=serde_json::from_slice(&now).map_err(bad)?;
-                if now.retirement!=task.retirement || now.record!=task.record{return Ok(false);}
-                if !time::authorize(root,&r.id,&evidence)? {if scheduled{defer_retry(root,&r.id,86400)?;}return Ok(false);}
-                let anchor=r.start.as_ref().ok_or_else(||bad("missing time anchor"))?;
-                let before=time::verify(&r.policy,&r.nonce,anchor)?;
-                let after=time::verify(&r.policy,&nonce,&evidence)?;
-                let done=reclaim(root,&task.record,&task.retirement,before.upper,after.lower,&pin_evidence)?;
-                // the task first: a crash between leaves an index entry
-                // naming no pending task, which lookups ignore
-                if done {remove(root,&slot(&task.record))?;unindex_successor(root,&task.record)?;}
-                Ok(done)
-            })
+            Ok(finish(store,&task,&r,&evidence,&nonce,&mut pins,&mut 0)?==Some(true))
         })();
-        match result {Ok(true)=>{status.reclaimed+=1;status.pending-=1;},Ok(false)=>(),Err(e)=>{if e.kind()==io::ErrorKind::WouldBlock{status.reconciliation_pending=true;retries.push(task.clone());}else if scheduled{let _=store.with_authority_lock(|s|defer_retry(s.root(),&task.retirement,3600));}status.warnings.push(format!("retention held: {e}"));}}
+        match result {Ok(true)=>{status.reclaimed+=1;status.pending-=1;},Ok(false)=>(),Err(e)=>{if e.kind()==io::ErrorKind::WouldBlock{status.reconciliation_pending=true;}status.warnings.push(format!("retention held: {e}"));}}
     }
-    if scheduled && !retries.is_empty(){AUDIT_BATCHES.with(|b|b.borrow_mut().insert(store.root().to_path_buf(),(retries,total,retention::PinAudit::completed(pin_evidence))));}
-    store.with_authority_lock(|s|{let bytes=encoded(&status)?;if read_bounded(s.root().join(".retained-v1/lifecycle-status")).is_ok_and(|old|old==bytes){return Ok(());}atomic_write(s.root(),".retained-v1/lifecycle-status",&bytes,None)})?;
+    write_status(store,&status)?;
     Ok(status)
 }
-pub fn poll(store:&DirStore)->io::Result<Status> {poll_internal(store,time::collect,true)}
 
-// Whether a pending commit retirement names `name` as its successor: the
-// index's entries for it, each checked against the task slot it names
+fn local_time()->u64 {std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs()}
+/// Journal entries put back in the queue per round, and how often the whole
+/// journal is gone through for them (and once after each start).
+const SWEEP_STEP:usize=256;
+const SWEEP_EVERY:std::time::Duration=std::time::Duration::from_secs(86400);
+/// Longer than this waiting for an audit, an item makes room for others.
+const HELD_IN_HAND:std::time::Duration=std::time::Duration::from_secs(3600);
+
+/// The daemon's cleanup of one disk: rounds over the retirements that are due
+/// (`retention_queue`), each bounded in time and bytes.
+#[derive(Default)]
+pub struct Cleaner {
+    /// signed time less this box's clock, as last seen: the clock only says
+    /// when to look, and a wrong one is corrected by what looking finds
+    offset:i64,
+    sweep:Option<crate::nofollow::ReadDir>,
+    swept:Option<std::time::Instant>,
+    pins:Option<retention::PinEvidence>,
+    waiting:std::collections::BTreeMap<String,std::time::Instant>,
+}
+impl Cleaner {
+    /// `clock` is this box's (Unix seconds); `between` runs after each item,
+    /// for the caller to give way to people's requests.
+    pub fn round(&mut self,store:&DirStore,budget:queue::Budget,collect:&mut dyn FnMut(&time::Policy,&[u8;32])->io::Result<time::Evidence>,clock:&dyn Fn()->u64,between:&mut dyn FnMut())->io::Result<(queue::Round,Status)> {
+        let started=std::time::Instant::now();
+        let mut status=Status{pending_is_lower_bound:true,..Status::default()};
+        // a purge a crash left part way finishes first
+        if let Err(e)=store.with_authority_lock(|s|crate::purge::resume(s.root())) {status.warnings.push(format!("a public copy's purge did not finish: {e}"));}
+        let sweeping=self.sweep(store,clock)?;
+        let mut run=Run{cleaner:self,store,budget,collect,clock,between,started,bytes:0,batch:Default::default(),status};
+        let mut round=queue::round(&mut run)?;
+        let mut status=run.status;
+        if sweeping && round==queue::Round::Idle {round=queue::Round::More;}
+        status.reconciliation_pending=round!=queue::Round::Idle;
+        write_status(store,&status)?;
+        Ok((round,status))
+    }
+    pub fn round_now(&mut self,store:&DirStore,between:&mut dyn FnMut())->io::Result<queue::Round> {
+        Ok(self.round(store,queue::ROUND,&mut time::collect,&local_time,between)?.0)
+    }
+    fn now(&self,clock:&dyn Fn()->u64)->u64 {clock().saturating_add_signed(self.offset)}
+    /// One step of putting back in the queue what the journal holds and the
+    /// queue may not: after a crash, or from before there was a queue.
+    fn sweep(&mut self,store:&DirStore,clock:&dyn Fn()->u64)->io::Result<bool> {
+        if self.sweep.is_none() {
+            if self.swept.is_some_and(|at|at.elapsed()<SWEEP_EVERY) {return Ok(false);}
+            self.sweep=match crate::nofollow::read_dir(retention::checked(store.root(),TASKS)?){Ok(e)=>Some(e),Err(e) if e.kind()==io::ErrorKind::NotFound=>None,Err(e)=>return Err(e)};
+        }
+        for _ in 0..SWEEP_STEP {
+            let Some(entry)=self.sweep.as_mut().and_then(|entries|entries.next()) else {self.sweep=None;self.swept=Some(std::time::Instant::now());return Ok(false);};
+            let path=entry?.path();
+            let now=self.now(clock);
+            store.with_authority_lock(|s| {
+                let task=match read_task(&path){Ok(t)=>t,Err(e) if e.kind()==io::ErrorKind::NotFound=>return Ok(()),Err(e)=>return Err(e)};
+                // a damaged retirement is queued too, to be reported
+                let at=time::load(s.root(),&task.retirement).and_then(|r|look_at(s.root(),&r,now)).unwrap_or(0);
+                queue::add(s.root(),&path.file_name().ok_or_else(||bad("unnamed task"))?.to_string_lossy(),at)
+            })?;
+        }
+        Ok(true)
+    }
+}
+/// The signed time from which `r` may go; None before it is anchored.
+fn signed_due(r:&time::Retirement)->io::Result<Option<u64>> {
+    let Some(start)=&r.start else{return Ok(None)};
+    Ok(Some(time::verify(&r.policy,&r.nonce,start)?.upper.saturating_add(commonty_storage_core::retention::MINIMUM_SECONDS)))
+}
+/// When to look next: when due, or when last put off to, whichever is later.
+fn look_at(root:&Path,r:&time::Retirement,now:u64)->io::Result<u64> {
+    let put_off=read_string(root.join(format!(".retained-v1/retirements/{}/retry-after",r.id))).ok().and_then(|s|s.parse::<u64>().ok())
+        // a time written by a clock far ahead must not hold anything for good
+        .filter(|&at|at<=now.saturating_add(86400)).unwrap_or(0);
+    Ok(signed_due(r)?.unwrap_or(0).max(put_off))
+}
+
+struct Item {bucket:u64,key:String,task:Task}
+struct Run<'a> {
+    cleaner:&'a mut Cleaner, store:&'a DirStore, budget:queue::Budget,
+    collect:&'a mut dyn FnMut(&time::Policy,&[u8;32])->io::Result<time::Evidence>,
+    clock:&'a dyn Fn()->u64, between:&'a mut dyn FnMut(),
+    started:std::time::Instant, bytes:u64,
+    /// the names of the versions in hand, audited together
+    batch:std::collections::BTreeSet<String>,
+    status:Status,
+}
+impl Run<'_> {
+    fn now(&self)->u64 {self.cleaner.now(self.clock)}
+    fn put_off(&self,item:&Item,at:u64)->io::Result<()> {
+        self.store.with_authority_lock(|s| {
+            let root=s.root();
+            atomic_write(root,&format!(".retained-v1/retirements/{}/retry-after",item.task.retirement),at.to_string().as_bytes(),None)?;
+            queue::add(root,&item.key,at)?;
+            if queue::bucket(at)!=item.bucket {queue::remove(root,&item.key,item.bucket)?;}
+            Ok(())
+        })
+    }
+    /// Signed time as seen in evidence just collected.
+    fn learn(&mut self,policy:&time::Policy,nonce:&[u8;32],evidence:&time::Evidence)->io::Result<()> {
+        let signed=time::verify(policy,nonce,evidence)?.lower;
+        self.cleaner.offset=(signed as i64).saturating_sub((self.clock)() as i64);
+        Ok(())
+    }
+    /// The independent pin audit of the versions in hand, kept while no ledger
+    /// changes.
+    fn audit(&mut self,name:&str)->io::Result<()> {
+        if self.cleaner.pins.as_ref().is_some_and(|p|p.covers(name)) {return Ok(());}
+        self.cleaner.pins=None;
+        let mut audit=retention::PinAudit::begin_following(self.store.root(),self.batch.clone())?;
+        let mut pace=ReadPacer::new(10*1024*1024);
+        let bytes=&mut self.bytes;
+        while !audit.advance(self.store.root(),&mut |n|{*bytes+=n as u64;pace.charge(n)})? {(self.between)();}
+        self.cleaner.pins=Some(audit.finish()?);
+        Ok(())
+    }
+    /// Ok(None): signed time cannot be had.
+    fn look(&mut self,item:&Item)->io::Result<Option<()>> {
+        let r=retirement_of(self.store,&item.task)?;
+        let now=self.now();
+        let at=look_at(self.store.root(),&r,now)?;
+        if at>now {self.put_off(item,at)?;return Ok(Some(()));}
+        let Some(due)=signed_due(&r)? else {
+            let evidence=match (self.collect)(&r.policy,&r.nonce){Ok(e)=>e,Err(e)=>return self.without_time(item,e)};
+            let anchored=self.store.with_authority_lock(|s|time::anchor(s.root(),&r.id,evidence.clone()))?;
+            self.learn(&r.policy,&r.nonce,&evidence)?;
+            let due=signed_due(&anchored)?.ok_or_else(||bad("anchor not kept"))?;
+            self.put_off(item,due)?;
+            return Ok(Some(()));
+        };
+        // evidence that already showed the interval over still does: time
+        // only goes on, so an item that waited asks nobody again
+        let base=format!(".retained-v1/retirements/{}",r.id);
+        let stored=(||->Option<([u8;32],time::Evidence)>{
+            let nonce=read_bounded(self.store.root().join(format!("{base}/expiry-nonce"))).ok()?.try_into().ok()?;
+            let evidence=serde_json::from_slice(&read_bounded(self.store.root().join(format!("{base}/expiry-evidence"))).ok()?).ok()?;
+            time::expired(&r,&nonce,&evidence).ok()?.then_some((nonce,evidence))
+        })();
+        let (nonce,evidence)=match stored {Some(kept)=>kept,None=>{
+            let nonce=self.store.with_authority_lock(|s|time::new_expiry_challenge(s.root(),&r.id))?;
+            let evidence=match (self.collect)(&r.policy,&nonce){Ok(e)=>e,Err(e)=>return self.without_time(item,e)};
+            self.learn(&r.policy,&nonce,&evidence)?;
+            if !time::expired(&r,&nonce,&evidence)? {self.put_off(item,due.max(self.now().saturating_add(600)))?;return Ok(Some(()));}
+            (nonce,evidence)
+        }};
+        if let Record::Version{name,..}=&item.task.record {
+            self.audit(name)?;
+            self.bytes+=std::fs::symlink_metadata(self.store.root().join(name)).map_or(0,|m|m.len());
+        }
+        // a commit's retirement asks nothing of the audit
+        let mut none;
+        let pins=match (&item.task.record,&mut self.cleaner.pins) {(Record::Version{..},Some(pins))=>pins,_=>{none=retention::PinAudit::begin(self.store.root(),Default::default())?.finish()?;&mut none}};
+        let mut read=0;
+        let done=finish(self.store,&item.task,&r,&evidence,&nonce,pins,&mut read)?;
+        self.bytes+=read as u64;
+        // a commit gone releases what it pinned: the next audit says so
+        if done==Some(true) && matches!(item.task.record,Record::Commit{..}) {self.cleaner.pins=None;}
+        match done {
+            Some(true)=>{queue::remove(self.store.root(),&item.key,item.bucket)?;self.status.reclaimed+=1;},
+            // replaced meanwhile: the new obligation has its own entry
+            None=>self.put_off(item,self.now().saturating_add(600))?,
+            // still referred to: looked at again the less often the longer it is
+            Some(false)=>{let now=self.now();self.put_off(item,now.saturating_add((now.saturating_sub(due)/2).clamp(600,86400)))?;},
+        }
+        Ok(Some(()))
+    }
+    fn without_time(&mut self,item:&Item,e:io::Error)->io::Result<Option<()>> {
+        self.warn(format!("retention held: {e}"));
+        self.put_off(item,self.now().saturating_add(3600))?;
+        Ok(None)
+    }
+    fn warn(&mut self,warning:String) {
+        if self.status.warnings.len()<8 && !self.status.warnings.contains(&warning) {self.status.warnings.push(warning);}
+    }
+}
+impl queue::Work for Run<'_> {
+    type Item=Item;
+    fn take(&mut self,max:usize)->io::Result<Vec<Item>> {
+        let mut items=Vec::new();
+        while items.is_empty() {
+            let due=queue::due(self.store.root(),self.now(),max)?;
+            if due.is_empty() {break;}
+            for (bucket,key) in due {
+                let path=retention::checked(self.store.root(),&format!("{TASKS}/{key}"))?;
+                match self.store.with_authority_lock(|_|read_task(&path)) {
+                    Ok(task)=>items.push(Item{bucket,key,task}),
+                    Err(e) if e.kind()==io::ErrorKind::NotFound=>queue::remove(self.store.root(),&key,bucket)?,
+                    Err(e)=>{self.warn(format!("retention held: {e}"));queue::remove(self.store.root(),&key,bucket)?;},
+                }
+            }
+        }
+        // commits first: retiring one releases the pins its versions wait for
+        items.sort_by_key(|i|matches!(i.task.record,Record::Version{..}));
+        self.batch=items.iter().filter_map(|i|match &i.task.record{Record::Version{name,..}=>Some(name.clone()),_=>None}).collect();
+        let digests=items.iter().filter_map(|i|match &i.task.record{Record::Version{digest,..}=>Some(digest.clone()),_=>None}).collect();
+        retention::keep_sweeps(self.store.root(),&digests);
+        self.status.pending=self.status.pending.max(items.len());
+        Ok(items)
+    }
+    fn step(&mut self,item:&Item)->queue::Step {
+        // a commit goes only after the ones it replaced: those first, however
+        // the queue has them
+        match self.older_first(item) {
+            Ok(Some(queue::Step::Stop))=>return queue::Step::Stop,
+            Err(e)=>self.warn(format!("retention held: {e}")),
+            _=>{}
+        }
+        self.one(item)
+    }
+    fn spent(&mut self)->bool {self.started.elapsed()>=self.budget.time || self.bytes>=self.budget.bytes}
+}
+impl Run<'_> {
+    /// Everything pending that must go before `item`, oldest first, while the
+    /// budget lasts.
+    fn older_first(&mut self,item:&Item)->io::Result<Option<queue::Step>> {
+        let name=match &item.task.record {
+            Record::Commit{predecessor,..}=>predecessor,
+            Record::Version{name,..} if retention::commit_namespace(name).is_some()=>name,
+            _=>return Ok(None),
+        };
+        // each found names the one before it; the last found is the oldest
+        let mut older=Vec::new();
+        let mut seen=std::collections::BTreeSet::new();
+        let mut names=vec![name.clone()];
+        while let Some(name)=names.pop() {
+            for (key,task) in self.store.with_authority_lock(|s|waiting_on(s.root(),&name))? {
+                if !seen.insert(key.clone()) {continue;}
+                if let Record::Commit{predecessor,..}=&task.record {names.push(predecessor.clone());}
+                older.push((key,task));
+            }
+        }
+        for (key,task) in older.into_iter().rev() {
+            let r=retirement_of(self.store,&task)?;
+            let at=look_at(self.store.root(),&r,self.now())?;
+            // not due, or put off: what follows it waits too
+            if at>self.now() {continue;}
+            let step=self.one(&Item{bucket:queue::bucket(at),key,task});
+            if matches!(step,queue::Step::Stop) || self.started.elapsed()>=self.budget.time {return Ok(Some(step));}
+        }
+        Ok(None)
+    }
+    fn one(&mut self,item:&Item)->queue::Step {
+        let step=match self.look(item) {
+            Ok(Some(()))=>{self.cleaner.waiting.remove(&item.key);queue::Step::Moved},
+            Ok(None)=>queue::Step::Stop,
+            Err(e) if e.kind()==io::ErrorKind::WouldBlock=>{
+                self.warn(format!("retention held: {e}"));
+                let since=*self.cleaner.waiting.entry(item.key.clone()).or_insert_with(std::time::Instant::now);
+                if since.elapsed()<HELD_IN_HAND {queue::Step::Waiting} else {
+                    self.cleaner.waiting.remove(&item.key);
+                    let _=self.put_off(item,self.now().saturating_add(3600));
+                    queue::Step::Moved
+                }
+            },
+            Err(e)=>{
+                self.warn(format!("retention held: {e}"));
+                match self.put_off(item,self.now().saturating_add(3600)) {Ok(())=>queue::Step::Moved,Err(_)=>queue::Step::Stop}
+            },
+        };
+        (self.between)();
+        step
+    }
+}
+
+// Whether a pending commit retirement names `name` as its successor
 fn successor_pending(root:&Path,name:&str)->io::Result<bool> {
+    Ok(!waiting_on(root,name)?.is_empty())
+}
+// The pending commit retirements that name `name` as their successor, so go
+// before it: the index's entries for it, each checked against the task slot
+// it names
+fn waiting_on(root:&Path,name:&str)->io::Result<Vec<(String,Task)>> {
     ensure_successor_index(root)?;
     let dir=format!("{SUCCESSORS}/{}",key(name));
-    let entries=match crate::nofollow::read_dir(retention::checked(root,&dir)?){Ok(e)=>e,Err(e) if e.kind()==io::ErrorKind::NotFound=>return Ok(false),Err(e)=>return Err(e)};
+    let entries=match crate::nofollow::read_dir(retention::checked(root,&dir)?){Ok(e)=>e,Err(e) if e.kind()==io::ErrorKind::NotFound=>return Ok(vec![]),Err(e)=>return Err(e)};
+    let mut out=Vec::new();
     for entry in entries {
         let entry=entry?;
         let predecessor=read_string(entry.path())?;
         let identity=Record::Commit{predecessor,successor:String::new(),certificate:String::new(),pins_digest:String::new()};
         let Some(bytes)=read_optional(root,&slot(&identity))? else {continue};
         let task:Task=serde_json::from_slice(&bytes).map_err(bad)?;
-        if matches!(&task.record,Record::Commit{successor,..} if successor==name){return Ok(true);}
+        if matches!(&task.record,Record::Commit{successor,..} if successor==name){
+            let slot=slot(&task.record);
+            out.push((slot[TASKS.len()+1..].to_string(),task));
+        }
     }
-    Ok(false)
+    Ok(out)
 }
 
 /// Called only after signed time authorization, under the authority lock.
@@ -749,12 +1021,202 @@ mod tests {
     fn scheduled_passes_bound_and_defer_signed_time_requests() {
         let dir=tempfile::tempdir().unwrap();let store=DirStore::create_local(dir.path()).unwrap().with_retention_policy(policy()).unwrap();
         for i in 0..5{let name=format!("o/a/{i}");store.put(&name,name.as_bytes()).unwrap();store.delete(&name).unwrap();}
-        let calls=std::cell::Cell::new(0usize);
-        let pass=||{let before=calls.get();poll_internal(&store,|p,n|{calls.set(calls.get()+1);Ok(evidence(p,n,1000))},true).unwrap();let made=calls.get()-before;assert!(made<=3,"one pass made {made} signed-time requests");};
-        for _ in 0..10{if calls.get()==5{break;}pass();}
-        assert_eq!(calls.get(),5,"every obligation is anchored once");
-        for _ in 0..4{pass();}
-        assert_eq!(calls.get(),5,"anchored obligations are not queried again within their retry delay");
+        let mut cleaner=Cleaner::default();let mut calls=0usize;
+        // a round with no time to spend looks at one item
+        let none=queue::Budget{time:std::time::Duration::ZERO,bytes:u64::MAX};
+        for pass in 0..9 {
+            let before=calls;
+            cleaner.round(&store,none,&mut |p,n|{calls+=1;Ok(evidence(p,n,1000))},&||1000,&mut ||{}).unwrap();
+            assert_eq!(calls-before,usize::from(pass<5),"signed-time requests in pass {pass}");
+        }
+        assert_eq!(calls,5,"every obligation is anchored once, and not asked about again before it is due");
+    }
+    // rounds of `cleaner` at signed and box time `now` until `done` holds
+    fn rounds(cleaner:&mut Cleaner,store:&DirStore,signed:u64,clock:u64,mut done:impl FnMut(&Status)->bool)->(usize,usize) {
+        let mut asked=0;
+        for round in 1..2000 {
+            let (_,status)=cleaner.round(store,queue::ROUND,&mut |p,n|{asked+=1;Ok(evidence(p,n,signed))},&||clock,&mut ||{}).unwrap();
+            if done(&status) {return (round,asked);}
+        }
+        panic!("cleanup did not get there: {:?}; anchored {}, pending {}",cleaner.round(store,queue::ROUND,&mut |p,n|Ok(evidence(p,n,signed)),&||clock,&mut ||{}).unwrap(),anchored(store.root()),tasks(store.root()).unwrap().len());
+    }
+    fn delete_some(store:&DirStore,names:std::ops::Range<usize>) {
+        for i in names {let name=format!("o/a/{i}");store.put(&name,name.as_bytes()).unwrap();store.delete(&name).unwrap();}
+    }
+    fn anchored(root:&Path)->usize {
+        tasks(root).unwrap().iter().filter(|t|time::load(root,&t.retirement).unwrap().start.is_some()).count()
+    }
+    fn gone(store:&DirStore,names:std::ops::Range<usize>)->bool {
+        names.into_iter().all(|i|{let name=format!("o/a/{i}");store.retained_versions_for_name(&name).unwrap().is_empty()})
+    }
+    // signed 90 days after an anchor at 1000, and the hour the queue rounds up to
+    const DUE:u64=1002+commonty_storage_core::retention::MINIMUM_SECONDS;
+    const HOUR_LATER:u64=DUE+3600;
+
+    // Three looks a minute, a task not yet due taking one as much as a due
+    // one: 100 due among 1,000 waiting took 367 rounds, six hours, and past
+    // some 200 saves a day space never caught up.
+    #[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
+    #[test]
+    fn what_is_due_goes_at_once_however_much_is_waiting() {
+        let dir=tempfile::tempdir().unwrap();let store=DirStore::create_local(dir.path()).unwrap().with_retention_policy(policy()).unwrap();
+        let mut cleaner=Cleaner::default();
+        delete_some(&store,0..40);
+        rounds(&mut cleaner,&store,1000,1000,|_|anchored(dir.path())==40);
+        delete_some(&store,40..440);
+        rounds(&mut cleaner,&store,5_000_000,5_000_000,|_|anchored(dir.path())==440);
+        let mut reclaimed=0;
+        let (_,asked)=rounds(&mut cleaner,&store,HOUR_LATER,HOUR_LATER,|s|{reclaimed+=s.reclaimed;reclaimed==40});
+        assert!(gone(&store,0..40));
+        assert_eq!(asked,40,"signed time is asked for what is due, once each, and for nothing else");
+        assert_eq!(tasks(dir.path()).unwrap().len(),400);
+    }
+    // the box's clock only says when to look
+    #[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
+    #[test]
+    fn no_clock_of_the_boxes_lets_anything_go_early() {
+        let dir=tempfile::tempdir().unwrap();let store=DirStore::create_local(dir.path()).unwrap().with_retention_policy(policy()).unwrap();
+        let mut cleaner=Cleaner::default();
+        delete_some(&store,0..3);
+        rounds(&mut cleaner,&store,1000,1000,|_|anchored(dir.path())==3);
+        // years ahead, while signed time is a second short of 90 days
+        let early=DUE-2;
+        for clock in [u64::MAX/2,DUE+400*86400,u64::MAX/2] {
+            let mut cleaner=Cleaner::default();
+            for _ in 0..3 {cleaner.round(&store,queue::ROUND,&mut |p,n|Ok(evidence(p,n,early)),&||clock,&mut ||{}).unwrap();}
+        }
+        for i in 0..3{assert!(store.get(&format!("o/a/{i}")).is_err());assert!(!store.retained_versions_for_name(&format!("o/a/{i}")).unwrap().is_empty(),"went before its 90 days");}
+        // the clock right again, or far behind with the difference seen once
+        let mut reclaimed=0;
+        let mut cleaner=Cleaner{offset:(DUE+86400) as i64-5,..Cleaner::default()};
+        rounds(&mut cleaner,&store,DUE+86400,5,|s|{reclaimed+=s.reclaimed;reclaimed==3});
+    }
+    // a crash, or a journal from before there was a queue
+    #[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
+    #[test]
+    fn what_the_queue_lost_is_put_back_from_the_journal() {
+        let dir=tempfile::tempdir().unwrap();let store=DirStore::create_local(dir.path()).unwrap().with_retention_policy(policy()).unwrap();
+        delete_some(&store,0..300);
+        rounds(&mut Cleaner::default(),&store,1000,1000,|_|anchored(dir.path())==300);
+        fs::remove_dir_all(dir.path().join(".retained-v1/due")).unwrap();
+        let mut reclaimed=0;
+        rounds(&mut Cleaner::default(),&store,HOUR_LATER,HOUR_LATER,|s|{reclaimed+=s.reclaimed;reclaimed==300});
+        assert!(gone(&store,0..300));
+    }
+    // saves go on while an object waits for its audit, and each changes what
+    // the pin audit was taken against
+    #[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
+    #[test]
+    fn saves_between_rounds_do_not_hold_cleanup_up() {
+        let dir=tempfile::tempdir().unwrap();let store=DirStore::create_local(dir.path()).unwrap().with_retention_policy(policy()).unwrap();
+        let mut cleaner=Cleaner::default();
+        delete_some(&store,0..40);
+        rounds(&mut cleaner,&store,1000,1000,|_|anchored(dir.path())==40);
+        let (mut reclaimed,mut saved)=(0,0);
+        rounds(&mut cleaner,&store,HOUR_LATER,HOUR_LATER,|s|{
+            reclaimed+=s.reclaimed;
+            retention::pin_generation(dir.path(),true).unwrap();
+            saved+=1;store.put(&format!("o/b/{saved}"),b"new").unwrap();
+            reclaimed==40
+        });
+    }
+    // `n` replaced commits in a row, each naming the one before as the one it
+    // follows, admitted and pending retirement as the authority leaves them
+    fn chain(store:&DirStore,n:u64)->Vec<String> {
+        use crate::{shared_recovery as shared,recovery_certificate::{Binding,Receipt}};
+        use ed25519_dalek::SigningKey;
+        let dir=store.root().to_path_buf();
+        let writer=SigningKey::from_bytes(&[43;32]);let authority=SigningKey::from_bytes(&[44;32]);
+        let binding=Binding{authority:authority.verifying_key().to_bytes(),place:1,home:1,region:1};
+        let mut envelope=shared::Envelope{schema:1,namespace:"s/record/files/thing/".into(),
+            signer:writer.verifying_key().to_bytes(),keyset:"epoch-keyset".into(),epoch:1,generation:1,
+            sequence:0,assignment_epoch:1,protected:false,payload:b"sealed catalog".to_vec(),
+            requirements:vec![],bindings:vec![binding.clone()],predecessors:vec![],continuity:vec![],retained_envelopes:vec![],bootstrap_anchors:vec![binding.clone()],protection_witnesses:vec![],signature:vec![],requirement_list:None,loaded:None};
+        let mut names:Vec<String>=Vec::new();
+        for i in 0..=n {
+            envelope.sequence=i+1;envelope.predecessors=names.last().cloned().into_iter().collect();
+            let bytes=envelope.sign(&writer).unwrap();let name=shared::name(&bytes).unwrap();
+            let object=retention::capture(&dir,&name,&bytes,None).unwrap();
+            retention::publish(&dir,&name,&object,None).unwrap();
+            let pins=retention::Pins{name:name.clone(),digest:key_bytes(&bytes),dependencies:vec![]};
+            atomic_write(&dir,&pins_path(&name),&encoded(&pins).unwrap(),None).unwrap();
+            if i>0 {
+                let digest=*blake3::hash(&bytes).as_bytes();
+                let receipt=Receipt::issue(envelope.owner(),digest,1,vec![],&authority).unwrap();
+                let mut cert=shared::Certificate{schema:1,namespace:envelope.namespace.clone(),commit:digest,
+                    signer:envelope.signer,protected:false,upgrade:false,protection_witnesses:vec![],assignment_epoch:1,requirements:vec![],bindings:vec![binding.clone()],
+                    placements:vec![],receipts:vec![receipt],signature:vec![],requirement_list:None,placement_list:None,loaded:None};
+                let signed=cert.sign(&writer).unwrap();let cert_name=cert.name().unwrap();
+                atomic_write(&dir,&format!(".retained-v1/certificates/{}",key(&cert_name)),&signed,None).unwrap();
+                store.with_authority_lock(|s|observe_certificate(s.root(),&cert_name,&policy())).unwrap();
+            }
+            names.push(name);
+        }
+        names.pop();
+        names
+    }
+    // Replaced commits go only oldest first, and a pass that took them in the
+    // folder's order let one or two go each time round.
+    #[test]
+    fn replaced_commits_that_are_due_leave_together() {
+        let dir=tempfile::tempdir().unwrap();let store=DirStore::create_local(dir.path()).unwrap();
+        let commits=chain(&store,40);
+        let held=||commits.iter().filter(|name|read_optional(dir.path(),&pins_path(name)).unwrap().is_some()).count();
+        let mut cleaner=Cleaner::default();
+        rounds(&mut cleaner,&store,1000,1000,|_|anchored(dir.path())==tasks(dir.path()).unwrap().len());
+        let due=2000+2*commonty_storage_core::retention::MINIMUM_SECONDS;
+        // one round, however long it may take
+        let all=queue::Budget{time:std::time::Duration::from_secs(600),bytes:u64::MAX};
+        cleaner.round(&store,all,&mut |p,n|Ok(evidence(p,n,due)),&||due,&mut ||{}).unwrap();
+        assert_eq!(held(),0,"{} of 40 commits long due still held after a round",held());
+    }
+
+    // The audit reads every commit's pin list, in slices; a save anywhere on
+    // the disk between two of them started it again, so during an import it
+    // never finished.
+    #[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
+    #[test]
+    fn saves_do_not_keep_the_audit_from_ever_finishing() {
+        let dir=tempfile::tempdir().unwrap();let store=DirStore::create_local(dir.path()).unwrap().with_retention_policy(policy()).unwrap();
+        for i in 0..40 {
+            let pins=retention::Pins{name:format!("o/a/recovery/commits/{i}"),digest:"00".repeat(32),dependencies:vec![]};
+            atomic_write(dir.path(),&format!(".retained-v1/pins/{i}"),&encoded(&pins).unwrap(),None).unwrap();
+        }
+        retention::bootstrap_pin_index(dir.path()).unwrap();
+        store.put("o/a/x",b"replaced").unwrap();store.delete("o/a/x").unwrap();
+        let mut cleaner=Cleaner::default();
+        rounds(&mut cleaner,&store,1000,1000,|_|anchored(dir.path())==1);
+        let mut saves=0;
+        // another member saves after every item and audit slice
+        let mut save=||{saves+=1;retention::pin_generation(dir.path(),true).unwrap();};
+        let mut reclaimed=0;
+        for _ in 0..100 {
+            reclaimed+=cleaner.round(&store,queue::ROUND,&mut |p,n|Ok(evidence(p,n,HOUR_LATER)),&||HOUR_LATER,&mut save).unwrap().1.reclaimed;
+            if reclaimed>0 {break;}
+        }
+        assert_eq!(reclaimed,1);assert!(saves>4,"the audit was not interrupted");
+    }
+    // what a save pins while the audit runs is not lost on it
+    #[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
+    #[test]
+    fn what_is_pinned_after_the_audit_read_the_ledgers_is_kept() {
+        let dir=tempfile::tempdir().unwrap();let store=DirStore::create_local(dir.path()).unwrap().with_retention_policy(policy()).unwrap();
+        store.put("o/a/x",b"wanted again").unwrap();store.delete("o/a/x").unwrap();
+        let mut cleaner=Cleaner::default();
+        rounds(&mut cleaner,&store,1000,1000,|_|anchored(dir.path())==1);
+        retention::bootstrap_pin_index(dir.path()).unwrap();
+        // after the audit's last slice, before the deletion
+        let mut audit=retention::PinAudit::begin_following(dir.path(),["o/a/x".to_string()].into()).unwrap();
+        while !audit.advance(dir.path(),&mut |_|{}).unwrap(){}
+        let mut pins=audit.finish().unwrap();
+        let digest=*blake3::hash(b"wanted again").as_bytes();
+        assert!(!pins.pinned(dir.path(),"o/a/x",&digest).unwrap());
+        let ledger=retention::Pins{name:"o/a/recovery/commits/new".into(),digest:"00".repeat(32),dependencies:vec![("o/a/x".into(),digest)]};
+        atomic_write(dir.path(),".retained-v1/pins/new",&encoded(&ledger).unwrap(),None).unwrap();
+        retention::pin_generation(dir.path(),true).unwrap();
+        assert!(pins.pinned(dir.path(),"o/a/x",&digest).is_err(),"decided by evidence older than the ledgers");
+        pins.catch_up(dir.path(),&mut |_|{}).unwrap();
+        assert!(pins.pinned(dir.path(),"o/a/x",&digest).unwrap());
     }
     #[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
     #[test]

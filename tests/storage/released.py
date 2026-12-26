@@ -3,11 +3,11 @@
 # (docs/design/testing/storage-boxes.md). Three boxes on localhost keep their
 # disks and keys while their program changes under them: one at a time from
 # the release to this tree, as an update goes, then one back, as a failed
-# boot rolls back. At every step the files read back with each box stopped in
-# turn (2+1: the other two hold them whole), each box's repair moves and
-# removes nothing, and new writes are taken. In the mixed fleet a new box's
-# disk is lost, then a released box's, and repair puts each back. Once with the released client, once with
-# this tree's.
+# boot rolls back. At every step the files read back, each box's repair moves
+# and removes nothing, and new writes are taken. In two mixed states they also
+# read with each box stopped in turn (2+1: the other two hold them whole). In
+# the mixed fleet a new box's disk is lost, then a released box's, and repair
+# puts each back. Once with the released client, once with this tree's.
 #
 #   released.py <released bin dir> <this tree's bin dir>
 #
@@ -192,14 +192,17 @@ class Fleet:
             if out.read_bytes() != data:
                 raise Failed(f"{step}: {path} reads back changed")
 
-    def check(self, step):
+    # `alone`: also read with each box stopped in turn. Each stop costs a
+    # restart (a second), so it is asked where versions are mixed
+    def check(self, step, alone=False):
         # every write reached the boxes, and reads with any one of them gone
         status = self.client("status")
         # each release words its own warnings; these say what is stored
         if not ("0 waiting to upload" in status and "1 box(es), 1 disk(s)\n" in status
                 and "UNREACHABLE" not in status):
             raise Failed(f"{step}: not all stored:\n{status}")
-        for box in self.boxes:
+        self.read_all(step)
+        for box in self.boxes if alone else []:
             box.stop()
             try:
                 self.read_all(f"{step}, {box.name} stopped")
@@ -242,14 +245,14 @@ def story(fleet):
         fleet.write(f"docs/after-{number}", 100_000 + number)
         # written again over a file from before the update
         fleet.write("docs/first", 200_000 + number)
-        fleet.check(step)
+        fleet.check(step, alone=number == 0)
         if number == 0:
             # one new box's disk put back with released boxes in the fleet
             fleet.lose_disk(box, "a new box's disk lost beside released ones")
             fleet.lose_disk(fleet.boxes[1], "a released box's disk lost beside a new one")
     fleet.change(fleet.boxes[2], "released")
     fleet.write("docs/rolled-back", 150_000)
-    fleet.check("one box rolled back")
+    fleet.check("one box rolled back", alone=True)
     fleet.client("sync")
     fleet.client("clean")
     fleet.check("after clean")
