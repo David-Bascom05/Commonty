@@ -155,19 +155,22 @@ impl Drop for Watch {
     }
 }
 
+/// What a guest last sent of its log, if not written yet, and whether its
+/// attempt is over
+type Newest = (Option<Vec<u8>>, bool);
+
 /// Writes what a guest last sent of its log, at most once in `every` however
 /// often it sends: the newest waits its turn, those before it go unwritten.
 /// Dropped, it writes no more
 struct LiveLog {
-    /// the newest not written yet, and whether the attempt is over
-    newest: Arc<(Mutex<(Option<Vec<u8>>, bool)>, Condvar)>,
+    newest: Arc<(Mutex<Newest>, Condvar)>,
     thread: Option<std::thread::JoinHandle<()>>,
 }
 impl LiveLog {
     const EVERY: Duration = Duration::from_secs(2);
 
     fn start(every: Duration, mut write: impl FnMut(&[u8]) + Send + 'static) -> Self {
-        let newest = Arc::new((Mutex::new((None::<Vec<u8>>, false)), Condvar::new()));
+        let newest = Arc::new((Mutex::new(Newest::default()), Condvar::new()));
         let shared = Arc::clone(&newest);
         let thread = std::thread::spawn(move || {
             let (held, told) = &*shared;
