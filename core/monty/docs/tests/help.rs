@@ -1,6 +1,6 @@
 use commonty_monty_api::{kit, Limits, MontyApp};
 use commonty_monty_docs::answer::{check_cited, plan, Plan};
-use commonty_monty_docs::help::{requests, HelpApp};
+use commonty_monty_docs::help::{place_of, requests, HelpApp};
 use commonty_monty_docs::*;
 use std::path::PathBuf;
 
@@ -24,15 +24,12 @@ fn the_help_manifest_passes_the_contract_kit() {
 }
 
 #[test]
-fn every_help_page_is_a_place_and_the_docs_action_is_read_only() {
+fn a_page_in_no_folder_is_found_in_help_itself_and_the_docs_action_is_read_only() {
     let b = bundle();
     let m = HelpApp { bundle: &b }.manifest();
-    assert!(m.place("help.docs").is_some());
-    for p in &b.pages {
-        let pl = m.place(&format!("help.{}", p.id)).unwrap_or_else(|| panic!("no place for {}", p.id));
-        assert_eq!(pl.title, format!("Help: {}", p.title));
-        assert!(pl.needs.is_none(), "help is always there");
-    }
+    assert_eq!(m.places.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), ["help.docs"]);
+    assert!(b.pages.iter().all(|p| place_of(&b, &p.id) == "help.docs"));
+    assert!(m.places[0].needs.is_none(), "help is always there");
     assert_eq!(m.actions.len(), 1);
     let a = &m.actions[0];
     assert_eq!((a.effect, a.request.as_str()), (commonty_monty_api::Effect::Read, "docs.search"));
@@ -65,7 +62,61 @@ fn the_real_guide_makes_a_clean_manifest() {
     for (id, title) in [("start-here/install", "Install the app"), ("apps/files", "Files")] {
         assert_eq!(b.page(id).map(|p| p.title.as_str()), Some(title));
     }
-    kit::assert_clean(kit::check_app(&HelpApp { bundle: &b }, &requests(), &Limits::default()));
+    let help = HelpApp { bundle: &b };
+    kit::assert_clean(kit::check_app(&help, &requests(), &Limits::default()));
+    // the pages are found by searching, each in the place of its folder
+    let m = help.manifest();
+    for p in &b.pages {
+        assert!(m.place(&place_of(&b, &p.id)).is_some(), "{} is in no place", p.id);
+    }
+    let e = HashEmbedder::default();
+    let idx = DocsIndex::build(b, &e, DocsSettings { min_cosine: 0.5, ..DocsSettings::default() });
+    for (ask, page, place) in [
+        ("install the app", "start-here/install", "help.start-here"),
+        ("edit a photo", "apps/photos/edit-a-photo", "help.apps-photos"),
+        ("add columns to a table", "apps/pages/columns", "help.apps-pages"),
+    ] {
+        let found = idx.search(ask, &e).passages;
+        assert!(found.iter().any(|p| p.page == page && p.place == place), "{ask}: {:?}", found.iter().map(|p| &p.chunk_id).collect::<Vec<_>>());
+    }
+}
+
+/// A guide of `pages`, each `(path, title)`.
+fn guide(pages: &[(String, &str)]) -> Result<Bundle, BundleError> {
+    let dir = tempfile::tempdir().unwrap();
+    for (path, title) in pages {
+        let f = dir.path().join("guide").join(path);
+        std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+        std::fs::write(f, format!("---\ntitle: {title}\ndescription: About {title}.\n---\n\nWords on {title}.\n")).unwrap();
+    }
+    Bundle::build(dir.path(), "1", 1200)
+}
+
+#[test]
+fn the_folders_of_a_guide_are_its_places_however_many_pages_it_has() {
+    let mut pages = vec![("apps/files/index.md".to_string(), "Files"), ("your-boxes/add.md".to_string(), "Add a box")];
+    pages.extend((0..1000).map(|i| (format!("apps/files/page-{i}.md"), "A page")));
+    let b = guide(&pages).unwrap();
+    let help = HelpApp { bundle: &b };
+    kit::assert_clean(kit::check_app(&help, &requests(), &Limits::default()));
+    let m = help.manifest();
+    let said: Vec<_> = m.places.iter().map(|p| (p.id.as_str(), p.title.as_str(), p.route.screen.as_str())).collect();
+    // a folder's own page gives it its title; one without a page has its name
+    assert_eq!(said, [
+        ("help.docs", "Help", "help"),
+        ("help.apps", "Help: Apps", "help/apps"),
+        ("help.apps-files", "Help: Files", "help/apps/files"),
+        ("help.your-boxes", "Help: Your boxes", "help/your-boxes"),
+    ]);
+    assert_eq!(m.places[2].description, "About Files.");
+    for (page, place) in [("apps/files", "help.apps-files"), ("apps/files/page-7", "help.apps-files"), ("your-boxes/add", "help.your-boxes")] {
+        assert_eq!(place_of(&b, page), place);
+    }
+}
+
+#[test]
+fn a_folder_called_docs_is_refused_because_the_help_place_has_that_name() {
+    assert_eq!(guide(&[("docs/a.md".to_string(), "A")]), Err(BundleError::ReservedPage("docs/a".into())));
 }
 
 #[test]
@@ -76,7 +127,7 @@ fn an_answer_plan_carries_blocks_sources_and_show_me() {
     };
     assert_eq!(sources[0].chunk_id, "devices#add-a-device");
     assert_eq!(sources[0].url, "/docs/devices/#add-a-device");
-    assert_eq!(sources[0].place, "help.devices");
+    assert_eq!((sources[0].place.as_str(), sources[0].page.as_str()), ("help.docs", "devices"));
     assert_eq!(show_me.as_deref(), Some("settings.add-device-tour"));
     assert!(blocks.starts_with("<doc id=\"devices#add-a-device\" page=\"devices\""), "{blocks}");
     let _ = quick;

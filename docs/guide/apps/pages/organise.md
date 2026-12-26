@@ -14,10 +14,10 @@ The names above a page say which pages it is in. Click one to go up.
 
 ## Move a page
 
-On a computer with Linux:
+1. Open the page, click **Page menu** and choose **Move to**.
+2. Pick the page it belongs in, or the first line, the top of Private, to take it out again.
 
-1. Drag the page, in the list, onto the page it belongs in. The pages inside it go along.
-2. To take it out again, drag it onto **Private**, the title above the list.
+The pages inside it go along. You can also drag the page, in the list, onto another page or onto **Private**, the title above the list.
 
 ## Copy a page
 

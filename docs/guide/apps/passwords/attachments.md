@@ -15,12 +15,8 @@ A new item has the button once you have saved it.
 
 ## Get a file out
 
-On a computer with Linux or Windows:
-
 1. Click the item.
-2. Click **Save** beside the file.
-
-It goes to your downloads folder.
+2. Click **Save** beside the file, and choose where to put it.
 
 ## Remove a file
 

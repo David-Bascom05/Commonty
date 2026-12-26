@@ -7,12 +7,24 @@ A page is a title with lines under it. Each line has a kind: text, a heading, a 
 
 ## Choose what a line is
 
-1. Click an empty line, or the empty space under the last one.
+1. Click a line, or the empty space under the last one.
 2. Type `/`. A list of kinds opens.
 3. Type part of a name to shorten the list, such as `/head`.
 4. Pick one with the arrow keys and Enter, or click it.
 
-The list has **Text**, **Heading 1**, **Heading 2**, **Heading 3**, **Checkbox**, **Bulleted list**, **Numbered list**, **Quote**, **Code** and **Divider**. It also has [**Page**](organise.md), [**Table**](databases.md) and [files and photos](files-and-photos.md).
+The list has **Text**, **Heading 1**, **Heading 2**, **Heading 3**, **Checkbox**, **Bulleted list**, **Numbered list**, **Toggle**, **Quote**, **Callout**, **Code** and **Divider**. It also has **Table** and [**Database**](databases.md), [**Page**](organise.md) and [files and photos](files-and-photos.md).
+
+## Fold what stands below a heading
+
+Point at the heading and press the arrow at its end. Shut, the heading moves with everything it hides.
+
+## Write side by side
+
+Type `/columns` and press Enter. To put a line beside another one, drag its handle to the right end of that line.
+
+## Take a line to another page
+
+Press the handle beside the line and choose **Move to**.
 
 ## Write a list
 

@@ -1,23 +1,28 @@
 ---
 title: Make a table
-description: Keep a list with columns, such as costs, tasks or contacts, and sort and search it.
+description: Keep a list with columns, such as costs, tasks or contacts, and sort, search and filter it.
 ---
 
 ![A table with a column for each thing to keep](database.png)
 
-A table, which Pages also calls a database, is a page of its own in the list with the others.
+Pages calls such a table a database. It keeps a kind for each column, and shows its rows in more than one way.
 
 ## Make one
 
-1. Click **New database**, the grid beside **Private** at the top of the list. Or type `/table` on an empty line of a page and pick **Table**, to have it inside that page.
-2. Type its title.
+1. In a page, type `/database` on an empty line and press Enter. `/board`, `/calendar`, `/gallery`, `/list` and `/timeline` start it in that form.
+2. Click where it says Untitled and type its title.
 3. Click **New row** and type in the row's cells. A cell is saved when you leave it.
 4. [Add the columns](columns.md) you need. Every table begins with one, called Name.
 
+It stands in the page, and in the list on the left as a page of its own.
+
+`/table` makes a plain table instead: words in rows and columns, without kinds, sorting or views. Its menu has **Turn into a database**.
+
 ## Sort and search
 
-- Click a column's name to sort by it. Click again to turn the order round.
+- Click a column's name and choose **Sort up** or **Sort down**. Choose it again to stop sorting.
 - Type in **Search rows** to see only the rows that have that text in any column.
+- Click **Filter**, then **Add a filter**, to see only the rows you ask for. Choose a column, a condition and a value. The filter stays until you remove it.
 
 ## Delete a row and get it back
 
@@ -27,7 +32,7 @@ A table, which Pages also calls a database, is a page of its own in the list wit
 ## If something goes wrong
 
 - A note begins "Not saved": it holds what you typed and why it was not kept. Type it again.
-- **No row matches**: clear **Search rows**.
+- **No row matches**: clear **Search rows**, or remove a filter.
 - "that database is full": a table holds up to 50,000 rows.
 
 ## Related

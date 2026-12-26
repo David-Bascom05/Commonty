@@ -1177,7 +1177,9 @@ not from a model's memory of other products.
 - Docs text is trusted app content (origin `app`), but a passage is still
   placed in a data block. If nothing matches well enough, Monty says he does
   not know, rather than guessing.
-- A docs page is also a place: `go` to "Help: Devices".
+- Each folder of the guide is a place: `go` to "Help: Files". A page is not one,
+  for the guide has more pages than a manifest may have places: `help.search`
+  finds it, and a source names both the page and its folder's place.
 - The evaluation set has a docs part: each question names the passages that
   must be retrieved (retrieval recall) and facts the answer must contain
   (checked on the mid-size model on the laptop; CI checks retrieval and the

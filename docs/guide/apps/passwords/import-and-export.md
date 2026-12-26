@@ -26,9 +26,9 @@ It reads these files, up to 50 MB:
 On a computer with Linux or Windows:
 
 1. On the same page, type a password of 8 characters or more, if you want the file protected.
-2. Click **Export as JSON**.
+2. Click **Export as JSON**, and choose where to save it.
 
-It goes to your downloads folder, without attached files. For those, click **Export with attachments (zip)**. The zip is never protected, whatever you typed. Without protection, anyone who opens the file can read your passwords.
+It has no attached files. For those, click **Export with attachments (zip)**. The zip is never protected, whatever you typed. Without protection, anyone who opens the file can read your passwords.
 
 What is in the Trash is left out.
 

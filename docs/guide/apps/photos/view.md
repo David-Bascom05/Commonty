@@ -9,7 +9,7 @@ description: Open a picture, move to the next, zoom in, read its details and pla
 
 1. Open **Photos** and click a picture. The top of the window has its buttons; point at one to see its name.
 2. Move the mouse and click **Next** or **Previous** at the side, or press the arrow keys. On a touch screen, swipe.
-3. Click **Back** to return to where you were.
+3. Click **Back** or press Escape to return to where you were.
 
 You move within the month of the photo you opened. For another month, go back and scroll.
 

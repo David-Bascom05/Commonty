@@ -12,8 +12,9 @@ They do nothing while you type in a box, such as the caption.
 - `0`: fit it to the window
 - `i`: the details, and back to the photo
 - Double-click: full size, and back to fit
-- Ctrl and the mouse wheel: zoom where the pointer is
-- The mouse wheel or a drag, when zoomed in: move around
+- Mouse wheel, turned up: zoom in where the pointer is. Turned down: out again, and then on to the details
+- Drag, when zoomed in: move around
+- Escape: back to where you were
 
 While a video has the focus, the arrow keys belong to the video.
 

@@ -5,12 +5,12 @@ description: Add a file from your device, one you keep in Files, or a photo from
 
 ## Add a file from your device
 
-1. On an empty line, type `/file` and pick **File**.
+1. On an empty line, type `/file` and pick **File from this device**. There are lines of their own for a photo, a video, a sound and a PDF.
 2. Choose one file or more.
 
-Each file gets a card with its name and size. The page keeps a copy of its own: changing or deleting the file on your device does not change it.
+A picture shows in the page. A video or a sound has **Play**. Any other file gets a card with its name and size. The page keeps a copy of its own: changing or deleting the file on your device does not change it.
 
-On a computer you can also drop files on the window, and they go to the end of the open page. Or copy a picture and paste it into a line. It becomes a card too, not a picture in the text.
+On a computer you can also drop files on the window, and they go to the end of the open page. Or copy a picture and paste it into a line.
 
 ## Show a file you keep in Files
 

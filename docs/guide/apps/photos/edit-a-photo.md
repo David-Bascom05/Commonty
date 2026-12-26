@@ -10,14 +10,14 @@ Your original is never changed, so you can always go back to it. An edit is kept
 ## Steps
 
 1. Open the photo and click **Edit**.
-2. To draw, do that first, while the picture is upright. Under **Markup**, click a tool, such as the pen or the arrow, and a colour. Then drag on the picture.
-3. For words, type them in **Text to place**, pick the text tool and click where they go.
+2. To draw, do that first, while the picture is upright. Under **Markup**, click a tool, such as **Pen** or **Arrow**, and a colour. Then drag on the picture.
+3. For words, type them in **Text to place**, click **Text** and click where they go.
 4. Under **Adjust**, move **Brightness**, **Contrast**, **Warmth** and **Saturation**.
-5. **Rotate** turns it a quarter to the right. **Flip** swaps left and right. **Straighten** tilts it.
-6. **Undo** takes back the last step.
+5. Under **Rotate**, click **Turn left**, **Turn right** or **Flip**. To straighten the photo, drag the dial beside **Angle** or type the degrees.
+6. **Undo** and **Redo** at the top step through everything you did since you opened the editor.
 7. Click **Save**.
 
-To leave without saving, click the app's name at the top left. That takes you Home.
+To leave without saving, click **Close** and then **Discard**.
 
 ## Where the edit shows
 

@@ -20,9 +20,9 @@ It returns with its caption, its albums and its edits.
 ## Empty Trash
 
 1. Open **Photos**, then **Trash**.
-2. Click **Empty Trash**.
+2. Click **Empty Trash**, and again to confirm.
 
-Everything you see there is gone for good at once. Restore what you want to keep before you click.
+Everything in it is gone for good. Restore what you want to keep first.
 
 ## Choose how long Trash keeps photos
 

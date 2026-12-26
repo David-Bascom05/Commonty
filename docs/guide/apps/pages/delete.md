@@ -7,9 +7,9 @@ description: Take a page away with the pages inside it, or put a deleted one bac
 
 1. Open the page.
 2. Click **Page menu**, in the top right corner.
-3. Choose **Delete**, and click **Delete** again to confirm.
+3. Choose **Delete**. It goes at once, and **Undo** in the message brings it back.
 
-The pages inside it go too. A page inside another also has a line there: the cross at the end of that line deletes the page at once, without asking.
+The pages inside it go too. A page inside another also has a line there: the cross at the end of that line deletes the page as well.
 
 ## Get a page back
 

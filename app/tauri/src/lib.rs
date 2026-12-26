@@ -6,6 +6,7 @@ mod agent_kept;
 mod agenttest;
 mod background;
 mod commands;
+mod page_export;
 mod doortest;
 mod explain;
 mod frametest;
@@ -15,6 +16,8 @@ mod livecheck;
 mod oslock;
 mod services;
 mod webprocess;
+#[cfg(target_os = "linux")]
+mod pinch;
 mod smoke;
 mod tell;
 mod testexit;
@@ -30,9 +33,14 @@ mod walk_computers;
 #[cfg(target_os = "linux")]
 mod walk_ssh;
 mod walk_passwords;
+mod walk_emoji;
 mod walk_pages;
+mod walk_save;
+#[cfg(target_os = "linux")]
+mod walk_dialog;
 mod walk_crash;
 mod projects;
+mod save;
 mod walk_movies;
 mod walk_music;
 #[cfg(all(test, target_os = "linux"))]
@@ -107,12 +115,14 @@ fn handler() -> Handler {
         commands::music,
         commands::pages,
         commands::apps,
+        commands::emoji,
         commands::agent,
         commands::network,
         commands::computers,
         commands::crash,
         commands::buckets,
         commands::git_keys,
+        commands::git_save,
         commands::projects,
         commands::passwords,
         commands::explain,
@@ -400,7 +410,7 @@ pub fn run() {
                 // alone (photos::app_origin): without these headers WebKit
                 // refused every one and the Map drew nothing (0.13)
                 // The grid's tiles too: the page reads them with fetch (photos.js, byBitmap)
-                let map = matches!(kind.as_str(), "t" | "f" | "w" | "g" | "g2");
+                let map = matches!(kind.as_str(), "t" | "f" | "w" | "g" | "g2" | "gs" | "gl");
                 let start = || match (&origin, map) {
                     (Some(o), true) => tauri::http::Response::builder().header("access-control-allow-origin", o.as_str()).header("vary", "origin"),
                     _ => tauri::http::Response::builder(),
@@ -454,6 +464,9 @@ pub fn run() {
             background::apply(app.handle(), &settings);
             // the page's process ending: reported, and the page loaded again
             webprocess::watch(app.handle());
+            // a touchpad's pinch is the page's, never the whole window's
+            #[cfg(target_os = "linux")]
+            pinch::watch(app.handle());
             // the commit reports name (app/tauri/build.rs)
             crash::set_commit(env!("COMMONTY_COMMIT"));
             // crash reports: caught only while the setting is on, never in

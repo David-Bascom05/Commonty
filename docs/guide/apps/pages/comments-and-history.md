@@ -19,12 +19,12 @@ A comment belongs to the whole page, not to one line. It cannot be changed or de
 ## Go back to an earlier version
 
 1. Open the page, click **Page menu** and choose **History**.
-2. Click a time to see the page as it was then.
-3. Click **Put the page back to this**.
+2. Click a time. The page shows as it was then, with what was new, changed or taken out marked. **Show what changed** turns the marks off.
+3. Click **Restore** to go back to it, or **Copy** to take its text and leave the page as it is.
 
 The text, files and photos go back to that time. The title stays as it is now.
 
-If you may want what is there now as well, [copy the page](organise.md#copy-a-page) first. Edits made within five minutes of each other are one line in the history, and only the last of them can be seen.
+**Undo**, in the message that follows, brings back what was there before. Edits made within five minutes of each other are one line in the history, and only the last of them can be seen.
 
 ## If something goes wrong
 

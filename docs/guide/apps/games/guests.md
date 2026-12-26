@@ -5,8 +5,6 @@ description: A link for someone who is not a Commonty member, for one server.
 
 A guest has an account for Games alone. They have no mail, files or storage, and see only the servers they were invited to. The server's owner and managers can invite guests.
 
-> A guest's app has no **Settings**, and that is where the network is switched on for games. So a guest can see a server and wake it, but their game cannot reach it. To play, a friend needs a member's account.
-
 ## Send a link
 
 1. Open **Games** and click the server.
@@ -21,6 +19,7 @@ The link works once, for 7 days. It is shown only now, so copy it before you lea
 2. Paste the link where it asks for an invite and go on.
 3. Choose a username, then a name for games, which is the name you see in the list.
 4. Finish joining. Games opens with the server in it.
+5. Beside **Join through the system**, at the bottom of the Games page, click **Turn on**. Their game can then reach the server.
 
 Someone who is a guest already pastes the next link in **Paste an invite link** on their Games page and clicks **Add**.
 
