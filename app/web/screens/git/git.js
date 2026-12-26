@@ -131,7 +131,7 @@ export function up(href) {
   const p = parse(href);
   switch (p.view) {
     case "home": case "missing": return null;
-    case "search": case "new": case "profile": case "notifications": return to.home();
+    case "search": case "new": case "profile": case "notifications": case "account": return to.home();
     case "code": {
       if (!p.path) return to.profile(p.owner);
       const cut = p.path.lastIndexOf("/");
