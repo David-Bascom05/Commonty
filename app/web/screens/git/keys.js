@@ -100,7 +100,7 @@ function form(repos, only, act) {
 
 // the whole account's keys
 export function keysPage(host, root) {
-  const main = el("main", { className: "git-page narrow keys" });
+  const main = el("div", { className: "settings-page keys" });
   const top = el("div", { className: "keys-top" }, el("h1", { text: "Keys" }),
     el("p", { className: "note", text: "For programs on this computer that use git or the commonty command, such as a build server or an editor. They work while Commonty is unlocked." }));
   const body = el("div", { className: "keys-body" });
