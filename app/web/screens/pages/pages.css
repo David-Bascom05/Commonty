@@ -15,7 +15,7 @@
 .pages-screen .pheld p { margin: 0; }
 .pages-screen .pheld p + p { margin-top: 6px; }
 .pages-screen .pheld .plain-btn { margin: 4px 0 0 -8px; color: inherit; }
-.pages-screen .pbody { max-width: 760px; margin: 0 auto; padding: 48px 32px 160px; }
+.pages-screen .pbody { max-width: 824px; margin: 0 auto; padding: 48px 64px 160px; }
 /* the page's menu, in its corner however far it is scrolled */
 .pages-screen .pmain { position: relative; }
 .pages-screen .pmenu-wrap { position: sticky; top: 12px; z-index: 4; float: right; margin: 12px 16px 0 0; }
@@ -64,7 +64,7 @@
 .pages-screen .picon .emoji, .pages-screen .picon .ownemoji { width: 40px; height: 40px; font: inherit; }
 .pages-screen .iconone { margin: 40px 0; text-align: center; color: var(--ink-3); font-size: 14px; }
 .pages-screen .pgacts { display: flex; }
-.pages-screen .pbody.pwide { max-width: none; padding-left: 40px; padding-right: 40px; }
+.pages-screen .pbody.pwide { max-width: none; padding-left: 64px; padding-right: 64px; }
 .pages-screen .pinset { display: block; padding: 10px 0; }
 .pages-screen .pihead { display: flex; align-items: center; gap: 8px; }
 .pages-screen .pititle { flex: 1; min-width: 0; outline: 0; font: 700 var(--t-lg)/1.35 var(--sans); color: var(--ink); overflow-wrap: anywhere; }
@@ -385,7 +385,7 @@
 .pages-screen .pbeside { position: sticky; top: 0; align-self: flex-start; flex: 0 0 48%; max-width: 640px; height: calc(100vh - var(--header)); overflow-y: auto; border-left: 1px solid var(--line); background: var(--paper); }
 .pages-screen .pbhead { position: sticky; top: 0; z-index: 3; display: flex; align-items: center; gap: 4px; padding: 10px 12px; background: var(--paper); }
 .pages-screen .pbeside .pmenu-wrap { position: relative; top: 0; float: none; margin: 0 0 0 auto; }
-.pages-screen .pbeside .pbody { padding: 12px 28px 120px 44px; }
+.pages-screen .pbeside .pbody { padding: 12px 28px 120px 64px; }
 .pages-screen .pbeside .ptitle { font-size: var(--t-xl); }
 /* (the window got narrow meanwhile: the row alone) */
 @media (max-width: 1000px) { .pages-screen .pbeside { position: static; align-self: stretch; flex: 1; max-width: none; height: auto; overflow: visible; border-left: 0; } .pages-screen:has(> .pbeside) > :not(.pbeside) { display: none; } }

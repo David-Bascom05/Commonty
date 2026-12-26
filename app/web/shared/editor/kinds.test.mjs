@@ -81,6 +81,12 @@ test("Markdown at the start of a line", () => {
   assert.deepEqual(shortcut("[ ] milk"), { type: "todo", rest: "milk" });
   assert.deepEqual(shortcut("## a"), { type: "h2", rest: "a" });
   assert.deepEqual(shortcut("12. a"), { type: "number", rest: "a" });
+  for (const s of ["* a", "+ a", "- a"]) assert.deepEqual(shortcut(s), { type: "bullet", rest: "a" });
+  for (const s of ["a. b", "i. b", "1. b"]) assert.deepEqual(shortcut(s), { type: "number", rest: "b" });
+  assert.equal(shortcut("e. coli"), null);
+  assert.deepEqual(shortcut("> a"), { type: "toggle", rest: "a" });
+  assert.deepEqual(shortcut("> a", (k) => k.type !== "toggle"), { type: "quote", rest: "a" });
+  assert.deepEqual(shortcut('" a'), { type: "quote", rest: "a" });
   assert.deepEqual(shortcut("---"), { type: "divider", rest: "" });
   assert.equal(shortcut("-"), null);
 });

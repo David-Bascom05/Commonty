@@ -12,7 +12,7 @@ import { emojiFor, iconButton, ownFor, pickEmoji } from "../emoji/picker.js";
 import { ownImage } from "../emoji/own.js";
 import { COLOURS, KINDS, LINES, TURNS, commandAsked, emojiAsked, found, inCell, shortcut } from "./kinds.js";
 import { reminds, say } from "./dates.js";
-import { addressed, around, carried, cut, marked, runsOf, toTell, turned, typed, under } from "./marks.js";
+import { address, addressed, around, carried, cut, marked, runsOf, toTell, turned, typed, under } from "./marks.js";
 import { moved, parted } from "./take.js";
 import { lines, place, sheet, step as cellStep, tableEl, tooMuch } from "./table.js";
 import { handle } from "./handle.js";
@@ -109,6 +109,7 @@ const bar = {
 //   pick(k, b, mirror)      does what the "/" menu's `k` asks and says so, or not
 //   picked(k, b, mirror)    a line became `k`
 //   drop(b, mirror)         takes a line of its own out and says so, or not
+//   does                    true: Ctrl+Enter ticks the line, or folds it; else it is the host's
 //   acts                    what its own commands do, by their `does` (kinds.js): fn(b, mirror, k)
 //   pasted(e, b, at, mirror) takes what was pasted over `at` of a line, and says so, or not
 //   become(b, mirror)       a table becomes a database
@@ -567,7 +568,7 @@ export function editor(host) {
     let value = plain(text);
     const was = b.text ?? "", runs = runsOf(b);
     // (behind "- " the box of a checklist too, as Markdown has it)
-    const short = !host.shortcuts() ? null : b.type === "text" ? shortcut(value) : b.type === "bullet" && /^\[ ?\] /.test(value) ? shortcut(value) : null, s = short && has(short) ? short : null;
+    const short = !host.shortcuts() ? null : b.type === "text" ? shortcut(value, has) : b.type === "bullet" && /^\[ ?\] /.test(value) ? shortcut(value, has) : null, s = short && has(short) ? short : null;
     if (s) {
       // as typed, first: one undo gives that back
       sendText(b, value, typed(runs, was, value).spans);
@@ -681,8 +682,13 @@ export function editor(host) {
       const to = e.shiftKey && { ArrowUp: -1, ArrowDown: 1 }[e.key];
       if (to) { e.preventDefault(); closeSlash(); moveBeside(b, mirror, to); }
       else if (!e.shiftKey && e.key.toLowerCase() === "d") { e.preventDefault(); if (!e.repeat) copyLine(b, mirror); }
+      else if (e.shiftKey && /^Digit\d$/.test(e.code)) turnKey(e, b, mirror);
+      else if (e.shiftKey && e.key.toLowerCase() === "m" && host.acts?.comment) { e.preventDefault(); host.acts.comment(b, mirror); }
+      else if (!e.shiftKey && e.key === "/") { e.preventDefault(); closeSlash(); grip.show(); }
+      else if (!e.shiftKey && e.key === "Enter" && host.does) doLine(e, b, mirror);
       return;
     }
+    if (e.altKey && (e.ctrlKey || e.metaKey) && e.code === "KeyT") { e.preventDefault(); foldAll(mirror); return; }
     if (menu && ["ArrowDown", "ArrowUp", "Enter", "Escape"].includes(e.key)) { menuKey(e); return; }
     if (b.type === "cell") { cellKey(e, b, text, mirror); return; }
     // Tab goes a step in, with Shift out; after Escape it leaves the page, as elsewhere
@@ -772,6 +778,34 @@ export function editor(host) {
     }
   }
 
+  // Ctrl+Shift with a number: the line as another kind (9: a page, in an empty line)
+  const BY_NUMBER = ["text", "h1", "h2", "h3", "todo", "bullet", "number", "toggle", "code"];
+  function turnKey(e, b, mirror) {
+    const type = BY_NUMBER[Number(e.code.slice(-1))];
+    e.preventDefault();
+    closeSlash();
+    if (type && becomes(b, mirror).length && has({ type })) become(b, mirror, type);
+    else if (!type && !b.text && b.type === "text") host.pick?.({ type: "page" }, b, mirror);
+  }
+  // Ctrl+Enter: what a press on the line's own sign does
+  function doLine(e, b, mirror) {
+    const row = body.querySelector(`[data-id="${CSS.escape(b.id)}"]`);
+    if (b.type === "todo") row.querySelector(".tick input").click();
+    else if (folds(b) && !row.querySelector(".fold").hidden) turnFold(b, mirror, !shut.has(b.id));
+    else return;
+    e.preventDefault();
+  }
+  // every toggle shut, or, when all are, open
+  function foldAll(mirror) {
+    const all = mirror.blocks.filter((b) => b.type === "toggle"), close = all.some((b) => !shut.has(b.id));
+    for (const b of mirror.blocks) if (close ? b.type === "toggle" : folds(b)) { if (close) shut.add(b.id); else shut.delete(b.id); }
+    host.folded?.(shut);
+    // (the line with the cursor may be out of sight now)
+    const at = document.activeElement?.closest("[data-id]")?.dataset.id, i = mirror.blocks.findIndex((b) => b.id === at);
+    const out = i < 0 ? null : over(mirror.blocks, i).findLast((o) => shut.has(o.id));
+    redraw(mirror, out?.id ?? (i < 0 ? null : at), out ? "end" : caret(rowOf(at) ?? body));
+  }
+
   function cellKey(e, cell, text, mirror) {
     const where = place(mirror.blocks, cell), chosen = selection(text);
     if (!where || e.isComposing || e.altKey) return;
@@ -799,6 +833,9 @@ export function editor(host) {
   }
   body.addEventListener("paste", (e) => {
     const text = e.target.closest?.(".txt"), at = text && selection(text), into = at ? lineOf(text) : null;
+    // an address over chosen words is where they lead
+    const to = into && at.start !== at.end && into.type !== "code" && marksHas("link") && /^https?:\/\//i.test(e.clipboardData.getData("text/plain").trim()) && address(e.clipboardData.getData("text/plain"));
+    if (to) { e.preventDefault(); putMark(into, at, "link", to); return; }
     if (host.pasted?.(e, into, at, now)) { e.preventDefault(); return; }
     const cells = into && into.type !== "code" && has({ type: "table" }) && sheet(e.clipboardData.getData("text/plain"), e.clipboardData.getData("text/html"), into.type === "cell");
     if (cells) { e.preventDefault(); putCells(into, now, cells); }
@@ -966,9 +1003,24 @@ export function editor(host) {
     host.picked?.(k, b, mirror);
   }
 
+  // the "+" beside a line: an empty line there, under it or (`above`) over it, with the
+  // "/" typed in it
+  function addAt(i, above) {
+    const mirror = now;
+    let b = mirror.blocks[i];
+    if (b.type !== "text" || b.text) {
+      const d = depths(mirror.blocks), nb = addLine(mirror, above ? i : along(mirror.blocks, i, shut, d), b);
+      setDepth(nb, d[i]);
+      b = nb;
+    }
+    sendText(b, "/");
+    redraw(mirror, b.id, 1);
+    slash(rowOf(b.id), b, mirror, "");
+  }
+
   // ---- drawing ----
 
-  const grip = handle({ body, rows, menu: openMenu, items: (i) => lineItems(now.blocks[i], now), sides: (i, by) => Boolean(sideOf(now.blocks[i], now, by)),
+  const grip = handle({ body, rows, menu: openMenu, items: (i) => lineItems(now.blocks[i], now), sides: (i, by) => Boolean(sideOf(now.blocks[i], now, by)), add: host.does ? addAt : null,
     drop(i, { gap, column, by }) {
       const b = now.blocks[i], d = depths(now.blocks);
       if (by !== undefined) moveAside(b, now, by);

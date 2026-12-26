@@ -1235,32 +1235,32 @@ then the rest from the top.
 | Enter for a new line, Shift+Enter inside one | same |  |
 | `# `, `## `, `### ` for headings | same |  |
 | `- ` for a bulleted list | same |  |
-| `* ` and `+ ` for a bulleted list | missing |  |
+| `* ` and `+ ` for a bulleted list | same |  |
 | `1. ` for a numbered list | same |  |
-| `a. ` and `i. ` for a numbered list | missing |  |
+| `a. ` and `i. ` for a numbered list | same |  |
 | `[]` for a checkbox | differs | ours asks for a space behind it |
-| `> ` for a toggle | differs | ours makes a quote |
-| `" ` for a quote | missing |  |
+| `> ` for a toggle | same |  |
+| `" ` for a quote | same |  |
 | Three backticks for code | same |  |
 | `---` for a divider | same |  |
 | `**`, `*` and a backtick around words | same |  |
-| `~` around words strikes them | differs | ours takes `~~` |
+| `~` around words strikes them | same |  |
 | Markdown typed in front of words that are there | same |  |
-| A web address pasted over chosen words makes them a link | missing |  |
+| A web address pasted over chosen words makes them a link | same |  |
 | A pasted address asks: mention, bookmark or embed | missing | a preview is asked for by a command |
 | Tab and Shift+Tab nest and un-nest | same |  |
 | Ctrl+B, I, U, E | same |  |
 | Ctrl+Shift+S strikes through | same |  |
 | Ctrl+K on chosen words adds a link | same |  |
 | Ctrl+Shift+H, the last colour again | same |  |
-| Ctrl+Shift+M comments | missing |  |
+| Ctrl+Shift+M comments | same |  |
 | Ctrl+Shift+E writes an equation | missing |  |
 | Ctrl+D duplicates the line | same |  |
 | Ctrl+Shift+arrow moves the line | same |  |
-| Ctrl+Shift+0 to 9 turn the line into a kind | missing |  |
-| Ctrl+/ opens the line's menu, with a search field | missing |  |
-| Ctrl+Enter ticks, opens a page or folds a toggle | missing |  |
-| Ctrl+Alt+T folds or opens all toggles | missing |  |
+| Ctrl+Shift+0 to 9 turn the line into a kind | same |  |
+| Ctrl+/ opens the line's menu, with a search field | differs | without the field |
+| Ctrl+Enter ticks, opens a page or folds a toggle | differs | opens no page |
+| Ctrl+Alt+T folds or opens all toggles | same |  |
 | Ctrl+Z, Ctrl+Shift+Z | same |  |
 | Esc selects the line | missing |  |
 | Ctrl+A selects the line first, then the page | missing |  |
@@ -1294,7 +1294,7 @@ then the rest from the top.
 | "/" with a colour's name | same |  |
 | "/turn" and a kind | same |  |
 | Duplicate, Delete, Move to, Comment | same |  |
-| "+" beside the line opens the same menu | missing |  |
+| "+" beside the line opens the same menu | same |  |
 
 ### Kinds of line
 
@@ -1365,7 +1365,7 @@ then the rest from the top.
 | In Notion | Here | |
 |---|---|---|
 | Handle beside the line under the pointer | same |  |
-| "+" beside the handle | missing |  |
+| "+" beside the handle | same |  |
 | Drag to another place, beside another line, into a toggle | same |  |
 | Several lines dragged at once | missing |  |
 | Drag from the margin to select lines | missing |  |
