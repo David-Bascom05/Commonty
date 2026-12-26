@@ -54,6 +54,7 @@ crate::catalogue::shelf: impl Shelf :: pub fn songs(&self) -> (Vec<Value>, bool)
 crate::catalogue::shelf: impl Shelf :: pub fn still_pressed(&self, press: u64) -> bool
 crate::catalogue::shelf: impl Shelf :: pub fn stream(&self, page: &Page, song: &Song) -> Option<Stream>
 crate::catalogue::shelf: impl Shelf :: pub fn streams(&self, source: &str, id: &str) -> Result<(Page, Vec<(Song, Stream)>), String>
+crate::catalogue::shelf: impl Shelf :: pub fn streams_when_back(&self, source: &str, id: &str, up: &dyn Fn() -> bool, wanted: &dyn Fn() -> bool) -> Result<(Page, Vec<(Song, Stream)>), String>
 crate::catalogue::shelf: impl Shelf :: pub fn suggest(&self, words: &str, stamp: u64, own: impl FnOnce() -> Vec<Name>) -> Value
 crate::catalogue::suggest: impl Index
 crate::catalogue::suggest: impl Index :: pub fn find(&self, typed: &str, most: usize) -> Vec<&Name>

@@ -2,7 +2,9 @@
 //! and the adapter Symphonia reads through. Nothing is written to disk.
 pub use commonty_music_core::source::RangeSource;
 use std::io::{self, Read, Seek, SeekFrom};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::time::Duration;
 
 /// Fill `buf` from `at` as far as the file goes; how many bytes came.
 pub fn read_full(src: &dyn RangeSource, at: u64, buf: &mut [u8]) -> io::Result<usize> {
@@ -37,6 +39,46 @@ impl RangeSource for Past {
     }
     fn read_at(&self, at: u64, buf: &mut [u8]) -> io::Result<usize> {
         self.0.read_at(at.saturating_add(self.1), buf)
+    }
+    fn far(&self) -> bool {
+        self.0.far()
+    }
+    fn stop(&self) -> bool {
+        self.0.stop()
+    }
+}
+
+/// Asked until it answers: a source says `NotConnected` when the network is
+/// away, and that is no fault of the file. It is asked again, sooner at first
+/// and then every two seconds, until it is back or the stream is let go.
+pub(crate) fn when_back<T>(stop: &AtomicBool, ask: impl Fn() -> io::Result<T>) -> io::Result<T> {
+    let mut rest = 250;
+    loop {
+        match ask() {
+            Err(e) if e.kind() == io::ErrorKind::NotConnected => {}
+            r => return r,
+        }
+        for _ in 0..rest / 25 {
+            if stop.load(Ordering::Acquire) {
+                return Err(io::Error::other("let go of"));
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        rest = (rest * 2).min(2000);
+    }
+}
+
+/// A file that waits for the network: what plays goes on where it was.
+pub(crate) struct Patient(pub(crate) Arc<dyn RangeSource>, pub(crate) Arc<AtomicBool>);
+
+impl RangeSource for Patient {
+    fn size(&self) -> u64 {
+        self.0.size()
+    }
+    fn read_at(&self, at: u64, buf: &mut [u8]) -> io::Result<usize> {
+        // a call of its own: `ask` borrows the buffer anew each time
+        let buf = std::cell::RefCell::new(buf);
+        when_back(&self.1, || self.0.read_at(at, &mut buf.borrow_mut()))
     }
     fn far(&self) -> bool {
         self.0.far()

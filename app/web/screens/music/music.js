@@ -810,7 +810,13 @@ function kept(action, draw, wrong) {
   const here = () => view === mine && page?.isConnected;
   let drawn = false;
   const step = (k) => ask({ ...action, kept: k }).then((r) => { if (here()) drawn = draw(r) || drawn; return r; });
-  step(true).then((r) => (r.old ? step(false) : r)).catch((e) => { if (here() && !drawn) wrong(e); });
+  step(true).then((r) => (r.old ? step(false) : r)).catch((e) => {
+    if (!here() || drawn) return;
+    wrong(e);
+    // its source did not answer: it is asked again while the page stands there, so nobody has to
+    const again = (e, rest) => { if (/ just now$/.test(String(e))) setTimeout(() => { if (here()) step(false).catch((e) => again(e, Math.min(rest * 2, 12000))); }, rest); };
+    again(e, 1500);
+  });
 }
 
 function recordView() {

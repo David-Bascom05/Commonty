@@ -231,6 +231,7 @@ crate::resample: pub fn channels(input: &[f32], from: usize, to: usize, out: &mu
 crate::resample: pub struct Resampler
 crate::source: impl Cursor
 crate::source: impl RangeSource for Past
+crate::source: impl RangeSource for Patient
 crate::source: impl Read for Cursor
 crate::source: impl Seek for Cursor
 crate::source: impl symphonia::core::io::MediaSource for Cursor

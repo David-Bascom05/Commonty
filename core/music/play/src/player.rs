@@ -286,7 +286,7 @@ fn decode(
     out: OutFormat,
     factor: f32,
     tx: &SyncSender<Msg>,
-    stop: &AtomicBool,
+    stop: &Arc<AtomicBool>,
     finishing: &AtomicBool,
     queued: &AtomicU64,
     reads: &Reads,
@@ -296,12 +296,13 @@ fn decode(
         (Version::Small, Some(s)) => (s.clone(), 0, 0),
         _ => (item.original.clone(), item.track.delay, item.track.padding),
     };
-    let src = handle.open()?;
+    let src = crate::source::when_back(stop, || handle.open())?;
     *reads.lock().unwrap_or_else(|e| e.into_inner()) = Some(src.clone());
     // let go of while it was opened: nobody is left to stop its reads
     if stop.load(Ordering::Acquire) {
         return Ok(());
     }
+    let src = Arc::new(crate::source::Patient(src, stop.clone()));
     let mut dec = Decoder::open(src, delay, padding, None)?;
     let rate = dec.rate();
     if start_ms > 0 {
