@@ -24,3 +24,23 @@ export function steps(first) {
     redo: () => (at < all.length - 1 ? (at++, now()) : null),
   };
 }
+
+// A thing that is on or off, pressed again while the last press is still on
+// its way: what was wanted last is what is sent last, for the thing it was
+// pressed on. `send` tells the device, `said` the person
+export function presses(send, said, fail) {
+  const wanted = new Map();
+  let turn = Promise.resolve();
+  return (thing, was) => {
+    const on = !(wanted.get(thing) ?? was);
+    wanted.set(thing, on);
+    turn = turn.then(async () => {
+      try {
+        await send(thing, on);
+        if (wanted.get(thing) === on) said(on);
+      } catch (e) { fail(e); }
+      if (wanted.get(thing) === on) wanted.delete(thing);
+    });
+    return turn;
+  };
+}
