@@ -350,6 +350,14 @@ fn outside_mail_member_mail_spam_search_and_aliases() {
     assert_eq!(copy["read"], true);
     let opened = ann.mail(&Mail::Open { id: copy["id"].as_str().unwrap().into(), quietly: false }).unwrap();
     assert!(opened["text"].as_str().unwrap().contains("thursday at noon?"));
+    // what she wrote is no spam: refused, and her filter learns nothing of it
+    let learnt = || ann.with_client(|c| crate::lists::filter_of(c)).unwrap();
+    let before = learnt();
+    let mark = Mail::Mark { id: copy["id"].as_str().unwrap().into(), read: None, spam: Some(true) };
+    assert!(ann.mail(&mark).is_err_and(|e| e.contains("you sent")));
+    ann.with_client_mut(|c| Ok(commonty_app_device::saves::folder(&ann.storage_dir()).give(c, true))).unwrap();
+    assert_eq!(learnt(), before);
+    assert_eq!(list(ann, MailFilter { sent: true, ..MailFilter::default() })["entries"][0]["spam"], false);
     assert!(list(ann, MailFilter::default())["entries"].as_array().unwrap().iter().all(|e| e["sent"] == false));
 
     // with files: picked (here, named by the test), sealed whole with the
