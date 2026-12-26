@@ -27,17 +27,30 @@ function rowOf({ onaction, ...is }) {
 
 // how it runs here, in the words a person choosing needs
 function runs(m) {
-  const { suits, looked } = ai.state.local;
-  if (!looked) return "";
+  const { suits } = ai.state.local;
   if (!suits) return "Needs more memory than this computer has";
   return m.id === suits ? "" : "Better answers, half as fast";
 }
 
-function modelRow(m) {
+const minutes = (seconds) => `${Math.max(1, Math.round(seconds / 60))} min`;
+// said before it is asked for; the line here is not measured first, as that would ask the network for something
+const takes = (m) => `${minutes((m.size - m.got) * 8 / 100e6)} at 100 Mbit/s`;
+// how fast it comes, from the last ten seconds and never less than two
+let came = [];
+function left(m) {
+  const now = performance.now();
+  if (came.at(-1)?.id !== m.id || came.at(-1).got > m.got) came = [];
+  came = [...came.filter((c) => now - c.at < 10_000), { id: m.id, at: now, got: m.got }];
+  const [first, last] = [came[0], came.at(-1)];
+  return last.at - first.at > 2000 && last.got > first.got ? `${minutes((m.size - m.got) / ((last.got - first.got) / (last.at - first.at)) / 1000)} left` : "";
+}
+
+// on the first page, what a new person asks; the licence is in Settings
+function modelRow(m, first = false) {
   const getting = ai.state.local.getting === m.id;
   const bar = el("progress", { className: "ai-progress", max: m.size, value: m.got, ariaLabel: `${m.name} downloaded` });
   const row = el("c-row", { icon: "spark", title: m.name });
-  const facts = () => [m.got && !m.ready ? `${size(m.got)} of ${size(m.size)}` : size(m.size), m.licence, m.ready || getting ? "" : runs(m), m.missing && !getting ? `${size(m.missing)} more free space needed` : ""].filter(Boolean).join(" · ");
+  const facts = () => [m.got && !m.ready ? `${size(m.got)} of ${size(m.size)}` : size(m.size), getting ? left(m) : m.ready ? "" : takes(m), first ? "No account needed" : m.licence, m.ready || getting ? "" : runs(m), m.missing && !getting ? `${size(m.missing)} more free space needed` : ""].filter(Boolean).join(" · ");
   const remove = () => confirmPopup({ title: `Remove ${m.name}?`, text: `${size(m.got)} on this device is freed.`, yes: "Remove", onyes: () => ask({ do: "removeModel", model: m.id }).then(reload) });
   const [action, does] = m.ready ? ["Remove", remove]
       : getting ? ["Pause", () => ask({ do: "pause" }).catch(fail)]
@@ -47,14 +60,14 @@ function modelRow(m) {
   const part = m.got && !m.ready && !getting;
   if (part) row.onaction2 = remove;
   row.onaction = does;
-  row.update({ action, ...(part ? { action2: "Remove" } : {}), meta: facts(), ...(m.id === ai.state.local.suits ? { badge: "Suits this computer" } : {}) });
+  row.update({ action, ...(part ? { action2: "Remove" } : {}), meta: facts(), ...(m.id === ai.state.local.suits && !first ? { badge: "Suits this computer" } : {}) });
   const item = el("div", { className: "ai-model" }, row, getting || (m.got && !m.ready) ? bar : null);
   item.progress = () => { bar.value = m.got; const t = row.querySelector(".meta"); if (t) t.textContent = facts(); };
   return item;
 }
 
-// Until there is something to answer: a provider key, or the model being
-// downloaded from Settings. Off with something there: only on again
+// Until there is something to answer: this computer's own model, which needs
+// no account, or a provider key. Off with something there: only on again
 export function start() {
   const { local, settings, keys } = ai.state;
   const title = (text) => el("h1", { className: "ai-title", text });
@@ -63,11 +76,16 @@ export function start() {
   }
   const some = localModels().find((m) => m.id === local.getting || m.got);
   if (settings.on && some) {
-    const row = modelRow(some);
+    const row = modelRow(some, true);
     const box = el("div", { className: "ai-start" }, title(local.getting ? "Downloading" : "Download paused"), el("div", { className: "card rows" }, row),
       el("c-button", { label: "Add a provider key", variant: "quiet", onclick: () => addKey() }));
     box.progress = row.progress;
     return box;
+  }
+  const own = localModels().find((m) => m.id === local.suits);
+  if (own) {
+    return el("div", { className: "ai-start" }, title("Download a model"), el("div", { className: "card rows" }, modelRow(own, true)),
+      el("c-button", { label: "Add a provider key", variant: "quiet", onclick: () => addKey({ first: true }) }));
   }
   const form = keyForm(async () => { await setOn(true); await reload(); });
   return el("div", { className: "ai-start" }, title("Add a provider key"), form.el, form.save);
@@ -106,8 +124,9 @@ function keyForm(added, size) {
   return { el: el("div", { className: "ai-form" }, sel, base, secret, where), save, secret };
 }
 
-export function addKey() {
-  const form = keyForm(() => { p.close(); return reload(); }, "small");
+// the first one turns AI on
+export function addKey({ first = false } = {}) {
+  const form = keyForm(async () => { p.close(); if (first) await setOn(true); return reload(); }, "small");
   const p = popup({ title: "Add a provider key", body: form.el, foot: [cancel(() => p.close()), form.save], onclose: () => { form.secret.value = ""; } });
   form.secret.focus();
 }
@@ -149,8 +168,8 @@ function sections() {
     action: "Revoke", onaction: () => ask1(`Revoke ${a.name}?`, "Its key stops working on every device.", "Revoke", () => ask({ do: "revokeApp", id: a.id })) }));
   return [
     section("AI", el("c-row", { icon: "power", title: "Use AI", end: toggle("Use AI", s.settings.on, (on) => act(setOn(on))) })),
-    s.local.offered ? section("Models on this device", ...[...localModels()].sort((a, b) => (b.id === s.local.suits) - (a.id === s.local.suits)).map(modelRow)) : null,
-    section("Provider keys", ...keys, rowOf({ icon: "plus", title: "Add a key", action: "Add", onaction: addKey })),
+    s.local.offered ? section("Models on this device", ...[...localModels()].sort((a, b) => (b.id === s.local.suits) - (a.id === s.local.suits)).map((m) => modelRow(m))) : null,
+    section("Provider keys", ...keys, rowOf({ icon: "plus", title: "Add a key", action: "Add", onaction: () => addKey() })),
     s.endpoint.offered ? section("Programs on this computer",
       el("c-row", { icon: "laptop", title: "Let programs use AI", meta: s.endpoint.port ? `http://127.0.0.1:${s.endpoint.port}/v1` : "Off",
         end: toggle("Let programs use AI", Boolean(s.endpoint.port), (on) => act(ask({ do: "endpoint", on }))) }),
