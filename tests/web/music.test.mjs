@@ -17,7 +17,8 @@ function cut(from) {
 // a page of stand-ins: what is appended is connected until removed
 function node(tag, props = {}) {
   const n = { tag, ...props, children: [], parent: null, isConnected: false };
-  n.append = (...cs) => { for (const c of cs.filter(Boolean)) { c.parent = n; c.isConnected = n.isConnected; n.children.push(c); } };
+  // words between elements are a text node, as in a page
+  n.append = (...cs) => { for (const c of cs.filter(Boolean).map((c) => (typeof c === "string" ? node("#text", { text: c }) : c))) { c.parent = n; c.isConnected = n.isConnected; n.children.push(c); } };
   n.remove = () => { if (n.parent) n.parent.children = n.parent.children.filter((c) => c !== n); n.parent = null; n.isConnected = false; };
   n.replaceChildren = (...cs) => { for (const c of [...n.children]) c.remove(); n.append(...cs); };
   n.querySelectorAll = (sel) => {
@@ -85,6 +86,7 @@ function bar(castTo = "") {
   const ask = (a) => new Promise((ok, no) => { asked.push({ ...a, ok, no }); });
   const m = new Function("el", "page", "ask", "icon", "songs", "failed", "castTo", `let status = null, panel = null, outputError = "", presses = 0, barShape = "", barBits = null, open = false, seeking = false;
     const document = { activeElement: null }, markNow = () => {}, play = () => {}, speakerMenu = () => {}, openPlayer = () => {}, togglePanel = () => {}, cover = () => null, clock = (ms) => String(ms), fail = (e) => failed.push(e);
+    const names = () => ({}), show = () => {}, lead = (x, className) => el("button", { className, text: x.name });
     const round = (label, name, onclick, className = "", disabled = false) => el("c-iconbutton", { label, icon: name, className: "round " + className, disabled, onclick });
     ${cut("function drawBar() {")}
     ${cut("function control(")}
