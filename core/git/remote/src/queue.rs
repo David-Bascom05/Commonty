@@ -42,13 +42,22 @@ pub fn raise(c: &mut dyn Storage, local: &Local, repo: &str, pushed: &[(String, 
 /// raises them: for a push whose own could not be raised. How many wait for a
 /// box now.
 pub fn pushed_again(c: &mut dyn Storage, local: &Local, repo: &str, file: &str) -> Result<usize, String> {
+    tip_again(c, local, repo, file, None)
+}
+
+/// The same, where also what passed on that commit is run again.
+pub fn built_again(c: &mut dyn Storage, local: &Local, repo: &str, file: &str) -> Result<usize, String> {
+    tip_again(c, local, repo, file, Some(true))
+}
+
+fn tip_again(c: &mut dyn Storage, local: &Local, repo: &str, file: &str, rerun: Option<bool>) -> Result<usize, String> {
     let (l, _) = local.fill(c, repo)?;
     let (_, meta) = l.meta.as_ref().ok_or("no such repository")?;
     let r = named(local, repo, meta);
     let on = format!("refs/heads/{}", r.default_branch);
     let Some(tip) = l.target(&on) else { return Ok(0) };
     let events = crate::dispatch::push_events(&r, &[(on, commonty_ci_workflow::event::ZERO.into(), tip)], &local.bare(repo), &local.username);
-    raise_events(c, local, repo, &r, &local.bare(repo), events, None, None, Some(file))
+    raise_events(c, local, repo, &r, &local.bare(repo), events, rerun, None, Some(file))
 }
 
 fn named(local: &Local, repo: &str, meta: &crate::record::Meta) -> commonty_ci_workflow::event::Repo {

@@ -82,6 +82,7 @@ fn asked(group: &str, verb: &str) -> Value {
         ("site", "set-up") => json!({ "do": "git.site", "repo": "tool", "change": { "to": "setUp", "name": "tool", "install": "", "build": "", "output": "." } }),
         ("site", "live") => json!({ "do": "git.site", "repo": "tool", "change": { "to": "live", "id": photo, "hold": false } }),
         ("site", "previews") => json!({ "do": "git.site", "repo": "tool", "change": { "to": "previews", "open": true } }),
+        ("site", "build") => json!({ "do": "git.site", "repo": "tool", "change": { "to": "build" } }),
         ("site", "mine-only") => json!({ "do": "git.site", "repo": "tool", "change": { "to": "mineOnly", "on": true } }),
         ("site", "forget") => json!({ "do": "git.site", "repo": "tool", "change": { "to": "forget", "id": photo } }),
         ("site", "remove") => json!({ "do": "git.site", "repo": "tool", "change": { "to": "remove" } }),

@@ -718,6 +718,7 @@ crate::queue: #[derive(Default)] pub struct Passed :: pub steps: Vec<Value>
 crate::queue: pub const SETTING: &str
 crate::queue: pub fn again(c: &mut dyn Storage, local: &Local, repo: &str, commit: &str, all: bool) -> Result<Value, String>
 crate::queue: pub fn branch(number: u64) -> String
+crate::queue: pub fn built_again(c: &mut dyn Storage, local: &Local, repo: &str, file: &str) -> Result<usize, String>
 crate::queue: pub fn pass(c: &mut dyn Storage, local: &Local, repo: &str) -> Result<Passed, String>
 crate::queue: pub fn pushed_again(c: &mut dyn Storage, local: &Local, repo: &str, file: &str) -> Result<usize, String>
 crate::queue: pub fn raise(c: &mut dyn Storage, local: &Local, repo: &str, pushed: &[(String, String, String)], built: &[(String, u64, String, String)]) -> Result<(), String>
@@ -1064,6 +1065,7 @@ crate::signed: pub trait Record: Serialize + DeserializeOwned + Clone :: fn seq(
 crate::signed: pub trait Record: Serialize + DeserializeOwned + Clone :: fn shape_ok(&self) -> bool
 crate::signed: pub type Moved = (Vec<(String, Vec<u8>)>, BTreeMap<String, u64>)
 crate::siteapp: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Change
+crate::siteapp: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Change :: Build
 crate::siteapp: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Change :: Forget { id: String }
 crate::siteapp: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Change :: Live { id: String, hold: bool }
 crate::siteapp: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Change :: MineOnly { on: bool }

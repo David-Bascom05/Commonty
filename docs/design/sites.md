@@ -37,6 +37,9 @@ yet). What a site is, where it runs and its addresses are decided in
    record after, so a switch is one step and a rollback sends no file.
 
 An open page follows all of it by itself: queued, building, live, or why not.
+The newest push is built again when asked for, on the page or with
+`commonty site build <repo>`: after a build that failed, or when it reads
+something that changed. Not beside one that is going on.
 The window is told when a run begins, fails and ends, and when a box takes it.
 The address on the page can be copied, and opened once something is live; the
 app makes the address it opens, never the page.

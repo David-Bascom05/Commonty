@@ -32,6 +32,9 @@ pub enum Change {
         build: String,
         output: String,
     },
+    /// Builds the newest push once more, also one that was built: a download
+    /// that failed, or a page made from something that changed since.
+    Build,
     /// Shows a kept deployment; with `hold` pushes wait until one is put live.
     Live { id: String, hold: bool },
     Previews { open: bool },
@@ -304,6 +307,15 @@ pub fn run(c: &mut dyn Storage, local: &Local, repo: &str, change: Option<Change
                 sites::remove(c, repo, &fresh)?;
                 return Err(e);
             }
+        }
+        Change::Build => {
+            if sites::now(c, repo)?.is_none() {
+                return Err("this repository has no site".into());
+            }
+            if building(local, repo).is_some() {
+                return Err("a build is going on already".into());
+            }
+            crate::queue::built_again(c, local, repo, FILE)?;
         }
         Change::Live { id, hold } => {
             sites::put_live(c, repo, &id, hold, &fresh)?;
