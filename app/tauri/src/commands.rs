@@ -508,7 +508,6 @@ pub fn computers(device: State<'_, Device>, action: serde_json::Value) -> Result
 /// its settings. No key ever comes back to the window
 #[tauri::command(async)]
 pub fn ai(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> {
-    device.activity();
     // words typed are saved even as it locks (`draft`): what was done stays done
     device.in_one_sitting(|| commonty_app_ai::handle(&device, &action))
 }
