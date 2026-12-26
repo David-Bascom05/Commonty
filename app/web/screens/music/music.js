@@ -712,7 +712,7 @@ function homeParts(l, played, now) {
     // nothing of one's own and no row either: the songs of this computer are what there is
     !l.songs.length && !rows.length && !asking && !l.pending && { name: "start", of: lookups, draw: startCard },
     quick.length > 0 && { name: "quick", draw: () => el("div", { className: "mu-quick" }), again: (n) => fill(n, quick.map((q) => ({ name: `${q.to.kind}:${q.to.id}`, of: [q.name, q.art], draw: () => el("button", { type: "button", className: "mu-qt", onclick: () => show(q.to) }, cover(q.name, q.art), el("b", { text: q.name })) }))) },
-    shelfPart("Keep listening", listen) || coming("listen", false),
+    shelfPart("Mixes and radio", listen) || coming("listen", false),
     shelfPart("Popular songs", some.map((x) => { const id = `${x.found.source}/${x.found.id}/${x.id}`, go = () => radioRecord(x.found, x); return card(id, { name: x.title, sub: x.by, art: x.found.art, is: among([id]) }, go, false, go, null, () => warmRecord(x.found, x)); }).map((c, i) => ({ ...c, again: (n) => { n.__more = (b) => songMenu(b, some[i].found, some[i]); } }))) || coming("songs", false),
     shelfPart("Played lately", played.slice(0, 20).map(recordCard)),
     shelfPart("Saved", l.saved.slice(0, 20).map(recordCard)),
