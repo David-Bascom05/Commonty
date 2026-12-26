@@ -22,10 +22,14 @@ const SEARCH_OLD: u64 = DAY;
 const PAGE_OLD: u64 = 30 * DAY;
 /// A record without a cover is not asked for one again before this.
 const NO_COVER: u64 = 7 * DAY;
+/// A source that did not answer; the page asks again by itself (`kept` in music.js).
+const NOT_NOW: &str = "that could not be opened just now";
 /// How long a source that did not answer is left alone.
 const REST: u64 = 20;
 /// The pause in typing before a source is asked.
 pub(crate) const PAUSE: Duration = Duration::from_millis(250);
+/// Most records of this device shown for words the source has nothing for.
+const MOST_LIKE: usize = 25;
 const MOST_RECENT: usize = 30;
 const MOST_PLAYED: usize = 100;
 /// What the mix is made from: this many of what was played last.
@@ -48,8 +52,9 @@ pub(crate) struct Shelf {
     // the records being asked for: who wants the same one waits for that answer
     opening: (Mutex<std::collections::HashSet<String>>, std::sync::Condvar),
     covers: [Mutex<()>; 4],
-    // until when a source is left alone
-    rest: Mutex<HashMap<&'static str, u64>>,
+    // until when a source is left alone, and whether it asked for that itself: one that did not answer
+    // is still asked for what a person opens or plays
+    rest: Mutex<HashMap<&'static str, (u64, bool)>>,
     // the newest search typed
     turn: AtomicU64,
     refreshing: AtomicBool,
@@ -76,7 +81,11 @@ impl Drop for Opening<'_> {
 // one source, asked at once: for a record the person waits for
 struct AtOnce<'a> { shelf: &'a Shelf, at: usize }
 impl Ask for AtOnce<'_> {
-    fn get(&self, url: &str, most: u64) -> Result<Answer, Trouble> { self.shelf.asked(self.shelf.sources[self.at].key(), url, most, true) }
+    fn get(&self, url: &str, most: u64) -> Result<Answer, Trouble> {
+        let source = self.shelf.sources[self.at].key();
+        { let mut rest = held(&self.shelf.rest); if rest.get(source).is_some_and(|r| !r.1) { rest.remove(source); } }
+        self.shelf.asked(source, url, most, true)
+    }
 }
 
 // one source, asked in its turn and only while somebody waits for the answer
@@ -114,10 +123,10 @@ impl Shelf {
         if self.resting(source, now) { return Err(Trouble::Down("left alone for a while".into())); }
         let got = self.ask.get(url, most);
         let rest = match &got { Err(Trouble::Wait(d)) => d.as_secs(), Err(Trouble::Down(_)) if rests => REST, _ => 0 };
-        if rest > 0 { held(&self.rest).insert(source, self.now() + rest); }
+        if rest > 0 { held(&self.rest).insert(source, (self.now() + rest, matches!(got, Err(Trouble::Wait(_))))); }
         got
     }
-    fn resting(&self, source: &str, now: u64) -> bool { held(&self.rest).get(source).is_some_and(|until| *until > now) }
+    fn resting(&self, source: &str, now: u64) -> bool { held(&self.rest).get(source).is_some_and(|(until, _)| *until > now) }
 
     /// What is kept, if it is young or nothing may be asked; else the
     /// source's answer, kept; else what is kept, however old. With whether it
@@ -299,10 +308,21 @@ impl Shelf {
             s.search(&Through { shelf: self, at, still: &still }, &typed)
         }, Clone::clone);
         Ok(match got {
-            Ok((items, _)) if still() => answer(list(&items.unwrap_or_default()), false),
-            Err(Trouble::Missing) if still() => answer(Vec::new(), false),
+            Ok((items, _)) if still() => answer(list(&items.filter(|i| !i.is_empty()).unwrap_or_else(|| self.like(source, &typed))), false),
+            Err(Trouble::Missing) if still() => answer(list(&self.like(source, &typed)), false),
             _ => answer(Vec::new(), true),
         })
+    }
+
+    /// The records of `source` this device has seen that nearly have these words, the best first: what
+    /// the suggestions name is found below them too, where the source itself finds nothing.
+    fn like(&self, source: &str, typed: &str) -> Vec<Found> {
+        let mut known = held(&self.known);
+        if known.is_none() { *known = self.on_disk().ok(); }
+        let mut all: Vec<(u32, &Found)> = known.iter().flat_map(|k| k.values()).filter(|f| f.source == source)
+            .map(|f| (super::suggest::fits(typed, &f.title, &f.by), f)).filter(|(fit, _)| *fit > 0).collect();
+        all.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| (&a.1.title, &a.1.id).cmp(&(&b.1.title, &b.1.id))));
+        all.into_iter().map(|(_, f)| f.clone()).take(MOST_LIKE).collect()
     }
 
     // ---- albums, artists, playing ---------------------------------------
@@ -321,7 +341,7 @@ impl Shelf {
 
     pub fn album(&self, source: &str, id: &str, kept: bool) -> Result<Value, String> {
         let (page, old) = self.page_of(source, id, kept)?;
-        if page.is_none() && !kept { return Err("that could not be opened just now".into()); }
+        if page.is_none() && !kept { return Err(NOT_NOW.into()); }
         let songs = |p: &Page| p.songs.iter().map(|s| json!({ "id": s.id, "title": s.title, "by": s.by, "seconds": s.seconds })).collect::<Vec<_>>();
         Ok(json!({ "found": page.as_ref().map(|p| found_json(&p.found)), "songs": page.as_ref().map(songs), "old": old }))
     }
@@ -330,7 +350,7 @@ impl Shelf {
     pub fn found(&self, source: &str, id: &str) -> Result<Found, String> {
         let kept = self.page_of(source, id, true)?.0;
         let page = match kept { Some(p) => Some(p), None => self.page_of(source, id, false)?.0 };
-        page.map(|p| p.found).ok_or_else(|| "that could not be opened just now".into())
+        page.map(|p| p.found).ok_or_else(|| NOT_NOW.into())
     }
 
     fn artist_of(&self, at: usize, name: &str, kept: bool) -> Result<(Option<Vec<Found>>, bool), Trouble> {
@@ -348,10 +368,22 @@ impl Shelf {
 
     /// Every song of an album and where each is read, for the queue.
     pub fn streams(&self, source: &str, id: &str) -> Result<(Page, Vec<(Song, Stream)>), String> {
-        let page = self.page_of(source, id, false)?.0.ok_or("that could not be opened just now")?;
+        let page = self.page_of(source, id, false)?.0.ok_or(NOT_NOW)?;
         let s = &self.sources[self.source(source)?];
         let songs = page.songs.iter().filter_map(|x| Some((x.clone(), s.stream(&page, x)?))).collect();
         Ok((page, songs))
+    }
+
+    /// The same for a press: with the network away (`up` says so) it is asked for until it is back, as
+    /// long as somebody waits for it (`wanted`): a press is not lost, nor to be made again.
+    pub fn streams_when_back(&self, source: &str, id: &str, up: &dyn Fn() -> bool, wanted: &dyn Fn() -> bool) -> Result<(Page, Vec<(Song, Stream)>), String> {
+        loop {
+            let got = self.streams(source, id);
+            if !got.as_ref().is_err_and(|e| e == NOT_NOW) || !wanted() { return got; }
+            // there after all: it may just have come back
+            if up() { return self.streams(source, id); }
+            std::thread::sleep(Duration::from_secs(1));
+        }
     }
 
     /// Where a song is read from, when what it is was kept outside this shelf (a playlist's).
@@ -360,7 +392,7 @@ impl Shelf {
     /// One song of a record, with the record: from this device when it is here, else asked for.
     pub fn song(&self, source: &str, id: &str, song: &str) -> Result<(Found, Song), String> {
         let kept = self.page_of(source, id, true)?.0;
-        let page = match kept { Some(p) => p, None => self.page_of(source, id, false)?.0.ok_or("that could not be opened just now")? };
+        let page = match kept { Some(p) => p, None => self.page_of(source, id, false)?.0.ok_or(NOT_NOW)? };
         let song = page.songs.into_iter().find(|s| s.id == song).ok_or("that song is not there any more")?;
         Ok((page.found, song))
     }
@@ -670,6 +702,27 @@ mod tests {
     }
 
     #[test]
+    fn a_search_the_source_has_nothing_for_shows_what_the_suggestions_name() {
+        let s = set(&[("a.test/popular", "Beethoven Street,Two,Three,Four"), ("a.test/search/bethofen", ""), ("a.test/search/two", "Other")]);
+        s.shelf.row("a", "popular", false).unwrap();
+        let found = |source: &str, words: &str, turn, kept| {
+            let v = s.shelf.search(source, words, turn, kept, &|| {}).unwrap();
+            assert_eq!(v["late"], false, "{v}");
+            v["items"].as_array().unwrap().iter().map(|i| i["title"].as_str().unwrap().to_string()).collect::<Vec<_>>()
+        };
+        // two letters wrong, and half typed: at once from this device, and still there once the source has said "nothing"
+        assert_eq!(s.shelf.suggest("Bethofen", 0, Vec::new)["names"][0]["title"], "Beethoven Street");
+        for (turn, kept) in [(1, true), (2, false), (3, true)] { assert_eq!(found("a", "Bethofen", turn, kept), ["Beethoven Street"]); }
+        // what the source did find stands alone, and another source's records are not this one's
+        assert_eq!(found("a", "two", 4, false), ["Other"]);
+        assert!(found("b", "Bethofen", 5, true).is_empty());
+        assert!(found("a", "zzqx", 6, true).is_empty());
+        // an answer overtaken by a newer letter still carries nothing
+        let v = s.shelf.search("a", "Bethofen", 5, true, &|| {}).unwrap();
+        assert_eq!((v["late"].as_bool(), v["items"].as_array().unwrap().len()), (Some(true), 0));
+    }
+
+    #[test]
     fn a_lock_stops_the_refresh_between_two_questions() {
         let s = set(&FULL);
         let gone_on = AtomicUsize::new(0);
@@ -810,5 +863,20 @@ mod tests {
         s.clock.fetch_add(REST + 1, SeqCst);
         assert!(s.shelf.album("a", "one", false).is_err());
         assert!(s.shelf.album("a", "one", true).unwrap()["found"].is_null(), "taken down there, gone here");
+    }
+
+    // pressed with the network away: it is asked for until it is back, and only as long as somebody waits;
+    // the source's own rest does not hold it up. With the network there it is said, after one more try
+    #[test]
+    fn a_record_pressed_while_the_network_is_away_comes_when_it_is_back() {
+        let s = set(&[("a.test/album/one", "One")]);
+        s.table.set("a.test/album/one", Err(Trouble::Down("off".into())));
+        let asked = AtomicU64::new(0);
+        let got = s.shelf.streams_when_back("a", "one", &|| { if asked.fetch_add(1, SeqCst) == 1 { s.table.set("a.test/album/one", Ok("One".into())); } asked.load(SeqCst) > 1 }, &|| true);
+        assert_eq!((got.unwrap().0.found.title.as_str(), asked.load(SeqCst)), ("One", 2));
+        let s = set(&[]);
+        s.table.set("a.test/album/one", Err(Trouble::Down("off".into())));
+        assert_eq!(s.shelf.streams_when_back("a", "one", &|| false, &|| false).unwrap_err(), NOT_NOW, "something else was pressed");
+        assert_eq!(s.shelf.streams_when_back("a", "one", &|| true, &|| true).unwrap_err(), NOT_NOW, "its own server is gone");
     }
 }
