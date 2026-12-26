@@ -2,7 +2,7 @@
 # The wall in the window's page code (docs/design/layers.md; the Rust side is layers.py): the same
 # direction, app -> shared -> kit, never back.
 #   - a screen of one app never imports a screen of another app
-#   - what is shared (app/web/shared/<name>) imports the kit, vendored libraries and itself, and no app,
+#   - what is shared (app/web/shared/<name>) imports the kit (its parts in shared/kit too), vendored libraries and itself, and no app,
 #     not the shell (app.js, space.js, apps.js): it is handed what it shows and what it may do
 # The apps that still import one another are in STILL, and that list only gets shorter.
 #   python3 -B .github/tests/test_web_layers.py
@@ -23,6 +23,11 @@ STILL = {
     ("pages", "photos"),     # Pages embeds a photo through Photos' addresses
     ("passwords", "signin"), # the lock card
 }
+
+# what a shared part takes from another shared part, always this way round
+USES = {("editor", "emoji")}
+# a shared part that still reaches into the shell: only ever fewer
+STILL_SHELL = {("editor", "app.js")}
 
 IMPORT = re.compile(r"""(?:^|\n)\s*(?:import|export)\b[^;'"]*?\bfrom\s*["']([^"']+)["']|import\(\s*["']([^"']+)["']\s*\)|(?:^|\n)\s*import\s*["']([^"']+)["']""")
 
@@ -52,26 +57,31 @@ class WebLayers(unittest.TestCase):
         self.assertEqual(sorted(STILL - found), [], "no longer imported: take it out of STILL")
 
     def test_shared_imports_the_kit_and_no_app(self):
-        shared = WEB / "shared"
+        shared, shell = WEB / "shared", set()
         for f in sorted(shared.rglob("*.js")):
             mine = f.relative_to(shared).parts[0]
             for target in imports(f):
                 ok = False
-                for allowed in (WEB / "kit", WEB / "vendor", shared / mine):
+                for allowed in (WEB / "kit", WEB / "vendor", shared / "kit", shared / mine, *(shared / to for of, to in USES if of == mine)):
                     try:
                         target.relative_to(allowed)
                         ok = True
                     except ValueError:
                         pass
+                if not ok and (mine, target.name) in STILL_SHELL and target.parent == WEB:
+                    shell.add((mine, target.name))
+                    continue
                 self.assertTrue(ok, f"{f.relative_to(ROOT)} imports {target.relative_to(WEB) if WEB in target.parents else target}: shared code uses the kit and itself, and is handed the rest")
+        self.assertEqual(shell, STILL_SHELL, "no longer imported: take it out of STILL_SHELL")
 
     def test_shared_css_reaches_only_itself(self):
         for f in sorted((WEB / "shared").rglob("*.css")):
             name = f.relative_to(WEB / "shared").parts[0]
             for rule in re.findall(r"(?m)^([^\s@/}][^{]*)\{", f.read_text(encoding="utf-8")):
-                for sel in rule.split(","):
+                # a comma inside :is(...) parts no selector
+                for sel in re.split(r",(?![^()]*\))", rule):
                     sel = sel.strip()
-                    own = {"pdf": ".pdfv", "photo": ".ph-"}.get(name, "." + name)
+                    own = {"pdf": ".pdfv", "photo": ".ph-", "editor": (".editor", ".pemo", ".etext", ".epic", ".eview")}.get(name, "." + name)
                     self.assertTrue(sel.startswith(own), f"{f.name}: {sel!r} is not under the viewer's own class")
 
 
