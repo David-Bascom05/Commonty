@@ -145,8 +145,8 @@ impl Bitmap {
     /// The bitmap as a PNG, packed quickly: it goes to the window beside it, and packing it small took longer
     /// than drawing the page. A page without colours, as most are, is one value a dot instead of four
     pub fn to_png(&self) -> Result<Vec<u8>> {
-        let dots = self.data.as_chunks::<4>().0;
-        let gray: Option<Vec<u8>> = dots.iter().all(|p| p[0] == p[1] && p[1] == p[2] && p[3] == 255).then(|| dots.iter().map(|p| p[0]).collect());
+        let dots = self.data.chunks_exact(4);
+        let gray: Option<Vec<u8>> = dots.clone().all(|p| p[0] == p[1] && p[1] == p[2] && p[3] == 255).then(|| dots.map(|p| p[0]).collect());
         let mut out = Vec::new();
         {
             let mut e = png::Encoder::new(&mut out, self.width as u32, self.height as u32);
