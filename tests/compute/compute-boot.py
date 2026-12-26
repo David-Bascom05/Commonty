@@ -26,7 +26,7 @@ def ssh(cmd):
 addr = [None]
 
 def settings(**kw):
-    s = dict(id=ID, name="Dev box", os="nixos", cpuMillis=1000, memory=GIB, rootBytes=8 * GIB,
+    s = dict(id=ID, name="Dev box", os=nix["os"], cpuMillis=1000, memory=GIB, rootBytes=8 * GIB,
              homeBytes=GIB, where="any", nested=False, networks=NETS)
     s.update(kw)
     return s

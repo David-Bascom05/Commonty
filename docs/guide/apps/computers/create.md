@@ -12,6 +12,8 @@ description: Choose its system and size.
 5. Under **Runs on**, choose **Any box** or **My hardware only**, which uses up to a share of what your boxes have.
 6. Click **Create**.
 
+A computer has no backup yet: keep a copy of what matters elsewhere.
+
 On a box that is not yours, the person who owns it could see into the computer: the form warns you.
 
 ## If something goes wrong

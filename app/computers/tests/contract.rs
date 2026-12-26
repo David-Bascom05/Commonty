@@ -1,7 +1,7 @@
 //! What the app's remote computers promise the window and the boxes: keys
 //! in OpenSSH's form, a login a box takes, sizes it can hold, and the one
 //! image the page offers
-use commonty_app_computers::computers::{images, login, openssh_public, system_disk, MIN_DISK};
+use commonty_app_computers::computers::{images, offered, login, openssh_public, system_disk, MIN_DISK};
 
 #[test]
 fn a_device_key_reads_as_one_openssh_line() {
@@ -30,8 +30,12 @@ fn the_system_disk_is_a_quarter_from_8_to_32_gib() {
 }
 
 #[test]
-fn nixos_is_the_image_offered() {
-    let list = images();
-    assert_eq!(list.as_array().map(Vec::len), Some(1));
-    assert_eq!(list[0]["id"], "nixos");
+fn only_images_a_box_has_ready_are_offered() {
+    let ids = |l: serde_json::Value| offered(&l).as_array().unwrap().iter().map(|i| i["id"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+    // a controller that names none, or no box with one: NixOS alone
+    assert_eq!(ids(serde_json::json!({})), ["nixos"]);
+    assert_eq!(ids(serde_json::json!({ "images": [] })), ["nixos"]);
+    assert_eq!(ids(serde_json::json!({ "images": ["nixos"] })), ["nixos"]);
+    assert_eq!(ids(serde_json::json!({ "images": ["nixos", "ubuntu", "plan9"] })), ["nixos", "ubuntu"]);
+    assert_eq!(images()[1]["name"], "Ubuntu");
 }

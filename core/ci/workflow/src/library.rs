@@ -986,6 +986,7 @@ pub const FLEET_DIR: &str = "core/ci/workflow/src/fleet";
 pub const FLEET: &[(&str, &str)] = &[
     ("nixos", include_str!("fleet/nixos.yml")),
     ("commonty", include_str!("fleet/commonty.yml")),
+    ("ubuntu", include_str!("fleet/ubuntu.yml")),
     ("ubuntu-slim", include_str!("fleet/ubuntu-slim.yml")),
     ("ubuntu-full", include_str!("fleet/ubuntu-full.yml")),
     ("android", include_str!("fleet/android.yml")),
@@ -1321,7 +1322,7 @@ setup:
                 .iter()
                 .filter(|d| d.uses.contains(&Use::Computers))
                 .count(),
-            1
+            2
         );
         let entries = fleet_entries();
         assert!(
@@ -1330,11 +1331,18 @@ setup:
         );
         assert_eq!(
             picker(&entries, FLEET_NIXOS),
-            vec![PickerItem {
-                id: FLEET_NIXOS.into(),
-                name: "nixos".into(),
-                base: Os::Nixos
-            }]
+            vec![
+                PickerItem {
+                    id: FLEET_NIXOS.into(),
+                    name: "nixos".into(),
+                    base: Os::Nixos
+                },
+                PickerItem {
+                    id: "commonty/ubuntu".into(),
+                    name: "ubuntu".into(),
+                    base: Os::Ubuntu
+                },
+            ]
         );
     }
 

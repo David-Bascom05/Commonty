@@ -1,0 +1,9 @@
+# Ubuntu for remote computers: Canonical's own image, by the pins of
+# ubuntu-full, with the computer's layer (core/compute/images/ubuntu.nix)
+name: ubuntu
+description: Ubuntu 24.04, Canonical's own image
+base: ubuntu-24.04
+use: computers
+disk: 8G
+recipe:
+  computers: compute-image-ubuntu

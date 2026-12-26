@@ -206,6 +206,7 @@ crate::compute: impl Computers :: pub fn outcomes(&mut self, box_id: u64, done: 
 crate::compute: impl Computers :: pub fn pending(&self, id: &str, k: &Kept) -> Option<String>
 crate::compute: impl Computers :: pub fn purge_banned(&mut self, owner: &[u8; 32], now: u64) -> usize
 crate::compute: impl Computers :: pub fn purge_owner(&mut self, owner: &[u8; 32], now: u64) -> usize
+crate::compute: impl Computers :: pub fn ready(boxes: &[Candidate]) -> Vec<&'static str>
 crate::compute: impl Computers :: pub fn reopen_owner(&mut self, owner: &[u8; 32], now: u64)
 crate::compute: impl Computers :: pub fn room<'a>(&self, owner: &str, mine_only: bool, os: &str, boxes: &'a[Candidate], policy: &Policy) -> Option<(Res, &'a Candidate)>
 crate::compute: impl Default for Policy
