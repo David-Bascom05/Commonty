@@ -141,15 +141,10 @@ impl Blobs for Store<'_> {
         commonty_app_device::plans::changed(&self.0.dir, name);
         self.0.by("movies").with_client_mut(|c| c.delete(name).map_err(|e| e.to_string()))
     }
-    // read, changed and written with the client held, so nothing arrives between
-    fn update(&self, name: &str, join: merged::Join, change: &mut merged::Change) -> Result<Option<Vec<u8>>, String> {
-        commonty_app_core::apps::declared("movies", name)?;
-        commonty_app_device::plans::changed(&self.0.dir, name);
-        self.0.by("movies").with_client_mut(|c| {
-            let now = merged::update(c, name, join, change)?;
-            c.save().map_err(|e| e.to_string())?;
-            Ok(now)
-        })
+    fn update(&self, name: &str, join: merged::Join, change: &mut merged::Change) -> Result<Option<Vec<u8>>, String> { self.0.by("movies").update(name, join, change) }
+    fn update_here(&self, name: &str, join: merged::Join, change: &mut merged::Change) -> Result<Option<Vec<u8>>, String> { self.0.by("movies").update_here(name, join, change) }
+    fn change(&self, name: &str, join: merged::Join, seen: Option<&str>, before: &[u8], mine: &[u8]) -> Result<(Option<String>, Vec<u8>), String> {
+        self.0.by("movies").change(name, join, seen, before, mine).map(|(stamp, now)| (Some(stamp), now))
     }
     fn list(&self, prefix: &str) -> Result<Vec<(String, String)>, String> {
         // its own names only: any other file there is the person's, never read,
@@ -223,6 +218,10 @@ impl Blobs for Own<'_> {
     fn update(&self, name: &str, join: merged::Join, change: &mut merged::Change) -> Result<Option<Vec<u8>>, String> {
         commonty_app_core::apps::declared("movies", name)?;
         merged::update(&mut self.c.lock().unwrap_or_else(|e| e.into_inner()), name, join, change)
+    }
+    fn update_here(&self, name: &str, join: merged::Join, change: &mut merged::Change) -> Result<Option<Vec<u8>>, String> {
+        commonty_app_core::apps::declared("movies", name)?;
+        merged::update_here(&mut self.c.lock().unwrap_or_else(|e| e.into_inner()), name, join, change)
     }
     fn list(&self, prefix: &str) -> Result<Vec<(String, String)>, String> {
         Ok(self.c.lock().unwrap_or_else(|e| e.into_inner()).list_under(prefix).into_iter().filter(|l| commonty_app_core::apps::own_file(&l.name))
