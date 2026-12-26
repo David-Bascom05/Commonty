@@ -49,6 +49,16 @@ pub fn file(n: usize) -> Vec<u8> {
     written(&objects)
 }
 
+// one page with one paragraph of three lines, and a line under it
+fn paragraph() -> Vec<u8> {
+    let text = "BT /F1 12 Tf 15 TL 40 340 Td (The rent is 850 euros a month and is) Tj T* (paid on the first day of each month, by) Tj T* (bank or in cash.) Tj ET BT /F1 12 Tf 40 200 Td (Signed) Tj ET";
+    written(&["<< /Type /Catalog /Pages 2 0 R >>".into(),
+        "<< /Type /Pages /Kids [4 0 R] /Count 1 /MediaBox [0 0 300 400] /Resources << /Font << /F1 3 0 R >> >> >>".into(),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".into(),
+        "<< /Type /Page /Parent 2 0 R /Contents 5 0 R >>".into(),
+        format!("<< /Length {} >>\nstream\n{text}\nendstream", text.len())])
+}
+
 fn written(objects: &[String]) -> Vec<u8> {
     let mut out = b"%PDF-1.4\n".to_vec();
     let mut rows = String::new();
@@ -134,6 +144,7 @@ pub fn open(name: &str, room: Option<(f64, f64)>) -> Result<Value, String> {
     let bytes = match name.rsplit('/').next() {
         Some("scans.pdf") => scans(),
         Some("photo.pdf") => photo(),
+        Some("text.pdf") => paragraph(),
         Some("long.pdf") => file(300),
         Some("locked.pdf") => LOCKED.as_bytes().chunks(2).filter_map(|h| u8::from_str_radix(std::str::from_utf8(h).ok()?, 16).ok()).collect(),
         _ => file(4),

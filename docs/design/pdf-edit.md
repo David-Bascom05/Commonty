@@ -140,7 +140,17 @@ with who made it, its comment and the answers to it.
   written anew, so the words before are not in an earlier part of it. A signed PDF is refused.
 - The window asks for a draft (`"retype"`): the PDF with all changes so far, open under an id of its own. The pages are
   drawn from it, so the person sees them as they will be. Saving makes it again from the PDF as it is.
-- Lines are not broken anew. A line that would run off the page is refused.
+- Lines are one paragraph (`rewrap.rs`) where they stand under one another, as far apart, as large, and from the second on begin at the
+  same place, and where no line had room for the next one's first word. Short lines with a capital after them stay apart, as
+  they do in an address. Centred text, text set to the right and a table's rows are lines.
+- A paragraph's lines are broken anew from the first change on, at the width they had, and again to one width if they were. Lines before the change
+  stay, and so do those after it once a line begins with the same word as before, only higher or lower.
+- A letter that goes to another line is still written by its own instruction, by a rise (`Ts`), so it keeps its font and
+  colour and nothing after it moves. New words look like those they stand in for, or like the word before.
+- A longer paragraph takes the free ground below it. Where something is drawn there, or the page ends, it is refused: nothing else
+  moves. Lines and marks drawn with the text (an underline, a highlight, a link's place) stay where they are.
+- What the page says is read again after the change and has to be the words before with the new ones in place.
+- A line that stands alone stays one, and is refused if it would run off the page.
 
 ## Forms
 

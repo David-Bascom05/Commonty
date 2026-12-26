@@ -25,6 +25,7 @@ mod marks;
 mod photo;
 mod redact;
 mod retype;
+mod rewrap;
 mod rewrite;
 mod totals;
 mod write;
@@ -60,6 +61,8 @@ pub enum Refused {
     TooMuch,
     /// a mark that is nowhere on its page
     OffPage,
+    /// a paragraph that would be longer than there is room for
+    NoRoom,
     /// a letter that text put on a page cannot have yet
     Letter(char),
     /// what is under a box cannot be taken out: why
@@ -80,6 +83,7 @@ impl fmt::Display for Refused {
             Refused::OtherFile => write!(f, "these changes are not for this file"),
             Refused::TooMuch => write!(f, "more than one save takes"),
             Refused::OffPage => write!(f, "the mark is not on the page"),
+            Refused::NoRoom => write!(f, "there is no room for so many words"),
             Refused::Letter(c) => write!(f, "the font has no {c:?}"),
             Refused::Cannot(why) => write!(f, "{why}"),
             Refused::CannotOn(page, why) => write!(f, "page {}: {why}", page + 1),

@@ -63,6 +63,7 @@ impl From<Refused> for Failure {
             Refused::OtherFile => Failure::Fixed("These are not the pages of this PDF."),
             Refused::TooMuch => Failure::Fixed("That is more than one save takes."),
             Refused::OffPage => Failure::Fixed("A mark is not on its page."),
+            Refused::NoRoom => Failure::Fixed("There is no room for so many words here. Make the text shorter."),
             Refused::Letter(c) => Failure::Letter(c),
             Refused::Cannot(_) => Failure::Fixed("This PDF cannot be redacted yet."),
             Refused::CannotOn(page, why) => Failure::Page(page, why),
@@ -503,12 +504,12 @@ impl Viewer {
         Viewer::of(std::panic::catch_unwind(make).map_err(|_| Failure::Crashed)??, cancel)
     }
 
-    /// The lines of page `n` that can be changed: `[{ "box", "text" }]`
+    /// The lines and paragraphs of page `n` that can be changed: `[{ "box", "text", "lines" }]`
     pub fn typed(&self, n: usize) -> Result<Value, Failure> {
         let page = self.pages.get(n).ok_or_else(|| Failure::Unreadable("no such page".into()))?;
         let read = std::panic::AssertUnwindSafe(|| typed(&self.doc, page, &Cancel::new()));
         let lines = std::panic::catch_unwind(read).map_err(|_| Failure::Crashed)??;
-        Ok(lines.iter().map(|l| json!({ "box": l.bounds, "text": l.text })).collect())
+        Ok(lines.iter().map(|l| json!({ "box": l.bounds, "text": l.text, "lines": l.lines })).collect())
     }
 
     /// This PDF with lines of its text changed: `[[page, line, text]]`

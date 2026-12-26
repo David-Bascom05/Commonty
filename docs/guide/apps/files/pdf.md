@@ -75,10 +75,10 @@ A total adds itself up while you type. Some forms work a box out in a way Common
 ## Change the text of a PDF
 
 1. Open the PDF in Files and choose **Edit text**.
-2. Click a line, change its words and choose **Change**. The page shows the line as it will be.
+2. Click a line or a paragraph, change its words and choose **Change**. The page shows the text as it will be.
 3. Choose **Save**. Until then, **Undo** takes the last change back.
 
-A line stays one line: the words after your change move along, and a line that would run off the page is refused. New letters are in the PDF's own font where it has them, else in one that looks like it. Letters of Western Europe can be typed.
+The lines of a paragraph are broken anew, as wide as they were. Nothing else on the page moves, so a paragraph can only get longer where the page is free below it. A line that stands alone stays one line, and one that would run off the page is refused. Underlines and highlights stay where they were. New letters are in the PDF's own font where it has them, else in one that looks like it. Letters of Western Europe can be typed.
 
 Some text cannot be changed: a scan is a picture of its words, and text that is aslant, in a drawing or written from right to left is not offered yet. A signed PDF is left alone, as new words would break its signature.
 
