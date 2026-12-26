@@ -57,8 +57,8 @@ function pinField(id = "signin-pin") {
 }
 
 async function signedIn(s) {
-  if (s.fingerprint) toast("This device is signed in. It opens with its own lock from now on.", "long");
-  if (s.pending) toast(s.pending, "long");
+  if (s.fingerprint) toast("This device is signed in. It opens with its own lock from now on.", "signin");
+  if (s.pending) toast(s.pending, "signin");
   await refresh();
 }
 

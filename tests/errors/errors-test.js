@@ -4,6 +4,7 @@
 // buttons pressed. The verdict is on <html>, a line each
 import { go, invoke, toast } from "./app.js";
 import { forget, recent } from "./kit/failure.js";
+import { popup } from "./kit/popup.js";
 
 const { MARK, status } = window.engine;
 const SAYS = `could not open ${MARK}`;
@@ -63,6 +64,21 @@ async function run() {
       await look();
     }
   }
+  // an upload that failed says why in its own row, in the list and the grid
+  const { files } = await import("./screens/files/files.js");
+  window.engine.answers = { "files list": { things: [], folders: [], apps: [], stars: [] }, "files uploads": { active: false, paused: false, count: 1, done: 0, total: 9, sent: 0, left: null, asks: 1,
+    items: [{ id: 1, name: `${MARK}.pdf`, size: 9, sent: 0, state: "failed", why: SAYS }] } };
+  for (const grid of [false, true]) {
+    at = `files, an upload that failed, ${grid ? "grid" : "list"}`;
+    const before = shown;
+    await open(["files"]);
+    files.look({ grid });
+    for (let i = 0; i < 50 && !document.querySelector(".fs-ask .bad"); i++) await settle();
+    await look();
+    if (shown === before) bad.add(`${at}: not shown`);
+  }
+  files.look({ grid: false });
+  window.engine.answers = {};
   at = "";
   await settle();
   for (const t of copied) {
@@ -91,11 +107,23 @@ async function run() {
     if (!document.querySelector(".c-popup .c-failures")?.textContent.includes(SAYS)) bad.add("Recent errors does not show it");
     let late;
     const slow = invoke("mail", { action: { do: "late", when: new Promise((f) => { late = f; }) } }).catch((x) => toast(x, "error"));
+    const before = await invoke("mail", { action: { do: "list" } }).catch((x) => x);
     Object.assign(status, now);
     dispatchEvent(new CustomEvent("commonty-account"));
     await settle(); await settle();
+    if (document.querySelector("#monty")) bad.add(`Monty is still there after ${what}`);
+    // the status read again, as the screen that waits for a screen lock does
+    // each second: what it asks now fails too
+    dispatchEvent(new CustomEvent("commonty-account"));
+    await settle();
     late();
     await slow;
+    // what a screen that is gone still says: an error it had before, one in
+    // more words, a word after something done, and a dialog
+    await toast(before, "error");
+    await toast(`Not sent: ${SAYS}`, "error");
+    await toast(`Moved ${SAYS}`);
+    popup({ title: "Rename", body: SAYS });
     await settle();
     if (document.body.textContent.includes(SAYS)) bad.add(`still said after ${what}`);
     if (recent().length) bad.add(`still kept after ${what}: ${recent()}`);

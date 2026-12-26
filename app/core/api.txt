@@ -9,6 +9,7 @@ crate: pub mod files
 crate: pub mod git
 crate: pub mod lock
 crate: pub mod message
+crate: pub mod names
 crate: pub mod org
 crate: pub mod phrases
 crate: pub mod recovery_schedule
@@ -42,6 +43,7 @@ crate::apps: pub const ORDER_FILE: &str
 crate::apps: pub const SKEW: u64
 crate::apps: pub fn arranged(o: &Order) -> Vec<&'static str>
 crate::apps: pub fn bytes(choices: &Choices) -> Vec<u8>
+crate::apps: pub fn declared(app: &str, name: &str) -> Result<(), String>
 crate::apps: pub fn hidden_from_files(name: &str) -> bool
 crate::apps: pub fn known(app: &str) -> bool
 crate::apps: pub fn merge(a: &Choices, b: &Choices) -> Choices
@@ -411,6 +413,7 @@ crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: Acti
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: Actions { repo: String }
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: Blob { repo: String, at: Option<String>, path: String}
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: Branches { repo: String }
+crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: Bytes { repo: String, at: Option<String>, path: String, from: u64}
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: CacheDelete { repo: String, key: Option<String>}
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: Caches { repo: String }
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: Comment { owner: Option<String>, repo: String, number: u64, text: String}
@@ -566,6 +569,13 @@ crate::message: pub fn spoofed(name: &str, address: &str) -> bool
 crate::message: pub fn text_links(text: &str) -> Vec<String>
 crate::message: pub fn text_of(raw: &[u8]) -> String
 crate::message: pub fn text_parts(text: &str) -> (Vec<TextPart>, Vec<String>)
+crate::names: pub const KEEPS: &[(&str, &[&str])]
+crate::names: pub fn find(name: &str, path: impl Fn(&str) -> Option<String>) -> Option<String>
+crate::names: pub fn keeper(name: &str) -> Option<&'static str>
+crate::names: pub fn numbered(name: &str, n: usize) -> String
+crate::names: pub fn persons<'a, T: Iterator<Item = (&'a str, &'a str)>>(files: T) -> impl Iterator<Item = Option<String>> + use<'a, T>
+crate::names: pub fn place(shown: &str) -> String
+crate::names: pub fn shown(stored: &str) -> String
 crate::org: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum At
 crate::org: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum At :: Everything
 crate::org: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum At :: Service(String)
@@ -667,6 +677,7 @@ crate::settings: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] 
 crate::settings: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub crash_seen: bool
 crate::settings: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub developer: bool
 crate::settings: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub drive: bool
+crate::settings: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub files_apps: bool
 crate::settings: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub home_order: crate::apps::Order
 crate::settings: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub idle_minutes: u64
 crate::settings: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub passwords: bool
