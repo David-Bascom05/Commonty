@@ -659,6 +659,7 @@ crate::saves: impl Saves :: pub fn kept(&self, name: &str) -> Result<Option<Opti
 crate::saves: impl Saves :: pub fn later(&self, name: &str, bytes: Vec<u8>, on: Option<Stamp>) -> Result<(Stamp, Outcome), NotSaved>
 crate::saves: impl Saves :: pub fn names(&self, prefix: &str) -> Result<BTreeSet<String>, String>
 crate::saves: impl Saves :: pub fn overlay(&self, prefix: &str, list: &mut Vec<(String, String)>) -> Result<(), String>
+crate::saves: impl Saves :: pub fn range(&self, name: &str, offset: u64, len: u64) -> Result<Vec<u8>, String>
 crate::saves: impl Saves :: pub fn read(&self, name: &str) -> Result<Option<Text>, String>
 crate::saves: impl Saves :: pub fn read_other(&self, name: &str, stamp: Stamp) -> Result<Vec<u8>, String>
 crate::saves: impl Saves :: pub fn record<T: Mergeable + Send + Sync + 'static>(&self, name: &str) -> Result<Option<Arc<T>>, String>
@@ -666,6 +667,7 @@ crate::saves: impl Saves :: pub fn remove(&self, name: &str, upto: Stamp) -> Res
 crate::saves: impl Saves :: pub fn save(&self, name: &str, bytes: &[u8], on: Option<Stamp>) -> Result<Stamp, NotSaved>
 crate::saves: impl Saves :: pub fn set_aside_damaged(&self, name: Option<&str>) -> (usize, Option<String>)
 crate::saves: impl Saves :: pub fn stamp(&self, name: &str) -> Result<Option<Stamp>, String>
+crate::saves: impl Saves :: pub fn stamps(&self, name: &str) -> Result<Vec<Stamp>, String>
 crate::saves: impl Saves :: pub fn update<T: Mergeable + Send + Sync + 'static>(&self, name: &str, change: impl FnOnce(Option<&T>) -> Result<Option<T>, String>) -> Result<Option<Arc<T>>, String>
 crate::saves: impl Saves :: pub fn update_joined(&self, name: &str, join: Join, change: &mut Change) -> Result<Option<Vec<u8>>, String>
 crate::saves: impl Saves :: pub fn update_two<A: Mergeable, B: Mergeable>(&self, names: [&str; 2], change: impl FnOnce(Option<&A>, Option<&B>) -> Result<(A, B), String>) -> Result<bool, String>

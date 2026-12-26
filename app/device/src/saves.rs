@@ -1580,8 +1580,13 @@ impl Saves {
 
     /// The stamp of the newest text, which is not read; None when there is none
     pub fn stamp(&self, name: &str) -> Result<Option<Stamp>, String> {
+        Ok(self.stamps(name)?.first().copied())
+    }
+
+    /// The stamp of every text, newest first; none is asked of a box
+    pub fn stamps(&self, name: &str) -> Result<Vec<Stamp>, String> {
         let (_, all, _) = self.folder().look(|| self.device.read_copy(), self.app, name)?;
-        Ok(all.first().map(|t| t.stamp))
+        Ok(all.iter().map(|t| t.stamp).collect())
     }
 
     // One text's bytes: a box asked for them is waited for as long as for
@@ -1732,6 +1737,18 @@ impl Saves {
             Some(s) if s.at == 0 => Ok(None),
             Some(_) => Ok(Some(self.read(name)?.map(|t| t.bytes))),
         }
+    }
+
+    /// `len` bytes of a file from `offset`, fewer at its end: of what waits
+    /// here, at once while a sync has the client, else as any file of
+    /// storage's (plans.rs). For what `write` and `delete` keep
+    pub fn range(&self, name: &str, offset: u64, len: u64) -> Result<Vec<u8>, String> {
+        let Some(kept) = self.kept(name)? else { return crate::plans::read(&self.device, name, offset, len) };
+        let mut all = kept.ok_or_else(|| format!("{name} is not there"))?;
+        let at = |n: u64| usize::try_from(n).unwrap_or(usize::MAX).min(all.len());
+        let (from, to) = (at(offset), at(offset.saturating_add(len)));
+        all.truncate(to);
+        Ok(all.split_off(from))
     }
 
     /// `list`, storage's names under `prefix` each with a mark of its

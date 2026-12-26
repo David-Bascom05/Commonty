@@ -237,10 +237,13 @@ impl Store for DeviceStore {
     fn delete_version(&self, name: &str, version: &str) -> Result<bool, String> {
         let (p, stamp) = (path(name)?, version.parse()?);
         self.saves(|s| {
-            let there = || s.read(&p).map(|t| t.map_or(0, |t| 1 + t.others.len()));
+            // counted, not read: what is beside it may be on a box alone, and
+            // that box away
+            let there = || s.stamps(&p).map(|t| t.len());
             let before = there()?;
             match s.remove(&p, stamp) {
-                Ok(()) => Ok(there()? < before),
+                // done, whatever is asked after it
+                Ok(()) => Ok(there().map_or(true, |now| now < before)),
                 Err(NotSaved::Changed) => Ok(false),
                 Err(e) => Err(e.to_string()),
             }
@@ -889,6 +892,11 @@ mod tests {
 
     // a laptop and a phone of one account, over the same boxes
     fn two_devices(dir: &Path) -> (Mine, Mine) {
+        let (a, b, _) = two_devices_and_boxes(dir);
+        (a, b)
+    }
+
+    fn two_devices_and_boxes(dir: &Path) -> (Mine, Mine, Vec<Arc<MemStore>>) {
         let boxes: Vec<Arc<MemStore>> = (0..3).map(|_| Arc::new(MemStore::new(1 << 40))).collect();
         let attach = |c: &mut Client| {
             for (i, b) in boxes.iter().enumerate() {
@@ -914,7 +922,7 @@ mod tests {
         attach(&mut b);
         b.sync().unwrap();
         on_laptop(&|c| drop(c.sync().unwrap()));
-        (Laptop(DeviceStore(Arc::new(OneDevice(a.clone()))), a), Phone(Box::new(Mutex::new(b))))
+        (Laptop(DeviceStore(Arc::new(OneDevice(a.clone()))), a), Phone(Box::new(Mutex::new(b))), boxes)
     }
 
     fn login(password: &str) -> Value {
@@ -978,6 +986,35 @@ mod tests {
                 left.sort_by_key(by);
                 assert_eq!(left, want, "{goes}");
             }
+        }
+    }
+
+    // The copies beside it are on the boxes alone, and those are away: what is
+    // deleted is said to be, the item on the screen or a copy beside it
+    #[test]
+    fn a_delete_is_told_as_done_though_the_copy_beside_it_cannot_be_read() {
+        for goes in ["laptop", "phone one"] {
+            let tmp = tempfile::tempdir().unwrap();
+            let (a, b, boxes) = two_devices_and_boxes(tmp.path());
+            two_copies(&a, &b);
+            let mut screen = Vault::load(&a).unwrap();
+            let id = logins(&a)[goes].0.clone();
+            let Laptop(s, d) = &a else { unreachable!() };
+            let away = |on: bool| boxes.iter().for_each(|b| b.offline.store(on, std::sync::atomic::Ordering::SeqCst));
+            for kept in ["cache", "keep"] {
+                for f in std::fs::read_dir(d.storage_dir().join(kept)).into_iter().flatten() {
+                    std::fs::remove_file(f.unwrap().path()).unwrap();
+                }
+            }
+            away(true);
+            assert!(s.load().is_err(), "nothing of it is on this device");
+            assert_eq!(screen.purge(&a, &id), Ok(()), "{goes}");
+            assert!(!screen.all_items().iter().any(|(r, _)| r["login"]["password"] == goes), "gone from the screen");
+            away(false);
+            a.sync();
+            b.sync();
+            let left: Vec<&str> = ["laptop", "phone one", "phone two"].into_iter().filter(|p| *p != goes).collect();
+            assert_eq!((shown(&a), shown(&b)), (left.iter().map(|s| s.to_string()).collect(), left.iter().map(|s| s.to_string()).collect()));
         }
     }
 
