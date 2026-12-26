@@ -133,6 +133,14 @@ const tests = {
       await until("the drop", () => device.asked.some((a) => a.do === "dropped"));
     } finally { doing.list = list; }
   },
+  async "New opens its menu though the page is drawn again meanwhile"() {
+    await fresh(["a.txt"]);
+    const { files } = await import("/screens/files/files.js");
+    document.querySelector(".fs c-sidebar c-button button").click();
+    files.look({ details: false });
+    await until("the menu", () => document.querySelector(".c-menu"));
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  },
   async "a file renamed to a taken name is picked under the name it got"() {
     await fresh(["a.txt", "b.txt"]);
     const go = hold();
@@ -225,6 +233,33 @@ const tests = {
     await took("moving", () => store.move(store.list().things, "In"));
     check("one folder left", names().join() === "In", names().length);
     go(); await until("done", () => device.asked.length === 3 && !store.holds());
+  },
+  async "Monty points at the header's search in Files, and a click on it is a click on the control"() {
+    const { go } = await import("/app.js");
+    const { findControl } = await import("/kit/monty.js");
+    const box = () => findControl(document, "files.search");
+    const clicked = [], hear = (e) => clicked.push(e.target.closest("[data-monty]")?.dataset.monty);
+    await fresh(["a.txt"]);
+    document.addEventListener("click", hear);
+    try {
+      for (const [screen, params] of [["files", {}], ["files", { folder: "Work" }], ["file", { name: "a.txt" }]]) {
+        go(screen, params);
+        const r = box()?.getBoundingClientRect();
+        check(`${screen}: it is the header's box`, box()?.matches("c-header .search") && r.width > 100 && r.height > 20);
+        for (const x of [r.left + 20, r.left + r.width / 2]) {
+          const at = document.elementFromPoint(x, r.top + r.height / 2);
+          clicked.length = 0;
+          at.click();
+          check(`${screen}: a click in it counts`, clicked.length > 0 && clicked.every((id) => id === "files.search"), clicked);
+        }
+      }
+      for (const screen of ["home", "whatsNew", "locked"]) {
+        go(screen);
+        check(`${screen}: no mark`, box() === null);
+        go("files");
+        check(`back from ${screen}`, box() !== null);
+      }
+    } finally { document.removeEventListener("click", hear); }
   },
   async "ten thousand files stay as they are while others come in"() {
     const many = Array.from({ length: 10_000 }, (_, i) => `f${String(i).padStart(5, "0")}.txt`);
