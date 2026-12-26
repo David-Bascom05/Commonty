@@ -707,6 +707,8 @@ pub struct MailMessage {
     /// a text message split at `links` (message::text_parts): the page draws
     /// these and finds no link itself
     pub parts: Vec<crate::message::TextPart>,
+    /// the sender's own emoji in the text, as data URIs: what `parts` name
+    pub emoji: Vec<String>,
     pub attachments: Vec<crate::message::Part>,
     /// remote images and other content, left out
     pub blocked: usize,

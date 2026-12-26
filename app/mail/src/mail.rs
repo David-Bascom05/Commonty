@@ -294,6 +294,22 @@ fn view(e: &Entry) -> MailEntry {
     }
 }
 
+// The person's own emoji that a text names, with their pictures. One that
+// cannot be read now stays the name it is in the text: no mail waits for it
+fn emoji_in(d: &Device, body: &str) -> Vec<message::Picture> {
+    if !body.contains(':') {
+        return vec![];
+    }
+    let list = d.own_emoji().unwrap_or_else(|e| {
+        eprintln!("own emoji not read, their names are sent: {e}");
+        Default::default()
+    });
+    let (ids, names): (Vec<_>, Vec<_>) = list.emoji.iter().map(|(id, e)| (id.as_str(), e.name.as_str())).unzip();
+    let used: std::collections::BTreeSet<_> = message::with_emoji(body, &names).0.iter().filter_map(|p| p.emoji).collect();
+    let picture = |id: &str| d.emoji_picture(id).map_err(|e| eprintln!("an own emoji not read, its name is sent: {e}")).ok();
+    used.into_iter().filter_map(|i| picture(ids[i])).map(|(name, png)| message::Picture { name, png }).collect()
+}
+
 /// What mail.rs adds to the device (an extension: the device itself is commonty-app-device's)
 pub trait MailExt {
     fn mail_hold(&self, key: Arc<dyn DeviceKey>) -> Result<HttpHold, String>;
@@ -736,6 +752,7 @@ impl MailExt for Device {
                     html: shown.html,
                     links: shown.links,
                     parts: shown.parts,
+                    emoji: shown.emoji,
                     attachments: shown.attachments,
                     blocked: shown.blocked,
                     note: shown.note,
@@ -915,6 +932,7 @@ impl MailExt for Device {
             date,
             body,
             files,
+            &emoji_in(self, body),
             &hex::encode(id),
         )?;
         let summary = Summary {

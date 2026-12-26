@@ -175,3 +175,28 @@ fn a_send_cut_off_anywhere_arrives_once_and_keeps_its_copy() {
     receive();
     assert_eq!((count(bob, false, "first words"), count(bob, false, "second words")), (1, 1));
 }
+
+// the picture goes in the mail: the recipient has it without any emoji of
+// their own, and so has the copy in Sent. The draft keeps the name only
+#[test]
+fn a_persons_own_emoji_is_seen_by_the_recipient() {
+    use base64::{engine::general_purpose::STANDARD, Engine as _};
+    let tmp = tempfile::tempdir().unwrap();
+    let w = world(tmp.path());
+    let (ann, _) = &w.member("ann");
+    let (bob, bob_box) = &w.member("bob");
+    pump(&w.svc, &w.mail, now());
+    let png = [&b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR"[..], &128u32.to_be_bytes(), &128u32.to_be_bytes(), &[8, 6, 0, 0, 0]].concat();
+    ann.emoji(&json!({ "do": "add", "name": "cat", "base64": STANDARD.encode(&png) })).unwrap();
+    let s = draft(ann, '8', "hello :cat: and :dog:", None);
+    send(ann, &s).unwrap();
+    bob.test_box_fetch(bob_box);
+    bob.mail(&Mail::TakeIn).unwrap();
+    for (d, sent) in [(bob, false), (ann, true)] {
+        let l = list(d, MailFilter { sent, ..MailFilter::default() });
+        let e = l["entries"].as_array().unwrap().iter().find(|e| e["subject"] == s.body.as_str()).unwrap();
+        let m = d.mail(&Mail::Open { id: e["id"].as_str().unwrap().into(), quietly: true }).unwrap();
+        assert_eq!(m["emoji"], json!([format!("data:image/png;base64,{}", STANDARD.encode(&png))]), "{m}");
+        assert_eq!((m["html"].is_null(), m["text"].as_str().map(str::trim_end), &m["attachments"], &e["attachments"]), (true, Some(s.body.as_str()), &json!([]), &json!(0)));
+    }
+}

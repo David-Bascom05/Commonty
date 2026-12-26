@@ -6,6 +6,8 @@
 
 import { el, icon } from "../../kit/dom.js";
 import { failure } from "../../kit/failure.js";
+import { drawn, ownEmoji, ownImage } from "../../shared/emoji/own.js";
+import { pickEmoji } from "../../shared/emoji/picker.js";
 import { mountPdf } from "../../shared/pdf/pdf.js";
 import { keeps } from "../../kit/keeps.js";
 import { popup } from "../../kit/popup.js";
@@ -552,7 +554,7 @@ window.addEventListener("message", (e) => {
 // asked for by its place, never found here
 function linked(m, parts = m.parts) {
   return parts.map((p) => (p.link === null || p.link === undefined || !m.links[p.link]
-    ? p.text
+    ? (m.emoji?.[p.emoji] ? drawn(p.text.slice(1, -1), m.emoji[p.emoji]) : p.text)
     : el("button", { type: "button", className: "link", text: m.links[p.link], title: m.links[p.link], onclick: () => askOpen(p.link, m) })));
 }
 
@@ -589,6 +591,24 @@ function textOf(m) {
   const fold = el("c-iconbutton", { icon: "more", label: "Show quoted text", variant: "edge", size: "small", pressed: false, onclick: () => { rest.hidden = !rest.hidden; fold.pressed = !rest.hidden; } });
   body.append(el("div", {}, ...linked(m, own)), fold, rest);
   return body;
+}
+
+// the person's own emoji that a text names, `:cat:`, as they go with the mail:
+// not in a link or a quoted line, nor right behind a letter or a number
+// (app/core/src/message.rs, with_emoji)
+function ownIn(text, all) {
+  const by = new Map(all.map((e) => [e.name, e])), found = new Set();
+  for (const line of text.replace(/https?:\/\/[^\s<>"']+/g, " ").split("\n")) {
+    if (line.startsWith(">")) continue;
+    for (let at = line.indexOf(":"); at >= 0; at = line.indexOf(":", at + 1)) {
+      const end = line.indexOf(":", at + 1), e = by.get(line.slice(at + 1, end));
+      if (end < 0) break;
+      if (!e || /[\p{L}\p{N}]$/u.test(line.slice(0, at))) continue;
+      found.add(e);
+      at = end;
+    }
+  }
+  return [...found];
 }
 
 // a message's text as an answer quotes it
@@ -1127,6 +1147,17 @@ function writer(p, over, under = null) {
     const subject = el("input", { id: "compose-subject", ariaLabel: "Subject", autocomplete: "off", value: p.subject ?? "" });
     const body = el("textarea", { id: "compose-body", ariaLabel: "Message", autofocus: Boolean(p.to) });
     const attached = el("div", { className: "attached" });
+    // the person's own emoji in the text, drawn: the text has their names
+    const pictured = el("div", { className: "pictured", role: "group", ariaLabel: "Your emoji in this mail", hidden: true });
+    let shownOwn = "";
+    const drawOwn = async () => {
+      const all = body.value.includes(":") ? await ownEmoji().catch(() => []) : []; // not read: the names are sent, and stand in the text
+      const its = ownIn(body.value, all), now = its.map((e) => e.id).join();
+      if (now === shownOwn) return;
+      shownOwn = now;
+      pictured.replaceChildren(...its.map(ownImage));
+      pictured.hidden = !its.length;
+    };
     const others = el("div", { className: "others" });
     const problem = el("c-notice", { tone: "warn", hidden: true });
     const confirm = el("div", { className: "confirm", hidden: true });
@@ -1176,6 +1207,7 @@ function writer(p, over, under = null) {
     };
     const changed = () => keeper.changed();
     for (const f of [to, subject, body]) f.addEventListener("input", changed);
+    body.addEventListener("input", drawOwn);
 
     const drawAttached = () => {
       attached.replaceChildren(...files.map((f, i) => el("span", { className: "chip" }, `${f.name} (${size(f.size)})`,
@@ -1208,6 +1240,7 @@ function writer(p, over, under = null) {
       files = d.files;
       stamp = d.stamp;
       drawAttached();
+      drawOwn();
     };
     // the draft as it is now: what another device did with it
     const reload = async () => {
@@ -1245,7 +1278,7 @@ function writer(p, over, under = null) {
       problem.hidden = true;
       confirm.hidden = true;
       // a slow line: it says that it is sending, and what is being sent stands
-      const still = (on) => { send.disabled = on; send.label = on ? "Sending" : "Send"; for (const f of [to, subject, body]) f.readOnly = on; for (const b of [attach, discard]) b.disabled = on; quoting.disabled = on || quoted; };
+      const still = (on) => { send.disabled = on; send.label = on ? "Sending" : "Send"; for (const f of [to, subject, body]) f.readOnly = on; for (const b of [attach, emoji, discard]) b.disabled = on; quoting.disabled = on || quoted; };
       still(true);
       try {
         await atOnce();
@@ -1297,6 +1330,15 @@ function writer(p, over, under = null) {
       } catch (e) { fail(e); }
     };
     const attach = btn("Attach", () => addFiles("attach"), { icon: "clip", className: "sign" });
+    const put = (text) => {
+      const at = body.selectionStart;
+      // a name right behind a letter is none
+      const gap = text.length > 2 && text.startsWith(":") && /[\p{L}\p{N}]$/u.test(body.value.slice(0, at)) ? " " : "";
+      body.focus();
+      body.setRangeText(gap + text, at, body.selectionEnd, "end");
+      body.dispatchEvent(new Event("input", { bubbles: true }));
+    };
+    const emoji = btn("Emoji", () => pickEmoji({ anchor: emoji, used: () => [], choose: put, own: (e) => put(`:${e.name}:`) }).catch(fail), { icon: "emoji", className: "sign" });
     // what is quoted stands in the text, so that it can be seen and cut
     let quoted = false;
     const quoting = btn("Quote", () => {
@@ -1357,8 +1399,8 @@ function writer(p, over, under = null) {
       mine.el = el("section", { className: "reply", ariaLabel: `Reply to ${p.to}` },
         el("div", { className: "reply-to" }, icon("reply", 16), el("span", { text: p.to }), el("span", { className: "grow" }),
           btn("Full page", whole)),
-        body, attached, problem, confirm, others,
-        el("div", { className: "reply-acts" }, send, attach, quoting, el("span", { className: "grow" }), discard));
+        body, pictured, attached, problem, confirm, others,
+        el("div", { className: "reply-acts" }, send, attach, emoji, quoting, el("span", { className: "grow" }), discard));
       mine.el.addEventListener("keydown", byKey);
       mine.focus = () => { body.focus(); mine.el.scrollIntoView({ block: "nearest" }); };
       return mine;
@@ -1369,7 +1411,8 @@ function writer(p, over, under = null) {
       el("div", { className: "compose-form" },
         el("label", { className: "line" }, el("span", { text: "To" }), to),
         el("label", { className: "line" }, el("span", { text: "Subject" }), subject),
-        attached, problem, confirm, others, body));
+        attached, problem, confirm, others, body,
+        el("div", { className: "foot" }, emoji, pictured)));
     mine.el.addEventListener("keydown", byKey);
     return mine;
 }
