@@ -369,7 +369,7 @@ Every screen is built from `app/web/kit`: its parts, its colours and its font
 sizes (`kit.css`). `test_web.py` refuses a new control made by hand, a new
 colour, a new font size and a new error dropped without a word. A real
 exception says why in a comment on its line. What stood before is counted in
-`.github/tests/web_had.json`, and a count only falls.
+`.github/tests/web_had/`, a file for each folder, and a count only falls.
 
 A list to pick from is `kit/picker.js`: it opens beside what was pressed, is
 typed into to narrow it, and takes one or several. Projects' issue rows,

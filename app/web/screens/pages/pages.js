@@ -76,8 +76,13 @@ export const sendNow = async () => {
   await flush();
   cells.refused = (await cell) === false;
 };
+// what a lock took with it unsaved: said once Pages is open again, unless the person had agreed
+let lost = false, agreed = false;
+export const letGo = () => { agreed = true; };
 window.addEventListener("commonty-locked", () => {
-  edits.empty(); cells.open = null; cells.refused = false; mirrors.clear(); reads.forget(); people.forget(); forgetSigns();
+  edits.empty();
+  lost = (edits.lost() || cells.open !== null || cells.under > 0 || cells.refused) && !agreed || lost;
+  agreed = false; cells.open = null; cells.refused = false; mirrors.clear(); reads.forget(); people.forget(); forgetSigns();
   tree = []; problems = []; deleted = {}; drawn = {}; held = null; view = beside = redrawTable = null; came.length = 0;
   for (const o of owns.values()) o.forget();
   owns.clear();
@@ -379,7 +384,7 @@ function cellInput(page, col, row, state) {
     return b;
   }
   const form = col.type === "number" ? "number" : col.type === "date" ? "date" : "text";
-  let had;
+  let had, pause;
   const take = () => {
     if (cells.open === take) cells.open = null;
     const v = i.value;
@@ -387,7 +392,9 @@ function cellInput(page, col, row, state) {
     had = v;
     return save(v === "" ? null : form === "number" ? Number(v) : form === "date" ? { date: Date.parse(`${v}T00:00:00Z`) } : v, v);
   };
-  const i = el("input", { type: form, ariaLabel: col.name, oninput: () => { cells.open = take; bare(); }, onchange: take });
+  const i = el("input", { type: form, ariaLabel: col.name, onchange: take,
+    // saved at a pause too, so that none waits for the person to leave it (half a date is none)
+    oninput: () => { cells.open = take; bare(); clearTimeout(pause); if (form !== "date") pause = setTimeout(() => { if (cells.open === take && !i.validity.badInput) take(); }, 1000); } });
   // WebKit writes today into a date field that has none
   const bare = () => { i.classList.toggle("nodate", form === "date" && !i.value); if (to) to.hidden = !addressIn(i.value); };
   const to = kind === "url" ? el("c-iconbutton", { icon: "globe", size: "small", label: "Open the address", onclick: () => ask({ do: "open_link", url: addressIn(i.value) }).catch(fail) }) : null;
@@ -1888,6 +1895,7 @@ export const pages = {
       const inSpace = Boolean(currentSpace()?.id);
       drawn = p;
       const spaces = hear(o);
+      if (lost) { lost = false; fail("The last words you typed may not have been saved before Commonty locked. Look at the page you were on."); }
       if (p.query) {
         putList(wrap, sidebar(null, spaces));
         const r = await ask({ do: "search", query: p.query });
