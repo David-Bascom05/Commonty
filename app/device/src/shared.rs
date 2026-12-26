@@ -855,14 +855,18 @@ impl Device {
         // each waiting file once, in turn, so that a save is not left behind an
         // older one; after three failures the rest wait for the next pass
         // (away from the boxes each would fail slowly)
-        let mut tried = std::collections::BTreeSet::new();
+        let (mut tried, mut held) = (std::collections::BTreeSet::new(), std::collections::BTreeSet::new());
         let mut failures = Vec::new();
         while tried.len() < 32 && failures.len() < 3 {
             let Some(path)=commonty_storage::outbox::next_intent(&self.dir.join("shared/outbox-data"),&dir).map_err(|e|e.to_string())? else { break };
+            // one that waits for another gets its turn once that one is sent
+            if self.is_refused(&path) || self.is_held(&path) {
+                if !held.insert(path) { break; }
+                continue;
+            }
             if !tried.insert(path.clone()) { break; }
-            if self.is_refused(&path) || self.is_held(&path) { continue; }
             let attempt=if path.extension().and_then(|extension|extension.to_str())==Some("stream"){self.stream_outbox_item(&path)}else{self.migrate_legacy_outbox(&path)};
-            let Err(error) = attempt else { continue };
+            let Err(error) = attempt else { held.clear(); continue };
             // one that is refused holds up no other: Files shows it, with why
             match (self.refused_for_good(&path, &error), path.file_name().and_then(|n| n.to_str()), self.this_sitting()) {
                 (Some((intent, why)), Some(kept), Some(s)) => {

@@ -342,11 +342,9 @@ fn a_save_over_a_file_with_no_connection_is_its_next_version() {
         }
         cut.store(false, SeqCst);
         reached(&ann);
+        // in the one turn, each after the one it was saved over
         ann.shared_save_file(id, "after.txt", b"after").unwrap();
-        within("all of it is sent", || {
-            ann.shared_save_file(id, "after.txt", b"after").unwrap();
-            !ann.things().unwrap().iter().any(|t| t.unsent)
-        });
+        within("all of it is sent, with nothing more to set it going", || !ann.things().unwrap().iter().any(|t| t.unsent));
         assert_eq!(there(&ann, id), ["after.txt", "new.txt", "plan.txt"]);
         assert_eq!((reads(&ann, id, "plan.txt").as_deref(), reads(&ann, id, "new.txt").as_deref()), (Some("two"), Some("two")));
     });
