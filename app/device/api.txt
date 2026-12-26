@@ -457,6 +457,7 @@ crate::hooks: pub fn shared_changed(device: &Device, ns: &Namespace) -> Result<(
 crate::hooks: pub fn stop()
 crate::hooks: pub fn stop_running(device: &Device, name: &str, ids: &[String]) -> Result<(), String>
 crate::hooks: pub fn stopping() -> bool
+crate::hooks: pub fn switched(device: &Device, apps: &[String])
 crate::hooks: pub fn synced(device: &Device, changed: &std::collections::BTreeSet<&'static str>)
 crate::hooks: pub fn take_staged(device: &Device)
 crate::hooks: pub fn update_ready() -> Option<String>

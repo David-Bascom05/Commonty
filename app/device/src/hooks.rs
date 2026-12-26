@@ -596,7 +596,7 @@ pub fn after_unlock(device: &Device) {
 
 /// The apps of these names were turned on or off; never waits, for a sync
 /// may be what brought it
-pub(crate) fn switched(device: &Device, apps: &[String]) {
+pub fn switched(device: &Device, apps: &[String]) {
     let Some(sitting) = device.sitting() else { return };
     for (name, s) in services().into_iter().filter(|(n, _)| apps.iter().any(|a| a == n)) {
         let d = device.clone();
