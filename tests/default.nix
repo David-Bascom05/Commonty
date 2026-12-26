@@ -1066,6 +1066,13 @@ in
     pkgs.runCommand "editor-window"
       {
         nativeBuildInputs = [ pkgs.nodejs ];
+        # the emoji and signs in its texts: Chromium ends on one that no font has
+        FONTCONFIG_FILE = pkgs.makeFontsConf {
+          fontDirectories = [
+            pkgs.dejavu_fonts.minimal
+            pkgs.noto-fonts-color-emoji
+          ];
+        };
       }
       ''
         mkdir -p web/shared/kit web/kit
