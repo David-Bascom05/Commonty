@@ -1062,6 +1062,14 @@ at once, and a new commit is counted behind it from the commits since, or anew
 after a rewrite. Past 200,000 commits the page says how many it counted. The
 checks are what stands of the commit's runs: the newest attempt of each job.
 
+Activity is a repository's year: a square a day for its commits, the months in
+words under them, the issues and pull requests opened, and who wrote it. The
+days are counted with the contributors, in UTC by the author's clock, a merge
+for none. One's own profile adds up every repository of the account whose copy
+is on this device, private ones too, and says how many are elsewhere; nothing
+is fetched for it, and no one else sees it. For another member's public
+repository the days come with the site's contributors, once its boxes say them.
+
 A repository's settings are a section each, listed beside them: General (name,
 description, topics, default branch), Access (who can see it), Branch and tag
 rules (the sets by name, one open at a time, saved whole), Actions, Deploy

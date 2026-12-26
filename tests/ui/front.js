@@ -76,6 +76,39 @@ const TESTS = {
     await settle(2500);
     must(p.asked("aboutNow").length === before, "still asking after it is done");
   },
+  async "a repository's Activity counts its year, its talk and its people"() {
+    const day = Math.floor(Date.now() / 86400000);
+    const thread = (created) => ({ number: 1, title: "x", created, labels: [] });
+    const now = Date.now() / 1000;
+    const p = await page({ activity: { days: [[day - 400, 50], [day - 100, 3], [day - 2, 2], [day, 1]], contributors: [{ name: "ann", commits: 56 }] },
+      issues: (o, r, kind, state) => ({ open: 1, closed: 1, items: [thread(state === "open" ? now : now - 500 * 86400)] }) }, to.activity("ann", "garden"));
+    const said = box.querySelector(".year-top").textContent;
+    must(said === "6 commits in the last year3 in the last 30 days", said);
+    const days = [...box.querySelectorAll("c-year .grid i")];
+    must(days.length > 364 && days.length <= 371, `${days.length} days`);
+    must(days.at(-1).dataset.tip.startsWith("1 commit, ") && days.at(-3).dataset.tip.startsWith("2 commits, "), days.at(-3).dataset.tip);
+    for (const b of box.querySelectorAll("c-year .grid b")) {
+      const text = document.createRange();
+      text.selectNodeContents(b);
+      must(text.getBoundingClientRect().right <= b.getBoundingClientRect().right, `${b.textContent} is wider than its place`);
+    }
+    must(days.filter((d) => d.className).length === 3, "the days with commits do not stand out");
+    must(box.querySelector(".rows-of").textContent.includes("1 opened in the last year · 1 open · 1 closed"), box.querySelector(".rows-of").textContent);
+    must(box.textContent.includes("56 commits"), "no contributors");
+    must(p.asked("activity").length === 1, "asked again though it is counted");
+  },
+  async "one's own profile adds up every repository, and nobody else's shows it"() {
+    const day = Math.floor(Date.now() / 86400000);
+    const all = { repos: [{ name: "garden", days: [[day, 2]] }, { name: "shed", days: [[day, 3], [day - 9, 1]] }], elsewhere: 1 };
+    await page({ userRepos: [], accountActivity: all }, to.profile("ann"));
+    const card = box.querySelector(".year-card");
+    must(card.querySelector("b").textContent === "6 commits in the last year", card.textContent);
+    must(card.querySelector("c-year .grid i:last-child").dataset.tip.startsWith("5 commits"), "a day is not the sum");
+    must([...card.querySelectorAll("a")].map((a) => a.getAttribute("href")).join() === "/ann/shed/activity,/ann/garden/activity", "not the most first");
+    must(card.textContent.includes("1 repository not on this device yet is not counted"), card.textContent);
+    const p = await page({ userRepos: [], accountActivity: all }, to.profile("bo"));
+    must(!box.querySelector(".year-card") && !p.asked("accountActivity").length, "shown on another member's profile");
+  },
 };
 
 const lines = [];

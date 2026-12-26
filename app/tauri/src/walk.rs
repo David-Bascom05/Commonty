@@ -822,6 +822,10 @@ fn git(action: Value, space: Option<&str>) -> Result<Value, String> {
     // what the device kept, before the client is asked for
     if !matches!(a, commonty_git::app::Action::Public { .. }) {
         let w = walk_git()?;
+        // counted behind the page in the app, and here before it is asked again
+        if let commonty_git::app::Action::About { repo, reference } = &a {
+            let _ = w.local().count_about(repo, reference.as_deref());
+        }
         if let Some(answer) = commonty_app_git::git::before_client(&w.local(), &a) {
             return answer;
         }
@@ -1852,6 +1856,7 @@ fn desktop() -> Vec<Step> {
         s("GitPullsOpenNone", "__w.click('c-repohead .tabs a', 'Pull requests')", "=document.querySelector('.trows .empty')?.textContent === 'No open pull requests' && [...document.querySelectorAll('.states .state')].map((s) => s.textContent).join() === '0 Open,1 Closed'"),
         s("GitPullsMerged", "__w.click('.states .state', 'Closed')", "=[...document.querySelectorAll('.trow .ttitle')].map((t) => t.textContent).join() === 'Where the beans go' && document.querySelector('.trow .st-merged')"),
         s("GitMergedCommit", "__w.click('c-repohead .tabs a', 'Commits')", "=document.querySelector('.crow .cmsg')?.textContent === 'Where the beans go (#2)'"),
+        s("GitActivity", "__w.click('c-repohead .tabs a', 'Activity')", "=Boolean(document.querySelector('c-year i.l1')) && /^[1-9][0-9]* commits? in the last year/.test(document.querySelector('.year-top b').textContent) && document.querySelector('.rows-of').textContent.includes('0 open · 1 closed') && document.querySelector('.year-card .note') !== null"),
         s("GitSettings", "__w.click('c-repohead .tabs a', 'Settings')", "=document.querySelector('.settings-page input[aria-label=\\'Repository name\\']')?.value === 'garden'"),
         s("GitSettingsActions", "__w.click('.settings-side a', 'Actions')", "=document.querySelector('.ci-secrets .rrows')?.textContent === 'No secrets' && document.querySelector('select[aria-label=\\'When a job fails\\']:enabled')?.value === 'default'"),
         s("GitMadePublic", "__w.click('.settings-side a', 'Access'); setTimeout(() => { __w.click('.settings-page button', 'Make public'); setTimeout(() => __w.click('.c-popup button', 'Make public'), 300); }, 300)", "=document.querySelector('c-repohead c-badge')?.textContent === 'Public' && [...document.querySelectorAll('.settings-page button')].some((b) => b.textContent === 'Make private')"),

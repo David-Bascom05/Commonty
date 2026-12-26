@@ -52,6 +52,7 @@ export const to = {
   branches: (o, r) => `/${enc(o)}/${enc(r)}/branches`,
   tags: (o, r) => `/${enc(o)}/${enc(r)}/tags`,
   contributors: (o, r) => `/${enc(o)}/${enc(r)}/contributors`,
+  activity: (o, r) => `/${enc(o)}/${enc(r)}/activity`,
   settings: (o, r, section) => `/${enc(o)}/${enc(r)}/settings${section && section !== "general" ? `/${section}` : ""}`,
   actions: (o, r) => `/${enc(o)}/${enc(r)}/actions`,
   releases: (o, r) => `/${enc(o)}/${enc(r)}/releases`,
@@ -102,6 +103,7 @@ export function parse(href) {
       const section = segs[3] ?? "general";
       return segs.length <= 4 && SECTIONS.some(([key]) => key === section) ? { view: "settings", ...base, section } : { view: "missing" };
     }
+    case "activity": return segs.length === 3 ? { view: "activity", ...base } : { view: "missing" };
     case "actions": return segs.length === 3 ? { view: "actions", ...base } : { view: "missing" };
     case "releases": return segs.length === 3 ? { view: "releases", ...base } : { view: "missing" };
     case "packages": return segs.length === 3 ? { view: "packages", ...base } : { view: "missing" };
@@ -161,6 +163,7 @@ export function title(href) {
     case "threads": return `${p.kind === "pull" ? "Pull requests" : "Issues"} in ${p.owner}/${p.repo}`;
     case "newIssue": return "New issue";
     case "newPull": return "New pull request";
+    case "activity": return `Activity in ${p.owner}/${p.repo}`;
     case "blame": return `Blame of ${p.path.slice(p.path.lastIndexOf("/") + 1)} in ${p.owner}/${p.repo}`;
     default: return `${p.owner}/${p.repo}`;
   }
@@ -286,7 +289,7 @@ export function render(href, outer) {
   const asked = (leave) => { if (!mayLeave(root, leave)) leave(); };
   const host = Object.create(outer, { go: { value: (to) => asked(() => outer.go(to)) }, back: { value: outer.back && (() => asked(() => outer.back())) } });
   root.addEventListener("go", (e) => { e.stopPropagation(); host.go(e.detail); });
-  const views = { home, search, profile, new: newRepo, code, file, commits, commit, branches, settings, actions, releases, packages, images, threads, thread, newIssue, newPull, notifications, keys };
+  const views = { home, search, profile, new: newRepo, code, file, commits, commit, branches, activity, settings, actions, releases, packages, images, threads, thread, newIssue, newPull, notifications, keys };
   // the site brings screens of its own (site/public.js)
   const view = host.screens?.[p.view] ?? views[p.view];
   // the site's front page leads on by itself
@@ -437,6 +440,7 @@ function codeHit(h) {
 function profile(p, host, root) {
   const owner = p.owner;
   const count = el("span", { className: "count", text: "" });
+  const own = !host.web && owner === host.me();
   let list = [];
   const [find, input] = findField("Find a repository", () => redraw(), 260);
   const section = el("section", { className: "main-col" },
@@ -448,7 +452,7 @@ function profile(p, host, root) {
   };
   root.append(el("main", { className: "git-page git-profile" },
     el("aside", { className: "who" }, avatar(owner, 120), el("h1", { text: owner }), count),
-    section));
+    el("div", { className: "main-col" }, own ? accountActivity(host) : null, section)));
   host.data.userRepos(owner).then((l) => {
     list = l.filter((r) => r.public).sort(byUpdated);
     count.textContent = plural(list.length, "public repository", "public repositories");
@@ -536,6 +540,7 @@ function repoPage(p, host, root, active, fill) {
       { key: "releases", label: "Releases", href: to.releases(p.owner, p.repo) },
       { key: "packages", label: "Packages", href: to.packages(p.owner, p.repo) },
       { key: "actions", label: "Actions", href: to.actions(p.owner, p.repo) },
+      ...(host.web ? [] : [{ key: "activity", label: "Activity", href: to.activity(p.owner, p.repo) }]),
       ...(host.web ? [{ key: "contributors", label: "Contributors", href: to.contributors(p.owner, p.repo) }] : []),
       ...(host.web || p.owner !== host.me() ? [] : [{ key: "images", label: "Images", href: to.images(p.owner, p.repo, p.ref) }]),
       ...(host.web || host.readOnly || p.owner !== host.me() ? [] : [{ key: "settings", label: "Settings", href: to.settings(p.owner, p.repo) }]),
@@ -789,6 +794,68 @@ const LANGUAGE_NAMES = { rust: "Rust", python: "Python", javascript: "JavaScript
   sql: "SQL", haskell: "Haskell", ocaml: "OCaml", lua: "Lua", zig: "Zig", elixir: "Elixir", erlang: "Erlang", scala: "Scala", dart: "Dart", vue: "Vue",
   svelte: "Svelte", tex: "TeX", r: "R", julia: "Julia", perl: "Perl", kicad: "KiCad", make: "Makefile", dockerfile: "Dockerfile" };
 
+// `ask()` until its answer is no longer `counting`, each shown by `show`,
+// while `at` is on the page and for two minutes at most
+function whileCounting(at, ask, show, asks = 120) {
+  const again = (a) => {
+    show(a);
+    if (a?.counting && asks-- > 0) setTimeout(() => { if (at.isConnected) ask().then(again).catch(() => {}); }, 1000); // what is shown stays
+  };
+  return again;
+}
+
+const sum = (days, from = 0) => days.reduce((n, [d, c]) => n + (d > from ? c : 0), 0);
+const today = () => Math.floor(Date.now() / 86400000);
+// how much was committed lately, over its calendar
+function yearCard(days) {
+  return [el("div", { className: "year-top" }, el("b", { text: `${plural(sum(days, today() - 371), "commit")} in the last year` }), el("span", { className: "note", text: `${sum(days, today() - 30).toLocaleString("en-US")} in the last 30 days` })),
+    el("c-year", { days, one: "commit" })];
+}
+
+// the account's own year: every repository's days together, and each one's sum
+function accountActivity(host) {
+  const box = el("section", { className: "card year-card", ariaLabel: "Activity", hidden: true });
+  const show = (a) => {
+    const by = new Map();
+    for (const r of a.repos) for (const [d, n] of r.days) by.set(d, (by.get(d) ?? 0) + n);
+    const each = a.repos.map((r) => [r.name, sum(r.days, today() - 371)]).filter(([, n]) => n).sort((x, y) => y[1] - x[1]).slice(0, 5);
+    box.hidden = !a.repos.length;
+    box.replaceChildren(...yearCard([...by].sort((x, y) => x[0] - y[0])),
+      ...each.map(([name, n]) => link(to.activity(host.me(), name), { className: "about-line" }, icon("repo", 15), el("span", { text: name }), el("span", { className: "note", text: plural(n, "commit") }))),
+      ...(a.counting ? [el("p", { className: "note", text: "Counting" })] : a.elsewhere ? [el("p", { className: "note", text: `${plural(a.elsewhere, "repository", "repositories")} not on this device yet ${a.elsewhere === 1 ? "is" : "are"} not counted.` })] : []));
+  };
+  host.data.accountActivity().then(whileCounting(box, () => host.data.accountActivity(true), show)).catch(() => {}); // beside the repositories: left out if it cannot be read
+  return box;
+}
+
+// a repository's year, what was asked and offered, and who wrote it
+function activity(p, host, root) {
+  repoPage(p, host, root, "activity", (main) => {
+    const year = el("section", { className: "card year-card" }, loading());
+    const talk = el("div", { className: "card rows-of" });
+    const people = el("section", { className: "card year-card", hidden: true });
+    main.append(el("div", { className: "tools" }, el("h1", { text: "Activity" })), year, talk, people);
+    for (const [kind, label, place, at] of [["issue", "Issues", to.issues(p.owner, p.repo), 0], ["pull", "Pull requests", to.pulls(p.owner, p.repo), 1]]) {
+      const row = el("div", { className: "about-line" }, link(place, { text: label }));
+      row.style.order = String(at);
+      talk.append(row);
+      Promise.all(["open", "closed"].map((state) => host.data.issues(p.owner, p.repo, kind, state))).then(([open, closed]) => {
+        const lately = [...open.items, ...closed.items].filter((t) => t.created * 1000 > Date.now() - 365 * 86400000).length;
+        row.append(el("span", { className: "note", text: `${lately.toLocaleString("en-US")} opened in the last year · ${open.open.toLocaleString("en-US")} open · ${open.closed.toLocaleString("en-US")} closed` }));
+      }).catch((e) => row.append(says(el("span", { className: "note" }), e)));
+    }
+    const show = (a) => {
+      // a box of an older version says no days
+      if (a.days) year.replaceChildren(...yearCard(a.days), ...(a.counting ? [el("p", { className: "note", text: "Counting" })] : []));
+      else year.replaceChildren(nothing("The boxes that keep this repository do not count its days yet"));
+      people.hidden = !a.contributors.length;
+      people.replaceChildren(el("h2", {}, el("span", { text: "Contributors" }), el("span", { className: "count", text: String(a.total ?? a.contributors.length) })),
+        ...a.contributors.slice(0, 100).map((c) => el("div", { className: "about-line" }, avatar(c.name, 24), el("span", { text: c.name }), el("span", { className: "note", text: plural(c.commits, "commit") }))));
+    };
+    host.data.activity(p.owner, p.repo).then(whileCounting(year, () => host.data.activity(p.owner, p.repo, true), show)).catch((e) => year.replaceChildren(wrong(e)));
+  });
+}
+
 // beside a repository's files: what it is, its releases, what it is written
 // in and who wrote it. A part with nothing to say is left out
 function aboutSide(p, host, repo, ref) {
@@ -807,13 +874,8 @@ function aboutSide(p, host, repo, ref) {
     releases.append(el("h2", {}, link(to.releases(p.owner, p.repo), { text: "Releases" }), el("span", { className: "count", text: String(list.length) })),
       link(to.releases(p.owner, p.repo), { className: "about-line" }, icon("label", 15), el("span", { text: list[0].name || list[0].tag })));
   }).catch(() => {}); // an extra beside the files: left out if it cannot be read
-  // a count still going shows what is kept and is asked for again, while the
-  // page is open and for two minutes at most
-  let asks = 120;
+  // a count still going shows what is kept and is asked for again
   const show = (a) => {
-    if (a?.counting && asks-- > 0) {
-      setTimeout(() => { if (contributors.isConnected) host.data.aboutNow(p.owner, p.repo, ref).then(show).catch(() => {}); }, 1000); // what is shown stays
-    }
     languages.replaceChildren();
     contributors.replaceChildren();
     const all = (a?.languages ?? []).reduce((n, l) => n + l.bytes, 0);
@@ -836,10 +898,11 @@ function aboutSide(p, host, repo, ref) {
       contributors.hidden = false;
       contributors.append(el("h2", {}, el("span", { text: "Contributors" }), el("span", { className: "count", text: String(a.contributors.length) })),
         ...a.contributors.slice(0, 10).map((c) => el("div", { className: "about-line" }, avatar(c.name, 24), el("span", { text: c.name }), el("span", { className: "note", text: plural(c.commits, "commit") }))),
+        ...(host.web ? [] : [link(to.activity(p.owner, p.repo), { text: "Activity" })]),
         ...(a.cut ? [el("p", { className: "note", text: `Counted in the last ${a.commits.toLocaleString("en")} commits.` })] : []));
     }
   };
-  host.data.about(p.owner, p.repo, ref).then(show).catch(() => {}); // an extra beside the files: left out if it cannot be read
+  host.data.about(p.owner, p.repo, ref).then(whileCounting(contributors, () => host.data.aboutNow(p.owner, p.repo, ref), show)).catch(() => {}); // an extra beside the files: left out if it cannot be read
   return el("aside", { className: "about-side", ariaLabel: "About" },
     el("section", {}, el("h2", { text: "About" }),
       el("p", { text: repo.description || "No description." }),
@@ -2249,6 +2312,11 @@ export function appData(call, me, onChange) {
     about: (o, r, ref) => pick(o, () => k.read(at(o, r, "about", ref), () => call({ do: "about", repo: r, ref: ref || null })), () => Promise.resolve(null)),
     // past what is kept here: for a count still going
     aboutNow: (o, r, ref) => pick(o, () => call({ do: "about", repo: r, ref: ref || null }).then((v) => { k.put(at(o, r, "about", ref), v); return v; }), () => Promise.resolve(null)),
+    // a repository's days and people; `now` past what is kept here
+    activity(o, r, now) {
+      return own(o) ? (now ? this.aboutNow(o, r, "") : this.about(o, r, "")) : k.read(at(o, r, "contributors"), () => pub.contributors(o, r));
+    },
+    accountActivity: (now) => (now ? k.readFresh : k.read)("\nactivity", () => call({ do: "activity" }).then((a) => ({ ...a, counting: a.repos.some((r) => r.counting) })), now ? 0 : undefined),
     paths: (o, r, ref) => k.read(at(o, r, "paths", ref), () => pick(o, () => call({ do: "paths", repo: r, ref: ref || null }), () => pub.paths(o, r, ref))),
     userRepos: (o) => pick(o, () => k.read("\nrepos", () => call({ do: "repos" })), () => k.read(`${o}\nuserRepos`, () => pub.userRepos(o))),
     recent: () => pub.recent().catch(() => empty),
