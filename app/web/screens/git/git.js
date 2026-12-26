@@ -1840,7 +1840,7 @@ const shows = (p) => ({ ago, copy: copyButton, commit: (id) => link(to.commit(p.
 function site(p, host, root) {
   if (p.owner !== host.me() || !host.sites) { problem("Not found", root); return; }
   repoPage(p, host, root, "site", (main) => {
-    main.classList.add("settings-main");
+    main.classList.add("site-main");
     sitePage(p, host, main, shows(p));
   });
 }
