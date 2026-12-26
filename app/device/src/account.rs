@@ -173,6 +173,15 @@ fn reach(b: &BoxRec, access: &Access) -> Option<Arc<dyn PieceStore>> {
 }
 
 impl Device {
+    /// The time, in seconds since 1970, once the users service has just told
+    /// it and this device's clock says the same (as near as a box asks of a
+    /// request). None without an answer, or with a clock that is off: what may
+    /// not go wrong by a wrong clock waits then. Asks over the network
+    pub fn confirmed_now(&self) -> Option<u64> {
+        let theirs = self.users().ok()?.info().ok()?["now"].as_u64()?;
+        (commonty_storage_net::remote::clock_off().is_none() && theirs.abs_diff(now()) <= commonty_storage_net::server::SKEW).then_some(theirs)
+    }
+
     pub fn users(&self) -> Result<Arc<Users>, String> {
         let mut slot = self.users.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(u) = slot.as_ref() {
