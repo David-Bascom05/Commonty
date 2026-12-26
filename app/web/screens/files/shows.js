@@ -51,7 +51,7 @@ export async function audio(stage, asked, cannot) {
     // keeps the sound in a file of its own meanwhile and reads that at the
     // wrong places, which is noise or nothing (2.52, app/tauri/src/walk.rs, FileSound)
     a = el("audio", { controls: true, preload: "metadata", onerror: () => cannot(), src: URL.createObjectURL(new Blob(parts)) });
-    a.addEventListener("loadedmetadata", () => { if (on) a.play().catch(() => {}); }, { once: true });
+    a.addEventListener("loadedmetadata", () => { if (on) a.play().catch(() => {}); }, { once: true }); // stopped meanwhile, or not let play by itself: its own Play is there
     stage.replaceChildren(a);
   })().catch(() => { if (on) cannot(); });
   return stop;
