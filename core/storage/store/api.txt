@@ -785,6 +785,7 @@ crate::client::direct: pub struct Cached
 crate::client::direct: pub struct Cached :: pub bundle: Hash
 crate::client::direct: pub struct Direct
 crate::client::drive: impl Client
+crate::client::drive: impl Client :: pub fn copy_all(&mut self, copies: &[(String, String)]) -> Result<usize, Error>
 crate::client::drive: impl Client :: pub fn delete_all(&mut self, names: &[String]) -> Result<usize, Error>
 crate::client::drive: impl Client :: pub fn delete_folder(&mut self, path: &str) -> Result<usize, Error>
 crate::client::drive: impl Client :: pub fn deleted(&self) -> Vec<Listed>

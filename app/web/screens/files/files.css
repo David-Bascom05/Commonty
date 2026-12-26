@@ -172,7 +172,7 @@
 .files-top h1 .sep { color: var(--ink-off); font-weight: 400; }
 .buckets form, .buckets .bucket-made { display: flex; flex-direction: column; gap: 12px; margin-top: 12px; }
 .buckets form c-button { align-self: flex-start; }
-.bucket-line { display: flex; flex-direction: column; gap: 4px; font-size: 14px; font-weight: 600; }
+.bucket-line { display: flex; flex-direction: column; gap: 4px; font-size: var(--t-sm); font-weight: 600; }
 @media (max-width: 720px) { .files-page { padding: 20px 16px; } }
 .fs-card .pic, .fs .thumb { position: relative; }
 .fs .thumb { display: grid; place-items: center; width: 28px; height: 28px; border-radius: var(--r-sm); overflow: hidden; }
@@ -180,3 +180,9 @@
 .fv-pic, .fv-video { max-width: 100%; max-height: 100%; min-width: 0; margin: auto; object-fit: contain; }
 .fv-video { width: 100%; height: 100%; }
 .fv-box audio { margin: auto; width: min(480px, 90%); }
+.fs-pane .fs-past { display: flex; flex-direction: column; gap: 14px; }
+.fs-pane .fs-past:empty { display: none; }
+.fs-past h3 { margin: 12px 0 0; font-size: var(--t-sm); }
+.fs-pane .fs-past .fact { align-items: center; }
+.fs-pane .fs-past .fact .grow, .fs-pane .fs-past .fact .grow span { color: var(--ink); text-align: left; }
+.fs-past small { display: block; font-size: var(--t-sm); color: var(--ink-4); }

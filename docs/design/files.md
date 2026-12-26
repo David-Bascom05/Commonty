@@ -164,3 +164,17 @@ and the file's time and size, so a changed file has a new one.
 | a crafted picture asks for all the memory | the renderer's bound on pixels, 100 MB a file, two at once | `no_more_are_drawn_at_once_than_there_are_places` |
 | small pictures on the disk show what the files are | each is sealed, under a name that is a keyed hash | `small_pictures_are_on_disk_sealed_and_within_a_bound` |
 | kept pictures fill the memory | 64 MB, the oldest go first, none after a lock | `the_oldest_pictures_go_first_and_the_bound_holds` |
+
+## Copies and versions
+
+- A copy points at the same content: nothing is read or sent again
+  (`copy_all` in storage's `drive.rs`). It is a file of its own from then on.
+- Ctrl+C and Ctrl+V copy in Files, between folders, until a lock.
+- Details list a file's versions, also those from before it was renamed. One
+  put back becomes the newest; the others stay.
+
+| What could go wrong | What holds it | Test |
+|---|---|---|
+| a copy is written over a file | storage refuses a name that is taken | `a_copy_shares_its_chunks_and_goes_its_own_way` |
+| some of the files are copied and not the rest | one commit or none | the same |
+| another file's version, or an app's, is put back over this one | only the file's own history is taken | `an_earlier_version_comes_back_and_none_is_lost` |
