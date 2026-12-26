@@ -337,7 +337,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
             "milestone", "money", "move", "mute", "newProject", "newTeam", "note", "notifySettings", "openSite", "postUpdate", "project",
             "projectLinks", "readAll", "redo", "relate", "report", "resource", "restore", "roadmap", "save", "saveView", "schedule", "search", "set", "setBudget",
             "setCalendar", "setCapacity", "setCloses", "setCustom", "setExtras", "setGitFollow", "setProject", "setRate", "setReach",
-            "issueTemplate", "favourite", "initiative", "setTeam", "subscribe", "subscribeProject", "team", "template", "time", "timerStart", "timerStop", "triage", "undo", "unlink",
+            "issueTemplate", "favourite", "initiative", "setTeam", "subscribe", "subscribeProject", "team", "template", "time", "timer", "timerStart", "timerStop", "triage", "undo", "unlink",
             "unrelate", "workload",
         ]),
         ("control", &["claim", "joined", "change", "publishKey", "adminBoxes", "adminBoxesKept", "removeBox", "runJob", "collectJobs", "claimTicket", "completeClaims"]),

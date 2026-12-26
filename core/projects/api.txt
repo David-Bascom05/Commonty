@@ -137,6 +137,7 @@ crate::import: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Def
 crate::import: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)] pub struct Found :: pub format: Option<Format>
 crate::import: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)] pub struct Found :: pub issues: Vec<Incoming>
 crate::import: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)] pub struct Found :: pub labels: Vec<String>
+crate::import: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)] pub struct Found :: pub more: bool
 crate::import: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)] pub struct Found :: pub people: Vec<String>
 crate::import: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)] pub struct Found :: pub projects: Vec<String>
 crate::import: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)] pub struct Found :: pub skipped: Vec<String>
@@ -178,6 +179,7 @@ crate::import: pub const MAX_TITLE: usize
 crate::import: pub fn api_request(format: Format, repo: &str, token: &str, page: u32) -> Result<Request, String>
 crate::import: pub fn guess_columns(header: &[String]) -> BTreeMap<String, String>
 crate::import: pub fn read(format: Format, bytes: &[u8], columns: Option<&BTreeMap<String, String>>) -> Result<Found, String>
+crate::import: pub fn read_pages(format: Format, mut page: impl FnMut(u32) -> Result<Vec<Value>, String>) -> Result<Found, String>
 crate::inbox: impl Workspace
 crate::inbox: impl Workspace :: pub fn alarms(&self, now: i64) -> Value
 crate::inbox: impl Workspace :: pub fn database_rows(&self, team: &str) -> Vec<Value>
@@ -1046,6 +1048,7 @@ crate::workspace::extras: impl Workspace :: pub fn export_team(&self, team: &str
 crate::workspace::extras: impl Workspace :: pub fn grant_money(&mut self, team: &str, access: Arc<dyn Access>, changes: Vec<crate::store::Change>, now: i64)
 crate::workspace::extras: impl Workspace :: pub fn holds_money(&self, team: &str) -> bool
 crate::workspace::extras: impl Workspace :: pub fn import_bytes(&mut self, team: &str, format: Format, bytes: &[u8], columns: Option<&Value>) -> Result<Value, String>
+crate::workspace::extras: impl Workspace :: pub fn import_pages(&mut self, team: &str, format: Format, found: Found) -> Result<Value, String>
 crate::workspace::extras: impl Workspace :: pub fn open_money(&mut self, team: &str, log: Box<dyn Log>, access: Arc<dyn Access>, now: i64)
 crate::workspace::extras: impl Workspace :: pub fn report(&self, a: &Value, now: i64) -> Result<Report, String>
 crate::zip: pub fn b64(data: &[u8]) -> String
