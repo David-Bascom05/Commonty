@@ -525,7 +525,15 @@ fn deliver(sitting: &Sitting, o: &Out, theirs: &Key) -> Result<Left, String> {
         };
         let signer = device.with_client(|c| Ok(c.device_key()))?;
         let item = STANDARD.encode(o.send.item.seal_with(&text, theirs, &signer.public(), &|m| signer.sign(m))?);
-        o.sealed = Some(crate::kept::Sealed { to: to_key, item });
+        let mut before = vec![];
+        if let Some(mut s) = o.sealed.take() {
+            before.append(&mut s.before);
+            let was = STANDARD.decode(&s.item).map_err(|e| e.to_string())?;
+            before.push(blake3::hash(&was).to_hex().to_string());
+        }
+        // one under a pass is read and gone, and may come twice
+        before.retain(|_| !matches!(o.send.with, With::Pass(_)));
+        o.sealed = Some(crate::kept::Sealed { to: to_key, item, before });
     }
     // a stamp of a month that is over buys nothing: another
     if is_ask(&o) {
@@ -547,7 +555,10 @@ fn deliver(sitting: &Sitting, o: &Out, theirs: &Key) -> Result<Left, String> {
         With::Pass(_) => By::Pass,
         With::Link => By::Link,
     };
-    device.with_client(|c| Ok(device.net.leave(c, &by, &owner, &body(door, o.stamp.as_deref(), &sealed))))
+    let change = matches!(o.send.with, With::Sent(_));
+    let mut had: BTreeSet<Key> = o.sealed.iter().flat_map(|s| &s.before).filter_map(|h| commonty_accounts::users::hex32(h).ok()).collect();
+    had.extend(change.then(|| *blake3::hash(&sealed).as_bytes()));
+    device.with_client(|c| Ok(device.net.leave(c, &by, &owner, &body(door, o.stamp.as_deref(), &sealed), &had, change)))
 }
 
 // One stamp, a few more asked for when this device has none

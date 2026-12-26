@@ -54,6 +54,9 @@ pub const EVERY: u64 = 60;
 const KEY_EVERY: u64 = 60 * 60;
 const UNCHECKED_LIFE: u64 = 24 * 60 * 60;
 
+// a request's `a` that asks what waits here from its own key
+const HOLDS: u64 = 2;
+
 /// By which door an item came
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
@@ -211,6 +214,9 @@ impl Inboxes {
                 None => later("this box has not read this month's key yet"),
             };
         }
+        if req.a == HOLDS {
+            return self.holds(owner, &hex(&req.from), t).map_or_else(|e| Answer::status(Status::Failed, &e), Answer::ok);
+        }
         let Some((door, stamp, sealed)) = parts(&req.body) else {
             return Answer::status(Status::Bad, "not an item for an inbox");
         };
@@ -250,6 +256,15 @@ impl Inboxes {
 
     fn get(&self, owner: &Key, n: &Named) -> Option<Vec<u8>> {
         self.store.get(&format!("{}{INBOX}/{}", owner_prefix(owner), n.file())).ok()
+    }
+
+    // what waits here that the key `from` wrote, as hashes: told to that key only
+    fn holds(&self, owner: &Key, from: &str, t: u64) -> Result<Vec<u8>, String> {
+        let _one = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let inside = self.inside(owner, t)?;
+        let mut items: Vec<Vec<u8>> = inside.iter().filter(|n| n.from == from).filter_map(|n| self.get(owner, n)).collect();
+        items.extend(self.store.get(&format!("{}{NEW}{from}", owner_prefix(owner))));
+        Ok(items.iter().flat_map(|i| *blake3::hash(i).as_bytes()).collect())
     }
 
     fn ask(&self, s: &mut State, owner: &Key, from: &str, stamp: &str, sealed: &[u8], t: u64) -> Result<Answer, String> {
@@ -514,6 +529,43 @@ pub fn leave(boxes: &[Reached], link: Option<&Arc<crate::link::Link>>, by: &Sign
         None if refused => Left::Gone,
         None if unknown => Left::Unknown,
         None => Left::Later("no box to leave it at".into()),
+    }
+}
+
+/// The same where a box may have something from `by` already, and its answer been
+/// lost: the boxes are asked first. `had` are the hashes of this item as it was or
+/// is: sealed anew it is another to that box, "used" or "changed already", so one
+/// that has it is enough. What changes an ask (`change`) goes to every box that has
+/// one, since the stamp counts at one of them alone. A box that does not say is left
+/// out this time
+pub fn leave_again(boxes: &[Reached], link: Option<&Arc<crate::link::Link>>, by: &SigningKey, owner: &Key, body: &[u8], had: &BTreeSet<Key>, change: bool) -> Left {
+    let (mut free, mut others, mut there, mut silent) = (vec![], vec![], false, false);
+    for b in boxes {
+        match call(b, link, by, owner, HOLDS, vec![]) {
+            Ok(a) if a.status == Status::Ok => {
+                let box_ = Reached { key: b.key, routes: b.routes.clone() };
+                if a.body.chunks_exact(32).any(|h| Key::try_from(h).is_ok_and(|h| had.contains(&h))) {
+                    there = true;
+                } else if change && !a.body.is_empty() {
+                    others.push(box_);
+                } else {
+                    free.push(box_);
+                }
+            }
+            _ => silent = true,
+        }
+    }
+    // changed there before is changed for good
+    let changed: Vec<Left> = others.iter().map(|b| leave(std::slice::from_ref(b), link, by, owner, body)).collect();
+    if let Some(l) = changed.iter().find(|l| matches!(l, Left::Later(_))) {
+        return l.clone();
+    }
+    if there || changed.contains(&Left::Taken) {
+        return Left::Taken;
+    }
+    match leave(&free, link, by, owner, body) {
+        Left::Gone | Left::Unknown if silent => Left::Later("a box did not say whether it has this already".into()),
+        l => l,
     }
 }
 
