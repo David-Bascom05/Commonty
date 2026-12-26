@@ -400,6 +400,10 @@ await look({
       // a draft discarded by mistake comes back as it was
       await p.run(`import("./app.js").then((m) => m.go("compose"))`);
       await see(`document.querySelector("#compose-body")`, "writing does not open");
+      // an outside address is refused here, and the mail service not asked
+      await p.run(`document.querySelector("#compose-to").value = "friend@elsewhere.example"; [...document.querySelectorAll(".compose-bar button")].find((b) => b.textContent.includes("Send")).click()`);
+      await see(`document.querySelector(".compose").textContent.includes("members only") && !window.__mail.some((a) => a.do === "send" && a.to.includes("elsewhere"))`, "an outside address is not refused at once");
+      await p.run(`document.querySelector("#compose-to").value = ""`);
       await p.run(`(() => { const b = document.querySelector("#compose-body"); b.value = "a long letter"; b.dispatchEvent(new Event("input", { bubbles: true })); })()`);
       await see(`window.__mail.some((a) => a.do === "draftSave" && a.text.body === "a long letter")`, "a draft is not saved");
       await pause();

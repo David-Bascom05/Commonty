@@ -1196,6 +1196,9 @@ function writer(p, over, under = null) {
     };
     send.addEventListener("click", () => {
       if (!to.value.trim()) { say("Who is it to? A member's username."); to.focus(); return; }
+      // an outside address: said here, the mail service is not asked about it
+      const at = to.value.trim().toLowerCase().split("@");
+      if (at.length > 1 && status.mailDomain && at.at(-1) !== status.mailDomain) { say(`Mail can be sent to members only: ${to.value.trim()} is outside.`); to.focus(); return; }
       sendAs(null);
     });
     const addFiles = async (how) => {
