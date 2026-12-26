@@ -85,6 +85,7 @@ crate: impl Doc :: pub fn put_entry(&mut self, map: &str, key: &str, v: &serde_j
 crate: impl Doc :: pub fn reaches(&self, ends: &[u8]) -> bool
 crate: impl Doc :: pub fn redo(&mut self) -> Result<bool, Error>
 crate: impl Doc :: pub fn remove_schema(&mut self, prop: &str) -> Result<(), Error>
+crate: impl Doc :: pub fn rewritten(&self, all: &[Version]) -> HashSet<(u64, i32)>
 crate: impl Doc :: pub fn rows(&self) -> BTreeMap<String, BTreeMap<String, Value>>
 crate: impl Doc :: pub fn schema(&self) -> BTreeMap<String, serde_json::Value>
 crate: impl Doc :: pub fn set_block_prop(&mut self, id: &str, key: &str, value: &serde_json::Value) -> Result<(), Error>
