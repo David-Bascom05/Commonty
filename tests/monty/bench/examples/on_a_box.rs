@@ -1,6 +1,6 @@
 //! How quickly and how well a box's or a device's model answers as Monty on this computer,
 //! asked as the app asks a box, with the places, tours and actions the app has:
-//!   cargo run --release -p commonty-decision-bench --example on_a_box -- <file.gguf> [every nth case of tests/monty/eval] [from which]
+//!   cargo run --release -p commonty-decision-bench --example on_a_box -- <file.gguf> [every nth case of tests/monty/eval] [from which] [device | provider]
 use commonty_ai_device::models;
 use commonty_ai_engine::Ggml;
 use commonty_ai_runtime::backend::{Backend, Event, Flow, LoadSpec};
@@ -9,7 +9,7 @@ use commonty_monty::decide::{decide, Input, Outcome, Settings};
 use commonty_monty::decision::Decision;
 use commonty_monty::extras::{Extras, NoReference};
 use commonty_monty::route::Route;
-use commonty_monty::types::{AppState, Registry};
+use commonty_monty::types::{AppState, Guide, Registry};
 use std::cell::Cell;
 use std::time::{Duration, Instant};
 
@@ -145,6 +145,25 @@ impl Generate for Box_ {
     }
 }
 
+/// The guides as the app tells a provider of them: every page of docs/guide
+fn guides() -> Vec<Guide> {
+    let root = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../docs/guide"));
+    let (mut dirs, mut all) = (vec![root.to_path_buf()], vec![]);
+    while let Some(d) = dirs.pop() {
+        for p in std::fs::read_dir(d).unwrap().flatten().map(|e| e.path()) {
+            if p.is_dir() {
+                dirs.push(p);
+            } else if p.extension().is_some_and(|x| x == "md") {
+                let text = std::fs::read_to_string(&p).unwrap();
+                let of = |k: &str| text.lines().skip(1).take_while(|l| *l != "---").find_map(|l| l.strip_prefix(k)).unwrap_or_default().trim().to_string();
+                all.push(Guide { id: p.strip_prefix(root).unwrap().with_extension("").to_string_lossy().into(), title: of("title:"), description: of("description:") });
+            }
+        }
+    }
+    all.sort_by(|a, b| a.id.cmp(&b.id));
+    all
+}
+
 fn what(o: &Outcome) -> String {
     let one = |d: &Decision| match d {
         Decision::Go { target, .. } => target.place.clone(),
@@ -154,6 +173,8 @@ fn what(o: &Outcome) -> String {
     };
     match o {
         Outcome::Decided { decision, .. } => one(decision),
+        // places it named among its words are what the panel offers
+        Outcome::Answered { places, .. } if !places.is_empty() => places.iter().map(one).collect::<Vec<_>>().join(" | "),
         Outcome::Buttons { options, .. } => options.iter().map(one).collect::<Vec<_>>().join(" | "),
         o => format!("{o:?}"),
     }
@@ -176,16 +197,20 @@ fn main() {
     reg.actions.clear();
     let mut b = Box_ { engine: Ggml::new(), first: Cell::default(), read: Cell::default() };
     let began = Instant::now();
-    let spec = LoadSpec { sha256: String::new(), context: 8_192, slots: 1, gpu_layers: Some(0), cpu_moe: 0, threads: models::cores() };
+    let spec = LoadSpec { sha256: String::new(), context: 16_384, slots: 1, gpu_layers: Some(0), cpu_moe: 0, threads: models::cores() };
     b.engine.load(&spec, args[1].as_ref(), None).expect("the model loads");
     println!("loaded in {:.1} s", began.elapsed().as_secs_f32());
-    // a fourth word, whatever it is: as a device's small model is asked
-    let settings = if args.len() > 4 { Settings::on_a_device() } else { Settings::on_a_box() };
+    // asked as a device's small model is, or as a provider's
+    let (route, settings, guides) = match args.get(4).map(String::as_str) {
+        Some("provider") => (Route::Provider, Settings::at_a_provider(), guides()),
+        Some("device") => (Route::OwnBox, Settings::on_a_device(), vec![]),
+        _ => (Route::OwnBox, Settings::on_a_box(), vec![]),
+    };
     let state = AppState { app: "files".into(), place: "files.home".into(), title: "files".into(), ..Default::default() };
     let ask = |b: &Box_, message: &str| {
-        let i = Input { registry: &reg, guides: &[], state: &state, shortlist: &[], memory: &[], history: &[], routine: None, message, allowed_tools: &[], seed: 7, today: 1, roll: 1 };
+        let i = Input { registry: &reg, guides: &guides, state: &state, shortlist: &[], memory: &[], history: &[], routine: None, message, allowed_tools: &[], seed: 7, today: 1, roll: 1 };
         let began = Instant::now();
-        let o = decide(b, Route::OwnBox, &settings, &mut Extras::new(), &NoReference, &i, &mut |_| true);
+        let o = decide(b, route, &settings, &mut Extras::new(), &NoReference, &i, &mut |_| true);
         (o, b.first.get().as_secs_f32(), began.elapsed().as_secs_f32())
     };
     let (_, first, _) = ask(&b, "hi");

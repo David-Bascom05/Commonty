@@ -482,7 +482,7 @@ power is needed.
 Built first (`core/monty/src/short.rs`, `app/tauri/src/monty.rs`): the
 member's own box with a model on it decides and answers in one go, when AI is
 on and "Where AI runs" allows own boxes. Where none is known to have its
-model, this device's own answers (below). No other box, device or provider is
+model, this device's own answers (below). No other box or device is
 asked; with neither the panel says what he needs.
 
 - **The short form.** The model writes plain words, or `[p12]` for a place, or
@@ -557,6 +557,32 @@ fresh questions were written before any answer to them was seen:
 
 The 2B still states wrong facts ("Gold is liquid at room temperature", Genève
 for Switzerland's capital).
+
+### With a provider or ChatGPT
+
+"Monty answers with" (AI's settings; the panel's line "Answers with" leads
+there) is one of: the box, this device's model, a model of a provider key, or
+one of the ChatGPT plan (`app/ai/src/by.rs`). Until one is picked it is the
+one the member's last chat was asked of. A key or a sign-in alone changes
+nothing: no company is asked before a member picked its model for a chat or
+for him.
+
+- **What a company gets**: the message, this conversation, Monty's own
+  instructions (his pages and the guides' titles and descriptions, the same
+  for everybody) and the name of the app that is open. Not what is on the
+  page, no file names, mail, memory or passwords; in Passwords not even the
+  name. The window sends only that name, `app/tauri/src/monty.rs` drops the
+  rest, and `decide.rs` (`Settings::away`) holds it back once more. What was
+  said to another one before is not told to it.
+- **Said once**, in the conversation, before the first message goes there.
+  Nothing goes there when the panel opens.
+- **Nobody takes its place.** Its error, a plan that is used up, a box that is
+  off or a model that was removed is said in one line, with the others as
+  buttons. Pressed, that one is his from then on and gets the question.
+- **`Form::Free`** (`short.rs`): these models follow longer instructions, and
+  take no grammar. Pages are written by name in brackets, guides as
+  `[guide:apps/photos/albums]`; both are taken out of the words, only ones
+  that exist lead anywhere, and guides become the panel's buttons.
 
 ### The guides in the panel
 
@@ -1048,8 +1074,8 @@ corrections           sealed in the member's space with their chats, on
 - Boxes see only what they run, and keep nothing (ai.md). A community box
   that runs a hand-off sees the task, and tool results the service ticks
   allow, and not who asked.
-- Providers (the member's own key) see a hand-off only when the member pinned
-  Monty to that provider for this chat, and the header says so, as in ai.md.
+- Providers (the member's own key) and ChatGPT are asked only when the member
+  picked one, and get no more than "With a provider or ChatGPT" says.
 - No analytics. No usage numbers leave the device. The evaluation set is
   Commonty's own phrasings; nothing from a member's conversations goes in it
   unless they press "Share these corrections" (Corrections and tuning on the

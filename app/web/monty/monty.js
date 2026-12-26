@@ -50,12 +50,14 @@ export function mount(invoke, where = () => ({ app: "", place: "", title: "", su
   const btn = el("button", { className: "m-btn", type: "button", ariaLabel: "Ask Monty", onclick: () => pressed() },
     part("m-mark"), part("m-eyes", eye(), eye()), part("m-o"), part("m-wand"), part("m-hat"), part("m-z", "z"));
   const arrow = el("button", { className: "m-arrow", type: "button", ariaLabel: "Hide Monty", onclick: (e) => tuck(!tucked, e.detail === 0) }, part("m-arrow-i"));
-  // who answers, and the way to the setting
-  let who = null;
+  // the way to the setting of who answers
   const withEl = el("button", { className: "m-chip", type: "button", hidden: true, onclick: () => document.dispatchEvent(new CustomEvent("monty-models")) });
   const log = el("div", { className: "m-log", role: "log", ariaLive: "polite" });
   const input = el("input", { className: "m-in", type: "text", ariaLabel: "Message to Monty", placeholder: "Ask, or say where to go", autocomplete: "off", maxLength: 1000 });
-  const chipEl = el("button", { className: "m-chip", type: "button", onclick: () => { chipEl.title = JSON.stringify(where()); } });
+  let who = null;
+  // a company is told the open app's name alone, and not Passwords'
+  const sees = () => { const app = page(); return who?.away ? { app: app === "Passwords" ? "" : app, title: app } : where(); };
+  const chipEl = el("button", { className: "m-chip", type: "button", onclick: () => { chipEl.title = JSON.stringify(sees()); } });
   const stop = el("button", { className: "m-x", type: "button", ariaLabel: "Close", onclick: () => toggle(false) }, icon("x"));
   const expand = el("button", { className: "m-x", type: "button", ariaLabel: "Open in the AI app", onclick: () => document.dispatchEvent(new CustomEvent("monty-expand", { detail: { chat: "monty" } })) }, icon("full"));
   // while he writes it is Stop; typed words send, and end what he was writing
@@ -102,8 +104,9 @@ export function mount(invoke, where = () => ({ app: "", place: "", title: "", su
     if (st.others.length) log.append(el("c-button", { label: "Choose a model", variant: "quiet", size: "small", onclick: () => document.dispatchEvent(new CustomEvent("monty-models")) }));
     withEl.textContent = who ? `Answers with ${who.name}` : "";
     withEl.hidden = !who?.name;
-    const w = where();
+    const w = sees();
     chipEl.textContent = chip(w.app, w.title, w.selected);
+    chipEl.hidden = !w.app;
     log.scrollTop = log.scrollHeight;
     button();
   }
