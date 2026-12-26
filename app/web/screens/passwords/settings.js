@@ -133,6 +133,7 @@ export const passwordsSettings = {
       // the setting goes off and nothing runs here; the passwords stay in the account
       const off = el("c-row", { icon: "trash", title: "Turn off on this device", action: "Turn off", danger: true, confirm: "Turn Passwords off here? Your passwords stay in your account." });
       off.onaction = async () => {
+        if (!(await settleEdits())) return;
         try { await ask({ do: "turn", on: false }); toast("Turned off"); go("home"); }
         catch (e) { fail(e); }
       };
