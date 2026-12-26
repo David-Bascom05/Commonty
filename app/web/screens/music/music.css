@@ -186,6 +186,8 @@
 .mu-lead { position: relative; z-index: 2; max-width: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: inherit; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
 .mu-lead:hover { color: var(--mu-ink); text-decoration: underline; }
 .mu-lead.of { display: none; }
+.mu-now .mu-from-line { display: flex; gap: .3em; }
+.mu-from-line .mu-lead { min-width: 0; }
 .mu-tocover { position: relative; z-index: 2; flex: none; padding: 0; border: 0; border-radius: 6px; background: none; cursor: pointer; }
 .mu-bar.open .mu-tocover { align-self: center; width: max(160px, min(100%, 100vh - 440px)); }
 .mu-bar.open .mu-now .mu-tocover .mu-art { width: 100%; }
