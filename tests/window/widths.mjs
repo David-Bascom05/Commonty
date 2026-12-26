@@ -152,6 +152,8 @@ async function settingsPage(p, phone) {
   await p.rest();
   hold(await p.run("!document.querySelector('c-settings .side') && document.querySelector('c-settings .page-title').checkVisibility() && document.querySelector('c-settings .page-title').textContent === 'Shop settings'"), "one section alone has a list, or no name");
   await p.key("Escape", 27);
+  // on a phone the arrow is the header's
+  hold(await p.run("document.querySelector('c-settings .to').checkVisibility()") !== phone, "the arrow back is missing, or there twice");
   if (!phone) await p.run("document.querySelector('c-settings .to button').click()");
   hold((await p.run("window.__backs.join()")) === (phone ? "out" : "out,out"), `back from one section alone: ${await p.run("window.__backs.join()")}`);
   hold(!(await p.run("window.__errors.splice(0).join()")), "an error on the page");

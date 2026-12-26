@@ -24,7 +24,9 @@ c-settings > .side .name { margin: 0; padding: 0 12px; font: 700 var(--t-lg)/1.2
 c-settings > .side .none { margin: 0; padding: 0 12px; font-size: var(--t-sm); color: var(--ink-3); }
 c-settings > .page { flex: 1; min-width: 0; padding: 32px 48px 48px; display: flex; flex-direction: column; gap: 24px; }
 c-settings .page-title { margin: 0; font: 700 24px/1.25 var(--sans); letter-spacing: -.01em; color: var(--navy); }
-c-settings .to { align-self: flex-start; }
+c-settings c-button.to { align-self: flex-start; margin: 0 0 -16px -14px; }
+c-settings .side c-button.to { margin: 0; }
+c-settings c-row .title .text { white-space: normal; overflow-wrap: anywhere; }
 c-settings :not(.tab) > .sect + .sect { margin-top: var(--sect-gap); }
 /* room to spare: what changes a row stands beside its words, all of them in one line, not at the far end */
 c-settings .roomy c-row:not(:has(.rename)) > .body { flex: 0 1 360px; }
@@ -42,7 +44,7 @@ c-settings .found { animation: c-found 2s ease-out; }
   c-settings > .page { padding: 20px 16px; gap: 20px; }
   c-settings .page-title { font-size: 22px; }
   /* the header has the arrow there */
-  c-settings .to { display: none; }
+  c-settings c-button.to.to { display: none; }
   c-settings.listed.open > .side, c-settings.listed:not(.open) > .page { display: none; }
 }
 `);
