@@ -17,6 +17,8 @@ A new item is always a login. You can also choose a **Folder** and write **Notes
 
 ## Have a password made
 
+![The password generator open under the password](generate.png)
+
 1. Click **Generate**, beside the password. It shows one of 20 characters.
 2. Move **Length** for a shorter or longer one, from 8 to 48. Turn **Symbols** off if the site refuses them.
 3. Click **Another** until you like it, then **Use this**.
