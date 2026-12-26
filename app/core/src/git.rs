@@ -142,6 +142,10 @@ pub enum Git {
     RunLog { repo: String, run: String },
     /// the log so far of a workflow's job still running for a commit
     RunLive { repo: String, commit: String, workflow: String },
+    RunPage { repo: String, commit: String, workflow: String },
+    RunSteps { repo: String, run: String },
+    RunStop { repo: String, commit: String, workflow: String },
+    RunAgain { repo: String, commit: String, workflow: String, all: bool },
     /// the repository's CI secrets and what a failed job does to the others
     Secrets { repo: String },
     SecretSet {
@@ -602,9 +606,12 @@ impl Git {
                     Ok(())
                 },
             ),
-            Git::RunDelete { repo: r, run } | Git::RunSummary { repo: r, run } | Git::RunLog { repo: r, run } => repo(r).and(run_ok(run)),
+            Git::RunDelete { repo: r, run } | Git::RunSummary { repo: r, run } | Git::RunLog { repo: r, run } | Git::RunSteps { repo: r, run } => repo(r).and(run_ok(run)),
             Git::RunLive { repo: r, commit, workflow } => repo(r).and(at(&Some(commit.clone()))).and(
                 if workflow.is_empty() || workflow.len() > 255 || workflow.chars().any(char::is_control) { Err("not a workflow".into()) } else { Ok(()) },
+            ),
+            Git::RunPage { repo: r, commit, workflow } | Git::RunStop { repo: r, commit, workflow } | Git::RunAgain { repo: r, commit, workflow, .. } => repo(r).and(
+                if commit.len() == 40 && commit.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) && path_ok(workflow) { Ok(()) } else { Err("a commit and a workflow's file".into()) },
             ),
             Git::Secrets { repo: r } => repo(r),
             Git::SecretDelete { repo: r, name, environment } => repo(r).and(secret_name(name)).and(environment.as_deref().map_or(Ok(()), environment_name)),
@@ -792,6 +799,13 @@ mod tests {
         assert!(ok(r#"{"do":"runLive","repo":"a","commit":"1f","workflow":"site.yml"}"#));
         assert!(!ok(r#"{"do":"runLive","repo":"../a","commit":"1f","workflow":"site.yml"}"#));
         assert!(!ok(r#"{"do":"runLive","repo":"a","commit":"1f","workflow":""}"#));
+        assert!(!ok(r#"{"do":"runSteps","repo":"a","run":"../x"}"#));
+        let at = |what: &str, commit: &str, workflow: &str| ok(&format!(r#"{{"do":"{what}","repo":"a","commit":"{commit}","workflow":"{workflow}","all":true}}"#));
+        let commit = "1f".repeat(20);
+        assert!(at("runAgain", &commit, ".github/workflows/ci.yml"));
+        for (commit, workflow) in [("main", "ci.yml"), ("--all", "ci.yml"), (&*commit, ""), (&*commit, "../ci.yml")] {
+            assert!(!at("runAgain", commit, workflow), "{commit} {workflow}");
+        }
     }
 
     #[test]

@@ -139,6 +139,56 @@ fn group_of(v: &Yaml, c: &Contexts) -> Result<Option<Concurrency>, String> {
     Ok((!group.is_empty()).then_some(Concurrency { group, cancel }))
 }
 
+/// GitHub's name for one leg of a job: its `name:`, or its id with the leg
+fn leg_name(node: &Node, matrix: &Map<String, Value>, c: &Contexts) -> Result<String, String> {
+    Ok(match get(node.body, "name").and_then(scalar) {
+        Some(n) if n.contains("${{") => expr::interpolate(&n, c)?,
+        given => {
+            let base = given.unwrap_or_else(|| node.id.clone());
+            if matrix.is_empty() {
+                return Ok(base);
+            }
+            let values: Vec<String> = matrix.values().map(expr::text).collect();
+            format!("{base} ({})", values.join(", "))
+        }
+    })
+}
+
+/// A job as the workflow writes it, for a page that draws the run
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Shape {
+    pub id: String,
+    pub needs: Vec<String>,
+    /// its `name:` unevaluated, or its id
+    pub name: String,
+    pub matrix: bool,
+}
+
+impl Shape {
+    /// How well a finished leg's name fits this job: None when it is not of
+    /// it, else how much of the name the workflow itself writes
+    pub fn fits(&self, leg: &str) -> Option<usize> {
+        let mut parts = Vec::new();
+        let mut rest = self.name.as_str();
+        while let Some((before, after)) = rest.split_once("${{") {
+            parts.push(before);
+            rest = after.split_once("}}")?.1;
+        }
+        parts.push(rest);
+        if parts.len() == 1 {
+            let legs = self.matrix && leg.strip_prefix(rest).is_some_and(|l| l.starts_with(" (") && l.ends_with(')'));
+            // the whole name beats another job's pattern
+            return (leg == rest || legs).then_some(if leg == rest { usize::MAX } else { rest.len() });
+        }
+        let (first, last) = (parts[0], parts[parts.len() - 1]);
+        let mut middle = leg.strip_prefix(first)?.strip_suffix(last)?;
+        for part in &parts[1..parts.len() - 1] {
+            middle = &middle[middle.find(part)? + part.len()..];
+        }
+        Some(parts.iter().map(|p| p.len()).sum())
+    }
+}
+
 struct Node<'a> {
     id: String,
     body: &'a yaml_serde::Mapping,
@@ -315,6 +365,34 @@ impl Graph {
         Ok(out)
     }
 
+    /// The jobs in the order written
+    pub fn shape(&self) -> Result<Vec<Shape>, String> {
+        let shape = |n: Node| Shape {
+            needs: n.needs.clone(),
+            name: get(n.body, "name").and_then(scalar).unwrap_or_else(|| n.id.clone()),
+            matrix: strategy(n.body).is_some_and(|s| get(s, "matrix").is_some()),
+            id: n.id,
+        };
+        Ok(self.nodes()?.into_iter().map(shape).collect())
+    }
+
+    /// The names of a job's legs once its matrix is known; none before
+    pub fn leg_names(&self, job: &str, progress: &Progress, base: &Contexts) -> Result<Vec<String>, String> {
+        let nodes = self.nodes()?;
+        let node = nodes.iter().find(|n| n.id == job).ok_or("no such job")?;
+        let Some(JobState::Legs(legs)) = progress.jobs.get(job) else { return Ok(vec![]) };
+        let c = self.contexts(base, self.needs_context(node, &nodes, progress), Status { success: true, ..Default::default() });
+        legs.iter()
+            .enumerate()
+            .map(|(i, leg)| {
+                let mut c = c.clone();
+                c.set("matrix", Value::Object(leg.matrix.clone()));
+                c.set("strategy", serde_json::json!({ "job-index": i, "job-total": legs.len() }));
+                leg_name(node, &leg.matrix, &c)
+            })
+            .collect()
+    }
+
     pub fn start(&self) -> Result<Progress, String> {
         Ok(Progress { jobs: self.nodes()?.into_iter().map(|n| (n.id, JobState::Waiting)).collect(), cancelled: false, stop_on_failure: false, failed: None })
     }
@@ -372,7 +450,7 @@ impl Graph {
                     .and_then(|s| get(s, "max-parallel"))
                     .and_then(Yaml::as_u64)
                     .map_or(MOST_LEGS, |n| n.clamp(1, MOST_LEGS as u64) as usize);
-                let cancelled = progress.cancelled || (progress.stops(&node.id) && !runs_after_a_stop(node));
+                let cancelled = (progress.cancelled || progress.stops(&node.id)) && !runs_after_a_stop(node);
                 let continues = self.continues(node);
                 let needs = self.needs_context(node, &nodes, progress);
                 let Some(JobState::Legs(legs)) = progress.jobs.get_mut(&node.id) else { continue };
@@ -418,7 +496,7 @@ impl Graph {
             let Some(JobState::Legs(legs)) = progress.jobs.get(&node.id) else { continue };
             let fail_fast = strategy(node.body).and_then(|s| get(s, "fail-fast")).and_then(Yaml::as_bool).unwrap_or(true);
             let failed = fail_fast && !self.continues(&node) && legs.iter().any(|l| l.done == Some(Conclusion::Failure));
-            if failed || progress.cancelled || (progress.stops(&node.id) && !runs_after_a_stop(&node)) {
+            if failed || ((progress.cancelled || progress.stops(&node.id)) && !runs_after_a_stop(&node)) {
                 out.extend(legs.iter().enumerate().filter(|(_, l)| l.started && l.done.is_none()).map(|(i, _)| (node.id.clone(), i)));
             }
         }
@@ -549,19 +627,7 @@ impl Graph {
             Some(v) => scalar(v),
         };
         let environment = environment.map(|e| expr::interpolate(&e, &c)).transpose()?.filter(|e| !e.is_empty());
-        let name = match get(node.body, "name").and_then(scalar) {
-            Some(n) if n.contains("${{") => expr::interpolate(&n, &c)?,
-            Some(n) if matrix.is_empty() => n,
-            given => {
-                let base = given.unwrap_or_else(|| node.id.clone());
-                if matrix.is_empty() {
-                    base
-                } else {
-                    let values: Vec<String> = matrix.values().map(expr::text).collect();
-                    format!("{base} ({})", values.join(", "))
-                }
-            }
-        };
+        let name = leg_name(node, &matrix, &c)?;
         let concurrency = get(node.body, "concurrency").map(|v| group_of(v, &c)).transpose()?.flatten();
         let inputs = c.roots.get("inputs").and_then(Value::as_object).cloned().unwrap_or_default();
         let called = if name == node.id { String::new() } else { name.clone() };
@@ -596,7 +662,8 @@ impl Graph {
 }
 
 /// A job whose `if:` asks to run whatever happened before it (clean-up,
-/// reports): a stop at the first failure leaves it
+/// reports): a stop at the first failure leaves it, and so does a cancel, as
+/// on GitHub
 fn runs_after_a_stop(node: &Node) -> bool {
     let condition = get(node.body, "if").and_then(scalar).unwrap_or_default();
     ["always()", "failure()", "cancelled()"].iter().any(|f| condition.contains(f))
@@ -730,6 +797,40 @@ mod tests {
 
     fn names(r: &[Ready]) -> Vec<String> {
         r.iter().map(|r| r.name.clone()).collect()
+    }
+
+    #[test]
+    fn a_finished_leg_is_of_the_job_that_writes_its_name() {
+        let g = Graph::parse(br#"
+jobs:
+  test: {strategy: {matrix: {os: [a, b]}}}
+  "test (all)": {needs: test}
+  build: {name: "Build ${{ matrix.os }} for ${{ matrix.cpu }}!", needs: [test], strategy: {matrix: {os: [a], cpu: [x]}}}
+  plain: {name: Lint}
+"#).unwrap();
+        let shape = g.shape().unwrap();
+        let of = |leg: &str| shape.iter().filter_map(|s| Some((s.fits(leg)?, s.id.as_str()))).max().map(|(_, id)| id);
+        assert_eq!(of("test (a)"), Some("test"));
+        assert_eq!(of("test (all)"), Some("test (all)"), "a job of that very name");
+        assert_eq!(of("Build linux for arm64!"), Some("build"));
+        assert_eq!(of("Build linux!"), None);
+        assert_eq!(of("Lint"), Some("plain"));
+        assert_eq!(of("Lint (a)"), None, "it has no matrix");
+        assert_eq!(of("other"), None);
+        assert_eq!(shape[2].needs, ["test"]);
+    }
+
+    #[test]
+    fn a_jobs_legs_have_the_names_their_checks_have() {
+        let (g, mut p) = run(W);
+        let c = base("refs/heads/main");
+        assert!(g.leg_names("test", &p, &c).unwrap().is_empty(), "its matrix is not known yet");
+        g.advance(&mut p, &c).unwrap();
+        p.report("changes", 0, Conclusion::Success, outputs(&[("app", "true")])).unwrap();
+        let ready = g.advance(&mut p, &c).unwrap();
+        let all = g.leg_names("test", &p, &c).unwrap();
+        assert_eq!(all.len(), 4);
+        assert_eq!(all[..2], names(&ready)[..]);
     }
 
     const W: &str = r#"
