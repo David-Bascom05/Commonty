@@ -53,6 +53,8 @@ fn reads() -> Vec<Value> {
         json!({ "do": "readme", "repo": "garden" }),
         json!({ "do": "last", "repo": "garden" }),
         json!({ "do": "paths", "repo": "garden" }),
+        // empty: refused before a file is made
+        json!({ "do": "archive", "repo": "garden", "format": "zip" }),
         json!({ "do": "issues", "repo": "garden" }),
         json!({ "do": "watch", "repo": "garden" }),
         json!({ "do": "notifications" }),
