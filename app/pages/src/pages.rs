@@ -3959,6 +3959,10 @@ pub(crate) mod tests {
             let r = p.handle(&json!({ "do": "read", "page": id })).unwrap()["blocks"].clone();
             assert_eq!(r.as_array().unwrap().iter().map(|b| b["inline"] == true).collect::<Vec<_>>(), [false, true, false], "only a database stands open");
         }
+        // and in the page's past
+        let v = p.handle(&json!({ "do": "history", "page": page })).unwrap()["versions"][0].clone();
+        let was = p.handle(&json!({ "do": "history_view", "page": page, "peer": v["peer"], "counter": v["counter"] })).unwrap()["blocks"].clone();
+        assert_eq!(was.as_array().unwrap().iter().filter(|b| b["inline"] == true).map(|b| b["page"].clone()).collect::<Vec<_>>(), [json!(costs)]);
         for inside in [false, true] {
             let md = p.handle(&json!({ "do": "export", "page": page, "format": "markdown", "inside": inside })).unwrap()["text"].as_str().unwrap().to_string();
             assert!(md.contains("### Costs\n\n| Name | Price |\n| --- | --- |\n| Hotel | 120 |\n"), "{md}");
