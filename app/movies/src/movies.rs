@@ -429,11 +429,20 @@ impl MoviesExt for Device {
             "words" => {
                 let id = id_of(action, "video")?;
                 let due = o.lib.read().unwrap_or_else(|e| e.into_inner()).wordless_one(id);
-                let Some(due) = due else { return Ok(json!({ "read": [], "unread": [] })) };
-                let words = commonty_movies_store::read_words(self.movies_reader(&space).as_ref(), &due).ok_or("its subtitles could not be reached")?;
-                if space == ME || held()["write"] == json!(true) { keep_words(self, &space, &o, id, words.clone()); }
-                Ok(json!({ "read": words.read.iter().map(|(lang, vtt)| json!({ "lang": lang, "vtt": vtt })).collect::<Vec<_>>(),
-                    "unread": words.unread.iter().map(|(lang, why)| json!({ "lang": lang, "why": why })).collect::<Vec<_>>() }))
+                let mut words = None;
+                if let Some(due) = due {
+                    let w = commonty_movies_store::read_words(self.movies_reader(&space).as_ref(), &due).ok_or("its subtitles could not be reached")?;
+                    if space == ME || held()["write"] == json!(true) { keep_words(self, &space, &o, id, w.clone()); }
+                    words = Some(w);
+                }
+                // what it has now: also when they were read since the page was drawn
+                let m = o.lib.read().unwrap_or_else(|e| e.into_inner());
+                let v = m.library().videos.get(id).ok_or("no such video")?;
+                let kept = !commonty_movies_store::is_wordless(v);
+                let (read, unread) = words.filter(|_| !kept).map_or_else(|| (Vec::new(), v.unread.clone()), |w| (w.read, w.unread));
+                Ok(json!({ "subs": v.subtitles.iter().map(|(lang, _)| lang).collect::<Vec<_>>(), "kept": kept,
+                    "read": read.iter().map(|(lang, vtt)| json!({ "lang": lang, "vtt": vtt })).collect::<Vec<_>>(),
+                    "unread": unread.iter().map(|(lang, why)| json!({ "lang": lang, "why": why })).collect::<Vec<_>>() }))
             }
             "downloadRemove" => {
                 o.lib.write().unwrap_or_else(|e| e.into_inner()).download_remove(id_of(action, "video")?)?;

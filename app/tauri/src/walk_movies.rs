@@ -268,7 +268,7 @@ pub fn movies(action: &Value) -> Result<Value, String> {
         "words" => {
             std::thread::sleep(std::time::Duration::from_millis(4500));
             let f = film().ok_or("no film")?;
-            Ok(json!({ "read": f.subs.iter().map(|(l, t)| json!({ "lang": l, "vtt": t })).collect::<Vec<_>>(), "unread": [] }))
+            Ok(json!({ "read": f.subs.iter().map(|(l, t)| json!({ "lang": l, "vtt": t })).collect::<Vec<_>>(), "unread": [], "subs": [], "kept": false }))
         }
         "subtitle" => {
             let f = film().ok_or("no such video")?;

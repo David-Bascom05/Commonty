@@ -673,7 +673,8 @@ function play(t, v, resume, convert = false, burn = null) {
   // subtitles: off, each text track kept with the video, each picture track
   // burned in by a converter; the choice is the person's, on every device.
   // Drawn by the page over the picture, never by the window's own tracks
-  const choices = [{ label: "Off" }, ...(v.subs || []).map((lang, n) => ({ label: langName(lang) || `Subtitles ${n + 1}`, lang, n })),
+  const kept = (subs) => (subs || []).map((lang, n) => ({ label: langName(lang) || `Subtitles ${n + 1}`, lang, n }));
+  const choices = [{ label: "Off" }, ...kept(v.subs),
     ...(lib?.converts ? (v.burn || []).map((b) => ({ label: `${langName(b.lang) || "Subtitles"} (picture)`, lang: b.lang, burn: b.n })) : [])];
   // words to show at once (not a picture burned in): kept with the video, or just read
   const spoken = (c) => c.n !== undefined || c.vtt !== undefined;
@@ -739,10 +740,12 @@ function play(t, v, resume, convert = false, burn = null) {
   };
   const readWords = () => ask({ do: "words", video: v.id }).then((r) => {
     unreadable = r.unread;
-    // beside those it has, before the pictures; the one chosen stays chosen
-    const at = choices.findIndex((c) => c.burn !== undefined), was = choices[chosen];
-    choices.splice(at < 0 ? choices.length : at, 0, ...r.read.map((w) => ({ label: langName(w.lang) || "Subtitles", lang: w.lang, vtt: w.vtt })));
-    chosen = choices.indexOf(was);
+    if (r.kept) Object.assign(v, { subs: r.subs, unread: r.unread, wordless: false });
+    // the one chosen stays chosen; the pictures come last
+    const was = choices[chosen], pictures = choices.filter((c) => c.burn !== undefined);
+    const now = [...kept(r.subs), ...r.read.map((w) => ({ label: langName(w.lang) || "Subtitles", lang: w.lang, vtt: w.vtt }))];
+    choices.splice(1, Infinity, ...now, ...pictures);
+    chosen = Math.max(0, choices.findIndex((c) => c === was || (was.n !== undefined && c.n === was.n)));
     lastLook = 0;
   }, () => {}).then(() => { // not reached now: said as it was, and read at another time
     reading = false;
