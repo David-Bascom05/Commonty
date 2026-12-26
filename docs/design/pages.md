@@ -706,6 +706,17 @@ the document model in JavaScript).
 - A row, a column or a page is deleted without a question, for each has a way
   back: Undo in the words that say so, and Deleted.
 
+## Page history
+
+- The corner menu's History lists the times the page changed under their day,
+  the newest first, with the page as it is now already shown (`history.js`).
+- A time shows the page as it was, with its looks: headings, marks, ticks,
+  tables and lines inside lines. Against the time before it, a line that was
+  new or changed is marked, and one taken out stands where it stood. Each mark
+  is also said to a screen reader.
+- "Put the page back to this" is an edit like any other: the times after it
+  stay in the list, and Undo gives them back.
+
 ## The handle of a line
 
 - A handle stands beside the line under the pointer or with the cursor.
