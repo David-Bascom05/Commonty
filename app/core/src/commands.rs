@@ -616,7 +616,8 @@ pub struct MailFilter {
     pub sent: bool,
     /// what was archived instead of the inbox
     pub archived: bool,
-    /// searched on the device, in the summaries and the messages themselves
+    /// searched on the device, in the summaries and the messages themselves:
+    /// everywhere but spam, unless one of the folders above is named
     pub text: Option<String>,
     /// the most entries answered, and where to go on from (`MailList::next`);
     /// none: all of them

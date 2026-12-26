@@ -165,6 +165,7 @@ fn listed(d: &Device, f: &MailFilter) -> Result<(MailList, bool), String> {
             spam: f.spam,
             sent: f.sent,
             archived: f.archived,
+            everywhere: f.text.as_deref().is_some_and(|t| !t.is_empty()) && !(f.sent || f.spam || f.archived),
             text: None,
         };
         let page = lists::page(c, &index.0, &filter, f.text.as_deref(), f.after.as_deref(), f.limit);

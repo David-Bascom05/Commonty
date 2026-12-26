@@ -72,6 +72,7 @@ function who(e) {
 export const mail = {
   frame: "app",
   service: "Mail",
+  placeholder: "Search mail",
   render(p) {
     screen = { open: null, message: null, entries: [], drafts: [], query: p.query ?? "" };
     const root = el("div", { className: "mail" });
@@ -96,6 +97,7 @@ export const mail = {
 
     screen.folders = el("nav", { className: "folders", ariaLabel: "Mail folders" });
     screen.title = el("h1");
+    screen.unfind = el("c-iconbutton", { icon: "x", label: "Clear search", hidden: true, onclick: () => find("") });
     const show = screen.show = el("c-select", { bare: true, size: "small", label: "Show", value: view.show, dataset: { monty: "mail.filters" }, onchange: () => { view.show = show.value; load(); },
       options: SHOWS.map(([value, label]) => ({ value, label })) });
     screen.tabs = el("c-tabs", { tabs: [{ key: "inbox", label: "Inbox" }, { key: "drafts", label: "Drafts" }, { key: "sent", label: "Sent" }, { key: "spam", label: "Spam" }], active: tab() });
@@ -106,7 +108,7 @@ export const mail = {
       if (i && i.scrollTop + i.clientHeight * 2 > i.scrollHeight) more();
     } });
     const list = el("section", { className: "list", ariaLabel: "Messages" },
-      el("div", { className: "list-head" }, screen.title, show),
+      el("div", { className: "list-head" }, screen.title, screen.unfind, show),
       el("div", { className: "phone-tabs" }, screen.tabs,
         withMenu(el("c-iconbutton", { icon: "filter", label: "Labels, addresses and filters" }), picks, { label: "Labels, addresses and filters", align: "end" })),
       screen.protection, screen.items);
@@ -118,6 +120,11 @@ export const mail = {
     load().then(() => { if (p.open) open(p.open); });
     if (!p.open && !p.query) resume(screen);
     return root;
+  },
+  // over everything but spam, or over spam from there
+  onSearch(text) {
+    if (view.folder !== "spam") Object.assign(view, { folder: "inbox", to: null, label: null });
+    find(text);
   },
   // another device's mail or marks: the list drawn again in place, the open
   // message left as it is
@@ -165,7 +172,13 @@ function picks() {
 
 function pick(change) {
   Object.assign(view, { folder: "inbox", to: null, label: null }, change);
-  screen.query = "";
+  find("");
+}
+
+// the list of a search, or without one the folder's own
+function find(text) {
+  screen.query = text;
+  $("header").update({ query: text });
   screen.tabs.active = tab();
   closeMessage();
   drawFolders();
@@ -177,7 +190,7 @@ function drawFolders() {
   f.classList.toggle("closed", !view.pane);
   const item = (label, name, on, onclick, n, cls = "") => el("button", { type: "button", className: `folder ${cls}${on ? " on" : ""}`, onclick },
     icon(name, cls.includes("small") ? 16 : undefined), el("span", { className: "name", text: label, title: label }), n ? el("span", { className: "n", text: String(n) }) : null);
-  const plain = !view.to && !view.label;
+  const plain = !view.to && !view.label && !screen.query;
   f.replaceChildren(
     item("Inbox", "inbox", plain && view.folder === "inbox", () => pick({ folder: "inbox" }), screen.unread),
     item("Drafts", "file", plain && view.folder === "drafts", () => pick({ folder: "drafts" }), screen.drafts.length),
@@ -203,7 +216,8 @@ async function load() {
 
 async function read() {
   screen.show.hidden = view.folder === "drafts";
-  screen.title.textContent = screen.query ? `“${screen.query}”` : folderName();
+  screen.title.textContent = screen.query ? `“${screen.query}”${view.folder === "spam" ? " in Spam" : ""}` : folderName();
+  screen.unfind.hidden = !screen.query;
   screen.title.title = screen.title.textContent;
   // (a phone names the list only where no tab does)
   screen.root.classList.toggle("narrowed", Boolean(!tab() || screen.query || view.show !== "all") && view.folder !== "drafts");
@@ -342,7 +356,7 @@ function drawList(from = 0) {
     // still looking further back: nothing is said yet
     if (screen.next) return;
     const empty = view.folder === "inbox" && !view.to && !view.label && view.show === "all" && !screen.query;
-    items.replaceChildren(el("c-empty", { className: "nothing", icon: { sent: "sent", archive: "box" }[view.folder] ?? "inbox", title: empty ? "Inbox is empty" : "Nothing here",
+    items.replaceChildren(el("c-empty", { className: "nothing", icon: { sent: "sent", archive: "box" }[view.folder] ?? "inbox", title: empty ? "Inbox is empty" : screen.query ? "No messages found" : "Nothing here",
       line: empty ? `Mail to ${status.username}@${status.mailDomain} lands here.` : "" }));
     return;
   }

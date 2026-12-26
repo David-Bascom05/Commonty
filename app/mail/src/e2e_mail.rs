@@ -539,6 +539,9 @@ fn outside_mail_member_mail_spam_search_and_aliases() {
     all(Some(false), Some(true)).unwrap();
     assert_eq!((count(MailFilter::default()), count(MailFilter { archived: true, ..MailFilter::default() }), count(MailFilter { spam: true, ..MailFilter::default() })), (0, 1, 1));
     assert_eq!(list(ann, MailFilter::default())["labels"], json!(["orders"]), "archived is no label to pick");
+    let found = |text: &str| list(ann, MailFilter { text: Some(text.into()), ..MailFilter::default() })["entries"].clone();
+    assert_eq!(found("welcome ann")[0]["id"], json!(id), "a search finds what was archived");
+    assert_eq!(found("thursday at noon")[0]["sent"], true, "and what was sent");
     all(None, Some(false)).unwrap();
     assert_eq!((count(MailFilter::default()), count(MailFilter { archived: true, ..MailFilter::default() })), (1, 0));
     assert!(ann.mail(&Mail::MarkAll { ids: vec!["0".repeat(32)], read: Some(true), spam: None, archived: None }).is_err());
