@@ -11,8 +11,9 @@ decided; **Today** says how it is shown now, in one of four words:
 - **tested**: tests or the simulator look for a counterexample.
 - **not shown**: nothing would notice if it were false.
 
-**False today** means a test shows a history that breaks it. No app stands on
-Records and no release holds it, so nobody has been hurt by any of these.
+**Was false** names the bugs, numbered below, whose tests broke it until they were
+mended; those tests stand in the gate now. No app stands on Records and no release
+holds it, so nobody was hurt by any of these.
 
 ## What is assumed
 
@@ -42,7 +43,7 @@ afterwards holds every change confirmed before, or opening fails and names what
 cannot be read. The same holds of what a recovery opens, less what it names.
 Rests on *Disk*, *Keys*, *One program*. Code: `replica.rs` `write`, `open`,
 `rewrite_journal`; `journal.rs`; `rejoin.rs` `switch`, `recover_locked`.
-Today: tested (`journal.rs`, `confirmed.rs`, `power.rs`). **False today**: 5, 8, 9.
+Today: tested (`journal.rs`, `confirmed.rs`, `power.rs`). **Was false**: 5, 8, 9.
 
 **A2. A change is there whole or not at all.**
 Exactly: after any stop, of each edit either all writes are held or none.
@@ -71,12 +72,13 @@ Exactly: at every point of `switch` the log that `log` names has its whole journ
 on disk, and a journal is removed only when no name leads to it and all it held
 counts elsewhere or was made again.
 Rests on *Disk*, *Random*. Code: `rejoin.rs` `switch`, `carry_over`, `close_left`.
-Today: tested by `power.rs` alone. **False today**: 8, 9.
+Today: tested by `power.rs` alone. **Was false**: 8, 9.
 
 **A6. A step that cannot be finished changes nothing.**
 Exactly: every operation that returns an error leaves held what was held.
 Rests on nothing. Code: `replica.rs` `rewrite_own`, `gather`, `start_from_head`.
-Today: not shown. **False today**: 12.
+Today: tested for `rewrite_own` (`contract.rs`), not shown for the others. **Was
+false**: 12.
 
 ## B. Devices that hold the same show the same
 
@@ -120,7 +122,8 @@ Exactly: the greatest stamp shows; a batch's number is above every number its
 writer had seen; and any device can write above any batch it holds.
 Rests on nothing. Code: `state.rs`, `rules::most_num`. Today: model
 (`latest_one`, `number_past_seen`), code for the bound (`most_num_spec`), tested
-(`inflated_order`). Two of the checks on it can be switched off unnoticed.
+(`inflated_order`). Two of the checks on it can be switched off unnoticed. **Was
+false**: 14.
 
 **C3. Everything counted is counted once.**
 Exactly: a counter shows the sum of all amounts whose edit was confirmed and
@@ -128,22 +131,21 @@ counts, each once: through merging, checkpoints, a lost answer, a recovery, a ne
 log. Where a device cannot tell whether an amount already counts, it asks.
 Rests on *Disk*, *Crypto*. Code: `app.rs` `count`; `replica.rs` `unsent`,
 `own_total`; `rejoin.rs` `remake`, `move_on`. Today: tested in part; the simulator
-has no counters. **False today**: 2 (too few), 6 (twice).
+has no counters. **Was false**: 2 (too few), 6 (twice).
 
 **C4. *Newest* shows the one written last by the writers' own clocks, and a wrong
 clock costs nothing but that choice.**
 Exactly: the clock decides only which of the values left by C1 is shown first; none
 is dropped by it, and a later write by one who saw a value replaces it.
 Rests on nothing. Code: `state.rs` `shown`. Today: tested; ignoring the time
-altogether goes unnoticed. **False today**: 7 (a change made again loses its time).
+altogether goes unnoticed. **Was false**: 7 (a change made again lost its time).
 
 **C5. A list always has room.**
 Exactly: for any two places in an ordered list that differ there is one strictly
 between, and finding it ends, in time and size bounded by theirs. Two devices may
 pick the same place; the records then stand in the order of their ids, and asking for
 a place between them ends too.
-Rests on nothing. Code: `app.rs` `position`. Today: tested on places that differ.
-**False today**: 1.
+Rests on nothing. Code: `app.rs` `position`. Today: tested. **Was false**: 1.
 
 **C6. Several changes made in one edit are seen as one.**
 Exactly: no reader on any device ever sees some of an edit's writes without the
@@ -185,9 +187,13 @@ given that a writer who agreed keeps having seen the frontier; the code checks i
 same box, can be read by a new device, and is on another listed device too.**
 Exactly: before the first delete, the box has given back a settled checkpoint that
 opens, is signed, covers the batches, carries every agreement and whose every page
-opens. That a name is there is not enough.
-Rests on *Crypto*. Code: `store.rs` `publish`, `held_elsewhere`. Today: tested for
-honest devices. Deleting what is not held elsewhere goes unnoticed. **False today**: 11.
+opens and is the page its name says. That a name is there is not enough. A page that is
+not what it is called is taken away and the true one put there. This has one device
+read the whole list back from each box once for every settled checkpoint. A member who
+may delete can still delete afterwards; the box keeps what goes for 90 days.
+Rests on *Crypto*. Code: `store.rs` `publish`, `held_elsewhere`. Today: tested,
+with one member lying about the checkpoint and about its pages. Deleting what is not
+held elsewhere goes unnoticed. **Was false**: 11, 15.
 
 **D5. What is kept grows with what is live, not with how long it has been used.**
 Exactly: with every open writer syncing, or silent for less than 180 days, a store's
@@ -203,13 +209,15 @@ Exactly: when a device takes a new log, each confirmed change of the old one eit
 counts, is made again, or waits in `unsent()`, in every case: silence, removal, a copied or
 older folder, a recovery, and a log that turns out to have been closed lower.
 Rests on *Disk*. Code: `unsent`, `remake`, `close_left`. Today: tested
-(`histories.rs`, `copies.rs`, for one *latest* field). **False today**: 2, 4.
+(`histories.rs`, `copies.rs`, for one *latest* field; `hunt.rs` for counts). **Was
+false**: 2, 4.
 
 **E2. A change made again is the same change.**
 Exactly: it has the value, the kind, the amount and the writer's time of the first,
 and stands after what its writer had seen and nowhere above what was written later
 by someone who had seen it.
-Rests on nothing. Code: `remake`, `raise`. Today: not shown. **False today**: 7.
+Rests on nothing. Code: `remake`, `raise`. Today: tested for the time
+alone (`hunt.rs`). **Was false**: 7.
 
 **E3. A change made again does not overwrite what its writer had not seen.**
 Exactly: it is made again by itself only where every value now in the cell, and any
@@ -222,7 +230,8 @@ Exactly: two batches under one number are both kept and noticed by their own dev
 at its next sync that reaches both; until then every other writer reads and writes
 as before.
 Rests on *Crypto*, *Random*. Code: `chosen`, `ready`, `forked`, `own_differs`.
-Today: tested for the copies themselves (`copies.rs`). **False today**: 3.
+Today: tested for the copies themselves (`copies.rs`) and for a third
+device that had read past the fork (`hunt.rs`). **Was false**: 3.
 
 ## F. Who may write
 
@@ -250,8 +259,8 @@ Exactly: whatever a listed member signs, every other device keeps its own confir
 changes and all it had applied, can go on writing, and never deletes on that member's
 word alone.
 Rests on *Crypto*. Code: `ready`, `settled`, `publish`, `read_chain`. Today: tested
-in part; switching off six checks against such a member goes unnoticed. **False
-today**: 3, 11. **Known and open**: a link by a member since removed, read by nobody
+in part; switching off six checks against such a member goes unnoticed. **Was
+false**: 3, 11, 14, 15. **Known and open**: a link by a member since removed, read by nobody
 before, that removes someone still listed, blocks further changes of who may write.
 
 ## G. A box can delay, and nothing more
@@ -294,7 +303,7 @@ Exactly: on a device that belongs, `edit` ends in time that does not depend on a
 and fails only for its own disk, a change too large, a missing key or a table a newer
 app has taken over.
 Rests on *Members*. Code: `syncing.rs`, `next`, `keep_writing`. Today: tested
-(`nowait.rs`). **False today**: 3, 5.
+(`nowait.rs`). **Was false**: 3, 5.
 
 **H2. Every sync ends, and enough syncs bring everything over.**
 Exactly: with boxes that answer or fail, `sync` ends after a number of calls bounded by
@@ -316,12 +325,14 @@ would.**
 Exactly: after `edit`, `refresh` or opening, every read through `Db` equals the same read
 made over the store's cells.
 Rests on *Disk*, *Crypto*. Code: `view.rs`, `app.rs` `follow`, `copy`; `changed_since`.
-Today: tested (`view.rs` against the obvious way). **False today**: 10.
+Today: tested (`view.rs` against the obvious way). **Was false**: 10.
 
 **I2. A read copy that does not belong to the journal beside it is never shown.**
 Exactly: a kept copy is used only if it was made from exactly the journal and list there.
-Rests on nothing. Code: `app.rs` `copy::stamp`. Today: **not shown, and doubtful**: the
-stamp compares lengths, not contents.
+Rests on nothing. Code: `app.rs` `copy::stamp`. The journal is
+synced before a copy says it belongs to it. Today: tested by `power.rs`. The stamp
+compares the length and the first and last 4 KiB, not all between: a journal of the
+same length that differs only in its middle would pass. **Was false**: 13.
 
 ## J. Bad bytes
 
@@ -329,8 +340,8 @@ stamp compares lengths, not contents.
 Exactly: every decoder ends for every input, without panic, in time and memory bounded
 by a fixed multiple of its length; so do all folds of what it lets through.
 Rests on nothing. Code: `codec.rs`, `batch.rs`, `chain.rs`, `envelope.rs`,
-`checkpoint.rs`, `view.rs`. Today: tested on made-up bytes (`hostile.rs`). **False
-today**: 1, by two honest devices.
+`checkpoint.rs`, `view.rs`. Today: tested on made-up bytes (`hostile.rs`). **Was
+false**: 1, by two honest devices.
 
 ## K. Versions
 
@@ -343,29 +354,33 @@ fields. Not shown: a batch of an unknown form is not taken, and nobody is told.
 
 **K2. An app writes records only to boxes that keep them.**
 Exactly: a box that did not say so is given no batch and counted on for nothing.
-Rests on nothing; a box may lie. Code: `takes_records`. Today: **false in the app's
-own connection**: the default answer is yes and that connection does not pass the
-question on. Ours to mend before any app moves.
+Rests on nothing; a box may lie. Code: `takes_records`. Today: tested for
+the app's own connection (`net.rs`). A store that does not say keeps none, so one that
+stands before another and forgets to pass the question on is written nothing. **Was
+false** in the app's connection: the answer unsaid was yes.
 
-## The bugs known, by what they break
+## The bugs mended, by what they broke
 
-Numbers are the hunter's; its tests are `hunt.rs` and `power.rs`. Each was run again
-and is red on the code this page is written against. Twelve was found writing the page.
+1 to 11 are the hunter's numbers; its tests are `hunt.rs` and `power.rs`. The rest
+were found writing this page and mending those. Each test was red before its mend.
 
-| # | Breaks | In a sentence |
+| # | Broke | In a sentence |
 | --- | --- | --- |
-| 8 | A1, A5 | Killed after the new log is named, the next change of log deletes the journal in use |
-| 2 | C3, E1 | A log closed below what was sent: later counts overwrite instead of adding |
-| 11 | D4, F4 | A name is taken for a checkpoint, and the batches under it are deleted |
-| 3 | E4, F4, H1 | A fork of one device's log stops another that had read it from writing |
-| 1 | C5, J1 | The place between two equal places is looked for without end |
-| 5 | A1, H1 | Set aside and stopped mid-sync: opens without its changes and takes none |
-| 9 | A1, A5 | The new log is named before its journal is on the disk |
+| 1 | C5, J1 | The place between two equal places was looked for without end |
+| 2 | C3, E1 | A log closed below what was sent: later counts overwrote instead of adding |
+| 3 | E4, F4, H1 | A fork of one device's log stopped another that had read it from writing |
+| 4 | E1 | A count that could not be made again was dropped without a word |
+| 5 | A1, H1 | Set aside and stopped mid-sync: opened without its changes and took none |
 | 6 | C3 | Sent, not answered, recovered: added again |
-| 10 | I1 | A change made again in a sync takes a number the read copy had passed |
-| 7 | C4, E2 | A change made again is given the time zero |
-| 4 | E1 | A count that cannot be made again is dropped without a word |
-| 12 | A6 | Changes that cannot be written again yet are let go of in memory (shown in the core, not yet through a sync) |
+| 7 | C4, E2 | A change made again was given the time zero |
+| 8 | A1, A5 | Killed after the new log was named, the next change of log deleted the journal in use |
+| 9 | A1, A5 | The new log was named before its journal was on the disk |
+| 10 | I1 | A change made again in a sync took a number the read copy had passed |
+| 11 | D4, F4 | A name was taken for a checkpoint, and the batches under it were deleted |
+| 12 | A6 | Changes that could not be written again yet were let go of in memory |
+| 13 | I2 | After a power cut the read copy showed another's change the journal had lost |
+| 14 | C2, F4 | A removed writer's very high number, seen by one device alone, took that device's later changes with it |
+| 15 | D4, F4 | False pages under a true checkpoint: the batches went, and a new device read nothing |
 
 Added because a bug or a published fault fitted none of the first list: A4, A5, A6,
 B3, C5, D4 as it reads now, E2, F4, G3, G4, H3, I2, K1, K2.
