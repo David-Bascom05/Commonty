@@ -874,6 +874,11 @@ impl Local {
         crate::about::count(&self.bare(repo), &self.kept(repo), reference, &card.default_branch)
     }
 
+    /// The repositories of the kept list with no copy here yet
+    pub fn uncopied(&self) -> Vec<String> {
+        self.saved_cards().unwrap_or_default().into_iter().map(|c| c.name).filter(|r| self.cold(r)).collect()
+    }
+
     // The repository brought up to date from storage or the boxes, as far
     // as they answer; offline, the copy as it was. Its card.
     pub fn mirror(&self, c: &mut dyn Storage, repo: &str) -> Result<(Card, BTreeMap<String, String>), String> {
@@ -1458,9 +1463,10 @@ impl Local {
                     let listed = repo::list_seen(c, Some(&self.dir.join("kept")));
                     let mut cold = false;
                     for m in &listed {
-                        // one with no copy here yet is listed by its records;
-                        // the fresh look behind the list makes its copy
-                        if !fresh && self.cold(&m.repo) {
+                        // one with no copy here yet is listed by its records:
+                        // its first copy, long for a large one, is made behind
+                        // the list (`uncopied`), or as it is opened
+                        if self.cold(&m.repo) {
                             cold = true;
                             cards.push(self.listed_card(c, m));
                             continue;
@@ -1476,6 +1482,10 @@ impl Local {
                     // every one read: the cards are the whole list from now on
                     if cold {
                         sort(&mut cards);
+                        if fresh {
+                            self.order_all(c)?;
+                            self.keep_cards(&cards);
+                        }
                         return to_json(cards);
                     }
                     if cards.len() == listed.len() {
