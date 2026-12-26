@@ -150,14 +150,17 @@ crate::now: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub s
 crate::now: #[derive(Default)] pub struct Now
 crate::now: impl Now
 crate::now: impl Now :: pub fn answer(&self, host: &Mutex<Host>, node: &str) -> Result<Value, String>
+crate::now: impl Now :: pub fn look(&self, host: &Mutex<Host>)
 crate::now: pub const EVENTS: usize
 crate::now: pub const FRESH: Duration
+crate::now: pub const LOOK_EVERY: Duration
 crate::now: pub fn ask(now: &Now, host: &Mutex<Host>, line: &str) -> Value
 crate::now: pub fn cpu_share(before: (Instant, u64), after: (Instant, u64), cpu_millis: u64) -> Option<f64>
 crate::now: pub fn cpu_usec(stat: &str) -> Option<u64>
 crate::now: pub fn event_of(verb: &str) -> Option<&'static str>
 crate::now: pub fn filesystems(fsinfo: &Value) -> (Option<Value>, Option<Value>)
-crate::now: pub fn guest_memory(stat: &str) -> Option<u64>
+crate::now: pub fn guest_memory(meminfo: &str) -> Option<u64>
+crate::now: pub fn measured_from(readings: &[(Instant, u64)], now: (Instant, u64)) -> Option<(Instant, u64)>
 crate::now: pub fn push(r: &mut Record, what: &str, why: Option<String>)
 crate::now: pub fn unit_facts(show: &str) -> (Option<String>, Option<u64>)
 crate::order: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Order
@@ -223,9 +226,11 @@ crate::qmp: impl Line :: pub fn read_capped(&mut self, cap: u64) -> Result<Vec<u
 crate::qmp: impl Line :: pub fn send_line(&mut self, msg: &[u8]) -> Result<(), String>
 crate::qmp: pub fn agent(socket: &Path, uid: u32, limit: Duration) -> Result<Line, String>
 crate::qmp: pub fn b64(bytes: &[u8]) -> String
+crate::qmp: pub fn b64_decode(s: &str) -> Option<Vec<u8>>
 crate::qmp: pub fn pipe(socket: &Path, uid: u32, limit: Duration) -> Result<Line, String>
 crate::qmp: pub fn pipe_main(socket: &Path) -> Result<(), String>
 crate::qmp: pub fn qmp(socket: &Path, uid: u32, limit: Duration) -> Result<Line, String>
+crate::qmp: pub fn read_guest_file(line: &mut Line, path: &str) -> Result<Vec<u8>, String>
 crate::qmp: pub fn start(socket: &Path, uid: u32, links: Vec<(String, std::os::fd::OwnedFd)>, limit: Duration) -> Result<(), String>
 crate::qmp: pub fn start_main(socket: &Path, macs: &[&str]) -> Result<(), String>
 crate::qmp: pub fn write_guest_file(line: &mut Line, path: &str, bytes: &[u8]) -> Result<(), String>

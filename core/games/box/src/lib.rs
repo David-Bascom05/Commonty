@@ -356,32 +356,6 @@ pub fn ask(c: &Config, r: &Record, req: &Value, limit: Duration, cap: u64) -> Re
     pick(|| line.read_capped(cap), id)
 }
 
-fn b64_decode(s: &str) -> Option<Vec<u8>> {
-    let val = |c: u8| -> Option<u32> {
-        Some(match c {
-            b'A'..=b'Z' => c - b'A',
-            b'a'..=b'z' => c - b'a' + 26,
-            b'0'..=b'9' => c - b'0' + 52,
-            b'+' => 62,
-            b'/' => 63,
-            _ => return None,
-        } as u32)
-    };
-    let s = s.trim_end_matches('=').as_bytes();
-    let mut out = Vec::with_capacity(s.len() * 3 / 4);
-    for chunk in s.chunks(4) {
-        if chunk.len() == 1 {
-            return None;
-        }
-        let mut n = 0u32;
-        for (i, &c) in chunk.iter().enumerate() {
-            n |= val(c)? << (18 - 6 * i);
-        }
-        out.extend_from_slice(&n.to_be_bytes()[1..chunk.len()]);
-    }
-    Some(out)
-}
-
 /// The newest backup copied out of the VM into its state directory, a piece
 /// at a time, each sealed, before the VM goes off: within COPY_TIME and
 /// COPY_MAX, every piece but the last exactly PIECE bytes. A copy not
@@ -417,7 +391,7 @@ pub fn check_piece(p: &Value, offset: u64, total: &mut Option<u64>) -> Result<(V
     if *total.get_or_insert(t) != t {
         return Err("the backup changed while it was taken out".into());
     }
-    let bytes = p["bytes_b64"].as_str().and_then(b64_decode).ok_or("an odd piece of the backup")?;
+    let bytes = p["bytes_b64"].as_str().and_then(qmp::b64_decode).ok_or("an odd piece of the backup")?;
     let last = offset + bytes.len() as u64 == t;
     if p["end"] != json!(last) || bytes.len() as u64 > PIECE || (!last && bytes.len() as u64 != PIECE) {
         return Err("an odd piece of the backup".into());
@@ -868,8 +842,8 @@ mod tests {
         assert_eq!(memory_mib(&r), 4096 - 512);
         let small = Record { settings: Computer { memory: GIB, ..r.settings.clone() }, ..r };
         assert_eq!(memory_mib(&small), 1024 - 256);
-        assert_eq!(b64_decode(&qmp::b64(b"hello, world")).unwrap(), b"hello, world");
-        assert!(b64_decode("a").is_none());
+        assert_eq!(qmp::b64_decode(&qmp::b64(b"hello, world")).unwrap(), b"hello, world");
+        assert!(qmp::b64_decode("a").is_none());
     }
 
     #[test]
@@ -921,10 +895,10 @@ mod tests {
         fs::write(disks.join(ASLEEP_COPY), &file).unwrap();
         fs::write(disks.join(ASLEEP_META), json!({"save": 4, "bytes": PIECE + 10}).to_string()).unwrap();
         let a = asleep_piece(&cfg, id, 4, 0).unwrap();
-        assert_eq!((a["end"].clone(), b64_decode(a["bytes_b64"].as_str().unwrap()).unwrap().len() as u64), (json!(false), PIECE));
+        assert_eq!((a["end"].clone(), qmp::b64_decode(a["bytes_b64"].as_str().unwrap()).unwrap().len() as u64), (json!(false), PIECE));
         let b = asleep_piece(&cfg, id, 4, PIECE).unwrap();
         assert_eq!(b["end"], true);
-        assert_eq!(b64_decode(b["bytes_b64"].as_str().unwrap()).unwrap(), &zip[PIECE as usize..]);
+        assert_eq!(qmp::b64_decode(b["bytes_b64"].as_str().unwrap()).unwrap(), &zip[PIECE as usize..]);
         assert!(asleep_piece(&cfg, id, 4, 3).is_err(), "a piece at a time");
         assert!(asleep_piece(&cfg, id, 5, 0).is_err(), "another save is in the server");
         // pieces swapped do not open
@@ -1119,7 +1093,7 @@ mod tests {
         let mut back = vec![];
         for i in 0..3 {
             let p = asleep_piece(&cfg, id, 4, i * PIECE).unwrap();
-            back.extend(b64_decode(p["bytes_b64"].as_str().unwrap()).unwrap());
+            back.extend(qmp::b64_decode(p["bytes_b64"].as_str().unwrap()).unwrap());
         }
         assert!(back == zip, "served back whole");
         // within its time: every ask is given no more than what is left,

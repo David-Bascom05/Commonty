@@ -82,8 +82,7 @@ def now(node, user="root"):
         raise
 
 def cpu_settles(low, high, what):
-    # each look measures since the one before: asked until a whole look is
-    # of this load alone
+    # measured over the last seconds: asked until those are of this load alone
     seen = []
     for _ in range(40):
         time.sleep(3)
@@ -137,12 +136,18 @@ with subtest("its numbers are its own: idle, one core of two busy, both, and its
     print(f"both cores: {cpu_settles(0.85, 1.0, 'both cores busy')}")
     box.succeed(inside(62500, A, "systemctl stop busy1 busy2"))
     cpu_settles(0.000001, 0.1, "idle again")
-    # its memory without the box's page cache of its disks
+    # its memory as the computer says, never with the files it has read
+    box.succeed(inside(62500, A, "sh -c 'dd if=/dev/zero of=/home/big bs=1M count=300 && cat /home/big >/dev/null'"))
+    time.sleep(3)
     said = now("craft.alice")["ok"]
-    assert 0 < said["memory"]["used"] < said["memory"]["total"] == GIB, said
-    unit = f"/sys/fs/cgroup$(systemctl show -P ControlGroup commonty-computer-{A}.service)"
-    anon = int(box.succeed(f"awk '$1 == \"anon\" {{ print $2 }}' {unit}/memory.stat"))
-    assert abs(said["memory"]["used"] - min(anon, GIB)) < 64 << 20, (said, anon)
+    free = dict(l.split(":") for l in box.succeed(inside(62500, A, "cat /proc/meminfo")).splitlines())
+    used = sum(s * int(free[k].split()[0]) << 10 for k, s in (("MemTotal", 1), ("MemAvailable", -1)))
+    assert said["memory"]["total"] == GIB and abs(said["memory"]["used"] - used) < 64 << 20, (said, used)
+    # and all of it soon: the answer the page waits for
+    t = time.time()
+    said = now("craft.alice")["ok"]
+    print(f"answered in {time.time() - t:.2f} s: {said}")
+    assert None not in (said["cpu"], said["memory"]["used"], said["root"], said["home"]), said
     # its disks as the computer itself says
     for mount, part in (("/", "root"), ("/home", "home")):
         size = int(box.succeed(inside(62500, A, f"df -B1 --output=size {mount} | tail -1")))

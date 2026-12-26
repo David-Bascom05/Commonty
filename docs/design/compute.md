@@ -860,10 +860,12 @@ Built:
   already holds, for a computer this box carries; it asks the compute
   service's `now.sock` (group `commonty-compute-now`, the storage
   service's only), which answers by that node: running, since when (its
-  unit's start), CPU as a share of its cores (its cgroup's `cpu.stat`),
-  memory (its cgroup's anonymous memory, `anon` in `memory.stat`, never
-  past its size: `memory.current` counts the box's page cache of its disks
-  too), / and /home from the guest agent's `guest-get-fsinfo` (never beside an
+  unit's start), CPU as a share of its cores over the last seconds (its
+  cgroup's `cpu.stat`, read every five seconds all along, so that a first
+  ask is answered at once and a computer that works in bursts is not told
+  by chance), memory as the computer itself says (`/proc/meminfo` through
+  its guest agent: from its box a guest's file cache looks like memory in
+  use), / and /home from the agent's `guest-get-fsinfo` (never beside an
   order's own talk with the guest), and its last 20 events. Events are
   kept on the box's record: created, started, stopped, rebuilt, resized,
   trashed, restored, failed with the box's words, and a start after the

@@ -141,6 +141,33 @@ pub fn b64(bytes: &[u8]) -> String {
     out
 }
 
+/// The bytes of such base64, None for what is not
+pub fn b64_decode(s: &str) -> Option<Vec<u8>> {
+    let val = |c: u8| -> Option<u32> {
+        Some(match c {
+            b'A'..=b'Z' => c - b'A',
+            b'a'..=b'z' => c - b'a' + 26,
+            b'0'..=b'9' => c - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            _ => return None,
+        } as u32)
+    };
+    let s = s.trim_end_matches('=').as_bytes();
+    let mut out = Vec::with_capacity(s.len() * 3 / 4);
+    for chunk in s.chunks(4) {
+        if chunk.len() == 1 {
+            return None;
+        }
+        let mut n = 0u32;
+        for (i, &c) in chunk.iter().enumerate() {
+            n |= val(c)? << (18 - 6 * i);
+        }
+        out.extend_from_slice(&n.to_be_bytes()[1..chunk.len()]);
+    }
+    Some(out)
+}
+
 /// A file written in the guest through its agent: opened, written whole,
 /// closed (closed even when the write fails)
 pub fn write_guest_file(line: &mut Line, path: &str, bytes: &[u8]) -> Result<(), String> {
@@ -151,6 +178,16 @@ pub fn write_guest_file(line: &mut Line, path: &str, bytes: &[u8]) -> Result<(),
     let closed = line.ask(&json!({"execute": "guest-file-close", "arguments": {"handle": h}}).to_string());
     wrote?;
     closed.map(|_| ())
+}
+
+/// A small file read in the guest through its agent, its first 4 KiB;
+/// closed even when the read fails
+pub fn read_guest_file(line: &mut Line, path: &str) -> Result<Vec<u8>, String> {
+    let h = line.ask(&json!({"execute": "guest-file-open", "arguments": {"path": path, "mode": "r"}}).to_string())?;
+    let h = h.as_i64().ok_or("the guest agent gave no handle")?;
+    let read = line.ask(&json!({"execute": "guest-file-read", "arguments": {"handle": h, "count": 4096}}).to_string());
+    let _ = line.ask(&json!({"execute": "guest-file-close", "arguments": {"handle": h}}).to_string());
+    read?["buf-b64"].as_str().and_then(b64_decode).ok_or_else(|| "the guest agent gave no bytes".into())
 }
 
 /// QEMU's monitor, past its greeting and capabilities handshake
