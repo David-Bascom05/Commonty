@@ -3,7 +3,7 @@ title: Use photos from a terminal
 description: List, fetch, import and export photos with the commonty command.
 ---
 
-Turn the command on as for [Files](../files/command-line.md), but switch on **Photos** under **Services**. The app asks what a program may reach the first time.
+Turn the command on as for [Files](../files/command-line.md), but in **Settings** switch on **Photos** under **Services**. The app asks what a program may reach the first time.
 
 ```
 commonty photos list --limit 20
