@@ -149,25 +149,25 @@ window.__hands = (() => {
       // the share of the screen's photos that are drawn: a month's heading or
       // two may take a row, never more
       const full = Math.floor(sc.clientWidth / 184) * Math.floor(sc.clientHeight / 200);
-      const drawn = (sharp) => { const v = sc.getBoundingClientRect(); const seen = [...sc.querySelectorAll(".ph-tile")].filter((t) => { const q = t.getBoundingClientRect(); return q.bottom > v.top && q.top < v.bottom; }); return seen.filter((t) => t.firstElementChild && !(sharp && t.querySelector(".rough"))).length / Math.max(full, seen.length); };
+      const drawn = (sharp, picture) => { const v = sc.getBoundingClientRect(); const seen = [...sc.querySelectorAll(".ph-tile")].filter((t) => { const q = t.getBoundingClientRect(); return q.bottom > v.top && q.top < v.bottom; }); return seen.filter((t) => t.firstElementChild && !(sharp && t.querySelector(".rough, .glance")) && !(picture && t.firstElementChild.className === "glance")).length / Math.max(full, seen.length); };
       // every 4 px of the bar are screens of photos
       const way = { normal: { by: 1, every: 0.033, n: 90 }, fast: { by: 6, every: 0.016, n: 70 }, jump: { by: 380, every: 0.05, n: 1 } }[kind];
       const y0 = thumb(), acts = [];
       for (let i = 1; i <= way.n; i++) acts.push("mousemove", ...on(x, y0 + i * way.by), "sleep", way.every);
       await hand("mousemove", ...on(x, y0), "sleep", 0.1, "mousedown", 1, "sleep", 0.05);
-      const gaps = []; let last = performance.now(), going = true, filled = 0, frames = 0;
-      const beat = (t) => { gaps.push(t - last); last = t; frames++; filled += drawn(); if (going) requestAnimationFrame(beat); };
+      const gaps = []; let last = performance.now(), going = true, filled = 0, pictures = 0, least = 1, frames = 0;
+      const beat = (t) => { gaps.push(t - last); last = t; frames++; const f = drawn(); filled += f; least = Math.min(least, f); pictures += drawn(false, true); if (going) requestAnimationFrame(beat); };
       requestAnimationFrame((t) => { last = t; requestAnimationFrame(beat); });
       await hand(...acts);
       const top = sc.scrollTop, stop = performance.now();
-      const small = (await until(() => sc.scrollTop > 0 && drawn() === 1, 10000)) ? Math.round(performance.now() - stop) : -1;
+      const small = (await until(() => sc.scrollTop > 0 && drawn(false, true) === 1, 10000)) ? Math.round(performance.now() - stop) : -1;
       const came = await until(() => sc.scrollTop > 0 && drawn(true) === 1, 10000);
       const wait1 = performance.now() - stop;
       going = false;
       await hand("mouseup", 1);
       gaps.sort((a, b) => a - b);
       const q = (f) => Math.round(gaps[Math.min(gaps.length - 1, Math.floor(gaps.length * f))]);
-      return { kind, px: Math.round(top), of: long, frames, p50: q(0.5), p95: q(0.95), max: q(1), filled: Math.round((100 * filled) / frames), small, shown: came ? Math.round(wait1) : -1 };
+      return { kind, px: Math.round(top), of: long, frames, p50: q(0.5), p95: q(0.95), max: q(1), filled: Math.round((100 * filled) / frames), least: Math.round(100 * least), pictures: Math.round((100 * pictures) / frames), small, shown: came ? Math.round(wait1) : -1 };
     },
   };
 })();

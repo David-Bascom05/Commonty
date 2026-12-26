@@ -8,6 +8,7 @@ crate: pub mod photos_agent
 crate: pub mod photos_albums
 crate: pub mod photos_backup
 crate: pub mod photos_fit
+crate: pub mod photos_glance
 crate: pub mod photos_import
 crate: pub mod photos_mend
 crate: pub mod photos_zoom
@@ -129,6 +130,13 @@ crate::photos_fit: impl Fitted :: pub fn get(&self, id: &str, size: (u32, u32), 
 crate::photos_fit: impl Fitted :: pub fn new(most_bytes: usize, source: Box<Source>) -> Arc<Fitted>
 crate::photos_fit: pub fn from_size((w, h): (u32, u32)) -> Size
 crate::photos_fit: pub struct Fitted
+crate::photos_glance: #[derive(Default)] pub struct Glances
+crate::photos_glance: impl Glances
+crate::photos_glance: impl Glances :: pub fn asked(&self)
+crate::photos_glance: impl Glances :: pub fn make(&self, lib: &RwLock<Photos>, b: &dyn Blobs, reads: bool, on: impl Fn() -> bool) -> Result<(), String>
+crate::photos_glance: impl Glances :: pub fn tidy(&self, lib: &Photos) -> Result<(), String>
+crate::photos_glance: impl Glances :: pub fn view(&self, lib: &Photos, view: View) -> Result<Vec<u8>, String>
+crate::photos_glance: pub fn pass(device: &Device, lib: &RwLock<Photos>, g: &Glances)
 crate::photos_import: #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)] pub struct Pending
 crate::photos_import: impl OfSitting for Import
 crate::photos_import: impl Pending

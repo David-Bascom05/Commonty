@@ -199,6 +199,21 @@ at the size it is shown. It is met by making loading and drawing fast:
     since, fast 3 to 5 % and 14 to 28 %, one jump 41 to 52 % and 81 to 94 %.
     PhotosBarFast and PhotosBarJump fail under 10 and 65 %; the slow drag's
     share follows the machine's load too closely to have a limit.
+  - Under them all, every photo in 16 colours (`commonty_photos_render::glance`,
+    photos_glance.rs): 48 bytes a photo, a whole view of them in the page, so a
+    place shows its photo's colours in the frame it comes on screen, before
+    its month is read. The device makes them once from each pack of tiles,
+    behind the window and never while it asks for a picture. A computer reads
+    the packs it never held for this, one at a time; a phone makes them only
+    of what it looked at, so no data is spent on them, and a month never seen
+    there comes as before. Kept sealed on the device (the local record
+    `glances`), never in storage. The same drags: 98 to 100 % of the places
+    filled at every speed, the pictures as before. The PhotosBar steps fail
+    under 90 %.
+  - Threats of the glances, each with a test: a hidden photo's (none is made,
+    one made before is dropped here and from the disk as it is hidden, and
+    the view Hidden is refused); an address kept from before a lock (the
+    opening's token).
   - Threats of the sheet, each with a test: a hidden photo's tile in one
     while Hidden is locked (refused whole, by the check every picture has);
     an address kept from before a lock (the opening's token); a list made

@@ -177,8 +177,12 @@ fn photos_answer_only_unlocked_and_hidden_ones_ask_again() {
     assert!(pic("d/0/0-0", &secret).is_err(), "nothing of it was kept");
     ask(serde_json::json!({ "do": "trash", "id": secret })).unwrap();
     ask(serde_json::json!({ "do": "deep", "id": id })).unwrap();
+    // the grid's glances: a view's, never Hidden's though it is open
+    assert!(pic("gl", "timeline").is_ok_and(|(b, _, keep)| b.len() > 4 && !keep));
+    assert!(pic("gl", "hidden").is_err() && pic("gl", "all").is_err());
     laptop.lock(Why::Asked);
     assert!(ask(serde_json::json!({ "do": "summary" })).is_err());
+    assert!(pic("gl", "timeline").is_err());
     assert!(pic("d/0/0-0", &id).is_err());
     assert!(pic("g", &id).is_err());
     assert!(pic("v/160x100", &id).is_err());

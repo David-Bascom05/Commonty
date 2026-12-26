@@ -1,9 +1,11 @@
 # commonty-photos-render: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: pub const GLANCE_SIDE: u32
 crate: pub const MOST_FIT: u32
 crate: pub const SHEET_ACROSS: u32
 crate: pub const SHEET_CELL: u32
 crate: pub const SHEET_MOST: usize
 crate: pub fn fit(picture: &[u8], box_w: u32, box_h: u32) -> Result<Vec<u8>, String>
+crate: pub fn glance(tile: &[u8]) -> Option<Glance>
 crate: pub fn make(original: &[u8]) -> Result<Renditions, String>
 crate: pub fn paint_words(img: &mut image::RgbImage, text: &str, x: f32, y: f32, px: f32, col: [f32; 3]) -> Result<(), String>
 crate: pub fn picture(source: &[u8], orientation: u16) -> Result<Renditions, String>
@@ -16,6 +18,7 @@ crate: pub struct Renditions :: pub half: Vec<u8>
 crate: pub struct Renditions :: pub height: u32
 crate: pub struct Renditions :: pub screen: Vec<u8>
 crate: pub struct Renditions :: pub width: u32
+crate: pub type Glance = [u8; (GLANCE_SIDE * GLANCE_SIDE * 3) as usize]
 crate: pub use deep::Deep
 crate: pub use edit::edited
 crate: pub use text::
