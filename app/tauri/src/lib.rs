@@ -6,6 +6,7 @@ mod agent_kept;
 mod agenttest;
 mod background;
 mod commands;
+mod page_export;
 mod doortest;
 mod explain;
 mod frametest;
@@ -32,9 +33,14 @@ mod walk_computers;
 #[cfg(target_os = "linux")]
 mod walk_ssh;
 mod walk_passwords;
+mod walk_emoji;
 mod walk_pages;
+mod walk_save;
+#[cfg(target_os = "linux")]
+mod walk_dialog;
 mod walk_crash;
 mod projects;
+mod save;
 mod walk_movies;
 mod walk_music;
 #[cfg(all(test, target_os = "linux"))]
@@ -109,12 +115,14 @@ fn handler() -> Handler {
         commands::music,
         commands::pages,
         commands::apps,
+        commands::emoji,
         commands::agent,
         commands::network,
         commands::computers,
         commands::crash,
         commands::buckets,
         commands::git_keys,
+        commands::git_save,
         commands::projects,
         commands::passwords,
         commands::explain,
