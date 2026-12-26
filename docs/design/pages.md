@@ -483,14 +483,26 @@ keeps Owner.
   date property, or two). Each view keeps its own filters, sorts, grouping,
   visible properties and widths in the database document; manual order is
   the movable list, per group on boards.
+- A view's parts are entries of their own in the document's `views`, a map
+  that was there from the start and never written: `<view>/<part>`, with the
+  parts `type`, `name`, `at` (its place), `sort`, `filter`, `group`, `date`
+  and `gone` (`pages_views.rs`). So two devices that change different views,
+  or different parts of one, both keep what they did; the later of two
+  changes to one part stands. A database without any has one view, the table
+  `first`, written only once it is changed. Older apps show the table and
+  leave the map as it is: files that 0.14 and a later one saved are among the
+  tests. A form not known here is drawn as a table, and a part or a condition
+  not known here is left out and kept.
+- `/board`, `/calendar`, `/gallery`, `/list` and `/timeline` put a database
+  into the page with that view first, and with the column it stands on.
+- Which view was open last is remembered on the device.
 - Views are computed on the device from an index kept in memory: 10,000
   rows filtered and sorted within one frame (16 ms) on a laptop and four
   on a phone, the walk measuring it.
 - Filter, beside the search over the rows: conditions on the columns, all of
   which hold, each kind of column with its own. One without its value yet
   holds nothing back. A row made meanwhile has what they ask for, where that
-  is one value, and stays in sight. Today a filter and a sort last as long as
-  the table is open.
+  is one value, and stays in sight.
 - Relations hold page IDs, in any database and any boundary. A two-way
   relation writes both sides; where the person cannot edit the other
   side, only theirs. Rollups and relation cells are computed from the rows

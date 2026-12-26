@@ -167,8 +167,8 @@ crate::page_export: #[cfg(not(target_os = "android"))] pub fn ask(app: &tauri::A
 crate::page_export: #[cfg(not(target_os = "android"))] pub fn open(app: &tauri::AppHandle, file: &Path, in_folder: bool) -> Result<Value, String>
 crate::page_export: #[derive(Default)] pub struct Export
 crate::page_export: impl Export
+crate::page_export: impl Export :: #[cfg(any(test, not(target_os = "android")))] pub fn folder(&self) -> Option<PathBuf>
 crate::page_export: impl Export :: pub fn choose(&mut self, place: Option<PathBuf>) -> Value
-crate::page_export: impl Export :: pub fn folder(&self) -> Option<PathBuf>
 crate::page_export: impl Export :: pub fn saved(&self) -> Result<PathBuf, String>
 crate::page_export: impl Export :: pub fn take(&mut self, at: &Value) -> Result<PathBuf, String>
 crate::page_export: impl Export :: pub fn wrote(&mut self, place: PathBuf) -> Value
