@@ -1,15 +1,16 @@
-// Gerber and Excellon as the viewers read them (docs/design/previews.md):
+// Gerber, Excellon and DXF as the viewers read them (docs/design/previews.md):
 // where things stand, and what damaged and hostile files do.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { Bad } from "../../app/web/shared/preview/read/bytes.js";
 import { gerber } from "../../app/web/shared/preview/read/gerber.js";
 import { drill } from "../../app/web/shared/preview/read/drill.js";
+import { dxf } from "../../app/web/shared/preview/read/dxf.js";
 import { AREA, HOLE, LINE } from "../../app/web/shared/preview/read/plan.js";
 import { told } from "../../app/web/shared/preview/read/told.js";
 import * as made from "./preview/boards.mjs";
 
-const { at, gbr } = made;
+const { at, gbr, pairs, drawing } = made;
 const refused = (f, why) => assert.throws(f, (e) => { assert.ok(e instanceof Bad, e.stack); if (why) assert.match(e.message, why); return true; });
 function dice(seed) { let s = seed; return () => { s = (s + 0x6d2b79f5) | 0; let t = Math.imul(s ^ (s >>> 15), 1 | s); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
 const shapes = (plan, name = plan.layers[0].name) => { const l = plan.byName.get(name), out = []; for (let i = 0; i < (l?.from.n ?? 0); i++) out.push({ kind: l.kind.a[i], width: l.width.a[i], colour: plan.tints[l.tint.a[i]] || l.colour, pts: [...l.pts.a.subarray(l.from.a[i], i + 1 < l.from.n ? l.from.a[i + 1] : l.pts.n)] }); return out; };
@@ -82,33 +83,82 @@ test("holes by their tools, slots and what is milled", () => {
   near(milled.box, [-0.5, -4.5, 12.5, 0.5]);
 });
 
+test("a drawing's lines, bends, blocks and layers", () => {
+  const { plan, layers, unit } = dxf(made.plate());
+  assert.equal(unit, "mm");
+  assert.deepEqual(layers.map((l) => [l.name, l.off]), [["CENTRE", false], ["HATCH", false], ["HIDDEN", true], ["NOTES", false], ["OUTLINE", false]]);
+  const outline = shapes(plan, "OUTLINE");
+  // the corner's bend is a quarter of a circle of 8
+  const p = outline[0].pts, mid = [92 + 8 * Math.SQRT1_2, -(8 - 8 * Math.SQRT1_2)];
+  assert.ok(p.some((_, i) => i % 2 === 0 && Math.hypot(p[i] - mid[0], p[i + 1] - mid[1]) < 0.3));
+  // a bolt in its use's colour where the block says so, else its layer's
+  assert.deepEqual(outline.filter((s) => s.pts.length === 14).map((s) => s.colour), ["#ff0000", "#00ffff", "#ff00ff", "#ff8000"]);
+  // a centre line in dashes, the hatching inside the ring only
+  assert.ok(shapes(plan, "CENTRE").length > 15);
+  const hatch = shapes(plan, "HATCH");
+  assert.ok(hatch.length > 18);
+  for (const s of hatch) for (let i = 0; i < s.pts.length; i += 2) { const r = Math.hypot(s.pts[i] - 50, s.pts[i + 1] + 30); assert.ok(r < 15.05 && r > 7.95, `${r}`); }
+  assert.ok(hatch.every((s) => { const r = Math.hypot((s.pts[0] + s.pts[2]) / 2 - 50, (s.pts[1] + s.pts[3]) / 2 + 30); return r > 7.9; }));
+  // what stands on the paper isn't part of the drawing
+  assert.ok(plan.box[2] < 130);
+});
+
+test("a drawing in other units, turned over, or of a whole country", () => {
+  const line = pairs(0, "LINE", 8, 0, 10, 0, 20, 0, 11, 1, 21, 0);
+  near(dxf(drawing({ head: pairs(9, "$INSUNITS", 70, 1), items: line })).plan.box, [0, 0, 25.4, 0]);
+  assert.equal(dxf(drawing({ head: "", items: line })).unit, "");
+  // an arc whose axis points away is seen from behind
+  near(dxf(drawing({ items: pairs(0, "ARC", 8, 0, 10, 10, 20, 0, 40, 2, 50, 0, 51, 90, 210, 0, 220, 0, 230, -1) })).plan.box, [-12, -2, -10, 0]);
+  const far = dxf(drawing({ head: pairs(9, "$INSUNITS", 70, 6, 9, "$EXTMIN", 10, 500000, 20, 5600000, 9, "$EXTMAX", 10, 510000, 20, 5610000), items: pairs(0, "LINE", 8, 0, 10, 500000, 20, 5600000, 11, 510000, 21, 5610000) }));
+  assert.equal(far.unit, "m");
+  near([far.plan.box[2] - far.plan.box[0], far.plan.box[3] - far.plan.box[1]], [10000, 10000]);
+});
+
+test("curves through their points", () => {
+  const spline = pairs(0, "SPLINE", 8, 0, 70, 8, 71, 3, 72, 8, 73, 4) + [0, 0, 0, 0, 1, 1, 1, 1].map((k) => pairs(40, k)).join("") + [[0, 0], [0, 10], [10, 10], [10, 0]].map(([x, y]) => pairs(10, x, 20, y)).join("");
+  const p = shapes(dxf(drawing({ items: spline })).plan)[0].pts;
+  near(p.slice(0, 2), [0, 0]); near(p.slice(-2), [10, 0]);
+  assert.ok(p.some((_, i) => i % 2 === 0 && Math.hypot(p[i] - 5, p[i + 1] + 7.5) < 0.05));
+  near(dxf(drawing({ items: pairs(0, "ELLIPSE", 8, 0, 10, 0, 20, 0, 11, 10, 21, 0, 40, 0.5, 41, 0, 42, Math.PI / 2) })).plan.box, [0, -5, 10, 0]);
+});
+
 test("what changed in each is told", () => {
   const gone = (a, b) => told(a.plan, b.plan).map((l) => l.reduce((x, y) => x + y, 0));
   assert.deepEqual(gone(gerber(made.copper()), gerber(made.copper("G04 none*"))), [1, 0]);
+  assert.deepEqual(gone(dxf(made.plate()), dxf(made.plate(pairs(0, "CIRCLE", 8, 0, 10, 5, 20, 5, 40, 1)))), [0, 1]);
+  assert.deepEqual(gone(dxf(made.plate()), dxf(made.plate())), [0, 0]);
 });
 
 test("files that are not what their name says are refused", () => {
   const text = (s) => new TextEncoder().encode(s);
-  for (const f of [gerber, drill]) for (const s of ["", "\n\n", "hello there\nthis is a text *\n", "ISO-10303-21;\nHEADER;\n", "\0\0\0\0", "{}"]) refused(() => f(text(s)));
+  for (const f of [gerber, drill, dxf]) for (const s of ["", "\n\n", "hello there\nthis is a text *\n", "ISO-10303-21;\nHEADER;\n", "\0\0\0\0", "{}"]) refused(() => f(text(s)));
+  refused(() => dxf(text("AutoCAD Binary DXF\r\n\u001a\0")), /binary/);
   refused(() => gerber(gbr("%ADD10C,1*%\nD10*\nQ1*")));
 });
 
 // small files that would draw without end: each limit is for the whole file
 test("small files that ask for too much end soon", () => {
   const nest = (n, inner) => { let s = `%ADD10C,1*%\n%ABD20*%\n${inner}%AB*%\n`; for (let i = 21; i < n; i++) s += `%ABD${i}*%\nD${i - 1}*\n${"X0Y0D03*\n".repeat(20)}%AB*%\n`; return gbr(`${s}D${n - 1}*\nX0Y0D03*`); };
+  const blocks = (body) => drawing({ blocks: Array.from({ length: 30 }, (_, i) => pairs(0, "BLOCK", 2, `B${i}`) + pairs(0, "INSERT", 2, `B${i + 1}`).repeat(20) + pairs(0, "ENDBLK")).join(""), items: body });
+  const triangle = pairs(0, "HATCH", 8, 0, 91, 1, 92, 2, 72, 0, 73, 1, 93, 3, 10, 0, 20, 0, 10, 1e6, 20, 0, 10, 0, 20, 1e6);
   const all = {
     "blocks in blocks": () => gerber(nest(60, "D10*\nX0Y0D03*\n")), "empty blocks in blocks": () => gerber(nest(60, "")),
     "a repeat": () => gerber(gbr("%ADD10C,1*%\n%SRX999999Y999999I5J4*%\nD10*\nX0Y0D03*\n%SR*%")),
     "brackets": () => gerber(gbr(`%AMA*\n1,1,${"(".repeat(50_000)}1*%\n%ADD10A*%`)),
+    "uses in uses": () => dxf(blocks(pairs(0, "INSERT", 2, "B0"))),
+    "a grid of uses": () => dxf(drawing({ blocks: pairs(0, "BLOCK", 2, "A", 0, "ENDBLK"), items: pairs(0, "INSERT", 2, "A", 70, 32767, 71, 32767) })),
+    "a hatch as fine as dust": () => dxf(drawing({ items: triangle + pairs(78, 1, 53, 0, 43, 0, 44, 0, 45, 0, 46, 0.00001, 79, 0) })),
   };
   for (const [name, f] of Object.entries(all)) { const began = performance.now(); refused(f); assert.ok(performance.now() - began < 8000, name); }
+  // a block that uses itself is left out where it would go on
+  assert.ok(dxf(drawing({ blocks: pairs(0, "BLOCK", 2, "A", 0, "INSERT", 2, "A", 0, "LINE", 11, 5, 0, "ENDBLK"), items: pairs(0, "INSERT", 2, "A") })).plan.left > 0);
 });
 
 test("spoiled files are drawn or refused, and nothing else", () => {
   const roll = dice(7), pick = (list) => list[Math.floor(roll() * list.length)];
-  const letters = "0123456789XYIJDGMR*%$,.-(/;\nT", values = ["0", "-1", "1e300", "99999999", "", "10", "nan", "\\", "42", "0.0000001"];
+  const letters = "0123456789XYIJDGMR*%$,.-(/;\nT", values = ["0", "-1", "1e300", "99999999", "INSERT", "BOLT", "", "10", "nan", "\\", "42", "HATCH", "0.0000001"];
   const text = (b) => new TextDecoder().decode(b);
-  for (const [f, whole, by] of [[gerber, text(made.copper()), ""], [drill, text(made.holes()), ""]]) {
+  for (const [f, whole, by] of [[gerber, text(made.copper()), ""], [drill, text(made.holes()), ""], [dxf, text(made.plate()), "\n"]]) {
     for (let n = 0; n < 1500; n++) {
       const s = whole.split(by);
       for (let k = 0; k <= n % 5; k++) s[Math.floor(roll() * s.length)] = by ? pick(values) : pick(letters);

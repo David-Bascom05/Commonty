@@ -6,6 +6,7 @@ import { Bad } from "./read/bytes.js";
 import { serve } from "./read/given.js";
 import { board } from "./read/board.js";
 import { drill } from "./read/drill.js";
+import { dxf } from "./read/dxf.js";
 import { gerber } from "./read/gerber.js";
 import { namesIn, schematic, symbols } from "./read/schematic.js";
 import { ink } from "./read/ink.js";
@@ -13,7 +14,7 @@ import { told } from "./read/told.js";
 
 const READ = {
   kicad_pcb: (b) => board(b), kicad_mod: (b) => board(b), kicad_sch: (b) => schematic(b),
-  gerber: (b, other, name) => gerber(b, name), drill: (b) => drill(b),
+  gerber: (b, other, name) => gerber(b, name), drill: (b) => drill(b), dxf: (b) => dxf(b),
   kicad_sym: (b, other) => symbols(b, other ? namesIn(other) : []),
 };
 const TURN = 24; // ms of drawing, then a look at what is asked by now
@@ -35,7 +36,7 @@ serve(Object.keys(READ), ({ kind, name, old, now }) => {
   // the same grey for what stayed, on a light sheet or a dark one
   const dark = one.ground === "#001023";
   colours = { stayed: dark ? "#5a6b7f" : "#a9aeb6", under: dark ? "#14263c" : "#ebebe6" };
-  const about = (f) => f && { box: f.plan.box, page: f.page ?? null, cut: f.cut ?? f.plan.box, left: f.plan.left, sheets: f.sheets ?? [], found: f.found ?? [], count: f.count ?? null };
+  const about = (f) => f && { box: f.plan.box, page: f.page ?? null, cut: f.cut ?? f.plan.box, left: f.plan.left, sheets: f.sheets ?? [], found: f.found ?? [], count: f.count ?? null, unit: f.unit ?? "mm" };
   postMessage({ is: "drawing", ground: one.ground, layers: [...layers.values()], box: all.map((f) => f.plan.box).filter((b) => Number.isFinite(b[0])).reduce(joined), old: about(files.old), now: about(files.now), changed: files.old && files.now ? files.now.other.includes(1) || files.old.other.includes(1) : null });
 }, async (ask) => {
   const mine = ++turn, off = new Set(ask.off), view = ask.view, on = (l) => l.of.some((n) => !off.has(n)) || !files.now?.layers;
