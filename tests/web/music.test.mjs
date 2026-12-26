@@ -233,3 +233,39 @@ test("a song's menu takes it out of the music, in a playlist too", () => {
     assert.equal(gone, "s2");
   }
 });
+
+test("the first screen waits for one answer, and what is behind it for the window to show it", async () => {
+  const run = (frames) => {
+    const asked = [], later = [], due = [];
+    const code = `let lib = null, base = "", status = null, starting = 0, volume = 100, podcasts = [], servers = [], lookups = null, view = { kind: "home" };
+      const page = { isConnected: true, __t0: 0, querySelector: () => null }, scheme = "";
+      const drawSide = () => {}, drawMain = () => {}, drawBar = () => {}, drawHome = () => {}, followLookup = () => {}, followImport = () => {}, says = () => {}, whole = (l) => l, reread = () => ask({ do: "open" });
+      const ask = (a) => { asked.push(a.do); const r = Promise.resolve({ token: "t", player: null }); r.then(() => { window.__music.answered++; }); return r; };
+      ${cut("function load() {")}
+      ${cut("function shown(")}
+      ${cut("function behind() {")}
+      ${cut("function draw(")}
+      return load;`;
+    const win = { __music: { first: -1, before: -1, answered: 0 } };
+    const load = new Function("window", "asked", "requestAnimationFrame", "setTimeout", "clearTimeout", "performance", code)(
+      win, asked, (f) => { if (frames) later.push(f); }, (f, ms = 0) => due.push([f, ms]), () => {}, { now: () => 5 });
+    load();
+    return { asked, later, due, timing: win.__music };
+  };
+  const seen = run(true);
+  await settled();
+  assert.deepEqual([seen.asked, seen.timing.before], [["open"], 1]);
+  seen.later.splice(0).forEach((f) => f());
+  seen.due.filter(([, ms]) => ms === 0).forEach(([f]) => f());
+  await settled();
+  assert.deepEqual(seen.asked, ["open", "podcasts", "servers", "prefs", "lookup", "refresh", "open"]);
+  // drawn again before the window showed the first: still the first's
+  assert.equal(seen.timing.before, 1);
+  // a window that shows nothing is not waited for
+  const hidden = run(false);
+  await settled();
+  hidden.due.forEach(([f]) => f());
+  await settled();
+  assert.equal(hidden.asked.length, 7);
+  assert.equal(hidden.timing.before, 1);
+});
