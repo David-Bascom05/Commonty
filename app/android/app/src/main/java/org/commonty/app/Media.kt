@@ -386,6 +386,8 @@ class MediaService : Service() {
         audio.abandonAudioFocusRequest(focus)
         awake.release()
         session.release()
+        // one left from a long pause has nothing behind it now
+        getSystemService(NotificationManager::class.java).cancel(NOTE)
         super.onDestroy()
     }
 
