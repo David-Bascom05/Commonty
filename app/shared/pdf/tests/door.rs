@@ -1,5 +1,5 @@
 use commonty_pdf::Cancel;
-use commonty_shared_pdf::{placed, Failure, Sessions, MAX_OPEN};
+use commonty_shared_pdf::{placed, Failure, Sessions, Viewer, MAX_OPEN};
 use serde_json::json;
 
 fn file() -> Vec<u8> {
@@ -141,6 +141,35 @@ fn a_pdf_arranged_is_another_one_in_its_place() {
     let other = s.replace(id, new).unwrap();
     assert_ne!(other, id, "no picture of the old one is taken for the new");
     assert!(s.get(id).is_none() && s.get(other).is_some());
+}
+
+#[test]
+fn marks_the_window_draws_are_put_on_and_read_again() {
+    let s = Sessions::new();
+    let id = s.open(text_file(), &Cancel::new()).unwrap();
+    let ask = |id: u64, what: &str| s.handle(&json!({ "do": what, "session": id, "page": 0 })).unwrap()[what].clone();
+    assert_eq!(ask(id, "marks"), json!([]));
+    let words = ask(id, "words");
+    assert_eq!(words.as_array().unwrap().iter().map(|w| w[4].clone()).collect::<Vec<_>>(), [json!(0), json!(0), json!(1), json!(1)]);
+    let mark = json!({ "page": 0, "kind": "highlight", "color": "#ffe66d", "boxes": [[10.0, 20.0, 30.0, 40.0]] });
+    let v = s.get(id).unwrap();
+    let put = |marks: serde_json::Value| v.changed(&json!({ "marks": marks }), &Cancel::new());
+    let new = put(json!({ "gone": [], "new": [mark] })).unwrap();
+    assert_eq!(new.marks(0).unwrap(), json!([{ "at": 0, "kind": "highlight", "color": "#ffe66d", "boxes": [[10.0, 20.0, 30.0, 40.0]] }]));
+    assert_eq!(new.changed(&json!({ "marks": { "gone": [[0, 0]], "new": [] } }), &Cancel::new()).unwrap().marks(0).unwrap(), json!([]));
+    // the window draws it: the picture is without it, though the library would draw it
+    let bare = v.tile(0, 1.0, &Cancel::new()).unwrap();
+    let whole = |v: &Viewer| v.document().render_page(&v.document().pages(&Cancel::new()).unwrap()[0], 1.0, &Cancel::new()).unwrap().to_png().unwrap();
+    assert!(new.tile(0, 1.0, &Cancel::new()).unwrap() == bare && whole(&new) != bare);
+    let mut other = mark.clone();
+    (other["was"], other["color"]) = (json!(0), json!("#a9d2ff"));
+    assert_eq!(new.changed(&json!({ "marks": { "gone": [], "new": [other] } }), &Cancel::new()).unwrap().marks(0).unwrap()[0]["color"], "#a9d2ff");
+    for (k, bad) in [("was", json!("0")), ("was", json!(0)), ("page", json!(-1)), ("page", json!(7)), ("kind", json!("stamp")), ("color", json!("red")), ("color", json!("#+12345")), ("boxes", json!([[1, 2, 3]])), ("boxes", json!([["a", 2, 3, 4]])), ("boxes", json!([]))] {
+        let mut m = mark.clone();
+        m[k] = bad;
+        assert!(matches!(put(json!({ "gone": [], "new": [m] })), Err(Failure::Fixed(_))), "{m}");
+    }
+    assert!(put(json!({ "new": [mark] })).is_err() && put(json!({ "gone": [[0]], "new": [] })).is_err());
 }
 
 #[test]

@@ -4,7 +4,7 @@
 //! is drawn on a thread of the sitting, off the window's thread.
 use commonty_app_device::device::Device;
 use commonty_app_device::sitting::OfSitting;
-use commonty_shared_pdf::{placed, Failure, Sessions};
+use commonty_shared_pdf::{Failure, Sessions};
 use commonty_storage::VersionId;
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -48,7 +48,7 @@ pub fn open(device: &Device, bytes: Vec<u8>) -> Result<u64, String> {
     sessions(device, |s| s.open(bytes, &commonty_pdf::Cancel::new()).map_err(|e: Failure| e.to_string()))?
 }
 
-/// A file of the person's own, which may be saved with its pages changed
+/// A file of the person's own, which may be changed and saved
 pub fn open_file(device: &Device, name: String) -> Result<u64, String> {
     // the version that is read, and first: one newer than it, come between or
     // still on its way, is kept beside the save. A conflict copy is stored at
@@ -70,18 +70,17 @@ fn keep(device: &Device, id: u64, kept: Kept) -> Result<(), String> {
     .ok_or_else(|| "locked".to_string())
 }
 
-/// The PDF with its pages as the window has them, as a new version of its
+/// The PDF with its pages or marks as the window has them, as a new version of its
 /// file: made and read back first, then given to storage, which keeps the
 /// version before. `beside`: another device had changed the file meanwhile,
 /// and both are kept
 fn save(device: &Device, action: &Value) -> Result<Value, String> {
     let id = action["session"].as_u64().ok_or("no session")?;
-    let pages = placed(&action["pages"]).ok_or("no pages")?;
     let s = device.this_sitting().ok_or("locked")?;
     let (viewer, kept) = s.memory(|o: &mut Open| (o.0.get(id), o.1.get(&id).cloned())).ok_or("locked")?;
     let viewer = viewer.ok_or("this PDF is not open")?;
     let Kept { name, base } = kept.ok_or("This PDF cannot be saved here.")?;
-    let new = viewer.arranged(pages, &commonty_pdf::Cancel::new()).map_err(|e| e.to_string())?;
+    let new = viewer.changed(action, &commonty_pdf::Cancel::new()).map_err(|e| e.to_string())?;
     let (version, beside) = device.by("pdf").with_client_mut(|c| {
         let beside = c.heads_of(&name).first().map(|v| v.id) != base;
         let v = c.put_on(&name, new.document().data(), base).map_err(|e| device.write_failed(e))?;
@@ -194,6 +193,18 @@ mod tests {
         let last = d.get_file(N).unwrap();
         assert!(!says(&last, "(Page 2)") && says(&last, "(Page 3)"));
         assert_eq!(heads(&d), 1);
+    }
+
+    #[test]
+    fn a_highlight_is_saved_into_the_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (d, file) = device(tmp.path());
+        let id = open_file(&d, N.into()).unwrap();
+        let new = json!([{ "page": 1, "kind": "highlight", "color": "#ffe66d", "boxes": [[72, 80, 200, 120]] }]);
+        let out = handle(&d, &json!({ "do": "save", "session": id, "marks": { "gone": [], "new": new } })).unwrap();
+        assert!(d.get_file(N).unwrap().starts_with(&file));
+        let marks = handle(&d, &json!({ "do": "marks", "session": out["session"], "page": 1 })).unwrap();
+        assert_eq!(marks["marks"], json!([{ "at": 0, "kind": "highlight", "color": "#ffe66d", "boxes": [[72.0, 80.0, 200.0, 120.0]] }]));
     }
 
     #[test]

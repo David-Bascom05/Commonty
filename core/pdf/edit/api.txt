@@ -2,22 +2,25 @@
 crate: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Refused
 crate: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Refused :: Damaged(&'static str)
 crate: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Refused :: Encrypted
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Refused :: OffPage
 crate: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Refused :: OtherFile
 crate: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Refused :: Pdf(commonty_pdf::Error)
 crate: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Refused :: ReadBack(&'static str)
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Refused :: TooMuch
 crate: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Refused :: Unchanged
 crate: impl From<commonty_pdf::Error> for Refused
 crate: impl fmt::Display for Refused
 crate: impl std::error::Error for Refused
 crate: pub use arrange::
+crate: pub use marks::
 crate: pub use rewrite::may_delete
 crate::append: impl<'a> Clean<'a>
 crate::append: impl<'a> Clean<'a> :: pub fn is(&mut self, num: u32) -> bool
 crate::append: impl<'a> Clean<'a> :: pub fn new(doc: &'a Document, cancel: &'a Cancel) -> Clean<'a>
 crate::append: pub const MOST_NUMBER: u32
 crate::append: pub const OF_ITS_SECTION: [&str; 14]
-crate::append: pub fn append(doc: &Document, changed: &BTreeMap<u32, Dict>) -> Vec<u8>
-crate::append: pub fn check(old: &Document, new: &Document, changed: &BTreeMap<u32, Dict>) -> Result<(), Refused>
+crate::append: pub fn append(doc: &Document, changed: &BTreeMap<u32, Object>) -> Vec<u8>
+crate::append: pub fn check(old: &Document, new: &Document, changed: &BTreeMap<u32, Object>) -> Result<(), Refused>
 crate::append: pub fn may_append(doc: &Document) -> Result<(), Refused>
 crate::append: pub struct Clean<'a>
 crate::arrange: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Placed
@@ -31,10 +34,30 @@ crate::arrange: impl Arrangement :: pub fn pages(&self) -> &[Placed]
 crate::arrange: impl Arrangement :: pub fn placed(count: usize, pages: Vec<Placed>) -> Option<Arrangement>
 crate::arrange: impl Arrangement :: pub fn reorder(&mut self, from: usize, to: usize) -> bool
 crate::arrange: impl Arrangement :: pub fn rotate(&mut self, at: usize, quarters: i32) -> bool
+crate::arrange: pub fn dict_of(doc: &Document, id: ObjId) -> Result<Dict, Refused>
 crate::arrange: pub fn may_save(doc: &Document, cancel: &Cancel) -> Result<(), Refused>
 crate::arrange: pub fn save(doc: &Document, to: &Arrangement, cancel: &Cancel) -> Result<Document, Refused>
 crate::arrange: pub fn turned(page: &Page, quarters: u8) -> i32
 crate::arrange: pub fn whole_tree(doc: &Document, cancel: &Cancel) -> Result<(ObjId, Vec<Page>), Refused>
+crate::marks: #[derive(Clone, Debug, PartialEq)] pub enum Change
+crate::marks: #[derive(Clone, Debug, PartialEq)] pub enum Change :: Off(usize)
+crate::marks: #[derive(Clone, Debug, PartialEq)] pub enum Change :: On(Mark)
+crate::marks: #[derive(Clone, Debug, PartialEq)] pub enum Change :: To(usize, Mark)
+crate::marks: #[derive(Clone, Debug, PartialEq)] pub enum Shape
+crate::marks: #[derive(Clone, Debug, PartialEq)] pub enum Shape :: Highlight(Vec<Bounds>)
+crate::marks: #[derive(Clone, Debug, PartialEq)] pub struct Mark
+crate::marks: #[derive(Clone, Debug, PartialEq)] pub struct Mark :: pub color: [u8; 3]
+crate::marks: #[derive(Clone, Debug, PartialEq)] pub struct Mark :: pub shape: Shape
+crate::marks: #[derive(Clone, Debug, PartialEq)] pub struct Word
+crate::marks: #[derive(Clone, Debug, PartialEq)] pub struct Word :: pub bounds: Bounds
+crate::marks: #[derive(Clone, Debug, PartialEq)] pub struct Word :: pub run: usize
+crate::marks: impl Out
+crate::marks: pub const MOST: usize
+crate::marks: pub fn mark(doc: &Document, changes: &[(usize, Change)], cancel: &Cancel) -> Result<Document, Refused>
+crate::marks: pub fn marks(doc: &Document, page: &Page) -> Vec<(usize, Mark)>
+crate::marks: pub fn unmarked(doc: &Document, page: &Page) -> Page
+crate::marks: pub fn words(text: &PageText, page: &Page) -> Vec<Word>
+crate::marks: pub type Bounds = [f64; 4]
 crate::rewrite: impl Numbers
 crate::rewrite: impl Rewrite<'_>
 crate::rewrite: pub fn may_delete(doc: &Document, cancel: &Cancel) -> Result<bool, Refused>

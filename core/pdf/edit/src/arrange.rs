@@ -107,11 +107,11 @@ fn same_page(got: &Page, was: &Page, quarters: u8) -> bool {
     got.id == was.id && got.rotate == turned(was, quarters) && got.media_box == was.media_box && got.crop_box == was.crop_box && rest(got) == rest(was)
 }
 
-fn changes(doc: &Document, root: ObjId, pages: &[Page], to: &Arrangement, cancel: &Cancel) -> Result<BTreeMap<u32, Dict>, Refused> {
+fn changes(doc: &Document, root: ObjId, pages: &[Page], to: &Arrangement, cancel: &Cancel) -> Result<BTreeMap<u32, Object>, Refused> {
     let mut out = BTreeMap::new();
     let mut clean = Clean::new(doc, cancel);
     let mut put = |id: ObjId, d: Dict| {
-        out.insert(id.num, d);
+        out.insert(id.num, Object::Dict(d));
         if clean.is(id.num) { Ok(()) } else { Err(Refused::Damaged("an object to change was not read whole")) }
     };
     let moved = to.pages.len() != pages.len() || to.pages.iter().enumerate().any(|(i, p)| i != p.page);
@@ -142,7 +142,7 @@ fn changes(doc: &Document, root: ObjId, pages: &[Page], to: &Arrangement, cancel
     Ok(out)
 }
 
-fn dict_of(doc: &Document, id: ObjId) -> Result<Dict, Refused> {
+pub fn dict_of(doc: &Document, id: ObjId) -> Result<Dict, Refused> {
     match &*doc.get(id)? {
         Object::Dict(d) => Ok(d.clone()),
         _ => Err(Refused::Damaged("a page is no dictionary")),
