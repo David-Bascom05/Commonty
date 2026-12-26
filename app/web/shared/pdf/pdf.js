@@ -25,6 +25,7 @@
 "use strict";
 
 import { el } from "../../kit/dom.js";
+import { says } from "../../kit/failure.js";
 import { confirmPopup } from "../../kit/popup.js";
 import { arrangePages } from "./arrange.js";
 import { pdfForm } from "./fill.js";
@@ -208,7 +209,7 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
     try { host = new URL(address).host || host; } catch { /* shown whole */ }
     going = confirmPopup({ title: `Open ${host}?`, text: address, yes: "Open", danger: false, onclose: () => { going = null; }, onyes: async () => {
       try { await ask({ do: "openLink", page, index }); why.replaceChildren(); }
-      catch (e) { if (!closed) why.replaceChildren(el("c-notice", { tone: "warn", text: String(e) })); }
+      catch (e) { if (!closed) why.replaceChildren(el("c-notice", { failure: e })); }
     } });
   }
 
@@ -217,7 +218,7 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
   async function listTo(show) {
     if (show && !headings) {
       try { headings = (await ask({ do: "contents" })).contents; }
-      catch (e) { if (!closed) why.replaceChildren(el("c-notice", { tone: "warn", text: String(e) })); return; }
+      catch (e) { if (!closed) why.replaceChildren(el("c-notice", { failure: e })); return; }
       if (closed) return;
       side.replaceChildren(...headings.map((h) => h.page === undefined
         ? el("span", { text: h.title, style: `--deep: ${Math.min(h.depth, 6)}` })
@@ -453,7 +454,7 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
       why.replaceChildren();
       await how();
     } catch (e) {
-      if (!closed) why.replaceChildren(el("c-notice", { tone: "warn", text: String(e) }));
+      if (!closed) why.replaceChildren(el("c-notice", { failure: e }));
     } finally { asking = false; }
   }
 
@@ -518,7 +519,7 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
     copying = true;
     why.replaceChildren();
     try { await ask({ do: "copy" }); }
-    catch (e) { if (!closed) why.replaceChildren(el("c-notice", { tone: "warn", text: `No copy was saved: ${String(e)}` })); }
+    catch (e) { if (!closed) why.replaceChildren(el("c-notice", { failure: `No copy was saved: ${String(e)}` })); }
     copying = false;
   }
   let printing = null;
@@ -536,7 +537,7 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
     lay();
     // so that the arrows, Page Down and End scroll it at once
     if (document.activeElement === document.body) rest();
-  }).catch((e) => { if (root.isConnected) pages.replaceChildren(el("div", { className: "pdfv-note", role: "alert", text: String(e) })); });
+  }).catch((e) => { if (root.isConnected) pages.replaceChildren(says(el("div", { className: "pdfv-note", role: "alert" }), e)); });
 
   function close() {
     if (closed) return;
