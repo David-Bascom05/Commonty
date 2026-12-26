@@ -183,6 +183,11 @@ pub fn music(action: &Value) -> Result<Value, String> {
             if action["do"] == "remove" { gone.push(id); }
             Ok(json!({ "ok": true }))
         }
+        "emptyTrash" => {
+            let ids: Vec<&str> = action["tracks"].as_array().into_iter().flatten().filter_map(|t| t.as_str()).collect();
+            TRASH.lock().unwrap_or_else(|e| e.into_inner()).retain(|g| !ids.contains(&g.as_str()));
+            Ok(json!({ "gone": ids.len() }))
+        }
         "trash" => {
             let gone = TRASH.lock().unwrap_or_else(|e| e.into_inner());
             Ok(json!({ "songs": SONGS.iter().filter(|s| gone.iter().any(|g| g == s.0)).map(|s| json!({ "id": s.0, "title": s.1, "artist": s.2, "art": null })).collect::<Vec<_>>() }))

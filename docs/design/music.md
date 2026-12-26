@@ -455,9 +455,13 @@ Under `music/` in its space's storage, every object sealed by storage
 - Small copies (`music/c/<content>`): Opus, about 128 kbit/s, made at
   import (Quality, below).
 - Trash: a song's menu moves it to Music's Trash, and the page Trash (in the
-  sidebar while something is there) puts it back. After 30 days a song may be
-  freed; nothing in the app runs that clean-up yet, so what is in Trash
-  stays until it is put back. The clean-up is
+  sidebar while something is there) puts it back. Nothing leaves Trash
+  by itself: its button Empty Trash asks first, and takes the songs that
+  are on the page. They are gone from Trash at once on every device, also
+  offline, because the click only marks them (`music/gone/<id>` ending in
+  "emptied"); a week later any of the person's devices frees them, and only
+  them. The store can also free what has been in Trash for 30 days; nothing
+  in the app runs that. Both free in
   Photos' safe way, not a delete on what a device last read: it reads
   storage again first, then MARKS each track whose time is up
   (`music/gone/<id>`, the day and the Trash time it was marked for), and
