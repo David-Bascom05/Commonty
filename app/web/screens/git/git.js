@@ -755,8 +755,9 @@ function lastBar(p, c, extra) {
 function code(p, host, root) {
   // the files asked for beside the repository's card, not after it (the
   // branch left to the answer when the address names none): one wait, not two
-  const shown = Promise.all([host.data.tree(p.owner, p.repo, p.ref, p.path), host.data.commits(p.owner, p.repo, p.ref, p.path, 1)]);
-  shown.catch(() => {});
+  const shown = host.data.tree(p.owner, p.repo, p.ref, p.path);
+  const newest = host.data.commits(p.owner, p.repo, p.ref, p.path, 1).then((log) => log.commits?.[0]);
+  for (const asked of [shown, newest]) asked.catch(() => {});
   repoPage(p, host, root, "code", (main, repo, ref) => {
     const path = p.path;
     const tools = el("div", { className: "tools" }, branchPicker(p, host, repo, ref, (b) => to.tree(p.owner, p.repo, b, path)));
@@ -773,8 +774,7 @@ function code(p, host, root) {
       main.append(el("div", { className: "front-main" }, tools, files, readme), aboutSide(p, host, repo, ref));
     }
     if (!repo.commits && !repo.branches) { files.replaceWith(emptyRepo(p, host, repo)); return; }
-    shown.then(([tree, log]) => {
-      const head = log.commits?.[0];
+    shown.then((tree) => {
       const lasts = new Map();
       const rows = tree.entries.map((e) => {
         const msg = el("span", { className: "cmsg" });
@@ -790,9 +790,16 @@ function code(p, host, root) {
         rows.unshift(el("div", { className: "frow" }, link(to.tree(p.owner, p.repo, p.ref, cut > 0 ? path.slice(0, cut) : ""), { className: "fname up", ariaLabel: "Up one folder" }, icon("folder", 16), el("span", { text: ".." })), el("span"), el("span")));
       }
       const state = el("span", { className: "head-check" });
-      if (!path && head) checkState(p, host, head.id, state);
-      files.replaceChildren(lastBar(p, head, el("span", { className: "bar-end" }, state, link(to.commits(p.owner, p.repo, p.ref, path), { className: "count-link" }, icon("clock", 15),
-        el("span", { text: path || !repo.commits ? "History" : plural(repo.commits, "commit") })))), ...rows);
+      const end = el("span", { className: "bar-end" }, state, link(to.commits(p.owner, p.repo, p.ref, path), { className: "count-link" }, icon("clock", 15),
+        el("span", { text: path || !repo.commits ? "History" : plural(repo.commits, "commit") })));
+      // the files do not wait for who changed them last: a large repository
+      // coming in has their list long before its history
+      let bar = el("div", { className: "last-bar" }, el("span", { className: "cmsg", text: "Loading…" }), end);
+      files.replaceChildren(bar, ...rows);
+      newest.then((head) => {
+        if (!path && head) checkState(p, host, head.id, state);
+        bar.replaceWith(lastBar(p, head, end));
+      }).catch(() => bar.replaceChildren(el("span", { className: "cmsg" }), end)); // the files stand without it
       host.data.last(p.owner, p.repo, ref, path).then((last) => {
         for (const [name, [msg, when]] of lasts) {
           const c = last?.[name];
@@ -1032,7 +1039,14 @@ function goToFile(p, host, ref) {
   const list = el("div", { className: "pitems" });
   const panel = el("div", { className: "pop files-pop", role: "listbox" }, list);
   panel.hidden = true;
-  let all = null;
+  let all = null, shown = "";
+  // while a large repository comes in, those known so far; asked again until all are
+  const load = () => host.data.paths(p.owner, p.repo, ref).catch(() => all ?? []).then((paths) => {
+    all = paths;
+    if (!panel.hidden) draw();
+    if (paths.more) setTimeout(() => { if (wrap.isConnected) load(); }, 1000);
+  });
+  let loading = false;
   const draw = () => {
     const q = input.value.trim().toLowerCase();
     panel.hidden = !q;
@@ -1040,14 +1054,16 @@ function goToFile(p, host, ref) {
     keepInView(panel);
     if (!all) {
       list.replaceChildren(el("span", { className: "none", text: "Loading…" }));
-      all = host.data.paths(p.owner, p.repo, ref).catch(() => []);
+      if (!loading) { loading = true; load(); }
+      return;
     }
-    all.then((paths) => {
-      if (input.value.trim().toLowerCase() !== q) return;
-      const hits = paths.filter((x) => x.toLowerCase().includes(q)).slice(0, 12);
-      list.replaceChildren(...(hits.length ? hits.map((x) => link(to.blob(p.owner, p.repo, p.ref, x), { className: "item", role: "option" }, icon("file", 14), el("span", { className: "bn", text: x, title: x })))
-        : [el("span", { className: "none", text: "No file matches" })]));
-    });
+    const hits = all.filter((x) => x.toLowerCase().includes(q)).slice(0, 12);
+    // more of them that change nothing leave the row under the pointer alone
+    const now = JSON.stringify([hits, !!all.more]);
+    if (now === shown && list.isConnected && !list.querySelector(".none")) return;
+    shown = now;
+    list.replaceChildren(...hits.map((x) => link(to.blob(p.owner, p.repo, p.ref, x), { className: "item", role: "option" }, icon("file", 14), el("span", { className: "bn", text: x, title: x }))),
+      ...(all.more && hits.length < 12 ? [el("span", { className: "none", text: "More files are loading…" })] : hits.length ? [] : [el("span", { className: "none", text: "No file matches" })]));
   };
   input.addEventListener("keydown", (e) => {
     if (e.key === "Escape") { input.value = ""; draw(); }
@@ -1077,7 +1093,7 @@ function file(p, host, root) {
       current: path, open: opened,
       href: (x) => to.blob(p.owner, p.repo, p.ref, x),
       load: (dir) => host.data.tree(p.owner, p.repo, ref, dir).then((t) => t.entries.map((e) => ({ name: e.name, path: e.path, dir: e.kind === "dir" }))),
-      paths: { then: (ok, no) => (allPaths ??= host.data.paths(p.owner, p.repo, ref)).then(ok, no) },
+      paths: { then: (ok, no) => (allPaths ??= host.data.paths(p.owner, p.repo, ref).then((all) => { if (all.more) allPaths = null; return all; })).then(ok, no) },
     });
     host.data.tree(p.owner, p.repo, ref, "").then((t) => { tree.items = t.entries.map((e) => ({ name: e.name, path: e.path, dir: e.kind === "dir" })); }).catch(() => {});
     const side = el("aside", { className: "tree-side" }, tree);
@@ -2477,7 +2493,17 @@ export function appData(call, me, onChange) {
     accountActivity(o, now) {
       return own(o) ? mineDays(now) : k.read(`${o}\nactivity`, async () => theirDays(await this.userRepos(o), (r) => this.activity(o, r)), 60000);
     },
-    paths: (o, r, ref) => k.read(at(o, r, "paths", ref), () => pick(o, () => call({ do: "paths", repo: r, ref: ref || null }), () => pub.paths(o, r, ref))),
+    // while a large repository comes in, those known so far, marked `more`
+    // and not kept: the next ask brings more
+    paths: (o, r, ref) => {
+      const key = at(o, r, "paths", ref), get = () => pick(o, () => call({ do: "paths", repo: r, ref: ref || null }), () => pub.paths(o, r, ref));
+      if (k.peek(key)) return k.read(key, get);
+      return get().then((got) => {
+        if (got.more) return Object.assign(got.paths, { more: true });
+        k.put(key, got);
+        return got;
+      });
+    },
     userRepos: (o) => pick(o, () => k.read("\nrepos", () => call({ do: "repos" })), () => k.read(`${o}\nuserRepos`, () => pub.userRepos(o))),
     recent: () => pub.recent().catch(() => empty),
     searchRepos: (q, page) => Promise.all([call({ do: "search", q, page: page ?? 1 }), pub.searchRepos(q, page).catch(() => empty)]).then(([a, b]) => merge(a, b)),

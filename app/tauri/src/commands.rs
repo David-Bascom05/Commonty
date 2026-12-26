@@ -723,17 +723,17 @@ pub fn photos(app: tauri::AppHandle, device: State<'_, Device>, action: serde_js
             let files = commonty_app_device::android::pick_files(500)?.into_iter().map(|(n, b)| (n, b, 0)).collect();
             device.photos_add(files)
         }
-        // the original, saved where the person picks (a video this window
-        // cannot play, or any photo)
+        // a photo as edited, or its original where that was picked, or a video
+        // this window cannot play: saved where the person picks
         #[cfg(not(target_os = "android"))]
         Some("download") => {
             use tauri_plugin_dialog::DialogExt;
             // a shared album's (photos_albums.rs) or the library's own
             let (name, bytes) = match action["album"].as_str() {
                 Some(album) => device.shared_original(album, action["id"].as_str().unwrap_or_default())?,
-                None => device.photos_original(&action)?,
+                None => device.photos_download(&action)?,
             };
-            let Some(to) = app.dialog().file().set_title("Save the original").set_file_name(&name).blocking_save_file() else { return Ok(serde_json::json!({ "saved": false })) };
+            let Some(to) = app.dialog().file().set_title("Download").set_file_name(&name).blocking_save_file() else { return Ok(serde_json::json!({ "saved": false })) };
             let to = to.into_path().map_err(|e| e.to_string())?;
             commonty_app_core::files::replace_file(&to, |f| std::io::Write::write_all(f, &bytes).map_err(|e| e.to_string()))?;
             Ok(serde_json::json!({ "saved": true }))
