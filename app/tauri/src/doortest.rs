@@ -267,6 +267,8 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         json!({ "do": "remove", "key": key }),
         json!({ "do": "extendExport", "key": key, "deadline": 1 }),
         json!({ "do": "removeDeclared", "key": key }),
+        json!({ "do": "sites" }),
+        json!({ "do": "suspendSite", "site": "blog--ann", "on": true }),
     ];
     all.extend(admin.into_iter().map(|a| ("admin", json!({ "action": a }))));
     let agent = [
