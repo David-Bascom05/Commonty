@@ -4,7 +4,7 @@ use commonty_app_device::testing::{that_knows, KNOWN};
 use serde_json::json;
 
 // an mp4 as far as Movies looks at one here: its type box and some bytes
-fn film(at: &std::path::Path) -> std::path::PathBuf {
+pub(crate) fn film(at: &std::path::Path) -> std::path::PathBuf {
     let film = at.join("Quiet Test (2024).mp4");
     let mut b = b"\0\0\0\x18ftypisom\0\0\x02\0isomiso2".to_vec();
     b.extend([7; 4096]);
