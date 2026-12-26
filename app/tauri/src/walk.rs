@@ -506,6 +506,9 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
             "waiting": [{ "id": 1, "key": "Backups", "what": "Delete files in my-backups, starting with old/2025.tar" }], "keys": [{
             "id": "CMNTYEXAMPLE", "name": "Backups", "bucket": "my-backups", "ends": 1_800_000_000u64, "last_used": null,
             "actions": ["get", "head", "list", "put"] }] })),
+        "git_keys" => Ok(json!({ "address": "http://127.0.0.1:41732/ann/", "repos": ["garden"], "made": null, "keys": [{
+            "id": "CMNTYEXAMPLE", "name": "Build server", "repos": ["garden"], "ends": 1_800_000_000u64, "lastUsed": null,
+            "actions": ["create-branch", "fetch", "push"] }] })),
         // a new phone reads a computer's code; a signed-in one, a new device's
         "scan_code" => Ok(json!(if world().set_up { CODE } else { SHORT })),
         "opened_code" => Ok(Value::Null),
@@ -1952,7 +1955,7 @@ fn desktop() -> Vec<Step> {
         s("GitBranchDeleted", "__w.click('.brow .gbtn.danger', 'Delete')", "=document.querySelectorAll('.brow').length === 1"),
         // tabs on a slow network: each drawn within 50 ms from what was read before or read behind
         s("GitTabSlow", "__w.world({ gitSlow: 800 })", ".brow"),
-        s("GitTabSettings", "(() => { window.__tab = -1; const t = performance.now(); __w.click('c-repohead .tabs a', 'Settings'); setTimeout(() => { window.__tab = document.querySelector('.set input')?.value === 'garden' ? performance.now() - t : -1; }, 0) })()", "=window.__tab >= 0 && window.__tab < 50"),
+        s("GitTabSettings", "(() => { window.__tab = -1; const t = performance.now(); __w.click('c-repohead .tabs a', 'Settings'); setTimeout(() => { window.__tab = document.querySelector('.setting input')?.value === 'garden' ? performance.now() - t : -1; }, 0) })()", "=window.__tab >= 0 && window.__tab < 50"),
         s("GitTabCode", "(() => { window.__tab = -1; const t = performance.now(); __w.click('c-repohead .tabs a', 'Code'); setTimeout(() => { window.__tab = document.querySelectorAll('.frow .fname').length === 3 ? performance.now() - t : -1; }, 0) })()", "=window.__tab >= 0 && window.__tab < 50"),
         s("GitTabCommits", "(() => { window.__tab = -1; const t = performance.now(); __w.click('c-repohead .tabs a', 'Commits'); setTimeout(() => { window.__tab = document.querySelectorAll('.crow').length === 2 ? performance.now() - t : -1; }, 0) })()", "=window.__tab >= 0 && window.__tab < 50"),
         s("GitTabReleases", "(() => { window.__tab = -1; const t = performance.now(); __w.click('c-repohead .tabs a', 'Releases'); setTimeout(() => { window.__tab = (document.querySelector('.rels .rel') || document.querySelector('.rels .empty')?.textContent === 'No releases yet') ? performance.now() - t : -1; }, 0) })()", "=window.__tab >= 0 && window.__tab < 50"),
@@ -1969,12 +1972,16 @@ fn desktop() -> Vec<Step> {
         s("GitPulls", "__w.world({ gitBranch: 'garden' }).then(() => __w.click('c-repohead .tabs a', 'Pull requests'))", "=document.querySelector('.trows .empty')?.textContent === 'No open pull requests'"),
         s("GitNewPull", "__w.click('.tools a.gbtn', 'New pull request')", "=document.querySelector('#pull-head')?.value === 'beans' && document.querySelector('#pull-base')?.value === 'main' && document.querySelector('#pull-title')?.value === 'Beans'"),
         s("GitPullOpened", "__w.type('#pull-title', 'Where the beans go'); __w.click('.talk-form button[type=submit]')", "=document.querySelector('.thead .num')?.textContent === ' #2' && document.querySelector('.tstatus .branches')?.textContent === '· beans into main' && document.querySelector('.tside.merge h2')?.textContent === 'Ready to merge' && document.querySelector('.tside.checks .note')?.textContent === 'No checks on this revision' && [...document.querySelectorAll('.tevent')].some((e) => e.textContent.includes('opened revision 1'))"),
+        s("GitPullFiles", "__w.click('.thread-main c-tabs a', 'Files')", "=document.querySelectorAll('.pull-file').length > 0 && document.querySelectorAll('.pull-file').length === document.querySelectorAll('.pull-file-row').length - 1 && document.querySelector('c-diff button.n')"),
+        s("GitPullLine", "document.querySelector('c-diff button.n').click(); setTimeout(() => { __w.type('.line-form textarea', 'How far apart?'); __w.click('.line-form c-button button', 'Comment'); }, 300)", "=document.querySelector('c-diff .under .line-talk')?.textContent.includes('How far apart?') && !document.querySelector('.line-form')"),
+        s("GitPullBack", "__w.click('.thread-main c-tabs a', 'Conversation')", "=document.querySelector('.tcomment a.where')?.textContent.endsWith('revision 1') && document.querySelector('.tside.merge h2')?.textContent === 'Ready to merge'"),
         s("GitPullMerged", "document.querySelector('.tside.merge select').value = 'squash'; __w.click('.tside.merge .gbtn', 'Merge')", "=document.querySelector('.tstatus c-badge')?.textContent === 'Merged' && document.querySelector('.tevent.merged')?.textContent.includes('merged') && !document.querySelector('.tside.merge')"),
         s("GitPullsOpenNone", "__w.click('c-repohead .tabs a', 'Pull requests')", "=document.querySelector('.trows .empty')?.textContent === 'No open pull requests' && [...document.querySelectorAll('.states .state')].map((s) => s.textContent).join() === '0 Open,1 Closed'"),
         s("GitPullsMerged", "__w.click('.states .state', 'Closed')", "=[...document.querySelectorAll('.trow .ttitle')].map((t) => t.textContent).join() === 'Where the beans go' && document.querySelector('.trow .st-merged')"),
         s("GitMergedCommit", "__w.click('c-repohead .tabs a', 'Commits')", "=document.querySelector('.crow .cmsg')?.textContent === 'Where the beans go (#2)'"),
-        s("GitSettings", "__w.click('c-repohead .tabs a', 'Settings')", "=document.querySelector('.set input')?.value === 'garden' && document.querySelector('.ci-secrets .rrows')?.textContent === 'No secrets' && document.querySelector('select[aria-label=\\'When a job fails\\']:enabled')?.value === 'default'"),
-        s("GitMadePublic", "__w.click('.set .gbtn', 'Make public')", "=document.querySelector('c-repohead c-badge')?.textContent === 'Public' && [...document.querySelectorAll('.set .gbtn')].some((b) => b.textContent === 'Make private')"),
+        s("GitSettings", "__w.click('c-repohead .tabs a', 'Settings')", "=document.querySelector('.settings-page input[aria-label=\\'Repository name\\']')?.value === 'garden'"),
+        s("GitSettingsActions", "__w.click('.settings-side a', 'Actions')", "=document.querySelector('.ci-secrets .rrows')?.textContent === 'No secrets' && document.querySelector('select[aria-label=\\'When a job fails\\']:enabled')?.value === 'default'"),
+        s("GitMadePublic", "__w.click('.settings-side a', 'Access'); setTimeout(() => { __w.click('.settings-page button', 'Make public'); setTimeout(() => __w.click('.c-popup button', 'Make public'), 300); }, 300)", "=document.querySelector('c-repohead c-badge')?.textContent === 'Public' && [...document.querySelectorAll('.settings-page button')].some((b) => b.textContent === 'Make private')"),
         s("GitSearch", "__w.type('c-header .search input', 'plant'); document.querySelector('c-header .search input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))", "=[...document.querySelectorAll('.git-search .repo-row .rname')].map((r) => r.textContent).join() === 'david/garden,ann/garden-planner'"),
         s("GitSearchCode", "__w.click('.git-search .kind', 'Code')", "=[...document.querySelectorAll('.hit-lines mark')].some((m) => m.textContent.toLowerCase() === 'plant') && [...document.querySelectorAll('.hit-head .path')].some((p) => p.textContent === 'src/main.rs')"),
         s("GitMemberRepo", "__w.click('.git-search .kind', 'Repositories'); setTimeout(() => __w.click('.repo-row .rname', 'ann/garden-planner'), 600)", "=document.querySelector('.readme .md h1')?.textContent === 'garden-planner' && ![...document.querySelectorAll('c-repohead .tabs a')].some((t) => t.textContent === 'Settings')"),
@@ -1991,12 +1998,12 @@ fn desktop() -> Vec<Step> {
         s("GitHomeColdSlow", GIT_HOME_TIMED, "=window.__homeMs >= 0 && window.__homeMs < 300 && document.querySelector('.git-home .main-col .repo-row .rname')?.textContent === 'garden'"),
         s("GitHomeMembersLate", "", "=document.querySelectorAll('.git-home .member-row').length > 0"),
         s("GitHomeFast", "__w.world({ gitSlow: 0 })", ".git-home .repo-row"),
-        s("GitNotifications", "__w.click('.git-home .gbtn.bell')", "=document.querySelector('.notif-page h1')?.textContent === 'Notifications' && document.querySelector('.nrows .empty')?.textContent === 'Nothing yet'"),
+        s("GitNotifications", "__w.click('.git-row .place.bell')", "=document.querySelector('.notif-page h1')?.textContent === 'Notifications' && document.querySelector('.nrows .empty')?.textContent === 'Nothing yet'"),
         s("GitBackHome", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Git'), 300)", ".git-home .repo-row"),
         s("GitOpenAgain", "__w.click('.repo-row .rname', 'garden')", "=document.querySelector('c-repohead .repo')?.textContent === 'garden'"),
-        s("GitSettingsAgain", "__w.click('c-repohead .tabs a', 'Settings')", ".danger-zone"),
-        s("GitDelete", "__w.click('.danger-zone .gbtn', 'Delete'); __w.type('.confirm input', 'david/gardenx')", "=!document.querySelector('.confirm').hidden && [...document.querySelectorAll('.confirm .gbtn')].find((b) => b.textContent === 'Delete forever').disabled"),
-        s("GitDeleted", "__w.type('.confirm input', 'david/garden'); __w.click('.confirm .gbtn', 'Delete forever')", "=document.querySelector('.git-home .main-col .empty')?.textContent === 'No repositories yet'"),
+        s("GitSettingsAgain", "__w.click('c-repohead .tabs a', 'Settings'); setTimeout(() => __w.click('.settings-side a', 'Danger zone'), 300)", ".danger-zone"),
+        s("GitDelete", "__w.click('.danger-zone button', 'Delete'); __w.type('.confirm input', 'david/gardenx')", "=!document.querySelector('.confirm').hidden && [...document.querySelectorAll('.confirm button')].find((b) => b.textContent === 'Delete forever').disabled"),
+        s("GitDeleted", "__w.type('.confirm input', 'david/garden'); __w.click('.confirm button', 'Delete forever')", "=document.querySelector('.git-home .main-col .empty')?.textContent === 'No repositories yet'"),
         // A repository opened cold, as after a restart (nothing of Git's kept
         // in the page or in memory) while Git's home takes its fresh look:
         // its real files within 100 ms, one opened before and ones never
@@ -2686,7 +2693,7 @@ fn phone() -> Vec<Step> {
         s("PhoneFile", "import('./screens/files/files.js').then((m) => m.files.look({ grid: false })); import('./app.js').then((a) => a.go('file', { name: 'Lake house plan.md' }))", ".fv-page.md h1"),
         s("PhoneGit", "__w.click('c-header .home'); setTimeout(() => { __w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Git'), 300); }, 300)", ".git-home .member-row"),
         s("PhoneGitRepo", "__w.click('.member-row', 'ann/recipes')", "=document.querySelector('c-header').classList.contains('sub') && document.querySelector('.readme .md h1')?.textContent === 'recipes'"),
-        s("PhoneGitBack", "__w.click('c-header .home')", "=document.querySelector('.git-profile .who h1')?.textContent === 'ann'"),
+        s("PhoneGitBack", "__w.click('c-header .home')", "=document.querySelector('.git-home .member-row') && !document.querySelector('c-header').classList.contains('sub')"),
         // Music's search on a phone: the field opens, its list as wide as the window under it
         s("PhoneMusicSearch", "import('./app.js').then((m) => m.go('music', { view: { kind: 'home' } })); setTimeout(() => { document.querySelector('c-header .search-open').click(); const f = document.querySelector('c-header').searchField; f.value = 'mango'; f.dispatchEvent(new Event('input', { bubbles: true })); }, 500)", "=document.querySelector('.mu-sug .what b')?.textContent === 'Mango Season' && Math.round(document.querySelector('.mu-sugs').getBoundingClientRect().width) === innerWidth && document.querySelector('.mu-sugs').getBoundingClientRect().top >= 40"),
         s("PhoneMusicSearched", "document.querySelector('.mu-sug').click()", "=document.querySelector('.mu-hero h1')?.textContent === 'Mango Season' && !document.querySelector('.mu-sugs') && !document.querySelector('c-header').classList.contains('searching')"),

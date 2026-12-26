@@ -57,11 +57,21 @@ impl World {
 
     /// A device that reaches the users service through `transport`
     pub fn device_over(&self, name: &str, transport: Arc<dyn Transport>) -> Device {
-        self.device_asking(name, transport, None)
+        self.made(name, transport, None, None)
     }
 
     /// The same, asking `users_url` whether the users service answers
     pub fn device_asking(&self, name: &str, transport: Arc<dyn Transport>, users_url: Option<String>) -> Device {
+        self.made(name, transport, None, users_url)
+    }
+
+    /// A device that pins the users service's names key, as a fleet's devices
+    /// do: it takes the service's word on which record is current
+    pub fn device_pinning(&self, name: &str, names_key: Key) -> Device {
+        self.made(name, Arc::new(Http::new(&self.url)), Some(names_key), None)
+    }
+
+    fn made(&self, name: &str, transport: Arc<dyn Transport>, names_key: Option<Key>, users_url: Option<String>) -> Device {
         let dir = self.tmp.path().join(name);
         Device::with_parts(
             &dir,
@@ -73,7 +83,7 @@ impl World {
                 boxes: self.boxes.clone(),
                 mail_url: None,
                 mail_keys: vec![],
-                names_key: None,
+                names_key,
                 users_url,
                 storage_url: None,
                 storage_key: None,
