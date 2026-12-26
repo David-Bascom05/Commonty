@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { address, carried, differ, marked, tidy, toTell, turned, typed, under } from "./marks.js";
+import { address, around, carried, differ, marked, tidy, toTell, turned, typed, under } from "./marks.js";
 
 const run = (text, ...marks) => ({ text, marks });
 const plain = (text) => [run(text)];
@@ -93,4 +93,17 @@ test("a link to a page stays while its line is typed in, and what is typed besid
   assert.deepEqual(typed(runs, "see Tiles now", "see TilesX now", 10).spans, [run("see "), to, run("X now")]);
   assert.deepEqual(typed([to], "Tiles", "XTiles", 1).spans, [run("X"), to]);
   assert.deepEqual(toTell([to], "Tiles", "TilesX", typed([to], "Tiles", "TilesX", 6).spans), []);
+});
+
+test("Markdown's marks around words are taken once the last letter closes them", () => {
+  const got = (t, at = t.length) => { const a = around(t, at); return a && [a.key, a.inner, a.from]; };
+  assert.deepEqual(got("Take **the**"), ["bold", "the", 5]);
+  assert.deepEqual(got("Take **the*"), null);
+  assert.deepEqual(got("*so*"), ["italic", "so", 0]);
+  assert.deepEqual(got("_so_ far", 4), ["italic", "so", 0]);
+  assert.deepEqual(got("~~old~~"), ["strike", "old", 0]);
+  assert.deepEqual(got("run `ls -l`"), ["code", "ls -l", 4]);
+  assert.deepEqual(got("[here](example.com)"), ["link", "here", 0]);
+  assert.equal(around("[here](example.com)", 19).to, "https://example.com");
+  for (const t of ["2 * 3 *", "a_b_", "my_long_", "****", "**", "``", "* a*", "[x](not an address)", "__init__".slice(0, 7)]) assert.equal(got(t), null, t);
 });

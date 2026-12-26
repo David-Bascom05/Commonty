@@ -129,3 +129,21 @@ export function address(t) {
   if (!/^https?:\/\/[^/]/i.test(whole) || whole.length > 2048) return "";
   try { return new URL(whole).hostname ? whole : ""; } catch { return ""; }
 }
+
+// Markdown's marks around words: { from, end, inner, key, to } once the letter
+// just typed at `at` closed one, else null
+const AROUND = [["**", "bold"], ["__", "bold"], ["~~", "strike"], ["`", "code"], ["*", "italic"], ["_", "italic"]];
+export function around(text, at) {
+  const left = text.slice(0, at);
+  const link = /\[([^\]\n]+)\]\(([^()\s]+)\)$/.exec(left);
+  if (link && address(link[2])) return { from: at - link[0].length, end: at, inner: link[1], key: "link", to: address(link[2]) };
+  for (const [sign, key] of AROUND) {
+    if (!left.endsWith(sign)) continue;
+    const from = left.lastIndexOf(sign, at - 2 * sign.length - 1);
+    const inner = from < 0 ? "" : left.slice(from + sign.length, at - sign.length);
+    // (a lone star that is half of two is not one yet, and a name_like_this is a word)
+    if (!inner || /^\s|\s$|\n/.test(inner) || inner.includes(sign[0]) || left[from - 1] === sign[0] || (sign[0] === "_" && /[\p{L}\p{N}]/u.test(left[from - 1] ?? ""))) continue;
+    return { from, end: at, inner, key, to: true };
+  }
+  return null;
+}
