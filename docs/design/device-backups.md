@@ -858,6 +858,14 @@ the backup engine, the sign-in and the transport already.
   checked, the check's result over every chunk, and this boot's random
   session id. It is sealed with a key made at boot and kept in memory, so
   a permit from another boot, another USB or a file cannot be used.
+- The disk is compared last, after the read-back from the boxes, which may take
+  hours (`a_disk_written_to_during_the_read_back_gets_no_permit`).
+- **Before any page offers to erase a disk** it must keep this too: the permit it
+  acts on comes from a comparison made after the read-back, or a disk with
+  anything mounted from it is refused. Nothing in the engine sees mounts, and
+  what is written between the comparison and the erase is seen only at the
+  disk's edges and at each partition's start. So a page that runs on the system
+  it would erase from refuses a mounted disk.
 - Just before erasing, the engine reads the disk's identity again and
   compares; a disk that changed since, or is not the one named, is not
   erased. Checked again, it gets a new permit, which replaces the old.
