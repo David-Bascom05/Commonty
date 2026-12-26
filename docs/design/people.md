@@ -109,13 +109,16 @@ it can still work out who became friends with whom, and about when. It is not as
 each message after that: the key is kept, sealed, in this person's list, until the
 friendship ends. It is asked for again once when no box knew the pass a message came with, and when a device
 was taken off that account or its recovery key moved, from the day that is asked: the key moves
-then, or whenever another of their devices next syncs, which nothing tells. So it is asked for before each message for
-a week, and after that at most once a week while something is sent, until as many newer keys came as
-removals were asked, one called off among them: it may have moved the key too
-(`a_removal_called_off_does_not_pass_for_the_next_one`). For a friend who had taken one off before the first
-message, two under one new key, or one with the recovery key, whose asks are not counted anywhere, or who has replaced that key, with which the
-count begins again, that number is never reached and the users service goes on being asked, about once a week at most. It can
-then see that this friendship goes on (`a_friends_key_is_asked_for_once_and_again_only_when_it_may_have_changed`,
+then, or whenever another of their devices next syncs, which nothing tells. So it is asked for before each message
+until as many newer keys came as removals were asked, one called off among them: it may have moved the key too
+(`a_removal_called_off_does_not_pass_for_the_next_one`). Without an answer the message waits, for however long: a
+device taken off may have the key read last, so that one is never used unasked, and what was sealed to it and has
+not gone is sealed anew (`a_key_that_may_have_moved_is_never_used_unasked`,
+`without_an_answer_a_message_waits_for_the_newest_key_and_goes_by_itself`,
+`what_waits_for_a_box_goes_under_the_newest_key`). For a friend who had taken one off before the first message, two
+under one new key, or one with the recovery key, whose asks are not counted anywhere, or who has replaced that key,
+with which the count begins again, that number is never reached and the users service goes on being asked. It can
+then see that this friendship goes on, and when something is sent (`a_friends_key_is_asked_for_once_and_again_only_when_it_may_have_changed`,
 `a_friends_new_key_is_used_while_the_removal_is_only_asked_for`, `a_friends_new_key_is_used_however_late_it_comes`).
 For every other friend it does not see that a
 friendship goes on or, by itself, that it ended. That it reads the names log anew before a message names nobody.
