@@ -3,10 +3,12 @@
 #[path = "support/relay_frames.rs"]
 mod relay_frames;
 use commonty_storage::boxes::PieceStore;
-use commonty_storage::repair::{good_piece, LocalArbiter};
-use commonty_storage::stripe::piece_name;
+use commonty_storage::keys::Keys;
+use commonty_storage::repair::{good_piece, receipt_name, Arbiter, Lease, LocalArbiter};
+use commonty_storage::stripe::{keep_name, piece_name, stripe_name, Keep};
+use commonty_storage_core::durable::Holder;
 use commonty_storage_net::relay_budget::{Caps, RelayBudget};
-use commonty_storage_net::wire::{skip, Op};
+use commonty_storage_net::wire::{now, skip, Op};
 use relay_frames::*;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -98,4 +100,76 @@ fn no_box_ends_with_two_pieces_of_a_stripe() {
     println!("whole after {whole:?} days; two pieces on one box in {} of 60", doubled.borrow().len());
     assert!(whole.is_some(), "{} pieces not back", w.unlisted());
     assert!(doubled.borrow().is_empty(), "two pieces on one box: {} of 60 stripes", doubled.borrow().len());
+}
+
+// Piece 2 is on box 3 with its receipt and the record that says so. Box 1 may
+// have picked box 3 for piece 3 before it heard: refused all the same. Once
+// box 3 let piece 2 go, nothing is in the way
+#[test]
+fn a_piece_keeps_another_out_until_it_is_let_go() {
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let w = lost_two(1, Arc::new(|_| Way::Through));
+    let much = Arc::new(RelayBudget::new(Caps { minute: 1000, day: 100_000 }));
+    let (mut st, arbiter) = (w.stripes[0].clone(), LocalArbiter::from_seed([42; 32]));
+    let there = piece_name(&st.bundle, 2, 2, 2);
+    let (from, to) = (w.boxes[0].repair.my_place(), w.boxes[3].repair.my_place());
+    assert!(sends(&w, 0, 0, 2).is_ok());
+    assert!(sends(&w, 1, 0, 3).is_err(), "it waits for its record");
+    let lease = Lease::of(Keys::from_master([7; 32]).owner(), &st, 2).unwrap();
+    assert!(arbiter.claim(&lease, from, to, 0, now()));
+    let receipt = arbiter.commit(&lease, from, now()).unwrap();
+    st.holders.push(Holder { piece: 2, place: to, gen: receipt.gen });
+    w.send(0, 3, &stripe_name(&st.bundle, 2, 2), &st.encode(), &much).unwrap();
+    w.send(0, 3, &receipt_name(&st.bundle, 2, 2, 2), &receipt.encode(), &much).unwrap();
+    assert_eq!(on(&w, 3, 0), [2]);
+    assert!(sends(&w, 1, 0, 3).is_err(), "box 1 may not have heard");
+    w.boxes[3].space.delete(&there).unwrap();
+    assert!(sends(&w, 1, 0, 3).is_ok());
+    assert!(sends(&w, 0, 0, 2).is_err(), "now the other way round");
+}
+
+// Four boxes, 2+1. One is lost and comes back, the copies made meanwhile are
+// let go, and then another is lost: its pieces are back as soon as the first's
+// were
+#[test]
+fn a_second_loss_is_made_good_as_fast_as_the_first() {
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let keys = Keys::from_master([7; 32]);
+    let mut late = vec![];
+    for (x, y) in [(0, 1), (3, 2)] {
+        skip(DAY);
+        let w = set(4, 4, Arc::new(|_| Way::Through), Arc::new(LocalArbiter::from_seed([42; 32])), &|s, j| (j + s) % 4,
+            Setting { direct: Some(Arc::new(|_| {})), ..Setting::default() });
+        let pieces = |b: usize, s: usize| (0..3).filter(|p| good_piece(&w.boxes[b].space, &w.stripes[s], *p).is_some()).count();
+        let lose = |b: usize, every: u64| {
+            w.on(60, now() + 60, |_| false);
+            w.boxes[b].up.store(false, Ordering::SeqCst);
+            let began = now();
+            w.on(every, began + 3600, |w| w.missing() == 0);
+            assert_eq!(w.missing(), 0, "boxes {x} then {y}: {b}'s pieces not back in an hour");
+            now() - began
+        };
+        let first = lose(x, 180);
+        w.boxes[x].up.store(true, Ordering::SeqCst);
+        // as the owner's device decides: of two copies the one at the higher place
+        for st in &w.stripes {
+            let kept = (0..3).map(|p| {
+                let has = w.boxes.iter().filter(|b| good_piece(&b.space, st, p).is_some());
+                Holder { piece: p as u64, place: has.map(|b| b.repair.my_place()).max().unwrap(), gen: 0 }
+            });
+            let mut k = Keep { bundle: st.bundle, k: 2, m: 1, rev: 1, seen: vec![99; 3], kept: kept.collect(), signer: [0; 32], signature: [0; 64] };
+            k.sign(keys.signer());
+            w.boxes.iter().for_each(|b| b.space.put(&keep_name(&st.bundle, 2, 1), &k.encode()).unwrap());
+        }
+        let copies = |w: &World| (0..w.stripes.len()).map(|s| (0..4).map(|b| pieces(b, s)).sum::<usize>()).sum::<usize>();
+        w.on(60, now() + 600, |w| copies(w) == 12);
+        assert_eq!(copies(&w), 12, "boxes {x} then {y}: the copies stay");
+        let second = lose(y, 60);
+        assert!((0..4).all(|b| b == y || (0..4).all(|s| pieces(b, s) < 2)), "two pieces on one box");
+        println!("boxes {x} then {y}: {first} s, then {second} s");
+        // the copies were made two minutes before: a box that still counts them
+        // refuses for 18 more
+        if second > 900 { late.push((x, y, first, second)); }
+    }
+    assert!(late.is_empty(), "{late:?}");
 }

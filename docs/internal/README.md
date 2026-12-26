@@ -123,6 +123,7 @@ on GitHub's runners, and its `vm-required` job is a required check
 | `app`              | The app's crates' tests, and its config audit |
 | `photos-video`     | Photos' video player in Chromium, on phone-like samples |
 | `long-lists`       | Files' and Mail's long lists in Chromium: only the rows near the view laid out, all of them to find and focus |
+| `app-states`       | An app's pages in Chromium, filled, empty, refused and not answered yet, at three sizes: nothing blank, cut off or over anything else |
 | `games`            | Game servers' rules, and the runner's unit tests |
 | `projects`         | Projects: merging, roles, guests' triage, numbers, timer rules, filters |
 | `games-guest`      | A game server's VM image evaluates            |
@@ -133,7 +134,10 @@ on GitHub's runners, and its `vm-required` job is a required check
 | `monty-api`        | Monty's registration crate: manifest, state, index, validators, contract kit |
 | `monty-ui`         | The screens' side: `data-monty` control marks and the state hook |
 | `monty-corner`     | Monty's button in Chromium: tucked, not a pixel of him; the strip brings him back |
+| `tree-window`      | The tree of a sidebar in Chromium: folders open and close by key and press, a row is dragged into another and never into itself, and Docs' pages are in it |
+| `docs-window`      | Docs in Chromium with the real guides: folders fold, a guide has the window's width at every size, results are short and one pressed opens |
 | `tips-window`      | A list in Chromium: a tooltip shows what is cut off, and a click where it lies reaches the row there |
+| `editor-window`    | The text editor of every app: Markdown in and out letter for letter, then the whole of it in Chromium: typing, the "/" menu, keys, files, a phone's width, the lock |
 | `cargo-nix`        | `Cargo.nix` matches `Cargo.lock`              |
 | `proofs-current`   | The proofs were extracted from the Rust in this tree |
 | `storage-config`   | A box stores only when fleet, facts and secrets say so |

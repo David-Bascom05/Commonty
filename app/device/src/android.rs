@@ -122,6 +122,9 @@ pub fn save(name: &str, mime: &str, bytes: &[u8]) -> Result<(), String> {
     answer(json).map(|_| ())
 }
 
+/// The file `save` wrote last, in the app the person opens such files with
+pub fn open_saved() -> Result<(), String> { call("openSaved", "").map(|_| ()) }
+
 /// Files the person picks in the system's dialog, read only while all of
 /// them together stay within `most` bytes: (name, bytes)
 pub fn pick_files(most: usize) -> Result<Vec<(String, Vec<u8>)>, String> {
@@ -266,6 +269,12 @@ pub fn debuggable() -> bool {
         Ok(env.get_field(&info, "flags", "I")?.i()? & 2 != 0)
     })
     .unwrap_or(false)
+}
+
+/// The emulator test's run: a debuggable build with its file `test-run`
+/// (tests/android/walk.sh), there for every start of the app under test
+pub fn test_run() -> bool {
+    files_dir().is_some_and(|d| d.join("test-run").exists()) && debuggable()
 }
 
 /// The app's private files folder

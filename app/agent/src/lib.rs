@@ -3,13 +3,15 @@
 //! The requests and their checks (`proto`), frames (`frame`), the socket or
 //! pipe with the caller's identity (`ipc`), which program is asking
 //! (`peer`), approvals and asking limits (`gate`), the app's side
-//! (`server`), the commands' side (`client`), and putting the commands on
+//! (`server`), the commands' side (`client`) and their table (`commands`), and putting the commands on
 //! PATH (`install`)
 pub mod client;
+pub mod commands;
 pub mod frame;
 pub mod gate;
 pub mod install;
 pub mod ipc;
+pub mod keyed;
 pub mod peer;
 pub mod proto;
 pub mod server;

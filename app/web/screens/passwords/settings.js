@@ -11,7 +11,7 @@ import "../../kit/codebox.js";
 import { says } from "../../kit/failure.js";
 import "../../kit/pin.js";
 import { popup } from "../../kit/popup.js";
-import { invoke, fail, toast, take, go } from "../../app.js";
+import { invoke, fail, toast, take, go, isOpen } from "../../app.js";
 import { settleEdits } from "./passwords.js";
 import { lockCard } from "../signin/signin.js";
 
@@ -43,7 +43,8 @@ function pinStep({ id, app }) {
     close();
     try { await ask({ do: "refuse", id }); } catch (e) { fail(e); }
   } });
-  const esc = (e) => { if (e.key === "Escape") cancel.click(); };
+  // taken away by a lock: Esc is not its any more
+  const esc = (e) => { if (!veil.isConnected) document.removeEventListener("keydown", esc, true); else if (e.key === "Escape") cancel.click(); };
   veil = el("div", { className: "locked over", role: "dialog", ariaLabel: `Unlock Passwords for Bitwarden ${app}` }, lockCard({
     id: "passwords-pin",
     state: `Passwords · Bitwarden ${app}`,
@@ -54,6 +55,7 @@ function pinStep({ id, app }) {
       toast(`Bitwarden ${app} signed in`);
     },
   }));
+  if (!isOpen()) return;
   document.addEventListener("keydown", esc, true);
   document.body.append(veil);
   veil.querySelector("c-pin, c-button")?.focus?.();
@@ -235,31 +237,17 @@ export const passwordsSettings = {
         result.replaceChildren(...parts);
       };
       const exportPass = el("c-field", { id: "export-password", label: "Protect the file with a password (8 or more characters, optional)", type: "password" });
-      const download = (r) => {
-        const url = URL.createObjectURL(new Blob([r.text], { type: "application/json" }));
-        const a = el("a", { href: url, download: "commonty-passwords.json" });
-        document.body.append(a);
-        a.click();
-        a.remove();
-        setTimeout(() => URL.revokeObjectURL(url), 10000);
-      };
-      const save = async () => {
-        try { await ask({ do: "export", password: take("export-password") || null }).then(download); }
-        catch (e) { fail(e); }
-      };
-      const saveZip = async () => {
+      // asked where it goes in the system's dialog, and written there by the app
+      const saved = async (action) => {
         try {
-          await ask({ do: "exportZip" }).then((r) => {
-            const bin = Uint8Array.from(atob(r.zip), (c) => c.charCodeAt(0));
-            const url = URL.createObjectURL(new Blob([bin], { type: "application/zip" }));
-            const a = el("a", { href: url, download: "commonty-passwords.zip" });
-            document.body.append(a);
-            a.click();
-            a.remove();
-            setTimeout(() => URL.revokeObjectURL(url), 10000);
-          });
+          const r = await ask(action);
+          if (!r.saved) return;
+          exportPass.value = "";
+          toast(`Saved ${r.name}`);
         } catch (e) { fail(e); }
       };
+      const save = () => saved({ do: "export", password: exportPass.value || null });
+      const saveZip = () => saved({ do: "exportZip" });
       return [back,
         section("Import", el("div", { className: "rows-form" }, file, pass, into, el("c-button", { label: "Show what would be added", onclick: () => run(null) }), columns, result),
           el("p", { className: "meta", text: "Nothing is written until you say so. Items already here are skipped. Files up to 50 MB." })),

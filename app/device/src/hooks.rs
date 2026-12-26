@@ -37,6 +37,15 @@ pub trait Service: Sync + Send {
     /// default: each service says what it holds, or that it holds nothing. It may come after the next unlock, late: what is
     /// given only once a sitting stays (`Held` sees to it); keys are given again
     fn forget(&self, device: &Device, ended: u64);
+    /// What the service has running for the person, which turning its app off
+    /// may stop: each an id and a name
+    fn running(&self, _device: &Device) -> Vec<serde_json::Value> {
+        Vec::new()
+    }
+    /// Stops those of `ids` it has running
+    fn stop(&self, _device: &Device, _ids: &[String]) -> Result<(), String> {
+        Err("nothing of it is running".into())
+    }
     /// What its copies take of the recently viewed budget (Settings,
     /// cacheMb), in bytes
     fn held(&self, _device: &Device) -> u64 {
@@ -386,6 +395,15 @@ fn answers<T: Send + 'static>(what: &'static str, dir: &Path, f: impl Fn(One) ->
         })
         .collect();
     asked.into_iter().map(|(name, a)| (name, a.until(end, WAIT))).collect()
+}
+
+/// What each app's service has running, by app
+pub fn running(device: &Device) -> serde_json::Map<String, serde_json::Value> {
+    services().into_iter().map(|(n, s)| (n.to_string(), s.running(device))).filter(|(_, r)| !r.is_empty()).map(|(n, r)| (n, r.into())).collect()
+}
+
+pub fn stop_running(device: &Device, name: &str, ids: &[String]) -> Result<(), String> {
+    services().into_iter().find(|(n, _)| *n == name).map_or_else(|| Err(format!("nothing of {name} is running")), |(_, s)| s.stop(device, ids))
 }
 
 /// What the recently viewed copies of every service but those named hold; a

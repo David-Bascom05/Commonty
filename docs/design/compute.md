@@ -134,13 +134,12 @@ accounts (accounts.md) for grants, organisations and moderation.
 - Box owners can opt out of hosting for others (The box owner's view).
 - The half rule (David, 2026-12-23; it replaces 60%): with My hardware only
   a member may reserve at most half of the whole cores and memory of all the
-  boxes they added, in total (not of the three quarters a box gives
+  boxes they added, in total (not of the room a box gives
   computers). The limit is on the total alone: no even spread and no share of
   each box. One computer may take all of it on one box that has the room, and
   the others are then the fleet's. Which box takes how much is bounded only by
-  its room (three quarters of its cores, so none is ever taken whole, and of
-  its memory with 6 GiB at least kept): with two 24-core boxes, 24 cores in
-  all and at most 18 on one. Asked more than any box could take, the answer
+  its room (all its memory less 4 GiB, each core promised at most twice): with
+  two 24-core boxes, 24 cores in all, on one or both. Asked more than any box could take, the answer
   says the most the largest can. What the controller
   puts on the owner's box by itself (Any box) does not count against it, only
   against the allowance. Past the half a new reservation is refused in words;
@@ -173,7 +172,7 @@ somewhere, for everything a member has added.)
   Any box without a further limit. An organisation's sum of its own boxes is
   not built, and a box whose owner opts out of hosting for others (not built)
   is not to count.
-- The fleet gives three quarters of each box and promises whole ones, so it
+- The fleet gives each box less 4 GiB of memory and promises whole ones, so it
   can be full: a new thing is then refused, and nothing running is stopped.
   Memory is never overbooked.
 - The two ways to use it on others' boxes (metered is not built):
@@ -671,7 +670,8 @@ Built:
   whole; a refresh of the records closes every connection the new ones do
   not allow), the OS interface (`tun`), a VM's link with its attach socket
   (`vm`), and the app's own stack with port forwarding (`userspace`,
-  smoltcp). Placements are the controller's signed word
+  smoltcp, with the congestion control Linux has: a window sent whole is
+  dropped at the peer's queue of 64 packets). Placements are the controller's signed word
   (`book::Placement`, `commonty network placement v1`, at most two days).
   Proved in Lean (`proofs/model/Network/Admission.lean`): nothing from a
   key that carries no node; the source is always the sender's own node; a
@@ -708,11 +708,16 @@ Built:
 
 - Which boxes host computers (`os/services/compute/capability.nix`,
   decided by David 2026-12-12: from a box's facts, never by hand): an x86
-  box with 12 GiB or more. Computers get three quarters of its cores and of
-  its memory (David, 2026-12-23), less where that would leave under 6 GiB of
-  memory for storage and the system: of 12, 16, 32 and 64 GiB, 6, 10, 24 and
-  48. The release names it in the box's signed capabilities (`compute`,
-  `compute-cpu:<thousandths>`, `compute-memory:<MiB>`). KVM and the OS images
+  box with 12 GiB or more. A box offers itself whole, less 4 GiB of memory:
+  1.5 GiB for the base system and the kernel, 2 GiB for storage and its
+  repair (the least storage works in) and 0.5 GiB for the ZFS cache at its
+  floor; the same at every size. These are sums of the configured floors, not
+  yet measured on a box. Storage's 2 GiB are protected (`MemoryMin`). Each
+  core is promised at most twice, and computers weigh less than storage, so
+  the box's own work comes first. The release names it in the box's signed
+  capabilities (`compute`, `compute-cpu:<thousandths>`,
+  `compute-memory:<MiB>`, and `compute-shared`: CI jobs take from the same
+  room). KVM and the OS images
   it has built the box reports as what it sees on itself
   (`Observed.compute_images`).
 - The OS images are built on the box, not shipped in releases (David,
@@ -741,8 +746,8 @@ Built:
   and may run it by the member's choice. That means the member's own boxes
   always. Other people's boxes count only for Any box, and only the fleet's
   own (the admin's pinned inventory) for now, until boxes attest. The box
-  needs room for what runs there (QEMU's own memory included), pinned work
-  under the fleet's pin share, and on others' boxes the always-on allowance
+  needs room for what runs there (QEMU's own memory included), My hardware only
+  within the half rule, and on others' boxes the always-on allowance
   (the deployment's `compute`, fleet.json's numbers). The member's own box
   comes first, then the most memory free. It places the computer on the
   member's network as `<name>.<member>` (network.rs) and keeps a create
@@ -750,6 +755,11 @@ Built:
   `computer-change` starts, stops or deletes it (a delete ends its
   placement with a tombstone), restores it from Trash (stopped, on the
   network again) or purges it, and `computers` lists them.
+- CI jobs and computers share one room on a box whose release says so
+  (`compute-shared`): neither a computer, a game server nor a job is placed,
+  started or resized onto what the others hold, so that memory is not promised
+  twice. Nothing running is stopped for it. A box whose release does not say
+  it is placed on as before.
 - A box's agent asks `compute-orders` past the last order it handed on:
   on the `compute-v1` hint, hourly, and again after each order. It gets at
   most four, signed afresh for that box and epoch to last two minutes. It
@@ -808,11 +818,28 @@ Built:
   and a menu with Reset system, keep my files (a rebuild keeping /home)
   and Delete to Trash; a Connect panel with the command, Open terminal
   (the person's own terminal running the command: `$TERMINAL`, the
-  system's default, then the usual ones; Terminal on a Mac), Open in
-  VS Code (shown disabled: not built yet) and its `.internal` name; Now, its CPU, memory, system and home disk every four
-  seconds; and Activity. Each call to the controller is signed by the
+  system's default, then the usual ones; Terminal on a Mac; the app's own
+  where there is none, or where Computers settings says so) and its
+  `.internal` name; Now, its CPU, memory, system and home disk every four
+  seconds; and Activity. The last numbers are drawn at once with their age
+  (kept on the device, sealed to its key, written at most once a minute),
+  then each box's as it answers, waiting for neither the controller nor
+  another box. A share under 1 % is said as such, never 0, and a number
+  the box did not give is said to be unknown. Each call to the controller is signed by the
   device. The SSH key a computer lets in is the creating device's own,
   made in the app and kept sealed to the device key.
+- Computers settings and a computer's own (`screens/computers/settings.js`),
+  in Settings' layout: sections on the left, the picked one's rows on the
+  right over the window's width. New computers: the size, system and place
+  the form starts with, kept as the device setting `newComputer`. Access:
+  where a terminal opens, this device's SSH key, and when each computer was
+  last opened from here (the controller does not say whose key one lets
+  in). Allowance: what is free on other people's boxes, from the
+  controller's `games` answer, and each thing that takes of it: computers,
+  running game servers less their chip-ins, and chip-ins given. A computer's: name, system, state,
+  box, whose hardware, its size with what is in use, its addresses, reset,
+  and Delete or, from Trash, Restore and Purge. The controller takes no
+  change of a computer's name, size or keys, so the page shows them only.
 - The room for a new computer (`compute::Computers::room`, in the
   `computers` list's `room`): for Any box and for My hardware only, the
   most cores and memory free on one box by the same rules as placement
@@ -841,7 +868,10 @@ Built:
   trashed, restored, failed with the box's words, and a start after the
   box came back as `box-restarted` or, when it booted into another
   system, `box-updated`. An answer is given again for 2 seconds, at most
-  8 asks at once. The page adds this device's own connections
+  8 asks at once. This box need hold nothing of the member's account: a
+  key it lets in only for the private networks may also open this ask and
+  a game server's (`game.rs`), which check it against those records, and
+  nothing else. The page adds this device's own connections
   (`computers.connect`, the last 10 per computer, in the device's folder).
 
 - Game servers on a box (built 2026-12-19, games.md): a computer whose OS

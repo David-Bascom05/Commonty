@@ -270,7 +270,7 @@ pub mod tests {
         let mut c = Computers::default();
         let on = Candidate {
             id: p.box_id, key: "07".repeat(32), name: "home7".into(), active: true, ours: false, genuine: true,
-            capabilities: vec![], kvm: true, images: vec!["nixos".into()],
+            capabilities: vec![], kvm: true, images: vec!["nixos".into()], jobs: Default::default(),
         };
         let ask = Ask {
             id: "0123456789abcdef".into(), name: "dev".into(), os: String::new(), image: Some("commonty/nixos".into()), cpu_millis: 1000, memory: GIB,
@@ -303,13 +303,16 @@ pub mod tests {
         let mut c = Computers::default();
         let on = Candidate {
             id: p.box_id, key: "07".repeat(32), name: "home7".into(), active: true, ours: true, genuine: false,
-            capabilities: vec![], kvm: true, images: vec!["games".into()],
+            capabilities: vec![], kvm: true, images: vec!["games".into()], jobs: Default::default(),
         };
         let ask = GameAsk {
             id: "0123456789abcdef".into(), name: "craft".into(), game: "minecraft-vanilla".into(), cpu_millis: 2000, memory: 4 * GIB,
             disk: 40 * GIB, place: "myHardwareOnly".into(), ssh_keys: vec![SSH.into()],
         };
         c.create_game(&[1; 32], "Dana", &ask, &on, 1000).unwrap();
+        // their boxes, as the engine counts them before a member's request
+        let own = commonty_control_worker::compute::Res { cpu_millis: 8000, memory: 32 * GIB };
+        c.allowances.insert("01".repeat(32), commonty_control_worker::compute::Counted { own, ..Default::default() });
         c.change_game(&[1; 32], "Dana", "0123456789abcdef", "resize", Some((3000, 6 * GIB, 48 * GIB)), std::slice::from_ref(&on), &Policy::default(), 1000).unwrap();
         // four an answer: asked again past the last
         let mut last = 0;

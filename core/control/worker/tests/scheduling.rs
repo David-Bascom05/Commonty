@@ -201,6 +201,21 @@ fn submit(e: &mut Engine, c: &Config, id: u8, now: u64) -> JobSubmission {
     e.client(c, &r, accounts(), "home", now, &key(1)).unwrap();
     s
 }
+// a job two devices name the same (a schedule's) is admitted once: another
+// device's submission of it, or the same with other keys, is told it is taken
+#[test]
+fn a_job_submitted_already_under_that_name_is_taken() {
+    let (mut e, c) = setup();
+    let s = submit(&mut e, &c, 7, 100);
+    let mut try_again = |k: u8, manifest: u8| {
+        let again = JobSubmission { manifest: hash(manifest), ..s.clone() };
+        let nonce = challenge(&mut e, &c, 100);
+        let r = request_by(k, &c, &nonce, "submit", serde_json::to_string(&again).unwrap(), 100);
+        e.client(&c, &r, accounts(), "home", 100, &key(1)).map(|_| ()).unwrap_err()
+    };
+    let other_keys = try_again(3, 21);
+    assert!(other_keys.contains("job-taken"), "{other_keys}");
+}
 fn permit(
     e: &mut Engine,
     c: &Config,
@@ -2737,4 +2752,77 @@ fn a_box_on_battery_is_kept_apart_from_what_it_observed() {
     e.report(&c, &envelope(&c, 1, 11, 2, 160, &says(false, None)), 160, &key(1)).unwrap();
     assert!(e.on_battery.is_empty());
     assert!(!serde_json::to_string(&e).unwrap().contains("battery"));
+}
+
+// computers and CI jobs share the room a box gives computers: a job waits
+// while computers hold it, the computers are left running, and the job is
+// placed once one is stopped
+#[test]
+fn a_ci_job_waits_while_computers_hold_the_room() {
+    let (e, c) = beside_computers(true);
+    a_job_waits(e, c);
+}
+
+// a release that does not say the room is shared is placed on as before: the
+// job runs beside the computers, and is counted against none of their room
+#[test]
+fn a_box_of_an_older_release_is_placed_on_as_before() {
+    let (mut e, c) = beside_computers(false);
+    submit(&mut e, &c, 60, 100);
+    let on = job_box(&e, 60).expect("placed beside the computers, as before");
+    assert_eq!(e.state.jobs_beside_computers(on), Default::default());
+    assert!(e.state.jobs_on(on).memory > 0);
+}
+
+/// Two boxes, each with a computer that takes its whole room
+fn beside_computers(shared: bool) -> (Engine, Config) {
+    use commonty_control_worker::compute::{Ask, Candidate};
+    let (mut e, c) = setup();
+    let owner = [1u8; 32];
+    for (id, node) in e.state.nodes.iter_mut() {
+        node.capabilities = vec!["compute".into(), "compute-cpu:1000".into(), "compute-memory:2304".into()];
+        if shared {
+            node.capabilities.push("compute-shared".into());
+        }
+        let on = Candidate {
+            id: *id,
+            key: node.key.clone(),
+            name: node.name.clone(),
+            active: true,
+            ours: true,
+            genuine: true,
+            capabilities: node.capabilities.clone(),
+            kvm: true,
+            images: vec!["nixos".into()],
+            jobs: Default::default(),
+        };
+        let ask = Ask {
+            id: format!("{id:016x}"),
+            name: format!("dev{id}"),
+            os: "nixos".into(),
+            image: None,
+            cpu_millis: 1000,
+            memory: 2 << 30,
+            root_bytes: 8 << 30,
+            home_bytes: 1 << 30,
+            place: "any".into(),
+            user: "dana".into(),
+            ssh_keys: vec![format!("ssh-ed25519 {}", "A".repeat(68))],
+        };
+        e.compute.create(&owner, "David", &ask, &on, 100).unwrap();
+    }
+    (e, c)
+}
+
+fn a_job_waits(mut e: Engine, c: Config) {
+    let owner = [1u8; 32];
+    submit(&mut e, &c, 60, 100);
+    assert_eq!(job_box(&e, 60), None);
+    assert!(e.compute.kept.values().all(|k| k.running), "none is stopped for a job");
+    e.compute.change(&owner, &format!("{:016x}", 2), "stop", 101).unwrap();
+    e.reconcile(101).unwrap();
+    assert_eq!(job_box(&e, 60), Some(2));
+    assert_eq!(e.state.jobs_beside_computers(2), e.state.jobs_on(2));
+    assert!(e.state.jobs_on(2).memory > 0);
+    assert_eq!(e.compute.kept.values().filter(|k| k.running).count(), 2, "only the one the member stopped");
 }

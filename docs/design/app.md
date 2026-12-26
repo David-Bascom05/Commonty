@@ -148,6 +148,56 @@ Decided 2026-12-08 (David): most people will not want every app.
   places. Drawn at once, saved behind (`screens/arrange.js`; the walk holds
   a drag to 50 ms).
 
+## Emoji
+
+- The letters every device has are a list in the window, with one search and one
+  picker for every app (`app/web/shared/emoji`).
+- **A person's own**: any picture with a name, made once and used in every app.
+  The list is one sealed record of the account, `.commonty/emoji`: for each, its
+  name, who added it and when (rules: `app/core/src/emoji.rs`). Two devices'
+  changes are joined name by name, and what a later version keeps in it stays.
+  A record that cannot be read is never written over.
+- Each picture is an ordinary file, `.commonty/emoji-pictures/<id>.png`: made at
+  most 128 pixels wide by the window, and refused by the app unless it is a
+  small PNG.
+- **In a text** it is its name between colons, `:party_cat:`, with a mark that
+  names the picture. What cannot draw the picture shows the name: an older
+  version, an export, another program. A page keeps a copy of each picture it
+  uses with its own files, so it has it wherever the page goes, and also when
+  the person takes the emoji out of the list.
+- A version from before this shows the name and keeps the mark when it saves the
+  page; the record and the pictures are not its files, and it leaves them alone.
+- Not yet: a family's or an organisation's own; in the icon of a page, in
+  Projects and in Mail (the picker is there for them: `pickEmoji` with `own`).
+
+## The editor
+
+One text editor for every app (`app/web/shared/editor`): the lines, the "/"
+menu, Markdown as it is typed, the bar over chosen words, lists, checkboxes and
+tables. An app gives it a host; what is kept, and where, is the host's.
+
+- `editor.js` is the editor of a page's lines. Pages is its host: every change
+  goes to it as an edit of one line.
+- `text.js` is the host for a text kept as **Markdown**, for all other apps:
+  `textEditor({ value, label, hint, small, onchange, onleave, open, fail,
+  attach, image, offers, choose })` gives `{ el, value, focus(where), empty() }`.
+  `el` goes into any element; the full form keeps 32px free at its left for the
+  handle of a line, `small` is the form for a comment. `textView(markdown,
+  { open, tick, image })` is the text as it reads: a checklist's mark pressed
+  gives the text with that one mark changed.
+- **What nobody changed comes back letter for letter**: a line keeps the
+  Markdown it came from, and the space around it, until it is edited
+  (`lines.js`). What Markdown has and the editor has not stands as it is
+  written. The kit's reader and this go by the same rules (`kit/mdparts.js`).
+- The "/" menu has what the text can hold: in Markdown no page, database,
+  callout, toggle or colour, and files only where the host takes them
+  (`attach`).
+- A key the text has no use for goes on to the element around it: Ctrl+Enter,
+  Esc when nothing of its own is open, Tab outside a list. One it used does not.
+- It stores nothing, and a lock empties every text there is, with its undo.
+
+Tests: `tests/window/editor.mjs` in a real window, and those beside the files.
+
 ## Getting it and updating
 
 - Releases are on GitHub, beside the OS's: OS releases are tagged `v0.N`, app
@@ -285,7 +335,7 @@ Threats, each with its test:
 |---|---|
 | A file's, photo's or member's name in what is copied | only our own texts are answered: `nothing_of_a_persons_comes_through` puts awkward names in every hole; `app-errors` marks every field, presses every button of every screen and reads what is copied |
 | What was typed (a PIN, a password) in what is copied | a command's field names alone are kept; `app-errors` |
-| Names on the lock screen, from an error still showing or one that comes late | toasts and the kept errors go when the app locks, is signed out, or has no account or screen lock; `app-errors` |
+| Names on the lock screen, from an error still showing or one that comes late | toasts, dialogs and the kept errors go when the app locks, is signed out, or has no account or screen lock; an error belongs to the time the app was open when it was asked, and after it nothing late is kept or said; `app-errors` |
 | A long or hostile message (a server's) keeps the app busy | at most 2,000 characters and 200 looks; the same Rust test |
 
 Not yet: the app's log, with the error's id in its line.

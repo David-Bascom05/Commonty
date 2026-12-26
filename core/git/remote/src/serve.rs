@@ -13,6 +13,7 @@ use commonty_agent::proto::{Request, Risk};
 use commonty_agent::server::Reply;
 use crate::storage::Storage;
 use serde_json::{json, Value};
+use std::time::{Duration, Instant};
 use std::collections::BTreeSet;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -74,7 +75,17 @@ fn card(local: &Local, m: &crate::record::Meta) -> Value {
 pub fn handle(with: With, local: &Local, req: Request, input: Option<&Path>, confirm: &mut dyn FnMut(Risk) -> Result<bool, String>) -> Result<Reply, String> {
     // waits with nothing held: no storage, no copy
     if let Request::GitWait { since, seconds } = req {
-        let at = crate::changes::wait(since, std::time::Duration::from_secs(seconds.into()));
+        // in short turns: a program that has stopped, and a lock, end it, so
+        // its connection is not held for the rest of the wait
+        let until = Instant::now() + Duration::from_secs(seconds.into());
+        let at = loop {
+            let left = until.saturating_duration_since(Instant::now());
+            let at = crate::changes::wait(since, left.min(Duration::from_millis(200)));
+            if since != Some(at) || left.is_zero() {
+                break at;
+            }
+            commonty_agent::server::require_authorized()?;
+        };
         return Ok(Reply::Json(json!({ "at": at, "changed": since.is_some_and(|s| s != at) })));
     }
     // a push's pack sits in the copy until storage has it: no copy is taken away meanwhile
@@ -149,6 +160,7 @@ pub fn handle(with: With, local: &Local, req: Request, input: Option<&Path>, con
         }),
         Request::GitDelete { repo } => run(with, |c| {
             let deleted = repo::delete(c, &repo)?;
+            crate::dispatch::Queue::at(&local.dir).runs().gone(&repo);
             commonty_git_view::search::Index::forget(&local.username, &repo, &local.dir.join("index"));
             Ok(Reply::Json(json!({ "waiting": deleted.waiting, "boxes": c.boxes().len(), "finished": deleted.finished })))
         }),
@@ -187,6 +199,18 @@ pub fn handle(with: With, local: &Local, req: Request, input: Option<&Path>, con
                 eprintln!("git: not synced first: {e}");
             }
             Ok(Reply::Json(crate::queue::again(c, local, &repo, &commit, all)?))
+        }),
+        Request::GitWorkflows { repo, at } => run(with, |c| {
+            if let Err(e) = c.sync() {
+                eprintln!("git: not synced first: {e}");
+            }
+            Ok(Reply::Json(crate::manual::workflows(c, local, &repo, at.as_deref())?))
+        }),
+        Request::GitRunWorkflow { repo, workflow, at, inputs } => run(with, |c| {
+            if let Err(e) = c.sync() {
+                eprintln!("git: not synced first: {e}");
+            }
+            Ok(Reply::Json(crate::manual::start(c, local, &repo, &workflow, at.as_deref(), &inputs)?))
         }),
         Request::GitRuns { repo } => run(with, |c| {
             if let Err(e) = c.sync() {
@@ -393,7 +417,9 @@ fn list(c: &mut dyn Storage, local: &Local, repo: &str) -> Result<Value, String>
     marks.extend(l.marks());
     repo::write_marks(&seen_file, &marks)?;
     let refs: Vec<[String; 2]> = l.listing().into_iter().map(|(r, o)| [o, r]).collect();
-    Ok(json!({ "refs": refs, "head": l.default_branch() }))
+    // a push makes the repository it names, so only the command knows whether
+    // none of that name is a mistake (helper.rs)
+    Ok(json!({ "refs": refs, "head": l.default_branch(), "exists": l.meta.is_some() || !refs.is_empty() }))
 }
 
 // The jobs a push's refs raise, into the device's CI queue
@@ -496,7 +522,9 @@ fn protected(c: &mut dyn Storage, local: &Local, repo: &str, l: &mut Loaded) {
         (Some(site), true) => crate::talk::fetch(site, &local.username, repo).unwrap_or_default(),
         _ => vec![],
     };
-    let recs = crate::talk::load(repo::area(c, repo, public).as_mut(), &owner, &rid, &signers, &served, None);
+    // with the names key: without it no pull request is read, and a merge made
+    // before a rule was would be judged as if it named none
+    let recs = crate::talk::load(repo::area(c, repo, public).as_mut(), &owner, &rid, &signers, &served, local.names_key.as_ref());
     if recs.is_empty() {
         return;
     }

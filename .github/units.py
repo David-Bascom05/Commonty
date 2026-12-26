@@ -50,20 +50,22 @@ SCREENS = {
     "app/web/screens/mail": ["mail"],
     "app/web/screens/movies": ["movies"],
     "app/web/screens/pages": ["pages"],
+    "app/web/screens/passwords": ["passwords"],
     "app/web/screens/photos": ["photos"],
     "app/web/screens/music": ["music"],
     "app/web/screens/projects": ["projects"],
     "app/web/screens/settings/org.js": ["org"],
     "app/web/screens/settings/org.css": ["org"],
-    "app/web/screens/settings/movies.js": ["settings", "movies"],
-    "app/web/screens/settings/pages.js": ["settings", "pages"],
-    "app/web/screens/settings/music.js": ["settings", "music"],
+    "app/web/screens/settings/projects.js": ["settings", "projects"],
     "app/web/screens/settings": ["settings"],
     "app/web/screens/signin": ["shell"],
     "app/web/screens/home.js": ["shell"],
     "app/web/screens/home.css": ["shell"],
     "app/web/screens/arrange.js": ["shell"],
 }
+# shared by some services' screens alone, and what About shows (test_units.py)
+SCREENS |= {"app/web/shared/preview": ["git"], "app/web/shared/photo": ["photos"],
+            "app/web/licences": ["settings"], "app/web/whatsnew.txt": ["settings"]}
 PAGES = ["app/web", "app/isolation"]
 
 # the walk's own files: its fixtures of one service, else every section
@@ -74,6 +76,7 @@ WALK_FILES = {
     "app/tauri/src/walk_music.rs": ["music"],
     "app/tauri/src/walk_projects.rs": ["projects"],
     "app/tauri/src/walk_computers.rs": ["computers"],
+    "app/tauri/src/walk_ssh.rs": ["computers"],
     "app/tauri/src/walk_org.rs": ["org"],
 }
 WALK_ALL = ["app/tauri/src/walk.rs", "app/tauri/src/walk_layout.js", "app/check-native-ui.sh",
@@ -202,8 +205,10 @@ def promise(f, d):
     return rel in ("api.txt", "Cargo.toml", "build.rs") or (rel.startswith("tests/contract") and rel.endswith(".rs"))
 
 
-def plan(files, names, deps):
-    """What a change runs. files None: everything (main, tags, an unknown range)"""
+def plan(files, names, deps, walked=None):
+    """What a change runs. files None: everything (main, tags, an unknown range).
+    walked: the sections of a file of the whole walk of which only some steps changed"""
+    walked = walked or {}
     dirs = sorted(deps)
     if files is None or any(matches(f, p) for f in files for p in EVERYTHING):
         return {"all": True, "units": sorted(names[d] for d in dirs), "touched": [], "promised": [], "audits": [],
@@ -242,7 +247,7 @@ def plan(files, names, deps):
         if f in WALK_FILES:
             sections.update(WALK_FILES[f])
         if f in WALK_ALL:
-            sections.update(SECTIONS)
+            sections.update(walked.get(f, SECTIONS))
     walk = bool(sections)
     if walk:
         sections.add("shell")
@@ -260,12 +265,13 @@ def plan(files, names, deps):
 
 
 # The walk over up to SHARDS machines side by side: seconds each section took
-# in one whole walk, to share them out evenly; only the balance depends on these
+# in one whole walk, to share them out evenly; only the balance depends on
+# these. Measured on GitHub's machines, 2026-12-25
 SHARDS = 3
-SECONDS = {"mail": 16, "photos": 119, "movies": 177, "files": 10, "git": 192, "settings": 213, "games": 40,
-           "computers": 59, "org": 92, "passwords": 15, "pages": 60, "projects": 90, "music": 30}
-# projects and music: guesses from their steps (47 and 15, about 1.7 s each as
-# Passwords' were), not measured yet
+SECONDS = {"mail": 26, "photos": 136, "movies": 180, "files": 20, "git": 205, "settings": 226, "games": 80,
+           "computers": 49, "org": 89, "passwords": 192, "pages": 162, "projects": 300, "music": 215}
+# the agent, locked-app and mail-frame tests, on the first machine
+AGENT = 130
 # organisations' steps start from Settings (walk.rs, NEEDS)
 TOGETHER = {"org": "settings"}
 
@@ -276,7 +282,7 @@ def shards(sections, n=SHARDS):
     for s in SECONDS:
         if s in sections:
             groups.setdefault(TOGETHER.get(s, s), []).append(s)
-    bins = [[0, []] for _ in range(n)]
+    bins = [[AGENT if i == 0 else 0, []] for i in range(n)]
     for group in sorted(groups.values(), key=lambda g: (-sum(SECONDS[s] for s in g), g[0])):
         least = min(bins, key=lambda b: b[0])
         least[0] += sum(SECONDS[s] for s in group)

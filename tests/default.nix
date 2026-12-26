@@ -366,6 +366,50 @@ in
         mv log $out
       '';
 
+  # where one came from in Git, and the way back there
+  git-ui =
+    pkgs.runCommand "git-ui-test"
+      {
+        nativeBuildInputs = [ pkgs.nodejs ];
+      }
+      ''
+        mkdir -p screens/git
+        cp ${../app/web/screens/git/trail.js} screens/git/trail.js
+        cp ${../app/web/screens/git/trail.test.mjs} screens/git/trail.test.mjs
+        HOME=$TMPDIR node --test screens/git/trail.test.mjs
+        touch $out
+      '';
+
+  # every page of the app's screens reached, and left to its parent, by the
+  # links that show (tests/ui/crawl.js), and a repository's settings used with a
+  # box that answers late or not at all (tests/ui/settings.js), and its front page
+  # over runs run again and a count still going (tests/ui/front.js), and a pull
+  # request's files with comments on their lines (tests/ui/pull.js), and each tab
+  # of a repository pressed for the first time (tests/ui/tabs.js)
+  ui-crawl =
+    pkgs.runCommand "ui-crawl"
+      {
+        # a screen with form fields needs a font to measure, or Chromium stops
+        FONTCONFIG_FILE = pkgs.makeFontsConf { fontDirectories = [ pkgs.dejavu_fonts ]; };
+        nativeBuildInputs = [
+          pkgs.python3
+          pkgs.curl
+        ];
+      }
+      ''
+        bash ${./ui/crawl-test.sh} ${./ui} ${../app/web} ${pkgs.chromium}/bin/chromium crawl ${../app/site} > log || { cat log; exit 1; }
+        rm -rf served home
+        bash ${./ui/crawl-test.sh} ${./ui} ${../app/web} ${pkgs.chromium}/bin/chromium settings ${../app/site} >> log || { cat log; exit 1; }
+        rm -rf served home
+        bash ${./ui/crawl-test.sh} ${./ui} ${../app/web} ${pkgs.chromium}/bin/chromium front ${../app/site} >> log || { cat log; exit 1; }
+        rm -rf served home
+        bash ${./ui/crawl-test.sh} ${./ui} ${../app/web} ${pkgs.chromium}/bin/chromium pull ${../app/site} >> log || { cat log; exit 1; }
+        rm -rf served home
+        bash ${./ui/crawl-test.sh} ${./ui} ${../app/web} ${pkgs.chromium}/bin/chromium tabs ${../app/site} >> log || { cat log; exit 1; }
+        cat log
+        mv log $out
+      '';
+
   # Photos' video player in a real Chromium, on phone-like samples made with
   # ffmpeg (tests/photos/video-test.sh)
   photos-video =
@@ -671,11 +715,30 @@ in
     assert (settings big).installed.maximum_scratch_bytes == 64 * gib;
     assert (settings small).installed.maximum_scratch_bytes == 64 * gib;
     # remote computers on every box that qualifies (os/services/compute/
-    # capability.nix): a quarter of its cores and memory, its images built
+    # capability.nix): all but 4 GiB of its memory, each core promised twice,
+    # its images built
     # by the box itself, and the release says so to the controller
     assert big.commonty.compute.enable;
-    assert big.commonty.compute.capacity == { cpuMillis = 2000; memory = 4 * gib; };
-    assert builtins.elem "compute-memory:4096" big.commonty.control.capabilities;
+    assert big.commonty.compute.capacity == { cpuMillis = 16000; memory = 12 * gib; };
+    assert builtins.elem "compute-memory:12288" big.commonty.control.capabilities;
+    # and the whole machine, hosting computers or not (the allowance)
+    assert builtins.elem "box-cpu:8000" big.commonty.control.capabilities;
+    assert builtins.elem "box-memory:8192" small.commonty.control.capabilities;
+    assert builtins.elem "compute-shared" big.commonty.control.capabilities;
+    # boxes of 8, 16 and 33 GB as they report themselves (7, 14 and 30 GiB);
+    # on the largest a 12 GiB game server fits beside a 5 GiB computer
+    assert
+      let
+        of = cpus: memoryGiB: (import ../os/services/compute/capability.nix { inherit (pkgs) lib; }).capacity { inherit cpus memoryGiB; };
+      in
+      of 4 7 == { cpuMillis = 8000; memoryMiB = 3 * 1024; }
+      && of 8 14 == { cpuMillis = 16000; memoryMiB = 10 * 1024; }
+      && of 24 30 == { cpuMillis = 48000; memoryMiB = 26 * 1024; }
+      # 12,288 MiB and 4 cores, the VM's own 256 MiB on top: on the 33 GB
+      # box beside a 5 GiB, 5 core computer, never on the 16 GB one
+      && (12288 + 256) + (5 * 1024 + 256) <= (of 24 30).memoryMiB
+      && 4000 + 5000 <= (of 24 30).cpuMillis
+      && 12288 + 256 > (of 8 14).memoryMiB;
     assert builtins.elem "commonty-compute-orders" big.systemd.services.commonty-control.serviceConfig.SupplementaryGroups;
     # the storage service hands the private network's attach socket to the
     # compute service's group: it must be in it to (release 0.36 was not)
@@ -712,6 +775,13 @@ in
       kept windows-lean cannot "the box has no Windows licence of its own"
       jq -e '.state == "cannot"' builds/ci-windows-lean.json
       [ "$(stat -c %a builds/ci-nixos.json)" = 644 ]
+      # a build waits for memory only while computers run
+      echo "MemAvailable: 4194304 kB" > mem
+      systemctl() { return 0; }
+      MEMINFO=mem room 3
+      if MEMINFO=mem room 4; then exit 1; fi
+      systemctl() { return 3; }
+      MEMINFO=mem room 40
       touch $out
     '';
 
@@ -812,6 +882,7 @@ in
         cp -r ${../app/web/fonts} site/app/web/fonts
         mkdir -p site/app/web/screens/docs
         cp ${../app/web/screens/docs/guide.js} site/app/web/screens/docs/guide.js
+        cp ${../app/web/screens/docs/find.js} site/app/web/screens/docs/find.js
         mkdir -p site/app/tauri site/app/android
         cp ${../app/sign-sums.sh} site/app/sign-sums.sh
         # /add leads into the app: the Android links file, one copy
@@ -838,7 +909,7 @@ in
   storage-with-protection = (withProtection pkgs).callPackage ../core/storage/package.nix {
     runTests = true;
   };
-  # released 0.46's boxes and client beside this tree's, on the same disks
+  # the release before's boxes and client beside this tree's, on the same disks
   storage-released = import ./storage/released.nix { inherit pkgs; };
   # the speed targets one machine can measure, each against a yardstick
   # measured in the same run (core/storage/BENCHMARKS.md)
@@ -990,6 +1061,18 @@ in
         cat log
         mv log $out
       '';
+  # the sidebar's tree in a real Chromium: keys, presses and drags, in Docs and
+  # in Git (tests/window/tree.mjs)
+  tree-window =
+    pkgs.runCommand "tree-window"
+      {
+        nativeBuildInputs = [ pkgs.nodejs ];
+      }
+      ''
+        HOME=$TMPDIR node ${./window}/tree.mjs ${../app/web} ${pkgs.chromium}/bin/chromium > log
+        cat log
+        mv log $out
+      '';
   # Photos at a phone's and a window's sizes in a real Chromium: its photos
   # show below the menu (tests/window/photos.mjs)
   photos-window =
@@ -999,6 +1082,38 @@ in
       }
       ''
         HOME=$TMPDIR node ${./window}/photos.mjs ${../app/web} ${pkgs.chromium}/bin/chromium > log
+        cat log
+        mv log $out
+      '';
+  # the file viewers in a real Chromium: parts drawn, compared, and their text
+  # where they can't be (tests/window/previews.mjs)
+  previews-window =
+    pkgs.runCommand "previews-window"
+      {
+        nativeBuildInputs = [ pkgs.nodejs ];
+        # without a system font a file's text is there, but not drawn
+        FONTCONFIG_FILE = pkgs.makeFontsConf { fontDirectories = [ pkgs.dejavu_fonts.minimal ]; };
+      }
+      ''
+        mkdir -p window web/preview
+        cp ${./window/corner.mjs} window/corner.mjs
+        cp ${./window/previews.mjs} window/previews.mjs
+        cp ${./web/preview/shapes.mjs} web/preview/shapes.mjs
+        cp ${./web/preview/pictures.mjs} web/preview/pictures.mjs
+        cp ${./web/preview/kicad.mjs} web/preview/kicad.mjs
+        HOME=$TMPDIR node window/previews.mjs ${../app/web} ${pkgs.chromium}/bin/chromium > log
+        cat log
+        mv log $out
+      '';
+  # Docs in a real Chromium with the real guides: folders fold, a guide has the
+  # window's width, results are short and open (tests/window/docs.mjs)
+  docs-window =
+    pkgs.runCommand "docs-window"
+      {
+        nativeBuildInputs = [ pkgs.nodejs ];
+      }
+      ''
+        HOME=$TMPDIR node ${./window}/docs.mjs ${../app/web} ${../docs/guide} ${pkgs.chromium}/bin/chromium > log
         cat log
         mv log $out
       '';
@@ -1014,6 +1129,30 @@ in
         cat log
         mv log $out
       '';
+  # the text editor every app has: its parts, then the whole of it in a real
+  # Chromium, Markdown in and out (tests/window/editor.mjs)
+  editor-window =
+    pkgs.runCommand "editor-window"
+      {
+        nativeBuildInputs = [ pkgs.nodejs ];
+        # the emoji and signs in its texts: Chromium ends on one that no font has
+        FONTCONFIG_FILE = pkgs.makeFontsConf {
+          fontDirectories = [
+            pkgs.dejavu_fonts.minimal
+            pkgs.noto-fonts-color-emoji
+          ];
+        };
+      }
+      ''
+        mkdir -p web/shared/kit web/kit
+        cp ${../app/web/shared/kit/tones.js} web/shared/kit/tones.js
+        cp -r ${../app/web/shared/editor} web/shared/editor
+        cp ${../app/web/kit/mdparts.js} web/kit/mdparts.js
+        HOME=$TMPDIR node --test web/shared/editor/kinds.test.mjs web/shared/editor/lines.test.mjs web/shared/editor/marks.test.mjs web/shared/editor/nest.test.mjs web/shared/editor/table.test.mjs web/shared/editor/take.test.mjs web/shared/editor/undo.test.mjs
+        HOME=$TMPDIR node ${./window}/editor.mjs ${../app/web} ${pkgs.chromium}/bin/chromium > log
+        cat log
+        mv log $out
+      '';
   # what Settings, Devices and the other W9 apps publish to Monty
   monty-w9 = pkgs.callPackage ../core/monty/w9/package.nix { runTests = true; };
   # the window's side of W9: where its places are, and the state Settings and Home share
@@ -1023,7 +1162,9 @@ in
         nativeBuildInputs = [ pkgs.nodejs ];
       }
       ''
-        mkdir -p kit screens
+        mkdir -p kit screens/pages shared/editor
+        cp ${../app/web/shared/editor/take.js} shared/editor/take.js
+        cp ${../app/web/shared/editor/marks.js} shared/editor/marks.js
         cp ${../app/web/kit/monty.js} kit/monty.js
         cp ${../app/web/screens/monty-w9.js} screens/monty-w9.js
         cp ${../app/web/screens/monty-w9.test.mjs} screens/monty-w9.test.mjs
@@ -1031,26 +1172,33 @@ in
         cp ${../app/web/screens/settings/about-text.test.mjs} screens/about-text.test.mjs
         cp ${../app/web/screens/photos/added.js} screens/added.js
         cp ${../app/web/screens/photos/added.test.mjs} screens/added.test.mjs
+        cp ${../app/web/screens/photos/glances.js} screens/glances.js
+        cp ${../app/web/screens/photos/glances.test.mjs} screens/glances.test.mjs
+        HOME=$TMPDIR node --test screens/glances.test.mjs
         cp ${../app/web/screens/settings/box-meta.js} screens/box-meta.js
         cp ${../app/web/screens/settings/box-meta.test.mjs} screens/box-meta.test.mjs
-        cp ${../app/web/screens/pages/edits.js} screens/edits.js
-        cp ${../app/web/screens/pages/edits.test.mjs} screens/edits.test.mjs
-        cp ${../app/web/screens/pages/take.js} screens/take.js
-        cp ${../app/web/screens/pages/take.test.mjs} screens/take.test.mjs
-        cp ${../app/web/screens/pages/cell.js} screens/cell.js
-        cp ${../app/web/screens/pages/cell.test.mjs} screens/cell.test.mjs
-        cp ${../app/web/screens/pages/kinds.js} screens/kinds.js
-        cp ${../app/web/screens/pages/kinds.test.mjs} screens/kinds.test.mjs
-        cp ${../app/web/screens/pages/links.js} screens/links.js
-        cp ${../app/web/screens/pages/links.test.mjs} screens/links.test.mjs
-        cp ${../app/web/screens/pages/files.js} screens/files.js
-        cp ${../app/web/screens/pages/files.test.mjs} screens/files.test.mjs
-        cp ${../app/web/screens/pages/emoji.js} screens/emoji.js
-        cp ${../app/web/screens/pages/iconsearch.js} screens/iconsearch.js
-        cp ${../app/web/screens/pages/icons.test.mjs} screens/icons.test.mjs
+        cp ${../app/web/screens/pages/edits.js} screens/pages/edits.js
+        cp ${../app/web/screens/pages/edits.test.mjs} screens/pages/edits.test.mjs
+        cp ${../app/web/screens/pages/fields.js} screens/pages/fields.js
+        cp ${../app/web/screens/pages/fields.test.mjs} screens/pages/fields.test.mjs
+        cp ${../app/web/screens/pages/history.js} screens/pages/history.js
+        cp ${../app/web/screens/pages/filter.js} screens/pages/filter.js
+        cp ${../app/web/screens/pages/filter.test.mjs} screens/pages/filter.test.mjs
+        cp ${../app/web/screens/pages/history.test.mjs} screens/pages/history.test.mjs
+        cp ${../app/web/screens/pages/cell.js} screens/pages/cell.js
+        cp ${../app/web/screens/pages/cell.test.mjs} screens/pages/cell.test.mjs
+        cp ${../app/web/screens/pages/links.js} screens/pages/links.js
+        cp ${../app/web/screens/pages/links.test.mjs} screens/pages/links.test.mjs
+        cp ${../app/web/screens/pages/files.js} screens/pages/files.js
+        cp ${../app/web/screens/pages/files.test.mjs} screens/pages/files.test.mjs
+        cp ${../app/web/shared/emoji/list.js} screens/list.js
+        cp ${../app/web/shared/emoji/search.js} screens/search.js
+        cp ${../app/web/shared/emoji/search.test.mjs} screens/search.test.mjs
         cp ${../app/web/kit/within.js} screens/within.js
         cp ${../app/web/kit/within.test.mjs} screens/within.test.mjs
         cp ${../app/web/screens/photos/steps.js} screens/steps.js
+        cp ${../app/web/screens/photos/facts.js} screens/facts.js
+        cp ${../app/web/screens/photos/facts.test.mjs} screens/facts.test.mjs
         cp ${../app/web/screens/photos/steps.test.mjs} screens/steps.test.mjs
         cp ${../app/web/shared/photo/look.js} screens/look.js
         cp ${../app/web/shared/photo/look.test.mjs} screens/look.test.mjs
@@ -1059,8 +1207,25 @@ in
         cp ${../app/web/screens/photos/frame.test.mjs} screens/frame.test.mjs
         cp ${../app/web/screens/photos/edit.test.mjs} screens/edit.test.mjs
         HOME=$TMPDIR node --test screens/frame.test.mjs screens/edit.test.mjs
-        HOME=$TMPDIR node --test screens/monty-w9.test.mjs screens/about-text.test.mjs screens/added.test.mjs screens/box-meta.test.mjs screens/edits.test.mjs screens/take.test.mjs screens/cell.test.mjs screens/kinds.test.mjs screens/files.test.mjs screens/links.test.mjs screens/icons.test.mjs screens/within.test.mjs screens/look.test.mjs screens/steps.test.mjs
+        HOME=$TMPDIR node --test screens/monty-w9.test.mjs screens/about-text.test.mjs screens/added.test.mjs screens/box-meta.test.mjs screens/pages/edits.test.mjs screens/pages/fields.test.mjs screens/pages/filter.test.mjs screens/pages/history.test.mjs screens/pages/cell.test.mjs screens/pages/files.test.mjs screens/pages/links.test.mjs screens/search.test.mjs screens/within.test.mjs screens/look.test.mjs screens/steps.test.mjs screens/facts.test.mjs
         touch $out
+      '';
+  # the apps' pages in a real Chromium, filled, empty, refused and not answered
+  # yet: nothing blank, cut off or over anything else (tests/window/states)
+  app-states =
+    pkgs.runCommand "app-states"
+      {
+        nativeBuildInputs = [ pkgs.nodejs ];
+        # with no system font at all Chromium loads no font a style names, and
+        # what is in the app's monospaced one (an address) is not drawn
+        FONTCONFIG_FILE = pkgs.makeFontsConf { fontDirectories = [ pkgs.dejavu_fonts.minimal ]; };
+      }
+      ''
+        for app in ${./window}/states/*.mjs; do
+          HOME=$TMPDIR node "$app" ${../app/web} ${pkgs.chromium}/bin/chromium >> log
+        done
+        cat log
+        mv log $out
       '';
   # Monty's docs knowledge: the help bundle, chunks, the on-device index, docs.search, its evaluation
   monty-docs = pkgs.callPackage ../core/monty/docs/package.nix { runTests = true; };
@@ -1149,19 +1314,8 @@ in
       inherit (pkgs) lib;
       rust = import ../core/rust.nix { inherit pkgs lib; };
       members = (rust.workspace { }).workspaceMembers;
-      # what os/ installs on a box
-      shipped = [
-        "commonty"
-        "commonty-ci-executor"
-        "commonty-compute-program"
-        "commonty-control-agent"
-        "commonty-git-box"
-        "commonty-mail-box"
-        "commonty-movies-convert"
-        "commonty-storage-net"
-      ];
       crates = lib.unique (
-        lib.concatMap (n: [ members.${n}.build ] ++ members.${n}.build.completeDeps) shipped
+        lib.concatMap (n: [ members.${n}.build ] ++ members.${n}.build.completeDeps) rust.shipped
       );
       named = f: builtins.match "(.*[-_])?(test|tests|testing|test-util|test-utils)([-_].*)?" f != null;
       bad = lib.concatMap (
@@ -1169,7 +1323,23 @@ in
         map (f: "${c.crateName} ${c.version}: ${f}") (
           lib.filter (f: named f || lib.elem f (rust.testOnly.${c.crateName} or [ ])) (c.crateFeatures or [ ])
         )
-      ) crates;
+      ) crates
+      # what the programs share is libraries' features: of our own crates each
+      # has what it asks for alone (core/rust.nix)
+      ++ lib.concatMap (
+        p:
+        let
+          own = b: lib.listToAttrs (
+            map (c: lib.nameValuePair c.crateName (lib.sort lib.lessThan c.crateFeatures)) (
+              lib.filter (c: members ? ${c.crateName}) ([ b ] ++ b.completeDeps)
+            )
+          );
+          alone = own members.${p}.alone;
+        in
+        lib.mapAttrsToList (n: f: "${p} alone builds ${n} with [${toString (alone.${n} or [ ])}], the box's with [${toString f}]") (
+          lib.filterAttrs (n: f: f != alone.${n} or null) (own members.${p}.build)
+        )
+      ) rust.shipped;
     in
     pkgs.runCommand "shipped-features" { } (
       if bad == [ ] then
@@ -1187,7 +1357,7 @@ in
       };
     in
     pkgs.runCommand "cargo-nix-current" { nativeBuildInputs = [ pkgs.crate2nix pkgs.cargo ]; } ''
-      cp -r ${rust.cargoSource [ ]} src
+      cp -r ${rust.manifests} src
       chmod -R u+w src
       cd src
       export CARGO_HOME=$TMPDIR/cargo-home
@@ -1217,7 +1387,7 @@ in
   storage-disks = vm "storage" "disks" { timeout = 1200; };
   # three homes: the account protected, and kept so with a home gone (GitHub: five 2 GiB VMs)
   storage-protected = vm "storage" "protected" { timeout = 1200; };
-  # boxes of 0.46 and of this release together, under either Worker
+  # boxes of the release before (flake.nix, released) and of this one together, under either Worker
   # Every wait of mixed.py at its longest is far more than a CI job holds:
   #     720 s  before the first box is lost: 120 + 300 + 300
   #   4,700 s  the released Worker: 4 boxes lost, each 800 + 300, and 300
@@ -1238,8 +1408,8 @@ in
   # a member's private network across two homes: VMs, a database standby,
   # devices, a guest, a stranger and a removed member
   network-vm = vm "network" "privnet" { timeout = 1200; };
-  # a box of this release beside one of the released 0.46 over the feed: an
-  # older box is asked for everything again once, and the link stays up
+  # a box of this release beside one of the release before over the feed: a
+  # record early for good never costs them their link
   network-mixed-feed = vm "network" "mixed-feed" { timeout = 900; };
   # the same machines, measured: reads in the house against plain TCP, a movie
   # starting, a device catching up after a week (storage/BENCHMARKS.md)
@@ -1256,25 +1426,30 @@ in
   # the box's git service sees only what it serves
   git-reach = vm "git" "git-reach" { };
   control-vm = vm "control" "control-vm" { };
-  # the released controller opens the state this one writes, and carries on:
-  # the way back when this one is broken (docs/design/addresses.md, Mixed
-  # releases). The released code with one test of ours put beside its own
+  # the live controller, and the released one, open the state this one writes
+  # and carry on: the way back when this one is broken (docs/design/
+  # addresses.md, Mixed releases). Their code with one test of ours beside it
   control-way-back =
     let
-      released = "${inputs.released}/core";
-      rust = import "${released}/rust.nix" { inherit pkgs; inherit (pkgs) lib; };
-      worker = pkgs.runCommand "controller-released-with-our-state" { } ''
-        mkdir -p $out/tests
-        cp -r ${released}/control/worker/{Cargo.toml,src} $out/
-        cp ${../core/control/worker/tests/way-back}/{opens.rs,state.json} $out/tests/
-      '';
+      into =
+        name: tree:
+        let
+          rust = import "${tree}/core/rust.nix" { inherit pkgs; inherit (pkgs) lib; };
+          worker = pkgs.runCommand "controller-${name}-with-our-state" { } ''
+            mkdir -p $out/tests
+            cp -r ${tree}/core/control/worker/{Cargo.toml,src} $out/
+            cp ${./control/way-back.rs} $out/tests/opens.rs
+            cp ${../core/control/worker/tests/way-back/state.json} $out/tests/state.json
+          '';
+        in
+        (rust.tested
+          (rust.workspace {
+            commonty-control-core = "${tree}/core/control/core";
+            commonty-control-worker = worker;
+          }).workspaceMembers.commonty-control-worker
+        ).test;
     in
-    (rust.tested
-      (rust.workspace {
-        commonty-control-core = "${released}/control/core";
-        commonty-control-worker = worker;
-      }).workspaceMembers.commonty-control-worker
-    ).test;
+    pkgs.linkFarm "control-way-back" (pkgs.lib.mapAttrs into { live = inputs.controller; inherit (inputs) released; });
   # a job on each engine a box runs Linux jobs on (docs/design/ci.md, VM
   # engines): Cloud Hypervisor, the default, and QEMU
   ci-vm = vm "ci" "ci-vm" { helpers = [ ./ci/attempt.py ]; timeout = 900; };

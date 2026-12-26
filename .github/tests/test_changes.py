@@ -2,8 +2,10 @@
 # The rules of .github/changes.py: what a run needs, and that an earlier pass
 # counts only for the same inputs, in a run of this repository.
 # Run: python3 -B .github/tests/test_changes.py
+import glob
 import json
 import os
+import re
 import sys
 import unittest
 from unittest import mock
@@ -31,7 +33,7 @@ class Case(unittest.TestCase):
 
         def gh(path, key):
             if key == "workflow_runs":
-                return list(runs)
+                return [{**r, "display_title": r["display_title"] or workflow} for r in runs]
             return [{"name": n, "conclusion": c} for n, c in (jobs or {})[int(path.split("/")[2])].items()]
 
         units_of = changes.units_of.__wrapped__
@@ -48,12 +50,114 @@ class Desktop(unittest.TestCase):
         plan = units.plan(["core/storage/store/src/lib.rs", "app/web/kit/tip.js"], changes.NAMES, changes.DEPS)
         self.assertIn("commonty-app-core", plan["audits"])
         self.assertEqual(sorted(changes.desktop_units(plan)), sorted(changes.DESKTOP))
-        with mock.patch.object(changes, "git", lambda *a: "#[cfg(windows)]\nfn f() {}"):
+        with mock.patch.object(changes, "git", lambda _, what: "#[cfg(windows)]\nfn f() {" + what[0] + "}"):
             self.assertTrue(changes.platform_change(["core/storage/store/src/lib.rs", "app/web/kit/tip.js"], BASE, NOW))
 
     def test_a_desktop_change_with_a_page_change_tests_that_unit_and_the_audits(self):
         plan = units.plan(["app/photos/src/photos.rs", "app/web/kit/tip.js"], changes.NAMES, changes.DEPS)
         self.assertEqual(sorted(changes.desktop_units(plan)), ["commonty-app-core", "commonty-app-photos"])
+
+
+def there(f):
+    with open(os.path.join(changes.ROOT, f)) as t:
+        return t.read()
+
+
+class Shared(unittest.TestCase):
+    """A file all the app's jobs share counts for what differs in it"""
+
+    def app(self, edits, more=()):
+        """The plan of a change of files' texts, {file: (old, new)}, and of other files"""
+        def git(_, what):
+            commit, f = what.split(":")
+            text = there(f)
+            if commit == NOW and f in edits:
+                self.assertIn(edits[f][0], text, f)
+                text = text.replace(*edits[f], 1)
+            return text
+        with mock.patch.object(changes, "git", git), mock.patch.object(changes, "gh", lambda *a: []), \
+                mock.patch.object(changes, "between", lambda *a: [*edits, *more]), \
+                mock.patch.object(changes, "units_of", changes.units_of.__wrapped__):
+            out = changes.app(BASE, NOW, "test", "workflow_dispatch")
+        walk = {s for m in json.loads(out["walk"]) for s in m["sections"].split(",")}
+        return {**out, "linux": out["linux"].split(), "walk": walk, "platforms": json.loads(out["platforms"])}
+
+    def everything(self, out):
+        self.assertEqual(set(out["linux"]) | set(changes.STORAGE), set(changes.NAMES.values()))
+        self.assertEqual(out["walk"], set(units.SECONDS))
+        self.assertEqual(out["platforms"][0]["units"].split(), changes.DESKTOP)
+        self.assertTrue(out["lint"] and out["android"])
+
+    def test_a_job_of_the_workflow_starts_itself(self):
+        yml = changes.APP_YML
+        walk = self.app({yml: ("run: ./check-native-ui.sh", "run: ./check-native-ui.sh all")})
+        self.assertEqual((walk["walk"], walk["linux"], walk["platforms"], walk["android"]), (set(units.SECONDS), [], [], False))
+        # the app they walk is built in a job of its own
+        built = self.app({yml: ("commonty-app commonty-cli git-remote-commonty", "commonty-app  commonty-cli git-remote-commonty")})
+        self.assertEqual((built["walk"], built["linux"], built["platforms"], built["android"]), (set(units.SECONDS), [], [], False))
+        mac = self.app({yml: ("commonty-app --smoke", "commonty-app --smoke x")})
+        self.assertEqual((mac["walk"], mac["linux"], mac["platforms"][0]["units"].split()), (set(), [], changes.DESKTOP))
+        android = self.app({yml: ("--target aarch64-linux-android --lib", "--target aarch64-linux-android --lib -v")})
+        self.assertEqual((android["walk"], android["linux"], android["platforms"], android["android"]), (set(), [], [], True))
+        # with another change, both
+        both = self.app({yml: ("commonty-app --smoke", "commonty-app --smoke x")}, ["app/web/screens/music/music.js"])
+        self.assertEqual((both["walk"], both["linux"]), ({"music"}, ["commonty-app-core"]))
+        # what they share, the plan's own job, or one this does not know: all
+        for edit in (("CARGO_TERM_COLOR: always", "CARGO_TERM_COLOR: never"), ("changes.py app\n", "changes.py app \n"),
+                     ("\n  walk:\n", "\n  new:\n    runs-on: x\n  walk:\n")):
+            self.everything(self.app({yml: edit}))
+
+    def test_how_a_machine_is_set_up_is_tried_on_linux(self):
+        out = self.app({}, [".github/actions/cargo-cache/cache.py"])
+        self.assertEqual((set(out["linux"]) | set(changes.STORAGE), out["android"]), (set(changes.NAMES.values()), True))
+
+    def test_every_job_of_the_workflow_is_known(self):
+        jobs = set(re.findall(r"(?m)^  ([\w-]+):$", there(changes.APP_YML).partition("\njobs:\n")[2]))
+        self.assertEqual(jobs, changes.APP_JOBS | {"changes", "app-required", "caches"})
+
+    def test_a_step_of_the_walk_walks_its_section(self):
+        rs = changes.WALK_RS
+        for step, sections in {"Music": {"music"}, "GitHome": {"git"}, "VideoHevc": {"photos"}, "PhonePhotos": {"photos"},
+                               "SettingsAccount": {"settings", "org"}}.items():
+            out = self.app({rs: (f'        s("{step}", "', f'        s("{step}", " ')})
+            self.assertEqual(out["walk"], sections, step)
+            self.assertEqual((out["linux"], out["platforms"]), (["commonty-app"], []), step)
+        # the shell's steps, a table, a helper, the walk itself: all
+        for edit in (('        s("Login", "', '        s("Login", " '), ('("Music", "music")', '("Music", "movies")'),
+                     ('window.__w = {', 'window.__w = { '), ("fn total() -> usize {", "fn total() -> usize { ")):
+            self.assertEqual(self.app({rs: edit})["walk"], set(units.SECONDS), edit)
+
+    def test_the_lock_starts_the_crates_that_use_what_changed(self):
+        lock = there("Cargo.lock")
+
+        def ours(name):
+            return re.search(rf'(?ms)^name = "{name}"\nversion = "[^"]*"\ndependencies = \[\n', lock)[0]
+
+        def outside(name):
+            return re.search(rf'(?ms)^name = "{name}"\nversion = "[^"]*"\nsource = .*?checksum = "', lock)[0]
+        one = self.app({"Cargo.lock": (ours("commonty-app-music"), ours("commonty-app-music") + ' "commonty-app-photos",\n')})
+        self.assertIn("commonty-app-music", one["linux"])
+        self.assertIn("commonty-app", one["linux"])
+        self.assertNotIn("commonty-app-mail", one["linux"])
+        self.assertEqual(one["walk"], {"music"})
+        self.assertEqual(one["platforms"][0]["os"], "windows-latest")
+        # what they are all built from
+        all_of = self.app({"Cargo.lock": (outside("serde_core"), outside("serde_core") + "0")})
+        self.assertLess(80, len(all_of["linux"]))
+        self.assertEqual(all_of["walk"], set(units.SECONDS))
+        # a new member starts itself; what all are built with, and a compiler, all
+        self.everything(self.app({"Cargo.toml": ("[profile.", "[profile.none]\nopt-level = 1\n[profile.")}))
+        self.everything(self.app({}, ["rust-toolchain.toml"]))
+
+    def test_a_page_starts_its_screen_and_the_audits_alone(self):
+        for screen in ("passwords", "music", "photos"):
+            out = self.app({}, [f"app/web/screens/{screen}/{screen}.js"])
+            self.assertEqual((out["walk"], out["linux"], out["app_build"], out["platforms"], out["lint"], out["android"]),
+                             ({screen}, ["commonty-app-core"], False, [], "", False))
+
+    def test_what_a_desktop_system_runs_starts_them(self):
+        for f in ("app/tauri/tauri.conf.json", "app/tauri/src/smoke.rs", "app/tauri/src/doortest.rs", "app/tauri/capabilities/main.json"):
+            self.assertEqual(len(self.app({}, [f])["platforms"]), 2, f)
 
 
 class Asked(Case):
@@ -67,8 +171,9 @@ class Asked(Case):
         self.assertEqual((app["mode"], app["android"]), ("test", "true"))
         for wf in ("os", "storage", "proofs"):
             self.assertEqual(set(self.plan(wf).values()), {"test", "true"}, wf)
-        asked = [t["check"] for t in json.loads(self.plan("vm")["vm"])]
-        self.assertEqual(sorted(asked), sorted(n for n in changes.tests() if not n.startswith("ci-vm-windows") and n != changes.IMAGE))
+        vm = self.plan("vm")
+        asked = [t["check"] for t in json.loads(vm["vm"])]
+        self.assertEqual(sorted(set(asked)), sorted(n for n in changes.tests() if not n.startswith("ci-vm-windows") and n != changes.IMAGE))
         self.assertEqual(asked[0], "storage-mixed")
 
     def test_the_full_image_is_tested_for_what_it_is_made_from_alone(self):
@@ -106,6 +211,112 @@ class Asked(Case):
     def test_a_file_no_area_names_starts_every_vm_test_but_the_long(self):
         asked = {t["check"] for t in json.loads(self.plan("vm", ["flake.lock"])["vm"])}
         self.assertEqual(asked, {n for n in changes.tests() if not n.startswith("ci-vm-windows")} - {*changes.LONG, changes.IMAGE})
+
+    def test_a_screen_starts_no_vm_test(self):
+        for f in ("app/web/screens/music/music.js", "app/music/src/music.rs", "core/music/core/src/archive.rs", "core/photos/render/src/edit.rs",
+                  "tests/web/photos_editor.test.mjs", "tests/kit/icon-lines.sh", "tests/no-addresses.sh"):
+            self.assertEqual(self.plan("vm", [f])["vm"], "[]", f)
+        self.assertNotEqual(self.plan("vm", ["tests/lib/installed.py"])["vm"], "[]")
+        # and no VM test reads a folder that starts none
+        areas, folders = {*changes.tests().values()}, set(os.listdir(f"{changes.ROOT}/tests"))
+        for f in glob.glob(f"{changes.ROOT}/tests/*/*.nix"):
+            if f.split("/")[-2] in areas:
+                with open(f) as t:
+                    self.assertLessEqual(folders & set(re.findall(r"\.\./([\w-]+)/", t.read())), areas | {"lib"}, f)
+
+    def test_a_crate_counts_by_the_boxes_built_from_it(self):
+        crates = changes.boxes()[0]
+        with open(os.path.join(changes.ROOT, "core/rust.nix")) as t:
+            shipped = re.findall(r'"([\w-]+)"', re.search(r"(?s)shipped = \[(.*?)\]", t.read())[1])
+        self.assertLessEqual({changes.DIRS[n] for n in shipped}, crates)
+        self.assertNotIn("core/photos/render", crates)
+        self.assertEqual(changes.areas(["core/photos/render/Cargo.toml", "core/photos/render/src/edit.rs"]), set())
+        # in a box, and no area of its own: those of the crates built from it
+        self.assertNotIn("core/power", changes.AREAS)
+        self.assertLessEqual({"access", "control"}, changes.areas(["core/power/src/lib.rs"]))
+        # nothing says where it belongs
+        for f in ("core/none/src/lib.rs", "os/none.nix", "rust-toolchain.toml", "none.txt"):
+            self.assertIsNone(changes.areas(["core/photos/render/src/edit.rs", f]), f)
+
+    def test_what_starts_nothing_in_a_box_is_in_no_vm_test(self):
+        for path in [p for p, a in changes.AREAS.items() if not a and p.startswith("core/")]:
+            for f in glob.glob(f"{changes.ROOT}/tests/*/*.nix"):
+                if f.split("/")[-2] in {*changes.tests().values()} | {"lib"}:
+                    with open(f) as t:
+                        self.assertNotRegex(t.read(), rf"\b{path.split('/')[1]}\b", f)
+
+    def test_the_lock_counts_by_what_a_box_uses_of_it(self):
+        there = {}
+        for f in changes.SHARED[:2]:
+            with open(os.path.join(changes.ROOT, f)) as t:
+                there[f] = t.read()
+
+        def git(_, what):
+            commit, f = what.split(":")
+            if f in there:
+                return to[f] if commit == NOW else there[f]
+            with open(os.path.join(changes.ROOT, f)) as t:
+                return t.read()
+
+        def package(name):
+            return re.search(rf'(?ms)^\[\[package\]\]\nname = "{name}"\nversion = "[^"]*"\nsource = .*?checksum = "', there["Cargo.lock"])[0]
+
+        def reached(f, old, new):
+            to.update(there)
+            to[f] = there[f].replace(old, new, 1)
+            self.assertNotEqual(to[f], there[f])
+            with mock.patch.object(changes, "git", git):
+                return changes.shared(BASE, NOW, changes.boxes()[0])
+
+        to = {}
+        # the window's own, then one every box has
+        tao, serde = package("tao"), package("serde_core")
+        self.assertEqual(reached("Cargo.lock", tao, tao + "0"), set())
+        self.assertLessEqual({"core/cli", "core/storage/net"}, reached("Cargo.lock", serde, serde + "0"))
+        # a new member is no box's; what all are built with is
+        self.assertEqual(reached("Cargo.toml", "members = [", 'members = [\n    "core/none",'), set())
+        self.assertIsNone(reached("Cargo.toml", "[profile.", "[profile.none]\nopt-level = 1\n[profile."))
+        # not to be read: any
+        with mock.patch.object(changes, "git", lambda *a: ""):
+            self.assertIsNone(changes.shared(BASE, NOW, changes.boxes()[0]))
+        with mock.patch.object(changes, "shared", lambda *a, **k: set()):
+            self.assertEqual(self.plan("vm", ["Cargo.toml", "Cargo.lock", "Cargo.nix"])["vm"], "[]")
+        self.assertNotEqual(self.plan("vm", ["Cargo.lock"])["vm"], "[]")
+        # Cargo.nix is made from the two; alone it is another crate2nix's
+        self.assertNotEqual(self.plan("vm", ["Cargo.nix"])["vm"], "[]")
+        self.assertEqual(self.plan("vm", ["Cargo.nix", "app/music/Cargo.toml"])["vm"], "[]")
+
+    def test_a_test_added_or_changed_in_the_list_starts_alone(self):
+        text = ('{ pkgs }: let\n  shared = 1;\nin\n{\n  # a check\n  site = pkgs.runCommand "site" { } "true";\n'
+                '  git-vm = vm "git" "git-vm" { };\n  storage-mixed = vm "storage" "mixed" { timeout = 1; };\n}\n')
+
+        def asked(old, new):
+            to = text.replace(old, new)
+            self.assertNotEqual(to, text)
+
+            def redefined(base, head, real=changes.redefined):
+                with mock.patch.object(changes, "git", lambda _, what: text if what.startswith(BASE) else to):
+                    return real(base, head)
+
+            with mock.patch.object(changes, "redefined", redefined):
+                return sorted(t["check"] for t in json.loads(self.plan("vm", ["tests/default.nix"])["vm"]))
+
+        self.assertEqual(asked('# a check\n  site = pkgs.runCommand "site" { } "true"', '# the check\n  site = pkgs.runCommand "site" { } "false"'), [])
+        self.assertEqual(asked("timeout = 1", "timeout = 2"), ["storage-mixed"])
+        self.assertEqual(asked("  git-vm =", '  mail-vm = vm "mail" "mail-vm" { };\n  git-vm ='), ["mail-vm"])
+        self.assertGreater(len(asked("shared = 1", "shared = 2")), 40)
+
+    def test_a_queued_change_is_compared_with_what_it_changes(self):
+        asked = json.loads(self.plan("vm", ["core/git/src/lib.rs"])["vm"])
+        self.assertEqual([t["same"] for t in asked], [[BASE]] * len(asked))
+        # not where how a test runs changed
+        self.assertEqual(json.loads(self.plan("vm", [".github/vm-plan.py"])["vm"])[0]["same"], [])
+
+    def test_a_test_in_parts_is_a_job_a_part(self):
+        text = open(os.path.join(changes.ROOT, "tests/updates/releases-switch.py")).read()
+        parts = re.findall(r'"([\w-]+)": ', text[text.index("run_parts({"):])
+        got = changes.jobs_of([{"check": "releases-switch", "same": []}, {"check": "git-vm", "same": [BASE]}], changes.tests())
+        self.assertEqual(got, [{"check": "releases-switch", "same": [], "part": p} for p in parts] + [{"check": "git-vm", "same": [BASE], "part": ""}])
 
     def test_every_area_is_a_folder_of_tests(self):
         for path, areas in changes.AREAS.items():
@@ -197,24 +408,49 @@ class Passed(Case):
 
     def test_a_vm_test_that_passed_is_compared_there(self):
         kw = {"runs": [run(1)], "jobs": {1: {"vm (git-vm)": "success", "vm (mail-vm)": "failure"}}}
-        bases = {t["check"]: t["base"] for t in json.loads(self.plan("vm", since=["core/git/src/lib.rs"], **kw)["vm"])}
-        self.assertEqual((bases["git-vm"], bases["mail-vm"], bases["games-vm"]), (THEN, "", ""))
-        bases = {t["check"]: t["base"] for t in json.loads(self.plan("vm", since=["docs/design/ci.md"], **kw)["vm"])}
+        bases = {t["check"]: t["same"] for t in json.loads(self.plan("vm", since=["core/git/src/lib.rs"], **kw)["vm"])}
+        self.assertEqual((bases["git-vm"], bases["mail-vm"], bases["games-vm"]), ([THEN], [], []))
+        bases = {t["check"]: t["same"] for t in json.loads(self.plan("vm", since=["docs/design/ci.md"], **kw)["vm"])}
         self.assertNotIn("git-vm", bases)
         self.assertIn("mail-vm", bases)
-        bases = {t["check"]: t["base"] for t in json.loads(self.plan("vm", since=["tests/prebuilt.sh"], **kw)["vm"])}
-        self.assertEqual(bases["git-vm"], "")
+        bases = {t["check"]: t["same"] for t in json.loads(self.plan("vm", since=[".github/vm-plan.py"], **kw)["vm"])}
+        self.assertEqual(bases["git-vm"], [])
+
+    def test_a_vm_test_left_out_for_its_machines_did_not_pass(self):
+        for ran, base in (("success", [THEN]), ("skipped", [])):
+            with mock.patch.object(changes.Run, "jobs", [{"name": "vm (git-vm)", "conclusion": "success", "steps": [{"name": "The test", "conclusion": ran}]}]):
+                bases = {t["check"]: t["same"] for t in json.loads(self.plan("vm", since=["core/git/src/lib.rs"], runs=[run(1)])["vm"])}
+            self.assertEqual(bases["git-vm"], base, ran)
+        with open(os.path.join(changes.ROOT, ".github/workflows/vm.yml")) as f:
+            self.assertIn("- name: The test\n        if: steps.make.outputs.run\n", f.read())
+
+    def test_a_part_that_failed_before_its_test_is_a_failure(self):
+        """red though another part is green: broken as it was built is no test left out"""
+        def job(part, ended, ran):
+            return {"name": f"vm (git-vm) ({part})", "conclusion": ended, "steps": [{"name": "The test", "conclusion": ran}]}
+        for ended, ran, said in (("failure", "skipped", False), ("timed_out", "skipped", False), ("cancelled", "skipped", None),
+                                 ("success", "skipped", None), ("success", "success", True)):
+            r = changes.Run(run(1), "vm")
+            r.jobs = [job("a", "success", "success"), job("b", ended, ran)]
+            self.assertIs(r.said("vm (git-vm)"), said, (ended, ran))
 
     def test_a_test_in_parts_passed_only_if_each_did(self):
-        for last, base in (("success", THEN), ("failure", "")):
+        for last, base in (("success", [THEN]), ("failure", [])):
             kw = {"runs": [run(1)], "jobs": {1: {"vm (git-vm) (a)": "success", "vm (git-vm) (b)": last}}}
-            bases = {t["check"]: t["base"] for t in json.loads(self.plan("vm", since=["core/git/src/lib.rs"], **kw)["vm"])}
+            bases = {t["check"]: t["same"] for t in json.loads(self.plan("vm", since=["core/git/src/lib.rs"], **kw)["vm"])}
             self.assertEqual(bases.get("git-vm"), base, last)
 
     def test_a_run_by_hand_passes_nothing(self):
-        kw = {"runs": [run(1, title="vm by hand git-vm")], "jobs": {1: {"vm (git-vm)": "success"}}}
-        bases = {t["check"]: t["base"] for t in json.loads(self.plan("vm", **kw)["vm"])}
-        self.assertEqual(bases.get("git-vm"), "")
+        for title in ("vm by hand git-vm", "vm by hand, what it costs", "by hand: vm", "vm once", "vm queue/base main", "app"):
+            kw = {"runs": [run(1, title=title)], "jobs": {1: {"vm (git-vm)": "success"}}}
+            bases = {t["check"]: t["same"] for t in json.loads(self.plan("vm", **kw)["vm"])}
+            self.assertEqual(bases.get("git-vm"), [], title)
+
+    def test_the_app_s_jobs_changed_run_again(self):
+        for file in (".github/workflows/app.yml", ".github/app-build.sh", ".github/test-run.py"):
+            app = self.plan("app", runs=[run(1)], jobs={1: {"linux": "success", "platforms (windows-latest)": "success"}}, since=[file])
+            self.assertIn("commonty-app", app["linux"].split(), file)
+            self.assertIn("windows-latest", app["platforms"], file)
 
 
 class Desktops(unittest.TestCase):
@@ -222,8 +458,25 @@ class Desktops(unittest.TestCase):
         for line in ('#[cfg(windows)]', '#[cfg(not(unix))]', 'if cfg!(target_os = "macos") {', '#[cfg(all(test, target_os = "linux"))]',
                      '#[cfg_attr(windows, x)]'):
             self.assertEqual(bool(changes.DESKTOP_CFG.search(line)), "cfg_attr" not in line, line)
+        for line in ("use std::os::unix::fs::PermissionsExt;", "unsafe { libc::getuid() }"):
+            self.assertTrue(changes.DESKTOP_CFG.search(line), line)
         for line in ("#[cfg(test)]", "let windows = 3;", "#[cfg(feature = \"x\")]"):
             self.assertFalse(changes.DESKTOP_CFG.search(line), line)
+
+
+class Items(unittest.TestCase):
+    def seen(self, was, now):
+        with mock.patch.object(changes, "git", lambda _, what: was if what.startswith(BASE) else now):
+            return changes.for_one_system("app/x.rs", BASE, NOW)
+
+    def test_only_what_changed_counts(self):
+        file = "use a::b;\n\n#[cfg(windows)]\nfn on() {\n    one();\n}\n\n/// both\nfn both() {\n    two();\n}\n"
+        self.assertFalse(self.seen(file, file.replace("two", "three")))
+        self.assertTrue(self.seen(file, file.replace("one", "three")))
+        self.assertTrue(self.seen(file, file.replace("windows", "test")))
+        self.assertTrue(self.seen(file, file.replace("    two();", "    #[cfg(unix)]\n    two();")))
+        self.assertTrue(self.seen(file, file.replace("#[cfg(windows)]\n", "")))
+        self.assertTrue(self.seen("", file))
 
 
 if __name__ == "__main__":

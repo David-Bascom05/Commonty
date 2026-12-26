@@ -1,6 +1,7 @@
 //! The app's Music (docs/design/music.md): the person's own library opened
 //! on this device, Import, the player on the system's output, and the covers
 //! the window's `photo:` scheme serves
+mod catalogue;
 pub mod music;
 mod music_archive;
 mod music_cast;
@@ -10,6 +11,7 @@ mod music_podcast;
 mod music_servers;
 mod music_remote;
 mod music_server;
+mod music_times;
 
 use commonty_app_device::device::Device;
 use commonty_app_device::hooks::{self, Service};
