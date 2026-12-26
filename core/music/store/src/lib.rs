@@ -29,7 +29,7 @@ use commonty_music_core::rights::{self, Action, Rights, Standing, Version};
 use commonty_music_core::tags::{self, Tags};
 use commonty_storage_media::cache::{Disk, Memory};
 pub use commonty_storage_media::Blobs;
-use mine::{Free, FreeSong, Folder, Folders, Item, Mark, Marks, Place, Played, Playlist, Queue, Record, Saved, Servers, Settings, Source, Sub, Subscriptions};
+use mine::{Choices, Free, FreeSong, Folder, Folders, Item, Mark, Marks, Place, Played, Playlist, Queue, Record, Saved, Servers, Settings, Source, Sub, Subscriptions};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
@@ -104,6 +104,11 @@ fn join_of<T: Joinable>(_base: Option<&[u8]>, a: &[u8], b: &[u8]) -> Option<Vec<
     serde_json::to_vec(&a.joined(&b)).ok()
 }
 
+fn join_settings(base: Option<&[u8]>, a: &[u8], b: &[u8]) -> Option<Vec<u8>> {
+    let read = |x: &[u8]| serde_json::from_slice::<Settings>(x).ok().filter(Settings::fits);
+    serde_json::to_vec(&Settings::joined(base.and_then(read).as_ref(), &read(a)?, &read(b)?)).ok()
+}
+
 fn join_history(_base: Option<&[u8]>, a: &[u8], b: &[u8]) -> Option<Vec<u8>> {
     Some(history::encode(&history::merge(&history::decode(a)?, &history::decode(b)?)))
 }
@@ -116,7 +121,7 @@ fn join_for(name: &str) -> Option<commonty_storage::merged::Join> {
     else if name == Personal::saved().as_str() { Some(join_of::<Saved>) }
     else if name == Personal::free().as_str() { Some(join_of::<Free>) }
     else if name == Personal::queue().as_str() { Some(join_of::<Queue>) }
-    else if name == Personal::settings().as_str() { Some(join_of::<Settings>) }
+    else if name == Personal::settings().as_str() { Some(join_settings) }
     else if name.starts_with("music/p/pl/") { Some(join_of::<Playlist>) }
     else if name.starts_with("music/p/marks/") { Some(join_of::<Marks>) }
     else if name.starts_with("music/p/h/") { Some(join_history) }
@@ -323,6 +328,10 @@ struct Local {
     stamps: BTreeMap<String, String>,
     #[serde(default)]
     mine_stamps: BTreeMap<String, String>,
+    // what the person chose of their settings and is not in their storage yet:
+    // laid over whatever is read of them, so `own.settings` always has it
+    #[serde(default, skip_serializing_if = "Choices::is_empty")]
+    chosen: Choices,
     // READS of the version that wrote those stamps; one before it drops this
     #[serde(default)]
     reads: u32,
@@ -660,6 +669,7 @@ impl Music {
     pub fn refresh(&mut self, b: &dyn Blobs, mine: &Mine, standing: &dyn Fn(&str, u64) -> Standing, now: i64) -> Result<(), String> {
         let f = Self::fetch(self.snapshot(), b, mine)?;
         self.apply(f, standing, now)?;
+        self.store_choices(mine, now);
         Ok(())
     }
 
@@ -951,7 +961,8 @@ impl Music {
                 if q.valid() { own.queue = Some(match &own.queue { Some(here) => here.merge(&q), None => q }); }
             }
         } else if n == Personal::settings().as_str() {
-            if let Ok(s) = serde_json::from_slice::<Settings>(bytes) { own.settings = own.settings.merge(&s); }
+            // settings that do not read are not the defaults: what is here stands
+            if let Ok(s) = serde_json::from_slice::<Settings>(bytes) { own.settings = self.local.chosen.over(&own.settings.merge(&s)); }
         }
     }
 
@@ -962,18 +973,8 @@ impl Music {
     // One that is only on the boxes is not waited for: `make` is told of none, and what it
     // makes is joined with that at the next refresh.
     fn write_own<T: Joinable>(mine: &Mine, name: &str, make: &dyn Fn(Option<T>) -> T) -> Result<T, String> {
-        Self::own_made(&|change| mine.0.update_here(name, join_of::<T>, change), name, make)
-    }
-
-    // The same, with what is only on the boxes read first: for the settings, of which the later
-    // stands whole, so a change made without another device's would undo it.
-    fn write_own_read<T: Joinable>(mine: &Mine, name: &str, make: &dyn Fn(Option<T>) -> T) -> Result<T, String> {
-        Self::own_made(&|change| mine.0.update(name, join_of::<T>, change), name, make)
-    }
-
-    fn own_made<T: Joinable>(update: &dyn Fn(&mut commonty_storage::merged::Change) -> Result<Option<Vec<u8>>, String>, name: &str, make: &dyn Fn(Option<T>) -> T) -> Result<T, String> {
         let mut out = None;
-        update(&mut |now| {
+        mine.0.update_here(name, join_of::<T>, &mut |now| {
             let there = match now {
                 Some(b) => Some(serde_json::from_slice::<T>(b).ok().filter(T::fits).ok_or_else(|| format!("{name} in your storage cannot be read, so it is left as it is"))?),
                 None => None,
@@ -1753,24 +1754,60 @@ impl Music {
         self.save()
     }
 
-    /// A person's own change of their settings, over what is stored: it
-    /// stands however soon it follows another, and whatever the clocks say
-    pub fn change_settings(&mut self, mine: &Mine, now: i64, change: &dyn Fn(&mut Settings)) -> Result<(), String> {
-        let here = self.local.own.settings.clone();
-        self.local.own.settings = Self::write_own_read(mine, Personal::settings().as_str(), &|there: Option<Settings>| {
-            let mut s = there.map_or_else(|| here.clone(), |t| here.merge(&t));
-            s.lookups = s.looks_up();
-            s.changed = now.max(s.changed.saturating_add(1));
-            change(&mut s);
-            s
+    /// What a person chooses of their settings: in effect here from now on,
+    /// whatever becomes of storing it, and stored if it can be now, else at a
+    /// refresh (`store_choices`)
+    pub fn choose(&mut self, mine: &Mine, now: i64, choice: Choices) -> Result<(), String> {
+        self.local.chosen = std::mem::take(&mut self.local.chosen).then(choice);
+        self.local.own.settings = self.local.chosen.over(&self.local.own.settings);
+        // on this device's disk at once, whatever run holds its saves
+        self.changes.fetch_add(1, Ordering::SeqCst);
+        self.write_state()?;
+        self.store_choices(mine, now);
+        Ok(())
+    }
+
+    /// The choices not in the person's storage yet, laid over what is there
+    /// and written, if all of that is on this device; else they wait here.
+    /// Under one hold with an `apply` before it, so that nothing is chosen
+    /// between
+    pub fn store_choices(&mut self, mine: &Mine, now: i64) {
+        if self.local.chosen.is_empty() { return; }
+        match self.write_choices(mine, now) {
+            Ok(None) => {}
+            Ok(Some(stored)) => {
+                self.local.own.settings = stored;
+                self.local.chosen = Choices::default();
+                if let Err(e) = self.save() { eprintln!("music: the settings are stored, and this device's state is not: {e}"); }
+            }
+            Err(e) => eprintln!("music: the settings are kept here until they can be stored: {e}"),
+        }
+    }
+
+    // the record as it is with them, once it is written; none while it is only on the boxes
+    fn write_choices(&self, mine: &Mine, now: i64) -> Result<Option<Settings>, String> {
+        let name = Personal::settings();
+        let n = name.as_str();
+        let there = mine.0.list(n)?.iter().any(|(name, _)| name == n);
+        let mut made = None;
+        mine.0.update_here(n, join_settings, &mut |stored| {
+            let on = match stored {
+                Some(b) => serde_json::from_slice::<Settings>(b).map_err(|_| format!("{n} in your storage cannot be read, so it is left as it is"))?,
+                None if there => return Ok(None),
+                None => self.local.own.settings.clone(),
+            };
+            let with = Settings { changed: now.max(on.changed.saturating_add(1)), ..self.local.chosen.over(&on) };
+            let bytes = serde_json::to_vec(&with).map_err(|e| e.to_string())?;
+            made = Some(with);
+            Ok(Some(bytes))
         })?;
-        self.save()
+        Ok(made)
     }
 
     pub fn set_settings(&mut self, mine: &Mine, s: Settings) -> Result<(), String> {
         let n = Personal::settings();
-        let merged = Self::write_own_read(mine, n.as_str(), &|there: Option<Settings>| match there { Some(there) => s.merge(&there), None => s.clone() })?;
-        self.local.own.settings = self.local.own.settings.merge(&merged);
+        let merged = Self::write_own(mine, n.as_str(), &|there: Option<Settings>| match there { Some(there) => s.merge(&there), None => s.clone() })?;
+        self.local.own.settings = self.local.chosen.over(&self.local.own.settings.merge(&merged));
         self.save()
     }
 }

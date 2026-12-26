@@ -448,7 +448,86 @@ pub struct Settings {
 
 impl Settings {
     pub fn merge(&self, other: &Settings) -> Settings { later(self, self.changed, other, other.changed) }
+    /// Two devices' settings: made from `base`, each setting as the one that
+    /// changed it has it. Without one the later stands whole, but for what
+    /// keeps something private: the services are asked only if both say so,
+    /// and history runs only if neither paused it. The same either way round
+    pub fn joined(base: Option<&Settings>, a: &Settings, b: &Settings) -> Settings {
+        fn pick<T: PartialEq + Clone>(was: &T, a: &T, b: &T, last: &T) -> T {
+            if a == was { b.clone() } else if b == was { a.clone() } else { last.clone() }
+        }
+        let last = a.merge(b);
+        let mut all = match base {
+            Some(was) => Settings {
+                original_on_data: pick(&was.original_on_data, &a.original_on_data, &b.original_on_data, &last.original_on_data),
+                download_cap: pick(&was.download_cap, &a.download_cap, &b.download_cap, &last.download_cap),
+                cache_cap: pick(&was.cache_cap, &a.cache_cap, &b.cache_cap, &last.cache_cap),
+                lookups: pick(&was.looks_up(), &a.looks_up(), &b.looks_up(), &last.looks_up()),
+                history_paused: pick(&was.history_paused, &a.history_paused, &b.history_paused, &last.history_paused),
+                changed: last.changed,
+            },
+            None => Settings { lookups: a.looks_up() && b.looks_up(), history_paused: a.history_paused || b.history_paused, ..last.clone() },
+        };
+        // later than either it was made of, so that it stands over both
+        if all != last { all.changed = all.changed.saturating_add(1); }
+        all
+    }
     /// Whether the services are asked: what nobody ever chose (an earlier
     /// default said on) is off
     pub fn looks_up(&self) -> bool { self.lookups && self.changed > 0 }
+}
+
+/// What a person last chose of their settings on this device, each by itself,
+/// until it is in their storage. A choice is one whatever it was before
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct Choices {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub original_on_data: Option<bool>,
+    /// (a cap, or none for the default)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub download_cap: Option<Option<u64>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cache_cap: Option<Option<u64>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lookups: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub history_paused: Option<bool>,
+}
+
+/// One that does not read is none, and takes no other with it: they are kept
+/// in this device's state, beside everything else it holds
+impl<'de> Deserialize<'de> for Choices {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Choices, D::Error> {
+        let v = serde_json::Value::deserialize(d)?;
+        let on = |k: &str| v.get(k).and_then(serde_json::Value::as_bool);
+        let cap = |k: &str| v.get(k).and_then(|c| if c.is_null() { Some(None) } else { c.as_u64().map(Some) });
+        Ok(Choices { original_on_data: on("original_on_data"), download_cap: cap("download_cap"), cache_cap: cap("cache_cap"), lookups: on("lookups"), history_paused: on("history_paused") })
+    }
+}
+
+impl Choices {
+    pub fn is_empty(&self) -> bool { *self == Choices::default() }
+    /// These and `later`, which stands where both chose
+    pub fn then(self, later: Choices) -> Choices {
+        Choices {
+            original_on_data: later.original_on_data.or(self.original_on_data),
+            download_cap: later.download_cap.or(self.download_cap),
+            cache_cap: later.cache_cap.or(self.cache_cap),
+            lookups: later.lookups.or(self.lookups),
+            history_paused: later.history_paused.or(self.history_paused),
+        }
+    }
+    /// `s` with these laid over it
+    pub fn over(&self, s: &Settings) -> Settings {
+        if self.is_empty() { return s.clone(); }
+        Settings {
+            original_on_data: self.original_on_data.unwrap_or(s.original_on_data),
+            download_cap: self.download_cap.unwrap_or(s.download_cap),
+            cache_cap: self.cache_cap.unwrap_or(s.cache_cap),
+            lookups: self.lookups.unwrap_or(s.looks_up()),
+            history_paused: self.history_paused.unwrap_or(s.history_paused),
+            // chosen: no longer what nobody chose (`looks_up`)
+            changed: s.changed.max(1),
+        }
+    }
 }

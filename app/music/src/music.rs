@@ -19,7 +19,7 @@ use commonty_music_core::rights::Standing;
 use commonty_music_core::tags::{self, Tags};
 use crate::music_servers::Ask as _;
 use commonty_music_play::{Error as PlayError, FileHandle, Item, Library as Items, LockedQueue, Player, RangeSource, Refused, Repeat};
-use commonty_music_store::mine::{FreeSong, FREE};
+use commonty_music_store::mine::{Choices, FreeSong, FREE};
 use commonty_music_store::{Blobs, CacheAsk, Mine, Music, OfflineFile, Quality};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap};
@@ -563,7 +563,9 @@ fn saved_json(r: &commonty_music_store::mine::Record) -> Value {
 pub(crate) fn refresh_library(lib: &RwLock<Music>, b: &dyn Blobs, mine: &Mine, now: i64) -> Result<(), String> {
     let from = lib.read().unwrap_or_else(|e| e.into_inner()).snapshot();
     let got = Music::fetch(from, b, mine)?;
-    lib.write().unwrap_or_else(|e| e.into_inner()).apply(got, &nobody, now)?;
+    let mut lib = lib.write().unwrap_or_else(|e| e.into_inner());
+    lib.apply(got, &nobody, now)?;
+    lib.store_choices(mine, now);
     Ok(())
 }
 
@@ -1104,7 +1106,7 @@ impl MusicExt for Device {
                     let store = Store(self);
                     let mine = Mine(&store);
                     let mut m = o.lib.write().unwrap_or_else(|e| e.into_inner());
-                    m.change_settings(&mine, now() as i64, &|s| s.lookups = on)?;
+                    m.choose(&mine, now() as i64, Choices { lookups: Some(on), ..Default::default() })?;
                 }
                 let m = o.lib.read().unwrap_or_else(|e| e.into_inner());
                 Ok(json!({ "smallCopies": m.library_settings().small_copies, "lookups": m.settings().looks_up(), "songs": m.tracks().count(), "trash": m.trash().len() }))
@@ -1762,7 +1764,7 @@ pub(crate) mod tests {
     fn playlists_are_changed_beside_a_box_that_says_nothing() {
         use commonty_app_device::testing::{again, let_go, until_whole, with_slow_box, PIN, PLACE};
         let mut late = Vec::new();
-        for (here, op) in [true, false].into_iter().flat_map(|h| ["new", "rename", "remove", "newFolder", "place", "star", "played"].map(|o| (h, o))) {
+        for (here, op) in [true, false].into_iter().flat_map(|h| ["new", "rename", "remove", "newFolder", "place", "star", "played", "setting"].map(|o| (h, o))) {
             let tmp = tempfile::tempdir().unwrap();
             std::fs::write(tmp.path().join("tone.wav"), wav(8000, 2, 0.05)).unwrap();
             let (d, slow) = with_slow_box(tmp.path());
@@ -1773,7 +1775,16 @@ pub(crate) mod tests {
             let list = ask(&d, json!({ "op": "new", "name": "Evening", "tracks": [] }), 100).unwrap()["id"].clone();
             let star = |d: &Device, on: bool, at: i64| opened(d)?.lib.write().unwrap().mark(&Mine(&Store(d)), &commonty_music_store::mine::Item::Track(song.clone()), on, None, at);
             star(&d, false, 100).unwrap();
+            let pause = |d: &Device, on: bool, at: i64| opened(d)?.lib.write().unwrap().choose(&Mine(&Store(d)), at, Choices { history_paused: Some(on), ..Default::default() });
+            opened(&d).unwrap().lib.write().unwrap().choose(&Mine(&Store(&d)), 100, Choices { cache_cap: Some(Some(5)), ..Default::default() }).unwrap();
             until_whole(&d);
+            // another device chose another setting since, and this one has not read that
+            let mut late_one: commonty_music_store::mine::Settings = serde_json::from_slice(&d.get_file("music/p/settings").unwrap()).unwrap();
+            (late_one.download_cap, late_one.changed) = (Some(9), 150);
+            if op == "setting" {
+                d.save_file("music/p/settings", &serde_json::to_vec(&late_one).unwrap()).unwrap();
+                until_whole(&d);
+            }
             if !here { assert!(let_go(tmp.path()) > 0); }
             slow.hold();
             let began = std::time::Instant::now();
@@ -1782,6 +1793,7 @@ pub(crate) mod tests {
                 s.spawn(|| {
                     let done = match op {
                         "star" => star(&d, true, 200),
+                        "setting" => pause(&d, true, 200),
                         "played" => opened(&d).and_then(|o| o.lib.write().unwrap().played(&Mine(&Store(&d)), "desk", &song, 200, 60).map(drop)),
                         _ => ask(&d, json!({ "op": op, "id": list, "name": "Morning", "folder": folder, "tracks": [] }), 200).map(drop),
                     };
@@ -1808,7 +1820,9 @@ pub(crate) mod tests {
             let p = m.playlist(list.as_str().unwrap()).cloned().unwrap();
             assert_eq!((p.name.as_str(), p.deleted), (if op == "rename" { "Morning" } else { "Evening" }, op == "remove"), "{op}, {here}");
             let folders: Vec<&str> = m.folders().active().map(|(_, f)| f.name.as_str()).collect();
-            assert_eq!(folders.contains(&"Boats") && folders.len() == if op == "newFolder" { 2 } else { 1 }, true, "{op}, {here}: {folders:?}");
+            assert!(folders.contains(&"Boats") && folders.len() == if op == "newFolder" { 2 } else { 1 }, "{op}, {here}: {folders:?}");
+            let s = m.settings();
+            assert_eq!((s.cache_cap, s.history_paused, s.download_cap), (Some(5), op == "setting", (op == "setting").then_some(9)), "{op}, {here}");
             assert!(d.with_client(|c| Ok(c.list_under("music/p/").iter().all(|l| !l.conflict))).unwrap(), "{op}, {here}: a copy left beside");
         }
         assert!(late.is_empty(), "waited for the box: {late:?}");

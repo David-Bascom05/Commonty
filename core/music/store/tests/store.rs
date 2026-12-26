@@ -2,7 +2,7 @@ use commonty_music_core::access::{Library, Rung};
 use commonty_music_core::entry::TrackRef;
 use commonty_music_core::rights::{Action, Holders, Rights, Role, Standing};
 use commonty_music_core::tags::{Codec, Container, Lyrics, Picture, PictureKind, Read, Tags};
-use commonty_music_store::mine::{Item, Playlist, Queue, Repeat, Settings};
+use commonty_music_store::mine::{Choices, Item, Playlist, Queue, Repeat, Settings};
 use commonty_music_store::{Blobs, CacheAsk, Mine, Music, Quality, READ};
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -409,6 +409,233 @@ fn merges_are_the_same_whatever_order_devices_meet() {
 // clock runs ahead. What nobody chose is off, also where an earlier default
 // said on, and stays off when something else is changed
 #[test]
+fn two_devices_changes_of_different_settings_both_stand() {
+    let of = |f: &dyn Fn(&mut Settings), at: i64| { let mut s = Settings { cache_cap: Some(5), lookups: true, changed: 100, ..Default::default() }; f(&mut s); s.changed = at; s };
+    let was = of(&|_| {}, 100);
+    let (paused, capped) = (of(&|s| s.history_paused = true, 200), of(&|s| (s.download_cap, s.lookups) = (Some(9), false), 300));
+    let both = Settings::joined(Some(&was), &paused, &capped);
+    assert_eq!((both.history_paused, both.download_cap, both.lookups, both.cache_cap, both.changed), (true, Some(9), false, Some(5), 301));
+    assert_eq!(Settings::joined(Some(&was), &capped, &paused), both);
+    // it stands over each it was made of, and joined with itself is itself
+    assert_eq!((both.merge(&paused), both.merge(&capped), Settings::joined(Some(&was), &both, &both)), (both.clone(), both.clone(), both.clone()));
+    // the same setting: the later
+    let (one, two) = (of(&|s| s.cache_cap = Some(1), 200), of(&|s| s.cache_cap = Some(2), 201));
+    assert_eq!(Settings::joined(Some(&was), &one, &two), two);
+    // what they were made from is not known: the later, whole
+    let first = Settings { history_paused: true, changed: 400, ..Default::default() };
+    assert_eq!(Settings::joined(None, &first, &capped), first);
+    assert_eq!(Settings::joined(None, &capped, &first), first);
+}
+
+// Otherwise: a person who turned the services off has them asked again
+#[test]
+fn look_ups_turned_off_stay_off_when_the_common_record_is_not_known() {
+    for (at_off, at_on) in [(100, 200), (200, 100), (100, 100)] {
+        let (off, on) = (Settings { changed: at_off, ..Default::default() }, Settings { lookups: true, cache_cap: Some(7), changed: at_on, ..Default::default() });
+        for both in [Settings::joined(None, &off, &on), Settings::joined(None, &on, &off)] {
+            assert!(!both.looks_up(), "off at {at_off}, on at {at_on}");
+            assert!(!both.merge(&on).looks_up() && !on.merge(&both).looks_up(), "and against the one it came from");
+        }
+        // and history paused stays paused, the earlier or not
+        let (paused, runs) = (Settings { history_paused: true, changed: at_off, ..Default::default() }, Settings { cache_cap: Some(7), changed: at_on, ..Default::default() });
+        for both in [Settings::joined(None, &paused, &runs), Settings::joined(None, &runs, &paused)] {
+            assert!(both.history_paused && both.merge(&runs).history_paused, "paused at {at_off}, not at {at_on}");
+        }
+    }
+    let on = |at| Settings { lookups: true, changed: at, ..Default::default() };
+    assert!(Settings::joined(None, &on(1), &on(2)).looks_up(), "both chose it");
+    // known: a change to on is one, however early
+    let was = Settings { changed: 50, ..Default::default() };
+    let other = Settings { history_paused: true, changed: 300, ..Default::default() };
+    for both in [Settings::joined(Some(&was), &on(60), &other), Settings::joined(Some(&was), &other, &on(60))] {
+        assert!(both.looks_up() && both.history_paused);
+    }
+    // and one to off
+    let was = on(50);
+    let off = Settings { changed: 60, ..Default::default() };
+    assert!(!Settings::joined(Some(&was), &off, &Settings { cache_cap: Some(7), ..on(300) }).looks_up());
+}
+
+// the person's storage: their settings are there and only on the boxes
+// (`away`), or nothing can be saved (`full`)
+#[derive(Default)]
+struct Theirs { b: Mem, away: AtomicBool, full: AtomicBool }
+impl Theirs {
+    fn with(s: &Settings) -> Theirs { let t = Theirs::default(); t.set(s); t }
+    fn set(&self, s: &Settings) { self.b.put("music/p/settings", &serde_json::to_vec(s).unwrap()).unwrap(); }
+    fn settings(&self) -> Settings { serde_json::from_slice(&self.b.get("music/p/settings").unwrap()).unwrap() }
+    fn away(&self, on: bool) { self.away.store(on, Ordering::SeqCst); }
+    fn full(&self, on: bool) { self.full.store(on, Ordering::SeqCst); }
+}
+impl Blobs for Theirs {
+    fn get(&self, n: &str) -> Result<Vec<u8>, String> { self.b.get(n) }
+    fn put(&self, n: &str, b: &[u8]) -> Result<(), String> { if self.full.load(Ordering::SeqCst) { Err("no room".into()) } else { self.b.put(n, b) } }
+    fn delete(&self, n: &str) -> Result<(), String> { self.b.delete(n) }
+    fn list(&self, p: &str) -> Result<Vec<(String, String)>, String> { self.b.list(p) }
+    fn age(&self) -> Option<i64> { Some(0) }
+    fn update_here(&self, n: &str, join: commonty_storage::merged::Join, change: &mut commonty_storage::merged::Change) -> Result<Option<Vec<u8>>, String> {
+        if !self.away.load(Ordering::SeqCst) { return self.update(n, join, change); }
+        assert!(change(None)?.is_none(), "made of nothing, beside the one on the boxes");
+        Ok(None)
+    }
+}
+
+fn looks(on: bool) -> Choices { Choices { lookups: Some(on), ..Default::default() } }
+fn pauses(on: bool) -> Choices { Choices { history_paused: Some(on), ..Default::default() } }
+fn caches(cap: u64) -> Choices { Choices { cache_cap: Some(Some(cap)), ..Default::default() } }
+
+// this device ends and starts again
+fn restarts(m: Music, dir: &std::path::Path) -> Music { drop(m); own(dir, 1) }
+
+// A device that never read the person's settings: a choice shows at once,
+// theirs are left alone, and that one is changed in them when they are read
+#[test]
+fn a_setting_chosen_before_the_settings_are_read_changes_that_one_alone() {
+    let theirs = Settings { cache_cap: Some(7), download_cap: Some(9), changed: 5_000, ..Default::default() };
+    let mine = Theirs::with(&theirs);
+    mine.away(true);
+    let dir = tempfile::tempdir().unwrap();
+    let mut new = own(dir.path(), 1);
+    new.choose(&Mine(&mine), 100, pauses(true)).unwrap();
+    new.choose(&Mine(&mine), 101, caches(8)).unwrap();
+    new.choose(&Mine(&mine), 102, Choices { download_cap: Some(None), ..Default::default() }).unwrap();
+    assert_eq!((new.settings().history_paused, new.settings().cache_cap, mine.settings()), (true, Some(8), theirs));
+    let mut new = restarts(new, dir.path());
+    mine.away(false);
+    new.refresh(&Mem::default(), &Mine(&mine), &none, 200).unwrap();
+    let now = mine.settings();
+    assert_eq!((now.history_paused, now.cache_cap, now.download_cap, now.lookups, now.changed), (true, Some(8), None, false, 5_001));
+    assert_eq!(new.settings(), &now);
+}
+
+// Opened and closed again, or closed again as it was: the last word is what
+// is stored, whatever another device chose meanwhile. Once stored it is a
+// choice no more, and another device's next one stands
+#[test]
+fn the_last_choice_made_here_is_the_one_stored_and_then_is_done() {
+    let stored = |f: &dyn Fn(&mut Settings), at| { let mut s = Settings { cache_cap: Some(7), changed: at, ..Default::default() }; f(&mut s); s };
+    for restart in [false, true] {
+        for (what, first, chosen, meanwhile, last) in [
+            ("on, then off, never read", stored(&|s| s.lookups = true, 50), vec![looks(true), looks(false)], None, looks(false)),
+            ("off as it shows, never read", stored(&|s| s.lookups = true, 50), vec![looks(false)], None, looks(false)),
+            ("on", stored(&|_| {}, 50), vec![looks(true)], Some(stored(&|s| s.download_cap = Some(9), 5_000)), looks(true)),
+            ("paused again as it was", stored(&|s| s.history_paused = true, 50), vec![pauses(true)], Some(stored(&|_| {}, 5_000)), pauses(true)),
+            ("run, then paused again", stored(&|s| s.history_paused = true, 50), vec![pauses(false), pauses(true)], Some(stored(&|_| {}, 90)), pauses(true)),
+            ("paused, then run", stored(&|_| {}, 50), vec![pauses(true), pauses(false)], None, pauses(false)),
+        ] {
+            let (lib, dir) = (Mem::default(), tempfile::tempdir().unwrap());
+            let mine = Theirs::with(&first);
+            let mut m = own(dir.path(), 1);
+            if what.contains("never read") { mine.away(true); } else {
+                m.refresh(&lib, &Mine(&mine), &none, 60).unwrap();
+                mine.full(true);
+            }
+            let holds = |m: &Music, s: &Settings, when: &str| for s in [m.settings(), s] {
+                assert!(last.lookups.is_none_or(|on| s.looks_up() == on) && last.history_paused.is_none_or(|on| s.history_paused == on), "{what}, restart {restart}, {when}: {s:?}");
+            };
+            for (n, c) in chosen.into_iter().enumerate() { m.choose(&Mine(&mine), 100 + n as i64, c).unwrap(); }
+            holds(&m, m.settings(), "chosen");
+            if restart { m = restarts(m, dir.path()); }
+            holds(&m, m.settings(), "kept");
+            if let Some(s) = &meanwhile {
+                mine.set(s);
+                // read, and nothing can be stored yet
+                m.refresh(&lib, &Mine(&mine), &none, 150).unwrap();
+                holds(&m, m.settings(), "read");
+            }
+            mine.away(false);
+            mine.full(false);
+            m.refresh(&lib, &Mine(&mine), &none, 200).unwrap();
+            holds(&m, &mine.settings(), "stored");
+            assert_eq!((m.settings(), mine.settings().cache_cap, mine.settings().download_cap), (&mine.settings(), Some(7), meanwhile.and_then(|s| s.download_cap)));
+            // the other device chooses the other way
+            let mut other = mine.settings();
+            (other.lookups, other.history_paused, other.changed) = (!other.lookups, !other.history_paused, other.changed + 1);
+            mine.set(&other);
+            if restart { m = restarts(m, dir.path()); }
+            m.refresh(&lib, &Mine(&mine), &none, 300).unwrap();
+            assert_eq!((m.settings(), &mine.settings()), (&other, &other), "{what}: done once stored");
+        }
+    }
+}
+
+// Otherwise: look-ups another device turned on, and off again, are on again
+#[test]
+fn what_another_device_chose_is_not_taken_for_a_choice_made_here() {
+    let (lib, dir) = (Mem::default(), tempfile::tempdir().unwrap());
+    let mine = Theirs::with(&Settings { changed: 50, ..Default::default() });
+    let mut m = own(dir.path(), 1);
+    m.refresh(&lib, &Mine(&mine), &none, 60).unwrap();
+    mine.full(true);
+    m.choose(&Mine(&mine), 100, Choices { download_cap: Some(Some(3)), ..Default::default() }).unwrap();
+    mine.set(&Settings { lookups: true, changed: 110, ..Default::default() });
+    m.refresh(&lib, &Mine(&mine), &none, 120).unwrap();
+    assert!(m.settings().looks_up() && m.settings().download_cap == Some(3));
+    m.choose(&Mine(&mine), 130, caches(8)).unwrap();
+    mine.set(&Settings { changed: 125, ..Default::default() });
+    mine.full(false);
+    m.refresh(&lib, &Mine(&mine), &none, 200).unwrap();
+    let now = mine.settings();
+    assert_eq!((now.looks_up(), now.cache_cap, now.download_cap), (false, Some(8), Some(3)));
+    assert_eq!(m.settings(), &now);
+}
+
+// Whatever becomes of storing it, and of reading what is stored: what the
+// person closed on this device stays closed on it. An import, which holds
+// this device's saves, does not hold this one
+#[test]
+fn what_a_person_closes_is_closed_from_that_moment_on() {
+    let open = Settings { lookups: true, cache_cap: Some(7), changed: 50, ..Default::default() };
+    for how in ["away", "full", "junk"] {
+        let mine = Theirs::with(&open);
+        let (lib, dir) = (Mem::default(), tempfile::tempdir().unwrap());
+        let mut m = own(dir.path(), 1);
+        let song = add(&mut m, &lib, &bytes(READ as usize + 9, 5), None, "T");
+        if how != "away" { m.refresh(&lib, &Mine(&mine), &none, 90).unwrap(); assert!(m.settings().looks_up()); }
+        match how {
+            "away" => mine.away(true),
+            "full" => mine.full(true),
+            _ => mine.b.put("music/p/settings", b"\x00 not the record").unwrap(),
+        }
+        let kept = mine.b.get("music/p/settings").unwrap();
+        m.hold_saves();
+        m.choose(&Mine(&mine), 100, Choices { history_paused: Some(true), ..looks(false) }).unwrap();
+        let closed = |m: &mut Music, when: &str| {
+            assert!(m.settings().history_paused && !m.settings().looks_up(), "{how}, {when}");
+            assert!(!m.played(&Mine(&mine), "d", &song, 100, 600).unwrap(), "{how}, {when}");
+        };
+        closed(&mut m, "chosen");
+        let mut m = restarts(m, dir.path());
+        closed(&mut m, "after a restart");
+        // read, and nothing stored yet
+        let got = Music::fetch(m.snapshot(), &lib, &Mine(&mine)).unwrap();
+        m.apply(got, &none, 200).unwrap();
+        closed(&mut m, "between");
+        m.store_choices(&Mine(&mine), 200);
+        closed(&mut m, "refreshed");
+        assert_eq!(mine.b.get("music/p/settings").unwrap(), kept, "{how}: left as it is");
+        mine.away(false);
+        mine.full(false);
+        if how == "junk" { mine.set(&open); }
+        m.refresh(&lib, &Mine(&mine), &none, 300).unwrap();
+        closed(&mut m, "stored");
+        let now = mine.settings();
+        assert_eq!((now.history_paused, now.looks_up(), now.cache_cap), (true, false, Some(7)), "{how}");
+    }
+}
+
+// Otherwise: one choice of another form empties all this device holds of the library
+#[test]
+fn a_kept_choice_that_does_not_read_takes_nothing_with_it() {
+    let read = |s: &str| serde_json::from_str::<Choices>(s).unwrap();
+    assert_eq!(read(r#"{"lookups":"no","history_paused":true,"cache_cap":{"a":1},"download_cap":null,"next":[1]}"#), Choices { download_cap: Some(None), ..pauses(true) });
+    for junk in ["7", "null", "[]", r#"[{"changed":1},{"changed":2}]"#, "\"off\""] { assert!(read(junk).is_empty(), "{junk}"); }
+    for c in [looks(false), pauses(true), caches(8), Choices { cache_cap: Some(None), original_on_data: Some(false), ..Default::default() }] {
+        assert_eq!(read(&serde_json::to_string(&c).unwrap()), c);
+    }
+}
+
+#[test]
 fn a_change_of_the_settings_stands_and_look_ups_are_off_until_chosen() {
     let (lib, mine) = (Mem::default(), Mem::default());
     let store = |b: &Mem| serde_json::from_slice::<Settings>(&b.get("music/p/settings").unwrap()).unwrap();
@@ -416,11 +643,11 @@ fn a_change_of_the_settings_stands_and_look_ups_are_off_until_chosen() {
     let mut one = own(d1.path(), 1);
     assert!(!one.settings().looks_up());
     for on in [true, false, true, false] {
-        one.change_settings(&Mine(&mine), 100, &|s| s.lookups = on).unwrap();
+        one.choose(&Mine(&mine), 100, looks(on)).unwrap();
         assert_eq!((one.settings().looks_up(), store(&mine).looks_up()), (on, on));
     }
     mine.put("music/p/settings", &serde_json::to_vec(&Settings { lookups: true, changed: 9_000, ..Default::default() }).unwrap()).unwrap();
-    one.change_settings(&Mine(&mine), 101, &|s| s.lookups = false).unwrap();
+    one.choose(&Mine(&mine), 101, looks(false)).unwrap();
     assert_eq!((one.settings().looks_up(), store(&mine).looks_up(), store(&mine).changed), (false, false, 9_001));
 
     let old = Mem::default();
@@ -428,7 +655,7 @@ fn a_change_of_the_settings_stands_and_look_ups_are_off_until_chosen() {
     let mut two = own(d2.path(), 2);
     two.refresh(&lib, &Mine(&old), &none, 1_000).unwrap();
     assert!(!two.settings().looks_up());
-    two.change_settings(&Mine(&old), 100, &|s| s.history_paused = true).unwrap();
+    two.choose(&Mine(&old), 100, pauses(true)).unwrap();
     assert!(!two.settings().looks_up() && !store(&old).lookups && two.settings().history_paused);
 }
 
