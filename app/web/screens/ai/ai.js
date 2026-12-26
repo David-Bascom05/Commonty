@@ -10,14 +10,14 @@ import { markdown } from "../../kit/markdown.js";
 import { confirmPopup } from "../../kit/popup.js";
 import { go, fail, toast, status } from "../../app.js";
 import { ai, ask, canAnswer, draft, dropDraft, loadChats, loadState, localModels, openChat, readyModel, words, sendNow, forgetSession as forget } from "./state.js";
-import { aiSettings, start } from "./settings.js";
+import { aiSettings, manageChatgpt, start } from "./settings.js";
 
 const PLACE = { device: "This device", helpers: "Your", own: "Your box", family: "Family box", community: "Community box" };
 
 // the faint line under an answer: where it ran, and what is not proven
 export function provenanceLine(p) {
   if (!p) return "";
-  const place = p.route === "provider" ? `${p.name} · your key` : p.route === "community" ? PLACE.community : `${PLACE[p.route] ?? ""} ${p.name}`.trim();
+  const place = p.route === "provider" ? `${p.name} · your ${p.name === "ChatGPT" ? "plan" : "key"}` : p.route === "community" ? PLACE.community : `${PLACE[p.route] ?? ""} ${p.name}`.trim();
   const model = p.model ? localModels().find((m) => m.id === p.model.id)?.name ?? p.model.id : p.providerModel ?? "";
   const bits = [place, model];
   if (p.proof === "promised") bits.push("signed image, not proven");
@@ -56,6 +56,7 @@ const writing = (chatId) => [...ai.live.values()].find((l) => chatId && l.chat =
 
 // Where the next answer runs: this device's model, or a key and its model.
 // The chat's own, else what the person last picked here, else the first
+const CHATGPT = "chatgpt";
 let picked = null;
 function picker(meta, changed) {
   const sel = el("c-select", { className: "ai-pick", label: "Model", bare: true, size: "small", options: [] });
@@ -76,12 +77,21 @@ function picker(meta, changed) {
       }
       for (const m of ai.names.get(k.id)) opts.push({ value: `${k.id}\n${m}`, label: `${m} · ${k.name}` });
     }
+    const chatgpt = ai.state?.chatgpt.signedIn;
+    if (chatgpt) {
+      if (!ai.names.has(CHATGPT)) {
+        try { const r = await ask({ do: "models", key: CHATGPT }); ai.names.set(CHATGPT, r.models.map((m) => [m, r.named[m]])); } catch (e) { fail(e); }
+      }
+      for (const [m, name] of ai.names.get(CHATGPT) ?? []) opts.push({ value: `${CHATGPT}\n${m}`, label: `${name} · ChatGPT` });
+    }
+    // a chat of ChatGPT's stays its own: nothing the person pays for otherwise takes its place unasked
+    if (mine?.provider === CHATGPT && !opts.some((o) => o.value === value(mine))) opts.push({ value: value(mine), label: `${mine.model} · ChatGPT${chatgpt ? "" : ", signed out"}` });
     sel.update({ options: opts, value: mine && opts.some((o) => o.value === value(mine)) ? value(mine) : opts[0]?.value ?? "" });
     changed(pin());
   };
   // filled again when a model or a key came or went
   const refresh = () => {
-    const now = JSON.stringify([readyModel()?.id, (ai.state?.keys ?? []).map((k) => k.id)]);
+    const now = JSON.stringify([readyModel()?.id, (ai.state?.keys ?? []).map((k) => k.id), ai.state?.chatgpt.signedIn && ai.state.chatgpt.email]);
     if (now !== made) { made = now; fill(); }
   };
   return { el: sel, pin, refresh };
@@ -115,8 +125,9 @@ function composer(chatId, meta) {
   };
   const attach = el("c-iconbutton", { icon: "plus", label: "Attach a picture", className: "ai-attach", onclick: () => fileIn.click() });
   const act = el("c-iconbutton", { className: "ai-send", variant: "primary" });
-  // this device's model reads text only
-  const where = picker(meta, (pin) => { attach.hidden = !pin.provider; });
+  const plan = el("div", { className: "ai-plan", hidden: true }, el("span", { text: "Using ChatGPT plan" }), el("c-button", { label: "Manage usage", variant: "quiet", size: "small", onclick: manageChatgpt }));
+  // this device's model reads text only, and ChatGPT takes no pictures from apps
+  const where = picker(meta, (pin) => { attach.hidden = !pin.provider || pin.provider === CHATGPT; plan.hidden = pin.provider !== CHATGPT; });
   const send = async (again = null) => {
     if (writing(chatId) || (!again && !box.value.trim() && !images.length)) return;
     const c = chatId ? ai.opened.get(chatId) : null;

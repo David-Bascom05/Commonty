@@ -6,6 +6,10 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 
+[features]
+# a stand-in of OpenAI's servers, for tests
+testing = []
+
 [dependencies]
 commonty-ai-runtime = { path = "../runtime" }
 serde = { version = "1", features = ["derive"] }

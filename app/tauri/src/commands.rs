@@ -548,9 +548,21 @@ pub fn computers(device: State<'_, Device>, action: serde_json::Value) -> Result
 /// Commonty AI (docs/design/ai.md): chats, answers streamed as events,
 /// its settings. No key ever comes back to the window
 #[tauri::command(async)]
-pub fn ai(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> {
+pub fn ai(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> {
     // words typed are saved even as it locks (`draft`): what was done stays done
-    device.in_one_sitting(|| commonty_app_ai::handle(&device, &action))
+    device.in_one_sitting(|| {
+        let out = commonty_app_ai::handle(&device, &action)?;
+        // ChatGPT's pages, pressed for: in the system's browser, and the window never has the address
+        if let Some(url) = out["open"].as_str().filter(|_| ["chatgptSignIn", "chatgptManage"].iter().any(|a| action["do"] == *a)) {
+            use tauri_plugin_opener::OpenerExt;
+            if let Err(e) = app.opener().open_url(url, None::<&str>) {
+                let _ = commonty_app_ai::handle(&device, &serde_json::json!({ "do": "chatgptCancel" }));
+                return Err(e.to_string());
+            }
+            return Ok(serde_json::json!({ "ok": true }));
+        }
+        Ok(out)
+    })
 }
 
 /// Developer settings (docs/design/agent.md): on or off, the programs that

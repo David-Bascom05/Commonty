@@ -91,6 +91,7 @@ pub const KEEPS: &[(&str, &[&str])] = &[
             "ai/chats/{made}/{made}",
             "ai/writing/{hex16}",
             "ai/programs/{hex16}",
+            "ai/chatgpt/{hex16}",
         ],
     ),
     ("monty", &["monty/memory.json", "monty/corrections.json"]),

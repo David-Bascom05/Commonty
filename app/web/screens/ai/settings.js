@@ -58,7 +58,7 @@ function modelRow(m) {
 export function start() {
   const { local, settings, keys } = ai.state;
   const title = (text) => el("h1", { className: "ai-title", text });
-  if (!settings.on && (keys.length || localModels().some((m) => m.ready))) {
+  if (!settings.on && (keys.length || ai.state.chatgpt.signedIn || localModels().some((m) => m.ready))) {
     return el("div", { className: "ai-start" }, title("AI is off"), el("c-button", { label: "Turn on AI", full: true, onclick: () => act(setOn(true)) }));
   }
   const some = localModels().find((m) => m.id === local.getting || m.got);
@@ -70,7 +70,36 @@ export function start() {
     return box;
   }
   const form = keyForm(async () => { await setOn(true); await reload(); });
-  return el("div", { className: "ai-start" }, title("Add a provider key"), form.el, form.save);
+  return el("div", { className: "ai-start" }, title("Add a provider key"), form.el, form.save, chatgptButton());
+}
+
+// Answers on the person's own ChatGPT plan: signed in to in their browser, by this press only
+const signIn = () => act((ai.state.settings.on ? Promise.resolve() : setOn(true)).then(() => ask({ do: "chatgptSignIn" })));
+export const manageChatgpt = () => ask({ do: "chatgptManage" }).catch(fail);
+ai.connected = () => {
+  const p = popup({ title: "ChatGPT is connected", className: "small",
+    body: el("p", { className: "c-popup-text", text: "Its answers use your ChatGPT plan." }),
+    foot: [el("c-button", { label: "Manage usage", variant: "secondary", size: "small", onclick: manageChatgpt }), el("c-button", { label: "Done", size: "small", onclick: () => p.close() })] });
+};
+
+function chatgptButton() {
+  return ai.state.chatgpt.waiting
+    ? el("c-button", { label: "Cancel sign-in", variant: "quiet", onclick: () => act(ask({ do: "chatgptCancel" })) })
+    : el("c-button", { label: "Continue with ChatGPT", variant: "secondary", full: true, onclick: signIn });
+}
+
+function chatgptRow() {
+  const { signedIn, email, waiting, said } = ai.state.chatgpt;
+  const sent = "OpenAI gets the messages of chats that use it, and this device's made-up id.";
+  if (signedIn) {
+    const row = rowOf({ icon: "spark", title: "ChatGPT", meta: [email, sent].filter(Boolean).join(" · "), action: "Sign out",
+      onaction: () => confirmPopup({ title: "Sign out of ChatGPT?", text: "Chats that use it wait until another model is picked.", yes: "Sign out", onyes: () => ask({ do: "chatgptSignOut" }).then(reload) }) });
+    row.onaction2 = manageChatgpt;
+    row.update({ action2: "Manage usage" });
+    return row;
+  }
+  return waiting ? rowOf({ icon: "spark", title: "ChatGPT", meta: "Finish signing in in your browser", action: "Cancel", onaction: () => act(ask({ do: "chatgptCancel" })) })
+    : rowOf({ icon: "spark", title: "ChatGPT", meta: said || sent, action: "Continue with ChatGPT", onaction: signIn });
 }
 
 const cancel = (close) => el("c-button", { label: "Cancel", variant: "secondary", size: "small", onclick: close });
@@ -150,6 +179,7 @@ function sections() {
   return [
     section("AI", el("c-row", { icon: "power", title: "Use AI", end: toggle("Use AI", s.settings.on, (on) => act(setOn(on))) })),
     s.local.offered ? section("Models on this device", ...[...localModels()].sort((a, b) => (b.id === s.local.suits) - (a.id === s.local.suits)).map(modelRow)) : null,
+    section("ChatGPT plan", chatgptRow()),
     section("Provider keys", ...keys, rowOf({ icon: "plus", title: "Add a key", action: "Add", onaction: addKey })),
     s.endpoint.offered ? section("Programs on this computer",
       el("c-row", { icon: "laptop", title: "Let programs use AI", meta: s.endpoint.port ? `http://127.0.0.1:${s.endpoint.port}/v1` : "Off",

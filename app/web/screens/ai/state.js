@@ -14,11 +14,12 @@ export const ai = {
   live: new Map(),       // answer id -> { chat, id, text } being written
   names: new Map(),      // key id -> its provider's models
   draw: null,            // the page's redraw, while one of AI's is shown
+  connected: null,       // what is shown once ChatGPT is signed in
 };
 
 export const localModels = () => ai.state?.local?.models ?? [];
 export const readyModel = () => localModels().find((m) => m.ready) ?? null;
-export const canAnswer = () => Boolean(ai.state?.settings?.on && (readyModel() || ai.state.keys.length));
+export const canAnswer = () => Boolean(ai.state?.settings?.on && (readyModel() || ai.state.keys.length || ai.state.chatgpt.signedIn));
 
 export async function loadState() { ai.state = await ask({ do: "state" }); }
 export async function loadChats() { ai.chats = (await ask({ do: "chats" })).chats; }
@@ -42,6 +43,7 @@ export const words = (r) => r.parts?.filter((p) => p.type === "text").map((p) =>
 window.addEventListener("commonty-ai", ({ detail: d }) => {
   if (d.local) {
     if (d.error) toast(d.error, "error");
+    if (d.chatgpt) ai.connected?.();
     loadState().then(() => ai.draw?.()).catch(fail);
     return;
   }

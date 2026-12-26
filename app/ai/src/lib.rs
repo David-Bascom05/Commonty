@@ -21,6 +21,7 @@ use commonty_ai::keep::{self, Loaded};
 use commonty_ai::engine::{self, Ask, Ran, Runner};
 use commonty_ai::openai::{self, AppKey};
 use commonty_ai::provider::{self, Http, Key, Request};
+use commonty_ai::chatgpt as api;
 use commonty_ai::route::{Candidate, Limit, Route, Settings};
 use commonty_ai::attest::Proof;
 use commonty_ai::runtime::backend::{Done, Event, Flow, Job, Limits, Message, Part, Role};
@@ -30,6 +31,7 @@ use std::io::BufRead;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
+pub mod chatgpt;
 pub mod endpoint;
 mod keys;
 mod local;
@@ -105,6 +107,8 @@ struct Ai {
     going_on: Mutex<()>,
     /// the person's turn at the address for programs, or the unlock's: neither opens it over the other's off
     switching: Mutex<()>,
+    /// ChatGPT's tokens are replaced one at a time
+    refreshing: Mutex<()>,
 }
 
 fn ai() -> &'static Ai {
@@ -161,6 +165,8 @@ impl Service for Told {
     // what another device wrote into a chat deleted here goes too; behind, so a sync waits for none of it
     fn after_sync(&self, device: &Device) {
         device.behind(APP, |s| clear(s.device()));
+        // it asks OpenAI, and nothing waits for that
+        device.behind(APP, |s| chatgpt::clear_removed(s.device()));
     }
 
     fn synced(&self, device: &Device, services: &std::collections::BTreeSet<&'static str>) {
@@ -242,6 +248,10 @@ pub struct AppRunner<'a> {
 impl Runner for AppRunner<'_> {
     fn run(&self, on: &Candidate, job: &Job, out: &mut dyn FnMut(Event) -> Flow) -> Result<(Done, Ran), String> {
         match on.route {
+            Route::Provider if on.name == api::ID => {
+                let (done, id) = chatgpt::run(self.device, &on.model, job, out)?;
+                Ok((done, Ran { provider_model: Some(on.model.clone()), request_id: id, name: Some(api::NAME.into()), ..Default::default() }))
+            }
             Route::Provider => {
                 let key = self.keys.iter().find(|k| k.id == on.name).ok_or("that key was removed")?;
                 let (done, id) = provider::run(self.http, key, &on.model, job, out)?;
@@ -258,9 +268,13 @@ impl Runner for AppRunner<'_> {
 pub fn candidates(d: &Device, keys: &[Key], model: Option<&str>) -> Vec<Candidate> {
     let mut all = local::candidates(d);
     if let Some(model) = model {
-        all.extend(keys.iter().map(|k| Candidate { route: Route::Provider, name: k.id.clone(), model: model.to_string(), rank: 100, good: true, wait: 1.0, speed: 50.0, proof: Proof::Own }));
+        all.extend(keys.iter().map(|k| at_provider(&k.id, model)));
     }
     all
+}
+
+fn at_provider(name: &str, model: &str) -> Candidate {
+    Candidate { route: Route::Provider, name: name.into(), model: model.into(), rank: 100, good: true, wait: 1.0, speed: 50.0, proof: Proof::Own }
 }
 
 fn tell(detail: &Value) {
@@ -347,6 +361,7 @@ fn clear(d: &Device) {
     if let Err(e) = keys::clear(d) {
         eprintln!("AI: a removed key is not cleared yet: {e}");
     }
+    chatgpt::clear(d);
     if let Err(e) = clear_chats(d) {
         // asked again after the next sync
         eprintln!("AI: a deleted chat is not cleared yet: {e}");
@@ -580,6 +595,7 @@ impl AiDevice for Device {
                     "apps": self.ai_apps().iter().filter(|k| k.revoked.is_none()).map(app_view).collect::<Vec<_>>(),
                     "providers": provider::PROVIDERS.iter().map(|p| json!({ "id": p.id, "name": p.name, "custom": p.base.is_empty(), "keysAt": p.keys_at })).collect::<Vec<_>>(),
                     "endpoint": { "offered": endpoint::OFFERED, "port": endpoint::port(self) },
+                    "chatgpt": chatgpt::state(self),
                     "local": local::state(self),
                 }))
             }
@@ -648,6 +664,12 @@ impl AiDevice for Device {
                 self.behind(APP, |s| clear(s.device()));
                 Ok(json!({ "ok": true }))
             }
+            // `open`: an address for the system's browser, which the window never sees
+            Some("chatgptSignIn") => Ok(json!({ "open": chatgpt::sign_in(self)? })),
+            Some("chatgptManage") => Ok(json!({ "open": api::SETTINGS_AT })),
+            Some("chatgptCancel") => chatgpt::cancel(self),
+            Some("chatgptSignOut") => chatgpt::sign_out(self),
+            Some("models") if action["key"] == api::ID => chatgpt::models(self),
             Some("models") => {
                 let id = action["key"].as_str().ok_or("which key")?;
                 let key = self.ai_keys().into_iter().find(|k| k.id == id).ok_or("no such key")?;
@@ -771,6 +793,12 @@ impl AiDevice for Device {
         if meta.pin.provider.is_some() && meta.pin.model.as_deref().is_none_or(str::is_empty) {
             return Err("Pick a model for this chat".into());
         }
+        if meta.pin.provider.as_deref() == Some(api::ID) {
+            chatgpt::ready(self)?;
+            if parts.iter().any(|p| matches!(p, Part::Image { .. })) {
+                return Err("ChatGPT takes no pictures from apps".into());
+            }
+        }
         if meta.pin.provider.is_none() {
             if local::candidates(self).is_empty() {
                 return Err("Download a model or add a provider key first".into());
@@ -839,7 +867,10 @@ fn write(d: &Device, chat_id: &str, ch: &Chat, pin: Limit, r: Record) -> Result<
         note_writing(d);
         let id = held(&w.record).id.clone();
         let (keys, model) = (d.ai_keys(), pin.model.clone().filter(|_| pin.provider.is_some()));
-        let cands = candidates(d, &keys, model.as_deref());
+        let mut cands = candidates(d, &keys, model.as_deref());
+        if let Some(model) = model.as_deref().filter(|_| pin.provider.as_deref() == Some(api::ID)) {
+            cands.push(at_provider(api::ID, model));
+        }
         let runner = AppRunner { device: d, remember: true, keys: &keys, http: &Https };
         let mut said = so_far;
         if !said.is_empty() {
