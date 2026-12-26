@@ -6262,7 +6262,7 @@ rec {
             name = "objc2-app-kit";
             packageId = "objc2-app-kit";
             target = { target, features }: ("macos" == target."os" or null);
-            features = [ "NSWorkspace" ];
+            features = [ "NSPasteboard" "NSWorkspace" ];
           }
           {
             name = "objc2-foundation";
@@ -6368,7 +6368,7 @@ rec {
             name = "windows";
             packageId = "windows";
             target = { target, features }: (target."windows" or false);
-            features = [ "Win32_Foundation" "Win32_Graphics_Gdi" "Win32_System_LibraryLoader" "Win32_System_RemoteDesktop" "Win32_UI_WindowsAndMessaging" ];
+            features = [ "Win32_Foundation" "Win32_Graphics_Gdi" "Win32_System_DataExchange" "Win32_System_LibraryLoader" "Win32_System_Memory" "Win32_System_RemoteDesktop" "Win32_UI_WindowsAndMessaging" ];
           }
           {
             name = "zbus";
@@ -7484,6 +7484,11 @@ rec {
             packageId = "zeroize";
             features = [ "serde" ];
           }
+          {
+            name = "zstd";
+            packageId = "zstd";
+            usesDefaultFeatures = false;
+          }
         ];
         devDependencies = [
           {
@@ -7767,6 +7772,18 @@ rec {
         ];
         devDependencies = [
           {
+            name = "commonty-accounts-core";
+            packageId = "commonty-accounts-core";
+          }
+          {
+            name = "commonty-accounts-worker";
+            packageId = "commonty-accounts-worker";
+          }
+          {
+            name = "commonty-app-authn";
+            packageId = "commonty-app-authn";
+          }
+          {
             name = "commonty-app-device";
             packageId = "commonty-app-device";
             features = [ "testing" ];
@@ -7973,6 +7990,10 @@ rec {
         ];
         devDependencies = [
           {
+            name = "commonty-agent";
+            packageId = "commonty-agent";
+          }
+          {
             name = "commonty-app-device";
             packageId = "commonty-app-device";
             features = [ "testing" ];
@@ -8128,6 +8149,10 @@ rec {
         src = lib.cleanSourceWith { filter = sourceFilter;  src = ./app/projects; };
         libName = "commonty_app_projects";
         dependencies = [
+          {
+            name = "base64";
+            packageId = "base64 0.22.1";
+          }
           {
             name = "commonty-app-core";
             packageId = "commonty-app-core";
@@ -10990,6 +11015,11 @@ rec {
           {
             name = "hmac";
             packageId = "hmac 0.13.0";
+          }
+          {
+            name = "p256";
+            packageId = "p256 0.14.0";
+            features = [ "ecdsa" "pkcs8" ];
           }
           {
             name = "quick-xml";

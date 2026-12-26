@@ -5,7 +5,11 @@ mod monty;
 mod agent_kept;
 mod agenttest;
 mod background;
+#[cfg(desktop)]
+pub mod clipboard;
 mod commands;
+#[cfg(desktop)]
+mod copying;
 mod page_export;
 mod doortest;
 mod explain;
@@ -527,9 +531,7 @@ pub fn run() {
             }
 
             let handle = app.handle().clone();
-            oslock::watch(Arc::new(move || {
-                handle.state::<Device>().lock(Why::SystemLocked)
-            }));
+            oslock::watch(Arc::new(move || leaving::lock(&handle, Why::SystemLocked)));
             frametest::run(app.handle().clone());
             #[cfg(target_os = "android")]
             {
@@ -568,7 +570,7 @@ pub fn run() {
                             let device = handle.state::<Device>();
                             if device.is_unlocked() {
                                 if let Some(why) = off.check(android::in_front(), android::phone_locked(), device::now()) {
-                                    device.lock(why);
+                                    leaving::lock(&handle, why);
                                 }
                             } else {
                                 off = Default::default();
@@ -708,6 +710,9 @@ pub fn run() {
         .run(|_, event| {
             if let tauri::RunEvent::Exit = event {
                 commonty_app_files::stop();
+                // a password copied goes with the app
+                #[cfg(desktop)]
+                clipboard::take();
             }
         });
 }

@@ -8,6 +8,9 @@
 // was next cleaned, made a step's 8 ms 50 to 90, whichever step that was
 const range = document.createRange();
 window.__layoutCheck = (scope = document.body) => {
+  // Monty's shove, if one is under way: where it ends, for the page
+  // (monty/corner.css) and for himself (monty.css)
+  for (const a of document.getAnimations()) if (/^(corner-|m-(bar|up)(-scene)?$)/.test(a.animationName ?? "")) a.finish();
   // the stricter look at popups is Projects' alone for now: other apps' have
   // not been put to it yet
   const strict = !!document.querySelector(".pj-page");
@@ -116,6 +119,32 @@ window.__layoutCheck = (scope = document.body) => {
     if (!shown(e) || e.closest("template")) continue;
     const r = e.getBoundingClientRect();
     if (r.width && r.height) add(e, e, box(r), holder(e) || document.documentElement);
+  }
+
+  // Monty in his corner (monty/corner.css): always in his place, and nothing
+  // to read or press under him that cannot be scrolled clear of him. What
+  // lies over him (a dialog, a film) has the corner to itself
+  const his = document.querySelector("html.monty-out #monty .m-btn");
+  if (his && shown(his)) {
+    const m = box(his.getBoundingClientRect());
+    if (Math.abs(vw - m.r - 20) > 1 || Math.abs(window.innerHeight - m.b - 20) > 1) out.add(`Monty is not in his place: ${Math.round(vw - m.r)},${Math.round(window.innerHeight - m.b)} from the corner`);
+    const under = (node, e, r, from) => {
+      const x = meet(meet(r, view(from).vis), m);
+      if (x.r - x.l <= 2 || x.b - x.t <= 2) return;
+      const top = document.elementFromPoint((x.l + x.r) / 2, (x.t + x.b) / 2);
+      if (top && !his.contains(top) && !top.closest("#monty")) return;
+      let left = 0;
+      for (let up = from; up && up !== document.documentElement; up = holder(up)) if (scrolls(css(up).overflowY)) left += up.scrollHeight - up.clientHeight - up.scrollTop;
+      if (r.b - left > m.t + 2) out.add(`under Monty: ${say(node)}`);
+    };
+    for (const it of items) if (it.node.nodeType === 3 && !it.e.closest("#monty")) {
+      const range = document.createRange();
+      range.selectNodeContents(it.node);
+      for (const r of range.getClientRects()) under(it.node, it.e, box(r), it.e);
+    }
+    for (const e of document.body.querySelectorAll("button, a[href], input:not([type=hidden]), select, textarea, summary, video[controls], [role=button], [role=menuitem], [role=slider], [role=tab], [contenteditable=true]")) {
+      if (!e.closest("#monty") && shown(e) && e.checkVisibility()) under(e, e, box(e.getBoundingClientRect()), holder(e));
+    }
   }
 
   // two things on top of each other, neither inside the other
@@ -309,27 +338,17 @@ window.__layoutCheck = (scope = document.body) => {
   return [...out];
 };
 
-// The page's short timers still to run: a screen that redraws after a resize
-// does it from one (Photos' grid, 80 ms after)
 {
-  const due = new Set();
-  const set = window.setTimeout.bind(window), clear = window.clearTimeout.bind(window);
-  window.setTimeout = (f, ms, ...args) => {
-    if (typeof f !== "function" || !(ms <= 150)) return set(f, ms, ...args);
-    const id = set((...a) => { due.delete(id); f(...a); }, ms, ...args);
-    due.add(id);
-    return id;
-  };
-  window.clearTimeout = (id) => { due.delete(id); clear(id); };
-  const frame = () => new Promise((done) => requestAnimationFrame(done));
+  const { set, frame } = window.__unwrapped;
   const moving = () => document.getAnimations().some((a) => a.playState === "running" && a.effect?.getComputedTiming().endTime !== Infinity);
-  // once a new size is laid out: two frames drawn, no short timer due and
+  // once a new size is laid out: two frames drawn, no short timer due (a
+  // screen that redraws after a resize does it from one: Photos' grid) and
   // nothing still moving; 150 ms at the most. Without a new size (the phone's
   // walk) the 150 ms in full: what arrives in it is looked at too
   window.__laidOut = (resized) => new Promise((done) => {
     set(done, 150);
     if (resized) (async () => {
-      do { await frame(); await frame(); } while (due.size || moving());
+      do { await frame(); await frame(); } while (window.__shortDue() || moving());
       done();
     })();
   });
@@ -341,11 +360,11 @@ const boxes = () => [...document.body.getElementsByTagName("*")].map((e) => {
   return `${e.localName}.${e.classList[0] ?? ""} ${Math.round(r.x)},${Math.round(r.y)} ${Math.round(r.width)}x${Math.round(r.height)}`;
 });
 
-// Asked by the walk after it set the window to `width`: says "wait" until
-// the page has that width, else looks (when asked to, once laid out) and says
-// "done". What it finds is kept by size, with the steps it was found on, for
-// the report. With `check`, it looks again 150 ms later and says in the walk's
-// notes what had still moved
+// Asked by the walk after it set the window to `width`: once the page has
+// that width, looks (when asked to, once laid out) and says "done", or
+// "wait" if it has not come in 10 s. What it finds is kept by size, with the
+// steps it was found on, for the report. With `check`, it looks again 200 ms
+// later and says in the walk's notes what had still moved
 // the same check with a popup's text a quarter larger, as with larger text
 // set in the system
 window.__layoutBig = () => {
@@ -360,6 +379,10 @@ window.__layoutBig = () => {
 };
 
 window.__layoutAt = async (step, size, width, look, check) => {
+  const { set, frame } = window.__unwrapped;
+  // the window is given its size by the system, some frames after it is asked
+  const until = Date.now() + 10000;
+  while (window.innerWidth !== width && Date.now() < until) await Promise.race([frame(), new Promise((done) => set(done, 50))]);
   let said = "wait";
   if (window.innerWidth === width) {
     said = "done";

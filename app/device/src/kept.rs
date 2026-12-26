@@ -1,0 +1,277 @@
+//! Files an app takes in from the window: on this device's disk, whole and
+//! sealed to its key, when `keep` returns, so one waits for no sync and no box;
+//! they go to storage behind that, under the names they were given. Pages'
+//! files and the pictures in Projects' texts
+use crate::device::Device;
+use commonty_storage::boxes::sync_dir;
+use commonty_storage::keys::{seal_to, DeviceKey, Key};
+use commonty_storage::Client;
+use std::fs::File;
+use std::io::{BufReader, Error, ErrorKind, Read, Write};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+const FOLDER: &str = "files";
+const PART: &str = ".part";
+// what is sealed at once, so a file larger than memory passes
+const PIECE: usize = 1 << 20;
+const SEALED_MOST: usize = PIECE + 1024;
+
+fn say(e: impl std::fmt::Display) -> String { e.to_string() }
+
+/// The random part of a name in storage, which is what its file is called here;
+/// None for a name that is not one of the app's
+pub type Id = fn(&str) -> Option<&str>;
+
+/// What `store` gave to storage, for `leave`
+pub type Stored = (Vec<(PathBuf, String)>, Result<(), String>);
+
+/// Where one app keeps them
+pub struct KeptFiles {
+    /// for what is said when something goes wrong
+    pub app: &'static str,
+    /// the app's own folder on this device
+    pub dir: PathBuf,
+    pub id: Id,
+}
+
+// a piece: whether it is the last, its number, its bytes; the first holds the path
+fn write_piece(f: &mut File, seal: &Key, last: bool, n: u64, bytes: &[u8]) -> Result<(), Error> {
+    let mut plain = vec![last as u8];
+    plain.extend(n.to_le_bytes());
+    plain.extend(bytes);
+    let sealed = seal_to(seal, &plain).map_err(Error::other)?;
+    f.write_all(&(sealed.len() as u32).to_le_bytes())?;
+    f.write_all(&sealed)
+}
+
+fn write_all(part: &Path, seal: &Key, path: &str, from: &mut dyn Read) -> Result<u64, Error> {
+    let mut f = File::create(part)?;
+    write_piece(&mut f, seal, false, 0, path.as_bytes())?;
+    let (mut size, mut n, mut buf) = (0, 1, Vec::with_capacity(PIECE));
+    loop {
+        buf.clear();
+        (&mut *from).take(PIECE as u64).read_to_end(&mut buf)?;
+        size += buf.len() as u64;
+        let last = buf.len() < PIECE;
+        write_piece(&mut f, seal, last, n, &buf)?;
+        if last { break; }
+        n += 1;
+    }
+    f.sync_all()?;
+    Ok(size)
+}
+
+// a file kept here, read piece by piece
+struct Kept {
+    from: BufReader<File>,
+    key: Arc<dyn DeviceKey>,
+    path: String,
+    n: u64,
+    last: bool,
+    piece: Vec<u8>,
+    at: usize,
+}
+
+impl Kept {
+    fn open(file: &Path, id: Id, key: Arc<dyn DeviceKey>) -> Result<Kept, Error> {
+        let mut k = Kept { from: BufReader::new(File::open(file)?), key, path: String::new(), n: 0, last: false, piece: vec![], at: 0 };
+        k.piece_in()?;
+        k.path = String::from_utf8(std::mem::take(&mut k.piece)).map_err(Error::other)?;
+        k.at = 0;
+        let of = file.file_name().and_then(|n| n.to_str());
+        if id(&k.path) != of { return Err(Error::other("another file's")); }
+        Ok(k)
+    }
+    fn piece_in(&mut self) -> Result<(), Error> {
+        let mut len = [0u8; 4];
+        self.from.read_exact(&mut len)?;
+        let len = u32::from_le_bytes(len) as usize;
+        if len > SEALED_MOST { return Err(Error::other("not a piece")); }
+        let mut sealed = vec![0u8; len];
+        self.from.read_exact(&mut sealed)?;
+        let mut plain = self.key.unseal(&sealed).map_err(Error::other)?;
+        if plain.len() < 9 || plain[1..9] != self.n.to_le_bytes() { return Err(Error::other("a piece out of its place")); }
+        self.last = plain[0] == 1;
+        plain.drain(..9);
+        (self.n, self.at, self.piece) = (self.n + 1, 0, plain);
+        Ok(())
+    }
+}
+
+impl Read for Kept {
+    fn read(&mut self, out: &mut [u8]) -> Result<usize, Error> {
+        while self.at == self.piece.len() {
+            if self.last { return Ok(0); }
+            self.piece_in()?;
+        }
+        let n = out.len().min(self.piece.len() - self.at);
+        out[..n].copy_from_slice(&self.piece[self.at..self.at + n]);
+        self.at += n;
+        Ok(n)
+    }
+}
+
+// two passes can both have stored one: the second finds it gone already
+fn gone(file: PathBuf) -> Result<(), String> {
+    match std::fs::remove_file(file) {
+        Err(e) if e.kind() != ErrorKind::NotFound => Err(say(e)),
+        _ => Ok(()),
+    }
+}
+
+impl KeptFiles {
+    /// Keeps what `from` gives, under the random part of `path`: whole, or not at all
+    pub fn keep(&self, seal: &Key, path: &str, from: &mut dyn Read) -> Result<u64, String> {
+        let dir = self.dir.join(FOLDER);
+        let id = (self.id)(path).ok_or("not a file of this app")?;
+        std::fs::create_dir_all(&dir).map_err(say)?;
+        let part = dir.join(format!("{id}{PART}"));
+        let done = write_all(&part, seal, path, from).and_then(|size| {
+            std::fs::rename(&part, dir.join(id))?;
+            sync_dir(&dir).map(|()| size)
+        });
+        done.map_err(|e| {
+            let _ = std::fs::remove_file(&part);
+            match e.kind() {
+                ErrorKind::StorageFull | ErrorKind::QuotaExceeded => "this device's disk is full".to_string(),
+                _ => e.to_string(),
+            }
+        })
+    }
+
+    /// Where `path` is kept here, if it is
+    pub fn at(&self, path: &str) -> Option<PathBuf> {
+        #[cfg(any(test, feature = "testing"))]
+        meanwhile::now("before");
+        let at = (self.id)(path).map(|id| self.dir.join(FOLDER).join(id)).filter(|p| p.is_file());
+        #[cfg(any(test, feature = "testing"))]
+        meanwhile::now("after");
+        at
+    }
+
+    /// What the folder holds: nothing only where there is none, an unreadable one is an error
+    pub fn list(&self) -> Result<Vec<PathBuf>, Error> {
+        match std::fs::read_dir(self.dir.join(FOLDER)) {
+            Ok(files) => files.map(|f| f.map(|f| f.path())).collect(),
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(vec![]),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// The app ended while one was written, a day ago or more: no text names it
+    pub fn tidy(&self) {
+        let files = match self.list() {
+            Ok(files) => files,
+            Err(e) => { eprintln!("{}: the files kept here cannot be listed: {e}", self.app); return; }
+        };
+        for f in files {
+            let old = f.metadata().and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().is_ok_and(|d| d.as_secs() > 86_400));
+            if old && f.extension().is_some() { let _ = std::fs::remove_file(f); }
+        }
+    }
+
+    /// What is kept here goes to storage: those that are there now, each with its path, to
+    /// leave the folder once reads see them there. One that does not go now stays, and is
+    /// read from here
+    pub fn store(&self, client: &mut Client) -> Result<Stored, String> {
+        let mut given = vec![];
+        let mut failed = Ok(());
+        let files = self.list().map_err(say)?;
+        #[cfg(any(test, feature = "testing"))]
+        meanwhile::now("listed");
+        // not those still being written
+        for file in files.into_iter().filter(|p| p.extension().is_none()) {
+            let kept = match Kept::open(&file, self.id, client.device_key()) {
+                // stored by the pass before this one, which took it out since the folder was read
+                Err(e) if e.kind() == ErrorKind::NotFound => continue,
+                kept => kept.map_err(say),
+            };
+            let one = kept.and_then(|k| {
+                let path = k.path.clone();
+                // in storage already, where the app ended before it left the folder
+                let there = match client.resolve(&path) {
+                    Ok(_) => true,
+                    Err(commonty_storage::Error::NotFound(_)) => false,
+                    Err(e) => return Err(e.to_string()),
+                };
+                if !there { client.put_reader(&path, k).map_err(say)?; }
+                Ok(path)
+            });
+            match one { Ok(path) => given.push((file, path)), Err(e) => failed = Err(e) }
+        }
+        if !given.is_empty() { client.save().map_err(say)?; }
+        Ok((given, failed))
+    }
+
+    /// Out of the folder goes only what a read that begins now finds in storage
+    pub fn leave(&self, d: &Device, (given, failed): Stored) -> Result<(), String> {
+        let c = d.read_copy()?;
+        for (file, _) in given.into_iter().filter(|(_, path)| c.resolve(path).is_ok()) { gone(file)?; }
+        failed
+    }
+
+    /// The same for a client that is no device's: nothing reads meanwhile
+    #[cfg(any(test, feature = "testing"))]
+    pub fn give(&self, client: &mut Client) -> Result<(), String> {
+        let (given, failed) = self.store(client)?;
+        for (file, _) in given { gone(file)?; }
+        failed
+    }
+
+    /// The files kept here go to storage. The client is taken only where one waits
+    pub fn give_now(&self, d: &Device) {
+        if self.list().is_ok_and(|f| f.is_empty()) { return; }
+        // reads see what was stored once the client is back, so not before that
+        if let Some(Err(e)) = d.with_client_away(|c| self.store(c)).map(|r| r.and_then(|s| self.leave(d, s))) {
+            eprintln!("{}: a file is kept here, stored at the next sync: {e}", self.app);
+        }
+    }
+
+    /// One of them, whole, from here or from storage
+    pub fn read(&self, d: &Device, path: &str) -> Result<Vec<u8>, String> {
+        let mut out = vec![];
+        if let Some(f) = self.at(path) {
+            match Kept::open(&f, self.id, d.read_copy()?.device_key()) {
+                Ok(mut k) => return k.read_to_end(&mut out).map(|_| out).map_err(say),
+                // stored meanwhile, and gone from here: read from storage
+                Err(e) if e.kind() == ErrorKind::NotFound => {}
+                // storage may have it whole; where it has not, why it is not read here
+                Err(e) => return d.get_file(path).map_err(|_| say(e)),
+            }
+        }
+        (self.id)(path).ok_or("not a file of this app")?;
+        d.get_file(path)
+    }
+
+    /// The same into `to`, never whole in memory
+    pub fn read_to(&self, d: &Device, path: &str, to: &mut dyn Write) -> Result<(), String> {
+        (self.id)(path).ok_or("not a file of this app")?;
+        if let Some(f) = self.at(path) {
+            match Kept::open(&f, self.id, d.read_copy()?.device_key()) {
+                Ok(mut k) => return std::io::copy(&mut k, to).map(|_| ()).map_err(say),
+                Err(e) if e.kind() == ErrorKind::NotFound => {}
+                Err(e) => { let c = d.read_copy()?; let mut r = c.reader(path).map_err(|_| say(e))?; return std::io::copy(&mut r, to).map(|_| ()).map_err(say); }
+            }
+        }
+        // taken after the folder was looked in: what has left it is in this one
+        let c = d.read_copy()?;
+        let mut r = c.reader(path).map_err(say)?;
+        std::io::copy(&mut r, to).map(|_| ()).map_err(say)
+    }
+}
+
+/// What another thread does just before, or just after, a reader looks in the
+/// folder, or once it was listed: for tests
+#[cfg(any(test, feature = "testing"))]
+pub mod meanwhile {
+    use std::cell::RefCell;
+    type Step = Box<dyn FnOnce()>;
+    thread_local! { static STEP: RefCell<Option<(&'static str, Step)>> = const { RefCell::new(None) }; }
+    pub fn set(when: &'static str, step: Step) { STEP.with(|m| *m.borrow_mut() = Some((when, step))); }
+    pub fn done() -> bool { STEP.with(|m| m.borrow().is_none()) }
+    pub(super) fn now(when: &str) {
+        let step = STEP.with(|m| m.borrow_mut().take_if(|(w, _)| *w == when));
+        if let Some((_, f)) = step { f(); }
+    }
+}

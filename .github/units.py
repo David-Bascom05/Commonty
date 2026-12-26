@@ -87,7 +87,8 @@ WALK_FILES = {
     "app/tauri/src/walk_ssh.rs": ["computers"],
     "app/tauri/src/walk_org.rs": ["org"],
 }
-WALK_ALL = ["app/tauri/src/walk.rs", "app/tauri/src/walk_layout.js", "app/check-native-ui.sh",
+WALK_ALL = ["app/tauri/src/walk.rs", "app/tauri/src/walk_layout.js", "app/tauri/src/walk_look.js",
+            "app/check-native-ui.sh",
             "tests/photos/samples.sh", "tests/movies/walk-film.sh"]
 
 # files outside a crate that crates read: the units they touch
@@ -274,12 +275,12 @@ def plan(files, names, deps, walked=None):
 
 # The walk over up to SHARDS machines side by side: seconds each section took
 # in one whole walk, to share them out evenly; only the balance depends on
-# these. Measured on GitHub's machines, 2026-12-25 (Movies with a second
-# window for its player, reckoned: the steps' own time and a second start);
-# ai's in a cloud session
-SHARDS = 3
-SECONDS = {"mail": 26, "photos": 136, "movies": 250, "files": 20, "git": 205, "settings": 226, "games": 80,
-           "computers": 49, "org": 89, "passwords": 192, "pages": 162, "projects": 300, "music": 215, "ai": 90}
+# these. Measured on GitHub's machines, 2026-12-26 (Movies with its player's
+# own window); ai's in a cloud session
+SHARDS = 5
+SECONDS = {"mail": 65, "photos": 330, "movies": 325, "files": 220, "git": 290, "settings": 230, "games": 165,
+           "computers": 145, "org": 100, "passwords": 375, "pages": 520, "projects": 370, "music": 375,
+           "ai": 90}
 # the agent, locked-app and mail-frame tests, on the first machine
 AGENT = 130
 # organisations' steps start from Settings (walk.rs, NEEDS)

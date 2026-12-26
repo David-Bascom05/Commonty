@@ -999,7 +999,8 @@ fn app_view(k: &AppKey) -> Value {
     json!({ "id": k.id, "name": k.name, "limit": k.limit, "dailyCap": k.daily_cap, "made": k.made, "lastUsed": k.last_used, "lastProgram": k.last_program })
 }
 
-#[cfg(test)]
+// a device's end-to-end helpers are Unix's (app/device/src/lib.rs)
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use commonty_app_device::testing::{alone, PIN};
