@@ -1,4 +1,4 @@
-// Finding an icon in emoji.js by what the person types
+// Finding an emoji in list.js by what the person types
 "use strict";
 
 // the emoji for what is searched: every word of it begins one of theirs. Whole
