@@ -95,16 +95,26 @@ async fn a_letter_comes_back_at_once() {
 // a server of datagrams on the computer's port 19132: what it says to each
 // one it gets, as (from which of its ports, what)
 async fn datagrams(says: impl Fn(u16, &[u8]) -> Vec<(u16, Vec<u8>)> + Send + 'static) -> (Arc<Router>, Arc<Stack>, std::net::SocketAddr) {
-    use commonty_network::packet::{addrs, make_udp, udp};
+    use commonty_network::packet::{addrs, make_udp, split, udp, Join, Joined};
     let hub = Hub::new();
     let (bx, laptop) = (router(&hub, 1), router(&hub, 2));
     let id = network().id;
     let mut port = bx.attach(&id, "dev.alice").unwrap();
     tokio::spawn(async move {
+        // large ones in two both ways, as the computer's own system does it
+        let (mut join, mut id_of) = (Join::default(), 0);
         while let Some(p) = port.rx.recv().await {
+            let p = match join.take(&p) {
+                Joined::Whole => p,
+                Joined::Now(p) => p.into(),
+                Joined::Kept => continue,
+            };
             let (Some((src, dst)), Some((sport, 19132, b))) = (addrs(&p), udp(&p)) else { continue };
             for (from, b) in says(sport, b) {
-                bx.send(&id, "dev.alice", make_udp(dst, from, src, sport, &b).unwrap().into());
+                id_of += 1;
+                for p in split(make_udp(dst, from, src, sport, &b).unwrap(), id_of) {
+                    bx.send(&id, "dev.alice", p.into());
+                }
             }
         }
     });
@@ -133,8 +143,9 @@ async fn answer(s: &UdpSocket) -> Vec<u8> {
 async fn each_programs_datagrams_come_back_whole_to_it_alone() {
     let (_laptop, _on, at) = datagrams(|_, b| vec![(19132, b.to_vec())]).await;
     let (a, b) = (program(at).await, program(at).await);
-    // empty, small, and the largest one packet takes
-    for n in [0usize, 1, 700, commonty_network::packet::MTU - 48] {
+    // empty, small, the largest one packet takes, and in two: Valve's games
+    // send up to 1300 bytes
+    for n in [0usize, 1, 700, commonty_network::packet::MTU - 48, commonty_network::packet::MTU - 47, 1300, commonty_network::packet::UDP_MOST] {
         a.send(&vec![1u8; n]).await.unwrap();
         b.send(&vec![2u8; n]).await.unwrap();
         assert_eq!(answer(&a).await, vec![1u8; n]);
@@ -155,7 +166,7 @@ async fn only_the_address_forwarded_to_answers() {
 async fn a_datagram_too_large_is_dropped_whole_and_the_next_goes() {
     let (_laptop, _on, at) = datagrams(|_, b| vec![(19132, b.to_vec())]).await;
     let a = program(at).await;
-    a.send(&vec![7u8; commonty_network::packet::MTU - 47]).await.unwrap();
+    a.send(&vec![7u8; commonty_network::packet::UDP_MOST + 1]).await.unwrap();
     a.send(&[7u8; 9000]).await.unwrap();
     a.send(b"next").await.unwrap();
     assert_eq!(answer(&a).await, b"next");

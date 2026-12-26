@@ -1189,9 +1189,10 @@ works, and the taken half is tried again.
 - Each program that sends datagrams (told by its own port) gets a port of its
   own on the network, so answers never mix. It is forgotten after five
   minutes of silence both ways.
-- A datagram goes whole or not at all: one over 1232 bytes (IPv6; 1252 on
-  IPv4) is dropped, as the network's packets are 1280 bytes. A game that
-  sends larger ones and does not adapt cannot be played through a forward.
+- A datagram goes whole or not at all, up to 1400 bytes. The network's packets
+  are 1280, so one over 1232 (IPv6; 1252 on IPv4) goes in two, as IP splits
+  it: the computer's own system joins them and splits its answers. Larger ones
+  are dropped.
 - A forward ends with the stack it goes through, and starts again on the next.
 
 What could go wrong, each with its test (`core/network/tests/stack.rs`):
@@ -1200,6 +1201,9 @@ What could go wrong, each with its test (`core/network/tests/stack.rs`):
 - Something else on the network, or another port of the same computer,
   answers as the server: `only_the_address_forwarded_to_answers`.
 - A datagram cut short passes for a whole one: `a_datagram_too_large_is_dropped_whole_and_the_next_goes`.
+- Halves whose other half never comes fill the memory (128 of them, for two
+  seconds, and only from where a forward goes):
+  `pieces_that_never_meet_fill_nothing_and_no_wrong_one_is_joined` (`packet.rs`).
 - A program that sends from ever new ports fills the memory:
   `one_program_too_many_takes_the_place_of_the_longest_silent` (64 a forward,
   256 in all).

@@ -4,7 +4,7 @@
 // whose connections, and datagrams, go to an address on the network). Names
 // resolve from the router's table directly.
 
-use crate::packet::MTU;
+use crate::packet::{self, MTU};
 use crate::router::{Port, Router};
 use bytes::Bytes;
 use smoltcp::iface::{Config, Interface, SocketHandle, SocketSet};
@@ -163,6 +163,9 @@ impl Stack {
             let mut flows: Vec<Flow> = vec![];
             let mut datagrams: Vec<Datagrams> = vec![];
             let mut next_port: u16 = 49152;
+            // datagrams in two packets: those sent are numbered, those that
+            // come are joined, and only from where a forward goes
+            let (mut split, mut join) = (0u32, packet::Join::default());
             let buffers = || tcp::Socket::new(tcp::SocketBuffer::new(vec![0; 1 << 18]), tcp::SocketBuffer::new(vec![0; 1 << 18]));
             let mut waiting: HashMap<u16, SocketHandle> = HashMap::new();
             loop {
@@ -198,7 +201,14 @@ impl Stack {
                     r.send(&port.net, &port.node, p.into());
                 }
                 flows.retain_mut(|f| pump(&mut sockets, f));
-                datagrams.retain_mut(|d| pump_datagrams(&mut sockets, d));
+                datagrams.retain_mut(|d| {
+                    let from = if d.to.is_ipv6() { Some(IpAddr::V6(x.v6)) } else { x.v4.map(IpAddr::V4) };
+                    pump_datagrams(&mut sockets, d, |port, b, to| {
+                        let Some(p) = from.and_then(|from| packet::make_udp(from, port, to.ip(), to.port(), b)) else { return };
+                        split = split.wrapping_add(1);
+                        wire.tx.extend(packet::split(p, split));
+                    })
+                });
                 iface.poll(Instant::now(), &mut wire, &mut sockets);
                 for p in wire.tx.drain(..) {
                     r.send(&port.net, &port.node, p.into());
@@ -206,7 +216,12 @@ impl Stack {
                 let wait = iface.poll_delay(Instant::now(), &sockets).map(|d| Duration::from_micros(d.total_micros())).unwrap_or(Duration::from_millis(50)).min(Duration::from_millis(50));
                 tokio::select! {
                     p = port.rx.recv() => match p {
-                        Some(p) => wire.rx.push_back(p),
+                        Some(p) if packet::is_piece(&p) && !packet::addrs(&p).is_some_and(|(s, _)| datagrams.iter().any(|d| d.to.ip() == s)) => {}
+                        Some(p) => match join.take(&p) {
+                            packet::Joined::Whole => wire.rx.push_back(p),
+                            packet::Joined::Now(p) => wire.rx.push_back(p.into()),
+                            packet::Joined::Kept => {}
+                        },
                         None => return,
                     },
                     o = open_rx.recv() => {
@@ -457,7 +472,8 @@ fn pump(sockets: &mut SocketSet<'_>, f: &mut Flow) -> bool {
 }
 
 // the same for datagrams; false once the program here is done
-fn pump_datagrams(sockets: &mut SocketSet<'_>, d: &mut Datagrams) -> bool {
+// `large` sends one that takes two packets
+fn pump_datagrams(sockets: &mut SocketSet<'_>, d: &mut Datagrams, mut large: impl FnMut(u16, &[u8], SocketAddr)) -> bool {
     let s = sockets.get_mut::<udp::Socket>(d.handle);
     while !d.local_done && d.up.len() < DATAGRAMS {
         match d.from_local.try_recv() {
@@ -466,13 +482,14 @@ fn pump_datagrams(sockets: &mut SocketSet<'_>, d: &mut Datagrams) -> bool {
             Err(mpsc::error::TryRecvError::Disconnected) => d.local_done = true,
         }
     }
-    // larger than one packet of the network takes: dropped, as on a path
-    // that does not take it
+    // over `UDP_MOST`: dropped, as on a path that does not take it
     let most = MTU - if d.to.is_ipv6() { 48 } else { 28 };
     while s.can_send() {
         let Some(b) = d.up.pop_front() else { break };
         if b.len() <= most {
             let _ = s.send_slice(&b, (IpAddress::from(d.to.ip()), d.to.port()));
+        } else if b.len() <= packet::UDP_MOST {
+            large(d.port, &b, d.to);
         }
     }
     while let Ok((b, from)) = s.recv() {
