@@ -14,6 +14,7 @@ static SLOW: AtomicBool = AtomicBool::new(false);
 static BREAK_ITEMS: AtomicBool = AtomicBool::new(false);
 static SAVES: AtomicUsize = AtomicUsize::new(0);
 static LAST_ID: Mutex<String> = Mutex::new(String::new());
+static MADE: Mutex<Vec<String>> = Mutex::new(Vec::new());
 static LAST_NAME: Mutex<String> = Mutex::new(String::new());
 static FAIL_SAVE: AtomicBool = AtomicBool::new(false);
 // whether a login was saved: a device's first use holds nothing
@@ -126,6 +127,15 @@ pub fn passwords(action: &Value) -> Result<Value, String> {
             let mut all = DRAFTS.lock().unwrap();
             all.retain(|(n, _)| *n != name);
             all.push((name, action["item"].clone()));
+            Ok(Value::Null)
+        }
+        "madeKeep" if OPEN.load(Ordering::SeqCst) => {
+            MADE.lock().unwrap().insert(0, action["password"].as_str().unwrap_or("").to_string());
+            Ok(Value::Null)
+        }
+        "madeRead" if OPEN.load(Ordering::SeqCst) => Ok(json!({ "made": MADE.lock().unwrap().iter().map(|p| json!({ "password": p, "at": 1_797_000_000_000_i64 })).collect::<Vec<_>>() })),
+        "madeClear" if OPEN.load(Ordering::SeqCst) => {
+            MADE.lock().unwrap().clear();
             Ok(Value::Null)
         }
         // a draft that was there before (the walk's older one): not typed in this window

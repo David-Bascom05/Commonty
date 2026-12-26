@@ -327,6 +327,32 @@ impl Api {
         }
     }
 
+    /// The passwords made last, kept on this device (recent.rs): `madeKeep` (one
+    /// that was used), `madeRead` (newest first) and `madeClear`, in `dir` as for
+    /// `draft`, and only while open
+    pub fn made(&self, dir: &std::path::Path, action: &Value) -> Result<Value, String> {
+        let i = self.inner();
+        let o = i.open.as_ref().ok_or("Passwords is closed")?;
+        match action["do"].as_str() {
+            Some("madeKeep") => crate::recent::keep(dir, &o.keys.user_key, action["password"].as_str().unwrap_or_default()).map(|_| Value::Null),
+            Some("madeRead") => Ok(json!({ "made": crate::recent::read(dir, &o.keys.user_key)? })),
+            Some("madeClear") => {
+                crate::recent::drop_all(dir);
+                Ok(Value::Null)
+            }
+            _ => Err("not an action of the passwords made".into()),
+        }
+    }
+
+    /// The thirty days of the passwords made, while open (`recent::age`)
+    pub fn age_made(&self, dir: &std::path::Path, now: i64) {
+        let i = self.inner();
+        if let Some(o) = i.open.as_ref() {
+            // not read or written now: the next look does it, later
+            let _ = crate::recent::age(dir, &o.keys.user_key, now);
+        }
+    }
+
     /// The Passwords screen's reads and writes (passwords.md, The Passwords
     /// screen): the same records, plain, only while Passwords is open. A
     /// change made here reaches the connected Bitwarden apps as SyncVault

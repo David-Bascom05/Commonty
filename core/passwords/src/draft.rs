@@ -62,11 +62,7 @@ pub fn keep(dir: &Path, user: &SymKey, name: &str, item: &Value) -> Result<(), S
     if item.get("key").is_some() {
         return Err("an item never carries keys".into());
     }
-    let mut text = json!({ "name": name, "at": now_ms(), "item": item }).to_string();
-    // padded with spaces, which JSON allows: the size shows to the next KiB only
-    let padded = text.len().div_ceil(ROUND).max(1) * ROUND;
-    text.extend(std::iter::repeat_n(' ', padded - text.len()));
-    let sealed = seal_key(user).encrypt_text(&text);
+    let text = json!({ "name": name, "at": now_ms(), "item": item }).to_string();
     std::fs::create_dir_all(folder(dir)).map_err(|e| e.to_string())?;
     let path = file_of(dir, user, name);
     if !path.exists() {
@@ -79,12 +75,22 @@ pub fn keep(dir: &Path, user: &SymKey, name: &str, item: &Value) -> Result<(), S
             return Err("too many unfinished entries".into());
         }
     }
-    // written beside, made whole on disk, then put in place: a stop in the middle leaves the earlier draft whole
+    write_sealed(&path, &seal_key(user), &text)
+}
+
+/// A JSON text sealed under `key` into the file `path`
+pub(crate) fn write_sealed(path: &Path, key: &SymKey, text: &str) -> Result<(), String> {
+    // padded with spaces, which JSON allows: the size shows to the next KiB only
+    let padded = text.len().div_ceil(ROUND).max(1) * ROUND;
+    let mut text = text.to_string();
+    text.extend(std::iter::repeat_n(' ', padded - text.len()));
+    let sealed = key.encrypt_text(&text);
+    // written beside, made whole on disk, then put in place: a stop in the middle leaves the earlier one whole
     let tmp = path.with_extension("tmp");
     write_private(&tmp, sealed.as_bytes()).map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, &path).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, path).map_err(|e| e.to_string())?;
     // the rename itself is made lasting too (best effort)
-    if let Ok(d) = std::fs::File::open(folder(dir)) {
+    if let Some(Ok(d)) = path.parent().map(std::fs::File::open) {
         let _ = d.sync_all();
     }
     Ok(())
