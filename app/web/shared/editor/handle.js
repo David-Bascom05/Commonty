@@ -32,7 +32,7 @@ export function handle({ body, rows, items, drop, sides }) {
     const line = Math.min(first.getBoundingClientRect().height, parseFloat(getComputedStyle(first).lineHeight) || 24);
     grip.style.top = `${first.getBoundingClientRect().top - holder.getBoundingClientRect().top + line / 2 - 16}px`;
     const col = wide.matches && r.closest(".col");
-    grip.style.left = col ? `${col.getBoundingClientRect().left - holder.getBoundingClientRect().left - 32}px` : "";
+    grip.style.setProperty("--col", col ? `${col.getBoundingClientRect().left - holder.getBoundingClientRect().left}px` : "0px");
     grip.classList.add("on");
   };
   const rowOf = (e) => (e.target.closest ? rows().find((r) => r.contains(e.target)) : null);
@@ -86,7 +86,8 @@ export function handle({ body, rows, items, drop, sides }) {
     const { to } = drag, i = place();
     stop();
     dragged = Boolean(to);
-    if (dragged) drop(i, to);
+    // (the press that ends a drawing is none, the one after it is)
+    if (dragged) { setTimeout(() => { dragged = false; }, 100); drop(i, to); }
   });
   grip.addEventListener("pointercancel", stop);
   grip.addEventListener("click", () => { if (dragged) { dragged = false; return; } show(); });

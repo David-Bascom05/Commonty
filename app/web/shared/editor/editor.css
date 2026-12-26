@@ -33,7 +33,7 @@
 .editor .col .slash { width: min(320px, calc(100vw - 48px)); }
 .editor .col:last-child:not(:first-child) .slash { left: auto; right: 0; }
 @media (max-width: 720px) { .editor .cols { flex-direction: column; gap: 0; } .editor .col:last-child:not(:first-child) .slash { left: 0; right: auto; } }
-.editor .pgrip { position: absolute; left: -32px; top: 0; opacity: 0; touch-action: none; cursor: grab; }
+.editor .pgrip { position: absolute; left: calc(var(--col, 0px) - 32px); top: 0; opacity: 0; touch-action: none; cursor: grab; }
 .editor .pgrip.on,
 .editor .pgrip:focus-within { opacity: 1; }
 @media (max-width: 720px) { .editor .blocks { margin-right: 20px; } .editor .pgrip { left: auto; right: -14px; } }
