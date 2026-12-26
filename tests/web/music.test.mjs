@@ -127,9 +127,11 @@ function bar(castTo = "") {
   const asked = [];
   const ask = (a) => new Promise((ok, no) => { asked.push({ ...a, ok, no }); });
   const m = new Function("el", "page", "ask", "icon", "songs", "failed", "castTo", `let status = null, panel = null, outputError = "", presses = 0, barShape = "", barBits = null, open = false, seeking = false, jumpTo = null;
-    const document = { activeElement: null }, markNow = () => {}, play = () => {}, speakerMenu = () => {}, openPlayer = () => {}, togglePanel = () => {}, cover = () => null, clock = (ms) => String(ms), fail = (e) => failed.push(e);
+    const document = { activeElement: null, fullscreenElement: null }, markNow = () => {}, play = () => {}, speakerMenu = () => {}, openPlayer = () => {}, togglePanel = () => {}, cover = () => null, clock = (ms) => String(ms), fail = (e) => failed.push(e);
     const noJump = () => {}, names = () => ({}), fromOf = () => null, around = { show() {}, tick() {} }, show = () => {}, lead = (x, className) => el("button", { className, text: x.name });
     const round = (label, name, onclick, className = "", disabled = false) => el("c-iconbutton", { label, icon: name, className: "round " + className, disabled, onclick });
+    const loud = () => null, fullScreen = () => {};
+    ${cut("function sym(")}
     ${cut("function drawBar() {")}
     ${cut("function control(")}
     ${cut("function toggle(")}
@@ -146,7 +148,7 @@ const playing = (more = {}) => ({ track: "t1", ms: 1000, length: 10000, playing:
 test("a second played moves the place and leaves every button the same one, so a press over it counts", () => {
   const b = bar();
   b.set(playing()); b.drawBar();
-  const buttons = () => [b.big(), ...b.page.querySelectorAll(".round"), ...b.page.querySelectorAll(".mu-tab")];
+  const buttons = () => [b.big(), ...b.page.querySelectorAll(".round")];
   const [was, seek] = [buttons(), b.page.querySelector(".mu-seek")];
   assert.equal(seek.value, "100");
   b.set(playing({ ms: 2000 })); b.drawBar();
