@@ -1069,7 +1069,8 @@ machines are the same.
 `checks` evaluates every check of the flake that is no VM test (`CHECKS`,
 `.github/nixchecks.py`) and builds those whose derivation is not on main's
 record of what passed. A derivation's name is a hash of all it is made from, so
-no list says which files a check reads. A green run leaves the names of what it
+no list says which files a check reads. The names come from three evaluations
+side by side, as Nix evaluates on one core (`APART`). A green run leaves the names of what it
 built itself as an artifact. After a merge `passed.yml` adds them to the
 record, a cache only main writes, for a run of this repository's `os.yml` that
 was dispatched and green, whose commits are all on main (its merges may add

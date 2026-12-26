@@ -8,6 +8,7 @@ import io
 import json
 import os
 import pathlib
+import re
 import subprocess
 import sys
 import tempfile
@@ -26,20 +27,28 @@ OTHER = f"/nix/store/{'z' * 32}-other.drv"
 class Build(unittest.TestCase):
     def build(self, record, found=DRVS, red=False):
         """What was built, how it ended, and the list it left"""
-        asked = []
+        asked, evaluations = [], []
+
+        def evaluate(args, **_):
+            names = re.findall(r"([\w-]+) = 0;", args[-1])
+            evaluations.append(names)
+            gone = [n for n in names if n not in (found or {})]
+            said = "" if gone else json.dumps({n: {"drv": found[n]} for n in names})
+            return mock.Mock(communicate=lambda: (said, None), returncode=1 if gone else 0)
 
         def run(args, **_):
-            if args[:2] == ["nix", "eval"]:
-                return subprocess.CompletedProcess(args, 0 if found else 1, json.dumps({n: {"drv": d} for n, d in (found or {}).items()}))
             asked.extend(a for a in args[2:] if not a.startswith("-"))
             return subprocess.CompletedProcess(args, 1 if red else 0)
 
         with tempfile.TemporaryDirectory() as d, mock.patch.object(nixchecks.subprocess, "run", run), \
+                mock.patch.object(nixchecks.subprocess, "Popen", evaluate), \
                 contextlib.redirect_stdout(io.StringIO()):
             at, to = pathlib.Path(d, "record"), pathlib.Path(d, "list/passed")
             if record is not None:
                 at.write_bytes(record if isinstance(record, bytes) else "\n".join(record).encode())
             ended = nixchecks.build(str(at), str(to))
+            # over all evaluations every check once
+            self.assertEqual(sorted(n for names in evaluations for n in names), sorted(nixchecks.CHECKS))
             return asked, ended, to.read_text().split() if to.exists() else None
 
     def test_what_passed_is_left_out_and_nothing_else(self):
@@ -54,6 +63,10 @@ class Build(unittest.TestCase):
         # nothing evaluated: each by its name, so that Nix says what is wrong
         asked, _, wrote = self.build(list(DRVS.values()), found=None)
         self.assertEqual(([a.rsplit(".", 1)[1] for a in asked], wrote), (nixchecks.CHECKS, []))
+        # one of them does not: the same
+        for gone in ("ci-images", "vm-builds", "logo"):
+            asked, _, wrote = self.build(list(DRVS.values()), found={n: d for n, d in DRVS.items() if n != gone})
+            self.assertEqual(([a.rsplit(".", 1)[1] for a in asked], wrote), (nixchecks.CHECKS, []))
 
     def test_a_complete_run_takes_no_record(self):
         self.assertEqual(nixchecks.names(""), [])
