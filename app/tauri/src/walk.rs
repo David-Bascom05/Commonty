@@ -2614,13 +2614,18 @@ fn with_orgs(mut steps: Vec<Step>, at: &str, more: &[(&'static str, &'static str
     steps
 }
 
+// where there is an X server to play them, the steps by hand
+#[cfg(not(target_os = "android"))]
+fn with_hands(steps: Vec<Step>) -> Vec<Step> {
+    #[cfg(target_os = "linux")]
+    return with_orgs(steps, "VideoOpen", HANDS_ON);
+    #[cfg(not(target_os = "linux"))]
+    steps
+}
+
 #[cfg(not(target_os = "android"))]
 fn desktop_all() -> Vec<Step> {
-    #[cfg(target_os = "linux")]
-    let steps = with_orgs(desktop(), "VideoOpen", HANDS_ON);
-    #[cfg(not(target_os = "linux"))]
-    let steps = desktop();
-    in_sections(with_orgs(steps, "Locked", crate::walk_org::DESKTOP), DESKTOP_SECTIONS, crate::walk_org::DESKTOP)
+    in_sections(with_orgs(with_hands(desktop()), "Locked", crate::walk_org::DESKTOP), DESKTOP_SECTIONS, crate::walk_org::DESKTOP)
 }
 
 #[cfg(not(target_os = "android"))]
@@ -3480,7 +3485,7 @@ mod sections {
     // section has steps, and the sections together are the whole walk
     #[test]
     fn the_sections_split_the_whole_walk() {
-        let desktop = with_orgs(desktop(), "Locked", crate::walk_org::DESKTOP);
+        let desktop = with_orgs(with_hands(desktop()), "Locked", crate::walk_org::DESKTOP);
         let phone = with_orgs(phone(), "PhoneLocked", crate::walk_org::PHONE);
         for (table, steps) in [(DESKTOP_SECTIONS, &desktop), (PHONE_SECTIONS, &phone)] {
             assert_eq!(table[0].1, "shell", "a walk starts in the shell");
