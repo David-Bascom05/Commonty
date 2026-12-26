@@ -168,9 +168,12 @@ chrome.runtime.onMessage.addListener((m, from, answer) => {
     // the site waits for a passkey, to be offered here: only in the window's own page
     const wants = !code && !make && !details && from.frameId === 0 && m.passkey ? asked1(m.passkey) : null;
     // asked again after an unlock: what is not to be offered is left out then too
-    const look = (person) => Promise.all([quiet(site, make ? "new" : details ?? "login"), quiet(site, "passkey")]).then(async ([no, noKeys]) => {
-      if (wants && !noKeys) return withKeys(site, wants, person, no && m.asked !== true);
-      if (no && m.asked !== true) return { why: "quiet" };
+    // a right-click is a person asking, on a site to be left alone too; a
+    // kind they turned off stays off
+    const quietHere = (kind) => m.asked === true ? settings().then((s) => s.notKinds.includes(kind)) : quiet(site, kind);
+    const look = (person) => Promise.all([quietHere(make ? "new" : details ?? "login"), quietHere("passkey")]).then(async ([no, noKeys]) => {
+      if (wants && !noKeys) return withKeys(site, wants, person, no);
+      if (no) return { why: "quiet" };
       if (make) return made(true, person);
       if (details) return kept(site, details, person);
       const v = await fits(site, code, person), its = of && v.ok ? v.ok.logins.filter((l) => l.id === of) : [];
@@ -247,7 +250,7 @@ function menu(p, token) {
   // after a person's Unlock; one switched off meanwhile goes, and one that has nothing left to offer
   const look = async () => {
     const v = await (at.first = at.look(true));
-    if (v.why === "quiet" || v.ok?.passkeys?.length === 0 && !v.ok.logins.length) page({ do: "close" });
+    if ((v.why === "quiet" && !at.asked) || v.ok?.passkeys?.length === 0 && !v.ok.logins.length) page({ do: "close" });
     return v;
   };
   if (at.make) making(p, page, at.first, look);
@@ -487,16 +490,17 @@ const unasked = (tab, k, v = null) => {
 };
 
 const asked1 = (m) => ({ n: m.n, rp: String(m.rp), allow: Array.isArray(m.allow) ? m.allow.map(String) : [], challenge: String(m.challenge), verify: m.verify === true });
-const keysFor = (site, a) => ask({ do: "passwords.passkeys", origin: site, rp: a.rp, allow: a.allow });
+const keysFor = (site, a, person = false) => ask({ do: "passwords.passkeys", origin: site, rp: a.rp, allow: a.allow }, person);
 const signed = (site, a, l) => ask({ do: "passwords.passkey", origin: site, rp: a.rp, allow: a.allow, challenge: a.challenge, verify: a.verify, id: l.id, passkey: l.passkey }, true);
 
 // the menu of a field where the site takes a passkey too: those first
 // alone where a person wants no logins offered
 async function withKeys(site, a, person, alone) {
-  const v = await fits(site, false, person);
+  const v = alone ? { ok: { logins: [] } } : await fits(site, false, person);
   if (!v.ok) return v;
-  const k = await keysFor(site, a);
-  return { ...v, ok: { logins: alone ? [] : v.ok.logins, passkeys: (k.ok?.logins ?? []).map((l) => ({ ...l, asks: l.asks || a.verify })) } };
+  const k = await keysFor(site, a, person);
+  if (alone && k.why) return k;
+  return { ...v, ok: { logins: v.ok.logins, passkeys: (k.ok?.logins ?? []).map((l) => ({ ...l, asks: l.asks || a.verify })) } };
 }
 function signing(p, page, at) {
   let busy = false;

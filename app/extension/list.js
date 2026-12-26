@@ -15,6 +15,7 @@ export const STATES = {
   locked: ["Commonty is locked", "Unlock", { do: "unlock" }],
   closed: ["Passwords is closed", "Open", { do: "open" }],
   away: ["The Commonty app is not running"],
+  quiet: ["Turned off in the settings of this extension"],
 };
 
 // the way to be left alone on this site; taken back in the popup's settings
