@@ -156,6 +156,8 @@ fn a_refresh_overtaken_again_and_again_ends_and_holds_no_change() {
     let mut other = Photos::open(there.path(), [1; 32], [2; 32]).unwrap();
     other.refresh(&mem).unwrap();
     other.change(&mem, &ids[0], T + 1, |l| l.caption(&ids[0], Some("from another device".into()))).unwrap();
+    // a second record to read, at which it is overtaken again
+    other.set_trash_days(&mem, 40).unwrap();
     let lib = Shared::new(Photos::open(dir.path(), [1; 32], [2; 32]).unwrap());
     let b = Overtaken { mem: &mem, lib: &lib, id: ids[1], asked: Mutex::new(0), held: Mutex::new(false) };
     let (ended, end) = channel();

@@ -955,6 +955,8 @@ fn trash_keeps_the_longer_of_two_times_set_apart() {
         let id = w.id;
         w.change(0, T, |l, id| l.trash(id, T)).unwrap();
         w.sync();
+        // the second one's is the later by its clock, and so has the name
+        w.devices[1].0.client().clock = Some(4_000_000_000);
         for (d, days) in [(0, one), (1, two)] { let (b, p) = &mut w.devices[d]; p.set_trash_days(b, days).unwrap(); }
         let sync = |w: &World| for d in [0, 1, 0, 1] { w.devices[d].0.client().sync().unwrap(); };
         // storage has both, and each device's pass comes before Photos looked
