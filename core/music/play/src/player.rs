@@ -183,7 +183,9 @@ struct Stream {
 
 impl Stream {
     fn spawn(index: usize, item: Arc<Item>, version: Version, start_ms: u64, out: OutFormat, factor: f32) -> Stream {
-        let cap = (AHEAD_MS as usize * out.rate as usize / 1000).div_ceil(CHUNK).max(1);
+        // one chunk more is being played and one is held by the decoder until
+        // there is room: they are of the three seconds too
+        let cap = (AHEAD_MS as usize * out.rate as usize / 1000 / CHUNK).saturating_sub(2).max(1);
         let (tx, rx) = sync_channel(cap);
         let stop = Arc::new(AtomicBool::new(false));
         let finishing = Arc::new(AtomicBool::new(false));
@@ -372,6 +374,8 @@ struct Inner {
     locked: bool,
     /// the queue's, as others hold it; ends with it, or a day after the lock
     alive: Alive,
+    /// the queue played out while locked, and was let go (`take_played_out`)
+    played_out: bool,
     clock: Clock,
     gain: Gain,
     /// how loud the person has it, 0 to 1, and how loud it is by now: it gets there in steps too small to hear
@@ -453,6 +457,7 @@ impl Inner {
 
     /// A new queue: a token of its own, which the old one's holders do not have
     fn install(&mut self, queue: LockedQueue) {
+        self.played_out = false;
         self.queue = Some(queue);
         self.alive = Alive::new(self.clock.clone(), true);
     }
@@ -481,6 +486,7 @@ impl Inner {
                 // locked, the queue played out: nothing of it is kept, its keys go
                 if self.locked {
                     self.clear();
+                    self.played_out = true;
                 }
             }
         }
@@ -705,6 +711,7 @@ impl Player {
             seed,
             locked: false,
             alive: Alive::new(wall_clock(), false),
+            played_out: false,
             clock: wall_clock(),
             gain: Gain::default(),
             volume: 1.0,
@@ -909,6 +916,12 @@ impl Player {
         let mut g = self.inner();
         *g.alive.0.clock.lock().unwrap_or_else(|e| e.into_inner()) = clock.clone();
         g.clock = clock;
+    }
+
+    /// Whether the queue played out while locked since this was last asked:
+    /// the app then brings it back at its first song
+    pub fn take_played_out(&self) -> bool {
+        std::mem::take(&mut self.inner().played_out)
     }
 
     /// The queue's token, for what else holds its files (`Alive`)
