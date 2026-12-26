@@ -886,27 +886,6 @@ fn over(r: &Record, holds: Option<&Entry>, at: u64) -> bool {
     r.ended || gone(r.until) && holds.is_none_or(|e| gone(e.until))
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_clock_that_is_ahead_ends_no_link() {
-        let r = |until, ended| Record { app: "files".into(), from: vec![], address: String::new(), made: 1, until, password: None, ended, by: String::new() };
-        let e = |until| Entry { until, lock: None, parts: String::new(), parts_len: 0 };
-        // the device thinks it is past, the signed time says not yet
-        assert!(past(&r(1000, false)) && !over(&r(1000, false), Some(&e(1000)), 999));
-        assert!(over(&r(1000, false), Some(&e(1000)), 1000));
-        assert!(over(&r(1000, false), None, 1000), "it was never shown, or is out already");
-        // moved on another device, or without an end now
-        assert!(!over(&r(1000, false), Some(&e(5000)), 1000));
-        assert!(!over(&r(1000, false), Some(&e(0)), 1000));
-        assert!(!over(&r(0, false), Some(&e(0)), u64::MAX));
-        // the person's own word needs no time
-        assert!(over(&r(0, true), Some(&e(0)), 0));
-    }
-}
-
 /// One link's work: whose packs, where they go, and what they are read from.
 struct Job<'a> {
     s: &'a Sitting,
@@ -940,4 +919,25 @@ fn ask(method: &str, at: &str, headers: &[(&str, String)], body: &[u8]) -> Resul
     let status = answer.status().as_u16();
     let bytes = answer.body_mut().with_config().limit(2 * MIB).read_to_vec().map_err(said)?;
     Ok((status, bytes))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_clock_that_is_ahead_ends_no_link() {
+        let r = |until, ended| Record { app: "files".into(), from: vec![], address: String::new(), made: 1, until, password: None, ended, by: String::new() };
+        let e = |until| Entry { until, lock: None, parts: String::new(), parts_len: 0 };
+        // the device thinks it is past, the signed time says not yet
+        assert!(past(&r(1000, false)) && !over(&r(1000, false), Some(&e(1000)), 999));
+        assert!(over(&r(1000, false), Some(&e(1000)), 1000));
+        assert!(over(&r(1000, false), None, 1000), "it was never shown, or is out already");
+        // moved on another device, or without an end now
+        assert!(!over(&r(1000, false), Some(&e(5000)), 1000));
+        assert!(!over(&r(1000, false), Some(&e(0)), 1000));
+        assert!(!over(&r(0, false), Some(&e(0)), u64::MAX));
+        // the person's own word needs no time
+        assert!(over(&r(0, true), Some(&e(0)), 0));
+    }
 }

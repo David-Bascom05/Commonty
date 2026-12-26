@@ -664,7 +664,7 @@ impl<'a> Content<'a> {
     pub fn append_reader(&mut self, name: &str, at: u64, input: &mut dyn Read, time: u64) -> Result<(), String> {
         if !self.write { return Err("you may only read this shared item".into()); }
         let file = self.manifest.logical.files.get(name).ok_or("no such shared file")?.clone();
-        if file.size != at || !at.is_multiple_of(CHUNK as u64) { return Err("this shared file is not as long as that".into()); }
+        if file.size != at || at % CHUNK as u64 != 0 { return Err("this shared file is not as long as that".into()); }
         self.fill(name, File { time, ..file }, input)
     }
     // `file` with what `input` has after what it has
