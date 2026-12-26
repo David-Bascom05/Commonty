@@ -11,7 +11,7 @@ const APP = `(() => {
   const issue = (n, more) => ({ id: "i" + n, key: "HM-" + n, team: "T", title: "Paint the door", status: "s2", kind: "unstarted", assignee: "ann", priority: 2, labels: ["l1"], estimate: null, due: day(3), project: "P", milestone: null, cycle: "c2", carried: false, parent: null, clash: false, was: [], updated: now, created: now - 9e5, subs: 0, subsDone: 0, custom: {}, ...more });
   const issues = [issue(1), issue(2, { title: "An issue with a title that is a good deal longer than the page of a phone is wide, and then some more", labels: ["l1", "l2"], carried: true, status: "s3" }), issue(3, { blocked: true, assignee: null, due: null, priority: 0, labels: [] })];
   const team = () => ({ id: "T", name: "House", prefix: "HM", estimates: "points", scale: [{ value: 1, word: "1" }], cycleWeeks: full() ? 2 : 0, cycleStart: day(-30), guestIssues: true, private: false, statuses, labels: some([{ id: "l1", name: "home", color: "#2a6" }, { id: "l2", name: "a longer label", color: "#a26" }]),
-    projects: some(projects), milestones: [], cycles: some([{ id: "c1", number: 1 }, { id: "c2", number: 2 }]), views: [], templates: [], issueTemplates: some([{ id: "it", name: "Fault", title: "Broken: ", description: "", labels: [] }]), roles: [{ id: "owner", name: "Owner", rung: "owner", limits: [] }], people: [{ account: "ann", name: "Ann", kind: "member" }], rung: "owner", role: "owner", limits: [], version: 1, fields: [], money: true, projectExtras: {}, workload: true, calendar: { week: 31, holidays: [] }, capacity: {} });
+    projects: some(projects), milestones: [], cycles: some([{ id: "c1", number: 1 }, { id: "c2", number: 2 }]), views: [], templates: [], issueTemplates: some([{ id: "it", name: "Fault", title: "Broken: ", description: "", labels: [] }]), roles: [{ id: "owner", name: "Owner", rung: "owner", limits: [] }], people: [{ account: "ann", name: "Ann", kind: "member" }], rung: "owner", role: "owner", limits: [], version: 1, fields: [], money: true, projectExtras: {}, workload: true, calendar: { week: 31, holidays: [] }, capacity: {}, ...(window.__shared ?? {}) });
   const home = () => ({ me: "ann", shapes: window.__shapes ?? {}, mine: some(issues).length, guest: false, links: { git: full(), library: full() }, unread: some([1, 2]).length, favourites: some([{ id: "P", kind: "project", team: "T", name: "Move" }]), teams: window.__mode === "empty" && !window.__bare ? [] : [{ id: "T", name: "House", prefix: "HM", triage: 2, open: 3, cycle: 2, views: window.__views ?? [], version: 1 }] });
   // the parts of Projects under a team
   const chart = (names) => ({ x: [day(-14), day(-7), day(0)], series: names.map((name, i) => ({ name, values: [6 - i, 4, 2 + i], style: ["line", "dashed", "bar"][i % 3] })) });
@@ -36,8 +36,8 @@ const APP = `(() => {
     { id: "c2", text: "Which colour was it in the end?", by: "bo", name: "Bo", at: now - 40, mine: false, to: "c", reactions: [] }];
   const pictures = {};
   const answers = {
-    status: () => ({ setUp: true, unlocked: true, username: "ann", apps: ["projects"], settings: {}, account: { username: "ann" } }),
-    apps: () => ({ apps: {}, running: {} }), org: () => [],
+    status: () => ({ setUp: true, unlocked: true, username: "ann", apps: ["projects"], settings: {}, organisations: true, account: { username: "ann" } }),
+    apps: () => ({ apps: {}, running: {} }), org: () => window.__spaces ?? [],
     projects: (a) => ({ home, team,
       list: () => list(a), ...Object.fromEntries(Object.entries(extras).map(([k, f]) => [k, () => f(a)])),
       picture: () => { const url = ".commonty/projects/T/f/" + (Object.keys(pictures).length + 1); pictures[url] = a.base64; return { url }; },
@@ -709,6 +709,33 @@ async function polished(p, width) {
     no("a new project is sent as " + JSON.stringify(made), made?.name === "Shed" && made.lead === "ann" && made.start === "" && /^\\d{4}-/.test(made.target));
     return found; })()`);
 }
+// A team for a family: asked who sees it only where there is one, and in it
+// everyone is named by their account's key
+async function together(p) {
+  return p.run(`(async () => {
+    const m = await import("./app.js"), space = await import("./space.js"), found = [], wait = (ms) => new Promise((r) => setTimeout(r, ms)), $ = (s) => document.querySelector(s), all = (s) => [...document.querySelectorAll(s)];
+    const no = (what, ok) => { if (!ok) found.push(what); }, go = async (place) => { m.go("projects", { place }); await wait(300); };
+    const asked = async () => { all(".pj-nav-item").find((b) => b.textContent === "New team").click(); await wait(200); return $(".c-popup c-select"); };
+    await go({ kind: "list", team: "T", scope: "" });
+    no("asked who sees a team with nobody to share it with", !(await asked())); $(".c-popup").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); await wait(200);
+    const family = "f0".repeat(32), ravi = "a1".repeat(32), me = "b2".repeat(32);
+    window.__spaces = { current: null, spaces: [{ id: null, name: "ann", title: "ann", kind: "person", sections: ["files"] }, { id: family, name: "family", title: "Our family", kind: "family", sections: ["files"] }] };
+    await space.loadSpaces(); await wait(200);
+    const where = await asked(); no("not asked who sees it", where && where.value === "");
+    if (where) { where.value = family; const n = $(".c-popup input"); n.value = "Garden"; n.dispatchEvent(new Event("input", { bubbles: true })); }
+    window.__sent.length = 0; all(".c-popup-foot button").at(-1).click(); await wait(300);
+    const made = window.__sent.find((a) => a.do === "newTeam"); no("the team is sent as " + JSON.stringify(made), made?.space === family && made.name === "Garden");
+    window.__shared = { space: family, me, people: [{ account: me, name: "ann", kind: "person" }, { account: ravi, name: "ravi", kind: "person" }] };
+    await go({ kind: "projects", team: "T" }); await go({ kind: "settings", team: "T" }); await wait(300);
+    no("the people are not in the settings: " + all(".pj-set h2").map((h) => h.textContent), all(".pj-set").find((s) => s.querySelector("h2").textContent === "People")?.textContent.includes("ravi"));
+    const { whom } = await import("./screens/projects/written.js");
+    no("@ names a key", whom(window.__shared.people, "@ra", 3)?.hits[0]?.link === "ravi");
+    await go({ kind: "list", team: "T", scope: "" });
+    window.__sent.length = 0; document.dispatchEvent(new KeyboardEvent("keydown", { key: "j", bubbles: true })); document.dispatchEvent(new KeyboardEvent("keydown", { key: "i", bubbles: true })); await wait(200);
+    no("I gives it to " + JSON.stringify(window.__sent.find((a) => a.do === "set")), window.__sent.find((a) => a.do === "set" && a.field === "assignee")?.value === me);
+    delete window.__spaces; delete window.__shared; await space.loadSpaces();
+    return found; })()`);
+}
 // Every long text says that "/" has commands, and has them: an update, a
 // comment, one changed, an initiative's description, which reads as written
 async function commands(p) {
@@ -819,7 +846,7 @@ await look({
   app: APP,
   views,
   also: async (p, mode, width) => {
-    if (mode === "full") return [...await wideSettings(p, width), ...await uncovered(p, width), ...await commands(p), ...await polished(p, width), ...await board(p, mode), ...await symbols(p, width), ...await picked(p, width), ...await document_(p), ...await reading(p), ...await finding(p), ...await displayed(p), ...await beside(p, width), ...await rowsOfProjects(p, width), ...await keyed(p), ...await oneRow(p), ...await related(p), ...await choosers(p), ...await handles(p), ...await named(p), ...await answered(p), ...await pictured(p), ...await remembered(p)];
+    if (mode === "full") return [...await wideSettings(p, width), ...await uncovered(p, width), ...await commands(p), ...await together(p), ...await polished(p, width), ...await board(p, mode), ...await symbols(p, width), ...await picked(p, width), ...await document_(p), ...await reading(p), ...await finding(p), ...await displayed(p), ...await beside(p, width), ...await rowsOfProjects(p, width), ...await keyed(p), ...await oneRow(p), ...await related(p), ...await choosers(p), ...await handles(p), ...await named(p), ...await answered(p), ...await pictured(p), ...await remembered(p)];
     if (mode === "waiting") return board(p, mode);
     if (mode === "empty") return bare(p);
     const wait = "new Promise((r) => setTimeout(r, 200))", read = () => p.run("document.querySelector('.pj-main').innerText"), found = [];

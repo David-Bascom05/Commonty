@@ -442,11 +442,16 @@ impl<'a> Content<'a> {
     /// the access record (Write at the entry's ordered position). None for a
     /// file from before entries, whose author nothing says.
     pub fn author(&self, name: &str) -> Result<Option<Key>, String> {
+        Ok(self.signed(name)?.map(|(account, _)| account))
+    }
+    /// The same, with the length of the access record it was judged at: what
+    /// the author might do then is read from the record up to there.
+    pub fn signed(&self, name: &str) -> Result<Option<(Key, u64)>, String> {
         let file = self.manifest.logical.files.get(name).ok_or("no such shared file")?;
         match self.manifest.entries.get(name) {
             Some(entry) => {
                 self.check_author(name, file, entry)?;
-                Ok(Some(entry.author.account))
+                Ok(Some((entry.author.account, entry.author.access)))
             }
             None => Ok(None),
         }

@@ -189,7 +189,8 @@ Keyboard            every action, Find                    -
 Linear is the specification: where Projects differs it is Projects that is
 wrong, unless encryption forces it. What comes next, in this order:
 
-1. Teams with other people and guests (Teams with other people, below).
+1. Teams with other people: made in a space, built (Teams with other people,
+   below); a team moved into one, and guests on one project, next.
 2. Notifications of the device's own on phone and desktop: assigned to you,
    mentioned, due today, with a choice for each kind in Projects' settings.
 3. An issue linked to pages, files, photos and Git, finished and switched on.
@@ -1126,9 +1127,6 @@ team's changes, and `PersonalFile`, a person's own file.
 - Nothing is said to be saved before core has it: a change that could not
   be kept answers "not saved" with why. A file that cannot be read stops
   Projects and is never written over.
-- The files are the account's own, sealed as all of them are, so a team is
-  on all its account's devices and nobody else's yet. Teams with other
-  people, guests and the roles between them need Records.
 - Number blocks are given by the device itself, past every block it knows,
   not signed by a Worker. Two devices that both number issues before either
   hears of the other can give one number twice, settled as Numbers says.
@@ -1141,51 +1139,51 @@ private teams and roles only in a team that has other people.
 
 ## Teams with other people, on the app's saves
 
-Not built yet. It uses the shared content, access records and saves that
-exist: no new service at the users Worker, and no second store of records.
+It uses the shared content, access records and saves that exist: no service
+of its own at the users Worker, and no second store of records
+(`app/projects/src/together.rs`).
 
-- A shared team is one shared-content namespace of the service `files` in the
-  family's or organisation's space, found by its id. It holds the files a team
-  has today, `projects/teams/<team>/<peer>/<n>`; their names are Projects'
-  already, so Files leaves them out in released apps too.
-- Each device still writes only files of its own, first in its account's own
-  saves, at once and offline as now. A step behind the window carries them
-  into the namespace and brings the others'. No two devices write one file, so
+- A team made in a family's or organisation's space is one shared-content
+  namespace of the service `files` there, found by the team's id, never by a
+  name. The namespace's id holds the team's, so a listing says which are
+  teams and none is opened to find out.
+- Each device writes only files of its own, first in its account's own saves,
+  at once and offline as in any team. Behind the window they are carried into
+  the namespace and the others' brought: after a change, after a sync, and
+  when the feed says the namespace changed. No two devices write one file, so
   two people changing one issue both keep their changes; the same field
   changed twice is settled by the change's stamp, as between one person's
   devices.
 - A file counts only for the account that signed its entry, and only for
-  changes that name that account as their author. What a change may do is
-  judged by that account's rung at the entry's place in the access record; a
-  device begins a new file when its rung changes, so what was done before is
-  still judged as it was then.
-- People are their account's key, never their username. A person's own team
-  names its one person by username: sharing it writes the key in the shared
-  copy, for the author and wherever a value names a person.
+  changes that name that account as their author. A change is judged by the
+  rung its author held at the place in the access record it names, and never
+  by more than they held where the file was signed.
+- People are their account's key, never their username, which may change; a
+  text's `@name` is their username. A person's own teams go on naming them as
+  they do.
+- Whoever makes a team holds Manage in it for as long as they may write
+  there: the team's id is made from their account and a nonce, as an issue's
+  is. Anyone who may write adds labels.
 
 ```
-Stored                                             today     then
-projects/teams/<team>/<peer>/<n>, own saves        yes       the same, the person's own teams
-the same names, in the team's namespace            no        new place, same form
-projects/shared/<team>/<peer>/<n>, own saves       no        new name: a member's changes to a
-                                                             shared team, before they are carried
-Part.space                                         ""        the space's record id
-Team register `sharedAs` {record, thing}           no        new; an older app skips it, and what
-                                                             it still writes is carried over too
-the others' files, on the device                   no        sealed, made again from the namespace
+Stored                                                where
+.commonty/projects/<team>/s/<peer>/<n>, own saves     each account's changes to shared teams
+the same names, in the team's namespace               everyone's, each entry signed
+Team register `founder`                               the nonce the team's id is made from
+the others' files and who may do what, sealed         this device only, made again from the
+                                                      namespace and the access record
 ```
 
-- An older app shows a shared team only on the devices of whoever shared it,
-  as their own copy. It lists `projects/shared/` among a member's files.
+- No version of the app shows what is under `.commonty/` among a person's own
+  files; an older app lists a shared team's files in its space's Files.
 - Keys: the namespace's own (shared-content.md); no new kind of key. Whoever
   is taken out reads nothing written after.
 - Everyone with Files in the space sees its teams: an access record gives a
   service to all or one thing to some, so a private team waits for a rule of
-  its own. The team's money stays with whoever shared it, and is not carried.
-- A guest is given Read on the namespace of one project, which is copied out
-  of its team when the first guest is added. The users Worker takes a write
-  only from Write, and a guest has Read at most: guests commenting and making
-  issues, and the rung Comment, need a change there first.
+  its own. The team's money stays with whoever made the team.
+
+Not built: a person's own team moved into a space; a guest given one project;
+pictures in a shared team's texts, which only their writer sees.
 
 ## Where integrations and notifications differ
 

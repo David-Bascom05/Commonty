@@ -740,6 +740,7 @@ crate::rules: pub fn occurrence_id(template: &str, day: Date) -> String
 crate::rules: pub fn occurrence_writes(id: &str, t: &Template, day: Date, version: crate::store::Stamp) -> Vec<(Key, Value)>
 crate::rules: pub fn on_schedule(t: &Template, day: Date) -> bool
 crate::rules: pub fn shown_cycle(team: &Team, cycles: &[Cycle], issue: &Issue, today: Date) -> (Option<String>, bool)
+crate::rules: pub fn team_id(founder: &str, nonce: &str) -> String
 crate::rules: pub fn template_id(author: &str, nonce: &str) -> String
 crate::rules: pub fn to_archive(team: &Team, today: Date) -> Vec<(Key, Value)>
 crate::rules: pub fn wanted_cycles(team: &Team, today: Date) -> Vec<(Key, Value)>
@@ -855,6 +856,8 @@ crate::store: impl Entity
 crate::store: impl Key
 crate::store: impl Key :: pub fn new(entity: Entity, id: &str, field: &str) -> Key
 crate::store: impl Log for MemoryLog
+crate::store: impl Person
+crate::store: impl Person :: pub fn is(&self, word: &str) -> bool
 crate::store: impl Team
 crate::store: impl Team :: pub fn access(&self) -> &Arc<dyn Access>
 crate::store: impl Team :: pub fn activity(&self, id: &str) -> Vec<Activity>
@@ -904,6 +907,7 @@ crate::store: impl Team :: pub fn updates(&self, project: &str) -> Vec<Update>
 crate::store: impl Team :: pub fn views(&self) -> Vec<View>
 crate::store: impl Team :: pub fn write(&mut self, device: &str, author: &str, position: u64, at: i64, writes: Vec<(Key, Value)>) -> Vec<Change>
 crate::store: impl Team :: pub fn yields(&self, id: &str) -> bool
+crate::store: pub const NOW: u64
 crate::store: pub const SKEW: i64
 crate::store: pub enum Inserted
 crate::store: pub enum Inserted :: Known
@@ -918,6 +922,7 @@ crate::store: pub trait Access: Send + Sync
 crate::store: pub trait Access: Send + Sync :: fn holds(&self, account: &str, device: &str) -> bool
 crate::store: pub trait Access: Send + Sync :: fn kind(&self, account: &str) -> Kind
 crate::store: pub trait Access: Send + Sync :: fn people(&self) -> Vec<Person>
+crate::store: pub trait Access: Send + Sync :: fn position(&self) -> u64
 crate::store: pub trait Access: Send + Sync :: fn rung(&self, account: &str, position: u64) -> Rung
 crate::store: pub trait BlockCheck: Send + Sync
 crate::store: pub trait BlockCheck: Send + Sync :: fn valid(&self, block: &crate::numbers::Block) -> bool
@@ -1027,6 +1032,7 @@ crate::workspace: impl Workspace :: pub fn new(me: &str, device: &str, access: A
 crate::workspace: impl Workspace :: pub fn new_team(&mut self, name: &str, prefix: &str, space: &str, now: i64) -> Result<String, String>
 crate::workspace: impl Workspace :: pub fn numbers_unsaid(&self) -> Vec<(String, u64)>
 crate::workspace: impl Workspace :: pub fn open_team(&mut self, id: &str, space: &str, log: Box<dyn Log>, now: i64) -> usize
+crate::workspace: impl Workspace :: pub fn open_team_as(&mut self, id: &str, space: &str, me: &str, access: Arc<dyn Access>, log: Box<dyn Log>, now: i64) -> usize
 crate::workspace: impl Workspace :: pub fn receive(&mut self, team: &str, changes: Vec<crate::store::Change>, now: i64) -> Result<(), String>
 crate::workspace: impl Workspace :: pub fn roadmap(&self, now: i64) -> Value
 crate::workspace: impl Workspace :: pub fn say_sent(&mut self, upto: &[(String, u64)], now: i64) -> Result<(), String>
@@ -1041,6 +1047,7 @@ crate::workspace: pub const MAX_TITLE: usize
 crate::workspace: pub fn branch_name(form: &str, prefix: &str, n: Option<u64>, title: &str) -> String
 crate::workspace: pub struct Entry
 crate::workspace: pub struct Entry :: pub keeper: Keeper
+crate::workspace: pub struct Entry :: pub me: String
 crate::workspace: pub struct Entry :: pub space: String
 crate::workspace: pub struct Entry :: pub team: Team
 crate::workspace: pub struct Workspace
@@ -1049,6 +1056,7 @@ crate::workspace: pub struct Workspace :: pub device: String
 crate::workspace: pub struct Workspace :: pub extras: State
 crate::workspace: pub struct Workspace :: pub git: Arc<dyn crate::links::GitView>
 crate::workspace: pub struct Workspace :: pub give_block: GiveBlock
+crate::workspace: pub struct Workspace :: pub in_space: InSpace
 crate::workspace: pub struct Workspace :: pub library: Arc<dyn crate::links::Library>
 crate::workspace: pub struct Workspace :: pub me: String
 crate::workspace: pub struct Workspace :: pub new_log: NewLog

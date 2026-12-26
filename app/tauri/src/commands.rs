@@ -33,7 +33,8 @@ pub fn list_things(device: State<'_, Device>, space: Option<String>) -> Result<V
     match space {
         None => device.things(),
         Some(space) if space.is_empty() => device.personal_things(),
-        Some(space) => device.shared_things(&space),
+        // what an app keeps there (a team of Projects) is not among the files
+        Some(space) => device.shared_things(&space).map(|all| all.into_iter().filter(|t| !commonty_app_core::apps::hidden_from_files(&t.name)).collect()),
     }
 })}
 

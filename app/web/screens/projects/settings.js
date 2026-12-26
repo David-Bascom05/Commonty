@@ -4,11 +4,11 @@
 "use strict";
 
 import { el, icon } from "../../kit/dom.js";
-import { invoke, fail } from "../../app.js";
+import { invoke, fail, go as toApp } from "../../app.js";
 import { extraSections } from "./settings-extras.js";
 import { popup, confirmPopup } from "../../kit/popup.js";
 import { addLine, choice, drawIdle, field, item, seg } from "./parts.js";
-import { dot, markOfStatus, shortDate } from "./symbols.js";
+import { dot, face, markOfStatus, shortDate } from "./symbols.js";
 
 const ask = (action) => invoke("projects", { action });
 let teams = null;
@@ -126,6 +126,9 @@ function body() {
       row("Estimates", scale),
       ...(others ? [row("Guests may make issues (into triage)", toggle("Guests may make issues", m.guestIssues, (on) => set(m.id, "guestIssues", on))),
       row("Private: only people added", toggle("Private", m.private, (on) => set(m.id, "private", on)))] : [])),
+    // a shared team has the people of its space, added and removed there
+    m.space && m.people.some((p) => p.account !== p.name) ? section("People", ...m.people.map((p) => row(p.name, el("span", { className: "pj-quiet", text: p.account === m.me ? "You" : p.kind === "guest" ? "Guest" : "" }), face(p.name))),
+      row("Who is in the space", el("c-button", { label: "Add or remove", variant: "secondary", size: "small", onclick: () => toApp("settings", { tab: "orgs", org: m.space }) }))) : null,
     section("Cycles", row("Length", weeks), row("First cycle starts", start)),
     git ? section("Git", ...(follows.get(m.id) ? [
       ["pushed", "A branch pushed or a draft opened starts the issue"],

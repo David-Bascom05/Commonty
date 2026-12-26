@@ -116,15 +116,29 @@ pub struct Person {
     pub kind: Kind,
 }
 
+impl Person {
+    /// Whether a text's @word means them
+    pub fn is(&self, word: &str) -> bool {
+        self.account.eq_ignore_ascii_case(word) || self.name.eq_ignore_ascii_case(word)
+    }
+}
+
 /// What the access record says (accounts.md, Access): a person's rung at a
 /// position of the team's record, their kind, and who is in the team
 pub trait Access: Send + Sync {
     fn rung(&self, account: &str, position: u64) -> Rung;
     fn kind(&self, account: &str) -> Kind;
     fn people(&self) -> Vec<Person>;
+    /// The place in the record a change written now is judged at
+    fn position(&self) -> u64 {
+        0
+    }
     /// whether the account's newest chain lists the device
     fn holds(&self, account: &str, device: &str) -> bool;
 }
+
+/// Asked for a rung as the record is now, not as it was at some place in it
+pub const NOW: u64 = u64::MAX;
 
 /// The users Worker's signature on a block of numbers (Numbers)
 pub trait BlockCheck: Send + Sync {
@@ -684,9 +698,17 @@ impl Team {
         self.statuses().into_iter().find(|s| s.kind == StatusKind::Triage).map(|s| s.id)
     }
 
+    // the rung the record gives, and Manage for whoever made a shared team
+    // for as long as they may write in it
+    fn base(&self, account: &str, position: u64) -> Rung {
+        let rung = self.access.rung(account, position);
+        let made = || self.reg(&Key::new(Entity::Team, "", "founder")).is_some_and(|r| r.author == account);
+        if rung == Rung::Write && self.access.kind(account) == Kind::Person && made() { Rung::Manage } else { rung }
+    }
+
     /// A person's rung here as their role narrows it
     pub fn rung_of(&self, account: &str, position: u64) -> (Rung, Role) {
-        let rung = self.access.rung(account, position);
+        let rung = self.base(account, position);
         let role = self.role_of(account, rung);
         (rung.min(role.rung.max(Rung::Read)).min(rung), role)
     }
@@ -695,7 +717,7 @@ impl Team {
         if c.stamp.peer != peer_of(&c.device, &self.id) || !self.access.holds(&c.author, &c.device) {
             return false;
         }
-        let base = self.access.rung(&c.author, c.position);
+        let base = self.base(&c.author, c.position);
         if base < Rung::Read {
             return false;
         }
@@ -707,7 +729,13 @@ impl Team {
             Entity::Team if c.key.field.starts_with(SENT) => {
                 !guest && may(Rung::Write, None) && c.key.field == sent_field(c.stamp.peer) && c.value.as_u64().is_some_and(|upto| upto < c.stamp.lamport)
             }
-            Entity::Team | Entity::Status | Entity::Label | Entity::Role | Entity::Person => !guest && base >= Rung::Manage,
+            // said once, by the account the team's id is made from
+            Entity::Team if c.key.field == "founder" => {
+                !guest && base >= Rung::Write && c.value.as_str().is_some_and(|nonce| crate::rules::team_id(&c.author, nonce) == self.id)
+            }
+            // anyone who writes issues names what they are about
+            Entity::Label => !guest && may(Rung::Write, None),
+            Entity::Team | Entity::Status | Entity::Role | Entity::Person => !guest && base >= Rung::Manage,
             // a template's fields are what its author may set: its status
             // closes nothing their role may not close
             // only its author, or someone with Manage, writes a template: its

@@ -8,6 +8,7 @@
 import { el, icon, link } from "../../kit/dom.js";
 import { popup } from "../../kit/popup.js";
 import { invoke, fail, go, toast, when } from "../../app.js";
+import { currentSpace, spaceList } from "../../space.js";
 import { to as gitTo } from "../git/git.js";
 import { movedCards } from "./order.js";
 import { timeline } from "./timeline.js";
@@ -105,6 +106,8 @@ function takeShape(p) {
 }
 
 const meta = (team) => metas.get(team);
+// the person as a team names them: a shared one by their account's key
+const meIn = (team) => meta(team)?.me ?? home?.me;
 const personName = (m, a) => m?.people.find((p) => p.account === a)?.name ?? a;
 const statusOf = (m, id) => m?.statuses.find((s) => s.id === id);
 
@@ -1339,7 +1342,7 @@ function onKey(e) {
     c: () => createIssue(), j: () => onward(1), k: () => onward(-1), ArrowDown: () => step(1), ArrowUp: () => step(-1),
     x: () => { if (shownRows[cursor]) { toggle(shownRows[cursor], false); markCursor(); } }, X: () => shownRows[cursor] && toggle(shownRows[cursor], true),
     Enter: () => shownRows[cursor] && openIssue(shownRows[cursor]), Escape: () => back(),
-    a: () => setByKey("Assignee"), i: () => setField(targets(), "assignee", home?.me), s: () => setByKey("Status"),
+    a: () => setByKey("Assignee"), i: () => toMe(targets()), s: () => setByKey("Status"),
     p: () => setByKey("Priority"), l: () => setByKey("Labels"), e: () => setByKey("Estimate"), D: () => setByKey("Due date"),
     m: () => addRelation(rowOf(targets()[0])), t: () => foldHere(), 1: () => triageKey(1), 2: () => triageKey(2), 3: () => triageKey(3), 4: () => triageKey(4), P: () => pickParent(rowOf(targets()[0])),
     f: () => root.querySelector(".pj-filter") && filterMenu(shape()), V: () => displayButton?.isConnected && openDisplay(), g: () => { pendingG = Date.now(); },
@@ -1541,6 +1544,13 @@ function sayMany(ids) {
 }
 function unsayMany() { saidMany?.then((close) => close?.()); saidMany = null; }
 
+// given to the person, in each team as it names them
+function toMe(ids) {
+  const by = new Map();
+  for (const id of ids) { const me = meIn(teamOf([id])); by.set(me, [...(by.get(me) ?? []), id]); }
+  for (const [me, some] of by) setField(some, "assignee", me);
+}
+
 async function setField(ids, field, value) {
   if (!ids.length) return;
   unsayMany();
@@ -1707,7 +1717,7 @@ function fromHere() {
     if (k === "cycle") d.cycle ??= cycleNamed(m, v);
     if (["label", "labels", "l"].includes(k) && named(m.labels, v)) d.labels = [...(d.labels ?? []), named(m.labels, v)];
     if (["status", "state", "s"].includes(k)) d.status ??= named(m.statuses, v);
-    if (["assignee", "assigned", "a"].includes(k)) d.assignee ??= v === "me" ? home.me : m.people.find((p) => p.name.toLowerCase() === v)?.account;
+    if (["assignee", "assigned", "a"].includes(k)) d.assignee ??= v === "me" ? meIn(m.id) : m.people.find((p) => p.name.toLowerCase() === v)?.account;
     if (["priority", "p"].includes(k) && PRIORITY.slice(1).some((w) => w.toLowerCase() === v)) d.priority ??= PRIORITY.findIndex((w) => w.toLowerCase() === v);
   }
   return d;
@@ -1850,11 +1860,15 @@ function createIssue(given = {}, tpl = null) {
 function newTeam(was = {}) {
   const name = field("Name", { value: was.name ?? "", autofocus: true });
   const prefix = field("Prefix", { value: was.prefix ?? "", placeholder: "ENG", mono: true });
+  // asked only where there is a family or an organisation to share it with
+  const others = spaceList().filter((s) => !s.id || s.sections.includes("files"));
+  const at = was.space ?? currentSpace()?.id ?? "";
+  const where = others.length > 1 ? el("c-select", { label: "Who sees it", options: others.map((s) => ({ value: s.id ?? "", label: s.id ? `Everyone in ${s.title}` : "Only you" })), value: others.some((s) => (s.id ?? "") === at) ? at : "" }) : null;
   let typed = Boolean(was.prefix);
   name.addEventListener("input", () => { if (!typed) prefix.value = name.value.replace(/[^a-z0-9]/giu, "").slice(0, 3).toUpperCase(); });
   prefix.addEventListener("input", () => { typed = true; });
   const make = async () => {
-    const team = { name: name.value.trim(), prefix: prefix.value.trim() };
+    const team = { name: name.value.trim(), prefix: prefix.value.trim(), ...(where?.value ? { space: where.value } : {}) };
     if (!team.name) { name.focus(); return; }
     p.close();
     try {
@@ -1863,7 +1877,7 @@ function newTeam(was = {}) {
       moveTo({ kind: "list", team: r.id, scope: "" });
     } catch (e) { fail(e); newTeam(team); }
   };
-  const p = popup({ title: "New team", className: "small", body: el("div", { className: "pj-form" }, name, prefix),
+  const p = popup({ title: "New team", className: "small", body: el("div", { className: "pj-form" }, name, prefix, where),
     foot: el("c-button", { label: "Create team", onclick: make }) });
 }
 
@@ -2157,7 +2171,7 @@ const answering = new Set(); // comments an answer is being written to
 
 // one more emoji on a comment, or taken back; shown at once
 function react(v, c, emoji) {
-  const has = c.reactions.find((r) => r.emoji === emoji), on = !has?.mine, me = personName(v.team, home.me);
+  const has = c.reactions.find((r) => r.emoji === emoji), on = !has?.mine, me = personName(v.team, meIn(v.team.id));
   const was = c.reactions;
   c.reactions = has ? was.map((r) => (r === has ? { emoji, mine: on, names: on ? [...r.names, me] : r.names.filter((n) => n !== me) } : r)).filter((r) => r.names.length)
     : [...was, { emoji, mine: true, names: [me] }];
@@ -2213,7 +2227,7 @@ function writeComment(v, to = null) {
   const send = async () => {
     const t = box.value.trim();
     if (!t) return;
-    v.comments.push({ id: "new", text: t, by: home.me, name: personName(m, home.me), at: Math.floor(Date.now() / 1000), mine: true, to, reactions: [] });
+    v.comments.push({ id: "new", text: t, by: meIn(m.id), name: personName(m, meIn(m.id)), at: Math.floor(Date.now() / 1000), mine: true, to, reactions: [] });
     drafts.delete(half);
     answering.delete(to);
     draw();
@@ -2283,7 +2297,7 @@ function drawProjects() {
 
 function newProject(was = {}) {
   const team = was.team ?? place.team;
-  const d = { lead: home.me, start: null, target: null, ...was, members: [] };
+  const d = { lead: meIn(team), start: null, target: null, ...was, members: [] };
   const name = el("input", { className: "pj-in-title", placeholder: "Project name", ariaLabel: "Name", autofocus: true, maxLength: 200, value: was.name ?? "", onkeydown: (e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); make(); } } });
   const syms = ["Lead", "Start", "Target"].map((prop) => {
     const x = PROJECT_SYMBOLS[prop], take = (v) => { d[x.key] = v; dress(b, prop, meta(team), v, { p: x, words: "always" }); };
@@ -2379,7 +2393,7 @@ function writeUpdate(v) {
     const u = { health: half.health, text: text.value.trim() };
     if (!u.text) { text.focus(); return; }
     halfUpdates.delete(id);
-    v.updates.unshift({ ...u, name: personName(v.team, home.me), at: Math.floor(Date.now() / 1000) });
+    v.updates.unshift({ ...u, name: personName(v.team, meIn(v.team.id)), at: Math.floor(Date.now() / 1000) });
     draw();
     try { await ask({ do: "postUpdate", project: id, ...u }); } catch (e) { fail(e); if (!halfUpdates.has(id)) halfUpdates.set(id, u); }
     refresh();
@@ -2520,7 +2534,7 @@ function find(text, first) {
   const ids = targets(), teams = home?.teams ?? [], open = place.kind === "project" ? projectAns.get(place.project) : null;
   const c = (label, run, hint, ic = "arrow") => ({ label, run, hint, mark: () => icon(ic, 16) });
   const to = (label, p, hint, ic) => c(`Go to ${label}`, () => moveTo(p), hint, ic);
-  const these = ids.length ? [...issueActions(ids).map(([label, run, hint]) => c(`Set ${label.toLowerCase()}`, run, hint, PROPERTY_ICON[label])), c("Assign to me", () => setField(ids, "assignee", home?.me), "I", "person"),
+  const these = ids.length ? [...issueActions(ids).map(([label, run, hint]) => c(`Set ${label.toLowerCase()}`, run, hint, PROPERTY_ICON[label])), c("Assign to me", () => toMe(ids), "I", "person"),
     ...(ids.length === 1 ? [c("Make a copy", () => copyIssue(ids[0]), undefined, "copy")] : []), c(ids.length > 1 ? "Copy as a list" : "Copy key", () => copyKeys(ids), "Ctrl .", "text"), c("Copy branch name", () => copyBranch(), "Ctrl B", "branch"), ...(home?.links?.git ? [c("Link pull request", () => links.linkPull(ids[0]), undefined, "pull")] : []),
     c("Add relation", () => addRelation(rowOf(ids[0])), "M", "link"), c("Set parent issue", () => pickParent(rowOf(ids[0])), "Shift P", "issue"), c("Start timer", () => ex.startTimer(ids[0], refresh), undefined, "clock"),
     c("Subscribe or unsubscribe", () => (place.kind === "issue" ? links.toggleSubscribe(ids[0]) : openIssue(ids[0])), undefined, "bell"), c("Delete", () => deleteIssues(ids), undefined, "trash")] : [];
