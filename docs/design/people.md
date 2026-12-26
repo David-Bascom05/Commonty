@@ -51,6 +51,8 @@ link opens one slot in its maker's inbox for one answer.
 The box tells the person's devices that something came (feed.md) and they read the
 inbox then; an open screen that shows friends also looks by itself (test:
 `what_a_friend_sends_is_found_on_a_signal_and_by_an_open_screen`).
+What a friend shows may be read before the yes it came with: it waits a day for that
+(`what_comes_before_the_yes_it_belongs_to_waits_for_it`).
 
 What can still be inferred: a box sees where an item came from. On a shared network
 that is an address; over the internet it is the device that connected, so a box that

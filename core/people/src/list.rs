@@ -519,6 +519,16 @@ impl Record {
             && now < item.at.saturating_add(ASK_LIFE + DAY)
     }
 
+    /// Whether something only a friend may say came before the yes that makes them
+    /// one, or before this device heard of it: it is looked at again for a day
+    pub fn early(&self, pair: Pair, item: &Item, door: Door, now: u64) -> bool {
+        matches!(self.state, State::Nothing | State::Asked | State::Wants)
+            && door == Door::Pass
+            && pair.between(item)
+            && item.at > self.floor
+            && now < item.at.saturating_add(DAY)
+    }
+
     /// Something said to a friend, under the pass they gave. None while there is
     /// none: an opened link not answered yet
     pub fn tell(&self, pair: Pair, say: Say, at: u64) -> Option<Send> {

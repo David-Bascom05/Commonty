@@ -124,6 +124,7 @@ crate::list: impl Record :: pub fn accept(&self, pair: Pair, now: u64) -> Result
 crate::list: impl Record :: pub fn ask(&self, pair: Pair, now: u64) -> Result<Change, String>
 crate::list: impl Record :: pub fn block(&self, pair: Pair, now: u64) -> Result<Change, String>
 crate::list: impl Record :: pub fn decline(&self, now: u64) -> Result<Change, String>
+crate::list: impl Record :: pub fn early(&self, pair: Pair, item: &Item, door: Door, now: u64) -> bool
 crate::list: impl Record :: pub fn hears(&self) -> bool
 crate::list: impl Record :: pub fn heeds(&self, pair: Pair, item: &Item, door: Door, now: u64) -> bool
 crate::list: impl Record :: pub fn link_answered(&self, pair: Pair, item: &Item, link: &Link, who: Who, now: u64) -> Option<Change>

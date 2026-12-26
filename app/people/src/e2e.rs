@@ -16,6 +16,7 @@ use commonty_app_device::signin::{Config, Speak};
 use commonty_app_keystore::FileStore;
 use commonty_people::item::{Item, Pass, Say, SEALED};
 use commonty_people::list::{State, Who};
+use commonty_people::servers::Shown;
 use commonty_storage::boxes::{owner_prefix, DirStore, PieceStore};
 use commonty_storage::catalog::BoxRec;
 use commonty_storage_net::allowance::BoxEntry;
@@ -479,8 +480,11 @@ impl Phone {
         }
     }
     fn says(&self, say: Say) -> Vec<u8> {
+        self.says_with(say, b"")
+    }
+    fn says_with(&self, say: Say, text: &[u8]) -> Vec<u8> {
         let item = Item { from: self.me, to: self.to.0, id: self.ask, at: now() + 1, say };
-        item.seal(&self.to.1, &self.key.verifying_key().to_bytes(), &|m| ed25519_dalek::Signer::sign(&self.key, m).to_bytes()).unwrap()
+        item.seal_with(text, &self.to.1, &self.key.verifying_key().to_bytes(), &|m| ed25519_dalek::Signer::sign(&self.key, m).to_bytes()).unwrap()
     }
 }
 
@@ -771,4 +775,32 @@ fn what_a_friend_sends_is_found_on_a_signal_and_by_an_open_screen() {
     waits("the join is at a box", &|| at_a_box(&format!("{anns}p.")));
     assert!(ann.sync_on_signal(&told, &|| ()));
     waits("ben is let in with nothing more", &|| on_list(ann, ben));
+}
+
+// What a friend shows comes with their yes, in no order: read before it, it is
+// neither lost nor shown
+#[test]
+fn what_comes_before_the_yes_it_belongs_to_waits_for_it() {
+    let (w, p) = World::new(&["ann", "ben"]);
+    let (ann, ben) = (&p[0], &p[1]);
+    ann.people(&Ask::Ask { person: id(ben) }).unwrap();
+    w.until(&[ann, ben], "the ask comes", || names(ben, "asks") == ["ann"]);
+    let phone = Phone::of(ben, ann);
+    phone.on(ben);
+    let shows = |name: &str, id: &str| {
+        let text = commonty_people::servers::text(&[Shown { name: name.into(), game: "valheim".into(), id: id.repeat(32) }]).unwrap();
+        phone.says_with(Say::Servers(*blake3::hash(&text).as_bytes()), &text)
+    };
+    let early = w.put(ann, &phone.pass, &"1".repeat(32), &shows("midgard", "ab"));
+    rounds(ann);
+    assert_eq!((w.there(&early), seen(ann)), (true, vec![]), "it waits, and shows nothing");
+    // the yes is read after it, in the same round
+    w.put(ann, &phone.pass, &"2".repeat(32), &phone.says(Say::Yes(Pass([8; 32]))));
+    w.until(&[ann], "it counts", || seen(ann) == ["ben midgard valheim false"]);
+    w.until(&[ann], "and is done with", || !w.there(&early));
+    // no friend any more: nothing of theirs waits
+    ann.people(&Ask::Block { person: id(ben) }).unwrap();
+    let late = w.put(ann, &phone.pass, &"3".repeat(32), &shows("asgard", "cd"));
+    w.until(&[ann], "it is thrown away", || !w.there(&late));
+    assert!(seen(ann).is_empty());
 }

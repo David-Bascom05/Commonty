@@ -19,7 +19,7 @@ use commonty_people::list::{passes, Door, With};
 use commonty_people::{Facts, Key, SKEW};
 use commonty_storage::boxes::PieceStore;
 use commonty_storage_net::people::{body, Door as By, Left, Named, INBOX, LINKS, PASSES};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::time::{Duration, Instant};
 
 /// This sitting's
@@ -227,10 +227,19 @@ fn look(sitting: &Sitting, boxes: &Boxes) -> Result<(), String> {
             return Ok(());
         }
     };
-    for (place, store, n, name) in new {
+    // by box and by second, so in no order that tells what was said first: what
+    // is early for a yes further on is looked at again after all of it
+    let mut line: VecDeque<_> = new.into_iter().map(|x| (x, false)).collect();
+    while let Some(((place, store, n, name), again)) = line.pop_front() {
         let Ok(sealed) = store.get(&name) else { continue };
         let mut keep = n.door != By::Pass;
         match Item::open_with(&sealed, &secrets, &me, &Log(&names), now()) {
+            Ok((item, _)) if n.door == By::Pass && early(sitting, &me, &item)? => {
+                if !again {
+                    line.push_back(((place, store, n, name), true));
+                }
+                continue;
+            }
             Ok((item, text)) => {
                 let shows = match item.say {
                     Say::Servers(_) | Say::Join(_) => n.door == By::Pass && crate::servers::take(sitting, &me, &item, &text)?,
@@ -257,6 +266,15 @@ fn look(sitting: &Sitting, boxes: &Boxes) -> Result<(), String> {
         sitting.memory(|h: &mut Held| h.post.seen.insert((place, name)));
     }
     Ok(())
+}
+
+// what a friend says from somebody who is not known as one yet
+fn early(sitting: &Sitting, me: &Key, item: &Item) -> Result<bool, String> {
+    if !matches!(item.say, Say::Servers(_) | Say::Join(_)) {
+        return Ok(false);
+    }
+    let r = crate::reading(sitting)?;
+    Ok(r.all.settings.is_some() && r.all.of(&item.from).early(r.pair(*me, item.from), item, Door::Pass, now()))
 }
 
 // one item, by the rules. Whether something changed
