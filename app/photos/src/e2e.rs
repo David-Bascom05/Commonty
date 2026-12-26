@@ -290,7 +290,20 @@ fn photos_answer_only_unlocked_and_hidden_ones_ask_again() {
     assert!(pic("v/160x100", &id).is_err());
     let p = pin();
     laptop.unlock(p.as_ref().map(|s| s.as_str())).unwrap();
-    assert_eq!(ask(serde_json::json!({ "do": "emptyTrash" })).unwrap()["gone"], 0, "Hidden closed: the hidden photo stays");
+    let trash = || ask(serde_json::json!({ "do": "open", "view": "trash" })).unwrap();
+    let empty = |drawn: &serde_json::Value| ask(serde_json::json!({ "do": "emptyTrash", "drawn": drawn }));
+    assert_eq!(empty(&trash()["drawn"]).unwrap()["gone"], 0, "Hidden closed: the hidden photo stays");
+    // Trash goes as the page drew it: not what came in since, and nothing
+    // for a page that says of no drawing, or of one not known
+    let added = laptop.photos_add(vec![("one.jpg".into(), jpeg(90), 1_700_000_300), ("two.jpg".into(), jpeg(150), 1_700_000_400)]).unwrap();
+    let ids: Vec<&str> = added.as_array().unwrap().iter().map(|a| a["id"].as_str().unwrap()).collect();
+    ask(serde_json::json!({ "do": "trash", "id": ids[0] })).unwrap();
+    let drawn = trash()["drawn"].clone();
+    ask(serde_json::json!({ "do": "trash", "id": ids[1] })).unwrap();
+    assert!(empty(&serde_json::Value::Null).is_err() && empty(&"another".into()).is_err());
+    assert_eq!(empty(&drawn).unwrap()["gone"], 1);
+    assert_eq!(trash()["summary"][0]["count"], 1);
+    assert_eq!(empty(&trash()["drawn"]).unwrap()["gone"], 1);
     let fresh = ask(serde_json::json!({ "do": "session" })).unwrap()["token"].as_str().unwrap().to_string();
     assert_ne!(fresh, token, "a lock changes every picture's address");
     assert!(ask(serde_json::json!({ "do": "details", "id": secret })).is_err());

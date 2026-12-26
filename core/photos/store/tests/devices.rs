@@ -29,6 +29,7 @@ impl Blobs for Device {
         Ok(self.client().list().into_iter().filter(|l| l.name.starts_with(p)).map(|l| (l.name, format!("{}.{}", l.version.device, l.version.seq))).collect())
     }
     fn age(&self) -> Option<i64> { Some(0) }
+    fn delete_if(&self, n: &str, stamp: &str) -> Result<bool, String> { self.client().delete_version(n, merged::of_stamp(stamp).unwrap()).map_err(|e| e.to_string()) }
     fn update(&self, n: &str, join: merged::Join, change: &mut merged::Change) -> Result<Option<Vec<u8>>, String> {
         merged::update(&mut self.client(), n, join, change)
     }
@@ -42,6 +43,8 @@ impl Blobs for Device {
     fn put_stamped(&self, n: &str, b: &[u8]) -> Result<Option<String>, String> { self.client().put(n, b).map(|id| Some(stamp(id))).map_err(|e| e.to_string()) }
 }
 fn stamp(id: VersionId) -> String { format!("{}.{}", id.device, id.seq) }
+// Trash emptied as it shows, Hidden open or not
+fn empty(p: &mut Photos, now: i64, heard: Option<i64>, open: bool) -> Result<usize, String> { let shown = p.trash_shown(open); p.empty(now, heard, &shown) }
 
 struct World { _dir: TempDir, store: Arc<MemStore>, devices: Vec<(Device, Photos)>, id: [u8; 32], other: [u8; 32] }
 
@@ -741,10 +744,10 @@ fn trash_is_emptied_behind_the_person_and_only_of_what_was_meant() {
     let trash = |p: &Photos| p.listed(View::Trash, false).into_iter().map(|(_, id)| id).collect::<Vec<_>>();
     {
         let (b, p) = &mut w.devices[0];
-        assert_eq!(p.empty(T + 10, Some(T + 9), false).unwrap(), 2);
+        assert_eq!(empty(&mut *p, T + 10, Some(T + 9), false).unwrap(), 2);
         assert!(trash(p).is_empty() && p.summary(View::Trash, false).is_empty());
         for id in [put_back, goes] { assert!(b.get(&format!("photos/e/{}", hex::encode(id))).is_ok(), "nothing is deleted yet"); }
-        assert_eq!(p.empty(T + 10, Some(T + 9), false).unwrap(), 0, "ordered once");
+        assert_eq!(empty(&mut *p, T + 10, Some(T + 9), false).unwrap(), 0, "ordered once");
     }
     // the app stopped right then
     let shared = Shared::new(Photos::open(&dir, [1; 32], [2; 32]).unwrap());
@@ -786,8 +789,8 @@ fn an_order_to_empty_trash_lies_sealed_with_the_library() {
     // the record as a whole is there before
     p.note().keep().unwrap();
     let before = names();
-    assert_eq!(p.empty(T + 2, None, false).unwrap(), 0, "Hidden is closed");
-    assert_eq!(p.empty(T + 2, None, true).unwrap(), 1);
+    assert_eq!(empty(&mut *p, T + 2, None, false).unwrap(), 0, "Hidden is closed");
+    assert_eq!(empty(&mut *p, T + 2, None, true).unwrap(), 1);
     assert_eq!(names(), before);
     let hex = hex::encode(id);
     for f in std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().path()).filter(|f| f.is_file()) {
@@ -828,7 +831,7 @@ fn trash_emptied_on_two_devices_keeps_what_either_put_back() {
         let libs = [0, 1].map(|d| Shared::new(Photos::open(&w._dir.path().join(format!("p{d}")), [1; 32], [2; 32]).unwrap()));
         let on = [0, 1].map(|d| Notes(&w.devices[d].0, Mutex::default()));
         let sync = |d: usize| w.devices[d].0.client().sync().unwrap();
-        for d in [0, 1] { assert_eq!(libs[d].write().empty(T + 10, Some(T + 9), false).unwrap(), 4); }
+        for d in [0, 1] { assert_eq!(empty(&mut libs[d].write(), T + 10, Some(T + 9), false).unwrap(), 4); }
         for d in [0, 1] { libs[d].write().change(&on[d], &back[d], T + 12, |l| l.restore(&back[d])).unwrap(); }
         if heard { for d in [0, 1, 0, 1] { sync(d); } }
         // else the first one has not heard of what the second put back
@@ -877,7 +880,7 @@ fn the_first_freeing_pass_in_weeks_frees_only_what_is_deleted_everywhere() {
     let on = [0, 1].map(|d| Notes(&w.devices[d].0, Mutex::default()));
     let sync = || for d in [0, 1, 0, 1] { w.devices[d].0.client().sync().unwrap(); };
     let trash = |d: usize, id: &[u8; 32], at: i64| libs[d].write().change(&on[d], id, at, |l| l.trash(id, at)).unwrap();
-    let emptied = |d: usize, at: i64| { libs[d].write().empty(at, None, false).unwrap(); libs[d].emptied(&on[d], Some(at + 1), at + 1).unwrap() };
+    let emptied = |d: usize, at: i64| { empty(&mut libs[d].write(), at, None, false).unwrap(); libs[d].emptied(&on[d], Some(at + 1), at + 1).unwrap() };
     for id in [&older, &old] { trash(0, id, T + 1); }
     assert_eq!(emptied(0, T + 2), 2);
     sync();
@@ -930,7 +933,7 @@ fn a_mark_left_without_its_original_keeps_no_other_from_being_freed() {
     for id in [w.id, w.other] { let (b, p) = &mut w.devices[0]; p.change(b, &id, T + 1, |l| l.trash(&id, T + 1)).unwrap(); }
     let lib = Shared::new(Photos::open(&w._dir.path().join("p0"), [1; 32], [2; 32]).unwrap());
     let b = &w.devices[0].0;
-    lib.write().empty(T + 2, None, false).unwrap();
+    empty(&mut lib.write(), T + 2, None, false).unwrap();
     assert_eq!(lib.emptied(b, Some(T + 3), T + 3).unwrap(), 2);
     let marked = b.list("photos/gone/").unwrap();
     assert_eq!(marked.len(), 2);
@@ -938,4 +941,57 @@ fn a_mark_left_without_its_original_keeps_no_other_from_being_freed() {
     for week in [1, 3, 5] { lib.weekly(b, T + week * 7 * 86_400).unwrap(); }
     assert!(b.list("photos/o/").unwrap().is_empty());
     assert_eq!(b.list("photos/gone/").unwrap(), marked[..1]);
+}
+
+// Trash's time set on two devices before either heard of the other: the
+// longer one holds and shows, whichever wrote last, and it can be made
+// shorter after
+#[test]
+fn trash_keeps_the_longer_of_two_times_set_apart() {
+    use commonty_photos_store::Shared;
+    const DAY: i64 = 86_400;
+    for (one, two) in [(90, 7), (7, 90)] {
+        let mut w = world();
+        let id = w.id;
+        w.change(0, T, |l, id| l.trash(id, T)).unwrap();
+        w.sync();
+        // the second one's is the later by its clock, and so has the name
+        w.devices[1].0.client().clock = Some(4_000_000_000);
+        for (d, days) in [(0, one), (1, two)] { let (b, p) = &mut w.devices[d]; p.set_trash_days(b, days).unwrap(); }
+        let sync = |w: &World| for d in [0, 1, 0, 1] { w.devices[d].0.client().sync().unwrap(); };
+        // storage has both, and each device's pass comes before Photos looked
+        sync(&w);
+        let libs = [0, 1].map(|d| Shared::new(Photos::open(&w._dir.path().join(format!("p{d}")), [1; 32], [2; 32]).unwrap()));
+        let pass = |w: &World, at: i64| for d in [0, 1] { let _ = libs[d].weekly(&w.devices[d].0, at); sync(w); };
+        pass(&w, T + 40 * DAY);
+        for d in [0, 1] {
+            libs[d].refresh(&w.devices[d].0).unwrap();
+            assert_eq!((libs[d].read().trash_days(), libs[d].read().get(&id, true).is_some()), (90, true), "{one} and {two}, device {d}");
+        }
+        libs[0].write().set_trash_days(&w.devices[0].0, 10).unwrap();
+        sync(&w);
+        pass(&w, T + 60 * DAY);
+        for d in [0, 1] {
+            libs[d].refresh(&w.devices[d].0).unwrap();
+            assert_eq!((libs[d].read().trash_days(), libs[d].read().get(&id, true).is_some()), (10, false), "{one} and {two}, device {d}");
+        }
+    }
+}
+
+// An entry is deleted as the version that was judged: one another device
+// saved since stays
+#[test]
+fn only_the_version_judged_is_deleted() {
+    let mut w = world();
+    let name = format!("photos/e/{}", hex::encode(w.id));
+    let stamp = |w: &World| w.devices[0].0.list(&name).unwrap()[0].1.clone();
+    w.change(0, T, |l, id| l.trash(id, T)).unwrap();
+    w.sync();
+    let judged = stamp(&w);
+    w.change(1, T + 5, |l, id| l.restore(id)).unwrap();
+    w.sync();
+    assert!(!w.devices[0].0.delete_if(&name, &judged).unwrap());
+    assert!(w.devices[0].0.get(&name).is_ok());
+    assert!(w.devices[0].0.delete_if(&name, &stamp(&w)).unwrap());
+    assert!(w.devices[0].0.get(&name).is_err());
 }

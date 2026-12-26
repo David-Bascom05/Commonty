@@ -1760,6 +1760,7 @@ fn a_delete_keeps_the_save_another_device_made_meanwhile() {
             tell_before_uploading(&mut desktop);
             phone.sync().unwrap();
             assert!(phone.list().is_empty() && phone.on_its_way("f"), "{:?}", shows(&phone));
+            assert_eq!(["", "f", "g"].map(|p| phone.any_on_its_way(p)), [true, true, false]);
             desktop.sync().unwrap();
         } else {
             desktop.sync().unwrap();

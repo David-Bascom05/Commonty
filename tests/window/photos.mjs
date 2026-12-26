@@ -14,10 +14,17 @@ const APP = `(() => {
   const summary = Array.from({ length: 36 }, (_, k) => ({ month: 202512 - Math.floor(k / 12) * 100 - k % 12, count: 100 }));
   const month = (m) => Array.from({ length: 100 }, (_, i) => ({ id: id(m, i), taken: 1764000000 - i * 3600, offset: 0, w: 4000, h: 3000, media: 0, flags: 0, duration: 0, tile: true }));
   const answers = { session: { token: "t" }, summary, open: { token: "t", summary, first: { month: 202512, entries: month(202512) } }, importState: { running: false, folders: [], failures: [] }, deep: { width: 4000, height: 3000 } };
+  // Trash: one photo of one month, number __inTrash
+  const trash = () => { const k = window.__inTrash; return { token: "t", drawn: "with " + id(202512, k), summary: [{ month: 202512, count: 1 }], first: { month: 202512, entries: [month(202512)[k]] } }; };
   window.__TAURI__ = { core: { convertFileSrc: () => "/photo/", invoke: (name, args) => {
     if (name === "status") return Promise.resolve({ setUp: true, unlocked: true, username: "ann", account: { name: "ann" }, apps: ["photos"], settings: {} });
     if (name !== "photos") return new Promise(() => {});
     const { do: what, month: m } = args.action;
+    if (window.__inTrash >= 0 && args.action.view === "trash" && what === "open") return new Promise((r) => setTimeout(r, 300, trash()));
+    if (window.__inTrash >= 0 && args.action.view === "trash" && what === "month") return Promise.resolve(trash().first.entries);
+    if (what === "emptyTrash") window.__emptied = args.action.drawn;
+    if (what === "albums") return Promise.resolve(Array.from({ length: 9 }, (_, i) => ({ name: "Album " + (i + 1), count: i })));
+    if (what.startsWith("shared")) return Promise.resolve([]);
     return Promise.resolve(what === "month" ? month(m) : answers[what] ?? { ok: true });
   } } };
   // the screen's picture of a 4000x3000 photo for the size asked, as the
@@ -107,6 +114,58 @@ for (const zoomed of [false, true]) {
   const at = await p.run(fills);
   hold(at > 0.99 && at < 1.01, `${what}: fitted, the photo fills ${Math.round(at * 100)}% of the window`);
   if (pictures) await writeFile(join(pictures, `refit-${zoomed}.png`), await p.shot());
+  await p.close();
+}
+// Trash looked at again after another device put one photo in and took one
+// out of the same month: what is on the glass is what emptying it takes
+{
+  const p = await page(b, { width: 1000, height: 700, script: APP });
+  await p.open(site.url);
+  await p.until("document.querySelector('.home-page .app')", "Home");
+  const photo = (k) => (202512).toString(16).padStart(32, "0") + k.toString(16).padStart(32, "0");
+  const asked = () => p.run("[...document.querySelectorAll('.ph-head button')].find((x) => x.textContent === 'Empty Trash').click()");
+  const yes = () => p.run("[...document.querySelectorAll('.c-popup-foot button')].at(-1).click()");
+  await p.run("window.__inTrash = 0");
+  await go(p, "photos", { view: "trash" });
+  let on = await seenOnce(p, (s) => s.ids[0] === photo(0));
+  hold(on.ids.join() === photo(0), "Trash shows its photo");
+  await go(p, "photos", { view: "timeline" });
+  await seenOnce(p, (s) => s.n > 2);
+  await p.run("window.__inTrash = 7");
+  await go(p, "photos", { view: "trash" });
+  // drawn from what was kept: that photo and no other
+  on = await seenOnce(p, (s) => s.n === 1);
+  await asked(); await yes(); await p.rest();
+  const early = await p.run("window.__emptied");
+  hold(early === `with ${on.ids[0]}`, `emptied "${early}" with ${on.ids[0]} on the glass`);
+  await new Promise((r) => setTimeout(r, 800));
+  on = await seenOnce(p, (s) => s.ids[0] === photo(7));
+  await asked();
+  const says = await p.run("document.querySelector('.c-popup-text').textContent");
+  hold(says === "Everything in Trash will be deleted for good: 1 photo. This cannot be undone.", `the question says "${says}"`);
+  await yes(); await p.rest();
+  const emptied = await p.run("window.__emptied");
+  hold(on.ids.join() === photo(7) && emptied === `with ${photo(7)}`, `then emptied "${emptied}" with ${on.ids} on the glass`);
+  await p.close();
+}
+// a page longer than the window: scrolled to its end, its menu's column still
+// stands beside the last album
+for (const [width, height] of [[800, 600], [1000, 500]]) {
+  const p = await page(b, { width, height, script: APP });
+  await p.open(site.url);
+  await p.until("document.querySelector('.home-page .app')", "Home");
+  await go(p, "photoAlbums");
+  const where = `the albums at ${width}x${height}`;
+  await p.until("document.querySelectorAll('.ph-album').length === 9", where);
+  await p.rest();
+  const end = await p.run(`(() => {
+    const view = document.querySelector("#view"), foot = (e) => Math.round(e.getBoundingClientRect().bottom);
+    view.scrollTop = view.scrollHeight;
+    return { scrolled: view.scrollTop, menu: foot(document.querySelector(".ph-nav")), last: foot([...document.querySelectorAll(".ph-album")].at(-1)) };
+  })()`);
+  hold(end.scrolled > 0, `${where}: longer than the window`);
+  hold(end.menu >= end.last, `${where}: the menu ends at ${end.menu}, the last album at ${end.last}`);
+  if (pictures) await writeFile(join(pictures, `albums-${width}.png`), await p.shot());
   await p.close();
 }
 await b.close();

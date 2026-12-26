@@ -9,6 +9,8 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 const T: i64 = 1_700_000_000;
+// Trash emptied as it shows, Hidden open or not
+fn empty(p: &mut Photos, now: i64, heard: Option<i64>, open: bool) -> Result<usize, String> { let shown = p.trash_shown(open); p.empty(now, heard, &shown) }
 const HANGS: Duration = Duration::from_secs(20);
 
 #[derive(Default)]
@@ -154,6 +156,8 @@ fn a_refresh_overtaken_again_and_again_ends_and_holds_no_change() {
     let mut other = Photos::open(there.path(), [1; 32], [2; 32]).unwrap();
     other.refresh(&mem).unwrap();
     other.change(&mem, &ids[0], T + 1, |l| l.caption(&ids[0], Some("from another device".into()))).unwrap();
+    // a second record to read, at which it is overtaken again
+    other.set_trash_days(&mem, 40).unwrap();
     let lib = Shared::new(Photos::open(dir.path(), [1; 32], [2; 32]).unwrap());
     let b = Overtaken { mem: &mem, lib: &lib, id: ids[1], asked: Mutex::new(0), held: Mutex::new(false) };
     let (ended, end) = channel();
@@ -186,7 +190,7 @@ fn trash_the_weekly_pass_and_new_thumbnails_keep_no_change_waiting() {
         let b = Overtaken { mem: &mem, lib: &lib, id: ids[1], asked: Mutex::new(0), held: Mutex::new(false) };
         match what {
             "empty" => {
-                assert_eq!(lib.write().empty(T + 2, Some(T), false).unwrap(), 1);
+                assert_eq!(empty(&mut lib.write(), T + 2, Some(T), false).unwrap(), 1);
                 assert_eq!(lib.emptied(&b, Some(T + 3), T + 3).unwrap(), 1);
             }
             "weekly" => assert_eq!(lib.weekly(&b, later).unwrap().unwrap().left_trash, 1),
@@ -249,7 +253,7 @@ fn a_photo_that_changes_at_every_read_keeps_no_other_from_leaving() {
         let mut now = T + 60 * 86_400;
         if by_hand {
             let trash = || lib.read().listed(commonty_photos_core::library::View::Trash, false).into_iter().map(|(_, id)| id).collect::<Vec<_>>();
-            assert_eq!(lib.write().empty(now, None, false).unwrap(), 2);
+            assert_eq!(empty(&mut lib.write(), now, None, false).unwrap(), 2);
             assert!(trash().is_empty(), "shown as empty at once");
             assert_eq!(lib.emptied(&b, Some(now + 1), now + 1).unwrap(), 1);
             assert!(mem.get(&entry(&ids[1])).is_ok(), "it changed since the order");
@@ -377,7 +381,7 @@ fn a_photo_put_back_while_others_leave_trash_stays() {
     let lib = Shared::new(p);
     let entry = |id: &[u8; 32]| format!("photos/e/{}", hex::encode(id));
     let b = PutBack { mem: &mem, back: Mutex::new(ids.iter().map(entry).collect()) };
-    assert_eq!(lib.write().empty(T + 2, Some(T), false).unwrap(), 2);
+    assert_eq!(empty(&mut lib.write(), T + 2, Some(T), false).unwrap(), 2);
     assert_eq!(lib.emptied(&b, Some(T + 3), T + 3).unwrap(), 1);
     let left: Vec<&[u8; 32]> = ids.iter().filter(|id| mem.get(&entry(id)).is_ok()).collect();
     assert_eq!(left.len(), 1);

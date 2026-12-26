@@ -1,6 +1,7 @@
 //! An entry or an album as two devices left it, joined field by field from
 //! what both were made from, so a favourite on the phone and a caption typed
 //! on the computer are both kept. Fields this version does not know are kept.
+use crate::library::Settings;
 use commonty_photos_core::library::{Album, Item};
 use serde::{de::DeserializeOwned, Serialize};
 use serde_json::{Map, Value};
@@ -84,4 +85,10 @@ pub fn album(base: Option<&[u8]>, a: &[u8], b: &[u8]) -> Option<Vec<u8>> {
         out.extend(second.iter().filter(|i| !held(&in_first, i) && new(i)).cloned());
         Some(Value::Array(out))
     })
+}
+
+/// Trash's time as two devices set it apart: the longer.
+pub fn settings(_: Option<&[u8]>, a: &[u8], b: &[u8]) -> Option<Vec<u8>> {
+    let days = |x: &[u8]| serde_json::from_slice::<Settings>(x).ok().map(|s| s.trash_days);
+    Some(if (days(a)?, a) >= (days(b)?, b) { a } else { b }.to_vec())
 }

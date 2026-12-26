@@ -24,6 +24,8 @@ pub(super) struct Coming {
     pub(super) unread: BTreeSet<VersionId>,
     // replaced only by versions on their way: still the reader's newest
     pub(super) still_newest: BTreeSet<VersionId>,
+    // the files the versions on their way are of
+    paths: BTreeSet<Vec<u8>>,
 }
 
 impl Client {
@@ -72,9 +74,10 @@ impl Client {
                 still_newest.insert(p);
             }
         }
+        let paths = versions.iter().filter(|v| coming.contains(&v.id)).map(|v| v.path.clone()).collect();
         let mut unread = coming;
         unread.extend(replaced);
-        self.coming = Arc::new(Coming { unread, still_newest });
+        self.coming = Arc::new(Coming { unread, still_newest, paths });
     }
 
     /// Whether a newer version of the file at `path` is on its way from
@@ -83,6 +86,11 @@ impl Client {
         let Ok(path) = clean_path(path) else { return false };
         !self.coming.unread.is_empty()
             && self.cat.index.versions.of_path(path.as_bytes()).iter().any(|v| self.coming.unread.contains(&v.id) && !self.cat.index.versions.is_replaced(&v.id))
+    }
+
+    /// `on_its_way`, of any file whose path begins with `prefix`
+    pub fn any_on_its_way(&self, prefix: &str) -> bool {
+        self.coming.paths.range(prefix.as_bytes().to_vec()..).take_while(|p| p.starts_with(prefix.as_bytes())).any(|p| self.on_its_way(&String::from_utf8_lossy(p)))
     }
 
     /// The file's last version this device can read, and whether a newer one

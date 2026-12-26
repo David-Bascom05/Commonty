@@ -4,6 +4,9 @@ use commonty_app_device::testing::{again, with_slow_box, PIN};
 use serde_json::json;
 use std::time::{Duration, Instant};
 
+// what the page would say it shows of Trash
+fn trash_drawn(d: &commonty_app_device::device::Device) -> serde_json::Value { d.photos(&json!({ "do": "open", "view": "trash" })).unwrap()["drawn"].clone() }
+
 #[test]
 fn an_album_is_made_while_a_sync_waits_for_a_box() {
     let tmp = tempfile::tempdir().unwrap();
@@ -289,10 +292,11 @@ fn trash_is_empty_at_once_and_deleted_by_a_later_sync() {
     let there = |i: &str| d.photos(&json!({ "do": "details", "id": i })).is_ok();
     let trash = || d.photos(&json!({ "do": "summary", "view": "trash" })).unwrap().as_array().unwrap().len();
     assert_eq!(trash(), 1);
+    let drawn = trash_drawn(&d);
     slow.hold();
     let asking = d.clone();
     let (done, is_done) = std::sync::mpsc::channel();
-    std::thread::spawn(move || { let _ = done.send(asking.photos(&json!({ "do": "emptyTrash" }))); });
+    std::thread::spawn(move || { let _ = done.send(asking.photos(&json!({ "do": "emptyTrash", "drawn": drawn }))); });
     assert_eq!(is_done.recv_timeout(Duration::from_secs(10)).expect("it waited for the box").unwrap()["gone"], 1);
     assert_eq!(trash(), 0);
     assert!(there(&ids[0]), "deleted before the others were heard");
@@ -336,7 +340,7 @@ fn a_sync_that_heard_no_box_deletes_nothing_of_trash() {
     second.put(&name, &serde_json::to_vec(&entry).unwrap()).unwrap();
     second.sync().unwrap();
     slow.refuse(Some("index/"));
-    assert_eq!(d.photos(&json!({ "do": "emptyTrash" })).unwrap()["gone"], 2);
+    assert_eq!(d.photos(&json!({ "do": "emptyTrash", "drawn": trash_drawn(&d) })).unwrap()["gone"], 2);
     for n in 0..3 {
         std::thread::sleep(Duration::from_millis(1100));
         assert!(!d.sync_whole().unwrap(), "nothing tested");

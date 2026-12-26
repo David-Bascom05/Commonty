@@ -31,6 +31,7 @@ use std::sync::{Arc, Mutex, RwLock};
 pub const LAG: i64 = 86_400;
 /// How often the freeing pass runs on a device by itself (`weekly`).
 pub const WEEK: i64 = 7 * 86_400;
+const SETTINGS: &str = "photos/settings";
 
 /// The sessions of a `Blobs`' `put_source`, by a count of those given up:
 /// a session given up part way leaves every file sent in it unstored, so
@@ -230,7 +231,7 @@ pub struct Asked {
 }
 
 #[derive(Serialize, Deserialize)]
-struct Settings { trash_days: u32 }
+pub(crate) struct Settings { pub(crate) trash_days: u32 }
 
 /// The library's small records of this device alone (`Photos::local`).
 pub struct Locals {
@@ -646,9 +647,9 @@ impl Look {
             }
         }
         if self.lib.albums != albums { self.lib.albums = albums; }
-        if let Ok(bytes) = b.get("photos/settings") {
-            if let Ok(s) = serde_json::from_slice::<Settings>(&bytes) { if self.lib.trash_days != s.trash_days { self.lib.trash_days = s.trash_days; } }
-        }
+        // the longest of copies that could not be joined yet
+        let days = Photos::folded(b, SETTINGS, joined::settings)?.iter().filter_map(|(n, _)| read_json::<Settings>(b, n).ok()).map(|s| s.trash_days).max();
+        if let Some(days) = days { if self.lib.trash_days != days { self.lib.trash_days = days; } }
         // which pictures each pack holds, from its table alone: a pack's
         // pictures are read when they are looked at (photos.md, Browsing)
         let mut listed = b.list("photos/p/")?;
@@ -926,7 +927,7 @@ impl Photos {
     }
     // the entries that leave Trash and every pack of a month with a tile of theirs,
     pub(crate) fn purge_reads(&self, now: i64, why: &Why) -> Vec<String> {
-        std::iter::once("photos/settings".to_string()).chain(self.lib.items.values().filter(|i| self.leaves(i, now, why)).flat_map(|i| self.purge_needs(i))).collect()
+        std::iter::once(SETTINGS.to_string()).chain(self.lib.items.values().filter(|i| self.leaves(i, now, why)).flat_map(|i| self.purge_needs(i))).collect()
     }
     fn purge_needs(&self, i: &Item) -> Vec<String> {
         let mut out = vec![entry_name(&i.id)];
@@ -966,11 +967,17 @@ impl Photos {
         }
     }
 
-    /// Trash is emptied: from now on it shows none of what is in it, and
-    /// `Shared::emptied` deletes that. How many photos it is; asks no box.
-    /// `heard`: as there.
-    pub fn empty(&mut self, now: i64, heard: Option<i64>, open: bool) -> Result<usize, String> {
-        let meant: Vec<(String, i64)> = self.lib.items.values().filter(|i| i.trashed.is_some() && (open || !i.hidden) && !self.order.has(i)).map(|i| (hex::encode(i.id), i.changed)).collect();
+    /// What Trash shows, Hidden open or not, each photo with when its entry
+    /// had last changed: what emptying it then takes.
+    pub fn trash_shown(&self, open: bool) -> Vec<([u8; 32], i64)> {
+        self.lib.items.values().filter(|i| i.trashed.is_some() && (open || !i.hidden) && !self.order.has(i)).map(|i| (i.id, i.changed)).collect()
+    }
+
+    /// Trash is emptied as it was `shown`: from now on it shows none of
+    /// those, and `Shared::emptied` deletes them; one changed since stays.
+    /// How many photos it is; asks no box. `heard`: as there.
+    pub fn empty(&mut self, now: i64, heard: Option<i64>, shown: &[([u8; 32], i64)]) -> Result<usize, String> {
+        let meant: Vec<(String, i64)> = shown.iter().filter_map(|(id, at)| self.lib.get(id).filter(|i| i.trashed.is_some() && i.changed == *at && !self.order.has(i))).map(|i| (hex::encode(i.id), i.changed)).collect();
         if meant.is_empty() { return Ok(0); }
         let (n, was) = (meant.len(), self.order.clone());
         (self.order.at, self.order.heard) = (now, heard);
@@ -1578,7 +1585,7 @@ impl Photos {
     pub fn set_trash_days(&mut self, b: &dyn Blobs, days: u32) -> Result<(), String> {
         Self::writable(b)?;
         self.lib.set_trash_days(days)?;
-        b.put("photos/settings", &serde_json::to_vec(&Settings { trash_days: days }).map_err(|e| e.to_string())?)?;
+        b.put(SETTINGS, &serde_json::to_vec(&Settings { trash_days: days }).map_err(|e| e.to_string())?)?;
         self.save()
     }
 
@@ -1587,25 +1594,34 @@ impl Photos {
     /// leave their packs; its original is only marked, for `gc`.
     pub fn purge(&mut self, b: &dyn Blobs, now: i64, all: bool, open: bool) -> Result<usize, String> { self.purge_read(b, now, &if all { Why::Now { open } } else { Why::Due }, &|_| true).map(|(gone, _)| gone) }
 
+    // whether Trash's time is known here as every device left it
+    fn time_known(b: &dyn Blobs, got: &dyn Fn(&str) -> bool) -> Result<bool, String> {
+        let there = b.list(SETTINGS)?;
+        Ok(!b.coming(SETTINGS) && there.len() <= 1 && there.iter().all(|(n, _)| got(n)))
+    }
+
     // the same of those alone whose entry and packs were `got`, as storage has
     // them now; and how many stay for want of that
     pub(crate) fn purge_read(&mut self, b: &dyn Blobs, now: i64, why: &Why, got: &dyn Fn(&str) -> bool) -> Result<(usize, usize), String> {
         Self::writable(b)?;
         self.refresh(b)?;
+        let by_time = !matches!(why, Why::Ordered(_));
+        if by_time && !Self::time_known(b, got)? { return Err("how long Trash is kept could not be read".into()); }
         // checked on each fresh entry below, not only on this view
         let (due, stay): (Vec<&Item>, Vec<&Item>) = self.lib.items.values().filter(|i| self.leaves(i, now, why)).partition(|i| self.purge_needs(i).iter().all(|n| got(n)));
         let (due, mut stay): (Vec<[u8; 32]>, usize) = (due.iter().map(|i| i.id).collect(), stay.len());
         let mut gone = Vec::new();
         for id in due {
             // as it is right now: changed since it was read, or with a copy
-            // beside it, it stays
+            // beside it or on its way, it stays; Trash's time the same
             let name = entry_name(&id);
             let there = b.list(&name)?;
             if there.is_empty() { continue; }
-            if there.len() > 1 || !got(&name) { stay += 1; continue; }
+            if there.len() > 1 || !got(&name) || b.coming(&name) || (by_time && !Self::time_known(b, got)?) { stay += 1; continue; }
             let Some(fresh) = b.get(&name).ok().and_then(|x| serde_json::from_slice::<Item>(&x).ok()) else { stay += 1; continue };
             if !self.leaves(&fresh, now, why) { self.lib.take(fresh); continue; }
-            b.delete(&entry_name(&id))?;
+            // that version and no other: one that arrived just now wins
+            if !b.delete_if(&name, &there[0].1)? { stay += 1; continue; }
             let _ = b.delete(&screen_name(&id));
             let _ = b.delete(&marks::name(&id));
             self.let_go(&screen_name(&id));
@@ -1656,6 +1672,8 @@ impl Photos {
     pub(crate) fn gc_read(&mut self, b: &dyn Blobs, now: i64, was: &dyn Fn(&str) -> Option<Vec<u8>>) -> Result<usize, String> {
         Self::writable(b)?;
         self.refresh(b)?;
+        // one on its way may refer to a marked original, or mark it later
+        if let Some(p) = ["photos/e/", "photos/a/", "photos/gone/"].iter().find(|p| b.coming(p)) { return Err(format!("a change under {p} is on its way, so nothing is freed")); }
         let mut referenced: BTreeSet<String> = self.lib.items.values().map(|i| i.content.clone()).collect();
         let changed: BTreeSet<String> = self.changed_since(b)?.into_iter().collect();
         for name in &changed {

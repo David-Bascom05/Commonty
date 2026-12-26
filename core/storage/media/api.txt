@@ -7,7 +7,9 @@ crate: pub mod kept
 crate: pub trait Blobs: Sync
 crate: pub trait Blobs: Sync :: fn age(&self) -> Option<i64>
 crate: pub trait Blobs: Sync :: fn change(&self, name: &str, join: commonty_storage::merged::Join, _seen: Option<&str>, before: &[u8], mine: &[u8]) -> Result<(Option<String>, Vec<u8>), String>
+crate: pub trait Blobs: Sync :: fn coming(&self, _prefix: &str) -> bool
 crate: pub trait Blobs: Sync :: fn delete(&self, name: &str) -> Result<(), String>
+crate: pub trait Blobs: Sync :: fn delete_if(&self, name: &str, stamp: &str) -> Result<bool, String>
 crate: pub trait Blobs: Sync :: fn get(&self, name: &str) -> Result<Vec<u8>, String>
 crate: pub trait Blobs: Sync :: fn get_range(&self, name: &str, offset: u64, len: u64) -> Result<Vec<u8>, String>
 crate: pub trait Blobs: Sync :: fn list(&self, prefix: &str) -> Result<Vec<(String, String)>, String>

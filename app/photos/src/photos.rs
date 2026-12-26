@@ -47,7 +47,26 @@ struct Opened {
     deep: Arc<Zoomed<commonty_photos_render::Deep>>,
     // every photo in 16 colours, for the grid (photos_glance.rs)
     glances: Arc<crate::photos_glance::Glances>,
+    // Trash as the page last drew it, by a name of its own: emptying it
+    // takes these and no other
+    drawn: Arc<Mutex<Vec<(String, Shown)>>>,
 }
+// photos in Trash, each with when it had last changed
+type Shown = Vec<([u8; 32], i64)>;
+impl Opened {
+    fn draws(&self, shown: Shown) -> Result<String, String> {
+        let name = blake3::hash(&serde_json::to_vec(&shown).map_err(|e| e.to_string())?).to_hex().to_string();
+        let mut drawn = self.drawn.lock().unwrap_or_else(|e| e.into_inner());
+        drawn.retain(|(n, _)| *n != name);
+        drawn.push((name.clone(), shown));
+        if drawn.len() > MOST_DRAWN { drawn.remove(0); }
+        Ok(name)
+    }
+    fn drew(&self, name: Option<&str>) -> Option<Shown> {
+        self.drawn.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(n, _)| Some(n.as_str()) == name).map(|(_, s)| s.clone())
+    }
+}
+const MOST_DRAWN: usize = 4;
 // fitted pictures this device keeps in memory
 const MOST_FITTED: usize = 64 << 20;
 #[derive(Default)]
@@ -171,6 +190,12 @@ impl Blobs for Store<'_> {
     fn age(&self) -> Option<i64> {
         self.0.change_age().map(|a| a as i64)
     }
+    fn delete_if(&self, name: &str, stamp: &str) -> Result<bool, String> {
+        let version = merged::of_stamp(stamp).ok_or("not a stamp")?;
+        commonty_app_device::plans::changed(&self.0.dir, name);
+        self.0.by("photos").with_client_mut(|c| c.delete_version(name, version).map_err(|e| self.0.write_failed(e)))
+    }
+    fn coming(&self, prefix: &str) -> bool { self.0.with_client(|c| Ok(c.any_on_its_way(prefix))).unwrap_or(true) }
 }
 
 // one bundle up through the upload steps, the client held only between them
@@ -229,6 +254,8 @@ impl Blobs for Sending<'_> {
     fn put_stamped(&self, name: &str, bytes: &[u8]) -> Result<Option<String>, String> { Store(self.d).put_stamped(name, bytes) }
     fn list(&self, prefix: &str) -> Result<Vec<(String, String)>, String> { Store(self.d).list(prefix) }
     fn age(&self) -> Option<i64> { Store(self.d).age() }
+    fn delete_if(&self, name: &str, stamp: &str) -> Result<bool, String> { Store(self.d).delete_if(name, stamp) }
+    fn coming(&self, prefix: &str) -> bool { Store(self.d).coming(prefix) }
     fn get_range(&self, name: &str, offset: u64, len: u64) -> Result<Vec<u8>, String> { Store(self.d).get_range(name, offset, len) }
     fn put_reader(&self, name: &str, r: &mut dyn std::io::Read) -> Result<(), String> { Store(self.d).put_reader(name, r) }
 
@@ -361,7 +388,7 @@ fn opened(device: &Device) -> Result<Opened, String> {
         if shown_as(read.get(&i, false)?).is_some() { return None; }
         read.screen_local(&i, size)
     }));
-    let o = Opened { lib: p, token, fitted, deep: Arc::default(), glances: Arc::default() };
+    let o = Opened { lib: p, token, fitted, deep: Arc::default(), glances: Arc::default(), drawn: Arc::default() };
     s.memory(|m: &mut Open| m.0 = Some(o.clone())).ok_or("locked")?;
     Ok(o)
 }
@@ -796,7 +823,9 @@ impl PhotosExt for Device {
                     let v = view(action)?;
                     let months = lib.summary(v, shown);
                     let first = months.first().map(|m| json!({ "month": m.month, "entries": lib.month(v, m.month, shown).iter().map(|e| entry(&lib, e)).collect::<Vec<_>>() }));
-                    let answer = json!({ "token": opened(self)?.token,
+                    let o = opened(self)?;
+                    let drawn = if v == View::Trash { Some(o.draws(lib.trash_shown(shown))?) } else { None };
+                    let answer = json!({ "token": o.token, "drawn": drawn,
                         "summary": months.iter().map(|m| json!({ "month": m.month, "count": m.count })).collect::<Vec<_>>(), "first": first });
                     settle(self, &lib);
                     Ok(answer)
@@ -824,7 +853,10 @@ impl PhotosExt for Device {
         }
         if what == "emptyTrash" {
             // deleted behind the window, after the next sync (`photos_emptied`)
-            return Ok(json!({ "gone": p.write().empty(commonty_app_device::device::now() as i64, self.heard_at().map(|h| h as i64), shown)? }));
+            let mut drawn = opened(self)?.drew(action["drawn"].as_str()).ok_or("Trash has changed; look at it again")?;
+            let mut lib = p.write();
+            drawn.retain(|(i, _)| lib.get(i, shown).is_some());
+            return Ok(json!({ "gone": lib.empty(commonty_app_device::device::now() as i64, self.heard_at().map(|h| h as i64), &drawn)? }));
         }
         let mut lib = p.write();
         let ids = checked(&lib, action, shown)?;
