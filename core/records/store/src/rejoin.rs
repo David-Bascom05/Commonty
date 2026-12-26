@@ -303,7 +303,8 @@ impl Store {
         for some in again.chunks(AT_ONCE) {
             self.write_again(some.to_vec())?;
         }
-        unsure.retain(|o| o.kind != Kind::Counter);
+        // an amount of nothing needs no word
+        unsure.retain(|o| o.kind != Kind::Counter || o.value.as_deref() != Some(&[0; 8]));
         if !unsure.is_empty() {
             self.keep_unsent(&unsure)?;
         }
