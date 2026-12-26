@@ -2,10 +2,14 @@ The live translator on Android is built from these.
 
 The model files the app downloads or is given, under the Apache License 2.0:
 
-X-ASR zh-en 480 ms, Apache-2.0. Its authors' own weights in 8 bits, as published for sherpa-onnx.
+listen-encoder.onnx, listen-decoder.onnx, listen-joiner.onnx, listen-tokens.txt:
+X-ASR zh-en 480 ms, Apache-2.0.
+  ONNX files as published by the sherpa-onnx project (https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models), renamed, otherwise unchanged.
   Source: https://github.com/Gilgamesh-J/X-ASR
 
-Hy-MT2-1.8B, Apache-2.0. Changed by Commonty: all weights in 4 bits.
+translate.gguf:
+Hy-MT2-1.8B by Tencent, Apache-2.0.
+  Changed by Commonty: converted to GGUF and reduced to 4 bits.
   Source: https://huggingface.co/tencent/Hy-MT2-1.8B
   Tencent is pleased to support the open-source community by making Hy-MT2-1.8B available.
   Copyright (C) 2026 Tencent. All rights reserved.
