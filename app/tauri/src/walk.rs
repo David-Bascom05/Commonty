@@ -3073,6 +3073,7 @@ fn photos(action: &Value) -> Result<Value, String> {
         // the account's colours, as photos-store answers them, none kept
         "colours" => Ok(json!({ "recent": [], "saved": [] })),
         "colourUsed" => Ok(json!({ "recent": [action["color"]], "saved": [] })),
+        "colourForget" => Ok(json!({ "recent": [], "saved": [] })),
         "colourSave" => Ok(json!({ "recent": [], "saved": [{ "name": action["name"], "color": action["color"] }] })),
         // the editor's save, kept for the export below
         "edit" => {

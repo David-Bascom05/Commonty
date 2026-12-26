@@ -93,8 +93,10 @@ export function markup(ed) {
     if (kept.recent[0] !== c) store({ do: "colourUsed", color: c });
   };
   // the account's, so the same on every device: each change is said on its own
-  const store = (action) => invoke("photos", { action }).then((k) => { kept = k; }, fail);
-  invoke("photos", { action: { do: "colours" } }).then((k) => { kept = k; }, () => { /* the menu shows none until one is used */ });
+  // (one at a time, so the last answer is the newest)
+  let storing = null;
+  const store = (action) => { storing = Promise.resolve(storing).then(() => invoke("photos", { action })).then((k) => { kept = k; }).catch(fail); };
+  invoke("photos", { action: { do: "colours" } }).then((k) => { if (!storing) kept = k; }, () => { /* the menu shows none until one is used */ });
   let touched = false;
   function open() {
     const l = looks();
@@ -171,9 +173,10 @@ export function markup(ed) {
     if (i >= 0 && !text) { picked = i; remove(); return; }
     if (text) {
       const m = { ...mark, text, color: l.color, opacity: l.opacity, size: l.size };
-      if (i >= 0) replace(i, m); else { ed.recipe.markup = [...marks(), m]; picked = marks().length - 1; used(); }
+      if (i >= 0) replace(i, m); else { ed.recipe.markup = [...marks(), m]; picked = marks().length - 1; }
       tool = "select";
       ed.done();
+      if (i < 0) used();
     }
     show();
     ed.paint();
@@ -252,7 +255,7 @@ export function markup(ed) {
     drawing = null;
     // a press that drew nothing leaves nothing, but a pen's makes a dot
     const long = m.kind === "pen" ? 99 : m.kind === "arrow" ? Math.hypot((m.to.x - m.from.x) * b.w, (m.to.y - m.from.y) * b.h) : Math.max(m.rect.w * b.w, m.rect.h * b.h);
-    if (e.type === "pointerup" && long > 4) { ed.recipe.markup = [...marks(), m]; used(); ed.done(); }
+    if (e.type === "pointerup" && long > 4) { ed.recipe.markup = [...marks(), m]; ed.done(); used(); }
     ed.paint();
   }
   ed.stage.addEventListener("pointerdown", down);
