@@ -12,6 +12,7 @@ use commonty_storage::boxes::{DirStore, PieceStore};
 use commonty_storage::catalog::BoxRec;
 use commonty_storage::client::{finish_join, request_join, Client};
 use std::sync::Arc;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use tempfile::TempDir;
@@ -227,6 +228,33 @@ fn fetch_recovers_cached_objects_pruned_before_their_refs_exist() {
         .contains("fetched after pruning"));
 }
 
+// a clone of a name that is no repository of the member's says so and leaves
+// nothing behind; a push to a new name still makes it, and one made in the
+// app with nothing in it is cloned empty
+#[test]
+fn only_a_repository_that_is_there_is_cloned() {
+    let w = World::new();
+    std::fs::create_dir_all(w.p("home")).unwrap();
+    first_device(&w, "laptop");
+    let said = w.fails("laptop", w.tmp.path(), "git", &["clone", "commonty://ann/gardn", "b"]);
+    assert!(said.contains("gardn: no such repository"), "{said}");
+    assert!(!w.p("b").exists());
+    assert_eq!(w.ask("laptop", Request::GitRepos).unwrap(), serde_json::json!([]));
+    w.ok("laptop", w.tmp.path(), "git", &["init", "-q", "-b", "main", "a"]);
+    w.commit("laptop", "a", "a.txt", b"beans\n");
+    w.git("laptop", "a", &["remote", "add", "origin", "commonty://ann/garden"]);
+    assert!(w.fails("laptop", &w.p("a"), "git", &["fetch", "origin"]).contains("garden: no such repository"));
+    w.git("laptop", "a", &["push", "-q", "origin", "main"]);
+    w.ok("laptop", w.tmp.path(), "git", &["clone", "-q", "commonty://ann/garden", "c"]);
+    assert_eq!(std::fs::read(w.p("c/a.txt")).unwrap(), b"beans\n");
+    let page = commonty_git::app::Local::new(&w.p("laptop/agent-git"), "ann");
+    let mut c = commonty_git_testing::open(&w.p("laptop")).unwrap();
+    page.run(&mut c, commonty_git::app::Action::Create { repo: "empty".into(), description: String::new(), public: false }).unwrap();
+    drop(c);
+    w.ok("laptop", w.tmp.path(), "git", &["clone", "-q", "commonty://ann/empty", "d"]);
+    assert!(w.p("d/.git").is_dir());
+}
+
 // A program waits for a change and asks again only then (git.md, Programs)
 #[test]
 fn a_waiting_program_is_woken_by_a_push() {
@@ -258,6 +286,66 @@ fn a_waiting_program_is_woken_by_a_push() {
     w.git("laptop", "a", &["push", "-q", "commonty://ann/waited", "main"]);
     program.join().unwrap();
     assert!(w.ask("laptop", Request::GitWait { since, seconds: 0 }).is_err());
+}
+
+// A made-up repository as large as a big project's: 2,600 files and 48 MB in
+// the newest tree, one of them 6 MB, 1,700 commits, 40 branches and 50 tags
+// (git.md, A GitHub project's needs)
+fn history() -> Vec<u8> {
+    let mut out = Vec::new();
+    let commit = |out: &mut Vec<u8>, n: usize, files: &[(String, Vec<u8>)]| {
+        let message = format!("change {n}");
+        write!(out, "commit refs/heads/main\nmark :{n}\ncommitter Ann <ann@example.org> {} +0000\ndata {}\n{message}\n", 1_700_000_000 + n, message.len()).unwrap();
+        for (path, bytes) in files {
+            write!(out, "M 100644 inline {path}\ndata {}\n", bytes.len()).unwrap();
+            out.extend_from_slice(bytes);
+            out.push(b'\n');
+        }
+    };
+    let mut first: Vec<(String, Vec<u8>)> = (0..2599).map(|i| (format!("part{}/unit{}/file{i}", i % 12, i % 140), noise(16_000, i as u64 * 2 + 3))).collect();
+    first.push(("assets/large".into(), noise(6 << 20, 9)));
+    commit(&mut out, 1, &first);
+    for n in 2..=1700 {
+        commit(&mut out, n, &[(format!("part{}/notes", n % 12), format!("note {n}\n").into_bytes())]);
+    }
+    for b in 1..40 {
+        write!(out, "reset refs/heads/topic/{b}\nfrom :{}\n\n", b * 40).unwrap();
+    }
+    for t in 1..=50 {
+        write!(out, "reset refs/tags/app-v0.{t}\nfrom :{}\n\n", t * 30).unwrap();
+    }
+    out
+}
+
+#[test]
+fn a_repository_the_size_of_a_large_project_goes_across_whole() {
+    let started = std::time::Instant::now();
+    let w = World::new();
+    std::fs::create_dir_all(w.p("home")).unwrap();
+    first_device(&w, "laptop");
+    joined_device(&w, "desktop", "laptop");
+    w.ok("laptop", w.tmp.path(), "git", &["init", "-q", "-b", "main", "a"]);
+    let mut import = Command::new("git")
+        .args(["fast-import", "--quiet"])
+        .current_dir(w.p("a"))
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("HOME", w.p("home"))
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    import.stdin.take().unwrap().write_all(&history()).unwrap();
+    assert!(import.wait().unwrap().success());
+    let url = "commonty://ann/large";
+    w.git("laptop", "a", &["push", "-q", url, "--all"]);
+    w.git("laptop", "a", &["push", "-q", url, "--tags"]);
+    w.ok("desktop", w.tmp.path(), "git", &["clone", "-q", "--mirror", url, "b.git"]);
+    let refs = |device: &str, dir: &str| w.git(device, dir, &["for-each-ref", "--format=%(objectname) %(refname)", "refs/heads", "refs/tags"]);
+    assert_eq!(refs("laptop", "a"), refs("desktop", "b.git"));
+    assert_eq!(refs("desktop", "b.git").lines().count(), 90);
+    assert_eq!(w.git("desktop", "b.git", &["rev-list", "--count", "main"]).trim(), "1700");
+    assert_eq!(w.git("desktop", "b.git", &["ls-tree", "-r", "--name-only", "main"]).lines().count(), 2612);
+    w.git("desktop", "b.git", &["fsck", "--full"]);
+    println!("took {:?}", started.elapsed());
 }
 
 #[test]

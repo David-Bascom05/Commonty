@@ -1,0 +1,24 @@
+ 46  46 ^Ithe quick brown fox, 中文 and | 38  38     the quick brown fox, 中文 a
+    é, jumps over line 46 and on and on |    nd é, jumps over line 38 and on and
+    and on and on and on and on and on $|     on and on and on and on and on and
+ 47  47 ^Ithe quick brown fox, 中文 and |     on and on and on and on and on and
+    é, jumps over line 47 and on and on |     on
+    and on and on and on and on and on a| 39  39     the quick brown fox, 中文 a
+    nd on $                             |    nd é, jumps over line 39
+ 48  half48 ^Ithe quick brown fox, 中文 | 40  40     the quick brown fox, 中文 a
+    and é, jumps over line 48 and on and|    nd é, jumps over line 40 and on
+     on and on and on and on and on and | 41  41     the quick brown fox, 中文 a
+    on and on and on $                  |    nd é, jumps over line 41 and on and
+ 49  49 ^Ithe quick brown fox, 中文 and |     on
+    é, jumps over line 49 and on and on | 42  42     the quick brown fox, 中文 a
+    and on and on and on and on and on a|    nd é, jumps over line 42 and on and
+    nd on and on and on $               |     on and on
+ 50  50 ^Ithe quick brown fox, 中文 and | 43  43     the quick brown fox, 中文 a
+    é, jumps over line 50 and on and on |    nd é, jumps over line 43 and on and
+    and on and on and on and on and on a|     on and on and on
+    nd on and on and on and on $        | 44  44     the quick brown fox, 中文 a
+    @                                   |    nd é, jumps over line 44 and on and
+    @                                   |     on and on and on and on
+    @                                   |    @
+text [+]              48,6           39% text [+]             38,2           33%
+-- INSERT --

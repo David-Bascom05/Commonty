@@ -126,17 +126,18 @@ function bar(castTo = "") {
   page.append(el("div", { className: "mu-bar" }));
   const asked = [];
   const ask = (a) => new Promise((ok, no) => { asked.push({ ...a, ok, no }); });
-  const m = new Function("el", "page", "ask", "icon", "songs", "failed", "castTo", `let status = null, panel = null, outputError = "", presses = 0, barShape = "", barBits = null, open = false, seeking = false, jumpTo = null;
+  const m = new Function("el", "page", "ask", "icon", "songs", "failed", "castTo", `let status = null, panel = null, outputError = "", presses = 0, barShape = "", barBits = null, open = false, seeking = false, jumpTo = null, newest = 0, starting = 0, settled = null, begun = Promise.resolve(), waiting = 0;
     const document = { activeElement: null, fullscreenElement: null }, markNow = () => {}, play = () => {}, speakerMenu = () => {}, openPlayer = () => {}, togglePanel = () => {}, cover = () => null, clock = (ms) => String(ms), fail = (e) => failed.push(e);
     const noJump = () => {}, names = () => ({}), fromOf = () => null, around = { show() {}, tick() {} }, show = () => {}, lead = (x, className) => el("button", { className, text: x.name });
     const round = (label, name, onclick, className = "", disabled = false) => el("c-iconbutton", { label, icon: name, className: "round " + className, disabled, onclick });
     const loud = () => null, fullScreen = () => {};
     ${cut("function sym(")}
     ${cut("function drawBar() {")}
+    ${cut("function press(")}
     ${cut("function control(")}
     ${cut("function toggle(")}
     ${cut("function drawPanel() {")}
-    return { drawBar, control, set: (s) => { status = s; }, get: () => status };`);
+    return { drawBar, control, press, set: (s) => { status = s; }, get: () => status };`);
   const failed = [];
   const songs = () => new Map([["t1", { title: "One", artist: "A", lyrics: true }], ["t2", { title: "Two", artist: "B" }]]);
   const b = m(el, page, ask, (name) => el("span", { name }), songs, failed, castTo);
@@ -179,6 +180,27 @@ test("Pause shows at the press, before the player has answered; two quick presse
   assert.equal(b.get().ms, 1500);
 });
 
+test("Pause pressed while a song starts is sent once it has begun, and holds; for a song pressed since it is not sent", async () => {
+  const b = bar();
+  b.press({ track: "t1" }, { do: "play" });
+  b.set({ ...playing(), ...b.get() }); b.drawBar();
+  b.big().onclick();
+  assert.deepEqual([b.sign(), b.asked.map((a) => a.do)], [["Play", "play"], ["play"]]);
+  b.asked[0].ok(playing({ ms: 0 }));
+  await settled();
+  assert.deepEqual([b.sign(), b.asked[1].do, b.asked[1].op], [["Play", "play"], "control", "pause"]);
+  b.asked[1].ok(playing({ ms: 40, playing: false }));
+  await settled();
+  assert.deepEqual(b.sign(), ["Play", "play"]);
+  b.press({ track: "t1" }, { do: "play" });
+  b.big().onclick();
+  b.press({ track: "t2" }, { do: "play" });
+  b.asked[2].ok(playing());
+  b.asked[3].ok(playing({ track: "t2", at: 1 }));
+  await settled();
+  assert.deepEqual([b.sign(), b.asked.slice(4).map((a) => a.do)], [["Pause", "pause"], ["status"]]);
+});
+
 test("a press the player refuses is said, and the sign goes back to what the player does", async () => {
   const b = bar();
   b.set(playing()); b.drawBar();
@@ -210,4 +232,40 @@ test("a song's menu takes it out of the music, in a playlist too", () => {
     items.find((i) => i.label === "Move to Trash")?.onpick();
     assert.equal(gone, "s2");
   }
+});
+
+test("the first screen waits for one answer, and what is behind it for the window to show it", async () => {
+  const run = (frames) => {
+    const asked = [], later = [], due = [];
+    const code = `let lib = null, base = "", status = null, starting = 0, volume = 100, podcasts = [], servers = [], lookups = null, view = { kind: "home" };
+      const page = { isConnected: true, __t0: 0, querySelector: () => null }, scheme = "";
+      const drawSide = () => {}, drawMain = () => {}, drawBar = () => {}, drawHome = () => {}, followLookup = () => {}, followImport = () => {}, says = () => {}, whole = (l) => l, reread = () => ask({ do: "open" });
+      const ask = (a) => { asked.push(a.do); const r = Promise.resolve({ token: "t", player: null }); r.then(() => { window.__music.answered++; }); return r; };
+      ${cut("function load() {")}
+      ${cut("function shown(")}
+      ${cut("function behind() {")}
+      ${cut("function draw(")}
+      return load;`;
+    const win = { __music: { first: -1, before: -1, answered: 0 } };
+    const load = new Function("window", "asked", "requestAnimationFrame", "setTimeout", "clearTimeout", "performance", code)(
+      win, asked, (f) => { if (frames) later.push(f); }, (f, ms = 0) => due.push([f, ms]), () => {}, { now: () => 5 });
+    load();
+    return { asked, later, due, timing: win.__music };
+  };
+  const seen = run(true);
+  await settled();
+  assert.deepEqual([seen.asked, seen.timing.before], [["open"], 1]);
+  seen.later.splice(0).forEach((f) => f());
+  seen.due.filter(([, ms]) => ms === 0).forEach(([f]) => f());
+  await settled();
+  assert.deepEqual(seen.asked, ["open", "podcasts", "servers", "prefs", "lookup", "refresh", "open"]);
+  // drawn again before the window showed the first: still the first's
+  assert.equal(seen.timing.before, 1);
+  // a window that shows nothing is not waited for
+  const hidden = run(false);
+  await settled();
+  hidden.due.forEach(([f]) => f());
+  await settled();
+  assert.equal(hidden.asked.length, 7);
+  assert.equal(hidden.timing.before, 1);
 });
