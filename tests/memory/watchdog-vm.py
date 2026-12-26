@@ -33,6 +33,15 @@ with subtest("a crash record with nothing to quote does not fail the unit"):
             "systemctl stop commonty-watchdog.service && cd /var/lib/commonty/watchdog"
             " && rm last && echo an-earlier-boot >running && touch -d '1 hour ago' running"
         )
+
+# a power cut, or a hang that left no record, on a box that never kept one
+with subtest("an unclean end where no crash record was ever kept does not fail the unit"):
+    box.succeed("mv /var/lib/systemd/pstore /var/lib/systemd/pstore-aside")
+    box.succeed("systemctl restart commonty-watchdog.service || { journalctl -u commonty-watchdog -o cat; false; }")
+    box.succeed("grep -q '^unclean ' /var/lib/commonty/watchdog/last")
+    box.succeed("test \"$(cat /var/lib/commonty/watchdog/running)\" = \"$(cat /proc/sys/kernel/random/boot_id)\"")
+    box.succeed("systemctl stop commonty-watchdog.service && mv /var/lib/commonty/watchdog/last /var/lib/commonty/watchdog/last-aside")
+    box.succeed("mv /var/lib/systemd/pstore-aside /var/lib/systemd/pstore")
     # as this boot had it: the last one ended cleanly
     box.succeed("rm /var/lib/systemd/pstore/1/dmesg.txt && echo clean >/var/lib/commonty/watchdog/running")
     box.succeed("systemctl start commonty-watchdog.service && grep -q '^clean ' /var/lib/commonty/watchdog/last")
