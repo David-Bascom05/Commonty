@@ -736,15 +736,17 @@ impl Pages {
     }
 
     /// A page's past: where it can be looked at, newest first, edits made
-    /// within five minutes of each other by one device counted as one
+    /// within five minutes of each other by one device counted as one. The page
+    /// before a version was put back is always a time of its own
     fn history(&mut self, a: &Value) -> Result<Value, String> {
         let page = a["page"].as_str().ok_or("no page")?.to_string();
         let d = self.page_doc(&page)?;
         let (all, mine) = (d.history().map_err(err)?, d.peer());
+        let apart = d.rewritten(&all);
         let mut out: Vec<Value> = vec![];
         let mut last: Option<(u64, i64)> = None;
         for v in all.iter() {
-            let same = last.is_some_and(|(peer, at)| peer == v.peer && (at - v.at).abs() <= 300);
+            let same = last.is_some_and(|(peer, at)| peer == v.peer && (at - v.at).abs() <= 300) && !apart.contains(&(v.peer, v.counter));
             if same {
                 if let Some(g) = out.last_mut() { g["count"] = json!(g["count"].as_u64().unwrap_or(1) + 1); }
             } else {
@@ -3735,6 +3737,67 @@ pub(crate) mod tests {
         edit(&mut p, &page, json!([{ "do": "set_text", "block": b, "text": "" }]));
         p.handle(&json!({ "do": "history_restore", "page": page, "peer": v.peer, "counter": v.counter })).unwrap();
         assert_eq!(p.handle(&json!({ "do": "read", "page": page })).unwrap()["blocks"][0]["spans"], was);
+    }
+
+    // What stood there right before is a time of its own, also when all of it was
+    // written in the last minutes: looked at, and put back again
+    #[test]
+    fn the_page_before_a_version_was_put_back_is_in_its_history() {
+        let mut p = pages();
+        let (page, b) = first(&mut p);
+        let shown = |p: &mut Pages, v: &Value, how: &str| p.handle(&json!({ "do": how, "page": page, "peer": v["peer"], "counter": v["counter"] })).unwrap();
+        let words = |r: &Value| r["blocks"].as_array().unwrap().iter().map(|b| b["text"].as_str().unwrap_or_default().to_string()).collect::<Vec<_>>();
+        let times = |p: &mut Pages| p.handle(&json!({ "do": "history", "page": page })).unwrap()["versions"].as_array().unwrap().clone();
+        edit(&mut p, &page, json!([{ "do": "set_text", "block": b, "text": "as it was" }]));
+        let old = { let v = p.page_doc(&page).unwrap().history().unwrap()[0].clone(); json!({ "peer": v.peer, "counter": v.counter }) };
+        edit(&mut p, &page, json!([{ "do": "set_text", "block": b, "text": "typed just now" }]));
+        assert_eq!(times(&mut p).len(), 1);
+        shown(&mut p, &old, "history_restore");
+        assert_eq!(words(&p.handle(&json!({ "do": "read", "page": page })).unwrap()), ["as it was"]);
+        let all = times(&mut p);
+        let seen: Vec<_> = all.iter().map(|v| words(&shown(&mut p, v, "history_view"))).collect();
+        assert_eq!(seen, [["as it was"], ["typed just now"]]);
+        shown(&mut p, &all[1], "history_restore");
+        assert_eq!(words(&p.handle(&json!({ "do": "read", "page": page })).unwrap()), ["typed just now"]);
+    }
+
+    // Writing on is one time, a line made, joined or taken out too; several lines
+    // gone at once are looked at as they were
+    #[test]
+    fn writing_is_one_time_and_many_lines_gone_begin_another() {
+        let mut p = pages();
+        let (page, b) = first(&mut p);
+        let times = |p: &mut Pages| p.handle(&json!({ "do": "history", "page": page })).unwrap()["versions"].as_array().unwrap().clone();
+        for i in 1..=20 { edit(&mut p, &page, json!([{ "do": "set_text", "block": b, "text": "a".repeat(i) }])); }
+        edit(&mut p, &page, json!([{ "do": "split", "block": b, "at": 3, "new": "n", "type": "text" }, { "do": "split", "block": "n", "at": 3, "new": "m", "type": "text" }]));
+        edit(&mut p, &page, json!([{ "do": "merge", "block": "m", "into": "n" }]));
+        edit(&mut p, &page, json!([{ "do": "set_text", "block": "n", "text": "" }]));
+        edit(&mut p, &page, json!([{ "do": "delete_block", "block": "n" }]));
+        edit(&mut p, &page, json!([{ "do": "set_text", "block": b, "text": "on" }]));
+        assert_eq!(times(&mut p).len(), 1);
+        edit(&mut p, &page, json!([{ "do": "add_block", "after": b, "new": "x", "type": "text" }, { "do": "set_text", "block": "x", "text": "two" }, { "do": "add_block", "after": "x", "new": "y", "type": "text" }]));
+        edit(&mut p, &page, json!([{ "do": "delete_block", "block": "x" }, { "do": "delete_block", "block": "y" }]));
+        let all = times(&mut p);
+        assert_eq!(all.len(), 2);
+        let was = p.handle(&json!({ "do": "history_view", "page": page, "peer": all[1]["peer"], "counter": all[1]["counter"] })).unwrap();
+        assert_eq!(was["blocks"].as_array().unwrap().iter().map(|b| b["text"].as_str().unwrap()).collect::<Vec<_>>(), ["on", "two", ""]);
+    }
+
+    // cargo test --release cost_of_times -- --ignored --nocapture
+    #[test]
+    #[ignore = "a measurement"]
+    fn cost_of_times() {
+        for n in [1_000, 20_000] {
+            let mut p = pages();
+            let (page, b) = first(&mut p);
+            for i in 0..n { edit(&mut p, &page, json!([{ "do": "set_text", "block": b, "text": "a".repeat(i % 60) }])); }
+            let t = std::time::Instant::now();
+            p.page_doc(&page).unwrap().history().unwrap();
+            let bare = t.elapsed();
+            let t = std::time::Instant::now();
+            p.handle(&json!({ "do": "history", "page": page })).unwrap();
+            println!("{n} edits: the changes {bare:?}, the times {:?}", t.elapsed());
+        }
     }
 
     #[test]

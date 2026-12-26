@@ -338,11 +338,19 @@ async function displayed(p) {
     $(".pj-display button").click(); await wait(60); no("the symbol does not shut it", !$(".c-popover"));
     return found; })()`);
 }
+// a line's handle in a long text stays inside the page
+async function handles(p) {
+  return p.run(`(async () => {
+    const m = await import("./app.js"); m.go("projects", { place: { kind: "issue", id: "i2" } });
+    await new Promise((r) => setTimeout(r, 700));
+    const all = [...document.querySelectorAll(".pj-desc .pgrip")], side = document.querySelector(".pj-main").getBoundingClientRect().right;
+    return !all.length ? ["a text's lines have no handle"] : all.some((e) => e.getBoundingClientRect().right > side) ? ["a line's handle is past the page's side"] : []; })()`);
+}
 await look({
   app: APP,
   views,
   also: async (p, mode, width) => {
-    if (mode === "full") return [...await board(p, mode), ...await symbols(p, width), ...await picked(p, width), ...await document_(p), ...await reading(p), ...await finding(p), ...await displayed(p)];
+    if (mode === "full") return [...await board(p, mode), ...await symbols(p, width), ...await picked(p, width), ...await document_(p), ...await reading(p), ...await finding(p), ...await displayed(p), ...await handles(p)];
     if (mode === "waiting") return board(p, mode);
     if (mode === "empty") return bare(p);
     const wait = "new Promise((r) => setTimeout(r, 200))", read = () => p.run("document.querySelector('.pj-main').innerText"), found = [];

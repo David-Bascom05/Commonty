@@ -224,7 +224,7 @@ button.pj-sym:hover, button.pj-sym[aria-expanded="true"] { background: var(--pic
 .pj-desc { min-height: 72px; color: var(--ink-2); }
 .pj-page .etext .blk .txt { font-size: var(--t); line-height: 1.55; } .pj-page .etext .blk.code .txt { font-size: var(--t-sm); }
 .pj-page .etext .blk .txt.h1 { font-size: var(--t-lg); } .pj-page .etext .blk .txt.h2 { font-size: var(--t-md); } .pj-page .etext .blk .txt.h3 { font-size: var(--t); }
-@media (max-width: 720px) { .pj-page .etext .tail { margin-top: 20px; } } /* clear of the last line's handle */
+@media (max-width: 720px) { .pj-page .etext .pgrip { right: -10px; } .pj-page .etext .tail { margin-top: 20px; } } /* clear of the last line's handle */
 .pj-written { gap: var(--s2); min-width: 0; }
 .pj-written h1 { font-size: var(--t-lg); } .pj-written h2 { font-size: var(--t-md); } .pj-written h3 { font-size: var(--t); }
 @media (pointer: coarse) { .pj-page .etext .blk .txt { font-size: 16px; } }
