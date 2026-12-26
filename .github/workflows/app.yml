@@ -426,16 +426,18 @@ jobs:
       # each system's own code linted: Windows' in a job of its own
       # (platforms-lint), so it does not add to the tests' time; the two Macs
       # share their code (no app crate has code for one Mac's processor,
-      # test_units.py), so one lints it
+      # test_units.py), so one lints it. Main's cache run lints too, as Linux's
+      # does: what clippy says of the 703 outside crates is its own, not the
+      # build's, and was worked out again in every run
       - name: Clippy, the app's units
-        if: matrix.os == 'macos-latest' && needs.changes.outputs.mode != 'cache'
+        if: matrix.os == 'macos-latest' && env.CARGO_CACHE_FRESH != 'true'
         timeout-minutes: 60
         shell: bash
         env:
           UNITS: ${{ matrix.units }}
         run: |
           p=(); for u in $UNITS; do p+=(-p "$u"); done
-          # shellcheck disable=SC2086 # -D warnings: this step runs in test mode only
+          # shellcheck disable=SC2086 # empty for main's cache, two words in a test
           cargo clippy --keep-going "${p[@]}" --all-targets -- $DENY
       # the window, the bundled commands, the test agent and (the Macs) the
       # admin's command for the sign-in test
