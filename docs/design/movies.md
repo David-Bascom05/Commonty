@@ -354,11 +354,21 @@ The Import screen (M4):
 
 M7:
 
-- Embedded text tracks (MP4 timed text, Matroska SRT, ASS and WebVTT) are
-  read by the device and shown by the page as WebVTT cues; ASS's styling is
-  dropped, its text kept.
-- Sidecar .srt and .vtt files are kept with the video and listed by their
-  language.
+- Embedded text tracks of a Matroska file (SRT, ASS and WebVTT; also the
+  ones its maker compressed, zlib or header-stripped, as mkvmerge did until
+  2013) are read by the device at import and shown by the page as WebVTT
+  cues; ASS's styling is dropped, its text kept. A track in a compression
+  this cannot undo (bzip2, lzo, encryption) and the text tracks of an MP4
+  (mov_text, not read) are kept as unreadable with the reason, and the
+  Subtitles menu lists them as such: a film whose subtitles cannot be shown
+  says so, it never shows nothing.
+- Each subtitle is kept on this device too, at import and at the first read
+  of one that came from another device, and read from there: a read never
+  waits on a sync or a slow box. One that cannot be loaded is said in the
+  player, and playback goes on.
+- Sidecar .srt, .vtt and .ass files ("Film.en.srt", "Film.English.srt",
+  "Film.en.forced.srt", "Film.srt"), in UTF-8, UTF-16 or windows-1252, are
+  kept with the video and listed by their language.
 - Image subtitles (PGS, VobSub) are shown by having them burned in by a
   converting box or device, for that viewing only.
 - Optional OpenSubtitles search, off by default (Settings, Movies): the
@@ -483,8 +493,9 @@ drawn first on a canvas for David:
   control was used last. The element is held to what the person asked:
   a play from anything else (a player readied ahead, a stream begun
   again) while they paused is undone. The TV button shows only while a TV
-  answers on the network. CC shows only for a video with subtitles: a
-  menu of its languages and Off, and the size; the page draws the chosen
+  answers on the network. CC shows only for a video with subtitles, or
+  with some it cannot read: a menu of its languages and Off, the unreadable
+  tracks said, and the size; the page draws the chosen
   cues over the picture itself, never touching the sound.
 - Closing the player, and every two-minute save while it plays, draws the
   library and the title behind it again from this device's copy, so

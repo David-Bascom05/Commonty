@@ -32,3 +32,129 @@ proptest! {
         let _ = mkv_text(&b);
     }
 }
+
+// ---- Matroska files built here: their text tracks as real files hold them ----
+
+fn id_bytes(id: u32) -> Vec<u8> {
+    let b = id.to_be_bytes();
+    let skip = b.iter().position(|x| *x != 0).unwrap_or(3);
+    b[skip..].to_vec()
+}
+fn el(id: u32, body: &[u8]) -> Vec<u8> {
+    let mut out = id_bytes(id);
+    out.push(0x01);
+    out.extend_from_slice(&(body.len() as u64).to_be_bytes()[1..]);
+    out.extend_from_slice(body);
+    out
+}
+fn uint_el(id: u32, v: u64) -> Vec<u8> { el(id, &v.to_be_bytes()) }
+
+/// A text track entry; `encoding` is the track's ContentEncodings body
+fn track(number: u64, codec: &str, lang: &str, encoding: Option<Vec<u8>>) -> Vec<u8> {
+    let mut e = [uint_el(0xD7, number), uint_el(0x83, 17), el(0x86, codec.as_bytes()), el(0x22_B59C, lang.as_bytes())].concat();
+    if let Some(enc) = encoding { e.extend(el(0x6D80, &el(0x6240, &enc))); }
+    el(0xAE, &e)
+}
+fn compression(algo: u64, settings: Option<&[u8]>) -> Vec<u8> {
+    let mut c = uint_el(0x4254, algo);
+    if let Some(s) = settings { c.extend(el(0x4255, s)); }
+    [uint_el(0x5031, 0), uint_el(0x5032, 1), uint_el(0x5033, 0), el(0x5034, &c)].concat()
+}
+/// A cue as a BlockGroup of the track: its time in the cluster, its length
+fn cue(track: u64, at_ms: i16, len_ms: u64, payload: &[u8]) -> Vec<u8> {
+    let mut block = vec![0x80 | track as u8];
+    block.extend_from_slice(&at_ms.to_be_bytes());
+    block.push(0);
+    block.extend_from_slice(payload);
+    el(0xA0, &[el(0xA1, &block), uint_el(0x9B, len_ms)].concat())
+}
+fn mkv(tracks: &[Vec<u8>], clusters: &[(u64, Vec<Vec<u8>>)]) -> Vec<u8> {
+    let info = el(0x1549_A966, &uint_el(0x2A_D7B1, 1_000_000));
+    let tr = el(0x1654_AE6B, &tracks.concat());
+    let cl: Vec<u8> = clusters.iter().flat_map(|(t, blocks)| el(0x1F43_B675, &[uint_el(0xE7, *t), blocks.concat()].concat())).collect();
+    let seg = el(0x1853_8067, &[info, tr, cl].concat());
+    [el(0x1A45_DFA3, &el(0x4282, b"matroska")), seg].concat()
+}
+struct Mem(Vec<u8>);
+impl commonty_movies_core::probe::At for Mem {
+    fn size(&self) -> u64 { self.0.len() as u64 }
+    fn read_at(&self, at: u64, len: usize) -> Option<Vec<u8>> {
+        let a = usize::try_from(at).ok()?;
+        (a <= self.0.len()).then(|| self.0[a..self.0.len().min(a + len)].to_vec())
+    }
+}
+fn words(t: &commonty_movies_core::subtitles::TextTrack) -> Vec<(u64, &str)> { t.cues.iter().map(|c| (c.start_ms, c.text.as_str())).collect() }
+
+#[test]
+fn a_text_track_of_a_matroska_file_is_read_with_its_times() {
+    let file = mkv(&[track(2, "S_TEXT/UTF8", "eng", None)], &[(0, vec![cue(2, 1500, 2000, b"Hello")]), (60_000, vec![cue(2, -500, 1000, b"A minute in")])]);
+    let t = mkv_text(&Mem(file));
+    assert_eq!(t.len(), 1);
+    assert_eq!(words(&t[0]), [(1500, "Hello"), (59_500, "A minute in")]);
+    assert_eq!(t[0].cues[0].end_ms, 3500);
+}
+
+#[test]
+fn a_zlib_compressed_text_track_is_read() {
+    // mkvmerge made these by default until 2013: each block's text deflated
+    let z = |s: &str| miniz_oxide::deflate::compress_to_vec_zlib(s.as_bytes(), 6);
+    let file = mkv(&[track(2, "S_TEXT/UTF8", "eng", Some(compression(0, None)))], &[(0, vec![cue(2, 1000, 2000, &z("Hello\nthere")), cue(2, 4000, 1000, &z("Again"))])]);
+    let t = mkv_text(&Mem(file));
+    assert_eq!(words(&t[0]), [(1000, "Hello\nthere"), (4000, "Again")]);
+    assert_eq!(t[0].unread, None);
+}
+
+#[test]
+fn a_header_stripped_text_track_is_read() {
+    // the bytes every block began with are kept once, in the track
+    let file = mkv(&[track(2, "S_TEXT/UTF8", "fre", Some(compression(3, Some(b"Bonj"))))], &[(0, vec![cue(2, 1000, 2000, b"our")])]);
+    let t = mkv_text(&Mem(file));
+    assert_eq!(words(&t[0]), [(1000, "Bonjour")]);
+}
+
+#[test]
+fn a_track_compressed_in_a_way_this_cannot_undo_says_so_and_shows_no_noise() {
+    let file = mkv(&[track(2, "S_TEXT/UTF8", "eng", Some(compression(1, None))), track(3, "S_TEXT/UTF8", "ger", None)],
+        &[(0, vec![cue(2, 1000, 2000, b"BZh9garbage"), cue(3, 1000, 2000, b"Hallo")])]);
+    let t = mkv_text(&Mem(file));
+    assert_eq!(t.len(), 2);
+    assert!(t[0].cues.is_empty(), "no cue made of compressed bytes");
+    assert_eq!(t[0].unread.as_deref(), Some("bzip2 compression"));
+    assert_eq!(words(&t[1]), [(1000, "Hallo")]);
+    assert_eq!(t[1].unread, None);
+}
+
+#[test]
+fn a_bomb_of_a_compressed_cue_is_not_inflated() {
+    let big = vec![b'a'; 50 << 20];
+    let z = miniz_oxide::deflate::compress_to_vec_zlib(&big, 9);
+    let file = mkv(&[track(2, "S_TEXT/UTF8", "eng", Some(compression(0, None)))], &[(0, vec![cue(2, 0, 1000, &z)])]);
+    let t = mkv_text(&Mem(file));
+    assert!(t[0].cues.iter().all(|c| c.text.len() <= 64 << 10), "a cue is a few lines");
+}
+
+#[test]
+fn a_subtitle_file_in_utf16_or_windows_1252_is_read_as_text() {
+    let srt = "1\n00:00:01,000 --> 00:00:02,000\nCaf\u{e9} \u{2014} \u{201c}d\u{e9}j\u{e0} vu\u{201d}\n\n";
+    // UTF-16 with a byte order mark, as some tools write it
+    let mut le = vec![0xFF, 0xFE];
+    le.extend(srt.encode_utf16().flat_map(|u| u.to_le_bytes()));
+    assert_eq!(parse_text(&le)[0].text, "Caf\u{e9} \u{2014} \u{201c}d\u{e9}j\u{e0} vu\u{201d}");
+    let mut be = vec![0xFE, 0xFF];
+    be.extend(srt.encode_utf16().flat_map(|u| u.to_be_bytes()));
+    assert_eq!(parse_text(&be)[0].text, "Caf\u{e9} \u{2014} \u{201c}d\u{e9}j\u{e0} vu\u{201d}");
+    // windows-1252, which is what a Western file that is not UTF-8 is
+    let cp: Vec<u8> = b"1\n00:00:01,000 --> 00:00:02,000\nCaf\xe9 \x97 \x93d\xe9j\xe0 vu\x94\n\n".to_vec();
+    assert_eq!(parse_text(&cp)[0].text, "Caf\u{e9} \u{2014} \u{201c}d\u{e9}j\u{e0} vu\u{201d}");
+}
+
+#[test]
+fn an_ass_file_beside_a_film_is_read_for_its_dialogue() {
+    let ass = "[Script Info]\nTitle: x\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
+Dialogue: 0,0:00:01.50,0:00:03.00,Default,,0,0,0,,{\\an8}Hello, there\\Nsecond line\nComment: 0,0:00:04.00,0:00:05.00,Default,,0,0,0,,not shown\nDialogue: 0,1:02:03.25,1:02:04.00,Default,,0,0,0,,An hour in\n";
+    let cues = parse_text(ass.as_bytes());
+    assert_eq!(cues, [
+        Cue { start_ms: 1500, end_ms: 3000, text: "Hello, there\nsecond line".into() },
+        Cue { start_ms: 3_723_250, end_ms: 3_724_000, text: "An hour in".into() },
+    ]);
+}

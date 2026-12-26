@@ -49,11 +49,16 @@ static UNREAD: AtomicU64 = AtomicU64::new(0);
 static CONVERT_HOLD: AtomicBool = AtomicBool::new(false);
 // a conversion's pieces as they come from a box over a home's Wi-Fi: each
 // after its bytes at the link's rate (9.5 MB/s measured, 2026-12-19)
+// the film's subtitles answer slowly (ms) or are refused
+static SUBTITLE_LAG: AtomicU64 = AtomicU64::new(0);
+static SUBTITLE_REFUSED: AtomicBool = AtomicBool::new(false);
 static BOX_LINK: AtomicBool = AtomicBool::new(false);
 const BOX_LINK_BYTES_PER_S: u64 = 9_500_000;
 // where each video stopped, and the player's sound, as the app keeps them
 static PLACES: Mutex<BTreeMap<String, Place>> = Mutex::new(BTreeMap::new());
 static SOUND: Mutex<(u8, bool)> = Mutex::new((100, false));
+// the subtitle language the person chose, as the app keeps it
+static LANGUAGE: Mutex<String> = Mutex::new(String::new());
 
 /// The walk's world changed by a step (`__w.world`).
 pub fn set(v: &Value) {
@@ -66,6 +71,8 @@ pub fn set(v: &Value) {
     if let Some(on) = v["convertDies"].as_bool() { CONVERT_DIES.store(on, Ordering::SeqCst); }
     if let Some(on) = v["convertHold"].as_bool() { CONVERT_HOLD.store(on, Ordering::SeqCst); }
     if let Some(on) = v["boxLink"].as_bool() { BOX_LINK.store(on, Ordering::SeqCst); }
+    if let Some(ms) = v["subtitleLag"].as_u64() { SUBTITLE_LAG.store(ms, Ordering::SeqCst); }
+    if let Some(on) = v["subtitleRefused"].as_bool() { SUBTITLE_REFUSED.store(on, Ordering::SeqCst); }
     if v["moviesForget"].as_bool() == Some(true) { PLACES.lock().unwrap_or_else(|e| e.into_inner()).clear(); }
 }
 
@@ -141,6 +148,8 @@ fn film_video(f: &Film) -> Value {
     v["mime"] = json!(commonty_movies_core::probe::mime(&f.tracks, false));
     v["subs"] = json!(f.subs.iter().map(|(l, _)| l).collect::<Vec<_>>());
     v["burn"] = json!([]);
+    // a French track the file holds and this cannot read (the Subtitles menu says so)
+    v["unread"] = json!([{ "lang": "fre", "why": "bzip2 compression" }]);
     v
 }
 
@@ -164,7 +173,7 @@ fn library() -> Value {
     json!({ "token": "walk", "titles": titles, "continuing": going.into_iter().map(|g| g.1).collect::<Vec<_>>(),
         "recent": films.clone(), "shows": [id(SHOW)], "films": films,
         "listed": [], "next": { id(SHOW): ep }, "film": file, "credit": true, "converts": film().is_some(),
-        "sound": { "volume": volume, "muted": muted } })
+        "sound": { "volume": volume, "muted": muted }, "subtitles": { "language": LANGUAGE.lock().unwrap_or_else(|e| e.into_inner()).clone(), "size": "" } })
 }
 
 // a library nobody has imported into, as the app answers it
@@ -220,12 +229,15 @@ pub fn movies(action: &Value) -> Result<Value, String> {
             let mut s = SOUND.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(v) = action["volume"].as_u64() { s.0 = v.min(100) as u8; }
             if let Some(m) = action["muted"].as_bool() { s.1 = m; }
+            if let Some(l) = action["language"].as_str() { *LANGUAGE.lock().unwrap_or_else(|e| e.into_inner()) = l.to_string(); }
             Ok(json!({ "ok": true }))
         }
         "subtitle" => {
             let f = film().ok_or("no such video")?;
             let n = action["n"].as_u64().and_then(|n| usize::try_from(n).ok()).ok_or("say which subtitle")?;
             let (lang, vtt) = f.subs.get(n).ok_or("no such subtitle")?;
+            std::thread::sleep(std::time::Duration::from_millis(SUBTITLE_LAG.load(Ordering::SeqCst)));
+            if SUBTITLE_REFUSED.load(Ordering::SeqCst) { return Err("storage is busy".into()); }
             Ok(json!({ "lang": lang, "vtt": vtt }))
         }
         "castFind" => Ok(json!({ "receivers": if TV.load(Ordering::SeqCst) { json!([{ "id": "tv1", "name": "Living room TV", "kind": "cast" }]) } else { json!([]) } })),
