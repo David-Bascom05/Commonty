@@ -131,8 +131,9 @@ pub fn change_pin(store: &dyn KeyStore, now: &str, new: &str, public: &Key) -> R
 pub fn promote(store: &dyn KeyStore, pin: Option<&str>) -> Result<(), String> {
     let secret = store
         .get(DEVICE_KEY_AGAIN, pin)
-        .map_err(|e| e.to_string())?
+        .map_err(|e| if matches!(e, commonty_app_keystore::Error::Gone) { KEY_GONE.to_string() } else { e.to_string() })?
         .ok_or("no new key was made for this device")?;
+    crate::again::step();
     store.put(DEVICE_KEY, &secret, pin).map_err(|e| e.to_string())?;
     let back = store.get(DEVICE_KEY, pin).map_err(|e| e.to_string())?;
     if back.as_deref().map(|b| b.as_slice()) != Some(secret.as_slice()) {

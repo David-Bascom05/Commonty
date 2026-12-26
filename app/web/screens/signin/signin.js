@@ -73,6 +73,18 @@ function named(id, p) {
 function againPin(p, id = "signin-pin") {
   return p?.again && needsPin() ? el("c-pin", { id, label: "New device PIN" }) : pinField(id);
 }
+// files saved here and not yet in the person's storage open with the old key
+// alone: said before they sign in another way, and nothing when there are none
+function leftBehind() {
+  const n = status?.filesAlone;
+  if (n === 0 || n === undefined) return null;
+  const what = n === null ? "Some files on this device may not be in your storage yet."
+    : n === 1 ? "1 file on this device is not in your storage yet." : `${n.toLocaleString()} files on this device are not in your storage yet.`;
+  const lost = n === 1 ? "it is lost" : "they are lost";
+  return el("c-notice", { id: "left-behind", tone: "warn",
+    text: status.keyGone ? `${what} Without this device's key ${lost}.`
+      : `${what} If you sign in another way ${lost}. Unlock with your PIN to keep ${n === 1 ? "it" : "them"}.` });
+}
 // where getting in starts: a phone with a camera starts at scanning
 const startScreen = () => (status?.canScan ? "welcome" : "login");
 function backTo(p) {
@@ -197,6 +209,7 @@ export const login = {
     },
     el("h1", { text: p.again ? "Sign in another way" : "Sign in" }),
     p.again && status?.keyGone ? el("c-notice", { tone: "warn", text: "This device's key is gone. Sign in to set it up again." }) : null,
+    p.again ? leftBehind() : null,
     name,
     el("c-field", { id: "password", label: "Password", type: "password", autocomplete: "current-password", autofocus: Boolean(p.again) }),
     againPin(p),

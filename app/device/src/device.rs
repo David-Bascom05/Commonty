@@ -575,6 +575,10 @@ impl Device {
         passkey: Option<Box<dyn Authenticator>>,
     ) -> Device {
         move_storage(dir);
+        // setting the device up again, cut short: the part that needs no key
+        if let Err(e) = crate::again::place(dir).and_then(|()| crate::again::carry(dir)) {
+            eprintln!("setting this device up again goes on at the next unlock: {e}");
+        }
         // the ones before stand in for damaged ones; ones that cannot be
         // read now are not written over (`keep_settings`)
         let settings = commonty_storage::kept::read_or_last(&dir.join(SETTINGS), Settings::read);
@@ -760,6 +764,7 @@ impl Device {
             users_forked: self.users_forked(),
             shared_protection: if unlocked { self.shared_protection_status() } else { None },
             protects: commonty_storage::protection::ON,
+            files_alone: if unlocked { Some(0) } else { commonty_storage::unsent::files_alone(&self.storage_dir()) },
             not_on_boxes_unknown: lost == Some(None),
             not_on_boxes: lost.flatten().unwrap_or_default(),
             homes_short: Some(self.homes_short.load(std::sync::atomic::Ordering::SeqCst)).filter(|n| unlocked && *n > 0),
@@ -847,7 +852,7 @@ impl Device {
         let ticket = self.inner().lock.begin_unlock();
         // one at a time: the files opened twice, only the later one writes
         let _one = self.unlocking.lock().unwrap_or_else(|e| e.into_inner());
-        let key = HeldKey::load(self.store.as_ref(), pin).inspect_err(|e| {
+        let key = self.go_on_again(pin).and_then(|()| HeldKey::load(self.store.as_ref(), pin)).inspect_err(|e| {
             self.key_gone.store(e == crate::devkey::KEY_GONE, std::sync::atomic::Ordering::SeqCst);
         })?;
         self.key_gone.store(false, std::sync::atomic::Ordering::SeqCst);
@@ -933,6 +938,9 @@ impl Device {
             // the boxes reached: Photos and Movies read with no client from here
             crate::plans::renew(self, client);
             if content {
+                if let Err(e) = crate::again::give(&self.dir, client) {
+                    eprintln!("{e}");
+                }
                 if let Err(e) = client.take_inbox() {
                     eprintln!("saved while locked, not taken in yet: {e}");
                 }

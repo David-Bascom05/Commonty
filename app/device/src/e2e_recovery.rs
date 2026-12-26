@@ -450,6 +450,49 @@ fn a_lost_recovery_key_is_replaced_from_a_device_after_the_week() {
     assert_eq!(fresh.view("notes.txt").unwrap().text.as_deref(), Some("ann's notes"));
 }
 
+// The next start finds the saves made while locked still with the storage that
+// was replaced (again.rs): they are there after the unlock, and after the
+// device is set up once more
+#[test]
+fn saves_made_while_locked_outlive_a_stop_while_the_device_is_set_up_again() {
+    let w = World::new();
+    let d = w.file_device("laptop");
+    let invite = crate::testing::commonty(
+        w.tmp.path(),
+        &w.url,
+        &w.tmp.path().join("admin"),
+        &["account", "first-invite", "--owner", &hex::encode(w.owner)],
+    );
+    let invite = invite.lines().find_map(|l| l.strip_prefix("Invite code: ")).unwrap().to_string();
+    d.sign_in(&SignIn::Hold { invite, name: "ann".into() }).unwrap();
+    d.test_sign_up(z(PIN)).unwrap();
+    d.manage(&Manage::SetPassword { password: Zeroizing::new(PASSWORD.into()), pin: z(PIN) }).unwrap();
+    d.lock(Why::Asked);
+    let again = |d: &Device| d.sign_in(&SignIn::Password { name: "ann".into(), password: Zeroizing::new(PASSWORD.into()), pin: z(NEW_PIN) }).unwrap();
+
+    // the control: with no stop it comes along
+    d.save_locked("first.txt", b"first").unwrap();
+    assert!(again(&d).done);
+    assert_eq!(d.view("first.txt").unwrap().text.as_deref(), Some("first"));
+    d.lock(Why::Asked);
+
+    d.save_locked("second.txt", b"second").unwrap();
+    let (inbox, old) = (d.storage_dir().join("inbox"), d.dir.join(crate::device::AGAIN).join("old"));
+    assert_eq!(std::fs::read_dir(&inbox).unwrap().count(), 1);
+    drop(d);
+    std::fs::create_dir_all(&old).unwrap();
+    std::fs::rename(&inbox, old.join("inbox")).unwrap();
+
+    let d = w.file_device("laptop");
+    d.unlock(Some(NEW_PIN)).unwrap();
+    let mut seen = vec![("after the next unlock", d.view("second.txt").is_ok(), old.exists())];
+    d.lock(Why::Asked);
+    assert!(again(&d).done);
+    seen.push(("after signing in again", d.view("second.txt").is_ok(), old.exists()));
+    d.lock(Why::Asked);
+    assert!(seen.iter().all(|s| s.1), "(when, file there, old folder there): {seen:?}");
+}
+
 // the key a locked device holds, from what it last opened
 fn key_of_locked(d: &Device) -> Key {
     let h = std::fs::read_to_string(d.dir.join(crate::device::DEVICE_PUBLIC)).unwrap();

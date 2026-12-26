@@ -92,21 +92,6 @@ const ASK_AGAIN_MOST: Duration = Duration::from_secs(5 * 60);
 pub(crate) const SIGN_IN_WAIT: Duration = Duration::from_secs(15);
 pub(crate) const NO_ANSWER: &str = "Commonty's servers cannot be reached. Check your connection, then try again.";
 
-// every file of `from` moved into `to`; the first error, after trying all
-fn move_all(from: &Path, to: &Path) -> std::io::Result<()> {
-    let items = match std::fs::read_dir(from) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        other => other?,
-    };
-    std::fs::create_dir_all(to)?;
-    let mut all = Ok(());
-    for item in items {
-        let moved = item.and_then(|i| std::fs::rename(i.path(), to.join(i.file_name())));
-        all = all.and(moved);
-    }
-    all
-}
-
 type Steps = Vec<commonty_accounts_worker::wire::Signed>;
 
 fn read_pending_steps(dir: &Path) -> Result<Steps, String> {
@@ -957,12 +942,9 @@ impl Device {
                 return Err("this device is not joining".into());
             }
         } else {
-            // a new try starts clean: what an earlier one left beside is not used
+            // a new try starts clean: the storage an earlier one made is not used
             self.again.store(true, Ordering::SeqCst);
-            let staged = self.dir.join(crate::device::AGAIN);
-            if staged.exists() {
-                std::fs::remove_dir_all(&staged).map_err(|e| e.to_string())?;
-            }
+            crate::again::begin(&self.dir).map_err(|e| e.to_string())?;
             HeldKey::make(self.store.as_ref(), crate::devkey::DEVICE_KEY_AGAIN, pin(&pin_typed))?;
         }
         let step = match way {
@@ -1011,7 +993,7 @@ impl Device {
     }
 
     // signed in on the new key and storage: they take the old ones' place
-    fn again_taken(&self, p: &Option<Zeroizing<String>>, mut step: Step) -> Result<Step, String> {
+    pub(crate) fn again_taken(&self, p: &Option<Zeroizing<String>>, mut step: Step) -> Result<Step, String> {
         use std::sync::atomic::Ordering;
         // read before anything changes: without it the old key would stay
         let old_key = commonty_storage::kept::read(&self.dir.join(crate::device::DEVICE_PUBLIC))
@@ -1020,27 +1002,19 @@ impl Device {
         // the new storage's client goes; the device is opened again from
         // where it will live, under the new key
         self.lock(commonty_app_core::lock::Why::Asked);
-        crate::devkey::promote(self.store.as_ref(), pin(p))?;
-        self.again.store(false, Ordering::SeqCst);
-        self.left();
-        if let Err(e) = crate::trust::begin_again(&self.dir) {
-            eprintln!("what this device remembers of others was left as it is: {e}");
+        // from here on the next start goes on with it, wherever this stops
+        crate::again::taking(&self.dir).map_err(|e| e.to_string())?;
+        if let Err(e) = crate::devkey::promote(self.store.as_ref(), pin(p)) {
+            let _ = crate::again::taken(&self.dir);
+            return Err(e);
         }
-        let live = self.dir.join(crate::device::STORAGE);
-        let staged = self.dir.join(crate::device::AGAIN);
-        let old = staged.join("old");
-        // a sync still at work on the old storage writes nothing into the new
-        drop(commonty_storage::folder::hold(&live).map_err(|e| e.to_string())?);
-        std::fs::rename(&live, &old).map_err(|e| e.to_string())?;
-        std::fs::rename(staged.join(crate::device::STORAGE), &live).map_err(|e| e.to_string())?;
+        self.again.store(false, Ordering::SeqCst);
+        crate::again::place(&self.dir).map_err(|e| e.to_string())?;
+        self.set_up_anew()?;
         // saved while locked, and the apps' saves still waiting (saves.rs):
         // sealed to the account, not the old key, so the new storage takes
         // them in at the unlock
-        let mut moved = Ok(());
-        for folder in [commonty_storage::inbox::INBOX, commonty_storage::inbox::INBOX_HELD, crate::saves::FOLDER] {
-            moved = move_all(&old.join(folder), &live.join(folder)).and(moved);
-        }
-        crate::saves::folder(&live).replaced();
+        let moved = crate::again::carry(&self.dir);
         self.unlock_now(pin(p), &|k| self.check_standing(k.as_ref()))?;
         // what an unlock does behind Home: the boxes reached, a sync
         self.after_unlock();
@@ -1061,17 +1035,36 @@ impl Device {
                 step.pending = Some(format!("Remove this device's old key in Settings, Devices ({e})."));
             }
         }
-        match moved {
-            Ok(()) => {
-                let _ = std::fs::remove_dir_all(&staged);
-            }
-            // the only copy of what was saved while locked is in there
-            Err(e) => {
-                eprintln!("saves made while locked stay in {}: {e}", old.display());
-                step.pending.get_or_insert_with(|| "Some files saved while locked could not be taken over. They are still on this device.".into());
-            }
+        if let Err(e) = moved {
+            eprintln!("saves made while locked wait in {}: {e}", self.dir.join(crate::device::AGAIN).display());
+            step.pending.get_or_insert_with(|| "Some files saved while locked are not in your storage yet. Commonty tries again when it starts.".into());
         }
         Ok(step)
+    }
+
+    // The new storage is in place under the new key: what the device kept as
+    // the old one's goes. Done again at the next unlock when it was cut short
+    fn set_up_anew(&self) -> Result<(), String> {
+        self.left();
+        if let Err(e) = crate::trust::begin_again(&self.dir) {
+            eprintln!("what this device remembers of others was left as it is: {e}");
+        }
+        crate::again::taken(&self.dir).map_err(|e| e.to_string())
+    }
+
+    /// Before an unlock: a setting up again that the app's end cut short after
+    /// its sign-in goes on, under the PIN it was made with
+    pub(crate) fn go_on_again(&self, p: Option<&str>) -> Result<(), String> {
+        if !crate::again::is_taking(&self.dir) {
+            return Ok(());
+        }
+        crate::devkey::promote(self.store.as_ref(), p)?;
+        crate::again::place(&self.dir).map_err(|e| e.to_string())?;
+        self.set_up_anew()?;
+        if let Err(e) = crate::again::carry(&self.dir) {
+            eprintln!("saves made while locked wait: {e}");
+        }
+        Ok(())
     }
 
     /// set up and unlocked with this client

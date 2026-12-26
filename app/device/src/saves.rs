@@ -23,7 +23,7 @@ use std::time::{Duration, Instant};
 
 pub const FOLDER: &str = "saves";
 /// What an app keeps on this device alone (`Saves::keep_here`): never sent
-const HERE: &str = "here";
+pub(crate) const HERE: &str = "here";
 const MAGIC: &[u8; 8] = b"CTYSAVE1";
 /// One save at most
 pub const MOST_BYTES: usize = 1 << 20;
@@ -311,6 +311,54 @@ pub fn folder(dir: &Path) -> Arc<Folder> {
     all.entry(dir.to_path_buf())
         .or_insert_with(|| Arc::new(Folder { dir: dir.to_path_buf(), slots: Default::default(), heads: Default::default(), ending: Default::default(), last: Default::default() }))
         .clone()
+}
+
+/// Which of two files kept here for one name was written later: the first?
+/// One that cannot be read counts as the older
+pub(crate) fn written_later(a: &Path, b: &Path) -> std::io::Result<bool> {
+    let at = |p: &Path| Ok::<_, std::io::Error>(kept::read(p)?.and_then(|b| Kept::decode(&b).ok()).map(|k| k.at));
+    Ok(at(a)? > at(b)?)
+}
+
+/// The saves in `old`, a storage folder this one replaced (again.rs), go into
+/// storage, each on the version it was typed on; a file is let go once its
+/// text reads there. One that cannot be read stays. The first error, after
+/// trying all
+pub(crate) fn give_left(old: &Path, c: &mut Client) -> Result<(), String> {
+    let text = |e: Error| e.to_string();
+    let rd = match std::fs::read_dir(old.join(FOLDER)) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        other => other.map_err(|e| e.to_string())?,
+    };
+    let mut done = Ok(());
+    for e in rd {
+        let mut one = || -> Result<(), String> {
+            let path = e.as_ref().map_err(|e| e.to_string())?.path();
+            let Some(b) = kept::read(&path).map_err(|e| e.to_string())? else { return Ok(()) };
+            let k = Kept::decode(&b).map_err(text)?;
+            if matches!(k.kind, Kind::Text | Kind::Removed) {
+                let (name, bytes) = k.open(c.ring()).map_err(text)?;
+                let version = match k.kind {
+                    Kind::Text => Some(c.put_on(&name, &bytes, k.base).map_err(text)?),
+                    _ => None,
+                };
+                for v in &k.gone {
+                    c.delete_version(&name, *v).map_err(text)?;
+                }
+                c.save().map_err(text)?;
+                if let Some(v) = version {
+                    let there = c.versions_of(&name).into_iter().find(|x| x.id == v).ok_or("not in storage")?;
+                    if c.read_version(&there).map_err(text)? != bytes {
+                        return Err("it reads otherwise in storage".into());
+                    }
+                }
+            }
+            crate::again::step();
+            std::fs::remove_file(&path).map_err(|e| e.to_string())
+        };
+        done = done.and(one().map_err(|e| format!("a save from before this device was set up again waits: {e}")));
+    }
+    done
 }
 
 impl Folder {
