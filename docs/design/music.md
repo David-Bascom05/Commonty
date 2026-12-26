@@ -850,6 +850,12 @@ from" to the playlist, album, artist, mix or radio the song was started from.
 The page says that at the press and the app keeps it with that queue, for as
 long as the queue plays and in memory only.
 
+The player shows what is known of the song (`hub.js`): its cover, title,
+artist, album and where it plays from, the next five songs of the queue, its
+lyrics with the line sung now, five more songs of its album, and more albums
+or records by who made it. A part nothing is known for is not there. The
+bar stays under it with its controls.
+
 **Keys**, inside the app: on Music's page Space plays and pauses, the left and
 right arrows go 5 seconds back and on (several are one jump), and up and down
 go through the songs from the one in focus. What is typed in a field, a menu
