@@ -237,6 +237,7 @@ grep -qF 'smoke: the page came back after its web process ended' "$ui_logs/smoke
 grep -qF 'web process terminated: Crashed' "$ui_logs/smoke.log"
 # and the same for a page that stops answering while its process lives
 SMOKE_WEB_PROCESS_HANGS=1 run_case smoke 180 1280x800
+grep -qF 'web process: the page has not answered for 20 s' "$ui_logs/smoke.log"
 grep -qF 'smoke: the page came back after its web process hung' "$ui_logs/smoke.log"
 # what a locked app answers, every call: seconds, so before the walk
 run_case door-test 120 1280x800
