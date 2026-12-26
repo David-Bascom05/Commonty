@@ -1,7 +1,8 @@
 //! A box takes the newest release now, outside its restart window
 //! (docs/design/os.md, Update order and reboots, and Updates in waves). The box's own
 //! commonty-update-now service does it, with every check the timer's update
-//! makes; this starts it and follows it to the end
+//! makes; this starts it and follows it to the end, or to the time the box says
+//! it restarts at
 use super::tunnel;
 use crate::install::Scratch;
 use anyhow::{bail, Context, Result};
@@ -35,6 +36,25 @@ pub struct Update {
     /// release for it that this machine can see, if unset
     #[arg(long)]
     expect: Option<String>,
+    /// Restart at once if the release needs it. Else the box restarts half an
+    /// hour later, so that those using it are told
+    #[arg(long)]
+    at_once: bool,
+}
+
+impl Update {
+    fn unit(&self) -> &'static str {
+        if self.at_once {
+            "commonty-update-at-once"
+        } else {
+            "commonty-update-now"
+        }
+    }
+
+    /// `script` for the unit asked for
+    fn script(&self, script: &str) -> String {
+        script.replace("UNIT", self.unit())
+    }
 }
 
 /// Seconds to wait before asking a box that stayed behind again: right
@@ -44,21 +64,21 @@ const AGAIN: [u64; 2] = [20, 60];
 /// Start the update and print its log until it ends, or the box restarts
 const START: &str = "
 echo \"boot $(cat /proc/sys/kernel/random/boot_id)\"
-if ! systemctl cat commonty-update-now.service >/dev/null 2>&1; then
+if ! systemctl cat UNIT.service >/dev/null 2>&1; then
   echo missing
   exit 0
 fi
 since=$(( $(date +%s) + 1 ))
 sleep 1
-sudo journalctl -f -q -o cat -u commonty-update-now.service --since=@$since &
+sudo journalctl -f -q -o cat -u UNIT.service --since=@$since &
 log=$!
-sudo systemctl start commonty-update-now.service
-until systemctl show -p ActiveState --value commonty-update-now.service | grep -qxE 'inactive|failed'; do
+sudo systemctl start UNIT.service
+until systemctl show -p ActiveState --value UNIT.service | grep -qxE 'inactive|failed'; do
   sleep 2
 done
 sleep 1
 kill $log
-echo \"result $(systemctl show -p Result --value commonty-update-now.service)\"
+echo \"result $(systemctl show -p Result --value UNIT.service)\"
 ";
 
 /// How the box is: this boot, its boot check, what it keeps, and what the
@@ -66,7 +86,7 @@ echo \"result $(systemctl show -p Result --value commonty-update-now.service)\"
 const STATUS: &str = "
 echo \"boot $(cat /proc/sys/kernel/random/boot_id)\"
 echo \"check $(systemctl show -p ActiveState --value commonty-boot-check.service)\"
-echo \"now $(systemctl show -p ActiveState --value commonty-update-now.service)\"
+echo \"now $(systemctl show -p ActiveState --value UNIT.service)\"
 echo \"state $(sudo cat /var/lib/commonty/update/state.json 2>/dev/null | tr -d '\\n')\"
 sudo journalctl -b -q -o cat -u commonty-boot-check.service
 ";
@@ -81,6 +101,13 @@ pub fn run(args: &Update) -> Result<()> {
     })
 }
 
+/// How one update ended
+enum Ended {
+    On(Box<State>),
+    /// the box said when it restarts into the release
+    Restarts(String),
+}
+
 /// Update until the box is on `expected` or past it, asking again after each
 /// of `waits`; behind after the last, it is an error
 fn settle(
@@ -88,11 +115,20 @@ fn settle(
     expected: Option<u64>,
     waits: &[Duration],
     sleep: impl Fn(Duration),
-    mut once: impl FnMut() -> Result<State>,
+    mut once: impl FnMut() -> Result<Ended>,
 ) -> Result<()> {
     let mut waits = waits.iter();
     loop {
-        let state = once()?;
+        let state = match once()? {
+            Ended::On(state) => *state,
+            Ended::Restarts(when) => {
+                println!(
+                    "{name}: {when}, and goes on by itself. Those using it are told; \
+                     `commonty update {name} --at-once` does not wait"
+                );
+                return Ok(());
+            }
+        };
         let Some(want) = expected else {
             println!("{name}: on {}", kept(&state));
             return Ok(());
@@ -198,7 +234,7 @@ fn newest_for(
 }
 
 /// One update on the box, followed to its end: what it keeps then
-fn once(args: &Update, remote: &Remote) -> Result<State> {
+fn once(args: &Update, remote: &Remote) -> Result<Ended> {
     let started = remote.start()?;
     // a connection that ended before the update did: the box is restarting,
     // and its last words may not have come through
@@ -211,7 +247,10 @@ fn once(args: &Update, remote: &Remote) -> Result<State> {
     let Some(counter) = restarting else {
         let status = remote.status()?;
         finish(args, &started, &status)?;
-        return Ok(status.state);
+        return Ok(match started.restarts {
+            Some(when) => Ended::Restarts(when),
+            None => Ended::On(Box::new(status.state)),
+        });
     };
     match counter {
         Some(counter) => println!("{}: restarting into release {counter}", args.name),
@@ -222,7 +261,7 @@ fn once(args: &Update, remote: &Remote) -> Result<State> {
     if let Some(counter) = counter {
         if state.counter == Some(counter) {
             println!("{}: back up on release {counter}", args.name);
-            return Ok(status.state);
+            return Ok(Ended::On(Box::new(status.state)));
         }
         if state.failed.contains(&counter) {
             bail!(
@@ -233,7 +272,7 @@ fn once(args: &Update, remote: &Remote) -> Result<State> {
         }
     }
     println!("{}: back up; it keeps {}", args.name, kept(state));
-    Ok(status.state)
+    Ok(Ended::On(Box::new(status.state)))
 }
 
 /// No restart: the update ended on the box
@@ -274,8 +313,10 @@ struct Started {
     last: Option<u64>,
     /// why it does not start the release yet
     waits: Option<String>,
+    /// when it restarts, as the box said it
+    restarts: Option<String>,
     result: Option<String>,
-    /// the box's release has no commonty-update-now
+    /// the box's release has no such unit
     missing: bool,
 }
 
@@ -298,6 +339,9 @@ impl Started {
         self.last = counter.or(self.last);
         if line.contains(": restarting") {
             self.restarting = counter.or(self.restarting);
+        }
+        if line.contains(" restarts this box at ") {
+            self.restarts = Some(line.to_string());
         }
         if line.contains(" waits") {
             self.waits = Some(line.to_string());
@@ -398,7 +442,7 @@ impl<'a> Remote<'a> {
             .stdin
             .take()
             .context("no stdin")?
-            .write_all(START.as_bytes())?;
+            .write_all(self.args.script(START).as_bytes())?;
         let mut started = Started::default();
         let out = child.stdout.take().context("no stdout")?;
         for line in BufReader::new(out).lines() {
@@ -411,6 +455,13 @@ impl<'a> Remote<'a> {
         drop(work);
         if started.boot.is_empty() {
             bail!("could not reach {} ({status})", self.args.name);
+        }
+        if started.missing && self.args.at_once {
+            bail!(
+                "{0} runs a release from before `--at-once`: `commonty update {0}` \
+                 without it restarts at once there",
+                self.args.name
+            );
         }
         if started.missing {
             bail!(
@@ -433,7 +484,7 @@ impl<'a> Remote<'a> {
             .stdin
             .take()
             .context("no stdin")?
-            .write_all(STATUS.as_bytes())?;
+            .write_all(self.args.script(STATUS).as_bytes())?;
         let out = child.wait_with_output()?;
         drop(work);
         if !out.status.success() {
@@ -493,7 +544,8 @@ impl<'a> Remote<'a> {
             if idle >= 6 {
                 bail!(
                     "{name}: the update ended without restarting; its log: \
-                     `commonty ssh {name} -- journalctl -u commonty-update-now`"
+                     `commonty ssh {name} -- journalctl -u {}`",
+                    self.args.unit()
                 );
             }
             let settled = boots.len() > 1
@@ -531,6 +583,12 @@ mod tests {
             Some("release 8 waits: the tenth starts once the first wave has had a day on it")
         );
         assert!(w.restarting.is_none());
+
+        let mut r = Started::default();
+        let line = "release 8 restarts this box at 23:40 on 26 December (UTC)";
+        assert!(r.read(line));
+        assert_eq!(r.restarts.as_deref(), Some(line));
+        assert!(r.restarting.is_none() && r.waits.is_none());
 
         let mut b = Started::default();
         b.read("release 9 is to be booted in the restart window");
@@ -691,7 +749,7 @@ mod tests {
         let (kept, runs) = (Cell::new(43), Cell::new(0));
         let slept = RefCell::new(Vec::new());
         settle(BOX, expected, &WAITS, |d| slept.borrow_mut().push(d), || {
-            p.on_box(p.github(&stale_first), &kept, &runs)
+            p.on_box(p.github(&stale_first), &kept, &runs).map(|s| Ended::On(Box::new(s)))
         })
         .unwrap();
         assert_eq!(kept.get(), 44);
@@ -708,7 +766,7 @@ mod tests {
         let (kept, runs) = (Cell::new(43), Cell::new(0));
         let slept = RefCell::new(Vec::new());
         let err = settle(BOX, Some(44), &WAITS, |d| slept.borrow_mut().push(d), || {
-            p.on_box(p.github(&stale), &kept, &runs)
+            p.on_box(p.github(&stale), &kept, &runs).map(|s| Ended::On(Box::new(s)))
         })
         .unwrap_err()
         .to_string();
@@ -722,7 +780,7 @@ mod tests {
             let mut s = State::default();
             s.counter = Some(43);
             s.failed = vec![44];
-            Ok(s)
+            Ok(Ended::On(Box::new(s)))
         })
         .unwrap_err()
         .to_string();
@@ -733,10 +791,15 @@ mod tests {
             settle(BOX, expected, &WAITS, |_| panic!("waited"), || {
                 let mut s = State::default();
                 s.counter = Some(on);
-                Ok(s)
+                Ok(Ended::On(Box::new(s)))
             })
             .unwrap();
         }
+        // the box said when it restarts: nothing more to wait for here
+        settle(BOX, Some(44), &WAITS, |_| panic!("waited"), || {
+            Ok(Ended::Restarts("release 44 restarts this box at 23:40".into()))
+        })
+        .unwrap();
         // what the box saw is shown
         let mut s = Started::default();
         assert!(s.read("no newer release: the newest it found is release 43"));

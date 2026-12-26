@@ -4,5 +4,6 @@ pub mod health;
 pub use commonty_provenance as provenance;
 pub mod release;
 pub mod releaselog;
+pub mod restart;
 pub mod rollout;
 pub mod update;

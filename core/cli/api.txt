@@ -6,6 +6,7 @@ crate::shared: pub mod admission
 crate::shared: pub mod health
 crate::shared: pub mod release
 crate::shared: pub mod releaselog
+crate::shared: pub mod restart
 crate::shared: pub mod rollout
 crate::shared: pub mod update
 crate::shared: pub use commonty_provenance as provenance
@@ -124,6 +125,23 @@ crate::shared::releaselog: pub fn check_signatures(lines: &[Line], from: usize, 
 crate::shared::releaselog: pub fn extends(lines: &[Line], head: Option<&Head>) -> Result<()>
 crate::shared::releaselog: pub fn has(lines: &[Line], counter: u64, release: &[u8]) -> Result<()>
 crate::shared::releaselog: pub fn parse(text: &str) -> Result<Vec<Line>>
+crate::shared::restart: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Said
+crate::shared::restart: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Said :: pub asked: bool
+crate::shared::restart: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Said :: pub at: u64
+crate::shared::restart: #[derive(Debug, PartialEq, Eq)] pub enum Due
+crate::shared::restart: #[derive(Debug, PartialEq, Eq)] pub enum Due :: Now
+crate::shared::restart: #[derive(Debug, PartialEq, Eq)] pub enum Due :: Say(Said)
+crate::shared::restart: #[derive(Debug, PartialEq, Eq)] pub enum Due :: Wait(Said)
+crate::shared::restart: impl Board
+crate::shared::restart: impl Board :: pub fn new(run: &Path) -> Board
+crate::shared::restart: impl Board :: pub fn read(&self) -> Result<Option<Said>>
+crate::shared::restart: impl Board :: pub fn say(&self, s: Said) -> Result<()>
+crate::shared::restart: impl Board :: pub fn unsay(&self) -> Result<()>
+crate::shared::restart: pub const NOTICE: u64
+crate::shared::restart: pub fn clock(t: u64, format: &str) -> Result<String>
+crate::shared::restart: pub fn due(now: u64, notice: u64, asked: bool, said: Option<Said>, open: impl Fn(u64) -> Result<bool>) -> Result<Due>
+crate::shared::restart: pub fn open_at(window: Option<&str>, t: u64) -> Result<bool>
+crate::shared::restart: pub struct Board
 crate::shared::rollout: #[derive(Deserialize, Debug, PartialEq)] pub struct Answer
 crate::shared::rollout: #[derive(Deserialize, Debug, PartialEq)] pub struct Answer :: pub after: Option<u64>
 crate::shared::rollout: #[derive(Deserialize, Debug, PartialEq)] pub struct Answer :: pub go: bool

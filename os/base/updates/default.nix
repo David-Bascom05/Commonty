@@ -75,6 +75,7 @@ let
         fleet.alertsUrl != null && config.commonty.unlock.enable
       ) "--rollout=${config.commonty.tpm.run} ${lib.getExe ask}"
       ++ lib.optional (!cfg.proveBoot) "--no-boot-proof"
+      ++ [ "--notice=${toString cfg.notice}" ]
       ++ map (w: "--signature-retry=${toString w}") cfg.signatureRetries
       ++ lib.optional config.commonty.tunnel.enable "--tunnel=http://${config.commonty.tunnel.metrics}/ready"
       ++ extra
@@ -126,6 +127,11 @@ in
       type = lib.types.nullOr lib.types.str;
       default = "3-5";
       description = "The hours, where the box is, in which it restarts itself for a release. null: any hour.";
+    };
+    notice = lib.mkOption {
+      type = lib.types.ints.unsigned;
+      default = 1800;
+      description = "Seconds ahead that the box says it restarts (/run/commonty-restart-at), for those using it. Less only in tests.";
     };
     timeZone = lib.mkOption {
       type = lib.types.str;
@@ -204,11 +210,17 @@ in
     };
 
     systemd.services.commonty-update = updater "Look for a newer release and try it" [ ];
-    # the same, started by the admin (`commonty update`): it restarts now if
-    # a release needs it, instead of waiting for the window
+    # the same, started by the admin (`commonty update`): a restart a release
+    # needs is said and done `notice` later, instead of in the window
     systemd.services.commonty-update-now =
       updater "Take the newest release now, outside the restart window"
         [ "--now" ];
+    systemd.services.commonty-update-at-once =
+      updater "Take the newest release now, and restart into it at once"
+        [
+          "--now"
+          "--at-once"
+        ];
     systemd.timers.commonty-update = {
       wantedBy = [ "timers.target" ];
       timerConfig = {

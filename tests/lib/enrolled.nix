@@ -40,6 +40,8 @@ import ./installed.nix {
     {
       commonty.update = {
         window = null;
+        # nobody to tell; tests/updates/releases-now.py has the real one
+        notice = 0;
         # long enough for a good release's network to come up, with room
         deadline = 20;
         # the test says when

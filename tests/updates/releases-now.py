@@ -4,13 +4,13 @@
 address = box.succeed("ip -4 -o addr show | grep -o '192.168.1.1[0-9][0-9]'").split()[0]
 
 
-def update_now():
+def update_now(more="--at-once"):
     """start `commonty update` on the laptop; it follows the box through its
     restarts while the test does the same"""
     laptop.succeed(
         "rm -f /tmp/now.log /tmp/now.done",
         # the driver's shell stops at a failure (set -e): its code is the result here
-        f"(set +e; commonty update box --address {address} -i /etc/admin-key --repo /tmp/fleet --wait 15 "
+        f"(set +e; commonty update box --address {address} -i /etc/admin-key --repo /tmp/fleet --wait 15 {more} "
         "> /tmp/now.log 2>&1; echo $? > /tmp/now.done) >&2 &",
     )
 
@@ -62,6 +62,42 @@ with subtest("outside the window: the timer's update waits, `commonty update` do
     assert update() == 0
     said(f"release {n} waits for the restart window")
     assert running() == RELEASES[windowed]
+    # the time is said, in the window, for those using the box
+    said_at = int(box.succeed("cat /run/commonty-restart-at"))
+    clock = int(box.succeed("date +%s"))
+    assert said_at >= clock + 1700, (said_at, clock)
+    zone = "env $(systemctl show -p Environment --value commonty-update.service)"
+    said_hour = int(box.succeed(f"{zone} date --date=@{said_at} +%H"))
+    assert said_hour == (0 if windowed == "window-0" else 12), said_hour
+
+with subtest("asked for: half an hour ahead, and the box goes on by itself"):
+    before = boot_id()
+    update_now("")
+    code, log = update_now_ended(timeout=120)
+    assert code == 0, log
+    assert f"release {n} restarts this box at" in log and "--at-once" in log, log
+    asked_at = int(box.succeed("cat /run/commonty-restart-at"))
+    clock = int(box.succeed("date +%s"))
+    assert clock + 1500 <= asked_at <= clock + 1800, (asked_at, clock)
+    # the timer's look keeps the time, and does not restart before it
+    assert update() == 0
+    assert int(box.succeed("cat /run/commonty-restart-at")) == asked_at
+    assert boot_id() == before and running() == RELEASES[windowed]
+    # the time come (said again as a few seconds ago), the timer's look restarts
+    box.succeed(
+        "t=$(( $(date +%s) - 5 )); echo $t > /run/commonty-restart-asked; echo $t > /run/commonty-restart-at"
+    )
+    restart_into_release()
+    # tried twice, then the boot loader goes back
+    next_boot()
+    next_boot()
+    settled()
+    assert running() == RELEASES[windowed], running()
+    assert n in state()["failed"], state()
+    box.fail("test -e /run/commonty-restart-at")
+
+with subtest("asked for at once: no wait, and it still goes back"):
+    n = publish("restart-broken")
     update_now()
     # tried twice, then the boot loader goes back
     next_boot()

@@ -331,6 +331,13 @@ Restarting is recovery; what keeps the job done while a service is down:
 - A box reboots by itself only when the kernel or early boot changed, in a
   nightly window, after confirming it can unlock again. The window is 3 to 5 in
   the morning where the box is: the install records its time zone.
+- A box says when it restarts for a release, at least half an hour ahead, in
+  `/run/commonty-restart-at` (Unix seconds; `core/cli/src/shared/restart.rs`):
+  the game servers on it warn their players by it. It asks its wave before it
+  says so and again before it restarts, never restarts before the time said,
+  and takes the time back when no restart is coming any more. A time missed by
+  an hour is said anew. A release on trial that proves unhealthy restarts the
+  box at once, as it has just started.
 - A release is not healthy until the box has booted it. One that needed no
   restart is switched to and kept, then restarted into once in the next window.
   If that boot fails, the boot loader goes back, the release counts as failed
@@ -342,7 +349,9 @@ Restarting is recovery; what keeps the job done while a service is down:
 - The admin can have one box update now: `commonty update <box>` starts its
   `commonty-update-now`, the timer's update without the window, holding the
   same lock so only one runs. A release that needs a restart is restarted into
-  at once, and one switched to is restarted into to prove it boots. Nothing
+  half an hour later, and one switched to is restarted into then to prove it
+  boots; the box does it by itself. With `--at-once` it does not wait
+  (`commonty-update-at-once`). Nothing
   else is skipped: the signature, room for both releases, confirming the disks
   unlock again, the trial and going back, and the box's wave. A box whose wave
   has not started, or whose rollout is paused, waits; there is no override for
@@ -364,7 +373,8 @@ yet available. See [the implementation limits](../internal/releases.md#explicit-
   release, and has a strictly increasing sequence. A box verifies the
   admin's current authority through the fleet's trust chain. The Worker
   cannot invent an order or turn an old one into a new authorization.
-- A rollback starts immediately, including any necessary reboot. It waits
+- A rollback starts immediately, and its reboot comes half an hour later, said
+  as any other (`commonty update <box> --at-once` does not wait). It waits
   for neither the nightly window nor the day between rollout waves. It
   keeps signature, disk-unlock, capacity and target-compatibility checks,
   and reports a box that cannot carry it out.
