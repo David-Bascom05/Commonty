@@ -14,6 +14,8 @@ pub(super) struct Given {
     pub len: u64,
     pub people: BTreeMap<String, Seat>,
     pub files: BTreeMap<String, Theirs>,
+    #[serde(default)]
+    pub pictures: BTreeSet<String>,
 }
 
 const WRITE: u8 = 3;
@@ -72,7 +74,7 @@ impl Shared {
 }
 
 /// A project's namespace: its id holds the project's own
-fn namespace(record: &str, project: &str) -> Namespace {
+pub(super) fn namespace(record: &str, project: &str) -> Namespace {
     let mark = blake3::derive_key("commonty projects given project v1", format!("{record}/{project}").as_bytes());
     Namespace { record: record.into(), service: "files".into(), thing: format!("{project}{}", hex::encode(&mark[..16])) }
 }
@@ -157,11 +159,15 @@ pub(super) fn round(s: &Sitting, record: &str, project: &str, known: &mut Known,
     let ns = namespace(record, project);
     let team_of = |known: &Known| known.0.iter().find(|(_, s)| s.projects.contains_key(project)).map(|(t, _)| t.clone());
     let had = team_of(known).and_then(|t| Some(known.0.get(&t)?.projects.get(project)?.files.clone())).unwrap_or_default();
-    let (mut files, mut new, mut stale) = (BTreeMap::new(), vec![], false);
+    let (mut files, mut new, mut stale, mut shown) = (BTreeMap::new(), vec![], false, BTreeSet::new());
     if !first {
-        (files, new, stale) = device.with_shared(ns.clone(), false, |c| {
-            let (mut files, mut new) = (BTreeMap::new(), vec![]);
+        (files, new, stale, shown) = device.with_shared(ns.clone(), false, |c| {
+            let (mut files, mut new, mut shown) = (BTreeMap::new(), vec![], BTreeSet::new());
             for e in c.entries() {
+                if crate::pictures::is_one(&e.name) {
+                    shown.insert(e.name);
+                    continue;
+                }
                 if e.size > MOST_BYTES as u64 || Name::parse(&e.name).is_none_or(|n| n.given.as_deref() != Some(project)) {
                     continue;
                 }
@@ -177,7 +183,7 @@ pub(super) fn round(s: &Sitting, record: &str, project: &str, known: &mut Known,
                     Err(why) => eprintln!("projects: {} is not taken: {why}", e.name),
                 }
             }
-            Ok((files, new, c.needs_reseal()))
+            Ok((files, new, c.needs_reseal(), shown))
         })?;
     }
     // which team it is of: its writers' files say, and all say the same
@@ -191,7 +197,8 @@ pub(super) fn round(s: &Sitting, record: &str, project: &str, known: &mut Known,
     if shared.space.is_empty() {
         (shared.space, shared.me) = (record.into(), hex::encode(device.account_key()?));
     }
-    shared.projects.entry(project.into()).or_default().files = files;
+    let g = shared.projects.entry(project.into()).or_default();
+    (g.files, g.pictures) = (files, shown);
     came |= people(s, record, project, shared)?;
     let shared = &known.0[&team];
     let given = &shared.projects[project];
@@ -204,14 +211,20 @@ pub(super) fn round(s: &Sitting, record: &str, project: &str, known: &mut Known,
     if stale {
         device.with_shared(ns.clone(), true, |c| if c.needs_reseal() { c.reseal().map(|_| ()) } else { Ok(()) })?;
     }
-    let held = kept(device, given, &shared.me);
+    let (me, mut there, len) = (shared.me.clone(), given.pictures.clone(), given.len);
+    super::pictures::give(device, &ns, super::pictures::shown(s, &team, &me, Some(project)), &mut there);
+    if let Some(g) = known.0.get_mut(&team).and_then(|s| s.projects.get_mut(project)) {
+        g.pictures = there;
+    }
+    let shared = &known.0[&team];
+    let held = kept(device, &shared.projects[project], &shared.me);
     let new = to_hand(s, shared, &team, project, &held);
     if new.is_empty() {
         return Ok(came);
     }
     let me = format!("{:016x}", device.with_client(|c| c.devices().into_iter().find(|d| d.3).ok_or("this device is not in its storage".into()))?.0);
     let put = files_of(&team, project, record, commonty_projects::store::peer_of(&me, &team), held, new)?;
-    let (now, by, at) = (crate::now() as u64, shared.me.clone(), given.len);
+    let (now, by, at) = (crate::now() as u64, shared.me.clone(), len);
     device.with_shared(ns, true, |c| {
         for (name, bytes) in &put {
             c.put(&name.to_string(), bytes, now)?;
@@ -294,6 +307,7 @@ mod tests {
             len: 4,
             people: [("ann", false), ("gus", true), ("max", true)].map(|(k, g)| (k.to_string(), seat(g))).into(),
             files: [(name(1), "ann"), (name(2), "gus")].map(|(n, by)| (n.to_string(), file(by))).into(),
+            ..Default::default()
         };
         let people = if whole { BTreeMap::from([("ann".to_string(), seat(false))]) } else { BTreeMap::new() };
         Shared { me: me.into(), whole, people, projects: BTreeMap::from([(PROJECT.to_string(), g)]), ..Default::default() }

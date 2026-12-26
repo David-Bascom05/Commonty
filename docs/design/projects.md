@@ -1177,6 +1177,7 @@ of its own at the users Worker, and no second store of records
 Stored                                                where
 .commonty/projects/<team>/s/<peer>/<n>, own saves     each account's changes to shared teams
 the same names, in the team's namespace               everyone's, each entry signed
+.commonty/projects/<team>/f/<random>, there too       the pictures its texts show
 Team register `founder`                               the nonce the team's id is made from
 the others' files and who may do what, sealed         this device only, made again from the
                                                       namespace and the access record
@@ -1189,8 +1190,11 @@ the others' files and who may do what, sealed         this device only, made aga
 - Everyone with Files in the space sees its teams: an access record gives a
   service to all or one thing to some, so a private team waits for a rule of
   its own. The team's money stays with whoever made the team.
-
-Not built: pictures in a shared team's texts, which only their writer sees.
+- A picture in a text stays in its writer's own storage under its address, and
+  the writer's device puts it under the same address in the namespace, before
+  the text. Only those that the person's own standing words show go: no text of
+  another makes a device hand one out. The others' devices bring one when it is
+  first looked at, and keep it on that device alone.
 
 ### A team moved into a space
 
@@ -1203,7 +1207,7 @@ it, and a person's own team can go to a family or an organisation there.
   notes follow to the new ids.
 - What was deleted stays behind, and so does what a text said before it was
   changed. What an issue went through (status, person, dates) comes along.
-- The team's costs stay with the person, and so do pictures in its texts.
+- The team's costs stay with the person. Pictures in its texts go along.
 - The new team's id is made from the old one's, so two devices that both move
   it make one team. The old one stays in the person's saves, marked and not
   shown. What another device still writes there is brought over, unless it was

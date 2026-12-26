@@ -5,6 +5,7 @@
 //! the window, they are carried into the namespace and the others' brought.
 //! Who is in a team and what they may do is the space's access record.
 pub mod given;
+pub mod pictures;
 
 use crate::log::Name;
 use crate::APP;
@@ -64,6 +65,9 @@ struct Shared {
     // its projects with a namespace of their own, by the project's id
     #[serde(default)]
     projects: BTreeMap<String, given::Given>,
+    // the pictures in its namespace, by address
+    #[serde(default)]
+    pictures: BTreeSet<String>,
 }
 
 fn yes() -> bool {
@@ -335,7 +339,7 @@ fn space(sitting: &Sitting, record: &str, mine: &Mine) -> Result<bool, String> {
         s.projects.retain(|p, _| projects.contains(p));
         s.whole = teams.contains(t);
         if !s.whole {
-            (s.files, s.people) = Default::default();
+            (s.files, s.people, s.pictures) = Default::default();
         }
     }
     known.0.retain(|_, s| s.space != record || s.whole || !s.projects.is_empty());
@@ -367,7 +371,7 @@ fn space(sitting: &Sitting, record: &str, mine: &Mine) -> Result<bool, String> {
     for team in &teams {
         let mut last = Ok(false);
         for _ in 0..TURNS {
-            last = one(device, record, team, &mut known, mine);
+            last = one(sitting, record, team, &mut known, mine);
             if last.is_ok() {
                 break;
             }
@@ -395,14 +399,23 @@ fn space(sitting: &Sitting, record: &str, mine: &Mine) -> Result<bool, String> {
 }
 
 // one team's namespace, opened once: the person's own files in, the others' out
-fn one(device: &Device, record: &str, team: &str, known: &mut Known, mine: &Mine) -> Result<bool, String> {
+fn one(sitting: &Sitting, record: &str, team: &str, known: &mut Known, mine: &Mine) -> Result<bool, String> {
+    let device = sitting.device();
+    // before the texts that show them
+    if let Some(s) = known.0.get_mut(team).filter(|s| s.writes()) {
+        pictures::give(device, &namespace(record, team), pictures::shown(sitting, team, &s.me, None), &mut s.pictures);
+    }
     let unsent = known.unsent(mine).remove(team).unwrap_or_default();
     let me = known.0.get(team).map(|s| s.me.clone()).unwrap_or_default();
     let had = known.0.get(team).map(|s| s.files.clone()).unwrap_or_default();
     let now = crate::now() as u64;
-    let (files, new) = device.with_shared(namespace(record, team), !unsent.is_empty(), |c| {
-        let (mut files, mut new) = (BTreeMap::new(), vec![]);
+    let (files, new, shown) = device.with_shared(namespace(record, team), !unsent.is_empty(), |c| {
+        let (mut files, mut new, mut shown) = (BTreeMap::new(), vec![], BTreeSet::new());
         for e in c.entries() {
+            if crate::pictures::is_one(&e.name) {
+                shown.insert(e.name);
+                continue;
+            }
             let ours = Name::parse(&e.name).is_some_and(|n| n.shared && n.team == team) && e.size <= MOST_BYTES as u64;
             if !ours {
                 continue;
@@ -439,14 +452,14 @@ fn one(device: &Device, record: &str, team: &str, known: &mut Known, mine: &Mine
         for (name, bytes) in unsent.iter().filter(|_| put) {
             files.insert(name.to_string(), Theirs { size: bytes.len() as u64, time: now, by: me.clone(), at: 0 });
         }
-        Ok((files, new))
+        Ok((files, new, shown))
     })?;
     let came = !new.is_empty();
     for (name, bytes) in new {
         device.saves(APP).keep_here(&name, &bytes).map_err(|e| e.to_string())?;
     }
     if let Some(s) = known.0.get_mut(team) {
-        s.files = files;
+        (s.files, s.pictures) = (files, shown);
     }
     Ok(came)
 }

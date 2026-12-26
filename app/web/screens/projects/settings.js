@@ -62,7 +62,7 @@ function whoSees(m) {
     if (!s) return;
     draw(); // as it is until it is shared
     confirmPopup({ title: `Share ${m.name} with ${s.title}?`, danger: false, yes: "Share", onyes: () => share(m.id, to).catch((e) => { fail(e); throw e; }),
-      text: `Everyone in ${s.title} sees its issues, comments and projects, and who can write there can change them. Its costs, and pictures in its texts, stay with you. It cannot be only yours again.` });
+      text: `Everyone in ${s.title} sees its issues, comments and projects, and who can write there can change them. Its costs stay with you. It cannot be only yours again.` });
   });
   return section("People", row("Who sees it", who));
 }

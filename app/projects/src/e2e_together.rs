@@ -1,6 +1,8 @@
 //! A team shared by two people, end to end and headless: a users service, two
 //! boxes, and each person's own device and account
 use crate::{carry_now, handle, register, together};
+use base64::engine::general_purpose::STANDARD;
+use base64::Engine as _;
 use commonty_accounts::codes::{invite_code, invite_key, new_secret};
 use commonty_accounts::transport::Http;
 use commonty_accounts::{Speaker, Users};
@@ -137,6 +139,18 @@ fn round(d: &Device) {
     carry_now(&s);
 }
 
+/// A picture put in a new comment on `issue`: its address
+fn pictured(d: &Device, team: &str, issue: &str, of: &str) -> String {
+    let url = ask(d, json!({ "do": "picture", "team": team, "base64": STANDARD.encode([b"\x89PNG\r\n\x1a\n", of.as_bytes()].concat()) }))["url"].as_str().unwrap().to_string();
+    ask(d, json!({ "do": "comment", "id": issue, "text": format!("![it]({url})") }));
+    url
+}
+
+fn seen(d: &Device, url: &str) -> Result<Vec<u8>, String> {
+    let p = handle(d, &json!({ "do": "pictureShow", "name": url }))?;
+    Ok(STANDARD.decode(p["base64"].as_str().unwrap()).unwrap()[8..].to_vec())
+}
+
 fn teams(d: &Device) -> Vec<Value> {
     ask(d, json!({ "do": "home" }))["teams"].as_array().unwrap().clone()
 }
@@ -177,6 +191,27 @@ fn two_people_change_one_issue_of_a_shared_team_and_both_changes_stay() {
     // the mention reached her inbox, by name
     let inbox = ask(&p.ann, json!({ "do": "inbox" })).to_string();
     assert!(inbox.contains("mentioned") && inbox.contains("ravi"), "{inbox}");
+
+    // a picture of either is the other's to see, and no text makes hers of
+    // another team go anywhere
+    let hers = pictured(&p.ann, &team, &door, "green");
+    let own = id(ask(&p.ann, json!({ "do": "newTeam", "name": "Mine", "prefix": "MI" })));
+    let note = id(ask(&p.ann, json!({ "do": "create", "team": own, "title": "Diary" })));
+    let taken = pictured(&p.ann, &team, &door, "taken back");
+    let last = ask(&p.ann, json!({ "do": "issue", "id": door }))["comments"].as_array().unwrap().iter().find(|c| c["text"].as_str().unwrap().contains(&taken)).unwrap()["id"].clone();
+    ask(&p.ann, json!({ "do": "deleteComment", "id": last, "issue": door }));
+    let private = pictured(&p.ann, &own, &note, "secret");
+    round(&p.ann);
+    round(&p.ravi);
+    assert_eq!(seen(&p.ravi, &hers), Ok(b"green".to_vec()));
+    assert!(seen(&p.ravi, &hers).is_ok(), "kept here once it was seen");
+    let his = pictured(&p.ravi, &team, &door, "red");
+    ask(&p.ravi, json!({ "do": "comment", "id": door, "text": format!("![give]({private})") }));
+    for d in [&p.ravi, &p.ann, &p.ravi] {
+        round(d);
+    }
+    assert_eq!(seen(&p.ann, &his), Ok(b"red".to_vec()));
+    assert!(seen(&p.ravi, &private).is_err());
 
     // what both wrote opens again after a lock
     p.ravi.lock(Why::Asked);
@@ -225,6 +260,17 @@ fn a_guest_on_one_project_reads_and_answers_it_and_reaches_nothing_else() {
     assert_eq!(there.iter().map(together::given::project_of).collect::<Vec<_>>(), [Some(gate.clone())]);
     assert!(handle(&p.ravi, &json!({ "do": "issue", "id": wine })).is_err());
 
+    // the picture of his project is his to see, the other project's is not
+    let (oil, cask) = (pictured(&p.ann, &team, &hinge, "oil"), pictured(&p.ann, &team, &wine, "cask"));
+    round(&p.ann);
+    round(&p.ravi);
+    assert_eq!(seen(&p.ravi, &oil), Ok(b"oil".to_vec()));
+    assert!(seen(&p.ravi, &cask).is_err());
+    let rust = pictured(&p.ravi, &team, &hinge, "rust");
+    round(&p.ravi);
+    round(&p.ann);
+    assert_eq!(seen(&p.ann, &rust), Ok(b"rust".to_vec()));
+
     // he answers and makes an issue; she sees both, his issue in triage
     ask(&p.ravi, json!({ "do": "comment", "id": hinge, "text": "Which oil?" }));
     let squeak = id(ask(&p.ravi, json!({ "do": "create", "team": team, "title": "It squeaks" })));
@@ -258,6 +304,7 @@ fn a_team_of_ones_own_goes_to_the_family_and_both_go_on_in_it() {
     let own = id(ask(&p.ann, json!({ "do": "newTeam", "name": "House", "prefix": "HM" })));
     let old = id(ask(&p.ann, json!({ "do": "create", "team": own, "title": "Paint the door", "assignee": "ann" })));
     ask(&p.ann, json!({ "do": "comment", "id": old, "text": "Two coats" }));
+    let before = pictured(&p.ann, &own, &old, "before");
     let team = id(ask(&p.ann, json!({ "do": "moveTeam", "team": own, "space": p.family })));
     round(&p.ann);
     round(&p.ravi);
@@ -265,6 +312,7 @@ fn a_team_of_ones_own_goes_to_the_family_and_both_go_on_in_it() {
     let there = issue(&p.ravi, &door);
     assert_eq!((&there["title"], &there["key"]), (&json!("Paint the door"), &json!("HM-1")));
     assert!(ask(&p.ravi, json!({ "do": "issue", "id": door })).to_string().contains("Two coats"));
+    assert_eq!(seen(&p.ravi, &before), Ok(b"before".to_vec()));
     ask(&p.ravi, json!({ "do": "set", "id": door, "field": "priority", "value": 1 }));
     round(&p.ravi);
     round(&p.ann);
