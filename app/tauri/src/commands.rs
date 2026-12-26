@@ -826,7 +826,7 @@ pub fn pdf(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json:
         return save_copy(&app, &name, &bytes);
     }
     let out = crate::pdf::handle(&device, &action)?;
-    if action["do"] == "save" {
+    if action["do"] == "save" || action["do"] == "redacted" {
         sync_soon(&app);
     }
     Ok(out)

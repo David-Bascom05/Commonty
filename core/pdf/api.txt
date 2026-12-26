@@ -164,6 +164,7 @@ crate::font: impl Font
 crate::font: impl Font :: pub fn glyph_name(&self, code: u8) -> Option<String>
 crate::font: impl Font :: pub fn glyphs(&self, s: &[u8]) -> Vec<Glyph>
 crate::font: impl Font :: pub fn load(doc: &Document, dict: &Dict, cancel: &Cancel) -> Font
+crate::font: impl Standard
 crate::font: pub fn stand_in(base_font: &str) -> Face
 crate::fonts: pub const PUBLIC_SANS: &[u8]
 crate::fonts: pub const TINOS_BOLD: &[u8]
@@ -438,6 +439,10 @@ crate::type1: impl Type1
 crate::type1: impl Type1 :: pub fn has(&self, name: &str) -> bool
 crate::type1: impl Type1 :: pub fn outline(&self, name: &str) -> Option<Vec<Cmd>>
 crate::type1: impl Type1 :: pub fn parse(file: &[u8]) -> Option<Type1>
+crate::widths: pub const DINGBATS: [u16; 256]
+crate::widths: pub const HELVETICA: [u16; 256]
+crate::widths: pub const HELVETICA_BOLD: [u16; 256]
+crate::widths: pub const SYMBOL: [u16; 256]
 crate::xref: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Entry
 crate::xref: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Entry :: Free { next: u32, gen: u16 }
 crate::xref: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Entry :: InStream { stream: u32, index: u32 }

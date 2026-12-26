@@ -2769,6 +2769,7 @@ dependencies = [
  "commonty-pdf",
  "commonty-storage",
  "flate2",
+ "image",
  "tempfile",
 ]
 

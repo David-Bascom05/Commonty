@@ -10608,6 +10608,12 @@ rec {
             name = "flate2";
             packageId = "flate2";
           }
+          {
+            name = "image";
+            packageId = "image";
+            usesDefaultFeatures = false;
+            features = [ "jpeg" ];
+          }
         ];
         devDependencies = [
           {

@@ -13,6 +13,7 @@
 
 import { el, icon } from "../../kit/dom.js";
 import { confirmPopup, popup } from "../../kit/popup.js";
+import { boxed, nearest } from "./words.js";
 
 // what goes into the PDF, not the app's own colours
 const COLORS = [{ key: "#ffe66d", label: "Yellow" }, { key: "#a8e6b0", label: "Green" }, { key: "#ffb3a7", label: "Red" }, { key: "#a9d2ff", label: "Blue" }];
@@ -346,28 +347,6 @@ export function pdfMarks(root, pages, { ask, onSaved, onDone }) {
   function words(page) {
     const p = near.get(page);
     p.words ??= ask({ do: "words", page }).then((r) => { p.read = r.words; }).catch(() => { p.words = null; });
-  }
-
-  // the word nearest a place; a line counts for more than how far along it
-  function nearest(list, x, y) {
-    let best = -1, least = Infinity;
-    list.forEach(([l, t, r, b], i) => {
-      const away = Math.max(l - x, 0, x - r) + 4 * Math.max(t - y, 0, y - b);
-      if (away < least) { least = away; best = i; }
-    });
-    return { at: best, away: least };
-  }
-
-  // words `a` to `b`, those of one line in one box
-  function boxed(list, a, b) {
-    const out = [];
-    let run = null;
-    for (const [l, t, r, bottom, of] of list.slice(Math.min(a, b), Math.max(a, b) + 1)) {
-      const last = out.at(-1);
-      if (of === run) { last[0] = Math.min(last[0], l); last[1] = Math.min(last[1], t); last[2] = Math.max(last[2], r); last[3] = Math.max(last[3], bottom); } else out.push([l, t, r, bottom]);
-      run = of;
-    }
-    return out;
   }
 
   function hand(page, p) {
