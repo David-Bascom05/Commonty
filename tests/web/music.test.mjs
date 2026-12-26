@@ -28,6 +28,8 @@ function node(tag, props = {}) {
   };
   n.querySelector = (sel) => n.querySelectorAll(sel)[0] ?? null;
   n.contains = (x) => n === x || n.children.some((c) => c.contains(x));
+  n.insertBefore = (c, at) => { c.remove(); c.parent = n; c.isConnected = n.isConnected; n.children.splice(at ? n.children.indexOf(at) : n.children.length, 0, c); };
+  n.addEventListener = () => {};
   Object.defineProperty(n, "firstChild", { get: () => n.children[0] ?? null });
   n.style = { setProperty: (k, v) => { n.style[k] = v; } };
   n.classList = { toggle: (c, on) => { n.className = [...(n.className ?? "").split(" ").filter((x) => x && x !== c), ...(on ? [c] : [])].join(" "); } };
@@ -42,7 +44,9 @@ function music() {
   let told = () => {};
   const ask = () => { told(); return new Promise((ok) => { answer = ok; }); };
   const m = new Function("el", "page", "ask", "songs", "play", `let status = null, panel = null, lib = {}, queued = {};
-    const icon = () => el("i"), cover = () => el("i");
+    const icon = () => el("i"), cover = () => el("i"), round = () => el("i"), dragging = false;
+    ${cut("function fill(")}
+    ${cut("function queueRow(")}
     ${cut("function drawPanel() {")}
     return { drawPanel, set: (s, p) => { status = s; panel = p; } };`)(el, page, ask, () => new Map(), () => {});
   return { ...m, page, lyrics: (l) => answer(l), names: (q) => answer(q), again: (f) => { told = f; } };
@@ -130,7 +134,7 @@ function bar(castTo = "") {
     const document = { activeElement: null, fullscreenElement: null }, markNow = () => {}, play = () => {}, speakerMenu = () => {}, openPlayer = () => {}, togglePanel = () => {}, cover = () => null, clock = (ms) => String(ms), fail = (e) => failed.push(e);
     const noJump = () => {}, names = () => ({}), fromOf = () => null, around = { show() {}, tick() {} }, show = () => {}, lead = (x, className) => el("button", { className, text: x.name });
     const round = (label, name, onclick, className = "", disabled = false) => el("c-iconbutton", { label, icon: name, className: "round " + className, disabled, onclick });
-    const loud = () => null, fullScreen = () => {};
+    const loud = () => null, fullScreen = () => {}, dragging = false;
     ${cut("function sym(")}
     ${cut("function drawBar() {")}
     ${cut("function press(")}
@@ -225,7 +229,7 @@ test("a song's menu takes it out of the music, in a playlist too", () => {
   const code = all.replace(/^import .*$/gm, "").replace("export function playlists(", "function playlists(");
   let items, gone;
   const lists = new Function("el", "popup", "confirmPopup", "toast", `${code}\nreturn playlists;`)(el, () => {}, () => {}, () => {})(
-    { library: () => ({ playlists: [], folders: [] }), change: () => {}, show: () => {}, menu: (_, list) => { items = list.filter(Boolean); }, trash: (id) => { gone = id; } });
+    { library: () => ({ playlists: [], folders: [] }), change: () => {}, show: () => {}, menu: (_, list) => { items = list.filter(Boolean); }, trash: (id) => { gone = id; }, queueing: () => [] });
   for (const p of [undefined, { id: "p1", tracks: ["s2"] }]) {
     gone = null;
     lists.ofSong(null, "s2", p, 0);

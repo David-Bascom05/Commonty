@@ -877,6 +877,15 @@ is its mute button, and on a phone, which has its own buttons for it, it is
 not there, nor is full screen; there shuffle, repeat and the buttons at the
 right are in the open player.
 
+**The queue** is the person's to change. A song's menu, a playlist's, an
+album's and a record's has "Play next" (after the song that plays) and "Add to
+queue" (after the last); with nothing queued they play. In the queue a song is
+taken out by its cross and moved by its handle, by the arrows on it or from
+its menu. What plays goes on; taken out itself, it gives way to the next. A
+song put in by hand is not of the list that plays, so "Playing from" is not
+said of it. The queue opens at the song that plays, and what was moved stays
+so when shuffle is turned on and off again.
+
 **Keys**, inside the app: on Music's page Space plays and pauses, the left and
 right arrows go 5 seconds back and on (several are one jump), and up and down
 go through the songs from the one in focus. What is typed in a field, a menu
