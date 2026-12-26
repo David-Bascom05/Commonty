@@ -867,9 +867,9 @@ fn emptying_trash_takes_the_songs_named_at_once_and_frees_only_them_after_a_week
     assert_eq!(b.trash().len(), 3);
     assert_eq!(a.empty_trash(&t.lib, &[gone.clone(), back.clone(), kept.clone()], 200).unwrap(), 2, "one not in Trash is left alone");
     let in_trash = |m: &Music| m.trash().into_iter().map(|(t, _)| t.id.clone()).collect::<Vec<_>>();
-    assert_eq!(in_trash(&a), [late.clone()]);
+    assert_eq!(in_trash(&a), std::slice::from_ref(late));
     t.look(&mut b, 210);
-    assert_eq!(in_trash(&b), [late.clone()], "the other device's Trash too");
+    assert_eq!(in_trash(&b), std::slice::from_ref(late), "the other device's Trash too");
     assert!(whole(&t, &a, gone), "nothing is destroyed at the click");
     assert_eq!(a.finish_emptied(&t.lib, &Mine(&t.mine), 200 + 6 * DAY, &none).unwrap(), 0);
     // the other device puts one back meanwhile: it stays
@@ -882,7 +882,7 @@ fn emptying_trash_takes_the_songs_named_at_once_and_frees_only_them_after_a_week
     assert!(whole(&t, &a, kept) && whole(&t, &a, late));
     // what only lies in Trash is never freed by itself, however long
     assert_eq!(a.finish_emptied(&t.lib, &Mine(&t.mine), 200 + 400 * DAY, &none).unwrap(), 0);
-    assert_eq!(in_trash(&a), [late.clone()]);
+    assert_eq!(in_trash(&a), std::slice::from_ref(late));
     assert!(whole(&t, &a, late));
 }
 
