@@ -605,8 +605,8 @@ function shutBeside(cursor = true) {
   beside = null;
   // what was typed there stands in the table too
   flush().then(() => drawTables(v.of));
-  if (cursor && v.from?.isConnected) v.from.focus({ preventScroll: true });
-  else if (cursor) document.querySelector(`.pages-screen [data-row="${CSS.escape(v.row)}"] c-iconbutton`)?.focus({ preventScroll: true });
+  // (a press on a button does not give it the focus everywhere)
+  if (cursor) (document.querySelector(`.pages-screen tr[data-row="${CSS.escape(v.row)}"] .dbname c-iconbutton button`) ?? v.from)?.focus({ preventScroll: true });
 }
 // the table `db`, wherever it stands on the screen
 function drawTables(db) {
