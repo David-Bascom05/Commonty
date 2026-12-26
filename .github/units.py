@@ -68,7 +68,7 @@ SCREENS = {
     "app/web/shared/pdf": ["files", "pages", "mail"],
 }
 # shared by some services' screens alone, and what About shows (test_units.py)
-SCREENS |= {"app/web/shared/preview": ["git"], "app/web/shared/photo": ["photos"],
+SCREENS |= {"app/web/shared/preview": ["git", "mail"], "app/web/shared/photo": ["photos"],
             "app/web/licences": ["settings"], "app/web/whatsnew.txt": ["settings"]}
 PAGES = ["app/web", "app/isolation"]
 
