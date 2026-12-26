@@ -109,6 +109,16 @@
 .mail-unsaved { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); z-index: 20; width: max-content; max-width: min(560px, 90vw); }
 .msg .versions { font-size: var(--t-sm); color: var(--ink-2); }
 
+/* a reply, under the message it answers */
+.reply { display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; border: 1px solid var(--edge); border-radius: var(--r-md); }
+.reply:focus-within { border-color: var(--navy); }
+.reply-to { display: flex; align-items: center; gap: 8px; font-size: var(--t-sm); font-weight: 600; color: var(--ink-2); }
+.reply textarea { min-height: 120px; field-sizing: content; padding: 0; border: 0; outline: 0; resize: none; font: 16px/1.65 var(--sans); color: var(--ink); background: transparent; }
+.reply .attached { display: flex; flex-wrap: wrap; gap: 8px; }
+.reply .attached:empty, .reply .others:empty { display: none; }
+.reply-acts { display: flex; align-items: center; gap: 8px; }
+.reply-to .grow, .reply-acts .grow { flex: 1; }
+
 /* addresses */
 .addresses { flex: 1; padding: 36px 56px; display: flex; flex-direction: column; gap: 20px; background: var(--ground); }
 .addresses h1 { font-size: 26px; font-weight: 700; }

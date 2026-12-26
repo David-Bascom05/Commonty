@@ -111,6 +111,30 @@ await look({
         await cmd("Move to inbox");
         await see(`!${there("1")}`, "a message moved to the inbox stays in the Archive");
       } else await undo();
+      // a reply is written under its message, which stays; another message takes
+      // it to Drafts, and sending leaves the message open
+      const writes = (words) => p.run(`(() => { const b = document.querySelector(".reply textarea"); b.value = ${JSON.stringify(words)}; b.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+      const answer = () => p.run(`[...document.querySelectorAll(".cmdbar .cmd, .phone-acts button")].find((b) => b.checkVisibility() && b.textContent.trim() === "Reply")?.click()`);
+      const saved = (words) => `window.__mail.some((a) => a.do === "draftSave" && a.text.body === ${JSON.stringify(words)} && a.text.to === "bob" && a.text.subject === "Re: About the boiler")`;
+      await mail();
+      await open1();
+      await answer();
+      await see(`document.activeElement === document.querySelector(".reader .reply textarea") && ${shows("About the boiler", "1")}`, "a reply is not written under its message");
+      await writes("half an answer");
+      await see(saved("half an answer"), "a reply is not saved as it is typed");
+      if (width >= 720) {
+        await cmd("Mark unread");
+        await pause();
+        if (!await p.run(`document.querySelector(".reply textarea")?.value === "half an answer"`)) found.push("a reply is lost when its message is marked");
+        await row("2");
+        await see(shows("A subject that", "2"), "the second message does not open");
+        if (await p.run(`Boolean(document.querySelector(".reply"))`)) found.push("a reply stands under another message");
+        await open1();
+        await answer();
+      }
+      await writes("the whole answer");
+      await p.run(`[...document.querySelectorAll(".reply button")].find((b) => b.textContent.trim() === "Send").click()`);
+      await see(`window.__mail.some((a) => a.do === "send" && a.to === "bob" && a.body === "the whole answer") && !document.querySelector(".reply") && ${shows("About the boiler", "1")}`, "a reply sent does not leave its message open");
       // Drafts are not filtered: no filter stands over them
       await mail();
       await press("Drafts");

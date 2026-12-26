@@ -121,10 +121,15 @@ export const mail = {
   },
   // another device's mail or marks: the list drawn again in place, the open
   // message left as it is
-  changed(services) { if (services.includes("mail")) load(); },
+  changed(services) {
+    if (!services.includes("mail")) return;
+    load();
+    writing?.reload();
+  },
   // the lock button: what was discarded goes before the app locks
-  flush: () => discardNow(),
+  flush: () => Promise.all([writing?.atOnce(), discardNow()]),
   leave() {
+    leaveWriting();
     // the frame goes back where it waits, emptied
     park();
     $("header").update({ sub: false });
@@ -473,6 +478,13 @@ function linked(m) {
 }
 
 function drawReader() {
+  const at = screen.answer?.w.el.contains(document.activeElement) ? document.activeElement : null;
+  drawMessage();
+  keepReply();
+  if (at?.isConnected) at.focus({ preventScroll: true });
+}
+
+function drawMessage() {
   const r = screen.reader;
   const m = screen.message;
   park();
@@ -619,7 +631,29 @@ async function setLabel(label, on) {
 function reply() {
   const e = screen?.message?.entry;
   if (!e?.canReply) return;
-  go("compose", { to: e.sent ? e.to : e.from, subject: /^re:/iu.test(e.subject) ? e.subject : `Re: ${e.subject}` });
+  const mine = screen;
+  if (mine.answer?.id !== e.id) {
+    const w = writer({ to: e.sent ? e.to : e.from, subject: /^re:/iu.test(e.subject) ? e.subject : `Re: ${e.subject}` }, () => {
+      w.el.remove();
+      if (mine.answer?.w === w) mine.answer = null;
+      if (writing === w) writing = null;
+    }, true);
+    mine.answer = { id: e.id, w };
+    mine.reader.querySelector(".reader-in").append(w.el);
+  }
+  mine.answer.w.focus();
+}
+
+// drawn again, the message keeps the reply under it; another message has none:
+// what was written for the one before is under Drafts
+function keepReply() {
+  const r = screen.answer;
+  if (!r) return;
+  if (screen.message?.entry.id === r.id) { screen.reader.querySelector(".reader-in").append(r.w.el); return; }
+  screen.answer = null;
+  if (writing !== r.w) return;
+  leaveWriting(false);
+  if (!r.w.blank()) toast("Reply kept under Drafts");
 }
 
 const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
@@ -678,11 +712,10 @@ document.addEventListener("visibilitychange", () => { if (document.hidden) flush
 window.addEventListener("pagehide", flush);
 window.addEventListener("commonty-closing", () => { flush(); discardNow(); });
 
-export const compose = {
-  frame: "app",
-  service: "Mail",
-  sub: true,
-  render(p) {
+// What a mail is written in: a screen of its own, or (`under`) a part below
+// the message it answers. `over`: what follows once it is sent, closed or
+// discarded
+function writer(p, over, under = false) {
     let id = p.draft ?? newId();
     const to = el("input", { id: "compose-to", ariaLabel: "To (a member)", autocomplete: "off", spellcheck: false, value: p.to ?? "", autofocus: !p.to && !p.draft });
     const subject = el("input", { id: "compose-subject", ariaLabel: "Subject", autocomplete: "off", value: p.subject ?? "" });
@@ -796,7 +829,7 @@ export const compose = {
       await keeper.stop();
       unsaved(null);
       await forgetOpen();
-      go("mail");
+      over();
     };
     const close = async () => {
       await atOnce();
@@ -857,7 +890,17 @@ export const compose = {
     }, { icon: "trash" });
     const closing = btn("Close", close, { icon: "x" });
 
-    const mine = { keeper, closed: false, failed: false, reload, close, place, atOnce, stamped: () => stamp };
+    // the same draft on a screen of its own
+    const whole = async () => {
+      await atOnce();
+      if (mine.failed) return;
+      const at = place(), has = stamp;
+      mine.closed = true;
+      over();
+      go("compose", has ? { draft: id, at } : p);
+    };
+
+    const mine = { keeper, closed: false, failed: false, reload, close, place, atOnce, stamped: () => stamp, blank: () => blank(text()) };
     writing = mine;
     if (p.draft) {
       settling.then(() => mailDo({ do: "draftOpen", id })).then(async (d) => {
@@ -881,25 +924,43 @@ export const compose = {
         await mailDo({ do: "draftKeepOpen", open: place() });
       }).catch((e) => say(String(e)));
     }
-    return el("div", { className: "compose" },
+    if (under) {
+      mine.el = el("section", { className: "reply", ariaLabel: `Reply to ${p.to}` },
+        el("div", { className: "reply-to" }, icon("reply", 16), el("span", { text: p.to }), el("span", { className: "grow" }),
+          btn("Full page", whole)),
+        body, attached, problem, confirm, others,
+        el("div", { className: "reply-acts" }, send, attach, el("span", { className: "grow" }), discard));
+      mine.focus = () => { body.focus(); mine.el.scrollIntoView({ block: "nearest" }); };
+      return mine;
+    }
+    mine.el = el("div", { className: "compose" },
       el("div", { className: "compose-bar" }, el("h1", { text: p.to ? "Reply" : p.draft ? "Draft" : "New email" }),
         el("div", { className: "buttons" }, closing, attach, discard, send)),
       el("div", { className: "compose-form" },
         el("label", { className: "line" }, el("span", { text: "To" }), to),
         el("label", { className: "line" }, el("span", { text: "Subject" }), subject),
         attached, problem, confirm, others, body));
-  },
-  // the screen goes (another one, or the lock): saved at once, and where the
-  // person was
-  leave() {
-    const mine = writing;
-    writing = null;
-    if (!mine || mine.closed) return;
-    const at = mine.place();
-    settling = mine.atOnce().then(async () => {
-      if (mine.stamped()) await mailDo({ do: "draftKeepOpen", open: at });
-    }).catch(() => {}); // the draft is saved; Mail opens on its list
-  },
+    return mine;
+}
+
+// what is being written goes (another screen, or the lock): saved at once, and
+// where the person was
+function leaveWriting(again = true) {
+  const mine = writing;
+  writing = null;
+  if (!mine || mine.closed) return;
+  const at = mine.place();
+  settling = mine.atOnce().then(async () => {
+    if (mine.stamped()) await mailDo({ do: "draftKeepOpen", open: again ? at : null });
+  }).catch(() => {}); // the draft is saved; Mail opens on its list
+}
+
+export const compose = {
+  frame: "app",
+  service: "Mail",
+  sub: true,
+  render: (p) => writer(p, () => go("mail")).el,
+  leave: () => leaveWriting(),
   // the lock button: saved before the app locks
   flush: () => writing?.atOnce(),
   changed(services) {
