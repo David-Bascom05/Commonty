@@ -172,8 +172,8 @@ pub(super) fn plays(part: &str, fleet: &Fleet, at: &Path) {
 /// What ann saw of the spaces before, what her new device shows, the same
 /// once it has added to them, and what ben sees then
 fn seen() -> &'static [Value; 4] {
-    static SEEN: OnceLock<[Value; 4]> = OnceLock::new();
-    SEEN.get_or_init(|| {
+    static SEEN: OnceLock<Result<[Value; 4], String>> = OnceLock::new();
+    once(&SEEN, || {
         let tmp = tempfile::tempdir().unwrap();
         let at = tmp.path();
         // two pieces and one to spare, each on a disk of its own

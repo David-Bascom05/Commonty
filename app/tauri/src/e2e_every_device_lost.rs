@@ -10,7 +10,7 @@
 //! Videos, in Photos and as films in Movies, on Linux alone: ffmpeg makes them.
 //!
 //! Left out: series and shared films, Music's queue and
-//! podcasts, Git's releases, packages and large files, saved Sends, and what
+//! podcasts, Git's caches and runs, saved Sends, and what
 //! was not on the boxes yet when the device was lost (nothing can bring that
 //! back). `sent` waits until all is.
 //!
@@ -202,10 +202,17 @@ fn loses(at: &Path, device: &str) {
     }
 }
 
+/// `play` once for every test that looks at it, also when it fails
+fn once<T>(of: &'static OnceLock<Result<T, String>>, play: impl FnOnce() -> T) -> &'static T {
+    let said = |e: Box<dyn std::any::Any + Send>| e.downcast_ref::<String>().cloned().or_else(|| e.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or_default();
+    let got = of.get_or_init(|| std::panic::catch_unwind(std::panic::AssertUnwindSafe(play)).map_err(said));
+    got.as_ref().unwrap_or_else(|e| panic!("{e}"))
+}
+
 /// What each app showed before every device was lost, and on the new one
 fn shown() -> &'static (Value, Value) {
-    static SHOWN: OnceLock<(Value, Value)> = OnceLock::new();
-    SHOWN.get_or_init(|| {
+    static SHOWN: OnceLock<Result<(Value, Value), String>> = OnceLock::new();
+    once(&SHOWN, || {
         let tmp = tempfile::tempdir().unwrap();
         let at = tmp.path();
         let stands = stands(at, 2);
@@ -417,6 +424,7 @@ fn fill(d: &Arc<Device>, fleet: &Fleet, at: &Path) {
     let issue = git(d, json!({ "do": "newIssue", "repo": "garden", "title": "Slugs", "body": "On the beans" }))["number"].clone();
     git(d, json!({ "do": "comment", "repo": "garden", "number": issue, "text": "Copper tape" }));
     git(d, json!({ "do": "star", "repo": "garden", "on": true }));
+    fill_released(d, at);
 
     // Music: songs, a playlist, one in Trash
     let songs = at.join("songs");
@@ -538,11 +546,53 @@ fn push(d: &Arc<Device>, at: &Path) {
     std::fs::write(work.join("README.md"), "# Garden\n").unwrap();
     std::fs::write(work.join("src/plan.txt"), "beans, then peas\n").unwrap();
     let who = ["GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL"].map(|k| (k, "ann@example.invalid"));
-    for args in [&["init", "-q", "-b", "main"][..], &["add", "-A"], &["commit", "-qm", "First planting"], &["push", "-q", &url, "main"]] {
+    for args in [&["init", "-q", "-b", "main"][..], &["add", "-A"], &["commit", "-qm", "First planting"], &["tag", "v1"], &["push", "-q", &url, "main", "v1"]] {
         let o = Command::new("git").args(args).current_dir(&work).env("HOME", &work).env("GIT_CONFIG_NOSYSTEM", "1").env("GIT_CONFIG_GLOBAL", "/dev/null")
             .env("GIT_TERMINAL_PROMPT", "0").env("no_proxy", "127.0.0.1").envs(who).output().unwrap();
         assert!(o.status.success(), "git {}: {}", args[0], String::from_utf8_lossy(&o.stderr));
     }
+}
+
+// what a program of the person's asks of the app for their own repositories,
+// as the agent's socket hands it on
+fn program(d: &Device, req: commonty_agent::proto::Request, input: Option<&Path>) -> (Value, Vec<u8>) {
+    use commonty_agent::server::Reply;
+    let what = format!("{req:?}").chars().take(200).collect::<String>();
+    let local = commonty_app_git::git::local(d, &d.dir.join("git"), "ann");
+    d.order_ready();
+    let with = |f: &mut dyn FnMut(&mut dyn commonty_git::storage::Storage)| d.git_held(true, |c| { f(c); Ok(()) });
+    match commonty_git::serve::handle(&with, &local, req, input, &mut |_| Ok(true)) {
+        Ok(Reply::Json(v)) => (v, Vec::new()),
+        Ok(Reply::Then(v, bytes)) => {
+            let mut all = Vec::new();
+            bytes.into_iter().for_each(|mut b| { std::io::Read::read_to_end(&mut b, &mut all).unwrap(); });
+            (v, all)
+        }
+        Ok(Reply::Pipe(..)) => panic!("Git: {what}: a pipe"),
+        Err(e) => panic!("Git: {what}: {e}"),
+    }
+}
+
+// a large file, a release with a file of its own, and a package
+fn fill_released(d: &Device, at: &Path) {
+    use commonty_agent::proto::{ReleaseAsset, Request};
+    let up = |name: &str, bytes: &[u8]| {
+        use sha2::Digest as _;
+        let (file, oid) = (at.join(name), hex::encode(sha2::Sha256::digest(bytes)));
+        std::fs::write(&file, bytes).unwrap();
+        program(d, Request::GitLfsUpload { repo: "garden".into(), oid: oid.clone(), size: bytes.len() as u64 }, Some(&file));
+        ReleaseAsset { name: name.into(), oid, size: bytes.len() as u64 }
+    };
+    up("aerial.tif", &noise(5_000_000));
+    let map = up("map.pdf", &noise(700_000));
+    program(d, Request::GitReleasePublish { repo: "garden".into(), tag: "v1".into(), name: "The first spring".into(), notes: "Beans are in".into(), draft: false, prerelease: false, assets: vec![map] }, None);
+    let package = at.join("npm/package");
+    std::fs::create_dir_all(&package).unwrap();
+    std::fs::write(package.join("package.json"), json!({ "name": "garden-plan", "version": "1.2.0", "description": "When to plant" }).to_string()).unwrap();
+    let tgz = at.join("garden-plan-1.2.0.tgz");
+    assert!(Command::new("tar").arg("-czf").arg(&tgz).arg("-C").arg(at.join("npm")).arg("package").status().unwrap().success());
+    let size = std::fs::metadata(&tgz).unwrap().len();
+    program(d, Request::GitPackagePublish { repo: "garden".into(), kind: "npm".into(), file: "garden-plan-1.2.0.tgz".into(), size, name: None, tag: None }, Some(&tgz));
 }
 
 // ---- what each app shows ----
@@ -750,6 +800,30 @@ fn of_git(d: &Arc<Device>) -> Map<String, Value> {
     ] {
         out.insert(what.into(), git(d, a));
     }
+    // their files, as the page and programs fetch them
+    use commonty_agent::proto::Request;
+    let repo = || "garden".to_string();
+    let releases = git(d, json!({ "do": "releases", "repo": "garden" }));
+    for r in releases.as_array().unwrap() {
+        for a in r["assets"].as_array().unwrap() {
+            let name = a["name"].as_str().unwrap().to_string();
+            let got = program(d, Request::GitReleaseDownload { repo: repo(), tag: r["tag"].as_str().unwrap().into(), name: name.clone() }, None).1;
+            out.insert(format!("release's {name}"), hash(&got).into());
+        }
+    }
+    let packages = git(d, json!({ "do": "packages", "repo": "garden" }));
+    for p in packages.as_array().unwrap() {
+        for f in p["files"].as_array().unwrap() {
+            let [kind, name, version, file] = [&p["kind"], &p["name"], &p["version"], &f["name"]].map(|v| v.as_str().unwrap().to_string());
+            let got = program(d, Request::GitPackageDownload { repo: repo(), kind, name, version, file: file.clone() }, None).1;
+            out.insert(format!("package's {file}"), hash(&got).into());
+        }
+    }
+    out.insert("releases".into(), releases);
+    out.insert("packages".into(), packages);
+    let large = noise(5_000_000);
+    let oid = hex::encode(<sha2::Sha256 as sha2::Digest>::digest(&large));
+    out.insert("large file".into(), hash(&program(d, Request::GitLfsDownload { repo: repo(), oid, size: large.len() as u64 }, None).1).into());
     out
 }
 
@@ -818,6 +892,6 @@ fn mail_comes_back() { comes_back("Mail", &["about Order", "about Receipt", "abo
 #[test]
 fn projects_come_back() { comes_back("Projects", &["Paint the door", "This green", "Move in", "House"]) }
 #[test]
-fn git_comes_back() { comes_back("Git", &["Where and when to plant.", "beans, then peas", "First planting", "Slugs", "Copper tape"]) }
+fn git_comes_back() { comes_back("Git", &["Where and when to plant.", "beans, then peas", "First planting", "Slugs", "Copper tape", "The first spring", "700000 bytes", "garden-plan", "package's ", "5000000 bytes"]) }
 #[test]
 fn music_comes_back() { comes_back("Music", &["First song", "Second song", "Third song", "Evening"]) }
