@@ -669,6 +669,54 @@ fn a_pin_login_is_given_once_after_the_pin() {
     assert_eq!(fill("https://bank.example").unwrap(), asked, "asked again the next time");
 }
 
+// a passkey (extension.md): only the site itself or one under its name is
+// answered; "the person is proven" is said only after the PIN for that one
+// request; and one that counts is kept with its new count
+#[test]
+fn a_passkey_signs_for_its_site_and_says_proven_only_after_the_pin() {
+    use base64::engine::general_purpose::URL_SAFE_NO_PAD as URL;
+    use p256::pkcs8::EncodePrivateKey;
+    let d = device();
+    let api = d.p.api().unwrap().clone();
+    sign_in(&d, approve);
+    let key = p256::ecdsa::SigningKey::from_slice(&[7u8; 32]).unwrap();
+    let kept = json!({ "credentialId": "0f0e0d0c-0b0a-4908-8706-050403020100", "keyType": "public-key", "keyAlgorithm": "ECDSA", "keyCurve": "P-256",
+        "keyValue": URL.encode(key.to_pkcs8_der().unwrap().as_bytes()), "rpId": "bank.example", "userHandle": "dXNlcg", "userName": "ana", "counter": "5", "discoverable": "true",
+        "creationDate": "2026-12-01T00:00:00.000Z" });
+    let item = json!({ "type": 1, "name": "Bank", "login": { "username": "ana", "password": "p", "uris": [{ "uri": "https://bank.example" }], "fido2Credentials": [kept] } });
+    let id = api.screen(&json!({ "do": "save", "item": item })).unwrap()["id"].as_str().unwrap().to_string();
+    let (one, two) = ("bWFkZS11cC1jaGFsbGVuZ2UtMTIz", "b3RoZXItY2hhbGxlbmdlLTEyMw");
+    let ask = |what: &str, origin: &str, challenge: &str, verify: bool| {
+        api.screen(&json!({ "do": what, "origin": origin, "rp": "bank.example", "challenge": challenge, "verify": verify, "id": id, "passkey": "0f0e0d0c-0b0a-4908-8706-050403020100" }))
+    };
+    for lie in ["https://evil.example", "https://bank.example.evil.example", "http://bank.example"] {
+        assert_eq!(ask("passkeys", lie, one, false).unwrap(), json!({ "logins": [] }), "{lie}");
+        assert!(ask("passkey", lie, one, false).is_err(), "{lie}");
+    }
+    assert_eq!(ask("passkeys", "https://www.bank.example", one, false).unwrap()["logins"].as_array().unwrap().len(), 1);
+    // what the site reads: whether the person was there, or proven, and the count
+    let flags = |v: Value| {
+        let data = URL.decode(v["data"].as_str().unwrap()).unwrap();
+        (data[32] & 5, u32::from_be_bytes(data[33..37].try_into().unwrap()))
+    };
+    assert_eq!(flags(ask("passkey", "https://bank.example", one, false).unwrap()), (1, 6));
+    let pin = json!({ "ask": { "what": "passkey", "name": "Bank", "site": "bank.example" } });
+    let given = |challenge: &str, yes: bool| api.screen(&json!({ "do": "answered", "what": "passkey", "yes": yes, "origin": "https://bank.example", "id": id, "challenge": challenge })).unwrap();
+    assert_eq!(ask("passkey", "https://bank.example", one, true).unwrap(), pin);
+    given(one, false);
+    assert_eq!(ask("passkey", "https://bank.example", one, true).unwrap(), pin, "a no signs nothing");
+    given(one, true);
+    assert_eq!(ask("passkey", "https://bank.example", two, true).unwrap(), pin, "not for another request");
+    given(one, true);
+    assert_eq!(flags(ask("passkey", "https://bank.example", one, true).unwrap()), (5, 7));
+    assert_eq!(ask("passkey", "https://bank.example", one, true).unwrap(), pin, "once");
+    // and a PIN given to fill a form is none for a passkey
+    api.screen(&json!({ "do": "answered", "what": "pin", "yes": true, "origin": "https://bank.example", "id": id })).unwrap();
+    assert_eq!(ask("passkey", "https://bank.example", one, true).unwrap(), pin);
+    let items = api.screen(&json!({ "do": "items" })).unwrap();
+    assert_eq!(items["items"][0]["login"]["fido2Credentials"][0]["counter"], "7");
+}
+
 // a login sent in a browser (extension.md): kept once, its old password kept
 // with it, none for another site, and a rush of them stopped
 #[test]

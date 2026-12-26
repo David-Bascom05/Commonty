@@ -46,6 +46,13 @@ fn a_browsers_request_is_one_site_and_one_login() {
             assert!(parse(json!({ "do": what, "origin": origin, "id": id })).is_err(), "{what} {origin} {id}");
         }
     }
+    let sign = json!({ "do": "passwords.passkey", "origin": "https://example.com", "rp": "example.com", "allow": ["AQID"], "challenge": "bWFkZS11cC1jaGFsbGVuZ2UtMTIz", "id": "a", "passkey": "0f0e0d0c-0b0a-4908-8706-050403020100", "verify": true });
+    assert!(parse(sign.clone()).unwrap().writes());
+    for (what, bad) in [("origin", json!("null")), ("rp", json!("")), ("rp", json!("a/b")), ("allow", json!(["a b"])), ("allow", json!(vec!["AQ"; 65])), ("challenge", json!("c2hvcnQ")), ("challenge", json!("x".repeat(1401))), ("id", json!("../x")), ("passkey", json!(""))] {
+        let mut r = sign.clone();
+        r[what] = bad;
+        assert!(parse(r).is_err(), "{what}");
+    }
     assert!(parse(json!({ "do": "passwords.make", "length": 20, "symbols": true })).is_ok());
     assert!(parse(json!({ "do": "passwords.make", "length": 20, "symbols": true, "digits": false })).is_ok());
     for n in [0, 7, 65, 1_000_000] {

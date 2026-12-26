@@ -47,6 +47,7 @@ crate: pub mod icons
 crate: pub mod import
 crate: pub mod keys
 crate: pub mod made
+crate: pub mod passkey
 crate: pub mod recent
 crate: pub mod rush
 crate: pub mod sends
@@ -373,6 +374,18 @@ crate::keys: pub struct DeviceKeys :: pub user: String
 crate::keys: pub struct DeviceKeys :: pub user_key: SymKey
 crate::made: pub const LENGTHS: std::ops::RangeInclusive<usize>
 crate::made: pub fn password(length: usize, digits: bool, symbols: bool) -> String
+crate::passkey: pub fn counted(r: &Value, id: &str, counter: u32) -> Value
+crate::passkey: pub fn id_bytes(id: &str) -> Option<Vec<u8>>
+crate::passkey: pub fn ids(allow: &Value) -> Vec<Vec<u8>>
+crate::passkey: pub fn list<'a>(items: impl Iterator<Item = &'a Value>, a: &Asked) -> Vec<Value>
+crate::passkey: pub fn may_ask(site: &Site, rp: &str) -> bool
+crate::passkey: pub fn once(host: &str, challenge: &str) -> String
+crate::passkey: pub fn sign(r: &Value, id: &str, a: &Asked, verified: bool) -> Result<(Value, Option<u32>), String>
+crate::passkey: pub struct Asked<'a>
+crate::passkey: pub struct Asked<'a> :: pub allow: &'a[Vec<u8>]
+crate::passkey: pub struct Asked<'a> :: pub challenge: &'a str
+crate::passkey: pub struct Asked<'a> :: pub rp: &'a str
+crate::passkey: pub struct Asked<'a> :: pub site: &'a Site
 crate::recent: pub const MOST: usize
 crate::recent: pub fn age(dir: &Path, user: &SymKey, now: i64) -> Result<(), String>
 crate::recent: pub fn any(dir: &Path) -> bool

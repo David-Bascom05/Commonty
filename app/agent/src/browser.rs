@@ -43,11 +43,17 @@ pub fn asking(action: &Value, serve: &mut dyn FnMut(&Value) -> Result<Value, Str
             Some("sites") => Risk::ManySites { most },
             Some("logins") => Risk::ManyLogins { most },
             Some("found") => Risk::ManyFound { most },
+            Some("passkey") => Risk::PinPasskey { login: word("name"), site: word("site") },
             Some("pin") => Risk::PinLogin { login: word("name"), site: word("site") },
             _ => return Err("not a question".into()),
         };
         let yes = confirm(risk)?;
-        serve(&json!({ "do": "answered", "what": ask["what"], "yes": yes, "origin": action["origin"], "id": action["id"] }))?;
+        let mut answered = json!({ "do": "answered", "what": ask["what"], "yes": yes, "origin": action["origin"], "id": action["id"] });
+        // a passkey's PIN is for that one request
+        if !action["challenge"].is_null() {
+            answered["challenge"] = action["challenge"].clone();
+        }
+        serve(&answered)?;
         if !yes {
             return Err("not done: you said no in the Commonty app".into());
         }
@@ -181,6 +187,14 @@ mod tests {
             assert_eq!(heard[1], json!({ "do": "answered", "what": "pin", "yes": yes, "origin": "https://bank.example", "id": "a" }));
             assert_eq!((r.is_ok(), heard.len()), (yes, if yes { 3 } else { 2 }));
         }
+        // a passkey's: for the request it was given for
+        let (sign, mut heard) = (json!({ "do": "passkey", "origin": "https://bank.example", "id": "a", "challenge": "c1" }), Vec::new());
+        let r = asking(&sign, &mut |a| {
+            heard.push(a.clone());
+            Ok(if heard.len() == 1 { json!({ "ask": { "what": "passkey", "name": "Bank", "site": "bank.example" } }) } else { json!({}) })
+        }, &mut |risk| Ok(risk == Risk::PinPasskey { login: "Bank".into(), site: "bank.example".into() }));
+        assert!(r.is_ok());
+        assert_eq!(heard[1]["challenge"], "c1");
         // one that asks for ever is given up, never served
         assert!(asking(&fill, &mut |_| Ok(json!({ "ask": { "what": "sites", "most": 30 } })), &mut |_| Ok(true)).is_err());
     }

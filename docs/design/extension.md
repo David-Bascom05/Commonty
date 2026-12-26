@@ -75,6 +75,8 @@ Each has a test of that name before the part ships: in
 | A right-click fills or reads where nothing else would | It chooses the field, not the site: the same question to the app, the same press in the menu, and not in a frame of another site. What is typed is read only for "Save this login", and kept only after a press on the question | `a_right_click_opens_no_other_site` |
 | A login opened from the popup is filled on another site | One press opens the page it was saved for (its path, never what follows a `?`), and fills it there once, within half a minute. The app is asked with the site the browser shows then, so a site that has moved or was taken over gets nothing. Not where a person has begun, not over http, not on another host of the site: there the menu is, with its warning | `opened_and_filled_only_where_it_is_saved`, `a_login_opens_at_the_page_it_was_saved_for` |
 | What is copied from the popup | A press on its name; user names are there already, a password or code is put there by the app, counts as a login filled, and is never in the browser. By the login's own site, as the app told it. One that asks for the PIN is copied in the app alone. The clipboard is the computer's: other programs read it, so it is taken away again after 90 seconds (below) | `copied from the popup` |
+| A page asks for another site's passkey, or says it is another | The site is the browser's word; the app signs for it alone, with its name in what is signed | `a_lying_page_gets_no_passkey`, `a_passkey_answers_no_other_site` |
+| A site is told the person was proven when nobody was | Only by the PIN given for that one request | `a_passkey_signs_for_its_site_and_says_proven_only_after_the_pin` |
 | Something of a login is stored in the browser | Settings alone, read back whole | `what is stored` |
 | A form is sent that a person did not mean to send | Off until it is chosen; one clear button, everything filled, else left | `signs in by itself only once that is chosen` |
 | A page brings up the menu for a code | Only in the tab, on the very site, and within three minutes of a login with codes being filled there; once, for that login alone; filled by a press like any other. What the extension keeps for it is the login's id | `the code after a login comes up by itself` |
@@ -103,6 +105,26 @@ password tried on such a one is right. A program that only calls itself a browse
 takes a second signature of ours, so a stolen store account is not enough: we
 turn that on. No code is fetched. The files shipped are the source, unbuilt,
 so anyone can compare them.
+
+**Passkeys**: signing in with one that is kept in a login. A script of ours in
+the page (`passkeys.js`) takes the page's call and asks; the page can see and
+change that script, so nothing it says is believed:
+
+- **Whose site it is** comes from the browser's own record of the frame that
+  asked, never from the page or our script in it. The app holds the name the
+  page wants a passkey for against that site: itself or one it is under, over
+  https. Only the window's own page is answered, no frame in it.
+- **The key** stays in the app, which writes what is signed itself, the site's
+  name in it. The browser gets the signature.
+- **A press** in our question picks the passkey, by the rules of the menu.
+- **"The person is proven"** is told to the site only after the PIN was given
+  in Commonty's window for that one request, tied to it by its challenge. A
+  site that insists on it, or a login that asks for its PIN, asks each time.
+- **None that fits, locked, "Another way"**, or a request without a window
+  (under a field, by itself): the browser's own window, as without us.
+
+Making passkeys comes next. Until there is a public list of domain endings, a
+new one will be for the exact site only.
 
 **A copied password** is put on the clipboard by the app and taken off again
 by it after 90 seconds, if nothing else was copied since (passwords.md,

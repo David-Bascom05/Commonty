@@ -117,7 +117,18 @@ chrome.runtime.onMessage.addListener((m, from, answer) => {
       if (m.asked === true) login(tab.id, site, String(m.user), String(m.password), true);
       else quiet(site).then((no) => { if (!no) login(tab.id, site, String(m.user), String(m.password)); });
     }
-  } else if (m.do === "closed") menus.delete(m.token);
+  } else if (m.do === "passkey") {
+    passkeys(m, from).then(answer);
+    return true;
+  } else if (m.do === "passkey-stop") {
+    const k = keys.get(from.tab.id);
+    if (k && k.document === from.documentId && k.ask.n === m.n) unasked(from.tab.id, k);
+  } else if (m.do === "closed") {
+    menus.delete(m.token);
+    // taken away by the page: as a no
+    const [tab, k] = [...keys].find(([, k]) => k.token === m.token) ?? [];
+    if (k && tab === from.tab.id) unasked(tab, k);
+  }
   // for the menu alone: the app is not asked, nor told
   else if (m.do === "typed") menus.get(m.token)?.port?.postMessage({ typed: String(m.text) });
   else if (m.do === "key") menus.get(m.token)?.port?.postMessage({ key: m.key });
@@ -147,6 +158,7 @@ chrome.runtime.onConnect.addListener((p) => {
   if (p.sender.id !== chrome.runtime.id || p.sender.origin !== `chrome-extension://${chrome.runtime.id}`) return p.disconnect();
   if (p.name === "popup") popup(p);
   else if (p.name.startsWith("keep:")) keep(p, p.name.slice(5));
+  else if (p.name.startsWith("passkey:")) passkey(p, p.name.slice(8));
   else menu(p, p.name);
 });
 
@@ -349,4 +361,63 @@ function keep(p, token) {
     }
   });
   say(s.first);
+}
+
+// ---- a site that asks for a passkey ----
+
+// by tab: the one request being asked about. Its site is the browser's own
+// record of who sent it; of what the page says, whose passkey it wants (`rp`)
+// is held against that site by the app, and nothing else is believed
+const keys = new Map();
+const told = (tab, k, v) => chrome.tabs.sendMessage(tab, { do: "passkey-answer", n: k.ask.n, answer: v }, { documentId: k.document }).catch(() => {});
+// not by us: the browser's own window comes up
+const unasked = (tab, k, v = null) => {
+  if (keys.get(tab) !== k) return;
+  keys.delete(tab);
+  told(tab, k, v);
+  chrome.tabs.sendMessage(tab, { do: "close", token: k.token }, { documentId: k.document }).catch(() => {});
+};
+
+async function passkeys(m, from) {
+  const site = origin(from.origin), tab = from.tab.id;
+  if (!site || from.frameId !== 0 || site !== origin(from.tab.url) || await quiet(site)) return false;
+  const ask1 = { n: m.n, rp: String(m.rp), allow: Array.isArray(m.allow) ? m.allow.map(String) : [], challenge: String(m.challenge), verify: m.verify === true };
+  const v = await ask({ do: "passwords.passkeys", origin: site, rp: ask1.rp, allow: ask1.allow });
+  if (!v.ok?.logins.length) return false;
+  const old = keys.get(tab);
+  if (old) unasked(tab, old);
+  const k = { site, document: from.documentId, token: crypto.randomUUID(), ask: ask1, logins: v.ok.logins };
+  keys.set(tab, k);
+  try {
+    await chrome.scripting.executeScript({ target: { tabId: tab, documentIds: [k.document] }, files: ["box.js"] });
+    await chrome.tabs.sendMessage(tab, { do: "bar", passkey: true, token: k.token }, { documentId: k.document });
+    return keys.get(tab) === k;
+  } catch {
+    if (keys.get(tab) === k) keys.delete(tab);
+    return false;
+  }
+}
+chrome.tabs.onRemoved.addListener((tab) => keys.delete(tab));
+
+function passkey(p, token) {
+  const [tab, k] = [...keys].find(([, k]) => k.token === token) ?? [];
+  if (!k || k.port) return p.disconnect();
+  k.port = p;
+  const say = (v) => { try { p.postMessage(v); } catch { /* the question is gone */ } };
+  p.onDisconnect.addListener(() => unasked(tab, k));
+  p.onMessage.addListener(async (m) => {
+    if (m.do === "size") chrome.tabs.sendMessage(tab, { do: "size", token, height: m.height }, { documentId: k.document }).catch(() => {});
+    else if (m.do === "no") unasked(tab, k);
+    else if (m.do === "sign" && !k.signing) {
+      const l = k.logins[m.i];
+      if (!l) return;
+      k.signing = true;
+      const { rp, allow, challenge, verify } = k.ask;
+      const v = await ask({ do: "passwords.passkey", origin: k.site, rp, allow, challenge, verify, id: l.id, passkey: l.passkey }, true);
+      k.signing = false;
+      if (v.ok) unasked(tab, k, v.ok);
+      else say({ error: v.why === "closed" ? "Passwords is closed: open it in Commonty" : v.error ?? "The Commonty app is not running" });
+    }
+  });
+  say({ logins: k.logins.map(({ name, user, asks }) => ({ name, user, asks })), verify: k.ask.verify, host: new URL(k.site).hostname.replace(/^www\./, "") });
 }

@@ -9,6 +9,7 @@ use commonty_agent::peer::{self, Known};
 use commonty_agent::proto::{Request, Risk, COPY_IN_FRONT, PASSWORDS_CLOSED};
 use commonty_agent::server::{Backend, Question, Reply, Server};
 use commonty_passwords::fit::{self, Site};
+use commonty_passwords::passkey;
 use commonty_passwords::rush::{self, Many, Rush};
 use serde_json::{json, Value};
 use std::io::{self, BufRead};
@@ -62,6 +63,8 @@ impl Backend for StandIn {
             Request::PasswordsCode { origin, id, near } => json!({ "do": "code", "origin": origin, "id": id, "near": near }),
             Request::PasswordsKnown { origin, user, password } => json!({ "do": "known", "origin": origin, "user": user, "password": password }),
             Request::PasswordsKeep { origin, user, password, name, id } => json!({ "do": "keep", "origin": origin, "user": user, "password": password, "name": name, "id": id }),
+            Request::PasswordsPasskeys { origin, rp, allow } => json!({ "do": "passkeys", "origin": origin, "rp": rp, "allow": allow }),
+            Request::PasswordsPasskey { origin, rp, allow, challenge, id, passkey, verify } => json!({ "do": "passkey", "origin": origin, "rp": rp, "allow": allow, "challenge": challenge, "id": id, "passkey": passkey, "verify": verify }),
             // as the app's own (app/tauri/src/agent.rs)
             Request::PasswordsCopy { origin, id, what } => {
                 copy = Some(what.word().1);
@@ -146,6 +149,24 @@ impl StandIn {
                     _ => fit::values(r, &page, sure, proved),
                 }
             }
+            Some(what @ ("passkeys" | "passkey")) => {
+                let (allow, challenge) = (passkey::ids(&a["allow"]), a["challenge"].as_str().unwrap_or_default());
+                let want = passkey::Asked { site: &page, rp: a["rp"].as_str().unwrap_or_default(), challenge, allow: &allow };
+                if what == "passkeys" {
+                    return asked.site(now, &page.host).map_or_else(rush::say, |()| Ok(json!({ "logins": passkey::list(items.iter(), &want) })));
+                }
+                let r = items.iter().find(|r| r["id"] == id).ok_or("no such login")?;
+                if let Err(h) = asked.login(now, id) {
+                    return rush::say(h);
+                }
+                let proved = asked.take(now, id, &passkey::once(&page.host, challenge), what);
+                if (a["verify"] == true || fit::asks(r)) && !proved {
+                    return Ok(json!({ "ask": { "what": "passkey", "name": r["name"], "site": page.host } }));
+                }
+                let v = passkey::sign(r, a["passkey"].as_str().unwrap_or_default(), &want, proved)?.0;
+                println!("signed {}", page.host);
+                Ok(v)
+            }
             Some("known") => match asked.site(now, &page.host).and_then(|()| asked.compare(now, &page.host)) {
                 Err(h) => rush::say(h),
                 Ok(()) => {
@@ -173,7 +194,10 @@ impl StandIn {
                 match a["what"].as_str() {
                     Some("sites") => asked.answered(now, Many::Sites, yes),
                     Some("logins") => asked.answered(now, Many::Logins, yes),
-                    _ if yes => asked.given(now, id, &page.host),
+                    _ if yes => {
+                        let at = a["challenge"].as_str().map_or(page.host.clone(), |c| passkey::once(&page.host, c));
+                        asked.given(now, id, &at);
+                    }
                     _ => {}
                 }
                 Ok(Value::Null)
@@ -198,6 +222,12 @@ fn main() -> io::Result<()> {
     safe["login"]["totp"] = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ".into();
     let mut slow = login("slow", "Slow", "sol", "https://slow.test/slow");
     slow["login"]["totp"] = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ".into();
+    // the test's own made-up key (fill.mjs), as an import keeps one
+    let key = |id: &str, n: u8, user: &str| json!([{ "credentialId": id, "keyType": "public-key", "keyAlgorithm": "ECDSA", "keyCurve": "P-256", "keyValue": std::env::var("PASSKEY").unwrap_or_default(),
+        "rpId": "library.test", "userHandle": format!("dXNlc{n}"), "userName": user, "counter": "0", "discoverable": "true" }]);
+    ana["login"]["fido2Credentials"] = key("0f0e0d0c-0b0a-4908-8706-050403020100", 0, "ana@library.test");
+    let mut family = login("family", "Library, family", "family@moreno.test", "https://www.library.test/login");
+    family["login"]["fido2Credentials"] = key("1f0e0d0c-0b0a-4908-8706-050403020101", 1, "family");
     let b = Arc::new(StandIn {
         unlocked: AtomicBool::new(false),
         epoch: AtomicU64::new(1),
@@ -208,7 +238,7 @@ fn main() -> io::Result<()> {
         rush: Mutex::default(),
         items: Mutex::new(vec![
             ana,
-            login("family", "Library, family", "family@moreno.test", "https://www.library.test/login"),
+            family,
             login("bank", "Bank", "4471", "https://bank.test"),
             login("plain", "Plain", "pia", "http://plain.test"),
             safe,

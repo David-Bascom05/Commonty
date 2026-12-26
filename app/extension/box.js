@@ -1,6 +1,6 @@
 // A page of the extension's own on top of a site: in a closed shadow root in
 // the browser's top layer, so that nothing of the site lies over it, and gone
-// when the site moves it. Used for the menu and for the question to save
+// when the site moves it. Used for the menu and for the questions
 if (!globalThis.commonty?.box) {
   const up = new Map(); // by token
 
@@ -42,10 +42,10 @@ if (!globalThis.commonty?.box) {
     if (from.id !== chrome.runtime.id || from.tab) return;
     if (m.do === "size") up.get(m.token)?.host.style.setProperty("height", `${Math.min(m.height, 400)}px`, "important");
     else if (m.do === "close") up.get(m.token)?.close();
-    // the question to save, at the top right of the window
+    // a question, at the top right of the window
     else if (m.do === "bar") {
       const width = Math.min(380, document.documentElement.clientWidth - 24);
-      box("keep.html", m.token, { width: `${width}px`, top: "12px", left: `${document.documentElement.clientWidth - width - 12}px` }, "top");
+      box(m.passkey === true ? "passkey.html" : "keep.html", m.token, { width: `${width}px`, top: "12px", left: `${document.documentElement.clientWidth - width - 12}px` }, "top");
     }
   });
   globalThis.commonty = { ...globalThis.commonty, box };

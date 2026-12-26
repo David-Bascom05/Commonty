@@ -9,7 +9,7 @@ tried in it. How ours works: [extension.md](extension.md).
 
 For passwords alone, today. Each is in the tables below.
 
-1. **Passkeys.** Theirs makes them and signs in with them.
+1. **Making passkeys**, and offering one under the field. Signing in is built.
 2. **Choosing what is offered**, by kind. "Not on this site" is built.
 3. **Signing in by itself where the button is not plain.** Built, off until it
    is turned on; ours needs a form with one button that can be meant.
@@ -76,7 +76,7 @@ For passwords alone, today. Each is in the tables below.
 
 | What theirs does | Ours today | The extension needs | Size | Round |
 | --- | --- | --- | --- | --- |
-| Signs in with a passkey; pick between several; or use the browser's own or a key | Kept (`fido2Credentials`) | Signing in the app; the page's request passed on | L | 1 |
+| Signs in with a passkey; pick between several; or use the browser's own or a key | **Built**, in a question; not yet under the field | – | S | 1 |
 | Makes a passkey, new or in a login already there | Kept | The same | M | 1 |
 | Passkey first when a login has both; options for each | – | Options | S | 2 |
 | One passkey across a company's sites; newer kinds of key | No | Checking the site's published list | M | 3 |

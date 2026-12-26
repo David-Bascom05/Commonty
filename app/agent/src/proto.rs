@@ -455,6 +455,29 @@ pub enum Request {
         #[serde(default)]
         near: bool,
     },
+    /// the passkeys that site may ask for, by name and user name, no key.
+    /// `origin` is the browser's own record; `rp` and `allow` the page's words
+    #[serde(rename = "passwords.passkeys")]
+    PasswordsPasskeys {
+        origin: String,
+        rp: String,
+        #[serde(default)]
+        allow: Vec<String>,
+    },
+    /// one of them signs that site's challenge, after a press; the key stays
+    /// in the app. `verify`: the site wants its person proven, by the PIN
+    #[serde(rename = "passwords.passkey")]
+    PasswordsPasskey {
+        origin: String,
+        rp: String,
+        #[serde(default)]
+        allow: Vec<String>,
+        challenge: String,
+        id: String,
+        passkey: String,
+        #[serde(default)]
+        verify: bool,
+    },
     /// that login's password or code put on the clipboard by the app, which
     /// takes it away again after a while. The browser is not told it
     #[serde(rename = "passwords.copy")]
@@ -569,17 +592,19 @@ pub enum Risk {
     ManyFound { most: u64 },
     /// a login that asks for the PIN each time, for one site: an Allow is the PIN
     PinLogin { login: String, site: String },
+    /// a site that wants its person proven, or such a login, by a passkey: the same
+    PinPasskey { login: String, site: String },
 }
 
 impl Risk {
     /// Asked at every level, "Allow everything" too: passwords go to a
     /// browser, and what runs in it nobody can tell (extension.md, Safety)
     pub fn always(&self) -> bool {
-        matches!(self, Self::ManySites { .. } | Self::ManyLogins { .. } | Self::ManyFound { .. } | Self::PinLogin { .. })
+        matches!(self, Self::ManySites { .. } | Self::ManyLogins { .. } | Self::ManyFound { .. } | Self::PinLogin { .. } | Self::PinPasskey { .. })
     }
     /// Whether the person proves who they are with the Allow
     pub fn proof(&self) -> bool {
-        matches!(self, Self::PinLogin { .. })
+        matches!(self, Self::PinLogin { .. } | Self::PinPasskey { .. })
     }
     pub fn in_owner(mut self, owner: &str) -> Self {
         match &mut self {
@@ -640,6 +665,7 @@ impl Risk {
             Risk::ManySites { most } => format!("see your logins for more than {most} sites in a minute"),
             Risk::ManyLogins { most } => format!("fill more than {most} different logins in an hour"),
             Risk::ManyFound { most } => format!("search through more than {most} of your logins in an hour"),
+            Risk::PinPasskey { login, site } => format!("sign in to {site} with the passkey of \u{201c}{login}\u{201d}"),
             Risk::PinLogin { login, site } => format!("fill \u{201c}{login}\u{201d} on {site}"),
         }
     }
@@ -830,7 +856,7 @@ impl Request {
             PhotosList { .. } | PhotosGet { .. } | PhotosImport { .. } | PhotosExport { .. } | PhotosAlbums
             | PhotosAlbumAdd { .. } | PhotosAlbumRemove { .. } | PhotosTrash { .. } => Service::Photos,
             ComputersList | ComputersReach { .. } | ComputersConnect { .. } | ComputersKey | ComputersSign { .. } => Service::Computers,
-            PasswordsFits { .. } | PasswordsFind { .. } | PasswordsFill { .. } | PasswordsCode { .. } | PasswordsCopy { .. } | PasswordsMake { .. } | PasswordsUsed { .. } | PasswordsKnown { .. } | PasswordsKeep { .. } | PasswordsOpen => Service::Passwords,
+            PasswordsFits { .. } | PasswordsFind { .. } | PasswordsFill { .. } | PasswordsCode { .. } | PasswordsCopy { .. } | PasswordsPasskeys { .. } | PasswordsPasskey { .. } | PasswordsMake { .. } | PasswordsUsed { .. } | PasswordsKnown { .. } | PasswordsKeep { .. } | PasswordsOpen => Service::Passwords,
         }
     }
 
@@ -846,14 +872,14 @@ impl Request {
             | GitPackageDownload { .. } | GitCaches { .. } | GitSecrets { .. } | GitOnFailure { choice: None, .. } | GitActions { .. } | GitActionUpdates { .. }
             | FilesList { .. } | FilesGet { .. } | MailList { .. } | MailRead { .. } | PhotosList { .. }
             | PhotosGet { .. } | PhotosExport { .. } | PhotosAlbums | ComputersList | ComputersReach { .. }
-            | ComputersKey | PasswordsFits { .. } | PasswordsFind { .. } | PasswordsFill { .. } | PasswordsCode { .. } | PasswordsMake { .. } | PasswordsKnown { .. } | PasswordsOpen => false,
+            | ComputersKey | PasswordsFits { .. } | PasswordsFind { .. } | PasswordsFill { .. } | PasswordsCode { .. } | PasswordsPasskeys { .. } | PasswordsMake { .. } | PasswordsKnown { .. } | PasswordsOpen => false,
             GitTalk { action } => talk(action).map_or(true, |t| t.writes),
             GitPush { .. } | GitLfsUpload { .. } | GitPublic { .. } | GitPrivate { .. } | GitDescribe { .. }
             | GitDelete { .. } | GitRerun { .. } | GitRunWorkflow { .. } | GitRunDelete { .. } | GitReleasePublish { .. } | GitReleaseDelete { .. }
             | GitCacheDelete { .. } | GitSecretSet { .. } | GitSecretDelete { .. } | GitOnFailure { choice: Some(_), .. } | GitActionUpdate { .. } | GitActionAdd { .. } | GitPackagePublish { .. }
             | GitPackageDelete { .. } | FilesPut { .. } | FilesDelete { .. } | MailSend { .. }
             | PhotosImport { .. } | PhotosAlbumAdd { .. } | PhotosAlbumRemove { .. } | PhotosTrash { .. }
-            | ComputersConnect { .. } | ComputersSign { .. } | PasswordsCopy { .. } | PasswordsUsed { .. } | PasswordsKeep { .. } => true,
+            | ComputersConnect { .. } | ComputersSign { .. } | PasswordsCopy { .. } | PasswordsPasskey { .. } | PasswordsUsed { .. } | PasswordsKeep { .. } => true,
         }
     }
 
@@ -923,6 +949,8 @@ impl Request {
             PasswordsFill { .. } => "passwords.fill",
             PasswordsCode { .. } => "passwords.code",
             PasswordsCopy { .. } => "passwords.copy",
+            PasswordsPasskeys { .. } => "passwords.passkeys",
+            PasswordsPasskey { .. } => "passwords.passkey",
             PasswordsFind { .. } => "passwords.find",
             PasswordsMake { .. } => "passwords.make",
             PasswordsUsed { .. } => "passwords.used",
@@ -1279,6 +1307,12 @@ impl Request {
                 origin.as_deref().map_or(Ok(()), site)
             }
             PasswordsUsed { password, .. } => ((8..=64).contains(&password.len()) && password.bytes().all(|b| b.is_ascii_graphic())).then_some(()).ok_or_else(|| "not a password made here".into()),
+            PasswordsPasskeys { origin, rp, allow } => passkeys(origin, rp, allow),
+            PasswordsPasskey { origin, rp, allow, challenge, id, passkey, .. } => {
+                passkeys(origin, rp, allow)?;
+                login_id(id)?;
+                (challenge.len() >= 22 && [challenge, passkey].into_iter().all(|s| coded(s))).then_some(()).ok_or_else(|| "not a passkey's request".into())
+            }
             PasswordsMake { length, .. } => (8..=64).contains(length).then_some(()).ok_or_else(|| "a password of 8 to 64 characters".into()),
             PasswordsFill { origin, id, .. } | PasswordsCode { origin, id, .. } | PasswordsCopy { origin, id, .. } => {
                 site(origin)?;
@@ -1341,6 +1375,19 @@ impl Request {
 fn login_id(id: &str) -> Result<(), String> {
     let ok = !id.is_empty() && id.len() <= 64 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
     ok.then_some(()).ok_or_else(|| "not a login's id".into())
+}
+
+// base64url, or an id as the Bitwarden apps write it
+fn coded(s: &str) -> bool {
+    !s.is_empty() && s.len() <= 1400 && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.=".contains(&b))
+}
+
+// a site's request for a passkey: whether it may ask for that name is
+// Passwords' to say (core/passwords/src/passkey.rs)
+fn passkeys(origin: &str, rp: &str, allow: &[String]) -> Result<(), String> {
+    site(origin)?;
+    let name = !rp.is_empty() && rp.len() <= 253 && rp.bytes().all(|b| b.is_ascii_alphanumeric() || b"-.".contains(&b));
+    (name && allow.len() <= 64 && allow.iter().all(|a| coded(a))).then_some(()).ok_or_else(|| "not a passkey's request".into())
 }
 
 // what a person typed in a login form

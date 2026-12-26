@@ -2,7 +2,7 @@
 // are none to show, from the app's words alone
 const COLOURS = ["#1D4470", "#1D5C42", "#8F3215", "#6B4510", "#2E6F8E", "#5B3E96", "#16304F"];
 export const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids.filter(Boolean)); return e; };
-const tile = (name) => {
+export const tile = (name) => {
   const s = el("span", { className: "tile", textContent: (name.trim()[0] ?? "?").toUpperCase(), ariaHidden: "true" });
   s.style.backgroundColor = COLOURS[[...name].reduce((n, c) => (n * 31 + c.codePointAt(0)) >>> 0, 0) % COLOURS.length];
   return s;
