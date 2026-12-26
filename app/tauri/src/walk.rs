@@ -1246,6 +1246,10 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
             walk_git()?.push_part(repo)?;
             commonty_git::app::tell_moved(repo);
         }
+        if let Some(repo) = value["gitTaller"].as_str() {
+            walk_git()?.push_taller(repo, "taller")?;
+            commonty_git::app::tell_moved(repo);
+        }
         if let Some(wrong) = value["clockWrong"].as_bool() {
             w.clock_wrong = wrong;
         }
@@ -2414,9 +2418,28 @@ fn desktop() -> Vec<Step> {
         s("GitBoardDrawn", "__w.click('.frow .fname', 'board.kicad_pcb')", "=(window.__note = `${document.querySelector('c-preview')?.dataset.state} in ${Math.round(document.querySelector('c-preview')?.took)} ms: ${document.querySelector('c-preview .size, c-preview .pv-said')?.textContent}`) && document.querySelector('c-preview')?.dataset.state === 'done' && document.querySelector('c-preview .size').textContent === '40 × 30 mm' && ((c) => { const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 0; i < d.length; i += 4) if (d[i] > 150 && d[i + 1] < 90 && d[i + 2] < 90) n++; return n > 500; })(document.querySelector('c-preview canvas'))"),
         s("GitDrawing", "__w.click('c-repohead .tabs a', 'Code')", "=[...document.querySelectorAll('.tree-card .frow .fname')].some((f) => f.textContent === 'mark.svg')"),
         s("GitDrawingDrawn", "__w.click('.frow .fname', 'mark.svg')", "=(window.__note = `${document.querySelector('c-preview')?.dataset.state}: ${document.querySelector('c-preview .size, c-preview .pv-said')?.textContent}`) && document.querySelector('c-preview')?.dataset.state === 'done' && document.querySelector('c-preview .size').textContent === '120 × 80'"),
+        // a ForgeCAD document, built from itself and the file it names; where
+        // the app has no program for that, one line says so over the code
+        s("GitForge", "__w.click('c-repohead .tabs a', 'Code')", "=[...document.querySelectorAll('.tree-card .frow .fname')].some((f) => f.textContent === 'stand.fg')"),
+        s("GitForgeDrawn", "__w.click('.frow .fname', 'stand.fg')", "=((p) => (window.__note = `${p?.dataset.state} in ${Math.round(p?.took)} ms: ${p?.querySelector('.size, .pv-said')?.textContent}`) && (p.dataset.state === 'done' ? p.querySelector('.size').textContent === '60 × 40 × 24 mm' && p.textContent.includes('lid') : p.dataset.state === 'plain' && p.querySelector('.pv-said').textContent === 'This kind of file can\\'t be drawn on this computer yet.' && p.textContent.includes('assembly')))(document.querySelector('c-preview'))"),
+        // one that can't be drawn, here or anywhere: why, and its text
+        s("GitDamaged", "__w.click('c-repohead .tabs a', 'Code')", "=[...document.querySelectorAll('.tree-card .frow .fname')].some((f) => f.textContent === 'damaged.step')"),
+        s("GitDamagedText", "__w.click('.frow .fname', 'damaged.step')", "=document.querySelector('c-preview')?.dataset.state === 'plain' && (window.__note = document.querySelector('c-preview .pv-said')?.textContent) && document.querySelector('c-preview').textContent.includes('ISO-10303-21')"),
         s("GitPartCommits", "__w.click('c-repohead .tabs a', 'Commits')", "=[...document.querySelectorAll('.crow .cmsg')].filter((m) => m.textContent === 'part.stl').length === 2"),
         s("GitPartChanged", "__w.click('.crow .cmsg', 'part.stl')", "=document.querySelector('c-preview')?.dataset.state === 'done' && document.querySelector('c-preview .size').textContent === '60 × 40 × 6 mm → 60 × 40 × 18 mm' && [...document.querySelectorAll('c-preview .pv-names span')].map((n) => n.textContent).join() === 'Before,After'"),
+        // its header pressed: all of it is seen
+        s("GitPartWhole", "document.querySelector('c-preview .pv-path').click()", "=((r) => (window.__note = `${[r.top, r.bottom, innerHeight].map(Math.round)}`) && r.bottom <= innerHeight && r.top < 130)(document.querySelector('c-preview .pv').getBoundingClientRect())"),
         s("GitPartOverlay", "__w.click('c-preview [role=tab]', 'Overlay')", "=!document.querySelector('c-preview .pv-keys').hidden && document.querySelector('c-preview .pv-keys').textContent === 'AddedRemoved'"),
+        // the same in a pull request's files: a part of a STEP file and a
+        // board, before and after and as one
+        s("GitPartPulls", "__w.world({ gitTaller: 'hedge' }).then(() => __w.click('c-repohead .tabs a', 'Pull requests'))", "=document.querySelector('.trows .empty')?.textContent === 'No open pull requests'"),
+        s("GitPartNewPull", "__w.click('.tools a.gbtn', 'New pull request')", "=document.querySelector('#pull-head')?.value === 'taller' && document.querySelector('#pull-base')?.value === 'main'"),
+        s("GitPartPullOpened", "__w.type('#pull-title', 'A taller bracket'); __w.click('.talk-form button[type=submit]')", "=document.querySelector('.thead h1, .thead')?.textContent.includes('A taller bracket') && document.querySelector('.tside.merge h2')?.textContent === 'Ready to merge'"),
+        s("GitPartPullFiles", "__w.click('.thread-main c-tabs a', 'Files')", "=[...document.querySelectorAll('.pull-file-row .name')].map((n) => n.textContent).join() === 'All 2 files,board.kicad_pcb,bracket.step'"),
+        s("GitPartPullBoard", "__w.click('.pull-file-row .name', 'board.kicad_pcb')", "=document.querySelectorAll('.pull-file').length === 1 && ((p) => (window.__note = `${p?.dataset.state}: ${p?.querySelector('.size, .pv-said')?.textContent}`) && p.dataset.state === 'done' && [...p.querySelectorAll('.pv-names span')].map((n) => n.textContent).join() === 'Before,After')(document.querySelector('.pull-file c-preview')) && ((r) => (window.__note += ` ${[r.top, r.bottom, innerHeight].map(Math.round)}`) && r.bottom <= innerHeight && r.top < 130)(document.querySelector('c-preview .pv').getBoundingClientRect())"),
+        s("GitPartPullBoardOverlay", "__w.click('c-preview [role=tab]', 'Overlay')", "=!document.querySelector('c-preview .pv-keys').hidden && document.querySelector('c-preview .pv-keys').textContent === 'AddedRemoved'"),
+        s("GitPartPullStep", "__w.click('.pull-file-row .name', 'bracket.step')", "=document.querySelectorAll('.pull-file').length === 1 && ((p) => (window.__note = `${p?.dataset.state}: ${p?.querySelector('.size, .pv-said')?.textContent}`) && (p.dataset.state === 'done' ? p.querySelector('.size').textContent === '60 × 40 × 6 mm → 60 × 40 × 18 mm' && [...p.querySelectorAll('.pv-names span')].map((n) => n.textContent).join() === 'Before,After' : p.dataset.state === 'plain' && p.querySelector('.pv-said').textContent.includes('can\\'t be drawn on this computer yet.')))(document.querySelector('.pull-file c-preview')) && (document.querySelector('c-preview').dataset.state === 'plain' || ((r) => (window.__note += ` ${[r.top, r.bottom, innerHeight].map(Math.round)}`) && r.bottom <= innerHeight && r.top < 130)(document.querySelector('c-preview .pv').getBoundingClientRect()))"),
+        s("GitPartPullStepOverlay", "(() => { if (document.querySelector('c-preview').dataset.state === 'done') __w.click('c-preview [role=tab]', 'Overlay'); })()", "=document.querySelector('c-preview').dataset.state === 'plain' || (!document.querySelector('c-preview .pv-keys').hidden && document.querySelector('c-preview .pv-keys').textContent === 'AddedRemoved')"),
         s("StateClockWrong", "__w.world({ offline: false, clockWrong: true }).then(async () => (await import('./app.js')).refresh())", "=document.querySelector('#offline:not([hidden])')?.textContent.includes('clock is wrong')"),
         s("StateClockRight", "__w.world({ clockWrong: false }).then(async () => (await import('./app.js')).refresh())", "=document.querySelector('#offline').hidden"),
         s("StateOffline", "__w.world({ offline: true })", "#offline:not([hidden]) c-button"),

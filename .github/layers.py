@@ -45,6 +45,8 @@ LAYERS = {
     "core/compute": CORE,
     "core/updates": CORE,
     "core/held": CORE,
+    # what a STEP file looks like, for the viewers of every app that holds files
+    "core/shapes": CORE,
     "core/loopback": CORE,
     # reads and draws PDFs for Pages, Files and Mail alike (docs/design/pdf.md): it uses nothing of the apps
     "core/pdf": CORE,
