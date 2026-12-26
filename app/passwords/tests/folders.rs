@@ -1,6 +1,8 @@
 //! A password folder shared in a family, through the app's own path: a users
-//! service, two boxes, and two members' devices
-use crate::folders::{ask, kept, refresh};
+//! service, two boxes, and two members' devices. A program of its own: a
+//! process has one Passwords, on one device
+#![cfg(unix)]
+use commonty_app_passwords::folders::{ask, kept, refresh};
 use commonty_accounts::codes::{invite_code, invite_key, new_secret};
 use commonty_accounts::transport::Http;
 use commonty_accounts::{Speaker, Users};
@@ -20,7 +22,7 @@ use serde_json::{json, Value};
 use std::sync::Arc;
 
 struct Window(Device);
-impl crate::passwords::Shell for Window {
+impl commonty_app_passwords::passwords::Shell for Window {
     fn device(&self, f: &mut dyn FnMut(&Device)) {
         f(&self.0)
     }
@@ -40,7 +42,7 @@ fn entries(d: &Device) -> Vec<String> {
 
 #[test]
 fn a_folder_shared_in_a_family_is_read_written_and_taken_away() {
-    crate::register();
+    commonty_app_passwords::register();
     let rt = runtime();
     let tmp = tempfile::tempdir().unwrap();
     let owner_key = [5; 32];
@@ -119,7 +121,7 @@ fn a_folder_shared_in_a_family_is_read_written_and_taken_away() {
     assert_eq!(say(&ann, json!({ "do": "sharedPlaces" })).unwrap()[0]["id"], family.as_str());
 
     let folder = say(&ann, json!({ "do": "sharedNew", "org": family, "name": " House " })).unwrap()["id"].as_str().unwrap().to_string();
-    let (of_ann, of_ravi) = (crate::folders::Folders(Arc::new(Window(ann.clone()))), crate::folders::Folders(Arc::new(Window(ravi.clone()))));
+    let (of_ann, of_ravi) = (commonty_app_passwords::folders::Folders(Arc::new(Window(ann.clone()))), commonty_app_passwords::folders::Folders(Arc::new(Window(ravi.clone()))));
     of_ann.put(&folder, &login(1, "Broadband", "made-up")).unwrap();
     let _ = ravi.shared_maintenance();
     let _ = ann.shared_maintenance();
@@ -154,10 +156,10 @@ fn a_folder_shared_in_a_family_is_read_written_and_taken_away() {
     org(json!({ "do": "remove", "id": family, "person": ravi_key, "pin": PIN }));
     refresh(&ravi).unwrap();
     assert!(kept(&ravi).is_empty());
-    assert!(crate::folders::Folders(Arc::new(Window(ravi.clone()))).put(&folder, &login(3, "Late", "made-up")).is_err());
+    assert!(commonty_app_passwords::folders::Folders(Arc::new(Window(ravi.clone()))).put(&folder, &login(3, "Late", "made-up")).is_err());
 
     // Passwords turned off: the copy goes
-    crate::folders::forget(&ann);
+    commonty_app_passwords::folders::forget(&ann);
     assert!(!ann.dir.join("passwords-shared").exists() && dir.exists());
     rt.shutdown_background();
 }

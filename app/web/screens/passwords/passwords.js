@@ -218,7 +218,7 @@ async function addNew(page) {
 const foundLinks = () => { const q = query.trim().toLowerCase(); return (sends?.sends ?? []).filter((x) => !q || [x.name, x.text, x.fileName].filter(Boolean).join(" ").toLowerCase().includes(q)); };
 
 // the shared folder that is open, if one is
-const openShared = () => (kind.startsWith("shared:") ? data?.shared.find((f) => `shared:${f.id}` === kind) : null);
+const openShared = () => (kind.startsWith("shared:") ? data?.shared?.find((f) => `shared:${f.id}` === kind) : null);
 
 function sidebar(page) {
   const items = live();
@@ -493,7 +493,7 @@ function detail(page, r) {
     el("div", { className: "pw-ihead" }, tile(r),
       el("div", { className: "pw-it" }, el("h1", { text: r.name }), el("span", { className: "pw-sub", text: [TYPE_WORD[r.type], folder].filter(Boolean).join(" · ") })),
       attach,
-      r.editable && !r._shared && !trashed && data.shared.some((f) => f.write) ? el("c-button", { label: "Share", variant: "secondary", size: "small", onclick: () => moveInto(r, data.shared.filter((f) => f.write), async (to) => { kind = `shared:${to}`; picked = r.id; await load(page); toast("Moved to the shared folder"); }) }) : null,
+      r.editable && !r._shared && !trashed && (data.shared ?? []).some((f) => f.write) ? el("c-button", { label: "Share", variant: "secondary", size: "small", onclick: () => moveInto(r, data.shared.filter((f) => f.write), async (to) => { kind = `shared:${to}`; picked = r.id; await load(page); toast("Moved to the shared folder"); }) }) : null,
       r.editable && !trashed ? el("c-button", { label: "Edit", variant: "secondary", size: "small", onclick: () => { const d = drafts.find((x) => x.item.id === r.id); if (d) openDraft(d); else startEditing(structuredClone(r)); redraw(page); } }) : null),
     weak ? el("c-notice", { tone: "warn", text: weak.text }) : null,
     rows.length ? el("div", { className: "card pw-card" }, ...rows) : null,
@@ -696,7 +696,7 @@ async function load(page) {
   await readDrafts(page);
   await readChecks(page);
   // behind everything else: a service or a box that does not answer keeps nothing waiting
-  const now = await ask({ do: "sharedPlaces" }).catch(() => places);
+  const now = await ask({ do: "sharedPlaces" }).then((l) => l ?? [], () => places);
   if (JSON.stringify(now) !== JSON.stringify(places)) { places = now; if (page.isConnected && !editing && !sendEditing) redraw(page); }
 }
 

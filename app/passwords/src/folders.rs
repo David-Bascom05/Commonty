@@ -49,8 +49,16 @@ pub fn is_one(ns: &Namespace) -> bool {
     ns.service == service_name(PASSWORDS)
 }
 
+// how often the copy was removed: what was being read then is not written after it
+static GONE: Mutex<u64> = Mutex::new(0);
+fn gone() -> std::sync::MutexGuard<'static, u64> {
+    GONE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 /// The copy kept here goes
 pub fn drop_all(dir: &Path) {
+    let mut times = gone();
+    *times += 1;
     let _ = std::fs::remove_dir_all(dir.join(KEPT));
 }
 
@@ -99,7 +107,11 @@ pub fn kept(d: &Device) -> Vec<Kept> {
     s.memory(|m: &mut Mem| m.0.get_or_insert(v).clone()).unwrap_or_default()
 }
 
-fn keep(d: &Device, folders: Vec<Kept>) -> Result<(), String> {
+fn keep(d: &Device, folders: Vec<Kept>, since: u64) -> Result<(), String> {
+    let times = gone();
+    if *times != since {
+        return Err("the folders were removed from this device meanwhile".into());
+    }
     let s = d.this_sitting().ok_or("locked")?;
     let plain = Zeroizing::new(serde_json::to_vec(&folders).map_err(|e| e.to_string())?);
     s.memory(|m: &mut Mem| m.0 = Some(folders)).ok_or("locked")?;
@@ -153,6 +165,7 @@ fn hex_short(k: &[u8; 32]) -> String {
 /// and a folder no longer given to it, go. Whether anything is different
 pub fn refresh(d: &Device) -> Result<bool, String> {
     let _one = READING.lock().unwrap_or_else(|e| e.into_inner());
+    let since = *gone();
     let before = kept(d);
     let mut out: Vec<Kept> = Vec::new();
     let orgs = d.org(&Org::List)?;
@@ -178,13 +191,14 @@ pub fn refresh(d: &Device) -> Result<bool, String> {
         }
     }
     let changed = seen(&out) != seen(&before);
-    keep(d, out)?;
+    keep(d, out, since)?;
     Ok(changed)
 }
 
 /// One folder the feed says changed, or this device changed
 pub fn refresh_one(d: &Device, ns: &Namespace) -> Result<bool, String> {
     let _one = READING.lock().unwrap_or_else(|e| e.into_inner());
+    let since = *gone();
     let mut all = kept(d);
     let id = id_of(ns);
     let at = all.iter().position(|f| f["id"] == id.as_str());
@@ -194,7 +208,7 @@ pub fn refresh_one(d: &Device, ns: &Namespace) -> Result<bool, String> {
         Some(i) => all[i] = f,
         None => all.push(f),
     }
-    keep(d, all)?;
+    keep(d, all, since)?;
     Ok(changed)
 }
 

@@ -4,8 +4,6 @@
 //! (commonty-app-device) and told what it does through its hooks. The window
 //! gives it a `Shell` (events and bringing itself forward) when it starts
 pub mod checks;
-#[cfg(all(test, unix))]
-mod e2e_folders;
 pub mod folders;
 pub mod icons;
 pub mod passwords;
