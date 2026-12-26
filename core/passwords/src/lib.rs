@@ -18,6 +18,7 @@ pub mod import;
 pub mod sends;
 pub mod sharing;
 pub mod keys;
+pub mod recent;
 pub mod sso;
 pub mod tokens;
 pub mod vault;
@@ -103,6 +104,11 @@ impl Passwords {
     /// shared with the other loopback services
     pub fn new(dir: &Path, cert: Arc<Certificate>) -> Passwords {
         Passwords { dir: dir.to_path_buf(), cert, api: OnceLock::new(), server: Mutex::new(None), problem: Mutex::new(None), unlocked: Mutex::new(false) }
+    }
+
+    /// The device's own data folder, which this server was made with
+    pub fn dir(&self) -> &Path {
+        &self.dir
     }
 
     /// The app around the server, once it is there (before `start_if_set_up`)

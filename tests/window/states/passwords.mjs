@@ -1,0 +1,180 @@
+// Passwords in a real window: what is changed in an entry, and what stays as
+// it was.
+//   node states/passwords.mjs <app/web> <chromium>
+// The app's own page with made-up answers (corner.mjs); nothing is asked of
+// any network.
+import assert from "node:assert/strict";
+import { createHmac } from "node:crypto";
+import { browser, page, serve } from "../corner.mjs";
+
+// a vault of made-up entries; what the page sends is kept in window.__sent
+// RFC 6238's own test value, and the same in base32
+const TEN = "GEZDGNBVGY3TQOJQ", KEPT = TEN + TEN, KEY = Buffer.from("12345678901234567890");
+// a name, what an entry keeps for its codes, and how they are made
+const CODES = [
+  ["Code plain", KEPT, "sha1", 6, 30],
+  ["Code 256", `otpauth://totp/x?secret=${KEPT}&algorithm=SHA256`, "sha256", 6, 30],
+  ["Code 512", `otpauth://totp/x?secret=${KEPT}&algorithm=SHA512&digits=8&period=60`, "sha512", 8, 60],
+  ["Code eight", `otpauth://totp/x?secret=${KEPT}&digits=8&period=60`, "sha1", 8, 60],
+];
+const APP = `(() => {
+  window.__codes = ${JSON.stringify(CODES.map((c) => c.slice(0, 2)))};
+  const entry = (id, name, more = {}, login = {}) => ({ id, type: 1, name, editable: true, favorite: false, folderId: null, notes: null, revisionDate: "2026-12-22T10:00:00.000Z", deletedDate: null,
+    login: { username: "ana", password: "correct horse battery", totp: null, uris: [], ...login }, ...more });
+  window.__sent = [];
+  window.__made = [];
+  window.__items = [
+    entry("a", "Bank", {}, { uris: [{ uri: "https://bank.example", match: 3, uriChecksum: "one" }, { uri: "https://pay.bank.example", match: 1, uriChecksum: "two" }, { uri: "androidapp://org.example.bank", match: null }] }),
+    entry("b", "Cafe"),
+    entry("c", "Old gym", { deletedDate: "2026-09-20T10:00:00.000Z", goes: new Date(2027, 0, 24, 12).getTime() }),
+    entry("e", "Old club", { deletedDate: "2026-09-20T10:00:00.000Z", goes: null }),
+    ...window.__codes.map(([name, totp], i) => entry("t" + i, name, {}, { totp })),
+    entry("d", "Bank (conflict, phone, 2026-12-20)", { editable: false }, { password: "from the phone" }),
+  ];
+  const answers = {
+    status: () => ({ on: true, open: true, setUp: true }), items: () => ({ items: window.__items, folders: [], shared: [], revision: 1 }), sends: () => ({ available: false }), emergency: () => ({ available: false }), draftRead: () => ({ drafts: [] }), madeRead: () => ({ made: window.__made }),
+    madeKeep: (a) => { window.__made.unshift({ password: a.password, at: Date.now() }); }, madeClear: () => { window.__made = []; },
+    save: (a) => { const at = window.__items.findIndex((r) => r.id === a.item.id); const r = { ...a.item, id: a.item.id ?? "new" }; if (at < 0) window.__items.push(r); else window.__items[at] = r; return r; },
+  };
+  window.__TAURI__ = { core: { convertFileSrc: () => "", invoke: (name, args) => {
+    if (name === "status") return Promise.resolve({ setUp: true, unlocked: true, username: "ann", account: { name: "ann" }, apps: ["passwords"], settings: {} });
+    if (name !== "passwords") return Promise.resolve(null);
+    if (!["status", "items", "sends", "emergency", "draftRead", "madeRead"].includes(args.action.do)) window.__sent.push(structuredClone(args.action));
+    return Promise.resolve(structuredClone(answers[args.action.do]?.(args.action) ?? null));
+  } } };
+})();`;
+
+const [web, chromium] = process.argv.slice(2);
+const site = await serve(web), b = await browser(chromium);
+const failed = [];
+const START = `
+  window.__button = (label, within = document) => [...within.querySelectorAll("c-button")].find((x) => x.checkVisibility() && x.textContent.trim() === label);
+  window.__press = (label, within) => { const x = window.__button(label, within); if (!x) throw new Error("no button " + label); (x.querySelector("button") ?? x).click(); };
+  window.__fields = (label) => [...document.querySelectorAll(".pw-form c-field")].filter((f) => f.label === label || f.getAttribute("label") === label || f.textContent.trim().startsWith(label));
+  window.__type = (f, text) => { const i = f.querySelector("input, textarea"); i.value = text; i.dispatchEvent(new InputEvent("input", { bubbles: true })); };
+`;
+// one step, on a page of its own
+const step = async (name, does) => {
+  const p = await page(b, { width: 1280, height: 800, script: APP });
+  try {
+    await p.open(site.url);
+    await p.until("document.querySelector('.home-page .app')", "Home");
+    await p.run(START);
+    await p.run(`window.__went = import("./app.js").then((m) => { m.go("passwords"); })`);
+    await p.until("document.querySelectorAll('.pw c-listitem').length > 1", "the list");
+    const pick = async (title) => { await p.run(`[...document.querySelectorAll(".pw c-listitem")].find((x) => x.textContent.includes(${JSON.stringify(title)})).click()`); await p.until(`document.querySelector(".pw-it h1")?.textContent === ${JSON.stringify(title)}`, title); };
+    const sent = async (what) => { await p.until(`window.__sent.some((a) => a.do === "${what}")`, `${what} sent`); return p.run(`window.__sent.filter((a) => a.do === "${what}").pop()`); };
+    await does(p, { pick, sent, press: (l) => p.run(`window.__press(${JSON.stringify(l)})`) });
+    console.log(`ok   ${name}`);
+  } catch (e) { failed.push(name); console.error(`FAIL ${name}: ${e.message}`); }
+  await p.close();
+};
+
+await step("one website changed, the others as they were", async (p, { pick, sent, press }) => {
+  await pick("Bank");
+  await press("Edit");
+  await p.run(`window.__type(window.__fields("Website")[0], "https://new.bank.example")`);
+  await press("Save");
+  assert.deepEqual((await sent("save")).item.login.uris, [{ uri: "https://new.bank.example", match: 3 }, { uri: "https://pay.bank.example", match: 1, uriChecksum: "two" }, { uri: "androidapp://org.example.bank", match: null }]);
+});
+
+await step("a website added, and one emptied goes", async (p, { pick, sent, press }) => {
+  await pick("Bank");
+  await press("Edit");
+  assert.equal(await p.run(`window.__fields("Website").length`), 3);
+  await press("Add a website");
+  await p.run(`window.__type(window.__fields("Website")[3], "https://help.bank.example")`);
+  await p.run(`window.__type(window.__fields("Website")[1], "")`);
+  await press("Save");
+  assert.deepEqual((await sent("save")).item.login.uris.map((u) => u.uri), ["https://bank.example", "androidapp://org.example.bank", "https://help.bank.example"]);
+});
+
+await step("the first website of an entry that had none", async (p, { pick, sent, press }) => {
+  await pick("Cafe");
+  await press("Edit");
+  await p.run(`window.__type(window.__fields("Website")[0], "https://cafe.example")`);
+  await press("Save");
+  assert.deepEqual((await sent("save")).item.login.uris, [{ uri: "https://cafe.example", match: null }]);
+});
+
+const trash = `[...document.querySelectorAll(".pw c-sidenav [role=option], .pw c-sidenav button, .pw c-sidenav a")].find((x) => x.checkVisibility() && x.textContent.includes("Trash"))`;
+const act = (p, words) => p.run(`(() => { const x = [...document.querySelectorAll(".pw-item c-row button")].find((x) => x.checkVisibility() && x.textContent.trim() === ${JSON.stringify(words)}); if (!x) throw new Error("no " + ${JSON.stringify(words)}); x.click(); })()`);
+
+await step("an entry in Trash is restored", async (p, { pick, sent }) => {
+  await p.run(`${trash}.click()`);
+  await pick("Old gym");
+  assert.equal(await p.run(`Boolean(window.__button("Edit"))`), false);
+  await act(p, "Restore");
+  assert.deepEqual(await sent("trash"), { do: "trash", id: "c", on: false });
+});
+
+await step("Trash says when each entry goes", async (p, { pick }) => {
+  await p.run(`${trash}.click()`);
+  const day = await p.run("new Date(2027, 0, 24, 12).toLocaleDateString()");
+  await pick("Old gym");
+  assert.ok((await p.run(`[...document.querySelectorAll(".pw c-listitem")].find((x) => x.textContent.includes("Old gym")).textContent`)).includes(`Goes ${day}`));
+  assert.ok((await p.run(`document.querySelector(".pw-item").innerText`)).includes(`Deleted for good on ${day}`));
+  await pick("Old club");
+  assert.ok((await p.run(`document.querySelector(".pw-item").innerText`)).includes("Stays until you delete it"));
+});
+
+await step("an entry in Trash is deleted for good, once that is said again", async (p, { pick, sent }) => {
+  await p.run(`${trash}.click()`);
+  await pick("Old gym");
+  await act(p, "Delete forever");
+  await p.run("new Promise((r) => setTimeout(r, 200))");
+  assert.equal(await p.run("window.__sent.length"), 0);
+  await p.run(`[...document.querySelectorAll(".pw-item c-row .danger, .c-popup .danger")].filter((x) => x.checkVisibility()).pop().click()`);
+  assert.deepEqual(await sent("purge"), { do: "purge", id: "c" });
+});
+
+await step("another device's version of an entry is deleted, the entry stays", async (p, { pick, sent }) => {
+  await pick("Bank (conflict, phone, 2026-12-20)");
+  await act(p, "Delete this version");
+  await p.run("new Promise((r) => setTimeout(r, 200))");
+  assert.equal(await p.run("window.__sent.length"), 0);
+  await p.run(`[...document.querySelectorAll(".pw-item c-row .danger, .c-popup .danger")].filter((x) => x.checkVisibility()).pop().click()`);
+  assert.deepEqual(await sent("purge"), { do: "purge", id: "d" });
+});
+
+await step("a password made and used is there again, though the entry was never saved", async (p, { pick, sent, press }) => {
+  await pick("Cafe");
+  await press("Edit");
+  await press("Generate");
+  await p.run("new Promise((r) => setTimeout(r, 200))");
+  assert.equal(await p.run(`Boolean(window.__button("Made before"))`), false, "none yet: nothing is said of it");
+  await press("Use this");
+  const { password } = await sent("madeKeep");
+  assert.equal(await p.run(`window.__fields("Password")[0].value`), password);
+  await press("Cancel");
+  await p.until(`window.__button("Discard")`, "the question");
+  await press("Discard");
+  await p.until(`window.__button("Edit")`, "the entry");
+  await press("Edit");
+  await press("Generate");
+  await p.until(`window.__button("Made before")`, "Made before");
+  const hidden = `!document.querySelector(".pw-made .pw-card").checkVisibility()`;
+  assert.ok(await p.run(hidden));
+  await press("Made before");
+  assert.equal(await p.run(`document.querySelectorAll(".pw-made c-copyfield").length`), 1);
+  assert.ok(!(await p.run(`document.querySelector(".pw-made").innerText`)).includes(password), "covered until Show");
+  await press("Clear");
+  await sent("madeClear");
+  await p.until(`!window.__button("Made before")`, "gone");
+});
+
+for (const [name, , hash, digits, period] of CODES) {
+  await step(`a one-time code: ${name}`, async (p, { pick }) => {
+    const made = (at) => { const t = Buffer.alloc(8); t.writeBigUInt64BE(BigInt(at)); const h = createHmac(hash, KEY).update(t).digest(), o = h.at(-1) & 15; return String((h.readUInt32BE(o) & 0x7fffffff) % 10 ** digits).padStart(digits, "0"); };
+    await pick(name);
+    await p.until(`/\\d/.test(document.querySelector(".pw-otp code, .pw-otp .mono, .pw-otp span")?.textContent)`, "a code");
+    const now = Math.floor(Date.now() / 1000 / period), shown = await p.run(`document.querySelector(".pw-otp").firstElementChild.textContent.replace(/\\s/g, "")`);
+    // the one before too: the time may turn between the two
+    assert.ok([made(now), made(now - 1)].includes(shown), `${shown} is shown, ${made(now)} is right`);
+  });
+}
+
+await b.close();
+site.close();
+if (failed.length) { console.error(`${failed.length} of Passwords' steps failed`); process.exit(1); }
+console.log("Passwords keeps what was not changed");
