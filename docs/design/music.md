@@ -451,7 +451,9 @@ Under `music/` in its space's storage, every object sealed by storage
 - Lyrics (`music/l/<id>`): synced (LRC) and plain, embedded or from
   LRCLIB, kept with the track.
 - Originals (`music/o/<content>`): the file byte for byte. The same bytes
-  stored once (Movies' rule, after a byte-for-byte check).
+  stored once (Movies' rule, after a byte-for-byte check), unless their song
+  is in Trash or emptied: another device may free that one, so they are
+  stored anew.
 - Small copies (`music/c/<content>`): Opus, about 128 kbit/s, made at
   import (Quality, below).
 - Trash: a song's menu moves it to Music's Trash, and the page Trash (in the
