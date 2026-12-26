@@ -41,4 +41,5 @@ pub mod service;
 pub mod status;
 pub mod tpm;
 mod turns;
+pub mod places;
 pub mod wire;

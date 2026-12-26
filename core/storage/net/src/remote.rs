@@ -296,14 +296,27 @@ impl RemoteStore {
         self.routes.get(self.preferred.load(Ordering::Relaxed))
     }
 
-    fn send(&self, at: usize, frame: &[u8]) -> io::Result<Vec<u8>> {
+    // who waits for a request, and whether it is soon done (places.rs)
+    fn class(&self, req: &Request) -> crate::places::Class {
+        use crate::places::Class;
+        const SMALL: u64 = 256 * 1024;
+        if crate::relay_budget::effective(self.urgency) == Urgency::Background {
+            Class::Background
+        } else if req.body.len() as u64 > SMALL || (req.op == Op::Range && req.b > SMALL) {
+            Class::Large
+        } else {
+            Class::Small
+        }
+    }
+
+    fn send(&self, at: usize, frame: &[u8], class: crate::places::Class) -> io::Result<Vec<u8>> {
         let route = &self.routes[at];
         let url = match route {
             Route::Direct(url) => url,
             Route::Relay(_) => return self.send_relay(route, frame),
             Route::Net(to) => {
                 return match &self.link {
-                    Some(l) => l.exchange(to, frame),
+                    Some(l) => l.exchange(to, frame, class),
                     None => Err(io::Error::new(io::ErrorKind::NotConnected, "no transport")),
                 }
             }
@@ -365,7 +378,7 @@ impl RemoteStore {
             let frame = req.seal(self.signer.as_ref(), time.map_or_else(now, |t| t.max(now()))).map_err(other)?;
             let id = request_id(&frame).map_err(other)?;
             let sent = Instant::now();
-            match self.send(at, &frame) {
+            match self.send(at, &frame, self.class(req)) {
                 // refused by the Worker, not taken: its next turn, or none
                 Err(e) if matches!(self.routes[at], Route::Relay(_)) && commonty_storage::boxes::not_asked(&e) => {}
                 r => return Ok((id, sent, r?)),

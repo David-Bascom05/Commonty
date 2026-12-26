@@ -54,6 +54,12 @@ record names is closed with code 403 before it is handed on.
 - So no box is trusted, still. This reverses "no box-to-box channels" for
   transport only: a box may now hold a connection to another box, but takes
   nothing from it on its word (docs/design/storage.md, control-plane.md).
+- An app has at most two requests open to one box; the others wait on its
+  side (`core/storage/net/src/places.rs`). Those somebody waits for go first,
+  the small ones before the large. Background work (a sync) has one of the
+  two at most, and a turn after eight others. Waiting is no error while the
+  box answers, and is no part of the time an answer may take; when it stops
+  answering, everyone who waits goes on to their next route at once.
 
 ## Finding each other
 
