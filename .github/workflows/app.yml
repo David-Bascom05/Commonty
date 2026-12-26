@@ -157,6 +157,13 @@ jobs:
           p=(); for u in $UNITS; do p+=(-p "$u"); done
           # shellcheck disable=SC2086 # empty for main's cache, two words in a test
           cargo clippy --keep-going "${p[@]}" --all-targets -- $DENY
+      # what draws a STEP file, a program outside the workspace: that it can do
+      # nothing else is tried from inside it (docs/design/previews.md, STEP)
+      - name: The reader of 3D files, tried from inside
+        if: env.CARGO_CACHE_FRESH != 'true' && contains(needs.changes.outputs.linux, 'commonty-shapes')
+        timeout-minutes: 15
+        shell: bash
+        run: bash ../core/shapes/build.sh
       # the window, the bundled commands and the test agent, the very build
       # the walk makes, so this job's cache holds it (the git test pushes with
       # stock git, which finds git-remote-commonty on PATH, answered by the

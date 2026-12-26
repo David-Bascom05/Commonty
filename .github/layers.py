@@ -44,6 +44,8 @@ LAYERS = {
     "core/compute": CORE,
     "core/updates": CORE,
     "core/held": CORE,
+    # what a STEP file looks like, for the viewers of every app that holds files
+    "core/shapes": CORE,
     "core/loopback": CORE,
     "core/cli": CORE,
     "core/vmm": CORE,

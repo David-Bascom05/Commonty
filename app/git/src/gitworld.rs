@@ -109,7 +109,7 @@ impl World {
     }
 
     pub fn local(&self) -> commonty_git::app::Local {
-        commonty_git::app::Local::new(&self.root.join("git"), &self.username)
+        commonty_git::app::Local::new(&self.root.join("git"), &self.username).with_shapes(|file| commonty_shapes::shapes(file, || true))
     }
 
     pub fn storage(&self) -> PathBuf {
@@ -119,6 +119,11 @@ impl World {
     /// One action, as the window's command answers it; numbers for issues
     /// and pull requests from the world's own counter
     pub fn run(&self, action: Action) -> Result<Value, String> {
+        self.run_with(self.local(), action)
+    }
+
+    /// The same, with repositories read another way
+    pub fn run_with(&self, local: commonty_git::app::Local, action: Action) -> Result<Value, String> {
         // one client, lent to one action at a time, as the device's is: a
         // read waits while a fresh look has it out on the network
         static CLIENT: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -141,7 +146,7 @@ impl World {
         }
         let counter = Counter::world();
         let names_key = counter.key.verifying_key().to_bytes();
-        self.local()
+        local
             .with_counter(counter, Some(names_key))
             .run(&mut c, action)
     }
@@ -209,6 +214,33 @@ impl World {
         self.stock_git(&work, &["commit", "--quiet", "-m", "Merge"])?;
         let remote = format!("commonty://{}/{repo}", self.username);
         self.stock_git(&work, &["push", "--quiet", "--force", &remote, &format!("forged:{to}")])
+    }
+
+    /// Files for the viewers: a board, a drawing, and a 3D part, part.stl: a
+    /// block, and in a second commit a smaller one on top of it
+    pub fn push_part(&self, repo: &str) -> Result<(), String> {
+        fn block(lo: [f32; 3], hi: [f32; 3]) -> String {
+            let v = |i: usize| std::array::from_fn::<f32, 3, _>(|k| if i >> k & 1 == 1 { hi[k] } else { lo[k] });
+            [[0, 2, 3, 1], [4, 5, 7, 6], [0, 1, 5, 4], [2, 6, 7, 3], [0, 4, 6, 2], [1, 3, 7, 5]]
+                .iter()
+                .flat_map(|[a, b, c, d]| [[*a, *b, *c], [*a, *c, *d]])
+                .map(|t| {
+                    let corners: String = t.iter().map(|i| { let [x, y, z] = v(*i); format!("vertex {x} {y} {z}\n") }).collect();
+                    format!("facet normal 0 0 0\nouter loop\n{corners}endloop\nendfacet\n")
+                })
+                .collect()
+        }
+        self.push_file(repo, "main", "board.kicad_pcb", r#"(kicad_pcb (version 20241229) (generator "commonty_walk") (general (thickness 1.6)) (paper "A4")
+(layers (0 "F.Cu" signal) (2 "B.Cu" signal) (5 "F.SilkS" user) (25 "Edge.Cuts" user)) (net 0 "") (net 1 "GND")
+(gr_rect (start 10 10) (end 50 40) (stroke (width 0.1) (type solid)) (fill no) (layer "Edge.Cuts"))
+(gr_text "Lamp" (at 30 35 0) (layer "F.SilkS") (effects (font (size 3 3) (thickness 0.4))))
+(segment (start 15 15) (end 45 15) (width 2) (layer "F.Cu") (net 1)) (segment (start 15 20) (end 45 20) (width 2) (layer "B.Cu") (net 1)))"#)?;
+        self.push_file(repo, "main", "mark.svg", r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 80"><rect width="120" height="80" fill="#1d5c42"/><circle cx="60" cy="40" r="24" fill="#e0a21b"/></svg>"##)?;
+        self.push_file(repo, "main", "damaged.step", "ISO-10303-21;\nHEADER;\n")?;
+        let first = block([0.0, 0.0, 0.0], [60.0, 40.0, 6.0]);
+        self.push_file(repo, "main", "part.stl", &format!("solid part\n{first}endsolid part\n"))?;
+        let more = block([10.0, 10.0, 6.0], [22.0, 22.0, 18.0]);
+        self.push_file(repo, "main", "part.stl", &format!("solid part\n{first}endsolid part\nsolid post\n{more}endsolid post\n"))
     }
 
     /// A commit writing `path` on `branch`, pushed
