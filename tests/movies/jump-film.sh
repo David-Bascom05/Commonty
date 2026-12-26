@@ -25,4 +25,4 @@ esac
 SVT_LOG=1 "$ff" -hide_banner -loglevel error -y \
   -f lavfi -i "gradients=s=640x360:r=24:d=120:c0=red:c1=blue:c2=orange:c3=purple:n=4:speed=0.02:seed=7" \
   -f lavfi -i "sine=r=48000:f=220:d=120" \
-  -vf "drawbox=x=0:y=80:w=640:h=70:t=fill:color=black$bars,scale=$size:flags=neighbor" "${v[@]}" -c:a aac "$out"
+  -vf "drawbox=x=0:y=80:w=640:h=70:t=fill:color=black$bars,scale=$size:flags=neighbor,setsar=1" "${v[@]}" -c:a aac "$out"

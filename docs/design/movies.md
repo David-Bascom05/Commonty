@@ -422,7 +422,11 @@ that made them).
     (a quarter of a second at most): begun as it landed, it hung the window's
     player.
   - A jump in a file played as it is resets the window's buffers (`abort`)
-    before it feeds them from the new place.
+    before it feeds them from the new place, and not on the event of an update
+    that ended: a piece fed between that end and its event was cut off after
+    its first picture and never read again, and the film stood there for good.
+  - Paused, the copy of the new place's picture stands until the film plays on:
+    the window told of a second picture and still showed black (AV1).
 - If the window's decoder stops all the same, the film goes on from the same
   place, encoded anew, and that film is encoded anew while the app runs.
 - `tests/movies/jumps.py` makes 200 jumps in each of thirteen films made for it
@@ -430,7 +434,12 @@ that made them).
   rewrapped and converted) and reads the window's screen about 60 times a second:
   no black, green, half or foreign picture. Run by a person, not in CI: it takes
   up to an hour. `--hand` skips about with the display's own keyboard and mouse:
-  arrows tapped and held, the bar dragged and clicked, playing and paused. `--gpu` is for a computer whose graphics chip decodes.
+  arrows tapped and held, the bar dragged and clicked, playing and paused. Every picture is also compared with
+  the same one decoded in software by ffmpeg. `--chip` is for a computer whose
+  graphics chip decodes: three sizes, and of each film the decoder, format and
+  size; one the chip did not decode is "NOT PROVEN". Off the screen (Xvfb), so
+  it proves the chip's decoding and drawing, not the desktop's own way of
+  showing a window.
 - Tried and not kept: keeping the ranges of what was played when a jump begins
   another stream (a jump back is then inside what is loaded). A jump into the
   end of an earlier stream's range stalled, and the ranges fragmented over a

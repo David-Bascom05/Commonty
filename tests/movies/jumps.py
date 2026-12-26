@@ -62,7 +62,8 @@ SMALL = (80, 45)
 UNLIKE = 24
 # the walk's steps before the player that these runs do without
 SKIP = ("Login,SecurityKey,Recovery,RecoveryShow,RecoveryCheck,RecoveryCheckWrong,Approve,ApproveOlder,ApproveCompare,TypeCode,TypedCode,Welcome,"
-        "Scanned,ScannedCompare,Join,PickName,PinSix,PinShort,Home,Docs,MoviesRibbon,MoviesPlay,MoviesSeek,MoviesClose,MoviesImport,MoviesSlow,MoviesTmdb,MoviesOpenFails,MoviesEmpty,MoviesFull,MoviesUnread")
+        "Scanned,ScannedCompare,Join,PickName,PinSix,PinShort,Home,Docs,MoviesRibbon,MoviesPlay,MoviesSeek,MoviesClose,MoviesImport,MoviesSlow,MoviesTmdb,MoviesOpenFails,MoviesEmpty,MoviesFull,MoviesUnread,"
+        "MoviesFirstPaint,MoviesNoCaptions,MoviesSettings,MoviesSettingsBack,MoviesRemoved,MoviesRemoveUndone,MoviesRemovedAgain,MoviesTrash,MoviesTrashRestored,MoviesRestored")
 
 
 # how far each picture read was from the software decode
@@ -201,8 +202,9 @@ def press(d, said, what):
 def made_by(log):
     """Which decoder made the film's pictures, as GStreamer says it."""
     found = []
-    for m in re.finditer(r"<([\w-]+?)\d*(?:-\d+)?> setting caps (video/x-raw[^\n]*)", log.read_text(errors="replace")):
-        name, caps = m[1], m[2]
+    for m in re.finditer(r"<([\w-]+)> setting caps (video/x-raw[^\n]*)", log.read_text(errors="replace")):
+        # avdec_h264-0, vah264dec0
+        name, caps = re.sub(r"-\d+$" if "-" in m[1] else r"\d+$", "", m[1]), m[2]
         get = lambda k: (re.search(rf"{k}=\([^)]*\)\"?([^,\";]+)", caps) or [None, "?"])[1].strip()
         memory = re.search(r"video/x-raw\(([^)]*)\)", caps)
         said = f"{name}, {get('drm-format') if 'drm-format' in caps else get('format')}, {get('width')}x{get('height')}, {memory[1] if memory else 'memory of the processor'}"
