@@ -80,6 +80,9 @@ the run's number and an end, 7 days on, and is signed by the device that makes
 the push, whoever's it is: the owner's or another member's. The box makes no
 entry and changes none.
 
+- **The run's number** is 128 random bits, drawn by the device as it makes the
+  list, so two devices never pick the same one and neither asks the other. It is
+  not the `github.run_id` a workflow reads, which is made from the time.
 - **A matrix** has an entry for each of its legs. Legs, or an environment, that
   only an earlier job's output decides are not known at the push, so they are
   not listed: such a job gets no secret, and fails at once and says so.
@@ -342,6 +345,7 @@ forgotten.
 | A box runs an old job again, or numbers an attempt itself | `an_attempt_needs_an_order_or_a_turn`; `a_used_attempt_gets_no_pass`, also after the Worker restarts |
 | A box invents a job, a run or a push, or changes an entry | `a_job_not_on_the_list_gets_no_pass`, also with a true grant and another member's true list |
 | One entry used twice, or by two boxes at once | `an_entry_opens_one_pass` |
+| Two devices start the same workflow at the same moment, and one's run takes the other's passes | `two_devices_number_two_runs` |
 | A list with more jobs than the cap, or many follow-up runs | `a_push_opens_fifty_passes_at_most` |
 | A member's list names a job or environment the plan does not have, or a secret the grant does not give | `plan_and_list_must_agree`; `a_list_never_widens_the_grant` |
 | A scheduled run of a commit the owner's device never signed | `a_turn_runs_the_approved_commit` |
