@@ -2133,7 +2133,7 @@ fn desktop() -> Vec<Step> {
         s("GitSiteForgotten", "__w.click('.site-row c-iconbutton button'); setTimeout(() => __w.click('.c-popup-foot button', 'Delete'), 300)", "=!document.querySelector('.c-popup') && [...document.querySelectorAll('.site-row b')].map((b) => b.textContent).join() === 'The first page'"),
         s("GitSiteDown", "__w.click('.danger-zone c-button button', 'Take down'); setTimeout(() => __w.click('.c-popup-foot button', 'Take down'), 300)", "=!document.querySelector('.c-popup') && document.querySelector('.site-form c-field input')?.value === 'garden'"),
         s("GitSiteFilesStay", "__w.click('c-repohead .tabs a', 'Code')", "=[...document.querySelectorAll('.frow .fname')].map((f) => f.textContent).sort().join() === '.commonty,README.md,docs,index.html,src'"),
-        s("GitSiteSettings", "__w.click('c-repohead .tabs a', 'Settings')", ".danger-zone .gbtn"),
+        s("GitSiteSettings", "__w.click('c-repohead .tabs a', 'Settings'); setTimeout(() => __w.click('.settings-side a', 'Danger zone'), 300)", "=[...document.querySelectorAll('.danger-zone button')].some((b) => b.textContent === 'Delete')"),
         s("GitDelete", "__w.click('.danger-zone button', 'Delete'); __w.type('.confirm input', 'david/gardenx')", "=!document.querySelector('.confirm').hidden && [...document.querySelectorAll('.confirm button')].find((b) => b.textContent === 'Delete forever').disabled"),
         s("GitDeleted", "__w.type('.confirm input', 'david/garden'); __w.click('.confirm button', 'Delete forever')", "=document.querySelector('.git-home .main-col .empty')?.textContent === 'No repositories yet'"),
         // A repository opened cold, as after a restart (nothing of Git's kept
