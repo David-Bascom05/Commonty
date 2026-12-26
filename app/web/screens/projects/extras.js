@@ -138,7 +138,7 @@ export function issueNotes(v) {
 }
 
 // one line of a page of them: a symbol and its words, and what can be done
-export const slimNote = (text, bad = true) => el("div", { className: `pj-slim${bad ? " bad" : ""}`, role: "note" }, icon(bad ? "warn" : "info", 16), el("span", { text }));
+export const slimNote = (text, bad = true) => el("div", { className: `pj-note pj-slim${bad ? " bad" : ""}`, role: "note" }, icon(bad ? "warn" : "info", 16), el("span", { text }));
 
 export function crossNote(c, issue, after, label = "", slim = false) {
   const answer2 = async (accept) => {
