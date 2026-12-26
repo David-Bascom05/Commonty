@@ -40,9 +40,11 @@ const allowed = new Set([
   "crash",
   "buckets",
   "git_keys",
+  "git_save",
   "projects",
   "passwords",
   "explain",
+  "emoji",
   "files",
 ]);
 window.__TAURI_ISOLATION_HOOK__ = (payload) => {
