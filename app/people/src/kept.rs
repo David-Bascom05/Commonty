@@ -76,9 +76,15 @@ pub struct Theirs {
     pub key: String,
     pub gen: u64,
     /// what the names log said then of the devices taken off that account
-    /// (`post::taken_off`), and how many: when that changes, so does the key
+    /// (`post::TakenOff`), and how many: when that changes, so does the key
     pub ways: String,
     pub gone: u64,
+    /// how many its devices had asked for, called off or not, and when its
+    /// recovery key last asked
+    #[serde(default)]
+    pub asked: u64,
+    #[serde(default)]
+    pub by_root: u64,
     /// how many newer keys are still to come for those; 0: this one stands
     pub owed: u64,
     /// since when the names log says that, as seen here

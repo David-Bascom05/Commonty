@@ -52,7 +52,9 @@ crate::kept: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub stru
 crate::kept: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Out :: pub text: Option<String>
 crate::kept: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Out :: pub unknown_since: Option<u64>
 crate::kept: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Theirs
+crate::kept: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Theirs :: pub asked: u64
 crate::kept: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Theirs :: pub at: u64
+crate::kept: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Theirs :: pub by_root: u64
 crate::kept: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Theirs :: pub doubt: bool
 crate::kept: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Theirs :: pub gen: u64
 crate::kept: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Theirs :: pub gone: u64
@@ -84,4 +86,5 @@ crate::kept: pub struct Read
 crate::kept: pub struct Read :: pub all: Kept
 crate::kept: pub struct Read :: pub mine: Kept
 crate::post: impl Facts for Log<'_>
+crate::post: impl TakenOff
 crate::prelude: pub use crate::PeopleExt
