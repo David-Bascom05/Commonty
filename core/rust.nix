@@ -294,10 +294,14 @@ in
           "checksum"
           "dependencies"
         ];
+      # more than Cargo would write (it drops what no member asks for), so a
+      # build from it cannot say --locked; importCargoLock pins every checksum
       lock = "version = 4\n" + lib.concatMapStrings entry kept;
       root = builtins.split "\nmembers = \\[[^]]*]" (builtins.readFile ../Cargo.toml);
     in
     assert lib.length root == 3;
+    # a member taken from there has no path in the manifest, and `compiled` would miss it
+    assert !((toml ../Cargo.toml).workspace ? dependencies);
     {
       inherit lock;
       src = tree {
