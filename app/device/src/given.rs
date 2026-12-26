@@ -124,11 +124,20 @@ impl Device {
         Ok(json!({}))
     }
 
-    fn backs(&self) -> Vec<String> {
-        let Ok(dir) = std::fs::read_dir(self.dir.join("shared/taken")) else { return Vec::new() };
-        let mut all: Vec<String> = dir.flatten().filter_map(|e| e.file_name().into_string().ok()).filter(|n| n.ends_with(".back")).collect();
+    // None are kept only when nothing was ever asked back here
+    fn backs(&self) -> Result<Vec<String>, String> {
+        let dir = match std::fs::read_dir(self.dir.join("shared/taken")) {
+            Ok(dir) => dir,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(e) => return Err(e.to_string()),
+        };
+        let mut all = Vec::new();
+        for e in dir {
+            let name = e.map_err(|e| e.to_string())?.file_name().into_string().unwrap_or_default();
+            if name.ends_with(".back") { all.push(name); }
+        }
         all.sort();
-        all
+        Ok(all)
     }
 
     fn back_read(&self, name: &str) -> Result<Back, String> {
@@ -185,16 +194,28 @@ impl Device {
 
     /// What could not be taken back when it was asked, with the spaces' rounds
     pub(crate) fn backs_left(&self) {
-        for name in self.backs() {
+        let all = self.backs().unwrap_or_else(|e| {
+            eprintln!("what is to be taken back from shared spaces cannot be read now: {e}");
+            Vec::new()
+        });
+        for name in all {
             if let Err(e) = self.back_one(&name) {
                 eprintln!("not taken back from a shared space: {e}");
             }
         }
     }
 
-    /// A space's files without those already asked back
+    /// A space's files without those already asked back. Where that cannot be
+    /// read they are shown: they are still there
     pub(crate) fn without_backs(&self, record: &str, mut things: Vec<commonty_app_core::commands::Thing>) -> Vec<commonty_app_core::commands::Thing> {
-        let gone: BTreeSet<Given> = self.backs().iter().filter_map(|n| self.back_read(n).ok()).filter(|b| b.record == record).flat_map(|b| b.files).collect();
+        let read = self.backs().and_then(|all| all.iter().map(|n| self.back_read(n)).collect::<Result<Vec<_>, _>>());
+        let gone: BTreeSet<Given> = match read {
+            Ok(all) => all.into_iter().filter(|b| b.record == record).flat_map(|b| b.files).collect(),
+            Err(e) => {
+                eprintln!("what is to be taken back from shared spaces cannot be read now: {e}");
+                return things;
+            }
+        };
         if !gone.is_empty() {
             things.retain(|t| !gone.contains(&Given { thing: t.namespace.clone().unwrap_or_default(), name: t.name.clone(), size: t.size, time: t.time }));
         }

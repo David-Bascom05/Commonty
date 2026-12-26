@@ -51,6 +51,7 @@ MAY = {
     "app/device/src/crash.rs": {ASKED: "java_switch", SPENT: "adopt_java"},
     "app/device/src/emoji.rs": {ASKED: "emoji"},
     "app/device/src/files.rs": {ASKED: "files"},
+    "app/device/src/given.rs": {"the space has the change, or says for good that this person may not": "back_one"},
     "app/device/src/hooks.rs": {SPENT: "ended_said"},
     "app/device/src/kept.rs": {CARRIES: "gone", OWN: "keep tidy"},
     "app/device/src/net.rs": {CARRIES: "delete"},
