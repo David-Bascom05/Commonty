@@ -265,7 +265,7 @@ function guestGames() {
   } }, link, el("c-button", { type: "submit", label: "Add" }));
   if (guestList) draw(guestList);
   guests({ do: "servers" }).then((r) => { if (page.isConnected || !guestList) draw(r.servers); }).catch(() => {});
-  page.append(el("div", { className: "gtop" }, el("h1", { text: "Games" })), el("section", { className: "mine" }, list), add, networkSwitch());
+  page.append(el("div", { className: "gtop" }, el("h1", { text: "Games" })), el("section", { className: "mine" }, list), add, networkSwitch("Join through the system"));
   return page;
 }
 
@@ -869,7 +869,7 @@ export const guestServer = {
   render(p) {
     const root = el("div", { className: "games-page" });
     // kept over a redraw, a question open in it too
-    const net = networkSwitch();
+    const net = networkSwitch("Join through the system");
     const draw = (s) => {
       const join = main("Join", async () => {
         try { await guests({ do: "join", thing: p.thing }); toast(`Start the game and join ${s.address}`, "long"); } catch (e) { fail(e); }

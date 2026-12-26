@@ -35,8 +35,8 @@ function forwardForm(done) {
   } }, name, port, add);
 }
 
-function systemRow(s, done) {
-  const row = el("c-row", { icon: "lock", title: "Join through the system", meta: s.system ? "On: every program on this device reaches the networks" : "Off: only the app and its forwards" });
+function systemRow(s, done, title = "Join through the system") {
+  const row = el("c-row", { icon: "lock", title, meta: s.system ? "On: every program on this device reaches the networks" : "Off: only the app and its forwards" });
   if (!s.systemOffered) {
     row.update({ meta: "This device joins in the app" });
     return row;
@@ -61,10 +61,10 @@ function systemRow(s, done) {
 
 // The switch alone, for a guest: they have Games and no Settings, and a game
 // reaches a server only over the network
-export function networkSwitch() {
+export function networkSwitch(title) {
   const body = el("section", { className: "network-tab" });
   const draw = () => ask({ do: "status" }).then((s) => {
-    body.replaceChildren(el("div", { className: "card rows" }, systemRow(s, draw)));
+    body.replaceChildren(el("div", { className: "card rows" }, systemRow(s, draw, title)));
   }).catch(fail);
   draw();
   return body;
