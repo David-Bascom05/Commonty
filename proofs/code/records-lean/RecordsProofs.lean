@@ -158,18 +158,89 @@ theorem forgetting_is_safe {W : Type*} (S : Records.Settled W) (G : Records.Fron
     have := hr c mem
     omega
 
+/-- The two hypotheses a settled frontier needs come from the code's own answers: an
+agreement counts only if `saw_all` finds its writer had seen the whole frontier, and each
+batch after it only if `saw_all` finds it had seen what the one before had. `upto` is how
+much of each log counts, and a frontier holds only what counts. -/
+theorem agreements_settle {W : Type*} (frontier : Records.Frontier W) (isOpen : W → Prop) (ack : W → ℕ)
+    (seen : Records.Batch W → Records.Frontier W) (upto : W → ℕ) (counts : ∀ x, frontier x ≤ upto x)
+    (agreed : ∀ w, isOpen w → ∃ needs : Slice Need, saw_all needs = ok true ∧
+      ∀ x, ∃ n ∈ needs.val, n.seen.val = seen (w, ack w) x ∧ n.need.val = frontier x ∧ n.upto.val = upto x)
+    (after : ∀ w, isOpen w → ∀ k, ack w ≤ k → ∃ needs : Slice Need, saw_all needs = ok true ∧
+      ∀ x, ∃ n ∈ needs.val, n.seen.val = seen (w, k + 1) x ∧ n.need.val = seen (w, k) x ∧ n.upto.val = upto x) :
+    ∃ S : Records.Settled W, S.frontier = frontier ∧ S.isOpen = isOpen ∧ S.ack = ack ∧ S.seen = seen := by
+  have passed : ∀ needs : Slice Need, saw_all needs = ok true → ∀ n ∈ needs.val, Saw n := by
+    intro needs yes
+    have h := saw_all_spec needs
+    rw [yes, WP.spec_ok] at h
+    exact h.mp rfl
+  refine ⟨⟨frontier, isOpen, ack, seen, ?_⟩, rfl, rfl, rfl, rfl⟩
+  intro w ow n hn
+  induction n, hn using Nat.le_induction with
+  | base =>
+    intro x
+    obtain ⟨needs, yes, all⟩ := agreed w ow
+    obtain ⟨n, mem, a, b, c⟩ := all x
+    have := passed needs yes n mem
+    have := counts x
+    unfold Saw at *
+    omega
+  | succ k hk ih =>
+    intro x
+    obtain ⟨needs, yes, all⟩ := after w ow k hk
+    obtain ⟨n, mem, a, b, c⟩ := all x
+    have := passed needs yes n mem
+    have := counts x
+    have := ih x
+    unfold Saw at *
+    omega
+
+@[step]
+theorem most_spec (a b : U64) : most a b ⦃ r => r.val = max a.val b.val ⦄ := by
+  unfold most
+  split_ifs <;> simp [WP.spec_ok] <;> scalar_tac
+
+/-- Where an old log ends, exactly -/
+@[step]
+theorem leave_spec (l : Leaving) : leave l ⦃ r =>
+    r.from.val = min l.ends.val (max l.sent.val (min l.whole.val (max l.sent.val l.tried.val))) ∧
+    (r.sure = true ↔ max l.sent.val l.tried.val ≤ l.whole.val) ⦄ := by
+  unfold leave
+  step as ⟨gone, hg⟩
+  step as ⟨i, hi⟩
+  step as ⟨j, hj⟩
+  step as ⟨k, hk⟩
+  simp only [WP.spec_ok, hk, hj, hi, hg, decide_eq_true_eq, true_and]
+  constructor <;> intro h <;> scalar_tac
+
+/-- Nothing is left behind: each batch that stays in the old log is on a box, or is here
+with none lacking before it, and so can still be sent -/
+theorem what_stays_can_count (l : Leaving) (r : Left) (h : leave l = ok r) (n : ℕ) (stays : n < r.from.val) :
+    n < l.sent.val ∨ n < l.whole.val := by
+  have s := leave_spec l
+  rw [h, WP.spec_ok] at s
+  omega
+
+/-- Nothing is counted twice: where the code is sure, a batch made again before the log's
+known end never went towards a box -/
+theorem made_again_never_left (l : Leaving) (r : Left) (h : leave l = ok r) (sure : r.sure = true)
+    (n : ℕ) (again : r.from.val ≤ n) (open_ : n < l.ends.val) : l.sent.val ≤ n ∧ l.tried.val ≤ n := by
+  have s := leave_spec l
+  rw [h, WP.spec_ok] at s
+  have := s.2.mp sure
+  omega
+
 /-- What one seen log adds to the greatest number a batch may carry -/
-def adds (n : Need) : ℕ :=
-  if n.upto.val = 0 then 0 else min n.seen.val (min (n.upto.val + 2 ^ 20) U64.max)
+def adds (n : Need) : ℕ := min n.seen.val n.upto.val
 
 theorem MOST_STEP_val : MOST_STEP ⦃ r => r.val = 2 ^ 20 ⦄ := by
   unfold MOST_STEP
   step*
 
-theorem most_num_loop_spec (seen : Slice Need) (total : U64) (i : Usize) (_hi : i.val ≤ seen.val.length) :
-    most_num_loop seen total i ⦃ r =>
+theorem add_seen_loop_spec (seen : Slice Need) (total : U64) (i : Usize) (_hi : i.val ≤ seen.val.length) :
+    add_seen_loop seen total i ⦃ r =>
       r.val = min (total.val + ((seen.val.drop i.val).map adds).sum) U64.max ⦄ := by
-  unfold most_num_loop
+  unfold add_seen_loop
   simp only [Slice.len]
   split_ifs with h
   · have hl : i.val < seen.val.length := by scalar_tac
@@ -177,69 +248,116 @@ theorem most_num_loop_spec (seen : Slice Need) (total : U64) (i : Usize) (_hi : 
         adds (seen.val[i.val]) + ((seen.val.drop (i.val + 1)).map adds).sum := by
       rw [List.drop_eq_getElem_cons hl, List.map_cons, List.sum_cons]
     step as ⟨n, hn⟩
-    have next : ∀ t : U64, t.val = min (total.val + adds n) U64.max →
-        (do let i2 ← i + 1#usize; most_num_loop seen t i2) ⦃ r =>
-          r.val = min (total.val + ((seen.val.drop i.val).map adds).sum) U64.max ⦄ := by
-      intro t ht
-      step as ⟨j, hj⟩
-      apply WP.spec_mono (most_num_loop_spec seen t j (by scalar_tac))
-      intro r hr
-      rw [hr, eq, hj, ht]
-      have : n = seen.val[i.val] := by simp_all
-      subst this
-      omega
-    split_ifs with hz
-    · step with MOST_STEP_val as ⟨step_, hs⟩
-      simp [lift]
-      step as ⟨m, hm⟩
-      have nz : n.upto.val ≠ 0 := by scalar_tac
-      have three : (core.num.U64.saturating_add n.upto step_).val = min U64.max (n.upto.val + 2 ^ 20) := by
-        rw [add_val, hs]
-      rw [three] at hm
-      have same := next (core.num.U64.saturating_add total m) (by
-        simp only [adds, nz, ite_false, add_val, hm]
-        omega)
-      simp [lift] at same ⊢
-      exact same
-    · have z : n.upto.val = 0 := by scalar_tac
-      have same := next total (by simp [adds, z]; scalar_tac)
-      simp [lift] at same ⊢
-      exact same
+    step as ⟨m, hm⟩
+    simp only [lift, bind_tc_ok]
+    step as ⟨j, hj⟩
+    apply WP.spec_mono (add_seen_loop_spec seen _ j (by scalar_tac))
+    intro r hr
+    have same : n = seen.val[i.val] := by simp_all
+    have one : m.val = adds seen.val[i.val] := by rw [hm, ← same]; rfl
+    rw [hr, eq, hj, add_val, one]
+    omega
   · have : seen.val.length ≤ i.val := by scalar_tac
     simp [WP.spec_ok, List.drop_eq_nil_of_le this]
     scalar_tac
 termination_by seen.val.length - i.val
 decreasing_by scalar_decr_tac
 
-/-- The greatest number a batch may carry: a step of `2^20` for itself and each
-batch written and counted as seen. It never fails and never wraps. -/
+theorem mul_none {a b : U64} (h : U64.checked_mul a b = none) : U64.max < a.val * b.val := by
+  have s := U64.checked_mul_bv_spec a b
+  rw [h] at s
+  simpa using s
+
+theorem mul_some {a b v : U64} (h : U64.checked_mul a b = some v) : v.val = a.val * b.val ∧ a.val * b.val ≤ U64.max := by
+  have s := U64.checked_mul_bv_spec a b
+  rw [h] at s
+  simp only at s
+  omega
+
+theorem top_val : core.num.U64.MAX.val = U64.max := by
+  simp [core.num.U64.MAX, U64.max, U64.numBits, U64.rMax]
+
+/-- The bound in plain numbers: `s` batches seen that count, `c` closed logs -/
+def bound (n s c : ℕ) : ℕ := min (min (n + 1 + s + c * 2 ^ 20) U64.max * 2 ^ 20) U64.max
+
+/-- The greatest number a batch may carry. It never fails and never wraps. -/
 @[step]
-theorem most_num_spec (n : U64) (seen : Slice Need) :
-    most_num n seen ⦃ r => r.val =
-      min (min (min (n.val + 1) U64.max + (seen.val.map adds).sum) U64.max * 2 ^ 20) U64.max ⦄ := by
+theorem most_num_spec (n : U64) (seen : Slice Need) (closed : U64) :
+    most_num n seen closed ⦃ r => r.val = bound n.val (seen.val.map adds).sum closed.val ⦄ := by
   unfold most_num
-  simp [lift]
-  apply WP.spec_bind (most_num_loop_spec seen _ 0#usize (by simp))
-  intro t ht
   apply WP.spec_bind MOST_STEP_val
   intro s hs
-  have h := U64.checked_mul_bv_spec t s
+  have size : s.val = 1048576 := by rw [hs]; norm_num
   have first : (core.num.U64.saturating_add n 1#u64).val = min (n.val + 1) U64.max := by
     rw [add_val, Nat.min_comm]; rfl
   have zero : (0#usize).val = 0 := by simp
-  rw [first, zero, List.drop_zero] at ht
-  have step_ : s.val = 1048576 := by rw [hs]; norm_num
-  rw [← ht]
-  split at h
-  · rename_i z heq
-    rw [heq]; simp only [WP.spec_ok]
-    obtain ⟨bound, equal, _⟩ := h
-    rw [step_] at bound equal
-    omega
-  · rename_i heq
-    rw [heq]; simp only [WP.spec_ok]
-    rw [step_] at h
-    have : core.num.U64.MAX.val = U64.max := by simp [core.num.U64.MAX, U64.max, U64.numBits, U64.rMax]
-    omega
+  cases one : U64.checked_mul closed s with
+  | none =>
+    have hm := mul_none one
+    rw [size] at hm
+    simp [lift, one]
+    apply WP.spec_bind (add_seen_loop_spec seen _ 0#usize (by simp))
+    intro t ht
+    rw [first, zero, List.drop_zero] at ht
+    have all := add_val t core.num.U64.MAX
+    rw [top_val] at all
+    cases two : U64.checked_mul (core.num.U64.saturating_add t core.num.U64.MAX) s with
+    | none =>
+      have := mul_none two
+      rw [size] at this
+      simp only [two, WP.spec_ok, top_val]
+      unfold bound
+      omega
+    | some v =>
+      have := mul_some two
+      rw [size] at this
+      simp only [two, WP.spec_ok]
+      unfold bound
+      omega
+  | some more =>
+    have hm := mul_some one
+    rw [size] at hm
+    simp [lift, one]
+    apply WP.spec_bind (add_seen_loop_spec seen _ 0#usize (by simp))
+    intro t ht
+    rw [first, zero, List.drop_zero] at ht
+    have all := add_val t more
+    cases two : U64.checked_mul (core.num.U64.saturating_add t more) s with
+    | none =>
+      have := mul_none two
+      rw [size] at this
+      simp only [two, WP.spec_ok, top_val]
+      unfold bound
+      omega
+    | some v =>
+      have := mul_some two
+      rw [size] at this
+      simp only [two, WP.spec_ok]
+      unfold bound
+      omega
+
+/-- Whoever has read a batch may write past it, whatever that batch claimed: the reader
+has seen at least what counts of all it had seen, and it. -/
+theorem a_reader_goes_on (n₁ s₁ n₂ s₂ c num : ℕ) (more : n₁ + 1 + s₁ ≤ n₂ + s₂)
+    (taken : num ≤ bound n₁ s₁ c) (room : num < U64.max) : num + 1 ≤ bound n₂ s₂ c := by
+  unfold bound at *
+  omega
+
+/-- The hypothesis of `a_reader_goes_on`, log by log: writer `l`'s batch `n₁`, read by `r`
+before its batch `n₂`. `s₁` and `s₂` are what each had seen of a log, as far as it counts;
+each counts its own log by its batch's number. -/
+theorem a_reader_has_seen_more {W : Type*} [Fintype W] [DecidableEq W] (l r : W) (apart : l ≠ r)
+    (s₁ s₂ : W → ℕ) (n₁ n₂ : ℕ) (rest : ∀ x, x ≠ l → x ≠ r → s₁ x ≤ s₂ x)
+    (read : n₁ + 1 ≤ s₂ l) (own : s₁ r ≤ n₂) :
+    n₁ + 1 + ∑ x ∈ Finset.univ.erase l, s₁ x ≤ n₂ + ∑ x ∈ Finset.univ.erase r, s₂ x := by
+  have hr : r ∈ (Finset.univ : Finset W).erase l := by simp [apart.symm]
+  have hl : l ∈ (Finset.univ : Finset W).erase r := by simp [apart]
+  rw [← Finset.add_sum_erase _ s₁ hr, ← Finset.add_sum_erase _ s₂ hl, Finset.erase_right_comm]
+  have : ∑ x ∈ (Finset.univ.erase r).erase l, s₁ x ≤ ∑ x ∈ (Finset.univ.erase r).erase l, s₂ x := by
+    apply Finset.sum_le_sum
+    intro x hx
+    simp only [Finset.mem_erase, Finset.mem_univ, and_true] at hx
+    exact rest x hx.1 hx.2
+  omega
 
 end RecordsRules

@@ -363,3 +363,9 @@ open StorageCore
 #print axioms RecordsRules.may_forget_spec
 #print axioms RecordsRules.forgetting_is_safe
 #print axioms RecordsRules.most_num_spec
+#print axioms RecordsRules.agreements_settle
+#print axioms RecordsRules.leave_spec
+#print axioms RecordsRules.what_stays_can_count
+#print axioms RecordsRules.made_again_never_left
+#print axioms RecordsRules.a_reader_goes_on
+#print axioms RecordsRules.a_reader_has_seen_more
