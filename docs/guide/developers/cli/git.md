@@ -308,7 +308,7 @@ Deletes a secret.
 ## git on-failure
 
 ```text
-commonty git on-failure <repo> finish|stop|default
+commonty git on-failure <repo> [finish|stop|default]
 ```
 
 Sets what a failed job does to a run's other jobs: `finish` lets them go on, `stop` stops them, `default` goes back to Commonty's choice.

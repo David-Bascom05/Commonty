@@ -323,10 +323,12 @@ fn commands() -> PathBuf {
     dir
 }
 
-// eight pages at a time: each has a world of its own
+// eight pages at a time: each has a world of its own. A page that waits for a
+// change goes alone, after them: a change is told to the whole process
 fn run_pages(all: Vec<(String, String)>) -> Vec<String> {
+    let (alone, all): (Vec<_>, Vec<_>) = all.into_iter().partition(|(_, text)| text.contains("commonty git wait"));
     let all = Mutex::new(all);
-    std::thread::scope(|s| {
+    let mut wrong: Vec<String> = std::thread::scope(|s| {
         let going: Vec<_> = (0..8).map(|_| s.spawn(|| {
             let mut wrong = Vec::new();
             loop {
@@ -335,7 +337,9 @@ fn run_pages(all: Vec<(String, String)>) -> Vec<String> {
             }
         })).collect();
         going.into_iter().flat_map(|g| g.join().unwrap()).collect()
-    })
+    });
+    wrong.extend(alone.iter().flat_map(|(name, text)| run_page(name, text)));
+    wrong
 }
 
 /// A home, two boxes that are folders and the device's app, made up for one page
