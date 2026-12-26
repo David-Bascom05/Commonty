@@ -536,6 +536,12 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
         "network" => crate::walk_games::network(&args["action"]),
         "projects" => crate::walk_projects::projects(&args["action"]),
         "computers" => crate::walk_computers::computers(&args["action"]),
+        // the clipboard is the real one, Xvfb's; two seconds stand for the ninety
+        "passwords" if args["action"]["do"] == "copy" => match (APP.get(), args["action"]["text"].as_str()) {
+            (Some(app), Some(t)) => crate::copying::copy(app, zeroize::Zeroizing::new(t.to_string()), std::time::Duration::from_secs(2)).map(|()| json!({ "copied": true })),
+            _ => Err("copy what".into()),
+        },
+        "passwords" if args["action"]["do"] == "walk_clipboard" => APP.get().ok_or("no window".to_string()).and_then(|a| crate::copying::walk_clipboard(a, args["action"]["put"].as_str())),
         "passwords" => crate::walk_passwords::passwords(&args["action"]),
         "pages" => {
             let spaces = || crate::walk_org::org(json!({ "do": "spaces" }), world().needs_pin).unwrap_or(Value::Null);
@@ -562,6 +568,13 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
             while AGENT_HANGS.load(Ordering::SeqCst) && began.elapsed().as_secs() < 60 {
                 std::thread::sleep(Duration::from_millis(50));
             }
+            // the question with a PIN goes on waiting until it is right
+            if AGENT_PIN.load(Ordering::SeqCst) && args["action"]["do"] == "answer" {
+                if args["action"]["allow"] == true && args["pin"] != "123456" {
+                    return Err("wrong PIN".into());
+                }
+                AGENT_PIN.store(false, Ordering::SeqCst);
+            }
             Ok(agent(&args["action"]))
         }
         "apps" => apps(&args["action"]),
@@ -581,6 +594,9 @@ static AGENT_HANGS: AtomicBool = AtomicBool::new(false);
 static AGENT: Mutex<(bool, bool, bool)> = Mutex::new((true, false, true));
 // darktable asking for Photos, and what the person allowed it there
 static AGENT_PHOTOS: Mutex<(bool, Option<commonty_agent::proto::Grant>)> = Mutex::new((false, None));
+
+// a browser fills a login that asks for the PIN (extension.md)
+static AGENT_PIN: AtomicBool = AtomicBool::new(false);
 
 fn agent(action: &Value) -> Value {
     let mut a = AGENT.lock().unwrap_or_else(|e| e.into_inner());
@@ -602,6 +618,8 @@ fn agent(action: &Value) -> Value {
     let question = if ph.0 {
         Some(json!({ "id": 2, "words": "darktable wants to use Photos", "path": "/usr/bin/darktable", "risk": false, "photos": true,
             "albums": [{ "id": "a".repeat(32), "name": "Grandma 90", "count": 86 }, { "id": "b".repeat(32), "name": "Acadia 2025", "count": 212 }] }))
+    } else if AGENT_PIN.load(Ordering::SeqCst) {
+        Some(json!({ "id": 3, "words": "Chromium wants to fill \u{201c}Bank\u{201d} on bank.example", "path": "/usr/bin/chromium", "risk": true, "pin": true }))
     } else {
         a.1.then(|| json!({ "id": 1, "words": "kitty wants to use Git", "path": "/usr/bin/kitty", "risk": false }))
     };
@@ -1168,8 +1186,11 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
                 }
             }
         }
-        if value["agentAsk"].as_bool() == Some(true) {
-            AGENT.lock().unwrap_or_else(|e| e.into_inner()).1 = true;
+        if value["agentAsk"].as_bool() == Some(true) || value["agentAskPin"].as_bool() == Some(true) {
+            match value["agentAskPin"].as_bool() {
+                Some(true) => AGENT_PIN.store(true, Ordering::SeqCst),
+                _ => AGENT.lock().unwrap_or_else(|e| e.into_inner()).1 = true,
+            }
             if let Some(app) = APP.get() {
                 if let Some(w) = app.get_webview_window("main") {
                     let _ = w.eval("window.dispatchEvent(new CustomEvent('commonty-agent'));");
@@ -2494,6 +2515,10 @@ fn desktop() -> Vec<Step> {
         // Photos is allowed with a scope chosen in the question: read only, one album
         s("DeveloperPhotosAsk", "__w.world({ agentAskPhotos: true })", "=document.querySelector('#agent-ask .words')?.textContent === 'darktable wants to use Photos' && document.querySelectorAll('#agent-ask .ask-choice input').length === 4"),
         s("DeveloperPhotosScope", "__w.click('#agent-ask .ask-choice label', 'These albums'); setTimeout(() => __w.click('#agent-ask .ask-albums label', 'Grandma 90'), 200); setTimeout(() => [...document.querySelectorAll('#agent-ask button')].find((b) => b.textContent.trim() === 'Allow').click(), 1300); setTimeout(() => window.dispatchEvent(new CustomEvent('commonty-agent')), 1600)", "=!document.querySelector('#agent-ask') && document.querySelector('.tab.developer')?.textContent.includes('Photos: read only, 1 album')"),
+        // a login that asks for the PIN, filled in a browser: Allow is the PIN, and a wrong one leaves the question
+        s("DeveloperPinAsk", "__w.world({ agentAskPin: true })", "=document.querySelector('#agent-ask .words')?.textContent.includes('Bank') && !!document.querySelector('#agent-ask c-pin') && document.activeElement?.closest('#agent-ask c-pin')"),
+        s("DeveloperPinWrong", "setTimeout(() => { __w.type('#agent-ask c-pin input', '111111'); __w.click('#agent-ask button', 'Allow'); }, 1200)", "=document.querySelector('.c-toast')?.textContent.includes('wrong PIN') && document.querySelector('#agent-ask c-pin').value === ''"),
+        s("DeveloperPinRight", "__w.type('#agent-ask c-pin input', '123456'); __w.click('#agent-ask button', 'Allow'); setTimeout(() => window.dispatchEvent(new CustomEvent('commonty-agent')), 300)", "=!document.querySelector('#agent-ask')"),
         // nothing viewed need be kept on this device (photos.md, Browsing)
         s("SettingsKeepNothing", "__w.click('c-sidenav button', 'Storage')", "=[...document.querySelectorAll('select')].find((x) => x.ariaLabel === 'Keep recently viewed')?.querySelector('option')?.textContent === 'Nothing'"),
         s("SettingsDevice", "__w.click('c-sidenav button', 'This device')", "c-toggle"),
@@ -3235,9 +3260,13 @@ fn desktop() -> Vec<Step> {
         s("PasswordsKeyN", "document.activeElement?.blur(); document.dispatchEvent(new KeyboardEvent('keydown', { key: 'n', bubbles: true }))", "=!!document.querySelector('.pw-name-input') && !document.querySelector('c-listitem[aria-selected=true]')"),
         s("PasswordsKeyNCancel", "__w.click('.pw-ihead c-button', 'Cancel')", "=!document.querySelector('.pw-form')"),
         s("PasswordsKeyEnter", "document.activeElement?.blur(); document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))", "=document.querySelector('c-listitem[aria-selected=true] .title')?.textContent === 'Bank'"),
-        // c and u copy the picked item's password and username: the walk's page may refuse the clipboard, so
-        // either answer proves the key reached copy(), and the toast names what was copied
-        s("PasswordsKeyC", "document.activeElement?.blur(); document.dispatchEvent(new KeyboardEvent('keydown', { key: 'c', bubbles: true }))", "=/Password (copied|could not be copied)/.test(document.body.innerText)"),
+        // c copies the picked item's password, really, and it is gone after its time; one copied by another
+        // program meanwhile stays
+        s("PasswordsKeyC", "document.activeElement?.blur(); document.dispatchEvent(new KeyboardEvent('keydown', { key: 'c', bubbles: true })); window.__clip = (put) => import('./app.js').then((m) => m.invoke('passwords', { action: { do: 'walk_clipboard', put } })); setTimeout(() => __clip().then((t) => { window.__had = t; }), 500)", "=/Password copied/.test(document.body.innerText) && typeof __had === 'string' && __had.length > 5"),
+        s("PasswordsCopyGone", "window.__now = 1; setTimeout(() => __clip().then((t) => { window.__now = t; }), 2600)", "=__now === null"),
+        s("PasswordsCopyOthers", "window.__now = 1; document.dispatchEvent(new KeyboardEvent('keydown', { key: 'c', bubbles: true })); setTimeout(() => __clip('from elsewhere'), 500); setTimeout(() => __clip().then((t) => { window.__now = t; }), 3200)", "=__now === 'from elsewhere'"),
+        // u the username, by the page: the walk's page may refuse the clipboard, so either answer proves the key
+        // reached copy(), and the toast names what was copied
         s("PasswordsKeyU", "document.activeElement?.blur(); document.dispatchEvent(new KeyboardEvent('keydown', { key: 'u', bubbles: true }))", "=/Username (copied|could not be copied)/.test(document.body.innerText)"),
         // the arrows: the walk's world holds one item, so ArrowDown and ArrowUp keep it picked (they stop at the ends)
         s("PasswordsArrows", "document.activeElement?.blur(); for (const k of ['ArrowDown', 'ArrowDown', 'ArrowUp']) document.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true }))", "=document.querySelector('c-listitem[aria-selected=true] .title')?.textContent === 'Bank' && document.querySelectorAll('c-listitem').length === 1"),

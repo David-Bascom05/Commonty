@@ -101,8 +101,14 @@ function generate(length = 20, symbols = true) {
   return [...r].map((x) => a[x % a.length]).join("");
 }
 
+// a secret by the app, which takes it off the clipboard again after a while (copying.rs); a user name
+// or a link, and all of it on a phone, by the page
+const PLAIN = ["Username", "Link"];
 async function copy(text, what) {
-  try { await navigator.clipboard.writeText(text); toast(`${what} copied`); }
+  try {
+    if (PLAIN.includes(what) || !(await ask({ do: "copy", text }))?.copied) await navigator.clipboard.writeText(text);
+    toast(`${what} copied`);
+  }
   catch { toast(`${what} could not be copied`, "error"); }
 }
 
@@ -486,10 +492,18 @@ function editor(page, r) {
     length.addEventListener("input", (e) => { g.len = e.detail; again(); });
     const symbols = el("c-toggle", { label: "Symbols", checked: true });
     symbols.addEventListener("change", (e) => { g.symbols = e.detail; again(); });
-    const use = el("c-button", { label: "Use this", onclick: () => { pw.value = g.value; login.password = g.value; rate(g.value); panel.replaceChildren(); typed(); } });
+    // one made and used is kept on this device for a while: the form may never be saved
+    const before = el("div", { className: "pw-made" });
+    ask({ do: "madeRead" }).then(({ made }) => {
+      if (!made?.length) return;
+      const list = el("div", { className: "card pw-card", hidden: true }, ...made.map((m) => { const f = el("c-copyfield", { label: new Date(m.at).toLocaleString(), value: m.password, secret: true, mono: true }); f.addEventListener("copy", (e) => copy(e.detail, "Password")); return f; }),
+        el("c-button", { label: "Clear", variant: "quiet", size: "small", onclick: () => ask({ do: "madeClear" }).then(() => before.replaceChildren()).catch(fail) }));
+      before.append(el("c-button", { label: "Made before", variant: "quiet", size: "small", onclick: () => { list.hidden = !list.hidden; } }), list);
+    }).catch(fail);
+    const use = el("c-button", { label: "Use this", onclick: () => { ask({ do: "madeKeep", password: g.value }).catch(fail); pw.value = g.value; login.password = g.value; rate(g.value); panel.replaceChildren(); typed(); } });
     again();
     panel.append(el("div", { className: "pw-genpanel", role: "group", ariaLabel: "Password generator" }, shown, bar, length, el("label", { className: "pw-line" }, el("span", { text: "Symbols" }), symbols),
-      el("div", { className: "pw-line" }, el("c-button", { label: "Another", variant: "secondary", onclick: again }), use)));
+      el("div", { className: "pw-line" }, el("c-button", { label: "Another", variant: "secondary", onclick: again }), use), before));
   };
   const folderChoice = r._shared ? el("c-empty", { quiet: true, title: `Shared · ${r._shared.name}` }) : el("c-select", { label: "Folder", options: [{ value: "", label: "None" }, ...data.folders.map((f) => ({ value: f.id, label: f.name }))], value: r.folderId ?? "" });
   if (!r._shared) folderChoice.addEventListener("change", (e) => { r.folderId = e.detail || null; typed(); }); // the select's change stays with it
