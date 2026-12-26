@@ -999,8 +999,11 @@ impl Music {
         Ok(Adder { fp_key: self.fp_key, disk: self.disk.clone(), me: self.me.clone(), position: self.position, small_copies: self.library_settings().small_copies })
     }
 
-    /// The stored original with this fingerprint, if a track still names it.
-    pub fn holds(&self, fp: &str) -> Option<String> { self.local.prints.get(fp).filter(|c| self.refers(c)).cloned() }
+    /// The stored original with this fingerprint, if a track that is not in Trash names it: one
+    /// that is may be freed, by a device that does not know of the add yet.
+    pub fn holds(&self, fp: &str) -> Option<String> {
+        self.local.prints.get(fp).filter(|c| self.local.tracks.values().any(|t| !t.entry.freed && t.entry.trashed.is_none() && t.entry.track.original == **c)).cloned()
+    }
 
     /// A stored add taken into this device's view of the library.
     pub fn added(&mut self, a: Added) -> Result<String, String> {
