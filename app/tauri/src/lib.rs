@@ -16,6 +16,8 @@ mod livecheck;
 mod oslock;
 mod services;
 mod webprocess;
+#[cfg(target_os = "linux")]
+mod pinch;
 mod smoke;
 mod tell;
 mod testexit;
@@ -410,7 +412,7 @@ pub fn run() {
                 // alone (photos::app_origin): without these headers WebKit
                 // refused every one and the Map drew nothing (0.13)
                 // The grid's tiles too: the page reads them with fetch (photos.js, byBitmap)
-                let map = matches!(kind.as_str(), "t" | "f" | "w" | "g" | "g2");
+                let map = matches!(kind.as_str(), "t" | "f" | "w" | "g" | "g2" | "gs" | "gl");
                 let start = || match (&origin, map) {
                     (Some(o), true) => tauri::http::Response::builder().header("access-control-allow-origin", o.as_str()).header("vary", "origin"),
                     _ => tauri::http::Response::builder(),
@@ -464,6 +466,9 @@ pub fn run() {
             background::apply(app.handle(), &settings);
             // the page's process ending: reported, and the page loaded again
             webprocess::watch(app.handle());
+            // a touchpad's pinch is the page's, never the whole window's
+            #[cfg(target_os = "linux")]
+            pinch::watch(app.handle());
             // the commit reports name (app/tauri/build.rs)
             crash::set_commit(env!("COMMONTY_COMMIT"));
             // crash reports: caught only while the setting is on, never in
