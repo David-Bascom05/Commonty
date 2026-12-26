@@ -279,6 +279,13 @@ roots, frames, changing pages, codes in six boxes, cards in parts, traps,
 other languages. Every threat above is a page there too. They run in real
 browsers without a window or sound; a form that fails in life is added.
 
+CI runs a small set of them (`fill.mjs --quick`, the check `extension-window`)
+when the extension or these tests have changed: each part of the extension
+once, in under two minutes and without any network. The app's side of it is
+the tests' own (`stand-in.mjs`), as building the real one takes longer than all
+of them. The whole set, through the real command and the real door, is run by
+hand before a change to the extension is ready.
+
 ## Proved
 
 On Linux in Chromium 159 (`tests/extension/browser.mjs`, `fill.mjs`):
