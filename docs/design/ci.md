@@ -264,6 +264,20 @@ plan each one as written.
   other. It does not hide the job from the box's owner, which is why only
   public code without secrets goes there.
 
+### What a job can reach
+
+A step runs as root in the job's VM. What it finds there, and what it does
+not; each "nothing" has a test, looked for from inside by `ci-reach` and
+`ci-reach-qemu` (VM tests), and written down whole for each engine in
+`core/ci/executor/tests/reach.rs`.
+
+| | It has | It has nothing of |
+| --- | --- | --- |
+| Network | the internet over IPv4, resolvers of the public kind | the box's addresses and services, its home, other boxes, metadata addresses, IPv6; and nobody comes in (`tests/lib/egress.sh` tries the rules without a VM) |
+| Storage | its own overlay, the source to read, and for the owner's own private code this repository's cache | the box's folders and disks, another job's disk, another repository's cache |
+| Secrets | the job's own token and the secrets it was given, which every step can read | the box's keys, its owner's, or a secret for a fork or a public job |
+| The box | its engine's devices for one disk set, one network card and the way results go out | its name for the machine, its processes, shared folders |
+
 ## VM engines
 
 Decided by David, 2026-12-22: Cloud Hypervisor beside QEMU, the default for
@@ -1447,7 +1461,8 @@ involved, so a box takes public jobs whether or not it has been claimed.
   from the controller (`allowance`, which the app's sender reads every half
   minute while unlocked and keeps beside the queue for an hour); a job that
   may go anywhere (`runs: any-box`) is a public one. A job with a secret or
-  an environment goes only to the owner's own boxes; one with an OIDC token,
+  an environment, or the build of the repository's site (sites.md), goes only to
+  the owner's own boxes; one with an OIDC token,
   or no runner image, is not sent to any box.
 - Submitted by the device: its own key is the subject (the controller takes
   a job only from a device that speaks for the account, and holds the

@@ -10,6 +10,7 @@ let
     "a2"
   ];
   fixture = lib.importJSON ../../workers/storage/fixture.json;
+  keys = import "${inputs.nixpkgs}/nixos/tests/ssh-keys.nix" pkgs;
   git = self.packages.${pkgs.stdenv.hostPlatform.system}.git-testing;
 in
 {
@@ -40,8 +41,31 @@ in
             enable = true;
             domain = "sites.example";
           };
+          commonty.storage.adminKeys = [ keys.snakeOilEd25519PublicKey ];
           # the member's own boxes: no allowance is asked for
           commonty.storage.ownersFile = "${pkgs.writeText "owners" fixture.owner}";
+          # asks the box's store one thing over its socket (retention_rpc.rs)
+          environment.systemPackages = [
+            (pkgs.writers.writePython3Bin "ask-store" { flakeIgnore = [ "E501" ]; } ''
+              import json
+              import socket
+              import struct
+              import sys
+
+              s = socket.socket(socket.AF_UNIX)
+              s.connect("/run/commonty-retention/store.sock")
+              ask = json.dumps({"disk": 0, "op": sys.argv[1], "name": sys.argv[2]}).encode()
+              s.sendall(struct.pack("<Q", len(ask)) + ask + struct.pack("<Q", 0))
+              s.shutdown(socket.SHUT_WR)
+              print(s.makefile("rb").read().decode(errors="replace"))
+            '')
+          ];
+          # looks up one name, as a home's router does
+          services.dnsmasq = {
+            enable = true;
+            settings.address = "/users.test/127.0.0.1";
+          };
+          networking.nameservers = [ "127.0.0.1" ];
           # the users service is taken over https or from this machine only
           systemd.services.users-here = {
             wantedBy = [ "multi-user.target" ];
@@ -52,6 +76,12 @@ in
       }
     )
     // {
+      # the admin's order to suspend a site goes out from here too
+      laptop.environment.etc."admin-key" = {
+        source = keys.snakeOilEd25519PrivateKey;
+        mode = "0400";
+      };
+      laptop.environment.etc."fleet.json".text = builtins.toJSON { adminKeys = [ keys.snakeOilEd25519PublicKey ]; };
       laptop.environment.systemPackages = [
         git
         pkgs.git

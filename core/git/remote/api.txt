@@ -1062,6 +1062,7 @@ crate::siteapp: pub fn build_unbuilt(c: &mut dyn Storage, local: &Local, repo: &
 crate::siteapp: pub fn check(c: &mut dyn Storage, local: &Local, repo: &str, pick: u64) -> Result<Option<String>, String>
 crate::siteapp: pub fn end_previews(c: &mut dyn Storage, local: &Local, repo: &str) -> Result<(), String>
 crate::siteapp: pub fn labels(c: &mut dyn Storage) -> Vec<String>
+crate::siteapp: pub fn note_suspended(c: &mut dyn Storage, local: &Local, repo: &str, sites: &BTreeSet<String>) -> Result<(), String>
 crate::siteapp: pub fn run(c: &mut dyn Storage, local: &Local, repo: &str, change: Option<Change>) -> Result<Value, String>
 crate::siteapp: pub fn unbuilts(local: &Local) -> Result<Vec<String>, String>
 crate::sites: #[derive(Clone, Debug, PartialEq, Eq, Serialize)] pub struct Now
@@ -1113,6 +1114,7 @@ crate::sites: pub fn remove(c: &mut dyn Storage, repo: &str, fresh: &Fresh) -> R
 crate::sites: pub fn set_up(c: &mut dyn Storage, repo: &str, label: &str, branch: &str, rules: Rules, fresh: &Fresh) -> Result<Site, String>
 crate::sites: pub fn tell(c: &mut dyn Storage, repo: &str, host: &dyn Host) -> Result<Live, String>
 crate::sites: pub struct Built<'a>
+crate::sites: pub struct Built<'a> :: pub at_home: bool
 crate::sites: pub struct Built<'a> :: pub branch: &'a str
 crate::sites: pub struct Built<'a> :: pub commit: &'a str
 crate::sites: pub struct Built<'a> :: pub now: u64
