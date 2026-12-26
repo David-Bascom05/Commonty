@@ -1939,7 +1939,12 @@ impl Device {
                 std::thread::sleep(wait.min(std::time::Duration::from_millis(20)));
             }
             ok
-        }) && crate::saves::folder(&self.storage_dir()).settle(most)
+        }) && crate::saves::folder(&self.storage_dir()).written(most)
+    }
+
+    /// The app is about to start again: no save waits for its pace any more
+    pub fn saves_end(&self, most: std::time::Duration) -> bool {
+        crate::saves::folder(&self.storage_dir()).settle(most)
     }
 
     /// `told` runs once as each sitting ends, whatever ended it, before the
@@ -3518,6 +3523,14 @@ pub(crate) mod tests {
             drop(writing);
             assert!(d.written_after_lock(Duration::from_secs(30)));
         });
+        // the app went on after all: a second save waits its turn again
+        d.unlock_now(Some("840291"), &|_| Ok(())).unwrap();
+        let f = crate::saves::folder(&d.storage_dir());
+        let first = f.save("mail", "mail/drafts/one", b"0", None, false).unwrap();
+        let began = std::time::Instant::now();
+        f.save("mail", "mail/drafts/one", b"1", Some(first), false).unwrap();
+        assert!(began.elapsed() >= crate::saves::PACE - Duration::from_millis(100));
+        assert!(d.saves_end(Duration::from_secs(30)));
     }
 
     #[test]

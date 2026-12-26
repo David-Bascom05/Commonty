@@ -9,7 +9,9 @@
 use crate::device::Device;
 use std::sync::Mutex;
 use std::time::Duration;
-use tauri::{AppHandle, Manager, Webview};
+#[cfg(desktop)]
+use tauri::Webview;
+use tauri::{AppHandle, Manager};
 
 /// How often the page is told, and after how many times it is loaded again,
 /// and the app started again. Counted, not timed: a computer that slept
@@ -43,10 +45,13 @@ pub fn hide(app: &AppHandle) -> Option<(tauri::WebviewWindow, u64)> {
     let mut locks = locks();
     let lock = locks.0 + 1;
     *locks = (lock, true);
-    let view: &Webview = w.as_ref();
-    stays_hidden(view, true);
-    if let Err(e) = view.hide() {
-        eprintln!("the window is not covered: {e}");
+    #[cfg(desktop)]
+    {
+        let view: &Webview = w.as_ref();
+        stays_hidden(view, true);
+        if let Err(e) = view.hide() {
+            eprintln!("the window is not covered: {e}");
+        }
     }
     drop(locks);
     Some((w, lock))
@@ -102,22 +107,28 @@ fn stays_hidden(view: &Webview, yes: bool) {
         eprintln!("the web view may be shown with the window: {e}");
     }
 }
-#[cfg(not(target_os = "linux"))]
+#[cfg(all(desktop, not(target_os = "linux")))]
 fn stays_hidden(_: &Webview, _: bool) {}
 
 /// What the page shows was drawn after lock `lock`: seen again, unless
 /// another lock came since
 pub fn lift(app: &AppHandle, lock: u64) {
+    #[cfg(mobile)]
+    let _ = app;
+    #[cfg(desktop)]
     let Some(w) = app.get_webview_window("main") else { return };
     let mut locks = locks();
     if *locks != (lock, true) {
         return;
     }
     locks.1 = false;
-    let view: &Webview = w.as_ref();
-    stays_hidden(view, false);
-    if let Err(e) = view.show().and_then(|()| view.set_focus()) {
-        eprintln!("the lock screen is not shown: {e}");
+    #[cfg(desktop)]
+    {
+        let view: &Webview = w.as_ref();
+        stays_hidden(view, false);
+        if let Err(e) = view.show().and_then(|()| view.set_focus()) {
+            eprintln!("the lock screen is not shown: {e}");
+        }
     }
 }
 
@@ -193,6 +204,9 @@ pub mod again {
         eprintln!("the page does not answer: the app starts again");
         if crate::agenttest::restarts() {
             return;
+        }
+        if !device.saves_end(WRITTEN) {
+            eprintln!("the app starts again with a save still under way");
         }
         commonty_app_device::instance::release();
         app.restart();

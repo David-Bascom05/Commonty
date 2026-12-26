@@ -266,6 +266,7 @@ crate::device: impl Device :: pub fn read_copy(&self) -> Result<Arc<Client>, Str
 crate::device: impl Device :: pub fn refused_for_room(&self) -> u64
 crate::device: impl Device :: pub fn save_file(&self, name: &str, bytes: &[u8]) -> Result<(), String>
 crate::device: impl Device :: pub fn save_locked(&self, path: &str, bytes: &[u8]) -> Result<(), String>
+crate::device: impl Device :: pub fn saves_end(&self, most: std::time::Duration) -> bool
 crate::device: impl Device :: pub fn session(&self) -> Option<u64>
 crate::device: impl Device :: pub fn set_developer(&self, on: bool) -> Result<(), String>
 crate::device: impl Device :: pub fn set_services(&self, on: Option<Vec<String>>) -> Result<(), String>
@@ -679,6 +680,7 @@ crate::saves: impl Folder :: pub fn save(&self, app: &str, name: &str, bytes: &[
 crate::saves: impl Folder :: pub fn set_aside_damaged(&self, ring: Option<&Ring>) -> (usize, Option<String>)
 crate::saves: impl Folder :: pub fn settle(&self, most: Duration) -> bool
 crate::saves: impl Folder :: pub fn waiting(&self, ring: Option<&Ring>) -> Vec<Waiting>
+crate::saves: impl Folder :: pub fn written(&self, most: Duration) -> bool
 crate::saves: impl Kept
 crate::saves: impl Saves
 crate::saves: impl Saves :: pub fn read(&self, name: &str) -> Result<Option<Text>, String>
