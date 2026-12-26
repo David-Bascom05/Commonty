@@ -847,6 +847,9 @@ impl Syncing<'_> {
     }
 
     fn push(&mut self, b: &dyn PieceStore) -> Result<(), Error> {
+        // what this disk may not hold leaves for nowhere: opened again, the
+        // device could write something else under the same number
+        self.replica.keep().map_err(Error::Refused)?;
         // its own only once it has joined: until then it may have to write them
         // again on top of what others did, which it can while none has left
         let mut logs: BTreeSet<LogId> = self.replica.batches().map(|x| x.0).collect();

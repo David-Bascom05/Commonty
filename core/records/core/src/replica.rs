@@ -716,7 +716,8 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         let ack = self.ack.take();
         self.refold();
         for (_, ops) in own {
-            let (n, plain, batch) = match self.next(ops) {
+            // what it stands on was not all read: written so, it would replace less
+            let (n, plain, batch) = match self.next(ops).and_then(|next| if self.broken() { Err(Refused::Disk) } else { Ok(next) }) {
                 Ok(next) => next,
                 Err(e) => {
                     self.held.retain(|(log, _), _| *log != self.log);
@@ -991,8 +992,10 @@ impl<D: Disk, S: Seal> Replica<D, S> {
     }
 
     fn rewrite_journal(&mut self) {
+        // the pages it names, on disk before it; it stays as it was otherwise
         if self.pages.sync().is_err() {
             self.broken = true;
+            return;
         }
         // none where nothing has settled: written, it would read as one that had
         let mut journal = match self.base.id {
