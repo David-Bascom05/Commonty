@@ -193,12 +193,27 @@ fn refused(builds: &[RunRecord], deployments: &[sites::Deployed]) -> BTreeMap<St
 }
 
 // the build going on that puts something at the site's own address, and whether
-// it still waits for a box; a pull request's shows beside that
-fn building(local: &Local, repo: &str) -> Option<(String, bool)> {
+// it still waits for a box; a pull request's shows beside that. Of several the
+// newest push's: one older than what is deployed changes nothing any more
+fn building(local: &Local, repo: &str, at: &Now) -> Option<(String, bool)> {
     let queue = crate::dispatch::Queue::at(&local.dir);
-    let run = queue.runs().live(repo).into_iter().find(|r| r.workflow == FILE && r.pull.is_none() && r.failed.is_none())?;
-    let waits = queue.list().iter().any(|s| s.repo == repo && s.workflow == FILE && s.commit == run.commit && s.pull.is_none());
-    Some((run.commit, waits))
+    let going: BTreeSet<String> =
+        queue.runs().live(repo).into_iter().filter(|r| r.workflow == FILE && r.pull.is_none() && r.failed.is_none()).map(|r| r.commit).collect();
+    if going.is_empty() {
+        return None;
+    }
+    let branch = format!("refs/heads/{}", at.site.branch);
+    let pushes = Git::at(&local.bare(repo)).cmd().args(["rev-list", "--first-parent", "--max-count=100", &branch, "--"]).output().ok()?;
+    for commit in String::from_utf8(pushes.stdout).ok()?.lines() {
+        if going.contains(commit) {
+            let waits = queue.list().iter().any(|s| s.repo == repo && s.workflow == FILE && s.commit == commit && s.pull.is_none());
+            return Some((commit.into(), waits));
+        }
+        if at.deployments.iter().any(|d| d.pull.is_none() && d.commit == commit) {
+            return None;
+        }
+    }
+    None
 }
 
 /// The site's public address, or a pull request's preview's: what a browser
@@ -247,10 +262,7 @@ fn show(local: &Local, repo: &str, branch: &str, at: Option<Now>, builds: &[RunR
     let (failed, refused) = (failed(builds, &at.deployments), refused(builds, &at.deployments));
     // of the newest push only: another device may have pushed since
     let tip = Git::at(&local.bare(repo)).rev_parse(&format!("refs/heads/{branch}")).ok();
-    // the newest push is there already: an older one's build that still waits
-    // changes nothing any more
-    let there = at.deployments.iter().any(|d| d.pull.is_none() && tip.as_ref() == Some(&d.commit));
-    let building = building(local, repo).filter(|(commit, _)| !there || tip.as_ref() == Some(commit));
+    let building = building(local, repo, &at);
     let unbuilt = unbuilt(local, repo)?.filter(|u| tip.as_ref() == Some(&u.commit));
     let titles = titles(&Git::at(&local.bare(repo)), at.deployments.iter().map(|d| d.commit.as_str()).chain(failed.map(|r| r.commit.as_str())).chain(building.iter().map(|(c, _)| c.as_str())).chain(unbuilt.iter().map(|u| u.commit.as_str())));
     let kept: Vec<Value> = at
@@ -445,10 +457,8 @@ pub fn run(c: &mut dyn Storage, local: &Local, repo: &str, change: Option<Change
             }
         }
         Change::Build => {
-            if sites::now(c, repo)?.is_none() {
-                return Err("this repository has no site".into());
-            }
-            if building(local, repo).is_some() {
+            let at = sites::now(c, repo)?.ok_or("this repository has no site")?;
+            if building(local, repo, &at).is_some() {
                 return Err("a build is going on already".into());
             }
             crate::queue::built_again(c, local, repo, FILE)?;

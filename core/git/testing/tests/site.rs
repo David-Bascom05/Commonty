@@ -230,14 +230,26 @@ fn seen_while_it_is_built(w: &World) {
     let local = commonty_git::app::Local::new(&w.p("building"), "ann").with_sites(Some("sites.example".into()));
     let mut c = open(&w.p("laptop")).unwrap();
     c.sync().unwrap();
-    let mut seen = || local.run(&mut c, serde_json::from_value(json!({ "do": "site", "repo": "My_Blog" })).unwrap()).unwrap()["site"]["building"].clone();
+    let seen = || {
+        let mut c = open(&w.p("laptop")).unwrap();
+        c.sync().unwrap();
+        local.run(&mut c, serde_json::from_value(json!({ "do": "site", "repo": "My_Blog" })).unwrap()).unwrap()["site"]["building"].clone()
+    };
     assert_eq!(seen(), Value::Null);
+    let push = |text: &str| {
+        std::fs::write(w.p("a/word.txt"), text).unwrap();
+        w.git("a", &["add", "word.txt"]);
+        w.git("a", &["commit", "-q", "-m", text]);
+        w.git("a", &["push", "-q", "origin", "HEAD:main"]);
+        String::from_utf8(std::process::Command::new("git").arg("-C").arg(w.p("a")).args(["rev-parse", "HEAD"]).output().unwrap().stdout).unwrap().trim().to_string()
+    };
+    let older = push("older");
 
     let queue = dispatch::Queue::at(&local.dir);
     let text = std::fs::read(w.p("a").join(siteapp::FILE)).unwrap();
     let of = Repo { owner: "ann".into(), name: "My_Blog".into(), default_branch: "main".into(), public: false };
     let begin = |commit: &str, pull: Option<u64>| {
-        let event = Event::push(&of, "refs/heads/main", &"0".repeat(40), &commit.repeat(40), false, "ann", None, vec![]);
+        let event = Event::push(&of, "refs/heads/main", &"0".repeat(40), commit, false, "ann", None, vec![]);
         let d = dispatch::Dispatch {
             once: None,
             repo: &of, settings: &Default::default(), account_mode: dispatch::SecretMode::Broker, who: Who { writer: true, approved: false },
@@ -247,10 +259,23 @@ fn seen_while_it_is_built(w: &World) {
         assert!(wrong.is_empty(), "{wrong:?}");
         specs.into_iter().next().unwrap()
     };
-    begin("7", Some(3));
+    begin(&older, Some(3));
     assert_eq!(seen(), Value::Null, "a pull request's build is not the site's");
-    let one = begin("8", None);
-    assert_eq!(seen(), json!({ "commit": "8".repeat(40), "summary": null, "waits": true, "workflow": ".commonty/workflows/site.yml" }));
+    let one = begin(&older, None);
+    let said = |commit: &str, summary: &str| json!({ "commit": commit, "summary": summary, "waits": true, "workflow": ".commonty/workflows/site.yml" });
+    assert_eq!(seen(), said(&older, "older"));
+    // of all that wait, the newest push's, in whatever order they lie; one of
+    // a push that is no more in the branch is nobody's
+    begin(&"8".repeat(40), None);
+    for n in 1..=4 {
+        let text = format!("newer {n}");
+        let newer = push(&text);
+        let two = begin(&newer, None);
+        assert_eq!(seen(), said(&newer, &text));
+        queue.take(&two.job).unwrap();
+        queue.runs().report(&two, Conclusion::Success, Default::default(), &queue, 20).unwrap();
+    }
+    assert_eq!(seen(), said(&older, "older"));
     queue.take(&one.job).unwrap();
     assert_eq!(seen()["waits"], false);
     queue.runs().report(&one, Conclusion::Success, Default::default(), &queue, 20).unwrap();
