@@ -65,6 +65,7 @@ fn boxes(device: &Device) -> Result<Boxes, String> {
 /// The list as it stands now, how many boxes did not say, and whether this
 /// computer has a key to suspend with.
 pub fn list(device: &Device) -> Result<Value, String> {
+    device.unlocked_here()?;
     device.only_admins()?;
     let c = device.read_copy()?.read_copy();
     let at: Vec<(String, u64)> = c.cat.boxes.iter().filter_map(|b| Some((hex::encode(parse_spec(&b.path)?.0), b.place))).collect();
@@ -79,17 +80,23 @@ pub fn list(device: &Device) -> Result<Value, String> {
     let away = said.iter().filter(|s| s.is_none()).count();
     let heard: Vec<(String, Here)> = said.into_iter().flatten().collect();
     let suspended = public::suspended(&device.cfg.admins, &boxes(device)?).0.map(|l| l.1).unwrap_or_default();
+    // the list stands without the key; pressing Suspend says what is wrong
+    let key = admin_key(device).unwrap_or_else(|e| {
+        eprintln!("an admin's key on this computer: {e}");
+        None
+    });
     let sites = merged(&heard, &suspended, commonty_app_device::device::now() / 86400);
-    Ok(json!({ "sites": sites, "away": away, "domain": crate::local::sites(), "canSuspend": admin_key(device).is_some() }))
+    Ok(json!({ "sites": sites, "away": away, "domain": crate::local::sites(), "canSuspend": key.is_some() }))
 }
 
 /// Suspends a site or lifts it, on every box that answers; how many did not.
 pub fn suspend(device: &Device, site: &str, on: bool) -> Result<Value, String> {
+    device.unlocked_here()?;
     device.only_admins()?;
     if !site_ok(site) {
         return Err("that is not a site's name".into());
     }
-    let key = admin_key(device).ok_or("this computer has no admin key to sign it with")?;
+    let key = admin_key(device)?.ok_or("this computer has no admin key to sign it with")?;
     let boxes = boxes(device)?;
     // a box that is away takes the list from the others; more than half of
     // them away may be the ones with the newest
@@ -101,15 +108,19 @@ pub fn suspend(device: &Device, site: &str, on: bool) -> Result<Value, String> {
 
 // an admin's key of the fleet that is on this computer: the public half of
 // one ssh keeps in its folder, or of one its agent holds
-fn admin_key(device: &Device) -> Option<PathBuf> {
-    let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })?;
-    in_folder(&Path::new(&home).join(".ssh"), &device.cfg.admins).or_else(|| {
-        let out = quiet("ssh-add").arg("-L").stdin(Stdio::null()).stderr(Stdio::null()).output().ok()?;
-        let line = String::from_utf8(out.stdout).ok()?.lines().find(|l| is_admin(l, &device.cfg.admins))?.to_string();
-        let to = device.dir.join("admin-key.pub");
-        std::fs::write(&to, line + "\n").ok()?;
-        Some(to)
-    })
+fn admin_key(device: &Device) -> Result<Option<PathBuf>, String> {
+    let Some(home) = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }) else { return Ok(None) };
+    let ssh = Path::new(&home).join(".ssh");
+    if let Some(key) = in_folder(&ssh, &device.cfg.admins).map_err(|e| format!("{}: {e}", ssh.display()))? {
+        return Ok(Some(key));
+    }
+    // no agent, or no ssh: no key there
+    let Ok(out) = quiet("ssh-add").arg("-L").stdin(Stdio::null()).stderr(Stdio::null()).output() else { return Ok(None) };
+    let held = String::from_utf8_lossy(&out.stdout);
+    let Some(line) = held.lines().find(|l| is_admin(l, &device.cfg.admins)) else { return Ok(None) };
+    let to = device.dir.join("admin-key.pub");
+    std::fs::write(&to, format!("{line}\n")).map_err(|e| format!("{}: {e}", to.display()))?;
+    Ok(Some(to))
 }
 
 fn is_admin(line: &str, admins: &[String]) -> bool {
@@ -118,12 +129,23 @@ fn is_admin(line: &str, admins: &[String]) -> bool {
     one.len() == 2 && admins.iter().any(|a| key(a) == one)
 }
 
-fn in_folder(dir: &Path, admins: &[String]) -> Option<PathBuf> {
-    let mut found: Vec<PathBuf> = std::fs::read_dir(dir).ok()?.filter_map(|f| Some(f.ok()?.path()))
-        .filter(|p| p.extension().is_some_and(|e| e == "pub") && std::fs::read_to_string(p).is_ok_and(|l| is_admin(&l, admins)))
-        .collect();
+fn in_folder(dir: &Path, admins: &[String]) -> std::io::Result<Option<PathBuf>> {
+    let there = match std::fs::read_dir(dir) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        there => there?,
+    };
+    let mut found = Vec::new();
+    for f in there {
+        let at = f?.path();
+        if at.extension().is_some_and(|e| e == "pub") && at.is_file() {
+            let line = commonty_storage::kept::read(&at)?.unwrap_or_default();
+            if is_admin(&String::from_utf8_lossy(&line), admins) {
+                found.push(at);
+            }
+        }
+    }
     found.sort();
-    found.into_iter().next()
+    Ok(found.into_iter().next())
 }
 
 // no console window of its own on Windows
@@ -187,9 +209,10 @@ mod tests {
         };
         made("another");
         let admins = vec![made("mine").replace("a computer", "in fleet.json")];
-        let key = in_folder(tmp.path(), &admins).unwrap();
+        let key = in_folder(tmp.path(), &admins).unwrap().unwrap();
         assert!(key.ends_with("mine.pub"));
-        assert_eq!(in_folder(tmp.path(), &[]), None);
+        assert_eq!(in_folder(tmp.path(), &[]).unwrap(), None);
+        assert_eq!(in_folder(&tmp.path().join("none"), &admins).unwrap(), None);
 
         let store = |n: &str| Arc::new(commonty_storage::boxes::DirStore::create(&tmp.path().join(n)).unwrap()) as Arc<dyn PieceStore>;
         let boxes: Boxes = vec![("b1".into(), store("b1")), ("b2".into(), store("b2"))];
