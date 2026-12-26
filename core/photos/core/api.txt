@@ -253,6 +253,7 @@ crate::recipe: impl Filter
 crate::recipe: impl Filter :: pub fn looks(&self) -> Vec<(Look, f32)>
 crate::recipe: impl Mark
 crate::recipe: impl Mark :: pub fn alpha(&self) -> f32
+crate::recipe: impl Mark :: pub fn kept(&self) -> Vec<Mark>
 crate::recipe: impl Mark :: pub fn opacity(&self) -> Option<f32>
 crate::recipe: impl Mark :: pub fn set_opacity(&mut self, to: Option<f32>)
 crate::recipe: impl Recipe
@@ -260,7 +261,7 @@ crate::recipe: impl Recipe :: pub fn adjust(&self, rgba: &mut[u8])
 crate::recipe: impl Recipe :: pub fn blurs(&self) -> bool
 crate::recipe: impl Recipe :: pub fn check(&self) -> Result<(), String>
 crate::recipe: impl Recipe :: pub fn is_empty(&self) -> bool
-crate::recipe: impl Recipe :: pub fn solid(mut self) -> Self
+crate::recipe: impl Recipe :: pub fn solid(self) -> Self
 crate::recipe: pub const FILTERS: [(&str, &[(Look, f32)]); 9]
 crate::recipe: pub const LEAST_BLUR: f32
 crate::takeout: #[derive(Clone, Debug, Default, PartialEq)] pub struct Sidecar

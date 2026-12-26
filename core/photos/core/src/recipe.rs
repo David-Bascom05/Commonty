@@ -129,6 +129,10 @@ impl Mark {
     // of it, in strokes up and down. Never nothing: what was blurred would show
     fn covered(&self) -> Option<Mark> {
         let Mark::Blur { rect: r, .. } = self else { return None };
+        // cut at the picture's edge
+        let (x0, y0, x1, y1) = (r.x.clamp(0.0, 1.0), r.y.clamp(0.0, 1.0), (r.x + r.w).clamp(0.0, 1.0), (r.y + r.h).clamp(0.0, 1.0));
+        if x0 >= x1 || y0 >= y1 { return None; }
+        let r = Rect { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
         let n = (r.w / 0.02).ceil().max(1.0) as usize;
         let points = (0..=n).flat_map(|i| {
             let x = (r.x + r.w * i as f32 / n as f32).clamp(0.0, 1.0);
@@ -137,6 +141,88 @@ impl Mark {
         }).collect();
         Some(Mark::Pen { points, color: "#5A6672".into(), width: 0.03, highlighter: false, opacity: None })
     }
+
+    /// As an entry keeps it, for every version: solid, a blur as a cover, and
+    /// only what of it is in the picture: nothing of one wholly outside, the
+    /// lines of one that crosses the edge cut there (a shape's outline too).
+    /// Text whose start is outside cannot be said there, and is left out. By
+    /// plain sums alone, so every device makes the same of it (marks.rs, `held`).
+    pub fn kept(&self) -> Vec<Mark> {
+        let mut m = self.clone();
+        m.set_opacity(None);
+        match &mut m {
+            Mark::Pen { width: v, .. } | Mark::Arrow { width: v, .. } | Mark::Rect { width: v, .. } | Mark::Ellipse { width: v, .. } | Mark::Text { size: v, .. } => *v = v.min(0.5),
+            Mark::Blur { .. } => return self.covered().into_iter().collect(),
+        }
+        let within = |p: &Point| unit(p.x) && unit(p.y);
+        let boxed = |r: &Rect| within(&Point { x: r.x, y: r.y }) && r.x + r.w <= 1.0001 && r.y + r.h <= 1.0001;
+        let (line, color, width, highlighter) = match &m {
+            Mark::Pen { points, color, width, highlighter, .. } => {
+                if points.iter().all(within) { return vec![m]; }
+                (points.clone(), color, *width, *highlighter)
+            }
+            Mark::Text { at, .. } => return if within(at) { vec![m] } else { vec![] },
+            Mark::Arrow { from, to, color, width, .. } => {
+                if within(from) && within(to) { return vec![m]; }
+                // its head is in the picture: an arrow still, from the edge
+                if within(to) {
+                    return cut(*from, *to).map(|(a, _)| Mark::Arrow { from: a, to: *to, color: color.clone(), width: *width, opacity: None }).into_iter().collect();
+                }
+                (vec![*from, *to], color, *width, false)
+            }
+            Mark::Rect { rect: r, color, width, .. } => {
+                if boxed(r) { return vec![m]; }
+                let p = |x, y| Point { x: r.x + r.w * x, y: r.y + r.h * y };
+                (vec![p(0.0, 0.0), p(1.0, 0.0), p(1.0, 1.0), p(0.0, 1.0), p(0.0, 0.0)], color, *width, false)
+            }
+            Mark::Ellipse { rect: r, color, width, .. } => {
+                if boxed(r) { return vec![m]; }
+                (round(r), color, *width, false)
+            }
+            Mark::Blur { .. } => return vec![],
+        };
+        runs(&line).into_iter().map(|points| Mark::Pen { points, color: color.clone(), width, highlighter, opacity: None }).collect()
+    }
+}
+
+// what of the line from `a` to `b` is in the picture
+fn cut(a: Point, b: Point) -> Option<(Point, Point)> {
+    let (dx, dy) = (b.x - a.x, b.y - a.y);
+    let (mut from, mut to) = (0.0f32, 1.0f32);
+    for (d, room) in [(-dx, a.x), (dx, 1.0 - a.x), (-dy, a.y), (dy, 1.0 - a.y)] {
+        if d == 0.0 {
+            if room < 0.0 { return None; }
+        } else if d < 0.0 { from = from.max(room / d); } else { to = to.min(room / d); }
+    }
+    if from >= to { return None; }
+    let at = |t: f32| if t == 0.0 { a } else if t == 1.0 { b } else { Point { x: (a.x + dx * t).clamp(0.0, 1.0), y: (a.y + dy * t).clamp(0.0, 1.0) } };
+    Some((at(from), at(to)))
+}
+
+// a line's stretches in the picture
+fn runs(line: &[Point]) -> Vec<Vec<Point>> {
+    let mut out: Vec<Vec<Point>> = Vec::new();
+    let mut open = false; // the last one goes on where the next piece starts
+    for w in line.windows(2) {
+        let Some((a, b)) = cut(w[0], w[1]) else { open = false; continue };
+        match out.last_mut().filter(|_| open && a == w[0]) {
+            Some(run) => run.push(b),
+            None => out.push(vec![a, b]),
+        }
+        open = b == w[1];
+    }
+    out
+}
+
+// an ellipse as a line of 128 pieces, without sines: those differ by device
+fn round(r: &Rect) -> Vec<Point> {
+    let (cx, cy, rx, ry) = (r.x + r.w / 2.0, r.y + r.h / 2.0, r.w / 2.0, r.h / 2.0);
+    let quarter = |i: usize| { let t = i as f32 / 32.0; let d = 1.0 + t * t; ((1.0 - t * t) / d, 2.0 * t / d) };
+    (0..=128).map(|i| {
+        let (c, s) = quarter(i % 32);
+        let (x, y) = match (i / 32) % 4 { 0 => (c, s), 1 => (-s, c), 2 => (-c, -s), _ => (s, -c) };
+        Point { x: cx + rx * x, y: cy + ry * y }
+    }).collect()
 }
 
 const MOST_MARKS: usize = 500;
@@ -144,21 +230,19 @@ const MOST_POINTS: usize = 20_000;
 
 fn unit(v: f32) -> bool { v.is_finite() && (0.0..=1.0).contains(&v) }
 fn colour(c: &str) -> bool { c.len() == 7 && c.starts_with('#') && c[1..].bytes().all(|b| b.is_ascii_hexdigit()) }
-fn size(v: f32) -> bool { v.is_finite() && v > 0.0 && v <= 0.5 }
+// how far off the whole photo a mark's place may be, in its widths: marks stay
+// where they were drawn when the photo is cropped
+const FAR: f32 = 100.0;
 /// The least a blur is: less would leave words to be read.
 pub const LEAST_BLUR: f32 = 0.005;
 
 impl Recipe {
     pub fn is_empty(&self) -> bool { *self == Recipe::default() }
 
-    /// As an entry keeps it, for every version: without its marks' opacities,
-    /// a blur as a cover.
-    pub fn solid(mut self) -> Self {
-        for m in &mut self.markup {
-            m.set_opacity(None);
-            if let Some(c) = m.covered() { *m = c; }
-        }
-        self
+    /// As an entry keeps it, for every version (`Mark::kept`).
+    pub fn solid(self) -> Self {
+        let markup = self.markup.iter().flat_map(Mark::kept).collect();
+        Self { markup, ..self }
     }
 
     /// Whether something in it is blurred.
@@ -182,15 +266,21 @@ impl Recipe {
         }
         if let Some((a, b)) = self.trim { if a >= b { return bad("trim"); } }
         if self.markup.len() > MOST_MARKS { return bad("markup"); }
+        // places and sizes are fractions of what the crop leaves, so they are
+        // held to the whole photo's: a mark may lie outside the crop
+        let c = self.crop.unwrap_or(Rect { x: 0.0, y: 0.0, w: 1.0, h: 1.0 });
+        let place = |x: f32, y: f32| (c.x + x * c.w).abs() <= FAR && (c.y + y * c.h).abs() <= FAR;
+        let boxed = |r: &Rect| place(r.x, r.y) && r.w >= 0.0 && r.h >= 0.0 && place(r.x + r.w, r.y + r.h);
+        let size = |v: f32| v > 0.0 && v * c.w <= 0.5001;
         let mut points = 0;
         for m in &self.markup {
             let ok = match m {
-                Mark::Pen { points: p, color, width, .. } => { points += p.len(); !p.is_empty() && p.iter().all(|p| unit(p.x) && unit(p.y)) && colour(color) && size(*width) }
-                Mark::Text { at, text, color, size: s, .. } => unit(at.x) && unit(at.y) && !text.is_empty() && text.len() <= 1000 && colour(color) && size(*s),
-                Mark::Arrow { from, to, color, width, .. } => [from.x, from.y, to.x, to.y].into_iter().all(unit) && colour(color) && size(*width),
+                Mark::Pen { points: p, color, width, .. } => { points += p.len(); !p.is_empty() && p.iter().all(|p| place(p.x, p.y)) && colour(color) && size(*width) }
+                Mark::Text { at, text, color, size: s, .. } => place(at.x, at.y) && !text.is_empty() && text.len() <= 1000 && colour(color) && size(*s),
+                Mark::Arrow { from, to, color, width, .. } => place(from.x, from.y) && place(to.x, to.y) && colour(color) && size(*width),
                 Mark::Rect { rect, color, width, .. } | Mark::Ellipse { rect, color, width, .. } =>
-                    [rect.x, rect.y, rect.w, rect.h].into_iter().all(unit) && colour(color) && size(*width),
-                Mark::Blur { rect, size: s } => [rect.x, rect.y, rect.w, rect.h].into_iter().all(unit) && size(*s) && *s >= LEAST_BLUR,
+                    boxed(rect) && colour(color) && size(*width),
+                Mark::Blur { rect, size: s } => boxed(rect) && size(*s) && *s >= LEAST_BLUR,
             };
             if !ok || !unit(m.alpha()) { return bad("markup"); }
         }
@@ -257,6 +347,44 @@ mod tests {
         assert!(points.windows(2).all(|p| (p[1].x - p[0].x).abs() < *width / 1.4));
         assert_eq!((points[0].x, points[points.len() - 1].x), (0.25, 0.75));
         assert!(points.chunks(2).all(|p| (p[0].y - p[1].y).abs() > 0.79));
+    }
+
+    #[test]
+    fn an_entry_keeps_what_of_a_mark_is_in_the_picture_and_nothing_else() {
+        let p = |x, y| Point { x, y };
+        let pen = |points: &[Point]| Mark::Pen { points: points.to_vec(), color: "#ff0000".into(), width: 0.01, highlighter: false, opacity: None };
+        let rect = |x, y, w, h| Mark::Rect { rect: Rect { x, y, w, h }, color: "#ff0000".into(), width: 0.01, opacity: None };
+        let oval = |x, y, w, h| Mark::Ellipse { rect: Rect { x, y, w, h }, color: "#ff0000".into(), width: 0.01, opacity: None };
+        let arrow = |from, to| Mark::Arrow { from, to, color: "#ff0000".into(), width: 0.01, opacity: None };
+        let text = |x| Mark::Text { at: p(x, 0.5), text: "here".into(), color: "#ff0000".into(), size: 0.05, opacity: None };
+        let blur = |x, y, w, h| Mark::Blur { rect: Rect { x, y, w, h }, size: 0.02 };
+        // inside: as they are
+        for m in [pen(&[p(0.1, 0.1), p(1.0, 0.9)]), rect(0.0, 0.0, 1.0, 1.0), oval(0.2, 0.2, 0.3, 0.3), arrow(p(0.1, 0.1), p(0.9, 0.9)), text(0.5)] { assert_eq!(m.kept(), [m]); }
+        // wholly outside, or all round it
+        for m in [pen(&[p(1.2, 0.1), p(1.2, 0.9)]), pen(&[p(-0.5, 0.2)]), pen(&[p(-0.9, 0.5), p(0.5, -0.9)]), rect(1.1, 0.2, 0.5, 0.5), rect(-1.0, -1.0, 3.0, 3.0), oval(-2.0, 0.0, 1.0, 1.0),
+            oval(-2.0, -2.0, 5.0, 5.0), arrow(p(1.1, 0.5), p(2.0, 0.5)), text(-0.1), blur(1.0, 0.0, 0.5, 1.0), blur(-1.0, 0.2, 0.9, 0.2)] {
+            Recipe { markup: vec![m.clone()], ..Default::default() }.check().unwrap();
+            assert!(m.kept().is_empty(), "{m:?}: {:?}", m.kept());
+        }
+        // across the edge: cut there, no line along it
+        assert_eq!(pen(&[p(0.5, 0.5), p(1.5, 0.5), p(1.5, 0.75), p(0.5, 0.75)]).kept(), [pen(&[p(0.5, 0.5), p(1.0, 0.5)]), pen(&[p(1.0, 0.75), p(0.5, 0.75)])]);
+        assert_eq!(rect(0.5, 0.25, 1.0, 0.5).kept(), [pen(&[p(0.5, 0.25), p(1.0, 0.25)]), pen(&[p(1.0, 0.75), p(0.5, 0.75), p(0.5, 0.25)])]);
+        assert_eq!(arrow(p(-1.0, 0.5), p(0.5, 0.5)).kept(), [arrow(p(0.0, 0.5), p(0.5, 0.5))]);
+        assert_eq!(arrow(p(0.5, 0.5), p(2.0, 0.5)).kept(), [pen(&[p(0.5, 0.5), p(1.0, 0.5)])], "no head where there is none");
+        let half = oval(0.5, 0.25, 1.0, 0.5).kept();
+        let on = |m: &Mark| matches!(m, Mark::Pen { points, .. } if points.iter().all(|q| unit(q.x) && unit(q.y) && (((q.x - 1.0) / 0.5).powi(2) + ((q.y - 0.5) / 0.25).powi(2) - 1.0).abs() < 0.01));
+        assert!((1..=2).contains(&half.len()) && half.iter().all(on), "{half:?}");
+        // a blur's cover reaches the edge it is cut at, and goes no further
+        let covers = |m: Mark| match &m.kept()[..] { [Mark::Pen { points, .. }] => (points[0].x, points[points.len() - 1].x), k => panic!("{k:?}") };
+        assert_eq!((covers(blur(-0.5, 0.2, 1.0, 0.2)), covers(blur(-1.0, -1.0, 9.0, 9.0))), ((0.0, 0.5), (0.0, 1.0)));
+        // whatever is kept is what every version reads
+        let crop = Some(Rect { x: 0.4, y: 0.4, w: 0.01, h: 0.01 });
+        let wide = Recipe { crop, markup: vec![Mark::Rect { rect: Rect { x: -40.0, y: -40.0, w: 60.0, h: 40.5 }, color: "#ff0000".into(), width: 1.0, opacity: None }], ..Default::default() };
+        wide.check().unwrap();
+        assert!(wide.solid().markup.iter().all(|m| matches!(m, Mark::Pen { width, points, .. } if *width <= 0.5 && points.iter().all(|q| unit(q.x) && unit(q.y)))));
+        for bad in [rect(f32::NAN, 0.0, 1.0, 1.0), rect(0.0, 0.0, -1.0, 1.0), rect(0.0, 0.0, f32::INFINITY, 1.0), pen(&[p(101.0, 0.0)]), arrow(p(0.0, 0.0), p(0.0, -1e9)), text(f32::NAN), blur(0.0, 0.0, 1e9, 1.0)] {
+            assert!(Recipe { markup: vec![bad.clone()], ..Default::default() }.check().is_err(), "{bad:?}");
+        }
     }
 
     #[test]

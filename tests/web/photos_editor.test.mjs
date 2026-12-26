@@ -155,6 +155,42 @@ test("Escape and a phone's back arrow leave as Cancel does: at once, or with its
   }
 });
 
+test("Save sends one edit and nothing else, Cancel none, and Reset none until it is saved", async () => {
+  let e = await opened();
+  const changes = () => said.map((a) => a.do).filter((d) => !["details", "edits", "deep", "draft"].includes(d));
+  await e.press("Turn right");
+  await e.press("Reset");
+  assert.deepEqual(changes(), []);
+  await e.press("Undo");
+  await e.press("Cancel");
+  await e.answer("Discard");
+  assert.deepEqual(changes(), []);
+  photoEdit.leave();
+  kept = { edits: { ...page.plain(), turns: 1 } };
+  e = await opened();
+  await e.press("Reset");
+  await e.press("Save");
+  assert.deepEqual([changes(), e.edits()[0].recipe], [["edit"], null], "the recipe goes, by the same one call");
+  photoEdit.leave();
+  kept = null;
+});
+
+test("marks outside the crop are saved where they were drawn", async () => {
+  const markup = [{ kind: "rect", rect: { x: 1.5, y: 0.2, w: 0.4, h: 0.3 }, color: "#ff0000", width: 0.01 }, { kind: "blur", rect: { x: -0.8, y: 0.2, w: 0.5, h: 0.3 }, size: 0.02 }];
+  kept = { edits: { ...page.plain(), crop: { x: 0.4, y: 0.4, w: 0.25, h: 0.25 }, markup } };
+  const e = await opened();
+  await e.key("ArrowRight");
+  await e.press("Mirror");
+  await e.press("Mirror");
+  await e.press("Turn right");
+  await e.press("Save");
+  const sent = e.edits()[0].recipe.markup;
+  assert.ok(sent[0].rect.w > 0.2 && [sent[0].rect.x, sent[0].rect.y].some((v) => v > 1 || v < 0), JSON.stringify(sent));
+  assert.ok(sent[1].rect.w > 0.2 && sent[1].rect.h > 0.2, "a blur keeps its size");
+  photoEdit.leave();
+  kept = null;
+});
+
 test("edits an older version saved over are one Undo away, and it is said", async () => {
   const [mine, theirs] = [{ ...page.plain(), turns: 1, markup: [{ kind: "pen", points: [{ x: 0.5, y: 0.5 }], color: "#ff0000", width: 0.01, highlighter: false, opacity: 0.3 }] }, { ...page.plain(), flip: true }];
   for (const edits of [theirs, null]) {

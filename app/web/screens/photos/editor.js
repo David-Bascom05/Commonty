@@ -12,7 +12,7 @@ import { hold, tell } from "../../leaving.js";
 import { ready, screenUrl, decoded, deepUrl, forgetMonths, nowIn, leftHidden } from "./photos.js";
 import { iconButton } from "../../shared/photo/parts.js";
 import { look, deep, fitted } from "../../shared/photo/look.js";
-import { left, toSource, css, carried, inside, placeIn } from "./frame.js";
+import { left, toSource, css, carried, keptMarks, placeIn } from "./frame.js";
 import { whole, turnedCrop, mirrored, kept } from "./crop.js";
 import { cropper } from "./cropper.js";
 import { filters, lookOf } from "./filters.js";
@@ -283,7 +283,7 @@ export const photoEdit = {
     let due = null, drafts = Promise.resolve(), inDraft = null;
     const met = []; // every edit of this photo the person was shown
     let spare = false; // the draft kept is one only Redo brings: it stays until there is another
-    const sendable = (r) => (same(r, plain()) ? null : { ...r, markup: inside(r.markup) });
+    const sendable = (r) => (same(r, plain()) ? null : { ...r, markup: keptMarks(r.markup, r.crop) });
     function drafted() {
       clearTimeout(due);
       due = src ? setTimeout(draft, 500) : null;
@@ -291,7 +291,7 @@ export const photoEdit = {
     function draft() {
       clearTimeout(due);
       due = null;
-      const now = unsaved() ? JSON.stringify({ recipe: { ...marks.whole, markup: inside(marks.whole.markup) }, over: sendable(saved) }) : null;
+      const now = unsaved() ? JSON.stringify({ recipe: { ...marks.whole, markup: keptMarks(marks.whole.markup, marks.whole.crop) }, over: sendable(saved) }) : null;
       if (now === inDraft || (!now && spare)) return;
       spare = false;
       inDraft = now;

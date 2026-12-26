@@ -431,3 +431,64 @@ fn two_edits_saved_at_the_same_moment_are_both_there() {
         assert!(all.len() == 2 && all.contains(&turned(1)) && all.contains(&turned(2)), "{one:?}");
     }
 }
+
+// Save, Cancel's draft and "Revert to original": what is stored of the photo
+// is its entry and the small record beside it; the original is never written
+#[test]
+fn save_and_revert_change_the_recipe_and_never_the_original() {
+    use commonty_photos_core::recipe::Recipe;
+    let mut w = world();
+    let id = w.id;
+    let all = |b: &Device| -> std::collections::BTreeMap<String, (String, Vec<u8>)> { b.list("photos/").unwrap().into_iter().map(|(n, v)| { let x = b.get(&n).unwrap(); (n, (v, x)) }).collect() };
+    let (b, p) = &mut w.devices[0];
+    let (before, original) = (all(b), p.original(b, &id, false).unwrap());
+    assert!(before.keys().any(|n| n.starts_with("photos/o/")));
+    // which files were written since: not one of them again, even with the same bytes
+    let changed = |b: &Device| -> Vec<String> { all(b).into_iter().filter(|(n, x)| before.get(n) != Some(x)).map(|(n, _)| n.split('/').take(2).collect::<Vec<_>>().join("/")).collect() };
+    let edit = Recipe { turns: 1, brightness: 0.3, ..Default::default() };
+    p.edit(b, &id, T + 5, Some(edit.clone())).unwrap();
+    assert_eq!(changed(b), ["photos/e", "photos/marks"], "Save");
+    assert_eq!((p.original(b, &id, false).unwrap(), marks::read(b, p.library().get(&id).unwrap()).unwrap().edits), (original.clone(), Some(edit)));
+    // Reset, then Save
+    p.edit(b, &id, T + 9, None).unwrap();
+    assert_eq!(changed(b), ["photos/e", "photos/marks"], "Revert");
+    assert_eq!((p.original(b, &id, false).unwrap(), marks::read(b, p.library().get(&id).unwrap()).unwrap().edits), (original, None));
+    let entry = |x: &[u8]| { let mut v: serde_json::Value = serde_json::from_slice(x).unwrap(); v.as_object_mut().unwrap().remove("changed"); v };
+    let name = format!("photos/e/{}", hex::encode(id));
+    assert_eq!(entry(&all(b)[&name].1), entry(&before[&name].1), "the entry is what it was, but for its time");
+}
+
+// a rectangle, a line and a blur, cropped away and saved: the entry every
+// version reads has none of them, the edit read back has all three as drawn
+#[test]
+fn marks_cropped_away_are_whole_in_the_record_and_not_in_the_entry() {
+    use commonty_photos_core::recipe::{Mark, Point, Recipe, Rect};
+    let mut w = world();
+    let id = w.id;
+    let p = |x, y| Point { x, y };
+    // in fractions of the crop, as the editor sends them
+    let away = Recipe { crop: Some(Rect { x: 0.0, y: 0.0, w: 0.5, h: 0.5 }), markup: vec![
+        Mark::Rect { rect: Rect { x: 1.4, y: 1.2, w: 0.4, h: 0.6 }, color: "#ff0000".into(), width: 0.02, opacity: Some(0.5) },
+        Mark::Pen { points: vec![p(1.5, 0.2), p(1.8, 1.8)], color: "#ff0000".into(), width: 0.04, highlighter: false, opacity: None },
+        Mark::Blur { rect: Rect { x: 1.2, y: 0.4, w: 0.6, h: 0.4 }, size: 0.04 },
+        // and one across the edge, seen through
+        Mark::Rect { rect: Rect { x: 0.5, y: 0.25, w: 1.0, h: 0.5 }, color: "#00ff00".into(), width: 0.02, opacity: Some(0.25) }], ..Default::default() };
+    let (b, l) = &mut w.devices[0];
+    l.edit(b, &id, T + 5, Some(away.clone())).unwrap();
+    w.sync();
+    for (b, l) in &w.devices {
+        let i = l.library().get(&id).unwrap();
+        let entry = &i.edits.as_ref().unwrap().markup;
+        assert!(entry.len() == 2 && entry.iter().all(|m| matches!(m, Mark::Pen { color, .. } if color == "#00ff00")), "{entry:?}");
+        assert_eq!(marks::read(b, i).unwrap().edits, Some(away.clone()));
+    }
+    // an older version that keeps the entry's marks and adds a caption, and one
+    // that brightens it: what the edge cut in two is still seen through
+    let (b, l) = &mut w.devices[1];
+    let mut older = l.library().get(&id).unwrap().edits.clone().unwrap();
+    older.brightness = 0.1;
+    l.change(b, &id, T + 9, |x| x.edit(&id, Some(older))).unwrap();
+    let e = marks::read(b, l.library().get(&id).unwrap()).unwrap();
+    assert!(e.edits.unwrap().markup.iter().all(|m| m.opacity() == Some(0.25)));
+    assert_eq!(e.made, Some(away), "and the whole edit is one Undo away");
+}

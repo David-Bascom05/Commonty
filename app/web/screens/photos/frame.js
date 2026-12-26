@@ -88,25 +88,13 @@ export function carried(marks, src, from, to) {
   });
 }
 
-const unit = (v) => Math.min(1, Math.max(0, v));
-// the marks as they are saved: every place in the picture, as the device asks
-export function inside(marks) {
-  const p = (q) => ({ x: unit(q.x), y: unit(q.y) });
+// the marks as they are saved: where they were drawn, in the crop or not (the
+// device cuts what older versions read, recipe.rs), no wider than the device
+// takes, and a blur never too weak to hide
+export function keptMarks(marks, crop) {
+  const most = 0.5 / (crop?.w ?? 1);
   return marks.map((m) => {
-    const n = { ...m };
-    if (m.width) n.width = Math.min(0.5, m.width);
-    if (m.points) n.points = m.points.map(p);
-    if (m.from) { n.from = p(m.from); n.to = p(m.to); }
-    if (m.at) { n.at = p(m.at); n.size = Math.min(0.5, m.size); }
-    if (m.kind === "blur") {
-      // cut at the picture's edge, never moved off what it hides
-      const [x, y] = [unit(m.rect.x), unit(m.rect.y)];
-      n.size = Math.min(0.5, Math.max(0.005, m.size));
-      n.rect = { x, y, w: Math.max(0, unit(m.rect.x + m.rect.w) - x), h: Math.max(0, unit(m.rect.y + m.rect.h) - y) };
-    } else if (m.rect) {
-      const w = Math.min(1, m.rect.w), h = Math.min(1, m.rect.h);
-      n.rect = { x: Math.min(1 - w, unit(m.rect.x)), y: Math.min(1 - h, unit(m.rect.y)), w, h };
-    }
-    return n;
+    if (m.kind === "blur") return { ...m, size: Math.min(most, Math.max(0.005, m.size)) };
+    return { ...m, ...(m.width ? { width: Math.min(most, m.width) } : {}), ...(m.size ? { size: Math.min(most, m.size) } : {}) };
   });
 }

@@ -469,9 +469,16 @@ Everything is searched on the device; boxes only hold encrypted indexes.
 - The editor opens on what was saved. Crop also turns by quarters, mirrors, and
   turns by a free angle of up to 45 degrees either way, by tenths, on a dial with a
   grid over the photo; the photo is drawn larger so no corner shows, and
-  marks stay on what they mark. One that then stands outside the photo keeps
-  its place until Save, so turning back brings it back as it was. It zooms as
-  the viewer does.
+  marks stay on what they mark. It zooms as the viewer does.
+- A mark that the crop or an angle leaves outside keeps its place, after Save
+  too: the record beside the entry has it as it was drawn, so undoing the crop
+  brings it back, and a blur hides again what it hid. Drawing leaves out what
+  is outside. The entry, which versions that know no record read, has only
+  what of each mark is in the picture (`Mark::kept`): none of one wholly
+  outside, lines cut at the edge. Two limits there: text that starts outside
+  is left out though its end would show, and undoing the crop in such a
+  version does not bring back what was cut, a blur included; the whole edit
+  is then one Undo away in this one.
 - The editor's tabs are symbols with their words (Crop, Adjust, Filters, Markup) over
   the photo, their tools one strip of symbols with tooltips under it, so the
   photo keeps the room. Cancel, Undo, Redo, Reset and Save are in the same
@@ -489,6 +496,13 @@ Everything is searched on the device; boxes only hold encrypted indexes.
 - Every step can be undone and done again until Save. Reset
   is a step too: it undoes every edit where it stands, and saving then takes
   the recipe off the photo, on every device.
+- What each way out does to the stored photo, each with a test. **Save** writes
+  the recipe: the photo's entry and the small record beside it, nothing else.
+  **Cancel** writes nothing of the photo; with Discard the draft on this device
+  goes as well. **Reset** (Revert to original) changes only what the editor
+  shows; saved, it takes the recipe off the entry. The original's file is not
+  written by any of them, not even with the same bytes (devices.rs,
+  `save_and_revert_change_the_recipe_and_never_the_original`).
 - Leaving the editor with something not saved asks first, on Cancel,
   Escape, a phone's back arrow or Android's own back, on another screen, and before a lock, a close or a quit the person asked for:
   Save, Discard or Keep editing (app/web/leaving.js).
@@ -518,7 +532,9 @@ Everything is searched on the device; boxes only hold encrypted indexes.
     its place, which every version draws; the blur itself is in the record
     beside it.
   - Straightening or turning moves the blur off what it hid: it grows to hold
-    its turned corners, and is cut at the picture's edge, never moved.
+    its turned corners, and is never moved.
+  - Cropping it away loses it, and undoing the crop shows what it hid: it is
+    kept whole beside the entry (above).
   - A blurred photo is shared whole: an album refers to the original and
     edits are not in it yet, so adding one is refused until the person says
     to add it without the blur. A photo whose edits cannot be read counts as

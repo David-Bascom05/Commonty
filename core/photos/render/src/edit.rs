@@ -302,6 +302,31 @@ mod tests {
         assert_eq!((straight.width(), straight.height()), (400, 200), "no corner shows, the size kept");
     }
 
+    // drawn, cropped away and saved: the export shows none of them, and all of
+    // them again with the crop undone, the blur still hiding
+    #[test]
+    fn marks_cropped_away_are_not_in_the_export() {
+        let src = { let img = RgbImage::from_fn(400, 400, |x, _| Rgb([if x / 4 % 2 == 0 { 0 } else { 255 }; 3])); let mut out = Vec::new(); jpeg_encoder::Encoder::new(&mut out, 95).encode(img.as_raw(), 400, 400, jpeg_encoder::ColorType::Rgb).unwrap(); out };
+        // `k`: how much larger a fraction is, of what the crop leaves
+        let marks = |k: f32| vec![
+            Mark::Rect { rect: Rect { x: 0.7 * k, y: 0.6 * k, w: 0.2 * k, h: 0.3 * k }, color: "#ff0000".into(), width: 0.02 * k, opacity: None },
+            Mark::Pen { points: vec![Point { x: 0.6 * k, y: 0.05 * k }, Point { x: 0.95 * k, y: 0.05 * k }], color: "#ff0000".into(), width: 0.02 * k, highlighter: false, opacity: None },
+            Mark::Blur { rect: Rect { x: 0.6 * k, y: 0.2 * k, w: 0.3 * k, h: 0.2 * k }, size: 0.05 * k }];
+        for part in [0.5, 0.1] {
+            let crop = Some(Rect { x: 0.0, y: 0.0, w: part, h: part });
+            let away = Recipe { crop, markup: marks(1.0 / part), ..Default::default() };
+            let plain = Recipe { crop, ..Default::default() };
+            assert_eq!(edited(&src, &away).unwrap(), edited(&src, &plain).unwrap());
+            // as a version before this one reads the entry
+            assert_eq!(edited(&src, &away.solid()).unwrap(), edited(&src, &plain).unwrap());
+        }
+        let back = open(&edited(&src, &Recipe { markup: marks(1.0), ..Default::default() }).unwrap());
+        let red = |x, y| { let p = back.get_pixel(x, y).0; p[0] > 200 && p[1] < 60 };
+        assert!(red(280, 300) && red(320, 20));
+        let (lo, hi) = (250..350).map(|x| back.get_pixel(x, 120).0[1]).fold((255, 0), |(l, h), v| (l.min(v), h.max(v)));
+        assert!(hi - lo < 40, "the stripes are hidden: {lo} to {hi}");
+    }
+
     #[test]
     fn a_filter_is_over_the_adjustments() {
         let src = picture(200, 200);

@@ -97,7 +97,8 @@ fn key(solid: &Mark) -> Result<String, String> {
 
 fn by_content(r: &Recipe) -> Result<BTreeMap<String, Vec<Option<f32>>>, String> {
     let mut out: BTreeMap<String, Vec<Option<f32>>> = BTreeMap::new();
-    for (m, solid) in r.markup.iter().zip(&r.clone().solid().markup) { out.entry(key(solid)?).or_default().push(m.opacity()); }
+    // by what the entry has of each: none, or several where the edge cuts it
+    for m in &r.markup { for solid in m.kept() { out.entry(key(&solid)?).or_default().push(m.opacity()); } }
     Ok(out)
 }
 

@@ -1,9 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import * as frame from "./frame.js";
-import { left, toSource, fromSource, pixelAt, carried } from "./frame.js";
+import { left, toSource, fromSource, pixelAt, carried, keptMarks } from "./frame.js";
 
-const inside = frame.inside ?? ((m) => m);
 const plain = { turns: 0, flip: false, straighten: 0, crop: null };
 const src = { w: 400, h: 300 };
 const near = (a, b, e = 1e-9) => assert.ok(Math.abs(a - b) < e, `${a} is not ${b}`);
@@ -59,18 +57,17 @@ test("marks near an edge come back as they were from an angle they stood outside
   near(back[0].from.x, 0.02); near(back[0].from.y, 0.02); near(back[0].to.x, 0.98); near(back[0].width, 0.3);
   for (const k of ["x", "y", "w", "h"]) near(back[1].rect[k], marks[1].rect[k]);
   near(back[2].at.x, 0.99); near(back[2].size, 0.4);
-  // what is saved is inside the picture, as the device asks
-  const unit = (v) => v >= 0 && v <= 1;
-  const [arrow, rect, text] = inside(there);
-  assert.ok([arrow.from.x, arrow.from.y, arrow.to.x, arrow.to.y, text.at.x, text.at.y, ...Object.values(rect.rect)].every(unit), JSON.stringify([arrow, rect, text]));
-  assert.ok(rect.rect.x + rect.rect.w <= 1 + 1e-9 && arrow.width <= 0.5 && text.size <= 0.5);
-  assert.deepEqual(inside(marks), marks);
+  // and they are saved where they are, no wider than the device takes
+  const saved = keptMarks(there, null);
+  assert.deepEqual(saved.map(({ width, size, ...m }) => m), there.map(({ width, size, ...m }) => m));
+  assert.ok(saved.every((m) => (m.width ?? 0) <= 0.5 && (m.size ?? 0) <= 0.5));
+  assert.deepEqual(keptMarks(marks, null), marks);
 });
 
 test("a blur still hides all it hid, at any angle and at the picture's edge", () => {
   const marks = [{ kind: "blur", rect: { x: 0.3, y: 0.3, w: 0.3, h: 0.2 }, size: 0.02 }, { kind: "blur", rect: { x: 0, y: 0.8, w: 0.2, h: 0.2 }, size: 0.02 }];
   for (const to of [{ ...plain, straighten: 12 }, { ...plain, turns: 1 }, { ...plain, turns: 3, straighten: -30 }]) {
-    const there = inside(carried(marks, src, plain, to));
+    const there = keptMarks(carried(marks, src, plain, to), to.crop);
     marks.forEach((m, i) => { for (const u of [0.01, 0.5, 0.99]) for (const v of [0.01, 0.5, 0.99]) {
       // the photo's own point under the blur, and where it is after
       const at = fromSource(toSource({ x: m.rect.x + u * m.rect.w, y: m.rect.y + v * m.rect.h }, src, plain), src, to), r = there[i].rect;
@@ -78,5 +75,24 @@ test("a blur still hides all it hid, at any angle and at the picture's edge", ()
       assert.ok(at.x >= r.x - 1e-9 && at.x <= r.x + r.w + 1e-9 && at.y >= r.y - 1e-9 && at.y <= r.y + r.h + 1e-9, JSON.stringify([to, i, at, r]));
     } });
     assert.ok(there.every((m) => m.size >= 0.005 && m.size <= 0.5));
+  }
+});
+
+test("marks cropped, straightened or turned away are saved whole, and are back in their old places with that undone", () => {
+  const marks = [{ kind: "rect", rect: { x: 0.7, y: 0.6, w: 0.2, h: 0.3 }, width: 0.01 }, { kind: "pen", points: [{ x: 0.75, y: 0.1 }, { x: 0.9, y: 0.9 }], width: 0.02 }, { kind: "blur", rect: { x: 0.6, y: 0.2, w: 0.3, h: 0.2 }, size: 0.02 }];
+  const away = { crop: { x: 0, y: 0, w: 0.5, h: 0.5 } }, small = { crop: { x: 0.02, y: 0.03, w: 0.04, h: 0.054 } };
+  for (const way of [away, small, { straighten: 20 }, { straighten: -45 }, { turns: 1 }, { turns: 1, straighten: 20 }, { turns: 3, crop: { x: 0, y: 0.5, w: 0.5, h: 0.5 } }]) {
+    const cropped = { ...plain, ...way }, shown = carried(marks, src, plain, cropped), saved = keptMarks(shown, cropped.crop);
+    assert.deepEqual(saved, shown, "saved as the editor shows it");
+    if (way === away || way === small) assert.ok(saved[0].rect.x > 1 && saved[1].points.every((p) => p.x > 1) && saved[2].rect.x > 1 && saved[2].rect.w > 0.3, "outside, and as large as it was");
+    // read again as the device kept it, in its shorter numbers
+    const read = JSON.parse(JSON.stringify(saved), (_, v) => (typeof v === "number" ? Math.fround(v) : v));
+    const back = keptMarks(carried(read, src, cropped, plain), null);
+    marks.forEach((m, i) => {
+      if (m.kind === "blur" && way.straighten) return; // it grows to hold its corners
+      for (const k of ["x", "y", "w", "h"]) if (m.rect) near(back[i].rect[k], m.rect[k], 1e-6);
+      (m.points ?? []).forEach((p, n) => { near(back[i].points[n].x, p.x, 1e-6); near(back[i].points[n].y, p.y, 1e-6); });
+      near(back[i].width ?? back[i].size, m.width ?? m.size, 1e-6);
+    });
   }
 });

@@ -1946,6 +1946,10 @@ fn desktop() -> Vec<Step> {
             window.__textDiff = { ink, inkA, inkB, mean: sum / Math.max(1, ink), far: far / Math.max(1, ink), size: `${W}x${H}` };\
           })().catch((e) => window.__errors.push('walk: ' + e))",
           "=(window.__note = `text export ${JSON.stringify(window.__textDiff)}, words drawn by the device in ${window.__wordsRenderMs?.toFixed(2)} ms, on the page ${Math.round(window.__wordsMs)} ms after asking`) && window.__textDiff && window.__textDiff.inkA > 2000 && Math.abs(window.__textDiff.inkB / window.__textDiff.inkA - 1) < 0.1 && window.__textDiff.mean < 12 && window.__textDiff.far < 0.01 && window.__wordsRenderMs > 0 && window.__wordsRenderMs < 2 && window.__wordsMs < 100"),
+        // a rectangle, a line and a blur, then the photo cropped, straightened or
+        // turned, and saved: the export is what the editor showed; opened again
+        // and that undone, all three are where they were drawn
+        s("PhotoMarksCropped", CROP_MARKS, "=(window.__note = window.__cropped)?.startsWith('all as drawn')"),
         // A large import running (the real library adding 12-megapixel
         // photos): Photos still paints its first screen under 100 ms, says
         // how far the import is, and shows the photos it brings with no
@@ -3035,6 +3039,48 @@ const PINCHED: &str = "=(window.__note = window.__pinched) === '2.00 times, the 
 #[cfg(target_os = "linux")]
 const PINCHES: [(&str, f64, f64); 2] = [("PhotoPinch", 640.0, 400.0), ("PhotoPinchBar", 640.0, 90.0)];
 
+const CROP_MARKS: &str = r#"(async () => {
+    window.__cropped = null;
+    const q = (s) => document.querySelector(s), wait = (n) => new Promise((done) => setTimeout(done, n)), ask = (action) => window.__TAURI__.core.invoke('photos', { action });
+    const until = async (f) => { while (!f()) await wait(20); };
+    const open = async () => { __w.click('.ph-act[aria-label=Edit]'); await until(() => q('.ph-ed-src > img')); await wait(300); };
+    const at = () => q('.ph-ed-frame').getBoundingClientRect(), tab = async (name) => { __w.click('.ph-ed-parts button', name); await wait(120); };
+    const drag = async (x, y, u, v) => { const b = at(), to = (type, x, y) => q('.ph-ed-stage').dispatchEvent(new PointerEvent(type, { clientX: b.left + b.width * x, clientY: b.top + b.height * y, pointerId: 1, pointerType: 'mouse', bubbles: true })); to('pointerdown', x, y); to('pointermove', (x + u) / 2, (y + v) / 2); to('pointermove', u, v); to('pointerup', u, v); await wait(400); };
+    const angle = async (v) => { const n = q('.ph-ed-strip input[type=number], .ph-ed-stage input[type=number], .ph-edit input[type=number]'); n.value = String(v); n.dispatchEvent(new Event('change', { bubbles: true })); await wait(300); };
+    const turn = async (label) => { __w.click(`.ph-act[aria-label="${label}"]`); await wait(300); };
+    // the picture as it stands on the page, over white, in small squares
+    const small = (draw) => { const c = document.createElement('canvas'); c.width = 60; c.height = 60; const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, 60, 60); g.imageSmoothingQuality = 'high'; draw(g); return g.getImageData(0, 0, 60, 60).data; };
+    const shown = () => { const c = q('.ph-mark'), o = c.getBoundingClientRect(), b = at(), k = devicePixelRatio; return small((g) => g.drawImage(c, (b.left - o.left) * k, (b.top - o.top) * k, b.width * k, b.height * k, 0, 0, 60, 60)); };
+    const ink = (d) => { let n = 0; for (let i = 0; i < d.length; i += 4) n += d[i + 1] < 235; return n; };
+    const apart = (a, b) => { let n = 0; for (let i = 0; i < a.length; i += 4) n += Math.abs(a[i + 1] - b[i + 1]) > 60; return n; };
+    const picture = async (b64) => { const m = await createImageBitmap(new Blob([Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))], { type: 'image/jpeg' })); return small((g) => g.drawImage(m, 0, 0, 60, 60)); };
+    const blurs = () => [...document.querySelectorAll('.ph-blur')].filter((n) => { const a = n.getBoundingClientRect(), b = at(); return a.right > b.left + 1 && a.left < b.right - 1 && a.bottom > b.top + 1 && a.top < b.bottom - 1 && a.width > 5; }).length;
+    const said = [], wrong = [];
+    const ways = { cropped: [() => drag(1, 0.5, 0.5, 0.5), () => drag(1, 0.5, 2.5, 0.5)], straightened: [() => angle(20), () => angle(0)], turned: [() => turn('Turn right'), () => turn('Turn left')] };
+    for (const [name, [go, back]] of Object.entries(ways)) {
+        await ask({ do: 'walkEditsKept', on: false }); await open(); await tab('Crop');
+        const [fw, fh] = q('.ph-pixels').textContent.split(' × ').map(Number);
+        await tab('Markup');
+        for (const [tool, ...where] of [['Rectangle', 0.86, 0.04, 0.97, 0.14], ['Line', 0.55, 0.3, 0.97, 0.3], ['Blur', 0.86, 0.85, 0.97, 0.96]]) { __w.click(`.ph-mk [aria-label=${tool}]`); await drag(...where); }
+        await tab('Adjust'); const drawn = shown(), hid = blurs();
+        await tab('Crop'); await go(); await tab('Adjust');
+        const seen = shown(), seenBlurs = blurs();
+        __w.click('.ph-ed-top c-button button', 'Save'); await until(() => !q('.ph-edit'));
+        const white = document.createElement('canvas'); white.width = 900; white.height = Math.round(900 * fh / fw); const g = white.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, white.width, white.height);
+        const got = await ask({ do: 'walkTextExport', original: white.toDataURL('image/png').split(',')[1], reference: '' });
+        const saved = apart(seen, await picture(got.export)), clean = ink(await picture(got.export));
+        await ask({ do: 'walkEditsKept', on: true }); await open(); await ask({ do: 'walkEditsKept', on: false });
+        const again = apart(seen, shown());
+        await tab('Crop'); await back(); await tab('Adjust');
+        const home = apart(drawn, shown()), hides = blurs();
+        said.push(`${name}: ink ${ink(drawn)} to ${ink(seen)}, blurs ${hid} to ${seenBlurs}, export differs ${saved} (ink ${clean}), opened again ${again}, back ${home} blurs ${hides}`);
+        const gone = name === 'cropped' ? ink(seen) === 0 && clean === 0 && seenBlurs === 0 : name === 'straightened' ? ink(seen) > 0 && seenBlurs === 0 : ink(seen) > 0 && seenBlurs === 1;
+        if (!(ink(drawn) > 10 && hid === 1 && gone && saved <= 2 && again <= 2 && home <= 2 && hides === 1)) wrong.push(name);
+        __w.click('.ph-ed-top .ph-act[aria-label=Cancel]'); await wait(150); if (q('.c-popup')) __w.click('.c-popup button', 'Discard'); await until(() => !q('.ph-edit'));
+    }
+    window.__cropped = `${wrong.length ? 'wrong: ' + wrong : 'all as drawn'}; ${said.join('; ')}`;
+})()"#;
+
 // the steps that show the photo editor's controls
 #[cfg(not(target_os = "android"))]
 const EDITOR: [&str; 14] = ["PhotoEdit", "PhotoCrop", "PhotoCropKept", "PhotoDial", "PhotoAdjust", "PhotoEditorBar", "PhotoFilters", "PhotoDropper", "PhotoMarkup", "PhotoMarkupMore", "PhotoMarkupTools", "PhotoColour", "PhotoTyping", "PhotoPicked"];
@@ -3381,7 +3427,12 @@ fn photos(action: &Value) -> Result<Value, String> {
             Ok(walk_month(action["month"].as_u64().unwrap_or(0) as u32))
         }
         "open" => Ok(json!({ "token": walk_token(), "summary": walk_summary(month_of), "first": { "month": month_of(0), "entries": walk_month(month_of(0)) } })),
-        "edits" => Ok(json!({ "edits": null, "made": null, "apart": null, "draft": null })),
+        "edits" => {
+            let kept = LAST_EDIT.lock().unwrap_or_else(|e| e.into_inner()).clone().filter(|_| EDITS_KEPT.load(Ordering::SeqCst));
+            Ok(json!({ "edits": kept, "made": null, "apart": null, "draft": null }))
+        }
+        // the editor opens on what was last saved, or on nothing
+        "walkEditsKept" => { EDITS_KEPT.store(action["on"] == true, Ordering::SeqCst); Ok(json!({ "ok": true })) }
         "details" => Ok(json!({ "id": action["id"], "taken": 1_764_000_000, "camera": "NIKON Z 50", "name": "DSC_6052.NEF",
             "width": 6048, "height": 4024, "bytes": 27_400_000, "place": { "lat": 40.71, "lon": -74.0 }, "near": commonty_app_photos::map::near(40.71, -74.0), "from": "a program", "caption": null })),
         "shot" => Ok(json!(commonty_photos_core::exif::Shot { lens: Some("NIKKOR Z DX 16-50mm f/3.5-6.3 VR".into()), exposure: Some(1.0 / 125.0), aperture: Some(6.3), iso: Some(400), focal: Some(35.0), focal35: Some(52) })),
@@ -3404,6 +3455,7 @@ fn photos(action: &Value) -> Result<Value, String> {
 }
 
 static LAST_EDIT: Mutex<Option<Value>> = Mutex::new(None);
+static EDITS_KEPT: AtomicBool = AtomicBool::new(false);
 
 // A large import running beside the walk's Photos steps: the real library
 // (commonty-photos-store) adding 12-megapixel photos one at a time, as an
