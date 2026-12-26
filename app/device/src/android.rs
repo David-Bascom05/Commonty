@@ -141,6 +141,31 @@ pub fn pick_files() -> Result<Vec<Picked>, String> {
     }).collect())
 }
 
+/// The phone's gallery now: {allowed: "all" | "some" | "none", unmetered,
+/// charging, mark}
+pub fn gallery_now() -> Result<Value, String> {
+    call("galleryNow", "")
+}
+
+/// Its photos and videos: {files: [[uri, folder, name, size, modified], ..]},
+/// the newest first
+pub fn gallery() -> Result<Value, String> {
+    call("gallery", "")
+}
+
+/// The person is asked whether the app may read it; in the phone's settings,
+/// where it does not ask any more
+pub fn gallery_ask(settings: bool) -> Result<(), String> {
+    call("galleryAsk", if settings { "settings" } else { "" }).map(|_| ())
+}
+
+/// One of its files, with the place it was taken where the person allowed that
+pub fn gallery_open(uri: &str) -> std::io::Result<std::fs::File> {
+    let fd = call("galleryOpen", uri).map_err(std::io::Error::other)?["fd"].as_i64().and_then(|fd| i32::try_from(fd).ok()).ok_or(std::io::ErrorKind::NotFound)?;
+    // the phone let go of it (Phone.kt): this file's alone, closed with it
+    Ok(unsafe { std::os::fd::FromRawFd::from_raw_fd(fd) })
+}
+
 /// The app's activity is on the screen
 /// The app's activity is on the screen; not, when the phone cannot say
 pub fn in_front() -> bool {

@@ -724,7 +724,20 @@ pub fn photos(app: tauri::AppHandle, device: State<'_, Device>, action: serde_js
         // importing (photos_import.rs): what to import is picked here, in
         // the system's dialog; the Ente key, when given, comes as `pin` and
         // is used once in memory
-        // backup from this computer (photos_backup.rs)
+        // backup from this computer (photos_backup.rs) or this phone (photos_phone.rs)
+        #[cfg(target_os = "android")]
+        Some("backupView") => device.phone_backup_view(&commonty_app_photos::photos_phone::ThisPhone),
+        #[cfg(target_os = "android")]
+        Some("backupSet") => {
+            use commonty_app_photos::photos_phone::{send, ThisPhone};
+            device.photos_unlocked()?;
+            // the phone asks the person itself; what they answered is in the view
+            if action["on"] == true { commonty_app_device::android::gallery_ask(action["settings"] == true)?; }
+            let view = device.phone_backup_set(&ThisPhone, &action);
+            send(&device);
+            view
+        }
+        #[cfg(not(target_os = "android"))]
         Some("backupView") => device.photos_backup_view(),
         Some("backupRemove") => device.photos_backup_remove(action["at"].as_u64().unwrap_or(u64::MAX) as usize),
         #[cfg(not(target_os = "android"))]

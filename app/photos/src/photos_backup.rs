@@ -14,7 +14,7 @@ use commonty_app_device::device::Device;
 use commonty_app_device::sitting::{OfSitting, Sitting};
 use commonty_photos_import::plan::Found;
 pub use commonty_shared_take::watched::EVERY;
-use commonty_shared_take::watched::{New, Progress, Take, Watched};
+use commonty_shared_take::watched::{Disk, New, Progress, Take, Watched};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -22,12 +22,12 @@ use std::sync::Mutex;
 const KINDS: &[&str] = &["jpg", "jpeg", "png", "heic", "heif", "webp", "gif", "avif", "tif", "tiff", "dng", "nef", "cr2", "cr3", "arw", "raf", "orf", "rw2", "mp4", "mov", "m4v", "3gp", "avi", "mkv", "webm"];
 
 #[derive(Clone, Default)]
-struct Running(Progress);
+pub(crate) struct Running(pub(crate) Progress);
 impl OfSitting for Running {
     const APP: &'static str = "photos";
 }
 // one pass at a time: the last sitting's ends at its next file
-static ONE: Mutex<()> = Mutex::new(());
+pub(crate) static ONE: Mutex<()> = Mutex::new(());
 // what is kept is read, changed and written by one at a time
 static KEEPING: Mutex<()> = Mutex::new(());
 
@@ -94,7 +94,7 @@ impl PhotosBackupExt for Device {
             Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),
             Err(std::sync::TryLockError::WouldBlock) => return,
         };
-        s.pass(now, &Backup { device: self, sitting: &sitting });
+        s.pass(now, &Disk, &Backup { device: self, sitting: &sitting });
     }
 }
 
@@ -110,7 +110,7 @@ impl Take for Backup<'_> {
     fn wants(&self, path: &Path) -> bool { is_media(path) }
     fn going(&self) -> bool { self.sitting.now() && self.device.photos_unlocked().is_ok() }
     fn take(&self, n: New) -> Result<(), String> {
-        self.device.photos_send_one(Found { path: n.path, name: n.name, modified: n.modified, from: "Backed up from this computer".into(), ..Found::default() })
+        self.device.photos_send_one(Found { path: n.path, name: n.file.name, modified: n.file.modified, from: "Backed up from this computer".into(), ..Found::default() })
     }
     fn keep(&self, known: &Watched) {
         if let Err(e) = kept(self.device, |s| s.learn(known)) { eprintln!("photos: what was backed up is not noted yet: {e}"); }
