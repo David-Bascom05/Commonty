@@ -980,8 +980,21 @@ One recogniser, in `core/ai/engine`, for both the speech (Qwen3-ASR) and the cha
 
   Seven times as fast in all. Three words in 1,150 are inside the noise: as accurate, not more. The tool is
   `transcribe_a_folder_of_recordings` in `core/ai/engine/tests/asr.rs`; words are compared without case, punctuation and hyphens.
-- **After the end of speech, with the real models, the recorder gives the text in 1.4 to 1.6 s for a phrase and about 3.5 s for an 11 s sentence**
-  (before: 6 to 15 s, sometimes 30). The 11 s recording has a test with a time budget on the processor (`the_11_second_recording_is_recognised_on_the_processor_within_its_budget`,
+- **From the last word to the text, before and after it was written while it is spoken** (the recorder and the engine's process with the real
+  model, stopped at the last word, no window and no typing; the same 4 virtual CPUs, 4 threads, no GPU; before and after by turns, two rounds;
+  `core/voice/run/tests/speed.rs`):
+
+  | speech | recordings | before: median (worst) | after: median (worst) | word errors before | after, each round |
+  |---|---|---|---|---|---|
+  | 5 s | 6 | 2.7 s (3.3) | 1.1 s (1.4) | 2 of 75 | 2, 2 |
+  | 15 s | 5 | 4.9 s (5.7) | 1.4 s (1.9) | 5 of 182 | 4, 4 |
+  | 30 s | 5 | 10.2 s (12.2) | 1.8 s (2.4) | 14 of 361 | 17, 13 |
+
+  All 73 recordings, spoken once: 49 word errors of 1,150, against 48 when each is recognised at once. Where the pieces end depends on how fast the
+  computer is, so the words can differ from one time to the next. **The goal, under 1 s for 5 s of speech and under 1.5 s for 30 s, is not reached on this
+  computer.** What is left is what every answer costs: the last five seconds are encoded (0.4 s), what is new is read (0.3 s), the words of the piece
+  so far are checked (0.2 to 0.5 s), and the last few are written (0.04 s each).
+- **The budget.** The 11 s recording has a test with a time budget on the processor (`the_11_second_recording_is_recognised_on_the_processor_within_its_budget`,
   6 s, stretched on a loaded machine by timing a fixed piece of arithmetic), so that this cannot come back unseen.
 - **The narrow Whisper window** (the audio context cut to the speech) makes the encoder see less than it was trained on; it then repeats a sentence or runs on. A guard
   catches it and asks again with the full window (30 s). That path is only for the six Whisper-only languages now, and a rerun is not waited for by anything else.
