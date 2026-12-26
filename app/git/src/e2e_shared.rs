@@ -182,6 +182,19 @@ fn an_organisations_repositories_are_made_listed_and_opened_beside_ones_own() {
     assert!(push(mira, &src, "planner", Some(&first)).is_err());
     assert_eq!(ask(ann, json!({ "do": "about", "repo": "planner" })).unwrap()["commits"], 1);
 
+    // a name is one in any case: not made or taken twice, and opened by either
+    for d in [&ann, &ravi] {
+        assert!(ask(d, json!({ "do": "create", "repo": "Planner" })).unwrap_err().contains("already here"));
+        assert!(ask(d, json!({ "do": "create", "repo": "SEEDS" })).unwrap_err().contains("already here"));
+    }
+    assert!(ask(&ann, json!({ "do": "rename", "repo": "seeds", "to": "PLANNER" })).unwrap_err().contains("already here"));
+    assert_eq!(ask(&mira, json!({ "do": "tree", "repo": "Planner" })).unwrap()["entries"][0]["name"], "beds.md");
+    // its own name in another case, and back
+    for to in ["Planner", "planner"] {
+        ask(&ann, json!({ "do": "rename", "repo": "planner", "to": to })).unwrap();
+        assert_eq!(listed(&ravi).map(|mut l| { l.sort(); l }), Ok(vec![format!("acme/{to}"), "acme/seeds".to_string()]));
+    }
+
     // renamed on one device: the other, which knows it by its old name, finds it
     ask(ann, json!({ "do": "rename", "repo": "planner", "to": "garden" })).unwrap();
     assert!(ask(ravi, json!({ "do": "tree", "repo": "planner" })).is_err());

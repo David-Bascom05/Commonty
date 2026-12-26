@@ -178,6 +178,10 @@ fn shared_once(d: &Device, namespace: Namespace, action: commonty_git::app::Acti
     })
 }
 
+fn is_called(card: &serde_json::Value, name: &str) -> bool {
+    card["name"].as_str().is_some_and(|n| n.eq_ignore_ascii_case(name))
+}
+
 impl SharedGitExt for Device {
     fn shared_git(&self, namespace: Namespace, action: commonty_git::app::Action) -> Result<serde_json::Value, String> {
         use commonty_git::app::Action;
@@ -254,7 +258,10 @@ impl SharedGitExt for Device {
             return commonty_git::shared::search(&roots, action);
         }
         let name = named(&action).ok_or("not a shared repository action")?;
-        let matching: Vec<_> = found.iter().filter(|(_, card)| card["name"].as_str() == Some(name)).collect();
+        // a repository is one by its name in any case, as everywhere in Git;
+        // of two that differ in nothing else, the one written so
+        let mut matching: Vec<_> = found.iter().filter(|(_, card)| is_called(card, name)).collect();
+        if matching.len() > 1 { matching.retain(|(_, card)| card["name"].as_str() == Some(name)); }
         let namespace = if matches!(&action, Action::Create { .. }) {
             if !matching.is_empty() { return Err("a repository with that name is already here".into()); }
             self.create_shared_namespace(record,"git")?
@@ -263,7 +270,8 @@ impl SharedGitExt for Device {
             matching[0].0.clone()
         };
         if let Action::Rename { to, .. } = &action {
-            if found.iter().any(|(_, card)| card["name"].as_str() == Some(to)) { return Err("a repository with that name is already here".into()); }
+            // its own name in another case is no other's
+            if found.iter().any(|(at, card)| *at != namespace && is_called(card, to)) { return Err("a repository with that name is already here".into()); }
         }
         self.shared_git(namespace, action)
     }
