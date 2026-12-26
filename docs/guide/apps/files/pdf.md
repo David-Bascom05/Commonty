@@ -5,6 +5,12 @@ description: Highlight, underline, write notes and text, draw, put PDFs together
 
 You can mark a PDF in Files and change its pages. What you save is in the PDF itself, so other programs show it too, and anyone you send it to can read it.
 
+## Open a PDF with a password
+
+Open it as any other file. Commonty asks for the password in its place: type it and choose **Open**. The one that opens the PDF works, and so does its owner's.
+
+Commonty does not keep the password. It asks again each time you open the PDF. A copy you save wants the password too, and a PDF with a password can be read, searched and printed, but not changed yet.
+
 ## Mark a PDF
 
 1. Open the PDF in Files.
@@ -84,7 +90,7 @@ Check the new PDF before you send it. A black box shows how wide the words under
 
 Open the PDF and choose **Print** or **Save a copy**. In a narrow window both are under **More** (the three dots).
 
-Both use the PDF as you last saved it. You can print up to 50 pages at a time. A copy is not encrypted: anyone who can open that folder can read it. Printing is not on Android yet.
+Both use the PDF as you last saved it. You can print up to 50 pages at a time. A copy is not encrypted, unless the PDF has a password: anyone who can open that folder can read it. Printing is not on Android yet.
 
 ## What is gone after you save
 

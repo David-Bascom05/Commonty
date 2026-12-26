@@ -34,7 +34,7 @@ what follows stays in its place. There is no list of layers to turn on yet.
 
 First: cross-reference tables and streams, object streams, repair by scanning, Flate (with predictors), LZW,
 ASCII85/Hex, RunLength and DCT; text with embedded TrueType, CFF and Type 1 fonts and the 14 standard fonts;
-paths, colours, clipping, plain and JPEG pictures, simple transparency. Later: shadings, encryption with an empty password, forms.
+paths, colours, clipping, plain and JPEG pictures, simple transparency. Later: shadings, forms.
 
 ## Scans
 
@@ -80,7 +80,7 @@ and `app/web/shared/pdf`) is the thing with a screen. The door is small:
   open), and the app then shows its file card.
 - `Sessions::close(id)` and `close_all()` (a lock).
 - `Sessions::handle(&action)`: the one JSON action from the window, behind the shell's `pdf` command:
-  `{ do: "info" | "text" | "links" | "contents" | "search" | "arrange" | "close", session }` (`text` with `page`: the lines of a page with their boxes as the page is shown, in points from the top left; `search` with `query` and the `page` to begin at: the lines that hold every word with their boxes, as far as it gets in 20 ms, and `next`, the page to go on from; `links` with `page` and `contents`: see Links and the contents list), `arrange`: whether its pages may be changed, or why not), and `save`, which the shell answers ([pdf-edit.md](pdf-edit.md)). The shell registers the command and the `pdf:`
+  `{ do: "info" | "unlock" | "text" | "links" | "contents" | "search" | "arrange" | "close", session }` (`text` with `page`: the lines of a page with their boxes as the page is shown, in points from the top left; `search` with `query` and the `page` to begin at: the lines that hold every word with their boxes, as far as it gets in 20 ms, and `next`, the page to go on from; `links` with `page` and `contents`: see Links and the contents list), `arrange`: whether its pages may be changed, or why not), and `save`, which the shell answers ([pdf-edit.md](pdf-edit.md)). The shell registers the command and the `pdf:`
   scheme for tiles; it holds the `Sessions`.
 
 **In the page** (`app/web/shared/pdf/pdf.js`):
@@ -165,12 +165,23 @@ or Alt+Left, returns from either.
 
 ### Encrypted files
 
-The standard security handler with the empty user password opens without being asked: RC4 with 40 to 128 bits and AES
-with 128 bits (`AESV2`), through `core/pdf/src/crypt.rs`, whose MD5, RC4 and AES are written there and held to their
-published test vectors. Every string is opened where it lies at open, and a stream's bytes when they are asked for,
-by the key of the object that holds them (cross-reference streams and the encryption dictionary are not encrypted).
-A file that wants a password, or names a handler or a version this does not read (AES with 256 bits, public keys),
-stays `Encrypted` and the app shows its file card.
+The standard security handler, in every version there is: RC4 with 40 to 128 bits, AES with 128 (`AESV2`) and with 256
+(`AESV3`, revisions 5 and 6), through `core/pdf/src/crypt.rs`, whose MD5, RC4 and AES are written there and held to
+their published test vectors; SHA-2 is the `sha2` the app has already. Every string is opened where it lies at open, and
+a stream's bytes when they are asked for, by the key of the object that holds them (cross-reference streams and the
+encryption dictionary are not encrypted). `core/pdf/tests/support/locked.txt` has files qpdf locked, one of each kind.
+
+With the empty password a file opens without being asked. One that wants a password is held closed by `Sessions`, under
+its id: `info` answers `{ locked: true }` and nothing else is answered, so Files, Mail and Pages open it as any other.
+The viewer asks for the password in the place of the pages, and `{ do: "unlock", session, password }` answers whether
+it opened, the user's password or the owner's. A wrong one is an answer and not an error.
+
+The password is never kept: the field is emptied as it is read, the shell wipes it once it was tried, and it stands in
+no error, log or setting. What stays in memory is the key made from it, with the open PDF, until that is closed or the
+app locked. A file opened again asks again. A copy saved has the file's own bytes, so it wants the password too. Such
+a file cannot be changed yet.
+
+A file with a handler or a version of another kind (public keys) says that it cannot be read here.
 
 ### Where it opens
 

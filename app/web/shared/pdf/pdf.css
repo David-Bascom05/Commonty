@@ -19,6 +19,9 @@
 /* the auto margins: a page wider than the view can be scrolled to its left edge */
 .pdfv .pdfv-page { flex: none; width: 100%; max-width: calc(var(--w) * 1.5px); margin: 0 auto; background: var(--paper); box-shadow: var(--shadow-card); }
 .pdfv .pdfv-note { padding: 40px 20px; color: var(--ink-3); text-align: center; }
+.pdfv .pdfv-locked { display: flex; flex-direction: column; gap: 14px; width: 100%; max-width: 340px; margin: 0 auto; }
+.pdfv .pdfv-locked c-field { text-align: left; }
+.pdfv .pdfv-locked c-button { align-self: center; }
 .pdfv [data-zoom="page"] .pdfv-page { width: min(100%, var(--tall) * var(--w) / var(--h)); max-width: none; }
 .pdfv [data-zoom="set"] .pdfv-page { width: calc(var(--w) * var(--zoom) * 1px); max-width: none; }
 .pdfv .pdfv-search { display: flex; align-items: center; gap: 4px; }

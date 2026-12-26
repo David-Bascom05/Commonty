@@ -1,6 +1,6 @@
 use commonty_pdf::Cancel;
 use commonty_shared_pdf::{placed, Failure, Sessions, Viewer, MAX_OPEN};
-use serde_json::json;
+use serde_json::{json, Value};
 
 fn file() -> Vec<u8> {
     let content = "BT /F1 12 Tf 72 700 Td (Hello) Tj ET";
@@ -101,6 +101,44 @@ fn the_text_of_a_page_with_where_it_is_and_a_search() {
     for page in [1, 9] {
         assert_eq!(s.handle(&json!({ "do": "search", "session": id, "query": "revenue", "page": page })).unwrap(), json!({ "hits": [], "next": null }));
     }
+}
+
+#[test]
+fn a_file_with_a_password_waits_for_it_and_says_nothing_of_it() {
+    // RC4 with 40 bits, made here: the key is the password's, the owner's entry any 32 bytes
+    use commonty_pdf::crypt::{md5, rc4};
+    let pad = [0x28, 0xBF, 0x4E, 0x5E, 0x4E, 0x75, 0x8A, 0x41, 0x64, 0x00, 0x4E, 0x56, 0xFF, 0xFA, 0x01, 0x08, 0x2E, 0x2E, 0x00, 0xB6, 0xD0, 0x68, 0x3E, 0x80, 0x2F, 0x0C, 0xA9, 0xFE, 0x64, 0x53, 0x69, 0x7Au8];
+    let filled = [&b"tulip-42"[..], &pad[..24]].concat();
+    let key = &md5(&[&filled[..], &[0x55; 32], &(-4i32).to_le_bytes(), b"0123456789abcdef"].concat())[..5];
+    let u: String = rc4(key, &pad).iter().map(|b| format!("{b:02X}")).collect();
+    let id: String = b"0123456789abcdef".iter().map(|b| format!("{b:02X}")).collect();
+    let file = format!("%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] >>\nendobj\n4 0 obj\n<< /Filter /Standard /V 1 /R 2 /O <{}> /U <{u}> /P -4 >>\nendobj\ntrailer\n<< /Root 1 0 R /Encrypt 4 0 R /ID [<{id}> <{id}>] /Size 5 >>\n%%EOF\n", "55".repeat(32)).into_bytes();
+    let s = Sessions::new();
+    let id = s.open(file.clone(), &Cancel::new()).unwrap();
+    let ask = |a: Value| s.handle(&a);
+    assert!(s.locked(id) && s.holds(id) && s.get(id).is_none());
+    assert_eq!(ask(json!({ "do": "info", "session": id })), Ok(json!({ "locked": true })));
+    // nothing else is answered, and nothing drawn
+    for a in ["text", "search", "fields", "arrange", "marks"] {
+        assert!(ask(json!({ "do": a, "session": id, "page": 0, "query": "x" })).is_err(), "{a}");
+    }
+    assert!(s.tile(id, 0, 1.0, &Cancel::new()).is_err());
+    assert_eq!(ask(json!({ "do": "unlock", "session": id, "password": "tulip-43" })), Ok(json!({ "open": false })));
+    assert!(s.locked(id));
+    assert_eq!(ask(json!({ "do": "unlock", "session": id, "password": "tulip-42" })), Ok(json!({ "open": true })));
+    assert_eq!(ask(json!({ "do": "info", "session": id })).unwrap()["pages"], json!([{ "w": 200.0, "h": 100.0 }]));
+    // asked of one that is open: an error without the password
+    assert!(!ask(json!({ "do": "unlock", "session": id, "password": "tulip-42" })).unwrap_err().contains("tulip"));
+    // the bytes a copy is made of are the locked file's, and it cannot be changed yet
+    assert_eq!(s.get(id).unwrap().document().data(), &file[..]);
+    assert!(ask(json!({ "do": "arrange", "session": id })).unwrap_err().contains("encrypted"));
+    // locked ones count to the most that are open, and a lock drops them
+    let all: Vec<u64> = (1..MAX_OPEN).map(|_| s.open(file.clone(), &Cancel::new()).unwrap()).collect();
+    assert_eq!(s.open(file, &Cancel::new()).err(), Some(Failure::TooMany));
+    s.close(all[0]);
+    assert!(!s.holds(all[0]));
+    s.close_all();
+    assert!(!s.holds(all[1]) && !s.holds(id));
 }
 
 #[test]

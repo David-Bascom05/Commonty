@@ -22,7 +22,8 @@
 // - onClose: called when the person closes the viewer (the app leaves its screen)
 //
 // A PDF that cannot be shown is the app's file card, never this: the app asks
-// `Sessions::open` first and shows its card when that fails.
+// `Sessions::open` first and shows its card when that fails. One locked with a
+// password opens, and the viewer asks for it.
 "use strict";
 
 import { el } from "../../kit/dom.js";
@@ -110,6 +111,13 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
     ...(onClose ? [name] : []), view, ...groups.flatMap((g) => [null, g.all, g.one]), "fill", searchbar, seek, unseek, copies, prints, also,
     ...actions.map((a) => el("c-button", { label: a.label, variant: "quiet", size: "small", onclick: a.onclick })),
     ...(onClose ? [tool("Close", "x", () => { close(); onClose(); }, { className: "pdfv-close" })] : [])] });
+  let locked = false;    // whether the file still wants its password: there is nothing yet to do anything with
+  function lock(is) {
+    locked = is;
+    bar.hidden = is && !onClose;
+    for (const b of bar.children) b.hidden = is && b !== name && !b.matches(".pdfv-close");
+    fit();
+  }
   let seeking = false;   // whether the search has the row of a small window
   function seekTo(is) {
     seeking = is;
@@ -117,6 +125,7 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
     if (is) find.focus(); else rest();
   }
   function fit() {
+    if (locked) return;
     const wide = root.clientWidth >= (groups.length ? ROW : ROW_READ), small = root.clientWidth < SMALL, only = small && seeking;
     root.dataset.row = only ? "search" : wide ? "wide" : small ? "small" : "usual";
     for (const g of groups) {
@@ -332,8 +341,8 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
   function keys(e) {
     if (root.isConnected && !pages.hidden && !mode && e.altKey && e.key === "ArrowLeft" && trail.length) { e.preventDefault(); goBack(); return; }
     if (!root.isConnected || pages.hidden || !(e.ctrlKey || e.metaKey) || e.altKey || document.querySelector(".c-popup")) return;
-    const does = { "f": () => { if (searchbar.hidden) seekTo(true); find.focus(); find.input.select(); }, "+": () => step(1), "=": () => step(1), "-": () => step(-1), "0": () => zoomTo("wide"),
-      "s": mode ? null : saveCopy, "p": mode || prints.none || !sizes.length ? null : print }[e.key.toLowerCase()];
+    const does = { "f": () => { if (!sizes.length) return; if (searchbar.hidden) seekTo(true); find.focus(); find.input.select(); }, "+": () => step(1), "=": () => step(1), "-": () => step(-1), "0": () => zoomTo("wide"),
+      "s": mode || !sizes.length ? null : saveCopy, "p": mode || prints.none || !sizes.length ? null : print }[e.key.toLowerCase()];
     if (!does) return;
     e.preventDefault();
     does();
@@ -720,8 +729,39 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
     printing = printPages({ sizes, now: read?.i ?? 0, picture: (page, scale) => tileUrl(session, page, scale.toFixed(3)) });
   }
 
-  ask({ do: "info" }).then((info) => {
+  // a file that wants its password says nothing more before it is given. The field is emptied as it is read, and the
+  // password goes nowhere but to `unlock`
+  function askPassword() {
+    lock(true);
+    const field = el("c-field", { label: "Password", type: "password" });
+    const opens = el("c-button", { label: "Open", variant: "primary", onclick: tryIt });
+    const enter = (e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); tryIt(); } };
+    field.addEventListener("keydown", enter);
+    async function tryIt() {
+      if (opens.busy || !field.value) return;
+      // as a PDF has it: the letters composed, the spaces plain
+      const password = field.value.normalize("NFKC");
+      field.value = "";
+      field.error = null;
+      opens.busy = true;
+      try {
+        const { open } = await ask({ do: "unlock", password });
+        if (closed) return;
+        if (open) { lock(false); begun(); return; }
+        field.error = "That is not the password of this PDF.";
+      } catch (e) { if (!closed) field.error = e; }
+      opens.busy = false;
+      field.focus();
+    }
+    pages.replaceChildren(el("div", { className: "pdfv-note pdfv-locked" }, el("p", { text: "This PDF is locked with a password." }), field, opens));
+    if (free()) field.focus();
+  }
+  // whether nothing outside this viewer has the keys
+  const free = () => !document.activeElement || document.activeElement.contains(host) || root.contains(document.activeElement);
+
+  const begun = () => ask({ do: "info" }).then((info) => {
     if (closed || !root.isConnected) return;
+    if (info.locked) { askPassword(); return; }
     if (!title && info.title) { name.textContent = info.title; name.title = info.title; }
     sizes = info.pages;
     fills.none = !info.form;
@@ -729,8 +769,9 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
     fit();
     lay();
     // so that the arrows, Page Down and End scroll it at once
-    if (document.activeElement?.contains(host)) rest(); // nothing in it has the keys
+    if (free()) rest();
   }).catch((e) => { if (root.isConnected) pages.replaceChildren(says(el("div", { className: "pdfv-note", role: "alert" }), e)); });
+  begun();
 
   function close() {
     if (closed) return;

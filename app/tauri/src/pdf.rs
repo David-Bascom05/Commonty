@@ -120,7 +120,7 @@ fn keep(device: &Device, id: u64, kept: Kept) -> Result<(), String> {
     s.memory(|o: &mut Open| {
         let Open(open, files) = o;
         // those closed since are let go
-        files.retain(|id, _| open.get(*id).is_some());
+        files.retain(|id, _| open.holds(*id));
         files.insert(id, kept);
     })
     .ok_or_else(|| "locked".to_string())
@@ -159,6 +159,10 @@ fn add(device: &Device, action: &Value) -> Result<Value, String> {
     }
     let cannot = |e: String| format!("“{}” cannot be added: {e}", last(name));
     let id = open(device, device.get_file(name)?).map_err(cannot)?;
+    if sessions(device, |s| s.locked(id))? {
+        sessions(device, |s| s.close(id))?;
+        return Err(cannot(Failure::Encrypted.to_string()));
+    }
     let viewer = sessions(device, |s| s.get(id))?.ok_or("locked")?;
     if let Err(e) = viewer.may_arrange(&commonty_pdf::Cancel::new()) {
         sessions(device, |s| s.close(id))?;
