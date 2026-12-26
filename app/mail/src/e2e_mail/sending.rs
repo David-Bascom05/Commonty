@@ -58,7 +58,8 @@ fn pass_on(from: TcpStream, to: &str, lose: &AtomicU8, hear: &std::sync::Mutex<V
     }
     let mut body = vec![0; length];
     reader.read_exact(&mut body).ok()?;
-    let delivery = head.lines().next()?.contains("/mail/deliver");
+    let what = head.lines().next()?;
+    let delivery = what.contains("/mail/deliver") || what.contains("/mail/outside-send");
     // (one that waits its turn is more than any here, and passes)
     let lost = if delivery { let l = lose.load(Ordering::SeqCst); lose.store(l.saturating_sub(AFTER_ONE), Ordering::SeqCst); l } else { PASS };
     if delivery {

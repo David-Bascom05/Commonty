@@ -10,6 +10,7 @@ mod fetchers;
 mod lists;
 pub mod mail;
 mod opened;
+mod outside;
 mod records;
 mod send;
 mod texts;

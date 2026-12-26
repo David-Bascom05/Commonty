@@ -105,7 +105,7 @@ pub(crate) fn entry_of(filter: &spam::Filter, opened: &Opened, username: Option<
 }
 
 // a message as taken in, checked against the hash its entry holds
-fn raw_of(d: &Device, e: &Entry) -> Result<Vec<u8>, String> {
+pub(crate) fn raw_of(d: &Device, e: &Entry) -> Result<Vec<u8>, String> {
     if let Some(one) = arrived::one(d, &e.id) {
         return Ok(Arc::unwrap_or_clone(one.raw));
     }
@@ -784,6 +784,7 @@ impl MailExt for Device {
                 json!({ "ok": true })
             }
             Mail::SendWaiting { but } => send::send_waiting(self, but)?,
+            Mail::Outside => json!(crate::outside::standing(self, &account)?),
             Mail::Drafts => json!(crate::drafts::list(self)?),
             Mail::DraftOpen { id } => crate::drafts::open(self, id)?,
             Mail::DraftHold { id, held } => {

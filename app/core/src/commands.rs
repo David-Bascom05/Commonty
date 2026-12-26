@@ -591,6 +591,9 @@ pub enum Mail {
     /// the mails that wait because the mail service gave no answer, but for
     /// those the window has in hand
     SendWaiting { but: Vec<String> },
+    /// mail to people outside Commonty: whether it can be sent, and how each
+    /// that was sent in the last 30 days stands (`Outside`)
+    Outside,
     /// the draft the window has open (and where in it), or none
     DraftKeepOpen { open: Option<serde_json::Value> },
     DraftLastOpen,
@@ -626,6 +629,10 @@ pub struct DraftText {
     /// the message forwarded, while its files are not in the draft yet
     #[serde(rename = "filesOf", skip_serializing_if = "Option::is_none")]
     pub files_of: Option<String>,
+    /// the message it answers: a mail program outside shows both as one
+    /// conversation by that
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub answers: Option<String>,
 }
 
 /// A mail that began to go: its words stand, and who has it is
@@ -732,6 +739,35 @@ pub struct MailEntry {
     pub conversation: Vec<String>,
     /// its first words, in a list; empty when they are not known here
     pub start: String,
+}
+
+/// Mail to people outside Commonty
+#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Outside {
+    /// the mail service has a way out for it
+    pub on: bool,
+    /// why this member's is stopped: "bounces" or "reported"
+    pub stopped: Option<String>,
+    /// the most of them one mail goes to
+    pub most: usize,
+    /// the person has sent such mail before: they know it can be read on its way
+    pub known: bool,
+    pub mails: Vec<OutsideMail>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct OutsideMail {
+    /// the message in Sent
+    pub entry: String,
+    pub to: String,
+    /// waiting, sent, delivered, refused, bounced or reported
+    pub state: String,
+    /// what the other side said of it
+    pub why: Option<String>,
+    /// when one that waits is expected to go, in seconds
+    pub when: Option<u64>,
 }
 
 /// Another message of the conversation an open one is in

@@ -2,11 +2,11 @@
 //! them on this device and handed to their hold. A draft sent again, from
 //! here or another device, reaches nobody twice.
 use crate::mail::{devices_in, entry_of, last_list, message_file, MailExt, Signer};
-use crate::{drafts, lists, words};
+use crate::{drafts, lists, outside, words};
 use commonty_accounts::users::Users;
 use commonty_accounts_core::log::Key;
 use commonty_app_core::commands::{DraftRef, Had, MailEntry, People, Role};
-use commonty_app_core::message::{self, Attached, MOST_PEOPLE};
+use commonty_app_core::message::{self, Attached, Called, MOST_PEOPLE};
 use commonty_app_device::device::Device;
 use commonty_mail::keys::{mail_public, secret_for};
 use commonty_mail::member::seal_for_member_as;
@@ -64,6 +64,18 @@ struct Person {
     key: Key,
 }
 
+impl Person {
+    // what a draft's ids are made with: the account, or an address outside
+    fn whom(&self) -> String {
+        if is_outside(&self.name) { self.name.clone() } else { hex::encode(self.account) }
+    }
+}
+
+/// An address as `address` leaves it: a member's has no domain
+pub(crate) fn is_outside(name: &str) -> bool {
+    name.contains('@')
+}
+
 // The person's own emoji that a text names, with their pictures. One that
 // cannot be read now stays the name it is in the text: no mail waits for it
 fn emoji_in(d: &Device, body: &str) -> Vec<message::Picture> {
@@ -82,8 +94,13 @@ fn emoji_in(d: &Device, body: &str) -> Vec<message::Picture> {
 
 // whom a copy names. Someone in Bcc is named in their own copy only
 fn named(d: &Device, all: &[(String, Role)], reader: &str) -> People {
-    let of = |role: Role| all.iter().filter(|(n, r)| *r == role && (role != Role::Bcc || n == reader)).map(|(n, _)| format!("{n}@{}", d.cfg.domain)).collect();
-    People { to: of(Role::To), cc: of(Role::Cc), bcc: of(Role::Bcc) }
+    let of = |role: Role| all.iter().filter(|(n, r)| *r == role && (role != Role::Bcc || n == reader)).map(|(n, _)| full(d, n)).collect();
+    // (whoever is outside has no such line: ordinary mail names no Bcc)
+    People { to: of(Role::To), cc: of(Role::Cc), bcc: if is_outside(reader) { vec![] } else { of(Role::Bcc) } }
+}
+
+fn full(d: &Device, name: &str) -> String {
+    if is_outside(name) { name.to_string() } else { format!("{name}@{}", d.cfg.domain) }
 }
 
 fn words_of(l: &Letter) -> String {
@@ -133,6 +150,40 @@ struct Post<'a> {
 }
 
 impl Post<'_> {
+    // One person outside: the whole message to the mail service, open, for its
+    // relay. The id is the draft's and the address's: it is taken once
+    fn outside(&self, p: &Person, id: Id, called: &Called, raw: &[u8]) -> Went {
+        let from = full(self.d, &self.d.bound().map(|b| b.username).unwrap_or_default());
+        let fields = json!({ "account": hex::encode(self.account), "id": hex::encode(id), "mid": called.id, "from": from, "to": [p.name], "sha256": hex::encode(Sha256::digest(raw)) });
+        let (status, answer) = match self.post("outside-send", fields, raw) {
+            Ok(a) => a,
+            Err(went) => return went,
+        };
+        match (status, answer.as_str()) {
+            // there from an earlier try: the same mail, written at another second
+            (200, _) | (409, "another mail has that id") => Went::Arrived,
+            (403, "Stopped") => Went::Refused(outside::STOPPED.into()),
+            (409, "TooManyWaiting") => Went::Refused("20 of your mails to people outside wait already".into()),
+            (413, _) => Went::Refused("too large: to people outside at most 20 MB, files included, once encoded".into()),
+            (s, why) if (400..500).contains(&s) => Went::Refused(format!("the mail service refused it: {why}")),
+            (_, why) => Went::Unknown(format!("the mail service: {why}")),
+        }
+    }
+
+    // a signed request with bytes: what was answered
+    fn post(&self, op: &str, fields: Value, bytes: &[u8]) -> Result<(u16, String), Went> {
+        let request = signed(self.signer, op, fields).map_err(Went::Refused)?;
+        let url = self.d.cfg.mail_url.as_deref().unwrap_or_default();
+        let sent = self.agent
+            .post(&format!("{}/mail/{op}", url.trim_end_matches('/')))
+            .header("x-commonty-signed", &request)
+            .header("content-type", "application/octet-stream")
+            .send(bytes);
+        let mut a = sent.map_err(|e| Went::Unknown(format!("the mail service: {e}")))?;
+        let status = a.status().as_u16();
+        Ok((status, if status == 200 { String::new() } else { a.body_mut().read_to_string().unwrap_or_default() }))
+    }
+
     // Sealed to one person's mail key, signed by this device, and handed to
     // their hold. `again`: the id is the draft's, so one that is there is it
     fn deliver(&self, p: &Person, id: Id, again: bool, summary: &Summary, raw: &[u8]) -> Went {
@@ -141,33 +192,22 @@ impl Post<'_> {
             Ok(sealed) => sealed.encode(),
             Err(e) => return Went::Refused(format!("{e:?}")),
         };
-        let request = match signed(self.signer, "deliver", json!({ "to": p.name, "sha256": hex::encode(Sha256::digest(&bytes)) })) {
-            Ok(r) => r,
-            Err(e) => return Went::Refused(e),
-        };
-        let url = self.d.cfg.mail_url.as_deref().unwrap_or_default();
-        let sent = self.agent
-            .post(&format!("{}/mail/deliver", url.trim_end_matches('/')))
-            .header("x-commonty-signed", &request)
-            .header("content-type", "application/octet-stream")
-            .send(&bytes[..]);
-        let mut a = match sent {
+        let fields = json!({ "to": p.name, "sha256": hex::encode(Sha256::digest(&bytes)) });
+        let (status, answer) = match self.post("deliver", fields, &bytes) {
             Ok(a) => a,
-            Err(e) => return Went::Unknown(format!("the mail service: {e}")),
+            Err(went) => return went,
         };
-        let status = a.status().as_u16();
-        let answer = if status == 200 { String::new() } else { a.body_mut().read_to_string().unwrap_or_default() };
         // the hold has this very message: an earlier try arrived
         if status == 200 || (again && status == 409 && answer == "already here") {
             return Went::Arrived;
         }
         let why = format!("the mail service refused it: {answer}");
         // a server's own failure may be after it took the message
-        if a.status().is_client_error() { Went::Refused(why) } else { Went::Unknown(why) }
+        if (400..500).contains(&status) { Went::Refused(why) } else { Went::Unknown(why) }
     }
 }
 
-/// Mail to members: each one's mail key looked up, all of it checked before
+/// Mail to members and to people outside: each member's mail key looked up, all of it checked before
 /// anything goes (`check`: that alone), then a copy for each. From a draft it
 /// waits where nothing answers, and an app that ended meanwhile goes on with it
 pub(crate) fn send(d: &Device, l: &Letter, draft: Option<&DraftRef>, check: bool) -> Result<Sent, String> {
@@ -283,10 +323,11 @@ fn go(d: &Device, l: &Letter, of: Option<(&str, bool)>, draft: Option<&DraftRef>
     }
     let begun = draft.map(|draft| drafts::begun(d, draft)).transpose()?.unwrap_or_default();
     if all.is_empty() {
-        return Err("Who is it to? A member's username.".into());
+        return Err("Who is it to? A member's username or an address.".into());
     }
-    if all.len() > 1 && draft.is_none() {
-        return Err("a mail to several is sent from a saved draft, and this one is not saved".into());
+    let out = all.iter().filter(|(n, _)| is_outside(n)).count();
+    if (all.len() > 1 || out > 0) && draft.is_none() {
+        return Err("a mail to several or to people outside is sent from a saved draft, and this one is not saved".into());
     }
     let words = words_of(l);
     if !begun.words.is_empty() && begun.words != words {
@@ -317,11 +358,17 @@ fn go(d: &Device, l: &Letter, of: Option<(&str, bool)>, draft: Option<&DraftRef>
     let me = d.bound().map(|b| b.username).unwrap_or_default();
     let date = commonty_app_device::device::now();
     let emoji = emoji_in(d, l.body);
-    let from = format!("{me}@{}", d.cfg.domain);
-    let compose = |people: &People, id: Id| message::compose(&from, people, l.subject, date, l.body, l.files, &emoji, &hex::encode(id));
+    let from = full(d, &me);
+    let after = draft.map(|draft| drafts::answers(d, draft)).transpose()?.flatten().map(|id| outside::after(d, &id)).unwrap_or_default();
+    let named_here = |id: Id| Called { id: format!("{}{}", hex::encode(id), message::WRITTEN_HERE), after: after.clone(), ..Called::default() };
+    let compose = |people: &People, called: &Called| message::compose(&from, people, l.subject, date, l.body, l.files, &emoji, called);
     // too large is said before anything goes: by the longest there is
     let longest = all.iter().filter(|(_, r)| *r == Role::Bcc).max_by_key(|(n, _)| n.len()).map_or("", |(n, _)| n);
-    compose(&named(d, &all, longest), Id::default())?;
+    let whole = compose(&named(d, &all, longest), &named_here(Id::default()))?;
+    if out > 0 && whole.len() > outside::MOST {
+        return Err("too large: to people outside at most 20 MB, files included, once encoded".into());
+    }
+    drop(whole);
     if check {
         return Ok(Sent::Done(None));
     }
@@ -343,8 +390,10 @@ fn go(d: &Device, l: &Letter, of: Option<(&str, bool)>, draft: Option<&DraftRef>
         let sent_to = had.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>().join(", ");
         let copy = Summary { to: me.clone(), sent_to, ..summary.clone() };
         let mut people = named(d, had, "");
-        people.bcc = had.iter().filter(|(_, r)| *r == Role::Bcc).map(|(n, _)| format!("{n}@{}", d.cfg.domain)).collect();
-        let kept = compose(&people, id).and_then(|raw| keep_sent(d, id, account, &signer, &me, &st, copy, &raw));
+        people.bcc = had.iter().filter(|(_, r)| *r == Role::Bcc).map(|(n, _)| full(d, n)).collect();
+        let to = |draft: &DraftRef| had.iter().filter(|(n, _)| is_outside(n)).map(|(n, _)| (hex::encode(id_for("outside", draft, &[n])), n.clone())).collect();
+        let called = Called { outside: draft.map(to).unwrap_or_default(), ..named_here(id) };
+        let kept = compose(&people, &called).and_then(|raw| keep_sent(d, id, account, &signer, &me, &st, copy, &raw));
         kept.inspect_err(|e| eprintln!("sent mail, the copy not kept: {e}")).err()
     };
 
@@ -352,7 +401,7 @@ fn go(d: &Device, l: &Letter, of: Option<(&str, bool)>, draft: Option<&DraftRef>
     let Some(draft) = draft else {
         let p = &people[0];
         let random = || commonty_mail::sealed::random_id().map_err(|e| format!("{e:?}"));
-        let raw = compose(&named(d, &all, &p.name), random()?)?;
+        let raw = compose(&named(d, &all, &p.name), &named_here(random()?))?;
         return match post.deliver(p, random()?, false, &summary, &raw) {
             Went::Arrived => Ok(Sent::Done(keep(random()?, &all))),
             Went::Refused(why) | Went::Unknown(why) => Err(why),
@@ -406,8 +455,13 @@ fn go(d: &Device, l: &Letter, of: Option<(&str, bool)>, draft: Option<&DraftRef>
             missing.push((&p.name, "not tried".into()));
             continue;
         }
-        let whom = hex::encode(p.account);
-        let raw = compose(&named(d, &all, &p.name), id_for("message-id", draft, &[&whom]))?;
+        let whom = p.whom();
+        let mut called = named_here(id_for("message-id", draft, &[&whom]));
+        if is_outside(&p.name) {
+            // the relay and other mail programs want a real domain there
+            called.id = called.id.replace(message::WRITTEN_HERE, &format!("@{}", d.cfg.domain));
+        }
+        let raw = compose(&named(d, &all, &p.name), &called)?;
         if let Some((of, true)) = of {
             match drafts::still_waits(d, &draft.id) {
                 Ok(Some(now)) if now.2 == of => {}
@@ -422,7 +476,12 @@ fn go(d: &Device, l: &Letter, of: Option<(&str, bool)>, draft: Option<&DraftRef>
                 }
             }
         }
-        match post.deliver(p, id_for("message", draft, &[&whom]), true, &summary, &raw) {
+        let went = if is_outside(&p.name) {
+            post.outside(p, id_for("outside", draft, &[&whom]), &called, &raw)
+        } else {
+            post.deliver(p, id_for("message", draft, &[&whom]), true, &summary, &raw)
+        };
+        match went {
             Went::Arrived => {
                 #[cfg(all(test, unix))]
                 stop::here(d)?;
@@ -481,15 +540,13 @@ enum Reached {
 // routes; it never picks the key. Everyone who cannot be reached is named
 fn reach(d: &Device, l: &Letter, all: &[(String, Role)], had: &[Had], key: std::sync::Arc<dyn commonty_storage::keys::DeviceKey>) -> Result<Reached, String> {
     let mut wrong: Vec<String> = Vec::new();
+    let (out, all): (Vec<_>, Vec<_>) = all.iter().cloned().partition(|(n, _)| is_outside(n));
     let (mut aliases, mut people) = (BTreeMap::new(), Vec::<Person>::new());
     let new: Vec<_> = all.iter().filter(|(n, _)| !had.iter().any(|h| h.name == *n)).collect();
-    // an outside address: the mail service is not asked about it
-    wrong.extend(new.iter().filter(|(n, _)| n.contains('@')).map(|(n, _)| n.clone()));
-    if !wrong.is_empty() {
-        let are = if wrong.len() > 1 { "are" } else { "is" };
-        return Err(format!("Mail can be sent to members only: {} {are} outside.", wrong.join(", ")));
-    }
     let hold = d.mail_hold(key)?;
+    if !out.is_empty() && !outside::may(d, &hold, &out)? {
+        return Ok(Reached::Nobody);
+    }
     let users = d.users()?;
     let heard = users.answered();
     let st = match d.fresh_state() {
@@ -563,6 +620,9 @@ fn reach(d: &Device, l: &Letter, all: &[(String, Role)], had: &[Had], key: std::
         }
         people.push(Person { name: name.clone(), role, account, gen, key });
     }
+    // after the members: their copies are the quicker ones
+    let left = out.into_iter().filter(|(n, _)| !had.iter().any(|h| h.name == *n));
+    people.extend(left.map(|(name, role)| Person { name, role, account: Key::default(), gen: 0, key: Key::default() }));
     Ok(Reached::All(people))
 }
 
@@ -570,7 +630,7 @@ fn reach(d: &Device, l: &Letter, all: &[(String, Role)], had: &[Had], key: std::
 /// more than one. Nobody in Bcc is answered by either, but where a sent mail
 /// has no one else
 pub(crate) fn people_of(d: &Device, account: &Key, e: &MailEntry, raw: &[u8]) -> (People, People, Option<People>) {
-    if !e.member {
+    if e.spam {
         return Default::default();
     }
     let short = |l: Vec<String>| l.iter().map(|n| address(d, n)).collect::<Vec<_>>();
@@ -587,7 +647,7 @@ pub(crate) fn people_of(d: &Device, account: &Key, e: &MailEntry, raw: &[u8]) ->
             _ => (People { to: all.to.clone(), ..People::default() }, Some(all)),
         }
     } else {
-        let from = new(vec![e.from.clone()], true);
+        let from = new(if e.member { vec![e.from.clone()] } else { short(message::answer_to(raw)) }, true);
         let to = [from.clone(), new(there.to.clone(), false)].concat();
         (People { to: from, ..People::default() }, Some(People { to, cc: new(there.cc.clone(), false), bcc: vec![] }))
     };
