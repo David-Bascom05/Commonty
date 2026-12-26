@@ -185,6 +185,7 @@ crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn would_take(&self,
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn write(&mut self, ops: Vec<Op>, time: u64) -> Result<u64, Refused>
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn wrote(&self, log: &LogId, n: u64, sealed: &[u8]) -> bool
 crate::replica: pub fn clean<S: Seal>(journal: &[u8], seal: &S, pages: &Arc<dyn PageStore>) -> Cleaned
+crate::replica: pub fn head_id(head: &[u8]) -> Option<Hash>
 crate::replica: pub fn set(table: &str, record: [u8; 16], field: &str, kind: Kind, member: &[u8], value: Option<&[u8]>) -> Op
 crate::replica: pub struct Cleaned
 crate::replica: pub struct Cleaned :: pub base_unopened: Option<Vec<u8>>

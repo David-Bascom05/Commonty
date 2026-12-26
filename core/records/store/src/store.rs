@@ -914,10 +914,18 @@ impl Syncing<'_> {
         let held_elsewhere = self.held_elsewhere();
         let total: u64 = cp.frontier.values().map(|h| h.count).sum();
         let under: Vec<(LogId, u64)> = cp.frontier.iter().map(|(l, h)| (*l, h.count)).collect();
-        let settled = self.settled(b)?;
-        let top = settled.last().map_or(0, |x| x.0);
-        // a later one is its holders' to look after
-        if top > total || (top < total && !self.admitted()) {
+        let mut settled = self.settled(b)?;
+        // a later one is its holders' to look after; a name alone is not one
+        for (_, log, name) in settled.iter().rev().take_while(|x| x.0 > total) {
+            if self.believed(b, log, name)? {
+                return Ok(());
+            }
+        }
+        settled.retain(|x| x.0 <= total);
+        // another's copy under this number is that one's word only
+        let mine = self.keys.settled_name(total, &self.replica.log);
+        let put = settled.iter().any(|x| x.2 == mine);
+        if !put && !self.admitted() {
             return Ok(());
         }
         // the pages first, and again if a box lost or dropped one
@@ -926,65 +934,103 @@ impl Syncing<'_> {
                 self.away(|| names(b, &dir))
             }?.into_iter().collect();
         let pages = self.replica.page_names(&cp).ok_or(Error::Keys)?;
+        // those not put here and now: what the box has under their names is
+        // not known yet
+        let mut unread = Vec::new();
         for hash in &pages {
             let name = self.keys.page_name(hash);
-            if !there.contains(&name) {
-                let page = self.replica.page(hash).ok_or(Error::Keys)?;
-                let sealed = self.keys.seal_as(&name, &page).ok_or(Error::Keys)?;
-                if let Err(e) = self.away(|| b.put(&name, &sealed)) {
-                    // another device may have put it just now
-                    if !self.away(|| b.exists(&name))? {
-                        return Err(e.into());
-                    }
+            if there.contains(&name) {
+                unread.push(*hash);
+                continue;
+            }
+            let page = self.replica.page(hash).ok_or(Error::Keys)?;
+            let sealed = self.keys.seal_as(&name, &page).ok_or(Error::Keys)?;
+            if let Err(e) = self.away(|| b.put(&name, &sealed)) {
+                // another device may have put it just now
+                if !self.away(|| b.exists(&name))? {
+                    return Err(e.into());
                 }
+                unread.push(*hash);
             }
         }
-        // one copy signed by a writer still open is enough
-        if top < total {
-            let name = self.keys.settled_name(total, &self.replica.log);
-            let sealed = self.keys.seal_as(&name, &head).ok_or(Error::Keys)?;
-            self.away(|| b.put(&name, &sealed))?;
-            // older ones, and pages only they name, are kept by the box for its 90 days
-            if held_elsewhere {
-                for (_, _, old) in settled {
-                    let head = self.away(|| get(b, &old))?.and_then(|bytes| self.keys.open_as(&old, &bytes));
-                    let old_pages = head.and_then(|(plain, _)| self.replica.list_under(&plain)).and_then(|(root, list_keys, store)| {
-                        let keys = self.keys.clone();
-                        let mut page = move |hash: &commonty_records::Hash| {
-                            let name = keys.page_name(hash);
-                            get(b, &name).ok()?.and_then(|bytes| keys.open_as(&name, &bytes)).map(|(plain, _)| plain)
-                        };
-                        self.away(|| commonty_records::checkpoint::page_names(&root, &list_keys, &*store, Some(&mut page)))
-                    });
-                    self.away(|| b.delete(&old))?;
-                    for page in old_pages.into_iter().flatten().filter(|p| !pages.contains(p)) {
-                        let name = self.keys.page_name(&page);
-                        if self.away(|| b.exists(&name))? {
-                            self.away(|| b.delete(&name))?;
-                        }
-                    }
-                }
-            }
+        if !put {
+            let sealed = self.keys.seal_as(&mine, &head).ok_or(Error::Keys)?;
+            self.away(|| b.put(&mine, &sealed))?;
         }
-        // the batches go only once such a copy is there, and another listed
-        // device has what is under it
+        // what it takes the place of goes, older checkpoints and batches alike,
+        // only once another listed device has what is under it too, and the box
+        // gives this device's copy back whole, and every page
         if !held_elsewhere {
             return Ok(());
         }
-        if !self.settled(b)?.iter().any(|x| x.0 >= total) {
+        let older: Vec<String> = settled.into_iter().filter(|x| x.0 < total).map(|x| x.2).collect();
+        let mut gone = Vec::new();
+        for (log, count) in under {
+            let dir = self.keys.log_dir(&log);
+            gone.extend(self.away(|| names(b, &dir))?.into_iter().filter(|name| number(name).is_some_and(|n| n < count)));
+        }
+        if older.is_empty() && gone.is_empty() || !self.kept_as(b, &mine, cp.id())? {
             return Ok(());
         }
-        for (log, count) in under {
-            for name in {
-                let dir = self.keys.log_dir(&log);
-                self.away(|| names(b, &dir))
-            }? {
-                if number(&name).is_some_and(|n| n < count) {
+        // a member may have put anything under a page's name, where the true one
+        // cannot be written over it: that goes, and the true one takes its place
+        for hash in &unread {
+            if self.gives_page(b, hash)? {
+                continue;
+            }
+            let name = self.keys.page_name(hash);
+            let page = self.replica.page(hash).ok_or(Error::Keys)?;
+            let sealed = self.keys.seal_as(&name, &page).ok_or(Error::Keys)?;
+            self.away(|| if b.exists(&name)? { b.delete(&name) } else { Ok(()) })?;
+            self.away(|| b.put(&name, &sealed))?;
+            if !self.gives_page(b, hash)? {
+                return Ok(());
+            }
+        }
+        // older ones, and pages only they name: kept by the box for its 90 days
+        for old in older {
+            let head = self.away(|| get(b, &old))?.and_then(|bytes| self.keys.open_as(&old, &bytes));
+            let old_pages = head.and_then(|(plain, _)| self.replica.list_under(&plain)).and_then(|(root, list_keys, store)| {
+                let keys = self.keys.clone();
+                let mut page = move |hash: &commonty_records::Hash| {
+                    let name = keys.page_name(hash);
+                    get(b, &name).ok()?.and_then(|bytes| keys.open_as(&name, &bytes)).map(|(plain, _)| plain)
+                };
+                self.away(|| commonty_records::checkpoint::page_names(&root, &list_keys, &*store, Some(&mut page)))
+            });
+            self.away(|| b.delete(&old))?;
+            for page in old_pages.into_iter().flatten().filter(|p| !pages.contains(p)) {
+                let name = self.keys.page_name(&page);
+                if self.away(|| b.exists(&name))? {
                     self.away(|| b.delete(&name))?;
                 }
             }
         }
+        for name in gone {
+            self.away(|| b.delete(&name))?;
+        }
         Ok(())
+    }
+
+    /// Whether the box gives back the page `hash` names
+    fn gives_page(&mut self, b: &dyn PieceStore, hash: &commonty_records::Hash) -> Result<bool, Error> {
+        let name = self.keys.page_name(hash);
+        let held = self.away(|| get(b, &name))?.and_then(|bytes| self.keys.open_as(&name, &bytes));
+        Ok(held.is_some_and(|(plain, _)| commonty_records::hash(&plain) == *hash))
+    }
+
+    /// Whether what a box holds as the settled checkpoint of `log` is one this
+    /// device would take: signed by that log's writer, with every agreement
+    fn believed(&mut self, b: &dyn PieceStore, log: &LogId, name: &str) -> Result<bool, Error> {
+        let Some((plain, signer)) = self.away(|| get(b, name))?.and_then(|bytes| self.keys.open_as(name, &bytes)) else { return Ok(false) };
+        Ok(self.chain.signers.get(log) == Some(&signer) && self.replica.would_take(&plain))
+    }
+
+    /// Whether the box gives back, as `name`, this device's own copy of the
+    /// checkpoint `id`
+    fn kept_as(&mut self, b: &dyn PieceStore, name: &str, id: commonty_records::Hash) -> Result<bool, Error> {
+        let held = self.away(|| get(b, name))?.and_then(|bytes| self.keys.open_as(name, &bytes));
+        Ok(held.is_some_and(|(plain, signer)| signer == self.keys.device.public() && commonty_records::replica::head_id(&plain) == Some(id)))
     }
 
     /// Joins what of this log has not left into as few batches as can be, so

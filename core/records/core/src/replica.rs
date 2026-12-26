@@ -1011,6 +1011,11 @@ fn read_acks(body: &[u8]) -> Option<(BTreeMap<LogId, Agreed>, &[u8])> {
     Some((acks, r.0))
 }
 
+/// Which checkpoint a [`Replica::settled_head`] is of
+pub fn head_id(head: &[u8]) -> Option<Hash> {
+    Checkpoint::decode_manifest(read_acks(head)?.1).map(|c| c.id())
+}
+
 fn write_base(base: &Base) -> Vec<u8> {
     let mut w = write_acks(base);
     w.raw(&base.checkpoint.manifest());
