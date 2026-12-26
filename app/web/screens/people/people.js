@@ -223,7 +223,7 @@ const friends = {
       read(l);
       showLink(l.made);
     });
-    parts.found = el("div", { className: "found", hidden: true });
+    parts.found = el("div", { className: "looked-up", hidden: true });
     parts.lists = el("div", { className: "lists" });
     parts.who = el("c-choice", { cols: 3, value: list?.who ?? "anyone", options: [
       { value: "anyone", label: "Anyone", line: "Who knows my username" },

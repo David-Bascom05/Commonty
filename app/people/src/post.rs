@@ -111,7 +111,11 @@ fn look_live(sitting: &Sitting) -> Result<bool, String> {
 const LOOKED: &str = "friends-looked";
 
 fn looked(device: &Device) -> u64 {
-    std::fs::read_to_string(device.dir.join(LOOKED)).ok().and_then(|t| t.parse().ok()).unwrap_or(0)
+    let kept = commonty_storage::kept::read(&device.dir.join(LOOKED)).unwrap_or_else(|e| {
+        eprintln!("people: when the inbox was last read is not known, so friends are told again: {e}");
+        None
+    });
+    kept.and_then(|t| String::from_utf8(t).ok()?.parse().ok()).unwrap_or(0)
 }
 
 /// How long an open screen shows what is here before the boxes are asked
@@ -147,7 +151,7 @@ fn round(sitting: &Sitting) -> Result<(), String> {
     match crate::faces::tell(sitting, &me, away) {
         // once a day is near enough
         Ok(()) if read && now() >= before.saturating_add(DAY) => {
-            std::fs::write(sitting.device().dir.join(LOOKED), now().to_string()).map_err(|e| e.to_string())?;
+            commonty_storage::kept::write(&sitting.device().dir.join(LOOKED), now().to_string().as_bytes()).map_err(|e| e.to_string())?;
         }
         Ok(()) => {}
         Err(e) => eprintln!("people: a name and picture are not told yet: {e}"),

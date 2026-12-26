@@ -7,8 +7,8 @@
 .friends .add c-field { flex: 1 1 220px; }
 .friends .add .more { display: flex; gap: 10px; flex-wrap: wrap; }
 .friends .hint { margin: 0; font-size: var(--t-sm); color: var(--ink-3); }
-.friends .found { border-top: 1px solid var(--line-soft); margin: 0 -20px -20px; }
-.friends .found[hidden] { display: none; }
+.friends .looked-up { border-top: 1px solid var(--line-soft); margin: 0 -20px -20px; }
+.friends .looked-up[hidden] { display: none; }
 .friends .avatar { width: 36px; height: 36px; font-size: var(--t-sm); }
 .friends .me { padding: 20px; display: flex; align-items: center; flex-wrap: wrap; gap: 14px 16px; }
 .friends .me .avatar { width: 64px; height: 64px; font-size: var(--t-lg); }
