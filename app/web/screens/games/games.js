@@ -519,7 +519,11 @@ function playersSection(s, again) {
   // the last list at once, so a redraw never drops the guests for a moment
   if (guestLists.has(s.id)) drawGuests(guestLists.get(s.id));
   if (can.invite) guests({ do: "list", ...thingOf(s) }).then((r) => { guestLists.set(s.id, r.guests); drawGuests(r.guests); }).catch(() => {});
+  // a link just made, shown until the page is left: the section may be drawn
+  // anew while it is on its way, so it is kept beside it
   const link = el("div", { className: "invite-link" });
+  link.show = () => { const l = links.get(s.id); if (l) link.replaceChildren(el("p", { className: "spec", text: "Works once, for 7 days." }), copyable(l, "Invite link", { bare: true })); };
+  link.show();
   const invite = (name) => ask({ do: "invite", id: s.id, who: name }).then(() => { typed.delete(s.id); again(); }, fail);
   // by exact username, typed: no screen lists the members
   const name = can.invite ? el("c-field", { bare: true, label: "Username to invite", placeholder: "Their exact username", value: typed.get(s.id) ?? "" }) : null;
@@ -532,7 +536,7 @@ function playersSection(s, again) {
       name, main("Invite", undefined, { type: "submit" })) : null,
     can.invite && s.known?.length ? el("div", { className: "row known" }, ...s.known.map((m) => btn(`Invite ${m.name}`, () => invite(m.name)))) : null,
     can.invite ? main("Invite a guest", async () => {
-      try { const r = await guests({ do: "invite", ...thingOf(s) }); link.replaceChildren(el("p", { className: "spec", text: "Works once, for 7 days." }), copyable(r.link, "Invite link", { bare: true })); } catch (e) { fail(e); }
+      try { const r = await guests({ do: "invite", ...thingOf(s) }); if (link.isConnected || document.querySelector(`.spanel[data-id="${s.id}"]`)) { links.set(s.id, r.link); document.querySelector(".server-page .invite-link")?.show(); } } catch (e) { fail(e); }
     }) : null, link);
 }
 
@@ -638,6 +642,8 @@ function worldsSection(s, again) {
 const modded = new Map();
 // a username being typed, by server id: the page is drawn again under it
 const typed = new Map();
+// a guest link just made, by server
+const links = new Map();
 
 // what those who play need of a server's mods, as the catalogue has it
 const modsForPlayers = (needs, game) => el("p", { className: "spec", text: {
@@ -948,7 +954,7 @@ export const gameServer = {
     if (library) ready(); else loadLibrary().then(ready);
     return root;
   },
-  leave() { asked = null; document.querySelector(".gsection")?.firstChild?.stop?.(); },
+  leave() { asked = null; links.clear(); document.querySelector(".gsection")?.firstChild?.stop?.(); },
 };
 
 // A guest's server page: its address and Join, whether it is up, who plays
