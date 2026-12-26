@@ -1,0 +1,45 @@
+// Computers in a real window, over made-up answers: the list, one computer
+// and the form for a new one, filled, empty, refused and not answered yet, at
+// a desktop's, a small laptop's and a phone's size. A page that has nothing
+// to show says why, and nothing is cut off or lies over anything else.
+//   node states/computers.mjs <app/web> <chromium> [folder for pictures]
+import { look } from "../look.mjs";
+
+const APP = `(() => {
+  const now = Math.floor(Date.now() / 1000), GB = 2 ** 30;
+  const one = (id, name, state, more) => ({ id, name, state, os: "nixos", cores: 2, memory: 4, system: 16, home: 32, box: "cellar", address: "fd7a:115c:a1e0:ab12:4843:cd96:6258:b240", ours: true, ...more });
+  const all = [one("a", "dev", "running"), one("b", "a-computer-with-a-name-of-forty-letters1", "failed", { ours: false, box: "a-box-with-a-longer-name", failed: "its box has no room for 4 GB more" }),
+    one("c", "build", "stopped", { cores: 0.25 }), one("d", "old", "trash")];
+  const room = { any: { cores: 8, memory: 24, box: "cellar" }, mine: null };
+  const answers = {
+    status: () => ({ setUp: true, unlocked: true, username: "ann", apps: ["computers"], settings: {}, account: { username: "ann" } }),
+    apps: () => ({ apps: {}, running: {} }), org: () => [],
+    computers: (a) => ({ known: null, list: { computers: window.__mode === "full" ? all : [], room: window.__mode === "full" ? room : { any: null, mine: null } },
+      now: { running: true, since: now - 7200, cpu: 0.4, memory: { used: 3 * GB, total: 4 * GB }, system: { used: 5 * GB, total: 16 * GB }, home: { used: 30 * GB, total: 32 * GB },
+        events: [{ what: "failed", why: "its box has no room for 4 GB more", at: now - 90 }, { what: "started", at: now - 7200 }] } })[a.do],
+  };
+  window.__TAURI__ = { core: { convertFileSrc: () => "", invoke: (name, args) => {
+    if (name === "computers" && window.__mode === "refused") return args.action.do === "known" ? Promise.resolve(null) : Promise.reject("the controller does not answer");
+    if (name === "computers" && window.__mode === "waiting") return new Promise(() => {});
+    return Promise.resolve(structuredClone(answers[name]?.(args?.action ?? {}) ?? null));
+  } } };
+})();`;
+
+const none = "No box has room now";
+await look({
+  app: APP,
+  views: [
+    ["list", "computers"],
+    ["one", "computer", { id: "a" }, "", { refused: [["the controller does not answer", true], ["Try again", true], ["Computers", true]], waiting: [["Computers", true]] }],
+    ["failed", "computer", { id: "b" }],
+    ["new", "computers", {}, "document.querySelector('.cp-new-btn').click();", { full: [["on cellar", true]], empty: [[none, true]], refused: [[none, false], ["the controller does not answer", true]], waiting: [[none, false]] }],
+  ],
+  // the form is open before the list has come: what there is room for stands in it once it has
+  also: async (p, mode) => {
+    if (mode !== "waiting") return [];
+    await p.run("window.__mode = 'full'; import('./app.js').then((m) => { m.go('computers'); document.querySelector('.cp-new-btn').click(); })");
+    await p.run("new Promise((r) => setTimeout(r, 300))");
+    const now = await p.run("[document.querySelector('.cp-limit').textContent, document.querySelector('.cp-pop .c-popup-foot .primary').disabled].join()");
+    return now === "up to 8 cores · 24 GB on cellar,false" ? [] : [`the open form was not told what there is room for: ${now}`];
+  },
+});
