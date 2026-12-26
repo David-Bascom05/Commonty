@@ -285,13 +285,20 @@ impl Client {
     /// file, as `restore` makes it. A version put back at another path than its
     /// own is no longer in Trash either
     pub fn restore_all(&mut self, back: &[(String, VersionId)]) -> Result<usize, Error> {
+        self.restore_beside(back, &[])
+    }
+
+    /// The same, and each of `beside` as a new file of its own with that
+    /// version's bytes, as if they were saved there again: nothing is read
+    pub fn restore_beside(&mut self, back: &[(String, VersionId)], beside: &[(String, VersionId)]) -> Result<usize, Error> {
         self.settle()?;
-        let wanted: BTreeSet<VersionId> = back.iter().map(|(_, v)| *v).collect();
+        let wanted: BTreeSet<VersionId> = back.iter().chain(beside).map(|(_, v)| *v).collect();
         let idx = &self.cat.index;
         let old: BTreeMap<VersionId, (Hash, u64)> =
             idx.versions.iter().filter(|v| wanted.contains(&v.id) && !v.deleted && !contains_id(&idx.forgotten, &v.id)).map(|v| (v.id, (v.content, v.size))).collect();
-        let mut plan = Vec::with_capacity(back.len());
-        for (path, version) in back {
+        let mut plan = Vec::with_capacity(back.len() + beside.len());
+        let own = beside.iter().map(|b| (b, true));
+        for ((path, version), new) in back.iter().map(|b| (b, false)).chain(own) {
             let path = usable_name(path)?;
             let Some((content, size)) = old.get(version).copied() else {
                 return Err(Error::NotFound(format!("version {}:{}", version.device, version.seq)));
@@ -299,11 +306,11 @@ impl Client {
             if !self.cat.manifests.contains_key(&content) {
                 return Err(Error::Corrupt("manifest"));
             }
-            let parent = self.head_of(&path).map_or(*version, |v| v.id);
-            plan.push((path, content, size, parent));
+            let head = self.head_of(&path).map(|v| v.id);
+            plan.push((path, content, size, if new { head } else { head.or(Some(*version)) }));
         }
         let n = plan.len();
-        let made: Vec<VersionId> = plan.into_iter().map(|(path, content, size, parent)| self.add_as(path.into_bytes(), content, size, false, Some(parent))).collect();
+        let made: Vec<VersionId> = plan.into_iter().map(|(path, content, size, parent)| self.add_as(path.into_bytes(), content, size, false, parent)).collect();
         self.commit_new(&made)?;
         Ok(n)
     }
