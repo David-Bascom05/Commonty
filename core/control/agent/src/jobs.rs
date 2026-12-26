@@ -105,12 +105,24 @@ static FOLLOWING: std::sync::Mutex<()> = std::sync::Mutex::new(());
 static FOLLOWED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 const FOLLOW_EVERY: std::time::Duration = std::time::Duration::from_secs(3);
 
-/// Each running job's assignment and its sender's space
-fn assignments(journal_path: &Path) -> Vec<(commonty_control_worker::protocol::JobAssignment, String)> {
-    let read = |f: &str| std::fs::read(journal_path.with_file_name(f)).ok();
-    let private: Vec<private::Running> = read("private-jobs.json").and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-    let public: Vec<private::PublicRunning> = read("public-jobs.json").and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-    private.into_iter().map(|r| (r.assignment, r.notice.space)).chain(public.into_iter().map(|r| (r.assignment, r.notice.space))).collect()
+/// Each running job's assignment and its sender's space; an error when a list
+/// of them cannot be read
+fn assignments(journal_path: &Path) -> Result<Vec<(commonty_control_worker::protocol::JobAssignment, String)>, String> {
+    fn list<T: serde::de::DeserializeOwned>(path: &Path) -> Result<Vec<T>, String> {
+        let kept = commonty_storage::kept::read(path).map_err(|e| e.to_string())?;
+        kept.map_or(Ok(vec![]), |b| serde_json::from_slice(&b).map_err(|e| e.to_string()))
+    }
+    let private: Vec<private::Running> = list(&journal_path.with_file_name("private-jobs.json"))?;
+    let public: Vec<private::PublicRunning> = list(&journal_path.with_file_name("public-jobs.json"))?;
+    Ok(private.into_iter().map(|r| (r.assignment, r.notice.space)).chain(public.into_iter().map(|r| (r.assignment, r.notice.space))).collect())
+}
+
+/// The same; of a list that cannot be read, none is followed or taken away
+fn followed(journal_path: &Path) -> Vec<(commonty_control_worker::protocol::JobAssignment, String)> {
+    assignments(journal_path).unwrap_or_else(|e| {
+        eprintln!("the running jobs not read: {e}");
+        vec![]
+    })
 }
 
 /// While jobs run here, the end of each one's log is put where its sender
@@ -127,7 +139,7 @@ pub fn follow(config: &Config, journal_path: &Path) {
         let mut last = std::collections::BTreeMap::<String, String>::new();
         while running(&journal_path) {
             let held = FOLLOWING.lock().unwrap_or_else(|e| e.into_inner());
-            for (a, space) in assignments(&journal_path) {
+            for (a, space) in followed(&journal_path) {
                 let put = store(&config, &space).and_then(|s| private::follow(&a, last.entry(a.job.clone()).or_default(), &s, &mut exec));
                 match put {
                     // the storage service's to serve; root here, in folders it owns
@@ -164,7 +176,7 @@ pub fn tick(config: &Config, journal: &Journal, journal_path: &Path, key: &Signi
     }
     // an unclaimed box (never joined, or left) takes public jobs only
     let claimed = private::claimed(journal.owner.is_some(), journal.left);
-    let before = assignments(journal_path);
+    let before = followed(journal_path);
     let running_path = journal_path.with_file_name("private-jobs.json");
     let mut running: Vec<private::Running> = std::fs::read(&running_path)
         .ok()
