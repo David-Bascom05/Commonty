@@ -1374,8 +1374,10 @@ pull request), **in main**.
      the home network, as it does for Sonos (`music_cast_serve.rs`), and the
      container the speaker can play (Casting).
    - Stands on: that shared part.
-   - State: waiting. Who moves it, once, is to be agreed with those who work
-     on Movies and TV.
+   - State: waiting. The shared part is written, `app/shared/cast` in the
+     draft #1694, and Music begins when that is in main. Music's own to
+     write: serving the song, what is loaded again, paired TVs kept sealed,
+     and the end of the cast at a lock.
 9. **Media keys on computers.**
    - Does: a keyboard's or headphones' keys control the player while another
      window has the focus, and the system's own media panel shows the song.
