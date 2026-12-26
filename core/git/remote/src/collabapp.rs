@@ -271,7 +271,7 @@ pub fn thread_json(t: &collab::Thread, names: &BTreeMap<Key, String>) -> Value {
             }))
             .collect::<Vec<_>>());
         v["queued"] = json!(t.queued.as_ref().map(|(head, since)| json!({ "head": hex(head), "since": since })));
-        v["merged"] = json!(t.merged.as_ref().map(|m| json!({ "by": who(names, &m.by), "time": m.time, "commit": hex(&m.commit) })));
+        v["merged"] = json!(t.merged.as_ref().map(|m| json!({ "by": who(names, &m.by), "time": m.time, "commit": hex(&m.commit), "rev": m.rev })));
     }
     v
 }
