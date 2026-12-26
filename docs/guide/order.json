@@ -11,7 +11,7 @@
       "apps/git/index", "apps/git/first-push", "apps/git/clone", "apps/git/browse", "apps/git/issues", "apps/git/pull-requests", "apps/git/releases", "apps/git/settings"
     ] },
     { "title": "Pages", "pages": [
-      "apps/pages/index", "apps/pages/write", "apps/pages/organise", "apps/pages/databases", "apps/pages/comments-and-history", "apps/pages/import-and-export", "apps/pages/shortcuts"
+      "apps/pages/index", "apps/pages/write", "apps/pages/files-and-photos", "apps/pages/organise", "apps/pages/links", "apps/pages/icons", "apps/pages/delete", "apps/pages/databases", "apps/pages/columns", "apps/pages/views", "apps/pages/comments-and-history", "apps/pages/import-and-export", "apps/pages/settings", "apps/pages/shortcuts"
     ] },
     { "title": "Passwords", "pages": [
       "apps/passwords/index", "apps/passwords/add-a-login", "apps/passwords/use", "apps/passwords/browser", "apps/passwords/import-and-export", "apps/passwords/settings"
