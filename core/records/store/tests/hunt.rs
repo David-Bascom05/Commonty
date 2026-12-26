@@ -1379,3 +1379,67 @@ fn an_older_app_keeps_what_it_has() {
         assert_eq!((a.list(&T, 10).len(), a.list(&other, 10).len() as u64), (2, day - 2));
     }
 }
+
+/// The batches have gone, and then one file of the checkpoint that stands for
+/// them goes bad on the only box: each kind in turn. The devices that hold
+/// it all go on syncing for a week, and a new one reads everything
+#[test]
+fn a_checkpoint_that_went_bad_on_the_box() {
+    let mut said = Vec::new();
+    for bad in ["nothing", "a page", "the head", "a page is gone", "the head is gone"] {
+        let d = tempfile::TempDir::new().unwrap();
+        let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
+        let boxes: [&dyn PieceStore; 1] = [&place];
+        let (mut a, mut b) = (open(&d.path().join("a"), 11), open(&d.path().join("b"), 12));
+        // enough for the list to have pages of its own
+        for i in 0..1500 {
+            add(&mut a, &format!("note number {i} with a longer name"));
+        }
+        for _ in 0..2 {
+            sync(&mut a, &boxes, days(1));
+            sync(&mut b, &boxes, days(1));
+        }
+        a.checkpoint(&boxes).unwrap();
+        for _ in 0..3 {
+            sync(&mut b, &boxes, days(1));
+            sync(&mut a, &boxes, days(1));
+        }
+        let (pages, heads, left) = {
+            let k = keys(11);
+            let log = a.store().unwrap().log();
+            let heads: Vec<String> = place.list(&format!("{}settled/", k.dir())).unwrap();
+            (place.list(&k.page_dir()).unwrap(), heads, place.list(&k.log_dir(&log)).unwrap().len())
+        };
+        assert!(!pages.is_empty() && !heads.is_empty() && left < 5, "{} pages, {} heads, {left} batches", pages.len(), heads.len());
+        let hit: Vec<String> = match bad {
+            "nothing" => Vec::new(),
+            "a page" | "a page is gone" => pages[..1].to_vec(),
+            _ => heads[..1].to_vec(),
+        };
+        for name in hit {
+            let mut bytes = place.get(&name).unwrap();
+            place.delete(&name).unwrap();
+            if !bad.contains("gone") {
+                *bytes.last_mut().unwrap() ^= 1;
+                place.put(&name, &bytes).unwrap();
+            }
+        }
+        for day in 3..10 {
+            sync(&mut a, &boxes, days(day));
+            sync(&mut b, &boxes, days(day));
+        }
+        let mut new = open(&d.path().join("new"), 13);
+        let mut errors = Vec::new();
+        for _ in 0..3 {
+            errors.extend(new.syncer().unwrap().sync_at(&boxes, days(10)).err().map(|e| e.to_string()));
+            sync(&mut a, &boxes, days(10));
+            sync(&mut b, &boxes, days(10));
+        }
+        new.refresh().unwrap();
+        let shown = new.list(&T, 5000).len();
+        if shown != 1500 {
+            said.push(format!("{bad}: a new device shows {shown} of 1500, told {errors:?}"));
+        }
+    }
+    assert!(said.is_empty(), "{said:#?}");
+}

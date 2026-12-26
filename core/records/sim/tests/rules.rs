@@ -595,3 +595,41 @@ fn what_a_new_writer_waits_for_is_not_joined() {
     give(&a, &mut b);
     put(&mut b, "h", "z");
 }
+
+/// What a device counted under a log it has left is kept as a part of its own,
+/// under a name that is no log's (store/src/rejoin.rs, `part`): another that
+/// writes there takes none of it away either
+#[test]
+fn nobody_writes_what_another_counted_before_it_joined_again() {
+    let acc = access(&[A, H]);
+    let mut a = device(A, &acc);
+    let part = [77; 16];
+    let count = |n: u64| set("t", R, "plays", Kind::Counter, &part, Some(&n.to_le_bytes()));
+    a.write(vec![count(7)], 0).unwrap();
+    Liar::new(H).say(9, &[(A, 1)], None, vec![count(0)], &mut [&mut a]);
+    let (_, held) = a.cells().record("t", &R).into_iter().find(|(k, _)| k.member[..] == part).unwrap();
+    assert_eq!(held.last().unwrap().bytes, 7u64.to_le_bytes());
+}
+
+/// A device agreed to a checkpoint, and then a log under it forked: until the
+/// fork is dealt with it cannot say so again, and does not write for that at
+/// every sync
+#[test]
+fn an_agreement_a_fork_undid_is_not_said_for_ever() {
+    let acc = access(&[A, B, C]);
+    let (mut a, mut c) = (device(A, &acc), device(C, &acc));
+    Liar::new(B).say(1, &[], None, vec![op("x", "one")], &mut [&mut a, &mut c]);
+    put(&mut c, "g", "c");
+    give(&c, &mut a);
+    let cp = c.make_checkpoint().unwrap();
+    assert!(a.verify(&cp));
+    Liar::new(B).say(1, &[], None, vec![op("x", "other")], &mut [&mut a]);
+    let before = a.batches().count();
+    for _ in 0..20 {
+        // as each sync does
+        if a.owes_ack() {
+            a.write(Vec::new(), 0).unwrap();
+        }
+    }
+    assert!(a.batches().count() <= before + 1, "{} empty batches in 20 syncs", a.batches().count() - before);
+}
