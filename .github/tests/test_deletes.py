@@ -76,6 +76,7 @@ MAY = {
     "app/music/src/music.rs": {CARRIES: "delete"},
     "app/pages/src/pages_boxes.rs": {CARRIES: "delete"},
     "app/pages/src/pages_sync.rs": {"only this device's own updates, under a whole snapshot thirty days on the boxes": "compact"},
+    "app/pages/src/shared.rs": {"this device's copy of what waited to go out: it was just compared with, or written into, the shared content, and stands in the list read after; what could not be read or written keeps it": "sync_one"},
     "app/passwords/src/passwords.rs": {CARRIES: "delete delete_one"},
     "app/photos/src/photos.rs": {CARRIES: "delete", ASKED: "photos", OWN: "settle"},
     "app/projects/src/you.rs": {SPENT: "save"},
