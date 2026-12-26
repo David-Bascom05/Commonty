@@ -72,7 +72,7 @@ pub(crate) fn cover_name(id: &str) -> String { format!("ia-{id}") }
 const MOST_PICTURE: u64 = 512 * 1024;
 
 /// Whether the bytes are a picture a page may show (never a script).
-fn is_picture(b: &[u8]) -> bool {
+pub(crate) fn is_picture(b: &[u8]) -> bool {
     b.starts_with(&[0xFF, 0xD8, 0xFF]) || b.starts_with(b"\x89PNG\r\n\x1a\n") || b.starts_with(b"GIF8") || (b.len() > 12 && &b[..4] == b"RIFF" && &b[8..12] == b"WEBP")
 }
 
