@@ -414,6 +414,16 @@ Of whole disks, found while joining the parts; all mended, each with a test:
   the disk could be erased all the same.
 - *(j)* After a restore the disk was not made to write out before it was read
   back, so the system's memory could answer for it.
+- An encrypted partition was opened by its UUID alone, for the backup, the check
+  and the restore: with its clone attached, that other disk could be read, or
+  written (`another_disks_container_is_not_written_through`).
+- An encrypted partition in use was saved as if it held still
+  (`an_encrypted_partition_in_use_is_not_saved`), and bytes behind a container
+  shorter than its partition were in no backup
+  (`bytes_behind_an_encrypted_container_are_kept_and_told`).
+- A restore cut off left a good partition table over half-written partitions
+  (`a_restore_cut_off_leaves_no_disk_that_looks_whole`), and a larger disk kept the
+  marks of an old disk array (`a_larger_disk_keeps_no_mark_of_what_it_was`).
 
 Of backups of folders, all mended. Tests that failed: for all but the first; that a folder cannot be listed to its end no test provokes:
 

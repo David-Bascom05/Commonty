@@ -4,7 +4,7 @@
 // disk is attached, and shrinking onto a smaller disk per filesystem.
 
 use crate::bytes::{RangeSet, ReadAt, WriteAt};
-use crate::image::{read_back, restore_volume, Layer, VolumeImage};
+use crate::image::{all_zero, read_back, restore_volume, Layer, VolumeImage};
 use crate::permit::{Disk, Target};
 use crate::parttable::{guid_text, PartitionTable, TableKind, ESP_TYPE};
 use crate::snapshot::Snapshot;
@@ -62,6 +62,9 @@ pub enum BootAction {
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Step {
+    // zeros where the disk's old table and the marks of what it was once part
+    // of stand: from here to the end nobody takes it for a whole disk
+    Blank { regions: Vec<(u64, u64)> },
     WriteTable { regions: Vec<(u64, u64)> },
     // a volume at `start` on the target; a shrinking one onto a join of its
     // new place and `overflow` bytes in memory, at its old size
@@ -182,9 +185,7 @@ pub fn plan(snap: &Snapshot, disk: usize, target: &TargetDisk, attached: &[Attac
     }
     let table = t.layout_for(target.size, &new_lens)?;
     let regions: Vec<(u64, u64)> = table.iter().map(|(o, b)| (*o, b.len() as u64)).collect();
-    if !shrinking {
-        steps.push(Step::WriteTable { regions: regions.clone() });
-    }
+    steps.push(Step::Blank { regions: blank(src.size - tail.min(src.size), target.size) });
     for (i, v) in &vols {
         let shrink = deferred.iter().find(|(idx, _, _)| Some(*idx) == v.partition);
         let ov = if let Some(&(_, _, new_len)) = shrink {
@@ -207,15 +208,94 @@ pub fn plan(snap: &Snapshot, disk: usize, target: &TargetDisk, attached: &[Attac
             steps.push(Step::FsCheck { volume: *i, fs: v.fs });
         }
     }
-    // only now: a table with the new sizes over a filesystem that still has its
-    // old one would cut it off, and a crash in between would leave that
-    if shrinking {
+    // only now: a table over partitions that are half written, or over a
+    // filesystem that still has its old size, is what a restore cut off in
+    // between would leave
+    if !regions.is_empty() {
         steps.push(Step::WriteTable { regions });
     }
     steps.push(Step::BootEntry(boot_action(snap, t, esp_has_fallback)));
     let last_end = vols.iter().map(|(_, v)| v.start + v.size).max().unwrap_or(0);
     let free_after = if shrinking { 0 } else { target.size.saturating_sub(tail).saturating_sub(last_end.max(src.size.saturating_sub(tail))) };
     Ok(RestorePlan { target: target.clone(), steps, table, new_lens, free_after, overflow })
+}
+
+// The marks of an old partition table, disk array or pool stand within this of
+// a disk's ends
+const EDGE: u64 = MIB;
+
+// What of the target is emptied first: its two ends, and on a larger disk the
+// start of the stretch behind what the backup has
+fn blank(src_end: u64, size: u64) -> Vec<(u64, u64)> {
+    let mut out = RangeSet::from_ranges([(0, EDGE.min(size)), (size.saturating_sub(EDGE), size)]);
+    out.insert(src_end.min(size), (src_end + EDGE).min(size));
+    out.iter().map(|(a, b)| (a, b - a)).collect()
+}
+
+// Behind what the backup has of a disk, only the new table and zeros at both
+// ends of the stretch
+pub(crate) fn behind_is_empty(plan: &RestorePlan, src_end: u64, dev: &dyn ReadAt) -> Result<bool> {
+    let mut left = RangeSet::new();
+    for s in &plan.steps {
+        if let Step::Blank { regions } = s {
+            left.union(&RangeSet::from_ranges(regions.iter().map(|(a, n)| (*a, a + n))));
+        }
+    }
+    left.remove(0, src_end);
+    for (o, b) in &plan.table {
+        left.remove(*o, *o + b.len() as u64);
+    }
+    all_zero(dev, &left)
+}
+
+pub(crate) fn write_zeros(out: &mut dyn WriteAt, a: u64, b: u64) -> Result<()> {
+    let zeros = vec![0u8; MIB as usize];
+    let mut at = a;
+    while at < b {
+        let n = (b - at).min(MIB);
+        out.write_at(at, &zeros[..n as usize])?;
+        at += n;
+    }
+    Ok(())
+}
+
+// Keeps back what goes to the first MiB
+struct FrontLater<'a, 'b> {
+    to: &'a mut Window<'b>,
+    kept: Vec<(u64, Vec<u8>)>,
+}
+
+impl WriteAt for FrontLater<'_, '_> {
+    fn write_at(&mut self, off: u64, data: &[u8]) -> std::io::Result<()> {
+        let front = EDGE.saturating_sub(off).min(data.len() as u64) as usize;
+        if front > 0 {
+            self.kept.push((off, data[..front].to_vec()));
+        }
+        if front < data.len() {
+            self.to.write_at(off + front as u64, &data[front..])?;
+        }
+        Ok(())
+    }
+    fn size(&self) -> u64 {
+        WriteAt::size(self.to)
+    }
+}
+
+// A volume whose first MiB, by which a system knows it, is empty until all the
+// rest is on the disk: for one that no partition table hides until it is whole
+pub(crate) fn restore_front_last(store: &dyn BackupStore, v: &VolumeImage, w: &mut Window) -> Result<RangeSet> {
+    let end = EDGE.min(w.len);
+    write_zeros(w, 0, end)?;
+    w.disk.settle()?;
+    let mut later = FrontLater { to: w, kept: vec![] };
+    let written = restore_volume(store, v, &mut later)?;
+    let kept = later.kept;
+    w.disk.settle()?;
+    for (off, data) in kept {
+        w.write_at(off, &data)?;
+    }
+    w.disk.settle()?;
+    Ok(written)
 }
 
 pub(crate) struct Window<'a> {
@@ -272,7 +352,17 @@ pub fn run(store: &dyn BackupStore, snap: &Snapshot, plan: &RestorePlan, from: u
     let mut written = RangeSet::new();
     for (at, step) in plan.steps.iter().enumerate().skip(from) {
         match step {
+            Step::Blank { regions } => {
+                for (a, n) in regions {
+                    write_zeros(disk, *a, a + n)?;
+                    written.insert(*a, a + n);
+                }
+                // on the disk before anything else is
+                disk.settle()?;
+            }
             Step::WriteTable { .. } => {
+                // and the table after everything else is
+                disk.settle()?;
                 for (o, b) in &plan.table {
                     disk.write_at(*o, b)?;
                     written.insert(*o, *o + b.len() as u64);
@@ -284,7 +374,8 @@ pub fn run(store: &dyn BackupStore, snap: &Snapshot, plan: &RestorePlan, from: u
                     return Err(Error::Corrupt("a top-level volume inside a mapping".into()));
                 }
                 let mut w = Window { disk: &mut *disk, start: *start, len: *len };
-                for (a, b) in restore_volume(store, v, &mut w)?.iter() {
+                let whole = plan.table.is_empty();
+                for (a, b) in if whole { restore_front_last(store, v, &mut w)? } else { restore_volume(store, v, &mut w)? }.iter() {
                     written.insert(start + a, start + b);
                 }
             }
@@ -294,6 +385,11 @@ pub fn run(store: &dyn BackupStore, snap: &Snapshot, plan: &RestorePlan, from: u
                 let w = Window { disk: &mut *disk, start: v.start, len: v.size };
                 let bad = read_back(store, v, &w)?;
                 if !bad.is_empty() {
+                    // one that no table hides does not stay as if it were good
+                    if plan.table.is_empty() {
+                        write_zeros(disk, v.start, v.start + EDGE.min(v.size))?;
+                        disk.settle()?;
+                    }
                     return Err(Error::Refused(format!("{} chunks read back different from the disk", bad.len())));
                 }
             }
@@ -358,7 +454,9 @@ mod tests {
             let t = read_table(&disk, 512).unwrap();
             assert_eq!(t.disk_guid, [9; 16]);
             assert_eq!(t.parts.iter().map(|p| (p.guid, p.start, p.len)).collect::<Vec<_>>(), s.source.disks[0].table.parts.iter().map(|p| (p.guid, p.start, p.len)).collect::<Vec<_>>());
-            assert!(matches!(p.steps[0], Step::WriteTable { .. }));
+            // the old table goes first and the new one comes last
+            assert!(matches!(p.steps[0], Step::Blank { .. }));
+            assert!(matches!(p.steps[p.steps.len() - 2], Step::WriteTable { .. }));
             if size > 64 * MIB {
                 assert_eq!(p.free_after, 64 * MIB);
             }
