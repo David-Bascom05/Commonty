@@ -3,7 +3,7 @@
 // secret before that press. What is typed is read only in a user name's field,
 // while the menu is up, to narrow it
 if (!globalThis.commonty.page) {
-  const { find, read, box, sends, detail } = globalThis.commonty;
+  const { find, read, clear, box, ours, sends, detail } = globalThis.commonty;
   let open = null; // the menu up now: { field, token, close }
   let tabbed = -Infinity;
 
@@ -27,13 +27,15 @@ if (!globalThis.commonty.page) {
     return null;
   };
 
-  /** The card or the address a field is part of, as found now: its elements by what they are */
+  /** The card or the address a field is part of, as found now: the elements in sight, by what they are */
   const details = (field) => {
     const { fields, at } = read(document);
     for (const g of find(fields)) {
       if (g.kind !== "card" && g.kind !== "address") continue;
       const parts = Object.fromEntries(Object.entries(g.fields).map(([role, ids]) => [role, at(ids[0])]));
-      if (Object.values(parts).includes(field)) return { kind: g.kind, parts };
+      if (!Object.values(parts).includes(field)) continue;
+      // what a person cannot see is neither asked for nor filled
+      return { kind: g.kind, parts: Object.fromEntries(Object.entries(parts).filter(([, e]) => clear(e, ours))) };
     }
     return null;
   };

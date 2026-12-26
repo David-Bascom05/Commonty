@@ -158,14 +158,15 @@ impl StandIn {
             }
             Some("detail") => {
                 let r = items.iter().find(|r| r["id"] == id).ok_or("no such entry")?;
-                let question = details::question(r, &page)?;
+                let parts = details::parts(&a["parts"]);
+                let question = details::question(r, &page, &parts)?;
                 if let Err(h) = asked.login(now, id) {
                     return rush::say(h);
                 }
-                if !asked.take(now, id, &page.host, "detail") {
+                if !asked.take(now, id, &details::once(&page, &parts), "detail") {
+                    asked.may_ask(now, &page.host)?;
                     return Ok(question);
                 }
-                let parts: Vec<&str> = a["parts"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
                 let v = details::values(r, &parts)?;
                 println!("gave {} {}", page.host, v.as_object().map(|o| o.keys().cloned().collect::<Vec<_>>().join(",")).unwrap_or_default());
                 Ok(v)
@@ -215,6 +216,8 @@ impl StandIn {
                 match a["what"].as_str() {
                     Some("sites") => asked.answered(now, Many::Sites, yes),
                     Some("logins") => asked.answered(now, Many::Logins, yes),
+                    Some("details") if yes => asked.given(now, id, &details::once(&page, &details::parts(&a["parts"]))),
+                    Some("details") => asked.refuse(now, &page.host),
                     _ if yes => {
                         let at = a["challenge"].as_str().map_or(page.host.clone(), |c| passkey::once(&page.host, c));
                         asked.given(now, id, &at);

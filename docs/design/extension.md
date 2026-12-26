@@ -76,7 +76,7 @@ Each has a test of that name before the part ships: in
 | A right-click fills or reads where nothing else would | It chooses the field, not the site: the same question to the app, the same press in the menu, and not in a frame of another site. What is typed is read only for "Save this login", and kept only after a press on the question | `a_right_click_opens_no_other_site` |
 | A login opened from the popup is filled on another site | One press opens the page it was saved for (its path, never what follows a `?`), and fills it there once, within half a minute. The app is asked with the site the browser shows then, so a site that has moved or was taken over gets nothing. Not where a person has begun, not over http, not on another host of the site: there the menu is, with its warning | `opened_and_filled_only_where_it_is_saved`, `a_login_opens_at_the_page_it_was_saved_for` |
 | What is copied from the popup | A press on its name; user names are there already, a password or code is put there by the app, counts as a login filled, and is never in the browser. By the login's own site, as the app told it. One that asks for the PIN is copied in the app alone. The clipboard is the computer's: other programs read it, so it is taken away again after 90 seconds (below) | `copied from the popup` |
-| A site gets a card or an address nobody meant to give, or counts them | Asked in Commonty's window every time, for that site; only the parts shown; one height | `a_card_is_given_after_a_yes_each_time`, `a_site_learns_no_card_and_gets_none_unasked` |
+| A site gets a card or an address nobody meant to give, or counts them | Asked in Commonty's window every time, naming that site whole and what it gets; only the parts in sight; https only; one height | `a_card_is_given_after_a_yes_each_time`, `the_question_says_all_that_is_given`, `a_sites_owner_is_set_apart`, `a_card_goes_over_https_or_to_this_computer_alone`, `a field nobody sees is neither asked for nor filled`, `a_site_learns_no_card_and_gets_none_unasked` |
 | A page asks for another site's passkey, or says it is another | The site is the browser's word; the app signs for it alone, with its name in what is signed | `a_lying_page_gets_no_passkey`, `a_passkey_answers_no_other_site` |
 | A page asks without a press whether a passkey of its own is here | Nothing before a press, one request for each, and every no alike in words and time | `a_page_that_asks_silently_learns_nothing` |
 | A site is told the person was proven when nobody was | Only by the PIN given for that one request | `a_passkey_signs_for_its_site_and_says_proven_only_after_the_pin` |
@@ -114,14 +114,25 @@ so anyone can compare them.
 - **A press in the field** brings up the first (favourites first), with a
   card's last four digits or a person's name; the others after one more press.
 - **The person is asked every time in Commonty's own window**, which names the
-  site and what it gets; the PIN too for one that asks for it. A press taken
-  by a trick in the page gives nothing.
+  site and each thing it gets, the security code, phone and e-mail too; the
+  PIN as well for one that asks for it. A press taken by a trick in the page
+  gives nothing. A yes is for one entry, those parts and that site, once,
+  within 30 seconds; after a no that site has no more questions for a minute.
+- **The site's name is shown whole**, wrapped, never cut, and the part that
+  says whose it is set apart: the last two words, or three as in `shop.co.uk`,
+  as there is no public list of endings yet. A name in another script is shown
+  in its `xn--` form, so one that looks like another does not pass for it.
 - **Only the parts the form shows** leave the app: no security code for a form
-  without a field for it. Passport and national numbers are never offered.
-- **Never on a site without encryption**, nor in a frame of another site yet:
-  many shops take a card in the payment company's frame, which is the next piece.
+  without a field for it. A field that is faded, cut off, moved away or under
+  something else is not asked for, and not filled; one in the background's own
+  colour, or under something that lets presses through, is not told from others,
+  so the question names what it would get. Passport and national numbers are never offered.
+- **Over https alone**, or on this computer itself: a name in the house is
+  whoever's answers to it. Nor in a frame of another site yet: many shops take
+  a card in the payment company's frame, which is the next piece.
 - **What a page can notice**: that some card or address is kept, once a person
-  presses in such a field; not how many, the menu being as high for one as for ten.
+  presses in such a field, and after a press on "Others" that there is more
+  than one; not how many, the menu being always as high.
 - Dates go in as the field writes them; in a list the entry that says the same
   is chosen, months and countries in the page's language too, or none.
 

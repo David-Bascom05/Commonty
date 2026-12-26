@@ -48,5 +48,5 @@ if (!globalThis.commonty?.box) {
       box(m.passkey === true ? "passkey.html" : "keep.html", m.token, { width: `${width}px`, top: "12px", left: `${document.documentElement.clientWidth - width - 12}px` }, "top");
     }
   });
-  globalThis.commonty = { ...globalThis.commonty, box };
+  globalThis.commonty = { ...globalThis.commonty, box, ours: (e) => [...up.values()].some((u) => u.host === e) };
 }

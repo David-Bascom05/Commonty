@@ -86,6 +86,13 @@ impl Site {
         !self.https && !self.in_the_house()
     }
 
+    /// Whether a card or an address may go there: https, or this computer
+    /// itself. A name in the house is anybody's who has the network
+    pub fn shut(&self) -> bool {
+        let here = self.host == "localhost" || self.host.ends_with(".localhost") || self.host.parse::<std::net::Ipv4Addr>().is_ok_and(|ip| ip.is_loopback());
+        self.https || here
+    }
+
     /// As a browser writes it, and as [`Site::origin`] reads it
     pub fn address(&self) -> String {
         let port = if self.port == if self.https { 443 } else { 80 } { String::new() } else { format!(":{}", self.port) };

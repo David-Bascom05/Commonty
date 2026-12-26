@@ -608,9 +608,30 @@ pub enum Risk {
     /// a login that asks for the PIN each time, for one site: an Allow is the PIN
     PinLogin { login: String, site: String },
     /// a card or an address for a form of any site; `pin`: one that asks for the PIN
-    GiveDetails { name: String, site: String, card: bool, pin: bool },
+    GiveDetails { name: String, site: String, card: bool, pin: bool, gives: Vec<String> },
     /// a site that wants its person proven, or such a login, by a passkey: the same
     PinPasskey { login: String, site: String },
+}
+
+/// A site's name to be shown: as browsers write it, whole, or none
+pub fn site_name(s: &str) -> Option<String> {
+    let ok = s.len() <= 253 && s.split('.').all(|l| !l.is_empty() && l.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"-_".contains(&b)));
+    ok.then(|| s.to_string())
+}
+
+/// Where the part of a site's name begins that somebody registered: its last
+/// two words, three where a country keeps the second (`shop.co.uk`), and all
+/// of an address in numbers. By those rules alone, without the public list
+/// of endings; so the whole name is always shown beside it
+fn owner_at(site: &str) -> usize {
+    let words: Vec<&str> = site.split('.').collect();
+    let n = words.len();
+    if words[n - 1].bytes().all(|b| b.is_ascii_digit()) {
+        return 0;
+    }
+    let kept = n > 2 && words[n - 1].len() == 2 && ["ac", "co", "com", "edu", "gob", "gouv", "gov", "ne", "net", "nom", "or", "org"].contains(&words[n - 2]);
+    let own = if kept { 3 } else { 2 };
+    words[..n.saturating_sub(own)].iter().map(|w| w.len() + 1).sum()
 }
 
 impl Risk {
@@ -634,6 +655,17 @@ impl Risk {
             _ => {},
         }
         self
+    }
+    /// The site in the question's words, in two: what stands before the part
+    /// that says whose it is, and that part, which the window sets apart
+    pub fn site(&self) -> Option<(String, String)> {
+        match self {
+            Risk::PinLogin { site, .. } | Risk::PinPasskey { site, .. } | Risk::GiveDetails { site, .. } => {
+                let (before, own) = site.split_at(owner_at(site));
+                Some((before.into(), own.into()))
+            }
+            _ => None,
+        }
     }
     /// The question's own words: what happens if the person allows it
     pub fn words(&self) -> String {
@@ -682,7 +714,14 @@ impl Risk {
             Risk::ManySites { most } => format!("see your logins for more than {most} sites in a minute"),
             Risk::ManyLogins { most } => format!("fill more than {most} different logins in an hour"),
             Risk::ManyFound { most } => format!("search through more than {most} of your logins in an hour"),
-            Risk::GiveDetails { name, site, card, .. } => format!("give {site} your {} \u{201c}{name}\u{201d}", if *card { "card" } else { "details" }),
+            Risk::GiveDetails { name, site, card, gives, .. } => {
+                let all = match gives.split_last() {
+                    Some((last, [])) => last.clone(),
+                    Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
+                    None => "nothing".into(),
+                };
+                format!("give {site} your {} \u{201c}{name}\u{201d}: {all}", if *card { "card" } else { "details" })
+            }
             Risk::PinPasskey { login, site } => format!("sign in to {site} with the passkey of \u{201c}{login}\u{201d}"),
             Risk::PinLogin { login, site } => format!("fill \u{201c}{login}\u{201d} on {site}"),
         }
@@ -1480,6 +1519,16 @@ mod tests {
 
     fn p(v: serde_json::Value) -> Result<Request, String> {
         parse(v.to_string().as_bytes())
+    }
+
+    #[test]
+    fn a_sites_owner_is_set_apart() {
+        for (site, before) in [("shop.example", ""), ("www.shop.example", "www."), ("known-shop.com.evil.example", "known-shop.com."), ("www.shop.co.uk", "www."), ("shop.co.uk", ""),
+            ("co.uk", ""), ("localhost", ""), ("192.168.1.4", ""), ("a.shop.xn--p1ai", "a.")] {
+            let r = Risk::PinLogin { login: "a".into(), site: site.into() };
+            let (b, own) = r.site().unwrap();
+            assert_eq!((b.as_str(), format!("{b}{own}")), (before, site.to_string()), "{site}");
+        }
     }
 
     #[test]

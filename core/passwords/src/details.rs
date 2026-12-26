@@ -42,10 +42,10 @@ fn digits(v: &Value) -> String {
 }
 
 /// The kept ones of a kind for a form on `page`: favourites first, then by
-/// name; of a card its last four digits, of a person the name. None on a site
-/// that is not encrypted
+/// name; of a card its last four digits, of a person the name. None over http,
+/// but on this computer itself
 pub fn list<'a>(items: impl Iterator<Item = &'a Value>, page: &Site, kind: Kind) -> Vec<Value> {
-    if page.open() {
+    if !page.shut() {
         return Vec::new();
     }
     let mut out: Vec<(bool, String, Value)> = items
@@ -73,13 +73,47 @@ pub fn list<'a>(items: impl Iterator<Item = &'a Value>, page: &Site, kind: Kind)
     out.into_iter().map(|x| x.2).collect()
 }
 
-/// Whether `r` may be given to a form on `page`, and what is asked before
-pub fn question(r: &Value, page: &Site) -> Result<Value, String> {
+/// What a yes is for: this very site and these parts of one entry
+pub fn once(page: &Site, parts: &[&str]) -> String {
+    let mut parts = parts.to_vec();
+    parts.sort_unstable();
+    format!("{} {}", page.address(), parts.join(" "))
+}
+
+/// The parts of a request, as [`values`] takes them
+pub fn parts(v: &Value) -> Vec<&str> {
+    v.as_array().into_iter().flatten().filter_map(Value::as_str).collect()
+}
+
+// what a person calls the values given, each once
+fn gives(v: &Value) -> Vec<&'static str> {
+    const WORDS: [(&[&str], &str); 10] = [
+        (&["cardNumber"], "number"),
+        (&["month", "year"], "expiry date"),
+        (&["cardCode"], "security code"),
+        (&["cardName"], "name on it"),
+        (&["given", "family", "fullName"], "name"),
+        (&["company"], "company"),
+        (&["line1", "line2", "postcode", "city", "region"], "address"),
+        (&["country"], "country"),
+        (&["phone"], "phone number"),
+        (&["email"], "e-mail address"),
+    ];
+    WORDS.iter().filter(|(keys, _)| keys.iter().any(|k| !v[*k].is_null())).map(|(_, w)| *w).collect()
+}
+
+/// Whether `r` may be given to a form on `page`, and what is asked before:
+/// the site and every kind of thing it gets
+pub fn question(r: &Value, page: &Site, parts: &[&str]) -> Result<Value, String> {
     let kind = Kind::of(r).filter(|_| r["deletedDate"].is_null()).ok_or("neither a card nor an identity")?;
-    if page.open() {
+    if !page.shut() {
         return Err("this site is not encrypted: nothing is filled there".into());
     }
-    Ok(json!({ "ask": { "what": "details", "name": r["name"], "site": page.host, "card": kind == Kind::Card, "pin": crate::fit::asks(r) } }))
+    let gives = gives(&values(r, parts)?);
+    if gives.is_empty() {
+        return Err("nothing this form asks for is kept there".into());
+    }
+    Ok(json!({ "ask": { "what": "details", "gives": gives, "name": r["name"], "site": page.host, "card": kind == Kind::Card, "pin": crate::fit::asks(r) } }))
 }
 
 /// The parts a form shows, and no other: `parts` are the finder's names
@@ -146,14 +180,50 @@ mod tests {
         let (shop, all) = (site("https://shop.example"), [card(), person()]);
         assert_eq!(list(all.iter(), &shop, Kind::Card), [json!({ "id": "c", "name": "Visa", "about": "\u{2022}\u{2022}\u{2022}\u{2022} 1111", "asks": false })]);
         assert_eq!(list(all.iter(), &shop, Kind::Address), [json!({ "id": "p", "name": "Home", "about": "Ana Moreno", "asks": false })]);
-        // not over http, but in the house; not from the Trash; not a number that is none
-        assert!(list(all.iter(), &site("http://shop.example"), Kind::Card).is_empty() && question(&card(), &site("http://shop.example")).is_err());
-        assert_eq!(list(all.iter(), &site("http://printer.local"), Kind::Card).len(), 1);
+        // not over http; not from the Trash; not a number that is none
+        assert!(list(all.iter(), &site("http://shop.example"), Kind::Card).is_empty() && question(&card(), &site("http://shop.example"), &["cardNumber"]).is_err());
         let (mut gone, mut short) = (card(), card());
         gone["deletedDate"] = "2026-01-01T00:00:00Z".into();
         short["card"]["number"] = "1234".into();
-        assert!(list([&gone, &short].into_iter(), &shop, Kind::Card).is_empty() && question(&gone, &shop).is_err());
-        assert!(question(&json!({ "type": 1, "deletedDate": null }), &shop).is_err(), "a login is no card");
+        assert!(list([&gone, &short].into_iter(), &shop, Kind::Card).is_empty() && question(&gone, &shop, &["cardNumber"]).is_err());
+        assert!(question(&json!({ "type": 1, "deletedDate": null }), &shop, &["cardNumber"]).is_err(), "a login is no card");
+    }
+
+    // a name in the house is whoever's answers to it on this network
+    #[test]
+    fn a_card_goes_over_https_or_to_this_computer_alone() {
+        for (at, may) in [("https://shop.example", true), ("https://shop.local", true), ("http://localhost:8080", true), ("http://shop.localhost", true), ("http://127.0.0.1", true),
+            ("http://shop.example", false), ("http://shop.local", false), ("http://shop.lan", false), ("http://192.168.1.4", false), ("http://10.0.0.1", false), ("http://169.254.1.1", false), ("http://shop", false), ("http://localhost.example", false)] {
+            let at_ = site(at);
+            assert_eq!((list([card()].iter(), &at_, Kind::Card).len() == 1, question(&card(), &at_, &["cardNumber"]).is_ok()), (may, may), "{at}");
+        }
+    }
+
+    #[test]
+    fn the_question_says_all_that_is_given() {
+        let shop = site("https://shop.example");
+        let gives = |r: &Value, parts: &[&str]| question(r, &shop, parts).map(|q| q["ask"]["gives"].clone());
+        assert_eq!(gives(&card(), &["cardCode", "expiryMonth", "expiryYear", "cardNumber"]).unwrap(), json!(["number", "expiry date", "security code"]));
+        let mut p = person();
+        p["identity"]["phone"] = "+34 600 000 000".into();
+        p["identity"]["email"] = "ana@library.test".into();
+        assert_eq!(gives(&p, &["given", "line1", "city", "phone", "email", "company"]).unwrap(), json!(["name", "address", "phone number", "e-mail address"]), "what is not kept is not said");
+        assert!(gives(&person(), &["phone"]).is_err(), "nothing to give");
+        // no value is given without a word for it
+        let every = ["cardNumber", "expiry", "cardCode", "cardName", "given", "family", "fullName", "company", "line1", "line2", "postcode", "city", "region", "country", "phone", "email"];
+        let (mut c, mut i) = (card(), person());
+        for k in ["company", "postalCode", "state", "phone", "email"] {
+            i["identity"][k] = "x".into();
+        }
+        for part in every {
+            for r in [&mut c, &mut i] {
+                if let Ok(v) = values(r, &[part]) {
+                    for k in v.as_object().unwrap().keys() {
+                        assert_eq!(super::gives(&json!({ k.as_str(): "x" })).len(), 1, "{k}");
+                    }
+                }
+            }
+        }
     }
 
     #[test]

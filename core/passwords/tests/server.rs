@@ -680,22 +680,29 @@ fn a_card_is_given_after_a_yes_each_time() {
     let id = api.screen(&json!({ "do": "save", "item": item })).unwrap()["id"].as_str().unwrap().to_string();
     let list = |o: &str, kind: &str| api.screen(&json!({ "do": "details", "origin": o, "kind": kind }));
     let give = |o: &str| api.screen(&json!({ "do": "detail", "origin": o, "id": id, "parts": ["cardNumber", "expiry"] }));
-    let answer = |what: &str, o: &str, yes: bool| api.screen(&json!({ "do": "answered", "what": what, "yes": yes, "origin": o, "id": id })).unwrap();
+    let answer = |what: &str, o: &str, yes: bool| api.screen(&json!({ "do": "answered", "what": what, "yes": yes, "origin": o, "id": id, "parts": ["cardNumber", "expiry"] })).unwrap();
     let shop = "https://shop.example";
     assert_eq!(list(shop, "card").unwrap()["details"][0], json!({ "id": id, "name": "Visa", "about": "\u{2022}\u{2022}\u{2022}\u{2022} 1111", "asks": true }));
     assert_eq!(list(shop, "address").unwrap(), json!({ "details": [] }));
     assert!(list(shop, "login").is_err());
     assert_eq!(list("http://shop.example", "card").unwrap(), json!({ "details": [] }));
     assert!(give("http://shop.example").is_err());
-    let asked = json!({ "ask": { "what": "details", "name": "Visa", "site": "shop.example", "card": true, "pin": true } });
+    let asked = json!({ "ask": { "what": "details", "gives": ["number", "expiry date"], "name": "Visa", "site": "shop.example", "card": true, "pin": true } });
     assert_eq!(give(shop).unwrap(), asked);
-    answer("details", shop, false);
-    assert_eq!(give(shop).unwrap(), asked, "a no gives nothing");
     answer("details", "https://other.example", true);
     assert_eq!(give(shop).unwrap(), asked, "a yes for another site is none");
     answer("details", shop, true);
     assert_eq!(give(shop).unwrap(), json!({ "cardNumber": "4111111111111111", "month": "08", "year": "2030" }));
     assert_eq!(give(shop).unwrap(), asked, "asked again the next time");
+    // a yes to two parts is none to three, nor for another port of the site
+    answer("details", shop, true);
+    assert_eq!(api.screen(&json!({ "do": "detail", "origin": shop, "id": id, "parts": ["cardNumber", "expiry", "cardCode"] })).unwrap()["ask"]["gives"], json!(["number", "expiry date", "security code"]));
+    answer("details", "https://shop.example:8443", true);
+    assert_eq!(give(shop).unwrap(), asked);
+    // a no: nothing given, and not asked again for a while; another site is
+    answer("details", shop, false);
+    assert!(give(shop).unwrap_err().contains("wait a minute"));
+    assert!(give("https://other.example").unwrap()["ask"].is_object());
     // and never as a login
     assert!(api.screen(&json!({ "do": "fill", "origin": shop, "id": id, "near": true })).is_err());
 }

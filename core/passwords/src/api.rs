@@ -481,14 +481,15 @@ impl Api {
                 let page = crate::fit::Site::origin(action["origin"].as_str().unwrap_or_default()).ok_or("not a site")?;
                 let (id, now) = (id()?, Instant::now());
                 let r = o.vault.items.get(&id).ok_or("no such entry")?;
-                let question = crate::details::question(r, &page)?;
+                let parts = crate::details::parts(&action["parts"]);
+                let question = crate::details::question(r, &page, &parts)?;
                 if let Err(h) = o.rush.login(now, &id) {
                     return crate::rush::say(h);
                 }
-                if !o.rush.take(now, &id, &page.host, what) {
+                if !o.rush.take(now, &id, &crate::details::once(&page, &parts), what) {
+                    o.rush.may_ask(now, &page.host)?;
                     return Ok(question);
                 }
-                let parts: Vec<&str> = action["parts"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
                 return crate::details::values(r, &parts);
             }
             Some("answered") => {
@@ -500,10 +501,17 @@ impl Api {
                     Some("found") => o.rush.answered(now, Many::Found, yes),
                     Some("pin" | "details" | "passkey") if yes => {
                         let page = crate::fit::Site::origin(action["origin"].as_str().unwrap_or_default()).ok_or("not a site")?;
-                        let at = action["challenge"].as_str().map_or(page.host.clone(), |c| crate::passkey::once(&page.host, c));
+                        let at = match action["what"].as_str() {
+                            Some("details") => crate::details::once(&page, &crate::details::parts(&action["parts"])),
+                            _ => action["challenge"].as_str().map_or(page.host.clone(), |c| crate::passkey::once(&page.host, c)),
+                        };
                         o.rush.given(now, &id()?, &at);
                     }
-                    Some("pin" | "details" | "passkey") => {}
+                    Some("details") => {
+                        let page = crate::fit::Site::origin(action["origin"].as_str().unwrap_or_default()).ok_or("not a site")?;
+                        o.rush.refuse(now, &page.host);
+                    }
+                    Some("pin" | "passkey") => {}
                     _ => return Err("not a question".into()),
                 }
                 return Ok(Value::Null);

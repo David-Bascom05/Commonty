@@ -27,6 +27,8 @@ const show = (v) => {
     if (now.ok?.details?.length > 1 && !now.all) foot.prepend(el("button", { textContent: "Others", onclick: (e) => { if ((byKey || (e.isTrusted && performance.now() - drawn > 250)) && seen()) show({ ...now, all: true }); } }));
     list.append(foot);
   }
+  // the others: always as high, however many there are
+  list.classList.toggle("all", now.all === true);
   list.hidden = !list.children.length;
   // a row that has just come under the pointer was not the one meant
   drawn = performance.now();

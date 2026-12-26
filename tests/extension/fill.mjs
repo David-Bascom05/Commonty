@@ -67,6 +67,8 @@ const PAGES = {
   "/more": page(form.replace(' onsubmit="return false"', ' action="/none"').replace("<button>", '<label>The letters in the picture <input id="x"></label><button>')),
   "/two-ways": page(form.replace(' onsubmit="return false"', ' action="/none"').replace("Sign in</button>", "Sign in</button><button>Log in</button>")),
   "/card": page(`<form onsubmit="return false"><label>Name on card <input id="n" name="ccname"></label><label>Card number <input id="c" name="cardnumber" inputmode="numeric"></label><label>Expiry <input id="x" name="exp-date" placeholder="MM/YY"></label><button>Pay</button></form>`),
+  // a security code, a phone and an e-mail asked for where nobody sees it: `sly` says how
+  "/card-sly": page(`<style>.s{position:relative;height:40px}</style><form onsubmit="return false"><label>Card number <input id="c" autocomplete="cc-number"></label><label>Expiry <input id="x" autocomplete="cc-exp" placeholder="MM/YY"></label><div class="s" id="w"><input id="s" autocomplete="cc-csc" aria-label="Security code"><label for="s" id="l"></label></div><button>Pay</button></form>`),
   "/card-lists": page(`<form onsubmit="return false"><label>Card number <input id="c" autocomplete="cc-number"></label><label>Month <select id="m" autocomplete="cc-exp-month"><option value="">-</option><option value="7">July</option><option value="8">August</option></select></label><label>Year <select id="y" autocomplete="cc-exp-year"><option>29</option><option>30</option></select></label><label>CVC <input id="s" autocomplete="cc-csc" maxlength="4"></label><button>Pay</button></form>`),
   "/address": page(`<form onsubmit="return false"><label>First name <input id="g" autocomplete="given-name"></label><label>Last name <input id="f" autocomplete="family-name"></label><label>Address <input id="a" autocomplete="address-line1"></label><label>Postcode <input id="z" autocomplete="postal-code"></label><label>City <input id="t" autocomplete="address-level2"></label><label>Country <select id="k" autocomplete="country"><option value="">-</option><option value="FR">France</option><option value="ES">Spain</option></select></label><input type="hidden" name="ssn" id="h"><input autocomplete="tel" id="hid" style="position:absolute;left:-900px"><button>Next</button></form>`),
   "/focus": page(form.replace('id="u"', 'id="u" autofocus')),
@@ -1046,7 +1048,7 @@ test("fills a card after a yes in Commonty", async () => {
   await m.locator(".row").click();
   await until(async () => (await has(p, ["c"]))[0], "filled");
   assert.deepEqual(await has(p, ["n", "c", "x"]), ["Ana Moreno", "4111111111111111", "08/30"]);
-  assert.equal(questions().length, 1); assert.match(questions()[0], /give library.test your card “Everyday”/);
+  assert.equal(questions().length, 1); assert.match(questions()[0], /give library.test your card “Everyday”: number, expiry date and name on it"/);
   // the form has no field for the code on the back: it never left the app
   assert.ok(seen.includes("gave library.test cardName,cardNumber,month,year"), JSON.stringify(seen));
   // the next time is asked again; and a no gives nothing
@@ -1056,6 +1058,12 @@ test("fills a card after a yes in Commonty", async () => {
   await n.locator(".row").click();
   await until(() => questions().length === 1, "asked again"); await wait(300);
   assert.deepEqual([await has(q, ["n", "c", "x"]), seen.some((l) => l.startsWith("gave"))], [["", "", ""], false]);
+  // and that site is not asked about again for a while
+  const again = await visit("/card");
+  await again.click("#c"); const k = await menuUp(again); await wait(300);
+  await k.locator(".row").click();
+  await until(async () => (await k.locator("body").textContent()).includes("wait a minute"), "told to wait");
+  assert.equal(questions().length, 1);
   await say("allow");
 });
 
@@ -1070,6 +1078,8 @@ test("a card in lists, another card, and one that asks for the PIN", async () =>
   await q.click("#c"); m = await menuUp(q); await wait(300);
   await m.locator("button", { hasText: "Others" }).click(); await wait(500);
   assert.deepEqual(await m.locator(".name").allTextContents(), ["Everyday", "Business"]);
+  assert.equal(await high(q), 240, "as high for two as for any number");
+  await shot(q, "card-others");
   await until(() => m.evaluate(() => document.body.dataset.seen === "true"), "seen again"); await wait(300);
   await m.locator(".row", { hasText: "Business" }).click();
   await until(async () => (await has(q, ["c"]))[0], "filled");
@@ -1087,6 +1097,27 @@ test("fills an address, and nothing the form does not show", async () => {
   assert.deepEqual(await has(p, ["g", "f", "a", "z", "t", "k"]), ["Ana", "Moreno", "Calle Mayor 1, 3 B", "28013", "Madrid", "ES"]);
   assert.deepEqual(await has(p, ["h", "hid"]), ["", ""], "a field that is not drawn gets nothing");
   assert.ok(seen.includes("gave library.test city,country,family,given,line1,postcode"), JSON.stringify(seen));
+});
+
+const SLY = {
+  "faded": "#s{opacity:.2}", "faded with what it is in": "#w{opacity:.5} #s{opacity:.5}", "cut off": "#w{height:0;overflow:hidden}", "clipped": "#s{clip-path:inset(50%)}",
+  "moved away": "#s{position:absolute;left:-9000px}", "tiny": "#s{width:2px;height:2px;padding:0;border:0}", "under something": "#w::after{content:'';position:absolute;inset:0;background:#fff}",
+  "under its own label": "#l{position:absolute;inset:0;background:#fff}",
+};
+test("a field nobody sees is neither asked for nor filled", async () => {
+  const wrong = [];
+  for (const [how, css] of [["in sight", ""], ...Object.entries(SLY)]) {
+    await freshCounts();
+    const p = await visit("/card-sly"); seen = [];
+    await p.addStyleTag({ content: css || "i{}" });
+    await p.click("#c"); const m = await menuUp(p); await wait(300);
+    await m.locator(".row").click();
+    await until(async () => (await has(p, ["c"]))[0], "filled");
+    const got = [(await has(p, ["s"]))[0], questions()[0].includes("security code"), seen.some((l) => l.startsWith("gave") && l.includes("cardCode"))];
+    if (JSON.stringify(got) !== JSON.stringify(how === "in sight" ? ["123", true, true] : ["", false, false])) wrong.push([how, got]);
+    await p.close();
+  }
+  assert.deepEqual(wrong, []);
 });
 
 test("a_site_learns_no_card_and_gets_none_unasked", async () => {
