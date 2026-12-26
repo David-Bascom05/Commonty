@@ -1,23 +1,42 @@
 ---
 title: Write and format
-description: Headings, lists, to-dos, code, photos and files in a page.
+description: Add headings, lists, checkboxes and code, and make words bold or italic.
 ---
 
-## Add a block
+A page is a title with lines under it. Each line has a kind: text, a heading, a list item and so on.
 
-1. On an empty line, type `/`.
-2. Keep typing to narrow the list, then press Enter: **Text**, **Heading 1**, **Heading 2**, **Heading 3**, **Bulleted list**, **Numbered list**, **Checkbox**, **Quote**, **Code**, **Divider**, **File from Files** or **Photo from Photos**.
+## Choose what a line is
 
-For a photo, click **Choose photo** on the block and pick one of yours.
+1. Click an empty line, or the empty space under the last one.
+2. Type `/`. A list of kinds opens.
+3. Type part of a name to shorten the list, such as `/head`.
+4. Pick one with the arrow keys and Enter, or click it.
+
+The list has **Text**, **Heading 1**, **Heading 2**, **Heading 3**, **Checkbox**, **Bulleted list**, **Numbered list**, **Quote**, **Code** and **Divider**. It also has [**Page**](organise.md), [**Table**](databases.md) and [files and photos](files-and-photos.md).
+
+## Write a list
+
+1. Make the first line a list item or a checkbox.
+2. Press Enter for the next one.
+3. Press Enter on an empty one to end the list.
 
 ## Format words
 
-Select them, then use the [keys](shortcuts.md) for bold, italic, underline, code or strike.
+1. Select the words, in one line.
+2. Press Ctrl + B for bold, Ctrl + I for italic, Ctrl + U for underline, Ctrl + E for code or Ctrl + Shift + X to strike them through. On a Mac, use Command.
 
-## Typing shortcuts
+The same keys take the format off again.
 
-At the start of a line, `# `, `## `, `- `, `1. `, `[] ` and `> ` turn it into a heading, list, checkbox or quote. Turn this off in **Settings**, then **Pages**, with **Markdown shortcuts**.
+## Break a line without starting a new one
+
+Press Shift + Enter. In **Code**, use it for every new line: Enter alone ends the code.
+
+## If something goes wrong
+
+- A line above the page says something is not saved: read why. It is saved by itself as soon as it can be. If you lock or close Commonty before that, it is gone.
+- `- ` or `# ` turned your line into a list or a heading: press Backspace at its start. [Pages settings](settings.md) can turn this off.
 
 ## Related
 
-- [Organise pages](organise.md)
+- [Keys and shortcuts](shortcuts.md)
+- [Go back to an earlier version](comments-and-history.md#go-back-to-an-earlier-version)
