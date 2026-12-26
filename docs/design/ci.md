@@ -1353,7 +1353,9 @@ Home, so it holds alone; `NEEDS` names the one that relies on another
 (`org` on `settings`). `WALK_SECTIONS=photos,git` walks the shell and those.
 `units.py` says which sections a unit or a page has (`WALKED`, `SCREENS`) and
 splits them over up to five machines of about equal time (`shards`); each
-walks the shell and its share, one of them also the agent test.
+walks the shell and its share. One of them, counted as such, also runs the
+tests beside the walk: the window that comes back after its page died or hung,
+the locked app, Developer settings and hostile mail.
 
 A step is an act in the page and a check of what it must show. It is looked at
 when the page is at rest (`walk_look.js`): no call to the app unanswered, no
