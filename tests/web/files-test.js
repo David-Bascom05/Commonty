@@ -809,6 +809,10 @@ tests["a save whose file somebody deleted or renamed is shown, and goes where th
     check("still there", lines().length === 1);
     device.more.place = place;
     await choose(0); press("Save in ourfamily as plan.txt"); await until("none left", () => !lines().length);
+    // found while Files is open: seen without opening it again
+    waits = [{ id: "s3", space: "b1", name: "Trip/late.txt", now: null }];
+    window.dispatchEvent(new CustomEvent("commonty-changed", { detail: { services: ["files"] } }));
+    await until("seen as it is found", () => lines().join() === "late.txt was deleted in ourfamily. Your change waits.");
     waits = Array.from({ length: 30 }, (_, i) => ({ id: `n${i}`, space: "b1", name: `Trip/${"a long name of a plan ".repeat(9)}${i}.txt`, now: null }));
     await store.look(); await until("many", () => lines().length === 30); await frame();
     const cut = all(".fs-line .t").find((t) => t.scrollWidth > t.clientWidth + 1 || t.scrollHeight > t.clientHeight + 1);

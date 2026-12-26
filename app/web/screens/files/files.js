@@ -732,7 +732,7 @@ export const files = {
       if (from) from = now(from);
     });
     this.leave = () => { this.first = null; unwatch(); unnamed(); pictures.stop(); letGo.abort(); removeEventListener("commonty-drop", dropped); };
-    this.changed = (services) => { if (services.includes("files")) { store.read(); if (view === "trash") store.readTrash(); } if (["photos", "movies", "music"].some((x) => services.includes(x))) readNamed(); };
+    this.changed = (services) => { if (services.includes("files")) { store.read(); store.look(); if (view === "trash") store.readTrash(); } if (["photos", "movies", "music"].some((x) => services.includes(x))) readNamed(); };
     this.backNow = () => {
       if (folder) go("files", { ...(view === "apps" ? { view } : {}), folder: parent(folder), sel: folder });
       else if (view !== "mine") go("files");
