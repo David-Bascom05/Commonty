@@ -32,3 +32,24 @@ test("any other failure is logged and said, with a way to try again", async () =
   assert.match(r.said[0].note, /could not be refreshed/);
   assert.equal(typeof r.said[0].retry, "function");
 });
+
+// Remove, cut from the page: what it asks, says and offers
+const cut = text.indexOf("async function remove(");
+const removal = text.slice(cut, text.indexOf("\n}\n", cut) + 3);
+
+test("a removed film comes back with Undo, in the library it was removed from", async () => {
+  const [asked, said, went, wrong] = [[], [], [], []];
+  let space = "family";
+  const run = new Function("ask", "spaceId", "closeRibbon", "toast", "go", "fail", `${removal}; return remove;`)(
+    (a) => { asked.push({ space, ...a }); return Promise.resolve(); }, () => space, () => {},
+    (words, tone, undo) => said.push({ words, undo }), (to) => went.push(to), (e) => wrong.push(e));
+  await run({ id: "t1", name: "Charade" });
+  assert.deepEqual(asked, [{ space: "family", do: "trash", id: "t1" }]);
+  assert.equal(said[0].words, "Charade moved to Trash");
+  assert.equal(typeof said[0].undo, "function");
+  // another library is shown by then
+  space = null;
+  await said[0].undo();
+  assert.deepEqual(asked[1], { space: "family", do: "restore", id: "t1" });
+  assert.deepEqual([went.length, wrong.length], [2, 0]);
+});

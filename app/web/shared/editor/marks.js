@@ -3,6 +3,8 @@
 // they follow the typing, so a mark is seen the moment it is made
 "use strict";
 
+import { addressIn } from "../../kit/mdparts.js";
+
 import { change } from "./take.js";
 
 // as in the core: these go on under what is typed behind them, the others stop
@@ -146,4 +148,14 @@ export function around(text, at) {
     return { from, end: at, inner, key, to: true };
   }
   return null;
+}
+
+// runs as they are seen where Markdown reads an address in the words as a link
+export function addressed(runs) {
+  return tidy(runs.flatMap((r) => (r.link || r.marks.includes("code") ? [r]
+    : r.text.split(/(https?:\/\/[^\s<>]+)/i).flatMap((t, i) => {
+      if (!(i % 2)) return t ? [{ ...r, text: t }] : [];
+      const to = addressIn(t);
+      return address(to) !== to ? [{ ...r, text: t }] : [{ ...r, text: to, link: to }, ...(to === t ? [] : [{ ...r, text: t.slice(to.length) }])];
+    }))));
 }
