@@ -254,6 +254,23 @@ pub fn ensure_rid(c: &mut dyn crate::storage::Storage, repo: &str, fresh: &crate
     Ok(rid)
 }
 
+// Every batch of an area as it is, for moving the repository (going private,
+// a new name): they are signed for its id, which it keeps. One that cannot be
+// read stops the move, as what it was read from is cleared after it
+pub fn for_move(area: &mut dyn Area) -> Result<Vec<(String, Vec<u8>)>, String> {
+    let mut out = Vec::new();
+    for n in area.names(DIR) {
+        let Some(id) = unhex32(&n) else { continue };
+        let name = format!("{DIR}/{n}");
+        let b = area.get(&name)?;
+        if id_of(&b) != id {
+            return Err(format!("{name} is not what its name says"));
+        }
+        out.push((name, b));
+    }
+    Ok(out)
+}
+
 // Where a batch goes: the owner's own repository (private: their storage;
 // public: every box, in their space), or someone else's public one (every
 // box, in the writer's own space, where it counts against the writer)
