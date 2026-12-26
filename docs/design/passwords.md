@@ -264,6 +264,7 @@ passwords/vault/                     (and the same in each shared folder)
   folders/<uuid>.json     a personal folder (name); vault only
   settings.json           equivalent domains, generator defaults, timer
   sends/<uuid>.json       a Send: kind, name, options, link id (Sends)
+  trash/<uuid>.json       entries first seen in Trash, and when
   emergency/<grant>.json  a grant the member made (Emergency access)
   files/<item>/<att>      attachments, ordinary storage files
 ```
@@ -277,6 +278,14 @@ passwords/vault/                     (and the same in each shared folder)
 - Bitwarden's trash is the `deletedDate` field; purging (or 30 days in the
   trash) deletes the file, and storage keeps its history under its retention
   as for any deleted file.
+- The 30 days begin when a version that empties Trash first sees the entry
+  there, or when it was moved there, whichever is later, so an update never
+  deletes anything by itself. What is seen for the first time is noted with
+  its `revisionDate` in `trash/<uuid>.json`, a new file each time, so two
+  devices leave no conflict and all of them name the same day. Any change of
+  the entry, by an older version too, starts its days again. An entry that has
+  a conflict copy, and the copy itself, go only when a person deletes them.
+  Older versions ignore these files.
 - Conflicts: two devices changing one record both keep their version, as
   storage keeps both versions of a file (storage.md, Devices; in a shared
   folder, the change that lost the head's compare-and-swap rebases and
@@ -706,6 +715,20 @@ off on this device, when its key no longer opens it, and after thirty days. A
 draft of an entry another device deleted is not lost: it comes back as a new
 entry, and says so. A shared-folder entry is not kept. Nothing typed goes to a
 log or an error text. A version without this ignores the folder.
+
+### Passwords made
+
+A password made by the generator and used in a form is kept for a while, for
+the form may never be saved while the site has the password already. The last
+twenty, none older than thirty days, newest first, are one value sealed under a
+key made for them from the entries' own user key, padded to a multiple of
+1 KiB, in one file of mode 0600 in this device's own data folder. It is not in
+the member's storage: it never syncs and is in no backup, and no Bitwarden app
+sees it. No log and no error text says one (a test reads the app's whole folder).
+
+They are read only while Passwords is open, in the generator under "Made
+before", each covered until Show; Clear takes them all away. They go too when
+the device leaves the account and when Passwords is turned off on it.
 
 ## Local HTTPS and the per-device secret
 
