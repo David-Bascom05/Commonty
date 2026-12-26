@@ -143,6 +143,7 @@ export const mail = {
   flush: () => Promise.all([writing?.atOnce(), discardNow()]),
   leave() {
     document.removeEventListener("keydown", onKey);
+    shutWhole();
     leaveWriting();
     // the frame goes back where it waits, emptied
     park();
@@ -150,6 +151,7 @@ export const mail = {
     screen = null;
   },
   back() {
+    if (whole) { shutWhole(); return true; }
     if (!screen?.root.classList.contains("reading")) return false;
     closeMessage();
     return true;
@@ -443,6 +445,7 @@ function drawDrafts() {
 }
 
 async function open(id) {
+  shutWhole();
   screen.open = id;
   markOpen();
   let m;
@@ -579,12 +582,47 @@ function textOf(m) {
 // a message's text as an answer quotes it
 const quote = (m) => `On ${new Date(m.entry.received * 1000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}, ${m.entry.from} wrote:\n${m.text.trimEnd().split("\n").map((l) => (l ? `> ${l}` : ">")).join("\n")}`;
 
+// Files whose viewer takes the whole of Mail, by their ending. It is called
+// with the place it fills, the message's id, the file and what closes it, and
+// answers what ends it. For a PDF, once app/web/shared/pdf is there:
+//   pdf: (...of) => showPdf(import("../../shared/pdf/pdf.js"), ...of),
+const WHOLE = {
+};
+
+// a PDF of a message, opened by the app and drawn by the shared viewer
+export async function showPdf(viewer, host, id, file, shut) {
+  const { mountPdf } = await viewer;
+  const session = await invoke("open_mail_pdf", { id, index: file.index });
+  const base = window.__TAURI__.core.convertFileSrc("", "pdf");
+  const shown = mountPdf(host, { session, title: file.name, onClose: shut, call: (action) => invoke("pdf", { action }), tileUrl: (s, page, scale) => `${base}${s}/${page}/${scale}` });
+  return () => shown.close();
+}
+
+// the one shown now, from the press on View
+let whole = null;
+function shutWhole() {
+  whole?.end?.();
+  whole?.host.remove();
+  whole = null;
+}
+async function showWhole(id, file) {
+  shutWhole();
+  const host = el("div", { className: "whole" }), mine = whole = { host };
+  screen.root.append(host);
+  try {
+    const end = await WHOLE[file.ext.toLowerCase()](host, id, file, shutWhole);
+    // left while it was opened: nothing is to hold it
+    if (whole === mine) mine.end = end; else end();
+  } catch (e) { if (whole === mine) { shutWhole(); fail(e); } }
+}
+
 // a message's files. One with a viewer (shared/preview) is looked at below
 // them, one at a time
 function filesOf(m) {
   const viewer = (a) => preview({ id: `mail ${m.entry.id} ${a.index}`, name: a.name, size: a.size, bytes: () => pieces((from) => mailDo({ do: "look", id: m.entry.id, index: a.index, from })) });
   const place = el("div", { className: "looked" });
   const seen = m.attachments.filter((a) => !["unshown", null].includes(kindOf(a.name)));
+  const large = m.attachments.filter((a) => Object.hasOwn(WHOLE, a.ext.toLowerCase()));
   const buttons = new Map(seen.map((a) => [a, el("c-button", { size: "tiny", variant: "secondary", onclick: () => { m.looked = m.looked === a.index ? null : a.index; show(); place.scrollIntoView({ block: "nearest" }); } })]));
   function show() {
     for (const [a, b] of buttons) b.label = a.index === m.looked ? "Hide" : "View";
@@ -599,7 +637,7 @@ function filesOf(m) {
     // the real extension on its own: a name cannot hide it
     el("c-badge", { text: a.ext ? a.ext.toUpperCase() : "No extension", tone: "grey" }),
     el("span", { className: "about" }, el("span", { className: "fname", text: a.name, title: a.mime }), el("span", { className: "fsize", text: size(a.size) })),
-    buttons.get(a) ?? null,
+    buttons.get(a) ?? (large.includes(a) ? btn("View", () => showWhole(m.entry.id, a)) : null),
     btn("Save", async () => {
       try {
         const done = await invoke("mail", { action: { do: "save", id: m.entry.id, index: a.index } });
@@ -909,6 +947,8 @@ function onKey(ev) {
   // a key a popup or a menu took, or one typed into a field, is not the list's
   if (!screen?.root.isConnected || ev.defaultPrevented || ev.ctrlKey || ev.metaKey || ev.altKey) return;
   if (document.querySelector(".c-veil, .c-menu") || ev.target.closest?.("input, textarea, select, c-select, [contenteditable]")) return;
+  // over the list and its message: their keys rest
+  if (whole) { if (ev.key === "Escape") shutWhole(); return; }
   const press = (b) => () => { if (!b.disabled) b.click(); };
   const on = (many, b) => () => (screen.picked.size ? many() : press(b)());
   const act = {

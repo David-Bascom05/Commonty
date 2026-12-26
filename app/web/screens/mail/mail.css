@@ -1,6 +1,6 @@
 /* Mail: a command bar, a folder pane that hides, a 300px list and the message */
 
-.mail { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--paper); }
+.mail { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--paper); }
 .cmdbar { height: 52px; flex-shrink: 0; display: flex; align-items: center; gap: 4px; padding: 0 12px; background: var(--paper); border-bottom: 1px solid var(--line); overflow-x: auto; }
 .cmd { display: inline-flex; align-items: center; gap: 7px; height: 36px; padding: 0 12px; border: 0; border-radius: var(--r-sm); background: transparent; font: 600 14px var(--sans); color: var(--ink); cursor: pointer; white-space: nowrap; flex-shrink: 0; }
 .cmd:hover:not(:disabled) { background: var(--panel); }
@@ -89,6 +89,8 @@
 .tags { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .files { display: flex; flex-wrap: wrap; gap: 10px; }
 .files .looked { width: 100%; min-width: 0; }
+/* a file's viewer over the whole of Mail */
+.whole { position: absolute; inset: 0; z-index: 20; display: flex; flex-direction: column; background: var(--paper); }
 .earlier { align-self: center; }
 .file-chip { display: flex; align-items: center; gap: 12px; padding: 8px 8px 8px 14px; border: 1px solid var(--line); border-radius: var(--r); font-size: 14px; max-width: 100%; }
 .file-chip > :not(.about) { flex: none; }
