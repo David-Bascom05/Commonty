@@ -4,14 +4,17 @@
 
 import { Bad } from "./read/bytes.js";
 import { serve } from "./read/given.js";
+import { assembly, shapes } from "./read/shapes.js";
 import { stl } from "./read/stl.js";
 import { threemf } from "./read/threemf.js";
 import { gathered, middleOf, placedAt, ready } from "./read/mesh.js";
+import { besides, closed } from "./read/alike.js";
 import { apart, edgesOf } from "./read/apart.js";
 import { memory } from "./read/draw.js";
 import { handedOver, light, lightly, shared } from "./read/light.js";
 
-const READ = { stl, "3mf": threemf };
+// a STEP file comes as commonty-shapes drew it (core/shapes)
+const READ = { stl, "3mf": threemf, step: shapes };
 async function read(kind, b) {
   const found = await READ[kind](b);
   return { ...found, ...gathered(found) };
@@ -25,6 +28,8 @@ const paints = (g) => (part, t) => {
   return own ? [...own, 255] : [...(p.colour ?? [0, 0, 0]), p.colour ? 255 : 0];
 };
 const lightOf = (g, must) => light(g.welded, g.all, paints(g), must);
+// what was read, kept while its parts can be shown and hidden, and as it is drawn
+let whole = null;
 const send = (what) => postMessage(what, [...new Set([what.model, what.old, what.now, what.over].filter(Boolean).flatMap((m) => [...memory(m.full), ...memory(m.light)]))]);
 
 serve(Object.keys(READ), async ({ kind, old: was_, now: is_ }) => {
@@ -33,17 +38,38 @@ serve(Object.keys(READ), async ({ kind, old: was_, now: is_ }) => {
     const l = lightOf(g), middle = middleOf(g);
     // a large model's light one alone, to have something to turn at once
     if (l) send({ is: "first", model: { min: g.min, max: g.max, middle, triangles: 0, long: 0, full: lightly(l, g.parts, g.all.map((p) => placedAt(p, middle))), light: null } });
-    send({ is: "done", model: handedOver(ready(g), l, () => lightOf(g, true)) });
+    const made = ready(g), tree = kind === "step" && g.all.length > 1 ? assembly(g.all.map((p) => g.placed[p.of])) : null;
+    if (tree) whole = { g, made };
+    send({ is: "done", tree, left: g.left ?? 0, model: handedOver(made, l, () => lightOf(g, true)) });
     return;
   }
+  // the shapes of a STEP file are not the file
+  const same = was_.length === is_.length && was_.every((v, i) => v === is_[i]) ? (kind === "step" ? "drawn" : "file") : null;
   const [old, now] = [await read(kind, was_), await read(kind, is_)];
   const middle = middleOf({ min: old.min.map((v, k) => Math.min(v, now.min[k])), max: old.max.map((v, k) => Math.max(v, now.max[k])) });
   const was = ready(old, middle), is = ready(now, middle), edges = edgesOf(is);
   send({ is: "pair", old: handedOver(was, lightOf(old), () => lightOf(old, true)), now: handedOver(is, lightOf(now), () => lightOf(now, true)) });
-  let over = null;
+  let over = null, said = null;
   try {
-    const o = apart(old, now, middle, edges), whole = shared(o.parts);
-    over = handedOver(o, light(whole, o.placed), () => light(whole, o.placed, undefined, true));
+    const o = apart(old, now, middle, edges), { names, count, colours } = besides(old, now);
+    said = { same, names, count, colours: colours.size > 0, changed: o.changed, near: o.agrees && closed(old) && closed(now) ? o.near : null, some: !o.agrees };
+    if (!o.changed && colours.size) {
+      // the parts of another colour in it, the rest as what stayed; made
+      // anew, as what was sent is gone from here
+      const made = ready(now, middle), paint = paints(now), of = (part, t) => (colours.has(part) ? paint(part, t) : null);
+      made.parts.forEach((p, i) => { if (p && !colours.has(i)) Object.assign(p, { is: "same", paint: null, colour: null }); });
+      over = handedOver(made, light(now.welded, now.all, of), () => light(now.welded, now.all, of, true));
+    } else {
+      const whole = shared(o.parts);
+      over = handedOver(o, light(whole, o.placed), () => light(whole, o.placed, undefined, true));
+    }
   } catch (e) { if (!(e instanceof Bad || e instanceof RangeError)) throw e; }
-  send({ is: "over", over });
+  send({ is: "over", over, said: over && said });
+}, ({ hidden, no }) => {
+  // without those of the assembly that are hidden: the rest stands where it did
+  const off = new Set(hidden), keep = (_, k) => !off.has(k), g = { ...whole.g, all: whole.g.all.filter(keep) }, made = { ...whole.made, placed: whole.made.placed.filter(keep) };
+  // and nothing to draw is a picture too
+  const none = { full: [], light: null, long: 0, triangles: 0 }, { min, max, middle } = whole.made;
+  const l = made.placed.length ? lightOf(g) : null;
+  send({ is: "some", no, model: made.placed.length ? handedOver(made, l, () => lightOf(g, true)) : { ...none, min, max, middle } });
 });
