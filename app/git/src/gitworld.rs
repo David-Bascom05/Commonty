@@ -211,6 +211,26 @@ impl World {
         self.stock_git(&work, &["push", "--quiet", "--force", &remote, &format!("forged:{to}")])
     }
 
+    /// A 3D part for the viewer, part.stl: a block, and in a second commit a
+    /// smaller one on top of it
+    pub fn push_part(&self, repo: &str) -> Result<(), String> {
+        fn block(lo: [f32; 3], hi: [f32; 3]) -> String {
+            let v = |i: usize| std::array::from_fn::<f32, 3, _>(|k| if i >> k & 1 == 1 { hi[k] } else { lo[k] });
+            [[0, 2, 3, 1], [4, 5, 7, 6], [0, 1, 5, 4], [2, 6, 7, 3], [0, 4, 6, 2], [1, 3, 7, 5]]
+                .iter()
+                .flat_map(|[a, b, c, d]| [[*a, *b, *c], [*a, *c, *d]])
+                .map(|t| {
+                    let corners: String = t.iter().map(|i| { let [x, y, z] = v(*i); format!("vertex {x} {y} {z}\n") }).collect();
+                    format!("facet normal 0 0 0\nouter loop\n{corners}endloop\nendfacet\n")
+                })
+                .collect()
+        }
+        let first = block([0.0, 0.0, 0.0], [60.0, 40.0, 6.0]);
+        self.push_file(repo, "main", "part.stl", &format!("solid part\n{first}endsolid part\n"))?;
+        let more = block([10.0, 10.0, 6.0], [22.0, 22.0, 18.0]);
+        self.push_file(repo, "main", "part.stl", &format!("solid part\n{first}endsolid part\nsolid post\n{more}endsolid post\n"))
+    }
+
     /// A commit writing `path` on `branch`, pushed
     pub fn push_file(&self, repo: &str, branch: &str, path: &str, text: &str) -> Result<(), String> {
         let work = self.root.join(format!("work-{repo}"));
