@@ -12,7 +12,7 @@ use commonty_git_view::search::Card;
 use commonty_git_view::search::{Index, RepoIndex};
 use commonty_git_view::{Error as ViewError, RefInfo, Repo};
 use crate::storage::Storage;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -45,7 +45,8 @@ pub enum Action {
         path: String,
     },
     /// a file's bytes, for a viewer: base64, its Git LFS object where it is
-    /// one, from `from` on and no more than PIECE at once
+    /// one, from `from` on and no more than PIECE at once; `shapes`: not the
+    /// file, but what its solids look like (`with_shapes`)
     Bytes {
         repo: String,
         #[serde(rename = "ref", default)]
@@ -53,6 +54,8 @@ pub enum Action {
         path: String,
         #[serde(default)]
         from: u64,
+        #[serde(default)]
+        shapes: bool,
     },
     Commits {
         repo: String,
@@ -66,6 +69,13 @@ pub enum Action {
         after: Option<String>,
     },
     Commit { repo: String, id: String },
+    // a branch's, tag's or commit's files as one file in Downloads
+    Archive {
+        repo: String,
+        #[serde(rename = "ref", default)]
+        reference: Option<String>,
+        format: String,
+    },
     Readme {
         repo: String,
         #[serde(rename = "ref", default)]
@@ -398,6 +408,7 @@ pub enum Action {
 // The most of a file a viewer is given (app/web/shared/preview/read/bytes.js),
 // and of it at once: the window's page stands still while it takes an answer in
 const MOST_SHOWN: u64 = 64 << 20;
+const NO_FILE: &str = "no such file here";
 const PIECE: usize = 3 << 20;
 const TOO_LARGE: &str = "it is too large to be shown here";
 
@@ -429,6 +440,12 @@ impl Handed {
         self.since == ANEW.load(std::sync::atomic::Ordering::SeqCst)
     }
 }
+
+/// Another file of the same commit, by its path: none where there is no such
+/// file, a link among them. Of a folder ("parts/") the names of its files, one
+/// on each line
+pub type Beside<'a> = &'a mut dyn FnMut(&str) -> Result<Option<Vec<u8>>, String>;
+type Shapes = dyn Fn(&str, Vec<u8>, Beside) -> Result<Vec<u8>, String> + Send + Sync;
 
 /// Where it is held between them, one at a time: whoever runs `Local` says
 /// for how long, and lets go of it at a lock
@@ -560,6 +577,34 @@ pub fn forget_all(ended: u64) {
 // never drawn from the few copies opened since
 static LISTED: std::sync::Mutex<(u64, BTreeSet<PathBuf>)> = std::sync::Mutex::new((0, BTreeSet::new()));
 
+// newest first, as the list shows them
+fn sort(cards: &mut [Card]) {
+    cards.sort_by(|a, b| b.updated.cmp(&a.updated).then(a.name.cmp(&b.name)));
+}
+
+// a card and its conflict branches, as kept beside a copy
+#[derive(Serialize, Deserialize)]
+struct Kept {
+    card: Card,
+    conflicts: BTreeMap<String, String>,
+}
+
+/// The repository of a read its front page makes, which its first copy
+/// answers before it is whole
+pub fn front(a: &Action) -> Option<&str> {
+    match a {
+        Action::Repo { repo }
+        | Action::Branches { repo }
+        | Action::Tags { repo }
+        | Action::Tree { repo, .. }
+        | Action::Blob { repo, .. }
+        | Action::Commits { repo, .. }
+        | Action::Readme { repo, .. }
+        | Action::Last { repo, .. } => Some(repo),
+        _ => None,
+    }
+}
+
 // how long a mirror took, and where: said when it was slow
 #[derive(Default)]
 struct Took {
@@ -569,6 +614,7 @@ struct Took {
     index: u128,
     refs: u128,
     search: u128,
+    first: u128,
 }
 
 type Told = Box<dyn Fn(&str) + Send>;
@@ -640,6 +686,7 @@ pub struct Local {
     // own process has none, and holds what it holds until it ends
     still: std::sync::Arc<dyn Fn() -> Option<u64> + Send + Sync>,
     pieces: Option<std::sync::Arc<dyn Pieces>>,
+    shapes: Option<std::sync::Arc<Shapes>>,
 }
 
 // A file name in the computer's Downloads folder, not one already there:
@@ -648,9 +695,16 @@ pub struct Local {
 const MOST_SUMMARY: u64 = 256 << 10;
 
 fn downloads(name: &str) -> Result<PathBuf, String> {
+    free_name(&downloads_dir()?, name)
+}
+
+fn downloads_dir() -> Result<PathBuf, String> {
     let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).ok_or("no home folder to save into")?;
-    let dir = PathBuf::from(home).join("Downloads");
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    Ok(PathBuf::from(home).join("Downloads"))
+}
+
+fn free_name(dir: &Path, name: &str) -> Result<PathBuf, String> {
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let base = name.rsplit('/').next().filter(|b| !b.is_empty() && *b != "." && *b != "..").ok_or("not a file name")?;
     let (stem, ext) = match base.rfind('.') {
         Some(i) if i > 0 => (&base[..i], &base[i..]),
@@ -663,6 +717,34 @@ fn downloads(name: &str) -> Result<PathBuf, String> {
         }
     }
     Err("too many files of that name in Downloads".into())
+}
+
+// The files at a branch, tag or commit under one folder, as git packs them
+// and git.commonty.org hands them out (box/src/public.rs), in `to` under
+// their name once they are whole
+fn archive(dir: &Path, card: &Card, reference: Option<&str>, format: &str, to: &Path) -> Result<Value, String> {
+    if !matches!(format, "zip" | "tar.gz") {
+        return Err("an archive is zip or tar.gz".into());
+    }
+    let (_, commit) = Repo::open(dir).map_err(view)?.resolve(reference, &card.default_branch).map_err(view)?;
+    let of = reference.filter(|r| !r.is_empty()).unwrap_or(&card.default_branch);
+    let plain: String = format!("{}-{of}", card.name).chars().map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') { c } else { '-' }).collect();
+    let part = free_name(to, &format!("{plain}.{format}.part"))?;
+    let file = std::fs::File::create_new(&part).map_err(|e| e.to_string())?;
+    let made = Git::at(dir)
+        .cmd()
+        .args(["archive", &format!("--format={format}"), &format!("--prefix={plain}/"), &commit.to_string()])
+        .stdout(file)
+        .stderr(std::process::Stdio::piped())
+        .output()
+        .map_err(|e| format!("git: {e}"))
+        .and_then(|o| if o.status.success() { Ok(()) } else { Err(format!("git archive: {}", String::from_utf8_lossy(&o.stderr).trim())) })
+        .and_then(|()| free_name(to, &format!("{plain}.{format}")))
+        .and_then(|dest| std::fs::rename(&part, &dest).map_err(|e| e.to_string()).map(|()| dest));
+    if made.is_err() {
+        let _ = std::fs::remove_file(&part);
+    }
+    Ok(serde_json::json!({ "path": made? }))
 }
 
 fn view(e: ViewError) -> String {
@@ -708,7 +790,15 @@ impl Local {
             names: None,
             still: std::sync::Arc::new(|| Some(0)),
             pieces: None,
+            shapes: None,
         }
+    }
+
+    /// what draws the shapes of a file (its path, its bytes and the way to
+    /// those beside it), or says in words why it can't
+    pub fn with_shapes(mut self, draw: impl Fn(&str, Vec<u8>, Beside) -> Result<Vec<u8>, String> + Send + Sync + 'static) -> Local {
+        self.shapes = Some(std::sync::Arc::new(draw));
+        self
     }
 
     /// where a file in pieces is held; without it each piece reads the file anew
@@ -798,6 +888,8 @@ impl Local {
         let moves = MOVED.lock().unwrap_or_else(|e| e.into_inner()).1.get(&key).copied();
         let stamped = stamp(c, repo);
         let mut took = Took::default();
+        // the first copy here: its pages are read before it is whole (early.rs)
+        let first = self.cold(repo).then(|| crate::early::begin(dir.clone()));
         let got = self.fill_timed(c, repo, &mut took).and_then(|(l, want)| {
             let meta = l.meta.clone().map(|(_, m)| m).ok_or("no such repository")?;
             let t = std::time::Instant::now();
@@ -806,11 +898,15 @@ impl Local {
             card
         });
         self.mirrored(repo, &got, stamped, moves);
+        if first.is_some() {
+            let _ = std::fs::remove_dir_all(self.first_dir(repo));
+        }
+        drop(first);
         let all = began.elapsed().as_millis();
         if all >= 150 {
             eprintln!(
-                "git: {repo} mirrored in {all} ms: records {} ms, {} packs fetched in {} ms and indexed in {} ms, refs {} ms, search {} ms",
-                took.records, took.packs, took.fetch, took.index, took.refs, took.search
+                "git: {repo} mirrored in {all} ms: records {} ms, first look {} ms, {} packs fetched in {} ms and indexed in {} ms, refs {} ms, search {} ms",
+                took.records, took.first, took.packs, took.fetch, took.index, took.refs, took.search
             );
         }
         got
@@ -882,11 +978,6 @@ impl Local {
         if let Some((card, conflicts, _)) = self.cards(|m| m.get(&dir).cloned()).flatten() {
             return Some((card, conflicts));
         }
-        #[derive(Deserialize)]
-        struct Kept {
-            card: Card,
-            conflicts: BTreeMap<String, String>,
-        }
         if let Some(k) = std::fs::read(self.kept(repo).join("card.json")).ok().and_then(|b| serde_json::from_slice::<Kept>(&b).ok()) {
             return Some((k.card, k.conflicts));
         }
@@ -917,6 +1008,7 @@ impl Local {
             | Action::Readme { repo, .. }
             | Action::Last { repo, .. }
             | Action::Paths { repo, .. }
+            | Action::Archive { repo, .. }
             | Action::About { repo, .. } => repo,
             _ => return None,
         };
@@ -925,32 +1017,10 @@ impl Local {
         let found = self.quick_card(repo);
         let carded = began.elapsed().as_millis();
         let (card, conflicts) = found?;
-        let read = || -> Result<Value, String> {
-            let open = || Repo::open(&self.bare(repo)).map_err(view);
-            let d = &card.default_branch;
-            match a {
-                Action::Repo { .. } => to_json(&card),
-                Action::Branches { .. } => self.refs_of(repo, "refs/heads/", &conflicts),
-                Action::Tags { .. } => self.refs_of(repo, "refs/tags/", &conflicts),
-                Action::Tree { reference, path, .. } => to_json(open()?.tree(reference.as_deref(), d, path.as_deref().unwrap_or("")).map_err(view)?),
-                Action::Blob { reference, path, .. } => to_json(open()?.blob(reference.as_deref(), d, path).map_err(view)?),
-                Action::Bytes { repo, reference, path, from } => self.piece(self.piece_of(repo, reference, path), *from, || {
-                    let b = open()?.raw(reference.as_deref(), d, path).map_err(view)?;
-                    // a Git LFS object is in storage: read the usual way
-                    if commonty_git_core::lfs::pointer(&b).is_some() { Err("kept in storage".into()) } else { Ok(b) }
-                }),
-                Action::Commits { reference, path, limit, after, .. } => {
-                    to_json(open()?.commits(reference.as_deref(), d, path.as_deref().unwrap_or(""), *limit, after.as_deref()).map_err(view)?)
-                }
-                Action::Commit { id, .. } => to_json(open()?.commit_diff(id).map_err(view)?),
-                Action::Readme { reference, .. } => to_json(open()?.readme(reference.as_deref(), d).map_err(view)?),
-                Action::Last { reference, path, .. } => to_json(open()?.last(reference.as_deref(), d, path.as_deref().unwrap_or("")).map_err(view)?),
-                Action::Paths { reference, .. } => to_json(open()?.paths(reference.as_deref(), d).map_err(view)?),
-                Action::About { reference, .. } => crate::about::about(&self.bare(repo), &self.kept(repo), reference.as_deref(), d),
-                _ => Err("not a read".into()),
-            }
-        };
-        let out = read().ok().map(Ok);
+        // a file with no shapes to it: it has none the usual way either
+        let refused = std::cell::RefCell::new(None);
+        let out = self.read_from(a, repo, &self.bare(repo), &card, &conflicts, &refused);
+        let out = out.ok().map(Ok).or_else(|| refused.take().map(Err));
         if out.is_some() {
             crate::mirrors::used(&self.kept(repo));
         }
@@ -959,6 +1029,44 @@ impl Local {
             eprintln!("git: {repo} read from its copy in {all} ms, {carded} ms of it for the card");
         }
         out
+    }
+
+    // one of `quick`'s reads, from the copy in `dir`. `refused`: why a file has
+    // no shapes, where that is the file's own fault
+    fn read_from(&self, a: &Action, repo: &str, dir: &Path, card: &Card, conflicts: &BTreeMap<String, String>, refused: &std::cell::RefCell<Option<String>>) -> Result<Value, String> {
+        let open = || Repo::open(dir).map_err(view);
+        let d = &card.default_branch;
+        match a {
+            Action::Repo { .. } => to_json(card),
+            Action::Branches { .. } => self.refs_in(dir, "refs/heads/", conflicts),
+            Action::Tags { .. } => self.refs_in(dir, "refs/tags/", conflicts),
+            Action::Tree { reference, path, .. } => to_json(open()?.tree(reference.as_deref(), d, path.as_deref().unwrap_or("")).map_err(view)?),
+            Action::Blob { reference, path, .. } => to_json(open()?.blob(reference.as_deref(), d, path).map_err(view)?),
+            Action::Bytes { repo, reference, path, from, shapes } => self.piece(self.piece_of(repo, reference, path, *shapes), *from, || {
+                // a Git LFS object is in storage: read the usual way
+                let here = |b: Vec<u8>| if commonty_git_core::lfs::pointer(&b).is_some() { Err("kept in storage".to_string()) } else { Ok(b) };
+                if !*shapes {
+                    return here(open()?.raw(reference.as_deref(), d, path).map_err(view)?);
+                }
+                let (all, mut stored) = (open()?, false);
+                let all = all.beside(reference.as_deref(), d).map_err(view)?;
+                let file = here(all.get(path, MOST_SHOWN).map_err(view)?.ok_or(NO_FILE)?)?;
+                let out = self.drawn(path, file, &mut |p| {
+                    all.get(p, MOST_SHOWN).map_err(view)?.map(here).transpose().inspect_err(|_| stored = true)
+                });
+                out.inspect_err(|e| if !stored { *refused.borrow_mut() = Some(e.clone()) })
+            }),
+            Action::Commits { reference, path, limit, after, .. } => {
+                to_json(open()?.commits(reference.as_deref(), d, path.as_deref().unwrap_or(""), *limit, after.as_deref()).map_err(view)?)
+            }
+            Action::Commit { id, .. } => to_json(open()?.commit_diff(id).map_err(view)?),
+            Action::Archive { reference, format, .. } => archive(dir, card, reference.as_deref(), format, &downloads_dir()?),
+            Action::Readme { reference, .. } => to_json(open()?.readme(reference.as_deref(), d).map_err(view)?),
+            Action::Last { reference, path, .. } => to_json(open()?.last(reference.as_deref(), d, path.as_deref().unwrap_or("")).map_err(view)?),
+            Action::Paths { reference, .. } => to_json(open()?.paths(reference.as_deref(), d).map_err(view)?),
+            Action::About { reference, .. } => crate::about::about(dir, &self.kept(repo), reference.as_deref(), d),
+            _ => Err("not a read".into()),
+        }
     }
 
     // The list of the member's repositories as last drawn, kept on the
@@ -1083,9 +1191,25 @@ impl Local {
             .map(str::to_string)
             .collect();
         let missing: Vec<String> = area.packs().into_iter().filter(|p| !done.contains(p)).collect();
-        // four at a time side by side, each four taken in before the next
-        // are held in memory
-        for four in missing.chunks(4) {
+        let first = crate::early::stage(&dir).is_some() && self.cold(repo);
+        let sizes = if missing.is_empty() { BTreeMap::new() } else { area.pack_sizes() };
+        let size = |p: &String| sizes.get(p).map_or(u64::MAX, |s| s.0);
+        // the small ones first, many side by side; then the others four at a
+        // time, each lot taken in before the next is held in memory
+        let (small, mut big): (Vec<String>, Vec<String>) = missing.into_iter().partition(|p| size(p) <= crate::early::SMALL);
+        big.sort_by_key(|p| std::cmp::Reverse(sizes.get(p).map_or(0, |s| s.1)));
+        let lots = small.chunks(16).chain(std::iter::once(&[][..])).chain(big.chunks(4));
+        for four in lots {
+            if four.is_empty() {
+                if first && !big.is_empty() {
+                    let t = std::time::Instant::now();
+                    if let Err(e) = self.first_look(area.as_ref(), repo, &l, &big) {
+                        eprintln!("git: {repo} shown only once it is whole: {e}");
+                    }
+                    took.first = t.elapsed().as_millis();
+                }
+                continue;
+            }
             let t = std::time::Instant::now();
             let got = area.get_packs(four);
             took.fetch += t.elapsed().as_millis();
@@ -1130,6 +1254,27 @@ impl Local {
         want: &BTreeMap<String, String>,
         meta: crate::record::Meta,
     ) -> Result<(Card, BTreeMap<String, String>), String> {
+        let (card, conflicts) = self.plain_card(l, want, meta);
+        // private repositories are searched here, on the device
+        let head = want.get(&format!("refs/heads/{}", card.default_branch)).cloned();
+        let ixdir = self.dir.join("index");
+        let current = Index::load_one(&ixdir, &card.owner, repo);
+        let card = match (current, head) {
+            (Some(r), Some(h)) if r.commit == h && r.card.same_base(&card) => r.card,
+            (_, Some(h)) => {
+                let r = Repo::open(dir).map_err(view)?;
+                let id = gix::ObjectId::from_hex(h.as_bytes()).map_err(|e| e.to_string())?;
+                let ix = RepoIndex::build(&r, card, id).map_err(view)?;
+                Index::save(&ix, &ixdir).map_err(|e| e.to_string())?;
+                ix.card
+            }
+            (_, None) => card,
+        };
+        Ok((card, conflicts))
+    }
+
+    // the card as the records alone say it: no commit counted, no language
+    fn plain_card(&self, l: &Loaded, want: &BTreeMap<String, String>, meta: crate::record::Meta) -> (Card, BTreeMap<String, String>) {
         let mut conflicts = BTreeMap::new();
         for r in l.refs.keys() {
             for (id, _) in l.conflicts(r) {
@@ -1164,22 +1309,104 @@ impl Local {
             commits: 0,
             fork_of: meta.fork_of.as_ref().map(|f| format!("{}/{}", f.username, f.repo)),
         };
-        // private repositories are searched here, on the device
-        let head = want.get(&format!("refs/heads/{}", card.default_branch)).cloned();
-        let ixdir = self.dir.join("index");
-        let current = Index::load_one(&ixdir, &card.owner, repo);
-        let card = match (current, head) {
-            (Some(r), Some(h)) if r.commit == h && r.card.same_base(&card) => r.card,
-            (_, Some(h)) => {
-                let r = Repo::open(dir).map_err(view)?;
-                let id = gix::ObjectId::from_hex(h.as_bytes()).map_err(|e| e.to_string())?;
-                let ix = RepoIndex::build(&r, card, id).map_err(view)?;
-                Index::save(&ix, &ixdir).map_err(|e| e.to_string())?;
-                ix.card
+        (card, conflicts)
+    }
+
+    /// Whether this device has no whole copy of it yet
+    pub fn cold(&self, repo: &str) -> bool {
+        !self.kept(repo).join("packs").exists() || !self.bare(repo).join("HEAD").exists()
+    }
+
+    fn first_dir(&self, repo: &str) -> PathBuf {
+        self.kept(repo).join("first.git")
+    }
+
+    // What the front page draws, from the starts of the packs still to come
+    // (early.rs), told each time there is more; until its README is there,
+    // or as far as is worth reading twice
+    fn first_look(&self, area: &dyn crate::area::Area, repo: &str, l: &Loaded, packs: &[String]) -> Result<(), String> {
+        use crate::early::{more, Start, CUT, MOST};
+        let Some((_, meta)) = l.meta.clone() else { return Ok(()) };
+        let (bare, dir) = (self.bare(repo), self.first_dir(repo));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let git = Ops::at(&dir);
+        git.init()?;
+        // the small packs are in the copy already
+        let objects = std::path::absolute(bare.join("objects")).map_err(|e| e.to_string())?;
+        std::fs::create_dir_all(dir.join("objects/info")).map_err(|e| e.to_string())?;
+        std::fs::write(dir.join("objects/info/alternates"), format!("{}\n", objects.display())).map_err(|e| e.to_string())?;
+        let packs = &packs[..packs.len().min(8)];
+        let mut starts = Vec::new();
+        for p in packs {
+            starts.push(Start::new(area.pack_start(p)?)?);
+        }
+        let mut to = CUT;
+        loop {
+            for s in &mut starts {
+                s.read_to(to / packs.len())?;
+                if let Some(cut) = s.cut() {
+                    git.index_pack(&cut)?;
+                }
             }
-            (_, None) => card,
-        };
-        Ok((card, conflicts))
+            let want: BTreeMap<String, String> = l.listing().into_iter().filter(|(_, o)| git.has(o)).collect();
+            git.set_refs(&want)?;
+            let (mut card, conflicts) = self.plain_card(l, &l.listing().into_iter().collect(), meta.clone());
+            let r = Repo::open(&dir).map_err(view)?;
+            if r.tree(None, &card.default_branch, "").is_ok() {
+                if let Some(h) = want.get(&format!("refs/heads/{}", card.default_branch)) {
+                    let id = gix::ObjectId::from_hex(h.as_bytes()).map_err(|e| e.to_string())?;
+                    card.commits = r.commit_count(id).unwrap_or(0);
+                }
+                let b = serde_json::to_vec(&Kept { card: card.clone(), conflicts }).map_err(|e| e.to_string())?;
+                commonty_storage::boxes::atomic_write(&dir, "card.json", &b, None).map_err(|e| e.to_string())?;
+                more(&bare);
+                if r.readme(None, &card.default_branch).is_ok() {
+                    return Ok(());
+                }
+            }
+            if to >= MOST || starts.iter().all(Start::whole) {
+                return Ok(());
+            }
+            to *= 2;
+        }
+    }
+
+    /// Marks its first copy as being made, before what makes it has begun:
+    /// a read that waits for it (`early`) then waits
+    pub fn beginning(&self, repo: &str) -> impl Send + 'static {
+        crate::early::begin(self.bare(repo))
+    }
+
+    /// A front page's read while the first copy is made, as soon as what has
+    /// come can answer it; None when that never could, or the copy is there:
+    /// then the read goes the usual way
+    pub fn early(&self, a: &Action) -> Option<Result<Value, String>> {
+        let repo = front(a)?;
+        let bare = self.bare(repo);
+        loop {
+            let seen = crate::early::stage(&bare)?;
+            // a lock ends the wait
+            self.cards(|_| ())?;
+            if seen > 0 {
+                let dir = self.first_dir(repo);
+                let kept = commonty_storage::kept::read(&dir.join("card.json")).ok().flatten().and_then(|b| serde_json::from_slice::<Kept>(&b).ok());
+                // with commits missing, who changed a file last is not known
+                let kept = kept.filter(|k| k.card.commits > 0 || !matches!(a, Action::Last { .. }));
+                if let Some(v) = kept.and_then(|k| self.read_from(a, repo, &dir, &k.card, &k.conflicts, &Default::default()).ok()) {
+                    return Some(Ok(v));
+                }
+            }
+            crate::early::wait(&bare, seen);
+        }
+    }
+
+    // a repository's card for the list, before this device has its copy
+    fn listed_card(&self, c: &mut dyn Storage, m: &crate::record::Meta) -> Card {
+        let (owner, signers, kept) = (c.owner(), c.signers(), self.kept(&m.repo));
+        let mut area = repo::area(c, &m.repo, m.public);
+        let l = Loaded::load_seen(area.as_mut(), &owner, &m.repo, &signers, Some(&kept)).with_kept(&kept, &owner, &m.repo, &signers);
+        self.plain_card(&l, &l.listing().into_iter().collect(), m.clone()).0
     }
 
     pub fn run(&self, c: &mut dyn Storage, a: Action) -> Result<Value, String> {
@@ -1229,7 +1456,15 @@ impl Local {
                 };
                 if cards.is_empty() {
                     let listed = repo::list_seen(c, Some(&self.dir.join("kept")));
+                    let mut cold = false;
                     for m in &listed {
+                        // one with no copy here yet is listed by its records;
+                        // the fresh look behind the list makes its copy
+                        if !fresh && self.cold(&m.repo) {
+                            cold = true;
+                            cards.push(self.listed_card(c, m));
+                            continue;
+                        }
                         let got = if fresh { self.mirror(c, &m.repo) } else { self.known(c, &m.repo) };
                         if let Ok((card, _)) = got {
                             cards.push(card);
@@ -1239,6 +1474,10 @@ impl Local {
                     let names: BTreeSet<PathBuf> = listed.iter().map(|m| self.bare(&m.repo)).collect();
                     self.cards(|m| m.retain(|d, _| d.parent() != Some(repos.as_path()) || names.contains(d)));
                     // every one read: the cards are the whole list from now on
+                    if cold {
+                        sort(&mut cards);
+                        return to_json(cards);
+                    }
                     if cards.len() == listed.len() {
                         let mut l = LISTED.lock().unwrap_or_else(|e| e.into_inner());
                         if l.0 == forgets {
@@ -1246,7 +1485,7 @@ impl Local {
                         }
                     }
                 }
-                cards.sort_by(|a, b| b.updated.cmp(&a.updated).then(a.name.cmp(&b.name)));
+                sort(&mut cards);
                 if fresh {
                     self.order_all(c)?;
                 }
@@ -1274,7 +1513,23 @@ impl Local {
             Action::Blob { repo, reference, path } => self.read_copy(c, &repo, &|card, _| {
                 to_json(open(&repo)?.blob(reference.as_deref(), &card.default_branch, &path).map_err(view)?)
             }),
-            Action::Bytes { repo, reference, path, from } => self.piece(self.piece_of(&repo, &reference, &path), from, || self.whole(c, &repo, reference.as_deref(), &path)),
+            Action::Bytes { repo, reference, path, from, shapes } => {
+                self.piece(self.piece_of(&repo, &reference, &path, shapes), from, || {
+                    if !shapes {
+                        return self.whole(c, &repo, reference.as_deref(), &path);
+                    }
+                    // all of them of one commit, whatever is pushed meanwhile
+                    let at = self.read_copy(c, &repo, &|card, _| to_json(open(&repo)?.beside(reference.as_deref(), &card.default_branch).map_err(view)?.commit))?;
+                    let at = at.as_str().ok_or(NO_FILE)?;
+                    let file = self.whole(c, &repo, Some(at), &path)?;
+                    let copy = open(&repo)?;
+                    let all = copy.beside(Some(at), "").map_err(view)?;
+                    self.drawn(&path, file, &mut |p| match all.get(p, MOST_SHOWN).map_err(view)? {
+                        Some(b) if commonty_git_core::lfs::pointer(&b).is_some() => self.whole(c, &repo, Some(at), p).map(Some),
+                        b => Ok(b),
+                    })
+                })
+            }
             Action::Commits { repo, reference, path, limit, after } => self.read_copy(c, &repo, &|card, _| {
                 to_json(
                     open(&repo)?
@@ -1283,6 +1538,7 @@ impl Local {
                 )
             }),
             Action::Commit { repo, id } => self.read_copy(c, &repo, &|_, _| to_json(open(&repo)?.commit_diff(&id).map_err(view)?)),
+            Action::Archive { repo, reference, format } => self.read_copy(c, &repo, &|card, _| archive(&self.bare(&repo), card, reference.as_deref(), &format, &downloads_dir()?)),
             Action::Readme { repo, reference } => self.read_copy(c, &repo, &|card, _| {
                 to_json(open(&repo)?.readme(reference.as_deref(), &card.default_branch).map_err(view)?)
             }),
@@ -1325,6 +1581,7 @@ impl Local {
                 let fresh = Fresh::sync(c, Settings::seen(&self.dir, &repo)?);
                 let m = repo::rename(c, &repo, &to, &fresh)?;
                 self.forget(&repo);
+                crate::dispatch::Queue::at(&self.dir).runs().gone(&repo);
                 Settings::remember(&self.dir, &to, m.seq)?;
                 to_json(self.mirror(c, &to)?.0)
             }
@@ -1339,6 +1596,7 @@ impl Local {
                         eprintln!("git {repo}: its environments are not removed: {e}");
                     }
                 }
+                crate::dispatch::Queue::at(&self.dir).runs().gone(&repo);
                 Index::forget(&self.username, &repo, &self.dir.join("index"));
                 Ok(json!({ "waiting": deleted.waiting, "boxes": c.boxes().len(), "finished": deleted.finished }))
             }
@@ -1930,8 +2188,12 @@ impl Local {
         Ok(())
     }
 
-    fn piece_of(&self, repo: &str, reference: &Option<String>, path: &str) -> String {
-        format!("{}\0{}\0{path}", self.bare(repo).display(), reference.as_deref().unwrap_or_default())
+    fn piece_of(&self, repo: &str, reference: &Option<String>, path: &str, shapes: bool) -> String {
+        format!("{shapes}\0{}\0{}\0{path}", self.bare(repo).display(), reference.as_deref().unwrap_or_default())
+    }
+
+    fn drawn(&self, path: &str, file: Vec<u8>, beside: Beside) -> Result<Vec<u8>, String> {
+        self.shapes.as_ref().ok_or("nothing here draws shapes")?(path, file, beside)
     }
 
     // a file's bytes for a viewer, its Git LFS object where it is one
@@ -2046,11 +2308,11 @@ impl Local {
     }
 
     fn refs(&self, c: &mut dyn Storage, repo: &str, prefix: &str) -> Result<Value, String> {
-        self.read_copy(c, repo, &|_, conflicts| self.refs_of(repo, prefix, conflicts))
+        self.read_copy(c, repo, &|_, conflicts| self.refs_in(&self.bare(repo), prefix, conflicts))
     }
 
-    fn refs_of(&self, repo: &str, prefix: &str, conflicts: &BTreeMap<String, String>) -> Result<Value, String> {
-        let r = Repo::open(&self.bare(repo)).map_err(view)?;
+    fn refs_in(&self, dir: &Path, prefix: &str, conflicts: &BTreeMap<String, String>) -> Result<Value, String> {
+        let r = Repo::open(dir).map_err(view)?;
         let mut out = Vec::new();
         for (name, id) in r.refs(prefix).map_err(view)? {
             out.push(RefInfo {
@@ -2138,6 +2400,31 @@ mod tests {
         local.mirrored("late-orchard", &got, 0, None);
         assert!(!held(&local));
         assert!(local.kept("late-orchard").join("card.json").exists());
+    }
+
+    #[test]
+    fn a_branchs_files_are_saved_whole_beside_what_is_there() {
+        let tmp = tempfile::tempdir().unwrap();
+        let local = Local::new(tmp.path(), "david");
+        let card = copy(&local, "orchard");
+        let (dir, to) = (local.bare("orchard"), tmp.path().join("Downloads"));
+        let git = |args: &[&str]| assert!(Git::at(&dir).cmd().args(args).status().unwrap().success(), "{args:?}");
+        git(&["update-ref", "refs/heads/dry/beds", &format!("refs/heads/{}", card.default_branch)]);
+        let named = |v: Value| PathBuf::from(v["path"].as_str().unwrap()).file_name().unwrap().to_str().unwrap().to_string();
+        let save = |r: Option<&str>, f: &str| archive(&dir, &card, r, f, &to);
+        assert_eq!(named(save(None, "zip").unwrap()), format!("orchard-{}.zip", card.default_branch));
+        assert_eq!(named(save(None, "zip").unwrap()), format!("orchard-{} (2).zip", card.default_branch));
+        assert!(std::fs::read(to.join(format!("orchard-{}.zip", card.default_branch))).unwrap().starts_with(b"PK"));
+        assert_eq!(named(save(Some("dry/beds"), "tar.gz").unwrap()), "orchard-dry-beds.tar.gz");
+        let list = std::process::Command::new("tar").arg("-tzf").arg(to.join("orchard-dry-beds.tar.gz")).output().unwrap();
+        let list = String::from_utf8(list.stdout).unwrap();
+        assert!(list.lines().count() > 1 && list.lines().all(|l| l.starts_with("orchard-dry-beds/")), "{list}");
+        // what cannot be made leaves nothing behind
+        let before = std::fs::read_dir(&to).unwrap().count();
+        for (r, f) in [(Some("nothing"), "zip"), (Some("--output=x"), "zip"), (None, "rar")] {
+            assert!(save(r, f).is_err(), "{r:?} {f}");
+        }
+        assert_eq!((before, std::fs::read_dir(&to).unwrap().count()), (3, 3));
     }
 
     // A file in pieces is read once for all of them, and let go of with its
