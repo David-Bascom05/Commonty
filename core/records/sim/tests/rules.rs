@@ -138,19 +138,20 @@ fn settle(a: &mut Device, others: &mut [&mut Device], h: Option<Blind>) {
     }
 }
 
-/// A member that agrees without having looked cannot write under what was
-/// forgotten: a deleted record stays gone
+/// A writer let in as if there were nothing to see cannot write under what
+/// was forgotten: a deleted record stays gone
 #[test]
 fn a_batch_under_the_floor_is_not_taken() {
-    let acc = access(&[A, H]);
+    let mut acc = access(&[A]);
     let mut a = device(A, &acc);
-    let mut h = Liar::new(H);
     put(&mut a, "f", "v");
     put(&mut a, "deleted", "\u{1}");
-    settle(&mut a, &mut [], Some((&mut h, 10, &[])));
-    settle(&mut a, &mut [], Some((&mut h, 20, &[])));
+    settle(&mut a, &mut [], None);
+    settle(&mut a, &mut [], None);
     assert!(!a.settled().unwrap().floor.is_empty(), "nothing was forgotten");
-    h.say(30, &[], None, vec![op("g", "back")], &mut [&mut a]);
+    acc.admit(H, Vec::new());
+    a.set_access(acc);
+    Liar::new(H).say(30, &[], None, vec![op("g", "back")], &mut [&mut a]);
     assert_eq!(value(&a, "g"), None);
 }
 
@@ -302,7 +303,7 @@ fn after_an_agreement(seen: &[(LogId, u64)]) -> ([bool; 2], Result<(), commonty_
     let mut h = Liar::new(H);
     put(&mut a, "f", "v");
     put(&mut a, "deleted", "\u{1}");
-    settle(&mut a, &mut [&mut b], Some((&mut h, 10, seen)));
+    settle(&mut a, &mut [&mut b], Some((&mut h, 10, &[(A, 2)])));
     let cp = a.make_checkpoint().unwrap();
     assert!(!cp.floor.is_empty(), "nothing is forgotten");
     a.write(Vec::new(), 0).unwrap();
@@ -313,7 +314,9 @@ fn after_an_agreement(seen: &[(LogId, u64)]) -> ([bool; 2], Result<(), commonty_
     assert!(b.verify(&cp));
     b.write(Vec::new(), 0).unwrap();
     exchange(&mut a, &mut b);
-    assert_eq!(a.settled().map(|c| c.id()), Some(cp.id()), "did not settle");
+    // who has not seen what it agrees to has not agreed
+    let blind = seen.is_empty();
+    assert_eq!(a.settled().map(|c| c.id()) == Some(cp.id()), !blind);
     let shows = |d: &Device| d.cells().record("t", &[9; 16]).iter().any(|(_, v)| v.iter().any(|v| v.bytes == b"b's own"));
     ([shows(&a), shows(&b)], b.write(other("again"), 0).map(|_| ()))
 }

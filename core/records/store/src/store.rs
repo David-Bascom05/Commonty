@@ -718,7 +718,8 @@ impl Syncing<'_> {
         let have: u64 = self.replica.settled().map_or(0, |c| c.frontier.values().map(|h| h.count).sum());
         let mut settled = self.settled(b)?;
         while let Some((total, log, name)) = settled.pop() {
-            if total <= have {
+            // one of nothing is still what the others go on from
+            if total <= have && self.replica.settled().is_some() {
                 break;
             }
             let Some((plain, signer)) = self.away(|| get(b, &name))?.and_then(|bytes| self.keys.open_as(&name, &bytes)) else { continue };
@@ -1068,7 +1069,8 @@ impl Syncing<'_> {
     /// false if one is there already or this device may not offer one
     fn offer(&mut self, able: &[&dyn PieceStore]) -> Result<bool, Error> {
         let name = self.candidate_name();
-        if !self.listed() || !self.admitted() || self.replica.owes_ack() {
+        let nothing = self.replica.applied().values().all(|h| h.count == 0);
+        if nothing || !self.listed() || !self.admitted() || self.replica.owes_ack() {
             return Ok(false);
         }
         for b in able {

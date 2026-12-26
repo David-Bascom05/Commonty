@@ -577,7 +577,8 @@ fn after_an_agreement(blind: bool) -> String {
         }
         settled = a.store().unwrap().replica.settled().cloned();
     }
-    assert!(settled.is_some_and(|c| !c.floor.is_empty()), "nothing was forgotten");
+    // who has not seen what it agrees to has not agreed: nothing is forgotten
+    assert_eq!(settled.is_some_and(|c| !c.floor.is_empty()), !blind);
     let put = |db: &mut Db, text: &str| {
         db.edit(&T, |e| {
             let id = e.new_record();
