@@ -112,8 +112,8 @@ const bar = {
 //   acts                    what its own commands do, by their `does` (kinds.js): fn(b, mirror, k)
 //   pasted(e, b, at, mirror) takes what was pasted over `at` of a line, and says so, or not
 //   become(b, mirror)       a table becomes a database
-//   offers(text, at)        what to offer before the cursor ("@"): { query, hits }, each hit
-//                           with `link`, or null
+//   offers(text, at, of)    what to offer before the cursor ("@"): { query, hits }, each hit
+//                           with `link`, or null; `of`: "pages" once a command asked for those
 //   choose(hit, b, mirror)  one of those was chosen
 //   link(run, words)        the element of a link of its own
 //   useOwn(id, mirror)      { name, file }: one of the person's emoji for this text;
@@ -898,7 +898,7 @@ export function editor(host) {
       if (k.means && marksHas("date")) { putLink(b, from, to, k.writes(), k.means(), "date"); return; }
       putWords(b, from, to, k.writes());
       if (k.type === "emoji") askEmoji(b, from);
-      if (k.type === "link") asksPage(b, mirror, from + 1);
+      if (k.type === "link") asksPage(b, mirror, from + 1, "pages");
       return;
     }
     putWords(b, from, to, "");
@@ -908,7 +908,7 @@ export function editor(host) {
     menuState = { hits: [], b: nb, mirror };
     pick(k);
   }
-  function asksPage(b, mirror, at) { const asks = host.offers?.(b.text, at); if (asks) offer(rowOf(b.id), b, mirror, asks.hits, asks.query); }
+  function asksPage(b, mirror, at, of) { const asks = host.offers?.(b.text, at, of); if (asks) offer(rowOf(b.id), b, mirror, asks.hits, asks.query); }
   // what "@" offers at the cursor, as it is known now
   function ask() {
     const text = document.activeElement, b = body.contains(text) && lineOf(text);
@@ -946,7 +946,7 @@ export function editor(host) {
       redraw(mirror, b.id, words.length);
       // (an "@" asks which page)
       if (k.type === "emoji") askEmoji(b, 0);
-      if (k.type === "link") asksPage(b, mirror, 1);
+      if (k.type === "link") asksPage(b, mirror, 1, "pages");
       return;
     }
     if (k.type === "divider" || k.type === "toc") {

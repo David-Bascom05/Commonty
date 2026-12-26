@@ -93,14 +93,16 @@ export async function manage() {
       name.focus();
     } catch (e) { name.error = e; }
   } });
-  const add = el("c-button", { label: "Add", disabled: true, onclick: async () => {
+  const take = async () => {
     add.disabled = true;
     try {
       await ask({ do: "add", name: name.value, base64: src.slice(src.indexOf(",") + 1) });
       src = null; name.value = ""; name.error = null; seen.replaceChildren();
       await draw();
     } catch (e) { name.error = e; add.disabled = false; }
-  } });
+  };
+  const add = el("c-button", { label: "Add", disabled: true, onclick: take });
+  name.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing && !add.disabled) { e.preventDefault(); take(); } });
   const rows = el("div", { className: "emolist" });
   const row = (e) => {
     const field = el("c-field", { label: `Name of ${e.name}`, bare: true, maxlength: 32, value: e.name });
