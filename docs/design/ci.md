@@ -1189,6 +1189,9 @@ index's.
   restore gives each file the time its content first came to the cache
   (`cache.py`, kept beside it). A crate built before that is built again,
   whichever run built it; only what a change touches, and what stands on it.
+- The program that draws a STEP file is no crate of the workspace, so what
+  it is built on has a cache of its own (139 MB). The program itself is
+  compiled and tried in every run that tests it: 7 s, 449 s without the cache.
 - GitHub keeps 10 GB and drops the least used. Each entry has a budget
   (`cache.py`, `BUDGET`), under 9 GB together, and the `caches` job, the only
   one that may delete any, drops what was replaced.
