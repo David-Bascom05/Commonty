@@ -11,7 +11,7 @@
 //! Placement adds the box's own licence and its one Windows slot
 //! (scheduler.rs, satisfies).
 use crate::protocol::Edition;
-use commonty_accounts_core::{policy::Purpose, signin};
+use commonty_accounts_core::policy::Purpose;
 use commonty_accounts_worker::service::State as Accounts;
 use ed25519_dalek::{Signature, VerifyingKey};
 use serde::{Deserialize, Serialize};
@@ -60,9 +60,7 @@ impl Attestation {
         VerifyingKey::from_bytes(&device)
             .and_then(|k| k.verify_strict(&self.bytes(fleet), &sig))
             .map_err(|_| "the attestation is not signed by its device")?;
-        if !signin::speaker_ok(&accounts.signin, &accounts.names, &account, &device)
-            || signin::may_in(&accounts.signin, &account, &[], &device, signin::Power::Grant).is_err()
-        {
+        if crate::authority::current(accounts, &account, &device).is_err() {
             return Err("the attesting device is not a current way of the account".into());
         }
         if !accounts.access(&account, Purpose::JobSubmit, now) {
