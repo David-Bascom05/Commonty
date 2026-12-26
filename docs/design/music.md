@@ -856,12 +856,12 @@ other row, cover and scroll place as they are. What the app answers never
 puts back what the person did after it was asked.
 
 On a phone the sidebar is the Library tab, beside Home and Search at the
-foot. A press in the bar beside the names opens the player over the page, on a
-phone a press anywhere in the bar but its buttons; a second press, Esc or its
-button closes it. In both the bar and the player the title and the cover lead
-to the album or the record, the artist's name to the artist, and "Playing
-from" to the playlist, album, artist, mix or radio the song was started from.
-The page says that at the press and the app keeps it with that queue, for as
+foot. A press on the cover in the bar or beside the names opens the player over
+the page, on a phone a press anywhere in the bar but its buttons; a second
+press, Esc or its button closes it. In both the bar and the player the title
+leads to the album or the record, as the player's large cover does, the
+artist's name to the artist, and "Playing from" to the playlist, album,
+artist, mix or radio the song was started from. The page says that at the press and the app keeps it with that queue, for as
 long as the queue plays and in memory only.
 
 The player shows what is known of the song (`hub.js`): its cover, title,
