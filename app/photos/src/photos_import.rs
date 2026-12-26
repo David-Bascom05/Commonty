@@ -16,7 +16,7 @@ use crate::prelude::*;
 #[allow(unused_imports)]
 use commonty_app_org::prelude::*;
 use commonty_app_device::device::Device;
-use commonty_app_device::picked::Picked;
+use commonty_shared_take::picked::Picked;
 use commonty_photos_import::{ente, plan::{self, Found}};
 use crate::photos::Bring;
 use commonty_photos_store::{library::{Upload, BIG}, Added, Given};

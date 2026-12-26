@@ -10,7 +10,7 @@
 //! else in the repository).
 #[allow(unused_imports)]
 use crate::prelude::*;
-use commonty_app_device::picked::Picked;
+use commonty_shared_take::picked::Picked;
 use commonty_app_device::device::Device;
 use commonty_app_device::signin::Config;
 use commonty_app_device::testing::{box_gate, place_id, runtime, serve_box, Kind};

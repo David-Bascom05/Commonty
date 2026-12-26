@@ -19,7 +19,7 @@
 #[allow(unused_imports)]
 use crate::prelude::*;
 use commonty_app_device::device::Device;
-use commonty_app_device::picked::{read_whole, Picked};
+use commonty_shared_take::picked::{read_whole, Picked};
 use commonty_app_device::trust;
 use commonty_accounts_core::log::Key;
 use commonty_accounts_core::signin::{self as rules, DEVICE};
