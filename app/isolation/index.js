@@ -43,6 +43,7 @@ const allowed = new Set([
   "passwords",
   "explain",
   "emoji",
+  "files",
 ]);
 window.__TAURI_ISOLATION_HOOK__ = (payload) => {
   if (!payload || !allowed.has(payload.cmd)) {
