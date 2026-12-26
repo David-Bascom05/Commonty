@@ -16,6 +16,7 @@ const TYPED: &str = "mail/drafts/typed";
 const NEW: &str = "mail/drafts/new";
 const GONE: &str = "mail/drafts/gone";
 const WORDS: &str = "mail/words";
+const FILE: &str = "mail/written";
 const HIDDEN: &str = ".commonty/mail/written";
 const ONCE: &str = "mail/once";
 
@@ -60,6 +61,7 @@ fn fill(dir: &Path) {
     let typed = s.save(TYPED, b"Dear Bob", Some(typed)).unwrap();
     s.remove(GONE, s.stamp(GONE).unwrap().unwrap()).unwrap();
     add(&d, "waiting");
+    s.write(FILE, b"written too").unwrap();
     s.write(HIDDEN, b"written").unwrap();
     s.grow(ONCE, b"once".to_vec(), None).unwrap().1.recv().unwrap().unwrap();
     // the client is not given back before the lock: nothing goes on its way
@@ -88,6 +90,7 @@ fn whole(d: &Device, record: &str) {
         assert_eq!(text(d, NEW).as_deref(), Some("typed last"));
         assert_eq!(text(d, GONE), None);
         assert_eq!(words(d).as_deref(), Some(record));
+        assert_eq!(text(d, FILE).as_deref(), Some("written too"));
         assert_eq!(text(d, HIDDEN).as_deref(), Some("written"));
         assert_eq!(text(d, ONCE).as_deref(), Some("once"));
     };
@@ -106,8 +109,10 @@ fn what_waits_is_all_there_at_the_next_start() {
     }
     let tmp = tempfile::tempdir().unwrap();
     fill(tmp.path());
-    // texts and removals it takes in (0 and 1), the others it refuses and leaves
-    assert_eq!(kinds(tmp.path()), [0, 0, 1, 0x10, 0x20, 0x20]);
+    // texts, files written whole among them, and removals it takes in (0 and
+    // 1), but for one in an app's hidden folder; the others it refuses. What
+    // it does not take it leaves
+    assert_eq!(kinds(tmp.path()), [0, 0, 0, 0, 1, 0x10, 0x20]);
     let d = again(tmp.path());
     d.unlock(Some(PIN)).unwrap();
     whole(&d, "stored waiting");

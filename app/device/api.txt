@@ -848,6 +848,7 @@ crate::testing: impl commonty_storage_net::disks::Handle for OldBox
 crate::testing: pub const KNOWN: [Known; 5]
 crate::testing: pub const PIN: &str
 crate::testing: pub const PLACE: u64
+crate::testing: pub fn a_copy_stays_beside_a_write(app: &'static str, name: &str, other: &str, put: Put, get: Get)
 crate::testing: pub fn again(dir: &Path) -> Device
 crate::testing: pub fn alone(dir: &Path) -> Device
 crate::testing: pub fn arranging(device: &Device, on: bool)
@@ -880,6 +881,8 @@ crate::testing: pub struct World :: pub owner: Key
 crate::testing: pub struct World :: pub tmp: tempfile::TempDir
 crate::testing: pub struct World :: pub url: String
 crate::testing: pub type Change<'a> = &'a(dyn Fn(&Device) -> Result<(), String> + Sync)
+crate::testing: pub type Get<'a> = &'a dyn Fn(&Device, &str) -> Result<Vec<u8>, String>
+crate::testing: pub type Put<'a> = &'a dyn Fn(&Device, &str, &[u8]) -> Result<(), String>
 crate::testing: pub use commonty_storage_net::config::place_id
 crate::thread_cpu: #[cfg(unix)] pub fn now() -> std::time::Duration
 crate::thread_cpu: #[cfg(windows)] pub fn now() -> std::time::Duration
