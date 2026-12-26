@@ -1116,6 +1116,12 @@ in
         cp ${./web/preview/shapes.mjs} web/preview/shapes.mjs
         cp ${./web/preview/pictures.mjs} web/preview/pictures.mjs
         cp ${./web/preview/kicad.mjs} web/preview/kicad.mjs
+        cp ${./web/preview/boards.mjs} web/preview/boards.mjs
+        cp ${./web/preview/robots.mjs} web/preview/robots.mjs
+        cp ${./web/preview/dwgs.mjs} web/preview/dwgs.mjs
+        cp ${./web/preview/objs.mjs} web/preview/objs.mjs
+        cp ${./web/preview/avif.mjs} web/preview/avif.mjs
+        cp ${./web/preview/cshp.mjs} web/preview/cshp.mjs
         HOME=$TMPDIR node window/previews.mjs ${../app/web} ${pkgs.chromium}/bin/chromium > log
         cat log
         mv log $out

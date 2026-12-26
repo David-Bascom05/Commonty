@@ -63,7 +63,10 @@ export function* ink(q, plan, { k, x: ox, y: oy, w, h, thin = 1 }, { on = () => 
       }
       if (what === AREA) {
         q.fill("evenodd");
-        if (width[i]) { q.lineWidth = Math.max(0.5, width[i] * k); wide = -1; q.stroke(); }
+        // half a pixel on each side: two areas that touch would show a line of
+        // the ground between them, as if they were apart
+        const edge = width[i] ? Math.max(0.5, width[i] * k) : q.globalAlpha === 1 ? 1 : 0;
+        if (edge) { q.lineWidth = edge; wide = -1; q.stroke(); }
         spent += 40;
       } else if (++lines >= MOST_IN_ONE) close();
       if (spent > 4000) { spent = 0; close(); yield; colour = ""; wide = -1; q.globalAlpha = tone ? 1 : l.clear; }
