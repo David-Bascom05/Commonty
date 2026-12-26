@@ -77,9 +77,8 @@ export function suggestions({ here, ask, cover, typed, names, choose, play, genr
     if (r.names) {
       inside = r.names.map((n) => {
         const plays = n.kind === "search" ? null : play(n);
-        return option(() => choose(n), n.kind === "search" ? el("span", { className: "mu-art none" }, icon("search")) : cover(n.title, n.art, n.kind === "artist" ? "round" : ""),
-          el("span", { className: "what" }, el("b", { text: n.title }), n.kind === "search" ? null : el("small", { text: [KINDS[n.kind], n.by].filter(Boolean).join(" · ") })),
-          plays && side(`Play ${n.title}`, "play", () => done(plays)));
+        return option(() => choose(n), plays ? side(`Play ${n.title}`, "play", () => done(plays)) : el("span", { className: "mu-noplay" }), n.kind === "search" ? el("span", { className: "mu-art none" }, icon("search")) : cover(n.title, n.art, n.kind === "artist" ? "round" : ""),
+          el("span", { className: "what" }, el("b", { text: n.title }), n.kind === "search" ? null : el("small", { text: [KINDS[n.kind], n.by].filter(Boolean).join(" · ") })));
       });
     } else {
       inside = [

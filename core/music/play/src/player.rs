@@ -9,11 +9,13 @@ use crate::queue::{self, Item, Library, LockedQueue, Repeat, State};
 use crate::resample::{self, Resampler};
 use crate::Error;
 use commonty_music_core::entry::TrackRef;
+use commonty_music_core::source::RangeSource;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender, TryRecvError};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
+use std::time::Instant;
 
 /// Output frames per message from a decoding thread.
 const CHUNK: usize = 4096;
@@ -123,6 +125,17 @@ pub enum Refused {
     Mismatch,
 }
 
+/// How long one waited for sound: from a press or a jump to its first samples
+/// at the output. Nothing of what played is in it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Heard {
+    pub jump: bool,
+    pub ms: u64,
+}
+
+/// How many waits are kept until `Player::heard` takes them
+const HEARD_MOST: usize = 32;
+
 /// What the window and the media controls show.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Status {
@@ -145,6 +158,9 @@ enum Msg {
     End(Option<String>),
 }
 
+/// The file a decoding thread has open.
+type Reads = Arc<Mutex<Option<Arc<dyn RangeSource>>>>;
+
 /// One track being decoded on its own thread.
 struct Stream {
     index: usize,
@@ -154,6 +170,8 @@ struct Stream {
     ended: bool,
     error: Option<String>,
     stop: Arc<AtomicBool>,
+    /// what it reads, told when the stream is let go
+    reads: Reads,
     /// the decoder has reached the file's end
     finishing: Arc<AtomicBool>,
     /// frames sent and not yet played
@@ -168,24 +186,26 @@ impl Stream {
         let stop = Arc::new(AtomicBool::new(false));
         let finishing = Arc::new(AtomicBool::new(false));
         let queued = Arc::new(AtomicU64::new(0));
-        let (s, f, q) = (stop.clone(), finishing.clone(), queued.clone());
+        let reads = Reads::default();
+        let (s, f, q, o) = (stop.clone(), finishing.clone(), queued.clone(), reads.clone());
         let thread = std::thread::Builder::new().name("music-decode".into()).spawn(move || {
             let txe = tx.clone();
             // a broken or hostile file ends its own track, never the app
-            let r = catch_unwind(AssertUnwindSafe(|| decode(&item, version, start_ms, out, factor, &tx, &s, &f, &q)));
+            let r = catch_unwind(AssertUnwindSafe(|| decode(&item, version, start_ms, out, factor, &tx, &s, &f, &q, &o)));
             let end = match r {
                 Ok(Ok(())) => None,
                 Ok(Err(e)) => Some(e.to_string()),
                 Err(_) => Some("the decoder failed".into()),
             };
             f.store(true, Ordering::Release);
+            *o.lock().unwrap_or_else(|e| e.into_inner()) = None;
             let _ = txe.send(Msg::End(end));
         });
         let (rx, thread, ended, error) = match thread {
             Ok(t) => (Some(rx), Some(t), false, None),
             Err(e) => (None, None, true, Some(e.to_string())),
         };
-        Stream { index, rx, buf: Vec::new(), off: 0, ended, error, stop, finishing, queued, thread }
+        Stream { index, rx, buf: Vec::new(), off: 0, ended, error, stop, reads, finishing, queued, thread }
     }
 
     /// Copy what is decoded into `out`; with `wait`, wait for the decoder
@@ -246,8 +266,11 @@ impl Drop for Stream {
         // the thread stops at its next step or send; joining it means its
         // file handle (and key) is gone when this returns
         self.stop.store(true, Ordering::Release);
+        let left = self.reads.lock().unwrap_or_else(|e| e.into_inner()).take().is_some_and(|r| r.stop());
         self.rx = None;
-        if let Some(t) = self.thread.take() {
+        // a stream of the web has neither: a jump does not wait for the
+        // answer the song before it was waiting for
+        if let Some(t) = self.thread.take().filter(|_| !left) {
             let _ = t.join();
         }
     }
@@ -264,6 +287,7 @@ fn decode(
     stop: &AtomicBool,
     finishing: &AtomicBool,
     queued: &AtomicU64,
+    reads: &Reads,
 ) -> Result<(), Error> {
     let (handle, delay, padding) = match (version, &item.small) {
         // the small copy is Opus: its pre-skip and end are in the file
@@ -271,6 +295,11 @@ fn decode(
         _ => (item.original.clone(), item.track.delay, item.track.padding),
     };
     let src = handle.open()?;
+    *reads.lock().unwrap_or_else(|e| e.into_inner()) = Some(src.clone());
+    // let go of while it was opened: nobody is left to stop its reads
+    if stop.load(Ordering::Acquire) {
+        return Ok(());
+    }
     let mut dec = Decoder::open(src, delay, padding, None)?;
     let rate = dec.rate();
     if start_ms > 0 {
@@ -345,6 +374,9 @@ struct Inner {
     start_ms: u64,
     played: u64,
     last_error: Option<(TrackRef, String)>,
+    /// a press or a jump whose sound has not come yet, and those that have
+    waits: Option<(bool, Instant)>,
+    heard: Vec<Heard>,
     /// streams let go of, to be joined outside the lock
     dead: Vec<Stream>,
 }
@@ -464,6 +496,11 @@ impl Inner {
             let n = cur.take(&mut out[i..], wait, ch);
             i += n;
             self.played += (n / ch) as u64;
+            if let Some((jump, since)) = self.waits.take_if(|_| n > 0) {
+                if self.heard.len() < HEARD_MOST {
+                    self.heard.push(Heard { jump, ms: since.elapsed().as_millis() as u64 });
+                }
+            }
             if cur.done() {
                 self.advance();
                 continue;
@@ -496,6 +533,7 @@ impl Inner {
         self.order.clear();
         self.at = 0;
         self.playing = false;
+        self.waits = None;
         self.start_ms = 0;
         self.played = 0;
     }
@@ -589,6 +627,9 @@ impl Player {
             start_ms: 0,
             played: 0,
             last_error: None,
+            waits: None,
+            // whole from the start: the output's thread only fills it
+            heard: Vec::with_capacity(HEARD_MOST),
             dead: Vec::new(),
         };
         let shared = Arc::new(Shared { inner: Mutex::new(inner) });
@@ -611,6 +652,12 @@ impl Player {
     /// Play `queue` from its track `start`, replacing the old queue (and
     /// dropping its keys). Not while locked.
     pub fn set_queue(&self, queue: LockedQueue, start: usize) -> Result<(), Refused> {
+        self.set_queue_since(queue, start, Instant::now())
+    }
+
+    /// The same, for a press at `since`: what was asked before the queue was
+    /// ready is part of the wait (`heard`).
+    pub fn set_queue_since(&self, queue: LockedQueue, start: usize, since: Instant) -> Result<(), Refused> {
         let mut g = self.unlocked()?;
         if queue.is_empty() {
             return Err(Refused::Empty);
@@ -625,7 +672,15 @@ impl Player {
         let at = g.order.iter().position(|&i| i == start).unwrap_or(0);
         g.go(at, 0);
         g.playing = true;
+        g.waits = Some((false, since));
         Ok(())
+    }
+
+    /// The waits that ended since this was last asked, each once.
+    pub fn heard(&self) -> Vec<Heard> {
+        let mut g = self.inner();
+        let n = g.heard.len();
+        g.heard.drain(..n).collect()
     }
 
     /// Drop the queue and its keys, and stop.
@@ -684,7 +739,10 @@ impl Player {
     }
 
     pub fn pause(&self) {
-        self.inner().playing = false;
+        let mut g = self.inner();
+        g.playing = false;
+        // what the person stopped waiting for is no wait
+        g.waits = None;
     }
 
     pub fn toggle(&self) -> Result<(), Refused> {
@@ -704,6 +762,7 @@ impl Player {
         if n == 0 {
             return Err(Refused::Empty);
         }
+        g.waits = g.playing.then(|| (false, Instant::now()));
         if g.at + 1 < n {
             let at = g.at + 1;
             g.go(at, 0);
@@ -713,6 +772,7 @@ impl Player {
             g.drop_current();
             g.drop_next();
             g.playing = false;
+            g.waits = None;
             g.start_ms = 0;
             g.played = 0;
         }
@@ -739,6 +799,7 @@ impl Player {
         let playing = g.playing;
         g.go(at, 0);
         g.playing = playing;
+        g.waits = playing.then(|| (false, Instant::now()));
         Ok(())
     }
 
@@ -752,6 +813,10 @@ impl Player {
         let ms = len.map_or(ms, |l| ms.min(l));
         let at = g.at;
         g.go(at, ms);
+        // a song pressed and begun at a place is one press
+        if !matches!(g.waits, Some((false, _))) {
+            g.waits = g.playing.then(|| (true, Instant::now()));
+        }
         Ok(())
     }
 
@@ -763,6 +828,7 @@ impl Player {
         let at = g.order.iter().position(|&o| o == i).ok_or(Refused::NotInQueue)?;
         g.go(at, 0);
         g.playing = true;
+        g.waits = Some((false, Instant::now()));
         Ok(())
     }
 

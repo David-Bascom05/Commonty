@@ -94,7 +94,9 @@ crate::music_podcast: impl Feeds for Web
 crate::music_podcast: impl FileHandle for Web1
 crate::music_podcast: impl Ready for commonty_app_device::sitting::Sitting
 crate::music_podcast: impl commonty_app_device::sitting::OfSitting for Readied
+crate::music_remote: impl RangeSource for Reading
 crate::music_remote: impl RangeSource for Remote
+crate::music_remote: impl Reading
 crate::music_remote: impl Remote
 crate::music_remote: impl Remote :: pub fn open(url: &str) -> io::Result<Remote>
 crate::music_remote: impl Remote :: pub fn prefetch(&self, bytes: u64)

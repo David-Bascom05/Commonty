@@ -64,6 +64,7 @@ struct Bytes {
 }
 impl RangeSource for Bytes {
     fn size(&self) -> u64 { self.size }
+    fn far(&self) -> bool { true }
     fn read_at(&self, at: u64, buf: &mut [u8]) -> std::io::Result<usize> {
         let mut done = 0;
         while done < buf.len() && at + (done as u64) < self.size {
@@ -664,6 +665,7 @@ impl MusicExt for Device {
     /// What the window asks of Music. Never waits for a client out on the
     /// network: the library's first screen is this device's copy.
     fn music(&self, app: &tauri::AppHandle, action: &Value, pin: &Option<zeroize::Zeroizing<String>>) -> Result<Value, String> {
+        let pressed = std::time::Instant::now();
         self.unlocked_here()?;
         let o = opened(self)?;
         let sitting = self.this_sitting().ok_or("Commonty is locked")?;
@@ -694,13 +696,17 @@ impl MusicExt for Device {
                 refresh_library(&o.lib, &store, &mine, now() as i64)?;
                 Ok(json!({ "ok": true }))
             }
-            Some("status") => Ok(player_slot().lock().unwrap_or_else(|e| e.into_inner()).as_ref().map_or(Value::Null, |p| status_json(p, Some(&sitting)))),
+            Some("status") => {
+                let player = player_slot().lock().unwrap_or_else(|e| e.into_inner()).clone();
+                if let Some(p) = &player { crate::music_times::note(&self.dir, p); }
+                Ok(player.map_or(Value::Null, |p| status_json(&p, Some(&sitting))))
+            }
             Some("play") => {
                 let ids: Vec<&str> = action["tracks"].as_array().ok_or("no tracks")?.iter().filter_map(Value::as_str).collect();
                 let refs: Vec<TrackRef> = ids.iter().map(|id| TrackRef::new(ME, id)).collect();
                 let queue = LockedQueue::build(&Maker { lib: o.lib.clone(), backend: backend(), offline_only: false, ready: Some(sitting.clone()) }, &refs).map_err(|e| e.to_string())?;
                 let p = player()?;
-                p.set_queue(queue, action["start"].as_u64().unwrap_or(0) as usize).map_err(refused)?;
+                p.set_queue_since(queue, action["start"].as_u64().unwrap_or(0) as usize, pressed).map_err(refused)?;
                 keep_queue(self, o.lib.clone(), ids.iter().map(|s| s.to_string()).collect());
                 Ok(status_json(&p, Some(&sitting)))
             }
@@ -835,7 +841,7 @@ impl MusicExt for Device {
                 o.lib.write().unwrap_or_else(|e| e.into_inner()).remove_server(&Mine(&store), action["id"].as_str().ok_or("no server")?, now() as i64)?;
                 Ok(json!({ "ok": true }))
             }
-            Some("serverBrowse") | Some("serverAlbum") | Some("serverPlay") => {
+            Some("serverBrowse") | Some("serverAlbum") | Some("serverPlay") | Some("serverCover") => {
                 use crate::music_servers as sv;
                 let id = action["id"].as_str().ok_or("no server")?;
                 let src = o.lib.read().unwrap_or_else(|e| e.into_inner()).servers().active().find(|(k, _)| k.as_str() == id).map(|(_, s)| s.clone()).ok_or("that server is not one of yours")?;
@@ -843,12 +849,13 @@ impl MusicExt for Device {
                 match action["do"].as_str() {
                     Some("serverBrowse") => sv::browse(&sv::Web, &srv, action["query"].as_str()),
                     Some("serverAlbum") => sv::album(&sv::Web, &srv, action["album"].as_str().ok_or("no album")?),
+                    Some("serverCover") => Ok(json!({ "name": sv::cover(&sv::Web, &sitting, id, &srv, action["cover"].as_str().ok_or("no cover")?)? })),
                     _ => {
                         let (a, song) = sv::song_of(&sv::Web, &srv, action["album"].as_str().ok_or("no album")?, action["song"].as_str().ok_or("no song")?)?;
                         let (r, _) = sv::prepare(id, &srv, &song, &a.name, &|u| crate::music_remote::Remote::open_with(u, true), &sitting)?;
                         let queue = LockedQueue::build(&Maker { lib: o.lib.clone(), backend: backend(), offline_only: false, ready: Some(sitting.clone()) }, std::slice::from_ref(&r)).map_err(|e| e.to_string())?;
                         let p = player()?;
-                        p.set_queue(queue, 0).map_err(refused)?;
+                        p.set_queue_since(queue, 0, pressed).map_err(refused)?;
                         Ok(status_json(&p, Some(&sitting)))
                     }
                 }
@@ -879,7 +886,7 @@ impl MusicExt for Device {
                 let (r, _) = crate::music_archive::prepare(&crate::music_podcast::Web, action["id"].as_str().ok_or("no item")?, action["file"].as_str().ok_or("no file")?, &crate::music_remote::Remote::open, &sitting)?;
                 let queue = LockedQueue::build(&Maker { lib: o.lib.clone(), backend: backend(), offline_only: false, ready: Some(sitting.clone()) }, std::slice::from_ref(&r)).map_err(|e| e.to_string())?;
                 let p = player()?;
-                p.set_queue(queue, 0).map_err(refused)?;
+                p.set_queue_since(queue, 0, pressed).map_err(refused)?;
                 Ok(status_json(&p, Some(&sitting)))
             }
             // the names in the queue that are not the library's, by their ids there
@@ -939,6 +946,20 @@ impl MusicExt for Device {
                 o.lib.write().unwrap_or_else(|e| e.into_inner()).save_record(&Mine(&store), Record { at: now() as i64, removed: !on, ..r })?;
                 Ok(json!({ "ok": true }))
             }
+            // asked ahead, before a press: the start of the song that would play, or (`next`) of the one
+            // after the one that plays. Nothing is queued by it and nothing counts as played
+            Some("catalogueWarm") => {
+                use crate::music_podcast::Ready as _;
+                if action["next"] == true {
+                    let snap = player()?.snapshot();
+                    let next = snap.order.get(snap.at + 1).and_then(|&i| snap.queue.get(i)).and_then(|r| sitting.get(&r.id));
+                    let began = next.is_some_and(|(_, r)| { sitting.ahead(&r); self.behind("music", move |_| { let _ = r.warm(); }) }); // not there: the press asks
+                    return Ok(json!({ "ok": began }));
+                }
+                let (shelf, source, id, song) = (shelf(self, &sitting)?, word(action, "source")?.to_string(), word(action, "id")?.to_string(), action["song"].as_str().map(str::to_string));
+                let began = self.behind("music", move |s| { let _ = shelf.streams(&source, &id).and_then(|(page, songs)| crate::catalogue::warm(&page, &songs, song.as_deref(), s)); }); // the same
+                Ok(json!({ "ok": began }))
+            }
             // the album from the song pressed, or from its first
             Some("cataloguePlay") => {
                 let shelf = shelf(self, &sitting)?;
@@ -948,11 +969,13 @@ impl MusicExt for Device {
                 let queue = LockedQueue::build(&Maker { lib: o.lib.clone(), backend: backend(), offline_only: false, ready: Some(sitting.clone()) }, &refs).map_err(|e| e.to_string())?;
                 let p = player()?;
                 if !shelf.still_pressed(press) { return Err("something else was chosen since".into()); }
-                p.set_queue(queue, start).map_err(refused)?;
+                p.set_queue_since(queue, start, pressed).map_err(refused)?;
                 // it plays: a list of what was played that cannot be written does not stop it
                 let _ = shelf.has_played(&page.found);
                 Ok(status_json(&p, Some(&sitting)))
             }
+            // a podcast's own picture, fetched once for the sitting as an Archive item's is
+            Some("podcastCover") => Ok(json!({ "name": crate::music_podcast::cover(&crate::music_podcast::Web, &sitting, action["url"].as_str().ok_or("no address")?, action["image"].as_str())? })),
             Some("podcasts") => {
                 let m = o.lib.read().unwrap_or_else(|e| e.into_inner());
                 Ok(json!({ "feeds": m.subscriptions().active().map(|(u, s)| json!({ "feed": u, "title": s.title })).collect::<Vec<_>>() }))
@@ -988,7 +1011,7 @@ impl MusicExt for Device {
                 let at = o.lib.read().unwrap_or_else(|e| e.into_inner()).subscriptions().feeds.get(url).and_then(|s| s.played.get(episode)).filter(|p| !p.done).map(|p| p.ms);
                 let queue = LockedQueue::build(&Maker { lib: o.lib.clone(), backend: backend(), offline_only: false, ready: Some(sitting.clone()) }, std::slice::from_ref(&r)).map_err(|e| e.to_string())?;
                 let p = player()?;
-                p.set_queue(queue, 0).map_err(refused)?;
+                p.set_queue_since(queue, 0, pressed).map_err(refused)?;
                 if let Some(ms) = at.filter(|ms| *ms > 5_000) { let _ = p.seek(ms); }
                 Ok(status_json(&p, Some(&sitting)))
             }

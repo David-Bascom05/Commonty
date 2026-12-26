@@ -18,14 +18,18 @@ use std::time::Duration;
 pub(crate) trait Ask {
     /// The answer to a request.
     fn get(&self, url: &str) -> Result<String, String>;
+    /// A picture's bytes; not every table has them
+    fn picture(&self, _url: &str) -> Result<Vec<u8>, String> { Err("no pictures here".into()) }
 }
 
 pub(crate) struct Web;
 impl Ask for Web {
     fn get(&self, url: &str) -> Result<String, String> {
+        String::from_utf8(self.picture(url)?).map_err(|_| "that server did not answer in text".to_string())
+    }
+    fn picture(&self, url: &str) -> Result<Vec<u8>, String> {
         let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(20))).max_redirects(0).user_agent("Commonty").build().into();
-        let body = agent.get(url).call().map_err(|e| redact(&e.to_string())).and_then(|mut r| r.body_mut().with_config().limit(4 << 20).read_to_vec().map_err(|e| e.to_string()))?;
-        String::from_utf8(body).map_err(|_| "that server did not answer in text".to_string())
+        agent.get(url).call().map_err(|e| redact(&e.to_string())).and_then(|mut r| r.body_mut().with_config().limit(4 << 20).read_to_vec().map_err(|e| e.to_string()))
     }
 }
 
@@ -40,7 +44,7 @@ fn salt() -> Result<String, String> { Ok(hex::encode(commonty_storage::crypto::r
 pub(crate) fn server_of(s: &Source) -> Result<Server, String> { Server::new(&s.base, &s.user, &s.password) }
 
 pub(crate) fn album_json(a: &Album) -> Value { json!({ "id": a.id, "name": a.name, "artist": a.artist, "year": a.year, "cover": a.cover }) }
-pub(crate) fn song_json(s: &Song) -> Value { json!({ "id": s.id, "title": s.title, "artist": s.artist, "album": s.album, "track": s.track, "seconds": s.seconds, "suffix": s.suffix }) }
+pub(crate) fn song_json(s: &Song) -> Value { json!({ "id": s.id, "title": s.title, "artist": s.artist, "album": s.album, "track": s.track, "seconds": s.seconds, "suffix": s.suffix, "cover": s.cover }) }
 
 /// A page of albums (newest first) or a search's.
 pub(crate) fn browse(ask: &dyn Ask, srv: &Server, query: Option<&str>) -> Result<Value, String> {
@@ -61,13 +65,24 @@ pub(crate) fn album(ask: &dyn Ask, srv: &Server, id: &str) -> Result<Value, Stri
     Ok(json!({ "album": album_json(&a), "songs": songs.iter().map(song_json).collect::<Vec<_>>() }))
 }
 
+/// A cover of a server's, asked for at a card's size, fetched once and kept in
+/// the sitting's memory: the name the window asks for it under.
+pub(crate) fn cover(ask: &dyn Ask, hold: &dyn music_podcast::Ready, srv_id: &str, srv: &Server, id: &str) -> Result<String, String> {
+    let name = format!("sv-{}", music_podcast::id_of(srv_id, id));
+    if hold.picture(&name).is_some() { return Ok(name); }
+    let bytes = ask.picture(&srv.cover(id, 500, &salt()?))?;
+    if !crate::music_archive::is_picture(&bytes) { return Err("that is not a picture".into()); }
+    hold.keep_picture(&name, Arc::new(bytes));
+    Ok(name)
+}
+
 /// A song of a server made ready to play: its stream opened by ranges (the
 /// server must do ranges), registered under an id the queue holds.
 pub(crate) fn prepare(srv_id: &str, srv: &Server, song: &Song, show: &str, open: &dyn Fn(&str) -> std::io::Result<Remote>, ready: &dyn music_podcast::Ready) -> Result<(TrackRef, Arc<Remote>), String> {
     let remote = Arc::new(open(&srv.stream(&song.id, &salt()?)).map_err(|e| redact(&e.to_string()))?);
     let mime = match song.suffix.as_str() { "flac" => "audio/flac", "m4a" | "mp4" | "aac" => "audio/mp4", "ogg" | "opus" => "audio/ogg", "wav" => "audio/wav", _ => "audio/mpeg" };
     let id = music_podcast::register_stream(music_podcast::Playing {
-        key: format!("{srv_id}\n{}", song.id), title: song.title.clone(), show: if song.artist.is_empty() { show } else { &song.artist }.into(), seconds: song.seconds, mime: Some(mime.into()), ..Default::default()
+        key: format!("{srv_id}\n{}", song.id), title: song.title.clone(), show: if song.artist.is_empty() { show } else { &song.artist }.into(), seconds: song.seconds, mime: Some(mime.into()), art: song.cover.as_ref().map(|c| format!("sv:{srv_id}\n{c}")), ..Default::default()
     }, remote.clone(), ready);
     Ok((TrackRef::new(music_podcast::SPACE, &id), remote))
 }
@@ -92,6 +107,7 @@ mod tests {
             let m = url.split("/rest/").nth(1).and_then(|r| r.split('?').next()).unwrap_or("");
             self.answers.get(m).cloned().ok_or_else(|| "404".into())
         }
+        fn picture(&self, url: &str) -> Result<Vec<u8>, String> { self.get(url).map(String::into_bytes) }
     }
     fn srv() -> Server { Server::new("http://192.168.1.5:4533", "anna", "sesame").unwrap() }
     fn table() -> Table {
@@ -120,6 +136,21 @@ mod tests {
         // a server that fails says so; an error never quotes the signed address
         assert!(browse(&Table { answers: Default::default(), asked: Default::default() }, &srv(), None).is_err());
         assert_eq!(redact("GET http://h/rest/x?u=a&t=abc failed"), "GET <the server's address> failed");
+    }
+
+    #[test]
+    fn a_cover_is_asked_of_its_server_once_and_a_page_is_not_a_picture() {
+        use crate::music_podcast::{tests::Kept, Ready};
+        let t = Table { asked: Default::default(), answers: [("getCoverArt", "GIF89a".to_string())].into() };
+        let kept = Kept::default();
+        let name = cover(&t, &kept, "sv1", &srv(), "al-1").unwrap();
+        assert_eq!(cover(&t, &kept, "sv1", &srv(), "al-1").unwrap(), name);
+        assert!(kept.picture(&name).is_some() && !name.contains('/'));
+        let asked = t.asked.lock().unwrap().clone();
+        assert!(asked.len() == 1 && asked[0].contains("id=al-1") && !asked[0].contains("sesame"), "{asked:?}");
+        assert_ne!(cover(&t, &kept, "sv2", &srv(), "al-1").unwrap(), name, "another server's is its own");
+        let page = Table { asked: Default::default(), answers: [("getCoverArt", "<html>".to_string())].into() };
+        assert!(cover(&page, &kept, "sv1", &srv(), "al-2").is_err());
     }
 
     #[test]

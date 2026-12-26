@@ -7,6 +7,7 @@
     "app/web/screens/home.js": 4,
     "app/web/screens/mail/mail.js": 1,
     "app/web/screens/movies/movies.js": 25,
+    "app/web/screens/movies/settings.js": 1,
     "app/web/screens/pages/pages.js": 3,
     "app/web/screens/pages/take.js": 1,
     "app/web/screens/passwords/passwords.js": 1,
@@ -14,7 +15,6 @@
     "app/web/screens/photos/photos.js": 7,
     "app/web/screens/photos/video.js": 4,
     "app/web/screens/settings/apps.js": 3,
-    "app/web/screens/settings/movies.js": 1,
     "app/web/screens/settings/settings.js": 4
   },
   "made": {
@@ -32,6 +32,7 @@
     "app/web/screens/mail/mail.js": 10,
     "app/web/screens/movies/movies.js": 25,
     "app/web/screens/music/music.js": 47,
+    "app/web/screens/music/settings.js": 5,
     "app/web/screens/pages/icons.js": 5,
     "app/web/screens/pages/menu.js": 2,
     "app/web/screens/pages/pages.js": 66,
@@ -54,7 +55,6 @@
     "app/web/screens/projects/timeline.js": 2,
     "app/web/screens/settings/about.js": 2,
     "app/web/screens/settings/monty.js": 1,
-    "app/web/screens/settings/music.js": 5,
     "app/web/screens/settings/org.js": 2,
     "app/web/screens/settings/settings.js": 4,
     "app/web/screens/signin/signin.js": 10,

@@ -123,6 +123,9 @@ crate::player: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: 
 crate::player: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: Locked
 crate::player: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: Mismatch
 crate::player: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: NotInQueue
+crate::player: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Heard
+crate::player: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Heard :: pub jump: bool
+crate::player: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Heard :: pub ms: u64
 crate::player: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Status
 crate::player: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Status :: pub at: usize
 crate::player: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Status :: pub buffered_ms: u64
@@ -145,6 +148,7 @@ crate::player: impl Inner
 crate::player: impl Player
 crate::player: impl Player :: pub fn alive(&self) -> Alive
 crate::player: impl Player :: pub fn clear(&self)
+crate::player: impl Player :: pub fn heard(&self) -> Vec<Heard>
 crate::player: impl Player :: pub fn lock(&self)
 crate::player: impl Player :: pub fn lock_out(&self)
 crate::player: impl Player :: pub fn new(mut output: Box<dyn Output>, seed: u64) -> Result<Player, Error>
@@ -160,6 +164,7 @@ crate::player: impl Player :: pub fn set_gain(&self, mode: Gain) -> Result<(), R
 crate::player: impl Player :: pub fn set_network(&self, network: Network)
 crate::player: impl Player :: pub fn set_original_on_data(&self, on: bool) -> Result<(), Refused>
 crate::player: impl Player :: pub fn set_queue(&self, queue: LockedQueue, start: usize) -> Result<(), Refused>
+crate::player: impl Player :: pub fn set_queue_since(&self, queue: LockedQueue, start: usize, since: Instant) -> Result<(), Refused>
 crate::player: impl Player :: pub fn set_repeat(&self, r: Repeat) -> Result<(), Refused>
 crate::player: impl Player :: pub fn set_shuffle(&self, on: bool) -> Result<(), Refused>
 crate::player: impl Player :: pub fn snapshot(&self) -> State
@@ -218,8 +223,10 @@ crate::resample: impl Resampler :: pub fn process(&mut self, input: &[f32], out:
 crate::resample: pub fn channels(input: &[f32], from: usize, to: usize, out: &mut Vec<f32>)
 crate::resample: pub struct Resampler
 crate::source: impl Cursor
+crate::source: impl RangeSource for Past
 crate::source: impl Read for Cursor
 crate::source: impl Seek for Cursor
 crate::source: impl symphonia::core::io::MediaSource for Cursor
 crate::source: pub fn read_full(src: &dyn RangeSource, at: u64, buf: &mut[u8]) -> io::Result<usize>
+crate::source: pub fn tag_len(head: &[u8]) -> u64
 crate::source: pub use commonty_music_core::source::RangeSource

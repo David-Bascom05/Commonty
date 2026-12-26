@@ -753,11 +753,25 @@ keyed hash, bounded in number. They are not synced. Forgetting a search also
 forgets what was answered to it and to its first letters.
 
 **Playing** a record queues all its songs from the one pressed. Their sizes
-are in the listing, so nothing is asked before the first is heard.
+are in the listing. The first sound waits for one request of 64 KB, sent to
+the server the Archive names for the item; a picture in the file's tag is
+passed over. The start of a song is asked for ahead when the pointer rests on
+it for 120 ms or a finger touches it, when its record is opened, and when the
+song before it plays: a press then waits for nothing. The last 40 such starts
+are kept in memory. A jump reads near its place by the file's own table
+(within a hundredth of the song), not all before it. A song or a jump let go
+of ends its wait: the next does not wait for an answer nobody needs.
+
+**How long it took** is a line in `music.log` beside the device's files:
+`press 412 ms` or `jump 38 ms`, from what the person did to the first sound
+handed to the output. The milliseconds and nothing else: no title, artist,
+address or time of day. Past 64 KB it begins again. It never leaves the
+device.
 
 The commands: `catalogueHome`, `catalogueRow`, `catalogueSearch` (one source
 at a time, so a slow one holds up no other), `catalogueSuggest`,
-`catalogueRecent`, `catalogueAlbum`, `catalogueArtist`, `cataloguePlay`. With
+`catalogueRecent`, `catalogueAlbum`, `catalogueArtist`, `catalogueWarm`,
+`cataloguePlay`. With
 `kept` a row, search, album or artist answers from the device alone. Covers
 are at `photo:` `/<token>/mr/<source>/<id>`.
 
@@ -771,11 +785,21 @@ add songs. A record can be saved: it is then among the albums of the sidebar, on
 and in the search, on every device (`music/p/saved`, by catalogue and id,
 the later word of each standing; its songs stay with the catalogue).
 A record opens with its cover, its songs, each with a play
-button in its number's place (under the pointer, always without one; pause for
+button at its left that is always there (pause for
 the one that plays), its maker, and at the foot
 its licence and where it is from. A press shows in the bar at once, and the
-newest press is the one that plays. Not yet:
-Music's own settings.
+newest press is the one that plays. Music's own settings are a page of
+Music, opened from the person menu as every app's are.
+
+Covers are everywhere a song or a list is named: each song's row, the queue,
+the suggestions. A playlist and an artist have the cover of their first song
+that has one. A podcast's picture and another Subsonic server's covers are
+asked of the podcast's and the server's own address when they are shown, kept
+in memory until the lock, 64 MB together; what is no picture is not shown.
+
+The page takes the window's whole width: a whole number of covers shares each
+row (three to eight, by the width of the page beside the sidebar), and they
+grow with it. A phone's row stays cut at its side, which says that it goes on.
 
 The page changes only where something changed (`fill` in music.js): a sync
 that ends, a song added or taken out, the next song and a dialog leave every
@@ -787,6 +811,13 @@ foot. On both, a press on the cover or the title in the bar opens the player
 over the page, with the order, the lyrics, the queue and where it plays; a
 second press, Esc or its button closes it. The artist's and the record's
 names in it lead to their pages.
+
+**Keys**, inside the app: on Music's page Space plays and pauses, the left and
+right arrows go 5 seconds back and on (several are one jump), and up and down
+go through the songs from the one in focus. What is typed in a field, a menu
+or a dialog stays there, and a button the keyboard stands on is pressed by
+Space as elsewhere. A keyboard's media keys (play, pause, stop, next,
+previous) work on every page of Commonty while its window has the focus.
 
 `+` beside "Your library" makes a
 playlist or a folder of playlists and nothing else; songs, podcasts and
@@ -1028,7 +1059,8 @@ T19 Lock-time playback widens what a stolen locked phone reveals.
 T20 A catalogue learns who listens.
     Met: asked from this device with the words or an item's id and the
     app's name alone; no cookie, account, box or name. Accepted: it sees
-    the device's address, the words searched and what is played.
+    the device's address, the words searched, what is played and what is
+    asked for ahead (opened, touched or pointed at).
     Test: every address asked in the catalogue's tests is the source's own
     and holds only the words or the id.
 T21 A lost device, or another program on it, shows what was searched for.
