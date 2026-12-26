@@ -487,6 +487,8 @@ impl Workspace {
                     "deleted" => true,
                     "triage" => kind == Some(StatusKind::Triage) && !i.snoozed.is_some_and(|d| d > day),
                     "mine" => i.assignee.as_deref() == Some(&self.me) && !kind.is_some_and(|k| k.closed()),
+                    "created" => i.creator == self.me && !kind.is_some_and(|k| k.closed()),
+                    "subscribed" => self.personal.subscribed(&i.id) && !kind.is_some_and(|k| k.closed()),
                     "backlog" => kind == Some(StatusKind::Backlog),
                     "active" => kind.is_some_and(|k| k != StatusKind::Triage && !k.closed()),
                     "cycle" => current.is_some() && cycle_fn(i) == current,
@@ -622,7 +624,7 @@ impl Workspace {
             })
             .collect();
         let mine: usize = (0..self.teams.len()).map(|t| self.select(t, "mine", &Filter::default(), now).len()).sum();
-        json!({ "me": self.me, "teams": teams, "mine": mine, "guest": self.access.kind(&self.me) == Kind::Guest, "unread": self.personal.unread(now), "favourites": self.favourites() })
+        json!({ "me": self.me, "teams": teams, "mine": mine, "links": { "git": self.git.here(), "library": self.library.here() }, "guest": self.access.kind(&self.me) == Kind::Guest, "unread": self.personal.unread(now), "favourites": self.favourites() })
     }
 
     // kept among what the person follows, under a name no project has: a
@@ -703,8 +705,11 @@ impl Workspace {
             let subs = Self::sub_counts(team, &all);
             let (statuses, labels, projects, miles, cycles, people, _) = self.ctx_parts(t);
             let fields = team.field_defs();
+            let blocked = Self::blocked_set(team);
             for i in &picked {
-                rows.insert(i.id.clone(), self.row(t, i, &cycles, day, &subs));
+                let mut row = self.row(t, i, &cycles, day, &subs);
+                row["blocked"] = json!(blocked.contains(&i.id));
+                rows.insert(i.id.clone(), row);
             }
             let cycle_fn = |i: &Issue| rules::shown_cycle(team, &cycles, i, day).0;
             let names = Names { statuses: &statuses, labels: &labels, projects: &projects, milestones: &miles, cycles: &cycles, people: &people, fields: &fields, cycle_of: &cycle_fn };
@@ -713,7 +718,16 @@ impl Workspace {
                 let cols = if group == Group::None { &Group::Status } else { &group };
                 out_board = serde_json::to_value(views::board(&refs, cols, &lanes, order, &names)).unwrap_or(Value::Null);
             } else {
-                out_groups.extend(views::group(&refs, &group, order, &names, true));
+                for g in views::group(&refs, &group, order, &names, true) {
+                    // of several teams, what is called the same is one group
+                    match out_groups.iter_mut().find(|x: &&mut views::Bucket| teams.len() > 1 && x.name == g.name) {
+                        Some(x) => {
+                            x.count += g.count;
+                            x.rows.extend(g.rows);
+                        }
+                        None => out_groups.push(g),
+                    }
+                }
             }
         }
         Ok(json!({ "rows": rows, "groups": out_groups, "board": out_board, "count": rows.len() }))
@@ -886,31 +900,38 @@ impl Workspace {
         self.rows_of(&ids, now)
     }
 
-    /// Dragged: between two issues (their ids), and to a column's status
+    /// Dragged, one issue or several in their order: between two issues
+    /// (their ids; neither: the order stays), and to a column's or a group's
+    /// value. One action to undo
     fn move_issue(&mut self, a: &Value, now: i64) -> Result<Value, String> {
-        let id = s(a, "id");
-        let t = self.find(&id)?;
+        let ids = Self::ids(a)?;
+        let t = self.find(&ids[0])?;
+        for id in &ids {
+            if self.find(id)? != t {
+                return Err("the issues must be in one team".into());
+            }
+        }
         let team = &self.teams[t].team;
         let ord = |x: Option<String>| x.and_then(|x| team.issue(&x)).map(|i| i.order);
-        let (before, after) = (ord(opt(a, "after")), ord(opt(a, "before")));
-        let key = crate::order::between(before.as_deref(), after.as_deref());
-        let mut w = vec![(Key::new(Entity::Issue, &id, "order"), json!(key))];
-        if let Some(st) = opt(a, "status") {
-            if team.status_kind(&st).is_none() {
-                return Err("not a status of this team".into());
+        let (mut last, next) = (ord(opt(a, "after")), ord(opt(a, "before")));
+        let mut w = vec![];
+        if last.is_some() || next.is_some() {
+            for id in &ids {
+                let key = crate::order::between(last.as_deref(), next.as_deref());
+                w.push((Key::new(Entity::Issue, id, "order"), json!(key)));
+                last = Some(key);
             }
-            w.push((Key::new(Entity::Issue, &id, "status"), json!(st)));
         }
-        for f in ["assignee", "priority", "project", "milestone", "cycle"] {
+        for f in ["status", "assignee", "priority", "project", "milestone", "cycle"] {
             if let Some(v) = a.get(f) {
-                if f == "milestone" {
-                    self.milestone_fits(t, &id, v)?;
-                }
-                w.push((Key::new(Entity::Issue, &id, f), v.clone()));
+                self.set(&json!({ "ids": ids, "field": f, "value": v }), now)?;
             }
+        }
+        if let Some(c) = a.get("custom") {
+            self.set_custom(&json!({ "ids": ids, "field": c["field"], "value": c["value"] }), now)?;
         }
         self.write(t, now, w);
-        self.rows_of(&[id], now)
+        self.rows_of(&ids, now)
     }
 
     fn comment(&mut self, a: &Value, now: i64) -> Result<Value, String> {
@@ -1263,7 +1284,7 @@ impl Workspace {
         }
         filter::parse(&s(a, "filter"))?;
         let id = opt(a, "id").unwrap_or_else(|| self.new_id());
-        let hide = a.get("hide").and_then(|h| h.as_array()).into_iter().flatten().filter_map(|h| h.as_str()).filter(|h| ["priority", "labels", "due", "assignee"].contains(h)).map(String::from).collect();
+        let hide = a.get("hide").and_then(|h| h.as_array()).into_iter().flatten().filter_map(|h| h.as_str()).filter(|h| ["priority", "labels", "project", "estimate", "cycle", "due", "assignee"].contains(h)).map(String::from).collect();
         let v = View { id: String::new(), name, filter: s(a, "filter"), group: s(a, "group"), swimlane: s(a, "lanes"), order: s(a, "order"), layout: s(a, "layout"), hide };
         // the person's own until they share it with the team, which keeps its id
         if a.get("mine").and_then(|m| m.as_bool()) == Some(true) {

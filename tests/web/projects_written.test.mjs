@@ -38,3 +38,13 @@ test("bold and italic are put on and taken off again", () => {
   assert.equal(put("*it*", marked("*it*", 1, 3, "*")), "it");
   assert.equal(put("ab", marked("ab", 1, 1, "**")), "a****b");
 });
+
+test("every long text is written in the one editor", async () => {
+  const { readdir, readFile } = await import("node:fs/promises");
+  const at = new URL("../../app/web/screens/projects/", import.meta.url), found = [];
+  for (const f of await readdir(at)) {
+    if (!f.endsWith(".js") || f === "written.js") continue;
+    for (const line of (await readFile(new URL(f, at), "utf8")).split("\n")) if (line.includes('el("textarea"') && !/ariaLabel: "(Title|Days off, one a line)"/.test(line)) found.push(`${f}: ${line.trim()}`);
+  }
+  assert.deepEqual(found, []);
+});

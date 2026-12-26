@@ -2,7 +2,7 @@
 // with 20,000 messages. What it finds goes back as `results`; counts, no clock
 "use strict";
 const FILES = 10_000, MAILS = 20_000;
-const TODAY = 20; // mails of today, whatever the time: where the second heading stands
+const TODAY = 48; // mails of today, whatever the time: the second heading is the last of the first 50 rows
 const now = Math.floor(Date.now() / 1000);
 const pad = (n) => String(n).padStart(5, "0");
 let files = Array.from({ length: FILES }, (_, i) => ({ namespace: null, name: `Work/Report ${pad(i)}.txt`, size: 1000 + i, time: now - i * 60 }));
