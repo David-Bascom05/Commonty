@@ -316,6 +316,20 @@ test("saved after the unlock", async () => {
   assert.match(kept()[0], / hal made-up-hal /);
 });
 
+test("one question, asked for twice at once", async () => {
+  // the app answers just as the page is ready, and each puts it up: a second,
+  // empty one would lie over the first
+  const p = await visit("/none");
+  await ctx.serviceWorkers()[0].evaluate(async () => {
+    const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+    sent.set(tab.id, { site: "https://library.test", user: "hal", password: "made-up-hal", token: crypto.randomUUID(), first: { ok: { state: "new", logins: [] } } });
+    await Promise.all([bar(tab.id), bar(tab.id)]);
+  });
+  await barUp(p);
+  assert.equal(p.frames().filter((f) => f.url().includes("keep.html")).length, 1);
+  await p.close();
+});
+
 test("covered_question_takes_no_press", async () => {
   seen = [];
   // (a page faded as a whole leaves the question as it is, in the top layer)
