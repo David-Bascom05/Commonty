@@ -1112,6 +1112,10 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
             *crate::walk_computers::CPU.lock().unwrap_or_else(|e| e.into_inner()) =
                 if c.is_null() { None } else if c == "unknown" { Some(Value::Null) } else { Some(c.clone()) };
         }
+        // a computer's box, alone, this slow to answer
+        if let Some(ms) = value["computersBoxSlow"].as_u64() {
+            crate::walk_computers::BOX_MS.store(ms, Ordering::SeqCst);
+        }
         // Developer settings' programs list not answering
         if let Some(on) = value["agentHang"].as_bool() {
             AGENT_HANGS.store(on, Ordering::SeqCst);
@@ -2268,6 +2272,12 @@ fn desktop() -> Vec<Step> {
         s("ComputersIdle", "__w.world({ netSlow: 0, computersCpu: 0.003 }).then(() => import('./app.js')).then((m) => m.go('computer', { id: '0123456789abcdef' }))", "=document.querySelector('.cp-now .cp-bar-head .mono')?.textContent === 'under 1%' && document.querySelector('.cp-now .cp-track').ariaValueText === 'under 1%'"),
         s("ComputersUnknown", "__w.world({ computersCpu: 'unknown' }).then(() => import('./app.js')).then((m) => m.go('computers'))", "=document.querySelector('.cp-card[data-id=\"0123456789abcdef\"] .cp-bar-head .mono')?.textContent === 'unknown' && !document.querySelector('.cp-card[data-id=\"0123456789abcdef\"] .cp-track').hasAttribute('aria-valuenow')"),
         s("ComputersKnownAgain", "__w.world({ computersCpu: null })", ".cp-page .cp-card"),
+        // the app just started and dev's box two seconds from an answer,
+        // dev working at 30%, then idle: every word its CPU says on the way,
+        // with its age, is the last known one, 30%, then a little; never a 0
+        // nor nothing while the box is waited for
+        s("ComputersSlowBox", "__w.world({ computersBoxSlow: 2000, computersCpu: 0.3 }).then(async () => { const m = await import('./app.js'); (await import('./screens/computers/computers.js')).forgetSession(); const f = window.__cpSlow = { said: [] }; const t = performance.now(); m.go('computers'); const look = () => { const c = document.querySelector('.cp-card[data-id=\"0123456789abcdef\"]'); if (c) { const now = `${c.querySelector('.cp-bar-head .mono').textContent}${c.querySelector('.cp-spec').textContent.endsWith(' ago') ? ', ' + c.querySelector('.cp-spec').textContent.split(' · ').pop() : ''}`; if (f.said.at(-1)?.now !== now) f.said.push({ now, ms: Math.round(performance.now() - t) }); if (now === '30%' && !f.idle) { f.idle = true; __w.world({ computersCpu: 0.004 }); } } if (!f.over && performance.now() - t < 20000) requestAnimationFrame(look); }; look(); })", "=(() => { const f = window.__cpSlow, [a, b, c, more] = f?.said ?? []; window.__note = (f?.said ?? []).map((x) => `${x.now} at ${x.ms} ms`).join(', then '); if (!c) return false; f.over = true; return a.now === '61%, 3 min ago' && a.ms < 300 && b.now === '30%' && b.ms >= 2000 && b.ms < 3500 && c.now === 'under 1%' && !more; })()"),
+        s("ComputersQuickBox", "__w.world({ computersBoxSlow: 0, computersCpu: null })", ".cp-page .cp-card"),
         // the app just started, the controller not answering: the cards
         // from the list kept on this device, at once; then its failure said
         // on the page with the cards kept
