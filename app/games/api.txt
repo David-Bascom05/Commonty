@@ -51,6 +51,7 @@ crate::games: pub const KEPT: &str
 crate::games: pub const MOD_MOST: usize
 crate::games: pub fn create_ask(id: &str, name: &str, g: &Game, place: &str, key: &str) -> Value
 crate::games: pub fn disk_gib(g: &Game) -> u64
+crate::games: pub fn guests_state(status: Option<&Value>) -> Value
 crate::games: pub fn invited_from(f: &commonty_network::records::Facts, account: &[u8; 32], device: &[u8; 32]) -> Vec<Invited>
 crate::games: pub fn live() -> &'static Games
 crate::games: pub fn new_name(g: &Game, ending: [u8; 3]) -> String

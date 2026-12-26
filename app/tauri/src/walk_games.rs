@@ -127,6 +127,10 @@ pub fn set(value: &Value) {
     if let Some(off) = value["gamesOff"].as_bool() {
         if let Some(s) = world().boxes.get_mut("craft.sam") { s.vm = !off; s.asleep = false; }
     }
+    // or it went to sleep
+    if value["gamesAsleep"] == true {
+        if let Some(s) = world().boxes.get_mut("craft.sam") { s.vm = false; s.asleep = true; }
+    }
     if let Some(on) = value["gamesOld"].as_bool() { OLD.store(on, Ordering::SeqCst); }
     if let Some(on) = value["gamesSilent"].as_bool() { SILENT.store(on, Ordering::SeqCst); }
     if let Some(on) = value["gamesMute"].as_bool() { MUTE.store(on, Ordering::SeqCst); }
@@ -455,7 +459,9 @@ pub fn guests(action: &Value) -> Result<Value, String> {
         Some("servers") => Ok(json!({ "servers": [guests_craft()] })),
         Some("server") => {
             let mut s = guests_craft();
-            s["state"] = json!({ "label": "Running", "tone": "ok" });
+            let status = Stand.ask(&HOME, &json!({ "node": "craft.sam", "req": { "do": "status" } }), Duration::ZERO).ok();
+            s["state"] = commonty_app_games::games::guests_state(status.as_ref());
+            s["up"] = json!(status.is_some_and(|v| v["vm"] == true));
             s["online"] = json!(["sam"]);
             s["mods"] = json!([]);
             Ok(s)

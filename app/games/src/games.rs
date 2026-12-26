@@ -791,6 +791,12 @@ impl Games {
     }
 }
 
+/// A server's state as its box tells a guest: the same words as on a member's page
+pub fn guests_state(status: Option<&Value>) -> Value {
+    let h = Heard { status: status.cloned().unwrap_or(Value::Null), ..Heard::default() };
+    state(None, Some(&h), false)
+}
+
 /// What the page offers this place at the server, as it is now
 fn can(p: Place, c: Option<&Value>, h: &Heard, g: Option<&Game>) -> Value {
     // its VM is off, as far as is known: the game takes nothing then, and only
@@ -807,7 +813,8 @@ fn can(p: Place, c: Option<&Value>, h: &Heard, g: Option<&Game>) -> Value {
         "mods": may(p, Action::Mods), "modsNow": may(p, Action::Mods) && !off,
         "worlds": may(p, Action::Worlds), "backUp": may(p, Action::Worlds) && !off, "rollBack": may(p, Action::Worlds) && (c.is_some() || !off),
         "chipIn": may(p, Action::ChipIn) && p != Place::Owner, "delete": may(p, Action::Delete),
-        "join": may(p, Action::Join),
+        // a packet wakes an asleep one, and nothing else: one that was stopped is started
+        "join": may(p, Action::Join), "up": !off,
     })
 }
 
@@ -2081,6 +2088,17 @@ mod tests {
         g.handle(src.clone(), &json!({ "do": "start", "id": id })).unwrap();
         assert_eq!(*f.poked.lock().unwrap(), ["craft.sam.internal"]);
         assert!(!f.did.lock().unwrap().iter().any(|d| d == "game start"));
+    }
+
+    // the box's word as it comes (commonty-games-box), not a made-up shape
+    #[test]
+    fn a_guest_sees_the_state_a_member_does() {
+        let says = |v: Value| guests_state(Some(&v))["state"].as_str().unwrap().to_string();
+        assert_eq!(says(json!({ "vm": true, "spec": true, "status": { "status": "running" }, "want_running": true, "asleep": false })), "running");
+        assert_eq!(says(json!({ "vm": true, "spec": true, "status": { "status": "starting" }, "want_running": true, "asleep": false })), "starting");
+        assert_eq!(says(json!({ "vm": false, "spec": false, "status": null, "want_running": false, "asleep": false })), "stopped");
+        assert_eq!(says(json!({ "vm": false, "spec": false, "status": null, "want_running": true, "asleep": true })), "asleep");
+        assert_eq!(guests_state(None)["state"], "unknown");
     }
 
     // most games do not say who is on: that is never told as nobody
