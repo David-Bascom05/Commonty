@@ -153,6 +153,7 @@ impl Blobs for Store<'_> {
     // while a sync runs, anything else into the client), larger ones as the
     // uploader does
     fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
+        commonty_app_core::apps::declared("photos", name)?;
         commonty_app_device::plans::changed(&self.0.dir, name);
         if name.starts_with("photos/a/") {
             return self.saves().update_joined(name, joined::album, &mut |_| Ok(Some(bytes.to_vec()))).map(|_| ());
@@ -173,6 +174,7 @@ impl Blobs for Store<'_> {
     }
     // on this device's disk when it returns, a sync under way or not
     fn update(&self, name: &str, join: merged::Join, change: &mut merged::Change) -> Result<Option<Vec<u8>>, String> {
+        commonty_app_core::apps::declared("photos", name)?;
         commonty_app_device::plans::changed(&self.0.dir, name);
         self.saves().update_joined(name, join, change)
     }
@@ -185,11 +187,15 @@ impl Blobs for Store<'_> {
         }))?;
         // what storage has not heard of yet: made, changed or let go here
         self.saves().overlay(prefix, &mut all)?;
+        // its own names only: any other file there is the person's, never read,
+        // joined or freed as the app's
+        all.retain(|(n, _)| commonty_app_core::apps::own_file(n));
         Ok(all)
     }
     fn put_reader(&self, name: &str, r: &mut dyn std::io::Read) -> Result<(), String> {
+        commonty_app_core::apps::declared("photos", name)?;
         commonty_app_device::plans::changed(&self.0.dir, name);
-        self.0.by("photos").with_client_mut_bg(|c| c.put_reader(name, r).map(|_| ()).map_err(|e| self.0.write_failed(e)))
+        self.0.by("photos").take_file(name, r)
     }
 
     fn get_range(&self, name: &str, offset: u64, len: u64) -> Result<Vec<u8>, String> { self.saves().range(name, offset, len) }
@@ -255,6 +261,7 @@ impl Blobs for Sending<'_> {
     fn put_reader(&self, name: &str, r: &mut dyn std::io::Read) -> Result<(), String> { Store(self.d).put_reader(name, r) }
 
     fn put_source(&self, name: &str, r: &mut dyn std::io::Read, len: u64) -> Result<(), String> {
+        commonty_app_core::apps::declared("photos", name)?;
         if !self.d.with_client(|c| Ok(c.direct_possible()))? { return Store(self.d).put_reader(name, r); }
         commonty_app_device::plans::changed(&self.d.dir, name);
         let mut g = self.session.lock().unwrap_or_else(|e| e.into_inner());
@@ -953,31 +960,32 @@ mod kept_when_busy {
         let d = alone(tmp.path());
         d.unlock(Some(PIN)).unwrap();
         let s = Store(&d);
-        let listed = || s.list("photos/x/").unwrap().into_iter().map(|l| l.0).collect::<Vec<_>>();
-        s.put("photos/x/changed", b"one").unwrap();
-        s.put("photos/x/gone", b"old").unwrap();
-        assert_eq!(s.get("photos/x/changed").unwrap(), b"one");
+        let (changed, gone) = (format!("photos/h/{}", "c".repeat(64)), format!("photos/h/{}", "d".repeat(64)));
+        let listed = || s.list("photos/h/").unwrap().into_iter().map(|l| l.0).collect::<Vec<_>>();
+        s.put(&changed, b"one").unwrap();
+        s.put(&gone, b"old").unwrap();
+        assert_eq!(s.get(&changed).unwrap(), b"one");
 
         let sync = hold_client(&d);
-        s.put("photos/x/changed", b"two").unwrap();
-        s.delete("photos/x/gone").unwrap();
-        assert_eq!(s.get("photos/x/changed").unwrap(), b"two", "read back at once");
-        assert_eq!(s.get_range("photos/x/changed", 1, 9).unwrap(), b"wo", "a part of it too, to its end");
-        assert!(s.get_range("photos/x/gone", 0, 1).is_err());
-        assert!(s.get("photos/x/gone").is_err(), "deleted at once");
-        assert_eq!(listed(), ["photos/x/changed"]);
+        s.put(&changed, b"two").unwrap();
+        s.delete(&gone).unwrap();
+        assert_eq!(s.get(&changed).unwrap(), b"two", "read back at once");
+        assert_eq!(s.get_range(&changed, 1, 9).unwrap(), b"wo", "a part of it too, to its end");
+        assert!(s.get_range(&gone, 0, 1).is_err());
+        assert!(s.get(&gone).is_err(), "deleted at once");
+        assert_eq!(listed(), [changed.as_str()]);
         drop(sync);
 
         // given to storage before the next change there
         d.with_client_mut(|c| {
-            assert_eq!(c.get("photos/x/changed").map_err(|e| e.to_string())?, b"two");
-            assert!(c.heads_of("photos/x/gone").is_empty(), "the delete reached storage");
+            assert_eq!(c.get(&changed).map_err(|e| e.to_string())?, b"two");
+            assert!(c.heads_of(&gone).is_empty(), "the delete reached storage");
             Ok(())
         })
         .unwrap();
-        assert_eq!(s.get("photos/x/changed").unwrap(), b"two");
-        assert!(s.get("photos/x/gone").is_err());
-        assert_eq!(listed(), ["photos/x/changed"]);
+        assert_eq!(s.get(&changed).unwrap(), b"two");
+        assert!(s.get(&gone).is_err());
+        assert_eq!(listed(), [changed.as_str()]);
     }
 
     // Small files by core's saves, those `Store` uploads otherwise too: a
@@ -1028,5 +1036,26 @@ mod kept_when_busy {
         opens("after it");
         d.with_client_mut(|c| Ok(commonty_app_device::saves::folder(&d.storage_dir()).give(c, true))).unwrap();
         opens("in storage");
+    }
+}
+
+#[cfg(all(test, unix, not(target_os = "android")))]
+mod whose {
+    use super::*;
+
+    // a person may have a folder called photos: what is in it is no concern of
+    // the app's, which reads, joins and frees what it lists
+    #[test]
+    fn an_app_lists_its_own_files_alone() {
+        crate::register();
+        let tmp = tempfile::tempdir().unwrap();
+        let d = commonty_app_device::testing::alone(tmp.path());
+        d.unlock(Some("654321")).unwrap();
+        let own = format!("photos/gone/{id}", id = "a".repeat(64));
+        for n in [own.as_str(), "photos/gone/list", "photos/gone/a.txt", "photos/cat.jpg"] {
+            d.save_file(n, b"1").unwrap();
+        }
+        let names: Vec<String> = Store(&d).list("photos/").unwrap().into_iter().map(|(n, _)| n).collect();
+        assert_eq!(names, [own]);
     }
 }

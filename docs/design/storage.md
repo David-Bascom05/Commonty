@@ -170,6 +170,26 @@ independent expiry evidence.
   ratio is kept as the target, and bundles are re-encoded up to it as places
   are added.
 
+### Taking in a large file
+
+A file saved from a reader (a film, an import, a program's Files write) is
+taken in step by step (`store/src/take.rs`). It is read, cut and sealed with
+no client. The client is held only to ask which chunks are new, to enter at
+most 4 MiB of them at a time, each step on the disk when it ends, and at the
+end to add the file. In the app a step lets whoever waits for the device go
+first, so a save, a sync and a lock wait for one step at most.
+
+- A lock or a crash leaves no file. The same file given again finds what was
+  stored of it: none of that is stored or sent twice.
+- Each chunk is pinned for a day from when it is entered. Pins are written
+  with the whole catalog and not with the log, so a crash can lose them, and an
+  error lets go of them at once. So a file that takes longer than a day, or is
+  paused longer, may be refused at its end and must then be given again.
+- A save of the same name made meanwhile stays beside the file. One taken in
+  as a new file (`take_reader_on`) goes beside whatever has its name by its
+  end, also what a sync brought in between two steps.
+- One of at most 4 MiB goes in with a single step.
+
 ## Devices
 
 - Offline first. Each device keeps the file index and the files it has used,
