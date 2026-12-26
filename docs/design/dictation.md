@@ -1145,7 +1145,9 @@ Built (the speech and clean-up models are the built-in set until a signed list n
   and macOS by a stub build for `aarch64-apple-darwin`; neither is run here.
 - Helpers: the app's transport trusts the account's own other devices, and
   only on `commonty/ai/1` (`app/device/src/own.rs`). The list is the account's
-  checked log, replaced whole at each check and dropped at a lock; the
+  checked log, replaced whole at each check and dropped at a lock, after which
+  a check asked for before it changes nothing. A connection for an app is taken
+  only from a device on it, whatever the transport let in; the
   helper asks it again at every request, so a removed device is refused on a
   connection it already holds; a box, another member's device or a stranger is
   closed before a frame is read; the one switch in Settings and "never on a
