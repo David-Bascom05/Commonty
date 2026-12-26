@@ -1,0 +1,146 @@
+# commonty-people: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: pub const DAY: u64
+crate: pub const SKEW: u64
+crate: pub mod item
+crate: pub mod link
+crate: pub mod list
+crate: pub trait Facts
+crate: pub trait Facts :: fn has_device(&self, account: &Key, device: &Key) -> bool
+crate: pub trait Facts :: fn is_person(&self, account: &Key) -> bool
+crate: pub type Id = [u8; 16]
+crate: pub type Key = [u8; 32]
+crate::item: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused
+crate::item: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: Ahead
+crate::item: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: BadSignature
+crate::item: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: FromSelf
+crate::item: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: Malformed
+crate::item: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: NotOurs
+crate::item: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: NotPerson
+crate::item: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: ToAnother
+crate::item: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Say
+crate::item: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Say :: Ask(Pass)
+crate::item: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Say :: Ended
+crate::item: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Say :: Withdrawn
+crate::item: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Say :: Yes(Pass)
+crate::item: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Item
+crate::item: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Item :: pub at: u64
+crate::item: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Item :: pub from: Key
+crate::item: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Item :: pub id: Id
+crate::item: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Item :: pub say: Say
+crate::item: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Item :: pub to: Key
+crate::item: #[derive(Clone, Copy, PartialEq, Eq)] pub struct Pass(pub[u8; 32])
+crate::item: impl Item
+crate::item: impl Item :: pub fn open(sealed: &[u8], secrets: &[[u8; 32]], me: &Key, facts: &dyn Facts, now: u64) -> Result<Item, Refused>
+crate::item: impl Item :: pub fn seal(&self, mail_key: &Key, device: &Key, sign: &dyn Fn(&[u8]) -> [u8; 64]) -> Result<Vec<u8>, String>
+crate::item: impl Pass
+crate::item: impl Pass :: pub fn key(&self) -> SigningKey
+crate::item: impl Pass :: pub fn new() -> Result<Pass, String>
+crate::item: impl Pass :: pub fn public(&self) -> Key
+crate::item: impl Say
+crate::item: impl std::fmt::Debug for Pass
+crate::item: pub const SEALED: usize
+crate::link: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Link
+crate::link: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Link :: pub address: String
+crate::link: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Link :: pub closed: bool
+crate::link: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Link :: pub made: u64
+crate::link: #[derive(Clone, PartialEq, Eq)] pub struct Code
+crate::link: #[derive(Clone, PartialEq, Eq)] pub struct Code :: pub maker: Key
+crate::link: #[derive(Clone, PartialEq, Eq)] pub struct Code :: pub secret: [u8; 16]
+crate::link: impl Code
+crate::link: impl Code :: pub fn address(&self) -> String
+crate::link: impl Code :: pub fn id(&self) -> Id
+crate::link: impl Code :: pub fn new(maker: Key) -> Result<Code, String>
+crate::link: impl Code :: pub fn parse(text: &str) -> Option<Code>
+crate::link: impl Code :: pub fn slot(&self) -> ed25519_dalek::SigningKey
+crate::link: impl Link
+crate::link: impl Link :: pub fn code(&self) -> Option<Code>
+crate::link: impl Link :: pub fn merge(&self, other: &Link) -> Link
+crate::link: impl Link :: pub fn new(maker: Key, now: u64) -> Result<Link, String>
+crate::link: impl Link :: pub fn open(&self, now: u64) -> bool
+crate::link: impl std::fmt::Debug for Code
+crate::link: pub const ADDRESS: &str
+crate::link: pub const LIFE: u64
+crate::link: pub const MOST_OPEN: usize
+crate::list: #[derive(Clone, Copy)] pub struct Pair
+crate::list: #[derive(Clone, Copy)] pub struct Pair :: pub me: Key
+crate::list: #[derive(Clone, Copy)] pub struct Pair :: pub secret: [u8; 32]
+crate::list: #[derive(Clone, Copy)] pub struct Pair :: pub them: Key
+crate::list: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)] pub enum Who
+crate::list: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)] pub enum Who :: Anyone
+crate::list: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)] pub enum Who :: Link
+crate::list: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)] pub enum Who :: Nobody
+crate::list: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Door
+crate::list: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Door :: Pass
+crate::list: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Door :: Stamp
+crate::list: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Not
+crate::list: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Not :: AlreadyAsked
+crate::list: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Not :: AlreadyFriends
+crate::list: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Not :: Blocked
+crate::list: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Not :: NotFriends
+crate::list: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Not :: NothingWaiting
+crate::list: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Not :: Yourself
+crate::list: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum With
+crate::list: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum With :: Link
+crate::list: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum With :: Pass(Pass)
+crate::list: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum With :: Sent(Pass)
+crate::list: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum With :: Stamp(Pass)
+crate::list: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Send
+crate::list: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Send :: pub item: Item
+crate::list: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Send :: pub with: With
+crate::list: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum State
+crate::list: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum State :: Asked
+crate::list: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum State :: Blocked
+crate::list: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum State :: Declined
+crate::list: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum State :: Friend
+crate::list: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum State :: Nothing
+crate::list: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum State :: Removed
+crate::list: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum State :: Wants
+crate::list: #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings
+crate::list: #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub at: u64
+crate::list: #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub secret: [u8; 32]
+crate::list: #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub who: Who
+crate::list: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Change
+crate::list: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Change :: pub record: Record
+crate::list: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Change :: pub send: Option<Send>
+crate::list: #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Record
+crate::list: #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Record :: pub at: u64
+crate::list: #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Record :: pub chosen: u64
+crate::list: #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Record :: pub floor: u64
+crate::list: #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Record :: pub id: Id
+crate::list: #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Record :: pub mine: Option<[u8; 32]>
+crate::list: #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Record :: pub sent: Option<[u8; 32]>
+crate::list: #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Record :: pub state: State
+crate::list: #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Record :: pub theirs: Option<[u8; 32]>
+crate::list: impl Default for Record
+crate::list: impl Pair
+crate::list: impl Record
+crate::list: impl Record :: pub fn accept(&self, pair: Pair, now: u64) -> Result<Change, String>
+crate::list: impl Record :: pub fn ask(&self, pair: Pair, now: u64) -> Result<Change, String>
+crate::list: impl Record :: pub fn block(&self, pair: Pair, now: u64) -> Result<Change, String>
+crate::list: impl Record :: pub fn decline(&self, now: u64) -> Result<Change, String>
+crate::list: impl Record :: pub fn hears(&self) -> bool
+crate::list: impl Record :: pub fn link_answered(&self, pair: Pair, item: &Item, link: &Link, who: Who, now: u64) -> Option<Change>
+crate::list: impl Record :: pub fn merge(&self, other: &Record) -> Record
+crate::list: impl Record :: pub fn open_link(&self, pair: Pair, code: &crate::link::Code, now: u64) -> Result<Change, String>
+crate::list: impl Record :: pub fn receive(&self, pair: Pair, item: &Item, door: Door, who: Who, now: u64) -> Option<Change>
+crate::list: impl Record :: pub fn refused(&self, sent: &Send) -> Option<Record>
+crate::list: impl Record :: pub fn remove(&self, pair: Pair, now: u64) -> Result<Change, String>
+crate::list: impl Record :: pub fn state_at(&self, now: u64) -> State
+crate::list: impl Record :: pub fn unblock(&self, now: u64) -> Result<Change, String>
+crate::list: impl Record :: pub fn withdraw(&self, pair: Pair, now: u64) -> Result<Change, String>
+crate::list: impl Settings
+crate::list: impl Settings :: pub fn merge(self, other: Settings) -> Settings
+crate::list: impl Settings :: pub fn new() -> Result<Settings, String>
+crate::list: impl State
+crate::list: impl std::fmt::Debug for Record
+crate::list: impl std::fmt::Debug for Settings
+crate::list: impl std::fmt::Display for Not
+crate::list: pub const ASK_LIFE: u64
+crate::list: pub const MOST: usize
+crate::list: pub const PADS: [usize; 3]
+crate::list: pub const QUIET: u64
+crate::list: pub fn passes<'a>(records: impl IntoIterator<Item = &'a Record>, secret: &[u8; 32], now: u64) -> Result<Vec<Key>, String>
+crate::list::hex_key: pub fn deserialize<'d, D: Deserializer<'d>, const N: usize>(d: D) -> Result<[u8; N], D::Error>
+crate::list::hex_key: pub fn serialize<S: Serializer, const N: usize>(k: &[u8; N], s: S) -> Result<S::Ok, S::Error>
+crate::list::key: pub fn deserialize<'d, D: Deserializer<'d>>(d: D) -> Result<Option<[u8; 32]>, D::Error>
+crate::list::key: pub fn serialize<S: Serializer>(k: &Option<[u8; 32]>, s: S) -> Result<S::Ok, S::Error>
