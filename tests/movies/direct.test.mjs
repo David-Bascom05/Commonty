@@ -185,3 +185,60 @@ test("a conversion that answers after the source has closed asks nothing of it",
   stop();
   assert.deepEqual(asked, ["convert", "convertStop"]);
 });
+
+// A film being converted, its device keeping two conversions: a jump on the
+// heels of another ends the one that plays. That refusal was taken for the
+// film's end: its length was cut to what was loaded, the jump landed there and
+// not where it was sent, and the window's decoder failed (seen 2026-12-26:
+// sent to 52.8 s, landed at 48.0 s, the film dead)
+const converted = (t) => {
+  const page = readFileSync(new URL("../../app/web/screens/movies/movies.js", import.meta.url), "utf8");
+  const at = page.indexOf("function convertedStream("), body = page.slice(at, page.indexOf("\n}\n", at) + 2);
+  const w = { asks: [], ends: 0, held: [], pieces: [] };
+  const sb = Object.assign(new EventTarget(), { updating: false, timestampOffset: 0, abort() {}, remove() { w.held = []; },
+    get buffered() { return { length: w.held.length, start: (i) => w.held[i][0], end: (i) => w.held[i][1] }; },
+    appendBuffer() { const from = w.from; w.held = [[from, (w.held[0]?.[1] ?? from) + 2]]; } });
+  const source = Object.assign(new EventTarget(), { readyState: "open", addSourceBuffer: () => sb, endOfStream() { w.ends++; this.readyState = "ended"; } });
+  w.video = Object.assign(new EventTarget(), { currentTime: 0, readyState: 4, seeking: false });
+  const ask = (a) => (a.do === "convert" ? new Promise((ok) => w.asks.push({ from: a.from, answer: (session) => { w.from = a.from; ok({ session, mime: "video/mp4", offset: a.from }); } })) : Promise.resolve());
+  const get = (url) => new Promise((ok) => w.pieces.push({ url, give: (status, text = "") => ok({ ok: status === 200, status, text: async () => text, arrayBuffer: async () => new ArrayBuffer(8) }) }));
+  const names = ["ask", "trace", "window", "copying", "MediaSource", "ranges", "NEAR", "endsBy", "fetch", "base", "tracksOf", "hasLeading", "timesOf", "edgeAt", "ready", "joined"];
+  const stop = new Function(...names, `${body}; return convertedStream;`)(ask, () => {}, { __movies: {} }, () => null, { isTypeSupported: () => true }, () => "", 0.1, () => false, get, "",
+    () => ({}), () => false, () => ({ offset: 0 }), () => false, (p) => p, (a) => a)(w.video, source, { id: "v" }, 0, (why) => { w.said = why; });
+  t.after(stop);
+  w.seek = (to) => { w.video.currentTime = to; w.video.dispatchEvent(new Event("seeking")); };
+  w.next = async (status, text) => { for (let k = 0; k < 5 && !w.pieces.length; k++) await soon(); w.pieces.shift().give(status, text); await soon(); await soon(); };
+  return w;
+};
+const playing = async (w) => { w.asks.shift().answer("one"); for (let k = 0; k < 4; k++) await w.next(200); assert.deepEqual(w.held, [[0, 8]]); };
+
+test("a conversion ended for a jump's own is not the film's end", async (t) => {
+  const w = converted(t);
+  await playing(w);
+  w.seek(100);
+  assert.equal(w.asks[0].from, 100);
+  await w.next(404, "no such session");
+  assert.equal(w.ends, 0);
+  // the jump gone back on meanwhile: the place is still loaded, but nothing
+  // more of that stream comes, so one is begun there
+  w.seek(3);
+  w.asks.shift().answer("two");
+  await soon();
+  await soon();
+  assert.deepEqual(w.asks.map((a) => a.from), [3]);
+  assert.equal(w.said, undefined);
+});
+
+test("a conversion let go while nothing else was asked for is begun again, and the film's own end is its end", async (t) => {
+  const w = converted(t);
+  await playing(w);
+  w.video.currentTime = 5;
+  await w.next(404, "no such session");
+  assert.equal(w.ends, 0);
+  assert.deepEqual(w.asks.map((a) => a.from), [5]);
+  w.asks.shift().answer("two");
+  await soon();
+  for (let k = 0; k < 3; k++) await w.next(200);
+  await w.next(404, "the end");
+  assert.equal(w.ends, 1);
+});

@@ -51,6 +51,12 @@
   const count = () => { seeks++; seen.push([Date.now(), Math.round(v.currentTime * 1000)]); };
   v.addEventListener("seeking", count);
   for (let i = 0; i < JUMPS; i++) {
+    // now and then from the film's last seconds, all of it loaded: a jump back out of its end
+    if (!HAND && i % 16 === 11 && !v.paused) {
+      drag(v.duration - 6);
+      for (let k = 0; k < 200 && !(!v.seeking && v.buffered.length && v.buffered.end(v.buffered.length - 1) > v.duration - 0.2); k++) await pause(30);
+      await pause(900);
+    }
     seen = [];
     const look = () => { seen.push([Date.now(), Math.round((__mv.v()?.currentTime ?? 0) * 1000)]); };
     const len = v.duration, at = v.currentTime, s0 = seeks, t0 = Date.now();

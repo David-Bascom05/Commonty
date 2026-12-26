@@ -1165,6 +1165,8 @@ function copying(v) {
 // conversion again there. The bar keeps the film's own time.
 function convertedStream(video, source, v, from, cannot, burnIn = null, whole = false) {
   let session = null, stopped = false, sb = null, gen = 0;
+  // the stream playing was let go by whoever converts it: what is loaded is all there is of it
+  let cut = false;
   // an H.264 film with open groups of pictures, once a piece has shown it (pieces.js)
   let openGroups = false;
   // where the stream being asked for begins: a seek there is its own start,
@@ -1250,7 +1252,7 @@ function convertedStream(video, source, v, from, cannot, burnIn = null, whole = 
     const now = video.currentTime;
     // (a place the playing one has, though this one would come to it too,
     // as after ten seconds back and forward again, is played from there)
-    const keep = sb && here(now);
+    const keep = sb && !cut && here(now);
     if (!(now >= at - 0.01 && now - at < 10) || (keep && now - at > 1)) {
       ask({ do: "convertStop", session: r.session }).catch(() => {});
       starting = playingFrom;
@@ -1261,6 +1263,7 @@ function convertedStream(video, source, v, from, cannot, burnIn = null, whole = 
     // this stream's now: the one before ends
     const g = ++gen;
     playingFrom = at;
+    cut = false;
     if (session) ask({ do: "convertStop", session }).catch(() => {});
     session = r.session;
     const sess = r.session;
@@ -1305,9 +1308,19 @@ function convertedStream(video, source, v, from, cannot, burnIn = null, whole = 
       // said, never a black screen waiting
       if (!res?.ok) {
         if (waiting) { const last = waiting; waiting = null; await idle(); if (stopped || g !== gen) return; try { sb.appendBuffer(last); } catch (e) { giveUp(String(e)); return; } await idle(); }
-        if (k > 1) { if (source.readyState === "open") source.endOfStream(); return; }
         const why = res ? await res.text().catch(() => "") : "";
         if (stopped || g !== gen) return;
+        // Let go by whoever converts it (movies_convert.rs keeps two, and a jump
+        // on another's heels ends the older): not the film's end. Taken for it,
+        // the film's length was cut to what is loaded, the jump landed there
+        // instead, and the window's decoder failed. The jump begins its own
+        if (why === "no such session" || (mine !== asked && why !== "the end")) {
+          trace("let go", mine, k, why);
+          cut = true;
+          if (mine === asked) begin(video.currentTime);
+          return;
+        }
+        if (k > 1) { trace("end", mine, k, why); if (source.readyState === "open") source.endOfStream(); return; }
         // one asked for ahead that ended meanwhile: asked for again, the ordinary way
         if (ahead) { trace("prepared ended", mine, k, why); begin(at); return; }
         giveUp(`the conversion stopped: ${why || (res ? res.status : "no answer")}`);
