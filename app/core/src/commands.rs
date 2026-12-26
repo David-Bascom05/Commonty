@@ -51,6 +51,7 @@ pub const COMMANDS: &[&str] = &[
     "projects",
     "passwords",
     "explain",
+    "files",
 ];
 
 /// The commands a locked window may call: unlocking, signing in or

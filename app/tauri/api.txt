@@ -50,6 +50,7 @@ crate::agent_kept: pub trait Keep :: fn sealed(&self) -> Result<Option<Sealed>, 
 crate::agent_kept: pub trait Keep :: fn stored(&self) -> Result<Option<u64>, String>
 crate::agent_kept: pub type MacKey = Zeroizing<[u8; 32]>
 crate::agent_kept: pub type Sealed = (MacKey, u64)
+crate::agenttest: #[cfg(not(target_os = "android"))] pub fn picked(folders: bool) -> Option<Vec<PathBuf>>
 crate::agenttest: impl T
 crate::agenttest: pub fn device(dir: &Path) -> Device
 crate::agenttest: pub fn on() -> bool
@@ -78,6 +79,7 @@ crate::commands: pub fn computers(device: State<'_, Device>, action: serde_json:
 crate::commands: pub fn control(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
 crate::commands: pub fn crash(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
 crate::commands: pub fn explain(device: State<'_, Device>, text: String) -> Result<serde_json::Value, String>
+crate::commands: pub fn files(app: tauri::AppHandle, device: State<'_, Device>, action: commonty_app_device::files::Action) -> Result<serde_json::Value, String>
 crate::commands: pub fn games(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
 crate::commands: pub fn git(device: State<'_, Device>, action: serde_json::Value, space: Option<String>) -> Result<serde_json::Value, String>
 crate::commands: pub fn guests(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
@@ -212,6 +214,8 @@ crate::walk_crash: pub fn set(name: &str, value: &Value) -> Option<Result<Value,
 crate::walk_crash: pub fn settings() -> (bool, bool)
 crate::walk_crash: pub fn waiting() -> usize
 crate::walk_crash: pub fn world(v: &Value)
+crate::walk_files: pub fn files(action: &Value) -> Result<Value, String>
+crate::walk_files: pub fn text(name: &str) -> Option<&'static str>
 crate::walk_games: impl Source for Stand
 crate::walk_games: pub fn cover(path: &str) -> Result<(Vec<u8>, &'static str, bool), String>
 crate::walk_games: pub fn games(action: &Value) -> Result<Value, String>
