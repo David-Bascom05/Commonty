@@ -9,7 +9,7 @@ description: What the commonty command does, how it asks you, and where each com
 
 ## The commands
 
-- [commonty git](git.md): repositories, runs, releases, packages, caches, secrets.
+- [commonty git](git.md): repositories, workflows, runs, releases, packages, caches, secrets.
 - [commonty pr](pr.md), [issue](issue.md) and [queue](queue.md): pull requests, issues and the merge queue.
 - [commonty files](files.md): list, get, put and delete files.
 - [commonty mail](mail.md): list, read and send mail.
@@ -34,6 +34,10 @@ The reference marks each command with what it does: changes nothing, makes a cha
 You see every program in **Settings**, **Developer settings**, **Programs**. **Stop** beside one ends its connections and makes it ask again.
 
 > **Allowing a terminal allows what you run in it.** A script you start from an allowed terminal has the same rights. Read a script before you run it.
+
+## With a key
+
+A program can use `commonty git`, `pr` and `issue` with a [limited key](../api/limited-keys.md#a-key-for-repositories) instead, for the repositories you chose. The app then doesn't ask: the key says what the program may do.
 
 ## What the command can't do
 

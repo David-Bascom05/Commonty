@@ -28,7 +28,7 @@ Commonty keeps git repositories on your boxes. You use the git you have. Private
 
 ## What differs from other hosts
 
-- A private repository opens only with the Commonty app on the computer. There is no password or token to give to git.
+- A private repository opens only on a computer with the Commonty app, while it is unlocked. Git needs no password. For a program that wants one, make a [limited key](../api/limited-keys.md#a-key-for-repositories).
 - Only you push to a repository of your own. Other members fork a public one and open a pull request. In an organisation, everyone who may write pushes.
 - Only branches and tags are kept. A push of any other ref, such as notes, is refused.
 - Git LFS file locking isn't there.

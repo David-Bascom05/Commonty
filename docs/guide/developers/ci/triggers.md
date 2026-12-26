@@ -2,10 +2,10 @@
 title: Choose what starts a workflow
 section: Workflows
 order: 252
-description: Start a workflow on a push, a tag, a pull request or the merge queue, and only for some files.
+description: Start a workflow on a push, a tag, a pull request, the merge queue or by hand, and only for some files.
 ---
 
-`on:` says what starts a workflow. Three things do today: a push, a pull request, and the merge queue. Commonty reads GitHub's other events, `schedule` and `workflow_dispatch` among them, but nothing raises them yet, so a workflow with only those never starts.
+`on:` says what starts a workflow. Four things do today: a push, a pull request, the merge queue, and you, by hand. Commonty reads GitHub's other events, `schedule` among them, but nothing raises them yet, so a workflow with only those never starts.
 
 These examples use a repository `garden`:
 
@@ -134,6 +134,37 @@ jobs:
 ```
 
 [Merge queue](../git/merge-queue.md) says when `merge_group` comes.
+
+## By hand
+
+`workflow_dispatch` lets you start a workflow yourself, with values you give it:
+
+```sh
+cat > .commonty/workflows/water.yml <<'EOF'
+on:
+  workflow_dispatch:
+    inputs:
+      bed:
+        required: true
+jobs:
+  water:
+    runs-on: nixos
+    steps:
+      - env:
+          BED: ${{ inputs.bed }}
+        run: echo "Watering $BED"
+EOF
+git add . && git commit -q -m "Water a bed" && git push -q origin main
+commonty git run-workflow garden water.yml bed=beans
+```
+
+```text
+{"commit":"4c1f0a9e7b3f48265d1c0a9e7b3f48264c1f0a9e","queued":1,"workflow":".commonty/workflows/water.yml"}
+```
+
+It runs on the default branch, unless you name another branch or a tag with `--ref`. The file must be there too. An input the workflow doesn't have, or a required one you leave out, is refused.
+
+In the app, use **Run a workflow** on the repository's **Actions** page. `commonty git workflows garden` lists what can be started, with the inputs.
 
 ## When nothing starts
 

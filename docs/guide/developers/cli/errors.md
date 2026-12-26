@@ -55,6 +55,13 @@ The `code` stays the same when the words change:
 - `this command is from another version of Commonty`: open a new terminal.
 - `Commonty ended the connection`: the app locked, or you stopped the program, while the command ran. Check what was done before you run it again.
 
+With a [limited key](../api/limited-keys.md#a-key-for-repositories):
+
+- `Commonty does not answer at …`: open the app and unlock it.
+- `a key's id and secret are needed`: the key is wrong, has ended or was revoked.
+- `this key may not …`: the key doesn't have that right, or isn't for that repository.
+- `a key cannot do this`: no key does it. Run the command without one.
+
 ## In a script
 
 - Send errors to a file with `2>`, so they don't mix with what you read.

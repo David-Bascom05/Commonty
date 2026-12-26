@@ -5,13 +5,14 @@ order: 274
 description: Every kind of error a program can get from Commonty, and which ones to try again.
 ---
 
-There are three kinds, one for each way in.
+There are four kinds, one for each way in.
 
 | Way in | What you get | The full list |
 | --- | --- | --- |
 | The `commonty` command | An exit code, and a message | [Exit codes and errors](../cli/errors.md) |
 | `commonty issue`, `pr` and `queue` | Exit code 1, and the error as JSON | [Exit codes and errors](../cli/errors.md) |
 | A bucket | An HTTP status and an S3 code | [Supported calls and limits](../s3/calls.md) |
+| Git with a limited key | Git's own message | Below |
 
 ## Try again, or stop
 
@@ -25,6 +26,8 @@ There are three kinds, one for each way in.
 | S3 `ServiceUnavailable`, `OperationAborted` | Yes, after a moment |
 | S3 `SlowDown` | Yes. If the key asks first, answer in the app before you do |
 | S3 `AccessDenied`, `InvalidAccessKeyId` | No |
+| Git: `Authentication failed` | No. The key is wrong, has ended or was revoked |
+| Git: `The requested URL returned error: 403` | No. The key isn't for that repository, or may only read it |
 | Nothing answers at a bucket's address | Later. The app is closed or locked, or you have no bucket |
 
 ## After a connection that broke

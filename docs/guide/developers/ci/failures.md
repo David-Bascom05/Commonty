@@ -95,7 +95,7 @@ For the whole repository:
 commonty git on-failure garden stop
 ```
 
-Give `finish`, `stop` or `default`. In the app it is **When a job fails**, in the repository's settings, which also shows the choice you made.
+Give `finish`, `stop` or `default`. In the app it is **When a job fails**, in the repository's **Settings**, under **Actions**, which also shows the choice you made.
 
 For one workflow, put this line at the top of its file. It counts before the repository's choice, and GitHub ignores it:
 

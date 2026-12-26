@@ -25,7 +25,7 @@ At most 16, game servers and those in Trash included.
 A box can host computers when it has an Intel or AMD processor that can run virtual machines, and 12 GB of memory or more. It keeps 4 GB of memory for itself and gives the rest to computers, game servers and [workflows](../ci/index.md). It promises each core twice, as most computers are idle most of the time. A box with less memory keeps your files, but hosts none.
 
 - **My hardware only:** your own boxes, and never another. These can hold at most half of the cores and memory of all your boxes together, stopped ones included.
-- **Any box:** yours first, then other members'. On theirs you get 2 cores and 4 GB of memory in all, or as much as your own boxes have if that is more. What you run on your own boxes comes off that, and so do game servers and stopped computers on theirs.
+- **Any box:** yours first, then other members'. On theirs you get 2 cores and 4 GB of memory in all, or as much as your own boxes have if that is more. What you run on your own boxes comes off that, and so do game servers and stopped computers on theirs. **Computers settings**, **Allowance** shows what is used and what is free.
 
 ## Network
 

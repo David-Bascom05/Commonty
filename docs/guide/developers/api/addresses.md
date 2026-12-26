@@ -10,6 +10,7 @@ Nothing here can be reached from another computer.
 | Address | What answers | When |
 | --- | --- | --- |
 | `http://127.0.0.1:41731` | Your buckets, as S3 | Unlocked, once you have a bucket |
+| `http://127.0.0.1:41732` | Your repositories, for git and the `commonty` command [with a key](limited-keys.md#a-key-for-repositories) | Unlocked, once you have a key for a repository |
 | A private socket, or a named pipe on Windows | The `commonty` command and git | **Let programs on this computer use Commonty** is on |
 | `commonty://ann/garden` | A repository, for git | The same |
 | `workshop.ann.internal` | Your computer `workshop`, for [SSH](../computers/ssh.md) | It is running |

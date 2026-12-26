@@ -76,5 +76,5 @@ commonty queue mill off
 
 ## Limits
 
-- The queue has no screen in the app. You set it and watch it from a terminal.
+- You watch the queue from a terminal: the app has no page for it. Its setting is in the app too, as the rule `merge queue` in the repository's **Settings**, under **Branch and tag rules**.
 - A pull request from a fork can't be queued. Nor can one that changes the workflow a required check comes from, because its result can't be trusted. Merge those by hand, with the queue off.

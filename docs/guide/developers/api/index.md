@@ -13,10 +13,11 @@ There is no Commonty server on the internet to send requests to. Your programs t
 | --- | --- | --- |
 | Read or change repositories, files, mail or photos | The `commonty` command: [Call it from a program](from-a-program.md) | You allow the program in the app, once. Python and Node are asked about at each run |
 | Push and fetch code | `git`, with `commonty://` addresses: [Remotes](../git/index.md) | The same |
+| Use git with a password, or a few repositories without being asked | git at a local address, or the command: [A key for repositories](limited-keys.md#a-key-for-repositories) | A limited key |
 | Store many files, or use a program that speaks S3 | A bucket's S3 address: [Buckets](../s3/index.md) | A [limited key](limited-keys.md) |
 | Run commands on your computer in Commonty | `commonty computer ssh`: [SSH](../computers/ssh.md) | The first way |
 
-Use the command whenever you can. The app knows the program by its file, so there is no secret to store or lose.
+Use the command without a key whenever you can. The app knows the program by its file, so there is no secret to store or lose.
 
 ## Look something up
 

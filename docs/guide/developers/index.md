@@ -5,7 +5,7 @@ order: 200
 description: Push code, run workflows, script your files, mail and photos, and work on a Linux computer of your own.
 ---
 
-Commonty works from a terminal. You use git as you know it, and one command, `commonty`, for the rest. Both borrow the app's unlocked session, so no key or password is ever written to a file.
+Commonty works from a terminal. You use git as you know it, and one command, `commonty`, for the rest. Both borrow the app's unlocked session, so there is no key or password for you to store.
 
 ## Choose what you need
 

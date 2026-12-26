@@ -83,7 +83,7 @@ null
 ann: The small one or the large one?
 ```
 
-A comment prints `null`: it is done, and has nothing to add. The app shows it in the pull request's conversation, with its file and line.
+A comment prints `null`: it is done, and has nothing to add. The app shows it under its line in the pull request's **Files**, where you can also answer it.
 
 ## Review
 

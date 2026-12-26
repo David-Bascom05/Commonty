@@ -19,6 +19,7 @@ serde_json = "1"
 tempfile = "3"
 blake3 = "1"
 base64 = "0.22"
+commonty-accounts-limited = { path = "../../accounts/limited" }
 commonty-buckets = { path = "../../buckets" }
 commonty-ci-workflow = { path = "../../ci/workflow" }
 ed25519-dalek = "2"

@@ -15,7 +15,8 @@ The format is the same. To move a workflow, copy its file from `.github/workflow
 | `push`, with branches, tags and paths | Yes | |
 | `pull_request` | Partly | Opened, and new commits. It runs the branch's commit, not a merge. |
 | `merge_group` | Yes | From Commonty's [merge queue](../git/merge-queue.md). |
-| `schedule`, `workflow_dispatch` | No | Read, but nothing starts them yet. |
+| `workflow_dispatch` | Yes | With inputs, from the app or `commonty git run-workflow`: see [By hand](triggers.md#by-hand). |
+| `schedule` | No | Read, but nothing starts it yet. |
 | `release`, `issues`, `workflow_run` and every other event | No | The same. |
 | Running a commit again | Yes | `commonty git rerun`: see [Run it again](failures.md#run-it-again). |
 
@@ -29,10 +30,10 @@ The format is the same. To move a workflow, copy its file from `.github/workflow
 | `runs-on: ubuntu-latest` | Partly | A smaller Ubuntu, with the tools of `ubuntu-slim`. |
 | `runs-on: windows-latest` | Partly | On your own box with its own Windows licence. |
 | `runs-on: macos-latest` | No | |
-| `concurrency` | No | Left out: runs don't wait for or cancel each other. |
+| `concurrency` | Yes | On a workflow or a job, with `cancel-in-progress`. Only runs started from the same device wait for each other. |
 | `container`, `services` | No | Steps run on the machine itself. |
 | Reusable workflows (`uses:` on a job) | No | |
-| `environment` | No | The job is never sent to a machine. |
+| `environment` | Yes | Make it in the repository's settings first, or the job fails: see [Environments](secrets.md#keep-a-secret-for-an-environment). |
 | `permissions` | No | There is no token to limit. With `id-token: write` the job is never sent. |
 
 ## Steps
@@ -46,7 +47,7 @@ The format is the same. To move a workflow, copy its file from `.github/workflow
 | `github.event` | Partly | Common values are there. The file `$GITHUB_EVENT_PATH` is not. |
 | `github.run_id`, `github.server_url` | Partly | They are there, but are not Commonty's. |
 | `vars` | No | Read as empty. |
-| `secrets` | Partly | A repository's own. `GITHUB_TOKEN` is empty. |
+| `secrets` | Partly | A repository's own, and an environment's. `GITHUB_TOKEN` is empty. |
 
 ## Actions
 

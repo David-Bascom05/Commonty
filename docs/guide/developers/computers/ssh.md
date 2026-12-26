@@ -11,7 +11,7 @@ These examples use a computer named `workshop`. [Your first computer](first-comp
 
 `commonty computer ssh workshop` opens a shell in your home folder on the computer. Leave it with `exit`.
 
-In the app, **Open terminal** on the computer's page does the same.
+In the app, **Open terminal** on the computer's page does the same. On Linux and macOS you choose where it opens, in a window on the desktop or in the app: open **Computers settings**, then **Access**.
 
 ## Run one command
 

@@ -413,7 +413,8 @@ impl commonty_buckets::local::Keep for Unkept {
 /// told its port and key in place of those it shows
 fn s3(text: &str) -> (commonty_buckets::local::Running, String) {
     use commonty_buckets::local::{Local, May};
-    let local = Local::open(std::sync::Arc::new(commonty_buckets::store::Memory::default()), Box::new(Unkept)).unwrap();
+    let keys = std::sync::Arc::new(commonty_accounts_limited::store::Store::open(Box::new(Unkept)).unwrap());
+    let local = Local::open(std::sync::Arc::new(commonty_buckets::store::Memory::default()), Box::new(Unkept), keys).unwrap();
     local.add_bucket("garden", [1; 32]).unwrap();
     let key = local.make_key("docs", "garden", "", May::Everything, 86_400, 10 << 30, commonty_git::repo::now()).unwrap();
     let running = local.serve(0).unwrap();

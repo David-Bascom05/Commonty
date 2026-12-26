@@ -9467,6 +9467,10 @@ rec {
             packageId = "blake3";
           }
           {
+            name = "commonty-accounts-limited";
+            packageId = "commonty-accounts-limited";
+          }
+          {
             name = "commonty-buckets";
             packageId = "commonty-buckets";
           }

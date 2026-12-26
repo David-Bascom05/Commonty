@@ -9,6 +9,7 @@ description: Commonty addresses, what each refusal means, and making a repositor
 
 - `commonty://<you>/<name>`: your own repositories, private or public, through the app. An organisation's have its name in place of yours.
 - `https://git.commonty.org/<member>/<name>.git`: anyone's public repository. It needs no app and no account, and it is read only.
+- `http://127.0.0.1:41732/<you>/<name>.git`: your own repositories, for a program on this computer with a [limited key](../api/limited-keys.md#a-key-for-repositories).
 
 A name is 1 to 100 of `a-z`, `0-9`, `.`, `_` and `-`.
 
@@ -40,7 +41,7 @@ To commonty://ann/orchard
 …
 ```
 
-A name that isn't one of your repositories gives an empty clone, so check the spelling when you see this:
+A name that isn't one of your repositories is refused:
 
 ```sh
 git clone commonty://ann/orchid; echo "exit code $?"
@@ -48,11 +49,12 @@ git clone commonty://ann/orchid; echo "exit code $?"
 
 ```text
 Cloning into 'orchid'...
-warning: You appear to have cloned an empty repository.
-exit code 0
+commonty: orchid: no such repository. `commonty git list` shows yours
+…
+exit code 128
 ```
 
-`commonty git list` shows yours. Pushing to a new name makes that repository.
+Pushing to a new name makes that repository, so check the spelling before you push.
 
 ## When a push is refused
 
@@ -88,6 +90,7 @@ Other refusals:
 
 - `the most a file may be is 100 MB`: keep it with [Git LFS](large-files.md).
 - `Commonty keeps branches and tags only`: push only refs under `refs/heads/` and `refs/tags/`.
+- `protected branch hook declined`: a rule of the repository refuses it, and the message says which. You set rules in the app, in the repository's **Settings**, under **Branch and tag rules**.
 - `… is not yours`: clone a public repository of another member from its `https://` address. The message gives it.
 
 ## Force-push

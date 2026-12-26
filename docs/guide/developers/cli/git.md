@@ -85,6 +85,34 @@ Shows one commit's checks, and what branch protection reads of each. Name the co
 
 **Changes nothing.**
 
+## git workflows
+
+```text
+commonty git workflows <repo> [--ref <branch or tag>]
+```
+
+Lists the workflows you can start by hand: those with `workflow_dispatch`.
+
+- `--ref <branch or tag>`: Read them there. The default branch, unless you say.
+
+**Prints:** JSON: a list, each with `workflow` (its file), `name` and `inputs`.
+
+**Changes nothing.**
+
+## git run-workflow
+
+```text
+commonty git run-workflow <repo> <workflow> [name=value ...] [--ref <branch or tag>]
+```
+
+Starts one of them. Name it by its file, such as `water.yml`. Give each input as `name=value`, at most 25.
+
+- `--ref <branch or tag>`: Run it there. The default branch, unless you say.
+
+**Prints:** JSON: `queued`, how many jobs were queued now, with the `workflow` and the `commit` it runs on.
+
+**Makes a change.** A program you allowed only to read is refused.
+
 ## git rerun
 
 ```text

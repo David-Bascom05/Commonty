@@ -107,7 +107,7 @@ fn run(storage: &Path, username: &str, spec: &JobSpec) -> Ran {
     let names = commonty_ci_workflow::secrets::referenced(&source, &spec.job_name).unwrap();
     let git_ref = spec.context.github["ref"].as_str().unwrap_or_default();
     let mut c = commonty_git_testing::open(storage).unwrap();
-    let given = commonty_git::secrets::for_job(&mut c, &spec.repo, &names, git_ref, &spec.workflow, spec.fork).unwrap();
+    let given = commonty_git::secrets::for_job(&mut c, &spec.repo, &names, git_ref, &spec.workflow, spec.fork, spec.environment.as_deref()).unwrap();
     let secrets: BTreeMap<String, String> = given.into_iter().map(|g| (g.name, g.value.to_string())).collect();
 
     let mut doc: Yaml = yaml_serde::from_slice(&source).unwrap();
@@ -117,6 +117,7 @@ fn run(storage: &Path, username: &str, spec: &JobSpec) -> Ran {
 
     let mut c = Contexts { status: Status { success: true, ..Status::default() }, ..Contexts::default() };
     c.set("github", spec.context.github.clone());
+    c.set("inputs", spec.context.github["event"].get("inputs").cloned().unwrap_or(json!({})));
     c.set("runner", json!({ "os": "Linux", "arch": "X64" }));
     c.set("matrix", spec.resolved.as_ref().map(|r| Value::Object(r.matrix.clone())).unwrap_or(json!({})));
     c.set("secrets", json!(secrets));

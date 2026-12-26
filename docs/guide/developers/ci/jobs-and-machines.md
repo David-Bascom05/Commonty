@@ -127,6 +127,6 @@ A job may run 6 hours on your own box, and 30 minutes on another member's. `time
 
 - A private repository's jobs run only on your own boxes, without a limit.
 - A public repository's Linux jobs may run on any member's box, up to 1,000 minutes a month. After that they run on your own.
-- A public job that reads a secret, needs KVM or takes files from an earlier job runs on your own box.
+- A public job that reads a secret, names an environment, needs KVM or takes files from an earlier job runs on your own box.
 
 A job can reach the internet over IPv4. It can't reach the box it runs on or that box's home network, and nothing can connect to it.

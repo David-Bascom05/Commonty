@@ -63,7 +63,7 @@ You can delete `pond.git` now.
 - Issues, pull requests, wikis and stars.
 - Releases. Publish the ones you need again: [Releases](releases.md).
 - Workflow secrets. No host gives them back, so set each one again with `commonty git secret-set`.
-- Branch rules and who may push.
+- Branch rules and who may push. Set rules again in the app, in the repository's **Settings**, under **Branch and tag rules**.
 
 Workflow files in `.github/workflows` come with the code, but Commonty runs the ones in `.commonty/workflows`. Copy them there, then read [what is different from GitHub Actions](../ci/github-actions.md).
 
