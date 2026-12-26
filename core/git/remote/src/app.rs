@@ -1387,7 +1387,10 @@ impl Local {
     fn pack_coming(&self, area: &mut dyn crate::area::Area, repo: &str, l: &Loaded, id: &str) -> Result<Vec<u8>, String> {
         use crate::early::{Start, CUT};
         let dir = self.first_dir(repo);
-        let packs = || -> BTreeSet<PathBuf> { std::fs::read_dir(dir.join("objects/pack")).into_iter().flatten().flatten().map(|e| e.path()).collect() };
+        let packs = || -> Result<BTreeSet<PathBuf>, String> {
+            let l = std::fs::read_dir(dir.join("objects/pack")).map_err(|e| e.to_string())?;
+            l.map(|e| e.map(|e| e.path()).map_err(|e| e.to_string())).collect()
+        };
         let git = Ops::at(&dir);
         let mut start: Option<Start> = None;
         let mut failed = None;
@@ -1405,12 +1408,15 @@ impl Local {
                 return;
             }
             let began = std::time::Instant::now();
-            let had = packs();
-            let shown = s.read_to(s.came()).and_then(|()| s.cut(|cut| git.index_pack(cut)).unwrap_or(Ok(()))).and_then(|()| self.look(repo, l));
+            let shown = packs().and_then(|had| {
+                s.read_to(s.came())?;
+                s.cut(|cut| git.index_pack(cut)).unwrap_or(Ok(()))?;
+                cuts.push(packs()?.difference(&had).cloned().collect());
+                self.look(repo, l)
+            });
             if let Err(e) = shown {
                 eprintln!("git: {repo}: what has come of a pack is not shown: {e}");
             }
-            cuts.push(packs().difference(&had).cloned().collect());
             if cuts.len() > 2 {
                 for old in cuts.remove(0) {
                     let _ = std::fs::remove_file(old); // gone with the folder at the end
