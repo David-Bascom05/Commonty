@@ -327,15 +327,21 @@ fn may_start(cli: &Cli, release: &Release) -> bool {
     let Some(asker) = cli.rollout.as_deref().filter(|_| !release.order.is_empty()) else {
         return true;
     };
-    let waiting = cli.state.join("rollout-wait.json");
+    asked(cli, asker, release.counter, false)
+}
+
+// The service's answer about release `counter`, or, with `turn`, whether this
+// box may restart now to prove that it boots it
+fn asked(cli: &Cli, asker: &str, counter: u64, turn: bool) -> bool {
+    let waiting = cli.state.join(if turn { "turn-wait.json" } else { "rollout-wait.json" });
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
     if !cli.now {
-        if let Some(wait) = rollout::Wait::load(&waiting, release.counter, now) {
+        if let Some(wait) = rollout::Wait::load(&waiting, counter, now) {
             println!(
                 "release {} waits: {} (asking again in {} minutes)",
-                release.counter,
+                counter,
                 wait.why,
                 (wait.after - now).div_ceil(60)
             );
@@ -343,26 +349,46 @@ fn may_start(cli: &Cli, release: &Release) -> bool {
         }
     }
     let (file, signature) = newest_files(cli);
-    match rollout::ask(asker, &file, &signature) {
+    let away = cli.state.join("turn-away.json");
+    match rollout::ask(asker, &file, &signature, turn) {
         Ok(answer) => {
-            if let Err(why) = rollout::Wait::save(&waiting, release.counter, &answer, now) {
+            let _ = fs::remove_file(&away);
+            if let Err(why) = rollout::Wait::save(&waiting, counter, &answer, now) {
                 println!("cannot keep the rollout's answer ({why:#})");
             }
             if answer.go {
                 if !answer.why.is_empty() {
-                    println!("release {}: {}", release.counter, answer.why);
+                    println!("release {}: {}", counter, answer.why);
                 }
             } else {
-                println!("release {} waits: {}", release.counter, answer.why);
+                println!("release {} waits: {}", counter, answer.why);
             }
             answer.go
         }
         Err(why) => {
             println!(
                 "release {} waits: cannot tell how its rollout is ({why:#})",
-                release.counter
+                counter
             );
-            false
+            // the release has been let through its wave already: only the turn
+            // is not known, and that does not hold a box for ever
+            turn && place(cli).is_some_and(|place| rollout::alone(&away, counter, now, place))
+        }
+    }
+}
+
+// Where this box stands among those the newest release lists: each goes by
+// itself on a night of its own, and none that cannot tell which is its own
+fn place(cli: &Cli) -> Option<u64> {
+    let file = cli.state.join("newest.json");
+    let release = fs::read(&file)
+        .map_err(anyhow::Error::from)
+        .and_then(|b| Ok(serde_json::from_slice::<Release>(&b)?));
+    match release {
+        Ok(r) => Some(rollout::place(&r.order, &cli.name)),
+        Err(why) => {
+            println!("no night of its own to restart without asking: {} ({why})", file.display());
+            None
         }
     }
 }
@@ -387,6 +413,10 @@ fn boot_tonight(cli: &Cli, state: &mut State, running: &str) -> Result<()> {
     }
     if !may_restart(cli)? {
         println!("release {counter} is to be booted in the restart window");
+        return Ok(());
+    }
+    // one box restarts at a time: this restart takes its turn like any other
+    if cli.rollout.as_deref().is_some_and(|asker| !asked(cli, asker, counter, true)) {
         return Ok(());
     }
     if let Some(command) = &cli.before_restart {
