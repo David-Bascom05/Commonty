@@ -1122,6 +1122,25 @@ call now borrows the device's client and holds nothing else while it waits
 on the boxes, and the site's reads wait for no client at all. The UI walk
 times Git's home after a restart with no network and with a slow one.
 
+A device that has no copy of a repository yet shows its page before the
+copy is whole (`early.rs`). git writes a pack newest first, a commit's root
+tree before its files, so the start of a pack, cut after any object, is a
+pack of its own with what the front page needs: the files' list, the newest
+commits, the README. The first mirror takes in the small packs, then cuts
+the others at 1 MiB and twice as far each time, 16 MiB in all at most, into
+`kept/<repo>/first.git`, until the README is there; then it fetches the
+packs whole, as before. The page's reads wait for the first cut that can
+answer them, and what none can answer (most files, the search) waits for
+the copy. Nothing but these reads ever sees the cuts, and they go once the
+copy is whole. git names an object by its hash, and the branches' tips are
+signed, so a cut needs no check of its own. No count of commits is shown
+while some are missing. The list of repositories is drawn from their records
+alone on such a device, and no longer waits for every copy. Measured
+2026-12-25 with one push of 300 MB on a line of 50 Mbit/s with 40 ms round
+trips (`first_opening_of_300_mb`): the list went from 56.2 s to 0.2 s, the
+page with its README from 56.2 s to 0.8 s; the whole copy takes as long as
+before (56.6 s). The same in 75 pushes: the list 1.0 s, the page 3.0 s.
+
 A repository opens the same way, cold too (`Local::quick`): its card is
 kept beside its copy (`kept/<repo>/card.json`, written by every mirror),
 and the page's reads (the card, tree, README, history, branches, a file)
