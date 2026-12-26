@@ -348,6 +348,7 @@ pub struct Keeper {
     // devices in the homes of the boxes this node goes by (home.rs): apart
     // from the records, which are passed on
     homes: Mutex<(crate::home::For, crate::home::Kept)>,
+    homes_unread: std::sync::atomic::AtomicBool,
     file: Option<PathBuf>,
     saving: Mutex<()>,
     // what the disk keeps did not all read, and is not written over until it
@@ -472,6 +473,7 @@ impl Keeper {
                 early: Vec::new(),
             }),
             homes: Default::default(),
+            homes_unread: Default::default(),
             signers,
             file: None,
             saving: Mutex::new(()),
@@ -1170,16 +1172,32 @@ impl Keeper {
         self.homes.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    // beside the records, in a file of their own. A damaged one is begun
-    // anew: the owner's devices hold the list and give it again
+    // beside the records, in a file of their own. One damaged in both its
+    // copies is begun anew: the owner's devices hold the list and give it
+    // again. One that cannot be read now is left as it is and nothing is
+    // taken until it reads: it holds the marks an older list is known by
     fn homes_file(&self) -> Option<PathBuf> {
         self.file.as_ref().map(|f| f.with_extension("homes"))
     }
 
     fn read_homes(&self) {
-        if let Some(k) = self.homes_file().and_then(|f| std::fs::read(f).ok()).and_then(|b| serde_json::from_slice(&b).ok()) {
-            self.homes().1 = k;
-        }
+        let Some(f) = self.homes_file() else { return };
+        let unread = match kept::read_or_last(&f, |b| serde_json::from_slice(b).ok()) {
+            Ok(k) => {
+                self.homes().1 = k.map(|(k, _)| k).unwrap_or_default();
+                false
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {
+                let aside = kept::give_up_damaged_last(&f);
+                eprintln!("network: the devices at home are damaged, begun anew: {aside:?}");
+                aside.is_err()
+            }
+            Err(e) => {
+                eprintln!("network: the devices at home are not read: {e}");
+                true
+            }
+        };
+        self.homes_unread.store(unread, SeqCst);
     }
 
     /// Whose lists of devices at home this node goes by from now on; one of
@@ -1214,6 +1232,12 @@ impl Keeper {
     /// now, about a box this node goes by, newer than any taken before and
     /// not from past `now`
     pub fn take_home(&self, s: &crate::home::Signed, now: u64) -> Result<(), Refused> {
+        if self.homes_unread.load(SeqCst) {
+            self.read_homes();
+            if self.homes_unread.load(SeqCst) {
+                return Err(Refused::Early);
+            }
+        }
         let (by, list) = s.open().ok_or(Refused::Forged)?;
         let (account, on) = (list.account().ok_or(Refused::Malformed)?, list.on().ok_or(Refused::Malformed)?);
         if !live(&self.held().log.st.names, &account) || !self.devices(&account).iter().any(|(_, k)| k.0 == by) {

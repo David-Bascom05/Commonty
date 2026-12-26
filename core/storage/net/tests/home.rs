@@ -346,6 +346,39 @@ fn what_is_switched_off_stays_off_after_a_restart() {
     assert!(k.home_lists().iter().all(|(_, l, _)| l.devices.is_empty()));
 }
 
+#[test]
+fn a_list_that_cannot_be_read_now_is_not_forgotten() {
+    let w = world();
+    let d = tempfile::tempdir().unwrap();
+    let (file, homes) = (d.path().join("network-records.json"), d.path().join("network-records.homes"));
+    let open = || {
+        let k = Keeper::new(w.signers.clone(), Some(file.clone()));
+        k.take(&w.records, now());
+        k.homes_for(For::Box { me: NodeKey([BOX; 32]), owner: w.alice.id() });
+        k
+    };
+    let on = list(w.alice.id(), 5, vec![device("tv", PRINTER, &[8009])], 21);
+    open().take_home(&on, now()).unwrap();
+    open().take_home(&list(w.alice.id(), 6, vec![], 21), now()).unwrap();
+    // not readable for a while (a folder in its place): an old list is not
+    // taken for the first one, and the newer one counts once it reads
+    let aside = d.path().join("aside");
+    std::fs::rename(&homes, &aside).unwrap();
+    std::fs::create_dir(&homes).unwrap();
+    let k = open();
+    assert_eq!(k.take_home(&on, now()), Err(Refused::Early));
+    std::fs::remove_dir(&homes).unwrap();
+    std::fs::rename(&aside, &homes).unwrap();
+    assert_eq!(k.take_home(&on, now()), Err(Refused::Stale));
+    // both copies damaged: begun anew, and what was there is kept beside
+    for f in [&homes, &d.path().join("network-records.homes.last")] {
+        std::fs::write(f, b"no list").unwrap();
+    }
+    open().take_home(&on, now()).unwrap();
+    assert_eq!(open().home_lists().len(), 1);
+    assert!(std::fs::read_dir(d.path()).unwrap().flatten().any(|e| e.file_name().to_string_lossy().contains(".unreadable-")));
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn two_devices_switching_at_once_lose_nothing_and_a_removed_ones_word_is_said_again() {
     use commonty_network::home::Switch;

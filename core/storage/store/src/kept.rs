@@ -180,6 +180,18 @@ pub fn read_or_last<T>(path: &Path, parse: impl Fn(&[u8]) -> Option<T>) -> io::R
     if held.iter().all(Option::is_none) { Ok(None) } else { Err(damage(path)) }
 }
 
+/// What [`read_or_last`] calls damaged taken away, a copy of each file kept
+/// beside: only for what is given again by whoever made it
+pub fn give_up_damaged_last(path: &Path) -> io::Result<()> {
+    for at in [path.to_path_buf(), beside(path, ".last")] {
+        if let Some(b) = read(&at)? {
+            set_aside(&at, &b)?;
+            std::fs::remove_file(&at)?;
+        }
+    }
+    Ok(())
+}
+
 /// What [`read_twice`] calls damaged taken away, a copy of each file kept
 /// beside: only where the person has just proved again who they are
 pub fn give_up_damaged<T>(path: &Path, parse: impl Fn(&[u8]) -> Option<T>) -> io::Result<()> {

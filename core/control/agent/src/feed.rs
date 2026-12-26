@@ -120,7 +120,7 @@ pub fn share_owner_space(out: &Path, socket: &Path, space: Option<&str>) -> std:
         };
     };
     let bytes = serde_json::to_vec(&serde_json::json!({ "space": space }))?;
-    if std::fs::read(out).is_ok_and(|b| b == bytes) {
+    if commonty_storage::kept::read(out)?.as_deref() == Some(&bytes[..]) {
         return Ok(());
     }
     let group = std::fs::metadata(socket)?.gid();

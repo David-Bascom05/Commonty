@@ -94,6 +94,17 @@ pub struct Home {
     ports: Vec<u16>,
 }
 
+// what a file holds, empty when there is none; one that cannot be read is said
+fn read(f: &std::path::Path) -> Vec<u8> {
+    match commonty_storage::kept::read(f) {
+        Ok(b) => b.unwrap_or_default(),
+        Err(e) => {
+            eprintln!("home: {}: {e}", f.display());
+            vec![]
+        }
+    }
+}
+
 impl Home {
     pub fn new(state: Option<PathBuf>) -> Arc<Home> {
         Home::with(state, "/proc/net".into(), PORTS.to_vec())
@@ -101,12 +112,13 @@ impl Home {
 
     /// The same with the kernel's tables read from `proc`, for the tests
     pub fn with(state: Option<PathBuf>, proc: PathBuf, ports: Vec<u16>) -> Arc<Home> {
-        let seen = state.as_ref().and_then(|f| std::fs::read(f).ok()).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        // where each was at the last look: looked for again when it is not known
+        let seen = state.as_ref().map(|f| read(f)).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
         Arc::new(Home { seen: Mutex::new(seen), state, look: Default::default(), proc, ports })
     }
 
     fn lan(&self) -> Option<Lan> {
-        let (iface, gateway, net, mask) = lan_of(&std::fs::read_to_string(self.proc.join("route")).ok()?)?;
+        let (iface, gateway, net, mask) = lan_of(&String::from_utf8_lossy(&read(&self.proc.join("route"))))?;
         // the address this box has on it: what it would send from
         let s = StdUdp::bind((Ipv4Addr::UNSPECIFIED, 0)).ok()?;
         s.connect((gateway, 9)).ok()?;
@@ -115,8 +127,7 @@ impl Home {
     }
 
     fn heard(&self, lan: &Lan) -> BTreeMap<Ipv4Addr, String> {
-        let arp = std::fs::read_to_string(self.proc.join("arp")).unwrap_or_default();
-        neighbours(&arp, &lan.iface).into_iter().filter(|(a, _)| lan.holds(*a)).collect()
+        neighbours(&String::from_utf8_lossy(&read(&self.proc.join("arp"))), &lan.iface).into_iter().filter(|(a, _)| lan.holds(*a)).collect()
     }
 
     /// Looks at the home once: who answers at its addresses, what each says

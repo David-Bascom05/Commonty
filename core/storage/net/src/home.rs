@@ -50,9 +50,11 @@ fn now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
-fn owner_space(file: &Path) -> Option<[u8; 32]> {
-    let v: Value = serde_json::from_slice(&std::fs::read(file).ok()?).ok()?;
-    crate::wire::unhex32(v["space"].as_str()?)
+// None: this box has no owner. Err: whether it has is not known now
+fn owner_space(file: &Path) -> std::io::Result<Option<[u8; 32]>> {
+    let Some(b) = commonty_storage::kept::read(file)? else { return Ok(None) };
+    let v: Value = serde_json::from_slice(&b)?;
+    Ok(v["space"].as_str().and_then(crate::wire::unhex32))
 }
 
 type Running = HashMap<(NetId, String), (String, Vec<u16>, Arc<Stack>)>;
@@ -63,11 +65,11 @@ impl Home {
     }
 
     /// Whose lists count here now
-    fn whose(&self) -> For {
-        match owner_space(&self.owner).and_then(|s| self.keeper.account_at(&s)) {
+    fn whose(&self) -> std::io::Result<For> {
+        Ok(match owner_space(&self.owner)?.and_then(|s| self.keeper.account_at(&s)) {
             Some(owner) => For::Box { me: self.router.key(), owner },
             None => For::None,
-        }
+        })
     }
 
     /// Follows the owner and the list: each device switched on is answered
@@ -81,7 +83,11 @@ impl Home {
     }
 
     fn turn(&self, running: &mut Running) {
-        self.keeper.homes_for(self.whose());
+        match self.whose() {
+            Ok(w) => self.keeper.homes_for(w),
+            // as it was until it reads
+            Err(e) => eprintln!("home: whose box this is, not read: {e}"),
+        }
         let me = self.router.key();
         let lists = self.keeper.home_lists();
         let mut wanted = HashMap::new();
@@ -156,7 +162,7 @@ impl Home {
 
     /// One ask of the device whose proven key is `peer`
     pub async fn one(&self, ask: &[u8], peer: &NodeKey) -> Result<Value, String> {
-        let whose = self.whose();
+        let whose = self.whose().map_err(|_| "this box cannot tell its owner now")?;
         let For::Box { owner, .. } = &whose else { return Err("this box does not know its owner yet".into()) };
         // a device its owner's newest chain lists now
         if !self.keeper.lists(owner, &peer.0) {

@@ -204,7 +204,17 @@ impl Switches {
     }
 
     fn read(&self, dir: &Path) {
-        let kept = std::fs::read(dir.join(HOME_FILE)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        use commonty_storage::kept;
+        let f = dir.join(HOME_FILE);
+        let kept = match kept::read(&f) {
+            Ok(None) => Default::default(),
+            Ok(Some(b)) => serde_json::from_slice(&b).unwrap_or_else(|_| {
+                eprintln!("home: the switches waiting are damaged, kept beside: {:?}", kept::set_aside(&f, &b));
+                Default::default()
+            }),
+            // left as it is: this run's switches are held in memory alone
+            Err(e) => return eprintln!("home: the switches waiting are not read: {e}"),
+        };
         *self.waiting.lock().unwrap_or_else(|e| e.into_inner()) = kept;
         *self.dir.lock().unwrap_or_else(|e| e.into_inner()) = Some(dir.to_path_buf());
     }

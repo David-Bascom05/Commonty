@@ -261,10 +261,21 @@ crate::marks: impl<K: Ord> Marks<K> :: pub fn outdates(&self, key: &K, number: u
 crate::marks: impl<K: Ord> Marks<K> :: pub fn passes(&self, key: &K, number: u64, held: Option<(u64, bool)>) -> bool
 crate::marks: impl<K: Ord> Marks<K> :: pub fn raise(&mut self, key: K, number: u64)
 crate::marks: impl<K: Ord> Marks<K> :: pub fn room(&self, key: &K, from: &K, theirs: impl Fn(&K) -> bool, most: usize) -> bool
+crate::packet: #[derive(Default)] pub struct Join(std::collections::VecDeque<Piece>)
+crate::packet: impl Join
+crate::packet: impl Join :: pub fn take(&mut self, p: &[u8]) -> Joined
 crate::packet: pub const MTU: usize
+crate::packet: pub const PIECES: usize
+crate::packet: pub const UDP_MOST: usize
+crate::packet: pub enum Joined
+crate::packet: pub enum Joined :: Kept
+crate::packet: pub enum Joined :: Now(Vec<u8>)
+crate::packet: pub enum Joined :: Whole
 crate::packet: pub fn addrs(p: &[u8]) -> Option<(IpAddr, IpAddr)>
 crate::packet: pub fn icmp6_sum(src: &Ipv6Addr, dst: &Ipv6Addr, msg: &[u8]) -> u16
+crate::packet: pub fn is_piece(p: &[u8]) -> bool
 crate::packet: pub fn make_udp(src: IpAddr, sport: u16, dst: IpAddr, dport: u16, payload: &[u8]) -> Option<Vec<u8>>
+crate::packet: pub fn split(p: Vec<u8>, id: u32) -> Vec<Vec<u8>>
 crate::packet: pub fn udp(p: &[u8]) -> Option<(u16, u16, &[u8])>
 crate::records: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum HostedKind
 crate::records: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum HostedKind :: Computer
