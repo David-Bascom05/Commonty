@@ -1255,7 +1255,7 @@ Built (`core/git/`):
   `commonty.git.site` names them. A username is served only for the owner the names log
   gives it; a record naming someone else's username takes nothing of theirs
   down. What no served tip reaches is pruned. On when fleet.json has
-  `gitUrl` and `usersUrl` (neither is set yet).
+  `gitUrl` and `usersUrl`, as it does: git.commonty.org answers from it.
 - The pages (Pages above), in the app (Git on Home, the window's `git`
   command calling `commonty_git::app`) and on the site (`packages.git-site`,
   the box's `commonty.git.site` by default): the member's repositories,
@@ -1279,28 +1279,41 @@ Built (`core/git/`):
   site's page for an anonymous visitor in Chromium, and the Markdown reader
   against hostile input.
 
-Not yet:
+- Issues and pull requests (Collaboration): the records, the counter, their
+  storage and the app's screens (Pages), with a pull request's changed files,
+  comments on lines, forks and the notifications page.
 
-- The tunnel and DNS for git.commonty.org (proposed below, not made).
-- The app mirrors with the git command (`commonty_git::app`), so Windows and
-  Android need git beside the app for now, and git-lfs for large files.
+Not yet, beside GitHub and Forgejo, in the order they are built, each its own
+small change:
+
+1. **Import from GitHub.** Branches, tags, issues and pull requests with
+   their numbers, comments, labels and releases, and the same import run again
+   to bring the repository up to date.
+2. **Several people in one private repository**, through organisations and
+   shared spaces like everything else. The app reads and changes a repository
+   in a shared space (`app/git/src/shared.rs`), and the box judges a public
+   push by the space's access record (`core/git/box/src/access.rs`). Missing:
+   New has no choice of organisation, and Settings, Access does not say who
+   may read, write or manage.
+3. **Changing files in the app**: edit, new file, upload and delete, as a
+   commit on the branch or as a pull request.
+4. **Everything without git installed.** The app reads with gitoxide, but
+   mirrors, opens and merges pull requests with the git command, so Windows
+   needs git beside the app and a phone only reads.
+5. **Notices** on phone and desktop for what the notifications page shows;
+   one press opens the conversation.
+6. **A copy kept on GitHub**: branches and tags sent there, forward only.
+7. The merge queue's screen: it is set and watched with `commonty`
+   (Programs).
+8. Git LFS file locking (`git lfs lock`): not served.
+
+Known limits:
+
 - Boxes never tell each other of a push: a box that missed one serves the
   older tip until a device of the owner's looks at the repository again.
 - A packed history in a public repository's old packs stays on the boxes'
   stores after a force-push (the box serves none of it): a leaked secret must
   be rotated, as on GitHub.
-- Mirroring to and from GitHub, import from it, sharing. CI is in ci.md.
-  Issues and pull requests: the records, the counter, their storage and the
-  app's screens are built (Pages), with forks and notifications; line
-  comments are records without a screen.
-- Organisations' and shared repositories: the box's check of a push against
-  the access ladder is built (`core/git/box/src/access.rs`, with Git's own
-  rules in `commonty_git_core::rules`: branch protection and per-folder
-  write rules go there and only narrow a rung), not yet called, as no
-  repository is owned by an organisation yet.
-- Git LFS file locking (`git lfs lock`): not served.
-- The merge queue has no screen: it is set and watched with `commonty`
-  (Programs).
 
 ## A GitHub project's needs
 
