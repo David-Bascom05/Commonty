@@ -261,22 +261,37 @@ function load() {
     base = `${scheme}${l.token}/`;
     lib = l;
     if (!starting) status = l.player;
-    ask({ do: "podcasts" }).then((p) => { podcasts = p.feeds; if (page?.isConnected) drawSide(whole(lib)); }, () => {}); // the rest of the library stands; it is under Recent errors
-    ask({ do: "servers" }).then((p) => { servers = p.servers; if (page?.isConnected) drawSide(whole(lib)); }, () => {}); // the same
     // drawn even if the page is not on the document yet: an answer from this device can come first
     draw(whole(l));
     if (l.import?.running) followImport();
-    ask({ do: "prefs" }).then((p) => { lookups = p.lookups; if (page?.isConnected && lib && view.kind === "home") drawHome(); }, () => {}); // the look-ups stay off; under Recent errors
-    // lyrics and covers for what has none (when the person has look-ups on), behind the first screen
-    ask({ do: "lookup" }).then(followLookup, () => {}); // no look-up runs that can be followed
-    // what other devices added, behind the first screen
-    ask({ do: "refresh" }).then(() => reread()).then((n) => {
-      lib = n;
-      if (page?.isConnected) draw(whole(n));
-    }, () => {}); // what was drawn stays; under Recent errors
+    shown(behind);
   }, (e) => {
     page.querySelector(".mu-main").replaceChildren(says(el("p", { className: "mu-empty" }), `The library did not open: ${e}`));
   });
+}
+
+// `then` once the window has shown what was drawn, so nothing asked for next delays it; a window that
+// shows nothing (hidden, or slow) is waited for a moment only. Not at all if the person has left since
+function shown(then) {
+  const mine = page;
+  let late = 0;
+  const go = () => { if (!late) return; clearTimeout(late); late = 0; if (page === mine && lib) then(); };
+  late = setTimeout(go, 250);
+  requestAnimationFrame(() => setTimeout(go));
+}
+
+// what the first screen does not wait for
+function behind() {
+  ask({ do: "podcasts" }).then((p) => { podcasts = p.feeds; if (page?.isConnected) drawSide(whole(lib)); }, () => {}); // the rest of the library stands; it is under Recent errors
+  ask({ do: "servers" }).then((p) => { servers = p.servers; if (page?.isConnected) drawSide(whole(lib)); }, () => {}); // the same
+  ask({ do: "prefs" }).then((p) => { lookups = p.lookups; if (page?.isConnected && lib && view.kind === "home") drawHome(); }, () => {}); // the look-ups stay off; under Recent errors
+  // lyrics and covers for what has none (when the person has look-ups on), behind the first screen
+  ask({ do: "lookup" }).then(followLookup, () => {}); // no look-up runs that can be followed
+  // what other devices added, behind the first screen
+  ask({ do: "refresh" }).then(() => reread()).then((n) => {
+    lib = n;
+    if (page?.isConnected) draw(whole(n));
+  }, () => {}); // what was drawn stays; under Recent errors
 }
 
 function draw(l) {
@@ -285,7 +300,8 @@ function draw(l) {
     drawMain(l);
     drawBar();
     const t = page.__t0;
-    if (t !== undefined && window.__music.first < 0 && !l.pending) window.__music.before = window.__music.answered, requestAnimationFrame(() => { window.__music.first = performance.now() - t; });
+    // the first drawing alone: one after it can come before the window shows either
+    if (t !== undefined && window.__music.before < 0 && !l.pending) window.__music.before = window.__music.answered, requestAnimationFrame(() => { window.__music.first = performance.now() - t; });
   } catch (e) {
     console.error(e);
     page.querySelector(".mu-main").replaceChildren(el("p", { className: "mu-empty", text: "Part of the library could not be shown." }));
@@ -371,7 +387,7 @@ function trashView() {
   // asked first, and only what is on the page: a song that comes to Trash meanwhile stays
   const empty = el("c-button", { label: "Empty Trash", variant: "secondary", size: "small", hidden: true, onclick: () => {
     const ids = shown;
-    confirmPopup({ title: "Empty Trash?", text: `${plural(ids.length, "song")} will be deleted for good on all your devices. The space is free after a week.`, yes: "Empty Trash",
+    confirmPopup({ title: "Empty Trash?", text: `${plural(ids.length, "song")} will be deleted for good on all your devices. The space is free after 30 days.`, yes: "Empty Trash",
       onyes: async () => { await trashed({ do: "emptyTrash", tracks: ids }); read(); } });
   } });
   const body = el("div", { className: "mu-podcast" }, el("div", { className: "mu-trashtop" }, el("h1", { className: "mu-h1", text: "Trash" }), empty), list);
@@ -527,6 +543,8 @@ function show(v) {
 // refuses puts the bar back and says why. The poll waits while one is being served, and of two
 // presses the newest is the one that stands.
 let starting = 0;
+// the newest press's answer, and how many controls pressed since wait for it
+let begun = Promise.resolve(), waiting = 0;
 let newest = 0;
 let settled = null;
 // `from`: what it plays from, { name, to }, or nothing
@@ -538,7 +556,8 @@ function press(shown, action, from = null) {
   outputError = "";
   starting++;
   drawBar();
-  return ask(from ? { ...action, from } : action).then((s) => { settled = s; if (mine === newest) status = s; return mine === newest; },
+  // a pause pressed meanwhile keeps its sign: it is sent once this has begun
+  return begun = ask(from ? { ...action, from } : action).then((s) => { settled = s; if (mine === newest) status = waiting ? { ...s, playing: status.playing } : s; return mine === newest; },
     (e) => { if (mine === newest) { status = settled; outputError = e; } return false; })
     .then((stands) => { starting--; drawBar(); return stands; });
 }
@@ -1254,12 +1273,15 @@ let presses = 0;
 function control(op, more = {}) {
   if (op === "next" || op === "previous" || op === "jump") noJump(); // it was for the song before
   const mine = ++presses;
-  const done = castTo
+  const send = () => castTo
     ? (op === "next" || op === "previous" ? ask({ do: "castStart", advance: op })
       : op === "seek" ? ask({ do: "castDo", op: "seek", ms: more.ms })
       : op === "play" || op === "pause" ? ask({ do: "castDo", op })
       : ask({ do: "control", op, ...more })).then(() => ask({ do: "status" }))
     : ask({ do: "control", op, ...more });
+  // a song still starting would play on over it: sent after that, and not at all if another was pressed since
+  const after = () => { const of = newest; waiting++; return begun.then(() => { waiting--; return of === newest ? send() : ask({ do: "status" }); }); };
+  const done = starting ? after() : send();
   const take = (n) => { if (mine === presses) { status = jumpTo === null ? n : { ...n, ms: jumpTo }; drawBar(); } }; // an arrow pressed since goes on from where it is
   return done.then(take, (e) => { fail(e); return ask({ do: "status" }).then(take, () => {}); }); // the player is asked again within the second
 }
