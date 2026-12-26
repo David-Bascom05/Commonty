@@ -785,7 +785,9 @@ forgets what was answered to it and to its first letters.
 are in the listing. The first 256 KB are asked for in one request, sent to
 the server the Archive names for the item, and each 64 KB is used as it lands:
 the first sound waits for the first of them, or for the one behind a picture
-in the file's tag. The start of a song is asked for ahead when the pointer rests on
+in the file's tag. The first 8 KB name where the sound begins behind a picture
+longer than that answer: that place is asked for at once, and the rest of the
+picture is let go. The start of a song is asked for ahead when the pointer rests on
 it for 120 ms or a finger touches it, when its record is opened, and when one
 of the three songs before it plays: a press then waits for nothing. The last
 40 such starts are kept in memory. The next song, whatever its source, is also
@@ -809,7 +811,7 @@ next song plays. A record opened or pressed meanwhile comes when it is back.
 
 **Radio and the mix** (`catalogue/mix.rs`) keep it playing, from the sources
 there are and no other. A radio begins with the song pressed (a song's menu,
-the Radio button of a record, album, artist or playlist, a song of Home) and
+the radio symbol of a record, album, artist or playlist, a song of Home) and
 goes on into others: of a song of one's own, the songs by the same people and
 of its genres in the library, one of each in turn, and records of the same
 genre in the catalogue; of a record, the maker's others and the records of
@@ -852,7 +854,12 @@ the later word of each standing; its songs stay with the catalogue).
 A record opens with its cover, its songs, each with a play
 button at its left that is always there (pause for
 the one that plays), its maker, and at the foot
-its licence and where it is from. A press shows in the bar at once, and the
+its licence and where it is from. The large play button of a record, album,
+artist or playlist is a pause button while a song of it sounds, and goes on
+where it was paused; a list that has played to its end begins anew, and a
+song started from another list that has it too leaves the button at play.
+Beside it Save, Follow, radio, plus and More are symbols with a name and a
+tooltip; saved or followed, the heart is amber with a dot under it. A press shows in the bar at once, and the
 newest press is the one that plays. Music's own settings are a page of
 Music, opened from the person menu as every app's are.
 

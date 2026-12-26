@@ -612,12 +612,26 @@ function ahead(f) {
   let timer = 0;
   return { onpointerenter: () => { timer = setTimeout(f, 120); }, onpointerleave: () => clearTimeout(timer), onpointerdown: f };
 }
+// Whether a press on what plays goes on with it or pauses it. A queue that has played to its end stands
+// at its last song's start: what is pressed then begins anew
+const goesOn = (is) => Boolean(is?.()) && (starting > 0 || status.playing || status.ms > 0 || status.at < (status.order?.length ?? 0) - 1);
+// the large play button of a page: on what plays (`is`) it is a pause button while it sounds
+function bigPlay(is, onplay, disabled = false) {
+  const b = el("button", { type: "button", className: "mu-play", ariaLabel: "Play", disabled, onclick: () => (goesOn(is) ? toggle() : onplay()) }, icon("play"), icon("pause"));
+  b.__mark = () => {
+    const sounding = Boolean(status?.playing && is());
+    b.classList.toggle("playing", sounding);
+    const label = sounding ? "Pause" : "Play";
+    if (b.ariaLabel !== label) b.ariaLabel = label;
+  };
+  return b;
+}
 // `item.is`: whether what plays is this. Its button is then a pause button while it sounds, and goes
 // on with it when it does not; a card whose press plays it does the same
 function tile(item, onclick, round, onplay, soon) {
   const inside = [cover(item.name, item.art, round ? "round" : ""), el("b", { text: item.name }), el("small", { text: item.sub })];
   if (!onplay) return el("button", { type: "button", className: "mu-card", onclick }, ...inside);
-  const press = () => (item.is?.() ? toggle() : onplay());
+  const press = () => (goesOn(item.is) ? toggle() : onplay());
   const n = el("div", { className: "mu-card plays", ...(soon ? ahead(soon) : {}) }, el("button", { type: "button", className: "mu-open", onclick: onclick === onplay ? press : onclick }, ...inside),
     el("button", { type: "button", className: "mu-go", dataset: { label: item.name }, ariaLabel: `Play ${item.name}`, onclick: press, onfocus: soon ?? null }, icon("play"), icon("pause")));
   n.__is = item.is;
@@ -628,9 +642,11 @@ function tile(item, onclick, round, onplay, soon) {
 const card = (key, item, onclick, round, onplay, more, soon) => ({ name: key, of: [item.name, item.sub, item.art, more], draw: () => tile(item, onclick, round, onplay, soon) });
 // whether what plays is one of these songs, or of this record
 const among = (ids) => () => ids.includes(nowId());
+// whether what plays is of this list: a song of it, unless it was started from another list that has it too
+const ofList = (ids, to) => () => { const f = status?.from?.to; return ids.includes(nowId()) && (!f || f.kind === to.kind && f.id === to.id); };
 const ofRecord = (r) => () => { const p = status?.podcast?.record; return p?.source === r.source && p.id === r.id; };
 // a card that is a list of the person's own: it opens at a press, and plays from its button
-const listCard = (key, item, ids, to, round) => ({ ...card(key, { ...item, is: among(ids) }, () => show(to), round, ids.length ? () => play(ids, 0, { name: item.name, to }) : null, ids),
+const listCard = (key, item, ids, to, round) => ({ ...card(key, { ...item, is: ofList(ids, to) }, () => show(to), round, ids.length ? () => play(ids, 0, { name: item.name, to }) : null, ids),
   again: (n) => { n.__more = ids.length ? (b) => menu(b, queueing({ tracks: ids }, item.name)) : null; } });
 
 function shelf(title, cards, more) {
@@ -787,7 +803,7 @@ function radioOwn(id) {
 function radioOf(id) { const s = songs().get(id); if (s?.record) radioRecord(s.record, { id: s.song, title: s.title, by: s.artist, seconds: s.ms ? s.ms / 1000 : null }); else radioOwn(id); }
 const oneOf = (list) => list[Math.floor(Math.random() * list.length)];
 function playMix() { startStream({ title: "Your mix", show: "", feed: "", episode: "", key: "", art: null }, { do: "radio" }, { name: "Your mix", to: { kind: "home" } }); }
-const radioButton = (onclick) => el("button", { type: "button", className: "mu-btn", text: "Radio", onclick }); // beside Save, and of its look
+const radioButton = (onclick) => round("Start radio", "radio", onclick);
 
 // saved or no longer: on the page at once, then kept; refused, taken back
 function save(r, on) {
@@ -798,9 +814,8 @@ function save(r, on) {
 }
 const isSaved = (r) => whole(lib).saved.some((x) => x.source === r.source && x.id === r.id);
 function saveButton(r) {
-  const b = el("button", { type: "button", className: "mu-btn", onclick: () => { save(r, !isSaved(r)).then(say); say(); } }); // c-button has no on and off, and loses the focus when its words change
-  const say = () => { const on = isSaved(r); if (b.ariaPressed === String(on)) return; b.textContent = on ? "Saved" : "Save"; b.ariaPressed = String(on); };
-  say();
+  const b = sym("Save", "heart", "mu-save", false, () => { save(r, !isSaved(r)).then(say); say(); }, isSaved(r));
+  const say = () => { const on = isSaved(r); if (b.pressed !== on) b.pressed = on; };
   b.__say = say;
   return b;
 }
@@ -848,7 +863,7 @@ function recordView() {
         head.style.setProperty("--h", hue(r.title));
         return head;
       }, again: (n) => { n.querySelector(".by").lastChild.textContent = facts; } },
-      { name: "actions", of: [r.title, r.by, r.art], draw: () => el("div", { className: "mu-actions" }, el("button", { type: "button", className: "mu-play", ariaLabel: "Play", onclick: () => playRecord(r) }, icon("play")), saveButton(r), radioButton(() => radioRecord(r)),
+      { name: "actions", of: [r.title, r.by, r.art], draw: () => el("div", { className: "mu-actions" }, bigPlay(ofRecord(r), () => playRecord(r)), saveButton(r), radioButton(() => radioRecord(r)),
         round(`Add ${r.title} to a playlist`, "plus", (e) => { const all = now.songs ?? []; if (all.length) lists.addTo(e.currentTarget, all.map((x) => x.id), all); }),
         round(`More for ${r.title}`, "more", (e) => menu(e.currentTarget, queueing({ source, id }, r.title)))) },
       songs && tablePart(songs.map((x) => ({ key: `${source}/${id}/${x.id}`, title: x.title, sub: x.by || r.by, art: r.art, ms: x.seconds ? x.seconds * 1000 : null, play: () => playRecord(r, x), soon: () => warmRecord(r, x), more: (b) => songMenu(b, r, x) }))),
@@ -856,7 +871,7 @@ function recordView() {
       { name: "more", draw: () => more }]);
     markNow();
   };
-  body.__again = () => body.querySelector(".mu-actions .mu-btn")?.__say();
+  body.__again = () => body.querySelector(".mu-save")?.__say();
   if (view.found) draw(view.found, null);
   kept({ do: "catalogueAlbum", source, id }, (a) => { if (!a.found) return false; draw(a.found, a.songs); others(a.found); if (a.songs?.length) warmRecord(a.found, a.songs[0]); return true; },
     (e) => body.append(says(el("p", { className: "mu-empty" }), e)));
@@ -966,7 +981,7 @@ function listed({ kind, title, by, facts, art_, ids, list }) {
     }, again: (n) => { const f = n.querySelector(".by").lastChild; if (f.textContent !== facts) f.textContent = facts; } },
     { name: "actions", of: [title, kind, rows.length > 0], draw: () => {
       const n = el("div", { className: "mu-actions" },
-        el("button", { type: "button", className: "mu-play", ariaLabel: "Play", disabled: !rows.length, onclick: () => play(n.__here.here, 0, here_()) }, icon("play")),
+        bigPlay(() => ofList(n.__here.here, to)(), () => play(n.__here.here, 0, here_()), !rows.length),
         list ? round(`More for ${title}`, "more", (e) => lists.ofPlaylist(e.currentTarget, n.__here.list)) : null,
         !list && rows.length && kind !== "Library" ? round(`Add ${title} to a playlist`, "plus", (e) => lists.addTo(e.currentTarget, n.__here.here)) : null,
         !list && rows.length ? round(`More for ${title}`, "more", (e) => menu(e.currentTarget, queueing({ tracks: n.__here.here }, title))) : null,
@@ -993,8 +1008,8 @@ function podcastView() {
       titleCell(e.title, [e.published ? new Date(e.published * 1000).toLocaleDateString() : "", e.seconds ? minutes(e.seconds * 1000) : "", !e.done && e.ms ? `at ${clock(e.ms)}` : ""].filter(Boolean).join(" · "), cover(s.title, art_)),
       el("td", { className: "r", text: e.seconds ? clock(e.seconds * 1000) : "" })));
     body.replaceChildren(head,
-      el("div", { className: "mu-actions" }, el("button", { type: "button", className: "mu-btn", text: s.followed ? "Unfollow" : "Follow", onclick: () =>
-        ask({ do: s.followed ? "podcastUnfollow" : "podcastFollow", url: s.feed }).then(() => ask({ do: "podcasts" })).then((p) => { podcasts = p.feeds; drawSide(whole(lib)); drawMain(undefined, true); }, fail) })),
+      el("div", { className: "mu-actions" }, sym("Follow", "heart", "mu-save", false, () =>
+        ask({ do: s.followed ? "podcastUnfollow" : "podcastFollow", url: s.feed }).then(() => ask({ do: "podcasts" })).then((p) => { podcasts = p.feeds; drawSide(whole(lib)); drawMain(undefined, true); }, fail), Boolean(s.followed))),
       el("table", { className: "mu-table" }, el("thead", {}, el("tr", {}, el("th", { text: "" }), el("th", { text: "Episode" }), el("th", { className: "r", text: "Time" }))), el("tbody", {}, ...rows)));
   }, (e) => body.replaceChildren(says(el("p", { className: "mu-empty" }), `The feed did not open: ${e}`)));
   return body;
@@ -1355,6 +1370,7 @@ function markNow() {
     const b = c.lastChild, label = `${sounding ? "Pause" : "Play"} ${b.dataset.label}`;
     if (b.ariaLabel !== label) b.ariaLabel = label;
   }
+  page?.querySelector(".mu-actions .mu-play")?.__mark();
 }
 
 // left of every song: its number and a play button, on the song that sounds a pause button;
@@ -1446,7 +1462,7 @@ function keepPlaying(button) {
 }
 const lead = (x, className) => el("button", { type: "button", className: `mu-lead ${className}`, text: x.name, title: x.name, onclick: () => show(x.to) }); // a name in the text, not a button's look
 let seeking = false;
-// a symbol of the bar with its name; `pressed` true or false: one that stays on, shown by its colour and a dot
+// a symbol with its name; `pressed` true or false: one that stays on, shown by its colour and a dot
 function sym(label, name, className, disabled, onclick, pressed = null) {
   const b = round(label, name, onclick, className, disabled);
   if (pressed !== null) b.pressed = pressed;

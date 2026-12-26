@@ -473,6 +473,14 @@ pub(crate) mod tests {
         let h = Heard::new();
         let (page, songs) = record_at(&url, &sizes, &h);
         tell(&h, &page, &songs);
+        for speed in [1000, 250, 100] {
+            let file = four_minutes(300_000);
+            let size = file.len();
+            let (url, _, _) = far_away(vec![file], 450, 250, speed);
+            let h = Heard::new();
+            let (page, songs) = record_at(&url, &[size], &h);
+            eprintln!("  {speed} KB/s, behind a picture, nothing asked ahead: {} ms", h.press(&page, &songs, None));
+        }
     }
 
     // the same from the Internet Archive, each number as it comes:

@@ -370,3 +370,25 @@ test("a record whose source did not answer is asked for again by the page itself
   await settled();
   assert.equal(gone.due.length, 0, "what is gone is not asked for again");
 });
+
+test("the large play button pauses what plays from its page, goes on with it, and starts it anew once it has ended", () => {
+  const page = node("div"), did = [];
+  const line = (from) => text.slice(text.indexOf(from), text.indexOf("\n", text.indexOf(from)));
+  const m = new Function("el", "icon", "page", "did", `let status = null, starting = 0; const CSS = { escape: String }, toggle = () => { did.push("toggle"); };
+    ${line("const ofList =")}
+    ${line("const goesOn =")}
+    ${cut("function bigPlay(")}
+    ${text.slice(text.indexOf("const nowId ="), text.indexOf("function markNow("))}
+    return { bigPlay, ofList, set: (s) => { status = s; } };`)(el, (name) => el("span", { name }), page, did);
+  const to = { kind: "album", id: "a1" };
+  const b = m.bigPlay(m.ofList(["s1", "s2"], to), () => did.push("start"));
+  const at = (s) => { m.set(s); b.__mark(); did.length = 0; b.onclick(); return [b.ariaLabel, b.className.includes("playing"), did.join()]; };
+  const s = { track: "s1", ms: 900, playing: true, at: 0, order: [0, 1], from: { name: "Night Ferry", to } };
+  assert.deepEqual(at(null), ["Play", false, "start"]);
+  assert.deepEqual(at(s), ["Pause", true, "toggle"]);
+  assert.deepEqual(at({ ...s, playing: false }), ["Play", false, "toggle"]);
+  assert.deepEqual(at({ ...s, track: "s9" }), ["Play", false, "start"], "another song");
+  assert.deepEqual(at({ ...s, from: { name: "Sunday", to: { kind: "playlist", id: "p1" } } }), ["Play", false, "start"], "the same song, from a playlist");
+  assert.deepEqual(at({ ...s, from: null }), ["Pause", true, "toggle"], "nobody knows from where");
+  assert.deepEqual(at({ ...s, track: "s2", at: 1, ms: 0, playing: false }), ["Play", false, "start"], "played to its end");
+});

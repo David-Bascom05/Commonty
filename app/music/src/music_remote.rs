@@ -57,7 +57,7 @@ type Block = (u64, Vec<u8>);
 struct Coming { head: Option<(u64, Head)>, reading: bool, ahead: Option<u64>, left: bool }
 type Head = ureq::BodyReader<'static>;
 /// Whether what is read is still wanted: looked at every `STEP` of an answer.
-type Wanted<'a> = &'a dyn Fn() -> bool;
+type Wanted<'a> = &'a (dyn Fn() -> bool + Sync);
 const STEP: usize = 8 * 1024;
 
 /// Up to `most` bytes of an answer, as long as they are wanted: one let go of ends its connection,
@@ -304,10 +304,27 @@ impl Remote {
             }
         };
         let most = (end - i * BLOCK).min(BLOCK) as usize;
-        let b = taken(&mut body, most, wanted)?;
-        if b.len() < most { return Err(io::Error::new(io::ErrorKind::NotConnected, "it broke off")); }
-        self.start.lock().unwrap_or_else(|e| e.into_inner()).push((i, b));
-        Ok(((i + 1) * BLOCK < end).then_some((i + 1, body)))
+        let mut b = taken(&mut body, STEP.min(most), wanted)?;
+        // its first bytes name where the sound begins: behind a picture longer than this answer, that
+        // place is asked for while the first part still comes, and the rest of the picture is let go
+        let sound = if i == 0 { commonty_music_play::source::tag_len(&b) } else { 0 };
+        let behind = sound / BLOCK >= HEAD && sound < self.size;
+        std::thread::scope(|s| {
+            // what does not come is asked for by who needs it
+            if behind {
+                // on its way from now on: who needs it waits for it
+                let (coming, told) = &*self.coming;
+                let on = |part| { coming.lock().unwrap_or_else(|e| e.into_inner()).ahead = part; told.notify_all(); };
+                on(Some(sound / BLOCK));
+                let ask = move || { let _ = self.ask(sound / BLOCK, sound % BLOCK > BLOCK / 2, wanted); on(None); };
+                if std::thread::Builder::new().name("music-sound".into()).spawn_scoped(s, ask).is_err() { on(None); }
+            }
+            b.append(&mut taken(&mut body, most - b.len(), wanted)?);
+            if b.len() < most { return Err(io::Error::new(io::ErrorKind::NotConnected, "it broke off")); }
+            self.start.lock().unwrap_or_else(|e| e.into_inner()).push((i, b));
+            Ok(())
+        })?;
+        Ok((!behind && (i + 1) * BLOCK < end).then_some((i + 1, body)))
     }
 
     /// What was asked ahead of it is let go: it is asked for again when needed.
@@ -624,6 +641,46 @@ pub(crate) mod tests {
         r.read_at(BLOCK * 3 + 7, &mut buf).unwrap();
         assert_eq!(buf, file[BLOCK as usize * 3 + 7..][..4096]);
         assert_eq!(server.join().unwrap(), format!("range: bytes=0-{}", BLOCK * 4 - 1));
+    }
+
+    // where the sound begins behind a long picture is asked for while the first part is still on its way
+    #[test]
+    fn the_sound_behind_a_picture_is_asked_for_before_the_first_part_is_whole() {
+        let mut file = data(BLOCK as usize * 9);
+        let tag = BLOCK * 6 + 500;
+        file[..10].copy_from_slice(&[b'I', b'D', b'3', 4, 0, 0, (((tag - 10) >> 21) & 0x7f) as u8, (((tag - 10) >> 14) & 0x7f) as u8, (((tag - 10) >> 7) & 0x7f) as u8, ((tag - 10) & 0x7f) as u8]);
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://127.0.0.1:{}/a.mp3", l.local_addr().unwrap().port());
+        let sent = file.clone();
+        let server = std::thread::spawn(move || {
+            let ask = || {
+                let (c, _) = l.accept().unwrap();
+                c.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+                let (mut r, mut line, mut want) = (BufReader::new(c.try_clone().unwrap()), String::new(), (0, 0));
+                while r.read_line(&mut line).unwrap() > 2 {
+                    if let Some(v) = line.to_lowercase().strip_prefix("range: bytes=") { let (a, b) = v.trim().split_once('-').unwrap(); want = (a.parse::<usize>().unwrap(), b.parse::<usize>().unwrap()); }
+                    line.clear();
+                }
+                (c, want)
+            };
+            let head = |c: &mut std::net::TcpStream, (a, b): (usize, usize)| write!(c, "HTTP/1.1 206 Partial Content\r\ncontent-range: bytes {a}-{b}/{}\r\ncontent-length: {}\r\n\r\n", sent.len(), b - a + 1).unwrap();
+            let (mut one, first) = ask();
+            head(&mut one, first);
+            one.write_all(&sent[..STEP]).unwrap();
+            // the rest of the first answer is held back until the second question has come
+            let (mut two, second) = ask();
+            one.write_all(&sent[STEP..BLOCK as usize]).unwrap();
+            head(&mut two, second);
+            two.write_all(&sent[second.0..=second.1]).unwrap();
+            (first.0, second.0)
+        });
+        let r = Remote::listed_here(&url, file.len() as u64, &new_agent(false));
+        let mut buf = vec![0u8; 4096];
+        for at in [0, tag] {
+            r.read_at(at, &mut buf).unwrap();
+            assert_eq!(buf, file[at as usize..at as usize + 4096]);
+        }
+        assert_eq!(server.join().unwrap(), (0, BLOCK as usize * 6));
     }
 
     // a server that sends an answer 8 KB at a time, and how much of all its answers went out
