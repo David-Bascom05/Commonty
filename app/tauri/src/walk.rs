@@ -2714,7 +2714,7 @@ const HANDS_ON: &[(&str, &str, &str)] = &[
     ("PhotoEscape", "window.__h = null; window.__hands.escape(1).then((w) => { window.__h = w; }, (e) => { window.__h = [String(e)]; })", HELD),
     ("PhotoEscapeFocus", "window.__h = null; window.__hands.escape(2).then((w) => { window.__h = w; }, (e) => { window.__h = [String(e)]; })", HELD),
     ("PhotoEscapeVideo", "window.__h = null; window.__hands.escape(3).then((w) => { window.__h = w; }, (e) => { window.__h = [String(e)]; })", HELD),
-    ("PhotosBarNormal", "window.__bar = null; __w.world({ photosMany: true }).then(() => window.__hands.many()).then(() => window.__hands.bar('normal')).then((b) => { window.__bar = b; }, (e) => { window.__bar = { shown: -1, why: String(e) }; })", BAR),
+    ("PhotosBarNormal", "window.__bar = null; __w.world({ photosMany: true }).then(() => window.__hands.many()).then(() => window.__hands.bar('normal')).then((b) => { window.__bar = b; }, (e) => { window.__bar = { shown: -1, why: String(e) }; })", BAR_NORMAL),
     ("PhotosBarFast", "window.__bar = null; window.__hands.bar('fast').then((b) => { window.__bar = b; }, (e) => { window.__bar = { shown: -1, why: String(e) }; })", BAR_FAST),
     ("PhotosBarJump", "window.__bar = null; window.__hands.bar('jump').then((b) => { window.__bar = b; }, (e) => { window.__bar = { shown: -1, why: String(e) }; })", BAR_JUMP),
     ("PhotosBarDone", "window.__h = null; __w.world({ photosMany: false }).then(() => window.__hands.many()).then(() => { window.__h = []; })", "=window.__h && (window.__note = `${document.querySelector('.ph-count').textContent}, ${document.querySelectorAll('.ph-tile :is(canvas, img)').length} drawn`) && document.querySelector('.ph-count').textContent.replace(/\\D/g, '') === '3600' && document.querySelectorAll('.ph-tile :is(canvas, img)').length > 10"),
@@ -2724,14 +2724,16 @@ const HANDS_ON: &[(&str, &str, &str)] = &[
 #[cfg(target_os = "linux")]
 const HELD: &str = "=window.__h && (window.__note = window.__h.join('; ')) === ''";
 #[cfg(target_os = "linux")]
-const BAR: &str = "=window.__bar && (window.__note = JSON.stringify(window.__bar)) && window.__bar.shown >= 0";
-// the share of the screen's photos drawn while it is dragged: 3 to 6 % and 41
+const BAR_NORMAL: &str = "=window.__bar && (window.__note = JSON.stringify(window.__bar)) && window.__bar.shown >= 0 && window.__bar.filled >= 90";
+// `filled`: the share of the screen's places with something in them while it is
+// dragged, a photo's 16 colours at least (18 to 29 % in a fast drag before
+// they were there first, 98 to 100 % since). `pictures`: with a picture: 3 to 6 % and 41
 // to 52 % with a read a tile, 14 to 28 % and 78 to 95 % by the screen's sheet,
 // on an idle machine and on one with every core taken
 #[cfg(target_os = "linux")]
-const BAR_FAST: &str = "=window.__bar && (window.__note = JSON.stringify(window.__bar)) && window.__bar.shown >= 0 && window.__bar.filled >= 10";
+const BAR_FAST: &str = "=window.__bar && (window.__note = JSON.stringify(window.__bar)) && window.__bar.shown >= 0 && window.__bar.filled >= 90 && window.__bar.pictures >= 10";
 #[cfg(target_os = "linux")]
-const BAR_JUMP: &str = "=window.__bar && (window.__note = JSON.stringify(window.__bar)) && window.__bar.shown >= 0 && window.__bar.filled >= 65";
+const BAR_JUMP: &str = "=window.__bar && (window.__note = JSON.stringify(window.__bar)) && window.__bar.shown >= 0 && window.__bar.filled >= 90 && window.__bar.pictures >= 65";
 
 /// The walk's sections (docs/design/ci.md, The walk in sections): a short
 /// shell (signing up, Home, locking) and one section a service. A step is
@@ -3102,6 +3104,26 @@ fn month_count(k: u32) -> u32 { let each = months_and_each().1; if k == 0 { each
 fn walk_summary(month_of: impl Fn(u32) -> u32) -> Value {
     json!((0..months_and_each().0).map(|k| json!({ "month": month_of(k), "count": month_count(k) })).collect::<Vec<_>>())
 }
+fn walk_month_of(k: u32) -> u32 { 202512 - (k / 12) * 100 - (k % 12) }
+fn walk_glances() -> Result<(Vec<u8>, &'static str, bool), String> {
+    static OF: std::sync::OnceLock<Vec<Option<commonty_photos_render::Glance>>> = std::sync::OnceLock::new();
+    // each kind of tile once: the made-up ones, a raw's, a video's
+    let of = OF.get_or_init(|| walk_tiles(256).iter().map(|t| commonty_photos_render::glance(t))
+        .chain([walk_raw().ok().and_then(|t| commonty_photos_render::glance(&t.0)), walk_frame().and_then(|t| commonty_photos_render::glance(&t.0))]).collect());
+    let months = months_and_each().0;
+    let mut out = months.to_le_bytes().to_vec();
+    for k in 0..months { out.extend(walk_month_of(k).to_le_bytes()); out.extend(month_count(k).to_le_bytes()); }
+    for k in 0..months {
+        for i in 0..month_count(k) {
+            let m = walk_month_of(k);
+            let n = photo_id(m, i).bytes().fold(0usize, |a, b| a.wrapping_mul(31).wrapping_add(b as usize));
+            let g = if no_tile(m, i) { None } else if i % 37 == 5 { of[17].or(of[n % 16]) } else if walk_raw_at(i) { of[16] } else { of[n % 16] };
+            out.push(u8::from(g.is_some()));
+            out.extend(g.unwrap_or([0; 48]));
+        }
+    }
+    Ok((out, "application/octet-stream", false))
+}
 fn walk_month(m: u32) -> Value {
     let n = month_count(u32::from(m != 202512));
     json!((0..n).map(|i| json!({ "id": photo_id(m, i), "taken": 1_764_000_000_i64 - i64::from(i) * 3600,
@@ -3111,7 +3133,7 @@ fn walk_month(m: u32) -> Value {
 // months asked while `.0` are answered only when `.1` moves on
 static MONTHS_LATE: (Mutex<(bool, u64)>, std::sync::Condvar) = (Mutex::new((false, 0)), std::sync::Condvar::new());
 fn photos(action: &Value) -> Result<Value, String> {
-    let month_of = |k: u32| 202512 - (k / 12) * 100 - (k % 12);
+    let month_of = walk_month_of;
     match action["do"].as_str().unwrap_or("") {
         "session" => Ok(json!({ "token": walk_token() })),
         "openHidden" | "closeHidden" => Ok(json!({ "ok": true })),
@@ -3483,6 +3505,8 @@ pub fn photo(path: &str) -> Result<(Vec<u8>, &'static str, bool), String> {
             let pics = walk_tiles(if size == "g" { 256 } else { 512 });
             Ok((pics[n % pics.len()].clone(), "image/jpeg", true))
         }
+        // a view's photos in 16 colours each, as photos_glance.rs gives them
+        "gl" => walk_glances(),
         // a screen of tiles as one small picture, as photos.rs makes it
         "gs" => {
             let tiles: Vec<_> = rest.split('-').map(|id| photo(&format!("/walk/g/{id}")).ok().map(|t| t.0)).collect();

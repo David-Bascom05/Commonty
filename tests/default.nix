@@ -1102,6 +1102,9 @@ in
         cp ${../app/web/screens/settings/about-text.test.mjs} screens/about-text.test.mjs
         cp ${../app/web/screens/photos/added.js} screens/added.js
         cp ${../app/web/screens/photos/added.test.mjs} screens/added.test.mjs
+        cp ${../app/web/screens/photos/glances.js} screens/glances.js
+        cp ${../app/web/screens/photos/glances.test.mjs} screens/glances.test.mjs
+        HOME=$TMPDIR node --test screens/glances.test.mjs
         cp ${../app/web/screens/settings/box-meta.js} screens/box-meta.js
         cp ${../app/web/screens/settings/box-meta.test.mjs} screens/box-meta.test.mjs
         cp ${../app/web/screens/pages/edits.js} screens/edits.js

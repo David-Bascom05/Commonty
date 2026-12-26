@@ -167,6 +167,19 @@ pub fn sheet(tiles: &[Option<Vec<u8>>]) -> Result<Vec<u8>, String> {
     jpeg(&out, 80)
 }
 
+/// Colours to a side of a `glance`.
+pub const GLANCE_SIDE: u32 = 4;
+/// A glance: `GLANCE_SIDE` by `GLANCE_SIDE` colours, red, green and blue.
+pub type Glance = [u8; (GLANCE_SIDE * GLANCE_SIDE * 3) as usize];
+
+/// A tile in 16 colours: what stands in its place the moment it is on
+/// screen, until its picture is there (photos.md, Browsing). None for one
+/// that cannot be read.
+pub fn glance(tile: &[u8]) -> Option<Glance> {
+    let small = resize(&decode(tile).ok()?.into_rgb8(), GLANCE_SIDE, GLANCE_SIDE, None).ok()?;
+    small.into_raw().try_into().ok()
+}
+
 /// A made-up picture, for tests and the UI walk: a gradient in one shade,
 /// with fine grain so it is as much work to decode as a photo.
 pub fn sample(width: u32, height: u32, shade: u8) -> Vec<u8> {

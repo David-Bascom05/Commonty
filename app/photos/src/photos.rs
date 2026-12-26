@@ -42,6 +42,8 @@ struct Opened {
     fitted: Arc<Fitted>,
     // the one photo zoomed into, its original decoded (render's Deep)
     deep: Arc<Zoomed<commonty_photos_render::Deep>>,
+    // every photo in 16 colours, for the grid (photos_glance.rs)
+    glances: Arc<crate::photos_glance::Glances>,
 }
 // fitted pictures this device keeps in memory
 const MOST_FITTED: usize = 64 << 20;
@@ -345,7 +347,7 @@ fn opened(device: &Device) -> Result<Opened, String> {
         let read = lib.read().unwrap_or_else(|e| e.into_inner());
         read.screen_local(&i, size)
     }));
-    let o = Opened { lib: p, token, fitted, deep: Arc::default() };
+    let o = Opened { lib: p, token, fitted, deep: Arc::default(), glances: Arc::default() };
     s.memory(|m: &mut Open| m.0 = Some(o.clone())).ok_or("locked")?;
     Ok(o)
 }
@@ -585,6 +587,8 @@ impl PhotosExt for Device {
         };
         let size = if action["dpr"].as_f64().unwrap_or(1.0) > 1.5 { Size::Grid2x } else { Size::Grid };
         lib.prefetch(&Store(self), size, month);
+        drop(lib);
+        if let Ok(o) = opened(self) { crate::photos_glance::pass(self, &o.lib, &o.glances); }
     }
 
     /// The window's Photos requests. Hidden photos ask the device's own
@@ -683,6 +687,8 @@ impl PhotosExt for Device {
                     "restore" => l.restore(&i),
                     _ => l.caption(&i, caption),
                 })?;
+                // (it is hidden all the same: the next pass drops it)
+                if what == "hide" { if let Err(e) = opened(self).and_then(|o| o.glances.tidy(&lib)) { eprintln!("photos: glances not tidied: {e}"); } }
                 Ok(json!({ "ok": true }))
             }
             "edit" => {
@@ -732,6 +738,12 @@ impl PhotosExt for Device {
         if kind == "t" { return Ok((crate::map::tile(self, rest)?, "application/x-protobuf", true)); }
         if kind == "w" { return Ok((crate::map::world_tile(rest)?, "application/x-protobuf", true)); }
         if kind == "f" { return Ok((crate::map::glyph(self, rest)?, "application/x-protobuf", true)); }
+        // a view's photos in 16 colours each: refused for Hidden, never kept
+        if kind == "gl" {
+            let v = view(&json!({ "view": rest }))?;
+            return Ok((o.glances.view(&o.lib.read().unwrap_or_else(|e| e.into_inner()), v)?, "application/octet-stream", false));
+        }
+        o.glances.asked();
         if kind == "d" {
             // a piece of the photo zoomed into: "<level>/<column>-<row>/<id>"
             let mut at = rest.splitn(3, '/');
