@@ -79,8 +79,8 @@ async function mouse() {
   check("Up from the first stays", await p.run(at) === "home");
 
   // dragged: into another, never into itself or what is in it
-  const drag = (from, to) => p.run(`(() => { const row = (n) => document.querySelector('.pages-side .leaf[data-path=' + n + ']'), d = new DataTransfer(), e = (t) => new DragEvent(t, { bubbles: true, cancelable: true, dataTransfer: d });
-    row("${from}").dispatchEvent(e("dragstart")); const o = e("dragover"); row("${to}").dispatchEvent(o); const lit = row("${to}").classList.contains("over"); row("${to}").dispatchEvent(e("drop")); row("${from}").dispatchEvent(e("dragend")); return o.defaultPrevented && lit; })()`);
+  const drag = (from, to) => p.run(`(() => { const row = (n) => document.querySelector('.pages-side .leaf[data-path=' + n + ']'), e = (n, t) => { const b = row(n).getBoundingClientRect(); row(n).dispatchEvent(new PointerEvent(t, { bubbles: true, cancelable: true, pointerType: "mouse", button: 0, clientX: b.x + 60, clientY: b.y + b.height / 2 })); };
+    e("${from}", "pointerdown"); e("${to}", "pointermove"); e("${to}", "pointermove"); const lit = row("${to}").classList.contains("over"); e("${to}", "pointerup"); return lit; })()`);
   check("a page into itself", !await drag("home", "home"));
   check("a page into one inside it", !await drag("home", "spring"));
   check("a page into where it is", !await drag("plans", "home"));

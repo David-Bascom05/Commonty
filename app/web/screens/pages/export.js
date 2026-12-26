@@ -1,0 +1,82 @@
+// A page saved as a file: its format, whether the pages inside it go along,
+// then the system asks where, and what was saved can be opened from here
+"use strict";
+
+import { el } from "../../kit/dom.js";
+import { popup } from "../../kit/popup.js";
+import { failure } from "../../kit/failure.js";
+
+const FORMATS = [{ value: "pdf", label: "PDF", line: "To read or print, the same everywhere" }, { value: "html", label: "HTML", line: "A web page, opened by any browser" },
+  { value: "markdown", label: "Markdown", line: "Plain text, for another app" }];
+// work shorter than this shows nothing: it would only flicker
+const SOON = 500;
+// closes the last "Saved": its Open is for the file saved last, so one stands at a time
+let saved = null;
+
+// What a PDF's own font lacks (emoji, other scripts, the person's own
+// emoji), drawn with this system's fonts: a picture each, as high as the app
+// takes it to be (pages_pdf.rs, TALL and UP). `pictureOf(file)`: an address
+const EM = 96, TALL = Math.ceil(EM * 1.3);
+async function drawn(signs, pictureOf) {
+  const on = el("canvas", {}), to = on.getContext("2d", { alpha: false }), out = [];
+  for (const [i, s] of signs.entries()) {
+    // (the window goes on answering)
+    if (i % 40 === 39) await new Promise((r) => { setTimeout(r); });
+    const font = `${s.bold ? 700 : 400} ${EM}px Helvetica, Arial, "Liberation Sans", sans-serif`;
+    let img = null;
+    if (s.file) {
+      const src = await pictureOf(s.file);
+      if (!src) continue; // its name is there instead
+      img = el("img", { src });
+      try { await img.decode(); } catch { continue; } // as without one
+    }
+    to.font = font;
+    on.width = img ? TALL : Math.max(1, Math.ceil(to.measureText(s.text).width));
+    on.height = TALL;
+    to.fillStyle = "white";
+    to.fillRect(0, 0, on.width, TALL);
+    to.fillStyle = "black";
+    to.font = font; // a canvas of a new size forgets it
+    if (img) {
+      const by = (TALL - 8) / Math.max(img.naturalWidth, img.naturalHeight), [w, h] = [img.naturalWidth * by, img.naturalHeight * by];
+      to.drawImage(img, (TALL - w) / 2, (TALL - h) / 2, w, h);
+    } else to.fillText(s.text, 0, EM);
+    out.push({ ...s, jpeg: on.toDataURL("image/jpeg", 0.92).split(",")[1] });
+  }
+  return out;
+}
+
+// ask: the `pages` command; ready(): what is typed is with the app; `inside`:
+// how many pages stand in this one
+export function exportPage(page, { ask, ready, fail, toast, inside, pictureOf }) {
+  let as = "pdf", all = false;
+  const format = el("c-choice", { cols: 1, value: as, options: FORMATS, onchange: (e) => { as = e.detail; } });
+  const wrong = el("c-notice", { tone: "warn", hidden: true });
+  const open = (what) => () => ask({ do: what }).catch(fail);
+  const go = el("c-button", { label: "Export", onclick: async () => {
+    if (go.disabled) return;
+    go.disabled = true;
+    wrong.hidden = true;
+    let timer = 0;
+    try {
+      await ready();
+      const place = await ask({ do: "export_place", page, format: as });
+      if (!place.ok) return;
+      timer = setTimeout(() => { go.busy = true; }, SOON);
+      const signs = as === "pdf" ? await drawn((await ask({ do: "export_signs", page, inside: all })).signs, pictureOf) : [];
+      const r = await ask({ do: "export", page, format: as, inside: all, at: place.at, signs });
+      if (!r.ok) return;
+      p.close();
+      saved?.();
+      saved = await toast(`Saved ${r.name}`, "long", [["Open", open("export_open")], ...(r.folder ? [["Show in folder", open("export_show")]] : [])]);
+    } catch (e) {
+      // (the person closed the window meanwhile: it is said all the same)
+      if (!wrong.isConnected) { fail(e); return; }
+      wrong.text = failure(e).text;
+      wrong.hidden = false;
+    } finally { clearTimeout(timer); go.busy = false; go.disabled = false; }
+  } });
+  const p = popup({ title: "Export", className: "pages-pop small", body: el("div", { className: "pexport" }, format,
+    inside ? el("c-row", { title: "With the pages inside it", icon: "file", meta: `${inside} page${inside === 1 ? "" : "s"}, in the same file`, end: el("c-toggle", { label: "With the pages inside it", onchange: (e) => { all = e.detail; } }) }) : null, wrong),
+  foot: [el("c-button", { label: "Cancel", variant: "quiet", onclick: () => p.close() }), go] });
+}

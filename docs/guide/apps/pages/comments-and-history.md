@@ -15,4 +15,4 @@ description: Talk about a page, and go back to how it was.
 
 1. Open the page's menu and choose **History**.
 2. Pick a time to see the page as it was.
-3. Click **Put the page back to this**.
+3. Click **Restore** to go back to it, or **Copy** to take its text. **Show what changed** turns the marks on and off.

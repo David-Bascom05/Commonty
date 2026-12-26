@@ -6,7 +6,8 @@ description: Put pages inside pages, move them, give them icons, search and dele
 ## Arrange
 
 - The **+** beside a page adds a page inside it.
-- Drag a page onto another to put it inside, or onto a section's title to move it to the top.
+- To move a page, open its menu and choose **Move to**.
+- Or drag it onto another to put it inside, or onto a section's title to move it to the top.
 - The icon beside a title is picked from a list: search it or browse the groups.
 
 ## Find

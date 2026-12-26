@@ -98,12 +98,17 @@ pub struct Inner {
     // syncs waiting for the client to begin: a large file's next step lets
     // them go first
     syncs: usize,
+    // those whose turn it is to have the client, in the order they asked: it
+    // goes to the first, and who asks later goes behind them. Background work
+    // and a sync come in once they waited BEHIND
+    line: std::collections::VecDeque<u64>,
+    tickets: u64,
     // who has the client while it is out, and since when: said by the log
     holder: Option<Held>,
 }
 
 // how long the device's own background work waits for a sync before the sync
-// gives way to it as well
+// gives way to it as well, and how long a sync lets every other go first
 const BEHIND: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// Said in the log: a hold on the client this long, or a wait for it
@@ -288,6 +293,11 @@ pub struct Parts {
     // the waits begun for a sync under way, for the test of it
     #[cfg(test)]
     queued: std::sync::atomic::AtomicUsize,
+    // how often `left` let go of what is kept
+    #[cfg(test)]
+    pub(crate) lefts: std::sync::atomic::AtomicUsize,
+    #[cfg(test)]
+    aged: std::sync::atomic::AtomicUsize,
     /// the live change feed: signals from the box followed (feed.rs)
     pub feed: crate::feed::Feed,
     /// sends what was saved here (send.rs)
@@ -437,6 +447,22 @@ impl Inner {
         self.synced = if whole { self.ended } else { 0 };
     }
 
+    // a place at the end of the line
+    fn joins(&mut self) -> u64 {
+        self.tickets += 1;
+        self.line.push_back(self.tickets);
+        self.tickets
+    }
+
+    // whether others go first: `mine`, the caller's own place, if it has one
+    fn others_first(&self, mine: Option<u64>) -> bool {
+        self.line.front().is_some_and(|f| Some(*f) != mine)
+    }
+
+    fn leaves(&mut self, mine: Option<u64>) {
+        self.line.retain(|t| Some(*t) != mine);
+    }
+
     fn locked(&mut self, why: Option<Why>) {
         if why.is_some() {
             // the files' keys go with the client, and what was attached;
@@ -581,6 +607,8 @@ impl Device {
                 lent: false,
                 writers: 0,
                 syncs: 0,
+                line: Default::default(),
+                tickets: 0,
                 holder: None,
             }),
             cfg,
@@ -621,6 +649,10 @@ impl Device {
             unlocking: Mutex::new(()),
             #[cfg(test)]
             queued: Default::default(),
+            #[cfg(test)]
+            lefts: Default::default(),
+            #[cfg(test)]
+            aged: Default::default(),
             feed: Default::default(),
             sender: Default::default(),
             homes_short: Default::default(),
@@ -999,7 +1031,7 @@ impl Device {
     pub fn with_client_if_home<T>(&self, f: impl FnOnce(&mut Client) -> T) -> Option<T> {
         let out = {
             let mut inner = self.inner();
-            if inner.away || inner.writers > 0 || !inner.lock.is_unlocked() {
+            if inner.away || inner.writers > 0 || inner.others_first(None) || !inner.lock.is_unlocked() {
                 return None;
             }
             self.take_out(&mut inner)?
@@ -1035,12 +1067,27 @@ impl Device {
             let mut inner = self.inner();
             // a call that borrowed it gives it back soon, and changes waiting
             // since the last step go first; a sync under way is this sync
-            // already, unless it is to be waited for
+            // already, unless it is to be waited for. After BEHIND it has a
+            // place in the line
             inner.syncs += 1;
-            while inner.lent || (inner.writers > 0 && !inner.away) || (wait && inner.away) {
+            let (began, mut mine) = (std::time::Instant::now(), None);
+            while inner.lent || (wait && inner.away) || (!inner.away && (inner.others_first(mine) || (mine.is_none() && inner.writers > 0))) {
                 #[cfg(test)]
                 self.queued.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                inner = self.back.wait(inner).unwrap_or_else(|e| e.into_inner());
+                let left = BEHIND.saturating_sub(began.elapsed());
+                if mine.is_none() && left.is_zero() {
+                    mine = Some(inner.joins());
+                    #[cfg(test)]
+                    self.aged.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    continue;
+                }
+                inner = match mine {
+                    Some(_) => self.back.wait(inner).unwrap_or_else(|e| e.into_inner()),
+                    None => self.back.wait_timeout(inner, left).unwrap_or_else(|e| e.into_inner()).0,
+                };
+            }
+            if mine.is_some() {
+                inner.leaves(mine);
             }
             inner.syncs -= 1;
             // a large file's next step may be waiting on the last of them
@@ -1351,7 +1398,7 @@ impl Device {
                 crate::hooks::client_synced(self);
                 crate::hooks::boxes_known(self, boxes);
             }
-            Err(_) => crate::hooks::revoked(self),
+            Err(_) => self.left(),
         }
         steps.done("services");
         if after.is_ok() {
@@ -1421,6 +1468,19 @@ impl Device {
         done
     }
 
+    /// This device is no longer the account's, wherever that is found (the
+    /// boxes at a sync, the users service at an unlock or later), or is set up
+    /// anew: what it kept for itself as that member's goes. Never when nobody
+    /// answered
+    pub(crate) fn left(&self) {
+        #[cfg(test)]
+        self.lefts.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        // its notify key and every preview key go with it
+        #[cfg(target_os = "android")]
+        crate::notify::forget();
+        crate::hooks::revoked(self);
+    }
+
     // what a sync does once the catalogs are in, with the client: the
     // account's boxes, or that this device is no longer of the account
     fn after_sync(&self, client: &mut Client) -> Result<Vec<crate::hooks::BoxSeen>, String> {
@@ -1438,9 +1498,6 @@ impl Device {
         let me = client.device_key().public();
         let by_recovery = client.access().signer.public() == client.account().root();
         if client.account().member(&me).is_none() && !by_recovery {
-            // its notify key and every preview key go with it
-            #[cfg(target_os = "android")]
-            crate::notify::forget();
             return Err("this device was removed from the account".into());
         }
         // boxes another device added, the fleet's new ones, and this
@@ -1985,7 +2042,8 @@ impl Device {
     /// crossing the idle deadline while queued also drops the client first.
     /// The client out on a sync is waited for, never refused for. `first`:
     /// for something a person waits for, and the sync gives way at its next
-    /// call to a box; the device's own background work waits its turn
+    /// call to a box; the device's own background work waits its turn. Those
+    /// who wait have it in the order they asked
     #[track_caller]
     pub fn client_inner(&self, first: bool) -> Result<std::sync::MutexGuard<'_, Inner>, String> {
         if self.is_locking() {
@@ -2006,10 +2064,11 @@ impl Device {
         }
         // the client out on the network: wait for it, not for a lock
         let began = std::time::Instant::now();
-        if inner.away {
+        let counted = inner.away || inner.others_first(None);
+        if counted {
             inner.writers += 1;
         }
-        let counted = inner.away;
+        let mut mine = (counted && first).then(|| inner.joins());
         // what a person waits for goes first; background work waits its turn
         struct Asks<'a>(Option<&'a crate::net::Giving>);
         impl Drop for Asks<'_> {
@@ -2028,12 +2087,14 @@ impl Device {
         if counted {
             self.client_waits.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         }
-        while inner.away && !self.is_locking() {
+        while (inner.away || inner.others_first(mine)) && !self.is_locking() {
             // background work that waited its turn this long goes first too
             let left = BEHIND.saturating_sub(began.elapsed());
             if asks.0.is_none() && counted && left.is_zero() {
                 asks.0 = Some(self.giving.as_ref());
                 self.giving.wait_begins();
+                mine = Some(inner.joins());
+                continue;
             }
             inner = match asks.0 {
                 Some(_) => self.back.wait(inner).unwrap_or_else(|e| e.into_inner()),
@@ -2042,6 +2103,7 @@ impl Device {
         }
         if counted {
             inner.writers -= 1;
+            inner.leaves(mine);
             if let Some(h) = holder.filter(|_| began.elapsed() >= LONG_HOLD) {
                 eprintln!("{} waited {} ms for the client, held by {h} when it asked", Held::now(), began.elapsed().as_millis());
             }
@@ -4552,6 +4614,300 @@ pub(crate) mod tests {
             std::thread::yield_now();
         }
         assert!(!commonty_storage::boxes::PieceStore::list(slow.as_ref(), "index/").unwrap().is_empty(), "the box was told");
+    }
+
+    // Turns: a call that asks again at once never goes before one that waits,
+    // and those that wait go in the order they asked
+    #[cfg(unix)]
+    #[test]
+    fn whoever_waits_for_the_client_goes_before_who_asks_later() {
+        use std::sync::atomic::Ordering::SeqCst;
+        let tmp = tempfile::tempdir().unwrap();
+        let d = unlocked_device(tmp.path());
+        for round in 0..100 {
+            let order = Mutex::new(Vec::new());
+            let turn = |who: &'static str| d.with_client_lent(|_| { order.lock().unwrap().push(who); Ok(()) }).unwrap();
+            let asked = d.client_waits.load(SeqCst);
+            std::thread::scope(|s| {
+                let (end, ends) = std::sync::mpsc::channel::<()>();
+                let (has, had) = std::sync::mpsc::channel();
+                let turn = &turn;
+                let d = &d;
+                s.spawn(move || {
+                    d.with_client_lent(|_| { has.send(()).unwrap(); ends.recv().unwrap(); Ok(()) }).unwrap();
+                    turn("again");
+                });
+                had.recv().unwrap();
+                for (n, who) in ["first", "second", "third"].into_iter().enumerate() {
+                    s.spawn(move || turn(who));
+                    while d.client_waits.load(SeqCst) <= asked + n {
+                        std::thread::yield_now();
+                    }
+                }
+                end.send(()).unwrap();
+            });
+            assert_eq!(order.into_inner().unwrap(), ["first", "second", "third", "again"], "round {round}");
+        }
+    }
+
+    // The app locks, at once or after its last second, while changes and a
+    // sync wait in the line: each is told so though the client is still out,
+    // and the next sitting's line is empty. On threads nobody waits for: one
+    // left in the line for good fails the test, not hangs it
+    #[cfg(unix)]
+    #[test]
+    fn a_lock_sends_away_all_who_wait_in_the_line() {
+        use std::sync::atomic::Ordering::SeqCst;
+        use std::sync::mpsc::channel;
+        use std::time::Duration;
+        let tmp = tempfile::tempdir().unwrap();
+        old_device(tmp.path());
+        let d = Arc::new(device(tmp.path()));
+        let soon = Duration::from_secs(5);
+        for last_second in [false, true] {
+            d.unlock(Some("654321")).unwrap();
+            let sitting = d.sitting().unwrap();
+            let asked = d.client_waits.load(SeqCst);
+            let ((end, ends), (has, had), (tell, told), (locked, through)) = (channel::<()>(), channel(), channel(), channel());
+            let one = d.clone();
+            std::thread::spawn(move || one.with_client_lent(|_| { has.send(()).unwrap(); let _ = ends.recv(); Ok(()) }));
+            had.recv_timeout(soon).unwrap();
+            for n in 0..3 {
+                let (one, tell) = (d.clone(), tell.clone());
+                std::thread::spawn(move || tell.send(one.with_client_lent(|_| Ok(()))));
+                while d.client_waits.load(SeqCst) <= asked + n {
+                    std::thread::yield_now();
+                }
+            }
+            // a sync that waited long enough to stand in the line too
+            let (one, aged) = (d.clone(), d.aged.load(SeqCst));
+            std::thread::spawn(move || tell.send(one.with_client_away(|_| ()).ok_or("locked".into())));
+            while d.aged.load(SeqCst) == aged {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            assert_eq!(d.inner().line.len(), 4);
+            let one = d.clone();
+            std::thread::spawn(move || {
+                if last_second { one.lock_after(sitting, Why::SystemLocked, || false) } else { one.lock(Why::SystemLocked) }
+                let _ = locked.send(());
+            });
+            for _ in 0..4 {
+                assert_eq!(told.recv_timeout(soon), Ok(Err("locked".to_string())), "last second: {last_second}");
+            }
+            assert_eq!(d.inner().line.len(), 0);
+            // the lock is through once the one that has the client ends
+            end.send(()).unwrap();
+            through.recv_timeout(soon).unwrap();
+            assert!(!d.inner().lock.is_unlocked());
+        }
+        d.unlock(Some("654321")).unwrap();
+        assert_eq!(d.with_client_lent(|_| Ok("ran")), Ok("ran"));
+    }
+
+    // One app saves, a sync asks a box that says nothing, the others change
+    // something without pause and nothing locks: each save goes through, and
+    // so does the sync's own turn
+    #[cfg(unix)]
+    #[test]
+    fn a_save_and_a_sync_get_their_turn_among_others_that_never_pause() {
+        use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+        let bound = std::time::Duration::from_secs(10);
+        let tmp = tempfile::tempdir().unwrap();
+        let (d, slow) = crate::testing::with_slow_box(tmp.path());
+        slow.hold();
+        let stop = AtomicBool::new(false);
+        let (saves, synced) = std::thread::scope(|s| {
+            let (d, stop) = (&d, &stop);
+            for _ in 0..3 {
+                s.spawn(move || while !stop.load(SeqCst) {
+                    d.with_client_lent(|_| { std::thread::sleep(std::time::Duration::from_millis(3)); Ok(()) }).unwrap();
+                });
+            }
+            s.spawn(move || while !stop.load(SeqCst) { d.sync_now(); });
+            let saves: Vec<_> = (0..20).map(|n| {
+                let began = std::time::Instant::now();
+                d.with_client_mut(|c| c.put("mine", &[n]).map(|_| ()).map_err(|e| e.to_string())).unwrap();
+                began.elapsed()
+            }).collect();
+            // the others are under way by now
+            let turn = s.spawn(move || while !stop.load(SeqCst) && d.with_client_away(|_| ()).is_none() {});
+            let began = std::time::Instant::now();
+            while !turn.is_finished() && began.elapsed() < bound {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            let got = turn.is_finished();
+            stop.store(true, SeqCst);
+            slow.release();
+            turn.join().unwrap();
+            (saves, got)
+        });
+        assert_eq!(d.get_file("mine").unwrap(), [19]);
+        assert!(saves.iter().all(|t| *t < bound), "a save waited: {saves:?}");
+        assert!(synced, "the sync never had its turn");
+    }
+
+    // The app locks as a sync that waited long enough is first in the line and
+    // its box does not answer: what the window hands over then goes behind it,
+    // and is saved before the window's time is over
+    #[cfg(unix)]
+    #[test]
+    fn the_last_words_are_saved_behind_a_sync_that_goes_first() {
+        use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+        use std::sync::mpsc::channel;
+        use std::time::{Duration, Instant};
+        for hurried in [false, true] {
+            let tmp = crate::testing::in_memory();
+            let (d, slow) = crate::testing::with_slow_box(tmp.path());
+            let sitting = d.sitting().unwrap();
+            slow.hold();
+            if hurried {
+                d.giving.hurry();
+            }
+            let order = Mutex::new(Vec::new());
+            let handed = AtomicBool::new(false);
+            let took = std::thread::scope(|s| {
+                let (d, order, handed) = (&d, &order, &handed);
+                let ((end, ends), (has, had)) = (channel::<()>(), channel());
+                s.spawn(move || d.with_client_lent(|_| { has.send(()).unwrap(); let _ = ends.recv(); Ok(()) }));
+                had.recv().unwrap();
+                s.spawn(move || d.with_client_away(|c| {
+                    order.lock().unwrap().push("sync");
+                    let _ = c.put("sent", b"new");
+                    let _ = c.sync();
+                }));
+                while d.aged.load(SeqCst) == 0 {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                let asked = d.client_waits.load(SeqCst);
+                let began = Instant::now();
+                let lock = s.spawn(move || d.lock_after(sitting, Why::SystemLocked, || handed.load(SeqCst)));
+                let words = s.spawn(move || {
+                    let saved = d.save_file("words", b"the last");
+                    order.lock().unwrap().push("words");
+                    handed.store(true, SeqCst);
+                    (saved, began.elapsed())
+                });
+                // they stand behind the sync before anyone gets the client
+                while d.client_waits.load(SeqCst) == asked && !words.is_finished() {
+                    std::thread::yield_now();
+                }
+                end.send(()).unwrap();
+                let took = words.join().unwrap();
+                slow.release();
+                lock.join().unwrap();
+                took
+            });
+            println!("hurried {hurried}: {took:?}");
+            assert_eq!(took.0, Ok(()), "hurried {hurried}");
+            assert!(took.1 < HAND_OVER, "hurried {hurried}: {:?}", took.1);
+            assert_eq!(order.into_inner().unwrap(), ["sync", "words"]);
+            refused(&d);
+            d.unlock(Some(crate::testing::PIN)).unwrap();
+            assert_eq!(d.get_file("words").unwrap(), b"the last");
+        }
+    }
+
+    // A sync has the client as a person does something, and its box does not
+    // answer. `aged`: it waited long enough to go before a change that waits;
+    // else the client was free when it came. Either way a change waits for no
+    // call to that box, or for a second at most once the sync gave way often,
+    // and what needs no client waits for nothing
+    #[cfg(unix)]
+    fn a_sync_before_a_person(aged: bool, box_does: impl Fn(&crate::testing::Slow), calls: impl Fn(&crate::testing::Slow) -> usize + Sync) {
+        use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+        use std::time::{Duration, Instant};
+        let put = |c: &mut Client, name: &str| c.put(name, b"new").map(|_| ()).map_err(|e| e.to_string());
+        for hurried in [false, true] {
+            let tmp = crate::testing::in_memory();
+            let (d, slow) = crate::testing::with_slow_box(tmp.path());
+            d.with_client_mut(|c| put(c, "here")).unwrap();
+            box_does(&slow);
+            let order = Mutex::new(Vec::new());
+            let before = AtomicUsize::new(usize::MAX);
+            let (took, asked_any) = std::thread::scope(|s| {
+                let (d, order, slow, calls, before) = (&d, &order, &slow, &calls, &before);
+                let (end, ends) = std::sync::mpsc::channel::<()>();
+                let (has, had) = std::sync::mpsc::channel();
+                if aged {
+                    s.spawn(move || d.with_client_lent(|_| { has.send(()).unwrap(); ends.recv().unwrap(); Ok(()) }).unwrap());
+                    had.recv().unwrap();
+                }
+                if hurried {
+                    d.giving.hurry();
+                }
+                let sync = s.spawn(move || d.with_client_away(|c| {
+                    order.lock().unwrap().push("sync");
+                    put(c, "sent").unwrap();
+                    before.store(calls(slow), SeqCst);
+                    let _ = c.sync();
+                    calls(slow) > before.load(SeqCst)
+                }).unwrap());
+                while if aged { d.aged.load(SeqCst) == 0 } else { calls(slow) <= before.load(SeqCst) } {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                let asked = d.client_waits.load(SeqCst);
+                let change = s.spawn(move || {
+                    let began = Instant::now();
+                    d.with_client_lent(|c| { order.lock().unwrap().push("change"); put(c, "changed") }).unwrap();
+                    began.elapsed()
+                });
+                while d.client_waits.load(SeqCst) == asked && !change.is_finished() {
+                    std::thread::yield_now();
+                }
+                if aged {
+                    end.send(()).unwrap();
+                }
+                while order.lock().unwrap().is_empty() {
+                    std::thread::yield_now();
+                }
+                let timed = |f: &dyn Fn()| { let began = Instant::now(); f(); began.elapsed() };
+                let state = timed(&|| d.save_file("photos/settings", b"state").unwrap());
+                let open = timed(&|| assert_eq!(d.get_file("here").unwrap(), b"new"));
+                let list = timed(&|| assert!(d.with_client(|c| Ok(c.list().iter().any(|f| f.name == "here"))).unwrap()));
+                let save = timed(&|| d.save_file("saved", b"saved").unwrap());
+                ([("state", state), ("open", open), ("list", list), ("save", save), ("change", change.join().unwrap())], sync.join().unwrap())
+            });
+            println!("aged {aged}, hurried {hurried}: {took:?}");
+            // no call of the sync's began while the change waited, but once hurried
+            assert_eq!(asked_any, hurried || !aged);
+            slow.each(0);
+            slow.halve(false);
+            slow.release();
+            assert_eq!(order.into_inner().unwrap(), ["sync", "change"]);
+            for (what, t) in took {
+                let waits = hurried && matches!(what, "save" | "change");
+                let most = Duration::from_millis(if waits { 1500 } else { 500 });
+                assert!(t < most, "aged {aged}, hurried {hurried}: {what} took {t:?}");
+            }
+            crate::testing::until_whole(&d);
+            for (name, bytes) in [("changed", &b"new"[..]), ("saved", b"saved"), ("photos/settings", b"state")] {
+                assert_eq!(d.get_file(name).unwrap(), bytes);
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_person_beside_a_sync_whose_box_never_answers() {
+        for aged in [false, true] {
+            a_sync_before_a_person(aged, |b| b.hold(), |b| b.asked());
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_person_beside_a_sync_whose_box_takes_5_s_for_each_call() {
+        for aged in [false, true] {
+            a_sync_before_a_person(aged, |b| b.each(5000), |b| b.asked());
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_person_beside_a_sync_whose_box_stops_half_way_in_a_send() {
+        for aged in [false, true] {
+            a_sync_before_a_person(aged, |b| b.halve(true), |b| b.stopped());
+        }
     }
 
     // What a box did not say, or this device could not keep, is no whole

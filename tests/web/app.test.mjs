@@ -274,3 +274,17 @@ test("an unlock while the page waits at a lock wins, and a second lock starts ag
   await third;
   assert.equal(p.did.at(-1), "drawn 3: locked");
 });
+
+// Android's own back: the topmost popup's, then the screen's, else the phone's
+test("the phone's back closes a popup, then goes the screen's way, then is the phone's", () => {
+  const run = (popups, screen) => new Function("document", "current", `${cut("function phoneBack() {", "function phoneBack() {")}; return phoneBack();`)({ querySelectorAll: () => popups }, screen && { screen });
+  const did = [];
+  const popup = (n) => ({ click: () => did.push(n) });
+  const editor = { back: () => { did.push("back"); return true; } };
+  assert.equal(run([popup("under"), popup("top")], editor), true);
+  assert.equal(run([], editor), true);
+  assert.deepEqual(did, ["top", "back"], "one thing for one press");
+  assert.equal(run([], { back: () => false }), false, "at the top of a screen's own ways");
+  assert.equal(run([], {}), false);
+  assert.equal(run([], null), false);
+});

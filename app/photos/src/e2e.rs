@@ -71,6 +71,13 @@ fn photos_answer_only_unlocked_and_hidden_ones_ask_again() {
     assert!((f.width(), f.height()) == (133, 100) && keep);
     for bad in ["v/0x100", "v/160x", "v/99999x100", "v/160x100x3", "v"] { assert!(pic(bad, &id).is_err(), "{bad}"); }
     assert!(laptop.photo_bytes(&format!("/{}/g/{id}", "0".repeat(32))).is_err(), "another opening's token");
+    // a screen of them as one small picture, never kept, only by this
+    // opening's token, and never a list longer than a screen
+    let (sheet, kind, keep) = pic("gs", &format!("{id}-{secret}")).unwrap();
+    let s = image::load_from_memory(&sheet).unwrap();
+    assert!((s.width(), s.height()) == (192, 96) && kind == "image/jpeg" && !keep);
+    assert!(laptop.photo_bytes(&format!("/{}/gs/{id}", "0".repeat(32))).is_err());
+    for bad in [String::new(), "x".into(), format!("{id}-"), vec![id.as_str(); 161].join("-")] { assert!(pic("gs", &bad).is_err()); }
     // zoomed into: the original's own pixels, piece by piece, until it is left
     assert!(pic("d/0/0-0", &id).is_err(), "no piece before it is asked for");
     assert_eq!(ask(serde_json::json!({ "do": "deep", "id": id })).unwrap(), serde_json::json!({ "width": 320, "height": 240 }));
@@ -89,6 +96,40 @@ fn photos_answer_only_unlocked_and_hidden_ones_ask_again() {
     let bright = ask(serde_json::json!({ "do": "pixels", "id": id, "x": 4, "y": 3, "look": { "brightness": 0.5 } })).unwrap();
     assert!(bright["w"] == 64 && bright["rgb"] != px["rgb"]);
     assert!(ask(serde_json::json!({ "do": "pixels", "id": id, "x": 0, "y": 0, "look": { "brightness": 9 } })).is_err());
+    // the editor's colours, kept in the account
+    ask(serde_json::json!({ "do": "colourSave", "color": "#1d5c42ff", "name": "Sea" })).unwrap();
+    let kept = ask(serde_json::json!({ "do": "colourUsed", "color": "#FF0000FF" })).unwrap();
+    assert!(kept["saved"][0]["name"] == "Sea" && kept["recent"][0] == "#FF0000FF" && ask(serde_json::json!({ "do": "colours" })).unwrap() == kept, "{kept}");
+    assert!(ask(serde_json::json!({ "do": "colourSave", "color": "red", "name": "Red" })).is_err());
+    assert_eq!(ask(serde_json::json!({ "do": "colourForget", "color": "#1D5C42FF" })).unwrap()["saved"], serde_json::json!([]));
+    // a mark as solid as it was saved, when the editor opens on it again
+    let mark = |x: f32, o: Option<f32>| { let mut m = serde_json::json!({ "kind": "rect", "rect": { "x": x, "y": 0.1, "w": 0.5, "h": 0.5 }, "color": "#ff0000", "width": 0.01 }); if let Some(o) = o { m["opacity"] = o.into(); } m };
+    ask(serde_json::json!({ "do": "edit", "id": id, "recipe": { "markup": [mark(0.1, None), mark(0.2, Some(0.25))] } })).unwrap();
+    let kept = ask(serde_json::json!({ "do": "edits", "id": id })).unwrap();
+    assert!(kept["made"].is_null(), "nothing was saved over it");
+    let marks = kept["edits"]["markup"].clone();
+    assert!(marks[0].get("opacity").is_none() && marks[1]["opacity"] == 0.25, "{marks}");
+    ask(serde_json::json!({ "do": "edit", "id": id, "recipe": null, "over": kept["edits"] })).unwrap();
+    assert_eq!(ask(serde_json::json!({ "do": "edits", "id": id })).unwrap(), serde_json::json!({ "edits": null, "made": null, "apart": [], "draft": null }));
+    // edits not saved are kept on this device through a lock, and end when saved
+    let half = serde_json::json!({ "markup": [mark(0.3, Some(0.5))] });
+    ask(serde_json::json!({ "do": "draft", "id": id, "recipe": half, "over": null })).unwrap();
+    let kept = ask(serde_json::json!({ "do": "edits", "id": id })).unwrap();
+    assert!(kept["edits"].is_null() && kept["draft"]["recipe"]["markup"][0]["opacity"] == 0.5 && kept["draft"]["over"].is_null(), "{kept}");
+    assert!(ask(serde_json::json!({ "do": "draft", "id": id, "recipe": { "turns": 9 }, "over": null })).is_err());
+    ask(serde_json::json!({ "do": "edit", "id": id, "recipe": half })).unwrap();
+    assert!(ask(serde_json::json!({ "do": "edits", "id": id })).unwrap()["draft"].is_null());
+    // over edits that are not there any more: not saved, and said
+    let asked = ask(serde_json::json!({ "do": "edit", "id": id, "recipe": { "turns": 1 }, "over": null })).unwrap();
+    assert!(asked["changed"] == true && asked["there"]["markup"][0]["opacity"] == 0.5 && asked["unseen"][0] == asked["there"], "{asked}");
+    assert_eq!(ask(serde_json::json!({ "do": "edit", "id": id, "recipe": { "turns": 1 }, "over": half, "seen": [half], "instead": [half] })).unwrap(), serde_json::json!({ "ok": true }));
+    let kept = ask(serde_json::json!({ "do": "edits", "id": id })).unwrap();
+    assert!(kept["edits"]["turns"] == 1 && kept["apart"][0]["markup"][0]["opacity"] == 0.5, "{kept}");
+    ask(serde_json::json!({ "do": "edit", "id": id, "recipe": half, "over": { "turns": 1 } })).unwrap();
+    ask(serde_json::json!({ "do": "draft", "id": id, "recipe": { "turns": 1 }, "over": half })).unwrap();
+    ask(serde_json::json!({ "do": "draft", "id": id, "recipe": null })).unwrap();
+    assert!(ask(serde_json::json!({ "do": "edits", "id": id })).unwrap()["draft"].is_null());
+    ask(serde_json::json!({ "do": "edit", "id": id, "recipe": null, "over": half })).unwrap();
     // another photo's leaving does not let this one go; its own does
     ask(serde_json::json!({ "do": "deepDone", "id": secret })).unwrap();
     assert!(pic("d/0/0-0", &id).is_ok());
@@ -121,6 +162,12 @@ fn photos_answer_only_unlocked_and_hidden_ones_ask_again() {
     let token = ask(serde_json::json!({ "do": "session" })).unwrap()["token"].as_str().unwrap().to_string();
     let pic = |size: &str, i: &str| laptop.photo_bytes(&format!("/{token}/{size}/{i}"));
 
+    // how long Trash keeps photos is read back as it was set
+    let kept = || ask(serde_json::json!({ "do": "trashKept" })).unwrap()["days"].as_u64();
+    assert_eq!(kept(), Some(30));
+    ask(serde_json::json!({ "do": "trashDays", "days": 90 })).unwrap();
+    assert_eq!(kept(), Some(90));
+
     // Hidden: with it closed, every action is walked and nothing of the
     // hidden photo leaks: no id, no count, no byte
     ask(serde_json::json!({ "do": "albumNew", "album": "a".repeat(32), "name": "Both" })).unwrap();
@@ -138,13 +185,14 @@ fn photos_answer_only_unlocked_and_hidden_ones_ask_again() {
     assert!(ask(serde_json::json!({ "do": "summary", "view": "hidden" })).unwrap().as_array().unwrap().is_empty());
     let albums = ask(serde_json::json!({ "do": "albums" })).unwrap();
     assert!(!leaks(&albums) && albums[0]["count"] == 1);
-    for action in ["deep", "pixels", "details", "favourite", "hide", "trash", "restore", "caption"] {
+    for action in ["deep", "shot", "pixels", "details", "edits", "draft", "favourite", "hide", "trash", "restore", "caption"] {
         assert!(ask(serde_json::json!({ "do": action, "id": secret, "on": false, "text": "x" })).is_err(), "{action}");
     }
     assert!(ask(serde_json::json!({ "do": "edit", "id": secret, "recipe": null })).is_err());
     assert!(ask(serde_json::json!({ "do": "albumRemove", "album": "a".repeat(32), "ids": [secret] })).is_err());
     assert!(ask(serde_json::json!({ "do": "albumAdd", "album": "a".repeat(32), "ids": [secret] })).is_err());
-    for size in ["g", "g2", "s", "v/160x100"] { assert!(pic(size, &secret).is_err()); }
+    for size in ["g", "g2", "gs", "s", "v/160x100"] { assert!(pic(size, &secret).is_err()); }
+    assert!(pic("gs", &format!("{id}-{secret}")).is_err(), "a sheet with a hidden photo among others");
     // asked ahead while closed, it is never made for later
     ask(serde_json::json!({ "do": "ahead", "ids": [secret], "fit": "160x100" })).unwrap();
     // open: there, never kept by the window's cache; Empty Trash with it in
@@ -169,8 +217,12 @@ fn photos_answer_only_unlocked_and_hidden_ones_ask_again() {
     assert!(pic("d/0/0-0", &secret).is_err(), "nothing of it was kept");
     ask(serde_json::json!({ "do": "trash", "id": secret })).unwrap();
     ask(serde_json::json!({ "do": "deep", "id": id })).unwrap();
+    // the grid's glances: a view's, never Hidden's though it is open
+    assert!(pic("gl", "timeline").is_ok_and(|(b, _, keep)| b.len() > 4 && !keep));
+    assert!(pic("gl", "hidden").is_err() && pic("gl", "all").is_err());
     laptop.lock(Why::Asked);
     assert!(ask(serde_json::json!({ "do": "summary" })).is_err());
+    assert!(pic("gl", "timeline").is_err());
     assert!(pic("d/0/0-0", &id).is_err());
     assert!(pic("g", &id).is_err());
     assert!(pic("v/160x100", &id).is_err());

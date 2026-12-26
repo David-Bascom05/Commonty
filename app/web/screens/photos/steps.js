@@ -2,9 +2,11 @@
 // recipe as it then was, so any of them can be gone back to.
 "use strict";
 
-// no edit at all, and Revert to original
-export const plain = () => ({ turns: 0, flip: false, straighten: 0, crop: null, brightness: 0, contrast: 0, warmth: 0, saturation: 0, trim: null, markup: [] });
-export const same = (a, b) => JSON.stringify({ ...plain(), ...a }) === JSON.stringify({ ...plain(), ...b });
+// no edit at all, and Reset
+export const plain = () => ({ turns: 0, flip: false, straighten: 0, crop: null, brightness: 0, contrast: 0, warmth: 0, saturation: 0, filter: null, trim: null, markup: [] });
+// (a mark turned away and back is off by the last bits of its sums: the same)
+const said = (r) => JSON.stringify({ ...plain(), ...r }, (_, v) => (typeof v === "number" ? Math.round(v * 1e6) / 1e6 : v));
+export const same = (a, b) => said(a) === said(b);
 
 export function steps(first) {
   const all = [JSON.stringify(first)];

@@ -6,8 +6,22 @@ use super::*;
 
 pub(super) const LINK: &str = "pagelink";
 
-/// The pages a block's words lead to
-fn led(b: &Block) -> impl Iterator<Item = &str> { b.text.iter().filter_map(|s| s.marks.get(LINK)?.as_str()) }
+// whether words of a block, or in a table's cells, lead to the page
+fn leads(b: &Block, page: &str) -> bool {
+    b.text.iter().any(|s| s.marks.get(LINK).and_then(|p| p.as_str()) == Some(page)) || b.children.iter().any(|c| leads(c, page))
+}
+
+fn spans<'a>(b: &'a mut Value, out: &mut Vec<&'a mut Value>) {
+    for (k, v) in b.as_object_mut().into_iter().flatten() {
+        match k.as_str() {
+            "spans" => out.extend(v.as_array_mut().into_iter().flatten()),
+            "table" => for r in v.get_mut("rows").and_then(Value::as_array_mut).into_iter().flatten() {
+                for c in r.get_mut("cells").and_then(Value::as_array_mut).into_iter().flatten() { spans(c, out); }
+            },
+            _ => {}
+        }
+    }
+}
 
 impl Pages {
     /// The words from `start` to `end` ("@" and what was typed behind it) become a
@@ -16,7 +30,8 @@ impl Pages {
         let (_, n) = self.find(to).ok_or("no such page")?;
         let title = if n.title.trim().is_empty() { "Untitled".to_string() } else { n.title };
         let d = self.page_doc(page)?;
-        let text = d.blocks().iter().find(|b| b.id == block).map(plain).ok_or("no such block")?;
+        let (text, lead) = table::find(&d.blocks(), block).map(|b| (plain(b), table::lead(b))).ok_or("no such block")?;
+        let (start, end) = (start.saturating_add(lead), end.saturating_add(lead));
         let units: Vec<u16> = text.encode_utf16().collect();
         if start > end || end > units.len() { return Err("a range runs forward, inside the text".into()); }
         if text.len() + title.len() > MAX_TEXT { return Err("too long".into()); }
@@ -27,11 +42,13 @@ impl Pages {
 
     /// What the pages linked to in these blocks are called now
     pub(super) fn name_links(&self, blocks: &mut [Value]) {
-        let mut spans: Vec<&mut Value> = blocks.iter_mut().filter_map(|b| b.get_mut("spans")?.as_array_mut()).flatten().filter(|s| s["link"].is_string()).collect();
+        let mut all = vec![];
+        for b in blocks { spans(b, &mut all); }
+        let mut spans: Vec<&mut Value> = all.into_iter().filter(|s| s["page"].is_string()).collect();
         if spans.is_empty() { return; }
         let names: HashMap<String, (String, String)> = self.all_nodes().into_iter().map(|(_, n, _)| (n.page, (n.title, n.icon))).collect();
         for s in &mut spans {
-            match s["link"].as_str().and_then(|p| names.get(p)) {
+            match s["page"].as_str().and_then(|p| names.get(p)) {
                 Some((title, icon)) => { s["title"] = json!(title); s["icon"] = json!(icon); }
                 None => s["gone"] = json!(true),
             }
@@ -41,8 +58,8 @@ impl Pages {
     /// The pages that link to this one, each with the first words that do
     pub(super) fn links_to(&self, page: &str) -> Value {
         let hits: Vec<Value> = self.all_nodes().into_iter().filter(|(_, n, _)| n.page != page).filter_map(|(section, n, _)| {
-            let b = self.pages.get(&unhex(&n.page)?)?.blocks().into_iter().find(|b| led(b).any(|p| p == page))?;
-            let words: String = plain(&b).chars().take(160).collect();
+            let b = self.pages.get(&unhex(&n.page)?)?.blocks().into_iter().find(|b| leads(b, page))?;
+            let words: String = table::words(&b).join(" ").chars().take(160).collect();
             Some(json!({ "id": n.page, "title": n.title, "icon": n.icon, "kind": n.kind, "section": section, "block": b.id, "text": words }))
         }).collect();
         json!({ "pages": hits })
