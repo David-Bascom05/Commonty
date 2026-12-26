@@ -15,11 +15,11 @@ const LONGEST = 20_000; // ms its reader may take to draw some of the parts
 
 adopt("preview-3d", `
 .pv-3d { position: relative; height: clamp(300px, calc(100vh - 330px), 900px); background: linear-gradient(var(--paper), var(--ground)); }
-.pv.change .pv-3d { height: clamp(300px, 56vh, 640px); }
 .pv-canvas { display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; outline-offset: -2px; }
 .pv-canvas.held { cursor: grabbing; }
 .pv-cube { position: absolute; top: var(--s1); right: var(--s1); width: 92px; height: 92px; }
-@media (max-width: 640px) { .pv-3d, .pv.change .pv-3d { height: min(62vh, 460px); } }
+@media (max-width: 640px) { .pv-3d { height: min(62vh, 460px); } }
+.pv.change .pv-3d { height: 100%; }
 `);
 
 export function make({ of, root, body, size, tools, offer, ask, plainly }) {

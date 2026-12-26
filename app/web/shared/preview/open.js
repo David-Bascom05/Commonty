@@ -20,13 +20,17 @@ const VIEWERS = { stl: solid, "3mf": solid, step: solid, urdf: solid, obj: solid
 
 adopt("preview", `
 .pv { background: var(--paper); border: 1px solid var(--line); border-radius: var(--r-lg); overflow: hidden; }
-.pv-head { display: flex; align-items: center; gap: var(--s2); min-height: 48px; padding: 0 var(--s2) 0 var(--s4); border-bottom: 1px solid var(--line); background: var(--bar); font-size: var(--t-sm); }
+.pv-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); min-height: 48px; padding: 0 var(--s2) 0 var(--s4); border-bottom: 1px solid var(--line); background: var(--bar); font-size: var(--t-sm); }
 .pv-head .size { font-weight: 600; font-variant-numeric: tabular-nums; }
 .pv-head .grow { flex: 1; }
-.pv-ways { width: auto; gap: var(--s4); align-self: stretch; border: 0; margin-right: var(--s2); }
+.pv-ways { flex: none; width: auto; min-height: 48px; gap: var(--s4); align-self: stretch; border: 0; margin-right: var(--s2); }
 .pv-ways button { font-size: var(--t-sm); margin: 0; }
 .pv-tools { display: flex; align-items: center; gap: var(--s2); }
-.pv-path { padding: 14px var(--s4) 0; background: var(--bar); font: 500 14px var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pv-path { flex: none; padding: 14px var(--s4) 0; border: 0; background: var(--bar); color: inherit; font: 500 14px var(--mono); text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
+.pv-path:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.pv.change { display: flex; flex-direction: column; } .pv.change .pv-head { flex: none; }
+.pv.change:not(:has(> .pv-plain, .pv-table)) { height: var(--pv-room); }
+.pv.change .pv-body { flex: 1; min-height: 0; } .pv.change .pv-body > .pv-wait { height: 100%; }
 .pv-body { position: relative; }
 .pv-names { position: absolute; inset: 0; display: flex; pointer-events: none; }
 .pv-names span { flex: 1; padding: var(--s3) var(--s4); font: 600 var(--t-sm) var(--sans); color: var(--ink-3); }
@@ -41,7 +45,7 @@ adopt("preview", `
 .pv .pv-plain { margin: 0; } .pv .pv-plain > * { border: 0; border-radius: 0; }
 .pv .pv .pv-head { display: none; } .pv .pv { border: 0; border-radius: 0; }
 @media (max-width: 640px) {
-  .pv-head { flex-wrap: wrap; gap: 0 var(--s2); padding: 0 var(--s2) 0 var(--s3); }
+  .pv-head { gap: 0 var(--s2); padding: 0 var(--s2) 0 var(--s3); }
   .pv-ways:not([hidden]) { width: 100%; min-height: 44px; border-bottom: 1px solid var(--line-soft); }
   .pv-path { padding-left: var(--s3); }
   .pv-tools { gap: 0; min-height: 44px; flex-wrap: wrap; }
@@ -64,7 +68,8 @@ export function open(root, of) {
   const body = el("div", { className: "pv-body" }, el("div", { className: "pv-wait", text: "Loading…" }));
   const text = el("div", { className: "pv-plain" });
   const head = el("div", { className: "pv-head" }, ways, size, el("span", { className: "grow" }), tools);
-  const box = el("div", { className: `pv${of.change ? " change" : ""}` }, of.change ? el("div", { className: "pv-path", text: of.path, title: of.path }) : null, head, body);
+  const name = () => el("button", { type: "button", className: "pv-path", text: of.path, title: of.path, onclick: () => root.bring() }); // a heading to press: the kit's button looks like one
+  const box = el("div", { className: `pv${of.change ? " change" : ""}` }, of.change ? name() : null, head, body);
   const stop = () => { clearTimeout(late); worker?.terminate(); worker = null; };
   const wait = (then) => { clearTimeout(late); late = setTimeout(then, LONGEST); };
 
