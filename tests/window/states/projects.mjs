@@ -561,6 +561,13 @@ async function uncovered(p, width) {
       const s = document.querySelector(".pj-picked")?.getBoundingClientRect(), r = document.querySelector(".pj-list:not(.away) .pj-row.cursor")?.getBoundingClientRect(); key("Escape"); await wait(60);
       if (!s || !r) return "no panel or no row"; const side = innerWidth > 860;
       if (side ? s.left < r.right - 1 || s.right !== innerWidth : s.top < r.bottom - 1 || s.bottom !== innerHeight) return "the row at " + [r.left, r.top, r.right, r.bottom].map(Math.round) + " and the panel at " + [s.left, s.top, s.right, s.bottom].map(Math.round);
+      if (innerWidth > 720) return "";
+      // on a phone: the last row, pressed where the sheet comes, stays; and the page's end scrolls to just above the sheet
+      const rows = [...document.querySelectorAll(".pj-list:not(.away) .pj-row")], last = rows.at(-1), end = () => { for (let e = last; e; e = e.parentElement) if (/auto|scroll/.test(getComputedStyle(e).overflowY) || e === document.documentElement) e.scrollTop = 1e6; };
+      end(); await wait(100); const top = last.getBoundingClientRect().top; last.querySelector(".pj-pick-box").click(); await wait(100);
+      const moved = document.querySelector('.pj-list:not(.away) .pj-row[data-id="' + last.dataset.id + '"]').getBoundingClientRect().top - top; end(); await wait(100);
+      const low = document.querySelector('.pj-list:not(.away) .pj-row[data-id="' + last.dataset.id + '"]').getBoundingClientRect().bottom, sheet = document.querySelector(".pj-picked").getBoundingClientRect().top; key("Escape"); await wait(60);
+      if (Math.abs(moved) > 1) return "the pressed row moves " + moved; if (low > sheet + 1 || sheet - low > 120) return "the last row ends at " + low + ", the sheet begins at " + sheet;
       return ""; })()`);
     if (said) found.push(`picked, ${w} wide: ${said}`);
   }

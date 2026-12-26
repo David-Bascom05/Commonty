@@ -342,7 +342,8 @@ links         Git links, page links, attachments (Integrations)
   takes it back. Of issues of several teams, only what teams have in common is
   there. It covers no issue: at 860 px of width and less it stands under the
   list, and on a phone over the page's end, with the issue the keyboard is at
-  scrolled clear of it. An issue pressed to pick it stays where it is.
+  scrolled clear of it. There the list's end goes up by the sheet's height, so
+  every issue can be scrolled above it; one pressed to pick it stays where it is.
 - New issue is a title, a text and one row of these symbols. What was typed
   and not made is kept until it is made, discarded or the app is locked, one
   for new issues and one under each parent.

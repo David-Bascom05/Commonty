@@ -331,12 +331,16 @@ function around(live, stay, next, spot, before = []) {
 // on a phone the toasts stand over the sheet of the picked issues, not on it.
 // Set on their place itself: a rule that asks whether the page has a sheet
 // costs a board 60 ms at every draw
-const sheet = matchMedia("(max-width: 860px)");
+const sheet = matchMedia("(max-width: 860px)"), phone = matchMedia("(max-width: 720px)");
 function liftToast(on = selected.size > 0) {
   const up = on && sheet.matches ? root?.querySelector(":scope > .pj-picked")?.offsetHeight : 0;
   document.querySelector(".c-toasts").style.bottom = up ? `${up + 12}px` : "";
+  // the page's end goes up by the sheet's height: its last rows can be scrolled
+  // above it, and what was pressed stays where it is
+  const main = root?.querySelector(":scope > .pj-main");
+  if (main) main.style.paddingBottom = up && phone.matches ? `${up}px` : "";
 }
-sheet.addEventListener("change", () => { if (root?.isConnected) liftToast(); });
+for (const m of [sheet, phone]) m.addEventListener("change", () => { if (root?.isConnected) liftToast(); });
 
 // What can be done to issues, one or many: the right click's and Ctrl+K's.
 // Each a name, what it does and its key
