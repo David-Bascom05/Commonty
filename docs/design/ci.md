@@ -1065,7 +1065,9 @@ built from, the files it names outside its folder (`units.py`, `ALSO_READ`),
 the lock, the toolchain and its workflow. A VM test's inputs are its
 machines: vm.yml's build job evaluates a test here, at the commit the change
 is measured against and where it last passed, and starts no job for one whose
-machines are the same.
+machines are the same. A moved pin of a plain source (`flake = false`)
+starts only the VM tests whose Nix files name it (`repinned`); any other
+change to `flake.nix` or `flake.lock` starts all but the long ones.
 
 ### The flake's checks
 
@@ -1114,6 +1116,11 @@ A fault only they show is found before the release and not before the merge.
 Every gate job (`app-required`, `os-required`, `proofs-required`,
 `cargo-deny`, `storage-required`, `vm-required`) passes when the plan passed
 and no job failed or was cancelled; a skipped job is one the plan left out.
+But for `cargo-deny`, which is the test itself, a gate job runs only to say
+what is wrong, and fails. Where all passed it is skipped, and the run ends
+without waiting for one more machine; so it is the run that says it passed
+(`success`), and a skipped gate counts only in such a run: a cancelled run
+skips it too.
 No workflow listens to pull requests but the label's, so a push to one starts
 nothing, and a pull request from outside starts nothing at all. No workflow
 uses `pull_request_target` or a runner of ours. `.github/tests` holds these.
@@ -1174,12 +1181,19 @@ index's.
   sources, so a merge that changed no Rust builds nothing. It holds the whole
   target folder without incremental state and the tests' executables: a run
   tests what changed, and links that again.
+- Main builds on its last cache while the outside crates, the profiles and the
+  toolchain are the same, and from nothing when one of them changed. Where only
+  a line about our own crates in `Cargo.lock` or `Cargo.toml` did, our own are
+  built afresh and the outside ones kept.
 - After a merge Linux's, Android's and Windows' are built; the Macs', the
   scarce machines, once a day, or by hand (`gh workflow run app.yml -f macs=true`).
 - Cargo decides by file times and a checkout makes every file new, so the
   restore gives each file the time its content first came to the cache
   (`cache.py`, kept beside it). A crate built before that is built again,
   whichever run built it; only what a change touches, and what stands on it.
+- The program that draws a STEP file is no crate of the workspace, so what
+  it is built on has a cache of its own (139 MB). The program itself is
+  compiled and tried in every run that tests it: 7 s, 449 s without the cache.
 - GitHub keeps 10 GB and drops the least used. Each entry has a budget
   (`cache.py`, `BUDGET`), under 9 GB together, and the `caches` job, the only
   one that may delete any, drops what was replaced.
@@ -1282,7 +1296,7 @@ queue-label.yml   actions: write, no secret
 
 ## VM tests of this repository
 
-A test is a job, `vm (<name>)`, sixteen at a time, the longest first: it
+A test is a job, `vm (<name>)`, fifteen at a time, the longest first: it
 evaluates its test, builds what is not there yet, and runs it away from the
 network (`.github/vm-plan.py`). Where the test's machines are the same as at a
 commit where it passed, it runs nothing. A test whose cases need nothing of
