@@ -19,6 +19,9 @@
     { "title": "Movies", "pages": [
       "apps/movies/index", "apps/movies/add", "apps/movies/watch", "apps/movies/download", "apps/movies/tv", "apps/movies/settings", "apps/movies/shortcuts"
     ] },
+    { "title": "Music", "pages": [
+      "apps/music/index", "apps/music/add-songs", "apps/music/home", "apps/music/search", "apps/music/player", "apps/music/open-player", "apps/music/radio", "apps/music/playlists", "apps/music/playlist-folders", "apps/music/import-a-playlist", "apps/music/free-records", "apps/music/internet-archive", "apps/music/podcasts", "apps/music/covers-and-lyrics", "apps/music/trash", "apps/music/speakers", "apps/music/servers", "apps/music/subsonic-apps", "apps/music/settings", "apps/music/shortcuts"
+    ] },
     { "title": "Computers", "pages": [
       "apps/computers/index", "apps/computers/create", "apps/computers/connect", "apps/computers/manage"
     ] },

@@ -29,6 +29,14 @@ picture() {
     Movies) echo apps/movies/library ;;
     MoviesRibbon) echo apps/movies/title ;;
     MoviesImportPicked) echo apps/movies/add ;;
+    Music) echo apps/music/home ;;
+    MusicSuggest) echo apps/music/search ;;
+    MusicQueue) echo apps/music/queue ;;
+    MusicHub) echo apps/music/open-player ;;
+    MusicNewList) echo apps/music/playlists ;;
+    MusicRecordSave) echo apps/music/record ;;
+    MusicTrash) echo apps/music/trash ;;
+    MusicSettings) echo apps/music/settings ;;
     OrgList) echo sharing/list ;;
     OrgAcme) echo sharing/organisation ;;
     SettingsHardware) echo your-boxes/boxes ;;
