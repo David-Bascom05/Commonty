@@ -313,7 +313,7 @@ fn change<T: Default>(
 }
 
 fn change_keys(d: &Device, to: impl FnMut(&mut Vec<Key>)) -> Result<(), String> {
-    change(d, KEYS, |b| serde_json::from_slice(b).ok(), keep::merge_provider_keys, |v| serde_json::to_vec(v), to)
+    change(d, KEYS, |b| serde_json::from_slice(b).ok(), keep::merge_provider_keys, serde_json::to_vec, to)
 }
 
 /// Every name under `prefix`, sent to the boxes or not, without the chats deleted
@@ -523,7 +523,7 @@ impl AiDevice for Device {
     }
 
     fn ai_keep_apps(&self, keys: &[AppKey]) -> Result<(), String> {
-        change(self, APPS, |b| serde_json::from_slice(b).ok(), |a: Vec<AppKey>, b: Vec<AppKey>| openai::merge_keys(&a, &b), |v| serde_json::to_vec(v), |all| *all = openai::merge_keys(all, keys))
+        change(self, APPS, |b| serde_json::from_slice(b).ok(), |a: Vec<AppKey>, b: Vec<AppKey>| openai::merge_keys(&a, &b), serde_json::to_vec, |all| *all = openai::merge_keys(all, keys))
     }
 
     fn ai_chats(&self) -> Result<Vec<Value>, String> {
