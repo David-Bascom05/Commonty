@@ -401,8 +401,9 @@ impl Store {
         // what counts of this log as this device holds it
         let Some(from) = [cut, self.fork()].into_iter().flatten().min() else { return Ok(()) };
         let log: LogId = match self.read_local("next").try_into() {
-            Ok(log) => log,
-            Err(_) => {
+            // never the log in use: its journal is removed below
+            Ok(log) if log != self.replica.log => log,
+            _ => {
                 let log = match &mut self.logs {
                     Some(next) => next(),
                     None => commonty_storage::crypto::random_bytes::<16>().map_err(|_| Error::Keys)?,
@@ -427,10 +428,23 @@ impl Store {
         if !self.chain.signers.contains_key(&old.log) {
             let _ = std::fs::remove_file(journal_path(&self.dir, &old.log));
         }
-        self.keep_local("next", &[])?;
+        self.switched()
+    }
+
+    /// What was noted for a change of log, forgotten once the new one is named
+    fn switched(&self) -> Result<(), Error> {
         self.keep_local("fork", &[])?;
         self.keep_local("uncounted", &[])?;
-        Ok(())
+        // last: while it is there, the next open does this again
+        self.keep_local("next", &[])
+    }
+
+    /// Finishes a change of log that stopped once the new one was named
+    pub(crate) fn finish_switch(&self) -> Result<(), Error> {
+        match self.read_local("next") == self.replica.log {
+            true => self.switched(),
+            false => Ok(()),
+        }
     }
 
     fn carry_over(&mut self, old: &Replica<Journal, crate::seal::Keys>, from: u64, there: There, counted: bool) -> Result<(), Error> {

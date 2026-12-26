@@ -240,6 +240,7 @@ impl Store {
         let mut store = Store { state, replica, keys, chain, dir: dir.to_path_buf(), links, links_file, accepts, examined: None, logs: None, one_by_one: false, closing: false, syncing: false, _lock: lock };
         let after = store.after();
         store.replica.raise(after);
+        store.finish_switch()?;
         store.finish_recovery()?;
         Ok(store)
     }
