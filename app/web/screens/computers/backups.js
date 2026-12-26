@@ -64,13 +64,14 @@ const goBack = (c, s, then) => confirmPopup({ title: `Go back to ${moment(s.at)}
   text: `${c.name} stops, is backed up as it is now, and then gets its disks as they were. /home goes back too.`,
   onyes: () => ask({ do: "goBack", id: c.id, at: s.at, save: s.save }).then(then, (e) => { fail(e); throw e; }) });
 
-// `from`: the computer they are of; `back`: what going back does, where it can
-function list(from, saves, busy, back) {
+// `from`: the computer they are of; `back`: what going back does, where it
+// can; `open`: { all }, whether every one is shown, kept over a drawing
+function list(from, saves, busy, back, open = {}) {
   const wrap = el("div", { className: "card rows" });
-  const draw = (n) => wrap.replaceChildren(...saves.slice(0, n).map((s) => el("c-row", { icon: "clock", title: moment(s.at),
+  const draw = (n) => wrap.replaceChildren(...[...saves.slice(0, n).map((s) => el("c-row", { icon: "clock", title: moment(s.at),
     end: el("span", { className: "cp-acts" }, back ? Object.assign(button("Go back", () => back(s)), { disabled: busy }) : null, button("New computer", () => newFrom(from, s))) })),
-  saves.length > n ? el("c-row", { title: `${saves.length - n} older`, end: button("Show all", () => draw(saves.length)) }) : null);
-  draw(SHOWN);
+  saves.length > n ? el("c-row", { title: `${saves.length - n} older`, end: button("Show all", () => { open.all = true; draw(saves.length); }) }) : null].filter(Boolean));
+  draw(open.all ? saves.length : SHOWN);
   return wrap;
 }
 
@@ -78,6 +79,7 @@ function list(from, saves, busy, back) {
 export function backupsTab(c) {
   const box = el("div", { className: "tab cp-sects" }, el("div", { className: "empty", text: "Loading…" }));
   let was = "", timer = 0;
+  const open = {};
   const from = { id: c.id, name: c.name, os: c.os, cores: c.cores, memory: c.memory };
   const run = async () => {
     clearTimeout(timer);
@@ -93,15 +95,13 @@ export function backupsTab(c) {
   };
   const saveNow = () => ask({ do: "saveNow", id: c.id }).then(run, fail);
   const draw = (v) => {
-    const all = box.querySelector(".card.rows")?.childElementCount > SHOWN + 1;
     const last = v.saves[0];
     const wait = v.doing ? el("span", { className: "cp-pill wait", role: "status" }, el("span", { className: "c-spin", ariaHidden: "true" }), DOING[v.doing]) : button("Back up now", saveNow, "primary");
     box.replaceChildren(...[
       v.error ? el("div", { className: "cp-wide" }, el("c-notice", { tone: "warn", failure: v.error })) : null,
       section("Last backup", el("div", { className: "card rows" }, el("c-row", { icon: "clock", title: last ? moment(last.at) : "None yet",
         meta: progress(v) || "Every day, while Commonty is open on a desktop or laptop", end: wait }))),
-      v.saves.length ? section("Backups", list(from, v.saves, Boolean(v.doing), (s) => goBack(c, s, run))) : null].filter(Boolean));
-    if (all) [...box.querySelectorAll("c-button")].find((b) => b.label === "Show all")?.click();
+      v.saves.length ? section("Backups", list(from, v.saves, Boolean(v.doing), (s) => goBack(c, s, run), open)) : null].filter(Boolean));
   };
   run();
   return box;
