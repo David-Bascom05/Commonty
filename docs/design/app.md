@@ -204,12 +204,19 @@ killing the process under the smoke check).
   failure) and are not done.
 - A page that keeps dying (a film that kills it every time) is loaded again
   three times in a minute, then left, and said in the log.
+- A page whose process lives but which does not answer (a film's player
+  waiting for good) is no end WebKit tells of. The app asks it for a word
+  every 5 seconds; one that gave none for 20 is ended and loaded again, within
+  the same limit. Not while the page holds something it could not save, nor
+  while it asks the person something itself, nor in the walk, which has to
+  see a hang.
 - Threats: a loop of restarts (the limit, a unit test); the restart as a way
   round the lock (the lock is the app's, not the page's: a fresh page asks
-  status and gets "locked"); a web process that is alive and does not answer
-  is not an end WebKit tells of (the walk's stacks say it, below).
+  status and gets "locked"); a page only waiting for the person taken for a
+  hung one, and what was typed lost (the exceptions above, a unit test).
 - Test: `smoke` kills the web process once the page has loaded and passes
-  only when a page asks again (`SMOKE_WEB_PROCESS_ENDS`, `check-native-ui.sh`).
+  only when a page asks again (`SMOKE_WEB_PROCESS_ENDS`, `check-native-ui.sh`),
+  and again with the process stopped instead (`SMOKE_WEB_PROCESS_HANGS`).
 
 ### The walk when the page stops answering
 
@@ -251,10 +258,22 @@ first paint 41 to 51 but seek 188 ms; and one llvmpipe thread, 130 ms). A walk
 on a computer with a GPU, or a faster software path, drops the variable: it
 refuses nothing now, and `WALK_FAR_SEEKS` is how to prove the player there.
 
-With the variable, a walk's player hangs in far seeks about once in 500: the
-walk's price until then, and a hang there is this one (the stacks say it:
-main thread in `gst_element_change_state` or `gst_pad_push_event`, the
-video sink's thread parked in WebKit).
+With the variable, a walk's player hangs in far seeks about once in 500 (the
+stacks say it: main thread in `gst_element_change_state` or
+`gst_pad_push_event`, the video sink's thread parked in WebKit). Counted
+again on 2026-12-26, 300 far seeks a window: with it 5 windows of 8 hung (four
+at a time), without it 0 of 8 (2400 seeks, two at a time). So the player's
+steps, which seek in a playing film and have none of those budgets, are walked
+in a window of their own without the variable (`WALK_PLAYER=only`, log
+`walk-player.log`), and the others with it (`WALK_PLAYER=apart`); a test holds
+that the two leave no step out.
+
+It is WebKit's own order, not one the page can avoid: it changes its player's
+state by itself once a seek's picture has come (one hang), and flushes the
+playing film for the seek (another), while the sink waits for the page.
+`WALK_BACK_SEEKS=n` repeats the shortest path found, right after the player
+opens: a seek whose stream begins during a long append, then the bar on and
+back before the next stream has begun.
 
 Photos' tiles are decoded by the page, never in a worker (photos.md,
 Browsing), and the walk keeps the variable set.
