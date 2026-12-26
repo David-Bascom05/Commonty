@@ -26,7 +26,7 @@ use commonty_storage::client::Client;
 use commonty_storage::reader::FileReader;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::cell::OnceCell;
+use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Read, Seek, SeekFrom};
 use std::sync::Arc;
@@ -51,6 +51,8 @@ const GRACE: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 120 });
 /// How often it is looked whether something changed, and the first and the
 /// longest wait after something failed.
 const LOOK: Duration = Duration::from_secs(60);
+/// How long one that was found not to be over is left alone.
+const ENDS: Duration = Duration::from_secs(3600);
 const SOON: Duration = Duration::from_secs(15);
 const LONGEST: Duration = Duration::from_secs(1800);
 /// How often the site is asked whether it still has the index.
@@ -174,6 +176,8 @@ struct Looking {
     /// The account's recovery key and what was taken out of its ways in, as
     /// the openers were last looked at; when the site was last sent the index.
     gone: Option<([u8; 32], Vec<[u8; 32]>)>,
+    /// When a link past its end by this device's clock was found not to be over.
+    ends: Option<Instant>,
     site: Option<Instant>,
 }
 
@@ -520,12 +524,27 @@ impl Device {
 
     /// Takes out what the person ended and what is past its end: first the
     /// order, which every box goes by, then the packs, then what is kept.
+    /// This device's clock alone ends nothing (`over`).
     fn link_ends(&self, s: &Sitting, all: &BTreeMap<String, Record>) -> Result<(), String> {
-        let over: Vec<&String> = all.iter().filter(|(_, r)| r.ended || past(r)).map(|(id, _)| id).collect();
+        // one that was found not to be over is looked at again in an hour
+        let looked = s.memory(|l: &mut Looking| l.ends).ok_or("locked")?.is_some_and(|t| t.elapsed() < ENDS);
+        let maybe: Vec<(&String, &Record)> = all.iter().filter(|(_, r)| r.ended || past(r) && !looked).collect();
+        if maybe.is_empty() {
+            return Ok(());
+        }
+        let at = if maybe.iter().all(|(_, r)| r.ended) { 0 } else { self.users()?.read_list(&self.account_key()?, &commonty_links_boxes::list_id(&self.account_key()?))?.1 };
+        let found = RefCell::new(Vec::new());
+        self.link_order(&|links| {
+            *found.borrow_mut() = maybe.iter().filter(|(id, r)| over(r, links.get(*id), at)).map(|(id, _)| *id).collect();
+            links.retain(|id, _| !found.borrow().contains(&id));
+        })?;
+        let over = found.into_inner();
+        if over.len() < maybe.len() {
+            s.memory(|l: &mut Looking| l.ends = Some(Instant::now()));
+        }
         if over.is_empty() {
             return Ok(());
         }
-        self.link_order(&|links| links.retain(|id, _| !over.contains(&id)))?;
         // nobody can open it now, and the person is shown so
         self.forget_links(&|p| over.iter().any(|id| p == path(id, "shown") || p == path(id, "making")))?;
         // what is being sent for one of them stops at its next step
@@ -660,6 +679,11 @@ impl Device {
         // made and not ordered yet, or only its end was changed
         if same && shown.password == r.password && shown.parts.is_some() {
             return self.link_ordered(s, id, r, &mut shown);
+        }
+        // one that was made and whose order failed is ordered first: packs go
+        // only when a list in force names them no more
+        if shown.parts.is_some() && !ordered {
+            self.link_ordered(s, id, r, &mut shown)?;
         }
         let keys = link_of(r)?.keys(r.password.as_deref());
         let space = self.link_space(true)?.ok_or("the links have no space")?;
@@ -857,8 +881,38 @@ impl Device {
     }
 }
 
+/// Past its end by this device's clock: not worked on and not shown.
 fn past(r: &Record) -> bool {
     r.until > 0 && r.until <= now()
+}
+
+/// Whether a link's sealed copy may go: the person ended it, or its end is past
+/// by the users service's signed time `at`, and so is the end the index in
+/// force gives it (another device may have moved it, which is not known here).
+fn over(r: &Record, holds: Option<&Entry>, at: u64) -> bool {
+    let gone = |until: u64| until > 0 && until <= at;
+    r.ended || gone(r.until) && holds.is_none_or(|e| gone(e.until))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_clock_that_is_ahead_ends_no_link() {
+        let r = |until, ended| Record { app: "files".into(), from: vec![], address: String::new(), made: 1, until, password: None, ended, by: String::new() };
+        let e = |until| Entry { until, lock: None, parts: String::new(), parts_len: 0 };
+        // the device thinks it is past, the signed time says not yet
+        assert!(past(&r(1000, false)) && !over(&r(1000, false), Some(&e(1000)), 999));
+        assert!(over(&r(1000, false), Some(&e(1000)), 1000));
+        assert!(over(&r(1000, false), None, 1000), "it was never shown, or is out already");
+        // moved on another device, or without an end now
+        assert!(!over(&r(1000, false), Some(&e(5000)), 1000));
+        assert!(!over(&r(1000, false), Some(&e(0)), 1000));
+        assert!(!over(&r(0, false), Some(&e(0)), u64::MAX));
+        // the person's own word needs no time
+        assert!(over(&r(0, true), Some(&e(0)), 0));
+    }
 }
 
 /// One link's work: whose packs, where they go, and what they are read from.
