@@ -3282,6 +3282,9 @@ fn desktop() -> Vec<Step> {
         // the map (photos.md, Map): MapLibre from the app's own files, its
         // worker from the app's origin under the content policy, the
         // clusters drawn, and the page's own OpenStreetMap credit
+        // all a first look draws has been drawn once, out of sight, while
+        // the person did nothing: the numbers and the names too
+        s("PhotoMapReady", "", "=(window.__note = JSON.stringify(window.__mapPhases)) && ['photos', 'numbers', 'names'].every((k) => window.__mapPhases[`warm ${k}`])"),
         // the pointer comes to its button, then clicks
         s("PhotoMap", "(() => { window.__mapErrors = window.__errors.length; [...document.querySelectorAll('.ph-nav button')].find((b) => b.textContent.trim() === 'Map').dispatchEvent(new PointerEvent('pointerover', { bubbles: true })); setTimeout(() => __w.click('.ph-nav button', 'Map'), 400); })()", "=(window.__note = `map on screen ${Math.round(window.__map?.first)} ms after the click (${JSON.stringify(window.__mapPhases)}), drew ${document.querySelector('.ph-map')?.dataset.drawn}, errors ${window.__errors.slice(window.__mapErrors).join(' | ')}`) && window.__map.first >= 0 && window.__map.first < 300 && window.__mapPhases.photos >= window.__mapPhases.drawn && window.__mapPhases.grouping <= window.__mapPhases.drawn && window.__mapPhases.shown > window.__mapPhases.photos && +document.querySelector('.ph-map')?.dataset.drawn >= 2 && window.__errors.length === window.__mapErrors && document.querySelector('.ph-map-credit')?.textContent === '© OpenStreetMap' && !document.querySelector('.maplibregl-ctrl-attrib')"),
         // a photo opened from the map is the library's like any other: its
