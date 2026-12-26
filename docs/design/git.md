@@ -1303,9 +1303,10 @@ Not yet:
   names, whichever is picked in the header. Their issues and pull requests
   are kept in the space as its files are: each batch is signed by its
   writer's device and judged by the rung the writer held when it was
-  written, so what someone wrote stays after they leave. Writing one is
-  writing to the space, so it takes Write; those with Read or Comment read
-  them. A merge and its record go out as one change; a change that comes
+  written, so what someone wrote stays after they leave. That time is the writer's
+  own word, and whoever has Write can change any file of the space: its
+  members with Write trust each other. Writing an issue is writing to the
+  space, so it takes Write; those with Read or Comment read them. A merge and its record go out as one change; a change that comes
   second to another member's is made again on theirs. Notifications, stars
   and branch rules there, and moving a repository into an organisation:
   next.
