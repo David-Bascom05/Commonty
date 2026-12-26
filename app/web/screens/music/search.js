@@ -9,11 +9,12 @@ import { el, icon } from "../../kit/dom.js";
 // `here()`: whether Music is on the screen; `cover(name, art, shape)`;
 // `typed(words)`: at each letter; `names(words, found)`: what was found;
 // `choose(name)`, `play(name)` (null: that kind only opens), `genre(g)`,
-// `search(words)`: the words as they are.
+// `search(words)`: the words as they are; `ownOnly()`: the person's own music
+// alone is searched; `scope(then)`: the two buttons that choose it.
 
 const KINDS = { song: "Song", album: "Album", artist: "Artist", playlist: "Playlist", station: "Station" };
 
-export function suggestions({ here, ask, cover, typed, names, choose, play, genre, search }) {
+export function suggestions({ here, ask, cover, typed, ownOnly, scope, names, choose, play, genre, search }) {
   let box = null;
   // the rows an arrow goes to: { node, take }; the one lit; the words they are for
   let rows = [];
@@ -82,11 +83,12 @@ export function suggestions({ here, ask, cover, typed, names, choose, play, genr
       });
     } else {
       inside = [
+        scope(read), // in the list
         ...(r.recent.length ? [el("div", { className: "mu-sughead" }, el("b", { text: "Recent searches" }),
           el("button", { type: "button", className: "mu-link", tabIndex: -1, text: "Clear all", onclick: () => again({ do: "catalogueRecent", op: "clear" }) }))] : []), // in the list
         ...r.recent.map((w) => option(() => search(w), el("span", { className: "mu-art none" }, icon("search")), el("span", { className: "what" }, el("b", { text: w })),
           side(`Forget ${w}`, "x", () => again({ do: "catalogueRecent", op: "remove", words: w })))),
-        ...(r.genres.length ? [el("div", { className: "mu-sughead" }, el("b", { text: "Genres" })),
+        ...(r.genres.length && !ownOnly() ? [el("div", { className: "mu-sughead" }, el("b", { text: "Genres" })),
           el("div", { className: "mu-chips" }, ...r.genres.map((g) => el("button", { type: "button", className: "mu-chip", text: g.title, onclick: () => done(() => genre(g)) })))] : []), // in the list
       ];
     }
@@ -113,6 +115,7 @@ export function suggestions({ here, ask, cover, typed, names, choose, play, genr
     const answer = (r) => {
       if (mine !== asked || !here()) return;
       words = now;
+      if (r.names && ownOnly()) r = { ...r, names: r.names.filter((n) => !n.source) };
       draw(r);
       if (r.names) names(now, r.names);
       if (entered) pick();

@@ -57,6 +57,39 @@ fn next_track_is_opened_and_decoded_ahead() {
 }
 
 #[test]
+fn songs_added_play_after_the_last_and_only_in_the_queue_they_are_for() {
+    let mut lib = Lib::default();
+    let refs: Vec<_> = ["a", "b", "c"].iter().map(|n| lib.add(n, wav(8000, 1, &tone(8000, 1, 8000, 440.0, 0.3)))).collect();
+    let (p, clock) = player(8000, 1);
+    let queue = |i: usize| LockedQueue::build(&lib, &refs[i..=i]).unwrap();
+    p.set_queue(queue(0), 0).unwrap();
+    let of = p.alive();
+    clock.run_ms(500);
+    assert!(p.add(&of, queue(1)).unwrap());
+    clock.run_ms(1000);
+    assert_eq!((p.status().at, p.status().playing), (1, true), "on into the one added");
+    // played out before more came: it goes on
+    clock.run_ms(2000);
+    assert!(!p.status().playing);
+    assert!(p.add(&of, queue(2)).unwrap());
+    clock.run_ms(300);
+    assert_eq!((p.status().at, p.status().playing, p.snapshot().queue.len()), (2, true, 3));
+    // paused, it stays so; and what comes for a queue put away is not in the new one
+    p.pause();
+    assert!(p.add(&of, queue(0)).unwrap());
+    assert!(!p.status().playing);
+    p.set_queue(queue(1), 0).unwrap();
+    assert!(!p.add(&of, queue(2)).unwrap());
+    assert_eq!(p.snapshot().queue.len(), 1);
+    // a list repeated goes through what was added before it begins again
+    p.set_repeat(Repeat::All).unwrap();
+    clock.run_ms(900);
+    assert!(p.add(&p.alive(), queue(2)).unwrap());
+    clock.run_ms(500);
+    assert_eq!(p.status().at, 1);
+}
+
+#[test]
 fn a_wait_for_sound_is_told_once_per_press_and_jump() {
     let mut lib = Lib::default();
     let refs: Vec<_> = ["a", "b"].iter().map(|n| lib.add(n, wav(8000, 1, &tone(8000, 1, 80_000, 440.0, 0.3)))).collect();
@@ -342,4 +375,31 @@ fn a_busy_decoder_never_holds_up_the_controls() {
     clearing.join().unwrap();
     assert!(cleared.load(Ordering::Acquire));
     assert!(p.status().track.is_none());
+}
+
+#[test]
+fn volume_goes_there_without_a_click_and_stays() {
+    let whole = to_f32(&tone(R, 2, 88_200, 440.0, 0.5));
+    let mut lib = Lib::default();
+    let file = wav(R, 2, &tone(R, 2, 88_200, 440.0, 0.5));
+    let a = lib.add_entry(entry("a", &file), file, None);
+    let (p, clock) = player(R, 2);
+    p.set_queue(LockedQueue::build(&lib, std::slice::from_ref(&a)).unwrap(), 0).unwrap();
+    assert_eq!(clock.take(4410), whole[..8820], "full volume leaves the samples as they are");
+    p.set_volume(0.25);
+    let got = clock.take(8820);
+    let want = &whole[8820..];
+    // each frame's part of the sample moves by no more than the ramp's step
+    let parts: Vec<f32> = got.iter().zip(want).filter(|(_, w)| w.abs() > 0.1).map(|(g, w)| g / w).collect();
+    assert!(parts.windows(2).all(|w| w[1] <= w[0] + 1e-4 && w[0] - w[1] < 0.05), "a step is heard");
+    assert!(got[8820..].iter().zip(&want[8820..]).all(|(g, w)| (g - w * 0.25).abs() < 1e-4));
+    // the next queue is as loud; none at all is silence
+    p.set_volume(0.0);
+    p.pause();
+    p.set_volume(0.0);
+    p.set_queue(LockedQueue::build(&lib, &[a]).unwrap(), 0).unwrap();
+    assert!(clock.take(4410).iter().all(|s| *s == 0.0));
+    p.set_volume(f32::NAN);
+    clock.take(4410);
+    assert_ne!(clock.take(441)[200], 0.0);
 }
