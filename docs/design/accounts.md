@@ -249,9 +249,10 @@ Decided with David 2026-12-06; not implemented yet.
 - It locks again when the app closes, when the computer or phone
   locks, and after 30 minutes idle (changeable per device).
 - Before any of these locks the window saves what was typed last, for at most
-  300 ms; then it locks, whatever the window holds or answers. Nothing is
-  written while locked. A draft is saved within a second of a pause anyway
-  (`app/tauri/src/leaving.rs`).
+  300 ms; then it locks, whatever the window holds or answers. A lock the
+  person asks for waits for a change in Files that is not done yet, 2.5 s at
+  most, and then asks. Nothing is written while locked. A draft is saved
+  within a second of a pause anyway (`app/tauri/src/leaving.rs`).
 - Some actions ask again even while unlocked: revoking a device, deleting for
   good, changing passkeys, and sharing private data with someone new.
 - Keys are only unlocked by the Commonty app (app.md).
