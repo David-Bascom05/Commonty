@@ -171,6 +171,15 @@ const TESTS = {
     await page({ repo: { ...garden, owner: "bob" } }, to.repo("bob", "garden"));
     must(!button("zip"), "another member's is offered here");
   },
+  async "the row over the files stays one line, the search giving way first"() {
+    await page({ repo: { owner: "bob", name: "garden", public: true, defaultBranch: "main", commits: 1, branches: 1 }, watch: { level: "participating" } }, to.repo("bob", "garden"));
+    const row = box.querySelector(".tools"), parts = [...row.children].filter((c) => !c.classList.contains("grow"));
+    row.style.width = "2000px";
+    const needs = parts.reduce((n, c) => n + c.getBoundingClientRect().width, 0) + 12 * parts.length;
+    row.style.width = `${needs - 60}px`;
+    const middles = parts.map((c) => { const r = c.getBoundingClientRect(); return (r.top + r.bottom) / 2; });
+    must(Math.max(...middles) - Math.min(...middles) < 8, `at ${Math.round(needs - 60)} px: ${middles.map(Math.round)}`);
+  },
 };
 
 const lines = [];

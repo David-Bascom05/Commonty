@@ -1049,7 +1049,7 @@ function goToFile(p, host, ref) {
     if (e.key === "Escape") { input.value = ""; draw(); }
     if (e.key === "Enter") panel.querySelector("a.item")?.click();
   });
-  const wrap = el("div", { className: "pop-wrap" }, find, panel);
+  const wrap = el("div", { className: "pop-wrap go-to-file" }, find, panel);
   document.addEventListener("pointerdown", function outside(e) {
     if (!wrap.isConnected) { document.removeEventListener("pointerdown", outside); return; }
     if (!wrap.contains(e.target)) panel.hidden = true;
