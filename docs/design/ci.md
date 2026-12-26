@@ -89,8 +89,9 @@ done. The app's sender takes the queue:
 - A public repository's Linux job that needs nothing of the owner's goes to
   any box. Every other approved job (a private repository, Windows, Android,
   minutes used up) goes to one of the owner's own boxes that has its image
-  ready, one at a time per box. A job that needs a secret, an OIDC token or
-  an environment waits in the queue: the sender cannot give those yet.
+  ready, one at a time per box. A job that needs an OIDC token waits in the
+  queue: the sender cannot give one yet. A job naming an environment goes only
+  as that environment's rules say ([git.md](git.md), Environments).
 - Size comes from the job's labels (`cpu-8`, `memory-32gb`; GitHub has no
   labels for this, so these are Commonty's), else GitHub's standard runner,
   and never more than the box's owner gives one job: the box publishes its
@@ -435,7 +436,9 @@ gollum, discussion, discussion_comment, page_build
   GitHub's (`opened`, `synchronize`, `reopened` for pull requests). Cron
   lines in UTC, five minutes apart at least. `workflow_dispatch` inputs are
   typed and checked (string, boolean, number, choice, environment).
-- An invalid workflow is listed with why; it stops nothing else.
+- An invalid workflow is listed with why, first in the run list of the
+  device that took the push, until its branch is pushed again; it stops
+  nothing else.
 
 ### Who may trigger
 
@@ -1063,6 +1066,26 @@ machines: vm.yml's build job evaluates a test here, at the commit the change
 is measured against and where it last passed, and starts no job for one whose
 machines are the same.
 
+### The flake's checks
+
+`checks` evaluates every check of the flake that is no VM test (`CHECKS`,
+`.github/nixchecks.py`) and builds those whose derivation is not on main's
+record of what passed. A derivation's name is a hash of all it is made from, so
+no list says which files a check reads. A green run leaves the names of what it
+built itself as an artifact. After a merge `passed.yml` adds them to the
+record, a cache only main writes, for a run of this repository's `os.yml` that
+was dispatched and green, whose commits are all on main (its merges may add
+nothing of their own), and whose `os.yml` and `nixchecks.py` are main's. It
+builds nothing. A run without a record, or with a check that does not evaluate,
+builds all; so does a complete run, whatever the record says. As with every
+earlier pass, who may already push here could forge one, by a planted cache of
+their branch too.
+
+In the same job, beside the building, run the scripts' own tests; the one that
+evaluates every check runs for a change to what an evaluation reads or to
+`.github`; the disk keys' power cuts for one to
+`os/base/disks`, `tests/disks` or `.github` (`STEPS`, `changes.py`).
+
 A run started by hand for one VM test (`check`) is titled `vm by hand
 <name>` and counts for nothing: not for the release gate, not as an earlier
 pass. The full Ubuntu image's (`ci-vm-ubuntu-full`) is the one exception: its
@@ -1073,12 +1096,17 @@ offer it (os.yml, `boxes`).
 What only a complete run tests, and the queue does not:
 
 - the Intel Mac: it shares the other Mac's code;
-- Windows and the Macs for a change to files with no code for one system
-  (`platform_change`);
+- Windows and the Macs for a change with no code for one system: of a Rust file
+  the top-level items it alters count, and the app's configuration, its start
+  test and its locked test always do (`platform_change`);
 - the long VM tests (`LONG`), unless their own files
   change;
-- VM tests of other services than the change's (`AREAS`; a path not in it
-  starts every one whose machines it alters).
+- VM tests of other services than the change's (`AREAS`). For a path not in it
+  the plan reads which crates the boxes and the tests' machines are built from
+  (`boxes`): a crate in none of them starts nothing, one that is in some starts
+  the tests of what is built from it, and a path it cannot place starts every
+  test whose machines it alters. The lock and the workspace's manifest count for
+  the box's crates whose own packages changed (`shared`).
 
 A fault only they show is found before the release and not before the merge.
 
@@ -1096,8 +1124,8 @@ app  linux             every crate's tests and clippy but storage's
      platforms         the app's crates on Windows and the Macs
      platforms-lint    their clippy
      android           the app and its key store, built for Android
-os   checks            the flake's quick checks, the workflows' own tests
-     builds            the control and accounts Workers, storage as it ships
+os   checks            the flake's checks but the VM tests, the workflows' own
+                       tests, every box's evaluation
      engine            every job here planned by the pinned CI engine
      ci-windows        core/ci's Windows crates, checked
 storage tests          storage, transport and network, in both builds
@@ -1166,6 +1194,11 @@ stable rustc). What ships is built by stable cargo alone, with each package's
 own features. `.github/test-run.py` runs four test binaries at a time, the
 longest first, so a test keeps to folders and ports of its own. The folders
 are in memory where 4 GB are free: the tests waited mostly for the disk.
+
+The walk's machines share one build (`walk-build` in `app.yml`), handed over as
+an archive of the five programs the walk runs. A walk of one machine builds for
+itself, which is sooner than waiting for another job. The Linux tests build
+their own: they link the crates, not only the programs.
 
 ### Debug information and optimisation
 
@@ -1256,7 +1289,8 @@ each other lists them (`parts`): each is a job, `vm (<name>) (<part>)`, and
 the test passed only if every one did. No job takes anything another one
 built, but three slow parts that only `flake.lock` changes (the ZFS module,
 the boot signer, the secrets' reader: `tests/kept.nix`), which main keeps in
-its cache by store path (`kept.yml`). All on GitHub's own runners; what they need of one is in
+its cache by store path (`kept.yml`), as it does the outside crates of
+the flake's checks, each a derivation of its own. All on GitHub's own runners; what they need of one is in
 [repository-ci.md](repository-ci.md), VM tests.
 
 ## Units and their promises
@@ -1279,10 +1313,19 @@ a unit's src, not its api.txt             that unit's tests and walk sections
 a unit's api.txt, tests/contract*.rs,     that unit and every unit above it
   Cargo.toml or build.rs
 app/web/screens/<service>/                the walk's <service> section
-other app/web, app/isolation, walk.rs     the whole walk
-Cargo.toml, Cargo.lock, app.yml           everything of the app
+app/web/shared/<part>/                    the sections of the screens that load it
+other app/web, app/isolation              the whole walk
+walk.rs: steps of a section               that section
+app.yml: a job                            that job, whole
+Cargo.toml, Cargo.lock                    the crates whose outside crates changed,
+                                          and every unit above them
+anything else in those four files         everything they are read for
+rust-toolchain.toml                       everything of the app
 *.md                                      nothing
 ```
+
+A page starts no lint for Android and no build of the app in the linux job: its
+audits (`app/core/tests/config.rs`) read the files alone.
 
 An internal change that breaks a dependent is a promise never written down:
 the complete run catches it, and the fix is a contract test.
@@ -1388,9 +1431,9 @@ involved, so a box takes public jobs whether or not it has been claimed.
 - Decided on the device: the dispatcher reads the account's minutes left
   from the controller (`allowance`, which the app's sender reads every half
   minute while unlocked and keeps beside the queue for an hour); a job that
-  may go anywhere (`runs: any-box`) is a public one. A job with a secret,
-  an OIDC token or an environment, or no runner image, is not sent to any
-  box.
+  may go anywhere (`runs: any-box`) is a public one. A job with a secret or
+  an environment goes only to the owner's own boxes; one with an OIDC token,
+  or no runner image, is not sent to any box.
 - Submitted by the device: its own key is the subject (the controller takes
   a job only from a device that speaks for the account, and holds the
   permits, notices and approval to it), the Input signed with it, its
@@ -1642,8 +1685,7 @@ Built (`core/ci`, `os/services/ci`):
 
 Not yet:
 
-- OIDC tokens and environments (and their secrets) on queued jobs; stopping a job
-  sent by hand.
+- OIDC tokens on queued jobs; stopping a job sent by hand.
 - Private jobs on a pinned box: it has no owner key to take a job with
   until it is claimed by its console code.
 - A page in the app for sending a private job (the `control` command's

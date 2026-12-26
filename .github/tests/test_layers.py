@@ -37,6 +37,11 @@ class Layers(unittest.TestCase):
                  for top in ("core", "app", "os", "workers", "fleet", "tests")
                  for f in glob.glob(os.path.join(units.ROOT, top, "**", "Cargo.toml"), recursive=True)
                  if not {"target", "node_modules"} & set(f.split(os.sep))}
+        # what fetch.sh fetched, on a machine that built the program below
+        found = {f for f in found if not f.startswith("core/shapes/forgecad/")} - {"core/shapes/forgecad"}
+        # the one program with a lock file of its own: it is made of ForgeCAD's
+        # crates, fetched only by who builds it (docs/design/previews.md, STEP)
+        found -= {"core/shapes/program"}
         self.assertEqual(sorted(found - set(deps)), [], "add it to the members in Cargo.toml (docs/design/layers.md)")
 
     def test_no_new_wrong_dependency(self):
@@ -79,6 +84,7 @@ THREADS = {
     "app/tauri/src/agent.rs": (1, "it may finish, and what it read is dropped: the list is kept only in its sitting"),
     "core/storage/ffmpeg/src/sandbox.rs": (2, "no: they start ffmpeg and answer for its network, and see no film"),
     # told to stop, and a moment more: to be moved to `behind`
+    "core/git/keys/src/server.rs": (1, "yes, a moment: an answer to a key being made when the lock drops the server"),
     "app/movies/src/movies_cast.rs": (1, "yes, a moment: a cast is told to stop, and ends at its next order"),
     "app/movies/src/movies_convert.rs": (3, "yes, a moment: the piece of a film being made when its ffmpeg is stopped"),
     "core/git/remote/src/gitcli.rs": (1, "yes, a moment: object names, given to a git its caller waits for"),
@@ -88,7 +94,7 @@ THREADS = {
     # a queue kept whole on this device plays on after a lock (music.md, T19): decoded and sent to the speaker
     "app/music/src/music_cast_serve.rs": (2, "yes: the song to the one speaker cast to, until the cast ends, which every lock and `revoked` do"),
     "core/music/play/src/output.rs": (1, "no: samples, to the sound output"),
-    "core/music/play/src/player.rs": (1, "yes: the queue kept whole, decoded; nothing outside it opens, its keys go when it plays out, is cleared, at `revoked` or a day after the lock"),
+    "core/music/play/src/player.rs": (1, "yes: the queue kept whole, decoded; nothing outside it opens, its keys go when it plays out, is cleared, at `revoked` or a day after the lock. One let go of while a web server owes it an answer ends with that, within a minute: it has no key"),
     # the device's own work, begun by the window
     "app/tauri/src/commands.rs": (5, "no: the unlock's own steps, and a sync, which has no client while locked"),
     "app/tauri/src/lib.rs": (8, "a picture's answer may finish; the loops ask the device each round, and get nothing while locked"),
@@ -121,6 +127,7 @@ KEEPS = {
     "app/music/src/music_server.rs": (["R"], "yes: the Subsonic server, which locked streams only the queue kept whole, to its own login, while the player's queue is alive (`Alive`)"),
     "core/git/remote/src/changes.rs": (["CHANGES"], "no: a count of changes, no name or content"),
     "core/git/remote/src/checks.rs": (["ASK", "PINS"], "no: the app's own functions and versions"),
+    "core/git/remote/src/early.rs": (["GOING"], "no: the folders of repositories whose first copy is being made, each gone when that ends, which a lock does"),
     "core/git/remote/src/mirrors.rs": (["USE"], "no: a turn, and nothing in it"),
     "core/monty/w8/src/lib.rs": (["ALL"], "no: public data built into the app"),
     "core/movies/core/src/name.rs": (["R"], "no: patterns"),
@@ -128,7 +135,7 @@ KEEPS = {
     "core/storage/ffmpeg/src/still.rs": (["A"], "no: whether this computer has an ffmpeg that works"),
     "core/photos/store/src/library.rs": (["POOL"], "no: threads"),
     # emptied by the app's own `forget`
-    "app/computers/src/computers.rs": (["LIST"], "a Held"),
+    "app/computers/src/computers.rs": (["LIST", "GAMES"], "each a Held"),
     "app/computers/src/images.rs": (["BUILDS"], "a Held"),
     "app/games/src/games.rs": (["C", "G"], "C no: the catalogue; G: a Held inside"),
     "app/movies/src/movies_cast.rs": (["C", "P"], "the cast and the pairings"),
@@ -186,7 +193,7 @@ class Threads(unittest.TestCase):
 
 
 class Rule(unittest.TestCase):
-    PLACED = {"plan": layers.RULES, "store": layers.CORE, "device": layers.DEVICE, "mail": "mail", "mail-ui": "mail",
+    PLACED = {"plan": layers.RULES, "store": layers.CORE, "viewer": layers.SHARED, "device": layers.DEVICE, "mail": "mail", "mail-ui": "mail",
               "photos": "photos", "window": layers.SHELL, "fleet": layers.TESTS}
 
     def wrong(self, a, b):
@@ -195,7 +202,7 @@ class Rule(unittest.TestCase):
         return got[0] == [(a, b, "ships")], got[1] == [(a, b, "tests")]
 
     def test_nothing_uses_what_is_above_it(self):
-        up = ["plan", "store", "device", "mail", "window"]
+        up = ["plan", "store", "viewer", "device", "mail", "window"]
         for i, low in enumerate(up):
             for high in up[i + 1:]:
                 self.assertEqual(self.wrong(low, high), (True, True), (low, high))
@@ -205,6 +212,15 @@ class Rule(unittest.TestCase):
         self.assertEqual(self.wrong("mail", "photos"), (True, True))
         self.assertEqual(self.wrong("photos", "mail"), (True, True))
         self.assertEqual(self.wrong("mail-ui", "mail"), (False, False))
+
+    def test_a_shared_viewer_is_below_the_apps_and_knows_none(self):
+        # app -> shared -> core, never back: an app may use it, it may use core, it uses no app and not the device
+        self.assertEqual(self.wrong("mail", "viewer"), (False, False))
+        self.assertEqual(self.wrong("photos", "viewer"), (False, False))
+        self.assertEqual(self.wrong("viewer", "store"), (False, False))
+        self.assertEqual(self.wrong("viewer", "mail"), (True, True))
+        self.assertEqual(self.wrong("viewer", "device"), (True, True))
+        self.assertEqual(self.wrong("store", "viewer"), (True, True))
 
     def test_a_test_fleet_is_for_tests(self):
         for a in ("store", "mail", "window"):
@@ -216,6 +232,7 @@ class Rule(unittest.TestCase):
         self.assertEqual(layers.layer("core/storage/net"), layers.CORE)
         self.assertEqual(layers.layer("core/git/testing"), layers.TESTS)
         self.assertEqual(layers.layer("app/music"), "music")
+        self.assertEqual(layers.layer("app/shared/pdf"), layers.SHARED)
         self.assertIsNone(layers.layer("core/new"))
         self.assertIsNone(layers.layer("core/storages/x"))
 

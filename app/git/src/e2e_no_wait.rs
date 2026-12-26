@@ -53,9 +53,12 @@ fn reads() -> Vec<Value> {
         json!({ "do": "readme", "repo": "garden" }),
         json!({ "do": "last", "repo": "garden" }),
         json!({ "do": "paths", "repo": "garden" }),
+        // empty: refused before a file is made
+        json!({ "do": "archive", "repo": "garden", "format": "zip" }),
         json!({ "do": "issues", "repo": "garden" }),
         json!({ "do": "watch", "repo": "garden" }),
         json!({ "do": "notifications" }),
+        json!({ "do": "activity" }),
         json!({ "do": "runs", "repo": "garden" }),
         json!({ "do": "releases", "repo": "garden" }),
         json!({ "do": "packages", "repo": "garden" }),
@@ -92,13 +95,14 @@ fn a_fresh_look_asks_for_a_sync_and_waits_for_none() {
     let (d, _) = device(tmp.path());
     ask(&d, json!({ "do": "create", "repo": "garden" })).unwrap();
     let now = commonty_app_device::device::now();
+    // no look's tidying behind its answer syncs of its own meanwhile
+    let (go, t) = held(&d);
     // one that ended just now covers it
     d.inner().synced = now;
     ask(&d, json!({ "do": "refresh", "repo": "garden" })).unwrap();
     assert!(d.inner().synced >= now);
     // an older one does not: the sync loop's next look syncs
     d.inner().synced = now - 300;
-    let (go, t) = held(&d);
     ask(&d, json!({ "do": "refresh", "repo": "garden" })).unwrap();
     assert_eq!(d.inner().synced, 0);
     drop(go);

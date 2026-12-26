@@ -295,10 +295,10 @@ fn undo_takes_back_only_this_devices_edits() {
     a.splice(&id, 6, 0, "world").unwrap();
     b.splice(&id, 0, 0, ">> ").unwrap();
     a.import(&b.take().unwrap().unwrap()).unwrap();
-    assert!(a.undo().unwrap());
+    assert!(a.undo().unwrap().is_some());
     let t: String = a.blocks()[0].text.iter().map(|s| s.text.clone()).collect();
     assert_eq!(t, ">> hello ");
-    assert!(a.redo().unwrap());
+    assert!(a.redo().unwrap().is_some());
     let t: String = a.blocks()[0].text.iter().map(|s| s.text.clone()).collect();
     assert_eq!(t, ">> hello world");
 }

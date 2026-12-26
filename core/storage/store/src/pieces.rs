@@ -468,10 +468,19 @@ impl Files {
             known = self.versions.iter().filter(|v| !without.contains(&v.id)).filter_map(|v| v.parent).map(|p| (p, ())).collect();
             &known
         };
+        self.listing_under(&[], |v| !without.contains(&v.id) && !replaced.contains_key(&v.id))
+    }
+
+    /// The same of the paths that start with `prefix`, and the versions
+    /// `live` takes: nothing else is looked at
+    pub fn listing_under(&self, prefix: &[u8], live: impl Fn(&Version) -> bool) -> Vec<(&Version, bool)> {
         let mut out = Vec::new();
         let mut some: Vec<&Version> = Vec::new();
-        for v in &self.versions {
-            if v.deleted || without.contains(&v.id) || replaced.contains_key(&v.id) || contains_id(&self.forgotten, &v.id) {
+        let (piece, at) = self.versions.at(|v| v.path.as_slice() < prefix);
+        for v in self.versions.pieces[piece..].iter().flat_map(|p| p.iter()).skip(at).take_while(|v| v.path.starts_with(prefix)) {
+            #[cfg(test)]
+            LOOKED_AT.set(LOOKED_AT.get() + 1);
+            if v.deleted || !live(v) || contains_id(&self.forgotten, &v.id) {
                 continue;
             }
             if some.len() >= FULL && some.last().is_some_and(|l| l.path != v.path) {
@@ -484,9 +493,26 @@ impl Files {
     }
 }
 
+// how many versions a listing looked at, and copied, for the tests that count
+#[cfg(test)]
+thread_local! {
+    pub(crate) static LOOKED_AT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static COPIED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+// A path with one version left has one answer, that version: only where two
+// stand at one path is the core asked, for which it takes a copy of each
 fn list<'a>(some: &mut Vec<&'a Version>, out: &mut Vec<(&'a Version, bool)>) {
-    let idx = Index { versions: some.iter().copied().cloned().collect(), forgotten: Vec::new() };
-    out.extend(listing(&idx).iter().map(|e| (some[e.at as usize], e.conflict)));
+    for one in some.chunk_by(|a, b| a.path == b.path) {
+        if let [v] = one {
+            out.push((v, false));
+            continue;
+        }
+        #[cfg(test)]
+        COPIED.set(COPIED.get() + one.len());
+        let idx = Index { versions: one.iter().copied().cloned().collect(), forgotten: Vec::new() };
+        out.extend(listing(&idx).iter().map(|e| (one[e.at as usize], e.conflict)));
+    }
     some.clear();
 }
 
@@ -613,6 +639,21 @@ mod tests {
                 assert_eq!(files.listing(&without), core);
             }
         }
+    }
+
+    // A listing copies only the versions that share a path with another
+    #[test]
+    fn a_listing_copies_only_where_two_stand_at_one_path() {
+        let version = |device: u64, i: u64| Version { id: VersionId { device, seq: i }, path: format!("{i:06}").into_bytes(), parent: None, content: [device as u8; 32], size: 0, time: 0, deleted: false };
+        let mut files = Files::default();
+        for i in 0..10_000 {
+            files.versions.insert(version(1, i));
+        }
+        files.versions.insert(version(2, 777));
+        COPIED.set(0);
+        let listed = files.listing(&BTreeSet::new());
+        assert_eq!((listed.len(), listed.iter().filter(|(_, conflict)| *conflict).count()), (10_001, 1));
+        assert_eq!(COPIED.get(), 2);
     }
 
     // A change beside a copy leaves all but the pieces on its way shared

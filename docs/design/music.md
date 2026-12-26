@@ -451,20 +451,38 @@ Under `music/` in its space's storage, every object sealed by storage
 - Lyrics (`music/l/<id>`): synced (LRC) and plain, embedded or from
   LRCLIB, kept with the track.
 - Originals (`music/o/<content>`): the file byte for byte. The same bytes
-  stored once (Movies' rule, after a byte-for-byte check).
+  stored once (Movies' rule, after a byte-for-byte check), unless their song
+  is in Trash or emptied: another device may free that one, so they are
+  stored anew.
 - Small copies (`music/c/<content>`): Opus, about 128 kbit/s, made at
   import (Quality, below).
-- Trash: removing moves to Music's Trash for 30 days. The clean-up is
+- Trash: a song's menu moves it to Music's Trash, and the page Trash (in the
+  sidebar while something is there) puts it back. Nothing leaves Trash
+  by itself: its button Empty Trash asks first, and takes the songs that
+  are on the page. They are gone from Trash at once on every device, also
+  offline, because the click only marks them (`music/gone/<id>` ending in
+  "emptied"); 30 days later any of the person's devices frees them, and only
+  them. The store can also free what has been in Trash for 30 days; nothing
+  in the app runs that. Both free in
   Photos' safe way, not a delete on what a device last read: it reads
   storage again first, then MARKS each track whose time is up
   (`music/gone/<id>`, the day and the Trash time it was marked for), and
-  frees it only when the mark is a week old by its own date and by when this
-  device first saw it, and a read then still has the track in that same
+  frees it only when the mark is a week old (30 days, when a person emptied
+  Trash) by its own date and by when this device first saw it, and a read then still has the track in that same
   Trash. A track brought back, edited or put in Trash again by any device
   in between loses its mark and stays; a mark dated from the future (a
   clock that disagrees) stops the pass. Freed: its lyrics, the entry's last
   version a signed tombstone, and the original and small copy only when no
-  entry refers to them.
+  entry refers to them. An entry that cannot be fetched or read stops the
+  pass, since it may name any file; it is read again each time.
+- A device away for longer than that may have put a song back, or added its
+  file again, before it heard of the freeing. Its word stands: a version
+  whose Trash was changed since the one that was freed wins over the
+  tombstone. If the file is gone from storage, the song is shown on no
+  device until one that holds the file whole (a download, the cache) has
+  stored it again, which it does behind the screens. And a device whose view
+  of storage is more than a day old stores an added file anew, whatever it
+  thinks is there.
 - Two devices changing one entry at once: storage keeps both, the second as
   "music/t/<id> (conflict from <device>)". Every device reads those copies
   too and merges them field by field, never by taking one: each version
@@ -486,6 +504,9 @@ The person's own, in their own space whichever library a song is in
 
 - playlists (`music/p/pl/<id>`): an ordered list of references (library
   space, track id), a name, a picture, and when changed;
+- the catalogues' songs that are in playlists (`music/p/free`): what each is
+  drawn and played from (its record, its names, its size). A playlist names
+  one by the space `free` and an id made from its catalogue, record and song;
 - stars and ratings per track, album and artist;
 - the listening history (History, below);
 - podcast subscriptions and episode places;
@@ -711,7 +732,9 @@ keeping and leaving out what is down is done once for all of them
   its audio, much of which was put there by people with no right to. What
   is for noncommercial use alone is left out (`NONCOMMERCIAL`): the Archive
   counts access only subscribers have as commercial. The licence is read
-  again from the item before it is opened.
+  again from the item before it is opened. An item found on the page
+  Internet Archive… (Add music) that has such a licence opens as a record,
+  so it can be saved and put in playlists; any other only plays there.
 - **Radio Browser** is written and tested, and switched off (`PLAYS_LIVE`):
   the player reads files that have an end. Stations over https only; no
   station's own picture is asked for, which would show the member's address
@@ -738,7 +761,10 @@ Titles are cleaned of the label's number and the maker's name.
 if no letter was typed since. Each search carries a number that grows; an
 answer a newer one overtook says so and carries nothing. The last word may
 be half typed, and a word of four letters or more may have one wrong. The
-order is how well a record matches, then how popular it is.
+order is how well a record matches, then how popular it is. With "Your
+music" chosen in place of "Everything" (on the search's page, and before a
+letter is typed) no source is asked and the words stay on the device; the
+choice is kept on the device.
 
 **Suggestions** come from the device alone: the library, playlists, recent
 searches, what was played and what the catalogues answered before. One
@@ -753,11 +779,45 @@ keyed hash, bounded in number. They are not synced. Forgetting a search also
 forgets what was answered to it and to its first letters.
 
 **Playing** a record queues all its songs from the one pressed. Their sizes
-are in the listing, so nothing is asked before the first is heard.
+are in the listing. The first sound waits for one request of 64 KB, sent to
+the server the Archive names for the item; a picture in the file's tag is
+passed over. The start of a song is asked for ahead when the pointer rests on
+it for 120 ms or a finger touches it, when its record is opened, and when the
+song before it plays: a press then waits for nothing. The last 40 such starts
+are kept in memory. A jump reads near its place by the file's own table
+(within a hundredth of the song), not all before it. A song or a jump let go
+of ends its wait: the next does not wait for an answer nobody needs.
+
+**Radio and the mix** (`catalogue/mix.rs`) keep it playing, from the sources
+there are and no other. A radio begins with the song pressed (a song's menu,
+the Radio button of a record, album, artist or playlist, a song of Home) and
+goes on into others: of a song of one's own, the songs by the same people and
+of its genres in the library, one of each in turn, and records of the same
+genre in the catalogue; of a record, the maker's others and the records of
+the genres it stands in, or the popular ones when no genre of it is on the
+device. The mix goes by the last 10 records and 10 own songs pressed on this
+device and by what is near to them, asking nobody what that is; with nothing
+played it takes the popular records and the library. One song of each record
+in turn, none twice, whole songs (1 to 15 minutes) before others. The first
+song sounds as fast as any; five more are found behind it and added when
+fewer than three are left, so a record is asked for when it is about to play.
+A source that does not answer is left alone for a minute. The own songs
+pressed are kept as the records played are (sealed, on this device, 100),
+forgotten with them, and not kept while history is paused. Home shows the mix,
+radios of the makers played and of the person's artists, from the first visit
+on too, when they are those of the popular records, and a song of each
+of the 12 most popular records; those records are asked for once and kept.
+
+**How long it took** is a line in `music.log` beside the device's files:
+`press 412 ms` or `jump 38 ms`, from what the person did to the first sound
+handed to the output. The milliseconds and nothing else: no title, artist,
+address or time of day. Past 64 KB it begins again. It never leaves the
+device.
 
 The commands: `catalogueHome`, `catalogueRow`, `catalogueSearch` (one source
 at a time, so a slow one holds up no other), `catalogueSuggest`,
-`catalogueRecent`, `catalogueAlbum`, `catalogueArtist`, `cataloguePlay`. With
+`catalogueRecent`, `catalogueAlbum`, `catalogueArtist`, `catalogueWarm`,
+`cataloguePlay`, `radio`. With
 `kept` a row, search, album or artist answers from the device alone. Covers
 are at `photo:` `/<token>/mr/<source>/<id>`.
 
@@ -771,15 +831,66 @@ add songs. A record can be saved: it is then among the albums of the sidebar, on
 and in the search, on every device (`music/p/saved`, by catalogue and id,
 the later word of each standing; its songs stay with the catalogue).
 A record opens with its cover, its songs, each with a play
-button in its number's place (under the pointer, always without one; pause for
+button at its left that is always there (pause for
 the one that plays), its maker, and at the foot
 its licence and where it is from. A press shows in the bar at once, and the
-newest press is the one that plays. Not yet:
-Music's own settings.
+newest press is the one that plays. Music's own settings are a page of
+Music, opened from the person menu as every app's are.
+
+Covers are everywhere a song or a list is named: each song's row, the queue,
+the suggestions. A playlist and an artist have the cover of their first song
+that has one. A podcast's picture and another Subsonic server's covers are
+asked of the podcast's and the server's own address when they are shown, kept
+in memory until the lock, 64 MB together; what is no picture is not shown.
+
+The page takes the window's whole width: a whole number of covers shares each
+row (three to eight, by the width of the page beside the sidebar), and they
+grow with it. A phone's row stays cut at its side, which says that it goes on.
+
+The page changes only where something changed (`fill` in music.js): a sync
+that ends, a song added or taken out, the next song and a dialog leave every
+other row, cover and scroll place as they are. What the app answers never
+puts back what the person did after it was asked.
 
 On a phone the sidebar is the Library tab, beside Home and Search at the
-foot; a press on what plays opens the player over the page, with the order,
-the lyrics, the queue and where it plays; Esc or its button closes it.
+foot. A press in the bar beside the names opens the player over the page, on a
+phone a press anywhere in the bar but its buttons; a second press, Esc or its
+button closes it. In both the bar and the player the title and the cover lead
+to the album or the record, the artist's name to the artist, and "Playing
+from" to the playlist, album, artist, mix or radio the song was started from.
+The page says that at the press and the app keeps it with that queue, for as
+long as the queue plays and in memory only.
+
+The player shows what is known of the song (`hub.js`): its cover, title,
+artist, album and where it plays from, the next five songs of the queue, its
+lyrics with the line sung now, five more songs of its album, and more albums
+or records by who made it. A part nothing is known for is not there. The
+bar stays under it with its controls.
+
+The bar's controls are symbols of the kit, each with its name and a tooltip:
+shuffle, previous, play, next and repeat over the position, and at the right
+lyrics, queue, where it plays, volume and full screen. One that is on is amber
+with a dot under it, repeat one has a 1. The volume is this device's alone,
+kept in the page's own storage; it moves in steps too small to hear and is
+not shown while another speaker plays. In a window under 1000 px the volume
+is its mute button, and on a phone, which has its own buttons for it, it is
+not there, nor is full screen; there shuffle, repeat and the buttons at the
+right are in the open player.
+
+**Keys**, inside the app: on Music's page Space plays and pauses, the left and
+right arrows go 5 seconds back and on (several are one jump), and up and down
+go through the songs from the one in focus. What is typed in a field, a menu
+or a dialog stays there, and a button the keyboard stands on is pressed by
+Space as elsewhere. A keyboard's media keys (play, pause, stop, next,
+previous) work on every page of Commonty while its window has the focus.
+
+**A song of a catalogue in a playlist** stands beside the person's own: from
+the plus beside the song that plays, a song's menu (the button at the end of
+its row, a right click or a long press) or a record's plus, which adds all of
+it. It is drawn, played from the playlist and taken out with the catalogue
+asked nothing but the sound itself, which stays there: one the catalogue took
+away does not play. An app from before this neither shows such a song nor
+drops it when it writes the playlist.
 
 `+` beside "Your library" makes a
 playlist or a folder of playlists and nothing else; songs, podcasts and
@@ -1021,7 +1132,8 @@ T19 Lock-time playback widens what a stolen locked phone reveals.
 T20 A catalogue learns who listens.
     Met: asked from this device with the words or an item's id and the
     app's name alone; no cookie, account, box or name. Accepted: it sees
-    the device's address, the words searched and what is played.
+    the device's address, the words searched, what is played and what is
+    asked for ahead (opened, touched or pointed at).
     Test: every address asked in the catalogue's tests is the source's own
     and holds only the words or the id.
 T21 A lost device, or another program on it, shows what was searched for.
@@ -1159,7 +1271,7 @@ Not yet, and what each waits for:
   sources, sharing a playlist as a list, the family library.
 - **Metered detection, downloads and the cache from the window,** history
   (`played`), playlists and stars written from the window, the speaker
-  picker beyond "This device", volume, Radio and Podcasts (part 2),
+  picker beyond "This device", Radio and Podcasts (part 2),
   casting and media controls (part 3). Their places on the screens are
   drawn and say "Soon" or are left out; nothing claims them.
 - **The walk's timing steps** (first paint under 100 ms, play under 200

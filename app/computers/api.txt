@@ -1,17 +1,22 @@
 # commonty-app-computers: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: #[cfg(any(target_os = "linux", target_os = "macos"))] pub mod terminal
 crate: impl Service for Computers
 crate: pub fn register()
 crate: pub mod computers
 crate: pub mod images
 crate: pub mod prelude
+crate::computers: #[cfg(any(target_os = "linux", target_os = "macos"))] pub fn command_here(name: &str) -> Result<std::process::Command, String>
+crate::computers: #[cfg(any(target_os = "linux", target_os = "macos"))] pub fn terminal_told(action: &Value, memory: impl Fn(&mut dyn FnMut(&mut crate::terminal::Terminals))) -> Result<Value, String>
 crate::computers: #[cfg(any(target_os = "linux", target_os = "macos", windows))] pub fn started(mut child: std::process::Child, within: std::time::Duration) -> Result<(), String>
 crate::computers: #[cfg(target_os = "linux")] pub fn desktop_env(vars: impl IntoIterator<Item = (String, String)>) -> (Vec<(String, String)>, Vec<String>)
 crate::computers: #[cfg(target_os = "linux")] pub fn on_path_in(name: &str, path: &str) -> Option<std::path::PathBuf>
-crate::computers: #[cfg(target_os = "linux")] pub fn open_terminal_linux(cmd: &std::path::Path, name: &str, terminals: Vec<(String, Vec<&'static str>)>, vars: Vec<(String, String)>) -> Result<(), String>
+crate::computers: #[cfg(target_os = "linux")] pub fn open_terminal_linux(cmd: &std::path::Path, name: &str, terminals: Vec<(String, Vec<&'static str>)>, vars: Vec<(String, String)>) -> Result<bool, String>
 crate::computers: #[cfg(target_os = "linux")] pub fn terminals(chosen: Option<String>) -> Vec<(String, Vec<&'static str>)>
 crate::computers: #[derive(Default)] pub struct Paced
 crate::computers: impl ComputersExt for Device
+crate::computers: impl KeptNows
 crate::computers: impl OfSitting for KeptKey
+crate::computers: impl OfSitting for KeptNows
 crate::computers: impl OfSitting for Said
 crate::computers: impl Paced
 crate::computers: impl Paced :: pub const fn new() -> Paced
@@ -20,16 +25,19 @@ crate::computers: impl Paced :: pub fn get(&mut self, who: &str, now: u64, ask: 
 crate::computers: impl Paced :: pub fn good(&self, who: &str) -> Option<Value>
 crate::computers: impl Paced :: pub fn keep_good(&mut self, who: &str, v: Value)
 crate::computers: pub const MIN_DISK: u64
+crate::computers: pub fn allowance_shown(list: &Value, games: &Value) -> Value
 crate::computers: pub fn ask(id: &str, username: &str, key: &str, a: &Value) -> Result<Value, String>
 crate::computers: pub fn computers_only(list: &Value, username: &str) -> Vec<Value>
 crate::computers: pub fn forget(ended: u64)
 crate::computers: pub fn images() -> Value
 crate::computers: pub fn keep_key(sitting: &Sitting, c: &commonty_storage::client::Client)
+crate::computers: pub fn key_shown(key: &ed25519_dalek::SigningKey) -> Value
 crate::computers: pub fn list_shown(all: &Value, username: &str) -> Value
 crate::computers: pub fn login(username: &str) -> String
 crate::computers: pub fn login_ok(data: &[u8], key: &[u8; 32]) -> Result<(), String>
+crate::computers: pub fn login_signed(data: &str, key: &ed25519_dalek::SigningKey) -> Result<Value, String>
 crate::computers: pub fn now_shown(v: &Value, connects: &[u64]) -> Value
-crate::computers: pub fn open_terminal(name: &str) -> Result<(), String>
+crate::computers: pub fn open_terminal(name: &str) -> Result<bool, String>
 crate::computers: pub fn paced_list(list: &Held<Paced>, still: impl Fn() -> Option<u64>, who: &str, now: u64, ask: impl FnOnce() -> Result<Value, String>) -> Result<(Value, Option<String>), String>
 crate::computers: pub fn room(list: &Value) -> Value
 crate::computers: pub fn shown(c: &Value, username: &str) -> Value
@@ -46,6 +54,10 @@ crate::computers: pub trait ComputersExt :: fn computers_kept(&self, username: &
 crate::computers: pub trait ComputersExt :: fn computers_listed(&self, sitting: &Sitting, username: &str) -> Result<(Value, Option<String>), String>
 crate::computers: pub trait ComputersExt :: fn controller_key(&self) -> Result<std::sync::Arc<dyn DeviceKey>, String>
 crate::computers: pub trait ComputersExt :: fn keep_computers(&self, username: &str, all: &Value)
+crate::computers: pub trait ComputersExt :: fn keep_now(&self, sitting: &Sitting, username: &str, id: &str, v: &Value)
+crate::computers: pub trait ComputersExt :: fn nows_kept(&self, sitting: &Sitting, username: &str) -> Value
+crate::computers: pub trait ComputersExt :: fn seal_kept(&self, file: &str, v: &Value)
+crate::computers: pub trait ComputersExt :: fn unsealed(&self, file: &str, username: &str) -> Option<Value>
 crate::computers: pub use commonty_app_device::ask_pace::openssh_public
 crate::images: impl ImagesExt for Device
 crate::images: pub fn attach(answer: &mut Value, builds: &Value)
@@ -54,3 +66,27 @@ crate::images: pub trait ImagesExt :: fn image_builds(&self) -> Result<Value, St
 crate::images: pub trait ImagesExt :: fn with_builds(&self, answer: Value) -> Value
 crate::prelude: pub use crate::computers::ComputersExt
 crate::prelude: pub use crate::images::ImagesExt
+crate::terminal: #[derive(Debug, PartialEq)] pub struct Taken
+crate::terminal: #[derive(Debug, PartialEq)] pub struct Taken :: pub data: Vec<u8>
+crate::terminal: #[derive(Debug, PartialEq)] pub struct Taken :: pub ended: Option<i32>
+crate::terminal: #[derive(Default)] pub struct Terminals
+crate::terminal: impl Drop for Terminals
+crate::terminal: impl One
+crate::terminal: impl One :: pub fn end(&self, signal: i32)
+crate::terminal: impl One :: pub fn read(&self, tell: impl Fn())
+crate::terminal: impl One :: pub fn resize(&self, cols: u16, rows: u16) -> Result<(), String>
+crate::terminal: impl One :: pub fn take(&self) -> Taken
+crate::terminal: impl One :: pub fn typed(&self, data: Vec<u8>) -> Result<(), String>
+crate::terminal: impl Terminals
+crate::terminal: impl Terminals :: pub fn add(&mut self, one: &Arc<One>) -> Result<u64, String>
+crate::terminal: impl Terminals :: pub fn close(&mut self, n: u64)
+crate::terminal: impl Terminals :: pub fn of(&self, n: u64) -> Result<Arc<One>, String>
+crate::terminal: impl Typing
+crate::terminal: impl Typing :: pub fn run(mut self)
+crate::terminal: impl commonty_app_device::sitting::OfSitting for Terminals
+crate::terminal: pub const MOST_HELD: usize
+crate::terminal: pub const MOST_OPEN: usize
+crate::terminal: pub const MOST_TYPED: usize
+crate::terminal: pub fn run(mut command: Command, cols: u16, rows: u16) -> Result<(Arc<One>, Typing), String>
+crate::terminal: pub struct One
+crate::terminal: pub struct Typing(std::fs::File, Receiver<Vec<u8>>)
