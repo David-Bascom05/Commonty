@@ -118,6 +118,29 @@ impl World {
         self.root.join("storage")
     }
 
+    /// A read of a repository's front page whose copy is not here yet: the
+    /// copy is made `behind` and the page answered from what has come of it,
+    /// as the app does it (git.rs, first_copy); None: `run` answers
+    pub fn first(&self, action: &Action, behind: impl FnOnce(Box<dyn FnOnce() + Send>)) -> Option<Result<Value, String>> {
+        static FETCHING: std::sync::Mutex<std::collections::BTreeSet<PathBuf>> = std::sync::Mutex::new(std::collections::BTreeSet::new());
+        let local = self.local();
+        let repo = commonty_git::app::front(action).filter(|r| local.cold(r))?;
+        let (going, at) = (local.beginning(repo), local.kept(repo));
+        if FETCHING.lock().unwrap_or_else(|e| e.into_inner()).insert(at.clone()) {
+            let (w, repo) = (World { root: self.root.clone(), username: self.username.clone() }, repo.to_string());
+            behind(Box::new(move || {
+                let _going = going;
+                if let Err(e) = w.run(Action::Repo { repo: repo.clone() }) {
+                    eprintln!("walk: git: {repo} not fetched: {e}");
+                }
+                FETCHING.lock().unwrap_or_else(|e| e.into_inner()).remove(&at);
+            }));
+        } else {
+            drop(going);
+        }
+        local.early(action)
+    }
+
     /// One action, as the window's command answers it; numbers for issues
     /// and pull requests from the world's own counter
     pub fn run(&self, action: Action) -> Result<Value, String> {
@@ -216,27 +239,63 @@ impl World {
     /// Files for the viewers: a board, a drawing, and a 3D part, part.stl: a
     /// block, and in a second commit a smaller one on top of it
     pub fn push_part(&self, repo: &str) -> Result<(), String> {
-        fn block(lo: [f32; 3], hi: [f32; 3]) -> String {
-            let v = |i: usize| std::array::from_fn::<f32, 3, _>(|k| if i >> k & 1 == 1 { hi[k] } else { lo[k] });
-            [[0, 2, 3, 1], [4, 5, 7, 6], [0, 1, 5, 4], [2, 6, 7, 3], [0, 4, 6, 2], [1, 3, 7, 5]]
-                .iter()
-                .flat_map(|[a, b, c, d]| [[*a, *b, *c], [*a, *c, *d]])
-                .map(|t| {
-                    let corners: String = t.iter().map(|i| { let [x, y, z] = v(*i); format!("vertex {x} {y} {z}\n") }).collect();
-                    format!("facet normal 0 0 0\nouter loop\n{corners}endloop\nendfacet\n")
-                })
-                .collect()
-        }
         self.push_file(repo, "main", "board.kicad_pcb", r#"(kicad_pcb (version 20241229) (generator "commonty_walk") (general (thickness 1.6)) (paper "A4")
 (layers (0 "F.Cu" signal) (2 "B.Cu" signal) (5 "F.SilkS" user) (25 "Edge.Cuts" user)) (net 0 "") (net 1 "GND")
 (gr_rect (start 10 10) (end 50 40) (stroke (width 0.1) (type solid)) (fill no) (layer "Edge.Cuts"))
 (gr_text "Lamp" (at 30 35 0) (layer "F.SilkS") (effects (font (size 3 3) (thickness 0.4))))
 (segment (start 15 15) (end 45 15) (width 2) (layer "F.Cu") (net 1)) (segment (start 15 20) (end 45 20) (width 2) (layer "B.Cu") (net 1)))"#)?;
         self.push_file(repo, "main", "mark.svg", r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 80"><rect width="120" height="80" fill="#1d5c42"/><circle cx="60" cy="40" r="24" fill="#e0a21b"/></svg>"##)?;
-        let first = block([0.0, 0.0, 0.0], [60.0, 40.0, 6.0]);
-        self.push_file(repo, "main", "part.stl", &format!("solid part\n{first}endsolid part\n"))?;
-        let more = block([10.0, 10.0, 6.0], [22.0, 22.0, 18.0]);
-        self.push_file(repo, "main", "part.stl", &format!("solid part\n{first}endsolid part\nsolid post\n{more}endsolid post\n"))
+        self.push_file(repo, "main", "part.stl", &part(None))?;
+        self.push_file(repo, "main", "part.stl", &part(Some(18.0)))
+    }
+
+    /// A branch where the part's post is taller, for a pull request
+    pub fn push_part_branch(&self, repo: &str, branch: &str) -> Result<(), String> {
+        let work = self.root.join(format!("work-{repo}"));
+        self.stock_git(&work, &["checkout", "--quiet", "-b", branch, "main"])?;
+        let taller = part(Some(30.0));
+        self.push_file(repo, branch, "part.stl", &taller)
+    }
+
+    /// A repository as large as `mb` MB of files that do not compress, in
+    /// some commits, and `large` 3D models kept as Git LFS objects
+    pub fn push_large(&self, repo: &str, mb: usize, large: usize) -> Result<(), String> {
+        let io = |e: std::io::Error| e.to_string();
+        let work = self.root.join(format!("work-{repo}"));
+        std::fs::create_dir_all(work.join("models")).map_err(io)?;
+        std::fs::create_dir_all(work.join("assets")).map_err(io)?;
+        self.stock_git(&work, &["init", "--quiet", "--initial-branch=main"])?;
+        // bytes nothing shrinks: no time spent trying
+        self.stock_git(&work, &["config", "core.compression", "0"])?;
+        std::fs::write(work.join(".gitattributes"), "*.stl filter=lfs diff=lfs merge=lfs -text\n").map_err(io)?;
+        {
+            let mut c = Client::open(&self.storage()).map_err(|e| format!("storage: {e}"))?;
+            ordered(&c.owner());
+            c.sync().map_err(|e| format!("sync: {e}"))?;
+            let object = self.root.join("object");
+            let mut area = commonty_git::repo::area(&mut c, repo, false);
+            for i in 0..large {
+                std::fs::write(&object, part(Some(10.0 + i as f32))).map_err(io)?;
+                let (oid, size) = commonty_git::area::sha256_file(&object)?;
+                area.lfs_put(&oid, &object)?;
+                std::fs::write(work.join(format!("models/post-{i:03}.stl")), format!("version https://git-lfs.github.com/spec/v1\noid sha256:{oid}\nsize {size}\n")).map_err(io)?;
+            }
+            area.done()?;
+            std::fs::remove_file(&object).map_err(io)?;
+        }
+        let mut x = 0x9e37_79b9_7f4a_7c15u64;
+        let commits = 5;
+        for n in 0..commits {
+            for f in 0..(mb / commits).max(1) {
+                let bytes: Vec<u8> = (0..1 << 17).flat_map(|_| { x ^= x << 13; x ^= x >> 7; x ^= x << 17; x.to_le_bytes() }).collect();
+                std::fs::write(work.join(format!("assets/{n}-{f}.bin")), bytes).map_err(io)?;
+            }
+            std::fs::write(work.join("README.md"), format!("# Workshop\n\nBuild {n}\n")).map_err(io)?;
+            self.stock_git(&work, &["add", "-A"])?;
+            self.stock_git(&work, &["commit", "--quiet", "-m", &format!("Build {n}")])?;
+        }
+        let remote = format!("commonty://{}/{repo}", self.username);
+        self.stock_git(&work, &["push", "--quiet", &remote, "main"])
     }
 
     /// A commit writing `path` on `branch`, pushed
@@ -253,9 +312,31 @@ impl World {
     }
 }
 
+// a 3D part: a block, and with `post` a smaller one on it, up to that height
+fn part(post: Option<f32>) -> String {
+    fn block(lo: [f32; 3], hi: [f32; 3]) -> String {
+        let v = |i: usize| std::array::from_fn::<f32, 3, _>(|k| if i >> k & 1 == 1 { hi[k] } else { lo[k] });
+        [[0, 2, 3, 1], [4, 5, 7, 6], [0, 1, 5, 4], [2, 6, 7, 3], [0, 4, 6, 2], [1, 3, 7, 5]]
+            .iter()
+            .flat_map(|[a, b, c, d]| [[*a, *b, *c], [*a, *c, *d]])
+            .map(|t| {
+                let corners: String = t.iter().map(|i| { let [x, y, z] = v(*i); format!("vertex {x} {y} {z}\n") }).collect();
+                format!("facet normal 0 0 0\nouter loop\n{corners}endloop\nendfacet\n")
+            })
+            .collect()
+    }
+    let mut out = format!("solid part\n{}endsolid part\n", block([0.0, 0.0, 0.0], [60.0, 40.0, 6.0]));
+    if let Some(top) = post {
+        out += &format!("solid post\n{}endsolid post\n", block([10.0, 10.0, 6.0], [22.0, 22.0, top]));
+    }
+    out
+}
+
 /// How long each request to one of the world's boxes takes, in ms (the
 /// walk's slow network)
 pub static BOX_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// How many bytes a second all of them send together; 0: as fast as it goes
+pub static BOX_RATE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 struct Far(std::sync::Arc<dyn PieceStore>);
 
@@ -266,6 +347,23 @@ impl Far {
             std::thread::sleep(std::time::Duration::from_millis(ms));
         }
     }
+
+    // what was read, down the one line they all share
+    fn carry(bytes: usize) {
+        static FREE: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+        let rate = BOX_RATE.load(std::sync::atomic::Ordering::Relaxed);
+        if rate == 0 {
+            return;
+        }
+        let now = std::time::Instant::now();
+        let until = {
+            let mut free = FREE.lock().unwrap_or_else(|e| e.into_inner());
+            let until = free.unwrap_or(now).max(now) + std::time::Duration::from_secs_f64(bytes as f64 / rate as f64);
+            *free = Some(until);
+            until
+        };
+        std::thread::sleep(until.saturating_duration_since(now));
+    }
 }
 
 impl PieceStore for Far {
@@ -275,11 +373,11 @@ impl PieceStore for Far {
     }
     fn get(&self, name: &str) -> std::io::Result<Vec<u8>> {
         Far::wait();
-        self.0.get(name)
+        self.0.get(name).inspect(|b| Far::carry(b.len()))
     }
     fn get_range(&self, name: &str, offset: u64, len: u64) -> std::io::Result<Vec<u8>> {
         Far::wait();
-        self.0.get_range(name, offset, len)
+        self.0.get_range(name, offset, len).inspect(|b| Far::carry(b.len()))
     }
     fn exists(&self, name: &str) -> std::io::Result<bool> {
         Far::wait();

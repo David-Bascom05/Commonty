@@ -200,3 +200,42 @@ fn first_opening_of_300_mb() {
     }
     println!("whole: {whole:.1?}");
 }
+
+/// The walk's own world opens a large repository as the app does: its front
+/// page before its copy is whole. MB=300 for one as large as people have
+#[test]
+fn the_walks_world_opens_a_large_one_before_its_copy_is_whole() {
+    use crate::gitworld::{World, BOX_MS, BOX_RATE};
+    use std::sync::atomic::Ordering::Relaxed;
+    let mb: usize = std::env::var("MB").ok().and_then(|m| m.parse().ok()).unwrap_or(24);
+    let tmp = tempfile::tempdir().unwrap();
+    let w = World::at(tmp.path(), "david").unwrap();
+    let ask = |v: Value| w.run(act(&v)).unwrap();
+    let began = Instant::now();
+    w.push_large("first-workshop", mb, 131).unwrap();
+    println!("pushed {mb} MB in {:.1?}", began.elapsed());
+    commonty_git::app::tell_moved("first-workshop");
+    assert!(w.local().cold("first-workshop"));
+    // 50 Mbit/s, 40 ms away
+    BOX_RATE.store(6_250_000, Relaxed);
+    BOX_MS.store(40, Relaxed);
+    let began = Instant::now();
+    let got: Vec<Value> = std::thread::scope(|s| {
+        let w = &w;
+        ["repo", "tree", "commits", "readme"].map(|d| s.spawn(move || {
+            let v = w.first(&act(&json!({ "do": d, "repo": "first-workshop" })), |copy| { std::thread::spawn(copy); }).unwrap().unwrap();
+            println!("{d} after {:.1?}", began.elapsed());
+            v
+        })).into_iter().map(|t| t.join().unwrap()).collect()
+    });
+    let page = began.elapsed();
+    assert!(w.local().cold("first-workshop"), "the page waited for the whole copy");
+    BOX_RATE.store(0, Relaxed);
+    BOX_MS.store(0, Relaxed);
+    assert_eq!(got[3]["text"], "# Workshop\n\nBuild 4\n");
+    assert_eq!(got[2]["commits"].as_array().unwrap().len(), 5);
+    // a model kept as a Git LFS object, once the copy is there
+    let model = ask(json!({ "do": "bytes", "repo": "first-workshop", "path": "models/post-130.stl" }));
+    println!("page {page:.1?}, a model after {:.1?}: {model:.60}", began.elapsed());
+    assert!(model["size"].as_u64().unwrap() > 1000, "{model}");
+}

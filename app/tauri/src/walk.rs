@@ -859,7 +859,24 @@ fn git(action: Value, space: Option<&str>) -> Result<Value, String> {
     match a {
         commonty_git::app::Action::Public { path, query } => site(&path, &query),
         commonty_git::app::Action::PublicSave { name, .. } => crate::walk_save::save(&name, b"%PDF- soups", "GitSaveDialog"),
-        a => walk_git()?.run(a),
+        // counted behind the answer, as the app does (git.rs, count_behind)
+        commonty_git::app::Action::Activity => {
+            let w = walk_git()?;
+            let said = w.run(commonty_git::app::Action::Activity)?;
+            let left: Vec<String> = said["repos"].as_array().into_iter().flatten().filter(|r| r["counting"] == true).filter_map(|r| r["name"].as_str().map(String::from)).collect();
+            std::thread::spawn(move || {
+                for repo in left {
+                    if let Err(e) = w.local().count_about(&repo, None) {
+                        eprintln!("walk: git: {repo} not counted: {e}");
+                    }
+                }
+            });
+            Ok(said)
+        }
+        a => {
+            let w = walk_git()?;
+            w.first(&a, |copy| { std::thread::spawn(copy); }).unwrap_or_else(|| w.run(a))
+        }
     }
 }
 
@@ -1170,6 +1187,27 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
             walk_git()?.push_part(repo)?;
             commonty_git::app::tell_moved(repo);
         }
+        if let Some(repo) = value["gitPartBranch"].as_str() {
+            walk_git()?.push_part_branch(repo, "taller")?;
+            commonty_git::app::tell_moved(repo);
+        }
+        // a large one, with 131 models kept as Git LFS objects; WALK_GIT_MB
+        // makes it as large as people have
+        if let Some(repo) = value["gitLarge"].as_str() {
+            let mb = std::env::var("WALK_GIT_MB").ok().and_then(|m| m.parse().ok()).unwrap_or(24);
+            let began = std::time::Instant::now();
+            walk_git()?.push_large(repo, mb, 131)?;
+            eprintln!("walk:   {repo}: {mb} MB and 131 models pushed in {} s", began.elapsed().as_secs());
+            commonty_git::app::tell_moved(repo);
+        }
+        // bytes a second the git world's boxes send together
+        if let Some(rate) = value["gitBoxRate"].as_u64() {
+            commonty_app_git::gitworld::BOX_RATE.store(rate, std::sync::atomic::Ordering::Relaxed);
+        }
+        // whether this device has the whole copy
+        if let Some(repo) = value["gitWhole"].as_str() {
+            return Ok(json!({ "whole": !walk_git()?.local().cold(repo) }));
+        }
         if let Some(wrong) = value["clockWrong"].as_bool() {
             w.clock_wrong = wrong;
         }
@@ -1304,6 +1342,9 @@ const HELPERS: &str = "window.__w = {\
   homeGitAt(i) { const l = window.__home.filter((n) => n !== 'Git'); l.splice(i, 0, 'Git'); return l.join(); },\
   openRepo(name) { window.__repo = -1; const t = performance.now(); const shown = () => document.querySelector('c-repohead .repo')?.textContent === name && [...document.querySelectorAll('.tree-card .frow .fname')].map((f) => f.textContent).join() === 'docs,src,README.md';\
     const o = new MutationObserver(() => { if (shown()) { window.__repo = performance.now() - t; o.disconnect(); } }); o.observe(document.body, { childList: true, subtree: true }); this.click('.git-home .repo-row .rname', name); },\
+  openLarge(name) { const t = performance.now(), l = window.__large = {}, at = { files: () => document.querySelectorAll('.tree-card .frow .fname').length === 4, commit: () => document.querySelector('.tree-card .last-bar .cmsg')?.textContent === 'Build 4', readme: () => document.querySelector('.readme .md h1')?.textContent === 'Workshop' };\
+    const o = new MutationObserver(() => { for (const [k, there] of Object.entries(at)) if (!(k in l) && there()) l[k] = Math.round(performance.now() - t); if (Object.keys(l).length === 3) { o.disconnect(); this.world({ gitWhole: name }).then((w) => { l.whole = w.whole; }); } });\
+    o.observe(document.body, { childList: true, subtree: true, characterData: true }); this.click('.git-home .repo-row .rname', name); },\
 };";
 
 // Restart on a computer's page, after its reset is through: the pill as
@@ -2013,6 +2054,9 @@ fn desktop() -> Vec<Step> {
         s("GitPullsMerged", "__w.click('.states .state', 'Closed')", "=[...document.querySelectorAll('.trow .ttitle')].map((t) => t.textContent).join() === 'Where the beans go' && document.querySelector('.trow .st-merged')"),
         s("GitMergedCommit", "__w.click('c-repohead .tabs a', 'Commits')", "=document.querySelector('.crow .cmsg')?.textContent === 'Where the beans go (#2)'"),
         s("GitActivity", "__w.click('c-repohead .tabs a', 'Activity')", "=Boolean(document.querySelector('c-year i.l1')) && /^[1-9][0-9]* commits? in the last year/.test(document.querySelector('.year-top b').textContent) && document.querySelector('.rows-of').textContent.includes('0 open · 1 closed') && document.querySelector('.year-card .note') !== null"),
+        // the account's own year: this one repository's, and the way back to it
+        s("GitAccountActivity", "window.__year = document.querySelector('.year-top b').textContent; __w.click('c-repohead .owner')", "=document.querySelector('.git-profile .who h1')?.textContent === 'david' && document.querySelector('.git-profile .year-top b')?.textContent === window.__year && Boolean(document.querySelector('.git-profile c-year i.l1')) && !document.querySelector('.git-profile .year-card p.note') && [...document.querySelectorAll('.git-profile .year-card .about-line span:not(.note)')].map((r) => r.textContent).join() === 'garden'"),
+        s("GitAccountRepo", "__w.click('.git-profile .year-card .about-line', 'garden')", "=document.querySelector('c-repohead .repo')?.textContent === 'garden' && document.querySelector('.year-top b')?.textContent === window.__year && !document.querySelector('.git-profile')"),
         s("GitSettings", "__w.click('c-repohead .tabs a', 'Settings')", "=document.querySelector('.settings-page input[aria-label=\\'Repository name\\']')?.value === 'garden'"),
         s("GitSettingsActions", "__w.click('.settings-side a', 'Actions')", "=document.querySelector('.ci-secrets .rrows')?.textContent === 'No secrets' && document.querySelector('select[aria-label=\\'When a job fails\\']:enabled')?.value === 'default'"),
         s("GitMadePublic", "__w.click('.settings-side a', 'Access'); setTimeout(() => { __w.click('.settings-page button', 'Make public'); setTimeout(() => __w.click('.c-popup button', 'Make public'), 300); }, 300)", "=document.querySelector('c-repohead c-badge')?.textContent === 'Public' && [...document.querySelectorAll('.settings-page button')].some((b) => b.textContent === 'Make private')"),
@@ -2070,6 +2114,22 @@ fn desktop() -> Vec<Step> {
         s("GitPartCommits", "__w.click('c-repohead .tabs a', 'Commits')", "=[...document.querySelectorAll('.crow .cmsg')].filter((m) => m.textContent === 'part.stl').length === 2"),
         s("GitPartChanged", "__w.click('.crow .cmsg', 'part.stl')", "=document.querySelector('c-preview')?.dataset.state === 'done' && document.querySelector('c-preview .size').textContent === '60 × 40 × 6 mm → 60 × 40 × 18 mm' && [...document.querySelectorAll('c-preview .pv-names span')].map((n) => n.textContent).join() === 'Before,After'"),
         s("GitPartOverlay", "__w.click('c-preview [role=tab]', 'Overlay')", "=!document.querySelector('c-preview .pv-keys').hidden && document.querySelector('c-preview .pv-keys').textContent === 'AddedRemoved'"),
+        // the same before and after in a pull request's Files
+        s("GitPartPulls", "__w.world({ gitPartBranch: 'hedge' }).then(() => __w.click('c-repohead .tabs a', 'Pull requests'))", "=document.querySelector('.trows .empty')?.textContent === 'No open pull requests'"),
+        s("GitPartNewPull", "__w.click('.tools a.gbtn', 'New pull request')", "=document.querySelector('#pull-head')?.value === 'taller' && document.querySelector('#pull-base')?.value === 'main'"),
+        s("GitPartPull", "__w.type('#pull-title', 'A taller post'); __w.click('.talk-form button[type=submit]')", "=document.querySelector('.tstatus .branches')?.textContent === '· taller into main'"),
+        s("GitPartPullFiles", "__w.click('.thread-main c-tabs a', 'Files')", "=(window.__note = `${document.querySelector('.pull-file c-preview')?.dataset.state}: ${document.querySelector('.pull-file c-preview .size, .pull-file c-preview .pv-said')?.textContent}`) && document.querySelector('.pull-file c-preview')?.dataset.state === 'done' && document.querySelector('.pull-file c-preview .size').textContent === '60 × 40 × 18 mm → 60 × 40 × 30 mm' && [...document.querySelectorAll('.pull-file c-preview .pv-names span')].map((n) => n.textContent).join() === 'Before,After'"),
+        s("GitPartPullOverlay", "__w.click('.pull-file c-preview [role=tab]', 'Overlay')", "=!document.querySelector('.pull-file c-preview .pv-keys').hidden && document.querySelector('.pull-file c-preview .pv-keys').textContent === 'AddedRemoved'"),
+        // a large repository, never opened here, over 50 Mbit/s and 40 ms away:
+        // its files, newest commit and README before its copy is whole
+        s("GitLargePushed", "window.__large = null; window.__began = performance.now(); __w.world({ gitLarge: 'workshop' }).then(() => { window.__large = {}; })", "=window.__large || performance.now() - window.__began > 25000"),
+        s("GitLarge", "(function go() { if (!window.__large) return setTimeout(go, 100); __w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Git'), 300); })()", "=[...document.querySelectorAll('.git-home .main-col .repo-row .rname')].some((r) => r.textContent === 'workshop')"),
+        s("GitLargeRestart", "__w.world({ gitBoxRate: 6250000, gitBoxSlow: 40, gitCold: true }).then(() => { window.dispatchEvent(new CustomEvent('commonty-git-forget')); __w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Git'), 300); })", ".git-home .repo-row"),
+        s("GitLargeOpened", "__w.openLarge('workshop')", "=(window.__note = `never opened, large: ${JSON.stringify(window.__large)} ms`) && window.__large?.whole === false && Math.max(window.__large.files, window.__large.commit, window.__large.readme) < 5000"),
+        s("GitLargeModels", "__w.world({ gitBoxRate: 0, gitBoxSlow: 0 }).then(() => __w.click('.tree-card .frow .fname', 'models'))", "=[...document.querySelectorAll('.tree-card .frow .fname')].filter((f) => f.textContent.startsWith('post-')).length === 131"),
+        s("GitLargeModel", "__w.click('.tree-card .frow .fname', 'post-130.stl')", "=(window.__note = `${document.querySelector('c-preview')?.dataset.state}: ${document.querySelector('c-preview .size, c-preview .pv-said')?.textContent}`) && document.querySelector('c-preview')?.dataset.state === 'done' && document.querySelector('c-preview .size').textContent === '60 × 40 × 140 mm'"),
+        // the account's year again, over all its repositories
+        s("GitAccountAll", "__w.click('c-repohead .owner')", "=(window.__note = document.querySelector('.git-profile .year-card')?.textContent.slice(-160)) && (() => { const n = (t) => Number(/^[0-9,]+/.exec(t)?.[0].replaceAll(',', '')), l = [...document.querySelectorAll('.git-profile .year-card .about-line .note')].map((r) => n(r.textContent)); return l.length === 4 && l.reduce((a, b) => a + b, 0) === n(document.querySelector('.git-profile .year-top b').textContent) && !document.querySelector('.git-profile .year-card p.note'); })()"),
         s("StateClockWrong", "__w.world({ offline: false, clockWrong: true }).then(async () => (await import('./app.js')).refresh())", "=document.querySelector('#offline:not([hidden])')?.textContent.includes('clock is wrong')"),
         s("StateClockRight", "__w.world({ clockWrong: false }).then(async () => (await import('./app.js')).refresh())", "=document.querySelector('#offline').hidden"),
         s("StateOffline", "__w.world({ offline: true })", "#offline:not([hidden]) c-button"),
