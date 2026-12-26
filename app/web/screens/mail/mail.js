@@ -791,7 +791,34 @@ function drawPicked() {
   bar.replaceChildren(act("x", "Clear selection", unpick), el("b", {}, String(list.length), el("span", { text: " selected" })), btn("All", pickAll), el("span", { className: "grow" }),
     ...(list.some((e) => e.spam) ? [] : [act("box", list.every(archived) ? "Move to inbox" : "Archive", () => putAway(...pickedOnes()))]),
     act("spam", list.every((e) => e.spam) ? "Not spam" : "Spam", () => asSpam(...pickedOnes())),
+    screen.labelMany = withMenu(act("label", "Label"), labelsFor, { label: "Label", align: "end" }),
     act("read", list.some((e) => !e.read) ? "Mark read" : "Mark unread", markPicked));
+}
+// the labels there are, ticked where all the selected have them, and a new one
+function labelsFor() {
+  const all = (l) => pickedOnes().every((e) => e.labels.includes(l));
+  const there = [...view.labels].sort().map((l) => ({ label: l, many: true, checked: all(l), onpick: () => labelPicked(l, !all(l)) }));
+  return [...there, ...(there.length ? ["-"] : []), { label: "New label", icon: "plus", onpick: askNewLabel }];
+}
+function askNewLabel() {
+  const field = el("c-field", { label: "Label", autofocus: true });
+  const p = popup({ title: "New label", body: el("form", { className: "new-label", onsubmit: async (ev) => {
+    ev.preventDefault();
+    const label = field.value.trim();
+    if (label && await labelPicked(label, true)) p.close();
+  } }, field, el("c-button", { label: "Add", type: "submit" })) });
+}
+async function labelPicked(label, on) {
+  const mine = screen, list = pickedOnes();
+  try { await mailDo({ do: "label", ids: list.flatMap(idsOf), label, on }); } catch (err) { fail(err); return false; }
+  // the open message is another copy of its row's
+  for (const e of new Set([...list, ...(mine.message && list.some((x) => idsOf(x).includes(mine.open)) ? [mine.message.entry] : [])])) e.labels = [...e.labels.filter((l) => l !== label), ...(on ? [label] : [])];
+  if (screen !== mine) return true;
+  if (on) view.labels.add(label);
+  if (mine.message && !mine.answer) drawReader();
+  drawFolders();
+  load();
+  return true;
 }
 // a finger held on a row picks it; the click that follows is not another
 function held(row, id) {
@@ -862,7 +889,7 @@ function onKey(ev) {
   const on = (many, b) => () => (screen.picked.size ? many() : press(b)());
   const act = {
     j: () => step(1), k: () => step(-1), x: () => pickRow(screen.open), a: pickAll,
-    e: on(() => { if (!pickedOnes().some((e) => e.spam)) putAway(...pickedOnes()); }, screen.archive), "!": on(() => asSpam(...pickedOnes()), screen.spam), u: on(markPicked, screen.read), l: press(screen.label), r: press(screen.reply),
+    e: on(() => { if (!pickedOnes().some((e) => e.spam)) putAway(...pickedOnes()); }, screen.archive), "!": on(() => asSpam(...pickedOnes()), screen.spam), u: on(markPicked, screen.read), l: on(() => press(screen.labelMany)(), screen.label), r: press(screen.reply),
     c: () => go("compose"), "/": () => { const f = $("header").querySelector("input[type=search]"); f.focus(); f.select(); }, z: () => undo?.(),
     Escape: () => { if (screen.picked.size) unpick(); else if (screen.open) closeMessage(); else if (screen.query) find(""); },
     "?": () => popup({ title: "Keys", className: "mail-keys", body: el("dl", {}, ...KEYS.flatMap(([k, w]) => [el("dt", {}, el("kbd", { text: k })), el("dd", { text: w })])) }),
@@ -890,7 +917,7 @@ async function addLabel() {
 async function setLabel(label, on) {
   const mine = screen, e = mine.message.entry;
   try {
-    await invoke("mail", { action: { do: "label", id: e.id, label, on } });
+    await invoke("mail", { action: { do: "label", ids: idsOf(e), label, on } });
   } catch (err) { fail(err); return false; }
   e.labels = [...e.labels.filter((l) => l !== label), ...(on ? [label] : [])];
   if (still(mine, e)) drawReader();

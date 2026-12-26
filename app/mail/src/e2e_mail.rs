@@ -533,7 +533,8 @@ fn outside_mail_member_mail_spam_search_and_aliases() {
     ann.mail(&Mail::Mark { id: id.clone(), read: None, spam: Some(true) }).unwrap();
     assert_eq!(list(ann, MailFilter::default())["entries"].as_array().unwrap().len(), 0);
     assert_eq!(list(ann, MailFilter { spam: true, ..MailFilter::default() })["entries"].as_array().unwrap().len(), 2);
-    ann.mail(&Mail::Label { id: id.clone(), label: "orders".into(), on: true }).unwrap();
+    // (one that is gone is passed over)
+    ann.mail(&Mail::Label { ids: vec!["0".repeat(32), id.clone()], label: "orders".into(), on: true }).unwrap();
     assert_eq!(
         list(ann, MailFilter { spam: true, label: Some("orders".into()), ..MailFilter::default() })["entries"].as_array().unwrap().len(),
         1
@@ -552,7 +553,7 @@ fn outside_mail_member_mail_spam_search_and_aliases() {
     all(None, Some(false)).unwrap();
     assert_eq!((count(MailFilter::default()), count(MailFilter { archived: true, ..MailFilter::default() })), (1, 0));
     assert!(ann.mail(&Mail::MarkAll { ids: vec!["0".repeat(32)], read: Some(true), spam: None, archived: None }).is_err());
-    assert!(ann.mail(&Mail::Label { id: id.clone(), label: "archived".into(), on: true }).is_err());
+    assert!(ann.mail(&Mail::Label { ids: vec![id.clone()], label: "archived".into(), on: true }).is_err());
     all(Some(true), None).unwrap();
 
     // aliases: made, listed, switched off
@@ -960,11 +961,11 @@ fn marks_labels_and_files_wait_for_no_sync_and_meet_the_mail_it_brings() {
         }).unwrap());
         is_away.recv().unwrap();
         assert!(ann.mail(&Mail::Open { id: "old".into(), quietly: false }).unwrap()["text"].as_str().unwrap().contains("welcome"));
-        ann.mail(&Mail::Label { id: "old".into(), label: "shops".into(), on: true }).unwrap();
+        ann.mail(&Mail::Label { ids: vec!["old".into()], label: "shops".into(), on: true }).unwrap();
         ann.mail(&Mail::Mark { id: "old".into(), read: None, spam: Some(true) }).unwrap();
         let file = crate::drafts::keep_file(ann, "a.txt", b"a note").unwrap();
         assert_eq!(crate::drafts::attached(ann, std::slice::from_ref(&file)).unwrap()[0].bytes, b"a note");
-        assert!(ann.mail(&Mail::Label { id: "none".into(), label: "x".into(), on: true }).unwrap_err().contains("no such message"));
+        assert!(ann.mail(&Mail::Label { ids: vec!["none".into()], label: "x".into(), on: true }).unwrap_err().contains("no such message"));
         drop(back);
         file
     });

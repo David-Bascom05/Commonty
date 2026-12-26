@@ -59,6 +59,7 @@
 .pick-bar { height: 52px; flex-shrink: 0; display: flex; align-items: center; gap: 4px; padding: 0 8px; border-bottom: 1px solid var(--line-soft); font-size: var(--t-sm); }
 .pick-bar b { padding: 0 2px; white-space: pre; }
 .pick-bar .grow { flex: 1; }
+.pick-bar b span { display: none; }
 .picking .list .list-head { display: none; }
 .msg.unread .who { font-weight: 700; }
 .msg.unread .subj { font-weight: 600; color: var(--ink); }
@@ -99,6 +100,8 @@
 .html-body iframe { flex: 1; width: 100%; min-height: 360px; border: 0; background: #fff; }
 .text-body c-iconbutton { margin: 10px 0; }
 .text-body .quoted { padding-left: 12px; border-left: 2px solid var(--line); color: var(--ink-2); }
+.new-label { display: flex; flex-direction: column; align-items: flex-start; gap: 16px; }
+.new-label c-field { width: 100%; }
 /* files held over what is written */
 .compose.over, .reply.over { background: var(--picked); outline: 2px dashed var(--accent); outline-offset: -6px; }
 .quiet { font-size: 13px; color: var(--ink-2); }
@@ -166,9 +169,6 @@
 .addresses .problem { margin: 0 20px 16px; width: auto; }
 
 /* a small window: the list and the message get the room */
-@media (min-width: 721px) and (max-width: 1000px) {
-  .pick-bar b span { display: none; }
-}
 @media (max-width: 1000px) {
   .list { width: 260px; }
   .reader-in { padding: 24px; }
@@ -181,6 +181,7 @@
   .picking .list .phone-tabs { display: none; }
   .folders { display: none; }
   .list { width: 100%; border-right: 0; background: var(--ground); }
+  .pick-bar b span { display: inline; }
   .list-head { display: none; }
   .phone-tabs { display: flex; align-items: center; gap: 8px; padding: 6px 8px 0 16px; background: var(--ground); }
   .phone-tabs c-tabs { flex: 1; min-width: 0; }

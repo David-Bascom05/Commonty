@@ -28,7 +28,7 @@ const APP = `(() => {
   answers.mail = ((was) => (a) => {
     if (a.do === "markAll" && a.archived !== undefined) for (const e of all.filter((x) => a.ids.includes(x.id))) e.labels = [...e.labels.filter((l) => l !== "archived"), ...(a.archived ? ["archived"] : [])];
     if (a.do === "markAll" && a.read !== undefined) for (const e of all.filter((x) => a.ids.includes(x.id))) e.read = a.read;
-    if (a.do === "label") { const e = all.find((x) => x.id === a.id); e.labels = [...e.labels.filter((l) => l !== a.label), ...(a.on ? [a.label] : [])]; }
+    if (a.do === "label") { for (const e of all.filter((x) => a.ids.includes(x.id))) e.labels = [...e.labels.filter((l) => l !== a.label), ...(a.on ? [a.label] : [])]; }
     return a.do === "draftSave" ? { stamp: "1" } : a.do === "draftOpen" ? window.__mail.findLast((x) => x.do === "draftSave" && x.id === a.id)?.text && { ...window.__mail.findLast((x) => x.do === "draftSave" && x.id === a.id).text, stamp: "1", others: [] } : was(a) ?? { ok: true };
   })(answers.mail);
   window.__TAURI__ = { core: { convertFileSrc: () => "", invoke: (name, args) => {
@@ -173,6 +173,14 @@ await look({
       await see(`${said} === "2 selected" && !document.querySelector(".reader h2")`, "a second message is not picked");
       if (await p.run(`Boolean(document.querySelector('.msg[data-id="3"] .pick'))`)) found.push("a sent message can be picked");
       if (await p.run(`(() => { const b = document.querySelector(".pick-bar"); return b.scrollWidth > b.clientWidth; })()`)) found.push("the bar over picked messages is wider than the list");
+      // labelled at once, by a label there is and by a new one
+      const pickMenu = async (l) => { await act("Label"); await see(`document.querySelector(".c-menu")`, "no labels to pick from"); await p.run(`[...document.querySelectorAll(".c-menu button")].find((b) => b.textContent.trim() === "${l}").click()`); };
+      await pickMenu("New label");
+      await p.run(`(() => { const f = document.querySelector(".new-label c-field"); f.value = "winter"; f.closest("form").requestSubmit(); })()`);
+      await see(`!document.querySelector(".new-label") && window.__mail.some((a) => a.do === "label" && a.on && a.label === "winter" && a.ids.join() === "41,40,1,2")`, "several are not labelled as one");
+      await pickMenu("winter");
+      await see(`window.__mail.some((a) => a.do === "label" && !a.on && a.ids.length === 4)`, "a label all of them have is not taken off");
+      await see(`${said} === "2 selected"`, "labelling lets go of the selected messages");
       await act("Archive");
       await see(`!${there("1")} && !${there("2")} && !document.querySelector(".pick-bar").checkVisibility()`, "the picked messages are not archived");
       await see(`window.__mail.some((a) => a.do === "markAll" && a.archived && a.ids.join() === "41,40,1,2")`, "several are not archived as one");

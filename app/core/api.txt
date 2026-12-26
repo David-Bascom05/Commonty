@@ -131,7 +131,7 @@ crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: DraftRemove { draft: DraftRef }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: DraftSave { id: String, text: DraftText, on: Option<String> }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: Drafts
-crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: Label { id: String, label: String, on: bool }
+crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: Label { ids: Vec<String>, label: String, on: bool }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: List { filter: MailFilter }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: Look { id: String, index: usize, from: usize }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: MakeAlias { name: String }

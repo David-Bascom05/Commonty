@@ -540,7 +540,7 @@ pub enum Mail {
     /// or back into the inbox. Answers the `ids` it changed something of,
     /// which are what an Undo puts back
     MarkAll { ids: Vec<String>, #[serde(default)] read: Option<bool>, #[serde(default)] spam: Option<bool>, #[serde(default)] archived: Option<bool> },
-    Label { id: String, label: String, on: bool },
+    Label { ids: Vec<String>, label: String, on: bool },
     /// to a member: sealed for them on this device. To an alias, only once
     /// the person confirms the username it reaches (`confirm`): the mail
     /// service alone says whose an alias is

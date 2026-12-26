@@ -105,6 +105,8 @@ appears. Replies to outside addresses are not built yet; the message says so.
   its "Re:" begins another, and a search shows each message it finds. Its row
   is its newest message with their number; the others stand around the open
   one, unread ones open. Archive, Spam and Mark read take all of it.
+- Several selected messages are labelled at once, and a label is a whole
+  conversation's.
 - A search looks through the inbox, the archive and the sent mail at once, and
   through spam from there.
 - The list works from the keyboard; `?` shows the keys. Several messages are

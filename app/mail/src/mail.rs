@@ -676,7 +676,7 @@ impl MailExt for Device {
                 let changed = self.mark(ids, *read, *spam, *archived)?;
                 json!({ "ok": true, "ids": changed })
             }
-            Mail::Label { id, label, on } => {
+            Mail::Label { ids, label, on } => {
                 let label = label.trim();
                 if label.is_empty() || label.len() > 40 || label.chars().any(char::is_control) {
                     return Err("a label is 1 to 40 characters".into());
@@ -685,12 +685,17 @@ impl MailExt for Device {
                     return Err("that is the Archive's own name".into());
                 }
                 lists::change(self, |index| {
-                    let e = index.get_mut(id).ok_or("no such message")?;
-                    e.labels.retain(|l| l != label);
-                    if *on {
-                        e.labels.push(label.to_string());
+                    let mut any = false;
+                    // one of several that is gone meanwhile is passed over
+                    for id in ids {
+                        let Some(e) = index.get_mut(id) else { continue };
+                        any = true;
+                        e.labels.retain(|l| l != label);
+                        if *on {
+                            e.labels.push(label.to_string());
+                        }
                     }
-                    Ok(())
+                    any.then_some(()).ok_or_else(|| "no such message".into())
                 })?;
                 json!({ "ok": true })
             }
