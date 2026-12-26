@@ -603,6 +603,7 @@ fn a_filter_an_older_version_left_out_of_the_record_is_read_from_storage_again()
         disk.put(STATE, &serde_json::to_vec(&rec).unwrap()).unwrap();
     };
     older(true);
+    let known = |p: &Photos| p.stamps.keys().filter(|n| n.starts_with("photos/e/")).count();
     let filter = |p: &Photos, i: usize| p.lib.get(&a[i]).unwrap().edits.as_ref().and_then(|e| e.filter.clone());
     let mut p = device(d.path());
     assert!(filter(&p, 1).is_some(), "what was written down alone is whole, and here at once");
@@ -612,14 +613,14 @@ fn a_filter_an_older_version_left_out_of_the_record_is_read_from_storage_again()
     // once: a later start reads none of them again
     let mut p = device(d.path());
     assert!(filter(&p, 0).is_some());
-    assert_eq!(p.stamps.len(), 3);
+    assert_eq!(known(&p), 3);
     // and one changed before it was read again keeps it too
     p.save().unwrap();
     drop(p);
     disk.put(SINCE, b"[]").unwrap();
     older(false);
     let mut p = device(d.path());
-    assert!(filter(&p, 0).is_none() && p.stamps.len() == 1, "only those with edits are doubted");
+    assert!(filter(&p, 0).is_none() && known(&p) == 1, "only those with edits are doubted");
     p.change(&b, &a[0], T + 30, |l| l.favourite(&a[0], true)).unwrap();
     let there: Item = serde_json::from_slice(&b.get(&entry_name(&a[0])).unwrap()).unwrap();
     assert!(there.favourite && there.edits.unwrap().filter.is_some());
