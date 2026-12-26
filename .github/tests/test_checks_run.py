@@ -103,6 +103,7 @@ FILES = {
     "tests/web/music.test.mjs": (".github/tests/test_web.py", "tests/web/music.test.mjs"),
     "tests/web/computers.test.mjs": (".github/tests/test_web.py", "tests/web/computers.test.mjs"),
     "tests/web/movies.test.mjs": (".github/tests/test_web.py", "tests/web/movies.test.mjs"),
+    "tests/web/git_runs.test.mjs": (".github/tests/test_web.py", "tests/web/git_runs.test.mjs"),
     "tests/web/projects_filters.test.mjs": (".github/tests/test_web.py", "tests/web/projects_filters.test.mjs"),
     "tests/web/projects_written.test.mjs": (".github/tests/test_web.py", "tests/web/projects_written.test.mjs"),
     "tests/web/terminal.test.mjs": (".github/tests/test_web.py", "tests/web/terminal.test.mjs"),

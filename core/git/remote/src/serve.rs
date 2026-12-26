@@ -160,6 +160,7 @@ pub fn handle(with: With, local: &Local, req: Request, input: Option<&Path>, con
         }),
         Request::GitDelete { repo } => run(with, |c| {
             let deleted = repo::delete(c, &repo)?;
+            crate::dispatch::Queue::at(&local.dir).runs().gone(&repo);
             commonty_git_view::search::Index::forget(&local.username, &repo, &local.dir.join("index"));
             Ok(Reply::Json(json!({ "waiting": deleted.waiting, "boxes": c.boxes().len(), "finished": deleted.finished })))
         }),
