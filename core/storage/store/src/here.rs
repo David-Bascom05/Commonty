@@ -90,10 +90,23 @@ impl State {
 
     // the folder as it is on the disk, once: the oldest read first
     fn load(&mut self, dir: &Path) {
-        if std::mem::replace(&mut self.read, true) {
+        if self.read {
             return;
         }
-        let Ok(all) = fs::read_dir(dir.join(HERE)) else { return };
+        let all = match fs::read_dir(dir.join(HERE)) {
+            Ok(all) => all,
+            // nothing was brought here yet
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                self.read = true;
+                return;
+            }
+            // looked at again the next time, never taken for empty
+            Err(e) => {
+                eprintln!("kept here: not read: {e}");
+                return;
+            }
+        };
+        self.read = true;
         let mut found: Vec<_> = all
             .filter_map(|e| e.ok())
             .filter_map(|e| {
@@ -121,7 +134,14 @@ impl Here {
         if self.state(dir).chunks.get(id)?.0 != sealed {
             return None;
         }
-        let bytes = fs::read(&path).ok().filter(|b| b.len() as u64 == sealed)?;
+        let bytes = match crate::kept::read(&path) {
+            Ok(b) => b.filter(|b| b.len() as u64 == sealed)?,
+            // a box is asked for it
+            Err(e) => {
+                eprintln!("kept here: a chunk not read: {e}");
+                return None;
+            }
+        };
         self.state(dir).used(id);
         // the order outlives a restart
         if let Ok(f) = File::options().append(true).open(&path) {

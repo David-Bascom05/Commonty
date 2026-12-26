@@ -291,7 +291,7 @@ impl Device {
         }
     }
 
-    /// This device left the account, or is set up anew
+    /// This device left the account
     pub(crate) fn here_forget(&self) {
         for p in kept::twins(&self.kept_here_file()) {
             let _ = std::fs::remove_file(p);
