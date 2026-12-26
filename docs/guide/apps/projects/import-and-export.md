@@ -19,7 +19,7 @@ A file can be up to 32 MB and 50,000 issues. It is read on your device.
 2. Type the **Repository** as `owner/name`, and paste a **Token** from that service.
 3. Press **Read**, then go on from step 4 above.
 
-At most 5,000 are read, GitHub's pull requests counted among them. If you have more, compare the number found with the number there before you import.
+At most 50,000 are read, GitHub's pull requests counted among them. If there are more, a line says so: the newest come in, and the older ones do not.
 
 The token goes only to that service and is forgotten afterwards. Comments are not brought in this way, and GitHub's pull requests come in as issues. GitLab means gitlab.com.
 
