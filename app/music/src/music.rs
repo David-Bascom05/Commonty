@@ -1197,11 +1197,10 @@ impl MusicExt for Device {
                 use crate::music_podcast::Ready as _;
                 if action["next"] == true {
                     let snap = player()?.snapshot();
-                    // each by itself: the second does not wait for the first; one not there is asked for by the press
-                    for (_, r) in snap.order.iter().skip(snap.at + 1).take(NEXT_AHEAD).filter_map(|&i| sitting.get(&snap.queue.get(i)?.id)) {
-                        sitting.ahead(&r);
-                        self.behind("music", move |_| { let _ = r.warm(); });
-                    }
+                    // one after the other, behind the song that plays; one not there yet is asked for by the press
+                    let next: Vec<_> = snap.order.iter().skip(snap.at + 1).take(NEXT_AHEAD).filter_map(|&i| Some(sitting.get(&snap.queue.get(i)?.id)?.1)).collect();
+                    for r in &next { sitting.ahead(r); }
+                    self.behind("music", move |_| for r in next { let _ = r.warm_behind(); });
                     return Ok(json!({ "ok": true }));
                 }
                 let (shelf, source, id, song) = (shelf(self, &sitting)?, word(action, "source")?.to_string(), word(action, "id")?.to_string(), action["song"].as_str().map(str::to_string));

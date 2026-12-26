@@ -796,7 +796,8 @@ wait for them, and not behind the rows of Home. A jump reads near its place by t
 of ends its wait: the next does not wait for an answer nobody needs.
 While the last 64 KB in hand plays, the next 256 KB are asked for, and each 64 KB
 of them too is used as it lands: a song plays on where the line is not much faster
-than the song. A press has the line to itself: what is on its way for the songs asked ahead
+than the song. The starts of the songs that follow come one after another, behind
+what the song that plays needs. A press has the line to itself: what is on its way for the songs asked ahead
 and for the song left stops there, and is asked for anew when it is wanted.
 
 With the network away a song is not passed over. What was fetched plays on;
