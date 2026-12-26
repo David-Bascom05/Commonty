@@ -257,6 +257,67 @@ fn trash_is_freed_only_after_a_week_by_both_clocks() {
     assert_eq!(w.devices[0].0.get("movies/marks").unwrap(), b"{}");
 }
 
+// a second file another device added to a film while this one, apart, moved the
+// film to Trash: it goes with the film, its days counted from when it was
+// added, and the film leaves Trash with its last file
+#[test]
+fn a_file_added_elsewhere_to_a_film_in_trash_goes_with_it() {
+    let (mut w, second) = added_apart(10 * DAY);
+    let t = w.title.clone();
+    let (b, m) = &mut w.devices[0];
+    assert_eq!(m.purge(b, 200 + 30 * DAY).unwrap(), 1, "the first file");
+    assert_eq!(m.library().videos.keys().collect::<Vec<_>>(), [&second], "the second has days left");
+    assert!(m.library().titles[&t].trashed.is_some());
+    let out = 40 * DAY;
+    assert_eq!(m.purge(b, out - 1).unwrap(), 0);
+    assert_eq!(m.purge(b, out).unwrap(), 1, "the second file");
+    assert!(m.library().videos.is_empty() && m.library().titles.is_empty(), "nothing stays in Trash");
+    m.purge(b, out + 8 * DAY).unwrap();
+    assert_eq!(w.originals(), 0);
+}
+
+// restored meanwhile on the other device, or beside a record that cannot be
+// read, it stays
+#[test]
+fn a_file_added_elsewhere_to_a_film_in_trash_is_kept_by_a_restore_or_a_record_not_read() {
+    let (mut w, second) = added_apart(300);
+    let t = w.title.clone();
+    w.look(1);
+    let (b, m) = &mut w.devices[1];
+    m.restore(b, &t).unwrap();
+    w.sync();
+    let (b, m) = &mut w.devices[0];
+    assert_eq!(m.purge(b, 200 + 60 * DAY).unwrap(), 0);
+    assert_eq!(m.library().videos_of(&t).count(), 2, "restored with both");
+
+    let (mut w, other) = added_apart(300);
+    let t = w.title.clone();
+    let (b, m) = &mut w.devices[0];
+    b.put("movies/t/0000", b"half a rec").unwrap();
+    m.purge(b, 200 + 60 * DAY).unwrap();
+    assert!(m.library().videos.contains_key(&other) && m.library().titles.contains_key(&t));
+    assert_ne!(second, other);
+}
+
+// the film moved to Trash on the first device at 200, and a second file added
+// to it on the other, which did not know, at `at`
+fn added_apart(at: i64) -> (World, String) {
+    let mut w = world();
+    let t = w.title.clone();
+    w.look(1);
+    let (b, m) = &mut w.devices[0];
+    m.trash(b, &t, 200).unwrap();
+    let (b, m) = &mut w.devices[1];
+    let parsed = parse("Charade (1963) 1080p.mp4");
+    let a = Adding { name: "Charade (1963) 1080p.mp4".into(), size: 5, kind: Kind::Film, title: parsed.title.clone(), year: parsed.year, parsed, container: "mp4".into(), tracks: vec![], duration_ms: 1, subtitles: vec![], unread: vec![] };
+    let open = || -> std::io::Result<Box<dyn std::io::Read>> { Ok(Box::new(std::io::Cursor::new(b"film2".to_vec()))) };
+    let second = m.add_file(b, &open, a, &t, at).unwrap();
+    w.sync();
+    let lib = w.look(0);
+    assert!(lib.titles[&t].trashed.is_some() && lib.videos[&second].trashed.is_none());
+    (w, second)
+}
+
 #[test]
 fn a_film_restored_on_another_device_keeps_its_files() {
     let mut w = world();
