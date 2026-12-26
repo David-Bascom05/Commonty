@@ -1821,6 +1821,22 @@ impl Device {
         Some(now().checked_sub(at).unwrap_or(VIEW_UNKNOWN))
     }
 
+    /// When the last sync of this device that took in what the others wrote
+    /// began, by its own clock; None when that is not known. Never a guess:
+    /// what may only be done having heard the others goes by it
+    pub fn heard_at(&self) -> Option<u64> {
+        let kept = fs::read(self.read_copy().ok()?.dir().join(TAKEN_IN));
+        match kept {
+            Ok(b) => std::str::from_utf8(&b).ok()?.trim().parse().ok(),
+            Err(e) => {
+                if e.kind() != std::io::ErrorKind::NotFound {
+                    eprintln!("when a sync last took something in is not known: {e}");
+                }
+                None
+            }
+        }
+    }
+
     /// The age a person's own change goes by: that of the view, or how long
     /// ago a sync ended whatever it brought, the younger of the two. A sync
     /// that is due changes nothing of it
@@ -4370,14 +4386,17 @@ pub(crate) mod tests {
             d.inner().heard = 0;
         };
         set(old);
+        assert_eq!(d.heard_at(), Some(old));
         // one that is due, and one a box gave no list in
         d.sync_soon();
         slow.refuse(Some("index/"));
         assert!(!d.sync_whole().unwrap());
         assert!(d.view_age().unwrap() >= 3 * 3600, "no box gave its list");
+        assert_eq!(d.heard_at(), Some(old), "no box gave its list");
         slow.refuse(None);
         crate::testing::until_whole(&d);
         assert!(d.view_age().unwrap() < 60);
+        assert!(d.heard_at().unwrap() > old);
         assert!(fs::read_to_string(&file).unwrap().parse::<u64>().unwrap() > old);
         // a clock set back: not known, and no reason to keep a change waiting
         set(now() + 9999);
@@ -4389,6 +4408,7 @@ pub(crate) mod tests {
         fs::rename(&file, &aside).unwrap();
         fs::create_dir(&file).unwrap();
         d.inner().heard = 0;
+        assert_eq!(d.heard_at(), None);
         let began = std::time::Instant::now();
         assert_eq!(d.view_age(), Some(VIEW_UNKNOWN));
         assert!(began.elapsed() < std::time::Duration::from_secs(1), "waited {:?}", began.elapsed());

@@ -111,15 +111,17 @@ impl Shared {
     /// What `Photos::empty` was asked for, after each sync until all of it is
     /// gone: a photo leaves only if all that takes is read, else at a later
     /// sync. One that was put back or changed since the order stays, and shows
-    /// again. How many left.
-    pub fn emptied(&self, b: &dyn Blobs, now: i64) -> Result<usize, String> {
+    /// again. How many left. `heard`: when the last sync that took in what the
+    /// other devices wrote began, None if not known; one that took in nothing
+    /// is none.
+    pub fn emptied(&self, b: &dyn Blobs, heard: Option<i64>, now: i64) -> Result<usize, String> {
         // one at a time: what is ordered meanwhile waits for the next sync
         let Ok(_one) = self.emptying.try_lock() else { return Ok(0) };
         if self.read().order_ahead(now) { self.write().order_again(now)?; }
-        if self.read().ordered(b, now).is_empty() { return Ok(0); }
+        if self.read().ordered(heard, now).is_empty() { return Ok(0); }
         self.refresh(b)?;
         let (mut gone, mut failed) = (0, None);
-        for ids in self.read().ordered(b, now).into_values() {
+        for ids in self.read().ordered(heard, now).into_values() {
             // few at a time: a person's change waits for one lot at most
             for lot in ids.chunks(LOT) {
                 let lot = lot.iter().copied().collect();

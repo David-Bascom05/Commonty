@@ -527,9 +527,8 @@ impl PhotosExt for Device {
     /// what the others wrote (`Shared::emptied`).
     fn photos_emptied(&self) {
         if self.photos_unlocked().is_err() || !used_here(self) { return; }
-        if self.view_age().is_none_or(|a| a as i64 > commonty_photos_store::library::LAG) { return; }
         let Ok(p) = photos(self) else { return };
-        match p.emptied(&Store(self), commonty_app_device::device::now() as i64) {
+        match p.emptied(&Store(self), self.heard_at().map(|h| h as i64), commonty_app_device::device::now() as i64) {
             Ok(0) => {}
             Ok(_) => if let Err(e) = photos_draft::tidy(&p.read()) { eprintln!("photos: drafts not tidied: {e}"); },
             Err(e) => eprintln!("photos: the rest of Trash goes after a later sync: {e}"),
@@ -825,7 +824,7 @@ impl PhotosExt for Device {
         }
         if what == "emptyTrash" {
             // deleted behind the window, after the next sync (`photos_emptied`)
-            return Ok(json!({ "gone": p.write().empty(commonty_app_device::device::now() as i64, shown)? }));
+            return Ok(json!({ "gone": p.write().empty(commonty_app_device::device::now() as i64, self.heard_at().map(|h| h as i64), shown)? }));
         }
         let mut lib = p.write();
         let ids = checked(&lib, action, shown)?;

@@ -98,8 +98,9 @@ lost to a bug.
 - "Empty Trash" is an order kept on the device, sealed with the library's own
   record: which photos were in Trash, and when each had last changed. Trash
   shows none of them from then on, after a restart too. They are deleted
-  behind the person, after a sync that came later than the order, at every
-  sync until all are gone. A photo that was put back or changed since is not
+  behind the person, once a sync that began after the order has taken in what
+  the other devices wrote, at every sync until all are gone; one no box gave
+  its list in does not count. A photo that was put back or changed since is not
   deleted and shows again; one trashed after the order stays.
 - Emptied photos' thumbnails leave their packs with them.
 - Checked by tests (a forced fingerprint collision keeps both, deleting one

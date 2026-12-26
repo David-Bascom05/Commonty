@@ -113,11 +113,12 @@ struct Local {
     order: Shared<Order>,
 }
 
-/// "Empty Trash", kept until it is done: when it was last asked, and the
-/// photos in Trash then, each with when its entry had last changed. One that
-/// changed since, put back or not, is not meant any more.
+/// "Empty Trash", kept until it is done: when it was last asked, which sync
+/// was then the last to have taken in what the others wrote (when it began),
+/// and the photos in Trash then, each with when its entry had last changed.
+/// One that changed since, put back or not, is not meant any more.
 #[derive(Clone, Default, Serialize, Deserialize)]
-struct Order { at: i64, photos: BTreeMap<String, i64> }
+struct Order { at: i64, #[serde(default)] heard: Option<i64>, photos: BTreeMap<String, i64> }
 impl Order {
     fn has(&self, i: &Item) -> bool { i.trashed.is_some() && !self.photos.is_empty() && self.photos.get(&hex::encode(i.id)) == Some(&i.changed) }
 }
@@ -965,21 +966,24 @@ impl Photos {
 
     /// Trash is emptied: from now on it shows none of what is in it, and
     /// `Shared::emptied` deletes that. How many photos it is; asks no box.
-    pub fn empty(&mut self, now: i64, open: bool) -> Result<usize, String> {
+    /// `heard`: as there.
+    pub fn empty(&mut self, now: i64, heard: Option<i64>, open: bool) -> Result<usize, String> {
         let meant: Vec<(String, i64)> = self.lib.items.values().filter(|i| i.trashed.is_some() && (open || !i.hidden) && !self.order.has(i)).map(|i| (hex::encode(i.id), i.changed)).collect();
         if meant.is_empty() { return Ok(0); }
         let (n, was) = (meant.len(), self.order.clone());
-        self.order.at = now;
+        (self.order.at, self.order.heard) = (now, heard);
         self.order.photos.extend(meant);
         // not kept, it is not promised
         if let Err(e) = self.save() { self.order = was; return Err(e); }
         Ok(n)
     }
     // the ordered photos by month, once this device has heard the others since
-    // the order: what one of them put back is not deleted
-    pub(crate) fn ordered(&self, b: &dyn Blobs, now: i64) -> BTreeMap<u32, Vec<[u8; 32]>> {
+    // the order, and lately: what one of them put back is not deleted. Another
+    // sync than the one known then, whatever the clock was set to between
+    pub(crate) fn ordered(&self, heard: Option<i64>, now: i64) -> BTreeMap<u32, Vec<[u8; 32]>> {
         let mut out: BTreeMap<u32, Vec<[u8; 32]>> = BTreeMap::new();
-        if self.order.photos.is_empty() || b.age().is_none_or(|a| a >= now.saturating_sub(self.order.at)) { return out; }
+        let since = |h: i64| h > self.order.at && h <= now && now - h <= LAG && heard != self.order.heard;
+        if self.order.photos.is_empty() || !heard.is_some_and(since) { return out; }
         for i in self.lib.items.values().filter(|i| self.order.has(i)) { out.entry(month_of(i)).or_default().push(i.id); }
         out
     }

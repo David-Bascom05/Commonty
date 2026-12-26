@@ -713,14 +713,14 @@ fn marks_cropped_away_are_whole_in_the_record_and_not_in_the_entry() {
     assert_eq!(e.made, Some(away), "and the whole edit is one Undo away");
 }
 
-// a device that last heard the others `1` seconds ago; with `2`, no entry reads
-struct Heard<'a>(&'a Device, i64, bool);
-impl Blobs for Heard<'_> {
-    fn get(&self, n: &str) -> Result<Vec<u8>, String> { if self.2 && n.starts_with("photos/e/") { Err("no box answers".into()) } else { self.0.get(n) } }
+// a device's storage; with `1`, no entry reads
+struct Away<'a>(&'a Device, bool);
+impl Blobs for Away<'_> {
+    fn get(&self, n: &str) -> Result<Vec<u8>, String> { if self.1 && n.starts_with("photos/e/") { Err("no box answers".into()) } else { self.0.get(n) } }
     fn put(&self, n: &str, b: &[u8]) -> Result<(), String> { self.0.put(n, b) }
     fn delete(&self, n: &str) -> Result<(), String> { self.0.delete(n) }
     fn list(&self, p: &str) -> Result<Vec<(String, String)>, String> { self.0.list(p) }
-    fn age(&self) -> Option<i64> { Some(self.1) }
+    fn age(&self) -> Option<i64> { Some(0) }
 }
 
 // Trash is empty on the page at once and after a restart; what was in it is
@@ -741,33 +741,35 @@ fn trash_is_emptied_behind_the_person_and_only_of_what_was_meant() {
     let trash = |p: &Photos| p.listed(View::Trash, false).into_iter().map(|(_, id)| id).collect::<Vec<_>>();
     {
         let (b, p) = &mut w.devices[0];
-        assert_eq!(p.empty(T + 10, false).unwrap(), 2);
+        assert_eq!(p.empty(T + 10, Some(T + 9), false).unwrap(), 2);
         assert!(trash(p).is_empty() && p.summary(View::Trash, false).is_empty());
         for id in [put_back, goes] { assert!(b.get(&format!("photos/e/{}", hex::encode(id))).is_ok(), "nothing is deleted yet"); }
-        assert_eq!(p.empty(T + 10, false).unwrap(), 0, "ordered once");
+        assert_eq!(p.empty(T + 10, Some(T + 9), false).unwrap(), 0, "ordered once");
     }
     // the app stopped right then
     let shared = Shared::new(Photos::open(&dir, [1; 32], [2; 32]).unwrap());
     assert!(trash(&shared.read()).is_empty(), "after a restart");
     let b = &w.devices[0].0;
     shared.write().change(b, &later, T + 11, |l| l.trash(&later, T + 11)).unwrap();
-    // it has not heard the others since the order; then a clock set back; then no entry reads
-    for (now, age, away) in [(T + 20, 10, false), (T + 20, 15, false), (T + 5, 0, false), (T + 20, 0, true)] {
-        assert_eq!(shared.emptied(&Heard(b, age, away), now).unwrap(), 0, "{} {age} {away}", now - T);
+    // not known when it heard the others; not since the order; too long ago;
+    // no entry reads; then the clock set back, and put right with none heard
+    for (now, heard, away) in [(T + 20, None, false), (T + 20, Some(T + 10), false), (T + 20, Some(T + 5), false), (T + 20 + 2 * 86_400, Some(T + 11), false),
+        (T + 20, Some(T + 20), true), (T + 5, Some(T + 9), false), (T + 20, Some(T + 9), false)] {
+        assert_eq!(shared.emptied(&Away(b, away), heard, now).unwrap(), 0, "{} {heard:?} {away}", now - T);
         assert_eq!(trash(&shared.read()), [later]);
     }
     // meanwhile the other device puts one back, and its sync brings that here
     { let (o, p) = &mut w.devices[1]; p.change(o, &put_back, T + 12, |l| l.restore(&put_back)).unwrap(); }
     for d in [1, 0, 1, 0] { w.devices[d].0.client().sync().unwrap(); }
     let b = &w.devices[0].0;
-    assert_eq!(shared.emptied(&Heard(b, 0, false), T + 21).unwrap(), 1);
+    assert_eq!(shared.emptied(b, Some(T + 21), T + 21).unwrap(), 1);
     let p = shared.read();
     assert!(p.get(&goes, true).is_none() && b.get(&format!("photos/e/{}", hex::encode(goes))).is_err());
     assert!(p.get(&put_back, false).unwrap().trashed.is_none(), "put back elsewhere");
     assert_eq!(trash(&p), [later]);
     // trashed again, it is not what was meant then
     shared.write().change(b, &put_back, T + 30, |l| l.trash(&put_back, T + 30)).unwrap();
-    assert_eq!(shared.emptied(&Heard(b, 0, false), T + 40).unwrap(), 0);
+    assert_eq!(shared.emptied(b, Some(T + 40), T + 40).unwrap(), 0);
     assert_eq!(trash(&shared.read()).len(), 2);
 }
 
@@ -784,8 +786,8 @@ fn an_order_to_empty_trash_lies_sealed_with_the_library() {
     // the record as a whole is there before
     p.note().keep().unwrap();
     let before = names();
-    assert_eq!(p.empty(T + 2, false).unwrap(), 0, "Hidden is closed");
-    assert_eq!(p.empty(T + 2, true).unwrap(), 1);
+    assert_eq!(p.empty(T + 2, None, false).unwrap(), 0, "Hidden is closed");
+    assert_eq!(p.empty(T + 2, None, true).unwrap(), 1);
     assert_eq!(names(), before);
     let hex = hex::encode(id);
     for f in std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().path()).filter(|f| f.is_file()) {
@@ -826,14 +828,14 @@ fn trash_emptied_on_two_devices_keeps_what_either_put_back() {
         let libs = [0, 1].map(|d| Shared::new(Photos::open(&w._dir.path().join(format!("p{d}")), [1; 32], [2; 32]).unwrap()));
         let on = [0, 1].map(|d| Notes(&w.devices[d].0, Mutex::default()));
         let sync = |d: usize| w.devices[d].0.client().sync().unwrap();
-        for d in [0, 1] { assert_eq!(libs[d].write().empty(T + 10, false).unwrap(), 4); }
+        for d in [0, 1] { assert_eq!(libs[d].write().empty(T + 10, Some(T + 9), false).unwrap(), 4); }
         for d in [0, 1] { libs[d].write().change(&on[d], &back[d], T + 12, |l| l.restore(&back[d])).unwrap(); }
         if heard { for d in [0, 1, 0, 1] { sync(d); } }
         // else the first one has not heard of what the second put back
-        libs[0].emptied(&on[0], T + 20).unwrap();
-        if heard { libs[1].emptied(&on[1], T + 20).unwrap(); }
+        libs[0].emptied(&on[0], Some(T + 20), T + 20).unwrap();
+        if heard { libs[1].emptied(&on[1], Some(T + 20), T + 20).unwrap(); }
         for d in [0, 1, 0, 1] { sync(d); }
-        for d in [1, 0, 1] { libs[d].emptied(&on[d], T + 30).unwrap(); sync(d); }
+        for d in [1, 0, 1] { libs[d].emptied(&on[d], Some(T + 30), T + 30).unwrap(); sync(d); }
         let name = |id: &[u8; 32]| format!("photos/e/{}", hex::encode(id));
         let deleted: Vec<String> = on.iter().flat_map(|o| o.1.lock().unwrap().clone()).collect();
         for id in &goes { assert_eq!(deleted.iter().filter(|n| **n == name(id)).count(), 1 + usize::from(heard), "heard {heard}: {deleted:?}"); }
