@@ -6923,6 +6923,14 @@ rec {
             features = [ "testing" ];
           }
           {
+            name = "commonty-app-keystore";
+            packageId = "commonty-app-keystore";
+          }
+          {
+            name = "commonty-app-org";
+            packageId = "commonty-app-org";
+          }
+          {
             name = "ed25519-dalek";
             packageId = "ed25519-dalek 2.2.0";
           }
