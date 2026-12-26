@@ -154,7 +154,7 @@ fn one_history_in_every_order() {
                 r.receive(*log, *n, sealed);
             }
             let applied = |b: &&Batch| b.n < r.applied().get(&b.log).map_or(0, |h| h.count);
-            let should = model::visible(model::all(plain.iter().filter(applied)));
+            let should = model::visible(model::all(plain.iter().filter(applied), r.access()));
             assert!(model::of(r.cells()) == should, "after {:?}", &order[..=i]);
         }
         assert_eq!(r.applied().values().map(|h| h.count).sum::<u64>(), sent.len() as u64, "{order:?}");
