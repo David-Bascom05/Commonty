@@ -525,7 +525,25 @@ fn deliver(sitting: &Sitting, o: &Out, theirs: &Key) -> Result<Left, String> {
         };
         let signer = device.with_client(|c| Ok(c.device_key()))?;
         let item = STANDARD.encode(o.send.item.seal_with(&text, theirs, &signer.public(), &|m| signer.sign(m))?);
-        o.sealed = Some(crate::kept::Sealed { to: to_key, item });
+        let mut before = vec![];
+        if let Some(mut s) = o.sealed.take() {
+            before.append(&mut s.before);
+            let was = STANDARD.decode(&s.item).map_err(|e| e.to_string())?;
+            before.push(blake3::hash(&was).to_hex().to_string());
+        }
+        // one under a pass is read and gone, and may come twice
+        before.retain(|_| !matches!(o.send.with, With::Pass(_)));
+        o.sealed = Some(crate::kept::Sealed { to: to_key, item, before });
+    }
+    // sealed anew, it is another item to a box that has it already: "used", or the
+    // one change an ask may have. So it goes only where none before it is
+    let before: Vec<String> = o.sealed.as_ref().map(|s| s.before.clone()).unwrap_or_default();
+    let left = || -> Result<(bool, bool), String> {
+        let (there, all) = device.with_client(|c| Ok(device.net.left(c, &by, &owner)))?;
+        Ok((there.iter().any(|h| before.contains(&hex::encode(h))), all))
+    };
+    if !before.is_empty() && left()?.0 {
+        return Ok(Left::Taken);
     }
     // a stamp of a month that is over buys nothing: another
     if is_ask(&o) {
@@ -547,7 +565,16 @@ fn deliver(sitting: &Sitting, o: &Out, theirs: &Key) -> Result<Left, String> {
         With::Pass(_) => By::Pass,
         With::Link => By::Link,
     };
-    device.with_client(|c| Ok(device.net.leave(c, &by, &owner, &body(door, o.stamp.as_deref(), &sealed))))
+    let sent = device.with_client(|c| Ok(device.net.leave(c, &by, &owner, &body(door, o.stamp.as_deref(), &sealed))))?;
+    // a box that did not say a moment ago may be the one that has it
+    if sent == Left::Gone && !before.is_empty() {
+        return Ok(match left()? {
+            (true, _) => Left::Taken,
+            (_, true) => Left::Gone,
+            _ => Left::Later("a box did not say whether it has this already".into()),
+        });
+    }
+    Ok(sent)
 }
 
 // One stamp, a few more asked for when this device has none
