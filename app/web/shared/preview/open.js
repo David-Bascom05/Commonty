@@ -15,7 +15,8 @@ const solid = [() => import("./solid.js"), () => new Worker(new URL("./solid-wor
 const picture = [() => import("./picture.js"), () => new Worker(new URL("./picture-worker.js", import.meta.url), { type: "module" })];
 const table = [() => import("./table.js"), () => new Worker(new URL("./table-worker.js", import.meta.url), { type: "module" })];
 const fg = [() => import("./fg.js"), () => new Worker(new URL("./fg-worker.js", import.meta.url), { type: "module" })];
-const VIEWERS = { stl: solid, "3mf": solid, image: picture, svg: picture, csv: table, tsv: table, fg };
+const plan = [() => import("./plan.js"), () => new Worker(new URL("./plan-worker.js", import.meta.url), { type: "module" })];
+const VIEWERS = { stl: solid, "3mf": solid, image: picture, svg: picture, csv: table, tsv: table, fg, kicad_pcb: plan, kicad_mod: plan, kicad_sch: plan, kicad_sym: plan };
 
 adopt("preview", `
 .pv { background: var(--paper); border: 1px solid var(--line); border-radius: var(--r-lg); overflow: hidden; }
