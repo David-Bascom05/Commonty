@@ -81,8 +81,10 @@
    sticky with no edge to stick to: a layer over the cover, and in the row that scrolls, not a pop-up over the page */
 .mu-card.plays > * { grid-area: 1 / 1; }
 .mu-go { position: sticky; place-self: start end; margin: calc(100% - 64px) 20px 0 0; z-index: 1; width: 44px; height: 44px; border: 0; border-radius: 22px; display: grid; place-items: center; background: var(--mu-amber); color: var(--mu-dark); box-shadow: 0 6px 16px rgba(0, 0, 0, .4); cursor: pointer; }
+.mu-go .i-pause, .mu-card.playing .mu-go .i-play { display: none; }
+.mu-card.playing .mu-go .i-pause { display: block; }
 .mu-go:hover { filter: brightness(1.08); }
-@media (hover: hover) { .mu-go { opacity: 0; transition: opacity .12s; } .mu-card:hover .mu-go, .mu-card:focus-within .mu-go { opacity: 1; } }
+@media (hover: hover) { .mu-go { opacity: 0; transition: opacity .12s; } .mu-card:hover .mu-go, .mu-card:focus-within .mu-go, .mu-card.playing .mu-go { opacity: 1; } }
 .mu-page button:focus-visible, .mu-table tr:focus-visible { outline: 2px solid var(--mu-amber); outline-offset: -2px; }
 @media (min-width: 944px) { .mu-cards { --n: 4; } }
 @media (min-width: 1184px) { .mu-cards { --n: 5; } }
