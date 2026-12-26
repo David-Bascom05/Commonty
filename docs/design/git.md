@@ -394,6 +394,12 @@ almost nothing:
   suggestions.
 - Merging (merge, squash or rebase) happens on a device, never on a box,
   and is pushed like any push.
+- Clone offers the owner the branch shown as a `.zip` or `.tar.gz`, made by
+  git from this device's copy and saved in Downloads.
+- A merged pull request offers its owner to delete its branch, while the
+  branch stands at the revision that was merged and no open pull request
+  uses it. A push after the merge is a revision merged nowhere: the branch
+  is then kept.
 - Approvals stick to the change, not the commit: a rebase that changes
   nothing keeps them.
 - Stacked pull requests from the start: a pull request may be based on
@@ -507,7 +513,8 @@ commonty git checks <repo> <commit>
 ```
 
 Merging, queueing and the queue's setting are asked in the app each time. A
-failure exits 1 and prints `{"error":{"code","message"}}` on standard error;
+failure exits 1 (3 while Git is off for programs, cli.md) and prints
+`{"error":{"code","message"}}` on standard error;
 the codes are `locked`, `denied`, `not_found`, `refused` (a rule) and
 `failed`. Codes stay; messages may change.
 
@@ -580,6 +587,17 @@ tag>]`; `commonty git workflows <repo>` lists them with their inputs. The
 workflow is read at that branch or tag (the default branch), and its inputs are
 checked against it: unknown ones and missing required ones are refused. In
 `inputs`, a boolean or a number is one; in `github.event.inputs`, text.
+
+The default branch's `on: schedule` lines run while one of the owner's devices
+has the app open and a copy of the repository: each looks after it syncs, and
+the time of the last run is kept with the repository, so another device does
+not run it again. A time that came due while no device was looking is run once,
+late, however many were missed. A schedule seen for the first time starts from
+then.
+Two devices that look at the same moment name the run and its jobs the same
+(from the repository, the workflow file, the cron line, the minute it came due
+and a secret kept with the repository, so that nobody else can name it): the
+controller takes each job once, and the other device drops its run.
 
 Not yet: logs of a job, or one job's re-run alone, by these commands, and use
 without the app unlocked.
@@ -1122,13 +1140,44 @@ call now borrows the device's client and holds nothing else while it waits
 on the boxes, and the site's reads wait for no client at all. The UI walk
 times Git's home after a restart with no network and with a slow one.
 
+A device that has no copy of a repository yet shows its page before the
+copy is whole (`early.rs`). The start of a pack, cut after any object, is a
+pack of its own, so what is looked at first is written first: the commits,
+the newest commit's folders, its README and small files (256 KB), older
+folders, then the large files and the older ones. The first mirror takes in
+the small packs, then cuts the others as they come, at 1 MiB and twice as
+far each time, into `kept/<repo>/first.git`. The page's reads wait for the
+first cut that can answer them, and what none can answer yet (a large file,
+the search) waits for the copy. A folder is drawn before who changed each
+entry last is known, and Go to file finds the paths known so far, says that
+more are coming, and asks again. A pack pushed before 2026-12-26 is in
+git's own order, a folder's list beside its files: there the front page is
+as quick, and the other folders fill in as the copy comes. Nothing but these reads ever sees the cuts, and they go once the
+copy is whole. git names an object by its hash, and the branches' tips are
+signed, so a cut needs no check of its own. No count of commits is shown
+while some are missing. The list of repositories is drawn from their records
+alone on such a device, and no longer waits for every copy. Measured
+2026-12-25 with one push of 300 MB on a line of 50 Mbit/s with 40 ms round
+trips (`first_opening_of_300_mb`): the list went from 56.2 s to 0.2 s, the
+page with its README from 56.2 s to 0.8 s; the whole copy takes as long as
+before (56.6 s). The same in 75 pushes: the list 1.0 s, the page 3.0 s.
+Measured 2026-12-26 on the same line with 300 MB, 5,000 commits and 1,633
+files, 131 of them large models (`what_is_there_at_1_5_and_20_seconds`):
+every folder and all paths after 0.9 s (57.8 s before), a file of code after
+1.4 s, a folder's history after 2.5 s, the whole copy after 60 s. Pushed in
+the older order, Go to file finds 552 of the paths after 0.7 s and the rest
+with the copy.
+
 A repository opens the same way, cold too (`Local::quick`): its card is
 kept beside its copy (`kept/<repo>/card.json`, written by every mirror),
 and the page's reads (the card, tree, README, history, branches, a file)
 answer from the copy's own packs with no storage, no box and no wait for
-the client. The fresh look of the list mirrors every repository in it, so
-one never opened has its files on the device too; the window's fresh look
-of the repository brings it up to date behind the page. A push this
+the client. The fresh look of the list mirrors every repository this
+device has a copy of, and lists the others from their records at once;
+their first copies are made behind it, one after another
+(`copies_behind`), so one never opened has its files on the device too.
+The window's fresh look of the repository brings it up to date behind the
+page. A push this
 process made or was told of leaves the repository to the usual reads
 until it is mirrored again. Measured 2026-12-10 in the walk's world with
 every box request taking 800 ms: before, opening a repository after a
@@ -1269,7 +1318,7 @@ none of them ran a job on a box.
 | `push` with branch, tag and path filters; `merge_group` | works | `core/git/remote/src/dispatch.rs` tests, `app/git/src/e2e_queue.rs` |
 | `pull_request`, opened and updated | works | `an_open_pull_requests_workflows_are_queued` |
 | `pull_request` with `types: [labeled]` | missing | no label event is raised (the queue does not need it) |
-| `schedule` (app, release, queue, password clients) | missing | the due lines are worked out (`due_schedules`), nothing calls it |
+| `schedule` (app, release, queue, password clients) | works, while one of your devices has the app open | `a_schedule_runs_once_whichever_device_looks` |
 | `workflow_dispatch` of a workflow, with inputs | works | `a_workflow_is_started_by_hand_with_its_inputs` |
 | Jobs on `ubuntu-24.04` | partly | your boxes, or others for a public job with no secret; only the slim image is on any box, not the full one |
 | Jobs on Windows | partly | `windows-lean` on your boxes; not tried with these workflows |
@@ -1294,7 +1343,7 @@ none of them ran a job on a box.
 | GitHub's HTTP API in scripts: runs and jobs (`gate.py`, `proven.py`, `full-image.py`, `core/cli` releases) | missing | `commonty git runs` and `checks` give some of it, on your computer only |
 | GitHub's HTTP API: check runs, statuses, dispatches, labels (`queue.py`), issues (`holds.py`), caches (`cache.py`) | missing | `queue.py` is replaced by the built-in queue; the rest would be rewritten |
 
-In the order they block: schedules; environments and tokens,
+In the order they block: environments and tokens,
 so no release; `concurrency`; macOS; the scripts that call GitHub.
 
 ## The way in

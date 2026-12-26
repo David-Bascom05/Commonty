@@ -327,6 +327,33 @@ struct Ent {
     id: ObjectId,
 }
 
+/// The files of one commit (`Repo::beside`)
+pub struct Files<'a> {
+    of: &'a Repo,
+    root: ObjectId,
+    pub commit: String,
+}
+
+impl Files<'_> {
+    /// A file by its path from the root, None where there is none: a link or a
+    /// folder is none, and nor is one longer than `most`. Of a folder, asked for
+    /// with a "/" after it, the names of the files in it, one on each line
+    pub fn get(&self, path: &str, most: u64) -> R<Option<Vec<u8>>> {
+        let folder = path.strip_suffix('/');
+        let Some(e) = self.of.at(self.root, &clean_path(folder.unwrap_or(path))?)? else { return Ok(None) };
+        if folder.is_some() {
+            if !e.mode.is_tree() {
+                return Ok(None);
+            }
+            let files = self.of.entries(e.id)?.into_iter().filter(|e| kind_of(e.mode) == "file" && !e.name.contains('\n'));
+            let names = files.map(|e| e.name).collect::<Vec<_>>().join("\n");
+            return Ok(Some(names.into_bytes()).filter(|n| n.len() as u64 <= most));
+        }
+        let short = || self.of.size(e.id).is_some_and(|n| n <= most);
+        if kind_of(e.mode) != "file" || !short() { Ok(None) } else { self.of.bytes(e.id).map(Some) }
+    }
+}
+
 fn id_of(s: &str) -> R<ObjectId> {
     if !hex_ok(s) {
         return Err(Error::Bad("a commit id".into()));
@@ -542,6 +569,12 @@ impl Repo {
             path: base,
             entries,
         })
+    }
+
+    // the files of one commit, found once, for reading several of them
+    pub fn beside(&self, reference: Option<&str>, default_branch: &str) -> R<Files<'_>> {
+        let (_, commit) = self.resolve(reference, default_branch)?;
+        Ok(Files { of: self, root: self.tree_of(commit)?, commit: commit.to_string() })
     }
 
     // a file's bytes, whole (for raw)
@@ -935,6 +968,29 @@ impl Repo {
         let mut p: Vec<String> = self.files(commit, 100_000)?.into_iter().map(|(p, _, _)| p).collect();
         p.sort();
         Ok(p)
+    }
+
+    /// The files' paths as far as their folders' lists are here (a first copy
+    /// being made), and whether some are not
+    pub fn paths_here(&self, reference: Option<&str>, default_branch: &str) -> R<(Vec<String>, bool)> {
+        let (_, commit) = self.resolve(reference, default_branch)?;
+        let (mut out, mut lacks) = (Vec::new(), false);
+        let mut stack = vec![(String::new(), self.entries(self.tree_of(commit)?)?)];
+        while let Some((base, entries)) = stack.pop() {
+            for e in entries {
+                let path = if base.is_empty() { e.name } else { format!("{base}/{}", e.name) };
+                if e.mode.is_tree() {
+                    match self.entries(e.id) {
+                        Ok(within) => stack.push((path, within)),
+                        Err(_) => lacks = true,
+                    }
+                } else if e.mode.is_blob() && out.len() < 100_000 {
+                    out.push(path);
+                }
+            }
+        }
+        out.sort();
+        Ok((out, lacks))
     }
 
     // For each entry of the tree at `path`, the last commit that changed

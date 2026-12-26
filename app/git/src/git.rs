@@ -104,6 +104,7 @@ pub fn changes(a: &Action) -> bool {
         | Action::Tags { .. }
         | Action::Tree { .. }
         | Action::Blob { .. }
+        | Action::Archive { .. }
         | Action::Bytes { .. }
         | Action::Commits { .. }
         | Action::Commit { .. }
@@ -210,6 +211,76 @@ fn asks_first(a: &Action) -> Option<(&str, bool)> {
     })
 }
 
+// The repositories whose first copy is being fetched
+#[derive(Default)]
+struct Fetching(std::collections::BTreeSet<String>);
+impl OfSitting for Fetching {
+    const APP: &'static str = "git";
+}
+
+// Fetches a repository's first copy behind, once however many ask, and
+// answers from what has come of it; None when it cannot, for the usual way
+fn first_copy(device: &Device, me: &str, repo: &str, action: &Action) -> Option<Result<Value, String>> {
+    let local = local(device, &device.dir.join("git"), me);
+    let sitting = device.this_sitting()?;
+    let going = local.beginning(repo);
+    if sitting.memory(|Fetching(f)| f.insert(repo.to_string())) == Some(true) {
+        let (me, repo) = (me.to_string(), repo.to_string());
+        device.behind("git", move |sitting| {
+            let _going = going;
+            let d = sitting.device();
+            let local = crate::git::local(d, &d.dir.join("git"), &me);
+            let got = d.git_beside(|c| local.run(c, Action::Repo { repo: repo.clone() }));
+            sitting.memory(|Fetching(f)| f.remove(&repo));
+            match got {
+                // the page again, now with what only the whole copy tells
+                Ok(_) => d.tell_page("git"),
+                Err(e) => eprintln!("git: {repo} not fetched: {e}"),
+            }
+        });
+    } else {
+        drop(going);
+    }
+    local.early(action)
+}
+
+// The first copies a fresh look left out, made behind its answer one after
+// another; one opened meanwhile has its own (`first_copy`) and is passed over
+fn copies_behind(device: &Device, me: &str) {
+    // no repository is named so: the one turn there is
+    const TURN: &str = "";
+    let Some(sitting) = device.this_sitting() else { return };
+    if local(device, &device.dir.join("git"), me).uncopied().is_empty() || sitting.memory(|Fetching(f)| f.insert(TURN.into())) != Some(true) {
+        return;
+    }
+    let me = me.to_string();
+    device.behind("git", move |sitting| {
+        let d = sitting.device();
+        let local = local(d, &d.dir.join("git"), &me);
+        let mut copied = false;
+        for repo in local.uncopied() {
+            // a page opened from here on reads what has come of it
+            let _going = local.beginning(&repo);
+            match sitting.memory(|Fetching(f)| f.insert(repo.clone())) {
+                Some(true) => {}
+                Some(false) => continue,
+                // locked
+                None => return,
+            }
+            match d.git_beside(|c| local.run(c, Action::Repo { repo: repo.clone() })) {
+                Ok(_) => copied = true,
+                Err(e) => eprintln!("git: {repo} not fetched: {e}"),
+            }
+            sitting.memory(|Fetching(f)| f.remove(&repo));
+        }
+        sitting.memory(|Fetching(f)| f.remove(TURN));
+        // the list again, now with all that their copies tell
+        if copied {
+            d.tell_page("git");
+        }
+    });
+}
+
 // The repositories being counted for their front pages
 #[derive(Default)]
 struct Counting(std::collections::BTreeSet<(String, Option<String>)>);
@@ -276,6 +347,11 @@ impl GitExt for Device {
             count_behind(self, &me, &action, &answer);
             return answer;
         }
+        // the first time a repository is opened here its copy is fetched
+        // behind the page, which draws from what has come (commonty_git's early)
+        if let Some(answer) = commonty_git::app::front(&action).filter(|r| local.cold(r)).and_then(|r| first_copy(self, &me, r, &action)) {
+            return answer;
+        }
         if changes(&action) {
             self.order_ready();
         }
@@ -322,6 +398,9 @@ impl GitExt for Device {
         if let Action::Refresh { repo } = &action {
             self.sync_behind();
             self.git_tidy(&me, repo.clone());
+            if repo.is_none() {
+                copies_behind(self, &me);
+            }
         }
         answer
     }

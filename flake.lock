@@ -3,17 +3,17 @@
     "controller": {
       "flake": false,
       "locked": {
-        "lastModified": 1798179632,
-        "narHash": "sha256-aSNw461i15xg8pktirJF5SEWHbP8fZ/BZqpDSiVthY4=",
+        "lastModified": 1798220962,
+        "narHash": "sha256-BD1IX+Cw4F77/y8LVlswN2BBt2lCGZU5Tjk5XQQ7cns=",
         "owner": "David-Bascom05",
         "repo": "Commonty",
-        "rev": "59900da1f4606cea6273f5b216ea46beb777aa25",
+        "rev": "499a8ddc4fa2fa7e31505c3e05991dc36f2093c1",
         "type": "github"
       },
       "original": {
         "owner": "David-Bascom05",
         "repo": "Commonty",
-        "rev": "59900da1f4606cea6273f5b216ea46beb777aa25",
+        "rev": "499a8ddc4fa2fa7e31505c3e05991dc36f2093c1",
         "type": "github"
       }
     },

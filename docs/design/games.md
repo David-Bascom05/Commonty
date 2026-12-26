@@ -324,6 +324,10 @@ stays instant.
   with why and Try again; the worlds kept in storage, the invites and what
   the box last said of settings, mods and backups stay (test:
   `what_a_silent_box_said_stays_and_try_again_asks_at_once`).
+- A controller up to 0.48 names a rule and no numbers: the app then says
+  what the game needs and the most one box offers the member now, from the
+  same controller's list. It cannot know a box's true size or what runs
+  there, so it advises nothing the list does not show would help.
 - A server that cannot start is refused in numbers, by the controller: what
   it needs, the most free on one of the member's boxes and on one of other
   people's (or what is left of the half rule or of their allowance), and
@@ -528,7 +532,8 @@ Built:
   with the catalogue's cores, memory and disk (the game's twice over and
   room for worlds), then gives its box the form's settings once it is
   placed; the box makes the passwords, which the owner alone sees on
-  Settings. Start, Stop, Restart, Delete (to Trash), Restore and Delete
+  Settings. Start, Stop, Restart, Delete (to Trash, listed under My
+  servers until it is deleted forever), Restore and Delete
   forever for the owner, the game started and stopped for managers;
   settings with auto-stop on or off and its delay, the backup interval and
   update on start, a running server restarted to take them; the console;
@@ -635,7 +640,7 @@ Built:
   and mods list; its credentials to the owner only.
 
 - Guests in the app (`app/tauri` guests.rs, account.rs; `app/web` signin.js,
-  games.js): on a server's page the owner or a manager makes a guest link
+  games.js): on a server's page the owner makes a guest link
   (the names log's `invite-guest` and the guestbook's `Invite` for the key
   its secret makes) and takes guests off (the guestbook's `Revoke`, the
   signed ledger offered to the box at once); the link pasted at Join holds a
@@ -645,7 +650,8 @@ Built:
   already here pastes another link in Games to add that server. A guest's
   app has Games alone: the servers they reach with their owners and
   addresses, whether each is up, who plays and which mods, Join (a packet
-  to the address, which wakes an asleep server) and Leave. Refusals read in
+  to the address, which wakes an asleep server), Leave, and joining the
+  network through the system, which a member has in Settings. Refusals read in
   plain words: a used or taken-back link, an expired one, a name taken,
   sign-ups too fast. `e2e_guests.rs` runs it against the users Worker's
   logic over HTTP.

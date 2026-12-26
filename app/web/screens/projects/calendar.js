@@ -3,6 +3,7 @@
 // dragged to another day is due then
 "use strict";
 
+import { statusMark } from "./symbols.js";
 import { el, icon } from "../../kit/dom.js";
 import { act } from "./parts.js";
 
@@ -43,7 +44,7 @@ export function drawCalendar(rows, { openIssue, setDue, draw, create, kindOf }) 
   const chip = (r) => el("button", { type: "button", className: `pj-day-issue k-${kindOf(r)}`, draggable: true, title: `${r.key} ${r.title}`, dataset: { id: r.id },
     onclick: () => openIssue(r.id),
     ondragstart: (e) => { e.dataTransfer.setData("text/plain", r.id); e.dataTransfer.effectAllowed = "move"; } },
-  el("span", { className: `pj-dot k-${kindOf(r)}` }), el("span", { className: "t", text: r.title }));
+  statusMark(kindOf(r)), el("span", { className: "t", text: r.title }));
   const cell = (d) => {
     const all = by.get(d) ?? [];
     const few = opened.has(d) || all.length <= MOST ? all : all.slice(0, MOST - 1);
