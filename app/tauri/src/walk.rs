@@ -192,7 +192,7 @@ fn status_now() -> Value {
         "version": env!("CARGO_PKG_VERSION"),
         "signIn": ["recovery", "password", "securityKey", "nativePasskey"],
         "settings": { "background": true, "autostart": true, "idleMinutes": 15, "cacheMb": 200, "space": w.space, "apps": with_apps(|a| a.0.clone()), "homeOrder": home_order(),
-            "crashReports": crate::walk_crash::settings().0, "crashAlways": crate::walk_crash::settings().1, "terminalHere": crate::walk_computers::TERMINAL_HERE.load(Ordering::SeqCst), "passwords": crate::walk_passwords::on() },
+            "crashReports": crate::walk_crash::settings().0, "crashAlways": crate::walk_crash::settings().1, "terminalHere": crate::walk_computers::TERMINAL_HERE.load(Ordering::SeqCst), "newComputer": *crate::walk_computers::NEW.lock().unwrap_or_else(|e| e.into_inner()), "passwords": crate::walk_passwords::on() },
         "crashWaiting": crate::walk_crash::waiting(),
         "account": (w.set_up && w.unlocked && !w.no_account).then(|| json!({ "username": "david", "ways": ways(&w), "reminder": false, "admin": true, "removals": [], "vouched": true, "deviceChangesLeft": 10 })),
         "holding": w.holding.as_ref().map(|n| json!({ "name": n, "until": now() + 1800 })),
@@ -971,6 +971,12 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
     }
     if name == "terminalHere" {
         crate::walk_computers::TERMINAL_HERE.store(value == true, Ordering::SeqCst);
+        return Ok(json!({}));
+    }
+    // by the settings' own rule
+    if name == "newComputer" {
+        commonty_app_core::settings::Settings::default().set(&name, &value)?;
+        *crate::walk_computers::NEW.lock().unwrap_or_else(|e| e.into_inner()) = value;
         return Ok(json!({}));
     }
     if name == "space" {
@@ -2212,9 +2218,20 @@ fn desktop() -> Vec<Step> {
         // no terminal program here: in the app, whatever the setting says
         s("ComputerTerminalNone", "__w.world({ noTerminal: true }).then(() => { window.__cpTerm = document.querySelector('.cp-one h1').textContent; __w.click('.cp-connect button', 'Open terminal'); })", "=document.querySelector('.cp-terminal .c-term')?.textContent.includes('david@dev:~$')"),
         s("ComputerTerminalNoneOver", "__w.world({ noTerminal: false }).then(() => __w.click('.cp-term-head c-button button', 'Close terminal'))", "=document.querySelector('.cp-one h1')?.textContent === window.__cpTerm"),
-        // Computers' own settings: a window on the desktop until changed
-        s("ComputersSettings", "import('./app.js').then((m) => { m.go('computers'); __w.click('.cp-top c-button button', 'Computers settings'); })", "=document.querySelector('.cp-settings c-select')?.value === 'own'"),
-        s("ComputersSettingsHere", "(() => { const c = document.querySelector('.cp-settings c-select'), i = c.querySelector('select') ?? c; i.value = 'here'; i.dispatchEvent(new Event('change', { bubbles: true })); })()", "=document.querySelector('.cp-settings c-select')?.value === 'here'"),
+        // Computers' own settings, over the window's width: what a new computer
+        // starts with, kept and in the form; the terminal, a window on the
+        // desktop until changed, and this device's key; the allowance and what
+        // takes of it, a game server and a chip-in too
+        s("ComputersSettings", "import('./app.js').then((m) => { m.go('computers'); __w.click('.cp-top c-button button', 'Computers settings'); })", "=document.querySelector('.cp-start')?.textContent === 'NixOS · 2 cores · 4 GB · 32 GB disk' && (() => { const p = document.querySelector('.cp-set > .page').getBoundingClientRect(), r = [...document.querySelectorAll('.cp-sects .card')].map((c) => c.getBoundingClientRect()); return Math.max(...r.map((x) => x.right)) > p.right - 80 && Math.min(...r.map((x) => x.left)) < p.left + 80; })()"),
+        s("ComputersStartsKept", "(() => { const n = document.querySelectorAll('.cp-sects .cp-amount input[type=number]'); n[0].value = '3.5'; n[0].dispatchEvent(new Event('change', { bubbles: true })); __w.click('.cp-sects c-choice .opt', 'My hardware only'); setTimeout(() => import('./app.js').then((m) => { m.go('computers'); m.go('computersSettings'); __w.click('.cp-starts c-button button', 'New computer'); }), 900); })()", "=document.querySelector('.cp-start')?.textContent === 'NixOS · 3.5 cores · 4 GB · 32 GB disk' && document.querySelector('.c-popup .cp-foot-sum')?.textContent === 'NixOS · 3.5 cores · 4 GB · 32 GB disk' && document.querySelector('.c-popup .cp-limit').textContent.endsWith('on home3')"),
+        s("ComputersAllowance", "document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); __w.click('.cp-set c-sidenav button', 'Allowance')", "=[...document.querySelectorAll('.cp-meters .cp-bar-head .mono')].map((m) => m.textContent).join() === '9 cores used · 0.5 cores free,15 GB used · 1 GB free' && [...document.querySelectorAll('.cp-takes .title .text')].map((x) => x.textContent).join() === 'dev,build,valley,craft' && (() => { const p = document.querySelector('.cp-set > .page').getBoundingClientRect(), r = [...document.querySelectorAll('.cp-sects .card')].map((c) => c.getBoundingClientRect()); return Math.max(...r.map((x) => x.right)) > p.right - 80 && Math.min(...r.map((x) => x.left)) < p.left + 80; })()"),
+        s("ComputersAccess", "__w.click('.cp-set c-sidenav button', 'Access')", "=document.querySelector('.cp-set c-select')?.value === 'own' && document.querySelector('.cp-copied .meta')?.textContent.startsWith('SHA256:') && document.querySelectorAll('.cp-set .cp-wide c-row').length >= 2 && (() => { const p = document.querySelector('.cp-set > .page').getBoundingClientRect(), r = [...document.querySelectorAll('.cp-sects .card')].map((c) => c.getBoundingClientRect()); return Math.max(...r.map((x) => x.right)) > p.right - 80 && Math.min(...r.map((x) => x.left)) < p.left + 80; })()"),
+        s("ComputersSettingsHere", "(() => { const c = document.querySelector('.cp-set c-select'), i = c.querySelector('select') ?? c; i.value = 'here'; i.dispatchEvent(new Event('change', { bubbles: true })); })()", "=document.querySelector('.cp-set c-select')?.value === 'here'"),
+        // one computer's: its size as its box says, in full; where it runs; how
+        // to reach it, and the way back to its page
+        s("ComputerSettings", "import('./app.js').then((m) => { m.go('computer', { id: '0123456789abcdef' }); setTimeout(() => __w.click('.cp-acts c-button button', 'Settings'), 300); })", "=[...document.querySelectorAll('.cp-part > b')].map((b) => b.textContent).join() === '4 cores,8 GB,16 GB,48 GB' && document.querySelector('.cp-parts').textContent.includes('6 GB used') && document.querySelector('.cp-set').textContent.includes('home2') && (() => { const p = document.querySelector('.cp-set > .page').getBoundingClientRect(), r = [...document.querySelectorAll('.cp-sects .card')].map((c) => c.getBoundingClientRect()); return Math.max(...r.map((x) => x.right)) > p.right - 80 && Math.min(...r.map((x) => x.left)) < p.left + 80; })()"),
+        s("ComputerSettingsSame", "__w.click('.cp-made c-button button', 'New computer this size')", "=document.querySelector('.c-popup .cp-foot-sum')?.textContent === 'NixOS · 4 cores · 8 GB · 64 GB disk'"),
+        s("ComputerSettingsAccess", "document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); __w.click('.cp-set c-sidenav button', 'Access')", "=[...document.querySelectorAll('.cp-copied .meta')].map((m) => m.textContent).slice(0, 3).join() === 'commonty computer ssh dev,dev.david.internal,david' && document.querySelectorAll('.cp-copied').length === 4"),
         // in the app's own terminal, a real shell behind it: said at a
         // terminal of the size drawn, letters in their columns, markup as
         // letters; 5 MB printed with the page alive; another page and back; a

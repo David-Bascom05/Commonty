@@ -819,8 +819,8 @@ Built:
   and Delete to Trash; a Connect panel with the command, Open terminal
   (the person's own terminal running the command: `$TERMINAL`, the
   system's default, then the usual ones; Terminal on a Mac; the app's own
-  where there is none, or where Computers settings says so), Open in
-  VS Code (shown disabled: not built yet) and its `.internal` name; Now, its CPU, memory, system and home disk every four
+  where there is none, or where Computers settings says so) and its
+  `.internal` name; Now, its CPU, memory, system and home disk every four
   seconds; and Activity. The last numbers are drawn at once with their age
   (kept on the device, sealed to its key, written at most once a minute),
   then each box's as it answers, waiting for neither the controller nor
@@ -828,6 +828,18 @@ Built:
   the box did not give is said to be unknown. Each call to the controller is signed by the
   device. The SSH key a computer lets in is the creating device's own,
   made in the app and kept sealed to the device key.
+- Computers settings and a computer's own (`screens/computers/settings.js`),
+  in Settings' layout: sections on the left, the picked one's rows on the
+  right over the window's width. New computers: the size, system and place
+  the form starts with, kept as the device setting `newComputer`. Access:
+  where a terminal opens, this device's SSH key, and when each computer was
+  last opened from here (the controller does not say whose key one lets
+  in). Allowance: what is free on other people's boxes, from the
+  controller's `games` answer, and each thing that takes of it: computers,
+  running game servers less their chip-ins, and chip-ins given. A computer's: name, system, state,
+  box, whose hardware, its size with what is in use, its addresses, reset,
+  and Delete or, from Trash, Restore and Purge. The controller takes no
+  change of a computer's name, size or keys, so the page shows them only.
 - The room for a new computer (`compute::Computers::room`, in the
   `computers` list's `room`): for Any box and for My hardware only, the
   most cores and memory free on one box by the same rules as placement
