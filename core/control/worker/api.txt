@@ -94,6 +94,7 @@ crate::authority: pub fn own_job(accounts: Option<(&Accounts, u64)>, state: &Sta
 crate::authority: pub fn public_grant() -> String
 crate::authority: pub fn scope(state: &State, accounts: &Accounts, account: &str, device: &str, digest: &str, budget: u64, now: u64) -> Result<JobScope, String>
 crate::authority: pub fn stays_open(operation: &str, payload: &str) -> bool
+crate::authority: pub fn storage_of(accounts: &Accounts, account: &[u8; 32]) -> Result<[u8; 32], String>
 crate::boxowner: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct ToBox
 crate::boxowner: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct ToBox :: pub record: Record
 crate::boxowner: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct ToBox :: pub signature: String
