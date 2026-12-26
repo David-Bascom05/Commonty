@@ -41,7 +41,7 @@ fn nothing_dictation_keeps_shows_in_files_and_a_folder_called_dictation_stays_th
 
     let kept: Vec<String> = d.saves(APP).waiting().into_iter().filter_map(|w| w.name).collect();
     let kinds: BTreeSet<&str> = kept.iter().map(|n| n.strip_prefix(".commonty/dictation/").unwrap_or_else(|| panic!("{n}")).split(['/', '-']).next().unwrap()).collect();
-    let mut every = BTreeSet::from(["settings", "history", "library", "live", "claims", "helpers"]);
+    let mut every = BTreeSet::from(["settings", "history", "library", "live", "claims"]);
     if cfg!(target_os = "linux") {
         every.insert("portal");
     }
