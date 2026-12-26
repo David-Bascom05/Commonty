@@ -49,8 +49,7 @@ export function previewSide(p, host, t, show) {
       ...(d && !over ? [el("span", { className: "by" }, show.commit(d.commit), el("span", { text: show.ago(d.built) })),
         site.openPreviews && !site.mineOnly ? el("span", { className: "mono address", text: address }) : el("span", { className: "note", text: "Only you can open it." }), open] : [])].filter(Boolean));
   };
-  // the pull request stands without it
-  host.data.site(p.repo).then(draw).catch(() => {});
+  host.data.site(p.repo).then(draw).catch(() => {}); // the pull request stands without it, and the Site tab says why
   return box;
 }
 
