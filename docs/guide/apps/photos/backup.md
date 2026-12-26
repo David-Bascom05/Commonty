@@ -1,7 +1,20 @@
 ---
-title: Back up a folder
-description: On a computer, have new pictures in a folder added by themselves.
+title: Back up a phone or a folder
+description: Have new photos and videos added by themselves.
 ---
+
+## On a phone
+
+1. Open **Photos**, then **Backup and Trash**.
+2. Turn on **Back up new photos and videos**. Android asks whether Commonty may see your photos: pick **Allow all**.
+
+The camera's folder is chosen at first. Turn on the others you want under it, such as screenshots.
+
+- **Only on Wi-Fi** is on at first. **Only while charging** is off.
+- Photos go up while Commonty is unlocked, also when it is not on the screen. Once it is locked they wait, and go on from there at the next unlock.
+- Nothing on the phone is changed or deleted. A photo you delete on the phone stays in Photos.
+
+## On a computer
 
 ![Backup from this computer](backup.png)
 
@@ -11,11 +24,10 @@ description: On a computer, have new pictures in a folder added by themselves.
 
 The page shows when it last looked and how many were new. **Stop** ends the backup of a folder. What was added stays in Photos.
 
-This is for computers. A phone has no folder backup: use **Add photos**.
-
 ## If something goes wrong
 
-- The page says some were not sent: it tries again the next time it looks.
+- Some were not sent: it tries again the next time it looks.
+- Android shows Commonty only some photos: click **Allow all** on the page.
 
 ## Related
 

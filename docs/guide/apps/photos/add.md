@@ -16,5 +16,5 @@ A note says how many were added. They appear under the month each was taken.
 
 ## Related
 
-- [Back up a folder](backup.md), so you do not add by hand
+- [Back up a phone or a folder](backup.md), so you do not add by hand
 - [Import from Ente or Google Photos](import.md)

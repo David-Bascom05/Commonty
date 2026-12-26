@@ -147,7 +147,6 @@
 .ph-line { display: flex; align-items: center; gap: 12px; }
 .ph-line span { flex: 1; }
 .ph-phone { display: flex; flex-direction: column; gap: 14px; }
-.ph-phone h3 { margin: 6px 0 -8px; font: 600 14px var(--sans); }
 .ph-line select { height: 38px; border: 1px solid var(--edge); border-radius: var(--r-sm); font: 15px var(--sans); padding: 0 10px; }
 /* its tools are in rows here: a line between two is no line between them */
 @media (max-width: 1080px) { .ph-ed-strip .ph-ed-line { display: none; } }

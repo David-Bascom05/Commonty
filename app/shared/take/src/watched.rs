@@ -50,7 +50,7 @@ pub trait From {
 pub struct Disk;
 impl From for Disk {
     fn files(&self, folder: &Path) -> Option<Vec<New>> {
-        Some(files(folder)?.into_iter().map(|path| New { file: Picked::at(path.clone()), path }).collect())
+        Some(files(folder).ok()?.into_iter().map(|path| New { file: Picked::at(path.clone()), path }).collect())
     }
 }
 
@@ -180,12 +180,12 @@ impl Watched {
 }
 
 // every file under a folder, in a steady order, hidden ones left out and links
-// not followed; none when a part of it does not read
-fn files(folder: &Path) -> Option<Vec<PathBuf>> {
+// not followed; an error when a part of it does not read
+fn files(folder: &Path) -> std::io::Result<Vec<PathBuf>> {
     let mut out = Vec::new();
     let mut todo = vec![folder.to_path_buf()];
     while let Some(p) = todo.pop() {
-        let meta = std::fs::symlink_metadata(&p).ok()?;
+        let meta = std::fs::symlink_metadata(&p)?;
         if meta.is_file() {
             out.push(p);
             continue;
@@ -193,15 +193,15 @@ fn files(folder: &Path) -> Option<Vec<PathBuf>> {
         if !meta.is_dir() {
             continue;
         }
-        for e in std::fs::read_dir(&p).ok()? {
-            let p = e.ok()?.path();
+        for e in std::fs::read_dir(&p)? {
+            let p = e?.path();
             if !p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with('.')) {
                 todo.push(p);
             }
         }
     }
     out.sort();
-    Some(out)
+    Ok(out)
 }
 
 fn sha256(file: &Picked) -> std::io::Result<String> {

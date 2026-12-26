@@ -98,9 +98,15 @@ lost to a bug.
 Version one backs up from Android and from computers. iPhone comes later.
 
 - Android: the app watches the phone's photos and uploads new ones in the
-  background, with the background service the app already has; it catches up
-  while charging and on Wi-Fi by default (both settings). Which folders are
-  backed up is chosen per folder; the camera is on by default.
+  background, with the background service the app already has, while it is
+  unlocked: after each unlock and every five minutes. On Wi-Fi only is on by
+  default, while charging only is off (both settings): while a locked app
+  sends nothing, both at once would seldom let a photo up. Which folders are
+  backed up is chosen per folder; the camera is on by default. A file is
+  known by its place, size, time and bytes; after the app is installed anew,
+  one whose bytes the library already holds, compared byte for byte, gets no
+  second entry. A file of 48 MB and up is not compared and comes in again
+  (`app/photos/src/photos_phone.rs`).
 - Computers: watched folders (a camera import folder, a phone plugged in),
   chosen in Photos' settings, looked through after each unlock and every
   five minutes while unlocked. A file still being written (changed in the

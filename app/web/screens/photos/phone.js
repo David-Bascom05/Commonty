@@ -3,6 +3,7 @@
 "use strict";
 
 import { el } from "../../kit/dom.js";
+import "../../kit/button.js";
 import "../../kit/toggle.js";
 
 export const onPhone = () => /Android/.test(navigator.userAgent);
@@ -23,7 +24,7 @@ export function phoneBackup({ ask, fail }) {
     return b.waits === "wifi" ? `${some}. The rest go up on Wi-Fi` : b.waits === "charging" ? `${some}. The rest go up while the phone charges` : some;
   };
   const allow = (text, label, more) => el("div", { className: "ph-line" }, el("span", { text }),
-    el("button", { type: "button", className: "ph-btn", text: label, onclick: () => set({ on: true, ...more }) }));
+    el("c-button", { label, variant: "secondary", size: "small", onclick: () => set({ on: true, ...more }) }));
   const show = (b) => {
     clearTimeout(again);
     if (left) return;
@@ -41,7 +42,6 @@ export function phoneBackup({ ask, fail }) {
         body.append(state,
           line("Only on Wi-Fi", b.wifi, (wifi) => set({ wifi })),
           line("Only while charging", b.charging, (charging) => set({ charging })),
-          el("h3", { text: "Folders" }),
           el("div", { className: "ph-folders" }, ...b.folders.map((f) => line(f.name, f.on, (chosen) => set({ at: f.at, chosen }), f.count.toLocaleString()))));
       }
     }
