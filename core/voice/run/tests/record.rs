@@ -273,10 +273,12 @@ fn a_lock_in_the_middle_of_a_recording_ends_all_that_listens_to_it() {
     std::thread::sleep(std::time::Duration::from_millis(1800));
     assert!(Arc::strong_count(&ears) > 1);
     // the lock drops the recorder
+    let asked = ears.0.lock().unwrap().len();
     drop(r);
     std::thread::sleep(std::time::Duration::from_millis(500));
     assert!(!open.load(Ordering::SeqCst), "the microphone is closed");
     assert_eq!(Arc::strong_count(&ears), 1, "nothing holds the engine any more");
+    assert_eq!(ears.0.lock().unwrap().len(), asked, "and nothing was asked of it since");
 }
 
 #[test]

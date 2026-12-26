@@ -405,15 +405,12 @@ impl Drop for Sofar {
         if !*self.asked.get_mut() {
             return;
         }
-        let engines = self.engines.clone();
-        // ends when the engine has answered; nobody waits for it
-        std::thread::spawn(move || {
-            let engine = engines.lock().unwrap_or_else(|e| e.into_inner()).clone();
-            if let Some(e) = engine {
-                // no sound, and none to come
-                let _ = e.ears.run(&Job::Transcribe { pcm: Vec::new(), languages: Vec::new(), context: Vec::new(), so_far: false, tell: false }, &mut |_| Flow::Go);
-            }
-        });
+        // (none at a lock: the engine is gone, and what it kept with it)
+        let engine = self.engines.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        if let Some(e) = engine {
+            // no sound, and none to come
+            let _ = e.ears.run(&Job::Transcribe { pcm: Vec::new(), languages: Vec::new(), context: Vec::new(), so_far: false, tell: false }, &mut |_| Flow::Go);
+        }
     }
 }
 
@@ -448,6 +445,10 @@ pub struct Recorder {
 /// it is over, and would keep its sound and the engine after the lock.
 impl Drop for Recorder {
     fn drop(&mut self) {
+        // the engine first, so that nothing more is asked of it (while it still loads nothing was)
+        if let Ok(mut e) = self.engines.try_lock() {
+            *e = None;
+        }
         if let Some(a) = self.active.get_mut().unwrap_or_else(|e| e.into_inner()).take() {
             drop(a.capture);
             a.over.store(true, std::sync::atomic::Ordering::Relaxed);
