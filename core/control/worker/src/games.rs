@@ -374,7 +374,11 @@ impl Computers {
         if let Some((b, _, _)) = best {
             return Ok(b);
         }
+        // My hardware only: whether Any box would take it is said, never supposed
         let any = mine_only && self.choose_game(owner, &GameAsk { place: "any".into(), ..ask.clone() }, boxes, policy).is_ok();
+        if mine_only && !any {
+            rule = rule.map(|r| r.replace("choose Any box, or ", ""));
+        }
         Err(rule.or_else(|| no_room(ask.res(), &own, &others, mine_only, any)).unwrap_or(why))
     }
 
@@ -1061,9 +1065,11 @@ mod tests {
             ..cand(id, true, false)
         };
         let old = [quarter(6, 16, 32), quarter(7, 8, 16), quarter(8, 4, 12)];
+        let mut has = Computers::default();
+        added(&mut has, Res { cpu_millis: 28_000, memory: 60 * GIB });
         for place in ["any", "myHardwareOnly"] {
             assert_eq!(
-                whys(&old, place),
+                has.choose_game(&owner, &GameAsk { place: place.into(), ..big.clone() }, &old, &p).unwrap_err(),
                 "this server needs 12 GB of memory and 4 cores. The most free on one box is 7.7 GB of memory and 4 cores on your boxes. home6 is large enough, but its older release offers servers only part of it: it can run this after its update."
             );
         }
@@ -1333,7 +1339,7 @@ mod tests {
         let only = GameAsk { place: "myHardwareOnly".into(), ..satisfactory("0123456789abcdef") };
         let full = [Candidate { jobs: Res { cpu_millis: 0, memory: 60 * GIB }, ..cand(6, true, true) }];
         added(&mut c, Res { cpu_millis: 8000, memory: 16 * GIB });
-        assert!(c.choose_game(&owner, &only, &full, &p).unwrap_err().contains("and 8 GB of memory and 4 cores of that is left: choose Any box"));
+        assert!(c.choose_game(&owner, &only, &full, &p).unwrap_err().ends_with("and 8 GB of memory and 4 cores of that is left: delete something kept there"));
         added(&mut c, Res { cpu_millis: 16_000, memory: 64 * GIB });
         assert!(c.choose_game(&owner, &only, &full, &p).unwrap_err().ends_with("Stop something on home6 to make room."));
         // Any box is offered only where it would take it
