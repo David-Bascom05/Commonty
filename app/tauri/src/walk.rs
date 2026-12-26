@@ -4665,7 +4665,7 @@ fn shared_album(action: &Value) -> Result<Value, String> {
         json!({ "members": m, "others": others, "canManage": true })
     };
     match action["do"].as_str().unwrap_or_default() {
-        "sharedList" | "sharedRefresh" => Ok(json!([{ "album": WALK_ALBUM, "name": "Lake house 2025", "org": "f0".repeat(32), "orgName": "Our family",
+        "sharedList" | "sharedRefresh" => Ok(json!([{ "album": WALK_ALBUM, "name": "Lake house 2025", "org": "b2".repeat(32), "orgName": "Our family",
             "count": w.entries.len(), "cover": w.entries.first().map(|e| e.0.clone()), "coverTile": w.entries.first().map(|e| e.0[48..].to_string()) }])),
         "sharedFamily" => Ok(json!({ "album": WALK_FAMILY, "view": view(w) })),
         "sharedOpen" | "sharedSync" | "sharedNew" | "sharedFamilySync" => Ok(view(w)),
