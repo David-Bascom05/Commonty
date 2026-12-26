@@ -32,8 +32,8 @@ class BrowserChecks(unittest.TestCase):
     def test_the_helper_asks_the_browser_for_a_font_first(self):
         text = CHECKS.read_text()
         helper = text[text.index("  inBrowser =\n"):]
-        self.assertLess(helper.index("FONTCONFIG_FILE = fonts;"), helper.index('node font/font.mjs "$chromium"'))
-        self.assertLess(helper.index('node font/font.mjs "$chromium"'), helper.index("${script}"))
+        self.assertLess(helper.index("FONTCONFIG_FILE = fonts;"), helper.index('font.mjs "$chromium"'))
+        self.assertLess(helper.index('font.mjs "$chromium"'), helper.index("${script}"))
 
 
 if __name__ == "__main__":
