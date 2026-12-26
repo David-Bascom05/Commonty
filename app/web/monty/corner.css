@@ -8,7 +8,7 @@
 /* the ends of pages and lists: room to scroll the last row clear of him. A
    page that scrolls with the window gets it under its own padding, a box that
    scrolls by itself after its last row */
-:is(.home-page, .files-page, .games-page, .cp-page, .computers-page, .git-page, .mv-main, .addresses, .compose-form, .ph-info, .results, .flow, .licences),
+:is(.home-page, .aset, .files-page, .games-page, .cp-page, .computers-page, .git-page, .mv-main, .addresses, .compose-form, .ph-info, .results, .flow, .licences),
 .settings > .page, .pages-screen .psearch,
 .ph-page:not(.ph-timeline, .ph-hidden-ask) .ph-main:not(.ph-main-map) { border-bottom: var(--corner-h) solid transparent; }
 :is(.items, .fs-body, .reader-in, .ph-scroll, .ph-edit-panel, .pw-view, .pw-set, .pj-main, .pages-screen .cpanel, .doc-list, .doc-main)::after,
