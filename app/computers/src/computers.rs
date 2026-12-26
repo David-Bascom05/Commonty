@@ -141,6 +141,30 @@ pub fn room(list: &Value) -> Value {
     json!({ "any": one(&list["room"]["any"]), "mine": one(&list["room"]["mine"]) })
 }
 
+/// What of the member's allowance on other people's boxes is free, and what
+/// takes the rest, each by the controller's rule (games.rs `charge`): a
+/// computer there its size while out of Trash, a game server there what its
+/// chip-ins leave while it runs, and what the member gave to others'
+/// servers. `list` is the controller's `computers`, `games` its `games`
+pub fn allowance_shown(list: &Value, games: &Value) -> Value {
+    let n = |v: &Value, k: &str| v[k].as_u64().unwrap_or(0);
+    let row = |kind: &str, c: &Value, cpu: u64, memory: u64| json!({ "kind": kind, "id": c["id"], "name": c["name"], "owner": c["owner"],
+        "cores": cpu as f64 / 1000.0, "memory": ((memory >> 20) as f64 / 1024.0 * 100.0).round() / 100.0 });
+    let there = |c: &&Value| c["ours"] != true && n(c, "trashed") == 0;
+    let each = |v: &Value, k: &str| v[k].as_array().cloned().unwrap_or_default();
+    let mut takes: Vec<Value> = each(list, "computers").iter().filter(there)
+        .filter(|c| c["kind"].as_str().unwrap_or(commonty_control_worker::compute::KIND_COMPUTER) == commonty_control_worker::compute::KIND_COMPUTER)
+        .map(|c| row("computer", c, n(c, "cpuMillis"), n(c, "memory"))).collect();
+    takes.extend(each(games, "games").iter().filter(there).filter(|g| g["running"] == true)
+        .map(|g| row("game", g, n(g, "cpuMillis").saturating_sub(n(&g["chipped"], "cpuMillis")), n(g, "memory").saturating_sub(n(&g["chipped"], "memory")))));
+    takes.extend(each(games, "chippedIn").iter().map(|g| row("given", g, n(&g["mine"], "cpuMillis"), n(&g["mine"], "memory"))));
+    takes.retain(|t| t["cores"] != 0.0 || t["memory"] != 0.0);
+    // a controller that says no allowance is told from one with none free
+    let free = &games["elsewhere"]["free"];
+    let free = if free.is_object() { row("", free, n(free, "cpuMillis"), n(free, "memory")) } else { Value::Null };
+    json!({ "free": free, "takes": takes })
+}
+
 /// The box's word on what a computer is doing now, as the page shows it
 pub fn now_shown(v: &Value, connects: &[u64]) -> Value {
     let mut events: Vec<Value> = v["events"].as_array().cloned().unwrap_or_default();
@@ -524,6 +548,7 @@ impl ComputersExt for Device {
                 let ask = ask(&hex::encode(id), &username, &public, action)?;
                 let c = self.computer_call("computer-create", ask.to_string())?;
                 LIST.with(|| sitting.stands(), |l| l.changed(&username, commonty_app_device::device::now(), &c));
+                GAMES.with(|| sitting.stands(), |l| l.changed(&username, commonty_app_device::device::now(), &c));
                 Ok(shown(&c, &username))
             }
             "now" => {
@@ -542,6 +567,26 @@ impl ComputersExt for Device {
                 let mut v = now?;
                 v["at"] = json!(commonty_app_device::device::now());
                 self.keep_now(sitting, &username, id, &v);
+                Ok(v)
+            }
+            // this device's SSH key, and when each computer was last opened
+            // from here: the controller does not say whose keys one lets in
+            "access" => {
+                let mut v = key_shown(&self.ssh_key()?);
+                let all = connects(&self.dir);
+                let list = self.computers_listed(sitting, &username)?.0;
+                let opened: serde_json::Map<String, Value> = computers_only(&list, &username).iter()
+                    .filter_map(|c| Some((c["id"].as_str()?.to_string(), json!(all.get(&format!("{username}/{}", c["name"].as_str()?))?.last()?)))).collect();
+                v["opened"] = json!(opened);
+                Ok(v)
+            }
+            "allowance" => {
+                let (games, error) = paced_list(&GAMES, || sitting.stands(), &username, commonty_app_device::device::now(), || self.computer_call("games", "null".into()))?;
+                let (list, late) = self.computers_listed(sitting, &username)?;
+                let mut v = allowance_shown(&list, &games);
+                if let Some(e) = error.or(late) {
+                    v["error"] = json!(e);
+                }
                 Ok(v)
             }
             "terminal" => {
@@ -568,6 +613,7 @@ impl ComputersExt for Device {
                 let id = action["id"].as_str().ok_or("which computer")?;
                 let c = self.computer_call("computer-change", json!({ "id": id, "do": what }).to_string())?;
                 LIST.with(|| sitting.stands(), |l| l.changed(&username, commonty_app_device::device::now(), &c));
+                GAMES.with(|| sitting.stands(), |l| l.changed(&username, commonty_app_device::device::now(), &c));
                 if c["purged"] == true {
                     return Ok(json!({ "id": id, "state": "gone" }));
                 }
@@ -832,6 +878,8 @@ impl OfSitting for Said {
 }
 
 static LIST: Held<Paced> = Held::new(Paced::new());
+// the controller's `games`, which says what is free of the allowance
+static GAMES: Held<Paced> = Held::new(Paced::new());
 
 /// The list: the controller asked when due, never with `list` held while
 /// it answers (2026-12-20: every look waited behind one slow ask); a failure
@@ -887,6 +935,7 @@ pub fn keep_key(sitting: &Sitting, c: &commonty_storage::client::Client) {
 /// Locked, by any way: the list of computers goes
 pub fn forget(ended: u64) {
     LIST.forget(ended);
+    GAMES.forget(ended);
 }
 
 // the last list, beside the device's files, sealed to its key
@@ -978,7 +1027,12 @@ pub fn login_ok(data: &[u8], key: &[u8; 32]) -> Result<(), String> {
 /// This device's key as `commonty computer ssh` is told it
 pub fn key_shown(key: &ed25519_dalek::SigningKey) -> Value {
     let raw = key.verifying_key().to_bytes();
-    json!({ "key": openssh_public(&raw), "raw": hex::encode(raw) })
+    let key = openssh_public(&raw);
+    // as ssh prints it
+    let blob = key.split(' ').nth(1).and_then(|b| base64::Engine::decode(&base64::engine::general_purpose::STANDARD, b).ok()).unwrap_or_default();
+    let sum = <sha2::Sha256 as sha2::Digest>::digest(&blob);
+    let print = format!("SHA256:{}", base64::Engine::encode(&base64::engine::general_purpose::STANDARD_NO_PAD, sum));
+    json!({ "key": key, "raw": hex::encode(raw), "fingerprint": print })
 }
 
 /// The signature `commonty computer ssh` asks for: of a login by `key` alone
@@ -998,6 +1052,43 @@ const NOW_WAIT: std::time::Duration = std::time::Duration::from_secs(8);
 mod tests {
     use super::*;
     use ed25519_dalek::SigningKey;
+
+    // what takes of the allowance is what the controller charges to it
+    #[test]
+    fn the_allowance_and_what_takes_of_it() {
+        let gb = |n: u64| n << 30;
+        let list = json!({ "computers": [
+            { "id": "a", "name": "dev", "cpuMillis": 1000, "memory": gb(1), "running": false, "trashed": 0, "ours": false },
+            { "id": "b", "name": "mine", "cpuMillis": 4000, "memory": gb(8), "running": true, "trashed": 0, "ours": true },
+            { "id": "c", "name": "old", "cpuMillis": 4000, "memory": gb(8), "running": false, "trashed": 7, "ours": false }] });
+        let games = json!({
+            "games": [
+                { "id": "g", "name": "craft", "cpuMillis": 2000, "memory": gb(3), "running": true, "trashed": 0, "ours": false, "chipped": { "cpuMillis": 1500, "memory": gb(2) } },
+                { "id": "h", "name": "off", "cpuMillis": 2000, "memory": gb(3), "running": false, "trashed": 0, "ours": false },
+                { "id": "i", "name": "given whole", "cpuMillis": 1000, "memory": gb(1), "running": true, "trashed": 0, "ours": false, "chipped": { "cpuMillis": 1000, "memory": gb(1) } }],
+            "chippedIn": [{ "server": "x", "name": "valley", "owner": "dana", "mine": { "cpuMillis": 250, "memory": gb(1) / 2 } }],
+            "elsewhere": { "free": { "cpuMillis": 250, "memory": gb(1) / 2 } } });
+        let v = allowance_shown(&list, &games);
+        let of = |k: &str| v["takes"].as_array().unwrap().iter().map(|t| t[k].clone()).collect::<Vec<_>>();
+        assert_eq!((of("kind"), of("name")), (vec![json!("computer"), json!("game"), json!("given")], vec![json!("dev"), json!("craft"), json!("valley")]));
+        assert_eq!((of("cores"), of("memory")), (vec![json!(1.0), json!(0.5), json!(0.25)], vec![json!(1.0), json!(1.0), json!(0.5)]));
+        assert_eq!((&v["free"]["cores"], &v["free"]["memory"]), (&json!(0.25), &json!(0.5)));
+        assert!(allowance_shown(&list, &json!({}))["free"].is_null(), "not said is not none");
+    }
+
+    // as `ssh-keygen -lf` prints it
+    #[test]
+    fn a_keys_fingerprint() {
+        let key = SigningKey::from_bytes(&[7; 32]);
+        let v = key_shown(&key);
+        let Ok(mut p) = std::process::Command::new("ssh-keygen").args(["-lf", "-"]).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).spawn() else {
+            assert!(v["fingerprint"].as_str().unwrap().starts_with("SHA256:"));
+            return;
+        };
+        std::io::Write::write_all(&mut p.stdin.take().unwrap(), v["key"].as_str().unwrap().as_bytes()).unwrap();
+        let said = String::from_utf8(p.wait_with_output().unwrap().stdout).unwrap();
+        assert!(said.contains(v["fingerprint"].as_str().unwrap()), "{said}");
+    }
 
     // a terminal of the test's own: a script, run as a terminal is
     #[cfg(target_os = "linux")]

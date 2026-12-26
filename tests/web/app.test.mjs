@@ -51,7 +51,7 @@ for (const [app, least, STAYS] of [
 
 test("Computers' answers are for the sitting they were asked in", async () => {
   const code = readFileSync(new URL("../../app/web/screens/computers/computers.js", import.meta.url), "utf8");
-  const part = code.slice(code.indexOf("let sitting = 0;"), code.indexOf("const WORDS = {")).replace(/^const withMenu[^]*?^\};\n/m, "");
+  const part = code.slice(code.indexOf("let sitting = 0;"), code.indexOf("const WORDS = {")).replace(/^const withMenu[^]*?^\};\n/m, "").replace(/^export /gm, "");
   const rest = code.slice(code.indexOf("let listError = null;"), code.indexOf("function card(c)")).replace(/^export /gm, "");
   const answers = [];
   const invoke = () => new Promise((ok, no) => answers.push({ ok, no }));

@@ -11,11 +11,11 @@ import { says } from "../../kit/failure.js";
 import { LESS_SECURE } from "../../kit/words.js";
 import { invoke, go, fail, status, toast, when } from "../../app.js";
 import { computerTerminal } from "./terminal.js";
-import { computersSettings, hasSettings } from "./settings.js";
+import { computerSettings, computersSettings } from "./settings.js";
 
 // an answer is for the sitting it was asked in: none comes after a lock
 let sitting = 0;
-const ask = (action) => new Promise((ok, no) => {
+export const ask = (action) => new Promise((ok, no) => {
   const asked = sitting;
   const here = (f) => (v) => { if (asked === sitting) f(v); };
   invoke("computers", { action }).then(here(ok), here(no));
@@ -26,13 +26,13 @@ const withMenu = (button, ...menu) => {
   return button;
 };
 // the last answer, so the page draws at once
-let known = null;
-let room = null;
+export let known = null;
+export let room = null;
 const IMAGES = [{ id: "nixos", name: "NixOS", base: "nixos" }];
-let images = IMAGES;
+export let images = IMAGES;
 // what each computer was doing at the last look, by id, each with when
 // (`at`); the ones this device kept stand until its box answers
-const nows = new Map();
+export const nows = new Map();
 // the looks under way, by id: one at a time each, however slow its box
 const looking = new Map();
 // the looks while a page is open; none once it is left
@@ -53,13 +53,13 @@ const DOING = { start: "Starting…", stop: "Stopping…", restart: "Restarting�
 const DOING_MOST = 5 * 60_000;
 // what went wrong with the last change, by id, shown on its page until the next
 const failed = new Map();
-const busy = (c) => ["starting", "stopping", "purging"].includes(c.state) || doing.has(c.id);
-const gone = (c) => ["trash", "purging"].includes(c.state);
-const plural = (n, one) => `${fmt(n)} ${one}${n === 1 ? "" : "s"}`;
-const fmt = (n) => String(Math.round(n * 100) / 100);
-const osName = (c) => images.find((i) => i.base === c.os)?.name ?? (c.os === "nixos" ? "NixOS" : c.os);
+export const busy = (c) => ["starting", "stopping", "purging"].includes(c.state) || doing.has(c.id);
+export const gone = (c) => ["trash", "purging"].includes(c.state);
+export const plural = (n, one) => `${fmt(n)} ${one}${n === 1 ? "" : "s"}`;
+export const fmt = (n) => String(Math.round(n * 100) / 100);
+export const osName = (c) => images.find((i) => i.base === c.os)?.name ?? (c.os === "nixos" ? "NixOS" : c.os);
 const disk = (c) => (c.system ?? 0) + (c.home ?? 0);
-const sshLine = (c) => `commonty computer ssh ${c.name}`;
+export const sshLine = (c) => `commonty computer ssh ${c.name}`;
 
 function uptime(since) {
   const s = Math.max(0, Date.now() / 1000 - since);
@@ -79,7 +79,7 @@ function share(n) {
   return pct < 1 ? "under 1%" : `${Math.round(pct)}%`;
 }
 
-function pill(c, now) {
+export function pill(c, now) {
   const d = doing.get(c.id);
   if (d) {
     return el("span", { className: "cp-pill wait", role: "status", ariaBusy: "true" },
@@ -93,7 +93,7 @@ function pill(c, now) {
 // a bar filled to `part` (0 to 1) with what it says beside its label:
 // empty and "unknown" while a running computer's is not known, empty and
 // silent when it does not run (`part` undefined)
-function bar(label, part, cls = "cp-bar", right = null) {
+export function bar(label, part, cls = "cp-bar", right = null) {
   const known = typeof part === "number" && Number.isFinite(part);
   const said = part === undefined ? "" : (known && right) || share(part);
   const pct = known ? Math.min(1, Math.max(0, part)) * 100 : 0;
@@ -106,7 +106,7 @@ function bar(label, part, cls = "cp-bar", right = null) {
     track);
 }
 
-function copyButton(text, label = "Copy") {
+export function copyButton(text, label = "Copy") {
   const b = el("button", { type: "button", className: "cp-copy", ariaLabel: `Copy ${text}` }, icon("copy", 14), label ? el("span", { text: label }) : null);
   b.onclick = async (e) => {
     e.stopPropagation();
@@ -190,7 +190,7 @@ function adopt(r) {
   onRoom?.();
 }
 
-async function load() {
+export async function load() {
   let r;
   try { r = await ask({ do: "list" }); } catch (e) { listError = String(e); onRoom?.(); throw e; }
   listError = r.error ?? null;
@@ -202,7 +202,7 @@ async function load() {
   return known;
 }
 
-function look(c) {
+export function look(c) {
   if (!looking.has(c.id)) {
     looking.set(c.id, ask({ do: "now", id: c.id })
       .then((now) => { nows.set(c.id, now); }, () => { /* the box may be away: the last look stays, with its age */ })
@@ -213,11 +213,11 @@ function look(c) {
 
 // a running computer's part of a whole, null while not known; undefined for
 // one that does not run
-const partOf = (c, p) => (c.state !== "running" ? undefined : p?.used != null && p.total ? p.used / p.total : null);
+export const partOf = (c, p) => (c.state !== "running" ? undefined : p?.used != null && p.total ? p.used / p.total : null);
 
 // `next` in the place of `old` where it says something else: what is the same
 // stays, with what is marked in it, and is not read out again
-function put(old, next) {
+export function put(old, next) {
   if (old.isEqualNode(next)) return old;
   old.replaceWith(next);
   return next;
@@ -277,7 +277,7 @@ export function imagePicker(list, value, onchange) {
 }
 
 // a slider and a number kept together, any value from min to max in steps
-function amount(label, unit, { min, max, step, value }, onchange) {
+export function amount(label, unit, { min, max, step, value }, onchange) {
   const range = el("c-slider", { bare: true, label, min, max, step, value });
   const num = el("c-field", { bare: true, mono: true, type: "number", min, max, step, value, label: `${label} in ${unit}` });
   const field = el("div", { className: "cp-amount" },
@@ -294,17 +294,26 @@ function amount(label, unit, { min, max, step, value }, onchange) {
   return field;
 }
 
-// a new computer, in a popup over the list
-function newComputer() {
+/** What the form for a new computer starts with: what the person chose in Computers settings */
+export function startsWith() {
+  const n = status?.settings?.newComputer;
+  return n ? { cores: n.cpuMillis / 1000, memory: n.memoryMb / 1024, disk: n.diskGb, image: n.image, where: n.mine ? "mine" : "any" }
+    : { cores: 2, memory: 4, disk: 32, image: images[0]?.id, where: "any" };
+}
+
+/** A new computer, in a popup over the page; the size of `like`, when given */
+export function newComputer(like = null) {
+  const from = startsWith();
+  if (like) Object.assign(from, { cores: like.cores, memory: like.memory, disk: Math.max(16, Math.round(disk(like))) });
   const name = el("c-field", { className: "cp-newname", label: "Name", mono: true, maxlength: 40, placeholder: "dev", oninput: () => { if (name.error) name.error = null; } });
-  const image = imagePicker(images, images[0]?.id, () => sum());
-  const cores = amount("Cores", "cores", { min: 0.25, max: 64, step: 0.25, value: 2 }, () => sum());
-  const memory = amount("Memory", "GB", { min: 0.5, max: 512, step: 0.5, value: 4 }, () => sum());
-  const size = amount("Disk", "GB", { min: 16, max: 1024, step: 1, value: 32 }, () => sum());
+  const image = imagePicker(images, images.some((i) => i.id === from.image) ? from.image : images[0]?.id, () => sum());
+  const cores = amount("Cores", "cores", { min: 0.25, max: 64, step: 0.25, value: from.cores }, () => sum());
+  const memory = amount("Memory", "GB", { min: 0.5, max: 512, step: 0.5, value: from.memory }, () => sum());
+  const size = amount("Disk", "GB", { min: 16, max: 1024, step: 1, value: from.disk }, () => sum());
   const limit = el("p", { className: "cp-limit mono" });
   const warn = el("p", { className: "cp-warn", text: LESS_SECURE });
   const half = el("p", { className: "note cp-half", text: "My hardware only reserves up to a share of what your boxes have." });
-  const where = el("c-choice", { ariaLabel: "Runs on", value: "any", options: [{ value: "any", label: "Any box" }, { value: "mine", label: "My hardware only" }] });
+  const where = el("c-choice", { ariaLabel: "Runs on", value: from.where, options: [{ value: "any", label: "Any box" }, { value: "mine", label: "My hardware only" }] });
   where.addEventListener("change", () => fit());
   const line = el("p", { className: "cp-foot-sum mono" });
   const make = el("button", { type: "button", className: "c-btn primary", text: "Create" });
@@ -382,7 +391,7 @@ export const computers = {
       if (had?.is !== is) { had = { is, at: card(c) }; cards.set(c.id, had); }
       return had.at;
     };
-    const add = el("button", { type: "button", className: "cp-card cp-add", onclick: newComputer }, icon("plus", 20), "New computer");
+    const add = el("button", { type: "button", className: "cp-card cp-add", onclick: () => newComputer() }, icon("plus", 20), "New computer");
     let inTrash = "";
     const draw = (list) => {
       said();
@@ -400,7 +409,7 @@ export const computers = {
       inTrash = is;
       trash.hidden = out.length === 0;
       trash.replaceChildren(el("summary", {}, icon("down", 14), el("span", { text: "Trash" }), el("span", { className: "mono", text: String(out.length) })),
-        ...out.map((c) => trashRow(c, again)));
+        el("div", { className: "card rows" }, ...out.map((c) => trashRow(c, again))));
     };
     // each card's numbers as its own box answers, never behind another's
     const seen = (id) => {
@@ -418,8 +427,8 @@ export const computers = {
       el("div", { className: "cp-top" },
         el("div", {}, el("h1", { text: "Computers" }), summary),
         el("div", { className: "cp-top-acts" },
-          hasSettings() ? el("c-button", { label: "Computers settings", variant: "secondary", size: "small", onclick: () => go("computersSettings") }) : null,
-          el("button", { type: "button", className: "c-btn primary cp-new-btn", onclick: newComputer }, icon("plus", 16), "New computer"))),
+          el("c-button", { label: "Computers settings", variant: "secondary", size: "small", onclick: () => go("computersSettings") }),
+          el("button", { type: "button", className: "c-btn primary cp-new-btn", onclick: () => newComputer() }, icon("plus", 16), "New computer"))),
       error, grid, trash);
     // drawn at once from what this device has: the last list this run,
     // else the one kept from before; the controller asked behind
@@ -471,6 +480,12 @@ function activityPanel(now) {
       : el("p", { className: "cp-quiet", text: "Nothing yet" }));
 }
 
+export const askReset = (c, then) => confirmPopup({ title: "Reset system?", yes: "Reset system", danger: false,
+  text: `${c.name} gets a new system disk from its image. Everything in /home stays.`,
+  onyes: () => ask({ do: "rebuild", id: c.id }).then(then, (e) => { fail(e); throw e; }) });
+export const askDelete = (c) => confirmPopup({ title: `Delete ${c.name}?`, yes: "Delete", text: "It stops and goes to Trash, where it can be restored or purged.",
+  onyes: () => ask({ do: "delete", id: c.id }).then(() => go("computers"), (e) => { fail(e); throw e; }) });
+
 // Open terminal: busy while the device finds and starts one (it waits a
 // moment to see the terminal did not fail), and what went wrong said. In the
 // app where the person chose so, or where there is no terminal to start
@@ -519,12 +534,10 @@ export const computer = {
       const actions = gone(c) ? [] : [
         on ? act("Restart", "restart") : null,
         on ? act("Stop", "stop") : act("Start", "start", "primary"),
+        el("c-button", { label: "Settings", variant: "secondary", size: "small", onclick: () => go("computerSettings", { id: c.id }) }),
         withMenu(el("c-iconbutton", { className: "cp-more", icon: "more", label: "More" }), [
-          { label: "Reset system, keep my files", onpick: () => confirmPopup({ title: "Reset system?", yes: "Reset system", danger: false,
-            text: `${c.name} gets a new system disk from its image. Everything in /home stays.`,
-            onyes: () => ask({ do: "rebuild", id: c.id }).then(refresh, (e) => { fail(e); throw e; }) }) },
-          { label: "Delete", danger: true, onpick: () => confirmPopup({ title: `Delete ${c.name}?`, yes: "Delete", text: "It stops and goes to Trash, where it can be restored or purged.",
-            onyes: () => ask({ do: "delete", id: c.id }).then(() => go("computers"), (e) => { fail(e); throw e; }) }) },
+          { label: "Reset system, keep my files", onpick: () => askReset(c, refresh) },
+          { label: "Delete", danger: true, onpick: () => askDelete(c) },
         ], { align: "end" }),
       ];
       parts.pill = pill(c, now);
@@ -546,8 +559,7 @@ export const computer = {
             el("h2", { text: "Connect" }),
             el("div", { className: "cp-cmd" }, el("code", { className: "mono" }, el("span", { className: "prompt", text: "$ " }), sshLine(c)), copyButton(sshLine(c))),
             el("div", { className: "cp-connect-acts" },
-              Object.assign(terminalButton(c), { disabled: c.state !== "running" }),
-              el("button", { type: "button", className: "c-btn", disabled: true }, icon("code", 16), "Open in VS Code")),
+              Object.assign(terminalButton(c), { disabled: c.state !== "running" })),
             el("p", { className: "cp-addr mono", text: c.address })),
           parts.now,
           parts.activity)));
@@ -587,4 +599,4 @@ export const computer = {
   leave() { clearInterval(ticker); },
 };
 
-export const screens = { computers, computer, computerTerminal, computersSettings };
+export const screens = { computers, computer, computerTerminal, computersSettings, computerSettings };
