@@ -234,8 +234,9 @@ async function into() {
   const on = (n, m = 0) => menus()[m].querySelectorAll("button")[n].dispatchEvent(new PointerEvent("pointermove", { bubbles: true, pointerType: "mouse" }));
   show(); on(2); await sleep(200);
   check("the mouse opens it", menus().length === 2 && here() === "Move to");
+  const was = menus()[1];
   on(3); on(2); await sleep(250);
-  check("a line crossed on the way does not close it", menus().length === 2 && menus()[1].textContent === "LeftRight");
+  check("a line crossed on the way does not close it", was.isConnected && menus().length === 2);
   on(0); await sleep(250);
   check("another line does", menus().length === 1 && here().startsWith("Open"));
   on(3); key("Escape"); await sleep(200);
