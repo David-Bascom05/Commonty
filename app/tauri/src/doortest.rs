@@ -49,6 +49,9 @@ pub fn start() {
     }
     ON.store(true, Ordering::SeqCst);
     commonty_git::local_only();
+    // the control calls are to be refused for the lock: there is an address
+    // to refuse to ask, where nothing listens
+    commonty_app_device::signin::stand_in("controlUrl", "http://127.0.0.1:9");
     std::thread::spawn(|| {
         std::thread::sleep(Duration::from_secs(90));
         eprintln!("door test: no verdict within ninety seconds");
@@ -241,7 +244,12 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         json!({ "do": "label", "id": id, "label": "x", "on": true }),
         json!({ "do": "send", "to": "bo", "subject": "x", "body": "x" }),
         json!({ "do": "attach" }),
-        json!({ "do": "unattach", "index": 0 }),
+        json!({ "do": "drafts" }),
+        json!({ "do": "draftOpen", "id": id }),
+        json!({ "do": "draftSave", "id": id, "text": {}, "on": null, "now": true }),
+        json!({ "do": "draftRemove", "draft": { "id": id, "stamp": "1" } }),
+        json!({ "do": "draftKeepOpen", "open": null }),
+        json!({ "do": "draftLastOpen" }),
         json!({ "do": "save", "id": id, "index": 0 }),
         json!({ "do": "openLink", "id": id, "index": 0 }),
         json!({ "do": "aliases" }),
@@ -327,9 +335,10 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         ]),
         ("music", &[
             "open", "refresh", "status", "play", "control", "outputs", "castStart", "castStatus", "castDo", "castStop", "lyrics", "lookup", "lookupState",
-            "prefs", "importPick", "importState", "playlistPick", "playlistRead", "playlistSave",
+            "prefs", "importPick", "importState", "playlistPick", "playlistRead", "playlistSave", "playlist",
             "podcasts", "podcastSearch", "podcastShow", "podcastFollow", "podcastList", "podcastPlay", "podcastPlace",
-            "archiveSearch", "archiveItem", "archivePlay", "servers", "serverAdd", "serverRemove", "serverBrowse", "serverAlbum", "serverPlay", "subsonic",
+            "archiveSearch", "archiveItem", "archiveWarm", "archiveCover", "archivePlay", "queued", "catalogueHome", "catalogueSave", "catalogueRow", "catalogueSearch", "catalogueSuggest", "catalogueRecent", "catalogueAlbum", "catalogueArtist", "cataloguePlay",
+            "servers", "serverAdd", "serverRemove", "serverBrowse", "serverAlbum", "serverPlay", "subsonic",
         ]),
         ("movies", &[
             "open", "refresh", "warm", "lookup", "download", "importPick", "importDropped", "importRun", "convert", "convertStop",
@@ -364,6 +373,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
     let commit = "1".repeat(40);
     git.extend([
         repo("blob", r#","path":"a""#),
+        repo("bytes", r#","path":"a""#),
         repo("commit", &format!(r#","id":"{commit}""#)),
         repo("visibility", r#","public":true"#),
         repo("rename", r#","to":"y""#),
