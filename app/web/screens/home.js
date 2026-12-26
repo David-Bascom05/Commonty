@@ -6,7 +6,7 @@ import { el, icon } from "../kit/dom.js";
 import { invoke, status, go, when, fail, hasScreen } from "../app.js";
 import { inOrg, hasService, spaceList, pickSpace } from "../space.js";
 import { built, appOn, catalog, inHomeOrder, setHomeOrder, SPACE_APPS } from "../apps.js";
-import { arrange } from "./arrange.js";
+import { arrange } from "../kit/arrange.js";
 import { shareState } from "./monty-w9.js";
 
 function greeting() {

@@ -153,6 +153,7 @@ crate::context: pub fn github(repo: &Repo, workflow: &Workflow, event: &Event, r
 crate::cron: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Cron
 crate::cron: impl Cron
 crate::cron: impl Cron :: pub fn fires(&self, unix: u64) -> bool
+crate::cron: impl Cron :: pub fn last(&self, since: u64, until: u64) -> Option<u64>
 crate::cron: impl Cron :: pub fn next(&self, unix: u64) -> Option<u64>
 crate::cron: impl Cron :: pub fn parse(line: &str) -> Result<Cron, String>
 crate::event: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Event
