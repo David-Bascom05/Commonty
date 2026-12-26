@@ -11,7 +11,13 @@ description: Play, resume, choose episodes and keep a list.
 
 **Add to my list** keeps it under **My list**. **Continue watching** shows what you stopped part way.
 
-In the player you can jump back or on 10 seconds, change the volume, choose **Subtitles** and their size, and go to the whole screen.
+![The player while a film plays](player.png)
+
+In the player you can jump back or on 10 seconds, change the volume, choose **Subtitles** and their size, change the **Speed**, and go to the whole screen. The controls go away while nothing moves.
+
+Pause to see what you are watching.
+
+![A paused film, with its name, year and length](player-paused.png)
 
 ## If something goes wrong
 
