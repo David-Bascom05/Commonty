@@ -33,6 +33,12 @@ pub enum Git {
         at: Option<String>,
         path: String,
     },
+    Archive {
+        repo: String,
+        #[serde(rename = "ref", default)]
+        at: Option<String>,
+        format: String,
+    },
     Bytes {
         repo: String,
         #[serde(rename = "ref", default)]
@@ -382,6 +388,9 @@ pub enum Git {
         #[serde(default)]
         query: BTreeMap<String, String>,
     },
+    /// a file of anyone's public repository, by its SHA-256, saved where the
+    /// person says (the app's own `git` command does it, not the library)
+    PublicSave { owner: String, repo: String, oid: String, name: String },
 }
 
 /// Most a description may be, in bytes
@@ -608,6 +617,7 @@ impl Git {
                 if name.len() > 1024 || notes.len() > 125_000 { Err("the release's name or notes are too long".into()) } else { Ok(()) },
             ),
             Git::ReleaseDelete { repo: r, tag } => repo(r).and(at(&Some(tag.clone()))),
+            Git::Archive { repo: r, at: a, format } => repo(r).and(at(a)).and(if matches!(format.as_str(), "zip" | "tar.gz") { Ok(()) } else { Err("zip or tar.gz".into()) }),
             Git::ReleaseSave { repo: r, tag, name } => repo(r).and(at(&Some(tag.clone()))).and(
                 if !name.is_empty() && name.len() <= 255 && !name.contains(['/', '\\']) && !name.chars().any(char::is_control) { Ok(()) } else { Err("not a release file's name".into()) },
             ),
@@ -616,6 +626,7 @@ impl Git {
                 _ => Ok(()),
             }),
             Git::Public { path, query } => if public_ok(path, query) { Ok(()) } else { Err("not one of the site's reads".into()) },
+            Git::PublicSave { owner, repo: r, oid, name } => if owner_ok(owner) && repo_ok(r) && oid.len() == 64 && id_ok(oid) && !name.is_empty() && name.len() <= 255 { Ok(()) } else { Err("not a public repository's file".into()) },
             Git::Issues { owner, repo: r, kind, state } => owner_opt(owner).and(repo(r)).and(match (kind.as_deref(), state.as_deref()) {
                 (None | Some("issue" | "pull"), None | Some("open" | "closed")) => Ok(()),
                 _ => Err("issues or pull requests, open or closed".into()),
@@ -759,10 +770,17 @@ mod tests {
         assert_eq!(n, Git::NewBranch { repo: "a".into(), name: "b".into(), from: "main".into() });
         let p: Git = serde_json::from_str(r#"{"do":"public","path":"search/repos","query":{"q":"x"}}"#).unwrap();
         assert!(matches!(p, Git::Public { .. }));
+        let file = |owner: &str, oid: &str| Git::PublicSave { owner: owner.into(), repo: "a".into(), oid: oid.into(), name: "a.pdf".into() }.check().is_ok();
+        assert!(file("ann", &"0f".repeat(32)));
+        assert!(!file("ann", "0f0f") && !file("../ann", &"0f".repeat(32)) && !file("ann", &"zz".repeat(32)));
         assert!(serde_json::from_str::<Git>(r#"{"do":"shell","cmd":"rm"}"#).is_err());
         let r: Git = serde_json::from_str(r#"{"do":"releaseSave","repo":"a","tag":"v1","name":"a.tar.gz"}"#).unwrap();
         assert!(r.check().is_ok());
         let bad: Git = serde_json::from_str(r#"{"do":"releaseSave","repo":"a","tag":"v1","name":"../x"}"#).unwrap();
+        assert!(bad.check().is_err());
+        let a: Git = serde_json::from_str(r#"{"do":"archive","repo":"a","ref":null,"format":"tar.gz"}"#).unwrap();
+        assert!(a.check().is_ok());
+        let bad: Git = serde_json::from_str(r#"{"do":"archive","repo":"a","format":"tar --exec=x"}"#).unwrap();
         assert!(bad.check().is_err());
         let d: Git = serde_json::from_str(r#"{"do":"cacheDelete","repo":"a"}"#).unwrap();
         assert!(d.check().is_ok());

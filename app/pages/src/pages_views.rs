@@ -1,0 +1,213 @@
+// The views of a database (docs/design/pages.md, Databases): its tabs, each with a
+// form, a sort, filters and what it is grouped by. They stand in the document's
+// `views`, a map every version has and none before this one wrote or read. Each
+// part of a view is an entry of its own, "<view>/<part>": two devices that change
+// different views, or different parts of one, both keep what they did. A database
+// without any has one view, a table, "first", which is written once it is changed.
+// A part or a form that is not known here is left as it is
+use super::*;
+use std::collections::BTreeMap;
+
+const FIRST: &str = "first";
+const MAX_VIEWS: usize = 50;
+const MAX_PART: usize = 32 * 1024;
+
+fn part_ok(part: &str, v: &Value) -> Result<(), String> {
+    // (nothing: as if it had never been set)
+    if v.is_null() { return Ok(()); }
+    let short = |n: usize| v.as_str().is_some_and(|t| !t.trim().is_empty() && t.chars().count() <= n);
+    let ok = match part {
+        "name" => short(80),
+        "type" | "group" | "date" => short(64),
+        "at" => v.is_number(),
+        "gone" => v.is_boolean(),
+        "sort" => v.as_array().is_some_and(|l| l.len() <= 10 && l.iter().all(|s| s["prop"].is_string())),
+        "filter" => v.as_array().is_some_and(|l| l.len() <= 50 && l.iter().all(|f| f["prop"].is_string() && f["how"].is_string())),
+        _ => return Err("a view has no such part".into()),
+    };
+    if !ok || v.to_string().len() > MAX_PART { return Err(format!("not a view's {part}")); }
+    Ok(())
+}
+
+// each view's parts, those of deleted ones too
+fn parts(d: &Doc) -> BTreeMap<String, serde_json::Map<String, Value>> {
+    let mut out: BTreeMap<String, serde_json::Map<String, Value>> = BTreeMap::new();
+    for (key, v) in d.views() {
+        let Some((view, part)) = key.split_once('/') else { continue };
+        if !v.is_null() { out.entry(view.into()).or_default().insert(part.into(), v); }
+    }
+    out
+}
+
+/// The views there are, in their order, each with its `id`; at least one
+pub(super) fn list(d: &Doc) -> Vec<Value> {
+    let mut all = parts(d);
+    all.entry(FIRST.into()).or_default();
+    let of = |on: &dyn Fn(&str, &serde_json::Map<String, Value>) -> bool| -> Vec<Value> {
+        let mut l: Vec<_> = all.iter().filter(|(id, p)| on(id, p)).map(|(id, p)| {
+            let mut v = p.clone();
+            v.insert("id".into(), json!(id));
+            v.entry("type").or_insert(json!("table"));
+            Value::Object(v)
+        }).collect();
+        l.sort_by(|a, b| a["at"].as_f64().unwrap_or(0.0).total_cmp(&b["at"].as_f64().unwrap_or(0.0)));
+        l
+    };
+    // (one that has only a sort left, say, as its making was not seen yet, waits for that)
+    let there = of(&|id, p| p.get("gone") != Some(&json!(true)) && (id == FIRST || p.contains_key("type")));
+    // every one deleted, by two devices at once: the first is there all the same
+    if there.is_empty() { of(&|id, _| id == FIRST) } else { there }
+}
+
+/// `set`: parts and what they are now, null for one that goes
+pub(super) fn set(d: &mut Doc, view: &str, set: &Value) -> Result<(), String> {
+    let set = set.as_object().ok_or("no parts")?;
+    for (part, v) in set { part_ok(part, v)?; }
+    let there = parts(d);
+    if !there.contains_key(view) && there.len() >= MAX_VIEWS { return Err("that database has all the views it can hold".into()); }
+    for (part, v) in set { d.set_view(&format!("{view}/{part}"), v).map_err(err)?; }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::two;
+    use super::*;
+
+    const PAGE: [u8; 16] = [7; 16];
+    fn act(p: &mut Pages, a: Value) -> Value { p.handle(&a).unwrap() }
+    fn edit(p: &mut Pages, db: &str, edits: Value) -> Result<Value, String> { p.handle(&json!({ "do": "db_edit", "page": db, "edits": edits })) }
+    fn view(p: &mut Pages, db: &str, view: Value) -> Value { act(p, json!({ "do": "db_read", "page": db, "view": view })) }
+    fn names(r: &Value) -> Vec<&str> { r["rows"].as_array().unwrap().iter().map(|r| r["cells"]["name"].as_str().unwrap_or("")).collect() }
+    fn costs(p: &mut Pages) -> String {
+        let db = act(p, json!({ "do": "add_page", "section": "private", "kind": "database" }))["id"].as_str().unwrap().to_string();
+        edit(p, &db, table()).unwrap();
+        db
+    }
+    fn table() -> Value {
+        json!([{ "do": "add_column", "column": "s", "def": { "name": "Status", "type": "select", "options": ["todo", "done"] } }, { "do": "add_column", "column": "n", "def": { "name": "Cost", "type": "number" } },
+            { "do": "add_row", "row": "r1" }, { "do": "set_cell", "row": "r1", "prop": "name", "value": "Tiles" }, { "do": "set_cell", "row": "r1", "prop": "s", "value": "done" }, { "do": "set_cell", "row": "r1", "prop": "n", "value": 9 },
+            { "do": "add_row", "row": "r2" }, { "do": "set_cell", "row": "r2", "prop": "name", "value": "Paint" }, { "do": "set_cell", "row": "r2", "prop": "s", "value": "todo" }, { "do": "set_cell", "row": "r2", "prop": "n", "value": 5 }])
+    }
+    // three views: the first with a sort, a board, and one of a later version
+    fn kept() -> Value {
+        json!([{ "do": "set_view", "view": "first", "set": { "sort": [{ "prop": "n", "descending": false }] } },
+            { "do": "set_view", "view": "v2", "set": { "type": "board", "name": "Work", "at": 1, "group": "s", "filter": [{ "prop": "s", "how": "is", "value": "done" }] } },
+            { "do": "set_view", "view": "v3", "set": { "type": "map", "name": "Where", "at": 2 } }])
+    }
+    fn is_kept(d: &Doc) {
+        let l = list(d);
+        assert_eq!(l.iter().map(|v| v["type"].as_str().unwrap()).collect::<Vec<_>>(), ["table", "board", "map"]);
+        assert_eq!(l[0]["sort"][0]["prop"], "n");
+        assert_eq!((&l[1]["name"], &l[1]["group"], &l[1]["filter"][0]["value"]), (&json!("Work"), &json!("s"), &json!("done")));
+        assert_eq!((&l[2]["name"], &l[2]["scale"]), (&json!("Where"), &json!([1, 2])));
+    }
+
+    #[test]
+    fn a_view_keeps_its_form_its_sort_and_what_it_shows() {
+        let (ma, _, _) = two();
+        let mut p = Pages::new(ma.device());
+        let db = costs(&mut p);
+        // one that has none has a table, and says so without writing anything
+        let r = view(&mut p, &db, Value::Null);
+        assert_eq!((names(&r), &r["view"], r["views"].as_array().unwrap().len()), (vec!["Tiles", "Paint"], &json!("first"), 1));
+        assert!(p.page_doc(&db).unwrap().views().is_empty());
+        edit(&mut p, &db, kept()).unwrap();
+        assert_eq!(names(&view(&mut p, &db, json!("first"))), ["Paint", "Tiles"]);
+        let r = view(&mut p, &db, json!("v2"));
+        assert_eq!((names(&r), r["group"].as_str()), (vec!["Tiles"], Some("s")));
+        assert_eq!(r["groups"][0]["key"], "done");
+        // without a view asked for, a table is read as it always was
+        assert_eq!(names(&act(&mut p, json!({ "do": "db_read", "page": db }))), ["Tiles", "Paint"]);
+        // what goes: a part, the column it was grouped by, then the view
+        edit(&mut p, &db, json!([{ "do": "set_view", "view": "v2", "set": { "filter": null } }, { "do": "remove_column", "column": "s" }])).unwrap();
+        let r = view(&mut p, &db, json!("v2"));
+        assert_eq!((names(&r).len(), &r["group"]), (2, &Value::Null));
+        for v in ["first", "v2", "v3"] { edit(&mut p, &db, json!([{ "do": "set_view", "view": v, "set": { "gone": true } }])).unwrap(); }
+        assert_eq!(view(&mut p, &db, json!("v2"))["view"], "first", "a table has one view at least");
+        edit(&mut p, &db, json!([{ "do": "set_view", "view": "v2", "set": { "gone": null } }])).unwrap();
+        assert_eq!(view(&mut p, &db, json!("v2"))["views"][0]["name"], "Work", "put back with all it had");
+        // and a copy of the table has them
+        let copy = act(&mut p, json!({ "do": "duplicate", "page": db }))["id"].as_str().unwrap().to_string();
+        assert_eq!(view(&mut p, &copy, json!("v2"))["views"][0]["name"], "Work");
+    }
+
+    #[test]
+    fn a_view_that_is_none_is_refused() {
+        let (ma, _, _) = two();
+        let mut p = Pages::new(ma.device());
+        let db = costs(&mut p);
+        for (view, set) in [("a/b", json!({ "name": "x" })), ("", json!({ "name": "x" })), ("v", json!({ "name": "" })), ("v", json!({ "name": "x".repeat(81) })), ("v", json!({ "shade": 1 })), ("v", json!({ "sort": "n" })),
+            ("v", json!({ "filter": [{ "how": "is" }] })), ("v", json!({ "type": 3 })), ("v", json!({ "filter": [{ "prop": "n", "how": "is", "value": "x".repeat(MAX_PART) }] })), ("v", json!("x"))] {
+            assert!(edit(&mut p, &db, json!([{ "do": "set_view", "view": view, "set": set }])).is_err(), "{view} {set}");
+        }
+        for i in 0..MAX_VIEWS { edit(&mut p, &db, json!([{ "do": "set_view", "view": format!("v{i}"), "set": { "type": "list" } }])).unwrap(); }
+        assert!(edit(&mut p, &db, json!([{ "do": "set_view", "view": "more", "set": { "type": "list" } }])).is_err());
+    }
+
+    // offline both, and the first view too, which neither had written yet
+    #[test]
+    fn two_devices_that_change_different_views_both_keep_what_they_did() {
+        let (mut ma, mut mb, _) = two();
+        let (mut a, mut b) = (Pages::new(ma.device()), Pages::new(mb.device()));
+        let db = costs(&mut a);
+        a.push(&mut ma).unwrap();
+        b.pull(&mb).unwrap();
+        edit(&mut a, &db, json!([{ "do": "set_view", "view": "va", "set": { "type": "board", "name": "A", "at": 1 } }, { "do": "set_view", "view": "first", "set": { "sort": [{ "prop": "n" }] } }])).unwrap();
+        edit(&mut b, &db, json!([{ "do": "set_view", "view": "vb", "set": { "type": "list", "name": "B", "at": 2 } }, { "do": "set_view", "view": "first", "set": { "name": "All" } }])).unwrap();
+        let mut round = |a: &mut Pages, b: &mut Pages| for _ in 0..2 { a.push(&mut ma).unwrap(); b.push(&mut mb).unwrap(); a.pull(&ma).unwrap(); b.pull(&mb).unwrap(); };
+        round(&mut a, &mut b);
+        // then each another view of those there are
+        edit(&mut a, &db, json!([{ "do": "set_view", "view": "va", "set": { "group": "s" } }])).unwrap();
+        edit(&mut b, &db, json!([{ "do": "set_view", "view": "vb", "set": { "filter": [{ "prop": "s", "how": "is", "value": "todo" }] } }, { "do": "set_view", "view": "va", "set": { "name": "Ours" } }])).unwrap();
+        round(&mut a, &mut b);
+        for p in [&mut a, &mut b] {
+            let l = view(p, &db, Value::Null)["views"].clone();
+            assert_eq!(l, json!([{ "id": "first", "type": "table", "name": "All", "sort": [{ "prop": "n" }] }, { "id": "va", "type": "board", "name": "Ours", "at": 1, "group": "s" },
+                { "id": "vb", "type": "list", "name": "B", "at": 2, "filter": [{ "prop": "s", "how": "is", "value": "todo" }] }]));
+        }
+    }
+
+    // What a later version put there: another form, a part and a filter not known here
+    #[test]
+    fn a_view_that_is_not_known_is_shown_and_kept() {
+        let (ma, _, _) = two();
+        let mut p = Pages::new(ma.device());
+        let db = costs(&mut p);
+        edit(&mut p, &db, kept()).unwrap();
+        let d = p.page_doc(&db).unwrap();
+        d.set_view("v3/scale", &json!([1, 2])).unwrap();
+        d.set_view("v3/filter", &json!([{ "prop": "n", "how": "near", "value": { "place": 1 } }, { "prop": "n", "how": "above", "value": 6 }])).unwrap();
+        let r = view(&mut p, &db, json!("v3"));
+        assert_eq!((names(&r), r["groups"].as_array().unwrap().len()), (vec!["Tiles"], 0));
+        edit(&mut p, &db, json!([{ "do": "set_view", "view": "v3", "set": { "sort": [{ "prop": "name" }] } }])).unwrap();
+        let l = view(&mut p, &db, Value::Null)["views"].clone();
+        assert_eq!((&l[2]["type"], &l[2]["scale"], &l[2]["filter"][0]["how"]), (&json!("map"), &json!([1, 2]), &json!("near")));
+    }
+
+    // A database with views that older apps opened, wrote in and saved: a row more, and
+    // every view as it was. The files are theirs: made by the code of 0.14 and of the
+    // main of 2026-12-25 from `write_for_an_older_app`
+    #[test]
+    fn an_older_app_keeps_the_views() {
+        for bytes in [&include_bytes!("../tests/views-0.14.bin")[..], &include_bytes!("../tests/views-main.bin")[..]] {
+            let mut d = Doc::new(PAGE, &[9; 32]).unwrap();
+            d.import(bytes).unwrap();
+            is_kept(&d);
+            assert_eq!(d.order().len(), 3, "the row it added");
+        }
+    }
+
+    #[test]
+    #[ignore = "writes the file an older app is given"]
+    fn write_for_an_older_app() {
+        let (ma, _, _) = two();
+        let mut p = Pages::new(ma.device());
+        let db = costs(&mut p);
+        edit(&mut p, &db, kept()).unwrap();
+        let d = p.page_doc(&db).unwrap();
+        d.set_view("v3/scale", &json!([1, 2])).unwrap();
+        is_kept(d);
+        std::fs::write(std::env::var("VIEWS").unwrap(), d.snapshot().unwrap()).unwrap();
+    }
+}
