@@ -768,7 +768,7 @@ impl Net {
         link.set(endpoint.clone());
         let router = commonty_network::Router::new(endpoint.clone());
         net_trust.set(&router);
-        rt.spawn(crate::own::serve(endpoint.clone(), router.clone(), self.protocols.clone()));
+        rt.spawn(crate::own::serve(endpoint.clone(), router.clone(), self.protocols.clone(), self.own.clone()));
         let new = Transport { link, boxes, endpoint, rt, shown: Mutex::new(None), via: via.to_vec(), router };
         // held across the whole replace: the old endpoint is always closed,
         // and a lock that came meanwhile closes the new one

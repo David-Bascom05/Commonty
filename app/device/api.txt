@@ -528,20 +528,22 @@ crate::online: pub const MAIL: &str
 crate::online: pub const STORAGE: &str
 crate::online: pub const USERS: &str
 crate::online: pub fn answers(base: &str) -> bool
+crate::own: #[derive(Clone, Copy)] pub struct Asked(u64)
 crate::own: #[derive(Default)] pub struct Own
 crate::own: #[derive(Default)] pub struct Protocols
 crate::own: impl Own
+crate::own: impl Own :: pub fn asked(&self) -> Asked
 crate::own: impl Own :: pub fn clear(&self)
 crate::own: impl Own :: pub fn has(&self, key: &Key) -> bool
 crate::own: impl Own :: pub fn hex(&self) -> Vec<String>
 crate::own: impl Own :: pub fn list(&self) -> Vec<Key>
-crate::own: impl Own :: pub fn set(&self, owner: &Key, keys: Vec<Key>)
+crate::own: impl Own :: pub fn set(&self, asked: Asked, owner: &Key, keys: Vec<Key>)
 crate::own: impl Protocols
 crate::own: impl Protocols :: pub fn clear(&self)
 crate::own: impl Protocols :: pub fn serve(&self, alpn: &[u8], handler: Handler)
 crate::own: impl Trust for Both
 crate::own: impl Trust for Own
-crate::own: pub async fn serve(t: Arc<dyn Transport>, router: Arc<commonty_network::Router>, protocols: Arc<Protocols>)
+crate::own: pub async fn serve(t: Arc<dyn Transport>, router: Arc<commonty_network::Router>, protocols: Arc<Protocols>, own: Arc<Own>)
 crate::own: pub fn announce(alpn: &[u8])
 crate::own: pub fn announced() -> Vec<Vec<u8>>
 crate::own: pub struct Both
