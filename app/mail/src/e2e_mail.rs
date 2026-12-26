@@ -48,6 +48,8 @@ mod unread;
 mod words;
 // how long it all takes with a large mailbox, asked for by hand
 mod quick;
+// what was opened, read again with no box
+mod opened;
 mod scale;
 
 trait BoxFetch {

@@ -765,6 +765,8 @@ fn manage(action: Value) -> Result<Value, String> {
     }
 }
 
+// the opened messages were cleared in Mail's settings
+static OPENED_CLEARED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 fn mail(action: Value) -> Result<Value, String> {
     match action["do"].as_str().unwrap_or_default() {
         // slowed like anything from the network; dead when the walk says so
@@ -775,6 +777,11 @@ fn mail(action: Value) -> Result<Value, String> {
             Ok(json!({ "changed": false, "warning": null }))
         }
         "people" => Ok(json!(["bob"])),
+        "openedSize" => Ok(json!({ "size": if OPENED_CLEARED.load(std::sync::atomic::Ordering::SeqCst) { 0 } else { 48_300_000 } })),
+        "clearOpened" => {
+            OPENED_CLEARED.store(true, std::sync::atomic::Ordering::SeqCst);
+            Ok(json!({ "ok": true }))
+        }
         "list" => {
             let f = &action["filter"];
             let text = f["text"].as_str().unwrap_or_default().to_lowercase();
@@ -1688,6 +1695,8 @@ fn desktop() -> Vec<Step> {
         // discarded, and taken back
         s("MailDraftUndo", "__w.click('.mail .msg.draft'); setTimeout(() => { __w.click('.compose-bar button', 'Discard'); setTimeout(() => __w.click('.c-toast button', 'Undo'), 600) }, 600)", "=document.querySelector('.compose textarea')?.value === 'half a sentence'"),
         s("MailAddresses", "setTimeout(() => { __w.click('.compose-bar button', 'Discard'); setTimeout(() => { __w.click('.folder', 'Inbox'); setTimeout(() => __w.click('.folder.manage'), 300) }, 600) }, 600)", ".addresses .addr-row"),
+        s("MailSettings", "__w.menu('Mail settings')", "=document.querySelector('.aset[data-app=mail] .aset-head h1')?.textContent === 'Mail settings' && document.querySelector('.aset c-row .meta')?.textContent.startsWith('48.3 MB')"),
+        s("MailSettingsClear", "__w.click('.aset c-row button', 'Clear')", "=document.querySelector('.aset c-row .meta')?.textContent === 'None on this device' && document.querySelector('.aset c-row button').disabled"),
         // Photos (photos.md, Browsing): David's targets, as failing checks
         s("Photos", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Photos'), 300)", "=document.querySelectorAll('.ph-tile :is(canvas, img)').length > 10 && window.__photos.first >= 0"),
         s("PhotosFirstPaint", "", "=(window.__note = `first paint ${Math.round(window.__photos.first)} ms (opened at ${Math.round(window.__photos.opened)}, ${window.__photos.asked} tiles asked, read ahead at ${Math.round(window.__photos.ahead)}, longest frame gap ${Math.round(window.__photos.gap)})`) && window.__photos.first < 100"),

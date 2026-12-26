@@ -28,6 +28,7 @@ use commonty_app_core::spam;
 use crate::arrived::{self, One};
 use crate::lists::{self, filter_of};
 use crate::asked::Asked;
+use crate::opened;
 use crate::texts::{self, Search};
 use crate::send::{self, Letter, Sent};
 use crate::words;
@@ -108,7 +109,14 @@ fn raw_of(d: &Device, e: &Entry) -> Result<Vec<u8>, String> {
     if let Some(one) = arrived::one(d, &e.id) {
         return Ok(Arc::unwrap_or_clone(one.raw));
     }
-    let raw = d.get_file(&message_file(e)).map_err(|err| {
+    let file = message_file(e);
+    // not on this device any more, and not deleted: as it was opened here
+    if d.read_copy().is_ok_and(|c| !c.is_here(&file) && !lists::gone(&c, e)) {
+        if let Some(raw) = opened::get(d, e) {
+            return Ok(raw);
+        }
+    }
+    let raw = d.get_file(&file).map_err(|err| {
         eprintln!("mail: a message cannot be read: {err}");
         NOT_HERE.to_string()
     })?;
@@ -703,14 +711,17 @@ impl MailExt for Device {
                     answer,
                     answer_all,
                 };
+                opened::keep(self, &e, raw);
                 json!(m)
             }
             Mail::Mark { id, read, spam } => {
                 self.mark(std::slice::from_ref(id), *read, *spam, None)?;
+                opened::marked(self, *spam);
                 json!({ "ok": true })
             }
             Mail::MarkAll { ids, read, spam, archived } => {
                 let changed = self.mark(ids, *read, *spam, *archived)?;
+                opened::marked(self, *spam);
                 json!({ "ok": true, "ids": changed })
             }
             Mail::Label { ids, label, on } => {
@@ -750,6 +761,11 @@ impl MailExt for Device {
                     Ok(message::show(raw).attachments.iter().filter_map(|p| message::attachment(raw, p.index)).map(|(name, _, bytes)| (name, bytes)).collect::<Vec<_>>())
                 })?;
                 self.attach_files(&[], files)?
+            }
+            Mail::OpenedSize => json!({ "size": opened::size(self)? }),
+            Mail::ClearOpened => {
+                opened::clear(self)?;
+                json!({ "ok": true })
             }
             Mail::SendWaiting { but } => send::send_waiting(self, but)?,
             Mail::Drafts => json!(crate::drafts::list(self)?),

@@ -161,6 +161,16 @@ where the list's one file allows:
   in again, under another device key, begins anew.
   Messages it does not have are read themselves, at most 300 a page, newest
   first.
+- A message the person opened stays readable with no box in reach: its bytes,
+  attachments with them, are kept on this device, each in a file of its own in
+  the app's `mail-opened-<account>`, under a name that says nothing, sealed to a
+  key made and removed as the search's is. It is a cache alone: what is in it is
+  in storage too, nothing is fetched for it or synced from it, and it holds no
+  draft and nothing that waits to be sent. At most 500 MB and a tenth of the
+  disk's free space, none over 50 MB; the one opened longest ago goes first.
+  Spam is not kept, and a message marked as spam or deleted goes from it. It is
+  written behind the window; one that cannot be written or read is as one never
+  kept. Mail's settings say how much it takes and clear it.
 - New mail is shown and opens before it is saved, from the sitting's memory.
   Its copies on the boxes stay until it is saved, so an app that closes
   meanwhile takes it in again. Of a great many at once the first twenty are.
