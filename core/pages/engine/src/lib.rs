@@ -83,6 +83,9 @@ pub struct PageNode {
     /// The picture shown for the icon: one of the person's own emoji
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub own: String,
+    /// How the page looks (`LOOK`), only what is not as usual
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub look: BTreeMap<String, String>,
     pub kind: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub children: Vec<PageNode>,
@@ -724,12 +727,40 @@ impl Doc {
     /// `own`: the picture for the icon, beside the icon the page has. An app that does
     /// not know it shows that one; once another icon is chosen there, that one holds
     pub fn set_page(&mut self, id: &str, key: &str, value: &str) -> Result<(), Error> {
-        if !["title", "icon", "own"].contains(&key) {
+        if !["title", "icon", "own"].contains(&key) && !LOOK.contains(&key) {
             return Err(Error::Refused(key.into()));
         }
         let m = self.pages_tree().get_meta(tree_id(id)?).map_err(corrupt)?;
         let value = if key == "own" && !value.is_empty() { serde_json::json!([value, meta_str(&m, "icon")]).to_string() } else { value.into() };
         m.insert(key, value).map_err(corrupt)?;
+        self.commit();
+        Ok(())
+    }
+
+    /// The pages the person marked with a star, in their order: any page they have, also one
+    /// that stands in another sidebar
+    pub fn starred(&self) -> Vec<String> {
+        self.commit();
+        let LoroValue::Map(m) = self.doc.get_map(STARRED).get_value() else { return vec![] };
+        let mut all: Vec<(f64, String)> = m.iter().filter_map(|(k, v)| match v { LoroValue::Double(n) if n.is_finite() => Some((*n, k.clone())), _ => None }).collect();
+        all.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+        all.into_iter().map(|(_, k)| k).collect()
+    }
+
+    /// Marks a page, before another marked one or at the end; `on` false takes the star away
+    pub fn star(&mut self, page: &str, on: bool, before: Option<&str>) -> Result<(), Error> {
+        let m = self.doc.get_map(STARRED);
+        if !on { m.delete(page).map_err(corrupt)?; self.commit(); return Ok(()); }
+        let all: Vec<String> = self.starred().into_iter().filter(|p| p != page).collect();
+        let i = before.and_then(|b| all.iter().position(|p| p == b)).unwrap_or(all.len());
+        let at = |i: usize| match m.get(&all[i]) { Some(ValueOrContainer::Value(LoroValue::Double(n))) => n, _ => 0.0 };
+        let new = match (i > 0, i < all.len()) {
+            (false, false) => 0.0,
+            (true, false) => at(i - 1) + 1.0,
+            (false, true) => at(0) - 1.0,
+            (true, true) => (at(i - 1) + at(i)) / 2.0,
+        };
+        m.insert(page, new).map_err(corrupt)?;
         self.commit();
         Ok(())
     }
@@ -1153,6 +1184,12 @@ fn children_blocks(t: &LoroTree, p: TreeParentId) -> Vec<Block> {
         .collect()
 }
 
+/// What a page's sidebar entry may hold of its look, each a value of its own, so that two
+/// devices change two of them at once: its cover, its font, and whether its text is small,
+/// its lines go over the whole width and it is locked. An app that knows none keeps them
+pub const LOOK: [&str; 5] = ["cover", "font", "small", "wide", "lock"];
+const STARRED: &str = "starred";
+
 // the picture that stands for the icon, while that is the one it was put beside
 fn own_icon(m: &LoroMap) -> String {
     serde_json::from_str::<(String, String)>(&meta_str(m, "own")).ok().filter(|(_, icon)| *icon == meta_str(m, "icon")).map(|(own, _)| own).unwrap_or_default()
@@ -1170,6 +1207,7 @@ fn children_pages(t: &LoroTree, p: TreeParentId) -> Vec<PageNode> {
                 title: meta_str(&m, "title"),
                 icon: meta_str(&m, "icon"),
                 own: own_icon(&m),
+                look: LOOK.iter().map(|k| (k.to_string(), meta_str(&m, k))).filter(|(_, v)| !v.is_empty()).collect(),
                 kind: meta_str(&m, "kind"),
                 children: children_pages(t, TreeParentId::Node(k)),
             }

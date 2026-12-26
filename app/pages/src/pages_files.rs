@@ -44,8 +44,8 @@ impl Pages {
     pub(crate) fn files_in<'a>(&self, docs: impl Iterator<Item = &'a DocId>) -> Vec<String> {
         let signs = self.all_nodes();
         docs.filter_map(|id| Some((id, self.pages.get(id)?))).flat_map(|(id, d)| {
-            let sign = signs.iter().find(|(_, n, _)| unhex(&n.page).as_ref() == Some(id)).map(|(_, n, _)| n.own.clone());
-            named_in(d).chain(sign.filter(|s| file_parts(s).is_some())).collect::<Vec<_>>()
+            let sign = signs.iter().find(|(_, n, _)| unhex(&n.page).as_ref() == Some(id)).map(|(_, n, _)| [n.own.clone(), look::file(&n.look).unwrap_or_default()]);
+            named_in(d).chain(sign.into_iter().flatten().filter(|s| file_parts(s).is_some())).collect::<Vec<_>>()
         }).collect()
     }
     pub(crate) fn files_all(&self) -> Vec<String> { self.files_in(self.pages.keys()) }

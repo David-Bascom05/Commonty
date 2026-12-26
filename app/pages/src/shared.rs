@@ -276,6 +276,8 @@ pub(crate) fn action(d: &Device, s: &Sitting, a: &Value) -> Option<Result<Value,
         Some("share" | "unshare") => return Some(share(d, s, a)),
         // files: attach.rs, which asks here where they are
         Some("file_put" | "file_show" | "files" | "emoji_use" | "web_preview") => return None,
+        // a star is the person's own, on whosever page
+        Some("star") => return None,
         // several pages stand there, each in a shared content of its own
         Some("deleted") if a["section"] == SHARED => return Some(Ok(json!({ "pages": [] })).map(|mut out| { add(s, a, &mut out); out })),
         _ => {}
