@@ -740,7 +740,10 @@ impl<D: Disk, S: Seal> Replica<D, S> {
     /// the run's first order number. False where nothing was joined.
     pub fn gather(&mut self, from: u64) -> bool {
         let under = |c: &Checkpoint| count(&c.frontier, &self.log);
-        let from = from.max(under(&self.base.checkpoint)).max(self.candidate.as_ref().map_or(0, |c| under(&c.1)));
+        // nor under what another's batch applied here says it had seen: with
+        // fewer, that one would wait for changes that wait for it
+        let claimed = self.fold.seen.iter().filter(|(log, _)| **log != self.log).flat_map(|(_, seen)| seen).filter(|(log, _)| *log == self.log).map(|(_, c)| *c).max().unwrap_or(0);
+        let from = from.max(under(&self.base.checkpoint)).max(self.candidate.as_ref().map_or(0, |c| under(&c.1))).max(claimed);
         let applied = count(&self.fold.applied, &self.log);
         if self.broken() || self.stuck() || applied <= from.saturating_add(1) || self.access.upto(&self.log) != u64::MAX {
             return false;
