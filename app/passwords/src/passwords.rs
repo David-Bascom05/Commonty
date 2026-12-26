@@ -70,6 +70,13 @@ pub(crate) fn locked(dir: &Path) {
     server(dir).locked();
 }
 
+// this device is no longer the account's: what it kept of the passwords made goes
+pub(crate) fn left() {
+    if let Some(p) = SERVER.get() {
+        commonty_passwords::recent::drop_all(p.dir());
+    }
+}
+
 pub(crate) fn synced(dir: &Path) {
     server(dir).synced();
 }
@@ -289,15 +296,18 @@ pub fn start(device: &Device, shell: Arc<dyn Shell>) {
     }
 }
 
-// Trash is looked through behind the window, which waits for none of it: what
-// is new there is noted, what was there for its 30 days goes. By a confirmed
+// Trash, and the passwords made before, are looked through behind the window,
+// which waits for none of it: what is new there is noted, what was there for
+// its 30 days goes. By a confirmed
 // time alone: offline or with a clock that is off, neither, until the next look
-fn look_through_trash(device: &Device) {
+fn look_through(device: &Device) {
     let dir = device.dir.clone();
     device.behind("passwords", move |s| {
-        let Some(api) = server(&dir).api().filter(|a| a.has_trash()) else { return };
+        let Some(api) = server(&dir).api().filter(|a| a.has_trash() || commonty_passwords::recent::any(&dir)) else { return };
         if let Some(now) = s.device().confirmed_now() {
-            api.empty_trash(i64::try_from(now * 1000).unwrap_or(0));
+            let now = i64::try_from(now * 1000).unwrap_or(0);
+            api.empty_trash(now);
+            api.age_made(&dir, now);
         }
     });
 }
@@ -333,7 +343,15 @@ impl PasswordsExt for Device {
             || self.passwords_check(pin),
             |made| self.store.put(commonty_passwords::KEY_NAME, made, pin).map_err(|e| e.to_string()),
         )?;
-        look_through_trash(self);
+        // those of the passwords made too long ago go, when they are read
+        let dir = self.dir.clone();
+        self.behind("passwords", move |_| {
+            if let Some(api) = server(&dir).api() {
+                // closed again meanwhile: at the next opening
+                let _ = api.made(&dir, &serde_json::json!({ "do": "madeRead" }));
+            }
+        });
+        look_through(self);
         Ok(())
     }
 
@@ -386,6 +404,7 @@ impl PasswordsExt for Device {
                     p.stop();
                     // unfinished entries are not kept for a Passwords that is off
                     commonty_passwords::draft::drop_all(&self.dir);
+                    commonty_passwords::recent::drop_all(&self.dir);
                 }
                 follow(p);
                 view(p, on)
@@ -472,10 +491,17 @@ impl PasswordsExt for Device {
             }
             // the screen's own reads and writes (items, folders, import, export, ...): the server
             // answers them while it is open, and refuses any it does not know
+            Some(what @ ("madeKeep" | "madeUsed" | "madeRead" | "madeClear")) => {
+                let done = p.api().ok_or("the app is still starting")?.made(&self.dir, action)?;
+                if what == "madeKeep" || what == "madeUsed" {
+                    look_through(self);
+                }
+                Ok(done)
+            }
             Some("draftKeep" | "draftRead" | "draftDrop") => p.api().ok_or("the app is still starting")?.draft(&self.dir, action),
             Some("trash") => {
                 let done = p.api().ok_or("the app is still starting")?.screen(action)?;
-                look_through_trash(self);
+                look_through(self);
                 Ok(done)
             }
             _ => p.api().ok_or("the app is still starting")?.screen(action),
@@ -842,7 +868,7 @@ mod tests {
 
     // Passwords opened by the person looks through Trash: what is there for 100
     // days stays, and goes 30 days after that first look; so does what is moved
-    // there now, noted at once
+    // there now, noted at once. And when the passwords made on this device go
     #[cfg(unix)]
     #[test]
     fn opening_passwords_looks_through_trash() {
@@ -894,6 +920,34 @@ mod tests {
         d.passwords_unlock(Some(PIN)).unwrap();
         wait("the old one gone", &|| Vault::load(&s).unwrap().items.len() == 1);
         assert_eq!(Vault::load(&s).unwrap().items.values().next().unwrap()["name"], "new", "its own date counts");
+
+        // what is kept of the passwords made goes when the device leaves the
+        // account, and when Passwords is turned off on it; a lock leaves it
+        use commonty_app_device::hooks::Service;
+        let made = || d.passwords(&json!({ "do": "madeRead" })).unwrap()["made"].as_array().unwrap().len();
+        let file = d.dir.join("passwords-made");
+        // a clock 40 days ahead, or no answer, takes none of them; noted at the
+        // first confirmed time
+        let seen = || d.passwords(&json!({ "do": "madeRead" })).unwrap()["made"][0]["seen"].is_i64();
+        for ahead in [None, Some(-40 * 86_400)] {
+            *service.lock().unwrap() = ahead;
+            d.passwords(&json!({ "do": "madeKeep", "password": "made-up-one" })).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            assert_eq!((made(), seen()), (1, false), "{ahead:?}");
+        }
+        *service.lock().unwrap() = Some(0);
+        d.passwords(&json!({ "do": "madeKeep", "password": "made-up-one" })).unwrap();
+        wait("the password noted", &seen);
+        for ends in [&|| crate::Passwords.revoked(), &|| { d.passwords(&json!({ "do": "turn", "on": false })).unwrap(); }] as [&dyn Fn(); 2] {
+            d.passwords(&json!({ "do": "madeKeep", "password": "made-up-one" })).unwrap();
+            super::locked(&d.dir);
+            assert!(d.passwords(&json!({ "do": "madeRead" })).is_err(), "locked");
+            super::unlocked(&d.dir);
+            d.passwords_unlock(Some(PIN)).unwrap();
+            assert_eq!(made(), 1);
+            ends();
+            assert!(!file.exists());
+        }
     }
 
     // turned off with unfinished entries: saved first; what cannot be is
@@ -945,6 +999,7 @@ mod tests {
     const DAY: i64 = 86_400_000;
     use commonty_passwords::vault::now_ms as now;
 
+    #[cfg(unix)]
     fn notes(s: &dyn Store) -> usize {
         s.load().unwrap().iter().filter(|s| s.name.starts_with("trash/")).count()
     }

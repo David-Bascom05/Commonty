@@ -80,6 +80,7 @@ FILES = {
     ".github/storage/test_*.py": (".github/workflows/os.yml", "for d in tests release runner storage"),
     ".github/runner/test_*.py": (".github/workflows/os.yml", "for d in tests release runner storage"),
     "proofs/code/test_*.py": (".github/workflows/proofs.yml", "-p 'test_check_source.py'"),
+    "tests/extension/find.test.mjs": (".github/tests/test_web.py", "tests/extension/find.test.mjs"),
     "tests/alerts/boxes-list.sh": ("tests/default.nix", "${./alerts/boxes-list.sh}"),
     "tests/alerts/power.sh": ("tests/default.nix", "${./alerts/power.sh}"),
     "tests/ci/queue.sh": ("tests/default.nix", "${./ci/queue.sh}"),

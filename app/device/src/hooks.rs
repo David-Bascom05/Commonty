@@ -57,7 +57,8 @@ pub trait Service: Sync + Send {
     /// The unlock's sync, with the account's content: what was kept aside
     /// before this sitting goes into storage
     fn take_staged(&self, _device: &Device) {}
-    /// This device is no longer a member of the account
+    /// This device is no longer a member of the account, or was just set up
+    /// (anew): nothing kept of an earlier membership is to stay
     fn revoked(&self) {}
     /// The unlock's sync, with the users service asked: what the service
     /// needs of it while unlocked (Git: its records' order)
