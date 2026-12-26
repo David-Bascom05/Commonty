@@ -12,7 +12,7 @@ fn own(v: &Video) -> String {
 }
 
 /// Each with its whole name. `called`: a title's name and year as Movies shows them
-pub fn named<'a>(lib: &'a Library, called: impl Fn(&Title) -> (String, Option<u32>)) -> Vec<(String, &'a Video)> {
+pub fn named(lib: &Library, called: impl Fn(&Title) -> (String, Option<u32>)) -> Vec<(String, &Video)> {
     // the first added keeps the plain name, of titles and of files
     let mut titles: Vec<&Title> = lib.titles().filter(|t| lib.videos_of(&t.id).next().is_some()).collect();
     titles.sort_by(|a, b| a.added.cmp(&b.added).then_with(|| a.id.cmp(&b.id)));
