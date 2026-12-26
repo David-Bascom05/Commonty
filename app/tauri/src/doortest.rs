@@ -185,6 +185,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         ("git_keys", json!({ "action": { "do": "replace", "id": id } })),
         ("git_keys", json!({ "action": { "do": "stop", "id": id } })),
         ("git_save", json!({ "action": { "do": "publicSave", "owner": "bo", "repo": "x", "oid": "ab".repeat(32), "name": "a.pdf" } })),
+        ("git_add", json!({ "action": { "do": "releaseAdd", "repo": "x", "tag": "v1" } })),
         ("files", json!({ "action": { "do": "list" } })),
         ("files", json!({ "action": { "do": "trash" } })),
         ("files", json!({ "action": { "do": "newFolder", "name": "x" } })),
