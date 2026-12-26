@@ -712,6 +712,10 @@ document.addEventListener("visibilitychange", () => { if (document.hidden) flush
 window.addEventListener("pagehide", flush);
 window.addEventListener("commonty-closing", () => { flush(); discardNow(); });
 
+// whose words are being saved: they go with a sign-out, a lock keeps them
+let person = {};
+window.addEventListener("commonty-locked", () => { if (!status.setUp) person = {}; });
+
 // What a mail is written in: a screen of its own, or (`under`) a part below
 // the message it answers. `over`: what follows once it is sent, closed or
 // discarded
@@ -738,7 +742,9 @@ function writer(p, over, under = false) {
       const a = [to, subject, body].includes(document.activeElement) ? document.activeElement : body;
       return { id, field: a.id, start: a.selectionStart, end: a.selectionEnd, top: body.scrollTop };
     };
+    const whose = person;
     const write = async ({ draft, at }) => {
+      if (whose !== person) return;
       // nothing typed yet is no draft
       if (!stamp && blank(draft)) return;
       try {
@@ -758,7 +764,7 @@ function writer(p, over, under = false) {
       } catch (e) {
         mine.failed = true;
         unsaved(String(e));
-        if (!mine.closed) keeper.changed();
+        if (!mine.closed && whose === person) keeper.changed();
       }
     };
     const idle = () => { if (again) { again = false; reload(); } };
