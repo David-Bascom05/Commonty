@@ -20,11 +20,15 @@ On a phone, **Home**, **Search** and **Library** are at the foot. **Add music** 
 
 - [Add songs](add-songs.md)
 - [Get covers and lyrics](covers-and-lyrics.md)
+- [Take songs out](trash.md)
 
 ## Listen
 
+- [Use Music's Home](home.md)
 - [Find something to play](search.md)
+- [Listen to a radio or your mix](radio.md)
 - [Use the player](player.md)
+- [Open the player](open-player.md)
 - [Play on a speaker](speakers.md)
 - [Keys](shortcuts.md)
 
@@ -41,3 +45,7 @@ On a phone, **Home**, **Search** and **Library** are at the foot. **Add music** 
 - [Follow podcasts](podcasts.md)
 - [Play from your own music server](servers.md)
 - [Use other music apps with your songs](subsonic-apps.md)
+
+## Set it up your way
+
+- [Music's settings](settings.md)

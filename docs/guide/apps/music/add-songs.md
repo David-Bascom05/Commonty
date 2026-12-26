@@ -27,8 +27,8 @@ A folder is searched with the folders inside it, up to eight deep. One import ta
 
 Music also makes a smaller copy of songs in large formats. The original is always kept. To stop making them:
 
-1. Click **Music settings**.
-2. In **Settings**, turn off **Make a small copy of each song**.
+1. Open [Music's settings](settings.md).
+2. Turn off **Make a small copy of each song**.
 
 This changes only the songs you add from then on.
 
@@ -36,9 +36,10 @@ This changes only the songs you add from then on.
 
 - The line says some were not taken: it names the first three, each with a reason. "a damaged file" and "not a song file we play" are about the file itself.
 - "Import is running already": wait for the first one to end.
-- A song shows twice: it was added twice. Music has no button to take a song out, so add only the files that are new.
+- A song shows twice: it was added twice. [Move one to Trash](trash.md).
 
 ## Related
 
 - [Get covers and lyrics](covers-and-lyrics.md)
+- [Take songs out](trash.md)
 - [Make a playlist](playlists.md)

@@ -14,14 +14,16 @@ Your playlists are on all your devices.
 ## Put songs in
 
 1. Open an album, an artist or a list of songs.
-2. At the end of a song's row, click the button with the dots.
+2. At the end of a song's row, click the button with the dots. A right click on the row, or a long press, opens the same menu.
 3. Click **Add to a playlist…**, then the playlist. **New playlist…** makes one with that song in it.
 
-To add a whole album or artist, click the plus beside **Play** at the top.
+To add a whole album, artist or free record, click the plus at the top of its page.
 
 New songs go to the end. A song can be in a playlist more than once.
 
-You can add your own songs only, not free records, podcasts or songs from a server.
+To add the song that is playing, click the plus beside it in the player.
+
+You can add your own songs and those of [free records](free-records.md), not podcasts or songs from a server.
 
 ## Take a song out
 
@@ -40,3 +42,4 @@ Deleting a playlist leaves its songs in your music. The playlist cannot be broug
 
 - [Put playlists in folders](playlist-folders.md)
 - [Import a playlist](import-a-playlist.md)
+- [Take songs out](trash.md)

@@ -1,9 +1,9 @@
 ---
 title: Use the player
-description: Play, skip, shuffle and repeat, and see the queue and the lyrics.
+description: Play, skip, shuffle and repeat, set the volume, and see the queue.
 ---
 
-The player is the bar at the foot of Music. On a phone, tap the bar to open it over the whole screen.
+The player is the bar at the foot of Music. Point at a button to see its name.
 
 ![An album playing, with the queue open](queue.png)
 
@@ -22,8 +22,11 @@ The rest of that list follows.
 - The line between the two times shows where you are. Drag it to move.
 - **Shuffle** mixes the order. Press it again for the usual order.
 - **Repeat** has three steps: press once for **Repeat all**, again for **Repeat one**, and again to stop repeating.
+- The plus beside the song is **Add this song to a playlist**.
 
-In a narrow window on a computer, **Shuffle** and **Repeat** are not shown. Make the window wider.
+A button that is on has another colour and a dot under it.
+
+On a phone, and in a narrow window, the bar has only **Previous**, **Play** and **Next**. [Open the player](open-player.md) for the others.
 
 ## Queue and lyrics
 
@@ -33,6 +36,10 @@ In a narrow window on a computer, **Shuffle** and **Repeat** are not shown. Make
 
 **Lyrics** is grey when the song has none. [Get lyrics](covers-and-lyrics.md) for songs without them.
 
+## Volume
+
+Drag the **Volume** line, or click **Mute** and **Unmute**. This device keeps it for the next time. In a smaller window only **Mute** is there. On a phone, use the phone's own buttons.
+
 ## If something goes wrong
 
 - "Music could not open a sound output on this computer, so nothing can play.": the computer has no sound device ready. Check its sound settings. On Linux the message says which part may need installing.
@@ -40,5 +47,6 @@ In a narrow window on a computer, **Shuffle** and **Repeat** are not shown. Make
 
 ## Related
 
+- [Open the player](open-player.md)
 - [Play on a speaker](speakers.md)
 - [Keys](shortcuts.md)

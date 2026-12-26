@@ -9,8 +9,8 @@ Such an app can read all your music and keep its own copies. Those copies are ou
 
 ## Turn it on
 
-1. Open **Music** and click **Music settings**.
-2. In **Settings**, under **Subsonic apps**, type your **Device PIN** and click **Turn on**.
+1. Open [Music's settings](settings.md).
+2. Under **Subsonic apps**, type your **Device PIN** and click **Turn on**.
 3. In the other app, add a server. Copy in the **Address**, **User name** and **Password** shown here. Some apps take the **API key** instead.
 
 Only apps on this computer can reach it. While Commonty is locked, they cannot look through your music.

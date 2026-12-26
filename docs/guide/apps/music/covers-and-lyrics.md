@@ -7,15 +7,15 @@ Covers and lyrics inside your files show without any setting. For songs without 
 
 ## Turn it on
 
-1. Open **Music** and click **Music settings**.
-2. In **Settings**, turn on **Look up lyrics and covers**.
-3. Click **← Back to Music**. The search starts, and what it finds shows when it ends.
+1. Open [Music's settings](settings.md).
+2. Turn on **Look up lyrics and covers**.
+3. Click the button with the arrow at the top left to go back to Music. The search starts, and what it finds shows when it ends.
 
 ## What is sent
 
 Music asks LRCLIB for lyrics with the artist, title, album and length of a song. It asks MusicBrainz for covers with the artist, name and number of songs of an album, and fetches the picture from the Cover Art Archive. It asks only about your own songs that have no lyrics and your own albums that have no cover. Your name and account are not sent.
 
-While it is off, nothing is asked.
+While it is off, none of this is asked.
 
 ## If something goes wrong
 

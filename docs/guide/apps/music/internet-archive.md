@@ -9,12 +9,15 @@ The Internet Archive is a free public library. Here you search all of its audio,
 
 1. Open **Music**, click **Add music**, then **Internet Archive…**.
 2. Type some words and press Enter.
-3. Click a result to see its files.
-4. Click a file to play it.
+3. Click a result to open it.
+4. Click a song or a file to play it.
 
-The next file starts when one ends, as long as Music stays open on the screen.
+Only the words you type are sent, not your name or account. The audio plays from the Archive, so you need to be online.
 
-Only the words you type are sent, not your name or account. The audio plays from the Archive, so you need to be online. It cannot be put in a playlist.
+## Two kinds of result
+
+- One its makers gave away freely opens as a [record](free-records.md). You can save it, put its songs in a playlist and start a radio from it.
+- Any other opens as a list of files. These only play here, and cannot be saved or put in a playlist. The next file starts when one ends, as long as Music stays open on the screen.
 
 ## If something goes wrong
 

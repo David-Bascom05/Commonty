@@ -9,10 +9,10 @@ Music can play on Sonos speakers and on others that take music over UPnP.
 
 1. Connect this device to the same network as the speaker.
 2. Open **Music** and play a song.
-3. Click **This device** at the end of the player. On a phone, open the player first.
+3. Click **Where it plays**, the speaker in the bar at the foot. On a phone, [open the player](open-player.md) first.
 4. Click the speaker.
 
-The song goes on there from where it was, and this device goes quiet. The player's buttons now work the speaker.
+The song goes on there from where it was, and this device goes quiet. The bar shows the speaker's name, and its buttons for playing now work the speaker. Set the volume on the speaker itself.
 
 Keep Music open on the screen. The next song starts only while it is.
 
@@ -20,7 +20,7 @@ The speaker fetches the song from this device over your own network, without enc
 
 ## Back to this device
 
-1. Click the button that now names the speaker.
+1. Click the same button again.
 2. Click **This device**, then **Play**.
 
 ## If something goes wrong

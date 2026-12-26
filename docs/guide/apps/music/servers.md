@@ -18,8 +18,8 @@ If the address starts with `http://`, others on the network could see what you p
 ## Play
 
 1. In **Your library**, pick servers at the top of the list and click yours. Its newest albums show.
-2. Or type an album's name in the search field on that page and press Enter.
-3. Open an album and click a song.
+2. Or type the name of an album or a song in the search field on that page and press Enter.
+3. Click a song, or open an album and click a song there.
 
 One song plays at a time. The next does not follow by itself.
 
