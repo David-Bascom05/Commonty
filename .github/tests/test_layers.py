@@ -88,7 +88,7 @@ THREADS = {
     # a queue kept whole on this device plays on after a lock (music.md, T19): decoded and sent to the speaker
     "app/music/src/music_cast_serve.rs": (2, "yes: the song to the one speaker cast to, until the cast ends, which every lock and `revoked` do"),
     "core/music/play/src/output.rs": (1, "no: samples, to the sound output"),
-    "core/music/play/src/player.rs": (1, "yes: the queue kept whole, decoded; nothing outside it opens, its keys go when it plays out, is cleared, at `revoked` or a day after the lock"),
+    "core/music/play/src/player.rs": (1, "yes: the queue kept whole, decoded; nothing outside it opens, its keys go when it plays out, is cleared, at `revoked` or a day after the lock. One let go of while a web server owes it an answer ends with that, within a minute: it has no key"),
     # the device's own work, begun by the window
     "app/tauri/src/commands.rs": (5, "no: the unlock's own steps, and a sync, which has no client while locked"),
     "app/tauri/src/lib.rs": (9, "a phone's lock itself; a picture's answer may finish; the loops ask the device each round, and get nothing while locked"),
@@ -219,6 +219,7 @@ WRITES = {
     "app/music/src/music.rs": (1, 2, "no: a song is still at its source until storage has it; the file: made from the keys; playlists, settings and marks are in core's saves"),
     "app/music/src/catalogue/keep.rs": (1, 0, "yes: recent searches and what was played from a catalogue, kept on this device alone; the rest: no, the catalogues' answers, asked again"),
     "app/music/src/music_lookup.rs": (1, 0, "no: which songs were looked up already"),
+    "app/music/src/music_times.rs": (1, 0, "no: how long a press took to sound, a log of this device's"),
     "app/git/src/beside.rs": (0, 3, "no: git and the window keep what they push until it is answered"),
     "app/tauri/src/projects.rs": (1, 0, "no: a file saved where the person picked"),
     "app/games/src/games.rs": (1, 1, "no: the controller's list, and backups the game's box has"),
