@@ -392,3 +392,35 @@ test("the large play button pauses what plays from its page, goes on with it, an
   assert.deepEqual(at({ ...s, from: null }), ["Pause", true, "toggle"], "nobody knows from where");
   assert.deepEqual(at({ ...s, track: "s2", at: 1, ms: 0, playing: false }), ["Play", false, "start"], "played to its end");
 });
+
+// a podcast's heart: on at the press, before anything answered; refused, it goes back and says why
+test("a podcast is followed at the press, and the heart goes back when it is refused", async () => {
+  const asked = [], said = [];
+  let refuse = false, drawn = 0;
+  const ask = (a) => { asked.push(a.do); return a.do !== "podcasts" && refuse ? Promise.reject("no room") : Promise.resolve({ feeds: [] }); };
+  const heart = new Function("ask", "fail", "side", `let podcasts = [], lib = {}; const page = { isConnected: true }, whole = (l) => l, drawSide = side;
+    const sym = (label, icon, c, off, onclick, pressed) => ({ pressed, press: onclick });
+    ${cut("function followButton(")}
+    return followButton({ feed: "f", followed: false });`)(ask, (e) => said.push(e), () => { drawn++; });
+  heart.press();
+  assert.equal(heart.pressed, true, "at the press");
+  await settled();
+  assert.deepEqual([asked, drawn], [["podcastFollow", "podcasts"], 1]);
+  refuse = true;
+  heart.press();
+  assert.equal(heart.pressed, false);
+  await settled();
+  assert.deepEqual([heart.pressed, said], [true, ["no room"]]);
+});
+
+// where the names in the player lead, for what streams from a server or the Archive
+test("the player leads to a server's album and maker, and to an item of the Archive", () => {
+  const names = new Function(`const servers = [{ id: "v1" }]; ${cut("function names(")} return names;`)();
+  const album = { name: "Low Water", to: { kind: "serveralbum", id: "v1", album: "a" } };
+  assert.deepEqual(names({ podcast: { key: "v1\n2", show: "The Estuary" }, from: album }), { of: album, by: { name: "The Estuary", to: { kind: "server", id: "v1", query: "The Estuary" } } });
+  // the server was removed meanwhile: its maker leads nowhere
+  assert.equal(names({ podcast: { key: "v9\n2", show: "The Estuary" }, from: null }).by, null);
+  const item = { name: "Old reel", to: { kind: "archiveitem", id: "i1" } };
+  assert.deepEqual(names({ podcast: { key: "archive\ni1\nt.mp3", show: "Radio" }, from: item }), { of: item, by: { name: "Radio", to: { kind: "archive", words: "Radio" } } });
+  assert.equal(names({ podcast: { key: "archive\ni1\nt.mp3", show: "Old reel" }, from: item }).by, null, "an item without a maker is not named twice");
+});
