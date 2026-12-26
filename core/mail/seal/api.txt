@@ -7,6 +7,7 @@ crate: pub mod open
 crate: pub mod sealed
 crate: pub mod summary
 crate::index: #[derive(Clone, Debug, Default)] pub struct Filter
+crate::index: #[derive(Clone, Debug, Default)] pub struct Filter :: pub archived: bool
 crate::index: #[derive(Clone, Debug, Default)] pub struct Filter :: pub label: Option<String>
 crate::index: #[derive(Clone, Debug, Default)] pub struct Filter :: pub members_only: bool
 crate::index: #[derive(Clone, Debug, Default)] pub struct Filter :: pub sent: bool
@@ -35,6 +36,7 @@ crate::index: #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)] pub
 crate::index: #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)] pub struct Entry :: pub to: String
 crate::index: #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)] pub struct Entry :: pub unverified: bool
 crate::index: impl Entry
+crate::index: impl Entry :: pub fn archived(&self) -> bool
 crate::index: impl Entry :: pub fn new(o: &Opened, username: Option<&str>) -> Entry
 crate::index: impl Index
 crate::index: impl Index :: pub fn add(&mut self, e: Entry) -> bool
@@ -45,6 +47,7 @@ crate::index: impl Index :: pub fn list(&self, f: &Filter) -> Vec<&Entry>
 crate::index: impl Index :: pub fn merge(&mut self, other: &Index)
 crate::index: impl Index :: pub fn merge3(base: Option<&Index>, a: &Index, b: &Index) -> Index
 crate::index: impl Index :: pub fn unread(&self) -> usize
+crate::index: pub const ARCHIVED: &str
 crate::keys: pub fn mail_public(g: &GenKeys) -> Key
 crate::keys: pub fn mail_secret(g: &GenKeys) -> Key
 crate::keys: pub fn secret_for(ring: &Ring, gen: u64) -> Option<Key>
