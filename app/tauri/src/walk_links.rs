@@ -9,13 +9,16 @@ fn link(id: &str, from: &Value, state: &str) -> Value {
     let first = from[0].as_str().unwrap_or_default().trim_end_matches('/');
     json!({ "id": id, "app": "files", "from": from, "title": first.rsplit('/').next(), "files": 3, "size": 20_400_000, "made": 1_797_000_000,
         "address": "https://links.example.org/#AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyAh", "until": 0, "password": null,
-        "state": state, "opens": true, "sent": 3_000_000, "of": 20_400_000, "failed": null })
+        "state": state, "opens": true, "holds": true, "sent": 3_000_000, "of": 20_400_000, "failed": null })
 }
 
 pub fn links(action: &Value) -> Result<Value, String> {
     let mut all = LINKS.lock().unwrap_or_else(|e| e.into_inner());
     if all.is_empty() {
         all.push(link("1", &json!(["Lake house/"]), "ready"));
+    }
+    if action["do"] == "on" {
+        return Ok(json!({ "on": true, "any": true }));
     }
     let mut made = Value::Null;
     match action["do"].as_str() {

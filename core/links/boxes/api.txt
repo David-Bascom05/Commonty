@@ -12,6 +12,7 @@ crate: pub fn current(content: &Content<'_>, id: &Key, parts: &Parts) -> Result<
 crate: pub fn list_id(account: &Key) -> Key
 crate: pub fn more_pack(content: &mut Content<'_>, id: &Key, pack: u32, at: u64, from: &mut dyn Read, time: u64) -> Result<(), String>
 crate: pub fn pack_there(content: &Content<'_>, id: &Key, pack: u32) -> Option<(u64, u64)>
+crate: pub fn packs_there(content: &Content<'_>, id: &Key) -> Vec<(u32, u64)>
 crate: pub fn parts(content: &Content<'_>, id: &Key, list: u32, packs: &BTreeSet<u32>, next: u32, last: Option<&Parts>) -> Result<Parts, String>
 crate: pub fn put_pack(content: &mut Content<'_>, id: &Key, next: &mut u32, from: &mut dyn Read, time: u64) -> Result<u32, String>
 crate: pub fn remove_packs(content: &mut Content<'_>, id: &Key, keep: &BTreeSet<u32>) -> Result<bool, String>

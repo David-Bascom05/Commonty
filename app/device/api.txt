@@ -534,6 +534,7 @@ crate::links: #[derive(Debug, Deserialize)] pub enum Action
 crate::links: #[derive(Debug, Deserialize)] pub enum Action :: End { id: String }
 crate::links: #[derive(Debug, Deserialize)] pub enum Action :: List {}
 crate::links: #[derive(Debug, Deserialize)] pub enum Action :: Make { app: String, from: Vec<String> }
+crate::links: #[derive(Debug, Deserialize)] pub enum Action :: On {}
 crate::links: #[derive(Debug, Deserialize)] pub enum Action :: Set { id: String, until: u64, password: Option<String> }
 crate::links: impl Device
 crate::links: impl Device :: pub fn links(&self, action: &Action) -> Result<Value, String>

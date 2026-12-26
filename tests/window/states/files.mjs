@@ -16,9 +16,9 @@ const APP = `(() => {
       uploads: { active: false, paused: false, count: full() ? 1 : 0, done: 0, total: 9, sent: 0, left: null, asks: 0,
         items: some([{ id: 1, name: "Work/a film.mp4", size: 9, sent: 0, state: "failed", why: "The file could not be read: Permission denied (os error 13), and more words than a phone is wide" }]) },
       trash: some([{ name: deep + "/old list.txt", version: "a.1", size: 20, time: now - 60 }]) })[a.do],
-    links: (a) => ((window.__asked ??= []).push(a), { made: a.do === "make" ? "2" : null, links: some([
-      { id: "1", app: "files", from: [deep + "/"], title: "A folder with a rather long name of its own", files: 1234, size: 5e9, until: now + 9e6, password: "abcd-efgh-jkmn-pqrs", state: "ready", address, sent: 0, of: 0, failed: null },
-      { id: "2", app: "files", from: ["Work/notes.txt"], title: "notes.txt", files: 1, size: 300, until: 0, password: null, state: "sending", address, sent: 100, of: 300, failed: "the links site: Connection refused (os error 111), and more words than a phone is wide" },
+    links: (a) => a.do === "on" ? { on: !window.__nosite, any: full() } : ((window.__asked ??= []).push(a), window.__set ||= a.do === "set", window.__late -= 1, { made: a.do === "make" ? "2" : null, links: some([
+      { id: "1", app: "files", from: [deep + "/"], title: "A folder with a rather long name of its own", files: 1234, size: 5e9, until: now + 9e6, password: "abcd-efgh-jkmn-pqrs", state: "ready", address, sent: 0, of: 0, failed: null, opens: true, holds: true },
+      { id: "2", app: "files", from: ["Work/notes.txt"], title: "notes.txt", files: 1, size: 300, until: 0, password: null, state: "sending", address, sent: 100, of: 300, failed: "the links site: Connection refused (os error 111), and more words than a phone is wide", opens: true, holds: !(window.__set && window.__late > 0) },
       { id: "3", app: "files", from: ["old.pdf"], title: "old.pdf", files: 1, size: 9, until: 0, password: null, state: "ending", address, sent: 0, of: 0, failed: null }]) }),
     open_thing: () => (full() ? { text: "Some words\\nand more", size: 20 } : { text: null, size: 123456 }),
   };
@@ -54,10 +54,18 @@ await look({
       const told = await p.run(`Promise.all([import("./app.js"), import("./shared/links.js")]).then(async ([a, l]) => { const wait = () => new Promise((r) => setTimeout(r, 200));
         const press = (words) => [...document.querySelectorAll(".c-popup-foot button")].findLast((b) => b.textContent.trim() === words).click();
         a.go("files"); l.linksWith(a); window.__asked = []; await l.linkPopup("files", ["Work/notes.txt"]); await wait();
-        document.querySelectorAll(".lk-switch c-toggle button")[1].click(); press("Save"); await wait();
+        window.__late = 3; document.querySelectorAll(".lk-switch c-toggle button")[1].click(); press("Save"); await wait();
+        const words = () => document.body.innerText, early = !words().includes("Saved") && words().includes("until then it opens as it did"); await new Promise((r) => setTimeout(r, 1800));
+        const after = words().includes("Saved") && !document.querySelector(".lk-popup");
         await l.linkPopup("files", ["Work/notes.txt"]); await wait(); press("End link"); await wait(); press("End link"); await wait();
-        const set = window.__asked.find((x) => x.do === "set"); return [set?.id, /^([a-z2-9]{4}-){3}[a-z2-9]{4}$/.test(set?.password), window.__asked.find((x) => x.do === "end")?.id].join(); })`);
-      if (told !== "2,true,2") return [`Save and End link after Copy link asked the app for: ${told}`];
+        const set = window.__asked.find((x) => x.do === "set"); return [set?.id, /^([a-z2-9]{4}-){3}[a-z2-9]{4}$/.test(set?.password), window.__asked.find((x) => x.do === "end")?.id, early, after].join(); })`);
+      if (told !== "2,true,2,true,true") return [`Save and End link after Copy link asked the app for: ${told}`];
+      // with no links site that answers, nothing offers a link
+      const offers = await p.run(`import("./app.js").then(async (m) => { const wait = () => new Promise((r) => setTimeout(r, 300)), out = [];
+        for (const none of [true, false]) { window.__nosite = none; m.go("home"); m.go("files", { folder: "Work" }); await wait(); m.go("files", { folder: "Work" }); await wait();
+          document.querySelector(".fs-body [data-id]").click(); await wait(); out.push(Boolean(document.querySelector('[aria-label="Copy link"], [label="Copy link"]'))); }
+        return out.join(); })`);
+      if (offers !== "false,true") return [`Copy link with no site, and with one: ${offers}`];
       // scrolled to its end, the list leaves its last row clear of Monty
       const under = await p.run(`import("./app.js").then(async (m) => { const wait = () => new Promise((r) => setTimeout(r, 300)); window.__many = 60; document.documentElement.classList.add("monty-out");
         const out = []; for (const grid of [false, true]) { (await import("./screens/files/files.js")).files.look({ grid }); m.go("files", { view: "trash" }); await wait(); m.go("files", {}); await wait();

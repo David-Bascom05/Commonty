@@ -55,6 +55,12 @@ pub fn pack_there(content: &Content<'_>, id: &Key, pack: u32) -> Option<(u64, u6
     content.entries().into_iter().find(|e| e.name == name).map(|e| (e.size, e.time))
 }
 
+/// A link's packs that are there, and when each was last added to.
+pub fn packs_there(content: &Content<'_>, id: &Key) -> Vec<(u32, u64)> {
+    let of = format!("{}/", hex::encode(id));
+    content.entries().into_iter().filter_map(|e| Some((e.name.strip_prefix(&of)?.parse().ok()?, e.time))).collect()
+}
+
 /// Takes a link's packs out of the space, but those to `keep`: all of them for
 /// an ended link, and what a changed one no longer shows. Only once the index
 /// without them is ordered, or the link would name what is gone. True if there

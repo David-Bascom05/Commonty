@@ -62,7 +62,7 @@ in
       type = lib.types.bool;
       default = lib.elem "links-tunnel-token" config.commonty.secretNames;
       defaultText = lib.literalMD "whether the box's secrets hold the links tunnel's token";
-      description = "Whether this box connects to the links tunnel.";
+      description = "Whether this box connects to the links tunnel. Whoever holds its token can hand strangers a changed page that reads their links, so it is a secret of the fleet owner's own box and of no other.";
     };
     tunnelPackage = lib.mkOption {
       type = lib.types.package;
@@ -103,6 +103,10 @@ in
         StateDirectoryMode = "0700";
         CacheDirectory = "commonty-links";
         CacheDirectoryMode = "0700";
+        # whatever strangers do to it, the rest of the box goes on
+        MemoryMax = "1G";
+        MemorySwapMax = 0;
+        TasksMax = 256;
         ProtectSystem = "strict";
         ProtectHome = true;
         InaccessiblePaths = [ "-/data" ];

@@ -25,12 +25,16 @@ export async function copyLink(link) {
   try { await navigator.clipboard.writeText(link.address); toast("Link copied"); return true; } catch { return false; }
 }
 
+// whether a link made now would open, and whether there are any
+export const offered = () => ask({ do: "on" }).catch(() => ({ on: false, any: false }));
+
 const files = (n) => (n === 1 ? "1 file" : `${n} files`);
 
 // how it stands, in words
 export function stateOf(l) {
   if (l.state === "ending") return "Ending: it stops as soon as this device is online";
   if (l.state === "gone") return "What it showed is deleted";
+  if (l.opens && !l.holds) return `Changing: until then it opens as it did${l.failed ? `. Waiting: ${l.failed}` : ""}`;
   if (l.state === "ready") return "Ready";
   const so = l.of ? `Sending ${size(l.sent)} of ${size(l.of)}` : "Sending";
   return l.failed ? `${so}. Waiting: ${l.failed}` : so;
@@ -71,7 +75,21 @@ export function options(link, changed) {
     const until = ends.t.checked ? (day.value ? dayEnd(day.value) : NaN) : 0;
     if (Number.isNaN(until)) { day.error = "Choose a day"; return; }
     save.disabled = true;
-    try { const now = await ask({ do: "set", id: l.id, until, password }); changed?.(now); toast("Saved"); p.close(); } catch (e) { fail(e); save.disabled = false; }
+    try {
+      let now = await ask({ do: "set", id: l.id, until, password });
+      changed?.(now);
+      // saved is what holds on the boxes, not what was only written down
+      for (;;) {
+        l = now.links.find((x) => x.id === l.id) ?? l;
+        if (l.holds !== false) break;
+        said.textContent = stateOf(l);
+        await new Promise((r) => { setTimeout(r, 500); });
+        if (!p.el.isConnected) return;
+        now = await ask({ do: "list" });
+      }
+      toast("Saved");
+      p.close();
+    } catch (e) { fail(e); save.disabled = false; }
   } });
   const end = el("c-button", { label: "End link", variant: "danger", onclick: () => { p.close(); endLink(l, changed); } });
   const p = popup({ title: l.title, className: "lk-popup", body: el("div", { className: "lk-body" }, address, said, ends.row, locks.row), foot: [end, save] });

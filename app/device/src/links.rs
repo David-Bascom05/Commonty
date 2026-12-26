@@ -16,12 +16,13 @@ use crate::device::{now, Device};
 use crate::signin::{fleet, Speak};
 use crate::sitting::{OfSitting, Sitting};
 use commonty_accounts_core::access::Kind;
+use commonty_accounts_keys::content::Content;
 use commonty_accounts_worker::content::Namespace;
 use commonty_accounts_worker::orgs::record_id;
 use commonty_links::index::{digest, Entry, Index, Parts};
 use commonty_links::link::{Keys, Link};
 use commonty_links::seal::{Item, Layout, List, Sealed, WHOLE};
-use commonty_links_boxes::{current, more_pack, pack_there, parts, put_pack, remove_packs, renewed, sign, Next};
+use commonty_links_boxes::{current, more_pack, pack_there, packs_there, parts, put_pack, remove_packs, renewed, sign, Next};
 use commonty_storage::client::Client;
 use commonty_storage::reader::FileReader;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
@@ -48,6 +49,8 @@ const MOST: u64 = 32 * MIB;
 const SHOW: Duration = Duration::from_secs(60);
 /// What went away is kept so long: another device's change may come in halves.
 const GRACE: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 120 });
+/// A pack nothing names is let go of once it is so old, in seconds.
+const ORPHAN: u64 = 86_400;
 /// How often it is looked whether something changed, and the first and the
 /// longest wait after something failed.
 const LOOK: Duration = Duration::from_secs(60);
@@ -58,12 +61,18 @@ const LONGEST: Duration = Duration::from_secs(1800);
 /// How often the site is asked whether it still has the index.
 const SITE: Duration = Duration::from_secs(600);
 
+/// How long each step takes more, for the tests of what happens meanwhile.
+#[cfg(test)]
+pub static SLOW: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 /// What the screens ask.
 #[derive(Debug, Deserialize)]
 #[serde(tag = "do", rename_all = "camelCase", deny_unknown_fields)]
 pub enum Action {
     /// All links; asked again while the screen is open.
     List {},
+    /// Whether a link made now would open: the site is there and answers.
+    On {},
     /// A link to `from`, by the names the app shows, or the one there is.
     Make { app: String, from: Vec<String> },
     /// `until`: seconds since 1970, 0 for no end. `password`: in Unicode's NFC
@@ -99,6 +108,12 @@ impl Seen {
         }
     }
 
+    /// Whether more is kept of a link than what the person chose.
+    fn has_more(&self, id: &str) -> bool {
+        let at = path(id, "");
+        self.kept.range(at.clone()..).take_while(|(p, _)| p.starts_with(&at)).any(|(p, _)| p[at.len()..] != *"link")
+    }
+
     fn of(&self, r: &Record) -> Result<(String, Vec<Want>), String> {
         self.shows(&r.app, &r.from)
     }
@@ -115,9 +130,15 @@ struct Record {
     until: u64,
     #[serde(default)]
     password: Option<String>,
+    /// Kept for good, with nothing else of it: what a device that was away
+    /// did to the link meanwhile does not bring it back.
     #[serde(default)]
     ended: bool,
-    /// The device that sends it; another does only once this one does not.
+    /// Ended everywhere, and its sealed copy is gone.
+    #[serde(default)]
+    gone: bool,
+    /// The device that sends it. Another does only once this one does not, and
+    /// says so here; whoever is not named here stops.
     by: String,
 }
 
@@ -172,6 +193,8 @@ struct Looking {
     /// When a link past its end by this device's clock was found not to be over.
     ends: Option<Instant>,
     site: Option<Instant>,
+    /// Whether the site answered, and when it was asked.
+    answers: Option<(Instant, bool)>,
 }
 
 impl OfSitting for Looking {
@@ -188,9 +211,10 @@ fn unhex(text: &str) -> Result<[u8; 32], String> {
     Ok(out)
 }
 
-/// The links site (fleet.json `linksUrl`).
+/// The links site (fleet.json `linksUrl`). Empty: there is none, and the app
+/// offers no links.
 fn site() -> String {
-    fleet()["linksUrl"].as_str().unwrap_or("https://links.invalid").trim_end_matches('/').to_string()
+    fleet()["linksUrl"].as_str().unwrap_or_default().trim_end_matches('/').to_string()
 }
 
 fn link_of(r: &Record) -> Result<Link, String> {
@@ -202,9 +226,13 @@ impl Device {
     /// goes on behind the window.
     pub fn links(&self, action: &Action) -> Result<Value, String> {
         self.unlocked_here()?;
+        if let Action::On {} = action {
+            let any = self.link_records(&self.links_seen()?)?.values().any(|r| !r.ended);
+            return Ok(json!({ "on": self.links_on(), "any": any }));
+        }
         let mut made = None;
         match action {
-            Action::List {} => {}
+            Action::List {} | Action::On {} => {}
             Action::Make { app, from } => {
                 let seen = self.links_seen()?;
                 let (_, wants) = seen.shows(app, from)?;
@@ -219,14 +247,14 @@ impl Device {
                 made = Some(match old {
                     Some((id, _)) => id.clone(),
                     None => {
-                        if there.len() >= commonty_links::index::MOST_LINKS {
+                        if there.values().filter(|r| !r.ended).count() >= commonty_links::index::MOST_LINKS {
                             return Err("These are as many links as one can have. End one first.".into());
                         }
                         let link = Link::new()?;
                         let id = hex::encode(link.id());
                         let host = site().split_once("://").map(|(_, h)| h.to_string()).unwrap_or_default();
                         let address = link.address(&host).to_string();
-                        let r = Record { app: app.clone(), from: from.clone(), address, made: now(), until: 0, password: None, ended: false, by: self.link_device()? };
+                        let r = Record { app: app.clone(), from: from.clone(), address, made: now(), until: 0, password: None, ended: false, gone: false, by: self.link_device()? };
                         self.keep_link(&path(&id, "link"), &r)?;
                         id
                     }
@@ -253,6 +281,20 @@ impl Device {
         }
         let links = self.links_said()?;
         Ok(json!({ "links": links, "made": made }))
+    }
+
+    /// Nobody is given a way to make a link that opens nowhere. What was found
+    /// counts for a while, less long if there was no answer.
+    fn links_on(&self) -> bool {
+        let Some(s) = self.this_sitting().filter(|_| !site().is_empty()) else { return false };
+        let known = s.memory(|l: &mut Looking| l.answers).flatten();
+        if let Some((_, on)) = known.filter(|(at, on)| at.elapsed() < if *on { SITE } else { SOON }) {
+            return on;
+        }
+        // its own page, by its rules: not a tunnel that says nobody is there
+        let on = ask("GET", "/", &[], &[]).is_ok_and(|(status, page)| status == 200 && String::from_utf8_lossy(&page).contains("\"/_/v-"));
+        s.memory(|l: &mut Looking| l.answers = Some((Instant::now(), on)));
+        on
     }
 
     /// Looks at once, whatever is waited for.
@@ -301,7 +343,7 @@ impl Device {
             return Ok(());
         }
         let all = self.link_records(&seen)?;
-        let mut wrong = self.link_ends(s, &all).err();
+        let mut wrong = self.link_ends(s, &seen, &all).err();
         // the one that sends goes on, and looks again once something is asked for
         let Ok(_one) = self.linking.try_lock() else { return wrong.map_or(Ok(()), Err) };
         wrong = self.link_tend(s, &seen, &all).err().or(wrong);
@@ -319,7 +361,7 @@ impl Device {
     fn links_send(&self, s: &Sitting, beside: Option<&str>) -> Result<(), String> {
         let seen = self.links_seen()?;
         let all = self.link_records(&seen)?;
-        let mut wrong = self.link_ends(s, &all).err();
+        let mut wrong = self.link_ends(s, &seen, &all).err();
         for (id, r) in all.iter().filter(|(id, r)| !r.ended && !past(r) && beside != Some(id)) {
             if !s.now() {
                 return Err("locked".into());
@@ -360,8 +402,8 @@ impl Device {
     fn link_record(&self, seen: &Seen, id: &str) -> Result<Option<Record>, String> {
         unhex(id)?;
         let mut all: Vec<Record> = self.link_kept(seen, &path(id, "link"))?;
-        let ended = all.iter().any(|r| r.ended);
-        Ok(all.pop().map(|r| Record { ended, ..r }))
+        let (ended, gone) = (all.iter().any(|r| r.ended), all.iter().all(|r| r.gone));
+        Ok(all.pop().map(|r| Record { ended, gone, ..r }))
     }
 
     /// What is kept under a name, the newest last.
@@ -410,7 +452,7 @@ impl Device {
             let how = said.get(&id).cloned().unwrap_or_default();
             let there: BTreeSet<&str> = shown.items.iter().map(|i| i.version.as_str()).collect();
             let whole = wants.iter().all(|w| there.contains(w.version.as_str()));
-            let as_chosen = shown.password == r.password && shown.ordered.as_ref().is_some_and(|e| e.until == r.until);
+            let as_chosen = shown.password == r.password && shown.ordered.as_ref().is_some_and(|e| e.until == r.until && e.lock == shown.lock);
             let state = match () {
                 _ if r.ended => "ending",
                 _ if wants.is_empty() => "gone",
@@ -419,7 +461,7 @@ impl Device {
             };
             out.push(json!({ "id": id, "app": r.app, "from": r.from, "title": title, "files": wants.len(), "size": wants.iter().map(|w| w.size).sum::<u64>(),
                 "address": r.address, "made": r.made, "until": r.until, "password": r.password, "state": state,
-                "opens": shown.ordered.is_some(), "sent": how.sent, "of": how.of, "failed": how.failed.filter(|_| state != "ready") }));
+                "opens": shown.ordered.is_some(), "holds": shown.ordered.is_none() || as_chosen, "sent": how.sent, "of": how.of, "failed": how.failed.filter(|_| state != "ready") }));
         }
         Ok(out)
     }
@@ -517,10 +559,10 @@ impl Device {
     /// Takes out what the person ended and what is past its end: first the
     /// order, which every box goes by, then the packs, then what is kept.
     /// This device's clock alone ends nothing (`over`).
-    fn link_ends(&self, s: &Sitting, all: &BTreeMap<String, Record>) -> Result<(), String> {
+    fn link_ends(&self, s: &Sitting, seen: &Seen, all: &BTreeMap<String, Record>) -> Result<(), String> {
         // one that was found not to be over is looked at again in an hour
         let looked = s.memory(|l: &mut Looking| l.ends).ok_or("locked")?.is_some_and(|t| t.elapsed() < ENDS);
-        let maybe: Vec<(&String, &Record)> = all.iter().filter(|(_, r)| r.ended || past(r) && !looked).collect();
+        let maybe: Vec<(&String, &Record)> = all.iter().filter(|(id, r)| if r.ended { !r.gone || seen.has_more(id) } else { past(r) && !looked }).collect();
         if maybe.is_empty() {
             return Ok(());
         }
@@ -550,7 +592,12 @@ impl Device {
                 if any { content.commit().map(|_| ()) } else { Ok(()) }
             })?;
         }
-        self.forget_links(&|p| over.iter().any(|id| p.starts_with(&path(id, ""))))?;
+        self.forget_links(&|p| over.iter().any(|id| p.starts_with(&path(id, "")) && p != path(id, "link")))?;
+        for id in &over {
+            let r = all.get(*id).ok_or("no such link")?;
+            // that it ended, and no more of it
+            self.keep_link(&path(id, "link"), &Record { from: Vec::new(), address: String::new(), password: None, ended: true, gone: true, ..r.clone() })?;
+        }
         s.memory(|l: &mut Looking| over.iter().for_each(|id| drop(l.said.remove(*id))));
         Ok(())
     }
@@ -568,6 +615,13 @@ impl Device {
             let mut shown = BTreeMap::new();
             for id in all.iter().filter(|(_, r)| !r.ended && !past(r)).map(|(id, _)| id) {
                 shown.extend(self.link_shown(seen, id)?.filter(|x| x.parts.is_some()).map(|x| (id.clone(), x)));
+            }
+            // one another device changed since is that one's to renew, or this
+            // one's once it has the change: it is looked at again then
+            let asked = shown.len();
+            if !shown.is_empty() {
+                let holds = self.link_order(&|_| {})?;
+                shown.retain(|id, x| x.ordered.as_ref() == holds.get(id));
             }
             if let Some(space) = self.link_space(false)?.filter(|_| !shown.is_empty()) {
                 let new = self.with_shared(space, false, |content| {
@@ -593,7 +647,9 @@ impl Device {
                     self.keep_link(&path(id, "shown"), x)?;
                 }
             }
-            s.memory(|l: &mut Looking| l.gone = gone);
+            if shown.len() == asked {
+                s.memory(|l: &mut Looking| l.gone = gone);
+            }
         }
         if known.1.is_none_or(|t| t.elapsed() >= SITE) {
             if let Some(last) = self.link_kept::<Vec<Index>>(&self.links_seen()?, &format!("{DIR}index"))?.into_iter().flatten().max_by_key(|i| i.number).filter(|i| !i.links.is_empty()) {
@@ -654,7 +710,8 @@ impl Device {
         }
         // another device's to do, unless it does not
         let since = s.memory(|l: &mut Looking| l.since.entry(id.to_string()).or_insert_with(Instant::now).elapsed()).ok_or("locked")?;
-        let mine = r.by == self.link_device()?;
+        let me = self.link_device()?;
+        let mine = r.by == me;
         if !mine && since < GRACE * 5 {
             return Ok(());
         }
@@ -667,6 +724,13 @@ impl Device {
         if beside && total > LONG {
             return Ok(());
         }
+        if !self.link_newest(seen, id, &mut shown)? {
+            s.memory(|l: &mut Looking| l.again = true);
+            return Ok(());
+        }
+        if !mine {
+            self.keep_link(&path(id, "link"), &Record { by: me, ..r.clone() })?;
+        }
         s.memory(|l: &mut Looking| *l.said.entry(id.to_string()).or_default() = Said { sent: 0, of: total, failed: None });
         // made and not ordered yet, or only its end was changed
         if same && shown.password == r.password && shown.parts.is_some() {
@@ -674,12 +738,12 @@ impl Device {
         }
         // one that was made and whose order failed is ordered first: packs go
         // only when a list in force names them no more
-        if shown.parts.is_some() && !ordered {
+        // (but never with another password than the one chosen now)
+        if shown.parts.is_some() && !ordered && shown.password == r.password {
             self.link_ordered(s, id, r, &mut shown)?;
         }
-        let keys = link_of(r)?.keys(r.password.as_deref());
         let space = self.link_space(true)?.ok_or("the links have no space")?;
-        let job = Job { s, id, key: keys.id, space, c: &seen.c, beside };
+        let job = Job { s, id, link: link_of(r)?, key: unhex(id)?, space, c: &seen.c, beside, keys: RefCell::default() };
         let mut new: BTreeMap<String, One> = here;
         // what is to be shown now: a file whose newer version is not there yet
         // is shown as it was
@@ -704,8 +768,7 @@ impl Device {
         let show = |shown: &mut Shown, new: &BTreeMap<String, One>| -> Result<(), String> {
             let (items, coming) = view(new, &old);
             (shown.items, shown.coming, shown.title) = (items, coming, title.clone());
-            (shown.password, shown.lock) = (r.password.clone(), keys.lock().map(hex::encode));
-            self.link_show(&job, r, &keys, shown)
+            self.link_show(&job, shown)
         };
         // with much to send, the link opens at once and says more is coming
         if total > TOGETHER && !was_ordered {
@@ -717,7 +780,13 @@ impl Device {
             let mut size = 0;
             let most = missing.iter().take_while(|w| { size += w.size; size <= TOGETHER }).count().max(1);
             let group: Vec<&Want> = missing.drain(..most).collect();
-            let packed = self.link_pack(&job, &group, &mut shown.next)?;
+            // what the person changes meanwhile does not wait for the rest
+            let mut meanwhile = |r: &Record, shown: &mut Shown| match &shown.ordered {
+                Some(_) if shown.password != r.password => show(shown, &new),
+                Some(e) if e.until != r.until => self.link_ordered(s, id, r, shown),
+                _ => Ok(()),
+            };
+            let packed = self.link_pack(&job, &group, &mut shown, &mut meanwhile)?;
             new.extend(packed.into_iter().map(|o| (o.version.clone(), o)));
             if !missing.is_empty() && last.elapsed() >= SHOW {
                 show(&mut shown, &new)?;
@@ -732,17 +801,42 @@ impl Device {
         Ok(())
     }
 
-    /// Whether the link is as it was when the work on it began.
-    fn link_stands(&self, s: &Sitting, id: &str) -> Result<(), String> {
+    /// What the person has chosen by now, if the link still is one and this
+    /// device's to send.
+    fn link_stands(&self, s: &Sitting, id: &str) -> Result<Record, String> {
         if !s.now() {
             return Err("locked".into());
         }
-        self.link_record(&self.links_seen()?, id)?.filter(|r| !r.ended && !past(r)).map(|_| ()).ok_or_else(|| "it has ended".into())
+        let r = self.link_record(&self.links_seen()?, id)?.filter(|r| !r.ended && !past(r)).ok_or("it has ended")?;
+        if r.by != self.link_device()? { Err("another device sends it now".into()) } else { Ok(r) }
+    }
+
+    /// Whether what this device knows of a link is what the index in force has.
+    /// If not, another device changed it, and nothing is made from the old: it
+    /// would be shown again, and what the other one sent would be taken away.
+    /// False: it was put right, to be begun with again.
+    fn link_newest(&self, seen: &Seen, id: &str, shown: &mut Shown) -> Result<bool, String> {
+        let holds = self.link_order(&|_| {})?.remove(id);
+        let is = |x: &Shown| {
+            let made = || x.parts.as_ref().map(|p| hex::encode(digest(&p.bytes())));
+            x.ordered == holds || holds.as_ref().is_some_and(|e| made().as_ref() == Some(&e.parts))
+        };
+        if is(shown) {
+            // it may have been ordered here, and not written down before a lock
+            shown.ordered = holds;
+            return Ok(true);
+        }
+        // two devices wrote it at once: the one that was ordered stands
+        if let Some(x) = self.link_kept::<Shown>(seen, &path(id, "shown"))?.into_iter().find(is) {
+            self.keep_link(&path(id, "shown"), &x)?;
+            return Ok(false);
+        }
+        Err(if holds.is_none() { "it has ended" } else { "another device changed this link, and that is not here yet" }.into())
     }
 
     /// Seals and stores some files as one pack, step by step: read and sealed
     /// first, and the client held only while it is sent.
-    fn link_pack(&self, job: &Job<'_>, group: &[&Want], next: &mut u32) -> Result<Vec<One>, String> {
+    fn link_pack(&self, job: &Job<'_>, group: &[&Want], shown: &mut Shown, meanwhile: &mut dyn FnMut(&Record, &mut Shown) -> Result<(), String>) -> Result<Vec<One>, String> {
         let sizes: Vec<u64> = group.iter().map(|w| w.size).collect();
         let mut plan = Layout::plan(0, &sizes).map_err(|e| e.to_string())?;
         let (mut at, mut pack) = (0, None);
@@ -761,7 +855,7 @@ impl Device {
         let mut step = 4 * MIB;
         let mut told = at;
         while pack.is_none() || at < len {
-            self.link_stands(job.s, job.id)?;
+            meanwhile(&self.link_stands(job.s, job.id)?, shown)?;
             // what was asked for meanwhile does not wait for a long film
             if !job.beside && job.s.memory(|l: &mut Looking| std::mem::take(&mut l.again)) == Some(true) {
                 let _ = self.links_send(job.s, Some(job.id));
@@ -788,9 +882,11 @@ impl Device {
             // ended while it was sealed: its packs are gone already
             self.link_stands(job.s, job.id)?;
             let began = Instant::now();
+            #[cfg(test)]
+            std::thread::sleep(Duration::from_millis(SLOW.load(std::sync::atomic::Ordering::SeqCst)));
             let got = self.with_shared(job.space.clone(), true, |content| {
                 let got = match pack {
-                    None => put_pack(content, &job.key, next, &mut bytes.as_slice(), now())?,
+                    None => put_pack(content, &job.key, &mut shown.next, &mut bytes.as_slice(), now())?,
                     Some(n) => {
                         more_pack(content, &job.key, n, at, &mut bytes.as_slice(), now())?;
                         n
@@ -824,7 +920,15 @@ impl Device {
     }
 
     /// Seals the list of what is there, and has it shown.
-    fn link_show(&self, job: &Job<'_>, r: &Record, keys: &Keys, shown: &mut Shown) -> Result<(), String> {
+    fn link_show(&self, job: &Job<'_>, shown: &mut Shown) -> Result<(), String> {
+        // as it is chosen now, not when the work began
+        let r = &self.link_stands(job.s, job.id)?;
+        let mut keys = job.keys.borrow_mut();
+        if keys.as_ref().is_none_or(|(p, _)| *p != r.password) {
+            *keys = Some((r.password.clone(), job.link.keys(r.password.as_deref())));
+        }
+        let Some((_, keys)) = &*keys else { return Err("no keys".into()) };
+        (shown.password, shown.lock) = (r.password.clone(), keys.lock().map(hex::encode));
         let item = |o: &One| Item { name: o.name.clone(), parts: [(WHOLE.to_string(), o.sealed.clone())].into(), about: Value::Null };
         let list = List { kind: r.app.clone(), title: shown.title.clone(), items: shown.items.iter().map(item).collect(), coming: shown.coming };
         let sealed = list.seal(keys).map_err(|e| e.to_string())?;
@@ -832,13 +936,22 @@ impl Device {
         // what the index that holds may name, but its list, which is small
         let held: BTreeSet<u32> = shown.parts.iter().flat_map(|p| p.packs.keys().copied()).collect();
         let list_was = shown.parts.as_ref().map(|p| p.list);
+        // a long one that is not whole yet, of this device or another
+        let making: Vec<Making> = self.link_kept(&self.links_seen()?, &path(job.id, "making"))?;
+        let stays = |content: &Content<'_>, keep: &mut BTreeSet<u32>| {
+            keep.extend(making.iter().map(|m| m.pack));
+            // one this device knows nothing of may be another's, just sent; an
+            // old one was left by work that broke off
+            keep.extend(packs_there(content, &job.key).into_iter().filter(|(n, at)| !held.contains(n) && at + ORPHAN > now()).map(|(n, _)| n));
+        };
         let mut next = shown.next;
         let made = {
             let _one = self.linking_packs.lock().unwrap_or_else(|p| p.into_inner());
             self.link_stands(job.s, job.id)?;
             self.with_shared(job.space.clone(), true, |content| {
                 let n = put_pack(content, &job.key, &mut next, &mut sealed.as_slice(), now())?;
-                let keep: BTreeSet<u32> = packs.iter().chain(&held).copied().chain([n]).collect();
+                let mut keep: BTreeSet<u32> = packs.iter().chain(&held).copied().chain([n]).collect();
+                stays(content, &mut keep);
                 remove_packs(content, &job.key, &keep)?;
                 content.commit()?;
                 parts(content, &job.key, n, &packs, next, shown.parts.as_ref())
@@ -849,9 +962,12 @@ impl Device {
         self.link_ordered(job.s, job.id, r, shown)?;
         // the room of what is shown no more, given back
         if held.iter().any(|n| !packs.contains(n) && Some(*n) != list_was) {
-            let keep: BTreeSet<u32> = shown.parts.iter().flat_map(|p| p.packs.keys().copied()).collect();
+            let mut keep: BTreeSet<u32> = shown.parts.iter().flat_map(|p| p.packs.keys().copied()).collect();
             let _one = self.linking_packs.lock().unwrap_or_else(|p| p.into_inner());
-            self.with_shared(job.space.clone(), true, |content| if remove_packs(content, &job.key, &keep)? { content.commit().map(|_| ()) } else { Ok(()) })?;
+            self.with_shared(job.space.clone(), true, |content| {
+                stays(content, &mut keep);
+                if remove_packs(content, &job.key, &keep)? { content.commit().map(|_| ()) } else { Ok(()) }
+            })?;
         }
         Ok(())
     }
@@ -864,12 +980,32 @@ impl Device {
         let after = self.link_order(&|links| {
             // ended on another device, which is not known here yet: it stays so
             let ended = known && !links.contains_key(id) || self.link_stands(s, id).is_err();
-            if !ended {
+            // or it was changed there since this began
+            let other = links.get(id).is_some_and(|e| Some(e) != shown.ordered.as_ref() && *e != entry);
+            if !ended && !other {
                 links.insert(id.to_string(), entry.clone());
             }
         })?;
-        shown.ordered = Some(after.get(id).cloned().ok_or("it has ended")?);
+        match after.get(id) {
+            None => return Err("it has ended".into()),
+            Some(e) if *e != entry => return Err("another device changed this link".into()),
+            e => shown.ordered = e.cloned(),
+        }
         self.keep_link(&path(id, "shown"), shown)
+    }
+}
+
+#[cfg(test)]
+impl Device {
+    /// A password written down, and nothing done about it: with no line.
+    pub(crate) fn test_link_set(&self, id: &str, password: &str) {
+        let r = self.link_record(&self.links_seen().unwrap(), id).unwrap().unwrap();
+        self.keep_link(&path(id, "link"), &Record { password: Some(password.into()), ..r }).unwrap();
+    }
+
+    pub(crate) fn test_link_pack(&self, id: &str, pack: u32) -> Result<bool, String> {
+        let space = self.link_space(false)?.ok_or("no space")?;
+        self.with_shared(space, false, |content| Ok(pack_there(content, &unhex(id)?, pack).is_some()))
     }
 }
 
@@ -890,17 +1026,23 @@ fn over(r: &Record, holds: Option<&Entry>, at: u64) -> bool {
 struct Job<'a> {
     s: &'a Sitting,
     id: &'a str,
+    link: Link,
     key: [u8; 32],
     space: Namespace,
     c: &'a Client,
     /// Done between two steps of another's.
     beside: bool,
+    /// The link's keys with the password they were last made with: slow to make.
+    keys: RefCell<Option<(Option<String>, Keys)>>,
 }
 
 /// One request to the links site: over HTTPS, or to this machine in a test,
 /// and without following anywhere.
 fn ask(method: &str, at: &str, headers: &[(&str, String)], body: &[u8]) -> Result<(u16, Vec<u8>), String> {
     let site = site();
+    if site.is_empty() {
+        return Err("there is no links site".into());
+    }
     commonty_accounts::transport::safe_url(&site)?;
     let agent = ureq::Agent::config_builder()
         .max_redirects(0)
@@ -927,7 +1069,7 @@ mod tests {
 
     #[test]
     fn a_clock_that_is_ahead_ends_no_link() {
-        let r = |until, ended| Record { app: "files".into(), from: vec![], address: String::new(), made: 1, until, password: None, ended, by: String::new() };
+        let r = |until, ended| Record { app: "files".into(), from: vec![], address: String::new(), made: 1, until, password: None, ended, gone: false, by: String::new() };
         let e = |until| Entry { until, lock: None, parts: String::new(), parts_len: 0 };
         // the device thinks it is past, the signed time says not yet
         assert!(past(&r(1000, false)) && !over(&r(1000, false), Some(&e(1000)), 999));

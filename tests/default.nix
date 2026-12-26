@@ -660,7 +660,7 @@ in
     assert settings.fleet == service.usersOwner && settings.names_key == service.usersNamesKey;
     assert settings.boxes == place.links.boxes && settings.cache_bytes == 20000000000;
     assert settings.page == "${pkgs.callPackage ../app/links-site.nix { }}";
-    assert unit.DynamicUser && unit.StateDirectory == "commonty-links" && unit.CacheDirectory == "commonty-links";
+    assert unit.DynamicUser && unit.StateDirectory == "commonty-links" && unit.MemoryMax == "1G" && unit.TasksMax == 256 && unit.CacheDirectory == "commonty-links";
     assert !(box.systemd.services ? commonty-links-tunnel);
     assert reached.systemd.services ? commonty-links-tunnel;
     pkgs.writeText "links-config" "ok";

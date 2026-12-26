@@ -93,10 +93,23 @@ behind the window:
   files are still coming. A long file goes on after a lock where it was: it is
   sealed from one stored version, which never changes, so no key ever seals
   two contents.
-- The device that made the link sends it. Another takes over when it finds the
-  work undone for ten minutes.
+- The device that made the link, or last changed its options, sends it. Another
+  takes over when it finds the work undone for ten minutes, and writes that
+  down; the first stops at its next step.
+- Before a device makes anything of a link, what it knows of it must be what the
+  index in force has. If another device changed it since, it waits for that
+  change. A pack it knows nothing of is left alone for a day: another device
+  may just have sent it.
+- A password or an end date set while a link is still being sent is ordered at
+  the next step, not once all is sent. The app says "Saved" when it is ordered,
+  and until then that the link opens as it did.
+- "Copy link" is there only while the links site answers with its page
+  (`linksUrl` in `fleet.json`; empty: no links are offered). So nobody sends a
+  link that opens nowhere.
 - What was deleted leaves the link two minutes later, since another device's
   changes may arrive in halves.
+- That a link ended is kept for good, without its name, address or password: a
+  device that was away and changed it meanwhile does not bring it back.
 - An end is ordered whether the links site answers or not. Offline, the app
   says "Ending" until it is done.
 - A link past its end date is served by no box. Its sealed copy goes once the
@@ -110,6 +123,9 @@ behind the window:
 | --- | --- |
 | What was stored before, or an app of 0.14, is harmed; a link shows what is beside its folder; an end from another device or with the site down does not count; a lock leaves half a file; a device taken away stops the links | `a_link_made_in_files_opens_in_a_browser_until_it_is_ended` (`app/device/src/e2e_links.rs`) |
 | A device's wrong clock, or an old copy of the settings, takes a link's files away early | `a_clock_that_is_ahead_ends_no_link` |
+| A link that is still being sent stays open without the password chosen, and the app says otherwise | `what_is_chosen_while_a_link_is_still_sending_counts_at_once`; `tests/window/states/files.mjs` |
+| A device that was away brings an ended link back | `an_ended_link_stays_ended_whatever_a_device_that_was_away_did` |
+| Two devices that send one link take each other's files away | `two_devices_that_send_one_link_leave_each_others_files` |
 
 ## The page
 
@@ -156,7 +172,10 @@ It cannot take back:
 - **The page itself comes from the box, through Cloudflare.** Either could send
   a changed page that reads the secret. This is true of every web page that
   decrypts, and only an app avoids it. What we promise is that an honest box
-  never gets the key, not that a hostile one could not trick a browser.
+  never gets the key, not that a hostile one could not trick a browser. So the
+  tunnel's token, which is all it takes to answer in the site's name, lies on
+  the fleet owner's own box and on no other (`test_links_token.py` holds it to
+  one).
 - Anyone who knows a member's account can ask the Worker when their links last
   changed, not what they are.
 

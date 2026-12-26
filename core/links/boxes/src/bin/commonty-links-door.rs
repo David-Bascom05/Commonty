@@ -11,7 +11,8 @@ fn start() -> Result<(), String> {
     let config: Config = serde_json::from_slice(&bytes).map_err(|e| format!("the settings: {e}"))?;
     safe_url(&config.users_url)?;
     let users = Box::new(Http::new(&config.users_url));
-    let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build().map_err(|e| e.to_string())?;
+    // threads for the disk and the boxes: well under what the unit allows
+    let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(4).max_blocking_threads(128).enable_all().build().map_err(|e| e.to_string())?;
     runtime.block_on(async {
         let listener = tokio::net::TcpListener::bind(config.listen).await.map_err(|e| e.to_string())?;
         run(config, users, listener).await

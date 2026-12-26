@@ -19,7 +19,7 @@ use commonty_storage::catalog::BoxRec;
 use ed25519_dalek::SigningKey;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use zeroize::Zeroizing;
 
@@ -98,8 +98,31 @@ fn opened_as(site: &str, address: &str, password: Option<&str>, meanwhile: &dyn 
     Ok((list, files))
 }
 
-#[test]
-fn a_link_made_in_files_opens_in_a_browser_until_it_is_ended() {
+// one at a time: the links site is one for the whole process
+static ONE: Mutex<()> = Mutex::new(());
+
+struct World {
+    ann: Device,
+    phone: Device,
+    users: Users,
+    site: &'static str,
+    listen: std::net::SocketAddr,
+    door: tokio::task::JoinHandle<Result<(), String>>,
+    config: Box<dyn Fn() -> serving::Config>,
+    url: String,
+    rt: tokio::runtime::Runtime,
+    tmp: tempfile::TempDir,
+    _svc: Box<dyn std::any::Any>,
+    _one: MutexGuard<'static, ()>,
+}
+
+fn sync(d: &Device) {
+    d.with_client_mut(|c| c.sync().map(|_| ()).map_err(|e| e.to_string())).unwrap();
+}
+
+/// A person with two devices, two boxes and the door's own program.
+fn world() -> World {
+    let one = ONE.lock().unwrap_or_else(|p| p.into_inner());
     let rt = runtime();
     let tmp = tempfile::tempdir().unwrap();
     let owner_key = [5; 32];
@@ -108,7 +131,7 @@ fn a_link_made_in_files_opens_in_a_browser_until_it_is_ended() {
     let names_key = Speaker::public(&names);
     let mut service = Service::new(owner_key, vec![admin_public.clone()]);
     service.set_names_key(names);
-    let (addr, _svc) = serve(service).unwrap();
+    let (addr, svc) = serve(service).unwrap();
     let url = format!("http://{addr}");
     let users = Users::http(&url, owner_key, vec![admin_public.clone()]);
     users.set_names_key(Some(names_key));
@@ -139,7 +162,6 @@ fn a_link_made_in_files_opens_in_a_browser_until_it_is_ended() {
     }).collect();
     // a box takes nothing signed in the second it started
     std::thread::sleep(Duration::from_millis(1100));
-    let sync = |d: &Device| d.with_client_mut(|c| c.sync().map(|_| ()).map_err(|e| e.to_string())).unwrap();
     ann.with_client_mut(|c| {
         for b in &boxes { c.know_box(b.place, &b.path, &b.name).map_err(|e| e.to_string())?; }
         ann.net.connect(c);
@@ -155,18 +177,24 @@ fn a_link_made_in_files_opens_in_a_browser_until_it_is_ended() {
     // the door's own program
     let page = tmp.path().join("page");
     std::fs::create_dir_all(&page).unwrap();
-    std::fs::write(page.join("index.html"), "").unwrap();
+    std::fs::write(page.join("index.html"), "<script src=\"/_/site/page.js\"></script>").unwrap();
     let listener = rt.block_on(tokio::net::TcpListener::bind("127.0.0.1:0")).unwrap();
     let site: &'static str = Box::leak(format!("http://{}", listener.local_addr().unwrap()).into_boxed_str());
     stand_in("linksUrl", site);
     let listen = listener.local_addr().unwrap();
-    let config = || serving::Config {
+    let (paths, state, cache): (Vec<_>, _, _) = (boxes.iter().map(|b| b.path.clone()).collect(), tmp.path().join("state"), tmp.path().join("cache"));
+    let config = move || serving::Config {
         listen, users_url: String::new(), fleet: hex::encode(owner_key), names_key: hex::encode(names_key),
-        admins: vec![admin_public.clone()], boxes: boxes.iter().map(|b| b.path.clone()).collect(), state: tmp.path().join("state"),
-        cache: tmp.path().join("cache"), cache_bytes: 64 << 20, page: page.clone(), tunnelled: true,
+        admins: vec![admin_public.clone()], boxes: paths.clone(), state: state.clone(),
+        cache: cache.clone(), cache_bytes: 64 << 20, page: page.clone(), tunnelled: true,
     };
     let door = rt.spawn(serving::run(config(), Box::new(Http::new(&url)), listener));
+    World { ann, phone, users, site, listen, door, config: Box::new(config), url, rt, tmp, _svc: Box::new(svc), _one: one }
+}
 
+#[test]
+fn a_link_made_in_files_opens_in_a_browser_until_it_is_ended() {
+    let World { ann, phone, users, site, listen, door, config, url, rt, tmp, _svc, _one } = world();
     let picture: Vec<u8> = (0..700_000u32).map(|i| (i / 7) as u8).collect();
     put(&ann, "Summer/notes.txt", b"sun");
     put(&ann, "Summer/deep/beach.jpg", &picture);
@@ -270,6 +298,7 @@ fn a_link_made_in_files_opens_in_a_browser_until_it_is_ended() {
     // open once it answers and was given the list
     let small = ask(&ann, json!({ "do": "make", "app": "files", "from": ["Summer/notes.txt"] }))["made"].as_str().unwrap().to_string();
     let small = ready(&ann, &small)["address"].as_str().unwrap().to_string();
+    assert_eq!(ask(&ann, json!({ "do": "on" })), json!({ "on": true, "any": true }));
     door.abort();
     let was = order();
     ask(&ann, json!({ "do": "end", "id": long }));
@@ -282,4 +311,124 @@ fn a_link_made_in_files_opens_in_a_browser_until_it_is_ended() {
     assert_eq!(opened_as(site, said["address"].as_str().unwrap(), None, &look).err(), Some(404));
     ann.lock(Why::Asked);
     rt.shutdown_background();
+}
+
+/// The sealed bytes of the packs `d` last showed a link with are all there.
+fn all_there(d: &Device, id: &str) -> bool {
+    let shown: Value = serde_json::from_slice(&d.get_file(&format!(".commonty/links/{id}/shown")).unwrap()).unwrap();
+    shown["parts"]["packs"].as_object().unwrap().keys().all(|n| d.test_link_pack(id, n.parse().unwrap()).unwrap())
+}
+
+/// The phone has the links and, once it asked and was answered, their keys.
+fn known_to_both(w: &World, id: &str) {
+    sync(&w.ann);
+    sync(&w.phone);
+    until("the phone has the keys", || {
+        let got = w.phone.test_link_pack(id, 0);
+        let _ = w.ann.test_link_pack(id, 0);
+        got.ok()
+    });
+}
+
+#[test]
+fn what_is_chosen_while_a_link_is_still_sending_counts_at_once() {
+    let w = world();
+    let film: Vec<u8> = (0..40_000_000u32).map(|i| (i / 13) as u8).collect();
+    put(&w.ann, "Trip/notes.txt", b"sun");
+    put(&w.ann, "Trip/film.mp4", &film);
+    sync(&w.ann);
+    // each step takes two seconds, as on a slow line
+    crate::links::SLOW.store(2000, std::sync::atomic::Ordering::SeqCst);
+    let id = ask(&w.ann, json!({ "do": "make", "app": "files", "from": ["Trip/"] }))["made"].as_str().unwrap().to_string();
+    until("it opens", || link(&w.ann, &id).unwrap()["opens"].as_bool().unwrap().then_some(()));
+    let address = link(&w.ann, &id).unwrap()["address"].as_str().unwrap().to_string();
+    assert!(opened(w.site, &address, None).unwrap().0.coming > 0, "with the film still coming");
+    let end = crate::device::now() + 90_000;
+    let said = ask(&w.ann, json!({ "do": "set", "id": id, "until": end, "password": "a word" }));
+    let said = said["links"].as_array().unwrap().iter().find(|l| l["id"] == id).unwrap().clone();
+    let still_open = opened(w.site, &address, None).is_ok();
+    assert!(!still_open || said["holds"] == false, "it is not said to hold before it does");
+    until("said to hold", || (link(&w.ann, &id).unwrap()["holds"] == true).then_some(()));
+    until("it asks for the password", || (opened(w.site, &address, None).err() == Some(401)).then_some(()));
+    assert!(opened(w.site, &address, Some("a word")).unwrap().0.coming > 0, "long before the film is there");
+    let account = w.ann.account_key().unwrap();
+    let index = w.users.read_list(&account, &list_id(&account)).unwrap().0.unwrap();
+    let kept: Vec<Value> = serde_json::from_slice(&w.ann.get_file(".commonty/links/index").unwrap()).unwrap();
+    let kept = kept.iter().find(|i| i["number"] == index.number).unwrap();
+    assert_eq!(kept["links"][&id]["until"], end);
+    crate::links::SLOW.store(0, std::sync::atomic::Ordering::SeqCst);
+    ready(&w.ann, &id);
+    until("and it came whole", || opened(w.site, &address, Some("a word")).unwrap().1.get("film.mp4").is_some_and(|got| *got == film).then_some(()));
+    w.ann.lock(Why::Asked);
+    w.rt.shutdown_background();
+}
+
+#[test]
+fn an_ended_link_stays_ended_whatever_a_device_that_was_away_did() {
+    let w = world();
+    put(&w.ann, "Trip/notes.txt", b"sun");
+    sync(&w.ann);
+    let id = ask(&w.ann, json!({ "do": "make", "app": "files", "from": ["Trip/"] }))["made"].as_str().unwrap().to_string();
+    let address = ready(&w.ann, &id)["address"].as_str().unwrap().to_string();
+    assert!(opened(w.site, &address, None).is_ok());
+    known_to_both(&w, &id);
+    // written down with no line, while the phone ends it
+    w.ann.test_link_set(&id, "a word");
+    ask(&w.phone, json!({ "do": "end", "id": id }));
+    until("ended", || link(&w.phone, &id).is_none().then_some(()));
+    until("on the box", || (opened(w.site, &address, None).err() == Some(404)).then_some(()));
+    let at = format!(".commonty/links/{id}/");
+    until("nothing of it left but that it ended", || {
+        w.phone.links_now();
+        let left = w.phone.with_client(|c| Ok(c.list().into_iter().map(|l| l.path).filter(|p| p.starts_with(&at)).collect::<Vec<_>>())).unwrap();
+        let mark = |p: &String| serde_json::from_slice::<Value>(&w.phone.get_file(p).unwrap()).unwrap()["gone"] == true;
+        left.iter().all(mark).then_some(())
+    });
+    sync(&w.phone);
+    sync(&w.ann);
+    for _ in 0..12 {
+        w.ann.links_now();
+        std::thread::sleep(Duration::from_millis(500));
+        assert!(link(&w.ann, &id).is_none(), "it is not shown again");
+    }
+    assert_eq!(opened(w.site, &address, None).err(), Some(404), "nor opens again");
+    let bad = json!({ "do": "set", "id": id, "until": 0, "password": null });
+    assert!(w.ann.links(&serde_json::from_value(bad).unwrap()).is_err());
+    // the same thing can be shared anew, under another address
+    let new = ask(&w.ann, json!({ "do": "make", "app": "files", "from": ["Trip/"] }))["made"].as_str().unwrap().to_string();
+    assert!(new != id && opened(w.site, ready(&w.ann, &new)["address"].as_str().unwrap(), None).is_ok());
+    w.ann.lock(Why::Asked);
+    w.rt.shutdown_background();
+}
+
+#[test]
+fn two_devices_that_send_one_link_leave_each_others_files() {
+    let w = world();
+    put(&w.ann, "Trip/notes.txt", b"sun");
+    sync(&w.ann);
+    let id = ask(&w.ann, json!({ "do": "make", "app": "files", "from": ["Trip/"] }))["made"].as_str().unwrap().to_string();
+    let address = ready(&w.ann, &id)["address"].as_str().unwrap().to_string();
+    known_to_both(&w, &id);
+    // a new file, which both know of; the phone does it, as the other did not
+    put(&w.ann, "Trip/more.txt", b"rain");
+    sync(&w.ann);
+    sync(&w.phone);
+    ready(&w.phone, &id);
+    let both = BTreeMap::from([("more.txt".to_string(), b"rain".to_vec()), ("notes.txt".to_string(), b"sun".to_vec())]);
+    until("both files", || opened(w.site, &address, None).ok().filter(|(_, got)| *got == both));
+    // the first one goes on from what it knew: the link has changed since
+    for _ in 0..10 {
+        w.ann.links_now();
+        std::thread::sleep(Duration::from_millis(500));
+        assert!(all_there(&w.phone, &id), "what the phone sent is gone");
+        assert!(opened(w.site, &address, None).unwrap().1 == both);
+    }
+    // and once it has the phone's changes it has nothing to do
+    sync(&w.phone);
+    sync(&w.ann);
+    ready(&w.ann, &id);
+    assert!(all_there(&w.ann, &id) && all_there(&w.phone, &id));
+    assert!(opened(w.site, &address, None).unwrap().1 == both);
+    w.ann.lock(Why::Asked);
+    w.rt.shutdown_background();
 }
