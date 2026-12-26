@@ -185,7 +185,7 @@ MAY = {
     "core/git/remote/src/secrets.rs": {ASKED: "remove renamed set_on_failure"},
     "core/git/remote/src/serve.rs": {OWN: "drop handle"},
     "core/git/remote/src/shared.rs": {CARRIES: "delete_repository"},
-    "core/git/remote/src/stars.rs": {ASKED: "list_shown star"},
+    "core/git/remote/src/stars.rs": {ASKED: "list_shown listed"},
     "core/git/remote/src/storage.rs": {CARRIES: "delete"},
     "core/git/view/src/search.rs": {OWN: "forget"},
     "core/loopback/src/http.rs": {OWN: "drop"},
