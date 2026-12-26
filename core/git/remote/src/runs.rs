@@ -64,6 +64,8 @@ pub struct Live {
     /// the failed job's name
     pub failed: Option<String>,
     pub running: usize,
+    /// the pull request it is for
+    pub pull: Option<u64>,
 }
 
 impl Live {
@@ -254,9 +256,11 @@ impl Runs {
                 break;
             }
         }
+        let mut news = false;
         // said once, the moment it is so
         if let Some(job) = run.progress.failed.clone() {
             if !self.noticed(&first) {
+                news = true;
                 let name = run.failed_name.get_or_insert(job).clone();
                 self.notice(&first, &name, now)?;
             }
@@ -274,6 +278,7 @@ impl Runs {
         }
         moved.finished = graph.conclusion(&run.progress)?;
         let path = self.path(key)?;
+        news |= moved.finished.is_some() || !path.exists();
         if moved.finished.is_some() {
             let _ = std::fs::remove_dir_all(self.artifacts(key)?);
             match std::fs::remove_file(path) {
@@ -286,6 +291,11 @@ impl Runs {
             let tmp = self.dir.join(format!(".{key}.part"));
             std::fs::write(&tmp, serde_json::to_vec(&run).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
             std::fs::rename(&tmp, path).map_err(|e| e.to_string())?;
+        }
+        // a run begun, failed or over shows on the pages open in the app; its
+        // legs in between do not, or a large matrix would draw them each time
+        if news {
+            crate::app::tell_moved(&first.repo);
         }
         Ok(moved)
     }
@@ -390,6 +400,7 @@ impl Runs {
                         workflow: spec.workflow.clone(),
                         failed: run.failed_name.clone(),
                         running: run.progress.running().saturating_sub(failing),
+                        pull: spec.pull,
                     }
                 })
             })
@@ -591,6 +602,25 @@ jobs:
         // the jobs that need what passed still run
         let after = done(&queue, job(&first, "c"), Conclusion::Success, &[]);
         assert_eq!(names(&after.queued), ["e"]);
+    }
+
+    // other tests may tell too: this one can only miss a fault, never see one
+    #[test]
+    fn whoever_waits_is_told_when_a_run_begins_fails_and_ends() {
+        let told = |since: u64| {
+            let now = crate::changes::wait(Some(since), std::time::Duration::ZERO);
+            assert_ne!(now, since);
+            now
+        };
+        let tmp = tempfile::TempDir::new().unwrap();
+        let at = crate::changes::wait(None, std::time::Duration::ZERO);
+        let (queue, first) = of(tmp.path(), "on: push\njobs:\n  a: {runs-on: nixos, steps: [{run: a}]}\n  b: {runs-on: nixos, steps: [{run: b}]}\n");
+        let at = told(at);
+        done(&queue, job(&first, "a"), Conclusion::Failure, &[]);
+        let at = told(at);
+        done(&queue, job(&first, "b"), Conclusion::Success, &[]);
+        assert!(queue.runs().live("tool").is_empty());
+        told(at);
     }
 
     #[test]

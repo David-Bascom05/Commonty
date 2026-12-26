@@ -370,6 +370,7 @@ impl Ci<'_> {
                 Ok(()) => {
                     loads.entry(a.box_key.clone()).or_default().add(size_on(image, &spec.runs_on, offer), image.box_licence);
                     queue.take(&spec.job)?;
+                    commonty_git::app::tell_moved(&spec.repo);
                 }
                 Err(e) => eprintln!("job {} of {}: not sent: {e}", spec.job_name, spec.repo),
             }
@@ -925,6 +926,13 @@ impl Ci<'_> {
         let account = hex::encode(self.account_key()?);
         let local = crate::local::local(self, &self.dir.join("git"), &me);
         let at = now();
+        // a site's push whose build could not start: a folder of this device
+        // says which, mostly none
+        for repo in commonty_git::siteapp::unbuilts(&local) {
+            if let Some(Err(e)) = self.git_behind(|c| commonty_git::siteapp::build_unbuilt(c, &local, &repo, at)) {
+                eprintln!("the build of {repo}'s site: {e}");
+            }
+        }
         // the merge queues, on what a sync brought: the records and the
         // copies only, nothing asked of the controller (git.md, Merge queue)
         if scan {
@@ -1033,6 +1041,7 @@ impl Ci<'_> {
                     list.push(PublicPending { spec: spec.clone(), made, submitted: at, sent: 0, placed: None });
                     self.save_public_pending(&list)?;
                     queue.take(&spec.job)?;
+                    commonty_git::app::tell_moved(&spec.repo);
                 }
                 Err(e) => eprintln!("public job {}: not submitted: {e}", spec.job_name),
             }

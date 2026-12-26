@@ -171,6 +171,30 @@ fn refused(builds: &[RunRecord], deployments: &[sites::Deployed]) -> BTreeMap<St
     out
 }
 
+// the build going on that puts something at the site's own address, and whether
+// it still waits for a box; a pull request's shows beside that
+fn building(local: &Local, repo: &str) -> Option<(String, bool)> {
+    let queue = crate::dispatch::Queue::at(&local.dir);
+    let run = queue.runs().live(repo).into_iter().find(|r| r.workflow == FILE && r.pull.is_none() && r.failed.is_none())?;
+    let waits = queue.list().iter().any(|s| s.repo == repo && s.workflow == FILE && s.commit == run.commit && s.pull.is_none());
+    Some((run.commit, waits))
+}
+
+/// The site's public address, or a pull request's preview's: what a browser
+/// is sent to, so only one that answers.
+pub fn address(c: &mut dyn Storage, local: &Local, repo: &str, pull: Option<u32>) -> Result<String, String> {
+    let domain = local.sites.as_ref().ok_or("sites are not open yet")?;
+    let at = sites::now(c, repo)?.ok_or("this repository has no site")?;
+    if at.site.mine_only {
+        return Err("the site is on your hardware only and has no public address yet".into());
+    }
+    match pull {
+        None if at.live.production.is_some() => Ok(format!("https://{}.{domain}/", at.site.label)),
+        Some(n) if at.site.open_previews && at.live.previews.contains_key(&n) => Ok(format!("https://pr-{n}--{}.{domain}/", at.site.label)),
+        _ => Err("nothing is there yet".into()),
+    }
+}
+
 fn show(c: &mut dyn Storage, local: &Local, repo: &str, branch: &str, at: Option<Now>) -> Result<Value, String> {
     let Some(at) = at else {
         let found = match plan(local, repo, branch) {
@@ -182,8 +206,12 @@ fn show(c: &mut dyn Storage, local: &Local, repo: &str, branch: &str, at: Option
     };
     let builds = builds(c, repo)?;
     let (failed, refused) = (failed(&builds, &at.deployments), refused(&builds, &at.deployments));
+    let building = building(local, repo);
+    // of the newest push only: another device may have pushed since
+    let tip = Git::at(&local.bare(repo)).rev_parse(&format!("refs/heads/{branch}")).ok();
+    let unbuilt = unbuilt(local, repo)?.filter(|u| tip.as_ref() == Some(&u.commit));
     let secrets: Vec<Value> = secrets(c, repo)?.into_iter().map(|(name, on)| json!({ "name": name, "production": on.contains("production"), "preview": on.contains("preview") })).collect();
-    let titles = titles(&Git::at(&local.bare(repo)), at.deployments.iter().map(|d| d.commit.as_str()).chain(failed.map(|r| r.commit.as_str())));
+    let titles = titles(&Git::at(&local.bare(repo)), at.deployments.iter().map(|d| d.commit.as_str()).chain(failed.map(|r| r.commit.as_str())).chain(building.iter().map(|(c, _)| c.as_str())).chain(unbuilt.iter().map(|u| u.commit.as_str())));
     let kept: Vec<Value> = at
         .deployments
         .iter()
@@ -200,8 +228,18 @@ fn show(c: &mut dyn Storage, local: &Local, repo: &str, branch: &str, at: Option
         "label": s.label, "branch": s.branch, "openPreviews": s.open_previews, "mineOnly": s.mine_only, "held": s.choice.held, "deployments": kept,
         "wrong": wrong(local, repo)?, "out": s.out.len(), "secrets": secrets, "again": again(local, repo, &s), "suspended": suspended_file(local, repo).exists(),
         "refused": refused,
+        "unbuilt": unbuilt.as_ref().map(|u| json!({ "summary": titles.get(&u.commit), "why": u.why })),
+        "building": building.as_ref().map(|(commit, waits)| json!({ "commit": commit, "summary": titles.get(commit), "waits": waits })),
         "failed": failed.map(|r| json!({ "run": r.run, "commit": r.commit, "at": r.finished, "summary": titles.get(&r.commit), "passed": r.conclusion == "success" })),
     } }))
+}
+
+// what this device keeps of a repository's site. The ending keeps one named as
+// the folder `kept` writes through apart from it
+const NOTE: &str = ".note";
+
+fn note_of(local: &Local, what: &str, repo: &str) -> std::path::PathBuf {
+    local.dir.join(what).join(format!("{repo}{NOTE}"))
 }
 
 // what a check found, for a month (docs/design/sites.md, A box is not trusted)
@@ -214,7 +252,7 @@ struct Wrong {
 const TOLD: u64 = 30 * 24 * 3600;
 
 fn wrong_file(local: &Local, repo: &str) -> std::path::PathBuf {
-    local.dir.join("site-checks").join(repo)
+    note_of(local, "site-checks", repo)
 }
 
 fn wrong(local: &Local, repo: &str) -> Result<Option<Wrong>, String> {
@@ -244,16 +282,16 @@ const DOUBT_EVERY: u64 = 6 * 60 * 60;
 /// Whether a file another box doubts is looked into now, which is then noted:
 /// one a site each [`DOUBT_EVERY`], so a box that lies about them costs little.
 fn doubt_due(local: &Local, repo: &str) -> Result<bool, String> {
-    let dir = local.dir.join("site-doubts");
-    let last = kept::read(&dir.join(repo)).map_err(|e| e.to_string())?;
+    let to = note_of(local, "site-doubts", repo);
+    let last = kept::read(&to).map_err(|e| e.to_string())?;
     let last: u64 = last.and_then(|b| String::from_utf8(b).ok()?.parse().ok()).unwrap_or(0);
     let now = crate::repo::now();
     // one dated ahead was written by a clock since put right
     if (last..last.saturating_add(DOUBT_EVERY)).contains(&now) {
         return Ok(false);
     }
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    kept::write(&dir.join(repo), now.to_string().as_bytes()).map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(local.dir.join("site-doubts")).map_err(|e| e.to_string())?;
+    kept::write(&to, now.to_string().as_bytes()).map_err(|e| e.to_string())?;
     Ok(true)
 }
 
@@ -489,6 +527,68 @@ pub fn build_again(c: &mut dyn Storage, local: &Local, repo: &str, at: u64) -> R
         looked(c, repo, at)?;
     }
     Ok(waits)
+}
+
+// a push whose build could not start, on the device that was to start it
+#[derive(Serialize, Deserialize)]
+struct Unbuilt {
+    commit: String,
+    why: String,
+    at: u64,
+    tries: u32,
+}
+
+fn unbuilt_file(local: &Local, repo: &str) -> std::path::PathBuf {
+    note_of(local, "site-unbuilt", repo)
+}
+
+fn unbuilt(local: &Local, repo: &str) -> Result<Option<Unbuilt>, String> {
+    let Some(b) = kept::read(&unbuilt_file(local, repo)).map_err(|e| e.to_string())? else { return Ok(None) };
+    serde_json::from_slice(&b).map(Some).map_err(|e| format!("the site's build that did not start: {e}"))
+}
+
+/// Keeps why the build of a push to the default branch could not start; with
+/// no `why` it could, or there is none.
+pub(crate) fn note_unbuilt(local: &Local, repo: &str, commit: &str, why: Option<&str>) -> Result<(), String> {
+    let to = unbuilt_file(local, repo);
+    let Some(why) = why else {
+        return match std::fs::remove_file(&to) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
+            _ => Ok(()),
+        };
+    };
+    let tries = unbuilt(local, repo)?.filter(|u| u.commit == commit).map_or(0, |u| u.tries.saturating_add(1));
+    std::fs::create_dir_all(local.dir.join("site-unbuilt")).map_err(|e| e.to_string())?;
+    let u = Unbuilt { commit: commit.into(), why: why.chars().take(500).collect(), at: crate::repo::now(), tries };
+    kept::write(&to, &serde_json::to_vec(&u).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    crate::app::tell_moved(repo);
+    Ok(())
+}
+
+/// The repositories with a push that waits for its site's build to start.
+pub fn unbuilts(local: &Local) -> Vec<String> {
+    let there = std::fs::read_dir(local.dir.join("site-unbuilt")).into_iter().flatten().flatten();
+    there.filter_map(|e| Some(e.file_name().to_str()?.strip_suffix(NOTE)?.to_string())).filter(|n| commonty_git_core::name::repo_ok(n.as_bytes())).collect()
+}
+
+/// Starts the build of a push that could not start when it was pushed: soon
+/// at first, then ever more seldom, down to four times a day.
+pub fn build_unbuilt(c: &mut dyn Storage, local: &Local, repo: &str, at: u64) -> Result<usize, String> {
+    let Some(u) = unbuilt(local, repo)? else { return Ok(0) };
+    let wait = (60 << u.tries.min(9)).min(6 * 60 * 60);
+    // one dated ahead was written by a clock since put right
+    if (u.at..u.at.saturating_add(wait)).contains(&at) {
+        return Ok(0);
+    }
+    // a newer push had its own build raised where it was made, and another
+    // device may have built this one
+    let site = sites::now(c, repo)?;
+    let (l, _) = local.fill(c, repo)?;
+    let waits = site.is_some_and(|n| l.target(&format!("refs/heads/{}", n.site.branch)).as_ref() == Some(&u.commit) && n.deployments.iter().all(|d| d.commit != u.commit));
+    if !waits {
+        return note_unbuilt(local, repo, &u.commit, None).map(|_| 0);
+    }
+    crate::queue::pushed_again(c, local, repo, FILE)
 }
 
 /// The addresses the member's repositories have sites at.

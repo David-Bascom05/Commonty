@@ -37,6 +37,17 @@ yet). What a site is, where it runs and its addresses are decided in
    lose nothing of each other's. Boxes take the deployment first and this
    record after, so a switch is one step and a rollback sends no file.
 
+An open page follows all of it by itself: queued, building, live, or why not.
+The window is told when a run begins, fails and ends, and when a box takes it.
+The address on the page can be copied, and opened once something is live; the
+app makes the address it opens, never the page.
+
+A push whose build cannot start, because an action is out of reach or the
+workflow does not read, is kept on the device with the reason
+(`build_unbuilt`, `siteapp.rs`). The Site tab shows it, and the device starts it
+by itself: after a minute, then ever more seldom, down to four times a day. A
+newer push, or a deployment of the same commit, ends it.
+
 Rules that follow:
 
 - Builds end in any order; the newest push stays live.

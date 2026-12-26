@@ -399,6 +399,7 @@ crate::dispatch: pub struct Dispatch<'a> :: pub settings: &'a Settings
 crate::dispatch: pub struct Dispatch<'a> :: pub who: Who
 crate::dispatch: pub struct Queue
 crate::dispatch: pub type Dispatched = (Vec<JobSpec>, Vec<(String, String)>)
+crate::dispatch: pub use commonty_ci_core::trigger::SecretMode
 crate::gitcli: #[derive(Clone, Default)] pub struct Git
 crate::gitcli: #[derive(Clone, Default)] pub struct Git :: pub dir: Option<PathBuf>
 crate::gitcli: impl Drop for KeptPack
@@ -613,6 +614,7 @@ crate::queue: pub const SETTING: &str
 crate::queue: pub fn again(c: &mut dyn Storage, local: &Local, repo: &str, commit: &str, all: bool) -> Result<Value, String>
 crate::queue: pub fn branch(number: u64) -> String
 crate::queue: pub fn pass(c: &mut dyn Storage, local: &Local, repo: &str) -> Result<Passed, String>
+crate::queue: pub fn pushed_again(c: &mut dyn Storage, local: &Local, repo: &str, file: &str) -> Result<usize, String>
 crate::queue: pub fn raise(c: &mut dyn Storage, local: &Local, repo: &str, pushed: &[(String, String, String)], built: &[(String, u64, String, String)]) -> Result<(), String>
 crate::queue: pub fn run(c: &mut dyn Storage, local: &Local, repo: &str) -> Result<Value, String>
 crate::queue: pub fn scheduled(c: &mut dyn Storage, local: &Local, repo: &str, file: &str, since: u64, until: u64) -> Result<usize, String>
@@ -817,6 +819,7 @@ crate::repo: pub type Merging<'a> = (u64, commonty_git_core::collab::Method, &'a
 crate::runs: #[derive(Clone, Debug, PartialEq, Eq, Serialize)] pub struct Live
 crate::runs: #[derive(Clone, Debug, PartialEq, Eq, Serialize)] pub struct Live :: pub commit: String
 crate::runs: #[derive(Clone, Debug, PartialEq, Eq, Serialize)] pub struct Live :: pub failed: Option<String>
+crate::runs: #[derive(Clone, Debug, PartialEq, Eq, Serialize)] pub struct Live :: pub pull: Option<u64>
 crate::runs: #[derive(Clone, Debug, PartialEq, Eq, Serialize)] pub struct Live :: pub repo: String
 crate::runs: #[derive(Clone, Debug, PartialEq, Eq, Serialize)] pub struct Live :: pub running: usize
 crate::runs: #[derive(Clone, Debug, PartialEq, Eq, Serialize)] pub struct Live :: pub workflow: String
@@ -917,14 +920,17 @@ crate::siteapp: impl Tip
 crate::siteapp: impl std::fmt::Debug for SecretValue
 crate::siteapp: pub const FILE: &str
 crate::siteapp: pub const REFUSED: &str
+crate::siteapp: pub fn address(c: &mut dyn Storage, local: &Local, repo: &str, pull: Option<u32>) -> Result<String, String>
 crate::siteapp: pub fn addresses(c: &mut dyn Storage) -> Result<(BTreeSet<String>, BTreeSet<String>), String>
 crate::siteapp: pub fn build_again(c: &mut dyn Storage, local: &Local, repo: &str, at: u64) -> Result<usize, String>
+crate::siteapp: pub fn build_unbuilt(c: &mut dyn Storage, local: &Local, repo: &str, at: u64) -> Result<usize, String>
 crate::siteapp: pub fn check(c: &mut dyn Storage, local: &Local, repo: &str, pick: u64, doubted: &dyn Fn(&str) -> Vec<String>) -> Result<Option<sites::Wrong>, String>
 crate::siteapp: pub fn end_previews(c: &mut dyn Storage, local: &Local, repo: &str) -> Result<(), String>
 crate::siteapp: pub fn labels(c: &mut dyn Storage) -> Vec<String>
 crate::siteapp: pub fn note_suspended(c: &mut dyn Storage, local: &Local, repo: &str, sites: &BTreeSet<String>) -> Result<(), String>
 crate::siteapp: pub fn run(c: &mut dyn Storage, local: &Local, repo: &str, change: Option<Change>) -> Result<Value, String>
 crate::siteapp: pub fn take_out(c: &mut dyn Storage, local: &Local, repo: &str, boxes: &[[u8; 32]]) -> Result<(), String>
+crate::siteapp: pub fn unbuilts(local: &Local) -> Vec<String>
 crate::sites: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Wrong
 crate::sites: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Wrong :: pub by: Vec<String>
 crate::sites: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Wrong :: pub path: String

@@ -466,5 +466,8 @@ c-repohead .forked a { color: var(--link); }
 .git .site-record c-codebox { padding: 4px 4px 4px 12px; }
 .git .site-record c-codebox code { font-size: var(--t-sm); }
 @media (max-width: 640px) { .git .site-record { grid-template-columns: minmax(0, 1fr); gap: 6px; } }
+.git .with-copy { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.git .site-unbuilt .mono { overflow-wrap: anywhere; }
+.git .site-address h2 { overflow-wrap: anywhere; }
 .git .site-row .by { flex-wrap: wrap; row-gap: 2px; }
 @media (max-width: 640px) { .git .site-row { grid-template-columns: minmax(0, 1fr); gap: 10px; } }

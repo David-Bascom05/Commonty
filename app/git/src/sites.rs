@@ -94,6 +94,14 @@ pub fn open(device: &Device, repo: &str, id: &str) -> Result<String, String> {
     Ok(address)
 }
 
+/// The site's public address for the member's browser, or a pull request's
+/// preview's.
+pub fn address(device: &Device, repo: &str, pull: Option<u32>) -> Result<String, String> {
+    let me = device.bound().filter(|b| !b.joining).map(|b| b.username).ok_or("not signed in")?;
+    let local = crate::local::local(device, &device.dir.join("git"), &me);
+    commonty_git::siteapp::address(&mut device.read_copy()?.read_copy(), &local, repo, pull)
+}
+
 /// After a change to a site here: the boxes told behind what the person does.
 pub fn show_soon(device: &Device, repo: &str) {
     let repo = repo.to_string();

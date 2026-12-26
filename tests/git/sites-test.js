@@ -22,6 +22,7 @@ const answers = {
     return names;
   },
   openDeployment: async (r, id) => { asked.push(`open ${id}`); },
+  visitSite: async (r, pull) => { asked.push(`visit ${pull ?? ""}`); },
   changeSite: async (r, what) => {
     asked.push(Object.values(what).join(" "));
     if (what.name === "Gar den") throw failure("use lower-case letters");
@@ -81,6 +82,26 @@ try {
   await press(".c-popup-foot button", "Take down");
   is(Boolean($(".site-form")), true, "it can be set up again");
   is(asked.join("; "), "setUp Gar den npm ci npm run build dist; setUp garden npm ci npm run build dist; open b; live a true; forget a; mineOnly true; remove", "what was asked for");
+
+  now = { ...base, site: { ...site, deployments: [], building: { commit: "e".repeat(40), summary: "First page", waits: true } } };
+  await page(to.site("david", "garden"));
+  is($(".site-building .head").textContent, "First pageQueued", "a build that waits for a box");
+  is(Boolean($(".site-address c-button")), false, "nothing to visit before it is live");
+  is([...work.querySelectorAll("c-empty")].some((e) => e.textContent === "No deployments yet"), false, "a build is no empty list");
+  now.site.building.waits = false;
+  now.site.deployments = site.deployments;
+  await page(to.site("david", "garden"));
+  is($(".site-building .head").textContent, "First pageBuilding", "a build going on");
+  is($(".site-address .note").textContent.startsWith("Shows “Second”"), true, "what is live stays");
+  await press(".site-address button", "Visit");
+  is(asked.at(-1), "visit ", "the live site opens");
+  is(Boolean($(".site-address button[aria-label='Copy the address']")), true, "and its address can be copied");
+  now = { ...base, site: { ...site, unbuilt: { summary: "Third", why: "actions: no answer" } } };
+  await page(to.site("david", "garden"));
+  is($(".site-unbuilt").textContent.includes("“Third” waits") && $(".site-unbuilt .mono").textContent === "actions: no answer", true, "a build that could not start, and why");
+  now = { ...base, site: { ...site, mineOnly: true } };
+  await page(to.site("david", "garden"));
+  is(Boolean($(".site-address c-button")), false, "no public address to visit on My hardware only");
 
   now = { ...base, site: { ...site, suspended: true } };
   await page(to.site("david", "garden"));
@@ -201,6 +222,8 @@ try {
   await press(".site-preview button", "Open");
   is(asked.at(-1), "open c", "and opens it");
   is((await side({}, { openPreviews: true })).includes("pr-2--garden--david.sites.example"), true, "with its address once previews are open");
+  await press(".site-preview button", "Visit");
+  is(asked.at(-1), "visit 2", "where anyone may look");
   const newer = { revisions: [...pull.revisions, { n: 2, head: sha("d"), by: "david", time: 2 }] };
   is((await side(newer)).includes("Of an earlier revision"), true, "an older revision's is said to be one");
   is((await side(newer, { refused: { [sha("d")]: "r9" } })).includes("could not be deployed"), true, "a build that was refused");

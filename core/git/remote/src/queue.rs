@@ -57,6 +57,19 @@ pub fn scheduled(c: &mut dyn Storage, local: &Local, repo: &str, file: &str, sin
     due.map_or(Ok(0), |event| of_events(c, local, repo, &r, vec![event], None, Some(file)))
 }
 
+/// The jobs of `file` for what the default branch is at now, as its push
+/// raises them: for a push whose own could not be raised. How many wait for a
+/// box now.
+pub fn pushed_again(c: &mut dyn Storage, local: &Local, repo: &str, file: &str) -> Result<usize, String> {
+    let (l, _) = local.fill(c, repo)?;
+    let (_, meta) = l.meta.as_ref().ok_or("no such repository")?;
+    let r = named(local, repo, meta);
+    let on = format!("refs/heads/{}", r.default_branch);
+    let Some(tip) = l.target(&on) else { return Ok(0) };
+    let events = crate::dispatch::push_events(&r, &[(on, commonty_ci_workflow::event::ZERO.into(), tip)], &local.bare(repo), &local.username);
+    of_events(c, local, repo, &r, events, None, Some(file))
+}
+
 fn named(local: &Local, repo: &str, meta: &crate::record::Meta) -> commonty_ci_workflow::event::Repo {
     commonty_ci_workflow::event::Repo { owner: local.username.clone(), name: repo.into(), default_branch: meta.default_branch.clone(), public: meta.public }
 }
@@ -157,8 +170,13 @@ fn of_events(c: &mut dyn Storage, local: &Local, repo: &str, r: &commonty_ci_wor
         if rerun.map_or(event.name == "push", |all| !all) {
             queued.extend(prove(&held.runs(&event.sha, None), &specs, &queue)?);
         }
-        for (path, why) in failed.into_iter().chain(invalid) {
+        let wrong: Vec<(String, String)> = failed.into_iter().chain(invalid).collect();
+        for (path, why) in &wrong {
             eprintln!("git: {repo}: {path}: {why}");
+        }
+        if event.name == "push" && event.git_ref == format!("refs/heads/{}", r.default_branch) {
+            let why = wrong.iter().find(|(p, _)| p == crate::siteapp::FILE).map(|(_, why)| why.as_str());
+            crate::siteapp::note_unbuilt(local, repo, &event.sha, why)?;
         }
     }
     Ok(queue.list().iter().filter(|s| queued.contains(&s.job)).count())

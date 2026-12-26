@@ -1121,6 +1121,13 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
         if let Some(on) = value["sites"].as_bool() {
             w.sites = on;
         }
+        // a page pushed and its build queued; a box takes it
+        if let Some(repo) = value["gitQueued"].as_str() {
+            walk_git()?.queue_site(repo, value["page"].as_str().unwrap_or("a page"))?;
+        }
+        if value["gitBuilds"].as_bool() == Some(true) {
+            walk_git()?.build_site()?;
+        }
         // a page pushed to the repository, and what its build leaves
         if let Some(repo) = value["gitSite"].as_str() {
             walk_git()?.push_site(repo, value["page"].as_str().unwrap_or("a page"))?;
@@ -1861,7 +1868,10 @@ fn desktop() -> Vec<Step> {
         s("GitSite", "__w.click('c-repohead .tabs a', 'Site')", "=document.querySelector('.site-form c-field input')?.value === 'garden' && document.querySelector('.site-form .note.mono')?.textContent === 'garden--david.sites.example' && [...document.querySelectorAll('.site-form c-field')].at(-1)?.value === '.'"),
         s("GitSiteBadName", "__w.type('.site-form c-field input', 'Gar den'); __w.click('.site-form c-button button')", "=document.querySelector('.site-form c-notice')?.textContent.includes('lower-case letters') && !document.querySelector('.site-form c-button button').disabled"),
         s("GitSiteMade", "__w.type('.site-form c-field input', 'garden'); __w.click('.site-form c-button button')", "=document.querySelector('.rrows c-empty')?.textContent === 'No deployments yet' && [...document.querySelectorAll('.card.set h2')].some((h) => h.textContent === 'garden--david.sites.example')"),
-        s("GitSiteLive", "__w.world({ gitSite: 'garden', page: 'The first page' }).then(() => { __w.click('c-repohead .tabs a', 'Issues'); setTimeout(() => __w.click('c-repohead .tabs a', 'Site'), 300); })", "=[...document.querySelectorAll('.site-row')].map((r) => `${r.querySelector('b').textContent}/${r.querySelector('c-badge')?.textContent ?? ''}`).join() === 'The first page/Live'"),
+        // the page stays open: the build shows on it, and what it leaves goes live
+        s("GitSiteQueued", "__w.world({ gitQueued: 'garden', page: 'The first page' })", "=[...document.querySelectorAll('.site-building')].map((r) => `${r.querySelector('b').textContent}/${r.querySelector('c-badge').textContent}`).join() === 'The first page/Queued' && !document.querySelector('.site-address c-button')"),
+        s("GitSiteBuilding", "__w.world({ gitBuilds: true })", "=[...document.querySelectorAll('.site-building')].map((r) => `${r.querySelector('b').textContent}/${r.querySelector('c-badge').textContent}`).join() === 'The first page/Building'"),
+        s("GitSiteLive", "__w.world({ gitSite: 'garden' })", "=!document.querySelector('.site-building') && document.querySelector('.site-address c-button')?.label === 'Visit' && [...document.querySelectorAll('.site-row')].map((r) => `${r.querySelector('b').textContent}/${r.querySelector('c-badge')?.textContent ?? ''}`).join() === 'The first page/Live'"),
         s("GitSiteNext", "__w.world({ gitSite: 'garden', page: 'The second page' }).then(() => { __w.click('c-repohead .tabs a', 'Issues'); setTimeout(() => __w.click('c-repohead .tabs a', 'Site'), 300); })", "=[...document.querySelectorAll('.site-row')].map((r) => `${r.querySelector('b').textContent}/${r.querySelector('c-badge')?.textContent ?? ''}`).join() === 'The second page/Live,The first page/'"),
         s("GitSiteLog", "__w.click('.site-row .outs button', 'Build log')", "=document.querySelector('.site-row .run-log pre')?.textContent === 'built: The second page'"),
         s("GitSiteSecret", "__w.type('.site-secrets c-field input', 'FEED_KEY'); __w.type('.site-secrets c-field textarea', 'a-long-value'); __w.click('.site-secrets c-button button', 'Save secret')", "=[...document.querySelectorAll('.site-secrets .rrow b')].map((b) => b.textContent).join() === 'FEED_KEY' && document.querySelector('.site-secrets .rrow .by')?.textContent === 'Live only' && !document.querySelector('.site-secrets c-field textarea').value"),

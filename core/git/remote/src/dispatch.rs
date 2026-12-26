@@ -9,7 +9,8 @@
 // device's own mirror of the repository, with git.
 
 use crate::gitcli::Git;
-use commonty_ci_core::trigger::{SecretMode, TriggerDecision};
+pub use commonty_ci_core::trigger::SecretMode;
+use commonty_ci_core::trigger::TriggerDecision;
 use commonty_ci_workflow::{
     context::Context,
     event::{Event, Repo, ZERO},

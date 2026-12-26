@@ -1353,7 +1353,7 @@ function settings(p, host, root) {
 }
 
 // what the site's parts need of this screen
-const shows = (p) => ({ ago, commit: (id) => link(to.commit(p.owner, p.repo, id), { className: "id", text: short(id) }), pull: (n) => to.pull(p.owner, p.repo, n), actions: to.actions(p.owner, p.repo) });
+const shows = (p) => ({ ago, copy: copyButton, commit: (id) => link(to.commit(p.owner, p.repo, id), { className: "id", text: short(id) }), pull: (n) => to.pull(p.owner, p.repo, n), actions: to.actions(p.owner, p.repo) });
 
 // the repository's site (docs/design/sites.md)
 function site(p, host, root) {

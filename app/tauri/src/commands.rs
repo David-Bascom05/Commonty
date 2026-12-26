@@ -385,9 +385,17 @@ pub fn git(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json:
     let action = commonty_app_git::git::action(action)?;
     // a site's deployment, for the member's own browser: the address is made
     // here, never one the window names
-    if let ("site", Some(repo), Some(id)) = (what.as_str(), asked["repo"].as_str(), asked["open"].as_str()) {
+    let site = asked["repo"].as_str().filter(|_| what == "site");
+    let address = match (site, asked["open"].as_str(), asked["visit"].as_object()) {
+        (Some(repo), Some(id), _) => Some(commonty_app_git::sites::open(&device, repo, id)?),
+        (Some(repo), None, Some(v)) => {
+            let pull = v.get("pull").map(|n| serde_json::from_value(n.clone())).transpose().map_err(|e| e.to_string())?;
+            Some(commonty_app_git::sites::address(&device, repo, pull)?)
+        }
+        _ => None,
+    };
+    if let Some(address) = address {
         use tauri_plugin_opener::OpenerExt;
-        let address = commonty_app_git::sites::open(&device, repo, id)?;
         app.opener().open_url(address, None::<&str>).map_err(|e| e.to_string())?;
         return Ok(serde_json::json!({ "ok": true }));
     }

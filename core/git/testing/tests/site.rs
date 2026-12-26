@@ -100,6 +100,8 @@ fn a_site_is_set_up_from_what_the_repository_is_and_taken_down_again() {
 
     secrets_of_a_site(&w);
     builds_and_their_logs(&w);
+    started_once_it_can_be(&w);
+    seen_while_it_is_built(&w);
     built_again_when_due(&w);
     assert_eq!(site("My_Blog", Some(json!({ "to": "remove" }))).unwrap()["site"], Value::Null);
     let mut c = open(&w.p("laptop")).unwrap();
@@ -300,4 +302,95 @@ fn builds_and_their_logs(w: &World) {
     let text = long["text"].as_str().unwrap();
     assert!(long["cut"] == true && text.len() <= 256 << 10 && text.lines().all(|l| l == "a line of it"));
     assert!(log("none").is_err());
+}
+
+// the Site tab says a build waits, goes on and is over, not a pull request's;
+// the site's address is given once it answers there
+fn seen_while_it_is_built(w: &World) {
+    use commonty_ci_workflow::{event::Event, event::Repo, graph::Conclusion, Who};
+    use commonty_git::{dispatch, siteapp};
+    let local = commonty_git::app::Local::new(&w.p("building"), "ann").with_sites(Some("sites.example".into()));
+    let mut c = open(&w.p("laptop")).unwrap();
+    c.sync().unwrap();
+    let mut seen = || local.run(&mut c, serde_json::from_value(json!({ "do": "site", "repo": "My_Blog" })).unwrap()).unwrap()["site"]["building"].clone();
+    assert_eq!(seen(), Value::Null);
+
+    let queue = dispatch::Queue::at(&local.dir);
+    let text = std::fs::read(w.p("a").join(siteapp::FILE)).unwrap();
+    let of = Repo { owner: "ann".into(), name: "My_Blog".into(), default_branch: "main".into(), public: false };
+    let begin = |commit: &str, pull: Option<u64>| {
+        let event = Event::push(&of, "refs/heads/main", &"0".repeat(40), &commit.repeat(40), false, "ann", None, vec![]);
+        let d = dispatch::Dispatch {
+            repo: &of, settings: &Default::default(), account_mode: dispatch::SecretMode::Broker, who: Who { writer: true, approved: false },
+            allowance_left: false, now: 10, actions: None, pull: pull.map(|number| dispatch::PullSource { number, fork: None }),
+        };
+        let (specs, wrong) = dispatch::dispatch(&d, &[(siteapp::FILE.into(), text.clone())], &event, &queue).unwrap();
+        assert!(wrong.is_empty(), "{wrong:?}");
+        specs.into_iter().next().unwrap()
+    };
+    begin("7", Some(3));
+    assert_eq!(seen(), Value::Null, "a pull request's build is not the site's");
+    let one = begin("8", None);
+    assert_eq!(seen(), json!({ "commit": "8".repeat(40), "summary": null, "waits": true }));
+    queue.take(&one.job).unwrap();
+    assert_eq!(seen()["waits"], false);
+    queue.runs().report(&one, Conclusion::Success, Default::default(), &queue, 20).unwrap();
+    assert_eq!(seen(), Value::Null);
+
+    let mut address = |pull| siteapp::address(&mut c, &local, "My_Blog", pull);
+    assert!(address(None).unwrap_err().contains("your hardware only"));
+    w.site("My_Blog", Some(json!({ "to": "mineOnly", "on": false }))).unwrap();
+    let mut c = open(&w.p("laptop")).unwrap();
+    c.sync().unwrap();
+    let mut address = |pull| siteapp::address(&mut c, &local, "My_Blog", pull);
+    assert_eq!(address(None).unwrap(), "https://blog--ann.sites.example/");
+    assert!(address(Some(3)).is_err(), "no preview is there");
+}
+
+// a push whose build cannot start says why on the Site tab and is started by
+// itself, ever more seldom; one that started, or a newer push, ends it
+fn started_once_it_can_be(w: &World) {
+    use commonty_git::{dispatch::Queue, repo::now, siteapp};
+    let local = commonty_git::app::Local::new(&w.p("unbuilt"), "ann");
+    let push = |text: &str| {
+        std::fs::write(w.p("a").join(siteapp::FILE), text).unwrap();
+        w.git("a", &["add", "-A"]);
+        w.git("a", &["commit", "-q", "-m", "a build"]);
+        w.git("a", &["push", "-q", "origin", "main"]);
+    };
+    let build = |uses: &str| format!("on: push\njobs:\n  site:\n    runs-on: ubuntu-latest\n    steps:\n      - {uses}\n");
+    let fresh = || {
+        let mut c = open(&w.p("laptop")).unwrap();
+        c.sync().unwrap();
+        c
+    };
+    let start = |at: u64| siteapp::build_unbuilt(&mut fresh(), &local, "My_Blog", at).unwrap();
+    let said = || local.run(&mut fresh(), serde_json::from_value(json!({ "do": "site", "repo": "My_Blog" })).unwrap()).unwrap()["site"]["unbuilt"].clone();
+    w.git("a", &["pull", "-q", "origin", "main"]);
+    let own = std::fs::read_to_string(w.p("a").join(siteapp::FILE)).unwrap();
+    assert_eq!((start(now()), said()), (0, Value::Null));
+
+    push(&build("uses: nobody/nothing@v1"));
+    assert_eq!(commonty_git::queue::pushed_again(&mut fresh(), &local, "My_Blog", siteapp::FILE).unwrap(), 0);
+    let v = said();
+    assert!(v["summary"] == "a build" && v["why"].as_str().unwrap().contains("nobody/nothing"), "{v}");
+    assert_eq!(siteapp::unbuilts(&local), ["My_Blog"]);
+    let due = |commit: &str| -> Value { serde_json::from_slice::<Value>(&std::fs::read(w.p("unbuilt/site-unbuilt/My_Blog.note")).unwrap()).unwrap()[commit].clone() };
+    assert_eq!((start(now() + 30), due("tries")), (0, json!(0)), "not at once");
+    assert_eq!((start(now() + 70), due("tries")), (0, json!(1)), "a minute later");
+    assert_eq!((start(now() + 70), due("tries")), (0, json!(1)), "then two");
+
+    // a newer push, made and built elsewhere
+    push(&build("run: make"));
+    assert_eq!((said(), start(now() + 130), siteapp::unbuilts(&local)), (Value::Null, 0, vec![]));
+    // what stood in its way is gone
+    w.git("a", &["fetch", "-q", "origin", "main"]);
+    let tip = std::fs::read_to_string(w.p("a/.git/refs/heads/main")).unwrap();
+    std::fs::write(w.p("unbuilt/site-unbuilt/My_Blog.note"), json!({ "commit": tip.trim(), "why": "no answer", "at": now() - 90, "tries": 0 }).to_string()).unwrap();
+    assert_eq!(said()["why"], "no answer");
+    assert_eq!(start(now()), 1, "started by itself");
+    assert_eq!((said(), siteapp::unbuilts(&local)), (Value::Null, vec![]));
+    let queue = Queue::at(&local.dir);
+    assert!(queue.list().iter().all(|s| s.workflow == siteapp::FILE && s.event == "push" && s.branch == "main"));
+    push(&own);
 }
