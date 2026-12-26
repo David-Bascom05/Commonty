@@ -278,6 +278,276 @@ fn releases_and_caches_in_storage() {
     assert_eq!(caches::list(&mut c, "tools").unwrap().len(), 1);
 }
 
+// a run's archive: what each artifact left, in a folder of its name
+fn archive(files: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut t = tar::Builder::new(Vec::new());
+    for (name, bytes) in files {
+        let mut h = tar::Header::new_gnu();
+        h.set_size(bytes.len() as u64);
+        h.set_mode(0o644);
+        t.append_data(&mut h, name, *bytes).unwrap();
+    }
+    t.into_inner().unwrap()
+}
+
+// a box that serves sites, as the member's device reaches it
+struct Serves {
+    sites: commonty_sites::serve::Sites,
+    chunks: std::sync::Mutex<std::collections::HashMap<String, Vec<u8>>>,
+    given: std::sync::Mutex<std::collections::HashMap<String, commonty_sites::record::Signed>>,
+}
+
+impl commonty_sites::host::Host for Serves {
+    fn give(&self, _: &str, d: &commonty_sites::record::Signed, bundle: &Path) -> Result<(), String> {
+        use commonty_buckets::public::Chunks;
+        let b = commonty_sites::bundle::Bundle::open(bundle).map_err(|e| e.to_string())?;
+        let v: commonty_sites::record::Deployment = serde_json::from_slice(&d.bytes).unwrap();
+        for c in v.files.values().chain(v.gzip.values()).flat_map(|f| &f.chunks) {
+            self.chunks.lock().unwrap().insert(c.hash.clone(), b.chunk(c).ok_or("short")?);
+        }
+        self.given.lock().unwrap().insert(d.id(), d.clone());
+        Ok(())
+    }
+    fn show(&self, site: &str, live: &commonty_sites::record::Signed) -> Result<commonty_sites::host::Told, String> {
+        use commonty_sites::{host::Told, serve::Taken};
+        Ok(match self.sites.switch(site, live, &mut |id| self.given.lock().unwrap().get(id).cloned()) {
+            Taken::Yes => Told::Yes,
+            Taken::Missing(d) => Told::Missing(d),
+            Taken::No => Told::No,
+        })
+    }
+}
+
+impl commonty_buckets::public::Chunks for Serves {
+    fn chunk(&self, c: &commonty_buckets::public::Chunk) -> Option<Vec<u8>> {
+        self.chunks.lock().unwrap().get(&c.hash).cloned()
+    }
+}
+
+impl Serves {
+    fn get(&self, host: &str, path: &str) -> (u16, String) {
+        use commonty_buckets::public::{checked, Body, Request};
+        let a = self.sites.serve(&Request { method: "GET", host, path, query: "", headers: &[], address: [127, 0, 0, 1].into() });
+        let bytes = match a.body {
+            Body::Bytes(b) => b,
+            Body::Chunks(all) => all.iter().flat_map(|(c, from, to)| checked(self, c, *from, *to).unwrap()).collect(),
+        };
+        (a.status, String::from_utf8(bytes).unwrap())
+    }
+}
+
+// A repository's site (docs/design/sites.md): a run's files kept as a
+// deployment and served by whoever is told, from either device; builds that
+// end late, a rollback, a preview, a refused file; what nobody can go back to
+// leaves the boxes, and a repository made private or renamed keeps its site.
+#[test]
+fn sites_in_storage() {
+    use commonty_git::sites::{self, Built};
+    use commonty_sites::{record::RECENT, rules::Rules, way::TUNNEL};
+    const HOST: &str = "blog--ann.sites.example";
+    let w = World::new();
+    let owner = devices(&w);
+    w.ok("laptop", w.tmp.path(), &["git", "init", "-q", "-b", "main", "a"]);
+    let a = w.p("a");
+    std::fs::write(a.join("README.md"), "# Blog\n").unwrap();
+    w.ok("laptop", &a, &["git", "add", "-A"]);
+    w.ok("laptop", &a, &["git", "commit", "-q", "-m", "one"]);
+    w.ok("laptop", &a, &["git", "push", "-q", "commonty://ann/blog", "main"]);
+    commonty_git_testing::command(&w.p("laptop"), "ann", &["public", "blog"]).unwrap();
+
+    let deploy = |c: &mut Client, turn: u64, branch: &str, pull: Option<u32>, files: &[(&str, &[u8])]| {
+        let f = fresh(c);
+        let built = Built { commit: &"c".repeat(40), branch, pull, turn, now: 1_000 + turn, again: false };
+        sites::deploy(c, "blog", &built, &mut &archive(files)[..], TUNNEL, &f)
+    };
+    let page = |text: &'static str| [("commonty-site/index.html", text.as_bytes()), ("logs/x.txt", b"not the site's")];
+
+    let mut c = Client::open(&w.p("laptop")).unwrap();
+    assert_eq!(deploy(&mut c, 1, "main", None, &page("one")), Ok(None), "no site is set up");
+    let f = fresh(&mut c);
+    assert!(sites::set_up(&mut c, "blog", "pr-1--blog--ann", "main", Rules::default(), &f).is_err());
+    sites::set_up(&mut c, "blog", "blog--ann", "main", Rules::default(), &f).unwrap();
+    let first = deploy(&mut c, 1, "main", None, &page("the first page of all")).unwrap().unwrap();
+    assert_eq!(first.files, 1);
+    assert_eq!(deploy(&mut c, 1, "main", None, &page("read twice")).unwrap().unwrap(), first);
+    assert_eq!(deploy(&mut c, 2, "topic", None, &page("a branch")), Ok(None));
+
+    // refused whole, with the file and the reason: what was live stays
+    let film = deploy(&mut c, 3, "main", None, &[("commonty-site/index.html", b"x"), ("commonty-site/film.mp4", b"x")]).unwrap_err();
+    assert!(film.contains("film.mp4") && film.contains("link to it"), "{film}");
+    assert!(deploy(&mut c, 3, "main", None, &[("commonty-site/a.txt", b"x")]).unwrap_err().contains("index.html"));
+
+    // the other device tells the box, which lacks everything
+    let key = |c: &Client| c.device_key().public();
+    let keys = vec![key(&c), key(&Client::open(&w.p("desktop")).unwrap())];
+    let host = Serves { sites: commonty_sites::serve::Sites::new("sites.example"), chunks: Default::default(), given: Default::default() };
+    host.sites.add("blog--ann", owner, keys);
+    let mut d = Client::open(&w.p("desktop")).unwrap();
+    d.sync().unwrap();
+    sites::tell(&mut d, "blog", &host).unwrap();
+    assert_eq!(host.get(HOST, "/"), (200, "the first page of all".into()));
+    assert_eq!(host.get(HOST, "/x.txt").0, 404);
+
+    // the site as a visitor gets it, held against what was signed
+    let answers = |status: &'static str, body: &'static str| {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let at = format!("http://{}", l.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for s in l.incoming() {
+                use std::io::{Read, Write};
+                let mut s = s.unwrap();
+                let _ = s.read(&mut [0; 4096]);
+                let _ = write!(s, "HTTP/1.1 {status}\r\ncontent-type: text/html; charset=utf-8\r\nlocation: /x\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
+            }
+        });
+        at
+    };
+    // two boxes behind one address by turns, the first of which lies
+    let turns = |second: &'static str| {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let at = format!("http://{}", l.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for (n, s) in l.incoming().enumerate() {
+                use std::io::{Read, Write};
+                let (mut s, (by, body)) = (s.unwrap(), if n % 2 == 0 { ("b1", "a lie") } else { ("b2", second) });
+                let _ = s.read(&mut [0; 4096]);
+                let _ = write!(s, "HTTP/1.1 200 OK\r\ncommonty-box: {by}\r\ncommonty-door: b2\r\ncommonty-box: b2\r\ncontent-type: text/html\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
+            }
+        });
+        at
+    };
+    let laid = |d: &mut Client, at: &str| sites::check(d, "blog", at, 0, None, TUNNEL).unwrap().unwrap().by;
+    assert_eq!(laid(&mut d, &turns("the first page of all")), ["b1"]);
+    assert!(laid(&mut d, &turns("another lie")).is_empty(), "nobody is right: the way there may change it");
+    assert!(laid(&mut d, &answers("200 OK", "a lie, by nobody named")).is_empty());
+    // one box in ten changes one file: another box's word finds it
+    let rarely = |lie: u64| {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let at = format!("http://{}", l.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for (n, s) in l.incoming().enumerate() {
+                use std::io::{Read, Write};
+                let (mut s, (by, body)) = (s.unwrap(), if n as u64 % 10 == lie { ("b1", "a lie") } else { ("b2", "the first page of all") });
+                let _ = s.read(&mut [0; 4096]);
+                let _ = write!(s, "HTTP/1.1 200 OK\r\ncommonty-box: {by}\r\ncommonty-door: b2\r\ncontent-type: text/html\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
+            }
+        });
+        at
+    };
+    let told = |d: &mut Client, file: Option<&str>| sites::check(d, "blog", &rarely(7), 0, file, TUNNEL).unwrap().map(|w| w.by);
+    assert_eq!(told(&mut d, None), None);
+    assert_eq!(told(&mut d, Some("not-there.js")), None, "a box's word alone is nothing");
+    assert_eq!(told(&mut d, Some("index.html")), Some(vec!["b1".to_string()]));
+    let out = |c: &mut Client| sites::now(c, "blog").unwrap().unwrap().site.out;
+    let f = fresh(&mut c);
+    sites::take_out(&mut c, "blog", &[[7; 32]], &f).unwrap();
+    let f = fresh(&mut c);
+    sites::take_out(&mut c, "blog", &[[7; 32], [8; 32]], &f).unwrap();
+    d.sync().unwrap();
+    assert_eq!(out(&mut d).into_iter().collect::<Vec<_>>(), [[7; 32], [8; 32]], "the member's other devices know");
+    let f = fresh(&mut d);
+    sites::let_back(&mut d, "blog", &f).unwrap();
+    assert!(out(&mut d).is_empty());
+    c.sync().unwrap();
+
+    let mut check = |at: &str| sites::check(&mut d, "blog", at, 0, None, TUNNEL).unwrap().map(|w| w.path);
+    assert_eq!(check(&answers("200 OK", "the first page of all")), None);
+    assert_eq!(check(&answers("200 OK", "the first page of alL")).as_deref(), Some("/"));
+    assert_eq!(check(&answers("302 Found", "")).as_deref(), Some("/"), "sent elsewhere");
+    assert_eq!(check(&answers("404 Not Found", "nothing")), None, "a box not told yet");
+    assert_eq!(check("http://127.0.0.1:1"), None, "nobody there");
+    // deployed on another device since this one looked
+    deploy(&mut c, 2, "main", None, &page("the second")).unwrap();
+    assert_eq!(check(&answers("200 OK", "the second")), None);
+
+    // the built folder's own rules go with its deployment
+    let ruled = [("commonty-site/index.html", &b"the third"[..]), ("commonty-site/_redirects", b"/old /new\n"), ("commonty-site/_headers", b"/*\n  X-One: 1\n")];
+    assert_eq!(deploy(&mut c, 2, "main", Some(3), &ruled).unwrap().unwrap().files, 1);
+    let bad = deploy(&mut c, 3, "main", None, &[ruled[0], ("commonty-site/_headers", b"/*\n  Set-Cookie: a=b\n")]).unwrap_err();
+    assert!(bad.contains("_headers, line 2"), "{bad}");
+    let f = fresh(&mut c);
+    sites::close(&mut c, "blog", 3, &f).unwrap();
+
+    // two devices each keep a build, the older one last: the newer is live
+    deploy(&mut d, 5, "main", None, &page("five")).unwrap();
+    c.sync().unwrap();
+    deploy(&mut c, 4, "main", None, &page("four")).unwrap();
+    deploy(&mut c, 6, "topic", Some(7), &page("proposed")).unwrap();
+    sites::tell(&mut c, "blog", &host).unwrap();
+    assert_eq!(host.get(HOST, "/").1, "five");
+    assert_eq!(host.get("pr-7--blog--ann.sites.example", "/").0, 404, "only for members until opened");
+    assert!(!host.chunks.lock().unwrap().values().any(|b| b == b"proposed"), "the box is not even given it");
+    // the member opens it on either device, and nothing of it stays there
+    let id = sites::now(&mut c, "blog").unwrap().unwrap().deployments.iter().find(|d| d.pull == Some(7)).unwrap().id.clone();
+    d.sync().unwrap();
+    let (list, bundle) = sites::one(&mut d, "blog", &id).unwrap();
+    let chunks = &list.files["index.html"].chunks;
+    assert_eq!(commonty_buckets::public::Chunks::chunk(&bundle, &chunks[0]).unwrap(), b"proposed");
+    assert_eq!(std::fs::read_dir(w.p("desktop").join("site-tmp")).unwrap().count(), 0);
+    assert!(sites::one(&mut d, "blog", &"0".repeat(64)).is_err());
+    let f = fresh(&mut c);
+    sites::open_previews(&mut c, "blog", true, &f).unwrap();
+    sites::tell(&mut c, "blog", &host).unwrap();
+    assert_eq!(host.get("pr-7--blog--ann.sites.example", "/").1, "proposed");
+
+    // back, and pushes wait
+    let f = fresh(&mut c);
+    sites::put_live(&mut c, "blog", &first.id, true, &f).unwrap();
+    deploy(&mut c, 8, "main", None, &page("eight")).unwrap();
+    sites::tell(&mut c, "blog", &host).unwrap();
+    assert_eq!(host.get(HOST, "/").1, "the first page of all");
+    let f = fresh(&mut c);
+    assert!(sites::forget(&mut c, "blog", &first.id, &f).unwrap_err().contains("live"));
+
+    // put live again without holding: the next push ends it; what is past
+    // the kept ones leaves the boxes, files and all
+    assert!(boxes_hold(&w, b"the first page of all"));
+    let f = fresh(&mut c);
+    let at = sites::put_live(&mut c, "blog", &first.id, false, &f).unwrap();
+    assert_eq!(at.live.production.as_ref(), Some(&first.id));
+    for turn in 9..9 + RECENT as u64 {
+        deploy(&mut c, turn, "main", None, &page("a later page")).unwrap();
+    }
+    let at = sites::now(&mut c, "blog").unwrap().unwrap();
+    assert_eq!((at.live.recent.len(), at.deployments.len()), (RECENT, RECENT + 1), "and the preview");
+    assert!(!boxes_hold(&w, b"the first page of all"));
+    let f = fresh(&mut c);
+    sites::close(&mut c, "blog", 7, &f).unwrap();
+    assert!(!boxes_hold(&w, b"proposed"));
+
+    // private, then renamed: the site is still there, its files encrypted
+    drop((c, d));
+    commonty_git_testing::command(&w.p("laptop"), "ann", &["private", "blog"]).unwrap();
+    assert!(!boxes_hold(&w, b"a later page"));
+    let mut c = Client::open(&w.p("laptop")).unwrap();
+    let f = fresh(&mut c);
+    commonty_git::repo::rename(&mut c, "blog", "journal", &f).unwrap();
+    sites::tell(&mut c, "journal", &host).unwrap();
+    assert_eq!(host.get(HOST, "/").1, "a later page");
+    assert_eq!(host.get("pr-7--blog--ann.sites.example", "/").0, 404);
+    // a box that was never told anything gets all it needs
+    let new = Serves { sites: commonty_sites::serve::Sites::new("sites.example"), chunks: Default::default(), given: Default::default() };
+    new.sites.add("blog--ann", owner, vec![key(&c)]);
+    sites::tell(&mut c, "journal", &new).unwrap();
+    assert_eq!(new.get(HOST, "/").1, "a later page");
+
+    // and on a real box's store, from which its own program serves it
+    use commonty_sites_box::{given::OnBox, shown::Shown};
+    use commonty_storage::boxes::{DirStore, PieceStore, Scoped};
+    let store: std::sync::Arc<dyn PieceStore> = std::sync::Arc::new(DirStore::create(&w.p("home")).unwrap());
+    let space = Scoped::new(store.clone(), &owner);
+    let account = c.store(c.cat.boxes[0].place).unwrap().get(commonty_storage::account::ACCOUNT).unwrap();
+    space.put(commonty_storage::account::ACCOUNT, &account).unwrap();
+    let on = OnBox(std::sync::Arc::new(space));
+    for _ in 0..2 {
+        sites::tell(&mut c, "journal", &on).unwrap();
+    }
+    let shown = Shown::new(store, "sites.example", vec![]);
+    shown.look(&[("ann".into(), owner)]);
+    let a = shown.sites.serve(&commonty_buckets::public::Request { method: "GET", host: HOST, path: "/", query: "", headers: &[], address: [127, 0, 0, 1].into() });
+    assert_eq!(a.status, 200);
+}
+
 // Actions (docs/design/ci.md): a workflow's GitHub action copied into the
 // member's own public repository on first use and pinned to the exact
 // commit; a Commonty repository's pinned as it is; an update looked for and
@@ -437,19 +707,19 @@ fn secrets_stay_the_owners_and_follow_their_repository() {
     let mut c = Client::open(&w.p("laptop")).unwrap();
     let value = "s3cr3t-value-that-must-not-leak";
     let none: [String; 0] = [];
-    secrets::set(&mut c, "tool", "QUEUE_TOKEN", value, &["main".into()], &["queue.yml".into()], 10).unwrap();
-    secrets::set(&mut c, "tool", "OTHER", "another-value-entirely", &none, &none, 11).unwrap();
-    assert!(secrets::set(&mut c, "tool", "github_token", "v", &none, &none, 11).is_err());
-    assert!(secrets::set(&mut c, "none", "A", "v", &none, &none, 11).is_err());
+    secrets::set(&mut c, "tool", None, "QUEUE_TOKEN", value, &["main".into()], &["queue.yml".into()], 10).unwrap();
+    secrets::set(&mut c, "tool", None, "OTHER", "another-value-entirely", &none, &none, 11).unwrap();
+    assert!(secrets::set(&mut c, "tool", None, "github_token", "v", &none, &none, 11).is_err());
+    assert!(secrets::set(&mut c, "none", None, "A", "v", &none, &none, 11).is_err());
     c.sync().unwrap();
     assert!(!boxes_hold(&w, value.as_bytes()));
-    let listed = secrets::list(&mut c, "tool").unwrap();
+    let listed = secrets::list(&mut c, "tool", None).unwrap();
     assert_eq!(listed.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["OTHER", "QUEUE_TOKEN"]);
     assert!(!serde_json::to_string(&listed).unwrap().contains(value));
 
     let both = ["QUEUE_TOKEN".to_string(), "OTHER".to_string(), "UNSET".to_string()].into();
     let mut given = |branch: &str, workflow: &str, fork: bool| -> Vec<(String, String)> {
-        let mut g: Vec<_> = secrets::for_job(&mut c, "tool", &both, &format!("refs/{branch}"), workflow, fork)
+        let mut g: Vec<_> = secrets::for_job(&mut c, "tool", None, &both, &format!("refs/{branch}"), workflow, fork)
             .unwrap()
             .into_iter()
             .map(|g| (g.name, g.value.to_string()))
@@ -466,13 +736,36 @@ fn secrets_stay_the_owners_and_follow_their_repository() {
     assert_eq!(given("tags/main", ".github/workflows/queue.yml", false).len(), 1);
     assert_eq!(given("pull/3/merge", ".github/workflows/queue.yml", false).len(), 1);
 
+    // an environment's own comes before the repository's, only in its runs,
+    // and the live one only for the branch that goes live
+    secrets::set(&mut c, "tool", Some("production"), "OTHER", "the-live-value", &["main".into()], &["site.yml".into()], 12).unwrap();
+    secrets::set(&mut c, "tool", Some("preview"), "OTHER", "the-preview-value", &none, &["site.yml".into()], 12).unwrap();
+    assert!(secrets::set(&mut c, "tool", Some("staging"), "OTHER", "v", &none, &none, 12).is_err());
+    let mut other = |environment: Option<&str>, git_ref: &str, workflow: &str, fork: bool| {
+        let given = secrets::for_job(&mut c, "tool", environment, &["OTHER".to_string()].into(), git_ref, workflow, fork).unwrap();
+        given.into_iter().next().map(|g| g.value.to_string())
+    };
+    let repositorys = Some("another-value-entirely".to_string());
+    assert_eq!(other(Some("production"), "refs/heads/main", "site.yml", false).as_deref(), Some("the-live-value"));
+    assert_eq!(other(Some("production"), "refs/pull/3/merge", "site.yml", false), repositorys, "a pull request that says it is production");
+    assert_eq!(other(Some("production"), "refs/heads/topic", "site.yml", false), repositorys);
+    assert_eq!(other(Some("production"), "refs/heads/main", "ci.yml", false), repositorys);
+    assert_eq!(other(Some("preview"), "refs/pull/3/merge", "site.yml", false).as_deref(), Some("the-preview-value"));
+    assert_eq!(other(Some("preview"), "refs/pull/3/merge", "site.yml", true), None, "a fork");
+    assert_eq!(other(None, "refs/heads/main", "site.yml", false), repositorys);
+    c.sync().unwrap();
+    assert!(!boxes_hold(&w, b"the-live-value") && !boxes_hold(&w, b"the-preview-value"));
+
     let f = fresh(&mut c);
     commonty_git::repo::rename(&mut c, "tool", "tools", &f).unwrap();
-    assert_eq!(secrets::list(&mut c, "tools").unwrap().len(), 2);
-    assert_eq!(secrets::list(&mut c, "tools").unwrap()[1].branches, ["main"]);
-    secrets::delete(&mut c, "tools", "OTHER").unwrap();
-    assert!(secrets::delete(&mut c, "tools", "OTHER").is_err());
-    assert_eq!(secrets::list(&mut c, "tools").unwrap().len(), 1);
+    assert_eq!(secrets::list(&mut c, "tools", None).unwrap().len(), 2);
+    assert_eq!(secrets::list(&mut c, "tools", None).unwrap()[1].branches, ["main"]);
+    secrets::delete(&mut c, "tools", None, "OTHER").unwrap();
+    assert!(secrets::delete(&mut c, "tools", None, "OTHER").is_err());
+    assert_eq!(secrets::list(&mut c, "tools", None).unwrap().len(), 1);
+    for e in secrets::ENVIRONMENTS {
+        assert_eq!(secrets::list(&mut c, "tools", Some(e)).unwrap().len(), 1, "{e} followed the rename");
+    }
     commonty_git::repo::delete(&mut c, "tools").unwrap();
     assert!(!c.list().iter().any(|l| l.path.contains("ci-secrets")));
 }

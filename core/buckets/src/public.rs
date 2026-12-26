@@ -156,7 +156,7 @@ pub struct Request<'a> {
 }
 
 impl Request<'_> {
-    fn header(&self, name: &str) -> Option<&str> {
+    pub fn header(&self, name: &str) -> Option<&str> {
         self.headers.iter().find(|(n, _)| n.eq_ignore_ascii_case(name)).map(|(_, v)| v.as_str())
     }
 }
@@ -339,7 +339,10 @@ impl Public {
             let name = if path.is_empty() || path.ends_with('/') { format!("{path}index.html") } else { path };
             match list.files.get(&name) {
                 Some(f) if f.chunks.iter().any(|c| down.contains(&c.hash)) => return taken,
-                Some(f) => file(&list, f, req),
+                Some(f) => {
+                    let cache = if list.immutable { "public, max-age=31536000, immutable" } else { "public, max-age=60" };
+                    file(f, req, cache, plain)
+                }
                 None => says(404, "Nothing here"),
             }
         };
@@ -358,13 +361,10 @@ impl Public {
     }
 }
 
-fn file(list: &List, f: &File, req: &Request) -> Answer {
+/// One file's answer: conditions, ranges and which chunks to send. `plain` is
+/// the answer every status starts from.
+pub fn file(f: &File, req: &Request, cache: &str, plain: impl Fn(u16) -> Answer) -> Answer {
     let etag = format!("\"{}\"", f.etag);
-    let cache = if list.immutable {
-        "public, max-age=31536000, immutable"
-    } else {
-        "public, max-age=60"
-    };
     let with = |status| {
         let mut a = plain(status);
         for (n, v) in [("etag", etag.as_str()), ("cache-control", cache), ("accept-ranges", "bytes")] {

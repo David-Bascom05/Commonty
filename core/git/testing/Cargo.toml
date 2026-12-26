@@ -10,6 +10,8 @@ publish = false
 [dependencies]
 commonty-git = { path = "../remote" }
 commonty-agent = { path = "../../../app/agent" }
+commonty-sites = { path = "../../sites" }
+commonty-sites-box = { path = "../../sites/box" }
 commonty-storage = { path = "../../storage/store" }
 commonty-storage-net = { path = "../../storage/net" }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
