@@ -5,7 +5,6 @@
 "use strict";
 
 import { el, icon } from "../../kit/dom.js";
-import { menuButton } from "../../kit/menu.js";
 import { popup } from "../../kit/popup.js";
 import { to as gitTo } from "../git/git.js";
 import { act, addLine, field } from "./parts.js";
@@ -54,9 +53,14 @@ function tools(l, title, project) {
     try { await ctx.ask(l.kind === "web" ? { do: "resource", project, id: l.id, deleted: true } : { do: "unlink", id: l.id }); } catch (e) { ctx.fail(e); }
     ctx.refresh();
   };
-  const b = el("button", { type: "button", className: "x", ariaLabel: `More for ${title}`, title: "More" }, icon("more", 14)); // inside a chip, which the kit has not
-  return menuButton(b, [
-    ...(l.kind === "web" ? [{ label: "Change", icon: "pen", onpick: () => webPage(project, l) }] : []), { label: "Remove", icon: "trash", danger: true, onpick: gone }], { label: title });
+  const items = [...(l.kind === "web" ? [{ label: "Change", icon: "pen", onpick: () => webPage(project, l) }] : []), { label: "Remove", icon: "trash", danger: true, onpick: gone }];
+  // (inside a chip, which the kit has not; the menu is read when it is asked for)
+  const b = el("button", { type: "button", className: "x", ariaLabel: `More for ${title}`, title: "More", ariaHasPopup: "menu", ariaExpanded: "false", onclick: () => import("../../kit/menu.js").then(({ menu }) => {
+    if (!b.isConnected) return;
+    b.ariaExpanded = "true";
+    menu(b, items, { label: title, onclose: () => { b.ariaExpanded = "false"; } });
+  }, ctx.fail) }, icon("more", 14));
+  return b;
 }
 
 function chip(l, canEdit, project) {
