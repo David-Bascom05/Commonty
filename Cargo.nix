@@ -7638,6 +7638,10 @@ rec {
             packageId = "commonty-app-keystore";
           }
           {
+            name = "commonty-feed";
+            packageId = "commonty-feed";
+          }
+          {
             name = "commonty-network";
             packageId = "commonty-network";
           }

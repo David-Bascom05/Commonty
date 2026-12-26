@@ -48,6 +48,9 @@ the users Worker cannot tie to the account it gave it to. Each side gives the ot
 a **pass**, a key that writes to its inbox and does nothing else. Remove and Block
 take the pass off the list the box keeps, which is padded, so it counts nobody. A
 link opens one slot in its maker's inbox for one answer.
+The box tells the person's devices that something came (feed.md) and they read the
+inbox then; an open screen that shows friends also looks by itself (test:
+`what_a_friend_sends_is_found_on_a_signal_and_by_an_open_screen`).
 
 What can still be inferred: a box sees where an item came from. On a shared network
 that is an address; over the internet it is the device that connected, so a box that

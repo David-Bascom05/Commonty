@@ -167,11 +167,20 @@ const friends = {
       el("section", { className: "sect" }, el("h2", { text: "Who can ask me" }), parts.who,
         el("p", { className: "hint", text: "Being friends shares nothing by itself. It only puts you first in each other's lists." })));
     queueMicrotask(draw);
-    this.load();
+    this.load().then(() => this.again(page));
     return page;
   },
   async load() {
     try { const l = await people({ do: "list" }); if (here() === "friends") read(l); } catch (e) { fail(e); }
+  },
+  // while it is open, what comes in shows by itself
+  again(at) {
+    setTimeout(async () => {
+      if (page !== at || !at.isConnected) return;
+      const l = await people({ do: "listAgain" }).catch(() => null); // locked meanwhile
+      if (l && page === at && JSON.stringify(l) !== JSON.stringify(list)) read(l);
+      this.again(at);
+    }, 5000);
   },
   // read again where it stands: nothing typed is lost, the lists alone are drawn
   changed(services) { if (services.includes("people")) this.load(); },

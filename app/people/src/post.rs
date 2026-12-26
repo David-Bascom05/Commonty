@@ -36,6 +36,8 @@ pub(crate) struct Memory {
     keys: usize,
     // when the boxes were last asked whether Friends works yet (`live`)
     asked_live: Option<Instant>,
+    // when a round last began
+    looked: Option<Instant>,
     // the month whose asks are used up, as the users service said
     pub(crate) used_up: Option<u32>,
 }
@@ -104,7 +106,19 @@ fn look_live(sitting: &Sitting) -> Result<bool, String> {
     Ok(true)
 }
 
+/// How long an open screen shows what is here before the boxes are asked
+/// again: with a box followed, what comes is told (feed.md), and this is only
+/// for a signal that was lost
+pub(crate) fn look_every(following: bool) -> Duration {
+    Duration::from_secs(if following { 300 } else if cfg!(test) { 1 } else { 15 })
+}
+
+pub(crate) fn look_due(sitting: &Sitting, every: Duration) -> bool {
+    sitting.memory(|h: &mut Held| h.post.looked.is_none_or(|t| t.elapsed() >= every)) == Some(true)
+}
+
 fn round(sitting: &Sitting) -> Result<(), String> {
+    sitting.memory(|h: &mut Held| h.post.looked = Some(Instant::now()));
     let r = crate::reading(sitting)?;
     let boxes = sitting.device().net.stores();
     // before anyone here chose anything there is nothing to send or to read

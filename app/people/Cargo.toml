@@ -25,6 +25,8 @@ serde_json = "1"
 commonty-app-core = { path = "../core" }
 commonty-app-device = { path = "../device", features = ["testing"] }
 commonty-app-keystore = { path = "../keystore" }
+# the topic a box tells of
+commonty-feed = { path = "../../core/feed" }
 # the controller's word that a server is on a box
 commonty-accounts-guests = { path = "../../core/accounts/guests" }
 commonty-network = { path = "../../core/network" }

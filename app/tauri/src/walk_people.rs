@@ -67,7 +67,7 @@ pub fn people(action: &Value) -> Result<Value, String> {
     with(|w| {
         let id = action["person"].as_str().unwrap_or("");
         match action["do"].as_str().unwrap_or("") {
-            "list" => {}
+            "list" | "listAgain" => {}
             "servers" => return Ok(servers(w)),
             "showServer" => {
                 let name = action["server"].as_str().unwrap_or("").to_string();

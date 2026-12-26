@@ -243,6 +243,10 @@ impl World {
 fn list(d: &Device) -> Value {
     d.people(&Ask::List).unwrap()
 }
+// as an open screen reads it
+fn list_here(d: &Device) -> Value {
+    d.people(&Ask::ListAgain).unwrap()
+}
 fn names(d: &Device, which: &str) -> Vec<String> {
     list(d)[which].as_array().unwrap().iter().map(|p| p["name"].as_str().unwrap().to_string()).collect()
 }
@@ -727,4 +731,38 @@ fn letting_a_friend_in_does_not_bring_back_whom_the_owner_takes_off_at_that_mome
     });
     w.until(&all, "ben is let in", || on_list(ann, ben));
     assert!(!on_list(ann, cat));
+}
+
+// What a box's signal does, and what an open screen does with no box
+// followed: nobody runs a round by hand here
+#[test]
+fn what_a_friend_sends_is_found_on_a_signal_and_by_an_open_screen() {
+    crate::register();
+    let (w, p) = World::new(&["ann", "ben"]);
+    let (ann, ben) = (&p[0], &p[1]);
+    let waits = |what: &str, done: &dyn Fn() -> bool| {
+        let began = Instant::now();
+        while !done() {
+            assert!(began.elapsed() < Duration::from_secs(40), "never: {what}");
+            w.check();
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    };
+    let at_a_box = |part: &str| w.boxes.iter().any(|b| b.store.list("").unwrap().iter().any(|n| n.contains(part)));
+    let here = |d: &Device, which: &str| list_here(d)[which].as_array().unwrap().len();
+    // counting reads what is here and asks no box
+    let asks = || ann.people(&Ask::Count).unwrap()["count"].clone();
+    rounds(ann);
+    ben.people(&Ask::Ask { person: id(ann) }).unwrap();
+    waits("the ask is at a box", &|| at_a_box("/people/in/"));
+    assert_eq!(asks(), 0);
+    let told = commonty_app_device::feed::Pending { topics: [commonty_feed::Topic::Notice as u8].into(), ..Default::default() };
+    assert!(ann.sync_on_signal(&told, &|| ()));
+    waits("the signal brings it", &|| asks() == 1);
+    ann.people(&Ask::Accept { person: id(ben) }).unwrap();
+    // ben's open screen, with no box followed
+    waits("the open screen finds the yes", &|| here(ben, "friends") == 1);
+    placed(&w, ann, ann, "midgard");
+    show(ann, true);
+    waits("the open Games screen finds the server", &|| seen(ben) == ["ann midgard valheim false"]);
 }
