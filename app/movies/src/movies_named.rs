@@ -8,7 +8,7 @@ use commonty_movies_core::library::{Kind, Library, Title, Video};
 // the file's own name, without a folder it came with
 fn own(v: &Video) -> String {
     let last = v.name.rsplit(['/', '\\']).next().unwrap_or_default();
-    names::part(last).unwrap_or_else(|| if v.container.is_empty() { "Untitled".into() } else { format!("Untitled.{}", v.container) })
+    names::one_name(last).unwrap_or_else(|| if v.container.is_empty() { "Untitled".into() } else { format!("Untitled.{}", v.container) })
 }
 
 /// Each with its whole name. `called`: a title's name and year as Movies shows them
@@ -18,7 +18,7 @@ pub fn named<'a>(lib: &'a Library, called: impl Fn(&Title) -> (String, Option<u3
     titles.sort_by(|a, b| a.added.cmp(&b.added).then_with(|| a.id.cmp(&b.id)));
     let folders = names::told_apart(titles.iter().map(|t| {
         let (name, year) = called(t);
-        let name = names::part(&name).unwrap_or_else(|| "Untitled".into());
+        let name = names::one_name(&name).unwrap_or_else(|| "Untitled".into());
         match year { Some(y) if t.kind == Kind::Film => format!("{name} ({y})"), _ => name }
     }));
     let mut all: Vec<(String, &Video)> = Vec::new();

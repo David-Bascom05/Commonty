@@ -14,7 +14,7 @@ pub fn named<'a>(tracks: impl Iterator<Item = &'a Track>) -> Vec<(String, &'a Tr
     all.sort_by(|a, b| a.added.cmp(&b.added).then_with(|| a.id.cmp(&b.id)));
     let plain: Vec<String> = all.iter().map(|t| {
         let tags = t.tags();
-        let word = |w: &str, none: &str| names::part(w).unwrap_or_else(|| none.into());
+        let word = |w: &str, none: &str| names::one_name(w).unwrap_or_else(|| none.into());
         let artist = word(&album_artist(&tags), "Unknown artist");
         let album = word(tags.album.as_deref().unwrap_or_default(), "Unknown album");
         let title = word(tags.title.as_deref().unwrap_or_default(), "Untitled");
