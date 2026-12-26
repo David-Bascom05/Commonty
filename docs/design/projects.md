@@ -169,8 +169,9 @@ Quick filters       by symbols, typed, find in the list   -
 Saved views         own or the team's, favourites,        -
                     renamed, saved or put back when
                     shown otherwise
-Cycles              made by themselves, carried over,     what a cycle's page says of how the
-                    dates, progress in the list of them   cycle goes
+Cycles              made by themselves, carried over,     -
+                    dates, how each goes and who has
+                    what of it
 Triage              accept, decline, duplicate, snooze    by digit keys
 Labels, statuses    named, limits                         a label's colour and name, a team's
                                                           own statuses
@@ -398,6 +399,9 @@ links         Git links, page links, attachments (Integrations)
 - A right click on an issue, and the last symbol of its page, hold what else can
   be done to it: a copy of it opens New issue filled in as it is, its text too,
   with a closed one's status left to choose.
+- A cycle's page has a line on how it goes: the cycles beside it, its days, what
+  is done, under way and carried over, and each person's part, a press from
+  only theirs.
 - A saved view shown otherwise than it is saved says so in its bar, with a
   symbol to save it so and one to put it back; its last symbol renames, shares
   or deletes it.

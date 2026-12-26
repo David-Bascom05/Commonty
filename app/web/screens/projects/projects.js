@@ -156,7 +156,7 @@ async function refresh() {
     else if (p.kind === "projects") await Promise.all((home?.teams ?? []).filter((t) => !p.team || t.id === p.team).map((t) => ask({ do: "team", team: t.id }).then((m) => metas.set(t.id, m))));
     else if (p.kind === "cycles") cycleAns.set(p.team, await ask({ do: "cycles", team: p.team }));
     if (p.kind === "project") projectAns.set(p.project, await ask({ do: "project", id: p.project }));
-    if (["list", "mine", "project"].includes(p.kind)) await loadList(p);
+    if (["list", "mine", "project"].includes(p.kind)) await Promise.all([loadList(p), cycleOf(p) ? ask({ do: "cycles", team: p.team }).then((v) => cycleAns.set(p.team, v)) : null]);
     await Promise.all([inbox.load(p), links.load(p), p.kind === "settings" && p.team ? settings.load(p.team) : null]);
     if (ex.EXTRA_KINDS.includes(p.kind)) await ex.load(p);
     if (broken?.k === k) broken = null;
@@ -770,11 +770,42 @@ async function sendView(s, name, mine, id) {
   refresh();
 }
 
+// the cycle whose issues a list shows
+function cycleOf(p) {
+  if (p.kind !== "list" || !p.scope?.startsWith("cycle") || !meta(p.team)) return null;
+  return p.scope === "cycle" ? cycleNamed(meta(p.team), "current") : p.scope.slice(6);
+}
+
+// How a cycle goes, on a line above its issues: the ones beside it, its days,
+// what is done, and who has how much, each a press from only theirs
+function cycleHead(s) {
+  const m = meta(place.team), id = cycleOf(place), all = [...m.cycles].sort((a, b) => a.number - b.number), at = all.findIndex((c) => c.id === id);
+  const c = cycleAns.get(place.team)?.cycles.find((x) => x.id === id) ?? all[at];
+  const box = el("div", { className: "pj-cycle-head", role: "group", ariaLabel: "How this cycle goes" });
+  if (!c) return box;
+  const to = (by, name, label) => el("c-iconbutton", { className: name, icon: "down", label, size: "small", disabled: !all[at + by], onclick: () => moveTo({ ...place, scope: `cycle:${all[at + by].id}` }) });
+  const days = (a, b) => Math.round((new Date(`${b}T12:00`) - new Date(`${a}T12:00`)) / 864e5), today = cycleAns.get(place.team)?.today, n = (k) => `${k} ${k === 1 ? "day" : "days"}`;
+  const left = !today ? "" : today > c.end ? "Ended" : today < c.start ? `Starts in ${n(days(today, c.start))}` : `${n(days(today, c.end) + 1)} left`;
+  box.append(to(-1, "before", "The cycle before"), to(1, "after", "The cycle after"),
+    el("span", { className: "dates" }, icon("calendar", 14), `${shortDate(c.start)} to ${shortDate(c.end)}`), el("span", { className: "left", text: left }));
+  if (c.issues === undefined) return box;
+  const list = filterTerms(s), only = list.findIndex((t) => t.key === "assignee");
+  box.append(progress(c.done, c.issues), c.started ? sign("status-started", `${c.started} under way`, c.started) : "", c.carried ? sign("redo", `${c.carried} carried over`, c.carried) : "",
+    el("span", { className: "who" }, ...(c.people ?? []).map(([who, done, has]) => {
+      const name = who ? personName(m, who) : "No assignee", value = who ? name : "none", on = only >= 0 && !list[only].not && list[only].values.length === 1 && filters.has(list[only], value);
+      return el("button", { type: "button", className: "pj-sym", ariaPressed: String(on), title: `${name}: ${done} of ${has} done`, ariaLabel: `${name}: ${done} of ${has} done`, // as every symbol of Projects (symbols.js)
+        onclick: () => setFilter(s, on ? list.toSpliced(only, 1) : [...list.filter((t) => t.key !== "assignee"), filters.term({ key: "assignee", values: [value] })]) },
+      who ? face(name) : icon("nobody", 16), el("span", { className: "n", text: `${done}/${has}` }));
+    })));
+  return box;
+}
+
 function drawList() {
   const s = shape();
   const ans = listNow();
   const triage = place.scope === "triage";
   const box = el("div", { className: "pj-listwrap" }, toolbar(s, triage));
+  if (cycleOf(place)) box.append(cycleHead(s));
   if (!ans) { box.append(el("div", { className: "pj-loading", ariaBusy: "true" })); return box; }
   if (s.layout === "board" && ans.board && place.kind !== "mine") box.append(drawBoard(ans, s));
   else if (s.layout === "calendar" && place.kind !== "mine") {
