@@ -1,7 +1,7 @@
 # Add key: photos go up while the phone is locked
 
-Design only. Nothing of it is built. Read once by a second reader on
-2026-12-26; what that changed is in the text, and the answers are at the end.
+Being built. Read twice by a second reader on 2026-12-26, who agreed to it;
+what that changed is in the text, and the answers are at the end.
 
 Asked for by David, 2026-12-26: new photos on a phone go up by themselves,
 also while Commonty is locked. The phone may then only seal and add; the
@@ -31,7 +31,10 @@ The grant names: the account's storage name, the device, the add key, the
 account's generation, its number, when it ends (30 days on), and how much its
 drop may hold at once: 20 GiB and 20,000 parts, and never more than half of
 what the account had free when it was signed, so the account's own saves keep
-room. The phone signs a new one at an unlock when the last is a day old.
+room. That half is of all the account's phones together: a box adds up
+everything under `drops/` in the space, whoever put it there, and takes no
+more once it reaches the smallest half any grant still good names. The phone
+signs a new one at an unlock when the last is a day old.
 
 One device has one grant: the one with the highest number counts, whatever any
 clock says. Before it signs, the phone, unlocked, asks the boxes for its last
@@ -139,7 +142,7 @@ home may have the photos in the library before the phone is next opened.
    has gets no second entry.
 4. It waits until the file is stored as safely as every other file is, and
    reads the file back from there.
-5. It writes the item's name into a list kept in the account's storage, one
+5. It writes the item's name, as filed in, into a list kept in the account's storage, one
    for each add key. The library itself forgets a photo deleted for good, so
    without this list a box could bring one back.
 6. Only then does it delete the drop. An item on the list is never filed in
@@ -158,9 +161,18 @@ asks, for each item it sent, the list of items filed in, and then the drops:
 
 - on the list: done, for good. Whether the photo is still in the library does
   not matter: the person may have deleted it.
-- not on the list, its drop there: it waits to be filed in.
-- on neither for a week: the drop was lost, and the file is sent again as a
-  new item.
+- not on the list, its drop there and whole: it waits to be filed in.
+- not on the list, and for a week no box has had it whole (gone, damaged, or
+  partly cleared): the upload was lost, and the file is sent again as a new
+  item.
+
+Before a file is sent again the old item's name goes on the list, marked
+"given up". Else a lost copy that comes back later could bring back a photo
+deleted for good. In this order, so that a stop loses nothing: the phone
+writes down that the file is to be sent again; it puts the name on the list
+and syncs; it reads the list once more, and sends only if no device wrote
+meanwhile that it filed the old item in; then it sends. An item on the list as
+given up is cleared like one filed in.
 
 "Free up space" never counts a drop.
 
@@ -229,7 +241,10 @@ key; two devices filing one item at once; a device that read a drop, then
 another filed it, then the photo deleted for good; a stop after each step of
 Filing in; a file changed between two runs; an old grant shown again with the
 phone's clock set forward and back; an item from a key a year old; a box
-emptied with a drop on it; and a large video sent in ten runs.
+emptied with a drop on it; a large video sent in ten runs; two phones filling
+the account's half together; an item with a damaged or missing part, sent
+again after a week and not before; and an old copy that comes back after its
+file was sent again and the photo deleted for good.
 
 ## Answered by the second reader
 
@@ -237,3 +252,6 @@ emptied with a drop on it; and a large video sent in ten runs.
 2. Filing in needs, besides what is stored and read back, the list of items
    filed in, asked right before adding and before sending again.
 3. No set times for sending: a random wait of up to an hour is enough.
+4. Half of what was free counts all the account's phones together; an upload
+   that is damaged or partly cleared is sent again after a week; and before
+   that its old name goes on the list of items filed in.
