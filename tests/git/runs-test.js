@@ -68,6 +68,23 @@ try {
   all(".leg").find((b) => b.title === "deploy").click();
   await settle();
   is(work.querySelector(".run-job .note")?.textContent, "Waiting for build, test, lint, docs", "why it waits");
+  // a job on a box: its log so far, growing under a search that stays
+  let said = { here: true, text: "> Build\n\x1b[32mneedle\x1b[0m\n", cut: false };
+  answers.runLive = async (r, c, w, job) => { asked.push(["live", c, w, job]); return said; };
+  page.jobs[1].legs[0] = leg("lint", "running", null, { sent: t + 500, job: "cd".repeat(32) });
+  await new Promise((r) => { setTimeout(r, 3300); });
+  all(".leg").find((b) => b.title === "lint").click();
+  await settle();
+  is(JSON.stringify(asked.at(-1)), JSON.stringify(["live", commit, workflow, "cd".repeat(32)]), "that job's log is asked for");
+  is(all(".log-live .log-lines pre").at(-1)?.textContent, "> Build\nneedle", "the log so far, without its colours");
+  const box = work.querySelector(".log-find input");
+  box.value = "needle";
+  box.dispatchEvent(new Event("input", { bubbles: true }));
+  said = { ...said, text: "> Build\nneedle\nneedle again\n", cut: true };
+  await new Promise((r) => { setTimeout(r, 3300); });
+  is(work.querySelector(".log-find .count").textContent, "1 of 2", "what came is searched too");
+  is(work.querySelector(".log-find input"), box, "the search is left alone");
+  is(work.querySelector(".run-job .note").textContent, "The start is left out until the build ends.", "a long one says it is cut");
   await press("Stop");
   is(JSON.stringify(asked.at(-1)), JSON.stringify(["stop", commit, workflow]), "stopped");
   await press("Run failed jobs again");

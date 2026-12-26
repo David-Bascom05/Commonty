@@ -383,8 +383,8 @@ impl GitExt for Device {
             return local.public(path, query);
         }
         self.unlocked_now()?;
-        if let Action::RunLive { repo, commit, workflow } = &action {
-            return self.follow_run(repo, commit, workflow);
+        if let Action::RunLive { repo, commit, workflow, job } = &action {
+            return self.follow_run(repo, commit, workflow, job.as_deref());
         }
         if let Some(answer) = before_client(&local, &action) {
             count_behind(self, &me, &action, &answer);

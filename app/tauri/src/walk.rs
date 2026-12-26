@@ -972,6 +972,7 @@ fn git(action: Value, space: Option<&str>) -> Result<Value, String> {
     match a {
         commonty_git::app::Action::Public { path, query } => site(&path, &query),
         commonty_git::app::Action::PublicSave { name, .. } => crate::walk_save::save(&name, b"%PDF- soups", "GitSaveDialog"),
+        commonty_git::app::Action::RunLive { job: Some(job), .. } => walk_git()?.follow_job(&job),
         commonty_git::app::Action::RunLive { commit, .. } => walk_git()?.follow_site(&commit),
         // counted behind the answer, as the app does (git.rs, count_behind)
         commonty_git::app::Action::Activity => {
@@ -1345,6 +1346,14 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
         }
         if let Some(repo) = value["gitRun"].as_str() {
             walk_git()?.push_run(repo)?;
+            commonty_git::app::tell_moved(repo);
+        }
+        // its job `docs`: on a box, then done
+        if let Some(repo) = value["gitJob"].as_str() {
+            walk_git()?.job_starts(repo, "docs")?;
+        }
+        if let Some(repo) = value["gitJobDone"].as_str() {
+            walk_git()?.job_done(repo, "docs", true, commonty_app_git::gitworld::DOCS_LOG)?;
             commonty_git::app::tell_moved(repo);
         }
         if let Some(repo) = value["gitTaller"].as_str() {
@@ -2728,7 +2737,10 @@ fn desktop() -> Vec<Step> {
         s("GitRunSearch", "__w.type('.log-find input', 'beans')", "=document.querySelector('.log-find .count')?.textContent === '1 of 2' && document.querySelectorAll('.log-step[aria-expanded=true]').length === 2 && document.querySelector('mark.current')?.textContent === 'Beans'"),
         s("GitRunNext", "document.querySelector('.log-find c-iconbutton:last-child button').click()", "=((r) => (window.__note = `${document.querySelector('.log-find .count')?.textContent}, at ${Math.round(r.top)} of ${innerHeight}`) && document.querySelector('.log-find .count')?.textContent === '2 of 2' && document.querySelector('mark.current')?.textContent === 'beans' && r.top > 0 && r.bottom < innerHeight)(document.querySelector('mark.current').getBoundingClientRect())"),
         s("GitRunJob", "[...document.querySelectorAll('.run-graph .leg')].find((b) => b.title === 'docs').click()", "=document.querySelector('.run-job h2')?.textContent === 'docs' && document.querySelector('.run-job .note')?.textContent === 'Waiting for a box'"),
-        s("GitRunStopped", "__w.click('.run-head button', 'Stop')", "=document.querySelector('.run-head c-badge')?.textContent === 'Failed' && [...document.querySelectorAll('.run-graph .leg')].map((b) => b.querySelector('.run-mark').ariaLabel).join() === 'Passed,Failed,Cancelled,Cancelled,Did not run'"),
+        // on a box its log grows by itself, and is read step by step once it ends
+        s("GitRunLive", "__w.world({ gitJob: 'hedge' })", "=document.querySelector('.run-job c-badge')?.textContent === 'Running' && document.querySelector('.log-live')?.textContent.includes('digging the beds')"),
+        s("GitRunLiveOver", "__w.world({ gitJobDone: 'hedge' })", "=document.querySelector('.run-job c-badge')?.textContent === 'Passed' && document.querySelector('.log-step .name')?.textContent === 'Write' && !document.querySelector('.log-live')"),
+        s("GitRunStopped", "__w.click('.run-head button', 'Stop')", "=document.querySelector('.run-head c-badge')?.textContent === 'Failed' && [...document.querySelectorAll('.run-graph .leg')].map((b) => b.querySelector('.run-mark').ariaLabel).join() === 'Passed,Failed,Cancelled,Passed,Did not run'"),
         s("GitRunAgain", "__w.click('.run-head button', 'Run failed jobs again')", "=document.querySelector('.run-head c-badge')?.textContent === 'Running' && [...document.querySelectorAll('.run-graph .leg')].map((b) => b.querySelector('.run-mark').ariaLabel).join() === 'Queued,Waiting,Queued,Waiting'"),
         s("GitRunOver", "__w.click('.run-head button', 'Stop')", "=document.querySelector('.run-head c-badge')?.textContent !== 'Running' && [...document.querySelectorAll('.run-head button')].some((b) => b.textContent === 'Run failed jobs again')"),
         // a large repository, never opened here, over 50 Mbit/s and 40 ms away:

@@ -494,7 +494,7 @@ crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: Rule
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: Rulesets { repo: String }
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: RunAgain { repo: String, commit: String, workflow: String, all: bool }
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: RunDelete { repo: String, run: String }
-crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: RunLive { repo: String, commit: String, workflow: String }
+crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: RunLive { repo: String, commit: String, workflow: String, job: Option<String>}
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: RunLog { repo: String, run: String }
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: RunPage { repo: String, commit: String, workflow: String }
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: RunSave { repo: String, run: String, name: String }

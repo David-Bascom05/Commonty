@@ -400,13 +400,49 @@ impl World {
         Ok(commit)
     }
 
+    fn running_job(&self) -> Result<Option<commonty_git::dispatch::JobSpec>, String> {
+        match std::fs::read(self.root.join("running-job.json")) {
+            Ok(b) => serde_json::from_slice(&b).map(Some).map_err(|e| e.to_string()),
+            Err(_) => Ok(None),
+        }
+    }
+
+    fn take_job(&self, repo: &str, name: &str) -> Result<commonty_git::dispatch::JobSpec, String> {
+        let queue = commonty_git::dispatch::Queue::at(&self.root.join("git"));
+        let spec = queue.list().into_iter().find(|s| s.repo == repo && s.name.as_deref().unwrap_or(&s.job_name) == name).ok_or_else(|| format!("no queued job {name}"))?;
+        queue.take(&spec.job)?;
+        Ok(spec)
+    }
+
+    /// A queued job of `repo` taken by a box, which goes on with it
+    pub fn job_starts(&self, repo: &str, name: &str) -> Result<(), String> {
+        let spec = self.take_job(repo, name)?;
+        std::fs::write(self.root.join("running-job.json"), serde_json::to_vec(&spec).map_err(|e| e.to_string())?).map_err(|e| e.to_string())
+    }
+
+    /// The log so far of that job, sealed and opened as `follow_site` does
+    pub fn follow_job(&self, job: &str) -> Result<Value, String> {
+        use commonty_ci_client::private::{open_live_with, seal_live};
+        if self.running_job()?.is_none_or(|s| s.job != job) {
+            return Ok(serde_json::json!({ "here": false, "text": null, "cut": false }));
+        }
+        let live = open_live_with(&[7; 32], job, &seal_live(&[7; 32], job, "> Write\ndigging the beds\n", false)?)?;
+        Ok(serde_json::json!({ "here": true, "text": live.text, "cut": live.cut }))
+    }
+
     /// A queued job of `repo` done as a box would have: its log and record
     /// stored, and what waited for it queued
     pub fn job_done(&self, repo: &str, name: &str, passed: bool, log: &str) -> Result<(), String> {
         use commonty_ci_workflow::graph::Conclusion;
         let queue = commonty_git::dispatch::Queue::at(&self.root.join("git"));
-        let spec = queue.list().into_iter().find(|s| s.repo == repo && s.name.as_deref().unwrap_or(&s.job_name) == name).ok_or_else(|| format!("no queued job {name}"))?;
-        queue.take(&spec.job)?;
+        let kept = self.root.join("running-job.json");
+        let spec = match self.running_job()?.filter(|s| s.repo == repo && s.name.as_deref().unwrap_or(&s.job_name) == name) {
+            Some(spec) => {
+                std::fs::remove_file(&kept).map_err(|e| e.to_string())?;
+                spec
+            }
+            None => self.take_job(repo, name)?,
+        };
         let now = commonty_git::repo::now();
         let path = self.root.join("job.log");
         std::fs::write(&path, log).map_err(|e| e.to_string())?;
@@ -447,6 +483,8 @@ impl World {
     }
 }
 
+/// What the run's job `docs` printed, once it is done
+pub const DOCS_LOG: &str = "{\"type\":\"step_finished\",\"step\":\"Write\",\"conclusion\":\"success\",\"duration_ms\":1500,\"output\":\"dug the beds\"}\n";
 const RUN_WORKFLOW: &str = ".commonty/workflows/garden.yml";
 const RUN: &str = "name: Garden\non: push\njobs:\n  build:\n    runs-on: nixos\n    steps: [{run: make}]\n  test:\n    needs: build\n    strategy:\n      fail-fast: false\n      matrix:\n        os: [linux, mac]\n    runs-on: nixos\n    steps: [{run: make test}]\n  docs:\n    runs-on: nixos\n    steps: [{run: make docs}]\n  deploy:\n    needs: [build, test, docs]\n    runs-on: nixos\n    steps: [{run: make deploy}]\n";
 

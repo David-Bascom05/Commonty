@@ -133,7 +133,10 @@ One page for a workflow's run on a commit, in the app
   it needs (their outputs and artifacts are gone by then). The attempts before
   stay readable. A run a person or the clock started is not run again
   from here yet: its inputs are not kept.
-- A log is there once its job ends. Reading it while it grows is not built.
+- While a job runs, its page shows the log so far (its last 64 KB, looked for
+  every three seconds) on the device that sent it, by the same code as a
+  site's build. The steps are there once the job ends. Other devices see the
+  log then.
 - Another member's repository shows its runs as a list, without this page.
 
 ## Where jobs run

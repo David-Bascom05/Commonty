@@ -140,8 +140,15 @@ pub enum Git {
     RunSave { repo: String, run: String, name: String },
     RunSummary { repo: String, run: String },
     RunLog { repo: String, run: String },
-    /// the log so far of a workflow's job still running for a commit
-    RunLive { repo: String, commit: String, workflow: String },
+    /// the log so far of a workflow's job still running for a commit; `job`:
+    /// that queued job, else the first there is
+    RunLive {
+        repo: String,
+        commit: String,
+        workflow: String,
+        #[serde(default)]
+        job: Option<String>,
+    },
     RunPage { repo: String, commit: String, workflow: String },
     RunSteps { repo: String, run: String },
     RunStop { repo: String, commit: String, workflow: String },
@@ -607,7 +614,9 @@ impl Git {
                 },
             ),
             Git::RunDelete { repo: r, run } | Git::RunSummary { repo: r, run } | Git::RunLog { repo: r, run } | Git::RunSteps { repo: r, run } => repo(r).and(run_ok(run)),
-            Git::RunLive { repo: r, commit, workflow } => repo(r).and(at(&Some(commit.clone()))).and(
+            Git::RunLive { repo: r, commit, workflow, job } => repo(r).and(at(&Some(commit.clone()))).and(
+                if job.as_ref().is_some_and(|j| j.len() != 64 || !j.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))) { Err("not a job".into()) } else { Ok(()) },
+            ).and(
                 if workflow.is_empty() || workflow.len() > 255 || workflow.chars().any(char::is_control) { Err("not a workflow".into()) } else { Ok(()) },
             ),
             Git::RunPage { repo: r, commit, workflow } | Git::RunStop { repo: r, commit, workflow } | Git::RunAgain { repo: r, commit, workflow, .. } => repo(r).and(
@@ -799,6 +808,8 @@ mod tests {
         assert!(ok(r#"{"do":"runLive","repo":"a","commit":"1f","workflow":"site.yml"}"#));
         assert!(!ok(r#"{"do":"runLive","repo":"../a","commit":"1f","workflow":"site.yml"}"#));
         assert!(!ok(r#"{"do":"runLive","repo":"a","commit":"1f","workflow":""}"#));
+        assert!(ok(&format!(r#"{{"do":"runLive","repo":"a","commit":"1f","workflow":"ci.yml","job":"{}"}}"#, "ab".repeat(32))));
+        assert!(!ok(r#"{"do":"runLive","repo":"a","commit":"1f","workflow":"ci.yml","job":"../x"}"#));
         assert!(!ok(r#"{"do":"runSteps","repo":"a","run":"../x"}"#));
         let at = |what: &str, commit: &str, workflow: &str| ok(&format!(r#"{{"do":"{what}","repo":"a","commit":"{commit}","workflow":"{workflow}","all":true}}"#));
         let commit = "1f".repeat(20);

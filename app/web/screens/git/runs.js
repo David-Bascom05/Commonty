@@ -10,7 +10,7 @@ import "../../kit/button.js";
 import "../../kit/search.js";
 import "../../kit/select.js";
 import { says } from "../../kit/failure.js";
-import { summaryOf } from "./ci.js";
+import { atEnd, follow, summaryOf } from "./ci.js";
 
 // each state's word, tone and icon
 const STATE = {
@@ -248,9 +248,12 @@ export function logView(steps, kept) {
     body.replaceChildren(...(open ? [s.cut ? el("p", { className: "note", text: "The start is left out. The whole log can be saved." }) : null,
       s.text.trim() ? lined(s.text, hits.filter((h) => h.step === i), kept.query.length, hits[at]) : el("p", { className: "note", text: "No output" })].filter(Boolean) : []));
   };
-  const show = (was) => {
+  const told = () => {
     tools.classList.toggle("searching", Boolean(kept.query));
     count.textContent = !kept.query ? "" : hits.length ? `${at + 1} of ${hits.length}${hits.length === 1000 ? "+" : ""}` : "None";
+  };
+  const show = (was) => {
+    told();
     const hit = hits[at];
     if (!hit) return;
     kept.open.add(hit.step);
@@ -266,7 +269,9 @@ export function logView(steps, kept) {
   const tools = el("div", { className: "log-find" }, search, count,
     el("c-iconbutton", { className: "before", icon: "down", label: "Previous match", size: "small", onclick: () => go(-1) }), el("c-iconbutton", { icon: "down", label: "Next match", size: "small", onclick: () => go(1) }));
   look();
-  return { tools, list, toFailed: () => failed >= 0 && rows[failed].head.scrollIntoView({ block: "nearest" }) };
+  // the one step of a log still growing has more in it: the place stays
+  const grown = (text) => { steps[0].text = text; hits = matches(steps, kept.query); at = Math.max(0, Math.min(at, hits.length - 1)); draw(0); told(); };
+  return { tools, list, grown, toFailed: () => failed >= 0 && rows[failed].head.scrollIntoView({ block: "nearest" }) };
 }
 
 // ---- the page
@@ -287,7 +292,7 @@ async function readLog(host, p, run) {
 }
 export const forgetLogs = () => { logs.clear(); last = { at: "", page: null, kept: new Map() }; };
 
-const WHY = { queued: "Waiting for a box", running: "Its log is here once it ends", skipped: "Skipped: its condition was not met, or a job it needs did not pass", notRun: "It did not run",
+const WHY = { queued: "Waiting for a box", skipped: "Skipped: its condition was not met, or a job it needs did not pass", notRun: "It did not run",
   cancelled: "Stopped before it started", stopped: "Stopped before it started: another job failed", success: "It had already passed on this commit" };
 
 export function runPage(p, host, main, { to, short, ago, size, wrong, loading, askDelete, approvals }) {
@@ -330,7 +335,9 @@ export function runPage(p, host, main, { to, short, ago, size, wrong, loading, a
     const leg = of && legsOf(of).find((l) => l.name === picked);
     if (!leg) { job.hidden = true; return; }
     job.hidden = false;
-    const kept = mine.kept.get(picked) ?? {};
+    let kept = mine.kept.get(picked) ?? {};
+    // the log so far and the whole one have other steps
+    if (kept.state !== leg.state) kept = { state: leg.state, run: kept.run, query: kept.query };
     mine.kept.set(picked, kept);
     const attempts = [...(leg.record ? [leg.record] : []), ...leg.earlier];
     // a new attempt is shown by itself, an earlier one only while picked
@@ -358,6 +365,19 @@ export function runPage(p, host, main, { to, short, ago, size, wrong, loading, a
       try { await host.data.deleteRun(p.repo, shown.run); host.toast("Deleted"); delete kept.run; await look(); } catch (e) { host.fail(e); }
     }));
     job.replaceChildren(top);
+    if (!shown && leg.state === "running" && leg.job) {
+      const note = el("p", { className: "note", text: "Nothing yet." }), box = el("div", { className: "log-live", hidden: true });
+      const view = logView([{ name: "So far", conclusion: "running", ms: 0, text: "", cut: false }], kept);
+      view.tools.hidden = true;
+      box.append(view.list);
+      job.append(note, view.tools, box);
+      follow(p, host, { commit: p.id, workflow: p.workflow, job: leg.job }, {
+        wanted: () => box.isConnected,
+        say: (text) => { note.textContent = text; note.hidden = !text; },
+        drawn: (text) => { box.hidden = view.tools.hidden = false; atEnd(box, () => view.grown(text)); },
+      }).look();
+      return;
+    }
     if (!shown) {
       job.append(el("p", { className: "note", text: leg.why || (leg.state === "waiting" && of.legs.length ? "Waiting for a place beside the others" : leg.state === "waiting" ? `Waiting for ${of.needs.join(", ")}` : WHY[leg.state] ?? "Nothing to show") }));
       return;

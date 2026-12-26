@@ -159,8 +159,15 @@ pub enum Action {
     RunSummary { repo: String, run: String },
     // the end of a run's log, to show
     RunLog { repo: String, run: String },
-    // the log so far of a workflow's job still running for a commit, to follow
-    RunLive { repo: String, commit: String, workflow: String },
+    // the log so far of a workflow's job still running for a commit, to follow;
+    // `job`: that queued job, else the first there is
+    RunLive {
+        repo: String,
+        commit: String,
+        workflow: String,
+        #[serde(default)]
+        job: Option<String>,
+    },
     // one workflow's run for a commit as its page shows it, a job's log step
     // by step, and the two things done to a run (runpage.rs)
     RunPage { repo: String, commit: String, workflow: String },
