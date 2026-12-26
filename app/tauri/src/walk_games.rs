@@ -145,6 +145,9 @@ pub fn set(value: &Value) {
             s.settings = json!({ "SERVER_NAME": "Quiet hall" });
             w.boxes.insert("quiet.david".into(), s);
         }
+        drop(w);
+        // servers made elsewhere, on the list now: the app asks for it once a minute
+        games_of_walk().list_heard(&Stand, Stand.controller("games", &Value::Null));
     }
     // a mod's file dropped on the window (`gamesDrop`)
     if let Some(name) = value["gamesDrop"].as_str() {
