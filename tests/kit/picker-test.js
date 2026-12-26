@@ -163,6 +163,9 @@ async function property() {
   check("compact: its icon for nothing", p.querySelector(".i-issue") && p.button.title === "Status: None (S)");
   p.update({ mixed: true, value: ["red", "green", "blue", "navy"].map(dot), list: () => ({ items: few, some: ["a", "c"], onpick: (v) => got.push(v) }) });
   check("mixed: three marks and the word", p.button.children.length === 3 && p.button.ariaLabel === "Status, Mixed");
+  // marks may be letters: beside each other, never one on the next
+  const marks = [...p.button.children].map((c) => c.getBoundingClientRect());
+  check("mixed: no mark lies on another", marks.slice(1).every((r, i) => r.left >= marks[i].right));
   p.button.click(); await sleep(50);
   const row = (n) => panel().querySelectorAll("[role=option]")[n];
   check("mixed: a dash at what some have, a tick at none", [0, 1, 2].map((n) => Boolean(row(n).querySelector(".i-minus"))).join() === "true,false,true" && !panel().querySelector(".i-check") && row(0).ariaDescription === "Some of them");

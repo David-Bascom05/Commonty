@@ -19,11 +19,10 @@ c-property.bare button { border-color: var(--edge); background: var(--paper); fo
 c-property button:hover, c-property button[aria-expanded="true"] { background: var(--paper); border-color: var(--edge); }
 c-property.bare button:hover { background: var(--panel); }
 c-property.compact { display: inline-block; min-height: 0; }
-c-property.compact .prop-value { position: relative; flex-wrap: nowrap; justify-content: center; gap: 0; box-sizing: border-box; min-width: 34px; height: 34px; min-height: 0; padding: 0 8px; }
+c-property.compact .prop-value { position: relative; flex-wrap: nowrap; justify-content: center; gap: 4px; box-sizing: border-box; min-width: 34px; height: 34px; min-height: 0; padding: 0 8px; }
 c-property.compact button:hover, c-property.compact button[aria-expanded="true"] { background: var(--panel); }
 c-property.compact .prop-value > .icon { width: 18px; height: 18px; }
 c-property.compact.set .prop-value > .icon { color: var(--ink); }
-c-property.compact .prop-value > :not(.icon) ~ :not(.icon) { margin-left: -5px; box-shadow: 0 0 0 2px var(--paper); }
 /* several that differ: a bar under the symbol */
 c-property.compact.mixed .prop-value::after { content: ""; position: absolute; left: 50%; bottom: 3px; width: 12px; height: 2px; margin-left: -6px; border-radius: 1px; background: var(--ink-3); }
 c-property .prop-none { color: var(--ink-4); }
