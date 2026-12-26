@@ -1,0 +1,32 @@
+---
+title: Errors
+section: Programs
+order: 274
+description: Every kind of error a program can get from Commonty, and which ones to try again.
+---
+
+There are three kinds, one for each way in.
+
+| Way in | What you get | The full list |
+| --- | --- | --- |
+| The `commonty` command | An exit code, and a message | [Exit codes and errors](../cli/errors.md) |
+| `commonty issue`, `pr` and `queue` | The same, with the error as JSON | [Exit codes and errors](../cli/errors.md) |
+| A bucket | An HTTP status and an S3 code | [Supported calls and limits](../s3/calls.md) |
+
+## Try again, or stop
+
+| Error | Try again? |
+| --- | --- |
+| `locked` | Later, once somebody has unlocked the app |
+| `denied` | No. You said no, or the service is off |
+| `not_found` | No |
+| `refused` | No. Read which rule stopped it |
+| `failed` | Read the message first. The step may have been done |
+| S3 `ServiceUnavailable`, `OperationAborted` | Yes, after a moment |
+| S3 `SlowDown` | Yes. If the key asks first, answer in the app before you do |
+| S3 `AccessDenied`, `InvalidAccessKeyId` | No |
+| Nothing answers | The app is closed or locked. Later |
+
+## After a connection that broke
+
+A command that ended halfway may have done its work. Look before you repeat it: list the files, or view the issue. Storing the same file again, or pushing the same commits again, does no harm.

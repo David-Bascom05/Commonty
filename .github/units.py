@@ -84,6 +84,12 @@ READ_BY = {
     "app/tauri/tauri.conf.json": ["app/updater"],
     # the app's version (the device's and the updater's build scripts)
     "app/tauri/Cargo.toml": ["app/device", "app/updater"],
+    # the developer pages: their examples are run, their command reference
+    # held to the command's own table
+    "docs/guide/developers": ["app/agent", "core/git/testing"],
+    # shown there word for word
+    "app/device/src/example_app.rs": ["core/git/testing"],
+    "docs/design/example_screen.js": ["core/git/testing"],
 }
 
 # files outside a crate whose change starts that crate's tests, but not its
@@ -105,7 +111,7 @@ ALSO_READ = {
 # a change here may change what every unit builds or how its tests are run
 EVERYTHING = ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".github/workflows/app.yml",
               ".github/app-build.sh", ".github/test-run.py"]
-# notes and files no unit builds from
+# notes and files no unit builds from, but those READ_BY names
 NOTHING = ["*.md"]
 
 
@@ -206,7 +212,7 @@ def plan(files, names, deps):
     if files is None or any(matches(f, p) for f in files for p in EVERYTHING):
         return {"all": True, "units": sorted(names[d] for d in dirs), "touched": [], "promised": [], "audits": [],
                 "sections": list(SECTIONS), "walk": True}
-    files = [f for f in files if not any(matches(f, p) for p in NOTHING)]
+    files = [f for f in files if any(matches(f, p) for p in READ_BY) or not any(matches(f, p) for p in NOTHING)]
     touched, promised, sections, tested = set(), set(), set(), set()
     for f in files:
         for p, ds in TESTS_READ.items():
