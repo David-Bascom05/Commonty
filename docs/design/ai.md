@@ -1273,7 +1273,10 @@ Built (first pull request):
   | Qwen3.5 4B (Q4_K_M) | 2.7 GB | 0.75 s | 6 | 20 s | Apache-2.0 |
 
   The download can be paused, goes on where it stopped, and is moved into
-  place only when its hash matches. Measured on 4 cores of a
+  place only when its hash matches. One whose every byte came is finished with
+  nothing asked of the network; wrong bytes start it over. It begins only where
+  the disk keeps 500 MB free beside it, and the page says how much is missing;
+  what came of a paused one can be removed. Measured on 4 cores of a
   2.7 GHz Xeon with no graphics card, which is the case the models are chosen
   for; on 2 cores both take twice as long. Loaded in 1 s. With two other
   programs busy the 2B says 4 to 5 words a second. Any computer's

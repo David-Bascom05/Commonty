@@ -18,11 +18,13 @@ mod here {
     use commonty_ai::route::{Candidate, Route};
     use commonty_ai::runtime::backend::{Done, Event, Flow, Job};
     use commonty_ai::runtime::fetch::{Fetch, Https, Stoppable};
-    use commonty_ai::runtime::store::Store;
+    use commonty_ai::runtime::store::{self, Store};
     use commonty_ai_device::models::{self, Hardware, Model};
     use commonty_ai_device::worker::{self, Turn, Worker};
     use commonty_app_device::device::Device;
     use serde_json::{json, Value};
+    use std::io;
+    use std::path::Path;
     use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
     use std::sync::{Arc, Mutex, OnceLock};
     use std::time::{Duration, Instant};
@@ -30,13 +32,25 @@ mod here {
     /// The model let go when nothing was asked for this long: its memory is the computer's again
     const IDLE: Duration = Duration::from_secs(600);
 
+    /// Left free on the disk beside a model: what the app saves goes there too
+    const SPARE: u64 = 500_000_000;
+    const GB: u64 = 1_000_000_000;
+
+    /// The download being made
+    struct Getting {
+        id: &'static str,
+        stop: Arc<AtomicBool>,
+        /// what came of it goes when it has ended
+        removed: bool,
+    }
+
     /// The engine and the download. Of the person's, only the engine's process holds
     /// anything (a chat's words), and `end` ends it
     struct Local {
         worker: Worker,
         hardware: OnceLock<Hardware>,
         looking: AtomicBool,
-        getting: Mutex<Option<Arc<AtomicBool>>>,
+        getting: Mutex<Option<Getting>>,
         /// the download asked for, gone on with after a lock
         wanted: Mutex<Option<&'static str>>,
         /// which use was the last
@@ -64,6 +78,40 @@ mod here {
 
     fn store(d: &Device) -> Result<Store, String> {
         Store::new(&d.dir.join("models")).map_err(|e| e.to_string())
+    }
+
+    /// The bytes the disk lacks for the rest of `m`, rounded up to what is said of
+    /// them; 0: there is room, or it cannot be told
+    fn missing(s: &Store, dir: &Path, m: &Model) -> u64 {
+        let rest = m.file.size - s.partial_len(&m.file);
+        if rest == 0 || s.path(&m.file).is_some() {
+            return 0;
+        }
+        let lacking = commonty_storage::boxes::disk_space(dir).map_or(0, |(free, _)| (rest + SPARE).saturating_sub(free));
+        lacking.next_multiple_of(if lacking < GB { GB / 1000 } else { GB / 10 })
+    }
+
+    fn lacks(missing: u64) -> String {
+        if missing < GB {
+            return format!("{} MB more free space is needed", missing / (GB / 1000));
+        }
+        format!("{}.{} GB more free space is needed", missing / GB, missing % GB / (GB / 10))
+    }
+
+    /// The model's bytes from its address, until `stop`
+    struct Source {
+        https: Https,
+        stop: Arc<AtomicBool>,
+    }
+
+    impl Fetch for Source {
+        fn open(&self, url: &str, from: u64) -> io::Result<Box<dyn io::Read + Send>> {
+            if self.stop.load(Ordering::SeqCst) {
+                return Err(io::ErrorKind::Interrupted.into());
+            }
+            let inner = self.https.open(url, from).map_err(|e| io::Error::other(format!("The download did not start: {e}")))?;
+            Ok(Box::new(Stoppable { inner, stop: self.stop.clone() }))
+        }
     }
 
     /// The best model that is here whole
@@ -101,7 +149,8 @@ mod here {
         let view = |m: &Model| {
             let ready = s.as_ref().is_some_and(|s| s.path(&m.file).is_some());
             let got = if ready { m.file.size } else { s.as_ref().map_or(0, |s| s.partial_len(&m.file)) };
-            json!({ "id": m.id, "name": m.name, "licence": m.licence, "size": m.file.size, "got": got, "ready": ready })
+            let missing = s.as_ref().map_or(0, |s| missing(s, &d.dir.join("models"), m));
+            json!({ "id": m.id, "name": m.name, "licence": m.licence, "size": m.file.size, "got": got, "ready": ready, "missing": missing })
         };
         json!({
             "offered": true,
@@ -115,6 +164,10 @@ mod here {
 
     pub fn get(d: &Device, id: &str) -> Result<Value, String> {
         let m = models::by_id(id).ok_or("not a model Commonty offers")?;
+        let lack = missing(&store(d)?, &d.dir.join("models"), &m);
+        if lack > 0 {
+            return Err(lacks(lack));
+        }
         using(d)?;
         let l = local();
         let stop = Arc::new(AtomicBool::new(false));
@@ -123,7 +176,7 @@ mod here {
             if g.is_some() {
                 return Ok(json!({ "ok": true }));
             }
-            *g = Some(stop.clone());
+            *g = Some(Getting { id: m.id, stop: stop.clone(), removed: false });
             *held(&l.wanted) = Some(m.id);
         }
         let mine = stop;
@@ -131,23 +184,32 @@ mod here {
             let size = m.file.size;
             let mut told = Instant::now();
             let done = store(s.device()).and_then(|store| {
-                let from = store.partial_len(&m.file);
-                let inner = Https::default().open(&m.file.url, from).map_err(|e| format!("The download did not start: {e}"))?;
-                let mut bytes = Stoppable { inner, stop: mine.clone() };
-                store
-                    .receive(&m.file, &mut bytes, &mut |n| {
-                        if told.elapsed() > Duration::from_millis(250) {
-                            told = Instant::now();
-                            tell(&json!({ "download": { "id": m.id, "got": n, "size": size } }));
-                        }
-                    })
-                    .map_err(|e| e.to_string())
+                let source = Source { https: Https::default(), stop: mine.clone() };
+                let come = store.fetch(&m.file, &source, &mut |n| {
+                    if told.elapsed() > Duration::from_millis(250) {
+                        told = Instant::now();
+                        tell(&json!({ "download": { "id": m.id, "got": n, "size": size } }));
+                    }
+                });
+                come.map_err(|e| match e {
+                    // something else filled the disk meanwhile
+                    store::Error::Io(e) if e.kind() == io::ErrorKind::StorageFull => lacks(missing(&store, &s.device().dir.join("models"), &m).max(GB / 1000)),
+                    e => e.to_string(),
+                })
             });
             let stopped = mine.load(Ordering::SeqCst);
             if !stopped {
                 *held(&local().wanted) = None;
             }
-            *held(&local().getting) = None;
+            {
+                // held until it is gone: a new download of it waits
+                let mut g = held(&local().getting);
+                if g.take().is_some_and(|g| g.removed) {
+                    if let Err(e) = store(s.device()).and_then(|store| store.remove(&m.file.sha256).map_err(|e| e.to_string())) {
+                        eprintln!("AI: a download removed: {e}");
+                    }
+                }
+            }
             tell(&json!({ "local": true, "error": done.err().filter(|_| !stopped) }));
             if !stopped && s.now() {
                 let _ = warm(s.device());
@@ -169,13 +231,30 @@ mod here {
 
     fn stop_getting() {
         if let Some(s) = held(&local().getting).as_ref() {
-            s.store(true, Ordering::SeqCst);
+            s.stop.store(true, Ordering::SeqCst);
         }
     }
 
+    /// The model, or what came of a download that is paused
     pub fn remove(d: &Device, id: &str) -> Result<Value, String> {
         let m = models::by_id(id).ok_or("not a model Commonty offers")?;
-        local().worker.end();
+        let l = local();
+        {
+            let mut g = held(&l.getting);
+            let mut wanted = held(&l.wanted);
+            if *wanted == Some(m.id) {
+                *wanted = None;
+            }
+            if let Some(g) = g.as_mut().filter(|g| g.id == m.id) {
+                g.stop.store(true, Ordering::SeqCst);
+                g.removed = true;
+                return Ok(json!({ "ok": true }));
+            }
+        }
+        // only a whole one is in the engine: another may be answering
+        if store(d)?.path(&m.file).is_some() {
+            l.worker.end();
+        }
         store(d)?.remove(&m.file.sha256).map_err(|e| e.to_string())?;
         Ok(json!({ "ok": true }))
     }

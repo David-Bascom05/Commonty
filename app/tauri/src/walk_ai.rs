@@ -26,9 +26,9 @@ const LARGE: u64 = 2_740_937_888;
 const MODEL: u64 = 1_280_835_840;
 
 fn local(w: &World) -> Value {
-    let m = |id: &str, name: &str, size: u64, got: u64| json!({ "id": id, "name": name, "licence": "Apache-2.0", "size": size, "got": got, "ready": got == size });
+    let m = |id: &str, name: &str, size: u64, got: u64, missing: u64| json!({ "id": id, "name": name, "licence": "Apache-2.0", "size": size, "got": got, "ready": got == size, "missing": missing });
     json!({ "offered": true, "looked": true, "gpu": null, "suits": "qwen3.5-2b",
-        "models": [m("qwen3.5-4b", "Qwen3.5 4B", LARGE, 0), m("qwen3.5-2b", "Qwen3.5 2B", MODEL, w.got)],
+        "models": [m("qwen3.5-4b", "Qwen3.5 4B", LARGE, 0, 1_500_000_000), m("qwen3.5-2b", "Qwen3.5 2B", MODEL, w.got, 0)],
         "getting": w.getting.then_some("qwen3.5-2b") })
 }
 

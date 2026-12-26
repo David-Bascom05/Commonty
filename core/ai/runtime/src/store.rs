@@ -256,9 +256,15 @@ impl Store {
     }
 
     /// Downloads a file from `source`, resuming what is here, retrying once
-    /// from the start if the bytes were wrong
+    /// from the start if the bytes were wrong. Of a file whose every byte came
+    /// before, nothing is asked: a server has nothing after its end, and says
+    /// so with an error each time. It is hashed and put at its name
     pub fn fetch(&self, file: &ModelFile, source: &dyn crate::fetch::Fetch, progress: &mut dyn FnMut(u64)) -> Result<PathBuf, Error> {
-        let mut first = source.open(&file.url, self.partial_len(file))?;
+        if let Some(p) = self.path(file) {
+            return Ok(p);
+        }
+        let from = self.partial_len(file);
+        let mut first = if from == file.size { Box::new(io::empty()) } else { source.open(&file.url, from)? };
         match self.receive(file, &mut *first, progress) {
             Err(Error::Mismatch { .. } | Error::TooLong) => {
                 let mut again = source.open(&file.url, 0)?;
@@ -289,15 +295,16 @@ impl Store {
         Ok(out)
     }
 
+    /// The file, and what came of a download of it that did not end
     pub fn remove(&self, sha256: &str) -> Result<(), Error> {
-        let p = self.named(sha256)?;
-        if let Ok(s) = self.stamp_file(sha256) {
-            let _ = fs::remove_file(s);
+        let _ = fs::remove_file(self.stamp_file(sha256)?);
+        for p in [self.partial(sha256)?, self.named(sha256)?] {
+            match fs::remove_file(p) {
+                Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e.into()),
+                _ => {}
+            }
         }
-        match fs::remove_file(p) {
-            Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e.into()),
-            _ => Ok(()),
-        }
+        Ok(())
     }
 }
 
@@ -414,6 +421,63 @@ mod tests {
         let g = file_for(b"other model!!!");
         assert!(store.fetch(&g, &always_bad, &mut |_| {}).is_err());
         assert!(store.path(&g).is_none());
+    }
+
+    /// As a server of files answers: 416 to a range that begins at the end
+    struct Server(Vec<u8>, std::sync::Mutex<Vec<u64>>);
+    impl crate::fetch::Fetch for Server {
+        fn open(&self, _: &str, from: u64) -> io::Result<Box<dyn Read + Send>> {
+            self.1.lock().unwrap().push(from);
+            match self.0.get(from as usize..) {
+                Some(rest) if !rest.is_empty() => Ok(Box::new(io::Cursor::new(rest.to_vec()))),
+                _ => Err(io::Error::other("http status: 416")),
+            }
+        }
+    }
+
+    // the app ended, or was locked, after the last byte and before the file had its name
+    #[test]
+    fn a_download_whose_every_byte_came_asks_for_nothing_and_is_finished() {
+        let d = tempfile::tempdir().unwrap();
+        let s = Store::new(d.path()).unwrap();
+        let bytes = vec![6u8; 40_000];
+        let f = file_for(&bytes);
+        fs::write(s.partial(&f.sha256).unwrap(), &bytes).unwrap();
+        let server = Server(bytes, Default::default());
+        assert_eq!(s.fetch(&f, &server, &mut |_| {}).unwrap(), s.path(&f).unwrap());
+        assert!(server.1.lock().unwrap().is_empty(), "nothing asked for");
+        assert_eq!(s.partial_len(&f), 0);
+        assert!(s.verify(&f).unwrap());
+        // here already: nothing asked for either
+        s.fetch(&f, &server, &mut |_| {}).unwrap();
+        assert!(server.1.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_whole_download_with_a_wrong_hash_or_too_long_starts_over() {
+        let bytes = vec![6u8; 40_000];
+        let f = file_for(&bytes);
+        for wrong in [vec![5u8; 40_000], vec![6u8; 40_001]] {
+            let d = tempfile::tempdir().unwrap();
+            let s = Store::new(d.path()).unwrap();
+            fs::write(s.partial(&f.sha256).unwrap(), &wrong).unwrap();
+            let server = Server(bytes.clone(), Default::default());
+            s.fetch(&f, &server, &mut |_| {}).unwrap();
+            assert_eq!(*server.1.lock().unwrap(), [0], "from the start, once");
+            assert!(s.verify(&f).unwrap());
+        }
+    }
+
+    #[test]
+    fn removed_leaves_nothing_of_a_download_that_did_not_end() {
+        let d = tempfile::tempdir().unwrap();
+        let s = Store::new(d.path()).unwrap();
+        let f = file_for(&[6u8; 40_000]);
+        fs::write(s.partial(&f.sha256).unwrap(), [6u8; 20_000]).unwrap();
+        s.remove(&f.sha256).unwrap();
+        assert_eq!(s.partial_len(&f), 0);
+        assert_eq!(fs::read_dir(d.path()).unwrap().count(), 0);
+        s.remove(&f.sha256).unwrap();
     }
 
     #[test]

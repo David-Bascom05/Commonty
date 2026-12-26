@@ -37,13 +37,17 @@ function modelRow(m) {
   const getting = ai.state.local.getting === m.id;
   const bar = el("progress", { className: "ai-progress", max: m.size, value: m.got, ariaLabel: `${m.name} downloaded` });
   const row = el("c-row", { icon: "spark", title: m.name });
-  const facts = () => [m.got && !m.ready ? `${size(m.got)} of ${size(m.size)}` : size(m.size), m.licence, m.ready || getting ? "" : runs(m)].filter(Boolean).join(" · ");
-  const [action, does] = m.ready ? ["Remove", () => confirmPopup({ title: `Remove ${m.name}?`, text: `${size(m.size)} on this device is freed.`, yes: "Remove", onyes: () => ask({ do: "removeModel", model: m.id }).then(reload) })]
+  const facts = () => [m.got && !m.ready ? `${size(m.got)} of ${size(m.size)}` : size(m.size), m.licence, m.ready || getting ? "" : runs(m), m.missing && !getting ? `${size(m.missing)} more free space needed` : ""].filter(Boolean).join(" · ");
+  const remove = () => confirmPopup({ title: `Remove ${m.name}?`, text: `${size(m.got)} on this device is freed.`, yes: "Remove", onyes: () => ask({ do: "removeModel", model: m.id }).then(reload) });
+  const [action, does] = m.ready ? ["Remove", remove]
       : getting ? ["Pause", () => ask({ do: "pause" }).catch(fail)]
       : ai.state.local.getting ? [] // one at a time
       : [m.got ? "Resume" : "Download", () => act((ai.state.settings.on ? Promise.resolve() : setOn(true)).then(() => ask({ do: "get", model: m.id })))];
+  // what came of a paused one is the person's to free
+  const part = m.got && !m.ready && !getting;
+  if (part) row.onaction2 = remove;
   row.onaction = does;
-  row.update({ action, meta: facts(), ...(m.id === ai.state.local.suits ? { badge: "Suits this computer" } : {}) });
+  row.update({ action, ...(part ? { action2: "Remove" } : {}), meta: facts(), ...(m.id === ai.state.local.suits ? { badge: "Suits this computer" } : {}) });
   const item = el("div", { className: "ai-model" }, row, getting || (m.got && !m.ready) ? bar : null);
   item.progress = () => { bar.value = m.got; const t = row.querySelector(".meta"); if (t) t.textContent = facts(); };
   return item;
