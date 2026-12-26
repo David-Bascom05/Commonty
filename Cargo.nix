@@ -7620,6 +7620,10 @@ rec {
         ];
         devDependencies = [
           {
+            name = "commonty-agent";
+            packageId = "commonty-agent";
+          }
+          {
             name = "commonty-app-device";
             packageId = "commonty-app-device";
             features = [ "testing" ];
