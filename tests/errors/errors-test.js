@@ -12,7 +12,7 @@ const SCREENS = [["home"], ["search", { query: MARK }], ["mail"], ["compose"], [
   ...["account", "apps", "movies", "pages", "admin", "storage", "hardware", "monty", "device", "network", "passwords", "programs", "orgs", "developer", "music", "projects"].map((tab) => ["settings", { tab }]),
   ["addDevice"], ["addPasskey"], ["addKey"], ["password"], ["changePin"], ["addBox"], ["closeAccount"], ["bugReport"],
   ...["/", "/new", "/notifications", "/ann", "/ann/plans", "/search?q=x"].map((to) => ["git", { to }]),
-  ["games"], ["computers"], ["pages"], ["movies"], ["photos"], ["passwords"], ["passwordsSettings"], ["music"], ["projects"], ["typeCode"], ["login"], ["recovery"], ["join"]];
+  ["games"], ["computers"], ...["new", "access", "allowance"].map((tab) => ["computersSettings", { tab }]), ["computerSettings", { id: "0123456789abcdef" }], ["pages"], ["movies"], ["photos"], ["passwords"], ["passwordsSettings"], ["music"], ["projects"], ["typeCode"], ["login"], ["recovery"], ["join"]];
 const bad = new Set(), copied = [];
 let shown = 0, mine = false;
 Object.defineProperty(navigator, "clipboard", { value: {

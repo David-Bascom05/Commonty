@@ -139,7 +139,7 @@ static WORLD: Mutex<World> = Mutex::new(World {
 });
 
 // the window, for what the app tells the page on its own (online.rs)
-static APP: std::sync::OnceLock<tauri::AppHandle> = std::sync::OnceLock::new();
+pub(crate) static APP: std::sync::OnceLock<tauri::AppHandle> = std::sync::OnceLock::new();
 
 fn world() -> std::sync::MutexGuard<'static, World> {
     WORLD.lock().unwrap_or_else(|e| e.into_inner())
@@ -198,7 +198,7 @@ fn status_now() -> Value {
         "version": env!("CARGO_PKG_VERSION"),
         "signIn": ["recovery", "password", "securityKey", "nativePasskey"],
         "settings": { "background": true, "autostart": true, "idleMinutes": 15, "cacheMb": 200, "space": w.space, "filesApps": w.files_apps, "apps": with_apps(|a| a.0.clone()), "homeOrder": home_order(),
-            "crashReports": crate::walk_crash::settings().0, "crashAlways": crate::walk_crash::settings().1, "passwords": crate::walk_passwords::on() },
+            "crashReports": crate::walk_crash::settings().0, "crashAlways": crate::walk_crash::settings().1, "terminalHere": crate::walk_computers::TERMINAL_HERE.load(Ordering::SeqCst), "newComputer": *crate::walk_computers::NEW.lock().unwrap_or_else(|e| e.into_inner()), "passwords": crate::walk_passwords::on() },
         "crashWaiting": crate::walk_crash::waiting(),
         "account": (w.set_up && w.unlocked && !w.no_account).then(|| json!({ "username": "david", "ways": ways(&w), "reminder": false, "admin": true, "removals": [], "vouched": true, "deviceChangesLeft": 10 })),
         "holding": w.holding.as_ref().map(|n| json!({ "name": n, "until": now() + 1800 })),
@@ -423,6 +423,7 @@ fn from_device(command: &str, args: &Value) -> bool {
         "agent" => what == "state",
         "apps" => what == "read",
         "control" => what == "adminBoxesKept",
+        "computers" => what == "known",
         _ => false,
     }
 }
@@ -994,6 +995,16 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
     if let Some(done) = crate::walk_crash::set(&name, &value) {
         return done;
     }
+    if name == "terminalHere" {
+        crate::walk_computers::TERMINAL_HERE.store(value == true, Ordering::SeqCst);
+        return Ok(json!({}));
+    }
+    // by the settings' own rule
+    if name == "newComputer" {
+        commonty_app_core::settings::Settings::default().set(&name, &value)?;
+        *crate::walk_computers::NEW.lock().unwrap_or_else(|e| e.into_inner()) = value;
+        return Ok(json!({}));
+    }
     if name == "space" {
         world().space = value.as_str().map(String::from);
         return Ok(json!({"space": value}));
@@ -1102,9 +1113,22 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
         if let Some(e) = value.get("computersFail") {
             *crate::walk_computers::LIST_FAILS.lock().unwrap_or_else(|e| e.into_inner()) = e.as_str().map(String::from);
         }
+        // the CPU the box says: a share, or "unknown"; null is its own again
+        if let Some(c) = value.get("computersCpu") {
+            *crate::walk_computers::CPU.lock().unwrap_or_else(|e| e.into_inner()) =
+                if c.is_null() { None } else if c == "unknown" { Some(Value::Null) } else { Some(c.clone()) };
+        }
+        // a computer's box, alone, this slow to answer
+        if let Some(ms) = value["computersBoxSlow"].as_u64() {
+            crate::walk_computers::BOX_MS.store(ms, Ordering::SeqCst);
+        }
         // Developer settings' programs list not answering
         if let Some(on) = value["agentHang"].as_bool() {
             AGENT_HANGS.store(on, Ordering::SeqCst);
+        }
+        // no terminal program on this computer
+        if let Some(on) = value["noTerminal"].as_bool() {
+            crate::walk_computers::NO_TERMINAL.store(on, Ordering::SeqCst);
         }
         // the next change to a computer refused by the controller
         if let Some(on) = value["computerRefuses"].as_bool() {
@@ -2058,9 +2082,12 @@ fn desktop() -> Vec<Step> {
         s("GameServerPage", "(() => { window.__p = -1; const t = performance.now(); __w.click('.games-page .server', 'midgard'); if (document.querySelector('.server-page .spanel h2')?.textContent === 'midgard') window.__p = performance.now() - t; })()", "=window.__p >= 0 && window.__p < 100 && document.querySelector('.server-page c-tabs') && getComputedStyle(document.querySelector('.server-page c-tabs button')).backgroundColor === 'rgba(0, 0, 0, 0)' && getComputedStyle(document.querySelector('.server-page .back')).backgroundColor !== getComputedStyle(document.querySelector('c-header')).backgroundColor"),
         s("GameMember", "(() => { const i = document.querySelector('.addmember input'); window.__asked = i.value === '' && !document.querySelector('.gsection select') && !document.querySelector('.gsection').textContent.includes('kim'); i.scrollIntoView({block: 'center'}); __w.type('.addmember input', 'sam'); __w.click('.addmember button', 'Invite'); })()", "=window.__asked && [...document.querySelectorAll('.gsection .plist li')].some((li) => li.textContent.startsWith('sam')) && !document.querySelector('.gsection').textContent.includes('kim')"),
         s("GameInvite", "__w.click('.server-page .gsection button', 'Invite a guest')", "=document.querySelector('.invite-link .copy input')?.value.startsWith('https://commonty.org/guest#') && [...document.querySelectorAll('.gsection .plist .kind')].some((k) => k.textContent === 'guest')"),
-        s("GameConsole", "__w.click('.server-page c-tabs button', 'Console'); setTimeout(() => { __w.type('.cmdline input', 'save'); document.querySelector('.cmdline input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); }, 300)", "=document.querySelector('.gsection pre.log')?.textContent.includes('Game server connected') && document.querySelector('.gsection pre.log').textContent.includes('> save')"),
-        // a terminal: black, selectable, nothing left waited for, and Up brings back what was typed
-        s("GameConsoleHistory", "document.querySelector('.cmdline input').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }))", "=(() => { const l = document.querySelector('.gsection pre.log'), c = getComputedStyle(l); return document.querySelector('.cmdline input').value === 'save' && getComputedStyle(l.parentElement).backgroundColor === 'rgb(16, 18, 20)' && (c.webkitUserSelect || c.userSelect) === 'text' && l.parentElement.querySelector('.term-note').hidden; })()"),
+        s("GameConsole", "__w.click('.server-page c-tabs button', 'Console'); setTimeout(() => { __w.type('.cmdline input', 'save'); document.querySelector('.cmdline input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); }, 300)", "=document.querySelector('.gsection .c-term')?.textContent.includes('Game server connected') && document.querySelector('.gsection .c-term').textContent.includes('> save')"),
+        // one screen: the command line inside it, with no field drawn around it, ready to type in
+        // from a click anywhere or a letter; a click with text marked to copy leaves it marked
+        s("GameConsoleTerminal", "(() => { const q = (x) => document.querySelector('.gsection .term ' + x), typed = () => document.activeElement === q('.cmdline input'), blur = () => document.activeElement.blur(), key = (k, more) => q('.c-term textarea').dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true, ...more })); blur(); q('.c-term .view').click(); window.__typed = typed(); key('a', { ctrlKey: true }); blur(); q('.c-term .view').click(); window.__left = !typed(); key('b'); window.__letter = typed(); })()", "=(() => { const t = document.querySelector('.gsection .term'), i = t?.querySelector('.cmdline input'), c = i && getComputedStyle(i), l = t?.querySelector('.c-term'), b = (n) => n.getBoundingClientRect(); return window.__typed && window.__left && window.__letter && c.borderTopWidth === '0px' && c.backgroundColor === 'rgba(0, 0, 0, 0)' && c.color === getComputedStyle(t).color && c.fontFamily === getComputedStyle(l).fontFamily && c.fontSize === getComputedStyle(l).fontSize && c.fontWeight === getComputedStyle(l).fontWeight && Math.abs(b(t.querySelector('.cmdline')).left + 10 - b(l.querySelector('.line')).left) < 1 && b(i).top >= b(l).bottom - 1 && b(i).bottom <= b(t).bottom; })()"),
+        // a terminal: black, its text to mark, nothing left waited for, and Up brings back what was typed
+        s("GameConsoleHistory", "document.querySelector('.cmdline input').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true })); document.querySelector('.gsection .c-term textarea').dispatchEvent(new KeyboardEvent('keydown', { key: 'a', ctrlKey: true, bubbles: true, cancelable: true }))", "=(() => { const l = document.querySelector('.gsection .c-term'), marked = [...l.querySelectorAll('.line span')].filter((e) => getComputedStyle(e).backgroundColor === 'rgb(47, 90, 138)').map((e) => e.textContent).join(' '); return document.querySelector('.cmdline input').value === 'save' && getComputedStyle(l.parentElement.parentElement).backgroundColor === 'rgb(16, 18, 20)' && marked.includes('Game server connected') && marked.includes('> save') && l.querySelector('textarea').readOnly && l.closest('.term').querySelector('.term-note').hidden; })()"),
         s("GameMods", "__w.click('.server-page c-tabs button', 'Mods'); setTimeout(() => { __w.type('.gsection input[type=search]', 'bepinex'); document.querySelector('.gsection input[type=search]').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' })); setTimeout(() => __w.click('.gsection .plist button', 'Add'), 400); }, 300)", "=[...document.querySelectorAll('.gsection .plist li span:first-child')].some((n) => n.textContent.includes('BepInExPack_Valheim')) && [...document.querySelectorAll('.gsection button')].filter((b) => b.textContent === 'Turn off').length === 2"),
         // the owner's size, changed from its settings
         s("GameSize", "__w.click('.server-page c-tabs button', 'Settings'); setTimeout(() => { document.querySelector('.size-form select[aria-label=Memory]').value = '6144'; __w.click('.size-form button', 'Resize and restart'); }, 300)", "=document.querySelector('.size-form select[aria-label=Memory]')?.selectedOptions[0]?.text === '6 GB'"),
@@ -2245,6 +2272,21 @@ fn desktop() -> Vec<Step> {
         // over the blurred page with the header still working, the room of
         // each choice; a new one with its Connect, Now and Activity, up a
         // moment after; reset, stopped, to Trash, purged
+        // the app just started, every ask 800 ms away: the last numbers at
+        // once with their age, and the box's own after one ask, never
+        // behind the controller's list
+        s("ComputersFirstNumber", "__w.world({ netSlow: 800 }).then(async () => { const m = await import('./app.js'); const f = window.__cpFirst = { any: -1, fresh: -1 }; const t = performance.now(); m.go('computers'); const look = () => { const c = document.querySelector('.cp-card[data-id=\"0123456789abcdef\"]'); const said = c?.querySelector('.cp-bar-head .mono')?.textContent; const ms = performance.now() - t; if (f.any < 0 && /\\d%/.test(said ?? '')) { f.any = ms; f.age = c.querySelector('.cp-spec').textContent; } if (f.fresh < 0 && /^2\\d%/.test(said ?? '')) { f.fresh = ms; f.after = c.querySelector('.cp-spec').textContent; } if (f.fresh < 0 && ms < 6000) requestAnimationFrame(look); }; look(); })", "=(window.__note = `first number ${Math.round(window.__cpFirst?.any)} ms, fresh ${Math.round(window.__cpFirst?.fresh)} ms`) && window.__cpFirst.any >= 0 && window.__cpFirst.any < 300 && window.__cpFirst.age.endsWith('3 min ago') && window.__cpFirst.fresh < 1500 && !window.__cpFirst.after.includes('ago')"),
+        // an idle machine is under 1%, never 0; a number its box did not
+        // give is unknown, never 0
+        s("ComputersIdle", "__w.world({ netSlow: 0, computersCpu: 0.003 }).then(() => import('./app.js')).then((m) => m.go('computer', { id: '0123456789abcdef' }))", "=document.querySelector('.cp-now .cp-bar-head .mono')?.textContent === 'under 1%' && document.querySelector('.cp-now .cp-track').ariaValueText === 'under 1%'"),
+        s("ComputersUnknown", "__w.world({ computersCpu: 'unknown' }).then(() => import('./app.js')).then((m) => m.go('computers'))", "=document.querySelector('.cp-card[data-id=\"0123456789abcdef\"] .cp-bar-head .mono')?.textContent === 'unknown' && !document.querySelector('.cp-card[data-id=\"0123456789abcdef\"] .cp-track').hasAttribute('aria-valuenow')"),
+        s("ComputersKnownAgain", "__w.world({ computersCpu: null })", ".cp-page .cp-card"),
+        // the app just started and dev's box two seconds from an answer,
+        // dev working at 30%, then idle: every word its CPU says on the way,
+        // with its age, is the last known one, 30%, then a little; never a 0
+        // nor nothing while the box is waited for
+        s("ComputersSlowBox", "__w.world({ computersBoxSlow: 2000, computersCpu: 0.3 }).then(async () => { const m = await import('./app.js'); (await import('./screens/computers/computers.js')).forgetSession(); const f = window.__cpSlow = { said: [] }; const t = performance.now(); m.go('computers'); const look = () => { const c = document.querySelector('.cp-card[data-id=\"0123456789abcdef\"]'); if (c) { const now = `${c.querySelector('.cp-bar-head .mono').textContent}${c.querySelector('.cp-spec').textContent.endsWith(' ago') ? ', ' + c.querySelector('.cp-spec').textContent.split(' · ').pop() : ''}`; if (f.said.at(-1)?.now !== now) f.said.push({ now, ms: Math.round(performance.now() - t) }); if (now === '30%' && !f.idle) { f.idle = true; __w.world({ computersCpu: 0.004 }); } } if (!f.over && performance.now() - t < 20000) requestAnimationFrame(look); }; look(); })", "=(() => { const f = window.__cpSlow, [a, b, c, more] = f?.said ?? []; window.__note = (f?.said ?? []).map((x) => `${x.now} at ${x.ms} ms`).join(', then '); if (!c) return false; f.over = true; return a.now === '61%, 3 min ago' && a.ms < 300 && b.now === '30%' && b.ms >= 2000 && b.ms < 3500 && c.now === 'under 1%' && !more; })()"),
+        s("ComputersQuickBox", "__w.world({ computersBoxSlow: 0, computersCpu: null })", ".cp-page .cp-card"),
         // the app just started, the controller not answering: the cards
         // from the list kept on this device, at once; then its failure said
         // on the page with the cards kept
@@ -2252,6 +2294,14 @@ fn desktop() -> Vec<Step> {
         s("ComputersFailed", "__w.world({ computersFail: 'the controller did not answer', computersHang: false })", "=document.querySelector('.cp-page .cp-error')?.textContent.includes('the controller did not answer') && document.querySelectorAll('.cp-page .cp-card:not(.cp-add)').length === 2"),
         s("ComputersAnswered", "__w.world({ computersFail: null }).then(() => import('./app.js')).then((m) => m.go('computers'))", "=!document.querySelector('.cp-page .cp-error:not([hidden])') && document.querySelectorAll('.cp-page .cp-card:not(.cp-add)').length === 2"),
         s("Computers", "import('./app.js').then((m) => m.go('computers'))", "=document.querySelectorAll('.cp-page .cp-card:not(.cp-add)').length === 2 && ![...document.querySelectorAll('.cp-name')].some((n) => n.textContent === 'mc') && document.querySelectorAll('.cp-trash c-row').length === 1 && document.querySelector('.cp-sum')?.textContent === '1 running · 4 cores · 8 GB in use' && Number(document.querySelector('.cp-card[data-id=\"0123456789abcdef\"] .cp-track')?.ariaValueNow) > 0 && document.querySelector('.cp-card .cp-ssh code')?.textContent === 'commonty computer ssh dev'"),
+        // drawn from what is kept, then the controller's answer a moment
+        // later: the card in focus and a Purge asked about are as they were
+        s("ComputersStay", "__w.world({ netSlow: 800 }).then(() => import('./app.js')).then((m) => { m.go('computers'); const c = window.__card = document.querySelector('.cp-card:not(.cp-add)'); c.focus(); document.querySelector('.cp-trash').open = true; __w.click('.cp-trash c-row .act', 'Purge'); window.__stay = null; setTimeout(() => { window.__stay = [c.isConnected, document.activeElement === c, [...document.querySelectorAll('.cp-trash c-row .act')].some((b) => b.textContent === 'Keep')].join(); }, 1500); })", "=window.__stay === 'true,true,true'"),
+        // the same of a computer's page and its open menu; the terminal of one
+        // that does not run is not offered
+        s("ComputerMenuStays", "import('./app.js').then((m) => { m.go('computer', { id: '0123456789abcdef' }); const more = document.querySelector('.cp-more'); setTimeout(() => __w.click('.cp-more button'), 200); window.__stay = null; setTimeout(() => { window.__stay = Boolean(document.querySelector('.c-menu')) && more.isConnected; document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); }, 2000); })", "=window.__stay === true && [...document.querySelectorAll('.cp-connect button')].some((b) => b.textContent === 'Open terminal' && !b.disabled)"),
+        s("ComputerStopped", "__w.world({ netSlow: 0 }).then(() => import('./app.js')).then((m) => { m.go('computers'); setTimeout(() => __w.click('.cp-card .cp-name', 'ci'), 300); })", "=document.querySelector('.cp-one h1')?.textContent === 'ci' && [...document.querySelectorAll('.cp-connect button')].some((b) => b.textContent === 'Open terminal' && b.disabled)"),
+        s("ComputersAgain", "import('./app.js').then((m) => m.go('computers'))", ".cp-page .cp-new-btn"),
         s("ComputerNewPopup", "__w.click('.cp-page .cp-new-btn')", "=(() => { const h = document.querySelector('c-header').getBoundingClientRect(); const top = document.elementFromPoint(h.left + h.width / 2, h.top + h.height / 2); return document.querySelector('.c-veil .c-popup h2')?.textContent === 'New computer' && document.querySelector('.cp-limit')?.textContent === 'up to 28 cores · 120 GB on home2' && !document.querySelector('.cp-new .cp-warn').hidden && document.querySelector('c-header').contains(top) && getComputedStyle(document.querySelector('.c-veil')).backdropFilter.includes('blur'); })()"),
         s("ComputerNewMine", "__w.click('.cp-new c-choice .opt', 'My hardware only')", "=document.querySelector('.cp-limit')?.textContent === 'up to 6 cores · 24 GB on home3' && document.querySelector('.cp-new .cp-warn').hidden && document.querySelector('.cp-foot-sum')?.textContent === 'NixOS · 2 cores · 4 GB · 32 GB disk'"),
         s("ComputerNewClosed", "document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))", "=!document.querySelector('.c-veil')"),
@@ -2259,7 +2309,45 @@ fn desktop() -> Vec<Step> {
         s("ComputerRunning", "setTimeout(() => { __w.click('.cp-one .cp-back button'); setTimeout(() => __w.click('.cp-card .cp-name', 'build'), 300); }, 1600)", "=document.querySelector('.cp-one .cp-pill')?.textContent.startsWith('Running · ') && [...document.querySelectorAll('.cp-now .cp-bar-head .mono')].some((m) => m.textContent === '6 of 16 GB') && document.querySelectorAll('.cp-activity li').length === 5 && document.querySelector('.cp-activity li .what')?.textContent === 'Connected from this device'"),
         s("ComputerTerminal", "__w.click('.cp-connect button', 'Open terminal')", "=!document.querySelector('.c-toast.error')"),
         // no terminal opened: said, never nothing
-        s("ComputerTerminalFails", "__w.world({ computerRefuses: true }).then(() => __w.click('.cp-connect button', 'Open terminal'))", "=document.querySelector('.c-toast.error:last-child') && document.querySelector('.c-toast:last-child').textContent.startsWith('Could not open a terminal: No terminal found') && !document.querySelector('.cp-connect button').disabled"),
+        s("ComputerTerminalFails", "__w.world({ computerRefuses: true }).then(() => __w.click('.cp-connect button', 'Open terminal'))", "=document.querySelector('.c-toast.error:last-child') && document.querySelector('.c-toast:last-child').textContent.startsWith('Could not open a terminal: No terminal opened') && !document.querySelector('.cp-connect button').disabled"),
+        // no terminal program here: in the app, whatever the setting says
+        s("ComputerTerminalNone", "__w.world({ noTerminal: true }).then(() => { window.__cpTerm = document.querySelector('.cp-one h1').textContent; __w.click('.cp-connect button', 'Open terminal'); })", "=document.querySelector('.cp-terminal .c-term')?.textContent.includes('david@dev:~$')"),
+        s("ComputerTerminalNoneOver", "__w.world({ noTerminal: false }).then(() => __w.click('.cp-term-head c-button button', 'Close terminal'))", "=document.querySelector('.cp-one h1')?.textContent === window.__cpTerm"),
+        // Computers' own settings, over the window's width: what a new computer
+        // starts with, kept and in the form; the terminal, a window on the
+        // desktop until changed, and this device's key; the allowance and what
+        // takes of it, a game server and a chip-in too
+        s("ComputersSettings", "import('./app.js').then((m) => { m.go('computers'); __w.click('.cp-top c-button button', 'Computers settings'); })", "=document.querySelector('.cp-start')?.textContent === 'NixOS · 2 cores · 4 GB · 32 GB disk' && (() => { const p = document.querySelector('.cp-set > .page').getBoundingClientRect(), r = [...document.querySelectorAll('.cp-sects .card')].map((c) => c.getBoundingClientRect()); return Math.max(...r.map((x) => x.right)) > p.right - 80 && Math.min(...r.map((x) => x.left)) < p.left + 80; })()"),
+        s("ComputersStartsKept", "(() => { const n = document.querySelectorAll('.cp-sects .cp-amount input[type=number]'); n[0].value = '3.5'; n[0].dispatchEvent(new Event('change', { bubbles: true })); __w.click('.cp-sects c-choice .opt', 'My hardware only'); setTimeout(() => import('./app.js').then((m) => { m.go('computers'); m.go('computersSettings'); __w.click('.cp-starts c-button button', 'New computer'); }), 900); })()", "=document.querySelector('.cp-start')?.textContent === 'NixOS · 3.5 cores · 4 GB · 32 GB disk' && document.querySelector('.c-popup .cp-foot-sum')?.textContent === 'NixOS · 3.5 cores · 4 GB · 32 GB disk' && document.querySelector('.c-popup .cp-limit').textContent.endsWith('on home3')"),
+        s("ComputersAllowance", "document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); __w.click('.cp-set c-sidenav button', 'Allowance')", "=[...document.querySelectorAll('.cp-meters .cp-bar-head .mono')].map((m) => m.textContent).join() === '9 cores used · 0.5 cores free,15 GB used · 1 GB free' && [...document.querySelectorAll('.cp-takes .title .text')].map((x) => x.textContent).join() === 'dev,build,valley,craft' && (() => { const p = document.querySelector('.cp-set > .page').getBoundingClientRect(), r = [...document.querySelectorAll('.cp-sects .card')].map((c) => c.getBoundingClientRect()); return Math.max(...r.map((x) => x.right)) > p.right - 80 && Math.min(...r.map((x) => x.left)) < p.left + 80; })()"),
+        s("ComputersAccess", "__w.click('.cp-set c-sidenav button', 'Access')", "=document.querySelector('.cp-set c-select')?.value === 'own' && document.querySelector('.cp-copied .meta')?.textContent.startsWith('SHA256:') && document.querySelectorAll('.cp-set .cp-wide c-row').length >= 2 && (() => { const p = document.querySelector('.cp-set > .page').getBoundingClientRect(), r = [...document.querySelectorAll('.cp-sects .card')].map((c) => c.getBoundingClientRect()); return Math.max(...r.map((x) => x.right)) > p.right - 80 && Math.min(...r.map((x) => x.left)) < p.left + 80; })()"),
+        s("ComputersSettingsHere", "(() => { const c = document.querySelector('.cp-set c-select'), i = c.querySelector('select') ?? c; i.value = 'here'; i.dispatchEvent(new Event('change', { bubbles: true })); })()", "=document.querySelector('.cp-set c-select')?.value === 'here'"),
+        // one computer's: its size as its box says, in full; where it runs; how
+        // to reach it, and the way back to its page
+        s("ComputerSettings", "import('./app.js').then((m) => { m.go('computer', { id: '0123456789abcdef' }); setTimeout(() => __w.click('.cp-acts c-button button', 'Settings'), 300); })", "=[...document.querySelectorAll('.cp-part > b')].map((b) => b.textContent).join() === '4 cores,8 GB,16 GB,48 GB' && document.querySelector('.cp-parts').textContent.includes('6 GB used') && document.querySelector('.cp-set').textContent.includes('home2') && (() => { const p = document.querySelector('.cp-set > .page').getBoundingClientRect(), r = [...document.querySelectorAll('.cp-sects .card')].map((c) => c.getBoundingClientRect()); return Math.max(...r.map((x) => x.right)) > p.right - 80 && Math.min(...r.map((x) => x.left)) < p.left + 80; })()"),
+        s("ComputerSettingsSame", "__w.click('.cp-made c-button button', 'New computer this size')", "=document.querySelector('.c-popup .cp-foot-sum')?.textContent === 'NixOS · 4 cores · 8 GB · 64 GB disk'"),
+        s("ComputerSettingsAccess", "document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); __w.click('.cp-set c-sidenav button', 'Access')", "=[...document.querySelectorAll('.cp-copied .meta')].map((m) => m.textContent).slice(0, 3).join() === 'commonty computer ssh dev,dev.david.internal,david' && document.querySelectorAll('.cp-copied').length === 4"),
+        // in the app's own terminal, a real shell behind it: said at a
+        // terminal of the size drawn, letters in their columns, markup as
+        // letters; 5 MB printed with the page alive; another page and back; a
+        // lock; and its end
+        s("ComputerTerminalHere", "import('./app.js').then((m) => { m.go('computer', { id: '0123456789abcdef' }); setTimeout(() => __w.click('.cp-connect button', 'Open terminal'), 300); })", "=document.querySelector('.cp-terminal .c-term')?.textContent.includes('david@dev:~$')"),
+        s("ComputerTerminalTyped", "(() => { const i = document.querySelector('.cp-terminal .c-term').querySelector('textarea'); i.value = \"stty size; echo '<b>中文</b>' $((6*7))\\n\"; i.dispatchEvent(new Event('input')); })()", "=(() => { const l = [...document.querySelector('.cp-terminal .c-term').querySelectorAll('.line')].map((x) => x.textContent); return l.includes('<b>中文</b> 42') && l.some((x) => /^\\d\\d \\d\\d+$/.test(x)) && !document.querySelector('.cp-terminal .c-term').querySelector('b'); })()"),
+        // the way to it, as the shell there knows it: over ssh with WALK_SSHD
+        s("ComputerTerminalWay", "(() => { const t = document.querySelector('.cp-terminal .c-term'); window.__t = { lines: () => [...t.querySelectorAll('.line')].map((x) => x.textContent), say: (what) => { const i = t.querySelector('textarea'); i.value = what; i.dispatchEvent(new Event('input')); } }; __t.say('echo way: ${SSH_CONNECTION:+ssh} on $(tty)\\n'); })()", "=(() => { const way = __t.lines().find((x) => /^way: (ssh )?on \\/dev\\/pts\\/\\d+$/.test(x)); window.__note = way; return Boolean(way); })()"),
+        // the window narrower: the program there is told the size drawn, and
+        // told again when it is back
+        s("ComputerTerminalSized", "(() => { const t = document.querySelector('.cp-terminal .c-term'), fits = () => Math.floor(t.querySelector('.view').clientWidth / (t.querySelector('.size').getBoundingClientRect().width / 100)); const r = window.__sized = { wide: fits() }; t.style.width = '420px'; setTimeout(() => { r.narrow = fits(); __t.say('echo narrow $(stty size)\\n'); setTimeout(() => { t.style.width = ''; setTimeout(() => __t.say('echo wide $(stty size)\\n'), 600); }, 900); }, 600); })()", "=(() => { const of = (w) => Number(__t.lines().map((x) => x.match(new RegExp(`^${w} \\\\d+ (\\\\d+)$`))?.[1]).find(Boolean)), r = window.__sized; window.__note = `${of('narrow')} columns, then ${of('wide')}`; return r.narrow < r.wide && Math.abs(of('narrow') - r.narrow) <= 1 && Math.abs(of('wide') - r.wide) <= 1; })()"),
+        s("ComputerTerminalColours", "__t.say(\"printf '\\\\033[1;31mred\\\\033[0m \\\\033[38;5;46mgreen\\\\033[0m \\\\033[4;48;2;1;2;3mpaper\\\\033[0m\\\\n'\\n\")", "=(() => { const l = [...document.querySelectorAll('.cp-terminal .c-term .line')].find((x) => x.textContent === 'red green paper'); const of = (w) => getComputedStyle([...l.querySelectorAll('span')].find((x) => x.textContent === w)); return Boolean(l) && of('red').color === 'rgb(240, 113, 103)' && Number(of('red').fontWeight) >= 600 && of('green').color === 'rgb(0, 255, 0)' && of('paper').backgroundColor === 'rgb(1, 2, 3)' && of('paper').textDecorationLine === 'underline'; })()"),
+        // a word marked by two presses and copied; pasted at the shell there,
+        // two lines and wide letters whole
+        s("ComputerTerminalCopied", "(() => { __t.say(\"clear; echo 'mark-me/中文.txt beside'\\n\"); setTimeout(() => { const v = document.querySelector('.cp-terminal .c-term .view'), l = [...v.querySelectorAll('.line')].find((x) => x.textContent === 'mark-me/中文.txt beside').getBoundingClientRect(); const at = { button: 0, pointerId: 1, clientX: l.left + 20, clientY: l.top + 5, bubbles: true, cancelable: true }; v.setPointerCapture = () => {}; for (const what of ['pointerdown', 'pointerup', 'pointerdown', 'pointerup']) v.dispatchEvent(new PointerEvent(what, at)); delete v.setPointerCapture; const i = document.querySelector('.cp-terminal .c-term textarea'); const held = new DataTransfer(); i.dispatchEvent(new ClipboardEvent('copy', { clipboardData: held, bubbles: true, cancelable: true })); window.__copied = held.getData('text/plain'); __t.say('cat\\n'); setTimeout(() => { const from = new DataTransfer(); from.setData('text/plain', `one ${window.__copied}\\ntwo\\n`); i.dispatchEvent(new ClipboardEvent('paste', { clipboardData: from, bubbles: true, cancelable: true })); setTimeout(() => __t.say('\\u0004'), 500); }, 400); }, 1200); })()", "=window.__copied === 'mark-me/中文.txt' && __t.lines().filter((x) => x === 'one mark-me/中文.txt').length === 2 && __t.lines().filter((x) => x === 'two').length === 2"),
+        s("ComputerTerminalFlood", "(() => { const f = window.__flood = { most: 0, frames: 0, from: performance.now() }; let last = f.from; const look = (t) => { f.most = Math.max(f.most, t - last); last = t; f.frames++; if (!f.done) requestAnimationFrame(look); }; requestAnimationFrame(look); const i = document.querySelector('.cp-terminal .c-term').querySelector('textarea'); i.value = \"yes 'a line of a log that a program prints and prints, 80 letters or so of it' | head -c 5000000; echo; echo flood is over\\n\"; i.dispatchEvent(new Event('input')); })()", "=(() => { const f = window.__flood; if (![...document.querySelector('.cp-terminal .c-term').querySelectorAll('.line')].some((x) => x.textContent === 'flood is over')) return false; if (!f.done) { f.done = true; window.__TAURI__.core.invoke('set_setting', { name: 'walk-note', value: `5 MB in ${Math.round(performance.now() - f.from)} ms, ${f.frames} frames, the longest ${Math.round(f.most)} ms` }); } return document.querySelector('.cp-terminal .c-term').querySelectorAll('.line').length < 120; })()"),
+        s("ComputerTerminalBack", "import('./app.js').then((m) => { m.go('computers'); setTimeout(() => m.go('computerTerminal', { id: '0123456789abcdef', name: 'dev' }), 300); })", "=document.querySelector('.cp-terminal .c-term')?.textContent.includes('flood is over')"),
+        // a lock: what was on it is gone, and opened again it is a new one
+        s("ComputerTerminalLocked", "(() => { window.dispatchEvent(new CustomEvent('commonty-locked')); window.__termGone = !document.querySelector('.cp-term').childElementCount; import('./app.js').then((m) => m.go('computerTerminal', { id: '0123456789abcdef', name: 'dev' })); })()", "=window.__termGone && document.querySelector('.cp-terminal .c-term')?.textContent.includes('david@dev:~$') && !document.querySelector('.cp-terminal .c-term').textContent.includes('flood is over')"),
+        s("ComputerTerminalOver", "(() => { const i = document.querySelector('.cp-terminal .c-term').querySelector('textarea'); i.value = 'exit\\n'; i.dispatchEvent(new Event('input')); })()", "=document.querySelector('.cp-term-over:not([hidden])')?.textContent === 'The connection was closed'"),
+        s("ComputerTerminalOwn", "import('./app.js').then(async (m) => { await m.invoke('set_setting', { name: 'terminalHere', value: false }); await m.refresh(); m.go('computers'); setTimeout(() => __w.click('.cp-card .cp-name', 'build'), 300); })", "=document.querySelector('.cp-one h1')?.textContent === 'build'"),
         s("ComputerReset", "__w.click('.cp-more button'); setTimeout(() => { __w.click('.c-menu button', 'Reset system, keep my files'); setTimeout(() => __w.click('.c-popup-foot button', 'Reset system'), 200); }, 200)", "=!document.querySelector('.c-veil') && !document.querySelector('.c-menu')"),
         // a restart shows at once, and as one thing (the controller's stop,
         // then start) until it runs again; the pill's every word is kept
@@ -2595,7 +2683,7 @@ const DESKTOP_SECTIONS: &[(&str, &str)] = &[
     ("SettingsAccount", "settings"),
     ("GamesLibrary", "games"),
     ("ProjectsMine", "projects"),
-    ("Computers", "computers"),
+    ("ComputersFirstNumber", "computers"),
     ("PagesOn", "pages"),
     ("PasswordsOff", "passwords"),
     ("Locked", "shell"),
