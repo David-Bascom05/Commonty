@@ -15,12 +15,14 @@
   esbuild,
   binaryen,
 }:
+let
+  source = (import ../rust.nix { inherit pkgs lib; }).alone "commonty-control-worker";
+in
 stdenv.mkDerivation {
   pname = "commonty-control-worker-wasm";
   version = "0.1.0";
-  # Cargo loads the whole workspace, so every member's manifest and sources
-  src = (import ../rust.nix { inherit pkgs lib; }).cargoSource [ ];
-  cargoDeps = rustPlatform.importCargoLock { lockFile = ../../Cargo.lock; };
+  inherit (source) src;
+  cargoDeps = rustPlatform.importCargoLock { lockFileContents = source.lock; };
   nativeBuildInputs = [
     rustPlatform.cargoSetupHook
     cargo
