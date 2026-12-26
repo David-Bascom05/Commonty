@@ -170,6 +170,9 @@
 .mv-menu .item::before { content: ""; width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid rgba(255, 255, 255, .5); }
 .mv-menu .item[aria-checked="true"]::before { background: #7CCBA2; border-color: #7CCBA2; }
 .mv-menu .item:hover { background: rgba(255, 255, 255, .1); }
+.mv-menu .item.unread { color: #AEB9C6; cursor: default; font-size: 13px; max-width: 300px; }
+.mv-menu .item.unread::before { border-style: dashed; }
+.mv-menu .item.unread:hover { background: none; }
 .mv-menu .sizes { display: flex; align-items: center; gap: 4px; margin-top: 4px; padding: 8px 12px 4px; border-top: 1px solid rgba(255, 255, 255, .12); font-size: 13px; color: #AEB9C6; }
 .mv-menu .sizes span { flex: 1; }
 .mv-menu .sizes button { width: 30px; height: 28px; border: 1px solid rgba(255, 255, 255, .25); border-radius: var(--r-sm); background: none; color: #fff; font: 600 12px var(--mono); cursor: pointer; }
