@@ -20,7 +20,8 @@ use std::sync::Arc;
 
 /// What one drop or paste may hold: it goes through the window's memory
 pub const DROP_MOST: usize = 100_000_000;
-/// The largest picture shown in the page itself
+/// The largest picture shown in the page itself; a film or a sound goes through
+/// the window's memory as a drop does
 const SHOW_MOST: u64 = 20_000_000;
 const FOLDER: &str = "files";
 const PART: &str = ".part";
@@ -302,6 +303,35 @@ impl commonty_app_device::sitting::OfSitting for Dropped {
     const APP: &'static str = "pages";
 }
 
+/// What the page itself shows of a file: its type, and the most it may hold.
+/// None for every other kind, which is only opened or saved
+fn shown(path: &str) -> Option<(&'static str, u64)> {
+    let end = path.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
+    let plays = |mime| Some((mime, DROP_MOST as u64));
+    match end.as_str() {
+        "png" | "jpg" | "jpeg" | "gif" | "webp" => Some((mime_for(path), SHOW_MOST)),
+        "mp4" | "m4v" | "mov" => plays("video/mp4"),
+        "webm" => plays("video/webm"),
+        "mp3" => plays("audio/mpeg"),
+        "m4a" => plays("audio/mp4"),
+        "ogg" | "oga" | "opus" => plays("audio/ogg"),
+        "wav" => plays("audio/wav"),
+        "flac" => plays("audio/flac"),
+        _ => None,
+    }
+}
+
+/// The endings a choice of files is for, by what the "/" menu asks (`only`)
+pub fn endings(only: &str) -> Option<(&'static str, &'static [&'static str])> {
+    Some(match only {
+        "image" => ("Pictures", &["png", "jpg", "jpeg", "gif", "webp", "avif", "heic", "bmp", "tif", "tiff", "svg"]),
+        "video" => ("Videos", &["mp4", "m4v", "mov", "webm", "mkv", "avi"]),
+        "audio" => ("Sounds", &["mp3", "m4a", "ogg", "oga", "opus", "wav", "flac", "aac"]),
+        "pdf" => ("PDF", &["pdf"]),
+        _ => return None,
+    })
+}
+
 /// The window's actions on a page's files; None for every other action
 pub(crate) fn action(d: &Device, a: &Value) -> Option<Result<Value, String>> {
     let s = |k: &str| a[k].as_str().ok_or_else(|| format!("no {k}"));
@@ -320,13 +350,12 @@ pub(crate) fn action(d: &Device, a: &Value) -> Option<Result<Value, String>> {
             Ok(json!({ "name": name, "file": d.page_file_add(s("page")?, &format!("{id}.png"), &mut bytes.as_slice())?["name"] }))
         })(),
         Some("files") => s("page").map(String::from).and_then(|page| files(d, &page)),
-        // a picture for the page itself, by its name alone; anything else is only opened or saved
+        // a picture, a film or a sound for the page itself, by its name alone
         Some("file_show") => (|| {
             let path = s("name")?;
-            let mime = mime_for(path);
-            if !["image/png", "image/jpeg", "image/gif", "image/webp"].contains(&mime) { return Err("not a picture".into()); }
-            if !kept_at(&dir_of(d), path).is_some_and(|f| f.metadata().is_ok_and(|m| m.len() <= SHOW_MOST)) && d.read_copy()?.resolve(path).map_err(say)?.size > SHOW_MOST {
-                return Err("too large to show".into());
+            let (mime, most) = shown(path).ok_or("not shown in a page")?;
+            if !kept_at(&dir_of(d), path).is_some_and(|f| f.metadata().is_ok_and(|m| m.len() <= most)) && d.read_copy()?.resolve(path).map_err(say)?.size > most {
+                return Err("too large to show here: save it to open it".into());
             }
             Ok(json!({ "mime": mime, "base64": base64::engine::general_purpose::STANDARD.encode(d.page_file(path)?) }))
         })(),

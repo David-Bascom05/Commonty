@@ -803,7 +803,7 @@ fn page_dialog(app: &tauri::AppHandle, device: &Device, action: &serde_json::Val
     let page = action["page"].as_str().unwrap_or_default();
     match action["do"].as_str() {
         Some("export_place" | "export" | "export_open" | "export_show") => Some(page_export(app, device, action)),
-        Some("file_add") => Some(page_files_add(app, device, page)),
+        Some("file_add") => Some(page_files_add(app, device, page, action["only"].as_str().unwrap_or_default())),
         #[cfg(not(target_os = "android"))]
         Some("file_dropped") => Some(page_files_from(device, page, device.page_files_take_dropped())),
         Some("file_save") => Some(page_file_save(app, device, action["name"].as_str().unwrap_or_default())),
@@ -870,16 +870,23 @@ fn page_files_from(device: &Device, page: &str, paths: Vec<std::path::PathBuf>) 
     Ok(serde_json::json!({ "files": files }))
 }
 
+// `only`: the kind asked for, shown first in the dialog
 #[cfg(not(target_os = "android"))]
-fn page_files_add(app: &tauri::AppHandle, device: &Device, page: &str) -> Result<serde_json::Value, String> {
+fn page_files_add(app: &tauri::AppHandle, device: &Device, page: &str, only: &str) -> Result<serde_json::Value, String> {
     use tauri_plugin_dialog::DialogExt;
     device.pages(&serde_json::json!({ "do": "behind" }))?;
-    let picked = app.dialog().file().set_title("Add files to the page").blocking_pick_files();
+    let mut dialog = app.dialog().file().set_title("Add files to the page");
+    if let Some((name, endings)) = commonty_app_pages::attach::endings(only) {
+        // (a camera writes its endings in capitals, and some systems tell the two apart)
+        let both: Vec<String> = endings.iter().flat_map(|e| [e.to_string(), e.to_uppercase()]).collect();
+        dialog = dialog.add_filter(name, &both.iter().map(String::as_str).collect::<Vec<_>>()).add_filter("Every file", &["*"]);
+    }
+    let picked = dialog.blocking_pick_files();
     page_files_from(device, page, picked.unwrap_or_default().into_iter().filter_map(|p| p.into_path().ok()).collect())
 }
 
 #[cfg(target_os = "android")]
-fn page_files_add(_: &tauri::AppHandle, device: &Device, page: &str) -> Result<serde_json::Value, String> {
+fn page_files_add(_: &tauri::AppHandle, device: &Device, page: &str, _: &str) -> Result<serde_json::Value, String> {
     device.pages(&serde_json::json!({ "do": "behind" }))?;
     let picked = commonty_app_device::android::pick_files(commonty_app_pages::attach::DROP_MOST)
         .map_err(|e| if e.starts_with("too large") { "more than 100 MB together".to_string() } else { e })?;
