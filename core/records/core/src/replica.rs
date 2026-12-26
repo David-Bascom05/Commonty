@@ -636,6 +636,15 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         Ok(n)
     }
 
+    /// How far this log's batches are held with none lacking
+    pub fn own_whole_to(&self) -> u64 {
+        let mut n = count(&self.base.checkpoint.frontier, &self.log);
+        while self.held.contains_key(&(self.log, n)) {
+            n += 1;
+        }
+        n
+    }
+
     /// Own batches held that do not count, though the log may still write
     pub fn stuck(&self) -> bool {
         let applied = count(&self.fold.applied, &self.log);

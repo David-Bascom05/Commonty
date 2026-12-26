@@ -332,7 +332,7 @@ impl Store {
 
     /// Past every batch of this log that was ever sent towards a box, arrived
     /// or not
-    fn tried(&self) -> u64 {
+    pub(crate) fn tried(&self) -> u64 {
         let plain = self.read_local("tried");
         let mut r = Reader(&plain);
         match r.array::<16>() {
