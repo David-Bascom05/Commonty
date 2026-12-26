@@ -9,7 +9,7 @@
 //! noted. From the notes the folder is built as it was at any moment.
 //! `POWER_SEEDS` and `POWER_FROM` choose more histories.
 #![cfg(target_os = "linux")]
-use commonty_records_store::app::{Counter, Db, Indexes, Table, Text};
+use commonty_records_store::app::{Counter, Db, Indexes, Latest, Table, Text};
 use commonty_records_store::seal::Keys;
 use commonty_records_store::Standing;
 use commonty_storage::boxes::PieceStore;
@@ -23,6 +23,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 const T: Table = Table::new("notes", 1);
 const TEXT: Text = Text::new("text");
+const BULK: Latest = Latest::new("bulk");
 const PLAYS: Counter = Counter::new("plays");
 const SONG: [u8; 16] = [7; 16];
 const DAY: u64 = 24 * 3600 * 1000;
@@ -57,6 +58,8 @@ struct Notes {
 
 /// One history at a time: the notes are the whole program's
 static ONE: Mutex<()> = Mutex::new(());
+/// Pages out of use stay, as they do on most days
+static SPARES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static NOTES: Mutex<Option<Notes>> = Mutex::new(None);
 
 fn notes() -> MutexGuard<'static, Option<Notes>> {
@@ -429,12 +432,22 @@ fn keys(who: u8) -> Keys {
     Keys::new(Arc::new(ring), Arc::new(SigningKey::from_bytes(&[who; 32])), "personal")
 }
 
+/// One history at a time, and whether pages out of use stay during it
+fn one(spares: bool) -> MutexGuard<'static, ()> {
+    let one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    SPARES.store(spares, std::sync::atomic::Ordering::Relaxed);
+    one
+}
+
 /// Changes go into pages every few, and pages out of use are cleared at once,
 /// so that both happen in every history
 fn small(db: &Db) -> Result<(), commonty_records_store::Error> {
     let mut store = db.store()?;
     store.replica.flush_at = 3;
-    store.replica.spare_pages = 0;
+    // clearing them syncs the folder, which would hide that the journal did not
+    if !SPARES.load(std::sync::atomic::Ordering::Relaxed) {
+        store.replica.spare_pages = 0;
+    }
     Ok(())
 }
 
@@ -486,6 +499,9 @@ enum Step {
     OtherSync,
     OtherWrite,
     OtherCheckpoint,
+    /// a sync has read what the other wrote and waits for the box: whatever
+    /// comes next happens before it goes on
+    Hear,
     Reopen,
     /// it is silent for half a year, and the other sets it aside
     Away,
@@ -508,6 +524,11 @@ fn steps(seed: u64) -> Vec<Step> {
         _ => Step::Recover,
     };
     (0..20).map(|_| any(&mut rng)).collect()
+}
+
+/// The same of ordinary days alone: nothing goes bad and no one is away long
+fn plain_steps(seed: u64) -> Vec<Step> {
+    steps(seed).into_iter().map(|s| if matches!(s, Step::Away | Step::Recover) { Step::OtherCheckpoint } else { s }).collect()
 }
 
 /// One history of a device, with another beside it on the same box; what was
@@ -538,6 +559,8 @@ fn history(steps: &[Step], dir: &Path) -> Vec<Did> {
                 db.edit(&T, |e| {
                     let id = e.new_record();
                     e.put(id, TEXT, &text);
+                    // so much that a few records fill pages of their own
+                    e.put(id, BULK, "x".repeat(3000));
                 })
                 .unwrap();
                 note(Did::Told(text, 0));
@@ -549,6 +572,12 @@ fn history(steps: &[Step], dir: &Path) -> Vec<Did> {
             }
             Step::Sync => sync(db, now),
             Step::Checkpoint => drop(db.checkpoint(&boxes)),
+            Step::Hear => {
+                let theirs: Vec<_> = b.store().unwrap().replica.batches().map(|(l, n, s)| (l, n, s.to_vec())).collect();
+                for (log, n, sealed) in theirs {
+                    db.store().unwrap().replica.receive(log, n, &sealed);
+                }
+            }
             Step::OtherSync => sync(&mut b, now),
             Step::OtherCheckpoint => drop(b.checkpoint(&boxes)),
             Step::OtherWrite => {
@@ -659,8 +688,9 @@ fn judge(disk: &Disk, left: Left, again: bool, dir: &Path) -> Result<Option<Stri
     }
 }
 
-/// Every moment of one history; the first thing wrong of each kind, by kind
-fn every_moment(steps: &[Step], only: Option<&str>, dir: &Path) -> BTreeMap<String, String> {
+/// Every moment of one history; the first thing wrong of each kind, by kind.
+/// `spoils`: whether the journal then goes bad too
+fn every_moment(steps: &[Step], spoils: bool, only: Option<&str>, dir: &Path) -> BTreeMap<String, String> {
     let did = history(steps, dir);
     let mut disk = Disk::default();
     let mut wrong = BTreeMap::new();
@@ -672,7 +702,7 @@ fn every_moment(steps: &[Step], only: Option<&str>, dir: &Path) -> BTreeMap<Stri
         }
         for left in [Left::All, Left::Synced, Left::Some((i as u64) << 20), Left::Some((i as u64) << 20 ^ 1)] {
             for again in [false, true] {
-                if left != Left::All && again != (i % 2 == 0) {
+                if (again && !spoils) || (spoils && left != Left::All && again != (i % 2 == 0)) {
                     continue;
                 }
                 let Some(why) = judge(&disk, left, again, dir).unwrap_or_else(Some) else { continue };
@@ -692,7 +722,7 @@ fn every_moment(steps: &[Step], only: Option<&str>, dir: &Path) -> BTreeMap<Stri
 }
 
 /// The fewest steps that still show what is wrong
-fn shortest(steps: &[Step], kind: &str, dir: &Path) -> Vec<Step> {
+fn shortest(steps: &[Step], spoils: bool, kind: &str, dir: &Path) -> Vec<Step> {
     let mut steps = steps.to_vec();
     let mut size = steps.len() / 2;
     while size > 0 {
@@ -700,7 +730,7 @@ fn shortest(steps: &[Step], kind: &str, dir: &Path) -> Vec<Step> {
         while at < steps.len() {
             let mut fewer = steps.clone();
             fewer.drain(at..(at + size).min(steps.len()));
-            match every_moment(&fewer, Some(kind), dir).is_empty() {
+            match every_moment(&fewer, spoils, Some(kind), dir).is_empty() {
                 true => at += size,
                 false => steps = fewer,
             }
@@ -710,21 +740,20 @@ fn shortest(steps: &[Step], kind: &str, dir: &Path) -> Vec<Step> {
     steps
 }
 
-#[test]
-fn the_power_goes_at_every_moment() {
-    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
-    let env = |name: &str, or: u64| std::env::var(name).ok().and_then(|s| s.parse().ok()).unwrap_or(or);
-    let (from, n) = (env("POWER_FROM", 0), env("POWER_SEEDS", 2));
+/// So many histories from a seed on, every moment of each, cut down where one
+/// is wrong
+fn search(from: u64, n: u64, spoils: bool, steps: fn(u64) -> Vec<Step>) {
+    let _one = one(false);
     let home = if Path::new("/dev/shm").is_dir() { PathBuf::from("/dev/shm") } else { std::env::temp_dir() };
     let dir = tempfile::TempDir::new_in(home).unwrap();
     let mut wrong = Vec::new();
     let mut known = BTreeSet::new();
     for seed in from..from + n {
         let steps = steps(seed);
-        for (kind, why) in every_moment(&steps, None, dir.path()) {
+        for (kind, why) in every_moment(&steps, spoils, None, dir.path()) {
             if known.insert(kind.clone()) {
-                let short = shortest(&steps, &kind, dir.path());
-                let why = every_moment(&short, Some(&kind), dir.path()).remove(&kind).unwrap_or(why);
+                let short = shortest(&steps, spoils, &kind, dir.path());
+                let why = every_moment(&short, spoils, Some(&kind), dir.path()).remove(&kind).unwrap_or(why);
                 println!("seed {seed}: {short:?}\n  {why}\n");
                 wrong.push(kind);
             }
@@ -733,12 +762,49 @@ fn the_power_goes_at_every_moment() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+fn env(name: &str, or: u64) -> u64 {
+    std::env::var(name).ok().and_then(|s| s.parse().ok()).unwrap_or(or)
+}
+
+/// In ordinary use, whenever the power goes, nothing confirmed is lost
+#[test]
+fn the_power_goes_on_an_ordinary_day() {
+    search(env("POWER_FROM", 0), env("POWER_SEEDS", 1), false, plain_steps);
+}
+
+/// Two checkpoints settle, pages of the first are cleared out, and a change
+/// follows at once
+#[test]
+fn the_power_goes_as_pages_are_cleared() {
+    use Step::*;
+    short(false, &[Write, Write, Write, Write, Checkpoint, OtherSync, Sync, Write, Write, Checkpoint, OtherSync, Sync, Write, Sync, Write]);
+}
+
+/// The other's agreement settles a checkpoint, the journal is written anew,
+/// and a change is made before the sync that read it goes on
+#[test]
+fn the_power_goes_on_a_change_while_a_checkpoint_settles() {
+    use Step::*;
+    for spares in [false, true] {
+        short_with(spares, false, &[Sync, OtherWrite, OtherSync, Sync, OtherSync, Write, Write, Checkpoint, Sync, OtherSync, Hear, Write, Write, Sync]);
+    }
+}
+
+#[test]
+fn the_power_goes_at_every_moment() {
+    search(env("POWER_FROM", 0), env("POWER_SEEDS", 2), true, steps);
+}
+
 /// One short history, every moment of it
-fn short(steps: &[Step]) {
-    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+fn short(spoils: bool, steps: &[Step]) {
+    short_with(false, spoils, steps);
+}
+
+fn short_with(spares: bool, spoils: bool, steps: &[Step]) {
+    let _one = one(spares);
     let home = if Path::new("/dev/shm").is_dir() { PathBuf::from("/dev/shm") } else { std::env::temp_dir() };
     let dir = tempfile::TempDir::new_in(home).unwrap();
-    let wrong: Vec<String> = every_moment(steps, None, dir.path()).into_values().collect();
+    let wrong: Vec<String> = every_moment(steps, spoils, None, dir.path()).into_values().collect();
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
@@ -746,23 +812,23 @@ fn short(steps: &[Step]) {
 /// of log takes the same name, and the journal in use is deleted
 #[test]
 fn a_recovery_stopped_and_then_another() {
-    short(&[Step::Recover]);
+    short(true, &[Step::Recover]);
 }
 
 /// The new log's journal is not synced before the log is named
 #[test]
 fn a_recovery_after_a_sync() {
-    short(&[Step::Write, Step::Sync, Step::Recover]);
+    short(true, &[Step::Write, Step::Sync, Step::Recover]);
 }
 
 /// Set aside, and stopped before the new log is begun
 #[test]
 fn a_return_after_half_a_year() {
-    short(&[Step::Checkpoint, Step::Away, Step::Write, Step::Sync]);
+    short(true, &[Step::Checkpoint, Step::Away, Step::Write, Step::Sync]);
 }
 
 /// Sent, and stopped before that is noted
 #[test]
 fn a_count_sent_and_then_a_recovery() {
-    short(&[Step::OtherCheckpoint, Step::Count, Step::OtherCheckpoint, Step::Checkpoint]);
+    short(true, &[Step::OtherCheckpoint, Step::Count, Step::OtherCheckpoint, Step::Checkpoint]);
 }

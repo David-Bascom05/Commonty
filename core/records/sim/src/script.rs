@@ -6,6 +6,8 @@ use crate::rng::Rng;
 pub enum Step {
     Write { device: u64, record: u64, field: u64, value: u64 },
     Delete { device: u64, record: u64 },
+    /// a deleted record is put back, with all the device has of it
+    Restore { device: u64, record: u64 },
     Member { device: u64, record: u64, member: u64, add: bool },
     /// more plays of a record, on this device's own total
     Count { device: u64, record: u64, by: u64 },
@@ -45,11 +47,15 @@ pub struct Config {
     /// one member that keeps to no rule, but never says two things under one
     /// number
     pub hostile: bool,
+    /// ... and tells none of the lies already found (tests/rules.rs)
+    pub known: bool,
+    /// deleted records are put back
+    pub restores: bool,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Config { steps: 300, records: 6, devices: 6, faults: true, removals: true, errors: false, hostile: false }
+        Config { steps: 300, records: 6, devices: 6, faults: true, removals: true, errors: false, hostile: false, known: false, restores: false }
     }
 }
 
@@ -67,6 +73,8 @@ pub fn generate(seed: u64, cfg: &Config) -> Script {
         let record = r.below(cfg.records);
         let box_ = r.below(2);
         steps.push(match r.below(100) {
+            // drawn as a write, so that other scripts stay as they are
+            18..=20 if cfg.restores => Step::Restore { device, record },
             0..=20 => Step::Write { device, record, field: r.below(4), value: r.below(1000) },
             21..=24 => Step::Count { device, record, by: 1 + r.below(9) },
             25..=30 => Step::Member { device, record, member: r.below(3), add: r.chance(600) },

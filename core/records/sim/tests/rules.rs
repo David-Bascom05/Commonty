@@ -116,8 +116,11 @@ fn a_removed_log_seen_to_the_end_of_time_lifts_nothing() {
     assert_eq!(value(&a, "g"), None);
 }
 
+/// A liar, the number it agrees under and what it says it has seen
+type Blind<'a> = (&'a mut Liar, u64, &'a [(LogId, u64)]);
+
 /// Settles what `a` holds with everyone, `h` agreeing to what it is shown
-fn settle(a: &mut Device, others: &mut [&mut Device], h: Option<(&mut Liar, u64, &[(LogId, u64)])>) {
+fn settle(a: &mut Device, others: &mut [&mut Device], h: Option<Blind>) {
     let cp = a.make_checkpoint().unwrap();
     a.write(Vec::new(), 0).unwrap();
     for d in others.iter_mut() {
@@ -349,4 +352,95 @@ fn a_member_who_claims_what_was_never_sent_takes_no_ones_changes() {
     b.gather(0);
     assert_eq!(value(&b, "f").as_deref(), Some("three"), "joined, it shows less than it had confirmed");
     put(&mut b, "f", "four");
+}
+
+/// Enough records that a checkpoint has pages of its own
+fn many(d: &mut Device, value: u8) {
+    for i in 0..60u8 {
+        d.write(vec![set("t", [i; 16], "f", Kind::Latest, b"", Some(&[value; 200]))], 0).unwrap();
+    }
+}
+
+/// What `from` wrote itself, without what it settled: with that go the pages
+fn give_batches(from: &Device, to: &mut Device) {
+    let own: Vec<_> = from.batches().filter(|x| x.0 == from.log).map(|(l, n, s)| (l, n, s.to_vec())).collect();
+    for (l, n, s) in own {
+        to.receive(l, n, &s);
+    }
+}
+
+/// The power goes, and none of what was not synced is left
+fn power_cut(d: Device, acc: &Access) -> Device {
+    let (log, mut disk) = (d.log, d.disk);
+    disk.crash(0);
+    Replica::open(log, disk, SimSeal, acc.clone()).unwrap()
+}
+
+/// What a journal stands on is on disk before the journal says so
+#[test]
+fn a_newcomers_pages_outlive_a_power_cut() {
+    let acc = access(&[A]);
+    let mut a = device(A, &acc);
+    many(&mut a, 1);
+    settle(&mut a, &mut [], None);
+    let mut b = device(B, &acc);
+    assert!(b.start_from_head(&a.settled_head().unwrap(), |name| a.page(name)));
+    let b = power_cut(b, &acc);
+    assert!(b.cells() == a.cells() && !b.broken());
+}
+
+/// A checkpoint is offered, the power goes, and the others agree to it
+#[test]
+fn an_offered_checkpoint_outlives_a_power_cut() {
+    let acc = access(&[A, B]);
+    let (mut a, mut b) = (device(A, &acc), device(B, &acc));
+    many(&mut a, 1);
+    exchange(&mut a, &mut b);
+    let cp = a.make_checkpoint().unwrap();
+    a.write(Vec::new(), 0).unwrap();
+    let mut a = power_cut(a, &acc);
+    assert!(b.verify(&cp));
+    b.write(Vec::new(), 0).unwrap();
+    // whether it still knows what it offered or not, it reads what it has
+    give_batches(&b, &mut a);
+    assert!(a.cells() == b.cells() && !a.broken());
+    let a = power_cut(a, &acc);
+    assert!(a.cells() == b.cells() && !a.broken());
+}
+
+/// Pages out of use are cleared while a checkpoint waits to be agreed to
+#[test]
+fn an_offered_checkpoint_outlives_a_clean_up() {
+    let acc = access(&[A, B]);
+    let (mut a, mut b) = (device(A, &acc), device(B, &acc));
+    (a.flush_at, a.spare_pages) = (3, 0);
+    many(&mut a, 1);
+    exchange(&mut a, &mut b);
+    let cp = a.make_checkpoint().unwrap();
+    many(&mut a, 2);
+    a.compact();
+    many(&mut a, 3);
+    a.compact();
+    assert!(b.verify(&cp));
+    b.write(Vec::new(), 0).unwrap();
+    give_batches(&b, &mut a);
+    assert_eq!(a.settled().map(|c| c.id()), Some(cp.id()));
+    assert!(!a.broken());
+    let a = power_cut(a, &acc);
+    give(&a, &mut b);
+    assert!(a.cells() == b.cells() && !a.broken());
+}
+
+/// A page fails to read: nothing is confirmed on top of what was not read
+#[test]
+fn nothing_is_written_over_a_page_that_fails() {
+    let acc = access(&[A]);
+    let mut a = device(A, &acc);
+    many(&mut a, 1);
+    settle(&mut a, &mut [], None);
+    let mut a = power_cut(a, &acc);
+    // the one read, and the disk is well again
+    a.disk.fails_after(0, false);
+    assert_eq!(a.write(vec![set("t", [5; 16], "g", Kind::Both, b"", Some(b"x"))], 0), Err(commonty_records::Refused::Disk));
+    assert!(a.broken());
 }

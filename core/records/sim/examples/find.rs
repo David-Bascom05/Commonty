@@ -1,6 +1,6 @@
 //! Runs histories from many seeds and prints each kind of failure once, with
 //! the shortest script found for it:
-//! `cargo run --release -p commonty-records-sim --example find -- from count [errors] [hostile] [calm] [still]`
+//! `cargo run --release -p commonty-records-sim --example find -- from count [errors] [hostile] [known] [restores] [calm] [still] [quick]`
 use commonty_records_sim::{generate, run, shrink::shrink_while, Config};
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -17,7 +17,7 @@ fn main() {
     let has = |what: &str| args.iter().any(|a| a == what);
     let number = |i: usize, or: u64| args.get(i).and_then(|a| a.parse().ok()).unwrap_or(or);
     let (from, count) = (number(0, 0), number(1, 1000));
-    let config = |seed: u64| Config { steps: 30 + (seed % 7) as usize * 60, records: 1 + seed % 6, devices: 2 + seed % 5, faults: !has("calm"), removals: !has("still"), errors: has("errors"), hostile: has("hostile") };
+    let config = |seed: u64| Config { steps: 30 + (seed % 7) as usize * 60, records: 1 + seed % 6, devices: 2 + seed % 5, faults: !has("calm"), removals: !has("still"), errors: has("errors"), hostile: has("hostile"), known: has("known"), restores: has("restores") };
     let next = AtomicU64::new(from);
     let found: Mutex<BTreeMap<String, (u64, u64)>> = Mutex::default();
     let started = std::time::Instant::now();
@@ -46,6 +46,10 @@ fn main() {
     });
     let found = found.into_inner().unwrap();
     println!("{count} histories in {:.1?}, {} kinds of failure", started.elapsed(), found.len());
+    if has("quick") {
+        found.iter().for_each(|(what, (seed, times))| println!("{times} times, seed {seed}: {what}"));
+        return;
+    }
     let left = Mutex::new(found.into_iter().collect::<Vec<_>>());
     each(&|| loop {
         let Some((what, (seed, times))) = left.lock().unwrap().pop() else { break };

@@ -708,3 +708,163 @@ fn what_is_put_back_is_whole() {
     all(&mut a, &mut b);
     assert_eq!((a.text(&T, note, A).as_deref(), b.text(&T, note, A).as_deref()), (Some("a long note"), Some("a long note")));
 }
+
+/// A batch reaches one of two boxes and its answer does not come back,
+/// whichever call that is. That box is away; more is counted, joined and sent
+/// to the other. Nothing goes up under a number that may have been taken: one
+/// log, and each play once
+#[test]
+fn what_may_have_been_sent_is_never_joined() {
+    for calls in 0..60 {
+        let d = tempfile::TempDir::new().unwrap();
+        let (x, y) = (DirStore::create_local(&d.path().join("x")).unwrap(), DirStore::create_local(&d.path().join("y")).unwrap());
+        let boxes: [&dyn PieceStore; 2] = [&x, &y];
+        let (mut a, mut c) = (open(&d.path().join("a"), 11), open(&d.path().join("c"), 13));
+        let song = add(&mut a, "song");
+        for _ in 0..2 {
+            sync(&mut a, &boxes, days(1));
+            sync(&mut c, &boxes, days(1));
+        }
+        let log = a.store().unwrap().log();
+        let going = |calls| Going(&y, std::sync::atomic::AtomicI64::new(calls));
+        a.edit(&T, |e| e.count(song, PLAYS, 1)).unwrap();
+        // the first box is away too, or it would have it by now
+        let gone = Going(&x, std::sync::atomic::AtomicI64::new(0));
+        let done = a.syncer().unwrap().sync_at(&[&gone, &going(calls)], days(1)).is_ok();
+        // opened again: only what was noted is known
+        drop(a);
+        let mut a = open(&d.path().join("a"), 11);
+        a.edit(&T, |e| e.count(song, PLAYS, 1)).unwrap();
+        let _ = a.syncer().unwrap().sync_at(&[&x, &going(0)], days(1));
+        for _ in 0..2 {
+            sync(&mut a, &boxes, days(1));
+            sync(&mut c, &boxes, days(1));
+        }
+        assert_eq!((a.total(&T, song, PLAYS), c.total(&T, song, PLAYS)), (2, 2), "the network gone after {calls} calls");
+        assert_eq!(a.store().unwrap().log(), log, "gone after {calls} calls: two batches under one number");
+        if done {
+            return;
+        }
+    }
+}
+
+/// Every file on the box whose name says it is a batch
+fn batches_on(box_: &Path) -> usize {
+    let mut found = 0;
+    for f in fs::read_dir(box_).unwrap().map(|f| f.unwrap()) {
+        found += match f.path().is_dir() {
+            true => batches_on(&f.path()),
+            false => usize::from(f.path().parent().and_then(|p| p.parent()).is_some_and(|p| p.ends_with("l"))),
+        };
+    }
+    found
+}
+
+/// Batches leave the box only once another of the account's devices has agreed
+/// to what is under the checkpoint
+#[test]
+fn batches_stay_until_another_device_has_agreed() {
+    let d = tempfile::TempDir::new().unwrap();
+    let place = DirStore::create_local(&d.path().join("box")).unwrap();
+    let boxes: [&dyn PieceStore; 1] = [&place];
+    let mut a = open(&d.path().join("a"), 11);
+    for i in 0..5 {
+        add(&mut a, &i.to_string());
+        sync(&mut a, &boxes, days(1));
+    }
+    let had = batches_on(&d.path().join("box"));
+    assert!(had >= 5, "{had}");
+    // b has joined, and has never agreed to anything
+    let mut b = open(&d.path().join("b"), 12);
+    sync(&mut b, &boxes, days(1));
+    a.store().unwrap().replica.make_checkpoint().unwrap();
+    a.store().unwrap().write(Vec::new(), 0).unwrap();
+    assert!(a.store().unwrap().replica.settled().is_some(), "a, alone as far as it knows, settles");
+    sync(&mut a, &boxes, days(1));
+    assert!(batches_on(&d.path().join("box")) >= had, "let go of with one device holding them");
+}
+
+/// A device that cannot take the box's settled checkpoint begins no history of
+/// its own beside it
+#[test]
+fn no_checkpoint_beside_one_that_does_not_open() {
+    let d = tempfile::TempDir::new().unwrap();
+    let there = d.path().join("box");
+    let place = DirStore::create_local(&there).unwrap();
+    let boxes: [&dyn PieceStore; 1] = [&place];
+    let (mut a, mut b) = (open(&d.path().join("a"), 11), open(&d.path().join("b"), 12));
+    for i in 0..300 {
+        add(&mut a, &format!("{i} {}", "x".repeat(200)));
+    }
+    for _ in 0..2 {
+        sync(&mut a, &boxes, days(1));
+        sync(&mut b, &boxes, days(1));
+    }
+    a.checkpoint(&boxes).unwrap();
+    for _ in 0..2 {
+        sync(&mut b, &boxes, days(1));
+        sync(&mut a, &boxes, days(1));
+    }
+    assert!(a.store().unwrap().replica.settled().is_some());
+    // its pages are lost there
+    let pages = there.join(keys(11).page_dir());
+    let lost = fs::read_dir(&pages).map_or(0, |d| d.filter(|f| fs::remove_file(f.as_ref().unwrap().path()).is_ok()).count());
+    assert!(lost > 0, "no pages in {pages:?}");
+    let mut c = open(&d.path().join("c"), 13);
+    let _ = c.syncer().unwrap().sync_at(&boxes, days(1));
+    assert!(c.store().unwrap().replica.settled().is_none());
+    add(&mut c, "new");
+    c.syncer().unwrap().checkpoint(&boxes).unwrap();
+    let store = c.store().unwrap();
+    let own = there.join(format!("{}cp/{}-none", keys(11).dir(), store.chain().access.version));
+    assert!(!own.exists(), "it offers one without what is under the other");
+}
+
+/// A device recovers and closes its old log while the box holds a batch of it
+/// that does not read: what the others have of that log goes on counting
+#[test]
+fn an_old_log_is_not_closed_below_what_the_box_has() {
+    let d = tempfile::TempDir::new().unwrap();
+    let there = d.path().join("box");
+    let place = DirStore::create_local(&there).unwrap();
+    let boxes: [&dyn PieceStore; 1] = [&place];
+    let at = d.path().join("a");
+    let (mut a, mut c) = (open(&at, 11), open(&d.path().join("c"), 13));
+    let before = d.path().join("before");
+    add(&mut a, "zero");
+    for _ in 0..2 {
+        sync(&mut a, &boxes, days(1));
+        sync(&mut c, &boxes, days(1));
+    }
+    copy(&at, &before);
+    for text in ["one", "two", "three"] {
+        add(&mut a, text);
+        sync(&mut a, &boxes, days(1));
+    }
+    sync(&mut c, &boxes, days(1));
+    let all = |db: &Db| {
+        let mut all: Vec<_> = db.list(&T, 100).into_iter().filter_map(|id| db.text(&T, id, A)).collect();
+        all.sort();
+        all.join(" ")
+    };
+    assert_eq!(all(&c), "one three two zero");
+    // an old copy of a's folder, its journal damaged, and one batch bad on the box
+    let log = a.store().unwrap().log();
+    drop(a);
+    copy(&before, &at);
+    damage(&at);
+    let mut names: Vec<_> = fs::read_dir(there.join(keys(11).log_dir(&log))).unwrap().map(|f| f.unwrap().path()).collect();
+    names.sort();
+    let bad = &names[names.len() - 2];
+    let mut bytes = fs::read(bad).unwrap();
+    let middle = bytes.len() / 2;
+    bytes[middle] ^= 1;
+    fs::write(bad, bytes).unwrap();
+    let (a, _) = Db::recover(&at, keys(11), Box::new(|_| Standing::Now), Indexes::default()).unwrap();
+    for _ in 0..2 {
+        let _ = a.syncer().unwrap().sync_at(&boxes, days(1));
+        let _ = c.syncer().unwrap().sync_at(&boxes, days(1));
+    }
+    c.refresh().unwrap();
+    assert_eq!(all(&c), "one three two zero");
+}

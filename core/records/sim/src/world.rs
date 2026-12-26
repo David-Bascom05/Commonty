@@ -12,10 +12,6 @@ pub type Device = Replica<MemDisk, SimSeal>;
 
 /// A device that folds into pages every few changes and clears them out at
 /// once, so that both are tried all the time
-pub fn past() -> bool {
-    std::env::var_os("SIM_PAST").is_some()
-}
-
 fn small(replica: &mut Device) {
     replica.flush_at = 3;
     // every other device clears them whenever it may
@@ -69,6 +65,7 @@ pub struct Coverage {
     pub counts: u64,
     pub heard: u64,
     pub lies: u64,
+    pub restored: u64,
 }
 
 /// The member that keeps to no rule: the next number of its log and the hash
@@ -91,12 +88,16 @@ pub struct World {
     liar: Option<Liar>,
     /// what it wrote
     pub lies: Vec<Batch>,
+    /// records put back once deleted
+    restored: std::collections::BTreeSet<[u8; 16]>,
     logs: u64,
     /// the ids made for each of the script's record numbers
     ids: BTreeMap<u64, Vec<[u8; 16]>>,
     made: u64,
     clock: u64,
     max_devices: usize,
+    /// the liar tells none of the lies already found
+    pub known: bool,
 }
 
 /// The `made`th record id; every third one ends a page
@@ -113,7 +114,7 @@ fn new_id(made: u64) -> [u8; 16] {
 
 impl World {
     pub fn new(max_devices: u64) -> World {
-        World { people: Vec::new(), boxes: Default::default(), access: Access::default(), written: Vec::new(), coverage: Coverage::default(), failure: None, liar: None, lies: Vec::new(), logs: 0, ids: BTreeMap::new(), made: 0, clock: 0, max_devices: max_devices as usize }
+        World { people: Vec::new(), boxes: Default::default(), access: Access::default(), written: Vec::new(), coverage: Coverage::default(), failure: None, liar: None, lies: Vec::new(), restored: Default::default(), logs: 0, ids: BTreeMap::new(), made: 0, clock: 0, max_devices: max_devices as usize, known: false }
     }
 
     fn new_log(&mut self) -> LogId {
@@ -205,8 +206,9 @@ impl World {
                 .map(|w| Batch { ops: w.ops.iter().map(|o| if o.record == record { o.clone() } else { Op { record: [0; 16], ..o.clone() } }).collect(), ..w.clone() })
                 .collect();
             let view = model::all(before.iter());
-            // a deleted one may have been forgotten, or not yet
-            if model::deleted(&view, "t", &record) {
+            // a deleted one may have been forgotten, or not yet; put back, it
+            // may lack what was
+            if model::deleted(&view, "t", &record) || self.restored.contains(&record) {
                 continue;
             }
             let there = view.keys().any(|k| k.1 == record);
@@ -237,9 +239,33 @@ impl World {
         }
         if broken {
             self.fail(format!("device {i} {when}: cannot read its own pages"));
-        } else if got != want {
+        } else if !self.as_should(&got, &want) {
             self.fail(format!("device {i} {when}: {}", differs(&got, &want)));
         }
+    }
+
+    /// The same, but for a record that was put back: a clean-up may have
+    /// forgotten what of it had been written without knowing it was back, each
+    /// time it was
+    fn as_should(&self, got: &model::View, want: &model::View) -> bool {
+        if self.restored.is_empty() {
+            return got == want;
+        }
+        let back: Vec<&Batch> = self.written.iter().filter(|b| b.ops.iter().any(|o| o.field == "deleted" && o.value.as_deref() == Some(&[0]))).collect();
+        let knew = |record: &[u8; 16], at: &OpRef| {
+            let mut of_it = back.iter().filter(|b| b.ops.iter().any(|o| o.record == *record && o.field == "deleted"));
+            let Some(b) = self.written.iter().find(|b| b.log == at.log && b.n == at.n) else { return true };
+            of_it.all(|r| (r.log, r.n) == (b.log, b.n) || b.saw(&r.log) > r.n || (r.log == b.log && r.n < b.n))
+        };
+        let none = Vec::new();
+        want.keys().chain(got.keys()).all(|k| {
+            let (g, w) = (got.get(k).unwrap_or(&none), want.get(k).unwrap_or(&none));
+            g == w || self.restored.contains(&k.1) && {
+                let refs = |v: &[model::Held]| v.iter().map(|h| (h.at, h.bytes.clone())).collect::<Vec<_>>();
+                let (g, w) = (refs(g), refs(w));
+                g.iter().all(|v| w.contains(v)) && w.iter().all(|v| g.contains(v) || !knew(&k.1, &v.0))
+            }
+        })
     }
 
     /// The app is opened again: after a crash that left `torn` of what was not
@@ -506,7 +532,8 @@ impl World {
         let most = |upto: u64, record: [u8; 16]| self.written.iter().filter(|w| w.log == *old && w.n < upto).flat_map(|w| &w.ops).filter(|o| o.kind == Kind::Counter && o.record == record).map(plays).max().unwrap_or(0);
         let records: std::collections::BTreeSet<[u8; 16]> = self.written.iter().filter(|w| w.log == *old && w.n >= cut).flat_map(|w| &w.ops).filter(|o| o.kind == Kind::Counter).map(|o| o.record).collect();
         let mut wrong = None;
-        for record in records {
+        // forgotten and put back, a count starts again from nothing
+        for record in records.into_iter().filter(|r| !self.restored.contains(r)) {
             let want = most(u64::MAX, record) - most(cut, record);
             // one no longer there: what is kept for the person is dropped today
             if !safe.iter().any(|o| o.kind == Kind::Counter && o.record == record) && unsure.iter().any(|o| o.kind == Kind::Counter && o.record == record) {
@@ -564,11 +591,11 @@ impl World {
         };
         let offered: Vec<Hash> = self.boxes.iter().flat_map(|b| b.candidates.values()).map(|m| hash(m)).collect();
         let ack = (!offered.is_empty() && r.chance(700)).then(|| offered[r.below(offered.len() as u64) as usize]);
-        let known: Vec<(OpRef, Op)> = everyone.flat_map(|b| b.ops.iter().enumerate().map(|(i, o)| (OpRef { log: b.log, n: b.n, index: i as u32 }, o.clone()))).collect();
+        let known: Vec<(OpRef, &Op)> = everyone.flat_map(|b| b.ops.iter().enumerate().map(|(i, o)| (OpRef { log: b.log, n: b.n, index: i as u32 }, o))).collect();
         let mut ops = Vec::new();
         for _ in 0..r.below(3) {
             let Some((at, op)) = known.get(r.below(known.len() as u64) as usize) else { break };
-            let mut op = op.clone();
+            let mut op = Op::clone(op);
             op.value = r.chance(800).then(|| r.next_u64().to_le_bytes().to_vec());
             op.time = r.next_u64() >> r.below(64);
             op.creates = r.chance(500);
@@ -578,7 +605,7 @@ impl World {
             }
             ops.push(op);
         }
-        if past() {
+        if self.known {
             if ack.is_some() {
                 for b in self.written.iter().chain(&self.lies).filter(|b| b.log != log) {
                     let c: &mut u64 = seen.entry(b.log).or_default();
@@ -590,6 +617,11 @@ impl World {
                     *c = (*c).min(if p.tried.0 == p.replica.log { p.tried.1 } else { 0 });
                 }
             }
+            // to a record deleted and forgotten it is a new one, of one field:
+            // it could make any other as well
+            let gone: std::collections::BTreeSet<[u8; 16]> =
+                self.written.iter().chain(&self.lies).flat_map(|b| &b.ops).filter(|o| o.field == "deleted" && o.value.as_deref() == Some(&[1])).map(|o| o.record).collect();
+            ops.retain(|o| !gone.contains(&o.record));
             for op in &mut ops {
                 op.replaces.retain(|r| r.log == log && r.n < n || seen.get(&r.log).is_some_and(|c| r.n < *c));
             }
@@ -623,6 +655,25 @@ impl World {
                 if let Some(id) = self.visible(i, rec) {
                     self.write(i, vec![set("t", id, "deleted", Kind::Latest, b"", Some(&[1]))]);
                 }
+            }
+            Step::Restore { device, record: rec } => {
+                let Some(i) = self.pick(device) else { return };
+                let cells = self.people[i].replica.cells();
+                let Some(id) = self.ids.get(&rec).and_then(|ids| ids.iter().copied().find(|id| cells.is_deleted("t", id))) else { return };
+                let mut ops = vec![set("t", id, "deleted", Kind::Latest, b"", Some(&[0]))];
+                let own = self.people[i].replica.log;
+                cells.each(|k, v| {
+                    // another's count is its own to write: made again here, it
+                    // would stand over what that one counts meanwhile
+                    if k.record == id && &*k.field != "deleted" && (k.kind != Kind::Counter || k.member == own) {
+                        if let Some(v) = commonty_records::state::shown(k.kind, v) {
+                            ops.push(set("t", id, &k.field, k.kind, &k.member, Some(&v.bytes)));
+                        }
+                    }
+                });
+                self.coverage.restored += 1;
+                self.restored.insert(id);
+                self.write(i, ops);
             }
             Step::Member { device, record: rec, member, add } => {
                 let Some(i) = self.pick(device) else { return };
@@ -738,10 +789,14 @@ impl World {
             // confirmed itself counts
             want = model::of(self.people[*first].replica.cells());
         }
+        let first = writers.first().map(|i| model::of(self.people[*i].replica.cells()));
         for &i in &writers {
             self.look(i, "at the end");
             let got = model::of(self.people[i].replica.cells());
-            if got != want {
+            if let Some(first) = first.as_ref().filter(|f| **f != got) {
+                self.fail(format!("device {i} and another at the end: {}", differs(&got, first)));
+            }
+            if !self.as_should(&got, &want) {
                 self.fail(format!("device {i} at the end: {}", differs(&got, &want)));
             }
         }
@@ -794,6 +849,7 @@ pub struct Outcome {
 
 pub fn run(script: &Script, cfg: &Config) -> Outcome {
     let mut w = World::new(cfg.devices);
+    w.known = cfg.known;
     for s in &script.steps {
         w.step(s);
         w.unbroken();
