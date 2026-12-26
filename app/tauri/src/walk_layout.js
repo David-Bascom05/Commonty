@@ -2,6 +2,11 @@
 // nothing on the screen sits on anything else, no text is cut off without
 // an ellipsis and a title, and nothing runs past the edge of the box it is
 // in or the window. window.__layoutCheck() returns one line per fault.
+//
+// One range measures every text: each is told of every change of the page for
+// as long as it is there, and one for each text, there until the page's memory
+// was next cleaned, made a step's 8 ms 50 to 90, whichever step that was
+const range = document.createRange();
 window.__layoutCheck = (scope = document.body) => {
   // the stricter look at popups is Projects' alone for now: other apps' have
   // not been put to it yet
@@ -104,7 +109,6 @@ window.__layoutCheck = (scope = document.body) => {
   for (let n = walker.nextNode(); n; n = walker.nextNode()) {
     const e = n.parentElement;
     if (!e || !n.data.trim() || e.closest(skip) || !shown(e)) continue;
-    const range = document.createRange();
     range.selectNodeContents(n);
     for (const r of range.getClientRects()) add(n, e, box(r), e);
   }
@@ -133,7 +137,6 @@ window.__layoutCheck = (scope = document.body) => {
     const e = it.e, s = css(e);
     if (s.display === "inline") continue;
     const r = e.getBoundingClientRect();
-    const range = document.createRange();
     range.selectNodeContents(it.node);
     let t = range.getBoundingClientRect();
     const past = (t) => t.right > r.right + 1.5 || t.left < r.left - 1.5 || t.bottom > r.bottom + 2 || t.top < r.top - 2;
