@@ -1,0 +1,50 @@
+// In a frame that has a login form: a login a person sends, told to the
+// worker so that it can be offered for saving. What was typed is read here
+// alone and only as it is sent, never while it is typed
+if (!globalThis.commonty.sent) {
+  const { find, read, own } = globalThis.commonty;
+  let held = null; // pressed something: told once the form is really gone
+
+  // the login typed in now: its user name and password
+  const typed = () => {
+    const { fields, at } = read(document);
+    let name = null;
+    for (const g of find(fields)) {
+      const of = (role) => at(g.fields[role]?.[0])?.value ?? "";
+      const user = of("username") || of("email");
+      const password = of("newPassword") || of("password");
+      if (["login", "signup", "change"].includes(g.kind) && password) return { user, password, from: at((g.fields.newPassword ?? g.fields.password)[0]) };
+      if (["name", "signup"].includes(g.kind) && user) name ??= { user, password: "" };
+    }
+    return name;
+  };
+  const tell = (t) => { held = null; chrome.runtime.sendMessage({ do: "sent", user: t.user, password: t.password }).catch(() => {}); };
+
+  // sent, by the form's own word, and with a person's press behind it
+  addEventListener("submit", (e) => {
+    if (!own || !e.isTrusted || !navigator.userActivation?.isActive) return;
+    const t = typed();
+    if (t) tell(t);
+  }, true);
+
+  // a page that sends without a form: a press, and then its password field
+  // is gone. A press that only shows the password is not one
+  const pressed = () => {
+    const t = own && typed();
+    if (!t) return;
+    held = t;
+    if (!t.password) return tell(t);
+    const until = performance.now() + 8000;
+    const look = () => {
+      if (held !== t) return;
+      if (!t.from.isConnected || !t.from.checkVisibility()) return tell(t);
+      if (performance.now() < until) setTimeout(look, 250); else held = null;
+    };
+    setTimeout(look, 250);
+  };
+  const button = (e) => e.composedPath().some((n) => n.matches?.("button, [role=button], input[type=submit], input[type=button], input[type=image]"));
+  addEventListener("click", (e) => { if (e.isTrusted && button(e)) pressed(); }, true);
+  addEventListener("keydown", (e) => { if (e.isTrusted && e.key === "Enter" && e.composedPath()[0]?.localName === "input") pressed(); }, true);
+  addEventListener("pagehide", () => { if (held) tell(held); });
+  globalThis.commonty.sent = true;
+}

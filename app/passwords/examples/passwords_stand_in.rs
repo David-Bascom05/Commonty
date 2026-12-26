@@ -22,7 +22,7 @@ struct StandIn {
     allow: AtomicBool,
     wait: AtomicBool,
     open: AtomicBool,
-    items: Vec<Value>,
+    items: Mutex<Vec<Value>>,
     rush: Mutex<Rush>,
 }
 
@@ -55,9 +55,16 @@ impl Backend for StandIn {
         let action = match req {
             Request::PasswordsFits { origin } => json!({ "do": "fits", "origin": origin }),
             Request::PasswordsFill { origin, id, near } => json!({ "do": "fill", "origin": origin, "id": id, "near": near }),
+            Request::PasswordsKnown { origin, user, password } => json!({ "do": "known", "origin": origin, "user": user, "password": password }),
+            Request::PasswordsKeep { origin, user, password, name, id } => json!({ "do": "keep", "origin": origin, "user": user, "password": password, "name": name, "id": id }),
             _ => return Err("not in this stand-in".into()),
         };
-        println!("{}", ["do", "origin", "id"].iter().filter_map(|k| action[k].as_str()).collect::<Vec<_>>().join(" "));
+        let said = |k: &str| action[k].as_str().map(str::to_string);
+        match action["do"].as_str() {
+            Some("known") => println!("known {} {}", said("origin").unwrap_or_default(), said("user").unwrap_or_default()),
+            Some("keep") => println!("keep {} {} {} {:?} {:?}", said("origin").unwrap_or_default(), said("user").unwrap_or_default(), said("password").unwrap_or_default(), said("name").unwrap_or_default(), said("id")),
+            _ => println!("{}", ["do", "origin", "id"].iter().filter_map(|k| said(k)).collect::<Vec<_>>().join(" ")),
+        }
         commonty_agent::browser::asking(&action, &mut |a| self.screen(a), confirm).map(Reply::Json)
     }
 }
@@ -66,14 +73,15 @@ impl StandIn {
     fn screen(&self, a: &Value) -> Result<Value, String> {
         let page = Site::origin(a["origin"].as_str().unwrap_or_default()).ok_or("not a site")?;
         let (id, now) = (a["id"].as_str().unwrap_or_default(), Instant::now());
+        let mut items = self.items.lock().map_err(|_| "broken")?;
         let mut asked = self.rush.lock().map_err(|_| "broken")?;
         match a["do"].as_str() {
             Some("fits") => match asked.site(now, &page.host) {
                 Err(h) => rush::say(h),
-                Ok(()) => Ok(json!({ "logins": fit::list(self.items.iter(), &page) })),
+                Ok(()) => Ok(json!({ "logins": fit::list(items.iter(), &page) })),
             },
             Some("fill") => {
-                let r = self.items.iter().find(|r| r["id"] == id).ok_or("no such login")?;
+                let r = items.iter().find(|r| r["id"] == id).ok_or("no such login")?;
                 let sure = a["near"] == true;
                 fit::may(r, &page, sure)?;
                 if let Err(h) = asked.login(now, id) {
@@ -84,6 +92,25 @@ impl StandIn {
                     return Ok(json!({ "ask": { "what": "pin", "name": r["name"], "site": page.host } }));
                 }
                 fit::values(r, &page, sure, proved)
+            }
+            Some("known") => match asked.site(now, &page.host) {
+                Err(h) => rush::say(h),
+                Ok(()) => Ok(fit::known(items.iter(), &page, a["user"].as_str().unwrap_or_default(), a["password"].as_str().unwrap_or_default())),
+            },
+            Some("keep") => {
+                let (user, password) = (a["user"].as_str().unwrap_or_default(), a["password"].as_str().unwrap_or_default());
+                match a["id"].as_str() {
+                    Some(id) => {
+                        let r = items.iter_mut().find(|r| r["id"] == id).ok_or("no such login")?;
+                        *r = fit::changed(r, &page, user, password, "now")?;
+                    }
+                    None => {
+                        let mut r = fit::fresh(&page, a["name"].as_str().unwrap_or_default(), user, password);
+                        r["id"] = format!("new{}", items.len()).into();
+                        items.push(r);
+                    }
+                }
+                Ok(Value::Null)
             }
             _ => {
                 let yes = a["yes"] == true;
@@ -116,13 +143,13 @@ fn main() -> io::Result<()> {
         wait: AtomicBool::new(false),
         open: AtomicBool::new(true),
         rush: Mutex::default(),
-        items: vec![
+        items: Mutex::new(vec![
             login("ana", "Library, Ana", "ana.moreno", "https://library.test"),
             login("family", "Library, family", "family@moreno.test", "https://www.library.test/login"),
             login("bank", "Bank", "4471", "https://bank.test"),
             login("plain", "Plain", "pia", "http://plain.test"),
             safe,
-        ],
+        ]),
     });
     let server = Server::start(b.clone(), Listener::bind(socket)?, &socket.with_extension("tmp"));
     println!("ready");

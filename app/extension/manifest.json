@@ -48,7 +48,8 @@
   "web_accessible_resources": [
     {
       "resources": [
-        "menu.html"
+        "menu.html",
+        "keep.html"
       ],
       "matches": [
         "http://*/*",

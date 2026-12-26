@@ -669,6 +669,37 @@ fn a_pin_login_is_given_once_after_the_pin() {
     assert_eq!(fill("https://bank.example").unwrap(), asked, "asked again the next time");
 }
 
+// a login sent in a browser (extension.md): kept once, its old password kept
+// with it, none for another site, and a rush of them stopped
+#[test]
+fn a_browser_keeps_a_login_and_never_loses_a_password() {
+    let d = device();
+    let api = d.p.api().unwrap().clone();
+    let ask = |what: &str, more: Value| {
+        let mut v = json!({ "do": what, "origin": "https://shop.example", "user": "ana", "password": "one" });
+        v.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        api.screen(&v)
+    };
+    assert!(ask("keep", json!({})).is_err(), "closed: nothing");
+    sign_in(&d, approve);
+    assert_eq!(ask("known", json!({})).unwrap()["state"], "new");
+    let made = ask("keep", json!({ "name": "Shop" })).unwrap();
+    let id = made["id"].as_str().unwrap();
+    assert_eq!(made, json!({ "id": id }), "nothing else is answered");
+    assert_eq!(ask("known", json!({})).unwrap()["state"], "same");
+    assert!(ask("keep", json!({})).is_err(), "no doubles");
+    assert_eq!(ask("known", json!({ "password": "two" })).unwrap()["logins"][0]["id"], id);
+    assert!(ask("keep", json!({ "password": "two", "id": id, "origin": "https://other.example" })).is_err());
+    ask("keep", json!({ "password": "two", "id": id })).unwrap();
+    let items = api.screen(&json!({ "do": "items" })).unwrap();
+    let r = items["items"].as_array().unwrap().iter().find(|r| r["id"] == id).unwrap().clone();
+    assert_eq!((&r["login"]["password"], &r["passwordHistory"][0]["password"], &r["name"]), (&json!("two"), &json!("one"), &json!("Shop")));
+    for i in 0..8 {
+        ask("keep", json!({ "user": format!("u{i}") })).unwrap();
+    }
+    assert!(ask("keep", json!({ "user": "last" })).unwrap_err().contains("wait"));
+}
+
 // A password changed on the screen: the one before stays with the entry, on
 // top of its older ones, whatever the page sends of them; no other change does that
 #[test]

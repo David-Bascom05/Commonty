@@ -38,15 +38,15 @@ tried in it. How ours works: [extension.md](extension.md).
 
 | What theirs does | Ours today | The extension needs | Size | Round |
 | --- | --- | --- | --- | --- |
-| Offers to save a new login and to update a changed one, on one or two pages | Items yes; a place for old passwords, which our screen does not fill yet | Seeing a form sent; a question outside the page | L | 1 |
-| Title and place changed before saving; no doubles | Yes in the app | Fields in the question; a check in the app | S | 1 |
+| Offers to save a new login and to update a changed one, on one or two pages | **Built**; the old password is kept | – | L | 1 |
+| Title and place changed before saving; no doubles | **Built** for the title and user name | The folder | S | 1 |
 | Suggests a strong password in a new-password field | Generator in the app's screen | Generator in the shared part | S | 1 |
 | Generator in the popup: length, digits, symbols | Length and symbols | The popup's page | S | 1 |
 | Saves by hand from a form it missed | – | Right-click, popup | S | 1 |
 | Saves cards and addresses typed in a form | Items yes | The same question | M | 2 |
 | Easy-to-say passwords from words, in several languages; PINs | No | Word lists we may use, in the shared part | M | 2 |
 | History of made passwords | No | A short list in the app | S | 2 |
-| Asks while locked, and saves after the unlock | No | The app holds it until unlocked | M | 2 |
+| Asks while locked, and saves after the unlock | **Built**; held three minutes, by the extension | – | M | 2 |
 | Finds a code's QR picture on the page and keeps it in the login | Codes yes, pictures no | Reading QR pictures (a library: to ask) | M | 2 |
 | Keeps keys and tokens shown on developer sites | Note and custom fields | A finder for each site | M | 4 |
 

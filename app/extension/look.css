@@ -20,3 +20,14 @@ button:focus-visible { outline: 3px solid #E0A21B; outline-offset: -2px; }
 .note span { flex: 1; }
 .go { background: #1D5C42; color: #fff; font-weight: 600; height: 36px; padding: 0 16px; border-radius: 9px; }
 .go:hover, .go.on { background: #123D2B; }
+.keep #list { background: #fff; border: 1px solid #C4CAD2; border-radius: 12px; padding: 14px; display: grid; gap: 10px; }
+.keep header { display: flex; align-items: center; gap: 10px; }
+.keep h1 { font-size: 16px; margin: 0; }
+.keep p { margin: 0; overflow-wrap: anywhere; }
+.keep label { display: grid; grid-template-columns: 84px 1fr; align-items: center; color: #4A524D; font-size: 14px; }
+.keep input, .keep select { font: inherit; font-size: 15px; color: #1A1F1C; background: #fff; border: 1px solid #C4CAD2; border-radius: 9px; height: 36px; padding: 0 10px; width: 100%; min-width: 0; }
+.keep input:focus-visible, .keep select:focus-visible { outline: 3px solid #E0A21B; outline-offset: -1px; }
+.keep footer { display: flex; justify-content: flex-end; gap: 8px; }
+.quiet { height: 36px; padding: 0 14px; border-radius: 9px; font-weight: 600; color: #1D4470; }
+.quiet:hover { background: #E3ECF5; }
+.keep .note { padding: 0; min-height: 36px; }

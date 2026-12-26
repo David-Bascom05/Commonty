@@ -44,6 +44,15 @@ fn a_browsers_request_is_one_site_and_one_login() {
     for (origin, id) in [("https://", "a"), ("null", "a"), ("https://a/b", "a"), ("https://x@a", "a"), ("chrome-extension://abc", "a"), ("https://a", ""), ("https://a", "../x")] {
         assert!(parse(json!({ "do": "passwords.fill", "origin": origin, "id": id })).is_err(), "{origin} {id}");
     }
+    let keep = |more: serde_json::Value| {
+        let mut v = json!({ "do": "passwords.keep", "origin": "https://a.example", "user": "ana", "password": "p" });
+        v.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        parse(v)
+    };
+    assert!(keep(json!({})).unwrap().writes(), "a program that may only read keeps nothing");
+    for bad in [json!({ "password": "" }), json!({ "id": "../x" }), json!({ "origin": "a.example" }), json!({ "name": "a\u{202e}b" }), json!({ "user": "a\nb" }), json!({ "item": {} })] {
+        assert!(keep(bad.clone()).is_err(), "{bad}");
+    }
     for v in [json!({ "do": "passwords.list" }), json!({ "do": "passwords.fits" }), json!({ "do": "passwords.fits", "origin": "https://a", "all": true })] {
         assert_eq!(parse(v).unwrap_err(), IN_THE_APP);
     }
