@@ -45,6 +45,9 @@ struct World {
     scanner: Scanner,
     ann: Local,
     bob: Local,
+    names: Arc<NamesMap>,
+    numbers: Arc<Numbers>,
+    nk: [u8; 32],
 }
 
 impl World {
@@ -65,6 +68,9 @@ impl World {
     }
     fn get(&self, path: &str) -> Got {
         get(&format!("{}{path}", self.url))
+    }
+    fn json_hex(&self, path: &str) -> String {
+        hex(&self.get(path).body)
     }
     fn json(&self, path: &str) -> Value {
         let g = self.get(path);
@@ -246,7 +252,7 @@ fn world() -> World {
     ann_app.run(&mut c, Action::Review { owner: None, repo: "tide-clock".into(), number: 2, verdict: "approve".into(), text: "Lovely".into() }).unwrap();
     drop(c);
     scanner.scan();
-    World { tmp, url, scanner, ann: ann_app, bob: bob_app }
+    World { tmp, url, scanner, ann: ann_app, bob: bob_app, names: log, numbers, nk }
 }
 
 // From the front page alone, by what each answer names: to a clone with
@@ -338,6 +344,128 @@ fn a_clone_may_leave_old_contents_behind() {
     // the newest commit alone
     w.ok("anon", top, &["clone", "-q", "--depth", "1", &url, "one"]);
     assert_eq!(w.ok("anon", &w.p("one"), &["rev-list", "--count", "HEAD"]).trim(), "1");
+}
+
+fn star(w: &World, who: &str, owner: &str, on: Option<bool>) -> Value {
+    let app = if who == "ann" { &w.ann } else { &w.bob };
+    app.run(&mut w.client(who), Action::Star { owner: Some(owner.into()), repo: "tide-clock".into(), on }).unwrap()
+}
+
+// A star given in the app is counted on the page, in search and on the front
+// page, listed on its giver's page unless they hide that, and gone at once
+// when taken back
+#[test]
+fn stars_are_given_counted_hidden_and_taken_back() {
+    let mut w = world();
+    let r = "/api/v1/repos/ann/tide-clock";
+    let of = |v: &Value| v.as_array().unwrap().iter().map(|c| format!("{}/{}", c["owner"].as_str().unwrap(), c["name"].as_str().unwrap())).collect::<Vec<_>>();
+    assert_eq!(w.json(r)["stars"], 0);
+    let given = star(&w, "bob", "ann", Some(true));
+    // his own copy counts at once; the site has not read it yet, and it says so
+    assert_eq!((&given["stars"], &given["starred"], &given["seen"]), (&1.into(), &true.into(), &false.into()), "{given}");
+    // again, and from another device that saw nothing: still one
+    star(&w, "bob", "ann", Some(true));
+    star(&w, "ann", "ann", Some(true));
+    w.scanner.scan();
+    let asked = star(&w, "bob", "ann", None);
+    assert_eq!((&asked["stars"], &asked["starred"], &asked["seen"], &asked["whole"]), (&2.into(), &true.into(), &true.into(), &true.into()), "{asked}");
+    assert_eq!(w.json(r)["stars"], 2);
+    assert_eq!(star(&w, "ann", "ann", None)["stars"], 2);
+    let home = w.json("/api/v1/home");
+    assert_eq!(of(&home["starred"]), ["ann/tide-clock"], "{home}");
+    let found = w.json("/api/v1/search/repos?q=tide&sort=stars");
+    assert_eq!((&found["hits"][0]["owner"], &found["hits"][0]["stars"]), (&"ann".into(), &2.into()), "{found}");
+    assert_eq!(of(&w.json("/api/v1/users/bob/stars")), ["ann/tide-clock"]);
+    // an app from before stars never fetches them among the conversations
+    assert_eq!(w.json(&format!("{r}/stars"))["batches"].as_array().unwrap().len(), 2);
+    let talk = w.json(&format!("{r}/talk"));
+    let stars = w.json(&format!("{r}/stars")).to_string();
+    assert!(talk["batches"].as_array().unwrap().iter().all(|b| !stars.contains(&w.json_hex(&format!("{r}/talk/{}", b.as_str().unwrap())))));
+
+    // his list hidden: the count stays, his page says nothing
+    let kept = w.bob.run(&mut w.client("bob"), Action::Stars { show: Some(false), tell: None }).unwrap();
+    assert_eq!((&kept["shown"], &kept["repos"][0]["owner"], &kept["failed"]), (&false.into(), &"ann".into(), &serde_json::json!([])), "{kept}");
+    w.scanner.scan();
+    assert_eq!(w.json(r)["stars"], 2);
+    assert!(of(&w.json("/api/v1/users/bob/stars")).is_empty());
+
+    // ann hears of it only once she asks to
+    let heard = |w: &World| {
+        let n = w.ann.run(&mut w.client("ann"), Action::Notifications { most: None }).unwrap();
+        n["items"].as_array().unwrap().iter().filter(|i| i["what"] == "starred").map(|i| i["by"].as_str().unwrap().to_string()).collect::<Vec<_>>()
+    };
+    assert!(heard(&w).is_empty());
+    w.ann.run(&mut w.client("ann"), Action::Stars { show: None, tell: Some(true) }).unwrap();
+    assert_eq!(heard(&w), ["bob"]);
+
+    let back = star(&w, "bob", "ann", Some(false));
+    assert_eq!((&back["stars"], &back["starred"]), (&1.into(), &false.into()), "{back}");
+    w.scanner.scan();
+    assert_eq!(w.json(r)["stars"], 1);
+    assert_eq!(w.bob.run(&mut w.client("bob"), Action::Stars { show: None, tell: None }).unwrap()["repos"], serde_json::json!([]));
+}
+
+// What a box may try: a star nobody gave, one given for another repository,
+// one mixed with other records; and one it leaves out, which its giver sees
+#[test]
+fn a_star_nobody_gave_never_counts_and_one_left_out_is_noticed() {
+    use commonty_git_core::collab::{Body, Field, Set};
+    let mut w = world();
+    star(&w, "bob", "ann", Some(true));
+    w.scanner.scan();
+    let (ann, bob) = (w.client("ann").owner(), w.client("bob").owner());
+    let served = w.json("/api/v1/repos/ann/tide-clock/stars");
+    let real = commonty_git::repo::locate(&mut w.client("ann"), "tide-clock").0.unwrap().1.rid.unwrap();
+    let body = |seq| Body::Set(Set { thread: 0, field: Field::Star, key: vec![], seq, value: vec![1] });
+    let bk = w.client("bob").device_key();
+    let seal = |rid: &[u8; 16], who: &[u8; 32], recs: &[Body]| commonty_git::talk::seal(rid, who, false, bk.as_ref(), 1, None, recs).unwrap();
+    let space = w.p("box").join("o").join(hex(&bob)).join(commonty_git::talk::theirs(&ann, "tide-clock")).join("talk");
+    let put = |b: &[u8]| std::fs::write(space.join(hex(&commonty_git::record::id_of(b))), b).unwrap();
+    // in ann's name but signed by bob, for another repository's id, and mixed
+    let bad = [seal(&real, &ann, &[body(1)]), seal(&[9; 16], &bob, &[body(2)]), seal(&real, &bob, &[body(2), Body::Comment { thread: 1, text: b"x".to_vec() }])];
+    bad.iter().for_each(|b| put(b));
+    w.scanner.scan();
+    assert_eq!(w.json("/api/v1/repos/ann/tide-clock")["stars"], 1);
+    assert_eq!(w.json("/api/v1/repos/ann/tide-clock/issues/1")["comments"].as_array().unwrap().len(), 1);
+
+    // a box that serves what it likes: a stand-in site answering for ann's
+    // repository, with those batches among the stars, then with none at all
+    let accounts = served["accounts"].clone();
+    let with = |b: &[&[u8]]| serde_json::json!({ "total": 99, "batches": b.iter().map(|b| hex(b)).collect::<Vec<_>>(), "accounts": accounts, "more": false });
+    let good = served["batches"][0].as_str().unwrap();
+    let mut lies = with(&[&bad[0], &bad[1], &bad[2]]);
+    lies["batches"].as_array_mut().unwrap().push(good.into());
+    for (answer, count, seen) in [(lies, 1, true), (with(&[]), 1, false)] {
+        let app = Local::new(&w.p("bob-git2"), "bob").with_site(&stand_in(&w.url, answer)).with_names(w.names.clone()).with_counter(w.numbers.clone(), Some(w.nk));
+        let v = app.run(&mut w.client("bob"), Action::Star { owner: Some("ann".into()), repo: "tide-clock".into(), on: None }).unwrap();
+        assert_eq!((&v["stars"], &v["seen"], &v["starred"]), (&count.into(), &seen.into(), &true.into()), "{v}");
+    }
+}
+
+// the real box, but for a repository's stars: `answer`
+fn stand_in(real: &str, answer: Value) -> String {
+    use axum::{extract::Request, response::IntoResponse};
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", l.local_addr().unwrap());
+    l.set_nonblocking(true).unwrap();
+    let real = real.to_string();
+    std::thread::spawn(move || {
+        tokio::runtime::Runtime::new().unwrap().block_on(async move {
+            let l = tokio::net::TcpListener::from_std(l).unwrap();
+            let app = axum::Router::new().fallback(move |r: Request| {
+                let (real, answer) = (real.clone(), answer.clone());
+                async move {
+                    if r.uri().path().ends_with("/stars") {
+                        return answer.to_string().into_response();
+                    }
+                    let at = format!("{real}{}", r.uri());
+                    tokio::task::spawn_blocking(move || get(&at).body).await.unwrap().into_response()
+                }
+            });
+            axum::serve(l, app).await.unwrap();
+        })
+    });
+    url
 }
 
 // Each address has its own title and preview, with all a member wrote kept

@@ -374,6 +374,23 @@ pub enum Action {
         #[serde(default)]
         level: Option<String>,
     },
+    // a repository's stars, and this member's given (`on`) or taken back
+    // (stars.rs); asked when `on` is left out
+    Star {
+        #[serde(default)]
+        owner: Option<String>,
+        repo: String,
+        #[serde(default)]
+        on: Option<bool>,
+    },
+    // what this member starred; `show` puts the list on their page or takes
+    // it off, `tell` has this device say when someone stars a repository
+    Stars {
+        #[serde(default)]
+        show: Option<bool>,
+        #[serde(default)]
+        tell: Option<bool>,
+    },
     // another member's public repository, forked under this member's name
     // (`name`, the original's when left out; git.md, Forks)
     Fork {
@@ -668,6 +685,20 @@ fn view(e: ViewError) -> String {
 
 fn to_json<T: serde::Serialize>(v: T) -> Result<Value, String> {
     serde_json::to_value(v).map_err(|e| e.to_string())
+}
+
+// A public repository's record with its id, which issues, pull requests and
+// stars need and only its owner gives (talk::ensure_rid). It is public by
+// now, so one not given here is no failure: the next look gives it
+fn with_id(c: &mut dyn Storage, m: crate::record::Meta, fresh: &Fresh) -> crate::record::Meta {
+    if !m.public || m.rid.is_some() {
+        return m;
+    }
+    if let Err(e) = crate::talk::ensure_rid(c, &m.repo, fresh) {
+        eprintln!("git: {}: no id for issues and stars yet: {e}", m.repo);
+        return m;
+    }
+    repo::locate(c, &m.repo).0.map_or(m, |(_, new)| new)
 }
 
 impl Local {
@@ -1160,6 +1191,7 @@ impl Local {
             language: None,
             commits: 0,
             fork_of: meta.fork_of.as_ref().map(|f| format!("{}/{}", f.username, f.repo)),
+            stars: 0,
         };
         // private repositories are searched here, on the device
         let head = want.get(&format!("refs/heads/{}", card.default_branch)).cloned();
@@ -1315,6 +1347,7 @@ impl Local {
             Action::Create { repo, description, public } => {
                 let fresh = Fresh::sync(c, Settings::seen(&self.dir, &repo)?);
                 let m = repo::create(c, &repo, &self.username, &description, public, &fresh)?;
+                let m = with_id(c, m, &fresh);
                 Settings::remember(&self.dir, &repo, m.seq)?;
                 to_json(self.mirror(c, &repo)?.0)
             }
@@ -1530,6 +1563,21 @@ impl Local {
                 }
                 Ok(json!({ "level": crate::notify::watch_of(self, &owner, &repo) }))
             }
+            Action::Star { owner, repo, on } => {
+                let owner = owner.unwrap_or_else(|| self.username.clone());
+                crate::stars::star(c, self, &owner, &repo, on)
+            }
+            Action::Stars { show, tell } => {
+                let failed = match show {
+                    Some(s) => crate::stars::list_shown(c, self, s)?["failed"].clone(),
+                    None => json!([]),
+                };
+                if let Some(t) = tell {
+                    crate::notify::set_stars(self, t)?;
+                }
+                let names: Vec<Value> = crate::stars::mine(c).into_iter().map(|(o, r)| json!({ "owner": o, "name": r })).collect();
+                Ok(json!({ "shown": !crate::stars::hidden(c), "tell": crate::notify::stars_told(self), "failed": failed, "repos": names }))
+            }
             Action::Revise { repo, number } => {
                 let h = crate::collabapp::held(c, self, &self.username.clone(), &repo, false)?.ok_or("no such pull request")?;
                 Ok(json!({ "revised": crate::collabapp::revise(c, self, &h, &repo, number)? }))
@@ -1732,6 +1780,7 @@ impl Local {
             Action::Visibility { repo, public } => {
                 let fresh = Fresh::sync(c, Settings::seen(&self.dir, &repo)?);
                 let m = repo::move_to(c, &repo, public, &fresh)?;
+                let m = with_id(c, m, &fresh);
                 Settings::remember(&self.dir, &repo, m.seq)?;
                 to_json(self.mirror(c, &repo)?.0)
             }
@@ -1890,6 +1939,9 @@ impl Local {
         let fresh = Fresh::with(repo::reached_all(c), Settings::seen(&self.dir, repo)?, crate::order::get(&c.owner()));
         // a box that was away when it was pushed catches up now
         if public {
+            if let Err(e) = crate::talk::ensure_rid(c, repo, &fresh) {
+                eprintln!("git: {repo}: no id for issues and stars yet: {e}");
+            }
             match repo::repair_public(c, repo, &fresh, &self.bare(repo)) {
                 Ok(0) => {}
                 Ok(n) => eprintln!("git: {repo}: {n} files copied to boxes that were away"),
@@ -1967,14 +2019,14 @@ impl Local {
                     | ["repos", _, _, "branches" | "tags" | "tree" | "blob" | "readme" | "commits" | "last" | "paths" | "runs" | "releases" | "packages" | "contributors"]
                     | ["repos", _, _, "commit", _]
                     | ["repos", _, _, "issues", _, "diff"]
-                    | ["users", _, "repos"]
+                    | ["users", _, "repos" | "stars"]
                     | ["search", "repos" | "code"]
             );
         if !ok {
             return Err("not one of the site's reads".into());
         }
         let mut url = format!("{site}/api/v1/{}", parts.join("/"));
-        let known = ["ref", "path", "limit", "after", "q", "page", "owner", "repo"];
+        let known = ["ref", "path", "limit", "after", "q", "page", "owner", "repo", "sort"];
         let mut sep = '?';
         for (k, v) in query {
             if !known.contains(&k.as_str()) {
