@@ -21,6 +21,11 @@ On a Mac use Command where it says Ctrl.
 | Ctrl + Alt + T | Folds or opens every toggle |
 | Ctrl + Shift + M | Comment on the line |
 | Ctrl + / | The line's menu |
+| Esc | Chooses the line |
+| Shift + up or down | Chooses more lines |
+| Ctrl + A, twice | Chooses every line |
+| Ctrl + Shift + up or down | Moves the line |
+| Ctrl + D | Copies the line |
 | / | Block list on an empty line |
 | Enter | New line, or ends an empty list |
 | Backspace at the start | Back to plain text, or joins the line above |

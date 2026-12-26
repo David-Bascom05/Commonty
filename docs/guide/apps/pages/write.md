@@ -18,6 +18,13 @@ To take a line to another page, press the handle beside it and choose **Move to*
 
 To start from ready-made lines, such as a week plan or meeting notes, type `/template` and press Enter. You can also pick one of your own pages there: its lines are copied, and that page stays as it is.
 
+## Choose several lines
+
+- Press Esc to choose the line you are in, then Shift and the up or down arrow for more. Ctrl + A twice chooses the whole page.
+- With the mouse, draw from one line into the next, or from the space beside the page over the lines.
+- Drag them all by one handle, or right click for their menu. Hold Alt while you drag to leave a copy behind.
+- Copy, cut and paste work on whole lines, also into another page. Delete takes them out.
+
 ## Add dates, people, previews and buttons
 
 - For a date, type `/today` and press Enter. Press the date to change its day or give it a time.

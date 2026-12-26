@@ -596,7 +596,10 @@ export function editor(host) {
       for (const b of pages) host.drop?.(b, mirror);
       settle(mirror);
       if (!mirror.blocks.length) addLine(mirror, 0);
-      redraw(mirror, (mirror.blocks[i] ?? mirror.blocks.at(-1)).id, 0);
+      redraw(mirror, null);
+      // behind the line before, where a paste puts them back; one without words is chosen
+      const by = mirror.blocks[i ? near(mirror, i, -1) : 0];
+      if (rowOf(by.id)) focusAt(by.id, i ? "end" : 0); else many.choose([by], by.id, by.id);
     },
     copy(list) {
       const lines = list.flatMap((b) => whole(b, now)).filter((b) => b.type !== "page"), fresh = lines.map(() => `new-${crypto.randomUUID()}`);
@@ -631,6 +634,16 @@ export function editor(host) {
     },
     menu(list) { const row = body.querySelector(`[data-id="${CSS.escape(list[0].id)}"]`); openMenu(row, itemsFor(list[0]), { label: "Lines" }); },
   };
+  // a right click: the line's menu, there; in a field or a database it is theirs
+  if (many) body.addEventListener("contextmenu", (e) => {
+    const i = rows().findIndex((r) => r.contains(e.target));
+    if (i < 0 || e.pointerType === "touch" || matchMedia("(pointer: coarse)").matches || e.target.closest("input, textarea, .pinset, .ptable")) return;
+    e.preventDefault();
+    closeSlash();
+    const b = now.blocks[i];
+    if (!many.has(b.id)) many.choose([b], b.id, b.id);
+    openMenu(body, itemsFor(b), { label: "Line", at: { x: e.clientX, y: e.clientY } });
+  });
   // the menu of a line, or of all that are chosen when it is one of them
   function itemsFor(b) {
     if (!many?.has(b.id) || many.size() < 2) return lineItems(b, now);
