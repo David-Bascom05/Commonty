@@ -24,6 +24,7 @@ use std::sync::Arc;
 use you::You;
 use zeroize::Zeroizing;
 
+mod pictures;
 mod log;
 // the admin's command runs on Linux and Mac only
 #[cfg(all(test, unix))]
@@ -308,6 +309,11 @@ fn who(device: &Device) -> Result<String, String> {
 
 /// One action of the window's
 pub fn handle(device: &Device, action: &Value) -> Result<Value, String> {
+    match action["do"].as_str() {
+        Some("picture") => return pictures::add(device, &who(device)?, action),
+        Some("pictureShow") => return pictures::show(device, action),
+        _ => {}
+    }
     with(device, &who(device)?, |w| w.handle(action, now()))?
 }
 
@@ -345,6 +351,7 @@ impl Service for Hooks {
     fn forget(&self, _device: &Device, _ended: u64) {}
     // read before the person looks: the first screen is drawn at once
     fn after_unlock(&self, device: &Device) {
+        pictures::kept(device).tidy();
         if let Ok(who) = who(device) {
             if let Err(e) = with(device, &who, |_| ()) {
                 eprintln!("projects: not read yet: {e}");
@@ -352,6 +359,7 @@ impl Service for Hooks {
         }
     }
     fn after_sync(&self, device: &Device) {
+        pictures::kept(device).give_now(device);
         if let Some(s) = device.this_sitting() {
             say_landed(&s);
         }

@@ -54,12 +54,33 @@ pub trait Names {
     fn name_of(&self, key: &Key) -> Option<String>;
 }
 
+/// The most the app reads of one of the site's answers
+pub const MOST_ANSWER: usize = 1 << 20;
+
 pub fn site_get(site: &str, path: &str) -> Result<Value, String> {
+    match site_ask(site, path)? {
+        (200..=299, Some(v)) => Ok(v),
+        (200..=299, None) => Err("the site answered something else".into()),
+        (status, _) => Err(format!("http status: {status}")),
+    }
+}
+
+/// What the site answered, whatever it was: its status, and its words when
+/// they are the site's own (JSON) and not those of something in between
+pub fn site_ask(site: &str, path: &str) -> Result<(u16, Option<Value>), String> {
     let url = format!("{site}/api/v1/{path}");
     crate::may_reach(&url)?;
-    let mut r = ureq::get(&url).call().map_err(|e| e.to_string())?;
-    let body = r.body_mut().with_config().limit(1 << 20).read_to_string().map_err(|e| e.to_string())?;
-    serde_json::from_str(&body).map_err(|_| "the site answered something else".to_string())
+    let mut r = ureq::get(&url).config().http_status_as_error(false).build().call().map_err(|e| e.to_string())?;
+    let body = r.body_mut().with_config().limit(MOST_ANSWER as u64).read_to_vec().map_err(|e| e.to_string())?;
+    Ok((r.status().as_u16(), serde_json::from_slice(&body).ok()))
+}
+
+/// Whether the site itself says there is no such public repository. Before
+/// its first look a box knows of none, which is no word on any: it is asked
+/// whether it is ready first
+pub fn gone(site: &str, owner: &str, repo: &str) -> bool {
+    let ready = matches!(site_ask(site, "health"), Ok((200, Some(v))) if v["ready"] == true);
+    ready && matches!(site_ask(site, &format!("repos/{owner}/{repo}")), Ok((404, Some(v))) if v["error"].is_string())
 }
 
 // The records of `owner`/`repo`; `create` makes a repository id for the
@@ -337,39 +358,52 @@ fn merge_needs(c: &mut dyn Storage, local: &Local, h: &Held, repo: &str, t: &col
     if head.fork.is_some() && t.revisions.last().is_none_or(|r| hex(&r.head) != head_tip) {
         return Ok(json!({ "ready": false, "why": ["The fork's branch moved since its last revision: its author's app records the new one"] }));
     }
-    let (merged, conflict) = merge_commit(&git, &base_tip, &head_tip, Method::Merge, "probe", &local.username)?;
-    let mut why = Vec::new();
-    if conflict {
-        why.push("This branch has conflicts with its base".to_string());
-    }
     let recs = &h.recs;
     let rules = crate::protect::rules_of(&h.acc, recs, &h.fold);
     let default = l.meta.as_ref().map(|(_, m)| m.default_branch.clone()).unwrap_or_else(|| "main".into());
-    if let Some(m) = merged {
-        let sets = rules.by(&rules.named()).unwrap_or_default();
-        // who owns the runners of the head's checks, asked of the controller
-        // for this author and kept beside the checks (the rule "a machine the
-        // author doesn't own"); unanswered, that rule stays unmet
-        if let Err(e) = crate::checks::ask_owners(c, repo, &head_tip, &crate::record::hex(&t.author)) {
-            eprintln!("git: who owns the runners not asked: {e}");
-        }
-        let public = repo::locate(c, repo).1;
-        let signers = c.signers();
-        let held = crate::checks::Held::from_area(repo::area(c, repo, public).as_mut(), &signers, format!("{}/{repo}", local.username));
-        let pull = crate::protect::pull_of(&l, &git, &rules, &h.fold, &h.acc, t.number, &h.owner, Some(&base_tip), Some(&m), &default, &held);
+    let sets = rules.by(&rules.named()).unwrap_or_default();
+    // who owns the runners of the head's checks, asked of the controller
+    // for this author and kept beside the checks (the rule "a machine the
+    // author doesn't own"); unanswered, that rule stays unmet
+    if let Err(e) = crate::checks::ask_owners(c, repo, &head_tip, &crate::record::hex(&t.author)) {
+        eprintln!("git: who owns the runners not asked: {e}");
+    }
+    let public = repo::locate(c, repo).1;
+    let signers = c.signers();
+    let held = crate::checks::Held::from_area(repo::area(c, repo, public).as_mut(), &signers, format!("{}/{repo}", local.username));
+    // judged by each way, as the rules may take one and refuse another; with
+    // no rules a merge speaks for all three
+    let every = [("merge", Method::Merge), ("squash", Method::Squash), ("rebase", Method::Rebase)];
+    let ruled = !rules.current.is_empty();
+    let mut ways: Vec<(&str, Vec<String>)> = Vec::new();
+    let mut unmet = None;
+    for (name, method) in every.into_iter().take(if ruled { 3 } else { 1 }) {
+        let (merged, conflict) = merge_commit(&git, &base_tip, &head_tip, method, "probe", &local.username)?;
+        let Some(m) = merged.filter(|_| !conflict) else {
+            unmet.get_or_insert_with(|| vec!["This branch has conflicts with its base".to_string()]);
+            continue;
+        };
+        let pull = crate::protect::pull_of(&l, &git, &rules, &h.fold, &h.acc, t.number, &h.owner, Some(&base_tip), Some(&m), &default, &held).map(|mut p| {
+            p.method = method;
+            p
+        });
         match crate::protect::judge(&git, &sets, &base_ref, &default, Some(&base_tip), Some(&m), false, h.owner, Rung::Owner, pull, &|_| None) {
-            Ok(j) => {
-                for b in j.broken.iter().filter(|b| b.bypassed) {
-                    why.push(format!("Bypassing: {} ({})", commonty_git_core::protect::rule_name(b.rule), b.why));
-                }
-                return Ok(json!({ "ready": !conflict, "why": why, "bypass": !j.bypassed.is_empty() }));
-            }
+            Ok(j) => ways.push((name, j.broken.iter().filter(|b| b.bypassed).map(|b| format!("Bypassing: {} ({})", commonty_git_core::protect::rule_name(b.rule), b.why)).collect())),
             Err(e) => {
-                why.extend(e.lines().skip(1).map(|x| x.trim().to_string()));
+                unmet.get_or_insert_with(|| e.lines().skip(1).map(|x| x.trim().to_string()).collect());
             }
         }
     }
-    Ok(json!({ "ready": false, "why": why }))
+    // one that breaks no rule goes before one the owner may only bypass
+    ways.sort_by_key(|(_, why)| !why.is_empty());
+    let Some((_, why)) = ways.first() else {
+        return Ok(json!({ "ready": false, "why": unmet.unwrap_or_default() }));
+    };
+    let mut v = json!({ "ready": true, "why": why, "bypass": !why.is_empty() });
+    if ruled {
+        v["ways"] = ways.iter().map(|(way, why)| json!({ "way": way, "why": why })).collect();
+    }
+    Ok(v)
 }
 
 // The commit merging `head` into `base` makes, by `method`, written into the
@@ -574,6 +608,49 @@ pub fn revise(c: &mut dyn Storage, local: &Local, h: &Held, repo: &str, number: 
     let patch = patch_id(&git, &base, &tip)?;
     write(c, h, repo, &[Body::Revision { thread: number, n, head: oid_bytes(&tip), base: oid_bytes(&base), patch }])?;
     Ok(true)
+}
+
+// Another branch for a pull request to go into, in the member's own
+// repository. With it a revision on that branch: what is shown and what was
+// approved are of a change, and the change is another one there
+pub fn move_base(c: &mut dyn Storage, local: &Local, h: &Held, repo: &str, number: u64, to: &str) -> Result<(), String> {
+    let t = h.fold.threads.iter().find(|t| t.number == number).ok_or("no such pull request")?;
+    let head = t.head.as_ref().ok_or("not a pull request")?;
+    if !h.mine || head.fork.is_some() {
+        return Err("only a pull request between your repository's own branches moves to another".into());
+    }
+    if t.merged.is_some() || t.state != 0 {
+        return Err("not an open pull request".into());
+    }
+    if t.queued.is_some() {
+        return Err("it is in the merge queue: take it out first".into());
+    }
+    if t.base == to.as_bytes() {
+        return Ok(());
+    }
+    if head.branch == to.as_bytes() {
+        return Err("a branch does not go into itself".into());
+    }
+    let mut prs = stack_prs(c, local, h, repo);
+    if let Some(p) = prs.iter_mut().find(|p| p.number == number) {
+        p.base = to.as_bytes().to_vec();
+    }
+    let mut at = number;
+    for _ in 0..prs.len() {
+        let Some(n) = prs.iter().find(|p| p.number == at).and_then(|p| commonty_git_core::stack::below(&prs, p)) else { break };
+        if n == number {
+            return Err(format!("{to} waits for this pull request itself"));
+        }
+        at = n;
+    }
+    let (l, _) = local.fill(c, repo)?;
+    let git = Git::at(&local.bare(repo));
+    let tip = l.target(&format!("refs/heads/{}", text(&head.branch))).ok_or("its branch is gone")?;
+    let base = l.target(&format!("refs/heads/{to}")).ok_or("no such branch")?;
+    let patch = patch_id(&git, &base, &tip)?;
+    let n = t.revisions.len() as u64 + 1;
+    let moved = set(h, number, Field::Base, vec![], to.as_bytes().to_vec(), &c.owner())?;
+    write(c, h, repo, &[moved, Body::Revision { thread: number, n, head: oid_bytes(&tip), base: oid_bytes(&base), patch }])
 }
 
 // A fork's pull request whose branch moved, revised by its author: the

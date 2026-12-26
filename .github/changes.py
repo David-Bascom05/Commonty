@@ -26,10 +26,11 @@ from units import matches
 
 ROOT = units.ROOT
 # how far back a pass counts: the toolchains and the runners move on
-DAYS, RUNS = 7, 30
+DAYS, RUNS = 7, 100
 COMMIT = re.compile(r"[0-9a-f]{40}")
 
-# what decides what runs: a pass from before a change here counts for nothing
+# what decides what runs: a pass from before a change here counts for nothing,
+# but a VM test's, which its machines' hash decides
 PLAN = [".github/changes.py", ".github/units.py"]
 SETUP = [".github/apt-update.sh", ".github/apt-install.sh", ".github/actions/apt", ".github/actions/cargo-cache",
          ".github/actions/cargo-unify"]
@@ -179,9 +180,12 @@ class Run:
     def __init__(self, r, workflow):
         self.id, self.sha = r["id"], r["head_sha"]
         self.base = r["display_title"].partition(" queue/base ")[2]
-        # a run that counts is named for its workflow alone, or with the commit
-        # it is measured against; any other title is one by hand: it passes nothing
-        self.counts = re.fullmatch(rf"{workflow}( queue/base [0-9a-f]{{40}})?", r["display_title"]) is not None
+        # the one VM test a run by hand is of (vm.yml)
+        by_hand = re.fullmatch(r"vm by hand ([a-z0-9-]+)", r["display_title"]) if workflow == "vm" else None
+        self.only = by_hand and by_hand[1]
+        # any other run that counts is named for its workflow alone, or with the
+        # commit it is measured against
+        self.counts = by_hand is not None or re.fullmatch(rf"{workflow}( queue/base [0-9a-f]{{40}})?", r["display_title"]) is not None
         # one for main after a merge built its caches and tested nothing
         self.cache = r["head_branch"] == "main" and self.base != ""
 
@@ -212,12 +216,14 @@ class History:
         mine = [Run(r, self.workflow) for r in got if r["head_repository"]["id"] == r["repository"]["id"]]
         return sorted((r for r in mine if not r.cache and r.counts and str(r.id) != os.environ.get("GITHUB_RUN_ID")), key=lambda r: -r.id)
 
-    def last(self, job, reads, tested=lambda run: True):
+    def last(self, job, reads, tested=lambda run: True, decides=PLAN):
         """The newest run that says how this job ends on what it reads now, and what it said"""
         for run in self.runs:
+            if run.only and job != f"vm ({run.only})":
+                continue
             # git's answer first: it costs nothing, GitHub's a call a run
             differ = between(run.sha, self.head)
-            if differ is None or needs(differ, [*reads, *PLAN]):
+            if differ is None or needs(differ, [*reads, *decides]):
                 continue
             said = run.said(job)
             if said is not None and tested(run):
@@ -473,6 +479,25 @@ def shared(base, head, crates, own=False):
     return out
 
 
+def repinned(base, head):
+    """The Nix files that name a plain source (flake = false) whose pin a change moves; None: it changes more"""
+    lock, text = [json.loads(git("show", f"{c}:flake.lock") or "{}") for c in (base, head)], [git("show", f"{c}:flake.nix") or "" for c in (base, head)]
+    was, now = (x.pop("nodes", {}) for x in lock)
+    moved = {n for n in {*was, *now} if was.get(n) != now.get(n)}
+    if not moved or lock[0] != lock[1] or not all(was.get(n, {}).get("flake") is now.get(n, {}).get("flake") is False for n in moved):
+        return None
+    for n in moved:
+        # every reader is found by the name, so the lock's has to be the flake's
+        if now["root"]["inputs"].get(n) != n:
+            return None
+        text = [re.sub(rf"(?m)^    {n}\.url = .*\n", "", t) for t in text]
+    if text[0] != text[1]:
+        return None
+    names = "|".join(moved)
+    named = re.compile(rf"\binputs\.({names})\b|\(inputs\)[^;]*\b({names})\b")
+    return {f for f in (git("ls-tree", "-r", "--name-only", head) or "").splitlines() if f.endswith(".nix") and named.search(git("show", f"{head}:{f}") or "")} or None
+
+
 def areas(files):
     """The folders of VM tests a change starts; None: all of them"""
     files = [f for f in files if not needs([f], NOTES)]
@@ -517,7 +542,12 @@ def vm(base, head):
     names = [n for n in all_tests if not n.startswith("ci-vm-windows") and n != IMAGE]
     if files is not None:
         changed = redefined(base, head) if "tests/default.nix" in files else set()
+        readers = repinned(base, head) if {*files} & {"flake.nix", "flake.lock"} else set()
+        if readers is not None:
+            files = [f for f in files if f not in ("flake.nix", "flake.lock")]
         rest = [f for f in files if f not in ["tests/default.nix"] + SHARED]
+        if readers:
+            rest += sorted(readers - {"tests/default.nix"})
         # Cargo.nix is made from the lock and the manifests; alone, by another crate2nix
         reached = shared(base, head, boxes()[0]) if {*files} & {*SHARED[:2]} else None if "Cargo.nix" in files and not needs(files, ["*Cargo.toml"]) else set()
         some = None if changed is None or reached is None else areas(rest + [f"{d}/Cargo.lock" for d in reached])
@@ -527,8 +557,11 @@ def vm(base, head):
     first = [IMAGE] + LONG + NEXT
     out = []
     for n in sorted(names, key=lambda n: first.index(n) if n in first else len(first)):
-        run, said = past.last(f"vm ({n})", VM_JOB)
-        if said and not [f for f in between(run.sha, head) if not needs([f], NOTES + [".github"])]:
+        # the plan does not decide whether an earlier pass is this test's: that
+        # its machines have the same hash does, evaluated in its job
+        run, said = past.last(f"vm ({n})", VM_JOB, decides=[])
+        since = between(run.sha, head) if said else []
+        if said and not needs(since, PLAN) and not [f for f in since if not needs([f], NOTES + [".github"])]:
             continue
         # not run where the test's machines are the same (vm-plan.py): before
         # the change, and where it passed
