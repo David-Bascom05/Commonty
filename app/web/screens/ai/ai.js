@@ -223,7 +223,7 @@ function composer(chatId, meta) {
 
 // an earlier message, changed where it stands
 function editor(r, comp, close) {
-  const box = el("textarea", { ariaLabel: "Edit message", value: words(r) }); // grows with its words, in the message's own frame
+  const box = el("textarea", { ariaLabel: "Edit message", rows: 1, value: words(r) }); // grows with its words, in the message's own frame
   const grow = () => { box.style.height = "auto"; box.style.height = `${Math.min(box.scrollHeight, 400)}px`; };
   const images = (r.parts ?? []).filter((p) => p.type === "image").map(({ mime, data }) => ({ mime, data }));
   const send = async () => { if (box.value.trim() && await comp.send({ edited: { parent: r.parent ?? null, text: box.value, images } })) close(); };
