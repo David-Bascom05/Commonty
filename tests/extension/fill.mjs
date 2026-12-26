@@ -474,8 +474,10 @@ test("search in the popup", async () => {
   // another site's login opens that site, and nothing is filled on this one
   await looks(pop, "bank", ["Bank"]);
   seen = [];
-  const [bank] = await Promise.all([ctx.waitForEvent("page"), pop.locator(".row").click()]);
-  await bank.waitForURL("https://bank.test/");
+  await pop.locator(".row").click();
+  // by the browser's own account; what the tabs hold instead is said
+  const tabs = () => w.evaluate(() => chrome.tabs.query({}).then((all) => all.map((x) => `${x.url} ${x.status}`)));
+  await until(async () => (await tabs()).includes("https://bank.test/ complete"), "the site opened").catch(async (e) => { e.message += `; tabs: ${await tabs()}`; throw e; });
   assert.deepEqual([await values(p), seen.filter((l) => l.startsWith("fill"))], [["", ""], []]);
   await pop.close();
   // this site's own is filled, by the keyboard alone
