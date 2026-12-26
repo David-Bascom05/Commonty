@@ -33,6 +33,20 @@ Makes a repository public: anyone can read it.
 
 **Asks first.** The app asks you every time, unless you chose "Allow everything" for this program.
 
+## git private
+
+```text
+commonty git private <repo> [--lose-missing]
+```
+
+Makes a repository private again.
+
+- `--lose-missing`: Go on even if no box gives back some of its Git LFS objects. Those are lost for good, so the app asks first.
+
+**Prints:** The repository in one line: `owner/name`, `public` or `private`, its description, then its topics in brackets.
+
+**Makes a change.** A program you allowed only to read is refused.
+
 ## git describe
 
 ```text
@@ -57,7 +71,7 @@ commonty git delete <repo>
 
 Deletes a repository.
 
-**Prints:** Nothing when it is all removed, or a line that says what is left: boxes that have not answered yet, or removing that goes on later.
+**Prints:** Nothing, or how many boxes have not answered yet. Each removes it when it does.
 
 **Asks first.** The app asks you every time, unless you chose "Allow everything" for this program.
 
@@ -79,7 +93,7 @@ Lists a repository's workflow runs, newest first.
 commonty git checks <repo> <commit>
 ```
 
-Shows one commit's checks, and what branch protection reads of each. Name the commit by all 40 digits.
+Shows one commit's checks, and whether each check its branch requires passes. Name the commit by all 40 digits.
 
 **Prints:** One check a line: conclusion, workflow, job, run, attempt and runner. Then `required check <name>: passes` or `does not pass`.
 
@@ -302,7 +316,7 @@ commonty git secrets <repo>
 
 Lists the names of its workflow secrets. Nothing reads a value back.
 
-**Prints:** One line for each secret, with its name in it.
+**Prints:** One secret a line, with its name.
 
 **Changes nothing.**
 
@@ -339,9 +353,9 @@ Deletes a secret.
 commonty git on-failure <repo> [finish|stop|default]
 ```
 
-Sets what a failed job does to a run's other jobs: `finish` lets them go on, `stop` stops them, `default` goes back to Commonty's choice.
+Shows, or sets, what a failed job does to a run's other jobs: `finish` lets them go on, `stop` stops them, `default` goes back to Commonty's choice.
 
-**Prints:** One line when it is done.
+**Prints:** The choice now: `finish`, `stop` or `default`.
 
 **Makes a change.** A program you allowed only to read is refused.
 
