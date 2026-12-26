@@ -63,9 +63,9 @@ const step = async (name, does) => {
     await p.run(START);
     await p.run(`window.__went = import("./app.js").then((m) => { m.go("passwords"); })`);
     await p.until("document.querySelectorAll('.pw c-listitem').length > 1", "the list");
-    const pick = async (title) => { await p.run(`[...document.querySelectorAll(".pw c-listitem")].find((x) => x.textContent.includes(${JSON.stringify(title)})).click()`); await p.until(`document.querySelector(".pw-it h1")?.textContent === ${JSON.stringify(title)}`, title); };
+    const pick = async (title) => { await p.until(`[...document.querySelectorAll(".pw c-listitem")].find((x) => x.textContent.includes(${JSON.stringify(title)}))`, `the row ${title}`); await p.run(`[...document.querySelectorAll(".pw c-listitem")].find((x) => x.textContent.includes(${JSON.stringify(title)})).click()`); await p.until(`document.querySelector(".pw-it h1")?.textContent === ${JSON.stringify(title)}`, title); };
     const sent = async (what) => { await p.until(`window.__sent.some((a) => a.do === "${what}")`, `${what} sent`); return p.run(`window.__sent.filter((a) => a.do === "${what}").pop()`); };
-    await does(p, { pick, sent, press: (l) => p.run(`window.__press(${JSON.stringify(l)})`) });
+    await does(p, { pick, sent, press: async (l) => { await p.until(`window.__button(${JSON.stringify(l)})`, `the button ${l}`); await p.run(`window.__press(${JSON.stringify(l)})`); } });
     console.log(`ok   ${name}`);
   } catch (e) { failed.push(name); console.error(`FAIL ${name}: ${e.message}`); }
   await p.close();
@@ -248,7 +248,7 @@ for (const [name, , hash, digits, period] of CODES) {
 
 // the owner's words on the screen: what is picked is plain, nothing is blank, and no green link for the settings
 await step("an empty section, and the settings", async (p) => {
-  const section = async (label) => { await p.run(`[...document.querySelectorAll(".pw-side [role=tab]")].find((x) => x.querySelector(".label").textContent === "${label}").click()`); await p.until(`document.querySelector(".pw-side [aria-selected=true] .label").textContent === "${label}"`, label); };
+  const section = async (label) => { await p.run(`document.querySelector(".pw-list").dataset.before = ""; [...document.querySelectorAll(".pw-side [role=tab]")].find((x) => x.querySelector(".label").textContent === "${label}").click()`); await p.until(`document.querySelector(".pw-side [aria-selected=true] .label").textContent === "${label}" && !document.querySelector(".pw-list").matches("[data-before]")`, label); };
   const picked = () => p.run(`(() => { const on = document.querySelector(".pw-side [aria-selected=true]"), off = document.querySelector(".pw-side [aria-selected=false]"); return [getComputedStyle(on).backgroundColor, getComputedStyle(off).backgroundColor]; })()`);
   for (const [label, line, action] of [["Cards", "No cards yet", "Add a card"], ["Identities", "No identities yet", "Add an identity"], ["Shared links", "No shared links yet", "Share a secret"]]) {
     await section(label);
@@ -276,7 +276,7 @@ await step("an empty section, and the settings", async (p) => {
 
 // the kinds that are not logins: made, shown and changed, each as the Bitwarden apps keep it
 await step("a card, an identity and a note", async (p, { sent, press }) => {
-  const section = async (label) => { await p.run(`[...document.querySelectorAll(".pw-side [role=tab]")].find((x) => x.querySelector(".label").textContent === "${label}").click()`); await p.until(`document.querySelector(".pw-side [aria-selected=true] .label").textContent === "${label}"`, label); };
+  const section = async (label) => { await p.run(`document.querySelector(".pw-list").dataset.before = ""; [...document.querySelectorAll(".pw-side [role=tab]")].find((x) => x.querySelector(".label").textContent === "${label}").click()`); await p.until(`document.querySelector(".pw-side [aria-selected=true] .label").textContent === "${label}" && !document.querySelector(".pw-list").matches("[data-before]")`, label); };
   const type = (label, text) => p.run(`(() => { const f = [document.querySelector(".pw-name-input"), ...document.querySelectorAll(".pw-form c-field")].find((x) => (x.label ?? x.getAttribute("label")) === ${JSON.stringify(label)}); if (!f) throw new Error("no field " + ${JSON.stringify(label)}); window.__type(f, ${JSON.stringify(text)}); })()`);
   const shot = async (name) => { if (process.env.SHOTS) writeFileSync(`${process.env.SHOTS}/${name}.png`, await p.shot()); };
   const item = async () => { const a = (await sent("save")).item; await p.run("window.__sent.length = 0"); return a; };
