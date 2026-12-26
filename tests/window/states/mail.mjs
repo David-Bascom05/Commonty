@@ -40,7 +40,27 @@ const APP = `(() => {
   };
   // what is written to is remembered: the labels, and what was asked for
   window.__mail = [];
+  // the person's folders, by whole name
+  let folders = full() ? ["Work", "Work/Clients with a rather long name", "Trips"].sort() : [];
+  const filed = (e) => folders.find((f) => e.labels.includes(f));
   answers.mail = ((was) => (a) => {
+    if (a.do === "list") {
+      const l = was({ ...a, filter: { ...a.filter, archived: a.filter.archived || Boolean(a.filter.folder) } });
+      return { ...l, folders: folders.map((name) => ({ name, unread: name === "Work" ? 1234 : 0 })), entries: l.entries.filter((e) => (a.filter.folder || a.filter.archived ? (a.filter.folder ?? undefined) === filed(e) : true)) };
+    }
+    if (a.do === "move") return { was: a.moves.flatMap((m) => all.filter((e) => m.ids.includes(e.id) && !e.sent).map((e) => {
+      const from = filed(e) ?? (e.labels.includes(" archived") ? " archived" : "");
+      e.labels = [...e.labels.filter((l) => l !== " archived" && !folders.includes(l)), ...(m.to ? [" archived"] : []), ...(folders.includes(m.to) ? [m.to] : [])];
+      return { ids: [e.id], to: from };
+    })) };
+    if (a.do === "folderMake") { const folder = a.within ? a.within + "/" + a.name : a.name; folders = [...folders, folder].sort(); return { folder }; }
+    if (a.do === "folderRemove") {
+      const gone = folders.filter((f) => f === a.folder || f.startsWith(a.folder + "/")), out = all.filter((e) => gone.includes(filed(e))).map((e) => ({ ids: [e.id], to: filed(e) }));
+      for (const e of all.filter((x) => gone.includes(filed(x)))) e.labels = e.labels.filter((l) => l !== " archived" && !gone.includes(l));
+      folders = folders.filter((f) => !gone.includes(f));
+      return { folders: gone, was: out };
+    }
+    if (a.do === "folderRename") { const folder = a.name; folders = folders.map((f) => (f === a.folder ? folder : f)).sort(); for (const e of all) e.labels = e.labels.map((l) => (l === a.folder ? folder : l)); return { folder }; }
     if (a.do === "markAll" && a.archived !== undefined) for (const e of all.filter((x) => a.ids.includes(x.id))) e.labels = [...e.labels.filter((l) => l !== " archived"), ...(a.archived ? [" archived"] : [])];
     if (a.do === "markAll" && a.trashed !== undefined) for (const e of all.filter((x) => a.ids.includes(x.id))) e.labels = [...e.labels.filter((l) => l !== " trash"), ...(a.trashed ? [" trash"] : [])];
     if (a.do === "markAll" && a.read !== undefined) for (const e of all.filter((x) => a.ids.includes(x.id))) e.read = a.read;
@@ -115,6 +135,7 @@ await look({
         if (!await p.run(shows("A subject that", "2"))) found.push(`${act}, answered late, closes the message opened since`);
         if (await p.run(`[...document.querySelectorAll(".tags > *")].some((t) => t.textContent.trim() === "work")`)) found.push("a label is shown on another message than its own");
       }
+      const tells = (words) => `[...document.querySelectorAll(".c-toast")].find((t) => t.textContent.trim().startsWith("${words}"))`;
       const there = (id) => `Boolean(document.querySelector('.msg[data-id="${id}"]'))`;
       // a conversation: one row with its count; the others stand around the
       // message, unread ones open, and an archive takes all of it
@@ -203,6 +224,65 @@ await look({
           await see(`!${over} && ${shows("A subject that", "2")}`, "Esc does not close the PDF and leave the message");
         }
       }
+      // the person's folders: moved there by the menu, back by Undo, dragged there, and deleted
+      const picksIn = (name) => p.run(`[...document.querySelectorAll(".c-menu button")].find((b) => b.textContent.trim() === "${name}")?.click()`);
+      const here = `[...document.querySelectorAll(".items .msg")].map((m) => m.dataset.id).join()`;
+      const undoes = () => p.run(`[...document.querySelectorAll(".c-toast button")].findLast((b) => b.textContent === "Undo")?.click()`);
+      const inFolder = async (name) => {
+        if (width > 720) await p.run(`document.querySelector('.folder[data-to="${name}"]').click()`);
+        else { await p.run(`document.querySelector(".phone-tabs c-iconbutton button").click()`); await see(`document.querySelector(".c-menu")`, "the menu over the list does not open"); await picksIn(name.replaceAll("/", " / ")); }
+        await see(`document.querySelector(".list-head h1").textContent === "${name.split("/").at(-1)}"`, `the folder ${name} does not open`);
+      };
+      await mail();
+      await see(there("1"), "the first message is not listed");
+      await row("1");
+      await see(shows("About the boiler", "1"), "the first message does not open");
+      if (width > 720) await cmd("Move");
+      else { await p.run(`document.querySelector(".phone-acts c-iconbutton button").click()`); await see(`document.querySelector(".c-menu")`, "More does not open"); await picksIn("Move"); }
+      await see(`[...document.querySelectorAll(".c-menu .words")].map((w) => w.textContent).join() === "Archive,Trips,Work,Work / Clients with a rather long name,New folder"`, "Move does not offer the folders");
+      await picksIn("Work");
+      await see(`!${there("1")} && ${tells("Moved to Work")}`, "a message moved to a folder stays in the inbox");
+      await inFolder("Work");
+      await see(`${here} === "1"`, "a message moved to a folder is not in it");
+      await row("1");
+      await see(shows("About the boiler", "1"), "a message in a folder does not open");
+      if (await p.run(`document.querySelector(".reader .tags")?.innerText.includes("Work")`)) found.push("a folder's name stands at its mail as a label");
+      await undoes();
+      await see(`${here} === ""`, "Undo leaves a message in the folder");
+      await mail();
+      await see(there("1"), "Undo does not bring a message back from a folder");
+      if (width > 720) {
+        // dragged by the mouse: onto a folder, and let go beside one it stays
+        const drags = (id, to) => p.run(`(() => { const a = document.querySelector('.msg[data-id="${id}"]').getBoundingClientRect(), b = document.querySelector('${to}').getBoundingClientRect(), ev = (n, x, y, on) => on.dispatchEvent(new PointerEvent(n, { clientX: x, clientY: y, button: 0, pointerType: "mouse", bubbles: true, cancelable: true })); ev("pointerdown", a.x + 20, a.y + 20, document.querySelector('.msg[data-id="${id}"] .subj')); ev("pointermove", b.x + 30, b.y + 10, window); window.__drag = [document.querySelector(".mail-drag")?.textContent, document.querySelector(".folder.over")?.dataset.to]; ev("pointerup", b.x + 30, b.y + 10, window); })()`);
+        await drags("1", '.folder[data-to="Trips"]');
+        await see(`window.__drag.join() === "About the boiler,Trips" && !${there("1")} && !document.querySelector(".mail-drag")`, "a message is not dragged into a folder");
+        await undoes();
+        await see(there("1"), "Undo does not bring a dragged message back");
+        const moved = `window.__mail.filter((a) => a.do === "move").length`, n = await p.run(moved);
+        await drags("1", ".list-head h1");
+        await pause();
+        if (await p.run(moved) !== n || !await p.run(there("1"))) found.push("a message let go over no folder moves");
+        // made, renamed and deleted from the column
+        const named = async (name, yes) => { await see(`document.querySelector(".c-popup input")`, "no name is asked for"); await p.run(`(() => { const i = document.querySelector(".c-popup input"); i.value = "${name}"; i.dispatchEvent(new Event("input", { bubbles: true })); [...document.querySelectorAll(".c-popup button")].find((b) => b.textContent.trim() === "${yes}").click(); })()`); };
+        const lines = `[...document.querySelectorAll(".folder-line .folder")].map((f) => f.dataset.to).join("|")`;
+        const menuOf = async (name, what) => { await p.run(`document.querySelector('.folder[data-to="${name}"]').parentElement.querySelector("c-iconbutton button").click()`); await see(`document.querySelector(".c-menu")`, "a folder's menu does not open"); await picksIn(what); };
+        await p.run(`document.querySelector(".head-row button").click()`);
+        await named("Bills", "Create");
+        await see(`${lines}.startsWith("Bills|") && document.querySelector(".list-head h1").textContent === "Bills"`, "a folder made does not open");
+        await menuOf("Bills", "Rename");
+        await named("Accounts", "Rename");
+        await see(`${lines}.startsWith("Accounts|") && document.querySelector(".list-head h1").textContent === "Accounts"`, "a folder is not renamed");
+        await mail();
+        await see(there("1"), "the first message is not listed");
+        await drags("1", '.folder[data-to="Accounts"]');
+        await see(`!${there("1")}`, "a message is not dragged into a new folder");
+        await menuOf("Accounts", "Delete");
+        await see(`!${lines}.includes("Accounts") && ${there("1")} && ${tells("Accounts deleted, its mail is in the inbox")}`, "a folder deleted keeps its mail");
+        await undoes();
+        await see(`${lines}.startsWith("Accounts|") && !${there("1")}`, "Undo does not bring a folder back with its mail");
+        await menuOf("Accounts", "Delete");
+        await see(there("1"), "a folder deleted again keeps its mail");
+      }
       // archived: out of the inbox, in the Archive, and back by Undo
       await mail();
       const undo = () => p.run(`[...document.querySelectorAll(".c-toast button")].findLast((b) => b.textContent === "Undo")?.click()`);
@@ -245,10 +325,10 @@ await look({
       // one the person sent with them: only what goes for all is offered
       const acts = () => p.run(`[...document.querySelectorAll(".pick-bar c-iconbutton button")].map((b) => b.ariaLabel).join()`);
       const sentToo = () => p.run(`document.querySelector('.msg[data-id="3"]').dispatchEvent(new MouseEvent("click", { bubbles: true, ctrlKey: true }))`);
-      if (await acts() !== "Clear selection,Archive,Delete,Spam,Label,Mark read") found.push(`the selected are offered ${await acts()}`);
+      if (await acts() !== "Clear selection,Archive,Move,Delete,Label,More") found.push(`the selected are offered ${await acts()}`);
       await sentToo();
       await see(`${said} === "3 selected"`, "a sent message is not picked");
-      if (await acts() !== "Clear selection,Delete,Label,Mark read") found.push(`with a sent one the selected are offered ${await acts()}`);
+      if (await acts() !== "Clear selection,Delete,Label,More") found.push(`with a sent one the selected are offered ${await acts()}`);
       await sentToo();
       if (await p.run(`(() => { const b = document.querySelector(".pick-bar"); return b.scrollWidth > b.clientWidth; })()`)) found.push("the bar over picked messages is wider than the list");
       // labelled at once, by a label there is and by a new one
@@ -299,7 +379,7 @@ await look({
       await see(`!${there("2")} && ${toast("Put back")}`, "a message is not put back");
       await p.run(`document.querySelector('.msg[data-id="1"]').dispatchEvent(new MouseEvent("click", { bubbles: true, ctrlKey: true }))`);
       await see(`${said} === "1 selected"`, "a message in the Trash is not picked");
-      if (await acts() !== "Clear selection,Put back,Label,Mark read") found.push(`the selected in the Trash are offered ${await acts()}`);
+      if (await acts() !== "Clear selection,Put back,Label,More") found.push(`the selected in the Trash are offered ${await acts()}`);
       await act("Put back");
       await see(`document.querySelector(".items").textContent.includes("Nothing here")`, "the Trash is not empty");
       await press("Inbox");
@@ -460,7 +540,6 @@ await look({
       await writes("the whole answer");
       // sent, and taken back while it waits: it never went, and is written on
       const sending = `[...document.querySelectorAll(".reply .send button, .compose .send button")].find((b) => b.checkVisibility())?.click()`;
-      const tells = (words) => `[...document.querySelectorAll(".c-toast")].find((t) => t.textContent.trim().startsWith("${words}"))`;
       const gone = `window.__mail.some((a) => a.do === "send" && a.to === "bob" && a.body === "the whole answer")`;
       await p.run(`window.__mail = window.__mail.filter((a) => a.do !== "send"); document.querySelectorAll(".c-toast").forEach((t) => t.remove()); ${sending}`);
       await see(`${tells("Sending")} && !document.querySelector(".reply") && ${shows("About the boiler", "1")}`, "a reply sent does not leave its message open");
@@ -656,6 +735,12 @@ await look({
       const field = async () => { if (width < 720) { await opens(".phone-acts"); await choose("Label"); } else await cmd("Label"); await see(`document.querySelector(".label-field")?.checkVisibility()`, "no field for a label"); };
       const types = (v, enter = false) => p.run(`(() => { const f = document.querySelector(".label-field"); f.value = "${v}"; f.dispatchEvent(${enter} ? new KeyboardEvent("keydown", { key: "Enter", bubbles: true }) : new Event("input", { bubbles: true })); })()`);
       await field();
+      // drawn again behind a label being typed, the field stays with it
+      await types("gar");
+      await p.run(`window.__outside = { on: true, stopped: null, most: 4, known: true, mails: [] }; window.dispatchEvent(new CustomEvent("commonty-changed", { detail: { services: ["mail"] } }))`);
+      await pause();
+      if (!await p.run(`document.querySelector(".label-field")?.checkVisibility() && document.querySelector(".label-field").value === "gar"`)) found.push("a label being typed loses its field when the message is drawn again");
+      await p.run("window.__outside = null");
       await types("garden", true);
       await see(tag, "a label typed is not put on");
       if (await p.run(`Boolean(${pick})`)) found.push("a label the message has is offered");

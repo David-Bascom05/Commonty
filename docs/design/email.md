@@ -149,6 +149,16 @@ appears. Replies to outside addresses are not built yet; the message says so.
   all). The sender keeps a copy, sealed to their own mail key, as sent, on
   all their devices.
 
+**Folders.** A person makes folders of their own, up to three deep. A message is
+in one place: the inbox, the archive or one folder. In a folder it is archived
+and has the folder's whole name ("Work/Clients") as a label, so an older app
+shows it in the archive under that label. Which labels are folders is in
+`mail/folders.json`, sealed and synced beside the list, with what became of
+those renamed or deleted: mail another device filed there meanwhile follows the
+new name, or goes back to the inbox. Deleting a folder deletes no mail. Sent
+mail stays in Sent; a message in Spam or the Trash is in its folder again when
+it comes back.
+
 ## A large mailbox
 
 What is asked for by the screen costs the same however much mail there is,

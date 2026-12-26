@@ -312,6 +312,8 @@ fn entries() -> Vec<Value> {
         }
         if trashed().iter().any(|id| e["id"] == id.as_str()) {
             e["labels"] = json!([" trash"]);
+        } else if let Some(to) = filed().get(e["id"].as_str().unwrap_or_default()) {
+            e["labels"] = json!([" archived", to]);
         } else if labelled().iter().any(|id| e["id"] == id.as_str()) {
             e["labels"] = json!(["boxes"]);
         }
@@ -773,6 +775,12 @@ fn manage(action: Value) -> Result<Value, String> {
     }
 }
 
+// which folder each message was moved to
+fn filed() -> std::sync::MutexGuard<'static, std::collections::BTreeMap<String, String>> {
+    static FILED: std::sync::Mutex<std::collections::BTreeMap<String, String>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
+    FILED.lock().unwrap()
+}
+
 // the opened messages were cleared in Mail's settings
 static OPENED_CLEARED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 fn mail(action: Value) -> Result<Value, String> {
@@ -802,6 +810,7 @@ fn mail(action: Value) -> Result<Value, String> {
                 .into_iter()
                 .filter(|_| f["sent"] != true && f["spam"] != true)
                 .filter(|e| trashed().iter().any(|id| e["id"] == id.as_str()) == (f["trash"] == true))
+                .filter(|e| f["trash"] == true || filed().get(e["id"].as_str().unwrap_or_default()).map(String::as_str) == f["folder"].as_str())
                 .filter(|e| f["trash"] == true || archived().iter().any(|id| e["id"] == id.as_str()) == (f["archived"] == true))
                 .filter(|e| f["unread"] != true || e["read"] == false)
                 .filter(|e| f["membersOnly"] != true || e["member"] == true)
@@ -814,7 +823,21 @@ fn mail(action: Value) -> Result<Value, String> {
                 "older" => (entries().into_iter().take(1).collect(), None),
                 _ => (list, None),
             };
-            Ok(json!({ "next": next, "entries": list, "unread": unread, "labels": ["boxes"], "addresses": ["david", "shopping.k7d2", "bank.p4x9"] }))
+            Ok(json!({ "next": next, "entries": list, "unread": unread, "labels": ["boxes"], "addresses": ["david", "shopping.k7d2", "bank.p4x9"], "folders": [{ "name": "House", "unread": 0 }, { "name": "House/Orders", "unread": 2 }] }))
+        }
+        "move" => {
+            let mut was = vec![];
+            for m in action["moves"].as_array().into_iter().flatten() {
+                for id in m["ids"].as_array().into_iter().flatten().filter_map(Value::as_str) {
+                    let to = m["to"].as_str().filter(|t| t.starts_with("House"));
+                    let from = match to {
+                        Some(to) => filed().insert(id.into(), to.into()),
+                        None => filed().remove(id),
+                    };
+                    was.push(json!({ "ids": [id], "to": from.unwrap_or_default() }));
+                }
+            }
+            Ok(json!({ "was": was }))
         }
         "markAll" => {
             let ids: Vec<String> = action["ids"].as_array().into_iter().flatten().filter_map(|i| i.as_str().map(String::from)).collect();
@@ -1696,6 +1719,11 @@ fn desktop() -> Vec<Step> {
         s("MailPicked", "[...document.querySelectorAll('.mail .msg .pick')].slice(0, 2).forEach((p) => p.click())", "=document.querySelector('.pick-bar')?.checkVisibility() && document.querySelectorAll('.msg.picked').length === 2"),
         s("MailArchived", "window.__n = document.querySelectorAll('.mail .msg').length; __w.click('.pick-bar button[aria-label=Archive]')", "=document.querySelectorAll('.mail .msg').length === window.__n - 2 && [...document.querySelectorAll('.c-toast')].some((t) => t.textContent.includes('2 archived'))"),
         s("MailArchiveUndo", "__w.click('.c-toast button', 'Undo')", "=document.querySelectorAll('.mail .msg').length === window.__n"),
+        // two dragged into a folder, seen there, and moved back by its menu
+        s("MailDragged", "[...document.querySelectorAll('.mail .msg .pick')].slice(0, 2).forEach((p) => p.click()); setTimeout(() => { const at = (e) => { const r = e.getBoundingClientRect(); return { clientX: r.x + 30, clientY: r.y + 12, button: 0, pointerType: 'mouse', bubbles: true }; }, to = document.querySelector('.folder[data-to=\"House/Orders\"]'), row = document.querySelector('.msg.picked .subj'); row.dispatchEvent(new PointerEvent('pointerdown', at(row))); window.dispatchEvent(new PointerEvent('pointermove', at(to))); window.dispatchEvent(new PointerEvent('pointerup', at(to))); }, 300)", "=document.querySelectorAll('.mail .msg').length === window.__n - 2 && !document.querySelector('.mail-drag') && [...document.querySelectorAll('.c-toast')].some((t) => t.textContent.includes('2 moved to Orders'))"),
+        s("MailFolder", "document.querySelector('.folder[data-to=\"House/Orders\"]').click()", "=document.querySelector('.list-head h1').textContent === 'Orders' && document.querySelectorAll('.mail .msg').length === 2"),
+        // (the menu in one step: it closes when the window is left)
+        s("MailMovedBack", "[...document.querySelectorAll('.mail .msg .pick')].forEach((p) => p.click()); setTimeout(() => { __w.click('.pick-bar button[aria-label=Move]'); setTimeout(() => { window.__menu = [...document.querySelectorAll('.c-menu .words')].map((w) => w.textContent).join(); __w.click('.c-menu button', 'Inbox'); setTimeout(() => __w.click('.folder', 'Inbox'), 500); }, 300); }, 300)", "=window.__menu === 'Inbox,Archive,House,New folder' && document.querySelector('.list-head h1').textContent === 'Inbox' && document.querySelectorAll('.mail .msg').length === window.__n"),
         // into the Trash, and put back from there
         s("MailDeleted", "[...document.querySelectorAll('.mail .msg .pick')].slice(0, 2).forEach((p) => p.click()); setTimeout(() => __w.click('.pick-bar button[aria-label=Delete]'), 300)", "=document.querySelectorAll('.mail .msg').length === window.__n - 2 && [...document.querySelectorAll('.c-toast')].some((t) => t.textContent.includes('2 moved to Trash'))"),
         s("MailTrash", "__w.click('.folder', 'Trash')", "=document.querySelector('.list-head h1').textContent === 'Trash' && document.querySelectorAll('.mail .msg').length === 2"),
