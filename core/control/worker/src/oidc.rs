@@ -196,10 +196,11 @@ impl Grant {
 }
 
 /// The grant holds: signed by a device speaking for the account, and the
-/// repository's owner is that account's username.
+/// repository's owner is that account's username. Asked at every token of a
+/// grant already begun; beginning one asks `authority::member` too.
 pub fn verify(grant: &Grant, accounts: &Accounts, now: u64) -> Result<(), String> {
     grant.check(now)?;
-    crate::authority::member(
+    crate::authority::began(
         accounts,
         &grant.account,
         &grant.device,
