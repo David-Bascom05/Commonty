@@ -901,15 +901,25 @@ fn admin(action: Value) -> Result<Value, String> {
 // the walk's own git world, made at the first ask, in the walk's own HOME
 fn walk_git() -> Result<&'static commonty_app_git::gitworld::World, String> {
     static WORLD_GIT: std::sync::OnceLock<commonty_app_git::gitworld::World> = std::sync::OnceLock::new();
-    if let Some(w) = WORLD_GIT.get() {
+    git_world(&WORLD_GIT, "gitworld", "david")
+}
+
+// an organisation's repositories
+fn walk_acme() -> Result<&'static commonty_app_git::gitworld::World, String> {
+    static ACME: std::sync::OnceLock<commonty_app_git::gitworld::World> = std::sync::OnceLock::new();
+    git_world(&ACME, "acmeworld", "acme")
+}
+
+fn git_world(kept: &'static std::sync::OnceLock<commonty_app_git::gitworld::World>, dir: &str, owner: &str) -> Result<&'static commonty_app_git::gitworld::World, String> {
+    if let Some(w) = kept.get() {
         return Ok(w);
     }
     #[cfg(target_os = "android")]
     let home = commonty_app_device::android::files_dir().ok_or("no folder of the app's")?.join("walk-home");
     #[cfg(not(target_os = "android"))]
     let home = std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_else(std::env::temp_dir);
-    let w = commonty_app_git::gitworld::World::at(&home.join("gitworld"), "david")?;
-    Ok(WORLD_GIT.get_or_init(|| w))
+    let w = commonty_app_git::gitworld::World::at(&home.join(dir), owner)?;
+    Ok(kept.get_or_init(|| w))
 }
 
 fn git(action: Value, space: Option<&str>) -> Result<Value, String> {
@@ -917,6 +927,17 @@ fn git(action: Value, space: Option<&str>) -> Result<Value, String> {
     let picked = world().space.clone();
     if space.or(picked.as_deref()).is_some_and(|s| !s.is_empty()) && !matches!(&a, commonty_git::app::Action::Public { .. }) {
         return match a {
+            // acme's own, in a world beside david's
+            a if space.or(picked.as_deref()) == Some(&"b1".repeat(32)) && !matches!(a, commonty_git::app::Action::Search { .. } | commonty_git::app::Action::SearchCode { .. }) => {
+                let w = walk_acme()?;
+                if let commonty_git::app::Action::About { repo, reference } = &a {
+                    let _ = w.local().count_about(repo, reference.as_deref());
+                }
+                match commonty_app_git::git::before_client(&w.local(), &a) {
+                    Some(answer) => answer,
+                    None => w.run(a),
+                }
+            }
             commonty_git::app::Action::Repos | commonty_git::app::Action::Refresh { repo: None } => Ok(json!([])),
             commonty_git::app::Action::Search { .. } | commonty_git::app::Action::SearchCode { .. } => Ok(json!({"total":0,"page":1,"hits":[],"facets":{}})),
             _ => Err("no such repository in this walk space".into()),
@@ -1291,6 +1312,11 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
         // stock git pushes through the walk's own agent, as through the app's
         if let Some(repo) = value["gitPush"].as_str() {
             walk_git()?.push_example(repo)?;
+            commonty_git::app::tell_moved(repo);
+        }
+        // the same, to a repository of acme's
+        if let Some(repo) = value["gitPushIn"].as_str() {
+            walk_acme()?.push_example(repo)?;
             commonty_git::app::tell_moved(repo);
         }
         if let Some(repo) = value["gitBranch"].as_str() {
@@ -2586,6 +2612,13 @@ fn desktop() -> Vec<Step> {
         s("GitAccountKeyMade", "(() => { const f = document.querySelector('.key-form'); f.querySelector('c-field').value = 'Laptop editor'; [...f.querySelectorAll('.key-switch')].find((l) => l.textContent.startsWith('garden')).querySelector('c-toggle input, c-toggle button, c-toggle [role=switch]').click(); f.querySelector('button[type=submit]').click(); })()", "=document.querySelector('.made h2')?.textContent === 'Your new key' && document.querySelector('.made').textContent.includes('made-up-secret') && [...document.querySelectorAll('.keys-body c-row')].some((r) => r.textContent.includes('Laptop editor') && r.textContent.includes('garden'))"),
         s("GitAccountHeard", "__w.click('.settings-side a', 'Notifications')", "=[...document.querySelectorAll('.settings-page .setting')].some((r) => r.textContent.startsWith('garden') && r.querySelector('select:enabled')?.value === 'all')"),
         s("GitBackHome", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Git'), 300)", ".git-home .repo-row"),
+        // an organisation's own: made beside one's own, listed with them,
+        // pushed to and read at its address
+        s("GitOrgNew", "__w.click('.git-home .head a.gbtn', 'New')", "=[...(document.querySelector('.owner-name c-select')?.options ?? [])].map((o) => o.value).join().startsWith('david,acme')"),
+        s("GitOrgOwner", "(() => { const c = document.querySelector('.owner-name c-select'); c.value = 'acme'; c.dispatchEvent(new CustomEvent('change', { detail: 'acme' })); })()", "=document.querySelectorAll('.new-form .choices input').length === 1 && document.querySelector('.new-form .choices').textContent.includes('Those with access to Git in acme')"),
+        s("GitOrgMade", "__w.type('#repo-name', 'tools'); __w.click('.new-form button[type=submit]')", "=document.querySelector('c-repohead .repo')?.textContent === 'tools' && document.querySelector('c-repohead .owner')?.textContent === 'acme' && document.querySelector('.empty-repo .push') && !document.querySelector('.saving')"),
+        s("GitOrgListed", "__w.click('.git-row .place', 'Repositories')", "=[...document.querySelectorAll('.git-home .main-col .repo-row')].map((r) => r.textContent).filter((t) => t.includes('acme') && t.includes('tools')).length === 1 && [...document.querySelectorAll('.git-home .main-col .repo-row .rname')].some((r) => r.textContent.includes('garden'))"),
+        s("GitOrgPushed", "__w.world({ gitPushIn: 'tools' }).then(() => { dispatchEvent(new CustomEvent('commonty-git-moved', { detail: 'tools' })); __w.click('.git-home .repo-row .rname', 'tools'); })", "=document.querySelectorAll('.tree-card .frow .fname').length > 0 && ![...document.querySelectorAll('c-repohead .tabs a')].some((a) => /^Issues/.test(a.textContent))"),
         s("GitOpenAgain", "__w.click('.repo-row .rname', 'garden')", "=document.querySelector('c-repohead .repo')?.textContent === 'garden'"),
         s("GitSettingsAgain", "__w.click('c-repohead .tabs a', 'Settings'); setTimeout(() => __w.click('.settings-side a', 'Danger zone'), 300)", ".danger-zone"),
         s("GitDelete", "__w.click('.danger-zone button', 'Delete'); __w.type('.confirm input', 'david/gardenx')", "=!document.querySelector('.confirm').hidden && [...document.querySelectorAll('.confirm button')].find((b) => b.textContent === 'Delete forever').disabled"),

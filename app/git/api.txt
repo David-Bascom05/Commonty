@@ -120,6 +120,7 @@ crate::prelude: pub use crate::ci::CiExt
 crate::prelude: pub use crate::git::GitExt
 crate::prelude: pub use crate::shared::SharedGitExt
 crate::shared: impl SharedGitExt for Device
+crate::shared: impl commonty_app_device::sitting::OfSitting for Found
 crate::shared: pub trait SharedGitExt
 crate::shared: pub trait SharedGitExt :: fn shared_git(&self, namespace: Namespace, action: commonty_git::app::Action) -> Result<serde_json::Value, String>
 crate::shared: pub trait SharedGitExt :: fn shared_git_agent(&self, owner_name: &str, request: commonty_agent::proto::Request, input: Option<&std::path::Path>, confirm: &mut dyn FnMut(commonty_agent::proto::Risk) -> Result<bool, String>) -> Result<commonty_agent::server::Reply, String>

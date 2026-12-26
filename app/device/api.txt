@@ -830,6 +830,7 @@ crate::sitting: pub trait OfSitting: Default + Send + 'static
 crate::sitting: pub trait OfSitting: Default + Send + 'static :: const APP: &'static str
 crate::sitting: pub use commonty_held::Held
 crate::testing: #[cfg(unix)] pub fn serve_box(rt: &tokio::runtime::Runtime, dir: &Path, kind: Kind, owner: Key, gate: commonty_storage_net::shared::SharedGate, key: ed25519_dalek::SigningKey) -> String
+crate::testing: #[cfg(unix)] pub fn serve_box_of(rt: &tokio::runtime::Runtime, dir: &Path, kind: Kind, owners: &[Key], gate: commonty_storage_net::shared::SharedGate, key: ed25519_dalek::SigningKey) -> String
 crate::testing: #[derive(Clone, Copy)] pub enum Kind
 crate::testing: #[derive(Clone, Copy)] pub enum Kind :: Plain
 crate::testing: #[derive(Clone, Copy)] pub enum Kind :: Retaining

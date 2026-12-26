@@ -1296,8 +1296,12 @@ Not yet:
 - Organisations' and shared repositories: the box's check of a push against
   the access ladder is built (`core/git/box/src/access.rs`, with Git's own
   rules in `commonty_git_core::rules`: branch protection and per-folder
-  write rules go there and only narrow a rung), not yet called, as no
-  repository is owned by an organisation yet.
+  write rules go there and only narrow a rung); no public repository is
+  owned by an organisation yet. Private ones are: whoever has Write on Git
+  in an organisation picks it as Owner on the New page, its repositories
+  are listed beside one's own, and each page works in the space its address
+  names, whichever is picked in the header. Their issues, pull requests and
+  branch rules, and moving a repository into an organisation: next.
 - Git LFS file locking (`git lfs lock`): not served.
 - The merge queue has no screen: it is set and watched with `commonty`
   (Programs).

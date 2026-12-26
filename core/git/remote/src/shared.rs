@@ -20,6 +20,7 @@ impl crate::storage::Storage for SharedStorage<'_, '_> {
     fn device_key(&self) -> Arc<dyn DeviceKey> { self.device.clone() }
     fn dir(&self) -> &std::path::Path { &self.dir }
     fn boxes(&self) -> &[commonty_storage::catalog::BoxRec] { &[] }
+    fn order(&self) -> Option<Arc<dyn crate::order::Order>> { None }
     fn store(&self, _: u64) -> Option<&Arc<dyn PieceStore>> { None }
     fn list(&self) -> Vec<commonty_storage::client::Listed> {
         self.content.entries().into_iter().map(|e| commonty_storage::client::Listed {
@@ -39,7 +40,15 @@ impl crate::storage::Storage for SharedStorage<'_, '_> {
         self.dirty = true;
         Ok(())
     }
-    fn delete_repository(&mut self, _repo: &str) -> Option<Result<(), String>> {
+    fn delete_repository(&mut self, repo: &str) -> Option<Result<(), String>> {
+        // the place goes with its repository, but not with a name the
+        // repository is no longer under: then only that name's files
+        let under = format!("git/{}/", commonty_git_core::name::repo_key(repo));
+        let names: Vec<String> = self.content.entries().into_iter().map(|e| e.name).collect();
+        if names.iter().any(|n| !n.starts_with(&under) && n.starts_with("git/") && n.contains("/meta/")) {
+            let gone = names.iter().filter(|n| n.starts_with(&under)).try_for_each(|n| crate::storage::Storage::delete(self, n));
+            return Some(gone.and_then(|()| crate::storage::Storage::sync(self)));
+        }
         Some(self.content.delete().map(|_| { self.dirty = false; }))
     }
     fn sync(&mut self) -> Result<(), String> {

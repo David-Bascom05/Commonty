@@ -581,3 +581,4 @@ c-repohead .forked a { color: var(--link); }
   .git .pull-files { grid-template-columns: minmax(0, 1fr); }
   .git .pull-list { position: static; max-height: 220px; }
 }
+.org-missing { display: flex; gap: 12px; align-items: baseline; padding: 12px 16px; border-top: 1px solid var(--line); }
