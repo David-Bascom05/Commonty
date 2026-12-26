@@ -99,41 +99,18 @@ def at_start():
 
 
 class Web(unittest.TestCase):
+    # what a test for each file called, until 2026-12-26
     def run_node(self, test):
-        r = subprocess.run(["node", "--test", test], cwd=ROOT, capture_output=True, text=True, timeout=60)
+        self.fail(f"{test} is found and run by test_the_windows_scripts: take this test out")
+
+    # every one there is, found: a new one needs no line here. The guides'
+    # (guide.test.mjs) too, which test_guide.py runs alone as well
+    def test_the_windows_scripts(self):
+        found = [t.relative_to(ROOT).as_posix() for d in ("tests/kit", "tests/movies", "tests/web") for t in sorted((ROOT / d).rglob("*.test.mjs"))]
+        self.assertGreater(len(found), 0)
+        r = subprocess.run(["node", "--test", *found], cwd=ROOT, capture_output=True, text=True, timeout=180)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
-    def test_the_kits_parts(self):
-        for test in sorted((ROOT / "tests/kit").glob("*.test.mjs")):
-            self.run_node(test.relative_to(ROOT).as_posix())
-
-    def test_the_film_player(self):
-        self.run_node("tests/movies/player.test.mjs")
-
-    def test_the_example_screen(self):
-        self.run_node("tests/web/example_screen.test.mjs")
-
-    def test_the_photos_editor(self):
-        self.run_node("tests/web/photos_editor.test.mjs")
-
-    def test_markdown_from_anyone(self):
-        self.run_node("tests/web/markdown.test.mjs")
-
-    def test_file_previews_of_any_bytes(self):
-        self.run_node("tests/web/preview.test.mjs")
-        self.run_node("tests/web/pictures.test.mjs")
-        self.run_node("tests/web/kicad.test.mjs")
-
-    def test_movies_refresh_behind_the_page(self):
-        self.run_node("tests/web/movies.test.mjs")
-
-    def test_the_screen_a_state_gives_and_the_settings_race(self):
-        self.run_node("tests/web/app.test.mjs")
-
-    def test_musics_late_answers(self):
-        self.run_node("tests/web/music.test.mjs")
-    def test_computers_numbers(self):
-        self.run_node("tests/web/computers.test.mjs")
     def test_the_start_reads_no_late_part(self):
         kit = ROOT / "app/web/kit"
         late = {kit / m for m in ("late.js", "menu.js", "layer.js")}
@@ -186,18 +163,6 @@ class Web(unittest.TestCase):
             (root / HAD / "web-screens-git.json").write_text(json.dumps({"made": {pages: 50}}))
             self.assertEqual(had(root)[0]["made"], {pages: 4})
             self.assertEqual(len(had(root)[1]), 1)
-
-    def test_the_terminals_reader(self):
-        self.run_node("tests/web/terminal.test.mjs")
-
-    def test_the_terminal_on_the_page(self):
-        self.run_node("tests/web/terminal_view.test.mjs")
-
-    def test_projects_filters(self):
-        self.run_node("tests/web/projects_filters.test.mjs")
-
-    def test_projects_descriptions_and_comments(self):
-        self.run_node("tests/web/projects_written.test.mjs")
 
 
 if __name__ == "__main__":
