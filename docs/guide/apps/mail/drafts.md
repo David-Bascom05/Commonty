@@ -9,7 +9,9 @@ Mail saves what you write while you type. There is no save button.
 
 ## Leave it for later
 
-Click **Close**. If you go to another screen or lock Commonty instead, Mail opens that draft again when you come back.
+Click **Close**. A [reply](reply.md) under a message has no such button: open another message, and the reply is kept under **Drafts**.
+
+If you go to another screen or lock Commonty instead, Mail opens that draft again when you come back.
 
 ## Finish it
 
@@ -21,7 +23,7 @@ Your drafts are on your other devices too, once those are online.
 
 ## Throw it away
 
-Open the draft and click **Discard**. It goes at once, without asking, on every device.
+Open the draft and click **Discard**. It goes without asking. To get it back, files too, click **Undo** in the note that appears. After a few seconds, it is gone on every device.
 
 ## Two versions of one draft
 
@@ -39,3 +41,4 @@ If you wrote in the same draft on two devices, both texts are kept. Open the dra
 ## Related
 
 - [Write to a member](write.md)
+- [Reply to a message](reply.md)

@@ -24,4 +24,5 @@ With Commonty locked and ntfy installed, the phone shows who wrote and the subje
 
 ## Related
 
+- [Use Mail on a phone](on-a-phone.md)
 - [Read a message](read.md)

@@ -9,7 +9,7 @@ An extra address brings mail to the same inbox. Give each site its own: you see 
 
 ## Make an address
 
-1. On a computer, open **Mail** and click **Manage addresses** at the bottom left.
+1. In **Mail**, click **Manage addresses** at the bottom left. On a phone, tap the filter button beside the folder names, then **Manage addresses**.
 2. In **New address**, type a word such as `shopping`. A few random characters are added to it.
 3. Click **Make address**.
 
@@ -17,7 +17,7 @@ Give the whole address to the site, with the part after the dot.
 
 ## See the mail to one address
 
-Under **Addresses** on the left, click the address.
+Under **Addresses** on the left, click the address. On a phone, it is behind the filter button. The list has archived mail too.
 
 ## Switch it off
 
