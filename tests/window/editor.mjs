@@ -54,6 +54,20 @@ await p.press("End");
 await p.type("!");
 same(await p.run("__t.changes.at(-1)"), OLD.replace("] one", "] one!"), "one line written in: the others are as they were");
 
+// the bar over chosen words, also behind a press whose release was never told
+const bar = "Boolean(document.querySelector('.editor-bar'))";
+await p.run("import('/shared/editor/bar.js').then(() => new Promise((r) => setTimeout(r, 0)))"); // it is read behind the first text
+for (const [how, after] of [["a key", () => p.press("ArrowUp")], ["a move with no button down", () => p.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 300, y: 300, buttons: 0 })]]) {
+  await p.put("{ value: 'some words' }");
+  await p.run("__t.e.focus()");
+  await p.run("document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, buttons: 1 }))");
+  await after();
+  await p.run("(() => { const t = document.querySelector('#around .txt'); t.focus(); getSelection().selectAllChildren(t); })()");
+  await p.until(bar, `the bar over chosen words, after a lost release and ${how}`);
+  await p.run("getSelection().collapseToEnd()");
+  await p.until(`!${bar}`, "the bar gone with the choice");
+}
+
 // typed, with Markdown's own signs
 await p.put("{ hint: 'Write a comment' }");
 await p.run("__t.e.focus()");
