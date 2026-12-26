@@ -275,7 +275,11 @@ Decided 2026-12-05 (David approved the direction).
   `commonty git private <repo> --lose-missing`
   goes private without them (they are gone): a box can then hold
   going private up only until the owner says so, and nothing is ever left
-  in the clear to get there. Going public is
+  in the clear to get there. The public files go only once the private copy
+  is on the boxes, so every other device reads each file in the one place or
+  the other; until then the change is written down on the device
+  (`git-moves/<repo>`), and goes on after its next sync, also when the app
+  was closed. Going public is
   written down on the device (`git-moves/<repo>`) before its record is
   ordered. If it fails, or the app is closed in it, the device's next look
   finishes it when the boxes have the record; otherwise it orders a new

@@ -178,7 +178,6 @@ MAY = {
         ASKED: "delete rename",
         SPENT: "going_done send try_history try_purge",
         "read back whole from the boxes in public, and the users service says now that it is public; no answer keeps them": "empty_private",
-        "private is ordered and storage has every file of it, one no box gives back stops it": "moved",
         "the public copy of a repository that went private": "clean_public",
         "the owner's order to delete the repository is written, and no newer one is under its name": "clear_private remove_from",
     },

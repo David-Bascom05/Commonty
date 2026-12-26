@@ -139,7 +139,8 @@ pub fn fetch(c: &mut dyn Storage, repo: &str, oid: &str, size: u64, dest: &Path)
         // pushed from another device since this one last synced
         Err(_) => {
             let _ = c.sync();
-            let (_, public) = repo::locate(c, repo);
+            // or gone private there, and its private copy not here yet
+            let public = repo::read_in_public(c, repo);
             repo::area(c, repo, public).lfs_get(oid, size, dest)
         }
         r => r,
