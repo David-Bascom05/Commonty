@@ -1,5 +1,5 @@
 //! What a repository's front page says beside its files (docs/design/git.md,
-//! Pages): languages and contributors. The count of a history is kept beside
+//! Pages): languages, contributors and the days it was worked on. The count of a history is kept beside
 //! the local copy and carried on behind the page, which never waits for it
 
 use commonty_git_view::{Counted, ObjectId, Repo};
@@ -9,6 +9,19 @@ use std::path::{Path, PathBuf};
 
 // the newest commits counted; the page says when a history is longer
 const MOST: usize = 200_000;
+
+// the days said: a calendar of 53 weeks, and what a time zone may add
+const DAYS: i64 = 53 * 7 + 2;
+
+/// The days of `days` a year's calendar shows, up to `now` in seconds
+pub fn last_year(days: &[(i64, usize)], now: i64) -> Vec<(i64, usize)> {
+    let today = now.div_euclid(86_400);
+    days.iter().copied().filter(|(d, _)| *d > today - DAYS && *d <= today + 1).collect()
+}
+
+fn now() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
+}
 
 // the commit `reference` is at, the file its count is kept in, and the count
 // kept there
@@ -28,7 +41,9 @@ pub(crate) fn about(bare: &Path, kept: &Path, reference: Option<&str>, default_b
     let (tip, _, before) = kept_count(bare, kept, reference, default_branch)?;
     let tip = tip.to_string();
     let counting = before.as_ref().is_none_or(|c| c.tip != tip);
-    let mut answer = serde_json::to_value(before.as_ref().map(Counted::about).unwrap_or_else(|| Counted::default().about())).map_err(|e| e.to_string())?;
+    let mut said = before.as_ref().map(Counted::about).unwrap_or_else(|| Counted::default().about());
+    said.days = last_year(&said.days, now());
+    let mut answer = serde_json::to_value(said).map_err(|e| e.to_string())?;
     answer["commit"] = json!(before.map(|c| c.tip));
     answer["counting"] = json!(counting);
     Ok(answer)
@@ -83,10 +98,26 @@ mod tests {
         let first = ask();
         assert_eq!((&first["commits"], &first["counting"]), (&json!(0), &json!(true)));
         assert_eq!(counted()["commits"], 1);
+        assert_eq!(ask()["days"], json!([[now().div_euclid(86_400), 1]]));
         // a new commit: the kept count shows while the new one is counted
         git(&work, &["commit", "-qm", "two", "--allow-empty"]);
         let meanwhile = ask();
         assert_eq!((&meanwhile["commits"], &meanwhile["counting"]), (&json!(1), &json!(true)));
         assert_eq!(counted()["commits"], 2);
+        assert_eq!(ask()["days"][0][1], 2);
+        // a count an older app kept says no days: counted again
+        let file = std::fs::read_dir(&kept).unwrap().next().unwrap().unwrap().path();
+        let mut old: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        old.as_object_mut().unwrap().remove("days").unwrap();
+        std::fs::write(&file, old.to_string()).unwrap();
+        assert_eq!(ask()["counting"], true);
+        assert_eq!(counted()["days"][0][1], 2);
+    }
+
+    #[test]
+    fn a_year_of_days_is_said() {
+        let today = 20_000;
+        let days = [(1, 9), (today - DAYS, 1), (today - DAYS + 1, 2), (today, 3), (today + 1, 4), (today + 2, 5)];
+        assert_eq!(last_year(&days, today * 86_400 + 5), [(today - DAYS + 1, 2), (today, 3), (today + 1, 4)]);
     }
 }
