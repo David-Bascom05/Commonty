@@ -293,6 +293,13 @@ fn tell_game(server: &Folder, m: &Mods, gone: Option<&str>) -> std::io::Result<(
     server.write(&l.file, text.as_bytes())
 }
 
+/// Where the mods put in by hand lie, on or off, and the list that names them
+pub fn put_in(server: &Folder, m: &Mods) -> Vec<String> {
+    if !by_file(m) { return vec![] }
+    let lie = recorded(server).into_iter().filter_map(|n| place(server, m, &n)).map(|p| p.0);
+    lie.chain(m.list.as_ref().map(|l| l.file.clone())).collect()
+}
+
 /// Ours in the order the game is to load them
 pub fn order(server: &Folder, m: &Mods, names: &[String]) -> std::io::Result<()> {
     if let Some(i) = &m.ids {

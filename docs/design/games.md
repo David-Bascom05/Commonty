@@ -230,8 +230,12 @@ its config like any other setting.
 
 - A server's world is the set of folders its game saves in, named per game
   in the catalogue (Minecraft's `world/`, Valheim's `worlds_local/`,
-  Satisfactory's `SaveGames/`), or the whole server folder for a game the
-  catalogue does not know.
+  Satisfactory's `SaveGames/`). For a game without such folders in the
+  catalogue it is every file that its install did not put there or that has
+  changed since (`core/games/runner/src/shipped.rs`): the runner notes each
+  file's size and time of last change when the install ends. Mods put in by
+  hand stay out too. In doubt a file is in the backup, and a server installed
+  before there was such a note is backed up whole.
 - After each backup the owner's app takes it from the box into the owner's
   storage, encrypted like any file, keeping history (storage.md, History):
   every backup a version of `.commonty/games/<server id>/world.zip`, changed

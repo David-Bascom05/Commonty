@@ -10,4 +10,5 @@ pub mod mods;
 pub mod players;
 pub mod rcon;
 pub mod serve;
+pub mod shipped;
 pub mod world;

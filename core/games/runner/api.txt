@@ -9,12 +9,14 @@ crate: pub mod mods
 crate: pub mod players
 crate: pub mod rcon
 crate: pub mod serve
+crate: pub mod shipped
 crate: pub mod world
 crate::confined: impl Folder
 crate::confined: impl Folder :: pub fn create(&self, rel: &str) -> std::io::Result<cap_std::fs::File>
 crate::confined: impl Folder :: pub fn exists(&self, rel: &str) -> bool
 crate::confined: impl Folder :: pub fn files_under(&self, rel: &str) -> std::io::Result<Vec<(String, u64)>>
 crate::confined: impl Folder :: pub fn is_dir(&self, rel: &str) -> bool
+crate::confined: impl Folder :: pub fn marks(&self) -> std::io::Result<BTreeMap<String, Mark>>
 crate::confined: impl Folder :: pub fn mkdirs(&self, rel: &str) -> std::io::Result<()>
 crate::confined: impl Folder :: pub fn open(path: &Path) -> std::io::Result<Folder>
 crate::confined: impl Folder :: pub fn open_file(&self, rel: &str, append: bool) -> std::io::Result<cap_std::fs::File>
@@ -24,6 +26,7 @@ crate::confined: impl Folder :: pub fn rename(&self, from: &str, to: &str) -> st
 crate::confined: impl Folder :: pub fn top(&self) -> std::io::Result<Vec<String>>
 crate::confined: impl Folder :: pub fn write(&self, rel: &str, bytes: &[u8]) -> std::io::Result<()>
 crate::confined: pub struct Folder
+crate::confined: pub type Mark = (u64, i64, i64)
 crate::console: #[derive(Clone, Default)] pub struct Console
 crate::console: impl Console
 crate::console: impl Console :: pub fn next(&self) -> u64
@@ -141,6 +144,7 @@ crate::mods: pub fn install_from<R: Read + Seek>(server: &Folder, m: &Mods, name
 crate::mods: pub fn is_mod_name(s: &str) -> bool
 crate::mods: pub fn list(server: &Folder, m: &Mods) -> std::io::Result<Vec<Installed>>
 crate::mods: pub fn order(server: &Folder, m: &Mods, names: &[String]) -> std::io::Result<()>
+crate::mods: pub fn put_in(server: &Folder, m: &Mods) -> Vec<String>
 crate::mods: pub fn remove(server: &Folder, m: &Mods, name: &str) -> std::io::Result<()>
 crate::mods: pub fn switch(server: &Folder, m: &Mods, name: &str, on: bool) -> std::io::Result<()>
 crate::players: pub fn fill(template: &str, name: Option<&str>, text: Option<&str>) -> Option<String>
@@ -166,6 +170,10 @@ crate::serve: impl Runner :: pub fn serve_channel(self: &Arc<Self>, port: PathBu
 crate::serve: impl Runner :: pub fn serve_lines(self: &Arc<Self>, from: impl Read, mut to: impl Write)
 crate::serve: pub const REQUEST_MAX: u64
 crate::serve: pub struct Runner
+crate::shipped: pub fn begin(server: &Folder) -> std::io::Result<()>
+crate::shipped: pub fn end(server: &Folder) -> std::io::Result<()>
+crate::shipped: pub fn own(server: &Folder) -> std::io::Result<Vec<(String, u64)>>
+crate::shipped: pub fn put_back(server: &Folder) -> std::io::Result<()>
 crate::world: #[derive(Debug, PartialEq, Eq, Serialize)] pub struct Backup
 crate::world: #[derive(Debug, PartialEq, Eq, Serialize)] pub struct Backup :: pub at: u64
 crate::world: #[derive(Debug, PartialEq, Eq, Serialize)] pub struct Backup :: pub bytes: u64
