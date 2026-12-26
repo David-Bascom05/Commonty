@@ -41,6 +41,7 @@ crate::api: pub trait Files :: fn put(&self, path: &str, bytes: &[u8]) -> Result
 crate::api: pub trait Files :: fn remove(&self, path: &str) -> Result<(), String>
 crate::audio: impl AudioBuffer
 crate::audio: impl AudioBuffer :: pub fn clear(&mut self)
+crate::audio: impl AudioBuffer :: pub fn is_full(&self) -> bool
 crate::audio: impl AudioBuffer :: pub fn new(max_seconds: usize) -> Self
 crate::audio: impl AudioBuffer :: pub fn push(&mut self, pcm: &[f32]) -> usize
 crate::audio: impl AudioBuffer :: pub fn raw(&self) -> &[f32]
@@ -124,16 +125,17 @@ crate::dictator: impl Default for Dictator
 crate::dictator: impl Dictator
 crate::dictator: impl Dictator :: pub fn edge<H: Host>(&mut self, h: &mut H, e: Edge)
 crate::dictator: impl Dictator :: pub fn edge_at<H: Host>(&mut self, h: &mut H, e: Edge, at: std::time::Duration)
+crate::dictator: impl Dictator :: pub fn run(&self) -> Option<u64>
 crate::dictator: pub struct Dictator
 crate::dictator: pub trait Host
 crate::dictator: pub trait Host :: fn account(&self) -> Account
 crate::dictator: pub trait Host :: fn active_app(&mut self) -> Option<String>
-crate::dictator: pub trait Host :: fn finish(&mut self, app: Option<&str>) -> Result<String, String>
+crate::dictator: pub trait Host :: fn finish(&mut self, run: u64, app: Option<&str>) -> Result<String, String>
 crate::dictator: pub trait Host :: fn microphone(&self) -> Option<String>
 crate::dictator: pub trait Host :: fn note(&mut self, what: &str)
 crate::dictator: pub trait Host :: fn paste_text(&mut self, text: &str) -> Result<(), String>
-crate::dictator: pub trait Host :: fn recording(&self) -> bool
-crate::dictator: pub trait Host :: fn start(&mut self, microphone: Option<&str>) -> Result<(), String>
+crate::dictator: pub trait Host :: fn recording(&self, run: u64) -> bool
+crate::dictator: pub trait Host :: fn start(&mut self, microphone: Option<&str>) -> Result<u64, String>
 crate::dictator: pub trait Host :: fn type_text(&mut self, text: &str, mode: Mode) -> Result<(), TypeError>
 crate::field: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Field
 crate::field: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Field :: pub keep_history: bool

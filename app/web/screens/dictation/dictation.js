@@ -102,7 +102,7 @@ function recordBar(redraw, more) {
     paint();
   };
   const problem = el("c-notice", { tone: "warn", hidden: true });
-  // the engine stopped answering and the recording is kept in memory: one more try
+  // the engine could not recognise the recording, which is kept in memory: one more try
   const again = el("c-button", { label: "Try again", size: "small", variant: "secondary", hidden: true, onclick: async () => {
     again.disabled = true;
     try { const r = await ask({ do: "retry" }); if (r?.text) toast("Saved"); redraw(); } catch (e) { fail(e); }
@@ -356,6 +356,9 @@ function library(here, title, kinds, empty) {
           crumbs.replaceChildren(place("dic-crumb", () => into(""), title),
             ...parts.map((p, i) => place("dic-crumb", () => into(parts.slice(0, i + 1).join("/")), p)));
           const rows = [
+            // typed in a meeting that a lock or a crash cut off: kept as a meeting when opened
+            ...(r.left ?? []).map((n) => place("dic-file", async () => { try { open((await ask({ do: "keepNotes", id: n.id })).entry); } catch (e) { fail(e); } }, icon("note", 18),
+              el("span", { className: "dic-name", text: "Your notes of a meeting that was not saved" }), el("span", { className: "dic-meta", text: when(n.at) }))),
             ...(r.folders ?? []).map((f) => place("dic-file", () => into(folder ? `${folder}/${f}` : f), icon("folder", 18), el("span", { className: "dic-name", text: f }))),
             ...r.entries.map((e) => place("dic-file", () => open(e), icon(e.kind === "meeting" ? "film" : "note", 18),
               el("span", { className: "dic-name", text: e.title || "Untitled" }), el("span", { className: "dic-meta", text: when(e.edited) }))),

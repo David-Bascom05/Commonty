@@ -28,10 +28,12 @@ pub trait Host {
     fn microphone(&self) -> Option<String>;
     /// The app that has the keyboard; None where the system does not say
     fn active_app(&mut self) -> Option<String>;
-    fn start(&mut self, microphone: Option<&str>) -> Result<(), String>;
-    fn recording(&self) -> bool;
-    /// Stops, recognises and keeps in history; the text to type
-    fn finish(&mut self, app: Option<&str>) -> Result<String, String>;
+    /// Begins a dictation, and says which recording it is
+    fn start(&mut self, microphone: Option<&str>) -> Result<u64, String>;
+    /// Whether that recording goes on
+    fn recording(&self, run: u64) -> bool;
+    /// Stops that recording, recognises and keeps in history; the text to type
+    fn finish(&mut self, run: u64, app: Option<&str>) -> Result<String, String>;
     fn type_text(&mut self, text: &str, mode: Mode) -> Result<(), TypeError>;
     fn paste_text(&mut self, text: &str) -> Result<(), String>;
     /// Something the person should hear of (shown in the window, logged); never the text
@@ -39,6 +41,8 @@ pub trait Host {
 }
 
 pub struct Dictator {
+    /// the recording the chord began: the only one it ends. A meeting, or a dictation begun in the window, is not the chord's
+    run: Option<u64>,
     /// the app the chord was pressed in, until it is released
     target: Option<String>,
     /// when the chord went down, if it is down
@@ -52,11 +56,21 @@ pub struct Dictator {
 
 impl Default for Dictator {
     fn default() -> Dictator {
-        Dictator { target: None, pressed: None, toggled: false, ignore_up: false, began: std::time::Instant::now() }
+        Dictator { run: None, target: None, pressed: None, toggled: false, ignore_up: false, began: std::time::Instant::now() }
     }
 }
 
 impl Dictator {
+    /// The recording the chord began, if one is not ended by it yet.
+    pub fn run(&self) -> Option<u64> {
+        self.run
+    }
+
+    // the same, if it still goes on
+    fn going<H: Host>(&self, h: &H) -> Option<u64> {
+        self.run.filter(|r| h.recording(*r))
+    }
+
     /// An edge now. Hold to talk, or tap (a press shorter than `session::TAP`) to start and press again to stop.
     pub fn edge<H: Host>(&mut self, h: &mut H, e: Edge) {
         let at = self.began.elapsed();
@@ -66,13 +80,17 @@ impl Dictator {
     /// An edge at `at` (time since the first one's clock started): the rule, apart from the clock, for tests.
     pub fn edge_at<H: Host>(&mut self, h: &mut H, e: Edge, at: std::time::Duration) {
         match e {
-            Edge::Down if self.toggled => {
+            Edge::Down if self.going(h).is_some() => {
                 // the second press of a tap: stop now
-                self.toggled = false;
-                self.ignore_up = true;
-                self.finish(h);
+                if std::mem::take(&mut self.toggled) {
+                    self.ignore_up = true;
+                    self.finish(h);
+                }
             }
             Edge::Down => {
+                // what a tap began may have been ended by something else
+                self.toggled = false;
+                self.run = None;
                 self.pressed = Some(at);
                 let app = h.active_app();
                 // a password manager, or whatever the account said never for
@@ -81,9 +99,12 @@ impl Dictator {
                     return;
                 }
                 let mic = h.microphone();
-                if let Err(e) = h.start(mic.as_deref()) {
-                    h.note(&e);
-                    return;
+                match h.start(mic.as_deref()) {
+                    Ok(run) => self.run = Some(run),
+                    Err(e) => {
+                        h.note(&e);
+                        return;
+                    }
                 }
                 self.target = app;
             }
@@ -91,7 +112,7 @@ impl Dictator {
                 if std::mem::take(&mut self.ignore_up) {
                     return;
                 }
-                if !h.recording() {
+                if self.going(h).is_none() {
                     return;
                 }
                 let held = at.saturating_sub(self.pressed.take().unwrap_or(at));
@@ -106,8 +127,9 @@ impl Dictator {
 
     fn finish<H: Host>(&mut self, h: &mut H) {
         let app = self.target.take();
+        let Some(run) = self.run.take() else { return };
         let mode = h.account().mode_for(app.as_deref()).unwrap_or(Mode::Raw);
-        let text = match h.finish(app.as_deref()) {
+        let text = match h.finish(run, app.as_deref()) {
             Ok(t) => t,
             Err(e) => {
                 h.note(&e);
@@ -153,6 +175,9 @@ mod tests {
         notes: Vec<String>,
         type_result: Option<TypeError>,
         refuse_start: bool,
+        /// something else is recorded: a meeting
+        meeting: bool,
+        runs: u64,
     }
 
     impl Host for Fake {
@@ -165,18 +190,23 @@ mod tests {
         fn active_app(&mut self) -> Option<String> {
             if self.app.len() > 1 { self.app.remove(0) } else { self.app.first().cloned().flatten() }
         }
-        fn start(&mut self, m: Option<&str>) -> Result<(), String> {
+        fn start(&mut self, m: Option<&str>) -> Result<u64, String> {
+            if self.meeting {
+                return Err("Already recording".into());
+            }
             if self.refuse_start {
                 return Err("no microphone".into());
             }
             self.started.push(m.map(String::from));
             self.recording = true;
-            Ok(())
+            self.runs += 1;
+            Ok(self.runs)
         }
-        fn recording(&self) -> bool {
-            self.recording
+        fn recording(&self, run: u64) -> bool {
+            self.recording && run == self.runs
         }
-        fn finish(&mut self, app: Option<&str>) -> Result<String, String> {
+        fn finish(&mut self, run: u64, app: Option<&str>) -> Result<String, String> {
+            assert_eq!(run, self.runs);
             self.recording = false;
             self.finished.push(app.map(String::from));
             Ok(self.said.clone())
@@ -269,6 +299,25 @@ mod tests {
     }
 
     #[test]
+    fn while_a_meeting_is_recorded_the_chord_ends_and_types_nothing() {
+        let ms = std::time::Duration::from_millis;
+        // a Wayland desktop does not say which app has the keyboard
+        let mut f = Fake { app: vec![None], said: "all of the meeting".into(), recording: true, meeting: true, ..Default::default() };
+        let mut d = Dictator::default();
+        for at in [0, 5000, 9000] {
+            // held, tapped, and tapped again
+            d.edge_at(&mut f, Edge::Down, ms(at));
+            d.edge_at(&mut f, Edge::Up, ms(at) + if at == 0 { S } else { ms(100) });
+        }
+        assert!(f.finished.is_empty() && f.typed.is_empty() && f.started.is_empty());
+        // and afterwards it dictates again
+        (f.recording, f.meeting) = (false, false);
+        d.edge_at(&mut f, Edge::Down, ms(40_000));
+        d.edge_at(&mut f, Edge::Up, ms(40_000) + S);
+        assert_eq!(f.typed.len(), 1);
+    }
+
+    #[test]
     fn a_tap_starts_and_the_next_press_stops_and_a_hold_stops_on_release() {
         let ms = std::time::Duration::from_millis;
         let mut f = Fake { app: vec![app("Firefox")], said: "tapped".into(), ..Default::default() };
@@ -291,5 +340,45 @@ mod tests {
         e.edge_at(&mut g, Edge::Down, ms(0));
         e.edge_at(&mut g, Edge::Up, crate::session::TAP);
         assert!(!g.recording, "a hold of the tap's length stops on release");
+    }
+
+    // a meeting recorded in the window: the shortcut's `start` answers "Already recording"
+    #[test]
+    fn the_shortcut_leaves_a_meeting_alone() {
+        let mut f = Fake { app: vec![app("Firefox")], recording: true, refuse_start: true, said: "the whole meeting".into(), ..Default::default() };
+        press_release(&mut f);
+        assert!(f.recording, "the meeting was ended by the shortcut");
+    }
+
+    #[test]
+    fn a_password_managers_press_leaves_a_meeting_alone() {
+        let mut f = Fake { app: vec![app("KeePassXC")], recording: true, said: "the whole meeting".into(), ..Default::default() };
+        press_release(&mut f);
+        assert!(f.recording, "the meeting was ended by the shortcut");
+    }
+
+    // Wayland names no app
+    #[test]
+    fn a_meeting_is_typed_nowhere() {
+        let mut f = Fake { app: vec![None], recording: true, refuse_start: true, said: "the whole meeting".into(), ..Default::default() };
+        press_release(&mut f);
+        assert!(f.typed.is_empty(), "typed: {:?}", f.typed);
+    }
+
+    #[test]
+    fn a_tapped_dictation_ended_in_the_window_leaves_the_meeting_begun_after_it_alone() {
+        let ms = std::time::Duration::from_millis;
+        let mut f = Fake { app: vec![app("Firefox")], said: "the whole meeting".into(), ..Default::default() };
+        let mut d = Dictator::default();
+        d.edge_at(&mut f, Edge::Down, ms(0));
+        d.edge_at(&mut f, Edge::Up, ms(100));
+        assert_eq!(f.started.len(), 1);
+        // cancelled in the window, which then begins a meeting: another recording
+        (f.meeting, f.runs) = (true, f.runs + 1);
+        for at in [5000, 9000] {
+            d.edge_at(&mut f, Edge::Down, ms(at));
+            d.edge_at(&mut f, Edge::Up, ms(at) + S);
+        }
+        assert!(f.recording && f.finished.is_empty() && f.typed.is_empty(), "the meeting was ended by the shortcut");
     }
 }

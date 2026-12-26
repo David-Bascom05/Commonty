@@ -1728,7 +1728,9 @@ fn desktop() -> Vec<Step> {
         s("DictationTyped", "__w.type('.dic-edit', 'Eight now.')", "=document.querySelector('.dic-tools [role=status]').textContent === 'Saved'"),
         s("DictationTextBack", "__w.click('.dic-tools c-button button', 'Notes')", "=!document.querySelector('.dic-edit') && document.querySelectorAll('.dic-file').length === 1"),
         s("DictationKept", "__w.click('.dic-file', 'Ferry')", "=document.querySelector('.dic-edit')?.value === 'Eight now.'"),
-        s("DictationMeetings", "import('./app.js').then((m) => m.go('dictationMeetings'))", "=[...document.querySelectorAll('.dic-file .dic-name')].map((n) => n.textContent).join() === 'Harbour plan'"),
+        s("DictationMeetings", "import('./app.js').then((m) => m.go('dictationMeetings'))", "=[...document.querySelectorAll('.dic-file .dic-name')].map((n) => n.textContent).join() === 'Your notes of a meeting that was not saved,Harbour plan'"),
+        s("DictationNotesLeft", "__w.click('.dic-file', 'not saved')", "=document.querySelector('.dic-edit')?.value.includes('Ask about the pier')"),
+        s("DictationNotesKept", "__w.click('.dic-tools c-button button', 'Meetings')", "=!document.querySelector('.dic-edit') && [...document.querySelectorAll('.dic-file .dic-name')].map((n) => n.textContent).sort().join() === 'Harbour plan,Meeting 9'"),
         s("DictationSettings", "__w.menu('Dictation settings')", "=document.querySelector('.aset[data-app=dictation] .aset-head h1')?.textContent === 'Dictation settings' && document.querySelector('.aset-head c-button button')?.textContent.trim() === '← Dictation' && document.querySelectorAll('.aset c-row').length >= 12 && document.querySelector('.aset c-field input').value === 'Ctrl+Alt+Space'"),
         s("DictationSettingsBack", "__w.click('.aset-head c-button button')", "=document.querySelector('.dic-rec')"),
         // Settings opens on its last tab: the first, for the steps after

@@ -46,21 +46,18 @@ impl<P: Platform> Host for Hosted<'_, P> {
         self.platform.active_app()
     }
 
-    fn start(&mut self, microphone: Option<&str>) -> Result<(), String> {
+    fn start(&mut self, microphone: Option<&str>) -> Result<u64, String> {
         can_hear(self.device)?;
-        let rec = recorder(self.device)?;
-        let (_, settings, vocab) = self.with_api(|a| a.current());
-        rec.hint(settings.languages, vocab.context(400));
-        rec.start(Kind::Dictation, microphone)
+        self.with_api(|a| begin_recording(self.device, a, Kind::Dictation, microphone))
     }
 
-    fn recording(&self) -> bool {
-        recorder(self.device).is_ok_and(|r| r.recording().is_some())
+    fn recording(&self, run: u64) -> bool {
+        recorder(self.device).is_ok_and(|r| r.goes_on(run))
     }
 
-    fn finish(&mut self, app: Option<&str>) -> Result<String, String> {
+    fn finish(&mut self, run: u64, app: Option<&str>) -> Result<String, String> {
         let as_heard = self.platform.as_heard();
-        let done = self.with_api(|a| stop_recording(self.device, a, self.id, app, as_heard))?;
+        let done = self.with_api(|a| finish_recording(self.device, a, self.id, app, as_heard, Take::Run(run)))?;
         // locked or turned off while the engine was at it: what was said is in history, and nothing is typed any more
         if self.device.this_sitting().is_none() || !on(self.device) {
             return Err("locked".into());
@@ -78,17 +75,6 @@ impl<P: Platform> Host for Hosted<'_, P> {
 
     fn note(&mut self, what: &str) {
         // told in the window (the Record page, Settings beside the shortcut), not only logged
-        notice(self.device, plain(what));
-    }
-}
-
-/// What the person is told when a recording cannot be recognised for lack of a model, the common first-use case
-fn plain(error: &str) -> String {
-    if error.contains("not downloaded") {
-        "Dictation's speech model is not on this device yet. Open Dictation and download it.".into()
-    } else if error.contains(commonty_voice_run::worker::NOT_ANSWERING) {
-        "The speech engine stopped answering and was started again twice. Your recording is kept in memory: press Try again on the Record page.".into()
-    } else {
-        error.to_string()
+        notice(self.device, what.to_string());
     }
 }

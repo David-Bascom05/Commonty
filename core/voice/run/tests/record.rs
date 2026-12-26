@@ -288,3 +288,33 @@ fn a_computer_too_slow_to_hear_while_the_words_are_spoken_shows_none_and_keeps_i
     let ctx = Context { account: &a, device: &d, vocab: &v, device_name: "t", app: None, id: "r", title: "t", now: 1, notes: &[] };
     assert!(r.stop(std::path::Path::new("/nonexistent"), &ctx).is_ok());
 }
+
+#[test]
+fn a_recording_is_ended_only_by_whoever_began_it() {
+    let closed = Arc::new(AtomicBool::new(false));
+    let ears = Arc::new(Counting(Default::default(), std::time::Duration::ZERO));
+    let r = Recorder::with_engines(Arc::new(Script { pcm: vec![0.1; 16_000], closed: closed.clone() }), Engines { ears, brain: None, vad: None, warm: None });
+    let (a, d, v) = (Account { clean_up: false, ..Account::default() }, Device::default(), Vocabulary::default());
+    let dir = std::path::Path::new("/nonexistent");
+    let first = r.start(Kind::Dictation, None).unwrap();
+    r.stop_run(first, dir, &ctx(&a, &d, &v)).unwrap();
+    let meeting = r.start(Kind::Meeting, None).unwrap();
+    assert!(r.stop_run(first, dir, &ctx(&a, &d, &v)).is_err() && !r.goes_on(first));
+    r.cancel_run(first);
+    assert!(r.goes_on(meeting) && !closed.load(Ordering::SeqCst), "the meeting goes on");
+    assert!(matches!(r.stop_run(meeting, dir, &ctx(&a, &d, &v)), Ok(Finished::Meeting(_))));
+}
+
+#[test]
+fn a_recording_says_when_nothing_more_of_it_is_kept() {
+    let closed = Arc::new(AtomicBool::new(false));
+    let most = commonty_voice::audio::MAX_SECONDS * 16_000;
+    for (samples, full) in [(most - 1, false), (most, true), (most + 1600, true)] {
+        let ears = Arc::new(Counting(Default::default(), std::time::Duration::ZERO));
+        let r = Recorder::with_engines(Arc::new(Script { pcm: vec![0.1; samples], closed: closed.clone() }), Engines { ears, brain: None, vad: None, warm: None });
+        let run = r.start(Kind::Dictation, None).unwrap();
+        assert_eq!(r.is_full(run), full, "{samples}");
+        assert!(!r.is_full(run + 1));
+        r.cancel();
+    }
+}

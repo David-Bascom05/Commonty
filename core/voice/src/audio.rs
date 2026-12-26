@@ -32,6 +32,11 @@ impl AudioBuffer {
         &self.samples[..self.len]
     }
 
+    /// Nothing more is kept.
+    pub fn is_full(&self) -> bool {
+        self.len == self.samples.len()
+    }
+
     pub fn seconds(&self) -> f32 {
         self.len as f32 / RATE as f32
     }

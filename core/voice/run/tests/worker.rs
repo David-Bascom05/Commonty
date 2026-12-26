@@ -159,3 +159,31 @@ fn the_recording_is_kept_when_the_engine_cannot_answer_and_tried_again_on_reques
     r2.start(Kind::Dictation, None).unwrap();
     assert!(!r2.has_kept(), "a new recording replaces the kept one");
 }
+
+#[test]
+fn the_recording_is_kept_too_when_the_engine_does_not_start_or_cannot_load_its_model() {
+    let (a, d, v) = (Account { clean_up: false, ..Account::default() }, Device::default(), Vocabulary::default());
+    let ctx = Context { account: &a, device: &d, vocab: &v, device_name: "t", app: None, id: "r1", title: "t", now: 1, notes: &[] };
+    let given = |w: Worker| Engines { ears: Arc::new(w), brain: None, vad: None, warm: None };
+    let gone: Arc<dyn Fn() -> Command + Send + Sync> = Arc::new(|| Command::new("/nonexistent/engine"));
+    // the engine itself, where its model is not
+    let ends: Arc<dyn Fn() -> Command + Send + Sync> = Arc::new(|| Command::new(env!("CARGO_BIN_EXE_commonty-voice-worker")));
+    let init = || Init { dir: "/nonexistent/models".into(), brain: false };
+    for (what, engines) in [("no program", given(Worker::new(gone, init()))), ("no model", given(Worker::new(ends, init()))), ("the model says no", given(worker(&fresh("no"), 2, "fail")))] {
+        for kind in [Kind::Dictation, Kind::Meeting] {
+            let engines = Engines { ears: engines.ears.clone(), brain: None, vad: None, warm: None };
+            let r = Recorder::with_engines(Arc::new(Script(vec![0.5; 16_000])), engines);
+            r.start(kind, None).unwrap();
+            assert!(r.stop(Path::new("/nonexistent"), &ctx).is_err(), "{what}");
+            assert!(r.has_kept(), "{what}: the recording is kept in memory");
+        }
+    }
+    // no engine to be had at all (nothing downloaded), and then it is there: the same recording, whole
+    let r = Recorder::new(Arc::new(Script(vec![0.5; 16_000])));
+    r.start(Kind::Dictation, None).unwrap();
+    assert!(r.stop(Path::new("/nonexistent"), &ctx).is_err() && r.has_kept());
+    r.use_helper(Arc::new(worker(&fresh("later"), 0, "hang")));
+    let Finished::Dictation(done) = r.retry(Path::new("/nonexistent"), &ctx).unwrap() else { panic!("not a dictation") };
+    assert_eq!(done.outcome.text, "heard 16000");
+    assert!(!r.has_kept());
+}

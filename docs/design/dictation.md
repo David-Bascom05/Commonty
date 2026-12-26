@@ -347,6 +347,13 @@ and trailing silence so nothing is spent on it.
 | Linux Wayland, GNOME 48+ and KDE Plasma 6 | GlobalShortcuts portal (`org.freedesktop.portal.GlobalShortcuts`): `CreateSession`, `BindShortcuts`, `Activated` and `Deactivated` give press and release | The desktop shows its own dialog to confirm the shortcut, once |
 | Linux Wayland, wlroots (Sway, Hyprland), niri, COSMIC, older GNOME | The member binds `commonty dictate toggle` (or `start` and `stop`) in the desktop's own shortcut settings; the command reaches the running app over its existing local socket (agent.md) | Settings shows the command to copy and, on Sway and Hyprland, the line for the config. No evdev reading by default: reading `/dev/input` means reading every key typed on the machine |
 
+The shortcut ends only the dictation it began. A dictation nobody ends stops
+after ten minutes, when nothing more of it is kept: the microphone is closed,
+the text goes to history (to Notes when no history is kept) and is typed
+nowhere, and the Record page says so. Speech the engine could not recognise,
+whether it did not start, had no model, refused or stopped answering, stays in
+memory for "Try again" until the next recording or a lock.
+
 - Reading evdev (as Handy and OpenWhispr do) would work on every Linux
   desktop, but it needs the `input` group or a udev rule and gives the app
   every keystroke on the computer. It is not used (Open, 4).
@@ -473,7 +480,7 @@ theirs: Dictation neither reads nor writes there.
   settings/vocabulary         words and names to expect; corrections, heard -> written
   history/<yyyy-mm>/<id>.json each dictation
   library/<id>.json           meetings, notes and transcripts
-  live/notes                  what is typed during a meeting, until it ends
+  live/<id>.json              what is typed during a meeting, until the meeting is saved
   claims/<file id>            a recording one device is transcribing
   helpers/<device>            a computer the member's other devices may ask
   portal-<device>             what a Wayland desktop allowed (typing, the shortcut)
@@ -533,7 +540,12 @@ Synced through storage, in the member's own space (What is kept, and where).
   meeting is a few hundred short jobs, at the interactive class while it
   runs. Audio older than the open window is zeroed; nothing is written.
 - The person's own notes are typed beside the transcript, each stamped
-  with the meeting's time.
+  with the meeting's time. They are a file of their own (`live/<id>.json`)
+  until the meeting is saved. After a lock, a crash or an engine that failed
+  they are offered at the top of Meetings, and become a meeting when opened.
+- A meeting is ended by its own Stop, or after two hours, when nothing more of
+  it is kept: then it is saved as if stopped. The dictation shortcut does
+  nothing while one is recorded.
 - After Stop, the clean-up model writes the notes document: the
   transcript in parts that fit its context, notes on each part, then one
   document from those and the person's own notes (a one-line summary,

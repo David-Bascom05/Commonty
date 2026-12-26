@@ -14,15 +14,19 @@ crate: impl Pair
 crate: impl Pair :: pub fn new(ears: Ears, load_brain: impl FnOnce() -> Option<Ggml> + Send + 'static) -> Arc<Pair>
 crate: impl Recorder
 crate: impl Recorder :: pub fn cancel(&self)
+crate: impl Recorder :: pub fn cancel_run(&self, run: u64)
+crate: impl Recorder :: pub fn goes_on(&self, run: u64) -> bool
 crate: impl Recorder :: pub fn has_kept(&self) -> bool
 crate: impl Recorder :: pub fn heard(&self) -> String
 crate: impl Recorder :: pub fn hint(&self, languages: Vec<String>, context: Vec<String>)
+crate: impl Recorder :: pub fn is_full(&self, run: u64) -> bool
 crate: impl Recorder :: pub fn level(&self) -> f32
 crate: impl Recorder :: pub fn new(source: Arc<dyn Source>) -> Recorder
 crate: impl Recorder :: pub fn recording(&self) -> Option<(Kind, f32)>
 crate: impl Recorder :: pub fn retry(&self, dir: &Path, ctx: &Context) -> Result<Finished, String>
-crate: impl Recorder :: pub fn start(&self, kind: Kind, microphone: Option<&str>) -> Result<(), String>
+crate: impl Recorder :: pub fn start(&self, kind: Kind, microphone: Option<&str>) -> Result<u64, String>
 crate: impl Recorder :: pub fn stop(&self, dir: &Path, ctx: &Context) -> Result<Finished, String>
+crate: impl Recorder :: pub fn stop_run(&self, run: u64, dir: &Path, ctx: &Context) -> Result<Finished, String>
 crate: impl Recorder :: pub fn supervise(&self, dir: &Path, command: Arc<dyn Fn() -> Command + Send + Sync>)
 crate: impl Recorder :: pub fn tidy(&self, dir: &Path, t: &dictate::Tidy) -> Option<String>
 crate: impl Recorder :: pub fn transcribe(&self, dir: &Path, pcm: &[f32], device: &Device, vocab: &Vocabulary, still: &dyn Fn() -> bool) -> Result<commonty_voice::recording::Transcribed, String>

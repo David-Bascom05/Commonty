@@ -167,7 +167,12 @@ fn run(sitting: &Sitting) {
             dictator.edge(&mut Hosted { device, id: &id, platform: &mut platform }, edge);
         }
         if let Ok(rec) = sitting.memory(|l: &mut Live| l.recorder.clone()).flatten().ok_or(()) {
-            rec.cancel();
+            // the desktop took the shortcut back: a meeting, or what the window records, goes on
+            match dictator.run() {
+                _ if !working(sitting) => rec.cancel(),
+                Some(run) => rec.cancel_run(run),
+                None => {}
+            }
         }
         return;
     }

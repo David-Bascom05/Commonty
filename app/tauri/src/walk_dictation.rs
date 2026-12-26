@@ -5,6 +5,8 @@ use serde_json::{json, Value};
 use std::sync::Mutex;
 
 struct Said {
+    /// notes of a meeting that was not saved are there
+    left: bool,
     model: bool,
     // the other device the last recording went to, which has a model
     // what is being recorded: "dictate" or "meeting"
@@ -25,6 +27,7 @@ fn text(id: &str, kind: &str, folder: &str, title: &str, words: &str) -> Value {
 fn begin() -> Said {
     Said {
         model: false,
+        left: true,
         recording: None,
         history: vec![
             json!({ "id": "h2", "text": "The ferry leaves at seven, so be there at half past six.", "app": "Thunderbird", "lang": "en", "at": 1_790_000_500u64 }),
@@ -92,7 +95,14 @@ pub fn dictation(action: &Value) -> Result<Value, String> {
             let of_kind: Vec<&Value> = s.texts.iter().filter(|t| kinds.contains(&t["kind"])).collect();
             let entries: Vec<&&Value> = of_kind.iter().filter(|t| if q.is_empty() { t["folder"] == folder.as_str() } else { has(t, &q) }).collect();
             let folders: Vec<&str> = of_kind.iter().filter(|_| q.is_empty() && folder.is_empty()).filter_map(|t| t["folder"].as_str()).filter(|f| !f.is_empty()).collect();
-            Ok(json!({ "entries": entries, "folders": folders }))
+            let left = if s.left && kinds.contains(&json!("meeting")) { json!([{ "id": "m0", "at": 1_790_000_300u64 }]) } else { json!([]) };
+            Ok(json!({ "entries": entries, "folders": folders, "left": left }))
+        }
+        "keepNotes" => {
+            s.left = false;
+            let e = text("m0", "meeting", "", "Meeting 9", "# Meeting 9\n\n## My notes\n\n- [0:12] Ask about the pier\n");
+            s.texts.push(e.clone());
+            Ok(json!({ "entry": e }))
         }
         "put" => {
             let mut e = action["entry"].clone();
