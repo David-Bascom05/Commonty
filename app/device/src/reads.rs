@@ -20,6 +20,8 @@ use std::time::Duration;
 /// Mail's index and filter (commonty-app-mail names them by these)
 pub const MAIL_INDEX: &str = "mail/index.json";
 pub const MAIL_FILTER: &str = "mail/filter.json";
+/// and the first words of each message
+pub const MAIL_WORDS: &str = "mail/words.json";
 
 /// Folders whose small files (storage's KEEP_FILE_MAX) stay on this device
 /// once read: what screens draw from. Never library files.
@@ -27,6 +29,7 @@ pub const KEPT: &[&str] = &[
     commonty_app_core::apps::FOLDER,
     MAIL_INDEX,
     MAIL_FILTER,
+    MAIL_WORDS,
     "photos/state",
     "photos/settings",
     "photos/colours",
