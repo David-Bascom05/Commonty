@@ -22,6 +22,8 @@
 //   sealed (XChaCha20-Poly1305) under a key derived from the computer's own
 //   disk key, opened only to make a spec or serve a piece.
 
+pub mod planned;
+
 use commonty_compute_box::computer::Os;
 use commonty_compute_box::games::{ASLEEP_COPY, ASLEEP_META, SETTINGS};
 use commonty_compute_box::host::{self, Config, Host, Record, State};
@@ -102,6 +104,8 @@ pub struct Games {
     pub catalogue: Catalogue,
     pub channels: Arc<OneAtATime>,
     pub waking: Arc<OneAtATime>,
+    // one planned step at a time per server
+    planning: Arc<OneAtATime>,
     // asks per server, waiting or under way; and on the whole box
     queued: Arc<Mutex<BTreeMap<String, usize>>>,
     running: Arc<Mutex<usize>>,
@@ -118,6 +122,7 @@ impl Default for Games {
             catalogue: commonty_games_core::catalogue::bundled(),
             channels: Default::default(),
             waking: Default::default(),
+            planning: Default::default(),
             queued: Default::default(),
             running: Default::default(),
             failing: Default::default(),
@@ -516,12 +521,12 @@ fn give_spec(c: &Config, r: &Record, catalogue: &Catalogue) -> Result<(), String
 }
 
 /// Copied out, then off, marked asleep
-fn put_to_sleep(host: &Mutex<Host>, c: &Config, r: &Record) {
+fn put_to_sleep(host: &Mutex<Host>, c: &Config, r: &Record) -> Result<(), String> {
     let id = r.settings.id.clone();
     if let Err(e) = copy_out(c, r) {
         eprintln!("game server {id}: its newest backup stays in the VM: {e}");
     }
-    let slept = host::work_as(host, Some("asleep"), |h| {
+    host::work_as(host, Some("asleep"), |h| {
         let still = h.state.computers.get(&id).is_some_and(|r| r.running && !r.asleep && r.trashed.is_none());
         if !still {
             return Err("no longer running".into());
@@ -529,10 +534,8 @@ fn put_to_sleep(host: &Mutex<Host>, c: &Config, r: &Record) {
         let mut job = h.begin(Order::Stop { id: id.clone() })?;
         job.sleep = true;
         Ok(job)
-    });
-    if let Err(e) = slept {
-        eprintln!("game server {id}: not put to sleep: {e}");
-    }
+    })
+    .map(|_| ())
 }
 
 /// One look at each running game server, each on its own thread so a slow
@@ -565,7 +568,9 @@ pub fn look(host: &Arc<Mutex<Host>>, games: &Arc<Games>) {
                 eprintln!("game server {id}: its spec: {e}");
             }
         } else if st["asleep"] == true {
-            put_to_sleep(&host, &c, &r);
+            if let Err(e) = put_to_sleep(&host, &c, &r) {
+                eprintln!("game server {id}: not put to sleep: {e}");
+            }
         }
     });
 }
@@ -588,6 +593,7 @@ fn each_alone(games: &Games, list: Vec<Record>, f: impl Fn(Record, Held) + Send 
 pub fn watch(host: Arc<Mutex<Host>>, games: Arc<Games>) {
     loop {
         look(&host, &games);
+        planned::look(&host, &games);
         std::thread::sleep(WATCH_EVERY);
     }
 }
@@ -606,6 +612,7 @@ pub fn wake(host: &Arc<Mutex<Host>>, games: &Arc<Games>, line: &str) -> Value {
             let h = host::lock(host);
             let r = server_of(&h.state, &a.node).ok_or("no game server by that node on this box")?;
             wakeable(r)?;
+            planned::may_wake(&planned::read(&h.config, &r.settings.id).unwrap_or_default(), host::now())?;
             r.settings.id.clone()
         };
         let Some(held) = games.waking.take(&id, Duration::ZERO) else { return Ok(json!({"waking": true})) };
@@ -646,6 +653,9 @@ pub enum Verb {
     /// a new system disk from the box's games image, with its runner; the
     /// game, its world, its backups and its settings stay
     Rebuild,
+    /// its planned stops (planned.rs)
+    Plan,
+    PlanSet { plan: commonty_games_core::plan::Plan },
 }
 
 /// One ask on `game.sock`: `{"node":"name.owner","req":<runner request>}`
@@ -671,6 +681,11 @@ pub fn parse(line: &str) -> Result<Ask, String> {
         (Some(_), None) | (None, Some(_)) => Ok(a),
         _ => Err("an ask is a runner's request or the box's verb".into()),
     }
+}
+
+fn plan_shown(c: &Config, id: &str) -> Value {
+    let now = host::now();
+    planned::shown(&planned::read(c, id).unwrap_or_default(), planned::box_restarts(now), now)
 }
 
 /// One ask on `game.sock`, answered
@@ -701,6 +716,8 @@ pub fn game(host: &Arc<Mutex<Host>>, games: &Arc<Games>, line: &str) -> Value {
             (Some(Verb::Settings), _) => {
                 numbered(spec::shown(&games.catalogue, &kept(&c, &id)?.ok_or("no settings yet")?)?, kept_number(&c, &id)?.unwrap_or(0))
             }
+            (Some(Verb::Plan), _) => serde_json::to_value(planned::read(&c, &id)?.plan).map_err(|e| e.to_string()),
+            (Some(Verb::PlanSet { plan }), _) => planned::set(&c, &id, plan, host::now()),
             (Some(Verb::Backups), _) if up => ask(&c, &r, &json!({"do": "backups"}), STATUS_WAIT, LINE_MAX),
             (Some(Verb::Backups), _) => Ok(json!({"backups": asleep_meta(&c, &id).into_iter().collect::<Vec<_>>()})),
             (Some(Verb::BackupGet { save, offset }), _) if up => {
@@ -744,12 +761,13 @@ pub fn game(host: &Arc<Mutex<Host>>, games: &Arc<Games>, line: &str) -> Value {
                     v["game"] = game_of(k.as_ref());
                     v["renew"] = json!(host::behind(&c.images, &r));
                     v["rebuildFailed"] = json!(games.not_rebuilt(&id));
+                    v["planned"] = plan_shown(&c, &id);
                     return Ok(v);
                 }
                 Ok(v)
             }
             (None, Some(req)) if req["do"] == "status" => {
-                Ok(json!({"vm": false, "spec": false, "status": null, "want_running": r.running, "asleep": r.asleep, "busy": busy, "game": game_of(kept(&c, &id)?.as_ref()), "renew": host::behind(&c.images, &r), "rebuildFailed": games.not_rebuilt(&id)}))
+                Ok(json!({"vm": false, "spec": false, "status": null, "want_running": r.running, "asleep": r.asleep, "busy": busy, "game": game_of(kept(&c, &id)?.as_ref()), "renew": host::behind(&c.images, &r), "rebuildFailed": games.not_rebuilt(&id), "planned": plan_shown(&c, &id)}))
             }
             (None, Some(_)) if busy => Err("the server is busy with an order".into()),
             (None, Some(_)) => Err(if r.asleep { "the server is asleep" } else { "the server is not running" }.into()),
@@ -898,6 +916,7 @@ mod tests {
             r#"{"node":"craft.dana","req":"status"}"#,
             r#"{"node":"","req":{"do":"status"}}"#,
             r#"{"node":"craft.dana","box":{"do":"rm"}}"#,
+            r#"{"node":"craft.dana","box":{"do":"plan-set","plan":{"restart":[]}}}"#,
             r#"{"node":"craft.dana","box":{"do":"settings"},"extra":1}"#,
         ] {
             assert!(parse(bad).is_err(), "{bad}");

@@ -169,6 +169,39 @@ with subtest("no rebuild while the box has nothing newer"):
     assert status()["renew"] is False
     assert "newest already" in game(box=dict(do="rebuild"))["error"]
 
+with subtest("planned stops, with 0.48's runner: a restart, and downtime that ends by itself"):
+
+    def clock():
+        return int(box.succeed("date +%s"))
+
+    def plan(**what):
+        a = game(box=dict(do="plan-set", plan=what))
+        assert "ok" in a, a
+
+    first = max(SAVES)
+    at = clock() // 60 + 2
+    plan(restarts=[dict(at=at % 1440)], warn=[1])
+    assert status()["planned"]["next"] == dict(kind="restart", at=at * 60), status()
+    until("it is saved and restarted", lambda: clock() > at * 60 and max(backups()) > first)
+    until("the restart is over", lambda: status()["planned"]["next"]["at"] == (at + 1440) * 60)
+    plays()
+
+    began = clock()
+    plan(down=[{"from": began + 5, "until": began + 240, "why": "New map"}])
+    until("it is off", lambda: status()["asleep"])
+    s = status()
+    assert s["planned"]["off"] == dict(until=began + 240, why="New map"), s
+    # its network's word that a player came does not start it
+    woken = box.succeed(f"echo '{json.dumps(dict(node=NODE))}' | commonty-compute-box wake {CONF}")
+    assert "is down until" in woken, woken
+    until("it is up again by itself", lambda: status()["vm"], limit=400)
+    assert clock() >= began + 240
+    plays()
+    assert status()["planned"]["off"] is None and not status()["planned"]["failed"], status()
+    plan()
+    SAVES = backups()
+    all_there()
+
 # an image larger than any disk here (its file has holes): the box is as full
 # to it as a full disk, and the test's host stays as it is
 box.succeed("truncate -s 15T /var/lib/offered/huge.qcow2 && ln -sfn huge.qcow2 /var/lib/offered/next && mv -T /var/lib/offered/next /var/lib/offered/games.qcow2")

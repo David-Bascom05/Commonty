@@ -4,6 +4,8 @@ crate: #[derive(Debug, Deserialize)] pub enum Verb :: BackupGet { save: u64, off
 crate: #[derive(Debug, Deserialize)] pub enum Verb :: BackupPut { offset: u64, bytes_b64: String, end: bool }
 crate: #[derive(Debug, Deserialize)] pub enum Verb :: Backups
 crate: #[derive(Debug, Deserialize)] pub enum Verb :: Configure { settings: Settings, number: Option<u64>}
+crate: #[derive(Debug, Deserialize)] pub enum Verb :: Plan
+crate: #[derive(Debug, Deserialize)] pub enum Verb :: PlanSet { plan: commonty_games_core::plan::Plan }
 crate: #[derive(Debug, Deserialize)] pub enum Verb :: Rebuild
 crate: #[derive(Debug, Deserialize)] pub enum Verb :: Settings
 crate: #[derive(Debug, Deserialize)] pub struct Ask
@@ -43,9 +45,26 @@ crate: pub fn told(mut v: Value, waiting: bool) -> Result<Value, String>
 crate: pub fn wake(host: &Arc<Mutex<Host>>, games: &Arc<Games>, line: &str) -> Value
 crate: pub fn wakeable(r: &Record) -> Result<(), String>
 crate: pub fn watch(host: Arc<Mutex<Host>>, games: Arc<Games>)
+crate: pub mod planned
 crate: pub struct Counted<F: FnMut()>(F)
 crate: pub struct Games
 crate: pub struct Games :: pub catalogue: Catalogue
 crate: pub struct Games :: pub channels: Arc<OneAtATime>
 crate: pub struct Games :: pub waking: Arc<OneAtATime>
 crate: pub struct Held
+crate::planned: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)] pub struct Planned
+crate::planned: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)] pub struct Planned :: pub doing: Option<Stop>
+crate::planned: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)] pub struct Planned :: pub failed: Option<String>
+crate::planned: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)] pub struct Planned :: pub mark: Mark
+crate::planned: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)] pub struct Planned :: pub off: Option<Off>
+crate::planned: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)] pub struct Planned :: pub plan: Plan
+crate::planned: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Off
+crate::planned: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Off :: pub start: bool
+crate::planned: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Off :: pub until: u64
+crate::planned: impl Hands for Real<'_>
+crate::planned: pub const BOX_RESTARTS: &str
+crate::planned: pub fn box_restarts(now: u64) -> Option<u64>
+crate::planned: pub fn may_wake(p: &Planned, now: u64) -> Result<(), String>
+crate::planned: pub fn read(c: &Config, id: &str) -> Result<Planned, String>
+crate::planned: pub fn set(c: &Config, id: &str, plan: Plan, now: u64) -> Result<Value, String>
+crate::planned: pub fn shown(p: &Planned, restarts_at: Option<u64>, now: u64) -> Value

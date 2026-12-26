@@ -51,7 +51,7 @@ pub fn needs(ask: &Value) -> Option<Action> {
         });
     }
     Some(match ask.get("box")?["do"].as_str()? {
-        "configure" | "settings" => Action::Settings,
+        "configure" | "settings" | "plan" | "plan-set" => Action::Settings,
         "backups" | "backup-get" | "backup-put" => Action::Worlds,
         // its VM is its owner's
         "rebuild" => Action::Delete,
@@ -238,6 +238,8 @@ mod tests {
             r#"{"node":"craft.alice","req":{"do":"rollback","save":3}}"#,
             r#"{"node":"craft.alice","req":{"do":"backup-read","save":3,"offset":0}}"#,
             r#"{"node":"craft.alice","box":{"do":"settings"}}"#,
+            r#"{"node":"craft.alice","box":{"do":"plan"}}"#,
+            r#"{"node":"craft.alice","box":{"do":"plan-set","plan":{}}}"#,
             r#"{"node":"craft.alice","box":{"do":"configure","settings":{}}}"#,
             r#"{"node":"craft.alice","box":{"do":"backup-get","save":3,"offset":0}}"#,
         ];

@@ -3,6 +3,7 @@
 pub mod allowance;
 pub mod catalogue;
 pub mod idle;
+pub mod plan;
 pub mod render;
 pub mod settings;
 pub mod spec;
