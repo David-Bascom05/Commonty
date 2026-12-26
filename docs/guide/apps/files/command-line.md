@@ -9,7 +9,7 @@ You get files from your computer into Files, and back, with one command each. Th
 
 Do this once on each computer.
 
-1. Open the menu at the top right, choose **Settings**, then **Developer settings**.
+1. Click the round button with your initial, at the top right, and choose **Settings**, then **Developer settings**.
 2. Switch on **Let programs on this computer use Commonty**.
 3. Type your PIN if asked, and click **Turn on**.
 4. Under **Services**, switch on **Files**.
@@ -42,7 +42,7 @@ commonty files get Work/2026/report.pdf copy.pdf
 commonty files get Work/notes.txt -
 ```
 
-The first form writes `report.pdf` in the folder you are in, over any file of that name there. A `-` prints the file instead.
+The first form writes `report.pdf` in the folder you are in. If a file of that name is there, it stays, and the command stops: add `--force` to replace it. A `-` prints the file instead.
 
 ## Delete a file
 

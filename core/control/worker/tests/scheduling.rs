@@ -201,6 +201,21 @@ fn submit(e: &mut Engine, c: &Config, id: u8, now: u64) -> JobSubmission {
     e.client(c, &r, accounts(), "home", now, &key(1)).unwrap();
     s
 }
+// a job two devices name the same (a schedule's) is admitted once: another
+// device's submission of it, or the same with other keys, is told it is taken
+#[test]
+fn a_job_submitted_already_under_that_name_is_taken() {
+    let (mut e, c) = setup();
+    let s = submit(&mut e, &c, 7, 100);
+    let mut try_again = |k: u8, manifest: u8| {
+        let again = JobSubmission { manifest: hash(manifest), ..s.clone() };
+        let nonce = challenge(&mut e, &c, 100);
+        let r = request_by(k, &c, &nonce, "submit", serde_json::to_string(&again).unwrap(), 100);
+        e.client(&c, &r, accounts(), "home", 100, &key(1)).map(|_| ()).unwrap_err()
+    };
+    let other_keys = try_again(3, 21);
+    assert!(other_keys.contains("job-taken"), "{other_keys}");
+}
 fn permit(
     e: &mut Engine,
     c: &Config,

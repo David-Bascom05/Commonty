@@ -66,6 +66,23 @@ test("a net named by number or by name, a layer by its old name or its new one",
   assert.deepEqual(a.plan.items, b.plan.items);
 });
 
+// as KiCad 9 writes every pad with teardrops
+test("a bracket KiCad itself leaves out is no damage, any other is", () => {
+  const drops = "(teardrops (best_length_ratio 0.5) (curved_edges no)filter_ratio 0.9) (enabled yes))", at = "(gr_line (start 0 0) (end 9 0) (layer \"F.SilkS\") (width 0.1) ";
+  const plain = board(made.board(`${at})`)), so = board(made.board(`${at}${drops})`));
+  assert.deepEqual(so.plan.items, plain.plan.items);
+  for (const s of ["(teardrops filter_ratio 0.9) (enabled yes))", "(other (curved_edges no)filter_ratio 0.9) (enabled yes))", "(teardrops (curved_edges no)max_width 2) (enabled yes))"]) refused(() => board(made.board(`${at}${s})`)));
+});
+
+test("characters KiCad writes out in a name are shown as what they are", () => {
+  const word = (s) => shapes(board(made.board(`(gr_text "${s}" (at 0 0 0) (layer "F.SilkS") (effects (font (size 1 1) (thickness 0.1))))`, "")).plan, "F.SilkS").map((v) => v.pts);
+  assert.deepEqual(word("A{slash}B"), word("A/B"));
+  assert.deepEqual(word("~{A{slash}B}"), word("~{A/B}"));
+  assert.notDeepEqual(word("{none}"), word("none"));
+  assert.notDeepEqual(word("~{bar}"), word("|"));
+  assert.deepEqual(extent("A{slash}B", [1, 1]), extent("A/B", [1, 1]));
+});
+
 test("a text stands on its line, by its side, and never upside down on a part", () => {
   const word = (more) => shapes(board(made.board(`(gr_text "H" (at 0 0 ${more})`, "")).plan, "F.SilkS").slice(-3), say = (turn, how) => `${turn}) (layer "F.SilkS") (effects (font (size 1 1) (thickness 0.1)) ${how})`;
   const at = (turn, how) => box(word(say(turn, how)));

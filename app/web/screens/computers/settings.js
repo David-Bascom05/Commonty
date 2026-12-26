@@ -5,11 +5,10 @@
 
 import { el } from "../../kit/dom.js";
 import { says } from "../../kit/failure.js";
-import "../../kit/sections.js";
 import { popup } from "../../kit/popup.js";
 import { LESS_SECURE } from "../../kit/words.js";
 import { invoke, go, fail, refresh, settingsWrite, status, toast, when } from "../../app.js";
-import { amount, ask, askDelete, askReset, bar, busy, copyButton, fmt, gone, imagePicker, images, known, load, look, newComputer, nows, osName, partOf, pill, plural, put, room, sshLine, startsWith } from "./computers.js";
+import { amount, ask, askDelete, askReset, bar, busy, copyButton, disk, fmt, gone, imagePicker, images, known, load, look, newComputer, nows, osName, partOf, pill, plural, put, room, sshLine, startsWith } from "./computers.js";
 
 // a terminal of the app's own is on Linux and Mac (docs/design/terminal.md)
 const terminals = () => !status?.canScan && !/Win/.test(navigator.platform);
@@ -20,7 +19,8 @@ const said = (text) => el("span", { className: "cp-said", text });
 const value = (iconName, title, text, meta = "") => el("c-row", { icon: iconName, title, meta, end: said(text) });
 const copied = (iconName, title, text, copy = text) => el("c-row", { className: "cp-copied", icon: iconName, title, meta: text, end: copyButton(copy) });
 const button = (label, onclick, variant = "secondary") => el("c-button", { label, variant, size: "small", onclick });
-const size = (c) => `${plural(c.cores, "core")} · ${fmt(c.memory)} GB`;
+// a number and its unit are never on two lines
+const size = (c) => `${plural(c.cores, "core")} · ${fmt(c.memory)} GB`.replace(/ (?=core|GB)/g, "\u00a0");
 
 // the page both are: `up` where Back goes, `tabs` [{ key, label, icon, body }]
 function shell({ screen, params, title, up, upLabel, tabs }) {
@@ -31,6 +31,8 @@ function shell({ screen, params, title, up, upLabel, tabs }) {
     onback: (e) => (e.detail === "list" ? go(screen, rest) : up()) });
 }
 const sections = (...kids) => el("c-sections", { className: "tab cp-sects" }, ...kids);
+// on a phone a section stands without the list and the name over it
+const whose = (c) => el("p", { className: "cp-whose", text: c.name });
 
 // what a slow ask gives, drawn when it comes; why it did not, said with a way to ask again
 function later(ask_, draw) {
@@ -61,10 +63,12 @@ function newTab() {
   const system = imagePicker(images, now.image, save);
   const where = el("c-choice", { ariaLabel: "Runs on", value: now.where, options: [{ value: "any", label: "Any box" }, { value: "mine", label: "My hardware only" }] });
   where.addEventListener("change", save);
+  const warn = el("p", { className: "cp-warn", text: LESS_SECURE });
   const line = el("p", { className: "cp-start mono" });
   const fits = el("p", { className: "cp-quiet" });
   const draw = () => {
     const most = room?.[where.value];
+    warn.hidden = where.value !== "any";
     if (most) { cores.limit(Math.max(most.cores, now.cores)); memory.limit(Math.max(most.memory, now.memory)); }
     line.textContent = `${images.find((i) => i.id === system.value)?.name ?? system.value} · ${plural(cores.value, "core")} · ${fmt(memory.value)} GB · ${disk.value} GB disk`;
     fits.textContent = !known ? "" : most ? `Room now for up to ${plural(most.cores, "core")} · ${fmt(most.memory)} GB, on ${most.box}`
@@ -76,10 +80,10 @@ function newTab() {
     el("section", { className: "sect wide" }, el("h2", { text: "A new computer starts with" }),
       el("div", { className: "card cp-starts" }, el("div", {}, line, fits),
         el("c-button", { label: "New computer", icon: "plus", onclick: () => newComputer() }))),
-    section("Size", el("div", { className: "card cp-pad" }, cores, memory, disk)),
-    section("System and place", el("div", { className: "card cp-pad" },
+    section("Size of a new computer", el("div", { className: "card cp-pad" }, cores, memory, disk)),
+    section("System and place of a new computer", el("div", { className: "card cp-pad" },
       el("div", { className: "cp-field" }, el("span", { className: "lab", text: "System" }), system),
-      el("div", { className: "cp-field" }, el("span", { className: "lab", text: "Runs on" }), where, el("p", { className: "cp-warn", text: LESS_SECURE })))));
+      el("div", { className: "cp-field" }, el("span", { className: "lab", text: "Runs on" }), where, warn))));
 }
 
 const opened = (at) => (at ? `Last opened from this device: ${when(at)}` : "Not opened from this device yet");
@@ -106,9 +110,9 @@ function accessTab() {
 }
 
 const KINDS = {
-  computer: (t) => ({ icon: "terminal", title: t.name, meta: "Computer", action2: "Settings", onaction2: () => go("computerSettings", { id: t.id }) }),
-  game: (t) => ({ icon: "game", title: t.name, meta: "Game server", action2: "Open", onaction2: () => go("gameServer", { id: t.id }) }),
-  given: (t) => ({ icon: "team", title: t.name, meta: t.owner ? `Chipped in to ${t.owner}'s game server` : "Chipped in to a game server" }),
+  computer: (t) => ({ icon: "terminal", title: t.name, meta: `Computer · ${size(t)}`, action2: "Settings", onaction2: () => go("computerSettings", { id: t.id }) }),
+  game: (t) => ({ icon: "game", title: t.name, meta: `Game server · ${size(t)}`, action2: "Open", onaction2: () => go("gameServer", { id: t.id }) }),
+  given: (t) => ({ icon: "team", title: t.name, meta: `${t.owner ? `Chipped in to ${t.owner}'s game server` : "Chipped in to a game server"} · ${size(t)}` }),
 };
 
 function allowanceTab() {
@@ -124,14 +128,9 @@ function allowanceTab() {
       el("section", { className: "sect wide" }, el("h2", { text: "On other people's boxes" }),
         el("div", { className: "card" },
           el("div", { className: "cp-meters" }, meter("Cores", "cores", (n) => plural(n, "core")), meter("Memory", "memory", (n) => `${fmt(n)} GB`)),
-          v.takes.length ? el("div", { className: "rows cp-takes" }, ...v.takes.map((t) => {
-            const row = el("c-row", { ...(KINDS[t.kind] ?? KINDS.given)(t) });
-            row.badge = size(t);
-            row.badgeTone = "grey";
-            return row;
-          })) : null)),
+          v.takes.length ? el("div", { className: "rows cp-takes" }, ...v.takes.map((t) => el("c-row", (KINDS[t.kind] ?? KINDS.given)(t)))) : null)),
       mine.length ? el("section", { className: "sect wide" }, el("h2", { text: "On your own hardware" }), el("p", { className: "cp-quiet", text: "These take nothing of the allowance." }),
-        rows(...mine.map((c) => el("c-row", { icon: "terminal", title: c.name, meta: `On ${c.box}`, badge: size(c), badgeTone: "grey", action2: "Settings",
+        rows(...mine.map((c) => el("c-row", { icon: "terminal", title: c.name, meta: `On ${c.box} · ${size(c)}`, action2: "Settings",
           onaction2: () => go("computerSettings", { id: c.id }) })))) : null];
   });
 }
@@ -184,9 +183,10 @@ function facts(c) {
   const fact = (label, what, note = "") => el("div", { className: "cp-fact" }, el("dt", { text: label }), el("dd", {}, typeof what === "string" ? el("span", { text: what }) : what,
     note ? el("small", { text: note }) : null));
   return el("dl", { className: "card cp-facts" },
-    fact("State", pill(c, nows.get(c.id))), fact("System", osName(c)),
+    fact("State", pill(c, nows.get(c.id))),
+    fact("Size", size(c), `${fmt(disk(c))} GB disk`), fact("System", osName(c)),
     fact("Box", c.box || "Not known yet", c.ours ? "Your own hardware" : LESS_SECURE),
-    fact("Allowance", c.ours || gone(c) ? "Takes none" : size(c)));
+    fact("Allowance", c.ours || gone(c) ? "Not used" : size(c)));
 }
 
 // its name, changed in its row: its box puts it on, restarting one that runs
@@ -207,12 +207,19 @@ function naming(c) {
 
 function generalTab(c) {
   const about = el("section", { className: "sect wide" }, el("h2", { text: "About" }), facts(c));
-  const sized = el("section", { className: "sect wide" }, el("h2", { text: "Size" }), el("div", { className: "card" }, sizeOf(c),
-    gone(c) ? null : el("div", { className: "cp-made" }, button("New computer this size", () => newComputer(c)))));
   const end = endings(c);
   end.classList.add("wide");
   // what can be done with one in Trash comes first
-  return gone(c) ? sections(end, about, sized) : sections(naming(c), about, sized, end);
+  return gone(c) ? sections(end, about) : sections(naming(c), about, end);
+}
+
+// its size with what is in use; what one who wants another size can do
+function sizeTab(c) {
+  return sections(whose(c), el("section", { className: "sect wide" }, el("h2", { text: "Size now" }), el("div", { className: "card" }, sizeOf(c))),
+    el("section", { className: "sect wide" }, el("h2", { text: "Another size" }), el("div", { className: "card cp-made" },
+      el("div", {}, el("b", { text: "The size of this computer can't be changed" }),
+        el("p", { className: "cp-quiet", text: "Make a new computer in the size you need. It starts empty, and this one stays as it is." })),
+      button("New computer in another size", () => newComputer(c)))));
 }
 
 // a key pasted by hand, with a name to know it by
@@ -270,7 +277,7 @@ function oneAccessTab(c) {
     key.redraw();
     last.replaceChildren(value("clock", "Last opened from this device", v.opened[c.id] ? when(v.opened[c.id]) : "Not yet"));
   }).catch((e) => key.replaceChildren(says(el("div", { className: "empty" }), String(e))));
-  return sections(
+  return sections(whose(c),
     section("Address", rows(copied("terminal", "SSH", sshLine(c)), copied("globe", "On your network", c.address), copied("person", "Login", c.user)), last),
     section("Keys it lets in", key));
 }
@@ -291,7 +298,7 @@ export const computerSettings = {
       root.replaceChildren(shell({ screen: "computerSettings", params, title: c.name, up: () => go(gone(c) ? "computers" : "computer", { id: c.id }), upLabel: gone(c) ? "Computers" : "Overview", tabs: [
         { key: "general", label: "General", icon: "gear", body: () => generalTab(c) },
         // nothing opens one in Trash
-        ...(gone(c) ? [] : [{ key: "access", label: "Access", icon: "key", body: () => oneAccessTab(c) }])] }));
+        ...(gone(c) ? [] : [{ key: "size", label: "Size", icon: "box", body: () => sizeTab(c) }, { key: "access", label: "Access", icon: "key", body: () => oneAccessTab(c) }])] }));
     };
     // its state and numbers as its box says them, while the page shows
     const now = () => {
@@ -300,9 +307,9 @@ export const computerSettings = {
       // its new name put on, or refused: the page by that name
       if (c.renaming !== was) { draw(); return; }
       root.querySelector(".cp-keys")?.redraw();
-      if (!root.querySelector(".cp-parts")) return;
-      put(root.querySelector(".cp-pill"), pill(c, nows.get(c.id)));
-      put(root.querySelector(".cp-parts"), sizeOf(c));
+      const state = root.querySelector(".cp-pill"), parts = root.querySelector(".cp-parts");
+      if (state) put(state, pill(c, nows.get(c.id)));
+      if (parts) put(parts, sizeOf(c));
     };
     const lookNow = () => { const c = known?.find((x) => x.id === p.id); if (c && !gone(c)) look(c).then(now); };
     clearInterval(this.ticker);

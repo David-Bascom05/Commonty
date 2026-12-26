@@ -782,9 +782,12 @@ forgets what was answered to it and to its first letters.
 are in the listing. The first sound waits for one request of 64 KB, sent to
 the server the Archive names for the item; a picture in the file's tag is
 passed over. The start of a song is asked for ahead when the pointer rests on
-it for 120 ms or a finger touches it, when its record is opened, and when the
-song before it plays: a press then waits for nothing. The last 40 such starts
-are kept in memory. A jump reads near its place by the file's own table
+it for 120 ms or a finger touches it, when its record is opened, and when one
+of the three songs before it plays: a press then waits for nothing. The last
+40 such starts are kept in memory. The next song, whatever its source, is also
+opened as soon as the one before it plays with half its buffer behind it, and
+Next plays what was opened. A record's songs are asked for once, however many
+wait for them, and not behind the rows of Home. A jump reads near its place by the file's own table
 (within a hundredth of the song), not all before it. A song or a jump let go
 of ends its wait: the next does not wait for an answer nobody needs.
 
@@ -853,12 +856,12 @@ other row, cover and scroll place as they are. What the app answers never
 puts back what the person did after it was asked.
 
 On a phone the sidebar is the Library tab, beside Home and Search at the
-foot. A press in the bar beside the names opens the player over the page, on a
-phone a press anywhere in the bar but its buttons; a second press, Esc or its
-button closes it. In both the bar and the player the title and the cover lead
-to the album or the record, the artist's name to the artist, and "Playing
-from" to the playlist, album, artist, mix or radio the song was started from.
-The page says that at the press and the app keeps it with that queue, for as
+foot. A press on the cover in the bar or beside the names opens the player over
+the page, on a phone a press anywhere in the bar but its buttons; a second
+press, Esc or its button closes it. In both the bar and the player the title
+leads to the album or the record, as the player's large cover does, the
+artist's name to the artist, and "Playing from" to the playlist, album,
+artist, mix or radio the song was started from. The page says that at the press and the app keeps it with that queue, for as
 long as the queue plays and in memory only.
 
 The player shows what is known of the song (`hub.js`): its cover, title,
@@ -876,6 +879,15 @@ not shown while another speaker plays. In a window under 1000 px the volume
 is its mute button, and on a phone, which has its own buttons for it, it is
 not there, nor is full screen; there shuffle, repeat and the buttons at the
 right are in the open player.
+
+**The queue** is the person's to change. A song's menu, a playlist's, an
+album's and a record's has "Play next" (after the song that plays) and "Add to
+queue" (after the last); with nothing queued they play. In the queue a song is
+taken out by its cross and moved by its handle, by the arrows on it or from
+its menu. What plays goes on; taken out itself, it gives way to the next. A
+song put in by hand is not of the list that plays, so "Playing from" is not
+said of it. The queue opens at the song that plays, and what was moved stays
+so when shuffle is turned on and off again.
 
 **Keys**, inside the app: on Music's page Space plays and pauses, the left and
 right arrows go 5 seconds back and on (several are one jump), and up and down

@@ -9,7 +9,7 @@ Each key has a line under its bucket in **Files**, **Buckets**: its name, what i
 
 A key set to ask waits for you before it replaces or deletes something.
 
-1. Open **Files** and click **Buckets**. The question is at the top.
+1. Open **Files** and click **Buckets**. The question is near the top, under the address.
 2. Read what the key wants to do, and which key it is.
 3. Click **Allow** or **Don't allow**.
 
@@ -20,7 +20,7 @@ A yes holds for that step for ten minutes. After a day without an answer it coun
 Do this when a key is about to end, or you lost its secret.
 
 1. On the key's line, click **Replace**. The old key stops at once.
-2. Copy the new **Access key** and **Secret, shown only now** into the program.
+2. At the top of Buckets, copy the new **Access key** and **Secret, shown only now** into the program.
 
 The new key may do the same as the old one.
 
