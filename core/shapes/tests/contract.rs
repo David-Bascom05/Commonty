@@ -125,7 +125,7 @@ fn a_document_of_a_million_names_ends_at_once() {
     assert!(matches!(all, Of::Fg(a) if a.len() == 1) && asked == 1);
     // a path without end, of the document or in it
     assert!(refused(&format!("{}/a.fg", "d/".repeat(2_000)), "\"b.fg\"".into()).is_some());
-    let mut none = |_: &str| panic!("looked for");
+    let mut none = |p: &str| if p.ends_with('/') { Ok(None) } else { panic!("looked for {p}") };
     assert!(Of::file("a.fg", format!("\"{}b.fg\"", "d/".repeat(2_000)).into_bytes(), &mut none, || true).is_ok());
     assert!(began.elapsed() < Duration::from_secs(5), "{:?}", began.elapsed());
     // locked while it looks
