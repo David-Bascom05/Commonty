@@ -227,11 +227,14 @@ test("another device's change redraws the screen that shows it, where it was, an
 });
 
 // Android's own back: the topmost popup's, then the screen's, else the phone's
-test("the phone's back closes a popup, then goes the screen's way, then is the phone's", () => {
-  const run = (popups, screen) => new Function("document", "current", `${cut("function phoneBack() {", "function phoneBack() {")}; return phoneBack();`)({ querySelectorAll: () => popups }, screen && { screen });
+test("the phone's back closes a menu, then a popup, then goes the screen's way, then is the phone's", () => {
   const did = [];
+  const run = (popups, screen, menu = null) => new Function("document", "current", "window", "KeyboardEvent", `${cut("function phoneBack() {", "function phoneBack() {")}; return phoneBack();`)(
+    { querySelector: (s) => s === ".c-layer" ? menu : null, querySelectorAll: () => popups }, screen && { screen }, { dispatchEvent: (e) => did.push(e.key) }, class { constructor(_, { key }) { this.key = key; } });
   const popup = (n) => ({ click: () => did.push(n) });
   const editor = { back: () => { did.push("back"); return true; } };
+  assert.equal(run([popup("under"), popup("top")], editor, {}), true);
+  assert.deepEqual(did.splice(0), ["Escape"], "a menu, as Esc closes it");
   assert.equal(run([popup("under"), popup("top")], editor), true);
   assert.equal(run([], editor), true);
   assert.deepEqual(did, ["top", "back"], "one thing for one press");
