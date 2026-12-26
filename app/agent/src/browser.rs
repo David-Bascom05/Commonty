@@ -42,6 +42,7 @@ pub fn asking(action: &Value, serve: &mut dyn FnMut(&Value) -> Result<Value, Str
         let risk = match ask["what"].as_str() {
             Some("sites") => Risk::ManySites { most },
             Some("logins") => Risk::ManyLogins { most },
+            Some("found") => Risk::ManyFound { most },
             Some("pin") => Risk::PinLogin { login: word("name"), site: word("site") },
             _ => return Err("not a question".into()),
         };

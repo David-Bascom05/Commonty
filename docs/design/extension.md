@@ -3,7 +3,8 @@
 Status: the first piece is built: choose a login field, press a login in the
 menu, and it is filled; the same from the popup. And a login sent is offered
 for saving, a changed password for updating; one-time codes are filled in
-fields that ask for one; a field for a new password is offered a strong one. For Chrome, Chromium, Edge
+fields that ask for one; a field for a new password is offered a strong one;
+the popup looks through all logins. For Chrome, Chromium, Edge
 and Brave on Linux and Mac, tried on Linux in Chromium. The rest below is the
 plan. Passwords only. What 1Password's does and the rounds to match it: [extension-parity.md](extension-parity.md).
 
@@ -67,6 +68,8 @@ Each has a test of that name before the part ships: in
 | A change made from a browser loses a password | The old one goes on top of the login's older ones first; only for the very site it is saved for; one that asks for the PIN is changed in the app alone | `a_browser_keeps_a_login_and_never_loses_a_password` |
 | A page gets a login saved | Only one that was sent with a person's press behind it, for its own site, and after a press on the question, which takes none while covered, faded or moved; ten a minute | `covered_question_takes_no_press`, `not every press is a login sent` |
 | The browser asks for everything | More than 30 different sites in a minute, or 30 different logins in an hour: the app's own window asks, also at "Allow everything"; after a no, nothing new for a minute. More than ten different logins in a minute are refused without a question. Tabs that come back ask nothing: only a press does | `a_rush_is_stopped`, `many_logins_in_an_hour_are_asked_about`, `a_browsers_questions_are_asked_at_every_level`, `fifty tabs at once` |
+| The popup's search reads every name | It answers with eight at most, by name, user name and website alone, without a secret. More than 100 different logins in an hour are asked about in the app, also at "Allow everything". One found for another site opens that site and is never filled on this one | `a_search_through_everything_is_asked_about`, `a_search_says_no_secret_and_fills_nothing_elsewhere` |
+| Something is written among the passwords made | From a browser only one made for it since Passwords was opened, once it is used | `a_browser_keeps_only_a_password_that_was_made_for_it` |
 | A bad update | Below | `package_is_the_source` |
 
 What it cannot hold off: a site that is itself broken into, which reads what
@@ -78,6 +81,7 @@ that puts a script in the browser's folder of hosts, for the browser to start
 and to turn into our command. At most: the titles and user names for 30 sites
 a minute that it names, and one login at a time for them, with its one-time
 code now (never the secret behind it), ten different ones a minute and 30 an
+hour, and by searching the titles, user names and websites of 100 logins an
 hour, before the app's window asks; and it can add logins, or
 change the password of one for a site it names, ten a minute, the old one
 kept. Only while the switch is on, the app unlocked and Passwords open; never

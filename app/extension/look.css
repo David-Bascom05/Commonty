@@ -9,6 +9,10 @@ button:focus-visible { outline: 3px solid #E0A21B; outline-offset: -2px; }
 .popup header { display: flex; align-items: center; gap: 10px; padding: 12px; border-bottom: 1px solid #E3E6E1; }
 .popup h1 { font-size: 16px; margin: 0; flex: 1; }
 .popup header button { color: #1D4470; font-weight: 600; padding: 6px 8px; border-radius: 8px; }
+#find { display: block; width: calc(100% - 24px); margin: 12px 12px 4px; height: 40px; padding: 0 12px; font: inherit; color: inherit; background: #fff; border: 1px solid #C4CAD2; border-radius: 9px; }
+#find[hidden] { display: none; }
+#find:focus-visible { outline: 3px solid #E0A21B; outline-offset: -1px; }
+.does { color: #1D4470; font-weight: 600; font-size: 13.5px; }
 .row { display: flex; align-items: center; gap: 12px; width: 100%; padding: 8px 10px; border-radius: 9px; }
 .row:hover, .row.on, .popup header button:hover { background: #E3ECF5; }
 .tile { width: 34px; height: 34px; border-radius: 9px; color: #fff; font-weight: 700; display: flex; align-items: center; justify-content: center; flex: none; }

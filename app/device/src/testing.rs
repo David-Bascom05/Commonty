@@ -116,6 +116,26 @@ pub fn again(dir: &Path) -> Device {
     Device::with_parts(dir, Box::new(FileStore::with_cost(dir.join("keys"), 8 * 1024, 1)), cfg, None, None)
 }
 
+/// As `again`, with a users service that says the time `ahead` seconds from
+/// this device's clock; it does not answer while `ahead` is None
+pub fn told_the_time(dir: &Path, ahead: std::sync::Arc<std::sync::Mutex<Option<i64>>>) -> Device {
+    use commonty_accounts::transport::{Answer, Transport};
+    struct Says(std::sync::Arc<std::sync::Mutex<Option<i64>>>);
+    impl Transport for Says {
+        fn call(&self, _: &str, path: &str, _: &[u8]) -> Result<Answer, String> {
+            let ahead = self.0.lock().unwrap().filter(|_| path == "/v1/info").ok_or("no answer")?;
+            let now = crate::device::now().checked_add_signed(ahead).unwrap();
+            Ok(Answer { status: 200, body: serde_json::json!({ "owner": hex::encode([7; 32]), "now": now }).to_string().into_bytes() })
+        }
+    }
+    let mut cfg = Config::from_fleet();
+    cfg.storage_url = None;
+    cfg.storage_key = None;
+    cfg.owner = Some([7; 32]);
+    cfg.transport = std::sync::Arc::new(Says(ahead));
+    Device::with_parts(dir, Box::new(FileStore::with_cost(dir.join("keys"), 8 * 1024, 1)), cfg, None, None)
+}
+
 pub fn cli() -> PathBuf {
     if let Some(p) = std::env::var_os("COMMONTY_CLI") {
         return PathBuf::from(p);

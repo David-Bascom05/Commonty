@@ -734,27 +734,175 @@ fn the_password_before_stays_with_the_entry() {
     assert_eq!(older(&share(&s)), ["h"]);
 }
 
-// What was moved to Trash more than 30 days ago goes,
-// its files with it; what is there for less, and what is not in Trash, stays
+// Trash (passwords.md, Records in storage). `days` later is played by moving
+// what storage holds as far into the past
+const DAY: i64 = 86_400_000;
+
+fn trashed(store: &dyn Store, n: u32, days_ago: Option<i64>) -> String {
+    use commonty_passwords::vault::{iso, now_ms};
+    let (id, att) = (format!("{n:08}-0000-4000-8000-000000000000"), "ab".repeat(16));
+    let ago = |days: i64| iso(now_ms() - days * DAY);
+    let r = json!({ "id": id, "type": 1, "name": n.to_string(), "login": { "password": "p" }, "creationDate": ago(200), "revisionDate": ago(days_ago.unwrap_or(150)),
+        "deletedDate": days_ago.map(ago), "commontyAttachments": [{ "id": att, "fileName": "f", "size": 1 }] });
+    store.put(&format!("items/{id}.json"), r.to_string().as_bytes()).unwrap();
+    store.put(&format!("files/{id}/{att}"), b"x").unwrap();
+    id
+}
+
+fn days_pass(store: &dyn Store, days: i64) {
+    for s in store.load().unwrap().iter().filter(|s| s.name.starts_with("trash/")) {
+        let mut v: Value = serde_json::from_slice(&s.bytes).unwrap();
+        for n in v["seen"].as_array_mut().unwrap() {
+            n["at"] = (n["at"].as_i64().unwrap() - days * DAY).into();
+        }
+        store.put(&s.name, v.to_string().as_bytes()).unwrap();
+    }
+}
+
+fn there(api: &commonty_passwords::api::Api) -> Vec<String> {
+    let mut n: Vec<String> = api.screen(&json!({ "do": "items" })).unwrap()["items"].as_array().unwrap().iter().map(|r| r["name"].as_str().unwrap().into()).collect();
+    n.sort();
+    n
+}
+
+fn opened_again(api: &std::sync::Arc<commonty_passwords::api::Api>) {
+    api.close();
+    api.open(commonty_passwords::keys::DeviceKeys::new().unwrap(), None).unwrap();
+    api.empty_trash(commonty_passwords::vault::now_ms());
+}
+
+// Threat: an update erases what was long in Trash. An entry 100 days in it is
+// there after the first opening, says its day, and goes 30 days later, its
+// files with it; what is not in Trash never goes
 #[test]
-fn trash_is_emptied_of_what_is_older_than_thirty_days() {
+fn an_update_erases_nothing_and_the_thirty_days_begin_then() {
     let d = device();
     let api = d.p.api().unwrap().clone();
     let store = d.host.store.clone();
-    let ago = |days: i64| json!(commonty_passwords::vault::iso(commonty_passwords::vault::now_ms() - days * 86_400_000));
-    for (n, when) in [("1", ago(31)), ("2", ago(29)), ("3", Value::Null)] {
-        let id = format!("0000000{n}-0000-4000-8000-000000000000");
-        let r = json!({ "id": id, "type": 1, "name": n, "login": { "password": n }, "revisionDate": ago(60), "creationDate": ago(60), "deletedDate": when,
-            "commontyAttachments": [{ "id": "ab".repeat(16), "fileName": "f", "size": 1 }] });
-        store.put(&format!("items/{id}.json"), r.to_string().as_bytes()).unwrap();
-        store.put(&format!("files/{id}/{}", "ab".repeat(16)), b"x").unwrap();
+    for (n, days) in [(1, Some(100)), (2, Some(31)), (3, None)] {
+        trashed(store.as_ref(), n, days);
     }
+    let before = commonty_passwords::vault::now_ms();
+    opened_again(&api);
+    assert_eq!(there(&api), ["1", "2", "3"]);
+    let items = api.screen(&json!({ "do": "items" })).unwrap();
+    let goes = |n: &str| items["items"].as_array().unwrap().iter().find(|r| r["name"] == n).unwrap()["goes"].as_i64();
+    assert!(goes("1").unwrap() >= before + 30 * DAY && goes("1").unwrap() < before + 31 * DAY);
+    assert_eq!(goes("3"), None);
+    days_pass(store.as_ref(), 29);
+    opened_again(&api);
+    assert_eq!(there(&api), ["1", "2", "3"], "29 days later");
+    days_pass(store.as_ref(), 2);
+    opened_again(&api);
+    assert_eq!(there(&api), ["3"], "31 days later");
+    assert_eq!(store.0.lock().unwrap().keys().filter(|k| k.starts_with("files/")).count(), 1);
+    // no note is left of what is gone
+    opened_again(&api);
+    assert!(!store.0.lock().unwrap().keys().any(|k| k.starts_with("trash/")));
+}
+
+// Moved to Trash after a note of it, or changed there, by a version that knows
+// nothing of notes: its days begin again. The later of the two dates counts
+#[test]
+fn what_an_older_version_does_in_trash_never_makes_it_go_sooner() {
+    let d = device();
+    let api = d.p.api().unwrap().clone();
+    let store = d.host.store.clone();
+    trashed(store.as_ref(), 1, Some(100));
+    opened_again(&api);
+    days_pass(store.as_ref(), 31);
+    // out of Trash and in again on a device whose clock is 90 days behind
+    trashed(store.as_ref(), 1, Some(90));
+    opened_again(&api);
+    assert_eq!(there(&api), ["1"], "the note was of the time before");
+    days_pass(store.as_ref(), 31);
+    // out of Trash and in again, 5 days ago
+    trashed(store.as_ref(), 1, Some(5));
+    opened_again(&api);
+    assert_eq!(there(&api), ["1"]);
+    // noted, but in Trash only since 5 days by its own date
+    days_pass(store.as_ref(), 31);
+    opened_again(&api);
+    assert_eq!(there(&api), ["1"]);
+}
+
+// Threat: a wrong clock empties Trash. Moved there, or noted, on a device whose
+// clock says 2020: once a confirmed time is known, its 30 days begin then. A
+// note from the future is none either
+#[test]
+fn what_a_wrong_clock_wrote_never_makes_it_go_sooner() {
+    use commonty_passwords::vault::{now_ms, parse_iso};
+    let d = device();
+    let api = d.p.api().unwrap().clone();
+    let store = d.host.store.clone();
+    let now = now_ms();
+    let in_2020 = parse_iso("2020-01-01T00:00:00.000Z").unwrap();
+    let id = trashed(store.as_ref(), 1, Some((now - in_2020) / DAY));
+    trashed(store.as_ref(), 2, Some(1));
+    let name = format!("items/{id}.json");
+    let mut r: Value = serde_json::from_slice(&store.get(&name).unwrap()).unwrap();
+    for wrong in [in_2020, now + 60 * DAY] {
+        // each note as that clock would have written it
+        r["revisionDate"] = commonty_passwords::vault::iso(wrong).into();
+        store.put(&name, r.to_string().as_bytes()).unwrap();
+        for (n, id) in [("aaaaaaaa-0000-4000-8000-000000000000", &id), ("bbbbbbbb-0000-4000-8000-000000000000", &"00000002-0000-4000-8000-000000000000".to_string())] {
+            let of: Value = serde_json::from_slice(&store.get(&format!("items/{id}.json")).unwrap()).unwrap();
+            store.put(&format!("trash/{n}.json"), json!({ "id": n, "seen": [{ "item": id, "revisionDate": of["revisionDate"], "at": wrong }] }).to_string().as_bytes()).unwrap();
+        }
+        opened_again(&api);
+        assert_eq!(there(&api), ["1", "2"], "{wrong}");
+        let items = api.screen(&json!({ "do": "items" })).unwrap();
+        for i in items["items"].as_array().unwrap() {
+            let goes = i["goes"].as_i64().unwrap();
+            assert!(goes >= now + 30 * DAY && goes < now + 31 * DAY, "noted anew");
+        }
+        opened_again(&api);
+        assert_eq!(there(&api), ["1", "2"], "the next opening either");
+    }
+}
+
+// 60 days without a connection: what was noted before them goes when a
+// confirmed time is there again; what was moved to Trash meanwhile, noted by
+// nobody, is there and its 30 days begin
+#[test]
+fn after_sixty_days_offline_only_what_was_noted_before_goes() {
+    let d = device();
+    let api = d.p.api().unwrap().clone();
+    let store = d.host.store.clone();
+    trashed(store.as_ref(), 1, Some(65));
+    opened_again(&api);
+    days_pass(store.as_ref(), 60);
+    trashed(store.as_ref(), 2, Some(59));
+    api.close();
     api.open(commonty_passwords::keys::DeviceKeys::new().unwrap(), None).unwrap();
-    let names = || { let l = api.screen(&json!({ "do": "items" })).unwrap(); let mut n: Vec<String> = l["items"].as_array().unwrap().iter().map(|r| r["name"].as_str().unwrap().into()).collect(); n.sort(); n };
-    api.empty_trash();
-    assert_eq!(names(), ["2", "3"]);
-    let files = store.0.lock().unwrap().keys().filter(|k| k.starts_with("files/")).count();
-    assert_eq!(files, 2);
+    assert_eq!(there(&api), ["1", "2"], "opened while offline: nothing goes");
+    opened_again(&api);
+    assert_eq!(there(&api), ["2"]);
+    days_pass(store.as_ref(), 29);
+    opened_again(&api);
+    assert_eq!(there(&api), ["2"]);
+    days_pass(store.as_ref(), 2);
+    opened_again(&api);
+    assert!(there(&api).is_empty());
+}
+
+// A date that cannot be read, and a note that cannot be written: it stays
+#[test]
+fn trash_that_cannot_be_dated_stays() {
+    let d = device();
+    let api = d.p.api().unwrap().clone();
+    let store = d.host.store.clone();
+    let id = trashed(store.as_ref(), 1, Some(100));
+    let name = format!("items/{id}.json");
+    let mut r: Value = serde_json::from_slice(&store.get(&name).unwrap()).unwrap();
+    r["deletedDate"] = "long ago".into();
+    store.put(&name, r.to_string().as_bytes()).unwrap();
+    for _ in 0..2 {
+        opened_again(&api);
+        days_pass(store.as_ref(), 40);
+    }
+    assert_eq!(there(&api), ["1"]);
+    assert!(api.screen(&json!({ "do": "items" })).unwrap()["items"][0]["goes"].is_null());
 }
 
 // Website icons (passwords.md, Website icons; threats: a site that sends the
@@ -1690,4 +1838,59 @@ fn passwords_made_are_kept_over_a_lock_and_found_nowhere_in_the_clear() {
     assert_eq!((back["made"].as_array().unwrap().len(), back["made"][0]["password"].as_str()), (1, Some("Xq7-made-up-one")));
     does("madeClear").unwrap();
     assert_eq!(does("madeRead").unwrap(), json!({ "made": [] }));
+}
+
+// Threat (extension.md, Safety): a program behind the browser writes what it
+// likes among the passwords made. Only one made for a browser since the
+// opening is kept from there, once it is used, and nothing is answered
+#[test]
+fn a_browser_keeps_only_a_password_that_was_made_for_it() {
+    let d = device();
+    let api = d.p.api().unwrap().clone();
+    let dir = d.host.icons.dir.lock().unwrap().clone().unwrap();
+    let used = |p: &str| api.made(&dir, &json!({ "do": "madeUsed", "password": p }));
+    let kept = || api.made(&dir, &json!({ "do": "madeRead" })).unwrap()["made"].as_array().unwrap().iter().map(|m| m["password"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+    let make = || api.screen(&json!({ "do": "make", "length": 20, "symbols": true })).unwrap()["password"].as_str().unwrap().to_string();
+    assert!(used("Xq7-made-up-one").is_err(), "closed");
+    api.open(commonty_passwords::keys::DeviceKeys::new().unwrap(), None).unwrap();
+    let (first, second) = (make(), make());
+    assert!(kept().is_empty(), "made, not used");
+    let e = used("Xq7-made-up-one").unwrap_err();
+    assert!(!e.contains("Xq7"), "{e}");
+    assert_eq!(used(&second), Ok(Value::Null));
+    assert_eq!(kept(), [second.clone()]);
+    api.close();
+    api.open(commonty_passwords::keys::DeviceKeys::new().unwrap(), None).unwrap();
+    assert!(used(&first).is_err(), "made in the opening before");
+}
+
+// Threat (extension.md, Safety): a program behind the browser reads the names
+// of all logins through the popup's search. More than a hundred in an hour are
+// asked about in the app; what fits a site named with it counts as a site
+#[test]
+fn a_search_through_everything_is_asked_about() {
+    let d = device();
+    let api = d.p.api().unwrap().clone();
+    let store = d.host.store.clone();
+    for n in 0..120 {
+        let id = format!("{n:08}-0000-4000-8000-000000000000");
+        let r = json!({ "id": id, "type": 1, "name": format!("Shop {n:03}"), "login": { "username": "ana", "password": "s3cret", "uris": [{ "uri": format!("https://s{n}.example") }] }, "revisionDate": "2026-01-01T00:00:00.000Z", "deletedDate": null });
+        store.put(&format!("items/{id}.json"), r.to_string().as_bytes()).unwrap();
+    }
+    let find = |text: &str, origin: Value| api.screen(&json!({ "do": "find", "text": text, "origin": origin }));
+    assert!(find("shop", Value::Null).is_err(), "closed");
+    api.open(commonty_passwords::keys::DeviceKeys::new().unwrap(), None).unwrap();
+    let v = find("shop", json!("https://s7.example")).unwrap();
+    assert_eq!((v["logins"].as_array().unwrap().len(), &v["logins"][0]["name"]), (8, &json!("Shop 007")));
+    assert!(!v.to_string().contains("s3cret"));
+    let asked = json!({ "ask": { "what": "found", "most": 100 } });
+    let went = (0..120).position(|n| find(&format!("shop {n:03}"), Value::Null).unwrap() == asked).unwrap();
+    assert!((98..=101).contains(&went), "{went}");
+    assert_eq!(find("shop 000", Value::Null).unwrap()["logins"].as_array().unwrap().len(), 1, "one shown already goes on");
+    api.screen(&json!({ "do": "answered", "what": "found", "yes": true })).unwrap();
+    assert!(find("shop 119", Value::Null).unwrap()["logins"].is_array());
+    // naming site after site with it is no way round the limit on sites
+    let went = (0..40).position(|n| find("shop", json!(format!("https://s{n}.example"))).unwrap()["ask"]["what"] == "sites").unwrap();
+    assert_eq!(went, 30);
+    assert!(find("shop", json!("https://a/b")).is_err());
 }

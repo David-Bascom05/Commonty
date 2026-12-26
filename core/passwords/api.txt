@@ -60,7 +60,8 @@ crate::api: impl Api
 crate::api: impl Api :: pub fn approve(&self, id: &str) -> Result<(), String>
 crate::api: impl Api :: pub fn close(&self)
 crate::api: impl Api :: pub fn draft(&self, dir: &std::path::Path, action: &Value) -> Result<Value, String>
-crate::api: impl Api :: pub fn empty_trash(&self)
+crate::api: impl Api :: pub fn empty_trash(&self, now: i64)
+crate::api: impl Api :: pub fn has_trash(&self) -> bool
 crate::api: impl Api :: pub fn is_open(&self) -> bool
 crate::api: impl Api :: pub fn made(&self, dir: &std::path::Path, action: &Value) -> Result<Value, String>
 crate::api: impl Api :: pub fn new(host: Arc<dyn Host>) -> Api
@@ -217,19 +218,23 @@ crate::fit: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Site :: pub host: 
 crate::fit: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Site :: pub https: bool
 crate::fit: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Site :: pub port: u16
 crate::fit: impl Site
+crate::fit: impl Site :: pub fn address(&self) -> String
 crate::fit: impl Site :: pub fn fits(&self, page: &Site) -> Option<Fit>
 crate::fit: impl Site :: pub fn open(&self) -> bool
 crate::fit: impl Site :: pub fn origin(s: &str) -> Option<Site>
 crate::fit: impl Site :: pub fn saved(s: &str) -> Option<Site>
+crate::fit: pub const FOUND: usize
 crate::fit: pub fn asks(r: &Value) -> bool
 crate::fit: pub fn changed(r: &Value, page: &Site, user: &str, password: &str, now: &str) -> Result<Value, String>
 crate::fit: pub fn code(r: &Value, page: &Site, sure: bool, proved: bool, secs: u64) -> Result<Value, String>
+crate::fit: pub fn find<'a>(items: impl Iterator<Item = &'a Value>, page: Option<&Site>, text: &str) -> Vec<Value>
 crate::fit: pub fn fresh(page: &Site, name: &str, user: &str, password: &str) -> Value
 crate::fit: pub fn has_code(r: &Value, page: &Site, sure: bool) -> Result<(), String>
 crate::fit: pub fn item(r: &Value, page: &Site) -> Option<Fit>
 crate::fit: pub fn known<'a>(items: impl Iterator<Item = &'a Value>, page: &Site, user: &str, password: &str) -> Value
 crate::fit: pub fn list<'a>(items: impl Iterator<Item = &'a Value>, page: &Site) -> Vec<Value>
 crate::fit: pub fn may(r: &Value, page: &Site, sure: bool) -> Result<(), String>
+crate::fit: pub fn others(found: &[Value]) -> impl Iterator<Item = &str> + Clone
 crate::fit: pub fn values(r: &Value, page: &Site, sure: bool, proved: bool) -> Result<Value, String>
 crate::hub: #[derive(Debug, Clone, PartialEq)] pub enum Pack
 crate::hub: #[derive(Debug, Clone, PartialEq)] pub enum Pack :: Array(Vec<Pack>)
@@ -372,12 +377,14 @@ crate::rush: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Held
 crate::rush: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Held :: Ask(Many)
 crate::rush: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Held :: Wait
 crate::rush: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Many
+crate::rush: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Many :: Found
 crate::rush: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Many :: Logins
 crate::rush: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Many :: Sites
 crate::rush: #[derive(Default)] pub struct Rush
 crate::rush: impl Many
 crate::rush: impl Rush
 crate::rush: impl Rush :: pub fn answered(&mut self, now: Instant, what: Many, yes: bool)
+crate::rush: impl Rush :: pub fn found<'a>(&mut self, now: Instant, ids: impl Iterator<Item = &'a str> + Clone) -> Result<(), Held>
 crate::rush: impl Rush :: pub fn given(&mut self, now: Instant, id: &str, host: &str)
 crate::rush: impl Rush :: pub fn login(&mut self, now: Instant, id: &str) -> Result<(), Held>
 crate::rush: impl Rush :: pub fn site(&mut self, now: Instant, host: &str) -> Result<(), Held>
@@ -385,6 +392,7 @@ crate::rush: impl Rush :: pub fn take(&mut self, now: Instant, id: &str, host: &
 crate::rush: impl Seen
 crate::rush: pub const AT_ONCE: usize
 crate::rush: pub const LOGINS: usize
+crate::rush: pub const SHOWN: usize
 crate::rush: pub const SITES: usize
 crate::rush: pub fn say(h: Held) -> Result<Value, String>
 crate::sends: pub const MOST_FILE: usize
@@ -511,10 +519,12 @@ crate::vault: impl Vault :: pub fn create(&mut self, store: &dyn Store, mut reco
 crate::vault: impl Vault :: pub fn delete_folder(&mut self, store: &dyn Store, id: &str) -> Result<(), VaultError>
 crate::vault: impl Vault :: pub fn delete_grant(&mut self, store: &dyn Store, id: &str) -> Result<(), VaultError>
 crate::vault: impl Vault :: pub fn delete_send(&mut self, store: &dyn Store, id: &str) -> Result<Value, VaultError>
+crate::vault: impl Vault :: pub fn goes_at(&self, id: &str) -> Option<i64>
 crate::vault: impl Vault :: pub fn item(&self, id: &str) -> Option<(Value, bool)>
 crate::vault: impl Vault :: pub fn key_fields(v: &Map<String, Value>) -> bool
 crate::vault: impl Vault :: pub fn load(store: &dyn Store) -> Result<Vault, String>
-crate::vault: impl Vault :: pub fn long_in_trash(&self) -> Vec<String>
+crate::vault: impl Vault :: pub fn long_in_trash(&self, now: i64) -> Vec<String>
+crate::vault: impl Vault :: pub fn note_trash(&mut self, store: &dyn Store, now: i64) -> Result<(), VaultError>
 crate::vault: impl Vault :: pub fn partial(&mut self, store: &dyn Store, id: &str, folder: Option<String>, favorite: bool) -> Result<Value, VaultError>
 crate::vault: impl Vault :: pub fn purge(&mut self, store: &dyn Store, id: &str) -> Result<(), VaultError>
 crate::vault: impl Vault :: pub fn remove_attachment(&mut self, store: &dyn Store, item: &str, att: &str) -> Result<Value, VaultError>
