@@ -89,13 +89,14 @@ and `app/web/shared/pdf`) is the thing with a screen. The door is small:
 
 **In the page** (`app/web/shared/pdf/pdf.js`):
 
-    mountPdf(host, { session, call, title, actions, arrange, onClose }) -> { close(), holds() }
+    mountPdf(host, { session, call, title, actions, arrange, onClose }) -> { close(), holds(), save() }
 
 - `session`: the id from `Sessions::open`.
 - `call(action)`: the app's way to the shell's `pdf` command, `(a) => invoke("pdf", { action: a })`; the viewer adds `session`.
 - `title`: the file's name (the file's own title when none), shown in the bar where the viewer has a Close of its own.
 - `actions`: `[{ label, onclick }]`, buttons in the bar for what the person may do with this file here (put it in a
-  page): the app's, not the viewer's. Save a copy and Print are in every viewer.
+  page): the app's, not the viewer's. Save a copy and Print are in every viewer, but
+  where the app has a Save of its own over it (`saves: false`): that one calls `save()`.
 - `arrange`: true where the app opened a file the shell can save; the bar then has Pages.
 - `holds()`: whether pages were changed and not saved, so that the app asks before it leaves.
 - `onClose`: called when the person closes the viewer; given only where the app's screen has no name and no way back

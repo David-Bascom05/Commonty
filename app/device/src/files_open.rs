@@ -1,7 +1,7 @@
 //! A person's file opened in the app (docs/design/files.md, Opening): its bytes
 //! by address, whole or a part, for the window's `photo:` scheme. The address
 //! carries this sitting's token, so none outlives a lock.
-use crate::device::{persons_file, Device};
+use crate::device::{persons_file, persons_files, Device};
 use crate::played::Played;
 use crate::reads::{within, READ_DEADLINE};
 use crate::sitting::OfSitting;
@@ -51,6 +51,19 @@ impl Device {
     /// The whole of one that is `most` or smaller
     pub fn file_whole(&self, name: &str, most: u64) -> Result<Vec<u8>, String> {
         self.part(name, 0, most, most).map(|p| p.bytes)
+    }
+
+    /// A file another one names: None where there is none. Of a folder ("parts/")
+    /// the names of the files in it, one on each line
+    pub fn file_beside(&self, name: &str, most: u64) -> Result<Option<Vec<u8>>, String> {
+        let c = self.read_copy()?;
+        let all = persons_files(&c);
+        if name.ends_with('/') {
+            let names: Vec<_> = all.iter().filter_map(|f| f.name.strip_prefix(name)).filter(|n| !n.contains(['/', '\n'])).collect();
+            return Ok((!names.is_empty()).then(|| names.join("\n").into_bytes()));
+        }
+        if !all.iter().any(|f| f.name == name) { return Ok(None); }
+        self.file_whole(name, most).map(Some)
     }
 
     fn part(&self, name: &str, start: u64, len: u64, most: u64) -> Result<Played, String> {
@@ -107,6 +120,11 @@ mod tests {
         assert!(d.file_part("empty", 0, 1).is_err());
         assert!(d.file_whole("a 100%/film.mp4", 8_999_999).is_err());
         assert_eq!(d.file_whole("a 100%/film.mp4", 9_000_000).unwrap(), film);
+        // one named by another: the person's own alone, and a folder's names
+        assert_eq!(d.file_beside("a 100%/film.mp4", 9_000_000).unwrap().unwrap(), film);
+        assert!(d.file_beside("a 100%/film.mp4", 10).is_err());
+        assert_eq!(d.file_beside("a 100%/", 10).unwrap().unwrap(), b"film.mp4");
+        for none in ["a 100%/other.fg", "photos/state", "photos/", "../empty", "a 100%"] { assert_eq!(d.file_beside(none, 10).unwrap(), None, "{none}"); }
         // locked: no address, and the old one opens nothing after
         d.lock(Why::Asked);
         assert!(d.files_token().is_err() && d.file_part("a 100%/film.mp4", 0, 1).is_err());

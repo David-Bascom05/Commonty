@@ -7,6 +7,7 @@ mod agenttest;
 mod background;
 mod commands;
 mod files_pictures;
+mod opened;
 mod page_export;
 mod doortest;
 mod explain;
@@ -371,7 +372,7 @@ pub fn run() {
                 let kind = path.split('/').nth(2).unwrap_or_default().to_string();
                 // a shared album's video: "/<token>/a/<album>/m/<id>"
                 let shared = kind == "a" && path.split('/').nth(4) == Some("m");
-                if kind == "m" || kind == "mv" || kind == "mc" || kind == "fv" || shared {
+                if kind == "m" || kind == "mv" || kind == "mc" || kind == "fv" || kind == "fs" || shared {
                     let cors = |b: tauri::http::response::Builder| match &origin {
                         Some(o) => b.header("access-control-allow-origin", o.as_str()).header("access-control-allow-headers", "range")
                             .header("access-control-expose-headers", "content-range").header("vary", "origin"),
@@ -397,7 +398,8 @@ pub fn run() {
                     let (start, len) = photos::range(asked.as_deref());
                     let found = if walk::on() { walk::video(&path, start, len) }
                         else if kind == "mv" { device.movie_bytes(&path, start, len) }
-                        else if kind == "fv" { device.files_address(&path).and_then(|(_, name)| device.file_part(&name, start, len)) } else { device.video_bytes(&path, start, len) };
+                        else if kind == "fv" { opened::part(&device, &path, start, len) }
+                        else if kind == "fs" { opened::shapes(&device, &path) } else { device.video_bytes(&path, start, len) };
                     let answer = match found {
                         Ok(p) => cors(tauri::http::Response::builder())
                             .status(206)
@@ -407,7 +409,8 @@ pub fn run() {
                             // the app's own capped caches hold these: WebKit keeps none
                             .header("cache-control", "no-store")
                             .body(p.bytes),
-                        Err(_) => cors(tauri::http::Response::builder()).status(416).body(Vec::new()),
+                        // why a file is not shown, for the file viewer to say
+                        Err(e) => cors(tauri::http::Response::builder()).status(416).body(if matches!(kind.as_str(), "fv" | "fs") { e.into_bytes() } else { Vec::new() }),
                     };
                     if let Ok(a) = answer { responder.respond(a); }
                     return;

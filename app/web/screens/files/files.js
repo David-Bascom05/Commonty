@@ -9,7 +9,7 @@ import { el, icon } from "../../kit/dom.js";
 import { rows as longList } from "../../kit/rows.js";
 import { copyDetails, failure, keep } from "../../kit/failure.js";
 import { invoke, go, fail, size, when, status, settingsWrite } from "../../app.js";
-import { kindOf, iconOf, isDrawn } from "./kinds.js";
+import { kindOf, iconOf, isDrawn } from "../../shared/file/kinds.js";
 import { catalog, screenOn } from "../../apps.js";
 import { spaceList, currentSpace, pickSpace } from "../../space.js";
 import * as store from "./store.js";

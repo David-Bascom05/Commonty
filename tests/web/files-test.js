@@ -155,7 +155,7 @@ const tests = {
     await until("the menu", () => document.querySelector(".c-menu"));
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
   },
-  async "a file that cannot be shown is saved from where it is open, and says how far it is and why it is not"() {
+  async "a file is saved from where it is open, and says how far it is and why it is not"() {
     const { go } = await import("/app.js");
     await fresh(["model.blend"]);
     let down = { active: false, count: 0, done: 0, sent: 0, total: 0, missing: 0, failed: [] };
@@ -163,19 +163,21 @@ const tests = {
     Object.assign(device.more, { uploads: view,
       download: () => { down = { ...down, active: true, count: 1, sent: 2, total: 5 }; return view(); },
       downloadStop: () => { down = { ...down, active: false, missing: 0, failed: [] }; return view(); } });
-    const box = () => document.querySelector(".fv-save"), button = (l) => [...(box()?.querySelectorAll("button") ?? [])].find((b) => b.textContent.trim() === l);
+    const box = () => document.querySelector(".fv-save"), stop = () => [...(box()?.querySelectorAll("button") ?? [])].find((b) => b.textContent.trim() === "Stop");
+    const save = () => document.querySelector(".fv-bar [aria-label=Save]");
     try {
       go("file", { name: "model.blend", size: 5 });
-      await until("the button", () => button("Download"));
-      button("Download").click();
-      await until("how far it is", () => /Downloading, 2 B of 5 B/.test(box().textContent));
+      await until("the button", save);
+      check("nothing said of it yet", box().textContent === "" && box().offsetHeight === 0, box().outerHTML);
+      save().click();
+      await until("how far it is", () => /Saving, 2 B of 5 B/.test(box().textContent));
       check("that very file", JSON.stringify(device.asked.find((a) => a.do === "download")) === JSON.stringify({ do: "download", names: ["model.blend"] }), device.asked);
       down = { ...down, active: false, missing: 1, failed: [{ name: "model.blend", why: "the disk is full" }] };
-      await until("why it is not saved", () => box().textContent.includes("Not saved: the disk is full") && button("Download"));
-      button("Download").click();
-      await until("tried again", () => button("Stop"));
-      button("Stop").click();
-      await until("stopped", () => button("Download") && !box().textContent.includes("Not saved"));
+      await until("why it is not saved", () => box().textContent.includes("Not saved: the disk is full"));
+      save().click();
+      await until("tried again", stop);
+      stop().click();
+      await until("stopped", () => !stop() && !box().textContent.includes("Not saved"));
       go("files", {});
       await until("the list", () => row("model.blend"));
       (await import("/screens/files/files.js")).files.pick(["model.blend"]);
@@ -382,7 +384,7 @@ const tests = {
   },
   async "a file of any kind can be read once it is open, or says what it is"() {
     const { go } = await import("/app.js");
-    const { kindOf } = await import("/screens/files/kinds.js");
+    const { kindOf } = await import("/shared/file/kinds.js");
     const kinds = ["model.blend", "letter.eml", "paper.pdf", "lake.jpg", "swim.mp4", "song.mp3", "plan.md", "run.py", "notes.txt"];
     const rgb = (c) => { const [r, g, b, a = 1] = c.match(/[\d.]+/g).map(Number); return { a, l: [r, g, b].map((v) => (v /= 255) <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4).reduce((t, v, i) => t + v * [.2126, .7152, .0722][i], 0) }; };
     const ground = (e) => { for (; e; e = e.parentElement) { const c = rgb(getComputedStyle(e).backgroundColor); if (c.a === 1) return c.l; } return 1; };

@@ -1525,6 +1525,7 @@ dependencies = [
  "commonty-photos-render",
  "commonty-photos-store",
  "commonty-projects",
+ "commonty-shapes",
  "commonty-shared-pdf",
  "commonty-storage",
  "commonty-storage-net",

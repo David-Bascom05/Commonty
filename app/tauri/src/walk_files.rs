@@ -8,9 +8,32 @@ pub fn text(name: &str) -> Option<&'static str> {
     Some(match name {
         "Lake house plan.md" => "# Lake house plan\n\nOpen the house **the first week of May**, before the frost is quite gone.\n\n## Before we go\n\n- [x] Water on, look at the pump\n- [x] Dock sections out of the shed\n- [ ] Two new boards for the steps\n- [ ] Ask Ravi for the long ladder\n\n## Rooms\n\n| Room | Who | Beds |\n|---|---|---|\n| Upstairs | Ann, Sam | 2 |\n| Porch | Ravi | 1 |\n| Loft | the children | 3 |\n\n> The key is under the third stone, not the second.\n",
         "backup.py" => "#!/usr/bin/env python3\n# Copies the week's pictures to the drive in the hall\nimport shutil\nfrom pathlib import Path\n\nFROM = Path.home() / \"Pictures\"\nTO = Path(\"/mnt/hall/pictures\")\n\ndef copy_new():\n    count = 0\n    for p in sorted(FROM.rglob(\"*.jpg\")):\n        to = TO / p.relative_to(FROM)\n        if to.exists():\n            continue\n        to.parent.mkdir(parents=True, exist_ok=True)\n        shutil.copy2(p, to)\n        count += 1\n    return count\n\nif __name__ == \"__main__\":\n    print(copy_new(), \"copied\")\n",
+        "Budget 2027.csv" => TABLE,
         _ => return None,
     })
 }
+
+/// The bytes of one opened in the file viewer, by its address, and what the app
+/// makes of a 3D one; None: the walk's video and sound (walk.rs)
+pub fn bytes(path: &str) -> Option<Result<Vec<u8>, String>> {
+    let mut parts = path.trim_start_matches('/').splitn(4, '/').skip(1);
+    let (kind, _, name) = (parts.next()?, parts.next()?, parts.next()?);
+    let name = String::from_utf8(hex::decode(name).ok()?).ok()?;
+    let step = || commonty_app_git::gitworld::step_blocks("Bracket", &[([0., 0., 0.], [60., 40., 6.])]).into_bytes();
+    if kind == "fs" { return Some(commonty_shapes::shapes(&name, step(), &mut |_| Ok(None), || true)); }
+    if kind != "fv" { return None; }
+    Some(Ok(match name.rsplit('.').next()? {
+        _ if name.ends_with("broken.stl") => b"solid nothing\nfacet".to_vec(),
+        // no picture the page reads: the device's own is shown for it
+        _ if name == "panorama.jpg" => b"not a JPEG at all".to_vec(),
+        "stl" => commonty_app_git::gitworld::part(Some(18.0)).into_bytes(),
+        "step" => step(),
+        "csv" => TABLE.as_bytes().to_vec(),
+        "jpg" => return Some(crate::walk::photo("/walk/s/lake").map(|p| p.0)),
+        _ => return None,
+    }))
+}
+const TABLE: &str = "Month,Food,House\nJanuary,412,1180\nFebruary,388,1180\nMarch,455,1240\n";
 
 type File = (String, u64, u64);
 /// The person's files, the folders with none in them, and Trash

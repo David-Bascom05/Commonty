@@ -10,7 +10,7 @@ You save a copy of any file or folder on this computer.
 1. Open **Files** and click what you want. Hold Ctrl to pick more.
 2. Click **Download**, and choose where to save it.
 
-A file Files cannot show has the button too, where it is opened.
+A file that is open has **Save** at the top, which does the same.
 
 You can go on working meanwhile.
 

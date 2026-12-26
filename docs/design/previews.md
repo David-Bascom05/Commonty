@@ -25,6 +25,31 @@ type that has a viewer has a visual change too.
 Everything is our own JavaScript, with no library, WebAssembly, `eval` or
 inline script, so the public pages' content policy can take it as it is.
 
+## A file open
+
+An app opens a file in one place, `app/web/shared/file/file.js`, whatever kind
+it is. Files does, and a page's file opens there too; Mail and Git come next.
+
+- One bar everywhere: Back, the name, what the app itself does with the file,
+  and Save. Under it is the kind's viewer with its own buttons.
+- `kinds.js` is the one list of kinds and their viewers. A new viewer is a line
+  there, and opens wherever a file does.
+- An app hands over what can be had of the file: its text, the address of its
+  bytes, what the app makes of a 3D file or a DWG, a way to save it. What it
+  leaves out is not offered.
+- What is drawn here has all the room (`fill` in `preview.js`), and the same
+  limits as in Git and Mail.
+- In Files the bytes come by address, a part at a time (`files_open.rs`;
+  `app/tauri/src/opened.rs` for a page's file and for shapes).
+- In a shared space only text, code and Markdown open, and a table as its text.
+
+| What could go wrong | What holds it | Test |
+|---|---|---|
+| a page's large file fills the memory | the read ends at 100 MB, 64 MB for shapes | `a_pages_file_too_large_ends_the_read` |
+| an address outlives a lock | it carries the sitting's token, and shapes end at a lock | `nothing_is_read_or_drawn_without_this_sittings_address` |
+| a file names an app's file, or one outside the person's | only the person's own names are looked up | `a_file_is_opened_by_this_sittings_address_a_part_at_a_time` |
+| stepping through a folder leaves a row of programs running | the next file's shapes end the one before | none |
+
 ## Smooth on any machine
 
 Turning a model must be smooth without a graphics card too, and the page is

@@ -92,7 +92,7 @@ Check the new PDF before you send it. A black box shows how wide the words under
 
 ## Print or save a copy
 
-Open the PDF and choose **Print** or **Save a copy**. In a narrow window both are under **More** (the three dots).
+Open the PDF and choose **Print**, or **Save** at the top. In Mail it is **Save a copy**. In a narrow window they are under **More** (the three dots).
 
 Both use the PDF as you last saved it. You can print up to 50 pages at a time. A copy is not encrypted, unless the PDF has a password: anyone who can open that folder can read it. Printing is not on Android yet.
 

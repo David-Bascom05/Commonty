@@ -2,7 +2,7 @@
 // viewer's door). It imports the kit and nothing of any app: the app that
 // shows a PDF hands it everything.
 //
-//   mountPdf(host, { session, call, tileUrl, begunUrl, title, actions, arrange, onClose })  ->  { close(), holds() }
+//   mountPdf(host, { session, call, tileUrl, begunUrl, title, actions, arrange, onClose })  ->  { close(), holds(), save() }
 //
 // - host: the element it fills
 // - session: the id the app got from its own command, from `Sessions::open`
@@ -19,6 +19,7 @@
 //   action knows the file); the bar then has the groups Mark up and Fill and
 //   sign (marks.js; for a PDF with a form Fill in, fill.js) and Arrange: Pages
 //   (arrange.js), Edit text (retype.js) and Redact (redact.js)
+// - saves: false where the app has a Save of its own over the viewer; it calls save()
 // - holds(): whether something was changed and not saved: the app asks before it leaves
 // - onClose: called when the person closes the viewer (the app leaves its screen)
 //
@@ -57,7 +58,7 @@ export const roomOf = (host) => [host.clientWidth, window.devicePixelRatio || 1]
 
 const tile = (src) => el("img", { className: "pdfv-tile", alt: "", draggable: false, src });
 
-export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null, title = "", actions = [], arrange = false, onClose = null }) {
+export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null, title = "", actions = [], arrange = false, saves = true, onClose = null }) {
   // another PDF's session, where the action names it (its pages are being added)
   const ask = (a) => call({ session, ...a });
   const pages = el("div", { className: "pdfv-pages", role: "list", ariaLabel: "Pages", tabIndex: 0, dataset: { zoom: "wide" } });
@@ -108,6 +109,7 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
   }).catch(() => {}); // the symbols of a wide window work without it
   // a phone's window has no printing
   prints.none = PHONE || !tileUrl;
+  copies.none = !saves;
 
   const side = el("nav", { className: "pdfv-side", ariaLabel: "Contents", hidden: true });
   const searchbar = el("span", { className: "pdfv-search" }, find, found, hops);
@@ -149,7 +151,7 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
     searchbar.hidden = small && !seeking;
     seek.hidden = !small || seeking;
     unseek.hidden = !only;
-    copies.hidden = !wide;
+    copies.hidden = !wide || copies.none;
     prints.hidden = !wide || prints.none;
     also.hidden = wide || only;
   }
@@ -892,5 +894,5 @@ export function mountPdf(host, { session, call, tileUrl = null, begunUrl = null,
     ask({ do: "close" }).catch(() => {}); // the viewer is leaving: a close that fails leaves the session to the lock, which drops every one
     root.remove();
   }
-  return { close, holds: () => Boolean(arranging?.holds() || marks.holds() || form.holds() || redact.holds() || retype.holds()) };
+  return { close, save: saveCopy, holds: () => Boolean(arranging?.holds() || marks.holds() || form.holds() || redact.holds() || retype.holds()) };
 }
