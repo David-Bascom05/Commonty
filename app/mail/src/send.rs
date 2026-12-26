@@ -3,6 +3,7 @@
 //! here or another device, reaches nobody twice.
 use crate::mail::{devices_in, entry_of, last_list, message_file, MailExt, Signer};
 use crate::{drafts, lists, words};
+use commonty_accounts::users::Users;
 use commonty_accounts_core::log::Key;
 use commonty_app_core::commands::{DraftRef, Had, MailEntry, People, Role};
 use commonty_app_core::message::{self, Attached, MOST_PEOPLE};
@@ -493,7 +494,8 @@ fn reach(d: &Device, l: &Letter, all: &[(String, Role)], had: &[Had], key: std::
     let heard = users.answered();
     let st = match d.fresh_state() {
         Ok(st) => st,
-        Err(e) if users.answered() == heard => {
+        // (another's question can have been answered meanwhile)
+        Err(e) if Users::unreachable(&e) || users.answered() == heard => {
             eprintln!("mail: waits, the users service gave no answer: {e}");
             return Ok(Reached::Nobody);
         }
@@ -549,10 +551,9 @@ fn reach(d: &Device, l: &Letter, all: &[(String, Role)], had: &[Had], key: std::
         if people.iter().any(|p| p.account == account) || had.iter().any(|h| h.account == there) {
             continue;
         }
-        let heard = users.answered();
         let verified = users.verified_mail_key(&st, &account);
         d.save_seen_keys(&users)?;
-        if let (Err(e), true) = (&verified, users.answered() == heard) {
+        if let Some(e) = verified.as_ref().err().filter(|e| Users::unreachable(e)) {
             eprintln!("mail: waits, the users service gave no answer: {e}");
             return Ok(Reached::Nobody);
         }

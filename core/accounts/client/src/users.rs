@@ -1287,8 +1287,8 @@ impl Users {
     // devices now, and the signature is over this very key. A sender seals
     // only to such a key, whatever the users or mail Worker says.
     pub fn verified_mail_key(&self, st: &State, account: &Key) -> Result<(u64, Key), String> {
-        let r = self.send("GET", &format!("/v1/mail-key/{}", hex::encode(account)), b"")?;
-        self.answered.fetch_add(1, Ordering::SeqCst);
+        // (no answer is told apart from a no; `answered` counts reads of the log alone)
+        let r = self.send("GET", &format!("/v1/mail-key/{}", hex::encode(account)), b"").map_err(|e| format!("{UNREACHABLE}: {e}"))?;
         if r.status == 404 {
             return Err("that member cannot receive mail yet".into());
         }
