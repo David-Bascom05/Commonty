@@ -124,6 +124,17 @@ fn fifty_thousand_real_messages() {
         let (calls, found) = timed(what, || search(ann, text));
         println!("  {calls} calls, {found} found");
     }
+    // folder after folder, then what is done with a message
+    for folder in ["sent", "spam", "archived", "unread"] {
+        timed(&format!("folder: {folder}"), || ask(ann, json!({ "do": "list", "filter": { folder: true, "limit": 100 } })));
+    }
+    timed("folder: a label", || ask(ann, json!({ "do": "list", "filter": { "label": "shops", "limit": 100 } })));
+    timed("drafts", || ask(ann, json!({ "do": "drafts" })));
+    timed("archive one", || ask(ann, json!({ "do": "markAll", "ids": [id(3)], "archived": true })));
+    timed("and back by Undo", || ask(ann, json!({ "do": "markAll", "ids": [id(3)], "archived": false })));
+    timed("archive a hundred", || ask(ann, json!({ "do": "markAll", "ids": (10..110).map(id).collect::<Vec<_>>(), "archived": true })));
+    timed("inbox after it", || ask(ann, json!({ "do": "list", "filter": { "limit": 100 } })));
+    timed("label one", || ask(ann, json!({ "do": "label", "ids": [id(4)], "label": "bills", "on": true })));
     timed("new mail: the first look, none there", || ask(ann, json!({ "do": "takeIn" })));
     timed("new mail: a second look, none there", || ask(ann, json!({ "do": "takeIn" })));
 

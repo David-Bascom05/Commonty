@@ -209,8 +209,8 @@ async function pages() {
 
   // a search goes on by itself through pages with nothing in them, and says
   // nothing before it has looked at all
-  let early = false;
-  const seen = new MutationObserver(() => { early ||= !!document.querySelector(".items c-empty"); });
+  let early = false, looking = false;
+  const seen = new MutationObserver(() => { early ||= !!document.querySelector(".items c-empty"); looking ||= !!document.querySelector(".items .looking"); });
   seen.observe(document.body, { childList: true, subtree: true });
   mails = mails.slice(-1000);
   asked.length = 0;
@@ -218,6 +218,7 @@ async function pages() {
   await until(`Mail${on}: what a search finds last`, () => all(".msg").length === 1);
   check(`Mail${on}: the search asked ${asked.length} pages`, asked.filter((f) => f.text).length === 10);
   check(`Mail${on}: a search still looking said there is nothing`, !early);
+  check(`Mail${on}: a search still looking did not say so`, looking);
   seen.disconnect();
   paged = false;
 }
