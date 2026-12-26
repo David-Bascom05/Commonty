@@ -3,6 +3,7 @@
 use commonty_photos_store::library::Upload;
 use commonty_photos_store::{Added, Blobs, Given, Photos, Shared};
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::Mutex;
 
 const T: i64 = 1_700_000_000;
@@ -124,6 +125,45 @@ fn a_longer_time_in_trash_that_arrives_during_the_pass_is_kept_to() {
     // it comes as the first one goes: the second stays
     assert_eq!(lib.weekly(&b, T + 40 * DAY).unwrap().unwrap().left_trash, 1);
     assert_eq!(there(&mem, &ids).iter().filter(|t| **t).count(), 2);
+}
+
+// storage on which Trash's time is there and, once `lost`, cannot be read;
+// `after`: only from the first entry's going on, with a longer time saved then
+struct Unread<'a> { mem: &'a Mem, lost: AtomicBool, after: bool }
+impl Blobs for Unread<'_> {
+    fn get(&self, n: &str) -> Result<Vec<u8>, String> { if n == SETTINGS && self.lost.load(SeqCst) { Err("no box answers".into()) } else { self.mem.get(n) } }
+    fn put(&self, n: &str, b: &[u8]) -> Result<(), String> { self.mem.put(n, b) }
+    fn delete(&self, n: &str) -> Result<(), String> { self.mem.delete(n) }
+    fn delete_if(&self, n: &str, stamp: &str) -> Result<bool, String> {
+        if self.after && !self.lost.swap(true, SeqCst) { self.mem.put(SETTINGS, br#"{"trash_days":90}"#).unwrap(); }
+        self.mem.delete_if(n, stamp)
+    }
+    fn list(&self, p: &str) -> Result<Vec<(String, String)>, String> { self.mem.list(p) }
+    fn age(&self) -> Option<i64> { Some(0) }
+}
+
+#[test]
+fn trash_time_that_cannot_be_read_frees_nothing() {
+    let (_d, mem, lib, ids) = world();
+    assert!(lib.weekly(&Unread { mem: &mem, lost: true.into(), after: false }, T + 40 * DAY).is_err());
+    assert_eq!((there(&mem, &ids), count(&mem, "photos/gone/")), (vec![true; 3], 0));
+    // nor after the first has left: the second stays
+    let b = Unread { mem: &mem, lost: false.into(), after: true };
+    assert_eq!(lib.weekly(&b, T + 40 * DAY).unwrap().unwrap().left_trash, 1);
+    assert_eq!(there(&mem, &ids).iter().filter(|t| **t).count(), 2);
+}
+
+#[test]
+fn emptying_trash_with_hidden_closed_leaves_a_hidden_photo() {
+    for lost in [false, true] {
+        let (_d, mem, lib, ids) = world();
+        lib.write().change(&mem, &ids[1], T, |l| l.hide(&ids[1], true)).unwrap();
+        mem.put(SETTINGS, br#"{"trash_days":90}"#).unwrap();
+        let now = T + 40 * DAY;
+        assert_eq!(empty(&lib, now), 1);
+        assert_eq!(lib.emptied(&Unread { mem: &mem, lost: lost.into(), after: false }, Some(now + 1), now + 1).unwrap(), 1);
+        assert_eq!(there(&mem, &ids), [false, true, true], "Trash's time unread: {lost}");
+    }
 }
 
 #[test]

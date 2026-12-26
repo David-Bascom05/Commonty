@@ -29,6 +29,7 @@ impl Blobs for Device {
         Ok(self.client().list().into_iter().filter(|l| l.name.starts_with(p)).map(|l| (l.name, format!("{}.{}", l.version.device, l.version.seq))).collect())
     }
     fn age(&self) -> Option<i64> { Some(0) }
+    fn delete_if(&self, n: &str, stamp: &str) -> Result<bool, String> { self.client().delete_version(n, merged::of_stamp(stamp).unwrap()).map_err(|e| e.to_string()) }
     fn update(&self, n: &str, join: merged::Join, change: &mut merged::Change) -> Result<Option<Vec<u8>>, String> {
         merged::update(&mut self.client(), n, join, change)
     }
@@ -973,4 +974,22 @@ fn trash_keeps_the_longer_of_two_times_set_apart() {
             assert_eq!((libs[d].read().trash_days(), libs[d].read().get(&id, true).is_some()), (10, false), "{one} and {two}, device {d}");
         }
     }
+}
+
+// An entry is deleted as the version that was judged: one another device
+// saved since stays
+#[test]
+fn only_the_version_judged_is_deleted() {
+    let mut w = world();
+    let name = format!("photos/e/{}", hex::encode(w.id));
+    let stamp = |w: &World| w.devices[0].0.list(&name).unwrap()[0].1.clone();
+    w.change(0, T, |l, id| l.trash(id, T)).unwrap();
+    w.sync();
+    let judged = stamp(&w);
+    w.change(1, T + 5, |l, id| l.restore(id)).unwrap();
+    w.sync();
+    assert!(!w.devices[0].0.delete_if(&name, &judged).unwrap());
+    assert!(w.devices[0].0.get(&name).is_ok());
+    assert!(w.devices[0].0.delete_if(&name, &stamp(&w)).unwrap());
+    assert!(w.devices[0].0.get(&name).is_err());
 }
