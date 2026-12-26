@@ -450,6 +450,9 @@ impl PieceStore for Reach {
     fn takes_checkpoints(&self) -> io::Result<bool> {
         self.call(move |s| s.takes_checkpoints())
     }
+    fn takes_records(&self) -> io::Result<bool> {
+        self.call(move |s| s.takes_records())
+    }
     fn retention_capability(&self) -> io::Result<bool> {
         self.call(move |s| s.retention_capability())
     }
@@ -1797,6 +1800,9 @@ mod reach_tests {
         fn takes_checkpoints(&self) -> io::Result<bool> {
             Ok(true)
         }
+        fn takes_records(&self) -> io::Result<bool> {
+            self.answer().map(|_| false)
+        }
         commonty_storage::no_retention!();
     }
 
@@ -1806,6 +1812,17 @@ mod reach_tests {
             fail: Mutex::new(fail),
         });
         (f.clone(), Reach::new(f))
+    }
+
+    /// A box too old to keep records is never written any, so what it says is
+    /// passed on as it is, and one that does not answer has said nothing
+    #[test]
+    fn whether_a_box_keeps_records_is_its_own_word() {
+        let (_, old) = fake(None);
+        assert!(!old.takes_records().unwrap());
+        assert!(Reach::new(Arc::new(commonty_storage::boxes::MemStore::default())).takes_records().unwrap());
+        let (_, away) = fake(Some(io::ErrorKind::TimedOut));
+        assert!(away.takes_records().is_err());
     }
 
     /// Waits up to 10 s for what another thread is about to do

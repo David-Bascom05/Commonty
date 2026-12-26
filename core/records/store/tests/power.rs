@@ -286,6 +286,9 @@ impl PieceStore for Place {
     fn takes_checkpoints(&self) -> io::Result<bool> {
         Ok(true)
     }
+    fn takes_records(&self) -> io::Result<bool> {
+        Ok(true)
+    }
     commonty_storage::no_retention!();
 }
 
