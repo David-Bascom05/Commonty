@@ -126,7 +126,17 @@
 .pages-screen .cpanel { width: 320px; flex-shrink: 0; padding: 20px 16px; border-left: 1px solid var(--line); overflow-y: auto; display: flex; flex-direction: column; gap: 14px; background: var(--paper); }
 .pages-screen .chead { display: flex; align-items: center; justify-content: space-between; }
 .pages-screen .chead h2 { font-size: 16px; font-weight: 700; }
-.pages-screen .cpanel textarea { width: 100%; padding: 8px 10px; border: 1px solid var(--edge); border-radius: var(--r-sm); font: 14px var(--sans); color: var(--ink); resize: vertical; }
+.pages-screen .cpanel textarea { resize: vertical; }
+.pages-screen .cpanel c-field { width: 100%; }
+.pages-screen .clist { display: flex; flex-direction: column; gap: 14px; }
+.pages-screen .cabout { display: flex; align-items: center; width: 100%; }
+.pages-screen .cabout:empty { display: none; }
+/* the words of the line it is about, on one line */
+.pages-screen .cquote { flex: 1; min-width: 0; max-width: 100%; }
+.pages-screen .cquote button { max-width: 100%; border-left: 3px solid var(--edge); border-radius: 0; font-weight: 400; }
+.pages-screen .cquote span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pages-screen .cdone { align-self: flex-start; }
+.pages-screen .blk > .cmark { align-self: center; margin: -4px 0; }
 .pages-screen .cnew,
 .pages-screen .creply { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
 .pages-screen .cthread { display: flex; flex-direction: column; gap: 8px; padding: 12px; background: var(--panel); border-radius: var(--r); }

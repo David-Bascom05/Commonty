@@ -842,6 +842,9 @@ the document model in JavaScript).
   cursors (engine positions that survive edits), so writing a comment never
   writes the page. Threads have replies, reactions and resolve; a
   resolved thread is kept.
+  Built so far: a thread is of the page or of one line, by the line's lasting
+  name. The line shows how many open threads it has. Once the line is deleted
+  the thread stays and says so.
 - A mention or an assignment (a person property set to someone) writes an
   entry to the boundary's inbox document: who, by whom, which page and
   block, when. Each person's devices show the entries for them. The
