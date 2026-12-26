@@ -19,6 +19,9 @@ class Crates(unittest.TestCase):
         h = "a" * 32
         wanted, ours, other = f"/nix/store/{h}-rust_serde-1.0.1.drv", f"/nix/store/{h}-rust_commonty-storage-0.1.0.drv", f"/nix/store/{h}-crate-serde.drv"
         self.assertEqual(crates.outside([ours, wanted, other]), [wanted])
+        # a Worker's: what it compiles from outside, and never the Worker
+        workers = [f"/nix/store/{h}-{n}.drv" for n in ("cargo-vendor-dir", "commonty-control-worker-outside-0.1.0", "commonty-control-worker-wasm-0.1.0")]
+        self.assertEqual(crates.outside(workers), workers[:2])
         self.assertTrue({"checks.x86_64-linux.buckets", "checks.x86_64-linux.projects"} <= set(crates.checks()))
 
     def test_a_job_that_reads_the_crates_gets_what_main_saves(self):

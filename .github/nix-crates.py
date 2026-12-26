@@ -18,7 +18,7 @@ import nixchecks
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 # what decides which crates there are, and how they are built
-READS = ["Cargo.nix", "flake.lock", "core/rust.nix", ".github/nix-crates.py", ".github/kept.py"]
+READS = ["Cargo.nix", "Cargo.lock", "flake.lock", "core/rust.nix", "core/wasm.nix", ".github/nix-crates.py", ".github/kept.py"]
 
 
 def checks():
@@ -32,7 +32,8 @@ def key():
 
 def outside(paths):
     """Of the derivations a check is built from, the crates that are not ours"""
-    return sorted(p for p in paths if re.match(r"\w{32}-rust_(?!commonty)[^/]*\.drv$", os.path.basename(p)))
+    return sorted(p for p in paths if re.match(
+        r"\w{32}-(rust_(?!commonty).*|cargo-vendor-dir|commonty-[a-z]+-worker-outside-0\.1\.0)\.drv$", os.path.basename(p)))
 
 
 def crates():

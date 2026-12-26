@@ -73,6 +73,7 @@ let
       lock,
       of,
       whole ? [ ],
+      only ? (_: true),
     }:
     let
       named = m: lib.concatMap (d: lib.optionals (builtins.pathExists d) (lib.filesystem.listFilesRecursive d)) [
@@ -80,7 +81,7 @@ let
         (../. + "/${m}/benches")
       ];
       names = map (f: lib.removePrefix "${toString ../.}/" (toString f)) (
-        lib.filter (lib.hasSuffix ".rs") (lib.concatMap named (lib.subtractLists whole of))
+        lib.filter (f: lib.hasSuffix ".rs" f && only (toString f)) (lib.concatMap named (lib.subtractLists whole of))
       );
       files = lib.fileset.toSource {
         root = ../.;
@@ -302,14 +303,19 @@ in
     assert lib.length root == 3;
     # a member taken from there has no path in the manifest, and `compiled` would miss it
     assert !((toml ../Cargo.toml).workspace ? dependencies);
-    {
-      inherit lock;
-      src = tree {
+    let
+      of = {
         root = builtins.toFile "Cargo.toml" "${lib.head root}\nmembers = ${json ours}${lib.last root}";
         lock = builtins.toFile "Cargo.lock" lock;
         of = ours;
-        whole = map (i: i.key) compiled;
       };
+    in
+    {
+      inherit lock member;
+      folder = folder.${member};
+      src = tree (of // { whole = map (i: i.key) compiled; });
+      # to compile the outside crates alone: of our files, the empty roots Cargo asks for
+      outside = tree (of // { only = f: lib.any (r: lib.hasInfix r f) [ "/src/lib.rs" "/src/main.rs" "/src/bin/" "/benches/" ]; });
     };
 
   # the workspace as Cargo knows it, with nothing to compile (tests/default.nix, cargo-nix)

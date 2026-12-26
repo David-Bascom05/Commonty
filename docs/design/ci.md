@@ -1276,7 +1276,8 @@ the test passed only if every one did. No job takes anything another one
 built, but three slow parts that only `flake.lock` changes (the ZFS module,
 the boot signer, the secrets' reader: `tests/kept.nix`), which main keeps in
 its cache by store path (`kept.yml`), as it does the outside crates of
-the flake's checks, each a derivation of its own. All on GitHub's own runners; what they need of one is in
+the flake's checks, each a derivation of its own, and those of the two Workers
+as compiled for them (`core/wasm.nix`). All on GitHub's own runners; what they need of one is in
 [repository-ci.md](repository-ci.md), VM tests.
 
 ## Units and their promises

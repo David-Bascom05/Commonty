@@ -9,7 +9,9 @@ on:
     paths:
       - flake.lock
       - Cargo.nix
+      - Cargo.lock
       - core/rust.nix
+      - core/wasm.nix
       - tests/kept.nix
       - os/base/system/kernel.nix
       - .github/kept.py
