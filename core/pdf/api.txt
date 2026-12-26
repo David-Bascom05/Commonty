@@ -1,0 +1,443 @@
+# commonty-pdf: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: pub mod cancel
+crate: pub mod cmap
+crate: pub mod content
+crate: pub mod crypt
+crate: pub mod document
+crate: pub mod encoding
+crate: pub mod error
+crate: pub mod filters
+crate: pub mod font
+crate: pub mod fonts
+crate: pub mod function
+crate: pub mod glyph
+crate: pub mod image
+crate: pub mod lexer
+crate: pub mod limits
+crate: pub mod object
+crate: pub mod page
+crate: pub mod parse
+crate: pub mod raster
+crate: pub mod render
+crate: pub mod text
+crate: pub mod type1
+crate: pub mod xref
+crate: pub use cancel::Cancel
+crate: pub use document::
+crate: pub use error::Error
+crate: pub use error::Result
+crate: pub use lexer::
+crate: pub use limits::Limits
+crate: pub use object::
+crate: pub use page::
+crate: pub use parse::
+crate: pub use text::
+crate: pub use xref::
+crate::cancel: #[derive(Clone, Debug, Default)] pub struct Cancel(Arc<AtomicBool>, Option<Instant>)
+crate::cancel: impl Cancel
+crate::cancel: impl Cancel :: pub fn check(&self) -> crate::error::Result<()>
+crate::cancel: impl Cancel :: pub fn new() -> Cancel
+crate::cancel: impl Cancel :: pub fn stop(&self)
+crate::cancel: impl Cancel :: pub fn stopped(&self) -> bool
+crate::cancel: impl Cancel :: pub fn within(&self, ms: u64) -> Cancel
+crate::cff: pub fn glyph_count(cff: &[u8]) -> Option<usize>
+crate::cff: pub fn units_per_em(cff: &[u8]) -> u16
+crate::cff: pub fn wrap(cff: &[u8]) -> Option<Vec<u8>>
+crate::cmap: #[derive(Clone, Debug, Default)] pub struct CMap
+crate::cmap: #[derive(Clone, Debug, Default)] pub struct CMap :: pub codespace: Vec<(u32, u32, usize)>
+crate::cmap: impl CMap
+crate::cmap: impl CMap :: pub fn code_len(&self, b: &[u8]) -> usize
+crate::cmap: impl CMap :: pub fn is_empty(&self) -> bool
+crate::cmap: impl CMap :: pub fn lookup(&self, c: u32) -> Option<String>
+crate::cmap: impl CMap :: pub fn parse(data: &[u8]) -> CMap
+crate::content: #[derive(Clone, Debug)] pub struct Op
+crate::content: #[derive(Clone, Debug)] pub struct Op :: pub inline: Option<Vec<u8>>
+crate::content: #[derive(Clone, Debug)] pub struct Op :: pub operands: Vec<Object>
+crate::content: #[derive(Clone, Debug)] pub struct Op :: pub operator: Vec<u8>
+crate::content: impl Op
+crate::content: impl Op :: pub fn is(&self, name: &str) -> bool
+crate::content: impl Op :: pub fn num(&self, i: usize) -> f64
+crate::content: pub fn operations(data: &[u8], max: u64, nesting: usize, cancel: &Cancel) -> Result<Vec<Op>>
+crate::crypt: #[derive(Clone, Debug)] pub struct Crypt
+crate::crypt: #[derive(Clone, Debug)] pub struct Crypt :: pub dict: Option<ObjId>
+crate::crypt: #[derive(Clone, Debug)] pub struct Crypt :: pub encrypt_metadata: bool
+crate::crypt: impl Aes
+crate::crypt: impl Crypt
+crate::crypt: impl Crypt :: pub fn open(enc: &Dict, id0: &[u8], dict: Option<ObjId>) -> Option<Crypt>
+crate::crypt: impl Crypt :: pub fn stream(&self, id: ObjId, data: &[u8]) -> Vec<u8>
+crate::crypt: impl Crypt :: pub fn strings(&self, id: ObjId, o: &Object) -> Object
+crate::crypt: pub fn aes_block_for_tests(key: &[u8], block: &[u8; 16], decrypt: bool) -> Option<[u8; 16]>
+crate::crypt: pub fn aes_cbc_decrypt(key: &[u8], data: &[u8]) -> Option<Vec<u8>>
+crate::crypt: pub fn aes_cbc_encrypt(key: &[u8], iv: [u8; 16], data: &[u8]) -> Option<Vec<u8>>
+crate::crypt: pub fn md5(data: &[u8]) -> [u8; 16]
+crate::crypt: pub fn rc4(key: &[u8], data: &[u8]) -> Vec<u8>
+crate::document: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Header
+crate::document: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Header :: pub at: usize
+crate::document: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Header :: pub major: u8
+crate::document: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Header :: pub minor: u8
+crate::document: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Header :: pub span: Span
+crate::document: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Location
+crate::document: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Location :: File { span: Span }
+crate::document: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Location :: InStream { stream: u32, index: u32 }
+crate::document: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Located
+crate::document: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Located :: pub id: ObjId
+crate::document: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Located :: pub location: Location
+crate::document: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Located :: pub revision: usize
+crate::document: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Warning
+crate::document: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Warning :: pub at: usize
+crate::document: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Warning :: pub what: String
+crate::document: impl Document
+crate::document: impl Document :: pub fn data(&self) -> &[u8]
+crate::document: impl Document :: pub fn dict_get(&self, d: &Dict, key: &str) -> Option<Arc<Object>>
+crate::document: impl Document :: pub fn get(&self, id: ObjId) -> Result<Arc<Object>>
+crate::document: impl Document :: pub fn header(&self) -> &Header
+crate::document: impl Document :: pub fn limits(&self) -> &Limits
+crate::document: impl Document :: pub fn locate(&self, num: u32) -> Option<&Located>
+crate::document: impl Document :: pub fn located(&self) -> impl Iterator<Item = &Located>
+crate::document: impl Document :: pub fn open(data: Vec<u8>, limits: Limits, cancel: &Cancel) -> Result<Document>
+crate::document: impl Document :: pub fn raw(&self, num: u32) -> Option<&[u8]>
+crate::document: impl Document :: pub fn resolve(&self, o: &Object) -> Arc<Object>
+crate::document: impl Document :: pub fn revisions(&self) -> &[Revision]
+crate::document: impl Document :: pub fn root(&self) -> Option<ObjId>
+crate::document: impl Document :: pub fn size(&self) -> u32
+crate::document: impl Document :: pub fn stream_data(&self, o: &Object, cancel: &Cancel) -> Result<Vec<u8>>
+crate::document: impl Document :: pub fn stream_decoded(&self, o: &Object, cancel: &Cancel) -> Result<filters::Decoded>
+crate::document: impl Document :: pub fn stream_raw(&self, o: &Object) -> Option<&[u8]>
+crate::document: impl Document :: pub fn trailer(&self) -> &Dict
+crate::document: impl Document :: pub fn trailing(&self) -> Span
+crate::document: impl Document :: pub fn warnings(&self) -> &[Warning]
+crate::document: pub struct Document
+crate::encoding: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Base
+crate::encoding: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Base :: MacRoman
+crate::encoding: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Base :: Standard
+crate::encoding: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Base :: WinAnsi
+crate::encoding: pub fn base_named(name: &str) -> Option<Base>
+crate::encoding: pub fn decode(base: Base, code: u8) -> Option<char>
+crate::encoding: pub fn glyph_name(c: char) -> Option<&'static str>
+crate::encoding: pub fn glyph_unicode(name: &str) -> Option<char>
+crate::error: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Error
+crate::error: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Error :: Cancelled
+crate::error: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Error :: Cycle(crate::ObjId)
+crate::error: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Error :: Encrypted
+crate::error: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Error :: Limit(&'static str)
+crate::error: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Error :: Missing(crate::ObjId)
+crate::error: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Error :: NotPdf
+crate::error: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Error :: Syntax { at: usize, what: &'static str }
+crate::error: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Error :: Unsupported(&'static str)
+crate::error: impl fmt::Display for Error
+crate::error: impl std::error::Error for Error
+crate::error: pub type Result<T> = std::result::Result<T, Error>
+crate::filters: #[derive(Clone, Debug, PartialEq)] pub struct Decoded
+crate::filters: #[derive(Clone, Debug, PartialEq)] pub struct Decoded :: pub damaged: bool
+crate::filters: #[derive(Clone, Debug, PartialEq)] pub struct Decoded :: pub data: Vec<u8>
+crate::filters: #[derive(Clone, Debug, PartialEq)] pub struct Decoded :: pub image: Option<(Name, Dict)>
+crate::filters: pub fn chain(dict: &Dict) -> Vec<(Name, Dict)>
+crate::filters: pub fn decode(raw: &[u8], chain: &[(Name, Dict)], limits: &Limits, cancel: &Cancel) -> Result<Decoded>
+crate::font: #[derive(Clone, Copy, Debug, Default, PartialEq)] pub struct Style
+crate::font: #[derive(Clone, Copy, Debug, Default, PartialEq)] pub struct Style :: pub bold: bool
+crate::font: #[derive(Clone, Copy, Debug, Default, PartialEq)] pub struct Style :: pub oblique: bool
+crate::font: #[derive(Clone, Debug)] pub enum Face
+crate::font: #[derive(Clone, Debug)] pub enum Face :: Embedded(Arc<Vec<u8>>)
+crate::font: #[derive(Clone, Debug)] pub enum Face :: Nothing
+crate::font: #[derive(Clone, Debug)] pub enum Face :: Stand(&'static[u8], Style)
+crate::font: #[derive(Clone, Debug)] pub enum Face :: Type1(Arc<crate::type1::Type1>)
+crate::font: #[derive(Clone, Debug)] pub struct Font
+crate::font: #[derive(Clone, Debug)] pub struct Font :: pub base_font: String
+crate::font: #[derive(Clone, Debug)] pub struct Font :: pub cff_names: bool
+crate::font: #[derive(Clone, Debug)] pub struct Font :: pub cid_gid: Option<Vec<u16>>
+crate::font: #[derive(Clone, Debug)] pub struct Font :: pub composite: bool
+crate::font: #[derive(Clone, Debug)] pub struct Font :: pub face: Face
+crate::font: #[derive(Clone, Debug)] pub struct Font :: pub gid_is_code: bool
+crate::font: #[derive(Clone, Debug)] pub struct Font :: pub type3: Option<Type3>
+crate::font: #[derive(Clone, Debug)] pub struct Type3
+crate::font: #[derive(Clone, Debug)] pub struct Type3 :: pub matrix: [f64; 6]
+crate::font: #[derive(Clone, Debug)] pub struct Type3 :: pub procs: Dict
+crate::font: #[derive(Clone, Debug)] pub struct Type3 :: pub resources: Option<Dict>
+crate::font: #[derive(Clone, Debug, PartialEq)] pub struct Glyph
+crate::font: #[derive(Clone, Debug, PartialEq)] pub struct Glyph :: pub code: u32
+crate::font: #[derive(Clone, Debug, PartialEq)] pub struct Glyph :: pub space: bool
+crate::font: #[derive(Clone, Debug, PartialEq)] pub struct Glyph :: pub text: String
+crate::font: #[derive(Clone, Debug, PartialEq)] pub struct Glyph :: pub width: f64
+crate::font: impl Font
+crate::font: impl Font :: pub fn glyph_name(&self, code: u8) -> Option<String>
+crate::font: impl Font :: pub fn glyphs(&self, s: &[u8]) -> Vec<Glyph>
+crate::font: impl Font :: pub fn load(doc: &Document, dict: &Dict, cancel: &Cancel) -> Font
+crate::font: pub fn stand_in(base_font: &str) -> Face
+crate::fonts: pub const PUBLIC_SANS: &[u8]
+crate::fonts: pub const TINOS_BOLD: &[u8]
+crate::fonts: pub const TINOS_BOLD_ITALIC: &[u8]
+crate::fonts: pub const TINOS_ITALIC: &[u8]
+crate::fonts: pub const TINOS_REGULAR: &[u8]
+crate::fonts: pub fn times(bold: bool, italic: bool) -> &'static[u8]
+crate::function: #[derive(Clone, Debug)] pub enum Function
+crate::function: #[derive(Clone, Debug)] pub enum Function :: Exponential { domain: [f64; 2], c0: Vec<f64>, c1: Vec<f64>, n: f64 }
+crate::function: #[derive(Clone, Debug)] pub enum Function :: Sampled { domain: Vec<f64>, range: Vec<f64>, size: Vec<usize>, samples: Vec<f64>, outputs: usize }
+crate::function: #[derive(Clone, Debug)] pub enum Function :: Stitching { domain: [f64; 2], funcs: Vec<Function>, bounds: Vec<f64>, encode: Vec<f64> }
+crate::function: impl Function
+crate::function: impl Function :: pub fn domain(&self) -> [f64; 2]
+crate::function: impl Function :: pub fn eval(&self, x: f64) -> Vec<f64>
+crate::function: impl Function :: pub fn load(doc: &Document, o: &Object, depth: usize) -> Option<Function>
+crate::function: impl Function :: pub fn outputs(&self) -> usize
+crate::glyph: #[derive(Clone, Copy, Debug, PartialEq)] pub enum Cmd
+crate::glyph: #[derive(Clone, Copy, Debug, PartialEq)] pub enum Cmd :: Close
+crate::glyph: #[derive(Clone, Copy, Debug, PartialEq)] pub enum Cmd :: Cubic(f64, f64, f64, f64, f64, f64)
+crate::glyph: #[derive(Clone, Copy, Debug, PartialEq)] pub enum Cmd :: Line(f64, f64)
+crate::glyph: #[derive(Clone, Copy, Debug, PartialEq)] pub enum Cmd :: Move(f64, f64)
+crate::glyph: #[derive(Clone, Copy, Debug, PartialEq)] pub enum Cmd :: Quad(f64, f64, f64, f64)
+crate::glyph: impl OutlineBuilder for B
+crate::glyph: pub fn outline(font: &Font, g: &Glyph) -> Option<Vec<Cmd>>
+crate::glyphnames: pub static NAMES: &[(&str, u32)]
+crate::image: #[derive(Clone, Debug, PartialEq)] pub struct Picture
+crate::image: #[derive(Clone, Debug, PartialEq)] pub struct Picture :: pub height: usize
+crate::image: #[derive(Clone, Debug, PartialEq)] pub struct Picture :: pub rgba: Vec<u8>
+crate::image: #[derive(Clone, Debug, PartialEq)] pub struct Picture :: pub stencil: bool
+crate::image: #[derive(Clone, Debug, PartialEq)] pub struct Picture :: pub width: usize
+crate::image: impl Space
+crate::image: pub fn load(doc: &Document, obj: &Object, cancel: &Cancel, depth: usize) -> Result<Option<Picture>>
+crate::lexer: #[derive(Clone, Debug, PartialEq)] pub enum TokenKind
+crate::lexer: #[derive(Clone, Debug, PartialEq)] pub enum TokenKind :: ArrayClose
+crate::lexer: #[derive(Clone, Debug, PartialEq)] pub enum TokenKind :: ArrayOpen
+crate::lexer: #[derive(Clone, Debug, PartialEq)] pub enum TokenKind :: Comment
+crate::lexer: #[derive(Clone, Debug, PartialEq)] pub enum TokenKind :: DictClose
+crate::lexer: #[derive(Clone, Debug, PartialEq)] pub enum TokenKind :: DictOpen
+crate::lexer: #[derive(Clone, Debug, PartialEq)] pub enum TokenKind :: Int(i64)
+crate::lexer: #[derive(Clone, Debug, PartialEq)] pub enum TokenKind :: Keyword(Vec<u8>)
+crate::lexer: #[derive(Clone, Debug, PartialEq)] pub enum TokenKind :: Name(Vec<u8>)
+crate::lexer: #[derive(Clone, Debug, PartialEq)] pub enum TokenKind :: Real(f64)
+crate::lexer: #[derive(Clone, Debug, PartialEq)] pub enum TokenKind :: String { bytes: Vec<u8>, hex: bool }
+crate::lexer: #[derive(Clone, Debug, PartialEq)] pub struct Token
+crate::lexer: #[derive(Clone, Debug, PartialEq)] pub struct Token :: pub kind: TokenKind
+crate::lexer: #[derive(Clone, Debug, PartialEq)] pub struct Token :: pub span: Span
+crate::lexer: impl<'a> Lexer<'a>
+crate::lexer: impl<'a> Lexer<'a> :: pub fn new(data: &'a[u8], pos: usize) -> Lexer<'a>
+crate::lexer: impl<'a> Lexer<'a> :: pub fn next_raw(&mut self) -> Option<Token>
+crate::lexer: impl<'a> Lexer<'a> :: pub fn next_token(&mut self) -> Option<Token>
+crate::lexer: impl<'a> Lexer<'a> :: pub fn skip_space(&mut self)
+crate::lexer: pub fn is_delim(b: u8) -> bool
+crate::lexer: pub fn is_space(b: u8) -> bool
+crate::lexer: pub struct Lexer<'a>
+crate::lexer: pub struct Lexer<'a> :: pub data: &'a[u8]
+crate::lexer: pub struct Lexer<'a> :: pub pos: usize
+crate::limits: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Limits
+crate::limits: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Limits :: pub file_bytes: usize
+crate::limits: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Limits :: pub form_depth: usize
+crate::limits: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Limits :: pub nesting: usize
+crate::limits: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Limits :: pub objects: usize
+crate::limits: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Limits :: pub operators: u64
+crate::limits: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Limits :: pub page_bytes: usize
+crate::limits: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Limits :: pub page_ms: u64
+crate::limits: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Limits :: pub page_tree_depth: usize
+crate::limits: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Limits :: pub picture_pixels: u64
+crate::limits: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Limits :: pub raster_pixels: u64
+crate::limits: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Limits :: pub revisions: usize
+crate::limits: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Limits :: pub stream_bytes: usize
+crate::limits: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Limits :: pub stream_ratio: usize
+crate::limits: impl Default for Limits
+crate::object: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)] pub struct ObjId
+crate::object: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)] pub struct ObjId :: pub gen: u16
+crate::object: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)] pub struct ObjId :: pub num: u32
+crate::object: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)] pub struct Span
+crate::object: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)] pub struct Span :: pub end: usize
+crate::object: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)] pub struct Span :: pub start: usize
+crate::object: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct PdfString
+crate::object: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct PdfString :: pub bytes: Vec<u8>
+crate::object: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct PdfString :: pub hex: bool
+crate::object: #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)] pub struct Name(pub Vec<u8>)
+crate::object: #[derive(Clone, Debug, PartialEq)] pub enum Object
+crate::object: #[derive(Clone, Debug, PartialEq)] pub enum Object :: Array(Vec<Object>)
+crate::object: #[derive(Clone, Debug, PartialEq)] pub enum Object :: Bool(bool)
+crate::object: #[derive(Clone, Debug, PartialEq)] pub enum Object :: Dict(Dict)
+crate::object: #[derive(Clone, Debug, PartialEq)] pub enum Object :: Int(i64)
+crate::object: #[derive(Clone, Debug, PartialEq)] pub enum Object :: Name(Name)
+crate::object: #[derive(Clone, Debug, PartialEq)] pub enum Object :: Null
+crate::object: #[derive(Clone, Debug, PartialEq)] pub enum Object :: Real(f64)
+crate::object: #[derive(Clone, Debug, PartialEq)] pub enum Object :: Ref(ObjId)
+crate::object: #[derive(Clone, Debug, PartialEq)] pub enum Object :: Stream(Stream)
+crate::object: #[derive(Clone, Debug, PartialEq)] pub enum Object :: String(PdfString)
+crate::object: #[derive(Clone, Debug, PartialEq)] pub struct Stream
+crate::object: #[derive(Clone, Debug, PartialEq)] pub struct Stream :: pub data: StreamData
+crate::object: #[derive(Clone, Debug, PartialEq)] pub struct Stream :: pub dict: Dict
+crate::object: #[derive(Clone, Debug, PartialEq, Eq)] pub enum StreamData
+crate::object: #[derive(Clone, Debug, PartialEq, Eq)] pub enum StreamData :: InFile(Span)
+crate::object: #[derive(Clone, Debug, PartialEq, Eq)] pub enum StreamData :: Owned(Vec<u8>)
+crate::object: impl Name
+crate::object: impl Name :: pub fn as_str(&self) -> Option<&str>
+crate::object: impl Name :: pub fn new(s: &str) -> Name
+crate::object: impl ObjId
+crate::object: impl ObjId :: pub fn new(num: u32, gen: u16) -> ObjId
+crate::object: impl Object
+crate::object: impl Object :: pub fn as_array(&self) -> Option<&[Object]>
+crate::object: impl Object :: pub fn as_dict(&self) -> Option<&Dict>
+crate::object: impl Object :: pub fn as_f64(&self) -> Option<f64>
+crate::object: impl Object :: pub fn as_i64(&self) -> Option<i64>
+crate::object: impl Object :: pub fn as_name(&self) -> Option<&Name>
+crate::object: impl Object :: pub fn as_ref(&self) -> Option<ObjId>
+crate::object: impl PartialEq<str> for Name
+crate::object: impl Span
+crate::object: impl Span :: pub fn is_empty(&self) -> bool
+crate::object: impl Span :: pub fn len(&self) -> usize
+crate::object: impl Span :: pub fn new(start: usize, end: usize) -> Span
+crate::object: impl Span :: pub fn of<'a>(&self, data: &'a[u8]) -> Option<&'a[u8]>
+crate::object: impl Span :: pub fn range(&self) -> Range<usize>
+crate::object: pub type Dict = BTreeMap<Name, Object>
+crate::page: #[derive(Clone, Debug)] pub struct Page
+crate::page: #[derive(Clone, Debug)] pub struct Page :: pub crop_box: [f64; 4]
+crate::page: #[derive(Clone, Debug)] pub struct Page :: pub dict: Dict
+crate::page: #[derive(Clone, Debug)] pub struct Page :: pub id: ObjId
+crate::page: #[derive(Clone, Debug)] pub struct Page :: pub media_box: [f64; 4]
+crate::page: #[derive(Clone, Debug)] pub struct Page :: pub rotate: i32
+crate::page: impl Document
+crate::page: impl Document :: pub fn catalog(&self) -> Result<Arc<Object>>
+crate::page: impl Document :: pub fn pages(&self, cancel: &Cancel) -> Result<Vec<Page>>
+crate::page: impl Document :: pub fn title(&self) -> Option<String>
+crate::page: impl Page
+crate::page: impl Page :: pub fn size(&self) -> (f64, f64)
+crate::page: impl Page :: pub fn to_view(&self, x: f64, y: f64) -> (f64, f64)
+crate::page: pub fn text_string(b: &[u8]) -> String
+crate::parse: #[derive(Clone, Debug, PartialEq)] pub struct Indirect
+crate::parse: #[derive(Clone, Debug, PartialEq)] pub struct Indirect :: pub id: ObjId
+crate::parse: #[derive(Clone, Debug, PartialEq)] pub struct Indirect :: pub object: Object
+crate::parse: #[derive(Clone, Debug, PartialEq)] pub struct Indirect :: pub span: Span
+crate::parse: impl<'a> Parser<'a>
+crate::parse: impl<'a> Parser<'a> :: pub fn indirect(&mut self, length_of: &mut dyn FnMut(ObjId) -> Option<i64>) -> Result<Indirect>
+crate::parse: impl<'a> Parser<'a> :: pub fn new(data: &'a[u8], pos: usize, max_nesting: usize) -> Parser<'a>
+crate::parse: impl<'a> Parser<'a> :: pub fn object(&mut self) -> Result<Object>
+crate::parse: pub fn find(data: &[u8], from: usize, needle: &[u8]) -> Option<usize>
+crate::parse: pub fn rfind(data: &[u8], to: usize, needle: &[u8]) -> Option<usize>
+crate::parse: pub struct Parser<'a>
+crate::parse: pub struct Parser<'a> :: pub lex: Lexer<'a>
+crate::parse: pub struct Parser<'a> :: pub warnings: Vec<(usize, &'static str)>
+crate::raster: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Cap
+crate::raster: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Cap :: Butt
+crate::raster: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Cap :: Round
+crate::raster: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Cap :: Square
+crate::raster: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Join
+crate::raster: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Join :: Bevel
+crate::raster: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Join :: Miter
+crate::raster: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Join :: Round
+crate::raster: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Rule
+crate::raster: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Rule :: EvenOdd
+crate::raster: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Rule :: NonZero
+crate::raster: #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)] pub enum Blend
+crate::raster: #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)] pub enum Blend :: Color
+crate::raster: #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)] pub enum Blend :: ColorBurn
+crate::raster: #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)] pub enum Blend :: ColorDodge
+crate::raster: #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)] pub enum Blend :: Darken
+crate::raster: #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)] pub enum Blend :: Difference
+crate::raster: #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)] pub enum Blend :: Exclusion
+crate::raster: #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)] pub enum Blend :: HardLight
+crate::raster: #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)] pub enum Blend :: Hue
+crate::raster: #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)] pub enum Blend :: Lighten
+crate::raster: #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)] pub enum Blend :: Luminosity
+crate::raster: #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)] pub enum Blend :: Multiply
+crate::raster: #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)] pub enum Blend :: Normal
+crate::raster: #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)] pub enum Blend :: Overlay
+crate::raster: #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)] pub enum Blend :: Saturation
+crate::raster: #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)] pub enum Blend :: Screen
+crate::raster: #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)] pub enum Blend :: SoftLight
+crate::raster: #[derive(Clone, Debug)] pub struct Stroke
+crate::raster: #[derive(Clone, Debug)] pub struct Stroke :: pub cap: Cap
+crate::raster: #[derive(Clone, Debug)] pub struct Stroke :: pub dash: Vec<f64>
+crate::raster: #[derive(Clone, Debug)] pub struct Stroke :: pub join: Join
+crate::raster: #[derive(Clone, Debug)] pub struct Stroke :: pub miter_limit: f64
+crate::raster: #[derive(Clone, Debug)] pub struct Stroke :: pub phase: f64
+crate::raster: #[derive(Clone, Debug)] pub struct Stroke :: pub width: f64
+crate::raster: #[derive(Clone, Debug, Default)] pub struct Path
+crate::raster: #[derive(Clone, Debug, Default)] pub struct Path :: pub subs: Vec<(Poly, bool)>
+crate::raster: #[derive(Clone, Debug, PartialEq)] pub struct Bitmap
+crate::raster: #[derive(Clone, Debug, PartialEq)] pub struct Bitmap :: pub blend: Blend
+crate::raster: #[derive(Clone, Debug, PartialEq)] pub struct Bitmap :: pub data: Vec<u8>
+crate::raster: #[derive(Clone, Debug, PartialEq)] pub struct Bitmap :: pub height: usize
+crate::raster: #[derive(Clone, Debug, PartialEq)] pub struct Bitmap :: pub width: usize
+crate::raster: #[derive(Clone, Debug, PartialEq)] pub struct Mask
+crate::raster: #[derive(Clone, Debug, PartialEq)] pub struct Mask :: pub data: Vec<u8>
+crate::raster: #[derive(Clone, Debug, PartialEq)] pub struct Mask :: pub height: usize
+crate::raster: #[derive(Clone, Debug, PartialEq)] pub struct Mask :: pub width: usize
+crate::raster: impl Bitmap
+crate::raster: impl Bitmap :: pub fn fill(&mut self, polys: &[Poly], rule: Rule, rgb: [u8; 3], alpha: f64, clip: Option<&Mask>)
+crate::raster: impl Bitmap :: pub fn new(width: usize, height: usize, max_pixels: u64) -> Result<Bitmap>
+crate::raster: impl Bitmap :: pub fn paint(&mut self, cov: &[u8], rgb: [u8; 3], alpha: f64, clip: Option<&Mask>)
+crate::raster: impl Bitmap :: pub fn pixel(&self, x: usize, y: usize) -> [u8; 4]
+crate::raster: impl Bitmap :: pub fn put(&mut self, o: usize, rgb: [f64; 3], k: f64)
+crate::raster: impl Bitmap :: pub fn to_png(&self) -> Result<Vec<u8>>
+crate::raster: impl Blend
+crate::raster: impl Blend :: pub fn blend_rgb(self, b: [f64; 3], s: [f64; 3]) -> [f64; 3]
+crate::raster: impl Blend :: pub fn named(n: &str) -> Blend
+crate::raster: impl Mask
+crate::raster: impl Mask :: pub fn all(width: usize, height: usize) -> Mask
+crate::raster: impl Mask :: pub fn from_fill(width: usize, height: usize, polys: &[Poly], rule: Rule) -> Mask
+crate::raster: impl Mask :: pub fn intersect(&mut self, o: &Mask)
+crate::raster: impl Path
+crate::raster: impl Path :: pub fn clear(&mut self)
+crate::raster: impl Path :: pub fn close(&mut self)
+crate::raster: impl Path :: pub fn curve_to(&mut self, c1: Point, c2: Point, p: Point)
+crate::raster: impl Path :: pub fn is_empty(&self) -> bool
+crate::raster: impl Path :: pub fn last(&self) -> Option<Point>
+crate::raster: impl Path :: pub fn line_to(&mut self, p: Point)
+crate::raster: impl Path :: pub fn move_to(&mut self, p: Point)
+crate::raster: impl Path :: pub fn polys(&self) -> Vec<(Poly, bool)>
+crate::raster: impl Path :: pub fn rect(&mut self, x: f64, y: f64, w: f64, h: f64)
+crate::raster: pub fn coverage(width: usize, height: usize, polys: &[Poly], rule: Rule) -> Vec<u8>
+crate::raster: pub fn stroke(subs: &[(Poly, bool)], s: &Stroke) -> Vec<Poly>
+crate::raster: pub type Point = (f64, f64)
+crate::raster: pub type Poly = Vec<Point>
+crate::render: impl Cs
+crate::render: impl Document
+crate::render: impl Document :: pub fn render_page(&self, page: &Page, scale: f64, cancel: &Cancel) -> Result<Bitmap>
+crate::render: impl R<'_>
+crate::render: impl Shading
+crate::render: pub fn cmyk(c: f64, m: f64, y: f64, k: f64) -> [u8; 3]
+crate::text: #[derive(Clone, Copy, Debug, PartialEq)] pub struct Mat(pub[f64; 6])
+crate::text: #[derive(Clone, Debug, Default, PartialEq)] pub struct PageText
+crate::text: #[derive(Clone, Debug, Default, PartialEq)] pub struct PageText :: pub glyphs: Vec<TextGlyph>
+crate::text: #[derive(Clone, Debug, PartialEq)] pub struct Line
+crate::text: #[derive(Clone, Debug, PartialEq)] pub struct Line :: pub glyphs: Vec<TextGlyph>
+crate::text: #[derive(Clone, Debug, PartialEq)] pub struct Line :: pub text: String
+crate::text: #[derive(Clone, Debug, PartialEq)] pub struct TextGlyph
+crate::text: #[derive(Clone, Debug, PartialEq)] pub struct TextGlyph :: pub size: f64
+crate::text: #[derive(Clone, Debug, PartialEq)] pub struct TextGlyph :: pub text: String
+crate::text: #[derive(Clone, Debug, PartialEq)] pub struct TextGlyph :: pub x0: f64
+crate::text: #[derive(Clone, Debug, PartialEq)] pub struct TextGlyph :: pub x1: f64
+crate::text: #[derive(Clone, Debug, PartialEq)] pub struct TextGlyph :: pub y: f64
+crate::text: impl Document
+crate::text: impl Document :: pub fn page_content(&self, page: &Page, cancel: &Cancel) -> Result<Vec<u8>>
+crate::text: impl Document :: pub fn page_text(&self, page: &Page, cancel: &Cancel) -> Result<PageText>
+crate::text: impl Line
+crate::text: impl Line :: pub fn view_box(&self, page: &Page) -> [f64; 4]
+crate::text: impl Mat
+crate::text: impl Mat :: pub const ID: Mat
+crate::text: impl Mat :: pub fn apply(&self, x: f64, y: f64) -> (f64, f64)
+crate::text: impl Mat :: pub fn scale(&self) -> f64
+crate::text: impl Mat :: pub fn then(self, o: Mat) -> Mat
+crate::text: impl PageText
+crate::text: impl PageText :: pub fn lines(&self) -> Vec<Line>
+crate::text: impl PageText :: pub fn plain(&self) -> String
+crate::text: impl Run<'_>
+crate::type1: #[derive(Debug)] pub struct Type1
+crate::type1: #[derive(Debug)] pub struct Type1 :: pub encoding: HashMap<u8, String>
+crate::type1: impl Run<'_>
+crate::type1: impl Type1
+crate::type1: impl Type1 :: pub fn has(&self, name: &str) -> bool
+crate::type1: impl Type1 :: pub fn outline(&self, name: &str) -> Option<Vec<Cmd>>
+crate::type1: impl Type1 :: pub fn parse(file: &[u8]) -> Option<Type1>
+crate::xref: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Entry
+crate::xref: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Entry :: Free { next: u32, gen: u16 }
+crate::xref: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Entry :: InStream { stream: u32, index: u32 }
+crate::xref: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Entry :: InUse { offset: usize, gen: u16 }
+crate::xref: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum RevisionKind
+crate::xref: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum RevisionKind :: Hybrid
+crate::xref: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum RevisionKind :: Repaired
+crate::xref: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum RevisionKind :: Stream
+crate::xref: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum RevisionKind :: Table
+crate::xref: #[derive(Clone, Debug)] pub struct Revision
+crate::xref: #[derive(Clone, Debug)] pub struct Revision :: pub end: usize
+crate::xref: #[derive(Clone, Debug)] pub struct Revision :: pub entries: BTreeMap<u32, Entry>
+crate::xref: #[derive(Clone, Debug)] pub struct Revision :: pub kind: RevisionKind
+crate::xref: #[derive(Clone, Debug)] pub struct Revision :: pub prev: Option<usize>
+crate::xref: #[derive(Clone, Debug)] pub struct Revision :: pub startxref: usize
+crate::xref: #[derive(Clone, Debug)] pub struct Revision :: pub startxref_span: Span
+crate::xref: #[derive(Clone, Debug)] pub struct Revision :: pub trailer: Dict
+crate::xref: #[derive(Clone, Debug)] pub struct Revision :: pub trailer_span: Span
+crate::xref: #[derive(Clone, Debug)] pub struct Revision :: pub xref_span: Span
+crate::xref: pub fn find_startxref(data: &[u8]) -> Option<(usize, Span)>
+crate::xref: pub fn read_section(data: &[u8], at: usize, limits: &Limits, cancel: &Cancel) -> Result<Revision>
