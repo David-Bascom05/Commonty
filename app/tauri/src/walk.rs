@@ -233,7 +233,7 @@ fn walk_apps() -> Vec<&'static str> {
 /// but those the person turned off in Settings, Apps. The steps that look at
 /// Home hold to these names (window.__home), so an app the build or Home
 /// leaves out is a walk that fails
-pub(crate) const HOME: [&str; 11] = ["Mail", "Files", "Photos", "Movies", "Music", "Pages", "Git", "Projects", "Games", "Computers", "Passwords"];
+pub(crate) const HOME: [&str; 12] = ["Mail", "Files", "Photos", "Movies", "Music", "Pages", "Git", "Projects", "AI", "Games", "Computers", "Passwords"];
 
 // Settings, Apps, made up: the account's choices and what still runs (a
 // game server)
@@ -536,6 +536,7 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
         "network" => crate::walk_games::network(&args["action"]),
         "projects" => crate::walk_projects::projects(&args["action"]),
         "computers" => crate::walk_computers::computers(&args["action"]),
+        "ai" => crate::walk_ai::ai(&args["action"]),
         // the clipboard is the real one, Xvfb's; two seconds stand for the ninety
         "passwords" if args["action"]["do"] == "copy" => match (APP.get(), args["action"]["text"].as_str()) {
             (Some(app), Some(t)) => crate::copying::copy(app, zeroize::Zeroizing::new(t.to_string()), std::time::Duration::from_secs(2)).map(|()| json!({ "copied": true })),
@@ -694,6 +695,11 @@ fn unlock(pin: Option<String>) -> Result<(), String> {
     }
     w.unlocked = true;
     Ok(())
+}
+
+/// Whether the walk's app is unlocked
+pub(crate) fn unlocked() -> bool {
+    world().unlocked
 }
 
 fn lock() {
@@ -2759,7 +2765,8 @@ fn desktop() -> Vec<Step> {
         // network is gone from Home within 100 ms, from search and from its
         // own screen; a game server still running is asked about; all on
         // again after
-        s("AppsTab", "__w.click('c-sidenav button', 'Apps')", "=document.querySelectorAll('.apps-tab .sect:first-child c-row').length === window.__home.length && [...document.querySelectorAll('.apps-tab .sect h2')].map((h) => h.textContent).join() === 'Your apps,In ourfamily,In acme' && [...document.querySelectorAll('.apps-tab c-toggle button')].every((b) => b.ariaChecked === 'true')"),
+        // every app but AI, which is turned on and off in itself
+        s("AppsTab", "__w.click('c-sidenav button', 'Apps')", "=document.querySelectorAll('.apps-tab .sect:first-child c-row').length === window.__home.length - 1 && !document.querySelector('.apps-tab c-row[data-app=ai]') && [...document.querySelectorAll('.apps-tab .sect h2')].map((h) => h.textContent).join() === 'Your apps,In ourfamily,In acme' && [...document.querySelectorAll('.apps-tab c-toggle button')].every((b) => b.ariaChecked === 'true')"),
         s("AppsGitAsk", "__w.world({ netSlow: 800 }).then(() => document.querySelector('.apps-tab .sect:first-child c-row[data-app=git] c-toggle button').click())", "=document.querySelector('.apps-tab .app-ask:not([hidden]) .words')?.textContent === 'Git leaves Home and search on all your devices.' && document.querySelector('.apps-tab .app-ask:not([hidden]) .kept').textContent === 'Nothing is deleted: data, servers and sites are kept. Turning it back on restores it as it was.' && document.querySelector('.apps-tab .sect:first-child c-row[data-app=git] c-toggle button').ariaChecked === 'true'"),
         s("AppsGitOffHome", "(() => { window.__apps = -1; __w.click('.apps-tab .app-ask:not([hidden]) c-button.off button'); const t = performance.now(); __w.click('c-header .home'); setTimeout(() => { window.__apps = [...document.querySelectorAll('.home-page .app > span:last-child')].map((a) => a.textContent).join() === __w.homeWithout('Git') ? performance.now() - t : -1; }, 0); })()", "=window.__apps >= 0 && window.__apps < 100"),
         s("AppsGitScreen", "import('./app.js').then((m) => m.go('git'))", "=document.querySelector('.home-page') && !document.querySelector('.git-home') && document.querySelector('c-header .home span:last-child')?.textContent === 'Commonty'"),
@@ -2795,6 +2802,45 @@ fn desktop() -> Vec<Step> {
         // Games (docs/design/games.md, The Games screen): David's targets, failing in the walk.
         // The library painted within 100 ms of the tap, from what the app carries: every
         // game its name on a coloured tile, never a blank grid
+        // AI (docs/design/ai.md): the app's own screens, on made-up chats and a made-up provider
+        // Nothing to answer at first: a provider key is asked for, and nothing to download
+        s("AiHome", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'AI'), 300)", "=document.querySelector('.ai-start h1')?.textContent === 'Add a provider key' && document.querySelector('.ai-start .ai-keysat').textContent === 'Get a key at platform.claude.com. A Claude plan does not include one.' && !/download|GB/i.test(document.querySelector('.ai-page').textContent)"),
+        s("AiKeyWhere", "(() => { const p = document.querySelector('.ai-start select'); p.value = 'mistral'; p.dispatchEvent(new Event('change', { bubbles: true })); })()", "=document.querySelector('.ai-start .ai-keysat')?.textContent === 'Get a key at console.mistral.ai.'"),
+        // added, the page is ready to be typed in
+        s("AiReady", "(() => { const p = document.querySelector('.ai-start select'); p.value = 'anthropic'; p.dispatchEvent(new Event('change', { bubbles: true })); __w.type('.ai-start input[type=password]', 'made-up-key'); __w.click('.ai-start c-button button', 'Add key'); })()", "=document.activeElement === document.querySelector('.ai-composer textarea') && document.querySelector('.ai-pick select').selectedOptions[0]?.textContent === 'claude-opus-5-5 · Anthropic'"),
+        // a model on this computer is in its settings: the quick one first
+        s("AiModels", "__w.click('.ai-side c-sidenav button', 'Settings')", "=[...document.querySelectorAll('.ai-model c-row .title')].map((t) => t.firstChild.textContent).join() === 'Qwen3.5 2B,Qwen3.5 4B' && [...document.querySelectorAll('.ai-model .meta')].map((t) => t.textContent).join() === '1.3 GB · Apache-2.0,2.7 GB · Apache-2.0 · Better answers, half as fast · 1.5 GB more free space needed'"),
+        s("AiDownload", "__w.click('.ai-model .act', 'Download')", "=document.querySelector('.ai-model .ai-progress')?.value > 0 && [...document.querySelectorAll('.ai-model .act')].map((b) => b.textContent).join() === 'Pause' && / of 1\\.3 GB/.test(document.querySelector('.ai-model .meta').textContent) && document.querySelector('c-toggle button[aria-label=\"Use AI\"]').ariaChecked === 'true'"),
+        s("AiPaused", "setTimeout(() => __w.click('.ai-model .act', 'Pause'), 600)", "=[...document.querySelector('.ai-model').querySelectorAll('.act')].map((b) => b.textContent).join() === 'Remove,Resume' && document.querySelector('.ai-model .meta').textContent.startsWith('640.4 MB of 1.3 GB')"),
+        // what came of it is the person's to free, and it can be asked for again
+        s("AiPartRemoveAsk", "__w.click('.ai-model .act', 'Remove')", "=document.querySelector('.c-popup h2')?.textContent === 'Remove Qwen3.5 2B?' && document.querySelector('.c-popup').textContent.includes('640.4 MB on this device is freed.')"),
+        s("AiPartRemoved", "__w.click('.c-popup .c-btn', 'Remove')", "=!document.querySelector('.c-popup') && document.querySelector('.ai-model .meta').textContent === '1.3 GB · Apache-2.0' && [...document.querySelector('.ai-model').querySelectorAll('.act')].map((b) => b.textContent).join() === 'Download'"),
+        s("AiDownloadAgain", "__w.click('.ai-model .act', 'Download')", "=document.querySelector('.ai-model .ai-progress')?.value > 0"),
+        s("AiPausedAgain", "(() => { const t = setInterval(() => { if (document.querySelector('.ai-model .meta').textContent.startsWith('640.4 MB')) { clearInterval(t); __w.click('.ai-model .act', 'Pause'); } }, 50); })()", "=[...document.querySelector('.ai-model').querySelectorAll('.act')].map((b) => b.textContent).join() === 'Remove,Resume' && document.querySelector('.ai-model .meta').textContent.startsWith('640.4 MB of 1.3 GB')"),
+        s("AiDownloaded", "__w.click('.ai-model .act', 'Resume')", "=document.querySelector('.ai-model .act')?.textContent === 'Remove' && !document.querySelector('.ai-progress')"),
+        // what is typed is there again: after another screen, and after a lock with the last keys just pressed
+        s("AiTyped", "__w.click('.ai-side c-sidenav button', 'New chat'); setTimeout(() => { __w.type('.ai-composer textarea', 'How do I hang'); __w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'AI'), 300); }, 400)", "=document.querySelector('.ai-composer textarea')?.value === 'How do I hang' && document.activeElement === document.querySelector('.ai-composer textarea') && document.querySelector('.ai-pick select').selectedOptions[0]?.textContent === 'Qwen3.5 2B · this device' && document.querySelector('.ai-attach').hidden"),
+        s("AiTypedLock", "__w.type('.ai-composer textarea', 'How do I hang a shelf?'); __w.menu('Lock')", "=document.querySelector('.locked c-pin#pin, .locked c-button') && !document.body.textContent.includes('Kettle')"),
+        // nothing of the person's is left in the page meanwhile
+        s("AiForgotten", "import('./screens/ai/state.js').then((m) => { window.__ai = [m.ai.state, m.ai.chats, m.ai.opened.size, m.ai.live.size]; })", "=window.__ai?.join() === ',,0,0'"),
+        s("AiTypedKept", "__w.world({ updateReady: false }); __w.type('#pin input', '123456'); __w.click('.locked c-button button'); setTimeout(() => __w.click('.home-page .app', 'AI'), 600)", "=document.querySelector('.ai-composer textarea')?.value === 'How do I hang a shelf?'"),
+        // an answer comes word by word; what is typed under it meanwhile stays
+        s("AiWriting", "__w.click('.ai-send button'); setTimeout(() => __w.type('.ai-composer textarea', 'And a mirror?'), 700)", "=document.querySelector('[data-live] .ai-text')?.textContent.startsWith('Measure') && document.querySelector('.ai-send button').ariaLabel === 'Stop' && document.activeElement === document.querySelector('.ai-composer textarea') && document.querySelector('.ai-you').textContent === 'How do I hang a shelf?' && document.querySelector('.ai-side [aria-selected=true] .label').textContent === 'How do I hang a shelf?'"),
+        s("AiWritingLock", "window.__cut = document.querySelector('[data-live] .ai-text').textContent.length; __w.menu('Lock')", "=document.querySelector('.locked c-pin#pin, .locked c-button') && window.__cut > 0"),
+        // cut by the lock, it goes on where it was, and says at its end what answered
+        s("AiWentOn", "__w.world({ updateReady: false }); __w.type('#pin input', '123456'); __w.click('.locked c-button button'); setTimeout(() => __w.click('.home-page .app', 'AI'), 600); setTimeout(() => __w.click('.ai-recents button', 'How do I hang a shelf?'), 1200)", "=document.querySelector('.ai-answer .ai-text')?.textContent.startsWith('Measure the shelf twice') && document.querySelector('.ai-answer .ai-text').textContent.endsWith('tighten both.') && document.querySelectorAll('.ai-answer').length === 1 && document.querySelector('.ai-where')?.textContent === 'This device · Qwen3.5 2B' && document.querySelector('.ai-composer textarea').value === 'And a mirror?'"),
+        s("AiChat", "__w.click('.ai-recents button', 'Kettle descaling')", "=[...document.querySelectorAll('.ai-answer')].some((a) => a.textContent.includes('vinegar')) && document.querySelector('.ai-composer textarea').value === ''"),
+        s("AiEdit", "document.querySelector('.ai-you .ai-edit button').click()", "=document.querySelector('.ai-composer textarea').value === document.querySelector('.ai-you').firstChild.textContent && document.activeElement === document.querySelector('.ai-composer textarea')"),
+        s("AiDeleteAsk", "__w.click('.ai-head c-iconbutton button')", "=document.querySelector('.c-popup h2')?.textContent === 'Delete this chat?'"),
+        s("AiDeleted", "__w.click('.c-popup .c-btn.danger')", "=!document.querySelector('.c-popup') && [...document.querySelectorAll('.ai-recents .label')].map((a) => a.textContent).join() === 'How do I hang a shelf?,Trip to Lisbon'"),
+        // its settings, and nothing offered that does not work yet
+        s("AiSettings", "__w.click('.ai-side c-sidenav button', 'Settings')", "=[...document.querySelectorAll('.ai-main .sect h2')].map((h) => h.textContent).join() === 'AI,Models on this device,Provider keys,Programs on this computer' && !/Connectors|MCP|Skills|Run code|Images/.test(document.querySelector('.ai-page').textContent)"),
+        s("AiAddKey", "[...document.querySelectorAll('.ai-main c-row')].find((r) => r.textContent.startsWith('Add a key')).querySelector('.act').click()", "=document.querySelector('.c-popup c-field input[type=password]') && document.querySelector('.c-popup c-field[hidden]')"),
+        s("AiAddKeyClosed", "__w.click('.c-popup c-button button', 'Cancel')", "=!document.querySelector('.c-popup')"),
+        s("AiPrograms", "document.querySelector('c-toggle button[aria-label=\"Let programs use AI\"]').click()", "=[...document.querySelectorAll('.ai-main c-row .meta')].some((m) => m.textContent === 'http://127.0.0.1:41414/v1')"),
+        s("AiProgramKey", "[...document.querySelectorAll('.ai-main c-row')].find((r) => r.textContent.startsWith('Add a program')).querySelector('.act').click(); setTimeout(() => { __w.type('.c-popup c-field input', 'Notes'); __w.click('.c-popup c-button button', 'Make key'); }, 300)", "=document.querySelector('.c-popup h2')?.textContent === 'Key for Notes' && [...document.querySelectorAll('.c-popup c-codebox code')].map((c) => c.textContent.slice(0, 7)).join() === 'ck-aaaa,http://'"),
+        s("AiOff", "__w.click('.c-popup c-button button', 'Done'); setTimeout(() => document.querySelector('c-toggle button[aria-label=\"Use AI\"]').click(), 300)", "=document.querySelector('c-toggle button[aria-label=\"Use AI\"]')?.ariaChecked === 'false'"),
+        s("AiOffHome", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'AI'), 300)", "=document.querySelector('.ai-start h1')?.textContent === 'AI is off' && document.querySelector('.ai-start c-button button')?.textContent === 'Turn on AI'"),
         s("GamesLibrary", "(() => { window.__g = -1; __w.click('c-header .home'); import('./screens/games/games.js').then((m) => m.warm()).then(() => { const ms = []; for (let i = 0; i < 3; i++) { if (i) __w.click('c-header .home'); const t = performance.now(); __w.click('.home-page .app', 'Games'); ms.push(performance.now() - t); } const d = Math.min(...ms); window.__note = `opened in ${ms.map(Math.round).join(', ')} ms`; const c = [...document.querySelectorAll('.ggrid .tile .cover')]; if (c.length > 100 && c.every((x) => x.dataset.name && getComputedStyle(x).backgroundColor !== 'rgba(0, 0, 0, 0)' && getComputedStyle(x, '::before').content.length > 2) && c.slice(0, 12).every((x) => x.querySelector('img.in')?.complete)) window.__g = d; }); })()", "=window.__g >= 0 && window.__g < 100 && document.querySelectorAll('.games-page .servers .server').length === 2 && [...document.querySelectorAll('.games-page .servers .cover')].every((c) => c.querySelector('img, .icon'))"),
         // the first opening of a session has the servers in place at once: nothing moves after
         s("GamesFirstOpening", "(() => { window.__first = null; __w.click('c-header .home'); import('./screens/games/games.js').then((m) => { m.forgetSession(); return m.warm(); }).then(() => { __w.click('.home-page .app', 'Games'); const top = () => document.querySelector('.ggrid li')?.getBoundingClientRect().top; const at = top(); const n = document.querySelectorAll('.mine .server').length; setTimeout(() => { window.__first = { n, moved: top() - at }; }, 1500); }); })()", "=(window.__note = JSON.stringify(window.__first ?? null)) && window.__first?.n === 2 && window.__first.moved === 0"),
@@ -3873,7 +3919,7 @@ const BAR_JUMP: &str = "=window.__bar && (window.__note = JSON.stringify(window.
 /// steps (walk_org.rs) are "org". `WALK_SECTIONS=photos,git` walks the shell
 /// and those sections, with the sections they need, in the walk's order;
 /// unset, the whole walk
-pub const SECTIONS: &[&str] = &["shell", "mail", "photos", "music", "movies", "files", "git", "settings", "games", "projects", "computers", "pages", "passwords", "org"];
+pub const SECTIONS: &[&str] = &["shell", "mail", "photos", "music", "movies", "files", "git", "settings", "ai", "games", "projects", "computers", "pages", "passwords", "org"];
 
 #[cfg(not(target_os = "android"))]
 const DESKTOP_SECTIONS: &[(&str, &str)] = &[
@@ -3887,6 +3933,7 @@ const DESKTOP_SECTIONS: &[(&str, &str)] = &[
     ("GitHome", "git"),
     ("StateOffline", "shell"),
     ("SettingsAccount", "settings"),
+    ("AiHome", "ai"),
     ("GamesLibrary", "games"),
     ("ProjectsMine", "projects"),
     ("ComputersFirstNumber", "computers"),
