@@ -5,16 +5,17 @@ import { COLOURS, KINDS, LINES, TURNS, commandAsked, emojiAsked, found, inCell, 
 
 const all = (q) => found(q).map((k) => k.type);
 
-const name = (k) => k.does ?? k.only ?? k.type;
+const name = (k) => k.does ?? k.only ?? k.form ?? k.type;
 
 test("a command is found by any word a person would try", () => {
   const by = {
     text: ["text", "paragraph", "plain"], h1: ["h1", "heading", "title", "head", "header", "heading 1"], h2: ["h2", "heading 2", "subtitle"], h3: ["h3", "heading3"],
     todo: ["check", "checkbox", "Checkbox", "todo", "to-do", "to do", "task", "tick", "checklist", "todo list"],
-    bullet: ["bullet", "bulleted list", "points", "list"], number: ["numbered", "ordered", "steps", "numbered list"], toggle: ["toggle", "fold", "collapse"],
+    bullet: ["bullet", "bulleted list", "points"], number: ["numbered", "ordered", "steps", "numbered list"], toggle: ["toggle", "fold", "collapse"],
     quote: ["quote", "blockquote"], callout: ["callout", "note", "tip", "info"], code: ["code", "snippet"], divider: ["divider", "line", "rule", "separator"],
     toc: ["contents", "toc", "outline", "table of contents"],
-    table: ["table", "grid", "simple table", "rows", "columns"], database: ["database", "spreadsheet", "board", "calendar", "gallery", "kanban", "timeline"],
+    table: ["table", "grid", "simple table", "rows", "columns"], database: ["database", "spreadsheet"],
+    board: ["board", "kanban"], calendar: ["calendar", "month"], gallery: ["gallery"], list: ["list"], timeline: ["timeline", "gantt", "roadmap"],
     page: ["page", "subpage", "sub-page", "new page"], link: ["link to page", "link page", "page link", ..."link mention insert embed reference".split(" ")],
     web: ["web", "web link", "url", "website", "bookmark", "address"],
     image: ["photo", "image", "picture", "img", "upload photo"], video: ["video", "movie", "film"], audio: ["audio", "sound", "voice", "music"], pdf: ["pdf"], attach: ["file", "attachment", "attach"],
@@ -35,7 +36,7 @@ test("a page's commands all lead to one", () => {
 
 test("a word for several kinds offers them all", () => {
   assert.deepEqual(all("head"), ["h1", "h2", "h3"]);
-  assert.deepEqual(all("list"), ["bullet", "number", "todo", "toggle"]);
+  assert.deepEqual(all("list"), ["database", "bullet", "number", "todo", "toggle"]);
   assert.deepEqual(all("nothing like it"), []);
   assert.deepEqual(found("red").map((k) => k.label), ["Red", "Red behind"]);
   assert.equal(found("background")[0].does, "colour");
