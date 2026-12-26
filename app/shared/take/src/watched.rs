@@ -111,7 +111,7 @@ impl Watched {
         let mut out = Vec::new();
         for folder in &self.folders {
             // an unplugged phone or camera: nothing to do there now
-            let Some(files) = files(folder) else { continue };
+            let Ok(files) = files(folder) else { continue };
             for path in files.into_iter().filter(|p| app.wants(p)) {
                 let Ok(meta) = std::fs::metadata(&path) else { continue };
                 let modified = meta.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs() as i64);
@@ -171,12 +171,12 @@ impl Watched {
 }
 
 // every file under a folder, in a steady order, hidden ones left out and links
-// not followed; none when a part of it does not read
-fn files(folder: &Path) -> Option<Vec<PathBuf>> {
+// not followed; an error when a part of it does not read
+fn files(folder: &Path) -> std::io::Result<Vec<PathBuf>> {
     let mut out = Vec::new();
     let mut todo = vec![folder.to_path_buf()];
     while let Some(p) = todo.pop() {
-        let meta = std::fs::symlink_metadata(&p).ok()?;
+        let meta = std::fs::symlink_metadata(&p)?;
         if meta.is_file() {
             out.push(p);
             continue;
@@ -184,15 +184,15 @@ fn files(folder: &Path) -> Option<Vec<PathBuf>> {
         if !meta.is_dir() {
             continue;
         }
-        for e in std::fs::read_dir(&p).ok()? {
-            let p = e.ok()?.path();
+        for e in std::fs::read_dir(&p)? {
+            let p = e?.path();
             if !p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with('.')) {
                 todo.push(p);
             }
         }
     }
     out.sort();
-    Some(out)
+    Ok(out)
 }
 
 fn sha256(path: &Path) -> std::io::Result<String> {
