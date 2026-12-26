@@ -1,6 +1,7 @@
 // The popup from the browser's bar: drawn by the browser, over no page. The
 // logins of the site open; words typed look through all of them
 import { draw, note } from "./list.js";
+const { settings, signIn } = globalThis.chosen;
 const list = document.getElementById("list"), find = document.getElementById("find");
 const port = chrome.runtime.connect({ name: "popup" });
 const $ = (id) => document.getElementById(id), gen = $("gen");
@@ -32,7 +33,7 @@ port.onMessage.addListener((v) => {
   if (v.found !== undefined && v.found !== words()) return;
   if (v.found === undefined) {
     first = v;
-    if (!v.ok) { find.value = asked = ""; making(false); }
+    if (!v.ok) { find.value = asked = ""; making(false); setting(false); }
     $("foot").hidden = !v.ok;
     // nothing to look through until the app is open
     if (find.hidden && v.ok) { find.hidden = false; find.focus(); } else find.hidden = !v.ok;
@@ -47,7 +48,7 @@ find.addEventListener("input", () => {
   else { asked = ""; if (first) show(first); }
 });
 addEventListener("keydown", (e) => {
-  if (!e.isTrusted || !gen.hidden) return;
+  if (!e.isTrusted || !gen.hidden || !$("set").hidden) return;
   const rows = [...list.querySelectorAll(".row, .go")], i = rows.indexOf(document.activeElement);
   if (e.key === "Enter" && e.target === find && !e.isComposing) {
     // the words as they are now, not an answer to those before
@@ -64,6 +65,7 @@ $("open").onclick = (e) => { if (e.isTrusted) port.postMessage({ do: "open" }); 
 let turn = 0, soon;
 const make = () => port.postMessage({ do: "make", n: ++turn, length: Number($("length").value), digits: $("digits").checked, symbols: $("symbols").checked });
 function making(on) {
+  if (on) setting(false);
   gen.hidden = !on;
   list.hidden = on;
   find.hidden = on || !first?.ok;
@@ -87,4 +89,15 @@ $("copy").onclick = async (e) => {
   port.postMessage({ do: "copied", password });
   $("said").textContent = "Copied";
 };
+// ---- settings ----
+function setting(on) {
+  if (on) making(false);
+  $("set").hidden = !on;
+  list.hidden = on;
+  find.hidden = on || !first?.ok;
+  $("settings").textContent = on ? "Back to logins" : "Settings";
+  if (on) { settings().then((s) => { $("signin").checked = s.signIn; }); $("signin").focus(); }
+}
+$("settings").onclick = () => setting($("set").hidden);
+$("signin").onchange = (e) => { if (e.isTrusted) signIn(e.target.checked); };
 $("put").onclick = (e) => { if (e.isTrusted && $("pw").textContent) port.postMessage({ do: "put", password: $("pw").textContent }); };

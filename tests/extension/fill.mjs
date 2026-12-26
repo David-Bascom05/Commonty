@@ -8,7 +8,7 @@
 import { createRequire } from "node:module";
 import { createHash, X509Certificate } from "node:crypto";
 import { spawn, spawnSync, execFileSync } from "node:child_process";
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:https";
 import { createServer as createPlain } from "node:http";
 import { tmpdir } from "node:os";
@@ -62,6 +62,9 @@ const PAGES = {
   "/step": page(form.replace(' onsubmit="return false"', ' action="/code"')),
   "/stay": page(`<div id="w">${form.replace("return false", 'setTimeout(() => { w.innerHTML = document.querySelector("template").innerHTML; }, 300); return false').replaceAll('document.querySelector("template")', "document.querySelector('template')")}</div><template><form onsubmit="return false"><label>Verification code <input id="c" name="code" inputmode="numeric" maxlength="6" autocomplete="one-time-code"></label><button>Verify</button></form></template>`),
   "/slow": page(`<input type="search" aria-label="Search"><script>setTimeout(() => document.body.insertAdjacentHTML("beforeend", ${JSON.stringify(form)}), 1200)</script>`),
+  "/in": page(form.replace(' onsubmit="return false"', ' action="/none"').replace('<button>', '<button name="show" type="submit">Show</button><button name="google">Sign in with Google</button><button name="go" disabled>') + `<script>addEventListener("input", () => setTimeout(() => { document.querySelector("[name=go]").disabled = !document.querySelector("#p").value; }, 200))</script>`),
+  "/more": page(form.replace(' onsubmit="return false"', ' action="/none"').replace("<button>", '<label>The letters in the picture <input id="x"></label><button>')),
+  "/two-ways": page(form.replace(' onsubmit="return false"', ' action="/none"').replace("Sign in</button>", "Sign in</button><button>Log in</button>")),
   "/focus": page(form.replace('id="u"', 'id="u" autofocus')),
 };
 let serverPort;
@@ -483,8 +486,7 @@ test("page_learns_no_item, no_secret_before_press", async () => {
   await p.evaluate((u) => { const f = document.createElement("iframe"); f.src = `${u}#guess`; document.body.append(f); }, url);
   await wait(400);
   for (const f of p.frames().filter((f) => f.url().endsWith("#guess"))) assert.equal(await f.locator(".row").count(), 0);
-  // nor does the extension keep anything
-  assert.ok(await w.evaluate(() => chrome.storage === undefined));
+  // nor does the extension keep anything: "what is stored", below, reads it all
 });
 
 test("locked, closed, away: said, and nothing filled", async () => {
@@ -676,6 +678,56 @@ test("the code after a login comes up by itself", async () => {
   // a login without codes, and a page nobody signed in on
   const q = await login("/step", "Library, family"); await wait(1200); assert.ok(!menuOf(q));
   const r = await visit("/code"); await wait(1200); assert.ok(!menuOf(r));
+});
+
+// the switch in the popup's settings, by a person's press
+const setSignIn = async (on) => {
+  const p = await visit("/none"), pop = await popupOver(p);
+  await pop.click("#settings");
+  assert.equal(await until(() => pop.locator("#signin").isVisible()), true);
+  await wait(100);
+  assert.equal(await pop.locator("#signin").isChecked(), !on, "as it was left");
+  await pop.locator("#signin").setChecked(on);
+  if (on && shots) await pop.screenshot({ path: join(shots, "settings.png") });
+  await until(async () => (await ctx.serviceWorkers()[0].evaluate(() => chrome.storage.local.get().then((s) => s.signIn === true))) === on, "kept");
+  await pop.close(); await p.close();
+};
+const chooses = async (p, name = "Library, Ana", field = "#u") => { await p.click(field); const m = await menuUp(p); await wait(300); await m.locator(".row", { hasText: name }).click(); };
+
+test("signs in by itself only once that is chosen", async () => {
+  await freshCounts();
+  // off until it is chosen
+  const off = await visit("/go");
+  await chooses(off); await until(async () => (await values(off))[1], "filled"); await wait(1000);
+  assert.ok(off.url().endsWith("/go"), "left to the person");
+  await setSignIn(true);
+  // one button; and the right one of several, once the page lets it be pressed
+  for (const path of ["/go", "/in"]) {
+    const p = await visit(path);
+    await chooses(p);
+    await until(() => new URL(p.url()).pathname === "/none", `signed in on ${path}`);
+    assert.match(new URL(p.url()).search, /^\?username=ana\.moreno&password=made-up-ana(&go=)?$/, "by its own button");
+  }
+  // something more to write, or two buttons that could be meant: filled, and left
+  for (const path of ["/more", "/two-ways"]) {
+    const p = await visit(path);
+    await chooses(p); await until(async () => (await values(p))[1], "filled"); await wait(2000);
+    assert.ok(p.url().endsWith(path), `left on ${path}`);
+  }
+  // a made password is never sent by itself
+  const join = await visit("/join");
+  await join.click("#p"); const m = await menuUp(join); await wait(300); await m.locator(".row").click();
+  await until(async () => (await values(join))[1], "made"); await wait(1000);
+  assert.ok(join.url().endsWith("/join"));
+  // opened from the popup: filled and signed in, and its code offered next
+  const p = await visit("/step");
+  await chooses(p);
+  await p.waitForSelector("#c"); await menuUp(p);
+  assert.equal(await p.inputValue("#c"), "");
+  await setSignIn(false);
+  const after = await visit("/go");
+  await chooses(after); await until(async () => (await values(after))[1], "filled"); await wait(1000);
+  assert.ok(after.url().endsWith("/go"), "off again");
 });
 
 test("a new password from the popup", async () => {
@@ -915,6 +967,39 @@ test("started_by_the_browser", async () => {
     p.postMessage(m);
   }), { ...JSON.parse(m), ask: { do: "passwords.fits", origin: "https://library.test" } });
   assert.ok(became.ok || /minute/.test(became.error), JSON.stringify(became));
+});
+
+// everything the extension has stored after all of the above, by the
+// browser's own word and in the files of its profile: settings, no more
+test("what is stored", async () => {
+  await setSignIn(true);
+  const p = await visit("/none"), pop = await popupOver(p), w = ctx.serviceWorkers()[0];
+  const kept = async (at) => at.evaluate(async () => {
+    const all = {};
+    for (const area of ["local", "sync", "session", "managed"]) all[area] = await chrome.storage[area].get(null).catch(() => ({}));
+    all.databases = (await indexedDB.databases()).map((d) => d.name);
+    all.caches = await caches.keys();
+    all.page = typeof localStorage === "undefined" ? [] : [...Object.keys(localStorage), ...Object.keys(sessionStorage)];
+    all.cookie = typeof document === "undefined" ? "" : document.cookie;
+    return all;
+  });
+  const only = { local: { signIn: true }, sync: {}, session: {}, managed: {}, databases: [], caches: [], page: [], cookie: "" };
+  assert.deepEqual(await kept(w), only);
+  assert.deepEqual(await kept(pop), only);
+  // in its own folders on the disk, in one- and two-byte letters: no login of
+  // these tests, no word searched for, no address
+  const files = readdirSync(profile, { recursive: true, withFileTypes: true }).filter((f) => f.isFile() && f.parentPath.includes(ID)).map((f) => join(f.parentPath, f.name));
+  assert.ok(files.length, "its folder is there");
+  for (const f of files) {
+    const b = readFileSync(f);
+    for (const word of ["made-up", "moreno", "family", "4471", "bank", "library", ".test", "Slow"]) {
+      assert.ok(!b.includes(word) && !b.includes(Buffer.from(word, "utf16le")), `${word} in ${f}`);
+    }
+  }
+  // and off, nothing is left of it
+  await pop.close(); await p.close();
+  await setSignIn(false);
+  assert.deepEqual((await kept(w)).local, {});
 });
 
 try {

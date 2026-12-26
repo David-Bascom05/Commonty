@@ -9,11 +9,10 @@ tried in it. How ours works: [extension.md](extension.md).
 
 For passwords alone, today. Each is in the tables below.
 
-1. **Signing in by itself after a fill.** Theirs presses the button; ours
-   leaves it to the person. It needs a way to turn it off, so a stored choice.
-2. **Passkeys.** Theirs makes them and signs in with them.
-3. **"Not on this page"**, and choosing what is offered. Kept choices need the
-   `storage` permission.
+1. **Passkeys.** Theirs makes them and signs in with them.
+2. **"Not on this page"**, and choosing what is offered.
+3. **Signing in by itself where the button is not plain.** Built, off until it
+   is turned on; ours needs a form with one button that can be meant.
 4. **A code put in without a press.** Theirs fills it after the login; ours
    brings the menu to it, and a press fills it.
 5. **"Sign in with …" remembered.** A new field in a login.
@@ -46,12 +45,12 @@ For passwords alone, today. Each is in the tables below.
 | One-time codes with the login, also in split boxes and on the page after | **Built**, all kinds; on the page after, the menu comes up by itself and takes a press | Nothing but the press | M | 1 |
 | Cards and addresses, with lists for dates, states and countries; cards ask first | Items yes | The finder, a confirm window | M | 1 |
 | Not on foreign frames for logins; cards allowed there | – | The same, and a question first | M | 1 |
-| Signs in by itself after a fill; can be off | No | A setting, so `storage`; the send button | S | 1 (question 2) |
+| Signs in by itself after a fill; can be off | **Built**, off until turned on; not for one item | – | S | 1 |
 | Per site of an item: anywhere on the site, only this host, never | Kept (`match`) | The app's screen for it, the shared matching | M | 2 |
 | Sites that belong together share logins | No (an empty list) | Our own list, kept by hand | M | 2 |
 | Ask before filling, chosen per kind of item | Kept (`reprompt`) | The confirm window | S | 2 |
 | Open a site and fill it, in one press | **Built**, at the page it was saved for; https only | – | S | 2 |
-| Hide on this page, and take that back | No | A list in the extension, so `storage` | S | 2 |
+| Hide on this page, and take that back | No | A list in the extension | S | 2 |
 | Which kinds are offered; the prompt's place; other user names offered in sign-ups | No | Options | S | 2 |
 | Favourites first in the list | Yes | Their order | S | 1 |
 | Drag a field from the popup onto a page | – | Drag, with the same site check | S | 3 |

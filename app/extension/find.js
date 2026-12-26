@@ -203,5 +203,9 @@ function find(fields) {
   }
   return [...groups.values()].flatMap(one);
 }
-globalThis.commonty = { ...globalThis.commonty, find };
+// Whether a button's words are those that send a login or go to its next
+// step, and not another way in ("Sign in with ...")
+const OTHER = words("google|apple|facebook|microsoft|github|linkedin|\\bsso\\b|passkey|single.?sign|(sign.?in|log.?in|continue).{0,3}with|magic|qr|e.?mail.{0,12}(link|code)|forgot|vergessen|oublié|olvid");
+const sends = (s) => (W.signin.test(s) || W.next.test(s)) && !OTHER.test(s);
+globalThis.commonty = { ...globalThis.commonty, find, sends };
 }

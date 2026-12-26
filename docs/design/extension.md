@@ -75,6 +75,8 @@ Each has a test of that name before the part ships: in
 | A right-click fills or reads where nothing else would | It chooses the field, not the site: the same question to the app, the same press in the menu, and not in a frame of another site. What is typed is read only for "Save this login", and kept only after a press on the question | `a_right_click_opens_no_other_site` |
 | A login opened from the popup is filled on another site | One press opens the page it was saved for (its path, never what follows a `?`), and fills it there once, within half a minute. The app is asked with the site the browser shows then, so a site that has moved or was taken over gets nothing. Not where a person has begun, not over http, not on another host of the site: there the menu is, with its warning | `opened_and_filled_only_where_it_is_saved`, `a_login_opens_at_the_page_it_was_saved_for` |
 | What is copied from the popup | A press on its name; user names are there already, a password or code is asked for then, counts as a login filled, goes to the clipboard and is not kept or shown. By the login's own site, as the app told it. One that asks for the PIN is copied in the app alone. The clipboard is the computer's: other programs read it, and it is not emptied (below) | `copied from the popup` |
+| Something of a login is stored in the browser | Settings alone, read back whole | `what is stored` |
+| A form is sent that a person did not mean to send | Off until it is chosen; one clear button, everything filled, else left | `signs in by itself only once that is chosen` |
 | A page brings up the menu for a code | Only in the tab, on the very site, and within three minutes of a login with codes being filled there; once, for that login alone; filled by a press like any other. What the extension keeps for it is the login's id | `the code after a login comes up by itself` |
 | The popup's search reads every name | It answers with eight at most, by name, user name and website (with its path) alone, without a secret. More than 100 different logins in an hour are asked about in the app, also at "Allow everything". One found for another site opens that site and is never filled on this one | `a_search_through_everything_is_asked_about`, `a_search_says_no_secret_and_fills_nothing_elsewhere` |
 | A page tries passwords by sending its form again and again: whether the question to save comes up shows if one was right | Ten logins sent on one site in a minute are compared, whatever came of them; then no question comes up. So a page can try ten a minute, for as long as a person goes on pressing there, on the logins of its own site and of a host it is inside of, or that is inside it; never on one that asks for the PIN | `a_page_cannot_guess_a_password`, `a_site_has_ten_logins_a_minute_compared` |
@@ -110,11 +112,20 @@ read. With `offscreen`, `clipboardRead` and `clipboardWrite` a hidden page of
 the extension's reads and empties it, whatever has the focus. The browser then
 says that the extension can read all that is copied. Not asked for yet.
 
+**Settings** (`settings.js`) are the one thing the extension stores, in the
+browser on this computer: whether it signs in by itself, off until a person
+turns it on in the popup. No login, search or address. A test reads all that
+is stored after every other test, by the browser's word and in its files.
+
+**Signing in by itself**: after a press has filled a form whole, the form's own
+button is pressed. Not when something else there is empty, when more than one
+button could be meant ("Sign in with ..." never is), for a made password, or
+for fields named by hand; then the form is filled and left.
+
 **Permissions**: reading and changing pages on all sites (to find fields;
 the browser words it frighteningly, so the first start explains it before);
 `nativeMessaging` (the app); `scripting` (the finder only where there is a
-field); `contextMenus` (a right-click on a field). Later, with the first option:
-`storage` (options, no item). Asked only when wanted:
+field); `contextMenus` (a right-click on a field). `storage` (settings, no item). Asked only when wanted:
 `privacy`, to turn off the browser's own saving. Not history, tabs or traffic.
 
 ## Browsers

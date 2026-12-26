@@ -2,6 +2,8 @@
 // keys are): it carries questions and answers and keeps no item. A login just
 // sent is held in memory, never stored, until it is answered for or three
 // minutes are over. The site is always the browser's own record of who is asking
+importScripts("settings.js");
+const { settings } = globalThis.chosen;
 const HOST = "org.commonty.passwords";
 let port = null, n = 0, idle = 0;
 const waiting = new Map();
@@ -66,7 +68,7 @@ async function arrived(tab, document, site) {
     drop(going, tab);
     const v = await ask({ do: "passwords.fill", origin: site, id: g.id, near: false }, true);
     if (!v.ok) return;
-    const did = await chrome.tabs.sendMessage(tab, { do: "fill", alone: true, values: v.ok }, { documentId: document }).catch(() => false);
+    const did = await chrome.tabs.sendMessage(tab, { do: "fill", alone: true, values: v.ok, send: (await settings()).signIn }, { documentId: document }).catch(() => false);
     if (did === true) { filled(tab, g.id, site, g.code && !wants.code); expect(tab, document, site); }
   }
 }
@@ -229,7 +231,7 @@ function serve(p, site, code, page, at, look = (person) => fits(site(), code, pe
         if (v.ok) Object.assign(values, v.ok);
         else if (what === "fill" || !wants.login) return say(v);
       }
-      const did = await page({ do: "fill", values }) === true;
+      const did = await page({ do: "fill", values, send: (await settings()).signIn }) === true;
       if (did && wants.login) {
         drop(going, at.tab);
         filled(at.tab, m.id, site(), m.code === true && !wants.code);

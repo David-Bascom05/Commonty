@@ -3,7 +3,7 @@
 // secret before that press. What is typed is read only in a user name's field,
 // while the menu is up, to narrow it
 if (!globalThis.commonty.page) {
-  const { find, read, box } = globalThis.commonty;
+  const { find, read, box, sends } = globalThis.commonty;
   let open = null; // the menu up now: { field, token, close }
   let tabbed = -Infinity;
 
@@ -126,6 +126,30 @@ if (!globalThis.commonty.page) {
     for (const t of ["input", "change"]) e.dispatchEvent(new Event(t, { bubbles: true, composed: true }));
   };
 
+  // the form's own button pressed, for a person who has chosen that: only a
+  // form filled whole, with one button that can be meant
+  const send = (f) => {
+    const own = [f.username, f.password, ...f.code].filter(Boolean), values = own.map((e) => e.value);
+    const g = own[0]?.form;
+    if (!g || own.some((e) => e.form !== g || !e.value)) return;
+    const drawn = (e) => e.getClientRects().length > 0 && e.checkVisibility({ opacityProperty: true, visibilityProperty: true });
+    // something more to write or to choose: the person's
+    const more = [...g.elements].some((e) => !own.includes(e) && drawn(e) && !e.disabled && (e.localName === "textarea" || (e.localName === "input" && !/^(submit|image|button|reset|checkbox|radio|hidden)$/.test(e.type))) && !e.value);
+    if (more) return;
+    const words = (b) => (b.value || b.getAttribute("aria-label") || b.textContent || "").trim();
+    let tries = 0;
+    const press = () => {
+      // begun to change it, or gone: left alone
+      if (!g.isConnected || own.some((e, i) => e.value !== values[i])) return;
+      let all = [...g.elements].filter((b) => (b.localName === "button" || b.localName === "input") && (b.type === "submit" || b.type === "image") && drawn(b));
+      if (all.length > 1) all = all.filter((b) => sends(words(b)));
+      if (all.length !== 1) return;
+      if (all[0].disabled) { if (++tries < 15) setTimeout(press, 100); return; } // until the page has seen the values
+      if (g.noValidate || g.checkValidity()) all[0].click();
+    };
+    setTimeout(press, 50);
+  };
+
   chrome.runtime.onMessage.addListener((m, from, answer) => {
     if (from.id !== chrome.runtime.id || from.tab) return;
     if (m.do === "expect") expect();
@@ -139,6 +163,7 @@ if (!globalThis.commonty.page) {
       answer(f ? { touched: navigator.userActivation.hasBeenActive, login: Boolean(f.username || f.password), code: f.code.length > 0, fresh: f.fresh.length > 0 } : null);
     } else if (m.do === "fill") {
       // the fields as they are found now: a page may have changed since
+      const byHandNow = Boolean(open?.as);
       const f = m.token ? (open?.token === m.token ? formOf(open.field, open.as) : null) : form(null, m.fresh);
       // for one opened to be filled: a person who has begun here goes on alone
       if (m.alone && navigator.userActivation.hasBeenActive) return answer(false);
@@ -150,6 +175,8 @@ if (!globalThis.commonty.page) {
         const code = m.values.code;
         // in boxes, one to each
         if (code) f.code.forEach((e, i) => put(e, f.code.length > 1 ? code[i] ?? "" : code));
+        // not where a person said by hand what the fields are
+        if (m.send === true && !f.fresh.length && !byHandNow) send(f);
       }
       answer(Boolean(f && own));
     }
