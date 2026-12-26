@@ -210,10 +210,14 @@ fn counts_that_cannot_be_put_back_are_said() {
 /// A box that is reached for so many calls, and then no more: the last call is
 /// done there, and its answer lost
 struct Going<'a>(&'a DirStore, std::sync::atomic::AtomicI64);
+
+/// Below this, the calls are answered again: a single one was lost
+const BACK: i64 = 1 << 40;
 impl Going<'_> {
     fn call<T>(&self, call: impl FnOnce() -> std::io::Result<T>) -> std::io::Result<T> {
         let gone = || Err(std::io::ErrorKind::NotConnected.into());
         match self.1.fetch_sub(1, std::sync::atomic::Ordering::Relaxed) {
+            n if n >= BACK => if n == BACK { gone() } else { call() },
             ..=0 => gone(),
             1 => call().and_then(|_| gone()),
             _ => call(),
@@ -867,4 +871,77 @@ fn an_old_log_is_not_closed_below_what_the_box_has() {
     }
     c.refresh().unwrap();
     assert_eq!(all(&c), "one three two zero");
+}
+
+/// A new device has written before it first reaches the two boxes, and the
+/// network to the first is poor: one call of its first sync is not answered,
+/// and one of the next. Whichever they are, what it wrote stays shown and it
+/// goes on writing
+#[test]
+fn two_calls_are_lost_while_a_device_joins() {
+    let mut wrong = Vec::new();
+    for (first, second) in (0..24).flat_map(|i| (0..24).map(move |j| (i, j))) {
+        let d = tempfile::TempDir::new().unwrap();
+        let (x, y) = (DirStore::create_local(&d.path().join("x")).unwrap(), DirStore::create_local(&d.path().join("y")).unwrap());
+        let boxes: [&dyn PieceStore; 2] = [&x, &y];
+        let mut a = open(&d.path().join("a"), 11);
+        add(&mut a, "there before");
+        sync(&mut a, &boxes, days(1));
+        let mut c = open(&d.path().join("c"), 13);
+        let mine = add(&mut c, "mine");
+        let mut shown = Vec::new();
+        for calls in [first, second] {
+            let poor = Going(&x, std::sync::atomic::AtomicI64::new(calls + BACK));
+            let _ = c.syncer().unwrap().sync_at(&[&poor, &y], days(1));
+            c.refresh().unwrap();
+            shown.push(c.text(&T, mine, A).is_some());
+        }
+        let wrote = c.edit(&T, |e| e.put(mine, A, "changed")).map_err(|e| e.to_string());
+        for _ in 0..2 {
+            sync(&mut c, &boxes, days(1));
+            sync(&mut a, &boxes, days(1));
+        }
+        let after = (c.text(&T, mine, A), a.text(&T, mine, A));
+        let whole = Some(if wrote.is_ok() { "changed" } else { "mine" });
+        if shown != [true, true] || wrote.is_err() || (after.0.as_deref(), after.1.as_deref()) != (whole, whole) {
+            wrong.push(format!("calls {first} and {second}: shown after each {shown:?}, a change {wrote:?}; after two whole syncs {after:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{} pairs\n{}", wrong.len(), wrong.join("\n"));
+}
+
+/// The box is put back from a copy made before the last device joined, and
+/// another joins before that one comes by again: all still read each other
+#[test]
+fn a_box_put_back_from_an_older_copy() {
+    let d = tempfile::TempDir::new().unwrap();
+    let there = d.path().join("box");
+    let place = DirStore::create_local(&there).unwrap();
+    let boxes: [&dyn PieceStore; 1] = [&place];
+    let (mut a, mut b, mut c) = (open(&d.path().join("a"), 11), open(&d.path().join("b"), 12), open(&d.path().join("c"), 13));
+    add(&mut a, "a");
+    sync(&mut a, &boxes, days(1));
+    let older = d.path().join("older");
+    copy_dir(&there, &older);
+    sync(&mut b, &boxes, days(1));
+    add(&mut b, "b");
+    sync(&mut b, &boxes, days(1));
+    fs::remove_dir_all(there.join("records")).unwrap();
+    copy_dir(&older.join("records"), &there.join("records"));
+    add(&mut c, "c");
+    sync(&mut c, &boxes, days(1));
+    let mut said = Vec::new();
+    for (who, db) in [("a", 0), ("b", 1), ("c", 2)].into_iter().cycle().take(12) {
+        let db = [&mut a, &mut b, &mut c].into_iter().nth(db).unwrap();
+        if let Err(e) = db.syncer().unwrap().sync_at(&boxes, days(1)) {
+            said.push(format!("{who}: {e}"));
+        }
+        db.refresh().unwrap();
+    }
+    let shows = |db: &Db| {
+        let mut all: Vec<String> = db.list(&T, 10).into_iter().filter_map(|id| db.text(&T, id, A)).collect();
+        all.sort();
+        all.join(" ")
+    };
+    assert_eq!([shows(&a), shows(&b), shows(&c)], ["a b c", "a b c", "a b c"], "errors told: {said:?}");
 }
