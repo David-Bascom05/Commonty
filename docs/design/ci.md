@@ -84,7 +84,8 @@ matrix leg at a time.
 
 The dispatcher keeps a run beside its queue (`<app dir>/ci/runs/`,
 `core/git/remote/src/runs.rs`) and queues each leg once what it needs is
-done. The app's sender takes the queue:
+done. The app's sender takes the queue, at once when a job is queued and
+otherwise every 30 seconds while there are any:
 
 - A public repository's Linux job that needs nothing of the owner's goes to
   any box. Every other approved job (a private repository, Windows, Android,

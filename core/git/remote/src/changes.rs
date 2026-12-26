@@ -6,6 +6,8 @@ use std::sync::{Condvar, LazyLock, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 static CHANGES: LazyLock<Changes> = LazyLock::new(Changes::new);
+/// Jobs queued here, for the app's sender (docs/design/ci.md)
+static QUEUED: LazyLock<Changes> = LazyLock::new(Changes::new);
 
 struct Changes {
     count: Mutex<u64>,
@@ -42,6 +44,16 @@ pub fn tell() {
 /// `since`, the count now, at once.
 pub fn wait(since: Option<u64>, most: Duration) -> u64 {
     CHANGES.wait(since, most)
+}
+
+/// Jobs were queued: the sender is woken.
+pub fn tell_queued() {
+    QUEUED.tell();
+}
+
+/// `wait`, for jobs queued.
+pub fn wait_queued(since: Option<u64>, most: Duration) -> u64 {
+    QUEUED.wait(since, most)
 }
 
 #[cfg(test)]
