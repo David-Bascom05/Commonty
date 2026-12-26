@@ -23,13 +23,22 @@ type Then = Box<dyn FnOnce() + Send>;
 struct Midway {
     order: MemoryOrder,
     then: Mutex<Option<(PathBuf, usize, Then)>>,
+    // what happens elsewhere between the users service's answer that the
+    // repository, on the box as public, is public, and its reaching this
+    // device
+    answered: Mutex<Option<(PathBuf, Then)>>,
+    // what happens once a private record is ordered
+    private: Mutex<Option<Then>>,
     // the boxes public Git is placed on, by name
     placed: Arc<Mutex<Option<Vec<String>>>>,
 }
 
 impl Midway {
     fn once(&self, top: &Path, dir: &str, n: usize, f: impl FnOnce() + Send + 'static) {
-        *self.then.lock().unwrap() = Some((top.join("box/git/pub/garden").join(dir), n, Box::new(f)));
+        self.once_in("garden", top, dir, n, f);
+    }
+    fn once_in(&self, repo: &str, top: &Path, dir: &str, n: usize, f: impl FnOnce() + Send + 'static) {
+        *self.then.lock().unwrap() = Some((top.join("box/git/pub").join(repo).join(dir), n, Box::new(f)));
     }
     fn silent(&self, on: bool) {
         self.order.away.store(on, std::sync::atomic::Ordering::SeqCst);
@@ -38,10 +47,21 @@ impl Midway {
 
 impl Order for Midway {
     fn current(&self, repo: &[u8; 32]) -> Result<(Option<Head>, bool), String> {
-        self.order.current(repo)
+        let said = self.order.current(repo);
+        // the box has the record and the private copies are about to go
+        let due = matches!(&said, Ok((Some(h), _)) if h.public).then(|| self.answered.lock().unwrap().take_if(|(d, _)| std::fs::read_dir(d).is_ok_and(|d| d.count() > 0))).flatten();
+        if let Some((_, f)) = due {
+            f();
+        }
+        said
     }
     fn order(&self, repo: &[u8; 32], seq: u64, meta: &[u8; 32], public: bool) -> Result<Head, String> {
-        self.order.order(repo, seq, meta, public)
+        let r = self.order.order(repo, seq, meta, public);
+        let due = (!public).then(|| self.private.lock().unwrap().take()).flatten();
+        if let Some(f) = due {
+            f();
+        }
+        r
     }
     fn migrated(&self) -> Result<(), String> {
         self.order.migrated()
@@ -60,6 +80,7 @@ struct World {
     order: Arc<Midway>,
     // two large files: name (its SHA-256) and bytes
     large: Vec<(String, Vec<u8>)>,
+    repo: &'static str,
 }
 
 fn git(cwd: &Path, args: &[&str]) -> String {
@@ -73,6 +94,10 @@ fn git(cwd: &Path, args: &[&str]) -> String {
 // ann's laptop and phone on one box, and her private repository "garden"
 // with two large files
 fn world() -> World {
+    world_of("garden")
+}
+
+fn world_of(repo: &'static str) -> World {
     let tmp = TempDir::new().unwrap();
     let p = |s: &str| tmp.path().join(s);
     let (mut c, _) = Client::init(&p("laptop"), "laptop").unwrap();
@@ -100,7 +125,7 @@ fn world() -> World {
     }
     git(&p("a"), &["add", "-A"]);
     git(&p("a"), &["commit", "-q", "-m", "models"]);
-    let w = World { tmp, order, large };
+    let w = World { tmp, order, large, repo };
     w.pushed(&mut c);
     drop(c);
     w.look();
@@ -118,37 +143,37 @@ impl World {
         for (oid, b) in &self.large {
             let f = self.p("one");
             std::fs::write(&f, b).unwrap();
-            repo::area(c, "garden", false).lfs_put(oid, &f).unwrap();
+            repo::area(c, self.repo, false).lfs_put(oid, &f).unwrap();
         }
         let fresh = Fresh::sync(c, 0);
         let g = commonty_git::gitcli::Git { dir: Some(self.p("a/.git")) };
         let up = repo::Update { src: Some(git(&self.p("a"), &["rev-parse", "HEAD"])), dst: "refs/heads/main".into(), force: false };
-        let (said, _) = repo::push(c, &g, "garden", "ann", &[up], &Default::default(), &fresh, &self.p("laptop-git/seen"), &|_, _| true);
+        let (said, _) = repo::push(c, &g, self.repo, "ann", &[up], &Default::default(), &fresh, &self.p("laptop-git/seen"), &|_, _| true);
         for (r, e) in said {
             assert!(e.is_ok(), "{r}: {e:?}");
         }
         c.sync().unwrap();
-        assert_eq!(repo::named_objects(c, "garden").unwrap().len(), 2);
-        assert!(!repo::locate(c, "garden").1);
+        assert_eq!(repo::named_objects(c, self.repo).unwrap().len(), 2);
+        assert!(!repo::locate(c, self.repo).1);
     }
     fn local(&self, device: &str) -> Local {
         Local::new(&self.p(&format!("{device}-git")), "ann")
     }
     fn public(&self, on: bool) -> Result<serde_json::Value, String> {
-        self.local("laptop").run(&mut self.client("laptop"), Action::Visibility { repo: "garden".into(), public: on })
+        self.local("laptop").run(&mut self.client("laptop"), Action::Visibility { repo: self.repo.into(), public: on })
     }
     // the phone looks at the repository afresh
     fn look(&self) {
-        look(self.tmp.path());
+        looked_at(self.tmp.path(), "phone", self.repo);
     }
     // the app closed at that point of going public: nothing after it runs
     fn closed_at(&self, dir: &str, n: usize) {
-        self.order.once(self.tmp.path(), dir, n, || std::panic::resume_unwind(Box::new("the app was closed")));
+        self.order.once_in(self.repo, self.tmp.path(), dir, n, || std::panic::resume_unwind(Box::new("the app was closed")));
         assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.public(true))).is_err(), "not closed at {dir}");
     }
     // the public files the box holds beside the records of what it is
     fn left(&self) -> [usize; 3] {
-        ["packs", "tips", "lfs"].map(|d| std::fs::read_dir(self.p("box/git/pub/garden").join(d)).map_or(0, |d| d.count()))
+        ["packs", "tips", "lfs"].map(|d| std::fs::read_dir(self.p(format!("box/git/pub/{}", self.repo).as_str()).join(d)).map_or(0, |d| d.count()))
     }
     // the parts of large files the box holds in the clear
     fn in_the_clear(&self) -> usize {
@@ -157,16 +182,16 @@ impl World {
     fn is_public(&self, device: &str) -> bool {
         let mut c = self.client(device);
         c.sync().unwrap();
-        repo::locate(&mut c, "garden").1
+        repo::locate(&mut c, self.repo).1
     }
     // every large file, whole, from where the repository now is
     fn all_there(&self, device: &str) {
         let mut c = self.client(device);
         c.sync().unwrap();
-        let public = repo::locate(&mut c, "garden").1;
+        let public = repo::locate(&mut c, self.repo).1;
         for (oid, b) in &self.large {
             let f = self.p("back");
-            repo::area(&mut c, "garden", public).lfs_get(oid, b.len() as u64, &f).unwrap_or_else(|e| panic!("{device}, public {public}: {e}"));
+            repo::area(&mut c, self.repo, public).lfs_get(oid, b.len() as u64, &f).unwrap_or_else(|e| panic!("{device}, public {public}: {e}"));
             assert_eq!(&std::fs::read(&f).unwrap(), b);
         }
     }
@@ -177,9 +202,13 @@ fn look(top: &Path) {
 }
 
 fn looked(top: &Path, device: &str) {
+    looked_at(top, device, "garden");
+}
+
+fn looked_at(top: &Path, device: &str, repo: &str) {
     let mut c = commonty_git_testing::open(&top.join(device)).unwrap();
     let _ = c.sync();
-    Local::new(&top.join(format!("{device}-git")), "ann").tidy(&mut c, "garden").unwrap();
+    Local::new(&top.join(format!("{device}-git")), "ann").tidy(&mut c, repo).unwrap();
 }
 
 fn clear(top: &Path) -> Vec<PathBuf> {
@@ -380,4 +409,80 @@ fn a_record_taken_without_a_word_leaves_the_repository_whole() {
     assert!(w.is_public("laptop"), "{r:?}");
     w.all_there("laptop");
     assert!(r.is_ok(), "{r:?}");
+}
+
+// A repository named as a file is: a look finds what waits of it too
+#[test]
+fn a_name_with_a_dot_is_undone_as_any_other() {
+    let w = world_of("site.js");
+    w.closed_at("packs", 1);
+    assert_ne!(w.left(), [0; 3]);
+    looked_at(w.tmp.path(), "laptop", "site.js");
+    assert_eq!(w.left(), [0; 3]);
+    assert!(!w.is_public("laptop") && !w.is_public("phone"));
+    w.all_there("laptop");
+}
+
+fn private(top: &Path, device: &str) -> Result<serde_json::Value, String> {
+    let mut c = commonty_git_testing::open(&top.join(device)).unwrap();
+    let _ = c.sync();
+    Local::new(&top.join(format!("{device}-git")), "ann").run(&mut c, Action::Visibility { repo: "garden".into(), public: false })
+}
+
+fn private_and_whole(w: &World) {
+    assert!(!w.is_public("laptop") && !w.is_public("phone"));
+    assert_eq!(w.left(), [0; 3]);
+    let mut c = w.client("phone");
+    c.sync().unwrap();
+    assert_eq!(repo::area(&mut c, "garden", false).packs().len(), 1);
+    drop(c);
+    w.all_there("laptop");
+    w.all_there("phone");
+}
+
+// The laptop was told "public" and goes on to clear its private copies;
+// before it does, private is chosen on the phone, from its first step to its
+// last. What the laptop clears then is not what the phone keeps
+#[test]
+fn private_chosen_between_an_answer_and_what_is_cleared_on_it() {
+    let w = world();
+    let top = w.tmp.path().to_path_buf();
+    *w.order.answered.lock().unwrap() = Some((w.p("box/git/pub/garden/meta"), Box::new(move || {
+        private(&top, "phone").unwrap();
+    })));
+    let _ = w.public(true);
+    assert!(w.order.answered.lock().unwrap().is_none(), "never asked");
+    private_and_whole(&w);
+}
+
+// The same, the laptop clearing its private copies, and the boxes having
+// that, once the phone has ordered private and before it copies: what lacks
+// comes back before the public files go
+#[test]
+fn private_copies_cleared_while_private_is_chosen_come_back() {
+    let w = world();
+    let top = w.tmp.path().to_path_buf();
+    let (told, is_told) = std::sync::mpsc::channel::<()>();
+    let (go, may_go) = std::sync::mpsc::channel::<()>();
+    *w.order.answered.lock().unwrap() = Some((w.p("box/git/pub/garden/meta"), Box::new(move || {
+        told.send(()).unwrap();
+        may_go.recv().unwrap();
+    })));
+    let w = &w;
+    let took = std::thread::scope(|s| {
+        let laptop = s.spawn(move || { let _ = w.public(true); });
+        is_told.recv().unwrap();
+        let (done, is_done) = std::sync::mpsc::channel::<()>();
+        *w.order.private.lock().unwrap() = Some(Box::new(move || {
+            go.send(()).unwrap();
+            is_done.recv().unwrap();
+        }));
+        s.spawn(move || { laptop.join().unwrap(); done.send(()).unwrap(); });
+        let began = std::time::Instant::now();
+        private(&top, "phone").unwrap();
+        began.elapsed()
+    });
+    private_and_whole(w);
+    // as long as what the laptop was told may stand
+    assert!(took >= std::time::Duration::from_secs(2), "{took:?}");
 }

@@ -1077,6 +1077,7 @@ crate::storage: pub trait Storage :: fn dir(&self) -> &Path
 crate::storage: pub trait Storage :: fn get(&self, name: &str) -> Result<Vec<u8>, String>
 crate::storage: pub trait Storage :: fn get_in_order(&self, name: &str, each: &mut dyn FnMut(Vec<u8>)) -> Result<(), String>
 crate::storage: pub trait Storage :: fn get_many(&self, names: &[String]) -> Vec<Result<Vec<u8>, String>>
+crate::storage: pub trait Storage :: fn keep(&mut self, name: &str) -> Result<(), String>
 crate::storage: pub trait Storage :: fn list(&self) -> Vec<Listed>
 crate::storage: pub trait Storage :: fn on_boxes(&self, _prefix: &str) -> bool
 crate::storage: pub trait Storage :: fn owner(&self) -> Key

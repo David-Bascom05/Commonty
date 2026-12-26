@@ -1141,6 +1141,7 @@ pub fn move_to_with(
     next.time = now();
     if !public {
         let next = fresh.record(c, next)?;
+        others_done(c, fresh)?;
         return moved(c, repo, was_public, next, lose_missing, fresh);
     }
     // written down before it begins: a change that fails, or that the app
@@ -1224,6 +1225,16 @@ fn contents(c: &mut dyn Storage, repo: &str, was_public: bool, public: bool) -> 
         named.entry(oid).or_insert(size);
     }
     Ok(Contents { named, packs, tips })
+}
+
+// Private is ordered: a device that was told "public" before clears private
+// copies for as long as that answer stands (`empty_private`). That is waited
+// out, and what it did is read, before anything is copied back or cleared
+fn others_done(c: &mut dyn Storage, fresh: &Fresh) -> Result<(), String> {
+    if fresh.order.is_some() {
+        std::thread::sleep(ANSWER_HOLDS);
+    }
+    c.sync()
 }
 
 const CHANGED: &str = "another device changed who can see the repository meanwhile: the private copies stay";
@@ -1433,13 +1444,21 @@ fn take_back(c: &mut dyn Storage, repo: &str, m: &Meta, mut g: Going, fresh: &Fr
     Ok(next)
 }
 
+// `m`, ordered and private, is what the repository is from here
 fn private_now(c: &mut dyn Storage, repo: &str, m: &Meta, fresh: &Fresh) -> Result<(), String> {
+    others_done(c, fresh)?;
+    // it went public after all, and private copies may be gone: all of it
+    // comes back, as from any public repository
+    if locate(c, repo).1 {
+        moved(c, repo, true, m.clone(), false, fresh)?;
+        going_done(c, repo);
+        return Ok(());
+    }
     let b = m.encode();
     let mut a = area(c, repo, false);
     a.put_all(None, &[(format!("meta/{}", hex(&id_of(&b))), b)])?;
-    if let Err(e) = a.done() {
-        eprintln!("git {repo}: not synced: {e}");
-    }
+    // nothing is cleared before the boxes have it; the next look goes on
+    a.done()?;
     drop(a);
     going_done(c, repo);
     clean_public(c, repo, m, fresh)
@@ -1480,9 +1499,10 @@ fn settle_all(c: &mut dyn Storage, seen: &dyn Fn(&str) -> Result<u64, String>) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return,
         Err(e) => return eprintln!("git: which changes to public wait is not read: {e}"),
     };
-    for at in dir.flatten().map(|e| e.path()).filter(|p| p.extension().is_none()) {
+    for at in dir.flatten().map(|e| e.path()).filter(|p| p.is_file()) {
         let r = read_going(&at).and_then(|g| {
-            let Some(g) = g else { return Ok(()) };
+            // kept where this device would write it, so it is found again
+            let Some(g) = g.filter(|g| going_at(c, &g.repo) == at) else { return Ok(()) };
             let fresh = Fresh::with(reached_all(c), seen(&g.repo)?, crate::order::get(&c.owner()));
             settle(c, &g.repo, &fresh).map(|_| ()).map_err(|e| format!("{}: {e}", g.repo))
         });
@@ -1653,10 +1673,7 @@ fn pending_at(c: &dyn Storage, p: &Pending) -> std::path::PathBuf {
 fn write_pending(c: &dyn Storage, p: &Pending) -> Result<(), String> {
     let at = pending_at(c, p);
     std::fs::create_dir_all(at.parent().unwrap()).map_err(|e| e.to_string())?;
-    let tmp = at.with_extension("new");
-    std::fs::write(&tmp, serde_json::to_vec(p).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
-    commonty_storage::boxes::sync_file(&tmp).map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, &at).map_err(|e| e.to_string())
+    commonty_storage::kept::write(&at, &serde_json::to_vec(p).map_err(|e| e.to_string())?).map_err(|e| e.to_string())
 }
 
 // The purge is written down, and goes once the users service, asked right
@@ -1811,11 +1828,15 @@ pub fn retry_purges(c: &mut dyn Storage, seen: &dyn Fn(&str) -> Result<u64, Stri
         .iter()
         .filter_map(|d| std::fs::read_dir(d).ok())
         .flat_map(|d| d.flatten())
-        .filter(|e| e.path().is_file() && e.path().extension().is_none())
+        .filter(|e| e.path().is_file())
         .filter_map(|e| Some((e.path(), serde_json::from_slice::<Pending>(&std::fs::read(e.path()).ok()?).ok()?)))
         .filter_map(|(at, p)| {
             // kept where this device would write it, so it is found again
             let want = pending_at(c, &p);
+            // half of a write by an earlier version
+            if at != want && at == want.with_extension("new") {
+                return None;
+            }
             (at == want || std::fs::rename(&at, &want).is_ok()).then_some(p)
         })
         .collect();
@@ -1925,6 +1946,9 @@ fn transfer_lfs(
     let mut missing = Vec::new();
     for (oid, size) in named {
         if there.contains(oid) {
+            // a device that cleared it and has not said so yet clears the
+            // older one
+            c.keep(&format!("git/{}/lfs/{oid}", commonty_git_core::name::repo_key(to.0)))?;
             moved.insert(oid.clone(), *size);
             continue;
         }

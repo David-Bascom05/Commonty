@@ -281,7 +281,10 @@ Decided 2026-12-05 (David approved the direction).
   finishes it when the boxes have the record; otherwise it orders a new
   private record and then clears what was sent. Choosing private does the
   same when the users service has a later record that no box has, every box
-  answering. Going public
+  answering. Once private is ordered, the device waits out the 2 seconds
+  another device may still act on its last answer, reads what that one did,
+  copies back what lacks and saves the rest anew, so a delete that arrives
+  later finds an older version; only then it clears. Going public
   reads every pack, record and object back from the boxes, whole, before
   that record is written, sends again what is not there, and only then
   deletes from storage the objects it moved and no others, so an upload whose push has not come yet is
