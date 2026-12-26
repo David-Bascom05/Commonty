@@ -14,6 +14,7 @@
 .cmdbar .why { display: inline-flex; }
 .list-head c-select { flex: none; }
 .list .nothing { flex: 1; border: 0; }
+.items .looking { padding: 24px 16px; text-align: center; color: var(--ink-2); font-size: var(--t-sm); }
 .file-chip > .icon { width: 16px; height: 16px; }
 
 .mail-body { flex: 1; min-height: 0; display: flex; }
@@ -218,6 +219,7 @@ c-notice.mail-unsaved { position: fixed; left: 50%; bottom: 20px; transform: tra
   .sender .time { max-width: 82px; text-align: right; }
   .phone-acts { display: flex; gap: 10px; margin-top: auto; padding-top: 8px; }
   .phone-acts c-button { flex: 1; }
+  .reader-in:has(> .reply) .phone-acts, .reply-acts .grow { display: none; }
   .phone-acts c-iconbutton { margin-left: auto; }
   .fab { display: flex; position: absolute; right: 18px; bottom: 24px; width: 60px; height: 60px; border: 0; border-radius: 18px; background: var(--green); color: #fff; align-items: center; justify-content: center; box-shadow: 0 8px 20px rgba(22, 48, 79, .25); cursor: pointer; }
   .fab .icon { width: 26px; height: 26px; }
@@ -225,8 +227,10 @@ c-notice.mail-unsaved { position: fixed; left: 50%; bottom: 20px; transform: tra
   .mail.reading .fab { display: none; }
   .ask-open { padding-left: 18px; flex-wrap: wrap; }
   .compose-bar { padding: 0 16px; }
+  .compose-bar h1 { font-size: var(--t-md); min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .compose-bar .buttons { gap: 6px; flex-shrink: 0; }
   /* a phone's width holds their icons: the names stay for a screen reader */
-  .compose-bar c-button:not(.send) button > span:not(.icon) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .compose-bar c-button:not(.send) button > span:not(.icon), .reply-acts .sign button > span:not(.icon) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .compose-form { padding: 8px 16px; }
   .addresses { padding: 20px 16px; }
   /* the header has the way back */
@@ -237,3 +241,11 @@ c-notice.mail-unsaved { position: fixed; left: 50%; bottom: 20px; transform: tra
 /* a PDF attachment shown over the mail screen */
 .mail { position: relative; }
 .mail .pdf-over { position: absolute; inset: 0; z-index: 20; display: flex; flex-direction: column; background: var(--paper); }
+
+/* the narrowest phones: the bar of a mail being written keeps its heading whole */
+@media (max-width: 400px) {
+  .compose-bar { padding: 0 12px; gap: 8px; }
+  .compose-bar .buttons { gap: 4px; }
+  .compose-bar c-button:not(.send) button { padding: 0; width: 44px; }
+  .compose-bar .send button { padding: 0 12px; }
+}

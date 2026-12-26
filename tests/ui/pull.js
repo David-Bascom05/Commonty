@@ -42,6 +42,39 @@ const stands = (id = head) => ({ branches: [{ name: "main", commit: { id: from }
 const offered = () => all(".tside").some((s) => s.getClientRects().length && s.textContent.includes("Delete branch"));
 
 const TESTS = {
+  async "a pull request goes into another branch, picked where its title is edited"() {
+    const at = to.pull("ann", "garden", 2);
+    const answers = { branches: ["main", "wet", "stable"].map((name) => ({ name, commit: { id: from } })) };
+    const p = await page(at, { answers });
+    press("button", "Edit", box.querySelector(".thead")); await settle(80);
+    const pick = box.querySelector(".retitle-form select");
+    must([...pick.options].map((o) => o.value).join() === "main,stable" && pick.value === "main", [...pick.options].map((o) => o.value).join());
+    pick.value = "stable"; pick.dispatchEvent(new Event("change", { bubbles: true }));
+    press(".retitle-form button", "Save"); await settle(80);
+    must(JSON.stringify(p.asked("setIssue")) === JSON.stringify([["setIssue", "ann", "garden", 2, "base", "stable"]]), JSON.stringify(p.asked("setIssue")));
+    for (const more of [{ headRepo: "bob/garden" }, { state: "closed" }, { canManage: false }]) {
+      await page(at, { answers, pull: more });
+      press("button", "Edit", box.querySelector(".thead")); await settle();
+      must(!box.querySelector(".retitle-form select"), `offered with ${JSON.stringify(more)}`);
+    }
+  },
+  async "the ways to merge are those the branch's rules take, each saying what it bypasses"() {
+    const at = to.pull("ann", "garden", 2), says = () => all(".tside.merge .why").map((w) => w.textContent).join();
+    const names = () => all(".tside.merge option").map((o) => o.value).join();
+    await page(at, { pull: { merge: { ready: true, why: [] } } });
+    must(names() === "merge,squash,rebase" && says() === "", `no rules: ${names()} ${says()}`);
+    const p = await page(at, { pull: { merge: { ready: true, why: [], ways: [{ way: "squash", why: [] }, { way: "merge", why: ["Bypassing: linear history"] }] } } });
+    must(names() === "squash,merge" && says() === "", `under rules: ${names()} ${says()}`);
+    const pick = box.querySelector(".tside.merge select");
+    pick.value = "merge"; pick.dispatchEvent(new Event("change", { bubbles: true }));
+    must(says() === "Bypassing: linear history", `says ${says()}`);
+    pick.value = "squash"; pick.dispatchEvent(new Event("change", { bubbles: true }));
+    must(says() === "", `still says ${says()}`);
+    press(".tside.merge button", "Merge"); await settle(80);
+    must(JSON.stringify(p.asked("merge")) === JSON.stringify([["merge", "garden", 2, "squash"]]), JSON.stringify(p.asked("merge")));
+    await page(at, { pull: { merge: { ready: false, why: ["2 approvals needed"] } } });
+    must(says() === "2 approvals needed" && box.querySelector(".tside.merge button").disabled, says());
+  },
   async "a merged branch is deleted where the merge is read, once asked"() {
     const p = await page(to.pull("ann", "garden", 2), { pull: merged, answers: stands() });
     must(offered(), "not offered");
@@ -180,6 +213,8 @@ const TESTS = {
       must(p.went[0] === at, `to ${p.went}`);
       const top = () => Math.round(all(".pull-file")[0].getBoundingClientRect().top - box.getBoundingClientRect().top);
       await page(at, { changes });
+      // it is brought there in the next frame drawn, which can come late
+      for (let n = 0; n < 50 && top() !== 12; n++) await settle(20);
       must(top() === 12, `${top()} from the top`);
       box.scrollTop = 0;
       await page(at, { changes });
