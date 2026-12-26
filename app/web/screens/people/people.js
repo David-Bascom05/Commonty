@@ -276,8 +276,8 @@ const friends = {
       el("section", { className: "sect" }, el("h2", { text: "Who can ask me" }), parts.who,
         el("p", { className: "hint", text: "Being friends shares nothing by itself. A game server shows to friends only when you turn that on." })),
       el("section", { className: "sect", dataset: { part: "notes" } }, el("h2", { text: "Notifications" }),
-        noteSwitches({ app: "friends", kinds: [["asks", "Someone asks to be your friend"], ["servers", "A friend invites you to a game server"], ["albums", "A friend shares an album with you"]],
-          settings: status?.settings ?? {}, set: setHere })));
+        el("div", { className: "card" }, noteSwitches({ app: "friends", kinds: [["asks", "Someone asks to be your friend"], ["servers", "A friend invites you to a game server"], ["albums", "A friend shares an album with you"]],
+          settings: status?.settings ?? {}, set: setHere }))));
     queueMicrotask(draw);
     this.load().then(() => this.again(page));
     readServers(page);
