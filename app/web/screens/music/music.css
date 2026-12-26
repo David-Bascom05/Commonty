@@ -204,7 +204,7 @@ button.mu-hubcover { cursor: pointer; }
 .mu-hubnames h1 { max-width: 100%; margin: 0; color: var(--mu-ink); font-size: 26px; line-height: 1.2; font-weight: 800; }
 .mu-hubnames h1 .mu-lead { white-space: normal; overflow-wrap: anywhere; }
 .mu-hub .mu-lead.of { display: block; }
-.mu-hub .mu-from { padding: 0; }
+.mu-hub .mu-from { justify-self: start; padding: 0; }
 .mu-hubmore { display: grid; gap: 28px; min-width: 0; }
 .mu-hubpart { min-width: 0; }
 .mu-hubpart h2 { margin: 0 0 8px; padding: 0 8px; font-size: 18px; font-weight: 800; }
