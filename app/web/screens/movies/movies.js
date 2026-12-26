@@ -527,16 +527,21 @@ function play(t, v, resume, convert = false, burn = null, before = null) {
   // it, and only the last of those is made (a drag of the bar asks for
   // dozens; seeks on the heels of seeks could hang the window's player,
   // GStreamer 1.24, 2026-12-17)
-  let nextSeek = null, leaving = null, wanted = 0;
+  let nextSeek = null, leaving = null, wanted = 0, jumpStep = () => {};
   // where the clock and the bar are: at the jump's place the moment it is
   // asked for, the picture follows
   const clockAt = () => nextSeek ?? leaving ?? video.currentTime;
   const seekTo = async (t) => {
     if (video.seeking || leaving !== null) { nextSeek = t; paint(); return; }
     leaving = wanted = t;
+    // when each step of the last jump was, ms from its key or click (jumps.py)
+    const asked = performance.now();
+    const step = window.__movies.jump = {};
+    jumpStep = (name) => { step[name] ??= Math.round(performance.now() - asked); };
     paint();
     try {
       await holdPicture();
+      jumpStep("held");
       // (moved on meanwhile: made ready for where it goes now)
       for (;;) {
         await playing?.stop?.fresh?.(wanted);
@@ -547,6 +552,7 @@ function play(t, v, resume, convert = false, burn = null, before = null) {
     } finally { leaving = null; }
     if (playing?.video !== video) return;
     listen();
+    jumpStep("sent");
     video.currentTime = wanted;
     clearTimeout(landing);
     landing = setTimeout(landAgain, 3000);
@@ -601,6 +607,7 @@ function play(t, v, resume, convert = false, burn = null, before = null) {
     // (made anew only for another size: it takes as long as the copy)
     if (heldPicture.width !== w || heldPicture.height !== h) { heldPicture.width = w; heldPicture.height = h; } else g.clearRect(0, 0, w, h);
     g.drawImage(sure ? spare : video, 0, 0, w, h);
+    if (sure) jumpStep("copied");
     heldPicture.full = true;
   };
   const holdPicture = async () => {
@@ -627,6 +634,7 @@ function play(t, v, resume, convert = false, burn = null, before = null) {
       mine.ok();
       if (atPlace !== mine || mine.came) return;
       mine.came = Math.abs(frame.mediaTime - place) <= 0.1;
+      if (mine.came) jumpStep("told");
       if (!mine.came) video.requestVideoFrameCallback(told);
     };
     video.requestVideoFrameCallback?.(told);
@@ -634,7 +642,7 @@ function play(t, v, resume, convert = false, burn = null, before = null) {
   const pictureOut = () => Promise.race([atPlace?.out, new Promise((ok) => setTimeout(ok, 250))]);
   const letPictureGo = () => {
     const mine = ++holding;
-    const go = () => drawn().then(() => { if (mine !== holding) return; heldPicture.hidden = true; letGoAt = performance.now(); });
+    const go = () => drawn().then(() => { if (mine !== holding) return; heldPicture.hidden = true; letGoAt = performance.now(); jumpStep("gone"); });
     if (!video.requestVideoFrameCallback) { go(); return; }
     // One of this place: of two jumps on each other's heels the window can
     // still tell of the first one's picture after the second has landed. And
@@ -644,7 +652,9 @@ function play(t, v, resume, convert = false, burn = null, before = null) {
     // stands until then. None told of in ten seconds of playing: what the
     // window shows is shown
     let one = false;
-    const standIn = () => { if (video.paused && !heldPicture.hidden) copyPicture(true); };
+    // Playing too, or people waited for that second picture and two frames of
+    // the page more until they saw the new place
+    const standIn = () => { if (!heldPicture.hidden) copyPicture(true); };
     const told = (_, frame) => {
       if (mine !== holding) return;
       const near = Math.abs(frame.mediaTime - video.currentTime);
@@ -662,6 +672,7 @@ function play(t, v, resume, convert = false, burn = null, before = null) {
   };
   video.addEventListener("seeked", () => {
     landedAt = performance.now();
+    jumpStep("landed");
     trace("seeked", video.currentTime.toFixed(1), `r${video.readyState}`, nextSeek ?? "");
     if (nextSeek === null) { letPictureGo(); return; }
     // the next one only once this one's picture is out: a jump begun in the

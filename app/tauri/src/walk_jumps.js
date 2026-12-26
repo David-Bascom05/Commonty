@@ -65,7 +65,7 @@
     clearInterval(every);
     if (!landed) await note(`stuck: ready ${v.readyState}, network ${v.networkState}, error ${v.error?.message}, at ${v.currentTime}, held ${Array.from({ length: v.buffered.length }, (_, k) => `${v.buffered.start(k).toFixed(3)}-${v.buffered.end(k).toFixed(3)}`).join(" ")}, ${(window.__movies.trace ?? []).slice(-22).join(' | ')}`);
     const r = v.getBoundingClientRect();
-    await note(`jump ${JSON.stringify({ i, kind, t0, landed, again, paused: v.paused, from: Math.round(at * 1000), to: Math.round(v.currentTime * 1000), size: [v.videoWidth, v.videoHeight], box: [r.x, r.y, r.width, r.height], seen })}`);
+    await note(`jump ${JSON.stringify({ i, kind, t0, landed, again, paused: v.paused, from: Math.round(at * 1000), to: Math.round(v.currentTime * 1000), size: [v.videoWidth, v.videoHeight], steps: window.__movies.jump, box: [r.x, r.y, r.width, r.height], seen })}`);
     if (HAND) { if (i % 10 === 9) { const was = v.paused; await ask({ keys: ["space"] }); for (let k = 0; k < 40 && v.paused === was; k++) await pause(50); await pause(300); } }
     else if (i % 5 === 4 && !v.paused) { key("k"); await pause(120); } else if (v.paused) { key("k"); await pause(80); }
   }

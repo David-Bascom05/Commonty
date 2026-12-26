@@ -246,7 +246,7 @@ def one(app, case, a, root, logs):
         env.update(LIBGL_ALWAYS_SOFTWARE="1", GALLIUM_DRIVER="llvmpipe")
     log = logs / f"{case}.log"
     bad, jumps, count, late, again, first, stands, p = [], 0, 0, 0, 0, [], [], None
-    took = {}
+    took, steps = {}, {}
     hands = concurrent.futures.ThreadPoolExecutor(1)
     try:
         with open(log, "wb") as out, open(log, "rb") as said:
@@ -301,6 +301,8 @@ def one(app, case, a, root, logs):
                         if not a.hand and j["kind"] in SINGLE:
                             far = j["to"] - j["from"]
                             took.setdefault(f"{'short' if abs(far) < 12000 else 'long'} {'on' if far > 0 else 'back'}", []).append(new[0])
+                            for k, ms in (j.get("steps") or {}).items():
+                                steps.setdefault(k, []).append(ms)
                     readings = readings[-60:]
             if p.poll() is None:
                 bad.append(({}, f"not done in {a.limit} s"))
@@ -319,6 +321,7 @@ def one(app, case, a, root, logs):
         bad.append(({}, f"its decoder stopped {again} times"))
     if took:
         lines.append(f"      {times(took)}")
+        lines.append("      in the page, the middle one: " + ", ".join(f"{k} {sorted(v)[len(v) // 2]} ms" for k, v in steps.items()))
     for j, why in bad[:8]:
         lines.append(f"      jump {j['i']} (kind {j['kind']}), {j['from'] / 1000:.2f} to {j['to'] / 1000:.2f}, landed after {(j['landed'] or 0) - j['t0']:.0f} ms: {why}" if j else f"      {why}")
     print("\n".join(lines), flush=True)
