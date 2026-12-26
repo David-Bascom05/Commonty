@@ -512,8 +512,8 @@ async fn a_member_s_junk_names_are_listed_only_so_far() {
     assert!(most.0 <= 16 * 1_024 + 20 && (most.1, most.2) == (200, 200), "{most:?}");
 }
 
-// the box's store keeps this program a small queue and drops what does not fit:
-// however many visitors come, they take turns, and each is answered
+// the box's store keeps this program a small queue: however many visitors come,
+// they take turns, and each is answered
 #[tokio::test(flavor = "multi_thread")]
 async fn sixty_four_visitors_take_turns_at_the_store() {
     use commonty_buckets::public::{checked, Body, Request};

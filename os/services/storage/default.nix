@@ -468,7 +468,7 @@ in
     publicAccounts = lib.mkOption {
       type = lib.types.listOf lib.types.str;
       default = [ ];
-      description = "Accounts whose programs strangers talk to. What they ask of the store waits in a queue of its own, so that members' reads and writes neither wait nor fail for it.";
+      description = "Accounts whose requests wait in a queue of their own at the store: the sites program's.";
     };
     adminKeys = lib.mkOption {
       type = lib.types.listOf lib.types.str;

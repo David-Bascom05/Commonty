@@ -185,9 +185,9 @@ does.
   keeps nothing: after a restart it reads the same again. It serves a label
   only for the account whose username is in it, what one of that account's
   devices signed, at most 100 sites and 64 MiB of file lists a member.
-- The store keeps the programs strangers talk to a queue of their own, with one
-  worker (`commonty.storage.publicAccounts`), so a member's own reads and writes
-  neither wait nor fail for them. This program reads for four visitors at once;
+- The store keeps this program a queue of its own, with one worker
+  (`commonty.storage.publicAccounts`), so a member's own reads and writes neither
+  wait nor fail for a site's visitors. It reads for four visitors at once;
   the others wait their turn.
 - Of one member's names it asks at most 16,384 a look, and passes over what no
   site of theirs has. What is served goes on being served past that.
@@ -325,7 +325,7 @@ same as a VM test; its first run on a machine with KVM is still to come.
 | A member's own records keep the box busy: rubbish, thousands of tiny chunks | a share of each look, what was no good is left for a minute, no more chunks than a size needs | `a_member_s_rubbish_is_read_only_so_far_and_not_again` (`homes.rs`), `a_file_in_needless_many_chunks_is_no_deployment` |
 | A member's thousands of names under `sites/` keep the box's store busy | so many a look, and what is no site's is passed over | `a_member_s_junk_names_are_listed_only_so_far` (`homes.rs`) |
 | A box that builds the site changes its files before they are signed | built only on the owner's own boxes, and refused from any other | `a_public_linux_job_goes_to_any_box_and_the_rest_home` (`app/git/src/ci.rs`), `sites_in_storage` |
-| Visitors crowd the box's own reads and writes out of its store | a queue of their own there | `a_members_writes_beside_64_visitors_never_fail` (`core/storage/store/src/retention_rpc.rs`), `sixty_four_visitors_take_turns_at_the_store` (`homes.rs`) |
+| A site's visitors take the box's store from its member | the sites program has a queue of its own there | `a_members_writes_beside_64_visitors_never_fail` (`core/storage/store/src/retention_rpc.rs`), `sixty_four_visitors_take_turns_at_the_store` (`homes.rs`) |
 | One byte of a large file asked for again and again | the whole chunk counts | `over_http_a_byte_of_a_large_chunk_counts_as_the_chunk` |
 | A site's header clears the cookies of the sites beside it, or keeps a file at the edge for good | refused, and the edge is told 20 seconds at most | `a_repository_sets_no_cookie_and_ends_no_header`, `the_edge_asks_again_within_seconds_whatever_a_site_says` |
 | Bytes altered in storage | each chunk against its hash before it is sent | `over_http_an_altered_file_is_cut_off_and_never_sent` |

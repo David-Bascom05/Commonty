@@ -369,13 +369,13 @@ impl Op {
     }
 }
 
-/// The accounts of this machine whose programs strangers talk to, by number.
+/// The accounts of this machine that are asked apart, by number: the sites
+/// program's (docs/design/sites.md).
 #[derive(Clone, Debug, Default)]
 pub struct Accounts {
     /// May read and nothing else.
     pub readers: Vec<u32>,
-    /// Wait in a queue of their own, so that a member's reads and writes
-    /// neither wait nor fail for what strangers ask for.
+    /// Wait in a queue of their own.
     pub public: Vec<u32>,
 }
 
@@ -455,7 +455,7 @@ pub fn serve_listener(listener:std::os::unix::net::UnixListener,disks:Vec<Option
     serve_listener_to(listener,disks,Accounts::default())
 }
 
-/// The same, where `accounts` says which programs strangers talk to.
+/// The same, with the accounts that are asked apart.
 #[cfg(unix)]
 pub fn serve_listener_to(listener:std::os::unix::net::UnixListener,disks:Vec<Option<Arc<Disk>>>,accounts:Accounts)->io::Result<()> {
     // Limit body/response residency, not just pending socket count. Small
@@ -478,8 +478,8 @@ const WAITING: usize = 8;
 #[cfg(unix)]
 type Queue = std::sync::mpsc::SyncSender<(crate::coverage::DeadlineStream,bool)>;
 
-/// One queue for the box's own programs and one, with a single worker, for
-/// those strangers talk to. The memory floor leaves half the service's own for
+/// The box's own queue and one, with a single worker, for the accounts in
+/// `Accounts::public`. The memory floor leaves half the service's own for
 /// that worker, which holds one answer at a time.
 #[cfg(unix)]
 struct Queues { own: Queue, public: Queue }
@@ -600,8 +600,8 @@ mod resource_tests {
         assert_eq!(worker_slots(4*gib,Some(4*gib/5)),2);
         assert_eq!(worker_slots(32*gib,Some(128<<20)),0);
     }
-    // Members' sites: however many visitors ask, and also when the program they
-    // talk to holds every place it has, a member's own reads and writes go on
+    // Members' sites: however many visitors ask, and also when the sites program
+    // holds every place it has, a member's own reads and writes go on
     #[cfg(target_os="linux")]
     #[test]
     fn a_members_writes_beside_64_visitors_never_fail() {

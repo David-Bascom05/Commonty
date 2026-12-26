@@ -48,7 +48,7 @@ const AGAIN: u64 = 12;
 const PLACED: u64 = 64 << 10;
 
 /// Reads for visitors at once, and how long one waits for its turn. The store
-/// keeps programs like this one a small queue, and drops what does not fit.
+/// keeps this program a small queue.
 const AT_ONCE: usize = 4;
 const TURN: Duration = Duration::from_secs(20);
 
