@@ -18,6 +18,14 @@ sys.path.insert(0, os.path.join(os.path.dirname(HERE), "actions", "cargo-cache")
 import cache  # noqa: E402
 
 
+# main restores differently: a test of that names the branch itself, and no
+# test takes it from the run it is part of
+def setUpModule():
+    ref = mock.patch.dict(os.environ, {"GITHUB_REF": "refs/heads/queue/7"})
+    ref.start()
+    unittest.addModuleCleanup(ref.stop)
+
+
 def c(key, at, i=0):
     return {"id": i, "key": key, "created_at": at}
 
