@@ -57,6 +57,81 @@ fn next_track_is_opened_and_decoded_ahead() {
 }
 
 #[test]
+fn songs_added_play_after_the_last_and_only_in_the_queue_they_are_for() {
+    let mut lib = Lib::default();
+    let refs: Vec<_> = ["a", "b", "c"].iter().map(|n| lib.add(n, wav(8000, 1, &tone(8000, 1, 8000, 440.0, 0.3)))).collect();
+    let (p, clock) = player(8000, 1);
+    let queue = |i: usize| LockedQueue::build(&lib, &refs[i..=i]).unwrap();
+    p.set_queue(queue(0), 0).unwrap();
+    let of = p.alive();
+    clock.run_ms(500);
+    assert!(p.add(&of, queue(1)).unwrap());
+    clock.run_ms(1000);
+    assert_eq!((p.status().at, p.status().playing), (1, true), "on into the one added");
+    // played out before more came: it goes on
+    clock.run_ms(2000);
+    assert!(!p.status().playing);
+    assert!(p.add(&of, queue(2)).unwrap());
+    clock.run_ms(300);
+    assert_eq!((p.status().at, p.status().playing, p.snapshot().queue.len()), (2, true, 3));
+    // paused, it stays so; and what comes for a queue put away is not in the new one
+    p.pause();
+    assert!(p.add(&of, queue(0)).unwrap());
+    assert!(!p.status().playing);
+    p.set_queue(queue(1), 0).unwrap();
+    assert!(!p.add(&of, queue(2)).unwrap());
+    assert_eq!(p.snapshot().queue.len(), 1);
+    // a list repeated goes through what was added before it begins again
+    p.set_repeat(Repeat::All).unwrap();
+    clock.run_ms(900);
+    assert!(p.add(&p.alive(), queue(2)).unwrap());
+    clock.run_ms(500);
+    assert_eq!(p.status().at, 1);
+}
+
+#[test]
+fn a_wait_for_sound_is_told_once_per_press_and_jump() {
+    let mut lib = Lib::default();
+    let refs: Vec<_> = ["a", "b"].iter().map(|n| lib.add(n, wav(8000, 1, &tone(8000, 1, 80_000, 440.0, 0.3)))).collect();
+    let (p, clock) = player(8000, 1);
+    let queue = || LockedQueue::build(&lib, &refs).unwrap();
+    let told = || p.heard().iter().map(|h| h.jump).collect::<Vec<_>>();
+    // what was asked before the queue was ready is in it
+    let since = std::time::Instant::now() - std::time::Duration::from_millis(700);
+    p.set_queue_since(queue(), 0, since).unwrap();
+    assert!(p.heard().is_empty(), "no sound yet");
+    clock.take(800);
+    let first = p.heard();
+    assert!(first.len() == 1 && !first[0].jump && first[0].ms >= 700, "{first:?}");
+    clock.take(800);
+    assert!(p.heard().is_empty(), "each once");
+    p.seek(5000).unwrap();
+    clock.take(800);
+    assert_eq!(told(), [true]);
+    p.next().unwrap();
+    clock.take(800);
+    assert_eq!(told(), [false]);
+    // begun where it was left: one press
+    p.set_queue(queue(), 0).unwrap();
+    p.seek(5000).unwrap();
+    clock.take(800);
+    assert_eq!(told(), [false]);
+    // the next song by itself, a jump while paused and one stopped waiting for are no waits
+    p.seek(9950).unwrap();
+    clock.take(1600);
+    assert_eq!((told(), p.status().at), (vec![true], 1));
+    p.pause();
+    p.seek(1000).unwrap();
+    p.play().unwrap();
+    clock.take(800);
+    p.seek(2000).unwrap();
+    p.pause();
+    p.play().unwrap();
+    clock.take(800);
+    assert!(p.heard().is_empty());
+}
+
+#[test]
 fn controls() {
     let r = 8000;
     let secs = |s: usize| s * 8000;
@@ -214,6 +289,7 @@ fn what_is_held_in_memory_is_bounded() {
 struct Gate {
     open: std::sync::Mutex<bool>,
     cv: std::sync::Condvar,
+    reading: std::sync::atomic::AtomicBool,
 }
 
 struct Slow {
@@ -226,6 +302,7 @@ impl commonty_music_play::RangeSource for Slow {
         self.bytes.len() as u64
     }
     fn read_at(&self, at: u64, buf: &mut [u8]) -> std::io::Result<usize> {
+        self.gate.reading.store(true, std::sync::atomic::Ordering::Release);
         let mut open = self.gate.open.lock().unwrap();
         while !*open {
             open = self.gate.cv.wait(open).unwrap();
@@ -259,7 +336,7 @@ impl commonty_music_play::Library for SlowLib {
 fn a_busy_decoder_never_holds_up_the_controls() {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Arc;
-    let gate = Arc::new(Gate { open: std::sync::Mutex::new(false), cv: Default::default() });
+    let gate = Arc::new(Gate { open: std::sync::Mutex::new(false), cv: Default::default(), reading: AtomicBool::new(false) });
     let slow = Arc::new(Slow { bytes: wav(R, 2, &tone(R, 2, 44_100, 440.0, 0.3)), gate: gate.clone() });
     let lib = SlowLib(slow);
     let r = commonty_music_core::entry::TrackRef::new("me", "slow");
@@ -267,7 +344,9 @@ fn a_busy_decoder_never_holds_up_the_controls() {
     let p = Arc::new(p);
     p.set_queue(LockedQueue::build(&lib, std::slice::from_ref(&r)).unwrap(), 0).unwrap();
 
-    // dropping the stream waits for its decoder, stuck in the read
+    // dropping the stream waits for its decoder, stuck in the read: one that
+    // has not begun to read yet ends at once, and then nothing is waited for
+    eventually("the decoder reads", || gate.reading.load(Ordering::Acquire));
     let cleared = Arc::new(AtomicBool::new(false));
     let clearing = {
         let (p, cleared) = (p.clone(), cleared.clone());
