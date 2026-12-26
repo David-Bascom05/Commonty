@@ -154,7 +154,7 @@ export function arrangePages(host, { ask, sizes, picture, onSaved, onDone }) {
     try {
       signed ??= (await ask({ do: "delete" })).signed;
     } catch (e) {
-      if (!closed) wrong.replaceChildren(el("c-notice", { tone: "warn", text: String(e) }));
+      if (!closed) wrong.replaceChildren(el("c-notice", { failure: e }));
       return;
     }
     // the person may have gone on meanwhile
@@ -215,7 +215,7 @@ export function arrangePages(host, { ask, sizes, picture, onSaved, onDone }) {
       if (beside) wrong.replaceChildren(el("c-notice", { text: "Another device changed this file too. Both versions are kept in Files." }));
     } catch (e) {
       if (closed) return;
-      wrong.replaceChildren(el("c-notice", { tone: "warn", text: `Not saved. ${String(e)}` }));
+      wrong.replaceChildren(el("c-notice", { failure: `Not saved. ${String(e)}` }));
     }
     saving = false;
     show();
