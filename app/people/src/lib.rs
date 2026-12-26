@@ -182,7 +182,7 @@ fn card(st: &Names, k: &str, r: &Record) -> Value {
 }
 
 // what the screen shows. A name is None for an account the log no longer has
-fn shown(device: &Device, me: &Key, all: &Kept, st: &Names, (unsent, used_up): (usize, bool)) -> Value {
+fn shown(device: &Device, me: &Key, all: &Kept, st: &Names, (unsent, used_up, no_key): (usize, bool, bool)) -> Value {
     let t = now();
     let of = |s: State| {
         let mut v: Vec<Value> = all.people.iter().filter(|(_, r)| r.state_at(t) == s).map(|(k, r)| card(st, k, r)).collect();
@@ -202,6 +202,8 @@ fn shown(device: &Device, me: &Key, all: &Kept, st: &Names, (unsent, used_up): (
         // whether what is unsent waits for a box
         "away": !device.net.stores().iter().any(|(_, r)| !r.is_away()),
         "usedUp": used_up,
+        // whether it waits for the newest key of the one it goes to
+        "noKey": no_key,
     })
 }
 
@@ -217,9 +219,10 @@ impl PeopleExt for Device {
         let list = || {
             let r = reading(&sitting)?;
             let month_full = sitting.memory(|h: &mut Held| h.post.used_up) == Some(Some(month_of(t)));
+            let no_key = sitting.memory(|h: &mut Held| h.post.no_key) == Some(true);
             let waits = post::waits(&r.mine.out);
             let used_up = month_full && waits.iter().any(|o| is_ask(o) && o.stamp.is_none());
-            let mut v = shown(self, &me, &r.all, &st, (waits.len(), used_up));
+            let mut v = shown(self, &me, &r.all, &st, (waits.len(), used_up, no_key));
             // names and pictures that cannot be read hide no friend
             let faces = faces::faces(&sitting).unwrap_or_else(|e| {
                 eprintln!("people: {e}");

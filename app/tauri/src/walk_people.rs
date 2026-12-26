@@ -20,6 +20,8 @@ struct World {
     // what waits to be sent, and whether that is for a box
     unsent: usize,
     away: bool,
+    // or for the newest key of the one it goes to
+    no_key: bool,
     // what friends see of the walk's person
     face: Face,
 }
@@ -37,6 +39,7 @@ fn with<T>(f: impl FnOnce(&mut World) -> T) -> T {
         show: true,
         unsent: 0,
         away: false,
+        no_key: false,
         face: Face::default(),
     }))
 }
@@ -47,6 +50,9 @@ pub fn set(value: &Value) {
     }
     if let Some(away) = value["friendsAway"].as_bool() {
         with(|w| (w.unsent, w.away) = (1, away));
+    }
+    if let Some(no_key) = value["friendsNoKey"].as_bool() {
+        with(|w| (w.unsent, w.no_key) = (1, no_key));
     }
     if let Some(show) = value["friendsShow"].as_bool() {
         with(|w| w.show = show);
@@ -81,7 +87,7 @@ fn list(w: &World) -> Value {
     let of = |s: &str| -> Vec<Value> { w.people.iter().filter(|p| p.2 == s).map(|p| json!({ "id": p.0.repeat(32), "name": p.1, "at": at, "face": face(p), "servers": u8::from(["ann", "cleo"].contains(&p.1) && s == "friend") })).collect() };
     json!({ "me": "david", "face": w.face, "friends": of("friend"), "asks": of("wants"), "asked": of("asked"), "blocked": of("blocked"),
         "links": w.links.iter().map(|a| json!({ "address": a, "until": at + 86_400 })).collect::<Vec<_>>(),
-        "who": w.who, "unsent": w.unsent, "away": w.away, "usedUp": false })
+        "who": w.who, "unsent": w.unsent, "away": w.away, "noKey": w.no_key, "usedUp": false })
 }
 
 pub fn people(action: &Value) -> Result<Value, String> {

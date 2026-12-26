@@ -55,7 +55,7 @@ To undo a block, open **Blocked** and click **Unblock**. You are friends again o
 
 - There is no **Friends**: your boxes are not ready for it yet. It appears by itself.
 - "Nobody has that username": check the spelling, or send a link.
-- "Something waits to be sent": it goes by itself when your boxes can be reached.
+- "Something waits to be sent": it goes by itself, once your boxes can be reached and the app has checked for the newest key of the person it is for.
 
 ## Related
 
