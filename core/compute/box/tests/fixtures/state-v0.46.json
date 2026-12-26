@@ -1,0 +1,60 @@
+{
+  "epoch": 1,
+  "sequence": 1000005,
+  "computers": {
+    "0123456789abcdef": {
+      "settings": {
+        "id": "0123456789abcdef",
+        "name": "dev",
+        "os": "nixos",
+        "cpuMillis": 1000,
+        "memory": 1073741824,
+        "rootBytes": 8589934592,
+        "homeBytes": 1073741824,
+        "where": "any",
+        "nested": false,
+        "networks": []
+      },
+      "user": "dana",
+      "ssh_keys": [
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEdI+TVBXYlu7jmlev7EteKTU0Y8HmuLpbvNrIoEhYri"
+      ],
+      "uid": 60000,
+      "generation": 2,
+      "backing": "/var/lib/commonty-compute/images/nixos-0011223344556677.qcow2",
+      "running": true,
+      "saves": 3,
+      "trashed": null,
+      "events": [],
+      "asleep": false
+    },
+    "1123456789abcdef": {
+      "settings": {
+        "id": "1123456789abcdef",
+        "name": "dev",
+        "os": "nixos",
+        "cpuMillis": 1000,
+        "memory": 1073741824,
+        "rootBytes": 8589934592,
+        "homeBytes": 1073741824,
+        "where": "any",
+        "nested": false,
+        "networks": []
+      },
+      "user": "dana",
+      "ssh_keys": [
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEdI+TVBXYlu7jmlev7EteKTU0Y8HmuLpbvNrIoEhYri"
+      ],
+      "uid": 60000,
+      "generation": 2,
+      "backing": "/var/lib/commonty-compute/images/nixos-0011223344556677.qcow2",
+      "running": false,
+      "saves": 3,
+      "trashed": 1001,
+      "events": [],
+      "asleep": false
+    }
+  },
+  "boot": "boot-a",
+  "system": "/nix/store/a-system"
+}

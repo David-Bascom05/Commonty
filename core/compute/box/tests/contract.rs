@@ -145,3 +145,13 @@ fn what_reaches_qemu_is_checked_and_names_are_made_safe() {
     assert_eq!(free_uid((100, 102), [100, 102].into_iter()), Some(101));
     assert_eq!(free_uid((100, 101), [100, 101].into_iter()), None);
 }
+
+/// The box's record as v0.46 wrote it is read whole: nothing is lost and
+/// nothing new is written into it
+#[test]
+fn a_record_saved_by_v0_46_is_read_whole() {
+    use commonty_compute_box::host::State;
+    let old = include_str!("fixtures/state-v0.46.json");
+    let state: State = serde_json::from_str(old).unwrap();
+    assert_eq!(serde_json::to_value(&state).unwrap(), serde_json::from_str::<serde_json::Value>(old).unwrap());
+}
