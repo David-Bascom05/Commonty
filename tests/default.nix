@@ -1204,7 +1204,9 @@ in
         cp ${../app/web/screens/pages/links.js} screens/pages/links.js
         cp ${../app/web/screens/pages/links.test.mjs} screens/pages/links.test.mjs
         cp ${../app/web/screens/pages/people.js} screens/pages/people.js
+        cp ${../app/web/screens/pages/preview.js} screens/pages/preview.js
         cp ${../app/web/screens/pages/people.test.mjs} screens/pages/people.test.mjs
+        cp ${../app/web/screens/pages/preview.test.mjs} screens/pages/preview.test.mjs
         cp ${../app/web/screens/pages/files.js} screens/pages/files.js
         cp ${../app/web/screens/pages/files.test.mjs} screens/pages/files.test.mjs
         cp ${../app/web/shared/emoji/list.js} screens/list.js
@@ -1223,7 +1225,7 @@ in
         cp ${../app/web/screens/photos/frame.test.mjs} screens/frame.test.mjs
         cp ${../app/web/screens/photos/edit.test.mjs} screens/edit.test.mjs
         HOME=$TMPDIR node --test screens/frame.test.mjs screens/edit.test.mjs
-        HOME=$TMPDIR node --test screens/monty-w9.test.mjs screens/about-text.test.mjs screens/added.test.mjs screens/box-meta.test.mjs screens/pages/edits.test.mjs screens/pages/people.test.mjs screens/pages/fields.test.mjs screens/pages/filter.test.mjs screens/pages/history.test.mjs screens/pages/cell.test.mjs screens/pages/files.test.mjs screens/pages/links.test.mjs screens/search.test.mjs screens/within.test.mjs screens/look.test.mjs screens/steps.test.mjs screens/facts.test.mjs
+        HOME=$TMPDIR node --test screens/monty-w9.test.mjs screens/about-text.test.mjs screens/added.test.mjs screens/box-meta.test.mjs screens/pages/edits.test.mjs screens/pages/people.test.mjs screens/pages/preview.test.mjs screens/pages/fields.test.mjs screens/pages/filter.test.mjs screens/pages/history.test.mjs screens/pages/cell.test.mjs screens/pages/files.test.mjs screens/pages/links.test.mjs screens/search.test.mjs screens/within.test.mjs screens/look.test.mjs screens/steps.test.mjs screens/facts.test.mjs
         touch $out
       '';
   # the apps' pages in a real Chromium, filled, empty, refused and not answered

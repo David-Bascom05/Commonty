@@ -87,6 +87,7 @@ FILES = {
     "app/web/screens/pages/history.test.mjs": ("tests/default.nix", "${../app/web/screens/pages/history.test.mjs}"),
     "app/web/screens/pages/files.test.mjs": ("tests/default.nix", "${../app/web/screens/pages/files.test.mjs}"),
     "app/web/shared/emoji/search.test.mjs": ("tests/default.nix", "${../app/web/shared/emoji/search.test.mjs}"),
+    "app/web/screens/pages/preview.test.mjs": ("tests/default.nix", "${../app/web/screens/pages/preview.test.mjs}"),
     "app/web/screens/pages/people.test.mjs": ("tests/default.nix", "${../app/web/screens/pages/people.test.mjs}"),
     "app/web/screens/pages/links.test.mjs": ("tests/default.nix", "${../app/web/screens/pages/links.test.mjs}"),
     "app/web/screens/photos/added.test.mjs": ("tests/default.nix", "${../app/web/screens/photos/added.test.mjs}"),

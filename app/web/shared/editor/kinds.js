@@ -36,6 +36,7 @@ const KIND = [
   { group: "Pages and links", type: "page", label: "Page", icon: "file", hint: "", words: "subpage sub-page new inside" },
   { type: "link", label: "Link to a page", icon: "at", hint: "@", words: "page mention at insert embed reference", writes: () => "@" },
   { does: "web", label: "Web link", icon: "globe", words: "url website address bookmark embed insert href http" },
+  { does: "preview", quiet: true, label: "Show preview", icon: "globe", words: "bookmark embed website card web link url" },
   { type: "button", label: "Button", icon: "plus", hint: "", words: "add lines repeat press action" },
   { does: "template", label: "Template", icon: "clip", words: "ready-made boilerplate meeting notes week plan recipe trip project" },
   { group: "Photos and files", type: "attach", only: "image", label: "Photo from this device", icon: "photos", hint: "", words: "image picture pic img upload insert" },

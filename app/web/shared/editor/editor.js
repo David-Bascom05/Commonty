@@ -22,7 +22,7 @@ import { MOST, along, behind, beside, border, columnAt, columns, depths, folded,
 // Kinds without a text of their own. One has words all the same where another
 // device wrote in the line it was made of: they stand under it, and are typed
 // on there
-export const CARDS = ["divider", "image", "photo", "file", "page", "table", "toc", "button"];
+export const CARDS = ["divider", "image", "photo", "file", "page", "table", "toc", "button", "preview"];
 const MARK_TAGS = { bold: "b", italic: "i", underline: "u", strike: "s", code: "code" };
 const MARK_KEYS = { b: "bold", i: "italic", u: "underline", e: "code" };
 
@@ -153,8 +153,8 @@ export function editor(host) {
 
   function blockEl(b, mirror, index) {
     const row = rowEl(b, mirror, index);
-    // (a button's words are what it says)
-    if (!CARDS.includes(b.type) || !b.text || b.type === "button") return row;
+    // (a button's words are what it says, a preview's are its title)
+    if (!CARDS.includes(b.type) || !b.text || ["button", "preview"].includes(b.type)) return row;
     delete row.dataset.id;
     return el("div", { className: "blk cardwords", dataset: { id: b.id } }, row, textEl(b, mirror));
   }
@@ -532,6 +532,7 @@ export function editor(host) {
       { label: "Move up", hint: "Ctrl Shift ↑", disabled: !way(-1), onpick: () => moveBeside(b, mirror, -1) },
       { label: "Move down", hint: "Ctrl Shift ↓", disabled: !way(1), onpick: () => moveBeside(b, mirror, 1) },
       ...(host.acts?.comment ? [{ label: "Comment", icon: "comment", onpick: () => host.acts.comment(b, mirror) }] : []),
+      ...(host.previews?.(b) ? [{ label: "Show preview", icon: "globe", onpick: () => host.acts.preview(b, mirror) }] : []),
       ...(host.acts?.moveout ? [{ label: "Move to", icon: "folder", onpick: () => host.acts.moveout(b, mirror) }] : []),
       { label: "Delete", icon: "trash", danger: true, onpick: () => dropLine(b, mirror) },
       ...(kinds.length ? ["-", { heading: "Turn into" }, ...kinds] : [])];

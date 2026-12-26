@@ -163,6 +163,17 @@ mod tests {
         }
     }
 
+    // and with that line a web link's card: the older app shows its title, and parts it
+    #[test]
+    fn an_older_app_keeps_the_previews() {
+        for saved in [&include_bytes!("../tests/preview-0.14.json")[..], include_bytes!("../tests/preview-main.json")] {
+            let r = shown(saved).1;
+            assert_eq!((&r[1]["type"], &r[1]["text"], &r[1]["preview"]), (&json!("preview"), &json!("Then "), &json!("All about it")));
+            assert!(r[1]["name"].as_str().unwrap().ends_with("/preview.jpg") && r[1]["spans"][0]["link"] == "https://example.com/");
+            assert_eq!((&r[2]["type"], &r[2]["text"]), (&json!("text"), &json!("New Year")));
+        }
+    }
+
     #[test]
     fn a_person_is_an_accounts_key() {
         let mut p = pages();
@@ -186,6 +197,10 @@ mod tests {
             { "do": "add_block", "after": b, "new": "w", "type": "text" }, { "do": "set_text", "block": "w", "text": "Then New Year" },
             { "do": "mark", "block": "w", "start": 5, "end": 13, "key": key, "value": v2 }]));
         if std::env::var("BUTTON").is_ok() { edit(&mut p, &page, json!([{ "do": "set_prop", "block": "w", "key": "button", "value": "- [ ] Shop" }])); }
+        if std::env::var("PREVIEW").is_ok() {
+            edit(&mut p, &page, json!([{ "do": "mark", "block": "w", "start": 0, "end": 13, "key": "link", "value": "https://example.com/" },
+                { "do": "set_prop", "block": "w", "key": "preview", "value": "All about it" }, { "do": "set_prop", "block": "w", "key": "name", "value": format!(".commonty/pages/{page}/f/0123456789abcdef/preview.jpg") }]));
+        }
         p.push(&mut ma).unwrap();
         let all: BTreeMap<String, String> = files.borrow().iter().map(|(n, b)| (n.clone(), STANDARD.encode(b))).collect();
         std::fs::write(std::env::var("DATES").unwrap(), serde_json::to_vec(&all).unwrap()).unwrap();

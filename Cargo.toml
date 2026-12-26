@@ -88,6 +88,7 @@ members = [
     "core/git/testing",
     "core/cli",
     "core/loopback",
+    "core/web",
     "core/monty",
 
     "core/passwords",

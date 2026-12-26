@@ -142,6 +142,12 @@ pub fn pages(action: &Value, spaces: impl FnOnce() -> Value) -> Result<Value, St
         }
         // (one point of colour, whatever the picture)
         "file_show" => return Ok(json!({ "mime": "image/png", "base64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==" })),
+        // no website is asked in the walk
+        "web_preview" => {
+            let url = action["url"].as_str().unwrap_or_default();
+            if !url.contains("example.com") { return Err("nowhere.example gave no preview".into()); }
+            return Ok(json!({ "title": "Tiles & grout", "about": "How to lay tiles that stay where they are", "name": file_path(action["page"].as_str().unwrap_or_default(), "preview.jpg")? }));
+        }
         "emoji_use" => {
             let id = action["id"].as_str().unwrap_or_default();
             let (name, _) = crate::walk_emoji::picture(id).ok_or("no such emoji")?;

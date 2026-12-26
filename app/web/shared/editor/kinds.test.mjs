@@ -17,6 +17,7 @@ test("a command is found by any word a person would try", () => {
     table: ["table", "grid", "simple table", "rows"], columns: ["columns", "column", "2 columns", "3 columns", "side by side", "layout"], database: ["database", "spreadsheet"],
     board: ["board", "kanban"], calendar: ["calendar", "month"], gallery: ["gallery"], list: ["list"], timeline: ["timeline", "gantt", "roadmap"],
     page: ["page", "subpage", "sub-page", "new page"], link: ["link to page", "link page", "page link", ..."link mention insert embed reference".split(" ")],
+    preview: ["show preview", "preview"],
     web: ["web", "web link", "url", "website", "bookmark", "address"],
     image: ["photo", "image", "picture", "img", "upload photo"], video: ["video", "movie", "film"], audio: ["audio", "sound", "voice", "music"], pdf: ["pdf"], attach: ["file", "attachment", "attach"],
     today: ["today", "date", "now", "time", "tomorrow", "yesterday"], emoji: ["emoji", "smiley", "face"],

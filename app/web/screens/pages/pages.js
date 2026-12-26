@@ -26,6 +26,7 @@ import { CARDS, editor, plain, repaint, selection } from "../../shared/editor/ed
 import { asked, goneWords, linkOf, pageIn, pagesFor } from "./links.js";
 import { pageMenu } from "./menu.js";
 import { crowd, named } from "./people.js";
+import { alone, cardEdits, linkIn, siteOf } from "./preview.js";
 import { picker } from "./move.js";
 import { menus } from "../../shared/editor/menus.js";
 import { moved, turns } from "../../shared/editor/take.js";
@@ -164,7 +165,7 @@ function drawTaken(v, data) {
   if (now !== mirror.title) repaint(title, mirror.title, now, () => { title.textContent = now; });
   field.show(data.icon ?? "");
   Object.assign(mirror, { title: now, icon: data.icon, drawn: data.drawn });
-  const shape = (b) => JSON.stringify([b.id, b.type, b.checked, b.name, b.namespace, b.photo, b.title, b.icon, b.tone, b.depth, b.column, b.inline, b.kind, b.button, b.type === "button" ? b.text : CARDS.includes(b.type) && Boolean(b.text),
+  const shape = (b) => JSON.stringify([b.id, b.type, b.checked, b.name, b.namespace, b.photo, b.title, b.icon, b.tone, b.depth, b.column, b.inline, b.kind, b.button, b.preview, ["button", "preview"].includes(b.type) ? [b.text, b.spans?.[0]?.link] : CARDS.includes(b.type) && Boolean(b.text),
     b.table && [b.table.header, b.table.side, b.table.cols, b.table.rows.map((r) => [r.id, r.cells.map((c) => c.id)])]]);
   const words = (b) => JSON.stringify([b.text ?? "", b.spans?.map((x) => [x.text, [...x.marks].sort(), x.color, x.highlight, x.link, x.emoji, x.date, x.mention, x.page, x.title, x.icon, x.gone])]);
   const same = mirror.blocks.map(shape).join() === data.blocks.map(shape).join();
@@ -178,7 +179,7 @@ function drawTaken(v, data) {
     const b = nb.id && had.get(nb.id);
     if (!b) return { ...nb };
     const was = b.text ?? "", changed = words(b) !== words(nb), text = ed.rowOf(b.id);
-    Object.assign(b, { spans: undefined, checked: undefined, table: undefined, icon: undefined, tone: undefined, depth: undefined, column: undefined, inline: undefined, button: undefined }, nb);
+    Object.assign(b, { spans: undefined, checked: undefined, table: undefined, icon: undefined, tone: undefined, depth: undefined, column: undefined, inline: undefined, button: undefined, preview: undefined }, nb);
     if (same && changed && text) repaint(text, was, b.text ?? "", () => ed.paintText(text, b), data.at);
     if (b.id === on && at) place = data.at ?? moved(at, was, b.text ?? "");
     return b;
@@ -1291,6 +1292,34 @@ async function linkTo(b, mirror, page, start, end) {
   if (onScreen(mirror)) mirror.v.ed.focusAt(b.id, start + title.length + 1);
 }
 
+// ---- a web link as a card (preview.js) ----
+
+// the site is asked now, because the person said so; the card stands where the link did
+async function showPreview(b, mirror, url) {
+  const said = el("div", { className: "pwait", role: "status", text: `Reading ${siteOf(url)}…` });
+  mirror.v.ed.body.querySelector(`[data-id="${CSS.escape(b.id)}"]`)?.after(said);
+  let r;
+  try { r = await ask({ do: "web_preview", page: mirror.id, url }); } catch (e) { fail(e); return; } finally { said.remove(); }
+  const l = mirrors.get(mirror.id)?.blocks.find((x) => x.id === b.id) ?? b;
+  // (the line went on meanwhile: the card stands under it)
+  await mirror.v.own.keep(mirror, cardEdits(l, url, r, { own: alone(l) && linkIn(l) === url, column: mirror.v.ed.columnOf(l, mirror) }));
+}
+async function askPreview(b, mirror) {
+  const url = linkIn(b);
+  if (url) { showPreview(b, mirror, url); return; }
+  const { askLink } = await import("../../shared/editor/bar.js");
+  askLink(mirror.v.ed.rowOf(b.id), { label: "Show preview", done: (to) => to && showPreview(b, mirror, to) });
+}
+function previewCard(b, mirror, beside) {
+  const url = b.spans[0].link, open = () => ask({ do: "open_link", url }).catch(fail);
+  const row = el("div", { className: "blk pweb", dataset: { id: b.id }, onkeydown: beside },
+    el("button", { type: "button", className: "pwcard", title: url, onclick: open }, // the whole card opens it
+      el("span", { className: "pwsays" }, el("b", { text: b.text }), b.preview ? el("span", { className: "pwabout", text: b.preview }) : null, el("span", { className: "pwsite", text: siteOf(url) }))),
+    el("c-iconbutton", { className: "dbx", icon: "x", size: "small", label: "Remove", onclick: () => mirror.v.ed.takeOut(b, mirror) }));
+  if (isOwn(b.name)) mirror.v.own.src(b.name).then((src) => { if (src) row.firstChild.append(el("img", { alt: "", decoding: "async", src })); });
+  return row;
+}
+
 // ---- buttons (button.js) ----
 
 // what it says and adds, asked; a line is one once that is set
@@ -1366,14 +1395,15 @@ function rowEl(b, mirror, index) {
       el("button", { type: "button", className: "plain-btn", onclick: () => pickFile(b, mirror) }, b.name ? "Change" : "Choose file"),
       el("button", { type: "button", className: "dbx", ariaLabel: "Remove", onclick: () => mirror.v.ed.takeOut(b, mirror) }, icon("x", 12)));
   }
-  if (b.type === "button") {
+  if (b.type === "button" || b.type === "preview") {
     const beside = (e) => {
-      const to = e.target.closest(".press") && { ArrowUp: -1, ArrowDown: 1 }[e.key];
+      const to = e.target.closest(".press, .pwcard") && { ArrowUp: -1, ArrowDown: 1 }[e.key];
       if (!to) return;
       e.preventDefault();
       const next = mirror.blocks[mirror.v.ed.near(mirror, index, to)];
       if (next) mirror.v.ed.focusAt(next.id, to < 0 ? "end" : 0);
     };
+    if (b.type === "preview") return previewCard(b, mirror, beside);
     return el("div", { className: "blk pbutton", dataset: { id: b.id }, onkeydown: beside },
       el("c-button", { className: "press", label: b.text || "Untitled", variant: "secondary", size: "tiny", onclick: () => press(b, mirror).catch(fail) }),
       el("c-iconbutton", { icon: "pen", size: "small", label: "Change the button", onclick: () => setButton(b, mirror) }),
@@ -1445,6 +1475,7 @@ const hostOf = (v, aside) => ({
   picture: async (file) => await picture(file.split("/").at(-1).replace(".png", "")).catch(() => null) // the page's is asked for next
     ?? await ask({ do: "file_show", name: file }).then((r) => `data:${r.mime};base64,${r.base64}`),
   become: becomeDatabase,
+  previews: (b) => !CARDS.includes(b.type) && linkIn(b),
   acts: {
     // (a page beside a table is commented on once it is open as a page)
     ...(aside ? {} : { comment: (b) => commentsPanel(b.text?.trim() || b.type !== "text" ? b.id : null).catch(fail) }),
@@ -1453,6 +1484,7 @@ const hostOf = (v, aside) => ({
     // (the spaces may be read only after the page)
     get person() { return spacesOf().length ? (b) => { v.who = v.ed.putHere(b, "@"); v.ed.ask(); } : undefined; },
     template: (b, mirror) => template(b, mirror).catch(fail),
+    preview: (b, mirror) => askPreview(b, mirror).catch(fail),
     history: () => historyBar(v.mirror.id),
     export: () => exportPopup(v.mirror.id),
     address: () => copyAddress(v.mirror.id),
