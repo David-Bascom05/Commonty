@@ -168,7 +168,12 @@ let
     pkgs.stdenv.mkDerivation {
       pname = "commonty-app-android-${abi}${lib.optionalString lint "-clippy"}";
       inherit version src cargoDeps;
-      env = lib.optionalAttrs (after != null) { BUILT_AFTER = "${after}"; };
+      # profile.app's whole-program link takes more than the 16 GB a build
+      # machine has: thin instead, for this library only
+      env = {
+        CARGO_PROFILE_APP_LTO = "thin";
+      }
+      // lib.optionalAttrs (after != null) { BUILT_AFTER = "${after}"; };
       nativeBuildInputs = [
         rust
         pkgs.rustPlatform.cargoSetupHook
