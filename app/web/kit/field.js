@@ -44,7 +44,7 @@ class Field extends Kit {
     this.wrong.hidden = !wrong;
     this.wrong.firstChild.textContent = wrong ? wrong.text ?? String(wrong) : "";
     while (this.wrong.children.length > 1) this.wrong.lastChild.remove();
-    if (wrong) import("./failure.js").then((m) => { if (this._error === wrong && this.wrong.children.length === 1) this.wrong.append(m.copyDetails(m.failure(wrong))); });
+    if (wrong) import("./failure.js").then((m) => { if (this._error !== wrong || this.wrong.children.length > 1) return; const f = m.failure(wrong); this.wrong.firstChild.textContent = f.text; this.wrong.append(...m.beside(f)); });
   }
   get error() { return this._error ?? null; }
   set error(v) { this._error = v; this.shows(); }

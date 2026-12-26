@@ -37,6 +37,8 @@ They come from David; follow them unless he says otherwise in the conversation.
 - A flaky test is a bug: root-cause it and make it deterministic. Never re-run a
   failed job to get past it, and never loosen a budget or add retries.
 - Never remove or weaken a test.
+- Before pushing Rust of the app: `python3 .github/windows-lint.py`, Windows' lint of
+  the crates you changed, on Linux (what only Unix' tests use is "never used" there).
 - Each unit states its promises (its public interface and contract tests);
   changing a promise means its dependents are tested too (docs/design/ci.md).
 - Never run `nix flake check` (it exhausts the laptop's memory). Build single

@@ -546,6 +546,14 @@ pub fn computers(device: State<'_, Device>, action: serde_json::Value) -> Result
     device.computers(&action)
 })}
 
+/// Commonty AI (docs/design/ai.md): chats, answers streamed as events,
+/// its settings. No key ever comes back to the window
+#[tauri::command(async)]
+pub fn ai(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> {
+    // words typed are saved even as it locks (`draft`): what was done stays done
+    device.in_one_sitting(|| commonty_app_ai::handle(&device, &action))
+}
+
 /// Developer settings (docs/design/agent.md): on or off, the programs that
 /// used Commonty, the question showing and its answer, Stop. Turning it on
 /// asks the PIN again, which arrives in memory that is wiped
@@ -1124,6 +1132,12 @@ pub fn passwords(app: tauri::AppHandle, device: State<'_, Device>, action: serde
     // an item's website, opened in the system's browser: web addresses only
     if action["do"].as_str() == Some("openSite") {
         return open_site(&app, &action);
+    }
+    // a secret copied, gone from the clipboard after a while; on a phone the page copies
+    #[cfg(desktop)]
+    if action["do"].as_str() == Some("copy") {
+        let text = zeroize::Zeroizing::new(action["text"].as_str().ok_or("copy what")?.to_string());
+        return crate::copying::copy(&app, text, crate::copying::STAYS).map(|()| serde_json::json!({ "copied": true }));
     }
     // an export or an attachment goes where the person says, not to the window
     if let Some(name) = crate::save::of_passwords(&action) {
