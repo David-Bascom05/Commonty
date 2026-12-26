@@ -232,6 +232,8 @@ button.pj-sym:hover, button.pj-sym[aria-expanded="true"] { background: var(--pic
 @media (pointer: coarse) { .pj-page .etext .blk .txt { font-size: 16px; } }
 .pj-issue h3:not(.pj-written h3, .etext h3) { font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--ink-4); margin: var(--s3) 0 var(--s2); }
 .pj-subs .pj-row { padding: 0 var(--s2) 0 26px; }
+.pj-sub-new { display: flex; align-items: center; gap: var(--s2); min-height: 37px; padding: 0 var(--s2); border-bottom: 1px solid var(--line-soft); color: var(--ink-5); }
+.pj-sub-in { flex: 1; min-width: 0; padding: 6px 0; border: 0; background: none; outline: none; color: var(--ink); font: var(--t-sm) var(--sans); } .pj-sub-in:focus-visible { outline: none; } .pj-sub-new:focus-within { border-bottom-color: var(--navy-2); }
 .pj-rel { display: flex; align-items: center; gap: var(--s2); padding: 4px 0; font-size: 14px; }
 .pj-rel .kind { color: var(--ink-5); min-width: 96px; font-size: 13px; }
 .pj-rel .pj-link { display: flex; align-items: center; gap: var(--s2); min-width: 0; } .pj-rel .t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .pj-rel .key { flex: none; font: 500 var(--t-xs) var(--mono); color: var(--ink-3); }

@@ -162,8 +162,9 @@ List and board      grouped, lanes, order, shown symbols, groups staying folded 
 An issue            title, text, symbols, comments with   -
                     answers and reactions, activity,
                     its key copied, a copy made
-Sub-issues          under their parent, progress, made    typed in place one after another,
-                    in a popup, an issue made one         several from pasted lines
+Sub-issues          under their parent, progress, typed   -
+                    one after another, pasted one a line,
+                    an issue made one
 Quick filters       by symbols, typed, find in the list   -
 Saved views         own or the team's, favourites         renaming one; saying that one is
                                                           changed, to save it or put it back
@@ -396,6 +397,9 @@ links         Git links, page links, attachments (Integrations)
 - A right click on an issue, and the last symbol of its page, hold what else can
   be done to it: a copy of it opens New issue filled in as it is, its text too,
   with a closed one's status left to choose.
+- Sub-issues are typed under their parent: Enter makes one and begins the next,
+  pasted lines make one each, and a symbol beside it opens New issue for one
+  that needs more than a title.
 - A list's group folds to its head by a press on it, or `T` at one of its
   issues, and is as it was left until the app is locked.
 - Projects: the list of a team's projects with progress, lead and target;

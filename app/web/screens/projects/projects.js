@@ -56,7 +56,7 @@ const shapes = new Map();
 export function forgetSession() {
   home = null; broken = null; metas.clear(); lists.clear(); shapes.clear(); kept.clear(); issues.clear(); roadmapAns = null; projectAns.clear(); cycleAns.clear();
   place = { kind: "mine" }; root = null; selected = new Set(); cursor = 0; anchor = null; shownRows = []; pendingG = 0; trail = []; recent = [];
-  forgetWritten(); views.clear(); changedAt.clear(); whole = 0; held = null; seenAt.clear(); drafts.clear(); answering.clear(); gave = EMOJI; halfUpdates.clear(); unmade.clear(); foldedAt.clear(); saidMany = null; stopped = null; displayButton = null; shownFor = null; drawnAt = ""; dragged = [];
+  forgetWritten(); views.clear(); changedAt.clear(); whole = 0; held = null; seenAt.clear(); drafts.clear(); answering.clear(); gave = EMOJI; halfUpdates.clear(); unmade.clear(); foldedAt.clear(); saidMany = null; stopped = null; adding = null; displayButton = null; shownFor = null; drawnAt = ""; dragged = [];
   inbox.forget(); links.forget(); ex.forget(); forgetCalendar(); settings.forget();
 }
 
@@ -229,6 +229,7 @@ export const screens = {
 function moveTo(p, saved = null) {
   forgetNamed();
   stopped = null;
+  adding = null;
   const was = place;
   place = p;
   takeShape(p);
@@ -1871,6 +1872,51 @@ function prop(label, value, onclick, key) {
     el("button", { type: "button", className: "v", onclick, title: key ? `${label} (${key})` : label }, value));
 }
 
+// Sub-issues written where they stand under their parent: Enter makes one and
+// the next is begun, pasted lines make one each, Esc or leaving it empty ends
+// it. What is written stays while the page is drawn again
+let adding = null; // { id, text, at }: the issue they go under, the title begun and the caret in it, null while it is elsewhere
+const lines = (text) => text.split(/\r?\n/u).map((l) => l.replace(/^\s*(?:[-*+]|\d+[.)])?\s*(?:\[[ xX]\]\s*)?/u, "").replace(/\s+/gu, " ").trim().slice(0, 500)).filter(Boolean).slice(0, 50);
+function writeSub(v) {
+  const r = v.issue, m = v.team, here = adding;
+  const end = () => { if (adding === here) { adding = null; draw(); } };
+  // hand-made: a line of the list, as an issue's title is written in New issue
+  const input = el("input", { className: "pj-sub-in", ariaLabel: "New sub-issue", placeholder: "Sub-issue title", value: here.text, maxLength: 500,
+    oninput: () => { here.text = input.value; },
+    onpaste: (e) => {
+      const many = lines(e.clipboardData.getData("text/plain"));
+      if (many.length > 1) { e.preventDefault(); make(many); }
+    },
+    // a moment later: drawn again, the one that is there now has the focus
+    onblur: () => setTimeout(() => { if (!input.isConnected || row.contains(document.activeElement)) return; here.at = null; if (!input.value.trim()) end(); }, 0),
+    onfocus: () => { here.at = input.selectionStart; },
+    onkeydown: (e) => {
+      if (e.isComposing) return;
+      if (e.key === "Escape") { e.preventDefault(); end(); root.querySelector(".pj-kids .pj-addline button")?.focus(); }
+      if (e.key === "Enter") { e.preventDefault(); const [title] = lines(input.value); if (title) make([title]); }
+    } });
+  const make = async (titles) => {
+    here.text = ""; here.at = 0;
+    const status = m.statuses.find((s) => s.kind === "unstarted") ?? m.statuses[0], set = { team: m.id, parent: r.id, project: r.project ?? undefined, status: status?.id };
+    for (const title of titles) v.subs.push({ ...set, id: `new-${++made}`, key: "", title, priority: 0, labels: [], kind: status?.kind });
+    draw();
+    let done = 0;
+    try {
+      for (const title of titles) { await ask({ do: "create", title, priority: 0, labels: [], ...set }); done++; }
+      if (titles.length > 1) toast(`${titles.length} sub-issues made`);
+    } catch (e) { fail(e); if (adding === here && !here.text) here.text = titles.slice(done).join(", "); } // what was not made is still to be read
+    // its number and what is left are shown without taking the next title from under the hand
+    if (adding !== here || here.at === null) { refresh(); return; }
+    try { issues.set(r.id, await ask({ do: "issue", id: r.id })); } catch (e) { fail(e); }
+    if (place.kind === "issue" && place.id === r.id && root?.isConnected) draw();
+  };
+  const row = el("div", { className: "pj-sub-new" }, icon("plus", 14), input,
+    el("c-iconbutton", { className: "pj-sub-more", icon: "sliders", label: "With its properties", size: "small", onclick: () => { adding = null; draw(); createIssue({ team: m.id, parent: r.id, project: r.project, ...(here.text.trim() ? { title: here.text.trim() } : {}) }); } }));
+  const old = root?.querySelector(".pj-sub-in"), at = old && old === document.activeElement ? old.selectionStart : here.at;
+  if (at !== null) queueMicrotask(() => { if (input.isConnected) { input.focus({ preventScroll: true }); input.setSelectionRange(Math.min(at, input.value.length), Math.min(at, input.value.length)); } });
+  return row;
+}
+
 function drawIssue() {
   const v = issues.get(place.id);
   const wrap = el("article", { className: "pj-issue" });
@@ -1910,9 +1956,9 @@ function drawIssue() {
   if (r.was?.length) notes.push(el("p", { className: "pj-was", text: `Was ${r.was.join(", ")}. The old number still finds it.` }));
   if (v.declineReason) notes.push(el("c-notice", { text: `Declined: ${v.declineReason}` }));
   notes.push(...ex.issueNotes(v));
-  const subs = el("section", { className: "pj-subs", style: `--key:${Math.max(4, ...v.subs.map((s) => s.key?.length ?? 0))}` }, el("h3", { text: `Sub-issues${v.subs.length ? ` · ${v.subs.filter((s) => s.kind === "completed").length}/${v.subs.length}` : ""}` }),
+  const subs = el("section", { className: "pj-subs pj-kids", style: `--key:${Math.max(4, ...v.subs.map((s) => s.key?.length ?? 0))}` }, el("h3", { text: `Sub-issues${v.subs.length ? ` · ${v.subs.filter((s) => s.kind === "completed").length}/${v.subs.length}` : ""}` }),
     ...v.subs.map((s) => rowEl(s, 0, false)),
-    addLine("Add sub-issue", () => createIssue({ team: m.id, parent: r.id, project: r.project })));
+    adding?.id === r.id ? writeSub(v) : addLine("Add sub-issue", () => { adding = { id: r.id, text: "", at: 0 }; draw(); }));
   const rels = el("section", { className: "pj-rels" }, el("h3", { text: "Relations" }),
     ...v.relations.map((x) => el("div", { className: "pj-rel" },
       el("span", { className: "kind", text: relWord(x) }),
