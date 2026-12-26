@@ -527,21 +527,16 @@ function play(t, v, resume, convert = false, burn = null, before = null) {
   // it, and only the last of those is made (a drag of the bar asks for
   // dozens; seeks on the heels of seeks could hang the window's player,
   // GStreamer 1.24, 2026-12-17)
-  let nextSeek = null, leaving = null, wanted = 0, jumpStep = () => {};
+  let nextSeek = null, leaving = null, wanted = 0;
   // where the clock and the bar are: at the jump's place the moment it is
   // asked for, the picture follows
   const clockAt = () => nextSeek ?? leaving ?? video.currentTime;
   const seekTo = async (t) => {
     if (video.seeking || leaving !== null) { nextSeek = t; paint(); return; }
     leaving = wanted = t;
-    // when each step of the last jump was, ms from its key or click (jumps.py)
-    const asked = performance.now();
-    const step = window.__movies.jump = {};
-    jumpStep = (name) => { step[name] ??= Math.round(performance.now() - asked); };
     paint();
     try {
       await holdPicture();
-      jumpStep("held");
       // (moved on meanwhile: made ready for where it goes now)
       for (;;) {
         await playing?.stop?.fresh?.(wanted);
@@ -552,7 +547,6 @@ function play(t, v, resume, convert = false, burn = null, before = null) {
     } finally { leaving = null; }
     if (playing?.video !== video) return;
     listen();
-    jumpStep("sent");
     video.currentTime = wanted;
     clearTimeout(landing);
     landing = setTimeout(landAgain, 3000);
@@ -575,6 +569,10 @@ function play(t, v, resume, convert = false, burn = null, before = null) {
     }
     landing = setTimeout(landAgain, 3000);
   };
+  // when each step of the last jump was, ms from its key or click (jumps.py)
+  let asked = 0;
+  const jumpBegun = () => { asked = performance.now(); window.__movies.jump = {}; };
+  const jumpStep = (name) => { (window.__movies.jump ??= {})[name] ??= Math.round(performance.now() - asked); };
   // The picture before a jump stands until the first one after it is drawn:
   // the window lets its own go at once, and showed black (green, where a
   // graphics chip decodes) until then
@@ -611,6 +609,7 @@ function play(t, v, resume, convert = false, burn = null, before = null) {
     heldPicture.full = true;
   };
   const holdPicture = async () => {
+    jumpBegun();
     const mine = ++holding;
     // (one begun again after its decoder stopped can stand there with nothing in it)
     if ((!heldPicture.hidden && heldPicture.full) || video.readyState < 2 || !video.videoWidth) return;
@@ -628,6 +627,7 @@ function play(t, v, resume, convert = false, burn = null, before = null) {
   // the window can tell of it before it says that the jump has landed
   let atPlace = null;
   const listen = () => {
+    jumpStep("sent");
     const place = wanted, mine = atPlace = { came: false };
     mine.out = new Promise((ok) => { mine.ok = ok; });
     const told = (_, frame) => {
