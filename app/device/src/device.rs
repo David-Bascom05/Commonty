@@ -1625,7 +1625,7 @@ impl Device {
     pub fn offer_records(&self) {
         let (Ok(users), Ok(view)) = (self.users(), self.read_copy()) else { return };
         let me = view.device_key().public();
-        self.feed.offer(self.privnet.offered(&me, &users.records(), users.signed_head(), &users.access_held()));
+        self.feed.offer(|| self.privnet.offered(&me, &users.records(), users.signed_head(), &users.access_held()));
     }
 
     /// The invite list of this account's game server `name`, signed by this

@@ -397,7 +397,7 @@ crate::feed: impl Feed :: #[cfg(target_os = "android")] pub fn set_push(&self, h
 crate::feed: impl Feed :: pub fn follow(&self, transport: Option<(Arc<dyn commonty_transport::Transport>, tokio::runtime::Handle)>, boxes: Vec<NodeAddr>, storage: Option<String>, client: &Client)
 crate::feed: impl Feed :: pub fn following(&self) -> Option<NodeKey>
 crate::feed: impl Feed :: pub fn following_since(&self) -> Option<Instant>
-crate::feed: impl Feed :: pub fn offer(&self, recs: Vec<Vec<u8>>)
+crate::feed: impl Feed :: pub fn offer(&self, gather: impl FnOnce() -> Vec<Vec<u8>>)
 crate::feed: impl Feed :: pub fn offered(&self) -> Vec<Vec<u8>>
 crate::feed: impl Feed :: pub fn reader(&self, prefix: &str) -> Option<Zeroizing<[u8; 32]>>
 crate::feed: impl Feed :: pub fn set_keeper(&self, k: Option<Arc<commonty_network::kept::Keeper>>)

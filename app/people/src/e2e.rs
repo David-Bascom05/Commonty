@@ -734,7 +734,11 @@ fn a_server_shows_to_friends_only_when_chosen_and_who_joins_is_let_in() {
     assert!(!on_list(ann, cat), "cat did not ask, and ben hears nothing of cat");
     // the box is handed the list as it is signed, by no sync, and again by an
     // app that was closed before a box took it
-    assert_eq!(lets_in(&ann.feed.offered()), [id(ben)]);
+    let began = Instant::now();
+    while lets_in(&ann.feed.offered()) != [id(ben)] {
+        assert!(began.elapsed() < Duration::from_secs(10), "the list is signed, and never handed over");
+        std::thread::sleep(Duration::from_millis(10));
+    }
     let again = commonty_app_device::privnet::Privnet::default();
     again.keeper(&ann.dir, Some(signers(&w))).unwrap();
     let me = ann.with_client(|c| Ok(c.device_key().public())).unwrap();

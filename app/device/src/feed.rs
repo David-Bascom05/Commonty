@@ -210,6 +210,7 @@ pub struct Feed {
     records: Arc<Mutex<Option<Arc<commonty_network::kept::Keeper>>>>,
     // what this device offers its box, as last set
     offered: Mutex<Vec<Vec<u8>>>,
+    offering: Mutex<()>,
     // since when a box is followed without a break
     since: Arc<Mutex<Option<Instant>>>,
 }
@@ -223,7 +224,11 @@ impl Feed {
     /// The signed records this device offers its box (its users log pages,
     /// its organisations' access records, a guests ledger it was given, its
     /// servers' invite lists): the box checks each
-    pub fn offer(&self, recs: Vec<Vec<u8>>) {
+    pub fn offer(&self, gather: impl FnOnce() -> Vec<Vec<u8>>) {
+        // one at a time: gathered before a list was signed, and handed over
+        // after it, they would take the new one back
+        let _one = self.offering.lock().unwrap_or_else(|e| e.into_inner());
+        let recs = gather();
         *self.offered.lock().unwrap_or_else(|e| e.into_inner()) = recs.clone();
         if let Some(r) = self.running.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
             r.follower.offer(recs);
@@ -482,6 +487,25 @@ pub fn push_handle(dir: &std::path::Path, storage: Option<&str>, device: Arc<dyn
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_was_gathered_first_is_never_handed_over_last() {
+        let (feed, newest) = (Feed::default(), Mutex::new(1u8));
+        let gather = || vec![vec![*newest.lock().unwrap()]];
+        let (ready, gathered) = std::sync::mpsc::channel();
+        std::thread::scope(|s| {
+            s.spawn(|| feed.offer(|| {
+                let old = gather();
+                ready.send(()).unwrap();
+                std::thread::sleep(Duration::from_millis(300));
+                old
+            }));
+            gathered.recv().unwrap();
+            *newest.lock().unwrap() = 2;
+            feed.offer(gather);
+        });
+        assert_eq!(feed.offered(), [[2]]);
+    }
 
     #[test]
     fn signals_close_together_are_one_and_say_their_services() {
