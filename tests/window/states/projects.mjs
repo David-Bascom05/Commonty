@@ -534,6 +534,13 @@ async function polished(p, width) {
     no("activity has no symbols", all(".pj-act-line").length === 2 && all(".pj-act-line .mark > :first-child").length === 2);
     no("a comment is changed or deleted by a word", all(".pj-edit button, .pj-drop-it button").length === 2 && all(".pj-edit button, .pj-drop-it button").every((b) => b.ariaLabel && !b.textContent));
     const box = $(".pj-thread > .pj-comment-box").getBoundingClientRect(), send = $(".pj-thread > .pj-comment-box .foot c-button").getBoundingClientRect(); no("Comment is outside its box", send.right < box.right && send.bottom < box.bottom);
+    await go({ kind: "list", team: "T", scope: "" }); const layout = async (word) => { all(".pj-bar .pj-seg button").find((b) => b.textContent === word).click(); await wait(300); };
+    await layout("List"); const row = $(".pj-list:not(.away) .pj-row"), key = row.querySelector(".key"), words = document.createRange(); words.selectNodeContents(key);
+    if (${width} > 720) no("a hole after an issue's key", row.querySelector(".status").getBoundingClientRect().left - words.getBoundingClientRect().right < 40); no("a key is cut off", key.scrollWidth <= key.clientWidth);
+    await layout("Calendar"); no("the calendar's arrows are words", all(".pj-cal-bar c-iconbutton button").map((b) => b.ariaLabel).join() === "Earlier,Later");
+    const month = $(".pj-cal-bar h2").textContent; $(".pj-cal-bar .after button").click(); await wait(100); no("Later stays in the month", $(".pj-cal-bar h2").textContent !== month); $(".pj-cal-bar .before button").click(); await wait(100); no("Earlier does not come back", $(".pj-cal-bar h2").textContent === month);
+    if (${width} > 720) no("the month leaves the window half empty", $(".pj-cal-grid").getBoundingClientRect().bottom > innerHeight - 100);
+    await layout("List");
     await go({ kind: "cycles", team: "T" }); no("a cycle does not show whether it is under way", all(".pj-cycle .mark").map((x) => x.ariaLabel).includes("Current"));
     await go({ kind: "roadmap" }); no("the roadmap ends before its page does", $(".pj-tl-body").offsetWidth >= $(".pj-tl-scroll").clientWidth); no("the roadmap's projects have no symbols", all(".pj-tl-name").every((b) => b.querySelector(".icon")));
     await go({ kind: "gantt", team: "T" }); no("the Gantt chart's notes are banners", all(".pj-gt-notes .pj-slim").length > 1 && all(".pj-gt-notes > *").every((x) => x.offsetHeight < (${width} > 720 ? 40 : 90)));
