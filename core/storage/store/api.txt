@@ -265,6 +265,7 @@ crate::boxes: impl std::fmt::Display for Absent
 crate::boxes: impl std::fmt::Display for GaveWay
 crate::boxes: impl std::fmt::Display for NotAsked
 crate::boxes: pub const FEATURE_CHECKPOINTS: u64
+crate::boxes: pub const NEWER_CATALOG: &str
 crate::boxes: pub fn absent(name: &str) -> io::Error
 crate::boxes: pub fn atomic_write(root: &Path, name: &str, bytes: &[u8], faults: Option<&Faults>) -> io::Result<()>
 crate::boxes: pub fn carried() -> Carried
@@ -308,6 +309,7 @@ crate::boxes: pub trait PieceStore: Send + Sync :: fn list(&self, prefix: &str) 
 crate::boxes: pub trait PieceStore: Send + Sync :: fn list_page(&self, prefix:&str, after:&str, limit:usize) -> io::Result<Vec<String>>
 crate::boxes: pub trait PieceStore: Send + Sync :: fn protection_receipt(&self, _namespace:&str) -> io::Result<Vec<u8>>
 crate::boxes: pub trait PieceStore: Send + Sync :: fn put(&self, name: &str, bytes: &[u8]) -> io::Result<()>
+crate::boxes: pub trait PieceStore: Send + Sync :: fn put_catalog(&self, name: &str, bytes: &[u8], _revision: Revision) -> io::Result<()>
 crate::boxes: pub trait PieceStore: Send + Sync :: fn recovery_receipt(&self, _name: &str, _epoch: u64) -> io::Result<Vec<u8>>
 crate::boxes: pub trait PieceStore: Send + Sync :: fn reserve_capacity(&self, _namespace: &str, _desired_total_bytes: u64) -> io::Result<u64>
 crate::boxes: pub trait PieceStore: Send + Sync :: fn retention_capability(&self) -> io::Result<bool>
@@ -316,6 +318,7 @@ crate::boxes: pub trait PieceStore: Send + Sync :: fn retirement_proof(&self, _n
 crate::boxes: pub trait PieceStore: Send + Sync :: fn shared_challenge(&self, _namespace: &str) -> io::Result<[u8; 32]>
 crate::boxes: pub trait PieceStore: Send + Sync :: fn space(&self) -> io::Result<(u64, u64)>
 crate::boxes: pub trait PieceStore: Send + Sync :: fn takes_checkpoints(&self) -> io::Result<bool>
+crate::boxes: pub type Revision = (u64, u64)
 crate::catalog: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct ChunkLoc
 crate::catalog: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct ChunkLoc :: pub bundle: Hash
 crate::catalog: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct ChunkLoc :: pub key: Option<Hash>

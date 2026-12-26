@@ -205,6 +205,17 @@ independent expiry evidence.
   holds the system's file lock in it, which goes with the process, and a
   command that finds it held says which program has it (`folder.rs`).
 
+A write can take effect after one sent later. A device therefore writes its
+catalog, and the mark beside it, under a revision: the version counter, then
+the catalog's save number, sent beside the sealed catalog and covered by the
+request's signature. A box keeps the newer and refuses the older; it guards
+against late writes, not against a hostile writer. A device that is refused
+reads its own catalog from that box, takes it in where it opens, numbers past
+both and tells again; it believes no number a box names. A box whose newer
+catalog does not open has not taken this one, and nothing is deleted on its
+word. A write with no revision (an app of before) is stored as it comes.
+Folders and drives without a service, and boxes of before, keep no revision.
+
 ## Keys
 
 - Only the owner's devices hold the keys to their files.

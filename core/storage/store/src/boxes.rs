@@ -161,9 +161,23 @@ pub fn page_of(mut names: Vec<String>, after: &str, limit: usize) -> io::Result<
     Ok(names.into_iter().filter(|n| n.as_str() > after).take(limit).collect())
 }
 
+/// A catalog's place in the order of its device's catalogs: its version
+/// counter, then its save number, compared in that order
+pub type Revision = (u64, u64);
+
+/// What a box says of a catalog older than the one it holds
+pub const NEWER_CATALOG: &str = "a newer catalog is held under this name";
+
 pub trait PieceStore: Send + Sync {
     // whole or not at all: a crash leaves the old blob or none, never part
     fn put(&self, name: &str, bytes: &[u8]) -> io::Result<()>;
+    /// A device's own catalog or its mark, the revision beside it: a box that reads it
+    /// takes no older one over a newer (NEWER_CATALOG); a folder, a drive and
+    /// a box of before store it as any blob. A store that passes on to
+    /// another passes this on too
+    fn put_catalog(&self, name: &str, bytes: &[u8], _revision: Revision) -> io::Result<()> {
+        self.put(name, bytes)
+    }
     fn get(&self, name: &str) -> io::Result<Vec<u8>>;
     fn get_range(&self, name: &str, offset: u64, len: u64) -> io::Result<Vec<u8>>;
     fn exists(&self, name: &str) -> io::Result<bool>;
@@ -1659,6 +1673,9 @@ impl Scoped {
 impl PieceStore for Scoped {
     fn put(&self, name: &str, bytes: &[u8]) -> io::Result<()> {
         self.inner.put(&self.name(name), bytes)
+    }
+    fn put_catalog(&self, name: &str, bytes: &[u8], revision: Revision) -> io::Result<()> {
+        self.inner.put_catalog(&self.name(name), bytes, revision)
     }
     fn get(&self, name: &str) -> io::Result<Vec<u8>> {
         self.inner.get(&self.name(name))

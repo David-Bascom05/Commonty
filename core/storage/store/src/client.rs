@@ -29,7 +29,7 @@ use crate::account::{newer_anchored, Account, Member, ACCOUNT};
 
 // how long a box's word on taking checkpoints is kept before it is asked again
 const CAPS_FOR: std::time::Duration = std::time::Duration::from_secs(3600);
-use crate::boxes::{DirStore, Faults, PieceStore};
+use crate::boxes::{DirStore, Faults, PieceStore, Revision, NEWER_CATALOG};
 use crate::catalog::{
     frame_record, log_header, log_record, read_log_with, record_payload, BoxRec, BundleRec,
     BundleState, Catalog, ChunkLoc, ChunkRef, Entry, Setting, Stray,
@@ -468,6 +468,9 @@ pub struct Client {
     // marks): a sync with nothing new writes and reads no catalog
     told: HashMap<u64, (String, u64)>,
     taken: HashMap<u64, String>,
+    // places that would not take the catalog of this revision, holding a
+    // newer one that does not open here: not sent the same again
+    not_taken: HashMap<u64, Revision>,
     // when the catalog of a device taken off the account was first seen on a
     // place (last_word.rs)
     left_seen: HashMap<(u64, u64), u64>,
@@ -1069,6 +1072,7 @@ impl Client {
             checkpoint_caps: HashMap::new(),
             told: HashMap::new(),
             taken: HashMap::new(),
+            not_taken: HashMap::new(),
             left_seen: HashMap::new(),
             health_told: Mutex::new(None),
             saved: None,
@@ -2684,6 +2688,7 @@ impl Client {
             checkpoint_caps: self.checkpoint_caps.clone(),
             told: self.told.clone(),
             taken: self.taken.clone(),
+            not_taken: self.not_taken.clone(),
             left_seen: self.left_seen.clone(),
             health_told: Mutex::new(*self.health_told.lock().unwrap_or_else(|e| e.into_inner())),
             saved: self.saved,
@@ -6148,14 +6153,7 @@ impl Client {
         let taken_names: Vec<Hash> = theirs
             .values()
             .filter(|c| !self.cat.retired.contains(&c.device))
-            .flat_map(|c| c.bundles.values())
-            .filter(|b| {
-                b.state == BundleState::Stored
-                    && self.cat.bundles.get(&b.id).is_some_and(|mine| {
-                        mine.state != BundleState::Stored && !(b.len >= mine.len && b.chunks.starts_with(&mine.chunks))
-                    })
-            })
-            .map(|b| b.id)
+            .flat_map(|c| self.under_other_content(c))
             .collect();
         for id in &taken_names {
             self.move_bundle(id)?;
@@ -6212,7 +6210,11 @@ impl Client {
         let answered: Vec<u64> = self.stores.iter().filter(|(_, s)| s.free().is_ok()).map(|(p, _)| *p).collect();
         steps.done("boxes seen");
         for &place in &answered {
-            self.cat.seen.insert(place, now);
+            // the first time a place answers is kept at once: the save before
+            // the telling came before it
+            if self.cat.seen.insert(place, now).is_none() {
+                self.unsaved = true;
+            }
         }
         self.answered = answered.into_iter().collect();
         if !self.keeps_elsewhere {
@@ -6320,18 +6322,39 @@ impl Client {
     // many places have it now
     fn tell(&mut self, key: &str, listed: &HashMap<u64, Vec<String>>) -> Result<usize, Error> {
         self.first_tries_gone();
+        let (have, refused) = self.tell_places(key, listed)?;
+        if refused.is_empty() || !self.take_in_from(&refused)? {
+            return Ok(have);
+        }
+        let key = self.change_key();
+        Ok(self.tell_places(&key, listed)?.0)
+    }
+
+    // The places that hold this catalog now, and those that answered that
+    // they hold a newer one
+    fn tell_places(&mut self, key: &str, listed: &HashMap<u64, Vec<String>>) -> Result<(usize, Vec<u64>), Error> {
         let now = self.now();
         let name = format!("index/{:016x}", self.cat.device);
         let mark = format!("{MARKS}{:016x}.{key}", self.cat.device);
+        let fresh = |told: &HashMap<u64, (String, u64)>, place: &u64| told.get(place).is_some_and(|(k, at)| k == key && now.saturating_sub(*at) < TELL_AGAIN);
+        // what goes out is what the last save holds, so that no two catalogs
+        // go under one revision: records in the log are saved whole first
+        let whole = !self.unsaved && self.pending.is_empty() && self.log_len == log_header(self.cat.snapshot).len() as u64 && self.saved == Some(quiet_hash(&self.cat));
+        if !whole && listed.keys().any(|p| !fresh(&self.told, p)) {
+            self.save()?;
+        }
+        let revision = (self.cat.seq, self.cat.snapshot);
         let mut sealed = None;
         let mut have = 0;
         let mut told = Vec::new();
+        let mut refused = Vec::new();
         for (place, s) in &self.stores {
             // a place that did not answer the list is not written to
-            if !listed.contains_key(place) {
+            // nor one that refused this very catalog
+            if !listed.contains_key(place) || self.not_taken.get(place) == Some(&revision) {
                 continue;
             }
-            if self.told.get(place).is_some_and(|(k, at)| k == key && now.saturating_sub(*at) < TELL_AGAIN) {
+            if fresh(&self.told, place) {
                 have += 1;
                 self.refused.remove(place);
                 continue;
@@ -6344,7 +6367,19 @@ impl Client {
             if self.replaced() {
                 return Err(Error::Refused("the folder was opened again since: a newer client tells the boxes".into()));
             }
-            if let Err(e) = s.put(&name, b).and_then(|()| s.put(&mark, b"1")) {
+            match s.put_catalog(&name, b, revision) {
+                Ok(()) => {}
+                Err(e) => {
+                    self.refused.insert(*place, e.to_string());
+                    if e.to_string().contains(NEWER_CATALOG) {
+                        refused.push(*place);
+                    }
+                    continue;
+                }
+            }
+            // numbered as its catalog, so that a late one does not stay alone
+            // beside a newer
+            if let Err(e) = s.put_catalog(&mark, b"1", revision) {
                 self.refused.insert(*place, e.to_string());
                 continue;
             }
@@ -6370,7 +6405,61 @@ impl Client {
         for place in told {
             self.told.insert(place, (key.to_string(), now));
         }
-        Ok(have)
+        Ok((have, refused))
+    }
+
+    // `places` refused this device's catalog for a newer one of its own: the
+    // folder here is an older copy. That catalog is read and, where it opens
+    // and is this device's and newer, taken in; a box is believed for nothing
+    // else. Whether any was; a place with none is not asked about the same
+    // catalog again
+    fn take_in_from(&mut self, places: &[u64]) -> Result<bool, Error> {
+        let name = format!("index/{:016x}", self.cat.device);
+        let sent = (self.cat.seq, self.cat.snapshot);
+        let mut newer = Vec::new();
+        for place in places {
+            let Some(Ok(bytes)) = self.stores.get(place).map(|s| s.get(&name)) else { continue };
+            match self.open_catalog(&name, &bytes).filter(|c| c.device == self.cat.device && (c.seq, c.snapshot) > sent) {
+                Some(c) => newer.push(c),
+                None => drop(self.not_taken.insert(*place, sent)),
+            }
+        }
+        for held in &newer {
+            self.take_in_newer_own(held)?;
+        }
+        Ok(!newer.is_empty())
+    }
+
+    // This device's own catalog, newer than the one here: taken in, and this
+    // device numbers past both. Saved before anything is told.
+    // Saves made in the older folder keep the numbers they have: renumbering
+    // them belongs here, before `absorb`
+    fn take_in_newer_own(&mut self, held: &Catalog) -> Result<(), Error> {
+        let (version, save) = (self.cat.seq.max(held.seq) + 1, self.cat.snapshot.max(held.snapshot));
+        for id in self.under_other_content(held) {
+            self.move_bundle(&id)?;
+        }
+        self.cat.absorb(held);
+        // the save below adds one to the save number
+        (self.cat.seq, self.cat.snapshot) = (version, save);
+        self.note_write()?;
+        self.save()
+    }
+
+    // Bundles not sent from here that `theirs` records as stored, under the
+    // same name and not holding all of this one's
+    fn under_other_content(&self, theirs: &Catalog) -> Vec<Hash> {
+        theirs
+            .bundles
+            .values()
+            .filter(|b| {
+                b.state == BundleState::Stored
+                    && self.cat.bundles.get(&b.id).is_some_and(|mine| {
+                        mine.state != BundleState::Stored && !(b.len >= mine.len && b.chunks.starts_with(&mine.chunks))
+                    })
+            })
+            .map(|b| b.id)
+            .collect()
     }
 
     // What the boxes' alerts need from this owner (health.rs): history's
@@ -6473,7 +6562,7 @@ impl Client {
         Ok(self
             .stores
             .iter()
-            .filter(|(_, s)| s.put(&name, &sealed).is_ok())
+            .filter(|(_, s)| s.put_catalog(&name, &sealed, (self.cat.seq, self.cat.snapshot)).is_ok())
             .map(|(p, _)| *p)
             .collect())
     }

@@ -408,6 +408,9 @@ impl PieceStore for Reach {
         let (name, bytes) = (name.to_string(), bytes.to_vec());
         self.write(move |s| s.put(&name, &bytes))
     }
+    fn put_catalog(&self, name: &str, bytes: &[u8], revision: commonty_storage::boxes::Revision) -> io::Result<()> {
+        self.call(|s| s.put_catalog(name, bytes, revision))
+    }
     fn get(&self, name: &str) -> io::Result<Vec<u8>> {
         let name = name.to_string();
         self.read(move |s| s.get(&name))

@@ -700,6 +700,11 @@ impl PieceStore for RemoteStore {
         self.ok(Op::Put, name, 0, 0, bytes.to_vec()).map(|_| ())
     }
 
+    // the revision in `a` and `b`, under the request's signature
+    fn put_catalog(&self, name: &str, bytes: &[u8], (version, save): commonty_storage::boxes::Revision) -> io::Result<()> {
+        self.ok(Op::Put, name, version, save, bytes.to_vec()).map(|_| ())
+    }
+
     fn get(&self, name: &str) -> io::Result<Vec<u8>> {
         let mut out = Vec::new();
         let mut cap = MOST_BLOB;

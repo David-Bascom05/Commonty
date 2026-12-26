@@ -1,6 +1,6 @@
 use crate::wire::{names_body, now, Answer, Key, Op, Request, Status, MOST_FRAME};
 use commonty_storage::account::{Account, ACCOUNT, ACCOUNT_HEAD};
-use commonty_storage::boxes::{owner_prefix, DirStore, PieceStore, Scoped};
+use commonty_storage::boxes::{owner_prefix, DirStore, PieceStore, Revision, Scoped, NEWER_CATALOG};
 use commonty_storage::codec::Writer;
 use commonty_storage::keys::Signers;
 use commonty_storage::piece;
@@ -307,6 +307,31 @@ fn other_record(held: &io::Result<Vec<u8>>, inner: &str, body: &[u8]) -> Option<
     other.then_some((held, new))
 }
 
+// where a box keeps each catalog's revision, in its owner's space (so it goes
+// with it) under a name the owner cannot reach: two 8-byte numbers and the
+// hash of the catalog they came with, the newest first
+const REVISIONS: &str = "revisions";
+const NOTE: usize = 48;
+
+fn be(b: &[u8]) -> u64 {
+    b.iter().fold(0, |n, &x| n << 8 | u64::from(x))
+}
+
+fn is_catalog(inner: &str) -> bool {
+    inner.strip_prefix("index/").is_some_and(|d| d.len() == 16 && d.bytes().all(|c| c.is_ascii_hexdigit()))
+}
+
+fn marked(inner: &str) -> bool {
+    inner.rsplit_once('.').is_some_and(|(catalog, _)| is_catalog(catalog))
+}
+
+fn note_of(catalog: &str) -> String {
+    match catalog.rsplit_once("/index/") {
+        Some((owner, device)) => format!("{owner}/{REVISIONS}/{device}"),
+        None => format!("{REVISIONS}/{catalog}"),
+    }
+}
+
 fn staged_name(name: &str) -> String {
     format!("{STAGED}{}", name.replace('/', "_"))
 }
@@ -363,6 +388,7 @@ fn dependency_ok(name: &str) -> bool {
 
 fn reserved(name: &str) -> bool {
     matches!(top(name), "tmp" | "incoming" | "joinkeys")
+        || owner_parts(name).is_some_and(|(_, inner)| top(inner) == REVISIONS)
         || name == "commonty-box"
         || name == crate::removed::FILE
 }
@@ -1135,6 +1161,12 @@ impl PieceServer {
             // record of other content over the one here. Said as
             // Refused with a text of its own: a status this version adds
             // would not open for a client that does not know it
+            Op::Put if role == Role::Owner && is_catalog(inner) => {
+                return self.put_catalog(&req.name, (req.a, req.b), &req.body)
+            }
+            Op::Put if role == Role::Owner && marked(inner) => {
+                return self.put_mark(&req.name, (req.a, req.b), &req.body)
+            }
             Op::Put if role == Role::Owner => {
                 let record = parse_stripe_name(inner).is_some();
                 let one = (record || parse_piece_name(inner).is_some()).then(|| self.one_put(&req.name));
@@ -1533,6 +1565,92 @@ impl PieceServer {
         }
     }
 
+    // A device's catalog, never an older one over a newer: a write can take
+    // effect after one sent later. Its revision is kept beside it, in a name
+    // no owner reaches, and counts only while the blob held is the one it was
+    // written with: a catalog put without one (an app of before) has none. The
+    // note holds the last two, so a stop between the two writes leaves the one
+    // that fits the blob still on the disk
+    fn put_catalog(&self, name: &str, revision: Revision, body: &[u8]) -> Answer {
+        let _one = self.one_catalog(name);
+        if revision != (0, 0) {
+            let (now, held) = match self.held_revision(name) {
+                Ok(h) => h,
+                Err(e) => return io_answer(e),
+            };
+            if held.is_some_and(|n| revision < (be(&n[..8]), be(&n[8..16]))) {
+                return Answer::status(Status::Refused, NEWER_CATALOG);
+            }
+            let mut new = [revision.0.to_be_bytes(), revision.1.to_be_bytes()].concat();
+            new.extend_from_slice(blake3::hash(body).as_bytes());
+            new.extend(held.into_iter().flatten());
+            if let Err(e) = self.store.put(&note_of(name), &new) {
+                return io_answer(e);
+            }
+            // a mark says which catalog is held, so that a reader can pass it
+            // over: none may stay beside other bytes. The writer's own mark
+            // comes after its catalog
+            if now != Some(*blake3::hash(body).as_bytes()) {
+                if let Err(e) = self.drop_marks(name) {
+                    return io_answer(e);
+                }
+            }
+        }
+        match self.store.put(name, body) {
+            Ok(()) => Answer::ok(vec![]),
+            Err(e) => io_answer(e),
+        }
+    }
+
+    // one catalog's writes and its marks' at a time
+    fn one_catalog(&self, name: &str) -> std::sync::MutexGuard<'_, ()> {
+        let at = blake3::hash(name.as_bytes()).as_bytes()[0] as usize % self.name_puts.len();
+        self.name_puts[at].lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    // the hash of the catalog held, and the note that fits it
+    fn held_revision(&self, name: &str) -> io::Result<(Option<Hash>, Option<[u8; NOTE]>)> {
+        let found = |name: &str| match self.store.get(name) {
+            Ok(b) => Ok(Some(b)),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e),
+        };
+        let now = found(name)?.map(|held| *blake3::hash(&held).as_bytes());
+        let noted = found(&note_of(name))?.unwrap_or_default();
+        let held = noted.chunks_exact(NOTE).find(|n| now.is_some_and(|h| n[16..] == h));
+        Ok((now, held.and_then(|n| n.try_into().ok())))
+    }
+
+    // a mark, unless it is of a catalog before the one held
+    fn put_mark(&self, name: &str, revision: Revision, body: &[u8]) -> Answer {
+        let catalog = name.rsplit_once('.').map_or(name, |(c, _)| c);
+        let _one = self.one_catalog(catalog);
+        if revision != (0, 0) {
+            match self.held_revision(catalog) {
+                Ok((_, held)) if held.is_some_and(|n| revision < (be(&n[..8]), be(&n[8..16]))) => {
+                    return Answer::status(Status::Refused, NEWER_CATALOG)
+                }
+                Ok(_) => {}
+                Err(e) => return io_answer(e),
+            }
+        }
+        match self.store.put(name, body) {
+            Ok(()) => Answer::ok(vec![]),
+            Err(e) => io_answer(e),
+        }
+    }
+
+    fn drop_marks(&self, catalog: &str) -> io::Result<()> {
+        let Some((dir, _)) = catalog.rsplit_once('/') else { return Ok(()) };
+        let marks = format!("{catalog}.");
+        for name in self.store.list(&format!("{dir}/"))? {
+            if name.starts_with(&marks) {
+                self.store.delete(&name)?;
+            }
+        }
+        Ok(())
+    }
+
     // the stripe record's name and the piece whose id is `id`, by the
     // receipts in `owner`'s space: a rebuilt piece always has one beside it
     fn piece_of_id(&self, owner: &Key, id: &[u8; 32]) -> Option<(String, u64)> {
@@ -1833,6 +1951,41 @@ mod staged_tests {
     fn written_days_ago(dir: &std::path::Path, name: &str, days: u64) {
         let file = std::fs::File::options().write(true).open(dir.join(name)).unwrap();
         file.set_modified(std::time::SystemTime::now() - Duration::from_secs(days * 86_400)).unwrap();
+    }
+
+    // A write can take effect after one sent later: a box keeps the newer of
+    // a device's catalogs, across a restart and a stop between its two writes,
+    // and drops the marks that named other bytes
+    #[test]
+    fn an_older_catalog_is_not_put_over_a_newer_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = server(dir.path());
+        let name = format!("{}index/0000000000000001", owner_prefix(&[3; 32]));
+        let mark = format!("{name}.abc");
+        let put = |s: &PieceServer, revision, body: &[u8]| s.put_catalog(&name, revision, body).status;
+        assert_eq!(put(&s, (2, 5), b"five"), Status::Ok);
+        assert_eq!(s.put_mark(&mark, (2, 5), b"1").status, Status::Ok);
+        assert_eq!(s.put_mark(&mark, (2, 4), b"1").status, Status::Refused, "a late mark");
+        assert_eq!(put(&s, (2, 5), b"five"), Status::Ok, "the same write again");
+        assert!(s.store.exists(&mark).unwrap());
+        for older in [(2, 4), (1, 9)] {
+            assert_eq!(put(&s, older, b"older"), Status::Refused);
+        }
+        let s = server(dir.path());
+        assert_eq!(put(&s, (2, 4), b"older"), Status::Refused, "after a restart");
+        assert_eq!(s.store.get(&name).unwrap(), b"five");
+        assert_eq!(put(&s, (3, 1), b"newer"), Status::Ok);
+        assert!(!s.store.exists(&mark).unwrap(), "a mark of the bytes before");
+        // stopped after the revision was noted, before the catalog was
+        s.store.put(&name, b"five").unwrap();
+        assert_eq!(put(&s, (2, 4), b"older"), Status::Refused, "judged by what is held");
+        assert_eq!(put(&s, (3, 1), b"newer"), Status::Ok);
+        // an app that sends no revision: stored, and nothing is held against
+        // the next
+        assert_eq!(put(&s, (0, 0), b"unnumbered"), Status::Ok);
+        assert_eq!(put(&s, (1, 1), b"first"), Status::Ok);
+        let note = note_of(&name);
+        assert!(s.store.exists(&note).unwrap() && note.starts_with(&owner_prefix(&[3; 32])) && reserved(&note));
     }
 
     // Stale pieces stayed for good (the clean-up did nothing), and once they
