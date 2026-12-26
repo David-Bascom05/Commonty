@@ -466,7 +466,7 @@ function profile(p, host, root) {
   };
   root.append(el("main", { className: "git-page git-profile" },
     el("aside", { className: "who" }, avatar(owner, 120), el("h1", { text: owner }), count),
-    el("div", { className: "main-col" }, own ? accountActivity(host) : null, section)));
+    el("div", { className: "main-col" }, host.web ? null : accountActivity(host, owner), section)));
   host.data.userRepos(owner).then((l) => {
     list = l.filter((r) => r.public).sort(byUpdated);
     count.textContent = plural(list.length, "public repository", "public repositories");
@@ -845,7 +845,7 @@ function yearCard(days) {
 }
 
 // the account's own year: every repository's days together, and each one's sum
-function accountActivity(host) {
+function accountActivity(host, owner) {
   const box = el("section", { className: "card year-card", ariaLabel: "Activity", hidden: true });
   const show = (a) => {
     const by = new Map();
@@ -853,10 +853,10 @@ function accountActivity(host) {
     const each = a.repos.map((r) => [r.name, sum(r.days, today() - 371)]).filter(([, n]) => n).sort((x, y) => y[1] - x[1]).slice(0, 5);
     box.hidden = !a.repos.length;
     box.replaceChildren(...yearCard([...by].sort((x, y) => x[0] - y[0])),
-      ...each.map(([name, n]) => link(to.activity(host.me(), name), { className: "about-line" }, icon("repo", 15), el("span", { text: name }), el("span", { className: "note", text: plural(n, "commit") }))),
-      ...(a.counting ? [el("p", { className: "note", text: "Counting" })] : a.elsewhere ? [el("p", { className: "note", text: `${plural(a.elsewhere, "repository", "repositories")} not on this device yet ${a.elsewhere === 1 ? "is" : "are"} not counted.` })] : []));
+      ...each.map(([name, n]) => link(to.activity(owner, name), { className: "about-line" }, icon("repo", 15), el("span", { text: name }), el("span", { className: "note", text: plural(n, "commit") }))),
+      ...(a.counting ? [el("p", { className: "note", text: "Counting" })] : a.elsewhere ? [el("p", { className: "note", text: `${plural(a.elsewhere, "repository", "repositories")}${owner === host.me() ? " not on this device yet" : ""} ${a.elsewhere === 1 ? "is" : "are"} not counted.` })] : []));
   };
-  host.data.accountActivity().then(whileCounting(box, () => host.data.accountActivity(true), show)).catch(() => {}); // beside the repositories: left out if it cannot be read
+  host.data.accountActivity(owner).then(whileCounting(box, () => host.data.accountActivity(owner, true), show)).catch(() => {}); // beside the repositories: left out if it cannot be read
   return box;
 }
 
@@ -2258,6 +2258,24 @@ function kept(onChange) {
   };
 }
 
+// Another member's year: the days of their public repositories, the newest 20,
+// four asked at a time. A repository whose boxes do not count days yet, or
+// that cannot be read now, is among those not counted
+const MOST_YEARS = 20;
+async function theirDays(list, about) {
+  const all = list.filter((r) => r.public).sort(byUpdated);
+  const waiting = all.slice(0, MOST_YEARS);
+  const repos = [];
+  await Promise.all(Array.from({ length: 4 }, async () => {
+    for (let r = waiting.shift(); r; r = waiting.shift()) {
+      const a = await about(r.name).catch(() => null); // the card counts it among those not counted
+      if (a?.days) repos.push({ name: r.name, days: a.days });
+    }
+  }));
+  repos.sort((a, b) => (a.name < b.name ? -1 : 1)); // not as the answers came
+  return { repos, elsewhere: all.length - repos.length };
+}
+
 // The site: its own API, same origin
 export function webData() {
   const get = async (path, query = {}) => {
@@ -2371,6 +2389,7 @@ export function appData(call, me, onChange) {
   };
   const own = (o) => o === me();
   const ahead = new Set(); // whose tabs were read ahead
+  const mineDays = (now) => (now ? k.readFresh : k.read)("\nactivity", () => call({ do: "activity" }).then((a) => ({ ...a, counting: a.repos.some((r) => r.counting) })), now ? 0 : undefined);
   const pick = (o, mineFn, theirs) => (own(o) ? mineFn() : theirs());
   const whose = (o) => (own(o) ? null : o);
   const merge = (a, b) => {
@@ -2439,7 +2458,9 @@ export function appData(call, me, onChange) {
     activity(o, r, now) {
       return own(o) ? (now ? this.aboutNow(o, r, "") : this.about(o, r, "")) : k.read(at(o, r, "contributors"), () => pub.contributors(o, r));
     },
-    accountActivity: (now) => (now ? k.readFresh : k.read)("\nactivity", () => call({ do: "activity" }).then((a) => ({ ...a, counting: a.repos.some((r) => r.counting) })), now ? 0 : undefined),
+    accountActivity(o, now) {
+      return own(o) ? mineDays(now) : k.read(`${o}\nactivity`, async () => theirDays(await this.userRepos(o), (r) => this.activity(o, r)), 60000);
+    },
     paths: (o, r, ref) => k.read(at(o, r, "paths", ref), () => pick(o, () => call({ do: "paths", repo: r, ref: ref || null }), () => pub.paths(o, r, ref))),
     userRepos: (o) => pick(o, () => k.read("\nrepos", () => call({ do: "repos" })), () => k.read(`${o}\nuserRepos`, () => pub.userRepos(o))),
     recent: () => pub.recent().catch(() => empty),
