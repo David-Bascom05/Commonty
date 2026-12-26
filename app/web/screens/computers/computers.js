@@ -10,7 +10,13 @@ import { popup, confirmPopup } from "../../kit/popup.js";
 import { LESS_SECURE } from "../../kit/words.js";
 import { invoke, go, fail, toast, when } from "../../app.js";
 
-const ask = (action) => invoke("computers", { action });
+// an answer is for the sitting it was asked in: none comes after a lock
+let sitting = 0;
+const ask = (action) => new Promise((ok, no) => {
+  const asked = sitting;
+  const here = (f) => (v) => { if (asked === sitting) f(v); };
+  invoke("computers", { action }).then(here(ok), here(no));
+});
 // the menu's own file is read when a computer is first opened, after its button's
 const withMenu = (button, ...menu) => {
   import("../../kit/iconbutton.js").then(() => import("../../kit/menu.js")).then((m) => m.menuButton(button, ...menu)).catch(fail);
@@ -19,9 +25,13 @@ const withMenu = (button, ...menu) => {
 // the last answer, so the page draws at once
 let known = null;
 let room = null;
-let images = [{ id: "nixos", name: "NixOS", base: "nixos" }];
-// what each computer was doing at the last look, by id
+const IMAGES = [{ id: "nixos", name: "NixOS", base: "nixos" }];
+let images = IMAGES;
+// what each computer was doing at the last look, by id, each with when
+// (`at`); the ones this device kept stand until its box answers
 const nows = new Map();
+// the looks under way, by id: one at a time each, however slow its box
+const looking = new Map();
 // the looks while a page is open; none once it is left
 let ticker = 0;
 
@@ -53,6 +63,17 @@ function uptime(since) {
   return `${Math.floor(s / 86400)} d`;
 }
 
+// how old the numbers shown are, said once they are not of now
+const AGED = 60;
+const aged = (c, now) => (c.state === "running" && now?.running && Date.now() / 1000 - now.at >= AGED ? `${uptime(now.at)} ago` : "");
+
+// a share in words: a little is never told as none
+function share(n) {
+  if (typeof n !== "number" || !Number.isFinite(n)) return "unknown";
+  const pct = Math.min(1, Math.max(0, n)) * 100;
+  return pct < 1 ? "under 1%" : `${Math.round(pct)}%`;
+}
+
 function pill(c, now) {
   const d = doing.get(c.id);
   if (d) {
@@ -64,20 +85,20 @@ function pill(c, now) {
   return el("span", { className: `cp-pill ${tone}`, role: "status" }, el("span", { className: "dot", ariaHidden: "true" }), label + up);
 }
 
-// a bar filled to `share` (0 to 1), empty while it is not known
-function track(label, share) {
-  const pct = typeof share === "number" && Number.isFinite(share) ? Math.round(Math.min(1, Math.max(0, share)) * 100) : 0;
+// a bar filled to `part` (0 to 1) with what it says beside its label:
+// empty and "unknown" while a running computer's is not known, empty and
+// silent when it does not run (`part` undefined)
+function bar(label, part, cls = "cp-bar", right = null) {
+  const known = typeof part === "number" && Number.isFinite(part);
+  const said = part === undefined ? "" : (known && right) || share(part);
+  const pct = known ? Math.min(1, Math.max(0, part)) * 100 : 0;
   const fill = el("span");
   fill.style.width = `${pct}%`;
-  return el("div", { className: "cp-track", role: "meter", ariaLabel: label, ariaValueMin: "0", ariaValueMax: "100", ariaValueNow: String(pct) }, fill);
-}
-
-function bar(label, share, cls = "cp-bar", right = null) {
-  const known = typeof share === "number" && Number.isFinite(share);
-  const said = right ?? (known ? `${Math.round(Math.min(1, Math.max(0, share)) * 100)}%` : "");
+  const track = el("div", { className: "cp-track", role: "meter", ariaLabel: label, ariaValueMin: "0", ariaValueMax: "100", ariaValueText: said || "not running" }, fill);
+  if (known) track.ariaValueNow = String(Math.round(pct));
   return el("div", { className: cls },
-    el("div", { className: "cp-bar-head" }, el("span", { text: label }), el("span", { className: "mono", text: known ? said : "" })),
-    track(label, share));
+    el("div", { className: "cp-bar-head" }, el("span", { text: label }), el("span", { className: "mono", text: said })),
+    track);
 }
 
 function copyButton(text, label = "Copy") {
@@ -138,10 +159,28 @@ function settle(c) {
 // why the last list did not come, said on the page over the last one kept
 let listError = null;
 
+/** Locked, or no account here: the page starts empty */
+export function forgetSession() {
+  sitting += 1;
+  clearInterval(ticker);
+  ticker = 0;
+  known = null;
+  room = null;
+  images = IMAGES;
+  nows.clear();
+  looking.clear();
+  doing.clear();
+  failed.clear();
+  listError = null;
+}
+
 function adopt(r) {
   known = r.computers.filter((c) => (c.kind ?? "computer") === "computer");
   room = r.room ?? null;
   if (Array.isArray(r.images) && r.images.length) images = r.images;
+  for (const [id, now] of Object.entries(r.nows ?? {})) {
+    if (!(nows.get(id)?.at >= now.at)) nows.set(id, now);
+  }
 }
 
 async function load() {
@@ -156,16 +195,37 @@ async function load() {
   return known;
 }
 
-async function look(c) {
-  try { nows.set(c.id, await ask({ do: "now", id: c.id })); } catch { /* the box may be away: the card keeps its last look */ }
+function look(c) {
+  if (!looking.has(c.id)) {
+    looking.set(c.id, ask({ do: "now", id: c.id })
+      .then((now) => { nows.set(c.id, now); }, () => { /* the box may be away: the last look stays, with its age */ })
+      .finally(() => looking.delete(c.id)));
+  }
+  return looking.get(c.id);
+}
+
+// a running computer's part of a whole, null while not known; undefined for
+// one that does not run
+const partOf = (c, p) => (c.state !== "running" ? undefined : p?.used != null && p.total ? p.used / p.total : null);
+
+// what of a card its box's word changes
+function cardNow(c) {
+  const now = nows.get(c.id);
+  const live = now?.running ? now : null;
+  // both disks, or not known: one alone is not the whole
+  const both = live?.system && live.home ? { used: live.system.used + live.home.used, total: live.system.total + live.home.total } : null;
+  return {
+    pill: pill(c, now),
+    spec: el("span", { className: "cp-spec mono", text: [osName(c), c.box && `on ${c.box}`, aged(c, now)].filter(Boolean).join(" · ") }),
+    bars: el("div", { className: "cp-bars" },
+      bar(`CPU · ${plural(c.cores, "core")}`, c.state === "running" ? live?.cpu ?? null : undefined),
+      bar(`Memory · ${fmt(c.memory)} GB`, partOf(c, live?.memory)),
+      bar(`Disk · ${fmt(disk(c))} GB`, partOf(c, both))),
+  };
 }
 
 function card(c) {
-  const now = nows.get(c.id);
-  const on = c.state === "running" && now?.running;
-  const mem = on && now.memory?.used != null ? now.memory.used / (now.memory.total || 1) : null;
-  const used = (now?.system?.used ?? 0) + (now?.home?.used ?? 0);
-  const total = (now?.system?.total ?? 0) + (now?.home?.total ?? 0);
+  const parts = cardNow(c);
   const open = () => go("computer", { id: c.id });
   return el("article", { className: "cp-card", dataset: { id: c.id }, tabIndex: 0, role: "link", ariaLabel: c.name,
     onclick: (e) => { if (!e.target.closest(".cp-ssh")) open(); },
@@ -174,12 +234,9 @@ function card(c) {
       el("span", { className: "cp-tile" }, icon("terminal", 22)),
       el("div", { className: "cp-who" },
         el("span", { className: "cp-name", text: c.name }),
-        el("span", { className: "cp-spec mono", text: `${osName(c)}${c.box ? ` · on ${c.box}` : ""}` })),
-      pill(c, now)),
-    el("div", { className: "cp-bars" },
-      bar(`CPU · ${plural(c.cores, "core")}`, on ? now.cpu : null),
-      bar(`Memory · ${fmt(c.memory)} GB`, mem),
-      bar(`Disk · ${fmt(disk(c))} GB`, on && total ? used / total : null)),
+        parts.spec),
+      parts.pill),
+    parts.bars,
     el("div", { className: "cp-ssh" }, el("code", { className: "mono", text: sshLine(c) }), copyButton(sshLine(c), "")));
 }
 
@@ -307,8 +364,18 @@ export const computers = {
       trash.replaceChildren(el("summary", {}, icon("down", 14), el("span", { text: "Trash" }), el("span", { className: "mono", text: String(out.length) })),
         ...out.map((c) => trashRow(c, again)));
     };
-    const looks = () => Promise.all((known ?? []).filter((c) => c.state === "running").map(look)).then(() => known && draw(known));
-    const again = () => load().then((l) => { draw(l); return looks(); }).catch(() => { if (known) draw(known); else said(); });
+    // each card's numbers as its own box answers, never behind another's
+    const seen = (id) => {
+      const c = known?.find((x) => x.id === id);
+      const at = grid.querySelector(`.cp-card[data-id="${CSS.escape(id)}"]`);
+      if (!c || !at) return;
+      const parts = cardNow(c);
+      at.querySelector(".cp-pill").replaceWith(parts.pill);
+      at.querySelector(".cp-spec").replaceWith(parts.spec);
+      at.querySelector(".cp-bars").replaceWith(parts.bars);
+    };
+    const looks = () => { for (const c of known ?? []) if (c.state === "running") look(c).then(() => seen(c.id)); };
+    const again = () => load().then((l) => { draw(l); looks(); }).catch(() => { if (known) draw(known); else said(); });
     page.append(
       el("div", { className: "cp-top" },
         el("div", {}, el("h1", { text: "Computers" }), summary),
@@ -316,9 +383,8 @@ export const computers = {
       error, grid, trash);
     // drawn at once from what this device has: the last list this run,
     // else the one kept from before; the controller asked behind
-    if (known) draw(known);
-    else {
-      ask({ do: "known" }).then((r) => { if (r && !known) { adopt(r); draw(known); } }).catch(() => {});
+    if (known) { draw(known); looks(); } else {
+      ask({ do: "known" }).then((r) => { if (r && !known) { adopt(r); draw(known); looks(); } }).catch(() => {});
     }
     again();
     clearInterval(ticker);
@@ -341,19 +407,17 @@ const EVENTS = {
 };
 
 function nowPanel(c, now) {
-  const live = c.state === "running" && now?.running;
+  const live = now?.running ? now : null;
   const gb = (n) => fmt(n / 2 ** 30);
-  const meter = (label, part) => {
-    const has = live && part?.used != null && part?.total;
-    return bar(label, has ? part.used / part.total : null, "cp-meter", has ? `${gb(part.used)} of ${gb(part.total)} GB` : "");
-  };
+  const meter = (label, p) => bar(label, partOf(c, p), "cp-meter", p?.used != null ? `${gb(p.used)} of ${gb(p.total)} GB` : null);
+  const old = aged(c, now);
   return el("section", { className: "cp-now", ariaLabel: "Now" },
     el("h2", { text: "Now" }),
-    bar(`CPU · ${plural(c.cores, "core")}`, live ? now.cpu : null, "cp-meter"),
-    meter("Memory", now?.memory),
-    meter("System disk", now?.system),
-    meter("Home disk", now?.home),
-    live ? null : el("p", { className: "cp-quiet", text: c.state === "running" ? "Waiting for its box" : "Not running" }));
+    bar(`CPU · ${plural(c.cores, "core")}`, c.state === "running" ? live?.cpu ?? null : undefined, "cp-meter"),
+    meter("Memory", live?.memory),
+    meter("System disk", live?.system),
+    meter("Home disk", live?.home),
+    live && c.state === "running" ? (old ? el("p", { className: "cp-quiet", text: old }) : null) : el("p", { className: "cp-quiet", text: c.state === "running" ? "Waiting for its box" : "Not running" }));
 }
 
 function activityPanel(now) {
@@ -451,7 +515,7 @@ export const computer = {
     const refresh = () => load().then((l) => draw(find(l))).catch(fail);
     const lookNow = () => { const c = last; if (c && !gone(c)) look(c).then(redrawNow); };
     const c = known && find(known);
-    if (c) draw(c);
+    if (c) { draw(c); lookNow(); }
     refresh().then(lookNow);
     clearInterval(ticker);
     let n = 0;
