@@ -146,10 +146,7 @@ impl Blobs for Store<'_> {
             // no mark, as nearly always: known at once, no file gone through
             _ if name.starts_with("photos/gone/") && self.0.with_client(|c| Ok(c.heads_of(name).is_empty()))? => Err(format!("{name} is not there")),
             Some(join) if self.saves().waits() => self.saves().update_joined(name, join, &mut |_| Ok(None))?.ok_or_else(|| format!("{name} is not there")),
-            _ => match self.saves().kept(name)? {
-                Some(kept) => kept.ok_or_else(|| format!("{name} is not there")),
-                None => commonty_app_device::plans::read(self.0, name, 0, u64::MAX),
-            },
+            _ => self.saves().range(name, 0, u64::MAX),
         }
     }
     // a small file by Device::save_file (plain screen state into the inbox
@@ -195,7 +192,7 @@ impl Blobs for Store<'_> {
         self.0.by("photos").with_client_mut_bg(|c| c.put_reader(name, r).map(|_| ()).map_err(|e| self.0.write_failed(e)))
     }
 
-    fn get_range(&self, name: &str, offset: u64, len: u64) -> Result<Vec<u8>, String> { commonty_app_device::plans::read(self.0, name, offset, len) }
+    fn get_range(&self, name: &str, offset: u64, len: u64) -> Result<Vec<u8>, String> { self.saves().range(name, offset, len) }
     fn age(&self) -> Option<i64> {
         self.0.change_age().map(|a| a as i64)
     }
@@ -965,6 +962,8 @@ mod kept_when_busy {
         s.put("photos/x/changed", b"two").unwrap();
         s.delete("photos/x/gone").unwrap();
         assert_eq!(s.get("photos/x/changed").unwrap(), b"two", "read back at once");
+        assert_eq!(s.get_range("photos/x/changed", 1, 9).unwrap(), b"wo", "a part of it too, to its end");
+        assert!(s.get_range("photos/x/gone", 0, 1).is_err());
         assert!(s.get("photos/x/gone").is_err(), "deleted at once");
         assert_eq!(listed(), ["photos/x/changed"]);
         drop(sync);
@@ -979,5 +978,55 @@ mod kept_when_busy {
         assert_eq!(s.get("photos/x/changed").unwrap(), b"two");
         assert!(s.get("photos/x/gone").is_err());
         assert_eq!(listed(), ["photos/x/changed"]);
+    }
+
+    // Small files by core's saves, those `Store` uploads otherwise too: a
+    // photo as it is when nothing of it is in storage yet
+    struct AllKept<'a>(Store<'a>);
+    impl Blobs for AllKept<'_> {
+        fn get(&self, name: &str) -> Result<Vec<u8>, String> { self.0.get(name) }
+        fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String> { self.0.put(name, bytes) }
+        fn delete(&self, name: &str) -> Result<(), String> { self.0.delete(name) }
+        fn list(&self, prefix: &str) -> Result<Vec<(String, String)>, String> { self.0.list(prefix) }
+        fn age(&self) -> Option<i64> { self.0.age() }
+    }
+
+    // A photo saved while a sync holds the storage: a library that never saw
+    // it shows its thumbnail and opens it, whole and by a part, before the
+    // sync ends, and after
+    #[test]
+    fn a_photo_saved_while_a_sync_holds_the_storage_opens_at_once() {
+        crate::register();
+        let tmp = tempfile::tempdir().unwrap();
+        let d = alone(&tmp.path().join("device"));
+        d.unlock(Some(PIN)).unwrap();
+        let s = Store(&d);
+        let jpeg = |shade: u8| {
+            let mut out = Vec::new();
+            image::codecs::jpeg::JpegEncoder::new(&mut out).encode_image(&image::RgbImage::from_pixel(640, 480, image::Rgb([shade, 90, 90]))).unwrap();
+            out
+        };
+        let library = |dir: &str| Photos::open(&tmp.path().join(dir), [1; 32], [2; 32]).unwrap();
+
+        let sync = hold_client(&d);
+        let photo = jpeg(60);
+        let added = library("one").add(&AllKept(Store(&d)), vec![Upload { name: "a.jpg".into(), bytes: photo.clone(), from: None, modified: 1_700_000_000, given: Default::default() }], 1_700_000_000).unwrap();
+        let [Added::Entry { id, .. }] = added[..] else { panic!("not added") };
+        let opens = |dir: &str| {
+            let mut lib = library(dir);
+            lib.refresh(&s).unwrap();
+            assert_eq!(lib.unread(), 0, "{dir}");
+            for size in [Size::Grid, Size::Grid2x, Size::Half, Size::Screen] {
+                assert!(lib.image(&s, size, &id, true).unwrap().starts_with(&[0xff, 0xd8]), "{dir}: {}", size.name());
+            }
+            assert!(lib.original(&s, &id, true).unwrap() == photo, "{dir}");
+            let name = lib.original_at(&id, true).unwrap();
+            assert_eq!(s.get_range(&name, 3, 40).unwrap(), s.get(&name).unwrap()[3..43], "{dir}");
+        };
+        opens("while the sync holds it");
+        drop(sync);
+        opens("after it");
+        d.with_client_mut(|c| Ok(commonty_app_device::saves::folder(&d.storage_dir()).give(c, true))).unwrap();
+        opens("in storage");
     }
 }

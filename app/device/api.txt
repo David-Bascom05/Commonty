@@ -659,6 +659,7 @@ crate::saves: impl Saves :: pub fn kept(&self, name: &str) -> Result<Option<Opti
 crate::saves: impl Saves :: pub fn later(&self, name: &str, bytes: Vec<u8>, on: Option<Stamp>) -> Result<(Stamp, Outcome), NotSaved>
 crate::saves: impl Saves :: pub fn names(&self, prefix: &str) -> Result<BTreeSet<String>, String>
 crate::saves: impl Saves :: pub fn overlay(&self, prefix: &str, list: &mut Vec<(String, String)>) -> Result<(), String>
+crate::saves: impl Saves :: pub fn range(&self, name: &str, offset: u64, len: u64) -> Result<Vec<u8>, String>
 crate::saves: impl Saves :: pub fn read(&self, name: &str) -> Result<Option<Text>, String>
 crate::saves: impl Saves :: pub fn read_other(&self, name: &str, stamp: Stamp) -> Result<Vec<u8>, String>
 crate::saves: impl Saves :: pub fn record<T: Mergeable + Send + Sync + 'static>(&self, name: &str) -> Result<Option<Arc<T>>, String>

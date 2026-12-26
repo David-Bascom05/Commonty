@@ -1734,6 +1734,18 @@ impl Saves {
         }
     }
 
+    /// `len` bytes of a file from `offset`, fewer at its end: of what waits
+    /// here, at once while a sync has the client, else as any file of
+    /// storage's (plans.rs). For what `write` and `delete` keep
+    pub fn range(&self, name: &str, offset: u64, len: u64) -> Result<Vec<u8>, String> {
+        let Some(kept) = self.kept(name)? else { return crate::plans::read(&self.device, name, offset, len) };
+        let mut all = kept.ok_or_else(|| format!("{name} is not there"))?;
+        let at = |n: u64| usize::try_from(n).unwrap_or(usize::MAX).min(all.len());
+        let (from, to) = (at(offset), at(offset.saturating_add(len)));
+        all.truncate(to);
+        Ok(all.split_off(from))
+    }
+
     /// `list`, storage's names under `prefix` each with a mark of its
     /// version, as it is with what waits here
     pub fn overlay(&self, prefix: &str, list: &mut Vec<(String, String)>) -> Result<(), String> {

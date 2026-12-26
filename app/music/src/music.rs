@@ -606,12 +606,7 @@ impl Store<'_> {
 }
 impl Blobs for Store<'_> {
     // read with no client held while the boxes answer (plans.rs)
-    fn get(&self, name: &str) -> Result<Vec<u8>, String> {
-        match self.saves().kept(name)? {
-            None => commonty_app_device::plans::read(self.0, name, 0, u64::MAX),
-            Some(here) => here.ok_or_else(|| "no such file".into()),
-        }
-    }
+    fn get(&self, name: &str) -> Result<Vec<u8>, String> { self.saves().range(name, 0, u64::MAX) }
     // a small file by core's saves, larger ones as the uploader does
     fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
         commonty_app_device::plans::changed(&self.0.dir, name);
@@ -641,7 +636,7 @@ impl Blobs for Store<'_> {
         commonty_app_device::plans::changed(&self.0.dir, name);
         self.0.with_client_mut_bg(|c| c.put_reader(name, r).map(|_| ()).map_err(|e| e.to_string()))
     }
-    fn get_range(&self, name: &str, offset: u64, len: u64) -> Result<Vec<u8>, String> { commonty_app_device::plans::read(self.0, name, offset, len) }
+    fn get_range(&self, name: &str, offset: u64, len: u64) -> Result<Vec<u8>, String> { self.saves().range(name, offset, len) }
     // asked only before something is freed: never by a person's own change
     fn age(&self) -> Option<i64> { self.0.view_age().map(|a| a as i64) }
 }
@@ -1259,6 +1254,8 @@ mod tests {
         let there = || {
             assert_eq!((s.get(&list).unwrap(), s.get(&new).unwrap()), (b"two".to_vec(), b"new".to_vec()));
             assert!(s.get(&gone).is_err());
+            assert_eq!(s.get_range(&list, 1, 9).unwrap(), b"wo", "a part of it too, to its end");
+            assert!(s.get_range(&gone, 0, 1).is_err());
             assert_eq!(s.list("music/").unwrap().into_iter().map(|l| l.0).collect::<Vec<_>>(), [list.clone(), new.clone()]);
         };
         there();
