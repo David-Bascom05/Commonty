@@ -90,7 +90,8 @@ lost to a bug.
 - Emptying Trash, the freeing pass and new thumbnails read what they need
   first, with the library held by nobody, so no change waits for a box then.
   A photo leaves Trash only if its entry and its months' packs were read as
-  they are now; one that was not stays, and the others go. An original is
+  they are now, asked again right before each is deleted; one that was not
+  stays, and the others go. An original is
   freed only if every entry was read: one that changes while the pass runs
   counts as last read in it, as an entry never refers to another original
   than its own; one that was never read stops the freeing.
