@@ -11,6 +11,7 @@ crate: pub mod pages_boxes
 crate: pub mod pages_md
 crate: pub mod pages_pdf
 crate: pub mod prelude
+crate: pub mod preview
 crate: pub trait PagesExt
 crate: pub trait PagesExt :: fn pages(&self, action: &Value) -> Result<Value, String>
 crate: pub use crate::pages::
@@ -163,3 +164,10 @@ crate::pages_pdf: pub struct With<'a> :: pub own: &'a[(String, String)]
 crate::pages_pdf: pub struct With<'a> :: pub signs: &'a Signs
 crate::prelude: pub use crate::PagesExt
 crate::prelude: pub use crate::attach::PageFilesExt
+crate::preview: #[derive(Debug, PartialEq)] pub struct Preview
+crate::preview: #[derive(Debug, PartialEq)] pub struct Preview :: pub about: String
+crate::preview: #[derive(Debug, PartialEq)] pub struct Preview :: pub picture: Option<Vec<u8>>
+crate::preview: #[derive(Debug, PartialEq)] pub struct Preview :: pub title: String
+crate::preview: pub const WAIT: Duration
+crate::preview: pub fn at(url: &str) -> Option<String>
+crate::preview: pub fn read(f: &dyn Fetch, url: &str) -> Result<Preview, String>

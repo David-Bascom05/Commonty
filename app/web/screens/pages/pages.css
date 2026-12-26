@@ -222,10 +222,10 @@
 .pages-screen .pwcard:hover { border-color: var(--navy); }
 .pages-screen .pwsays { display: flex; flex: 1; flex-direction: column; justify-content: center; gap: 2px; min-width: 0; padding: 10px 14px; }
 .pages-screen .pwsays > * { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; overflow: hidden; overflow-wrap: anywhere; }
-.pages-screen .pwabout { -webkit-line-clamp: 2; font-size: 13px; }
-.pages-screen .pwsite { font-size: 12px; color: var(--ink-4); }
+.pages-screen .pwabout { -webkit-line-clamp: 2; font-size: var(--t-sm); }
+.pages-screen .pwsite { font-size: var(--t-xs); color: var(--ink-4); }
 .pages-screen .pwcard img { flex: none; width: 30%; max-width: 180px; max-height: 140px; object-fit: cover; }
-.pages-screen .pwait { padding: 3px 0; font-size: 13px; color: var(--ink-4); }
+.pages-screen .pwait { padding: 3px 0; font-size: var(--t-sm); color: var(--ink-4); }
 .pbuttonform { display: flex; flex-direction: column; gap: var(--s4); }
 .pbuttonform .adds { display: flex; flex-direction: column; gap: 6px; }
 .pbuttonform .label { font-weight: 600; font-size: 13px; }
