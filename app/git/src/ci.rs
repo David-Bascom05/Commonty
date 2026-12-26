@@ -426,7 +426,8 @@ impl Ci<'_> {
         let gone = said.iter().any(|r| r.as_ref().is_err_and(commonty_storage::boxes::says_absent));
         // a box takes the log away once it has reported the job's end: the
         // results are fetched now, not with the sender's next look
-        if FOLLOWED.lock().unwrap_or_else(|e| e.into_inner()).ended(&kept.job, live.is_some(), gone) {
+        let ended = self.this_sitting().and_then(|s| s.memory(|f: &mut Followed| f.ended(&kept.job, live.is_some(), gone)));
+        if ended == Some(true) {
             commonty_git::changes::tell_queued();
         }
         Ok(match live {
@@ -1300,7 +1301,9 @@ fn assignment_runner(p: &PublicPending) -> String {
 /// The jobs whose log so far was read on this device while they ran
 #[derive(Default)]
 struct Followed(std::collections::BTreeSet<String>);
-static FOLLOWED: std::sync::Mutex<Followed> = std::sync::Mutex::new(Followed(std::collections::BTreeSet::new()));
+impl commonty_app_device::sitting::OfSitting for Followed {
+    const APP: &'static str = "git";
+}
 
 impl Followed {
     /// Whether the job ended, by what its boxes said of its log: it was there

@@ -36,6 +36,7 @@ crate::ci: impl Offer
 crate::ci: impl Queued
 crate::ci: impl Queued :: pub fn new() -> Queued
 crate::ci: impl Queued :: pub fn wait(&mut self, most: std::time::Duration) -> bool
+crate::ci: impl commonty_app_device::sitting::OfSitting for Followed
 crate::ci: impl std::ops::Deref for Ci<'_>
 crate::ci: pub fn ci_done()
 crate::ci: pub fn ci_due(now: u64) -> bool
