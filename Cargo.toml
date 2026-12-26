@@ -97,6 +97,7 @@ members = [
     "core/power",
     "core/shapes",
     "app/core",
+    "app/backup",
     "app/keystore",
     "app/authn",
     "app/device",
