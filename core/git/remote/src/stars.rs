@@ -217,8 +217,11 @@ const LEFT: &str = "stars-left.json";
 
 /// The starred repositories that do not say yet whether the list shows, on
 /// this device
-pub fn left(local: &Local) -> Vec<(String, String)> {
-    std::fs::read(local.dir.join(LEFT)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+pub fn left(local: &Local) -> Result<Vec<(String, String)>, String> {
+    match commonty_storage::kept::read(&local.dir.join(LEFT)).map_err(|e| format!("{LEFT}: {e}"))? {
+        Some(b) => serde_json::from_slice(&b).map_err(|e| format!("{LEFT}: {e}")),
+        None => Ok(vec![]),
+    }
 }
 
 fn keep_left(local: &Local, l: &[(String, String)]) -> Result<(), String> {
@@ -239,7 +242,7 @@ pub fn go_on(c: &mut dyn Storage, local: &Local, owner: &str, repo: &str) -> Res
         Err(e) if e.contains("404") => {}
         Err(e) => return Err(e),
     }
-    let mut l = left(local);
+    let mut l = left(local)?;
     l.retain(|x| x.0 != owner || x.1 != repo);
     keep_left(local, &l)?;
     c.sync()

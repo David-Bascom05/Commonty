@@ -255,10 +255,11 @@ fn stars_follow(d: &Device, me: &str) {
     static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
     let mut local = local(d, &d.dir.join("git"), me);
-    let left = commonty_git::stars::left(&local);
-    if left.is_empty() {
-        return;
-    }
+    let left = match commonty_git::stars::left(&local) {
+        Ok(l) if l.is_empty() => return,
+        Ok(l) => l,
+        Err(e) => return eprintln!("git: which stars do not say yet whether the list shows: {e}"),
+    };
     if let Ok(users) = d.users() {
         local = local.with_names(std::sync::Arc::new(NamesLog { users, state: std::sync::OnceLock::new() }));
     }
