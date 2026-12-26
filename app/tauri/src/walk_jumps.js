@@ -8,6 +8,21 @@
   const st = window.__jumps = { done: false };
   let v = __mv.v();
   const note = (m) => window.__TAURI__.core.invoke("set_setting", { name: "walk-note", value: m });
+  // of each picture the page copies from the film: how much of it is green or
+  // holds nothing. A wrong picture on the screen is the copy's or the player's own
+  const draw = CanvasRenderingContext2D.prototype.drawImage;
+  const eye = Object.assign(document.createElement("canvas"), { width: 16, height: 9 }).getContext("2d", { willReadFrequently: true });
+  let copies = [];
+  CanvasRenderingContext2D.prototype.drawImage = function (from, ...a) {
+    draw.call(this, from, ...a);
+    if (!(from instanceof HTMLVideoElement)) return;
+    eye.clearRect(0, 0, 16, 9);
+    draw.call(eye, this.canvas, 0, 0, 16, 9);
+    const d = eye.getImageData(0, 0, 16, 9).data;
+    let green = 0, none = 0;
+    for (let i = 0; i < d.length; i += 4) { green += d[i + 1] > d[i] + 24 && d[i + 1] > d[i + 2] + 24; none += !d[i + 3]; }
+    copies.push([Date.now(), green, none]);
+  };
   const pause = (ms) => new Promise((r) => setTimeout(r, ms));
   const drag = (t) => { const bar = document.querySelector(".mv-player .mv-seek"); bar.value = String(Math.round(t)); bar.dispatchEvent(new Event("input", { bubbles: true })); };
   const key = (k) => __mv.p().dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true }));
@@ -66,7 +81,7 @@
     clearInterval(every);
     if (!landed) await note(`stuck: ready ${v.readyState}, network ${v.networkState}, error ${v.error?.message}, at ${v.currentTime}, held ${Array.from({ length: v.buffered.length }, (_, k) => `${v.buffered.start(k).toFixed(3)}-${v.buffered.end(k).toFixed(3)}`).join(" ")}, ${(window.__movies.trace ?? []).slice(-22).join(' | ')}`);
     const r = v.getBoundingClientRect();
-    await note(`jump ${JSON.stringify({ i, kind, t0, landed, again, paused: v.paused, from: Math.round(at * 1000), to: Math.round(v.currentTime * 1000), size: [v.videoWidth, v.videoHeight], steps: window.__movies.jump, box: [r.x, r.y, r.width, r.height], seen })}`);
+    await note(`jump ${JSON.stringify({ i, kind, t0, landed, again, paused: v.paused, from: Math.round(at * 1000), to: Math.round(v.currentTime * 1000), size: [v.videoWidth, v.videoHeight], steps: window.__movies.jump, copies: copies.splice(0), box: [r.x, r.y, r.width, r.height], seen })}`);
     if (HAND) { if (i % 10 === 9) { const was = v.paused; await ask({ keys: ["space"] }); for (let k = 0; k < 40 && v.paused === was; k++) await pause(50); await pause(300); } }
     else if (i % 5 === 4 && !v.paused) { key("k"); await pause(120); } else if (v.paused) { key("k"); await pause(80); }
   }

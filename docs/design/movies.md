@@ -392,6 +392,16 @@ that made them).
   casting, on closing the player, on the next video and on a lock (a lock ends
   the player). If it failed by the time a click takes it, the jump asks again the
   ordinary way, and only that failing is said.
+- A film played as it is (MP4, photos/video.js): its pictures are given to the
+  window at the time its edit list says, not at the file's raw time. x264 and
+  phones write them two pictures late; the window reads no edit list of a piece,
+  so a jump to a key picture's own second began at the key picture before it and
+  a whole group was decoded and thrown away (85 to 113 ms, now 30).
+- A jump out of the stretch being read lets go of what the window holds once the
+  jump has begun and before the new pieces are given. Given over pictures it was
+  playing from, they left its decoder without their key picture: grey blocks
+  until the next one, one jump back and on again in 120. Not before the jump:
+  with nothing held, one to where it already was set its clock wrong.
 - A touch has no hover: a tap on the bar is a far jump with nothing asked ahead.
   A finger dragged along the bar and held still for 0.4 s before it lifts goes
   through the same handler (pointer events of a touch drag), untried on a phone.

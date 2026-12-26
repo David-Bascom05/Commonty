@@ -262,7 +262,7 @@ def one(app, case, a, root, logs):
         env.update(LIBGL_ALWAYS_SOFTWARE="1", GALLIUM_DRIVER="llvmpipe")
     log = logs / f"{case}.log"
     bad, jumps, count, late, again, first, stands, p = [], 0, 0, 0, 0, [], [], None
-    took, steps = {}, {}
+    took, steps, copied, green = {}, {}, 0, 0
     hands = concurrent.futures.ThreadPoolExecutor(1)
     try:
         with open(log, "wb") as out, open(log, "rb") as said:
@@ -309,7 +309,7 @@ def one(app, case, a, root, logs):
                         bad.append((j, "did not land in 15 s"))
                     wrong, stood = judge(j, readings)
                     with open(logs / f"{case}-readings.txt", "a") as f:
-                        print(f"RAW {j['i']} {j.get('steps')}", " ".join(f"{w[0] - j['t0']:.0f}:{w[1]}{'g' if 'green' in w[2] else 'k' if 'black' in w[2] else 'x' if w[2] else ''}" for w in readings if w[0] >= j["t0"] - 100), file=f)
+                        print(f"RAW {j['i']} {j.get('steps')} copies {[[t - j['t0'], *x] for t, *x in j.get('copies') or []]}", " ".join(f"{w[0] - j['t0']:.0f}:{w[1]}{'g' if 'green' in w[2] else 'k' if 'black' in w[2] else 'x' if w[2] else ''}" for w in readings if w[0] >= j["t0"] - 100), file=f)
                     stands.append(stood)
                     if wrong:
                         what = "; ".join(f"{w[0] - j['t0']:.0f} ms picture {w[1]} {' '.join(w[2])}".strip() for w in wrong[:4])
@@ -322,6 +322,8 @@ def one(app, case, a, root, logs):
                             took.setdefault(f"{'short' if abs(far) < 12000 else 'long'} {'on' if far > 0 else 'back'}", []).append(new[0])
                             for k, ms in (j.get("steps") or {}).items():
                                 steps.setdefault(k, []).append(ms)
+                    copied += len(j.get("copies") or [])
+                    green += sum(c[1] > 3 for c in j.get("copies") or [])
                     readings = readings[-60:]
             if p.poll() is None:
                 bad.append(({}, f"not done in {a.limit} s"))
@@ -350,6 +352,8 @@ def one(app, case, a, root, logs):
         subprocess.run(["ffmpeg", "-v", "error", "-y", "-hwaccel", "none", "-ss", f"{picture / FPS:.3f}", "-i", str(film),
                         "-frames:v", "1", str(logs / f"{case}-{n}-right.png")], check=False)
     lines.append("      decoded with {}; out came {}".format(*player(logs, case)))
+    if green:
+        lines.append(f"      of the {copied} pictures the page copied from the film, {green} were green")
     if right and shots:
         lines.append(f"      its wrong pictures: {logs}/{case}-1.png to -{shots}.png, the right ones beside them (-right.png)")
     print("\n".join(lines), flush=True)
