@@ -122,10 +122,27 @@ In this order, each measured on the talk by COMET and by the slowest tenth:
    by word the slowest tenth hardly moved (1.06 and 1.09 s): the late moments
    bring few words. It costs a little quality: COMET 70.3 against 71.2 (-0.9,
    95% range -1.5 to -0.3). Not yet measured on the phone.
-2. **Confirm sooner, but not more easily**: the 160 ms listener, with agreement
-   counted over 480 ms of sound and not over two translations. It gives step
-   1's 0.16 s. With the old rule and cutter the phone did 0.28 + 0.89 = 1.17 s,
-   with the GPU at 85%, so heat over 30 minutes has to be shown.
+2. **Confirm sooner, but not more easily** (measured, not worth it): the
+   160 ms listener, with agreement counted over 480 ms of sound. Ten minutes
+   each of four meetings (ES2004a, IS1009b, two of AISHELL-4) with the app's
+   own cutter, rule and translator; the phone's computing times are put in
+   (translation batch 0.18 s, 0.065 s a token), so the delays are calculated.
+   Median / slowest tenth, from the end of a word:
+
+   | Listener | Written | Final | Words misheard | Final, but other than the whole line's translation | Translator at work |
+   | --- | --- | --- | --- | --- | --- |
+   | 480 ms, sound in steps of 240 ms | 0.91 / 1.66 s | 2.10 / 3.33 s | 16.3% | 42% | 52% |
+   | 480 ms, steps of 80 ms, final too once 480 ms bring no new words | 0.83 / 1.56 s | 1.95 / 3.06 s | 16.3% | 43% | 52% |
+   | 160 ms, two in a row agree | 0.68 / 1.35 s | 1.51 / 2.47 s | 18.8% | 59% | 74% |
+   | 160 ms, agreement over 480 ms | 0.69 / 1.37 s | 1.89 / 2.95 s | 18.8% | 46% | 74% |
+
+   The second row gives nearly all of it without a new model. Of its two
+   parts the smaller step is built. Alone it has words written 0.08 s sooner,
+   and final after 1.88 / 3.28 s instead of 1.97 / 3.55 (ES2004a) and
+   1.94 / 3.23 s instead of 2.00 / 3.32 (AISHELL-4). The 160 ms listener also
+   takes 2.3 times the processor. It is the official one, made 8-bit here; the
+   official 480 ms one hears as well as ours (16.2%), so the difference is the
+   block's.
 3. **A small judge of which words stay**, trained on our own logs: each
    translation and what became of it. Half of step 3's gain is 0.23 s.
 4. **The translator's step** (built): what is final does not wait for the
@@ -140,8 +157,8 @@ In this order, each measured on the talk by COMET and by the slowest tenth:
    token after the batch instead of 3 leaves nearly half fewer words final
    before the line ends; making 6 gives 7% more or none, in longer steps.
 
-If 2, 3 and 4 all give this, 1.35 becomes about 0.9 s, before microphone and
-screen. None of it is certain; 3 needs training and is the one that decides.
+If 3 and 4 give this, 1.35 becomes about 1.0 s, before microphone and screen.
+None of it is certain; 3 needs training and is the one that decides.
 
 ## A translator trained for unfinished sentences
 
@@ -465,6 +482,30 @@ meetings:
 - **With nothing left out the densest talk still runs away**: at worst 18.6 s
   for the slowest tenth of one meeting. The rest is the translation's length.
 - Nobody has listened to 1.3.
+
+**Dense talk, from the real final texts** (the same runs, ten minutes each;
+median / slowest tenth from a word said to its translation heard). The figures
+above took one spoken word for each word said; a Mandarin meeting into English
+needs more:
+
+| | Mandarin meeting into English | English meeting into Mandarin |
+| --- | --- | --- |
+| The voice at speed 1.0 fills | 129% of the time | 93% |
+| Words said twice where a line was cut | 14.1 / 33.6 s | 3.7 / 6.1 s |
+| No word in two lines (built) | 10.4 / 28.0 s | 3.3 / 5.3 s |
+| And what waits over 2 s translated shorter | 4.1 / 8.0 s | 3.1 / 4.5 s |
+
+- Of the slowest tenth's 29 s into English 1.6 s pass until a word is final;
+  the rest is waiting for the voice and hearing the words before it.
+- **Shorter** is the same translator asked for concise speech: 77% of the words
+  into English and 83% into Mandarin for three lines together (12 and 7
+  samples; 80% is calculated with). It sometimes loses a detail, and left some
+  Mandarin untranslated, so its answer has to be checked. Not built.
+- **Pauses at the marks inside a joined piece** are not in these figures. At
+  0.2 s each the 28.0 s would be 47.1 s, and 32.4 s with them cut to 0.05 s.
+  The phone's real pauses are not measured.
+- Leaving "um" and words said twice out before translating saves only 0.5%:
+  the translator leaves them out already.
 
 ## Models and data: what their licences ask
 
