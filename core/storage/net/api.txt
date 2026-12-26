@@ -547,8 +547,8 @@ crate::people: pub const MOST_A_PASS: usize
 crate::people: pub const MOST_UNCHECKED: usize
 crate::people: pub const PASSES: &str
 crate::people: pub fn body(door: Door, stamp: Option<&str>, sealed: &[u8]) -> Vec<u8>
-crate::people: pub fn holds(boxes: &[Reached], link: Option<&Arc<crate::link::Link>>, by: &SigningKey, owner: &Key) -> (BTreeSet<Key>, bool)
 crate::people: pub fn leave(boxes: &[Reached], link: Option<&Arc<crate::link::Link>>, by: &SigningKey, owner: &Key, body: &[u8]) -> Left
+crate::people: pub fn leave_again(boxes: &[Reached], link: Option<&Arc<crate::link::Link>>, by: &SigningKey, owner: &Key, body: &[u8], had: &BTreeSet<Key>, change: bool) -> Left
 crate::people: pub fn stamp_key(boxes: &[Reached], link: Option<&Arc<crate::link::Link>>, by: &SigningKey, owner: &Key) -> Option<Key>
 crate::people: pub struct Inboxes
 crate::public: impl PieceStore for Gated

@@ -7,7 +7,7 @@ use commonty_people::list::{passes, Record, State, ASK_LIFE};
 use commonty_storage::boxes::{owner_prefix, DirStore, PieceStore};
 use commonty_storage_net::allowance::BoxEntry;
 use commonty_storage_net::copies::Reached;
-use commonty_storage_net::people::{body, leave, Door, Left, Inboxes, Named, INBOX, LINKS, MOST_ASKS, MOST_A_PASS, PASSES};
+use commonty_storage_net::people::{body, leave, leave_again, Door, Left, Inboxes, Named, INBOX, LINKS, MOST_ASKS, MOST_A_PASS, PASSES};
 use commonty_storage_net::server::PieceServer;
 use commonty_storage_net::wire::{hex, now, Answer, Key, Op, Request, Status};
 use ed25519_dalek::SigningKey;
@@ -20,7 +20,7 @@ const SEED: [u8; 32] = [3; 32];
 struct Box {
     dir: tempfile::TempDir,
     store: Arc<DirStore>,
-    server: PieceServer,
+    server: Arc<PieceServer>,
     people: Arc<Inboxes>,
     // the stand-in for the users Worker: the stamps spent, and by which box
     spent: BTreeMap<String, String>,
@@ -60,7 +60,7 @@ impl Box {
         server.restarted_at(now() - 60);
         let people = Arc::new(Inboxes::at(dir.path(), store.clone()).unwrap());
         let _ = server.people.set(people.clone());
-        Box { dir, store, server, people, spent: BTreeMap::new(), asked: 0 }
+        Box { dir, store, server: Arc::new(server), people, spent: BTreeMap::new(), asked: 0 }
     }
 
     fn call(&self, by: &SigningKey, op: Op, name: &str, a: u64, body: Vec<u8>) -> Answer {
@@ -78,6 +78,15 @@ impl Box {
         let a = self.call(by, Op::People, &format!("{}{INBOX}", owner_prefix(&me())), 2, vec![]);
         assert_eq!(a.status, Status::Ok);
         a.body.chunks_exact(32).map(|h| h.try_into().unwrap()).collect()
+    }
+
+    // served to `leave` as a box is
+    fn reached(&self, rt: &tokio::runtime::Runtime) -> Reached {
+        use commonty_storage_net::remote::Route;
+        let l = rt.block_on(tokio::net::TcpListener::bind("127.0.0.1:0")).unwrap();
+        let at = format!("http://{}", l.local_addr().unwrap());
+        rt.spawn(commonty_storage_net::service::direct(l, self.server.clone(), key(9)));
+        Reached { key: key(9).verifying_key().to_bytes(), routes: vec![Route::Direct(at)] }
     }
 
     // the owner's device: puts its lists, reads what is there
@@ -329,4 +338,56 @@ fn an_item_never_goes_by_the_cloudflare_relay() {
     let left = leave(&[to], None, &key(20), &me(), &body(Door::Pass, None, &item(1)));
     assert!(matches!(left, Left::Later(_)), "{left:?}");
     assert!(relay.accept().is_err(), "the relay was asked");
+}
+
+fn rt() -> tokio::runtime::Runtime {
+    tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap()
+}
+fn hash(n: u8) -> Key {
+    *blake3::hash(&item(n)).as_bytes()
+}
+
+// An answer whose own answer was lost, sealed anew: the box that has it is enough,
+// and where that one is silent another box's "old" ends nothing
+#[test]
+fn an_answer_sealed_anew_is_not_refused_by_the_box_that_has_it() {
+    let (rt, a, b) = (rt(), Box::new(), Box::new());
+    let link = key(30);
+    let slot = format!("{LINKS}{}", hex(&link.verifying_key().to_bytes()));
+    a.put(&slot, (now() + 60).to_be_bytes().to_vec());
+    assert_eq!(a.leave(&link, Door::Link, None, &item(1)), Status::Ok);
+    b.put(&slot, now().to_be_bytes().to_vec());
+    let (at_a, at_b) = (a.reached(&rt), b.reached(&rt));
+    let gone = Reached { key: at_a.key, routes: vec![commonty_storage_net::remote::Route::Direct("http://127.0.0.1:1".into())] };
+    let anew = body(Door::Link, None, &item(2));
+    let had = [hash(1)].into();
+    let of = |r: &Reached| Reached { key: r.key, routes: r.routes.clone() };
+    let both = [of(&at_b), of(&at_a)];
+    assert_eq!(leave(&both, None, &link, &me(), &anew), Left::Gone, "as it was refused");
+    assert_eq!(leave_again(&both, None, &link, &me(), &anew, &had, false), Left::Taken);
+    let left = leave_again(&[of(&at_b), gone], None, &link, &me(), &anew, &had, false);
+    assert!(matches!(left, Left::Later(_)), "{left:?}");
+    // somebody else's
+    assert_eq!(leave_again(&both, None, &link, &me(), &anew, &[hash(3)].into(), false), Left::Gone);
+    assert_eq!(a.inbox().len(), 1);
+}
+
+// Two boxes took one ask, each answer lost: it is taken back at both, whichever of
+// them its stamp counts at
+#[test]
+fn an_ask_two_boxes_have_is_taken_back_at_both() {
+    let (rt, a, b) = (rt(), Box::new(), Box::new());
+    let stamp = stamps(1, al::month_of(now())).remove(0);
+    let by = key(20);
+    for x in [&a, &b] {
+        assert_eq!(x.leave(&by, Door::Stamp, Some(&stamp), &item(1)), Status::Ok);
+    }
+    let boxes = [a.reached(&rt), b.reached(&rt)];
+    let back = body(Door::Stamp, None, &item(2));
+    for _ in 0..2 {
+        assert_eq!(leave_again(&boxes, None, &by, &me(), &back, &[hash(2)].into(), true), Left::Taken);
+    }
+    for x in [&a, &b] {
+        assert_eq!(x.holds(&by), [hash(2)]);
+    }
 }
