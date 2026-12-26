@@ -102,6 +102,7 @@ crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: P
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Packages { repo: String }
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Paths { repo: String, reference: Option<String>}
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Public { path: String, query: BTreeMap<String, String>}
+crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: PublicSave { owner: String, repo: String, oid: String, name: String }
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: PullDiff { repo: String, number: u64 }
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Queue { repo: String, number: u64, on: bool }
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: QueuePass { repo: String }

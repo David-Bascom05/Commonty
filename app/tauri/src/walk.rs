@@ -461,11 +461,7 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
                 commonty_app_device::devkey::check_new_pin(&new).map(|_| Value::Null)
             }
         }
-        // a file saved, in the system's own dialog (walk_save.rs)
-        "git" if args["action"]["do"] == "publicSave" => {
-            let (_, _, _, name) = commonty_app_git::git::public_file(&args["action"])?.ok_or("no file")?;
-            crate::walk_save::save(&name, b"%PDF- soups", "GitSaveDialog")
-        }
+        // files saved, in the system's own dialog (walk_save.rs)
         "passwords" if args["action"]["do"] == "walk_save" => crate::walk_save::next(&args["action"]),
         "passwords" if args["action"]["do"] == "walk_saved" => crate::walk_save::saved(),
         "passwords" if crate::save::of_passwords(&args["action"]).is_some() => {
@@ -820,6 +816,7 @@ fn git(action: Value, space: Option<&str>) -> Result<Value, String> {
     }
     match a {
         commonty_git::app::Action::Public { path, query } => site(&path, &query),
+        commonty_git::app::Action::PublicSave { name, .. } => crate::walk_save::save(&name, b"%PDF- soups", "GitSaveDialog"),
         a => walk_git()?.run(a),
     }
 }
@@ -2293,7 +2290,7 @@ fn desktop() -> Vec<Step> {
         // an entry or a Send being typed and not saved: leaving it any way asks first (Save, Discard, Keep
         // editing); nothing changed asks nothing; another app and back keeps it, the Passwords closing drops it
         // an item's file goes where the person says
-        s("PasswordsAttachment", "__w.kept('key.txt'); [...document.querySelectorAll('.pw-value')].find((v) => v.textContent.startsWith('key.txt')).parentElement.querySelector('.pw-pill').click()", "=window.__kept?.text === 'the spare key'"),
+        s("PasswordsAttachment", "__w.kept('key.txt'); [...document.querySelectorAll('.pw-value')].find((v) => v.textContent.startsWith('key.txt')).closest('.pw-field').querySelector('.pw-pill').click()", "=window.__kept?.text === 'the spare key'"),
         s("PasswordsCleanEdit", "__w.click('.pw-ihead c-button', 'Edit')", "=!!document.querySelector('.pw-name-input')"),
         s("PasswordsCleanCancel", "__w.click('.pw-ihead c-button', 'Cancel')", "=!document.querySelector('.pw-name-input') && !document.querySelector('.c-popup')"),
         s("PasswordsTyped", "__w.click('.pw-ihead c-button', 'Edit'); __w.type('.pw-name-input', 'Bank 2')", "=document.querySelector('.pw-name-input')?.value === 'Bank 2'"),

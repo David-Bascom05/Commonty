@@ -330,6 +330,9 @@ pub enum Action {
         #[serde(default)]
         query: BTreeMap<String, String>,
     },
+    // a file of anyone's public repository, saved where the person says: the
+    // app asks, then reads it with `public_file`
+    PublicSave { owner: String, repo: String, oid: String, name: String },
 }
 
 // What the mirror does to its bare repository: by git where git is
@@ -1154,6 +1157,7 @@ impl Local {
             Action::NewBranch { repo, name, from } => self.branch(c, &repo, &name, Some(&from)),
             Action::DeleteBranch { repo, name } => self.branch(c, &repo, &name, None),
             Action::Public { path, query } => self.public(&path, &query),
+            Action::PublicSave { .. } => Err("only the app's window saves this".into()),
             Action::Issues { owner, repo, kind, state } => {
                 let owner = owner.unwrap_or_else(|| self.username.clone());
                 match crate::collabapp::held(c, self, &owner, &repo, false)? {

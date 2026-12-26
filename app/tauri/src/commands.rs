@@ -376,14 +376,14 @@ pub fn admin(device: State<'_, Device>, action: Admin) -> Result<serde_json::Val
 #[tauri::command(async)]
 pub fn git(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value, space: Option<String>) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
     device.activity();
-    // a file of anyone's public repository, from the site, where the person says
-    if let Some((owner, repo, oid, name)) = commonty_app_git::git::public_file(&action)? {
-        device.unlocked_here()?;
-        let local = commonty_app_git::local::local(&device, &device.dir.join("git"), "");
-        return crate::save::save(&app, &name, |f| local.public_file(&owner, &repo, &oid, f));
-    }
     let what = action["do"].as_str().unwrap_or("?").to_string();
     let action = commonty_app_git::git::action(action)?;
+    // a file of anyone's public repository, from the site, where the person says
+    if let commonty_git::app::Action::PublicSave { owner, repo, oid, name } = &action {
+        device.unlocked_here()?;
+        let local = commonty_app_git::git::local(&device, &device.dir.join("git"), "");
+        return crate::save::save(&app, name, |f| local.public_file(owner, repo, oid, f));
+    }
     let began = std::time::Instant::now();
     let r = match space {
         None => device.git(action),

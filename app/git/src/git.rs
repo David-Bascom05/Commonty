@@ -19,16 +19,6 @@ pub fn action(v: Value) -> Result<Action, String> {
     serde_json::from_value(v).map_err(|e| format!("not a git action: {e}"))
 }
 
-/// The file of a public repository the window asks to have saved: its owner,
-/// the repository, the file's SHA-256 and its name. None: another action
-pub fn public_file(v: &Value) -> Result<Option<(String, String, String, String)>, String> {
-    use commonty_app_core::git::Git;
-    if v["do"] != "publicSave" { return Ok(None); }
-    let window: Git = serde_json::from_value(v.clone()).map_err(|e| format!("not a git action: {e}"))?;
-    window.check()?;
-    Ok(match window { Git::PublicSave { owner, repo, oid, name } => Some((owner, repo, oid, name)), _ => None })
-}
-
 pub use crate::local::{local, site};
 
 // every git folder of this device: the member's own and each shared space's
@@ -133,7 +123,8 @@ pub fn changes(a: &Action) -> bool {
         | Action::Library
         | Action::LibraryPicker
         | Action::LibraryDefinition { .. }
-        | Action::Public { .. } => false,
+        | Action::Public { .. }
+        | Action::PublicSave { .. } => false,
     }
 }
 
