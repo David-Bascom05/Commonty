@@ -17,7 +17,11 @@ fn main() {
     engine.load(&spec, path.as_ref(), None).expect("the model loads");
     println!("loaded in {:.1} s", began.elapsed().as_secs_f32());
     let ask = |text: &str, most| Job::Generate { messages: vec![Message::text(Role::User, text)], tools: vec![], limits: Limits { max_output: most, ..Limits::default() }, slot: None };
-    for text in ["How do I descale a kettle?", "Why is the sky blue? Three sentences."] {
+    // about a page: 500 words
+    let page = include_str!("../../../../docs/design/ai.md");
+    let page = page.split_whitespace().take(500).collect::<Vec<_>>().join(" ");
+    let long = format!("{page}\n\nSay in three sentences what this text is about.");
+    for (what, text) in [("a short question", "How do I descale a kettle?"), ("a page of text", long.as_str())] {
         let (began, mut first, mut all) = (Instant::now(), None, String::new());
         engine
             .run(&ask(text, 120), &mut |e| {
@@ -31,6 +35,6 @@ fn main() {
             })
             .expect("an answer");
         let (first, whole) = (first.unwrap_or_default().as_secs_f32(), began.elapsed().as_secs_f32());
-        println!("first word after {first:.2} s, {:.1} words a second", all.split_whitespace().count() as f32 / (whole - first));
+        println!("{what}, {} words: first word after {first:.2} s, {:.1} words a second", text.split_whitespace().count(), all.split_whitespace().count() as f32 / (whole - first));
     }
 }

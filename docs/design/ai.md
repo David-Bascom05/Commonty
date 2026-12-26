@@ -493,11 +493,11 @@ clear(slot)         drop a slot's cache before another session uses it
 
 ### Using it
 
-- An AI app, always on Home. Opened the first time it asks what should
-  answer: a model on this device (the one that suits the computer first, with
-  its download's size), or a provider key. "Turn on AI" there turns it on;
-  its own Settings turn it off, and hold the models, the keys and the
-  programs. Off, nothing answers: not the chat, not the endpoint.
+- An AI app, always on Home. Nobody has to download anything to begin: with
+  nothing there to answer yet, its first page asks for a provider key and
+  says where one is made, and the chat is ready once it is added. A model on
+  this device is an extra in AI's own Settings, which also hold the keys and
+  the programs and turn AI off. Off, nothing answers: not the chat, not the endpoint.
 - Its screen: the chats, the open chat, and in the composer the model that
   answers next.
 - Words typed and not sent are kept in the member's space as they are typed,
@@ -1267,16 +1267,16 @@ Built (first pull request):
 - `core/ai/device`: models on this device, Linux first. Two, pinned by commit
   and SHA-256 in the app until the signed list is served:
 
-  | Model | Download | Offered first on | Licence |
-  | --- | --- | --- | --- |
-  | Qwen3.5 4B (Q4_K_M) | 2.7 GB | a graphics card with 5 GiB or more | Apache-2.0 |
-  | Qwen3.5 2B (Q4_K_M) | 1.3 GB | any other computer | Apache-2.0 |
+  | Model | Download | First word | Words a second | A page of 500 words read in | Licence |
+  | --- | --- | --- | --- | --- | --- |
+  | Qwen3.5 2B (Q4_K_M), offered first | 1.3 GB | 0.3 s | 12 | 8 s | Apache-2.0 |
+  | Qwen3.5 4B (Q4_K_M) | 2.7 GB | 0.75 s | 6 | 20 s | Apache-2.0 |
 
   The download can be paused, goes on where it stopped, and is moved into
-  place only when its hash matches. Measured on 4 cores of a 2.1 GHz Xeon with
-  no graphics card, the 2B: loaded in 1.0 s, the first word after 0.5 s, 9 to
-  12 words a second (4 to 5 while two other programs keep two of the cores
-  busy); a question of 900 tokens takes 14 s to its first word. Any computer's
+  place only when its hash matches. Measured on 4 cores of a
+  2.7 GHz Xeon with no graphics card, which is the case the models are chosen
+  for; on 2 cores both take twice as long. Loaded in 1 s. With two other
+  programs busy the 2B says 4 to 5 words a second. Any computer's
   own: `cargo run --release -p commonty-ai-device --example speed`.
 - `app/ai`, the AI app: turned on inside it, chats streamed, regenerate, edit
   and branch, pictures to a provider, delete with every version, provider keys,

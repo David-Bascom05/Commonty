@@ -1,4 +1,4 @@
-// AI turned on, and its settings (docs/design/ai.md): the models on this
+// AI's first page, and its settings (docs/design/ai.md): the models on this
 // device, provider keys, and programs on this computer. The account's
 // choices, the same on every device; the models and the address for
 // programs are this device's. A key is pasted once and never shown again:
@@ -27,10 +27,10 @@ function rowOf({ onaction, ...is }) {
 
 // how it runs here, in the words a person choosing needs
 function runs(m) {
-  const { gpu, suits, looked } = ai.state.local;
+  const { suits, looked } = ai.state.local;
   if (!looked) return "";
-  if (gpu && (m.id === suits || m.size < (localModels().find((x) => x.id === suits)?.size ?? 0))) return `Runs on ${gpu}`;
-  return m.id === suits ? "Runs on the processor" : "Slow on this computer";
+  if (!suits) return "Needs more memory than this computer has";
+  return m.id === suits ? "" : "Better answers, half as fast";
 }
 
 function modelRow(m) {
@@ -41,7 +41,7 @@ function modelRow(m) {
   const [action, does] = m.ready ? ["Remove", () => confirmPopup({ title: `Remove ${m.name}?`, text: `${size(m.size)} on this device is freed.`, yes: "Remove", onyes: () => ask({ do: "removeModel", model: m.id }).then(reload) })]
       : getting ? ["Pause", () => ask({ do: "pause" }).catch(fail)]
       : ai.state.local.getting ? [] // one at a time
-      : [m.got ? "Resume" : "Download", () => act(ask({ do: "get", model: m.id }))];
+      : [m.got ? "Resume" : "Download", () => act((ai.state.settings.on ? Promise.resolve() : setOn(true)).then(() => ask({ do: "get", model: m.id })))];
   row.onaction = does;
   row.update({ action, meta: facts(), ...(m.id === ai.state.local.suits ? { badge: "Suits this computer" } : {}) });
   const item = el("div", { className: "ai-model" }, row, getting || (m.got && !m.ready) ? bar : null);
@@ -49,60 +49,63 @@ function modelRow(m) {
   return item;
 }
 
-// Turning AI on, and until there is something to answer: a model for this
-// device, or a key
+// Until there is something to answer: a provider key, or the model being
+// downloaded from Settings. Off with something there: only on again
 export function start() {
-  const { local, settings } = ai.state;
+  const { local, settings, keys } = ai.state;
+  const title = (text) => el("h1", { className: "ai-title", text });
+  if (!settings.on && (keys.length || localModels().some((m) => m.ready))) {
+    return el("div", { className: "ai-start" }, title("AI is off"), el("c-button", { label: "Turn on AI", full: true, onclick: () => act(setOn(true)) }));
+  }
   const some = localModels().find((m) => m.id === local.getting || m.got);
   if (settings.on && some) {
     const row = modelRow(some);
-    const box = el("div", { className: "ai-start" }, el("h1", { className: "ai-title", text: local.getting ? "Downloading" : "Download paused" }), el("div", { className: "card rows" }, row),
+    const box = el("div", { className: "ai-start" }, title(local.getting ? "Downloading" : "Download paused"), el("div", { className: "card rows" }, row),
       el("c-button", { label: "Add a provider key", variant: "quiet", onclick: () => addKey() }));
     box.progress = row.progress;
     return box;
   }
-  const options = [
-    ...localModels().map((m) => ({ value: m.id, label: m.name, line: [m.ready ? "Downloaded" : `${size(m.size)} download`, runs(m)].filter(Boolean).join(" · "), ...(m.id === local.suits ? { tag: "Suits this computer", tone: "green" } : {}) })),
-    { value: "key", label: "A provider key", line: "Your chats go to that provider" },
-  ];
-  const choice = el("c-choice", { options, value: local.suits ?? (local.looked ? "key" : ""), cols: 1 });
-  choice.ariaLabel = "What answers";
-  const go = el("c-button", { label: "Turn on AI", full: true, onclick: async () => {
-    const what = choice.querySelector("input:checked")?.value;
-    if (!what) return;
-    go.disabled = true;
-    try {
-      await setOn(true);
-      if (what === "key") addKey();
-      else if (!localModels().find((m) => m.id === what)?.ready) await ask({ do: "get", model: what });
-      await reload();
-    } catch (e) { fail(e); } finally { go.disabled = false; }
-  } });
-  return el("div", { className: "ai-start" }, el("h1", { className: "ai-title", text: "What should answer?" }), choice, go);
+  const form = keyForm(async () => { await setOn(true); await reload(); });
+  return el("div", { className: "ai-start" }, title("Add a provider key"), form.el, form.save);
 }
 
 const cancel = (close) => el("c-button", { label: "Cancel", variant: "secondary", size: "small", onclick: close });
 
-export function addKey() {
-  const providers = ai.state?.providers ?? [];
-  const sel = el("c-select", { label: "Provider", value: providers[0]?.id, options: providers.map((p) => ({ value: p.id, label: p.name })) });
+// what a subscription is called, for who would expect it to answer here
+const PLANS = { anthropic: "A Claude plan", openai: "A ChatGPT plan" };
+
+function keyForm(added, size) {
+  const { providers } = ai.state;
+  const sel = el("c-select", { label: "Provider", value: providers[0].id, options: providers.map((p) => ({ value: p.id, label: p.name })) });
   const secret = el("c-field", { label: "Key", type: "password" });
-  const base = el("c-field", { label: "Address", type: "url", placeholder: "https://…/v1", hidden: true });
-  sel.onchange = () => { base.hidden = !providers.find((p) => p.id === sel.value)?.custom; };
-  const save = el("c-button", { label: "Add key", size: "small", onclick: async () => {
+  const base = el("c-field", { label: "Address", type: "url", placeholder: "https://…/v1" });
+  const where = el("p", { className: "c-popup-text ai-keysat" });
+  const show = () => {
+    const p = providers.find((x) => x.id === sel.value);
+    base.hidden = !p.custom;
+    where.hidden = !p.keysAt;
+    where.textContent = `Get a key at ${p.keysAt}.${PLANS[p.id] ? ` ${PLANS[p.id]} does not include one.` : ""}`;
+  };
+  sel.onchange = show;
+  show();
+  const save = el("c-button", { label: "Add key", ...(size ? { size } : { full: true }), onclick: async () => {
     save.disabled = true;
     // the page holds the key no longer than this, added or not
     const typed = secret.value;
     secret.value = "";
     try {
       await ask({ do: "addKey", provider: sel.value, secret: typed, base: base.hidden ? null : base.value });
-      p.close();
       toast("Key added");
-      await reload();
-    } catch (e) { fail(e); save.disabled = false; }
+      await added();
+    } catch (e) { fail(e); } finally { save.disabled = false; }
   } });
-  const p = popup({ title: "Add a provider key", body: el("div", { className: "ai-form" }, sel, base, secret), foot: [cancel(() => p.close()), save], onclose: () => { secret.value = ""; } });
-  secret.focus();
+  return { el: el("div", { className: "ai-form" }, sel, base, secret, where), save, secret };
+}
+
+export function addKey() {
+  const form = keyForm(() => { p.close(); return reload(); }, "small");
+  const p = popup({ title: "Add a provider key", body: form.el, foot: [cancel(() => p.close()), form.save], onclose: () => { form.secret.value = ""; } });
+  form.secret.focus();
 }
 
 function addProgram() {
@@ -142,7 +145,7 @@ function sections() {
     action: "Revoke", onaction: () => ask1(`Revoke ${a.name}?`, "Its key stops working on every device.", "Revoke", () => ask({ do: "revokeApp", id: a.id })) }));
   return [
     section("AI", el("c-row", { icon: "power", title: "Use AI", end: toggle("Use AI", s.settings.on, (on) => act(setOn(on))) })),
-    s.local.offered ? section("Models on this device", ...localModels().map(modelRow)) : null,
+    s.local.offered ? section("Models on this device", ...[...localModels()].sort((a, b) => (b.id === s.local.suits) - (a.id === s.local.suits)).map(modelRow)) : null,
     section("Provider keys", ...keys, rowOf({ icon: "plus", title: "Add a key", action: "Add", onaction: addKey })),
     s.endpoint.offered ? section("Programs on this computer",
       el("c-row", { icon: "laptop", title: "Let programs use AI", meta: s.endpoint.port ? `http://127.0.0.1:${s.endpoint.port}/v1` : "Off",

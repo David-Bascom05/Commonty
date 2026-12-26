@@ -13,7 +13,7 @@
 //! device's own model goes on from there after the unlock.
 use commonty_app_device::device::{now, Device};
 use commonty_app_device::hooks::{self, Service};
-use commonty_app_device::saves::Stamp;
+use commonty_app_device::saves::{NotSaved, Stamp};
 use commonty_app_device::sitting::Sitting;
 use commonty_storage::client::Client;
 use commonty_ai::chat::{self, Chat, Meta, Record};
@@ -156,6 +156,11 @@ impl Service for Told {
         sitting.device().behind(APP, |s| go_on(s.device()));
     }
 
+    // what another device wrote into a chat deleted here goes too; behind, so a sync waits for none of it
+    fn after_sync(&self, device: &Device) {
+        device.behind(APP, |s| clear(s.device()));
+    }
+
     fn synced(&self, device: &Device, services: &std::collections::BTreeSet<&'static str>) {
         if services.contains(APP) {
             device.tell_page(APP);
@@ -286,6 +291,31 @@ fn load_path<T>(d: &Device, name: &str, parse: impl Fn(&[u8]) -> Option<T>, merg
     }
 }
 
+/// `name` read, changed and written on the very version that was read; changed by another
+/// meanwhile, it is read and changed again. Unreadable stops here: nothing is written over it
+fn change<T: Default>(
+    d: &Device, name: &str, parse: impl Fn(&[u8]) -> Option<T>, merge: impl Fn(T, T) -> T, write: impl Fn(&T) -> serde_json::Result<Vec<u8>>, mut to: impl FnMut(&mut T),
+) -> Result<(), String> {
+    commonty_app_core::apps::declared(APP, name)?;
+    loop {
+        let (loaded, on) = match copies(d, name) {
+            Ok((all, on)) => (keep::load(&all, &parse, &merge), on),
+            Err(_) => (Loaded::Unreadable, None),
+        };
+        let mut v = loaded.for_write(T::default())?;
+        to(&mut v);
+        match d.saves(APP).save_now(name, &write(&v).map_err(|e| e.to_string())?, on) {
+            Ok(_) => return Ok(()),
+            Err(NotSaved::Changed) => {}
+            Err(e) => return Err(e.to_string()),
+        }
+    }
+}
+
+fn change_keys(d: &Device, to: impl FnMut(&mut Vec<Key>)) -> Result<(), String> {
+    change(d, KEYS, |b| serde_json::from_slice(b).ok(), keep::merge_provider_keys, |v| serde_json::to_vec(v), to)
+}
+
 /// Every name under `prefix`, sent to the boxes or not, without the chats deleted
 fn names(d: &Device, prefix: &str) -> Result<std::collections::BTreeSet<String>, String> {
     let mut all: std::collections::BTreeSet<String> = d.with_client(|c| Ok(c.list().into_iter().map(|l| l.path).filter(|n| n.starts_with(prefix)).collect()))?;
@@ -295,34 +325,62 @@ fn names(d: &Device, prefix: &str) -> Result<std::collections::BTreeSet<String>,
     Ok(all)
 }
 
-/// Chats deleted here and not yet gone from the boxes
+/// Chats deleted, on any device. The mark is only the chat's id and stays: another device's
+/// answer or draft may come at any later time
 fn gone(d: &Device) -> Result<HashSet<String>, String> {
     Ok(names(d, chat::GONE)?.into_iter().filter_map(|n| n.strip_prefix(chat::GONE).map(String::from)).collect())
 }
 
-/// The deleted chats' files, and what opened the keys removed, taken from storage with their history, behind the window
+/// Refuses a deleted chat: what is written into one would be taken away again
+fn still_there(d: &Device, id: &str) -> Result<(), String> {
+    if gone(d)?.contains(id) { Err("this chat was deleted".into()) } else { Ok(()) }
+}
+
+/// The deleted chats' files, and what opened the keys removed, taken from storage with their
+/// history, behind the window: as a chat is deleted, after an unlock and after a sync
 fn clear(d: &Device) {
+    // one at a time: a deletion, an unlock and a sync may ask at once
+    static ONE: Mutex<()> = Mutex::new(());
+    let _one = held(&ONE);
     if let Err(e) = keys::clear(d) {
         eprintln!("AI: a removed key is not cleared yet: {e}");
     }
-    for id in gone(d).unwrap_or_default() {
+    if let Err(e) = clear_chats(d) {
+        // asked again after the next sync
+        eprintln!("AI: a deleted chat is not cleared yet: {e}");
+    }
+}
+
+fn clear_chats(d: &Device) -> Result<(), String> {
+    let gone = gone(d)?;
+    if gone.is_empty() {
+        return Ok(());
+    }
+    let mut left: std::collections::BTreeMap<String, Vec<String>> = Default::default();
+    for n in names(d, "ai/")? {
+        let id = n.strip_prefix(DRAFTS).or_else(|| n.strip_prefix(chat::FOLDER)?.split('/').next()).unwrap_or_default().to_string();
+        if gone.contains(&id) {
+            left.entry(id).or_default().push(n);
+        }
+    }
+    // a draft let go is in no list, and its older versions are still there
+    for id in &gone {
+        let Some(draft) = draft_name(id) else { continue };
+        if d.with_client(|c| Ok(c.history(&draft).is_ok_and(|h| !h.is_empty())))? {
+            let all = left.entry(id.clone()).or_default();
+            if !all.contains(&draft) {
+                all.push(draft);
+            }
+        }
+    }
+    for (id, all) in left {
         // an answer in it is still ending, and clears it when it has
         if held(&ai().writing).iter().any(|w| w.chat == id) {
             continue;
         }
-        if let Err(e) = clear_one(d, &id) {
-            // asked again after the next unlock
-            eprintln!("AI: a deleted chat is not cleared yet: {e}");
-        }
+        purge(d, &all)?;
     }
-}
-
-fn clear_one(d: &Device, id: &str) -> Result<(), String> {
-    let (folder, draft) = (chat::chat_folder(id).ok_or("not a chat")?, draft_name(id).ok_or("not a chat")?);
-    let all: Vec<String> = names(d, &folder)?.into_iter().chain([draft]).collect();
-    purge(d, &all)?;
-    // the mark last, when nothing of the chat is left
-    purge(d, &[format!("{}{id}", chat::GONE)])
+    Ok(())
 }
 
 /// Files taken from storage with every version of them, and from what waits here for the boxes.
@@ -465,8 +523,7 @@ impl AiDevice for Device {
     }
 
     fn ai_keep_apps(&self, keys: &[AppKey]) -> Result<(), String> {
-        let merged = openai::merge_keys(&self.ai_load_apps().for_write(Vec::new())?, keys);
-        self.ai_write(APPS, &serde_json::to_vec(&merged).map_err(|e| e.to_string())?)
+        change(self, APPS, |b| serde_json::from_slice(b).ok(), |a: Vec<AppKey>, b: Vec<AppKey>| openai::merge_keys(&a, &b), |v| serde_json::to_vec(v), |all| *all = openai::merge_keys(all, keys))
     }
 
     fn ai_chats(&self) -> Result<Vec<Value>, String> {
@@ -486,9 +543,7 @@ impl AiDevice for Device {
 
     fn ai_chat(&self, id: &str) -> Result<Chat, String> {
         let folder = chat::chat_folder(id).ok_or("not a chat")?;
-        if gone(self)?.contains(id) {
-            return Err("this chat was deleted".into());
-        }
+        still_there(self, id)?;
         let mut ch = Chat::default();
         for n in names(self, &folder)?.into_iter().filter(|n| !n.ends_with("/meta")) {
             // a record that cannot be read is an error, not a shorter chat: sending on a
@@ -517,7 +572,7 @@ impl AiDevice for Device {
                     "settings": self.ai_settings(),
                     "keys": self.ai_keys().iter().map(Key::view).collect::<Vec<_>>(),
                     "apps": self.ai_apps().iter().filter(|k| k.revoked.is_none()).map(app_view).collect::<Vec<_>>(),
-                    "providers": provider::PROVIDERS.iter().map(|p| json!({ "id": p.id, "name": p.name, "custom": p.base.is_empty() })).collect::<Vec<_>>(),
+                    "providers": provider::PROVIDERS.iter().map(|p| json!({ "id": p.id, "name": p.name, "custom": p.base.is_empty(), "keysAt": p.keys_at })).collect::<Vec<_>>(),
                     "endpoint": { "offered": endpoint::OFFERED, "port": ep },
                     "local": local::state(self),
                 }))
@@ -562,25 +617,25 @@ impl AiDevice for Device {
                     });
                 }
                 let models = provider::parse_models(&text);
-                // read again just before writing: unreadable stops here, nothing is written over it
-                let mut keys = self.ai_load_keys().for_write(Vec::new())?;
                 // the provider may have taken long: a sitting that is over saves nothing in the next
                 if !began.now() {
                     return Err("locked".into());
                 }
-                keys.push(keys::seal(self, &key)?);
-                self.ai_write(KEYS, &serde_json::to_vec(&keys).map_err(|e| e.to_string())?)?;
+                // read before the salt is saved: unreadable stops here
+                self.ai_load_keys().for_write(Vec::new())?;
+                let sealed = keys::seal(self, &key)?;
+                change_keys(self, |all| all.push(sealed.clone()))?;
                 Ok(json!({ "key": key.view(), "models": models }))
             }
             Some("removeKey") => {
                 let id = action["id"].as_str().ok_or("which key")?;
                 // a removal is kept as a mark, so another device's older copy cannot bring the key back
-                let mut keys = self.ai_load_keys().for_write(Vec::new())?;
-                for k in keys.iter_mut().filter(|k| k.id == id) {
-                    k.removed = Some(now());
-                    k.secret.clear();
-                }
-                self.ai_write(KEYS, &serde_json::to_vec(&keys).map_err(|e| e.to_string())?)?;
+                change_keys(self, |all| {
+                    for k in all.iter_mut().filter(|k| k.id == id) {
+                        k.removed.get_or_insert(now());
+                        k.secret.clear();
+                    }
+                })?;
                 self.behind(APP, |s| clear(s.device()));
                 Ok(json!({ "ok": true }))
             }
@@ -615,6 +670,7 @@ impl AiDevice for Device {
             }
             Some("rename") | Some("pin") => {
                 let id = action["chat"].as_str().ok_or("which chat")?;
+                still_there(self, id)?;
                 let mut m = self.ai_load_meta(id).for_write(Meta::default())?;
                 if let Some(t) = action["title"].as_str() {
                     m.title = t.trim().chars().take(120).collect();
@@ -881,4 +937,34 @@ pub fn handle(d: &Device, action: &Value) -> Result<Value, String> {
 
 fn app_view(k: &AppKey) -> Value {
     json!({ "id": k.id, "name": k.name, "limit": k.limit, "dailyCap": k.daily_cap, "made": k.made, "lastUsed": k.last_used, "lastProgram": k.last_program })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use commonty_app_device::testing::{alone, PIN};
+
+    // A removal that lands between another change's read and its write stays
+    #[test]
+    fn a_key_removed_while_another_is_added_stays_removed() {
+        register();
+        let tmp = tempfile::tempdir().unwrap();
+        let d = alone(tmp.path());
+        d.unlock(Some(PIN)).unwrap();
+        let key = |id: &str| Key { id: id.into(), provider: "openai".into(), name: id.into(), secret: "sealed".into(), base: None, removed: None, added: 1 };
+        change_keys(&d, |all| all.push(key("old"))).unwrap();
+        let mut turns = 0;
+        change_keys(&d, |all| {
+            turns += 1;
+            if turns == 1 {
+                d.ai(&json!({ "do": "removeKey", "id": "old" })).unwrap();
+            }
+            all.push(key("new"));
+        })
+        .unwrap();
+        assert_eq!(turns, 2, "changed meanwhile: read again");
+        let all = d.ai_load_keys().for_write(vec![]).unwrap();
+        assert_eq!(all.iter().map(|k| (k.id.as_str(), k.removed.is_some(), k.secret.as_str())).collect::<Vec<_>>(), [("old", true, ""), ("new", false, "sealed")]);
+        d.lock(commonty_app_core::lock::Why::Asked);
+    }
 }

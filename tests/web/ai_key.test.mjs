@@ -6,8 +6,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 const text = readFileSync(new URL("../../app/web/screens/ai/settings.js", import.meta.url), "utf8");
-const from = text.indexOf("export function addKey() {");
-const code = text.slice(from, text.indexOf("\n}\n", from) + 3).replace("export ", "");
+const cut = (name) => { const from = text.indexOf(`function ${name}(`); return text.slice(from, text.indexOf("\n}\n", from) + 3); };
+const code = `const PLANS = {}; ${cut("keyForm")} ${cut("addKey")}`;
 
 function form(ask) {
   const made = [];
@@ -15,7 +15,7 @@ function form(ask) {
   let onclose;
   const popup = (p) => { onclose = p.onclose; return { close: () => onclose?.() }; };
   new Function("ai", "el", "ask", "popup", "cancel", "toast", "reload", "fail", `${code}; addKey();`)(
-    { state: { providers: [{ id: "openai", name: "OpenAI" }] } }, el, ask, popup, (close) => el("cancel", { onclick: close }), () => {}, async () => {}, () => {});
+    { state: { providers: [{ id: "openai", name: "OpenAI", keysAt: "platform.openai.com" }] } }, el, ask, popup, (close) => el("cancel", { onclick: close }), () => {}, async () => {}, () => {});
   const secret = made.find((e) => e.label === "Key");
   secret.value = "sk-typed";
   return { secret, add: made.find((e) => e.label === "Add key"), cancel: made.find((e) => e.tag === "cancel") };

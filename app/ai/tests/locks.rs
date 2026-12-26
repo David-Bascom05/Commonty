@@ -380,9 +380,40 @@ fn a_chat_renamed_on_two_devices_is_deleted_with_the_older_name_still_waiting() 
     let t = d.saves("ai").read(&name).unwrap().unwrap();
     assert!(!t.stamp.waits() && t.others.iter().any(|o| o.stamp.waits()), "the older one waits");
     ok(&d, json!({ "do": "delete", "chat": id }));
-    until("it is cleared", || (!kept(&d, &format!("ai/gone/{id}"))).then_some(()));
+    until("it is cleared", || (!kept(&d, &name)).then_some(()));
     to_storage(&d);
     assert!(!kept(&d, &name), "back with the next upload");
+    assert!(kept(&d, &format!("ai/gone/{id}")), "the mark stays, for what another device still sends");
+    d.lock(Why::Asked);
+}
+
+#[test]
+fn what_another_device_adds_to_a_chat_deleted_here_goes_with_the_next_sync() {
+    let (_one, tmp) = turn();
+    let dir = tmp.path();
+    let d = unlocked(dir);
+    with_model(dir);
+    let sent = ok(&d, json!({ "do": "send", "text": "hello" }));
+    some(&d, &sent, 1);
+    stopped(&d, &sent);
+    let id = sent["chat"].as_str().unwrap();
+    let question = format!("ai/chats/{id}/{}", sent["question"].as_str().unwrap());
+    to_storage(&d);
+    ok(&d, json!({ "do": "delete", "chat": id }));
+    until("it is cleared", || (!kept(&d, &question)).then_some(()));
+    // the other device had not heard of it yet
+    let (answer, draft) = (format!("ai/chats/{id}/{:032x}", 7), format!("ai/drafts/{id}"));
+    for n in [&answer, &draft] {
+        commonty_app_device::testing::typed_elsewhere(&d, n, b"{}");
+        assert!(kept(&d, n));
+    }
+    commonty_app_device::hooks::after_sync(&d);
+    until("both gone", || (!kept(&d, &answer) && !kept(&d, &draft)).then_some(()));
+    // and nothing here writes into it either
+    for a in [json!({ "do": "rename", "chat": id, "title": "Back" }), json!({ "do": "pin", "chat": id, "pin": {} }), json!({ "do": "send", "chat": id, "text": "hi" })] {
+        assert_eq!(handle(&d, &a).unwrap_err(), "this chat was deleted", "{a}");
+    }
+    assert!(!kept(&d, &format!("ai/chats/{id}/meta")));
     d.lock(Why::Asked);
 }
 
@@ -411,7 +442,7 @@ fn an_upload_as_a_chat_is_cleared_brings_none_of_it_back() {
         ok(&d, json!({ "do": "delete", "chat": id }));
         assert_eq!(upload.join().unwrap(), 0, "still waiting for an upload");
     });
-    until("it is cleared", || (!kept(&d, &format!("ai/gone/{id}"))).then_some(()));
+    until("it is cleared", || (0..240).all(|i| !kept(&d, &name(i))).then_some(()));
     to_storage(&d);
     assert_eq!((0..240).filter(|i| kept(&d, &name(*i))).count(), 0);
     d.lock(Why::Asked);

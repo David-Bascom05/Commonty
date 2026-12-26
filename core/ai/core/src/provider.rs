@@ -32,29 +32,31 @@ pub struct Provider {
     /// without a trailing slash; empty for "any other", whose base the member types
     pub base: &'static str,
     pub auth: Auth,
+    /// the provider's own site where a key is made; empty for "any other"
+    pub keys_at: &'static str,
 }
 
-const fn oa(id: &'static str, name: &'static str, base: &'static str) -> Provider {
-    Provider { id, name, shape: Shape::OpenAi, base, auth: Auth::Bearer }
+const fn oa(id: &'static str, name: &'static str, base: &'static str, keys_at: &'static str) -> Provider {
+    Provider { id, name, shape: Shape::OpenAi, base, auth: Auth::Bearer, keys_at }
 }
 
 pub const PROVIDERS: &[Provider] = &[
-    Provider { id: "anthropic", name: "Anthropic", shape: Shape::Anthropic, base: "https://api.anthropic.com/v1", auth: Auth::XApiKey },
-    oa("openai", "OpenAI", "https://api.openai.com/v1"),
-    oa("gemini", "Google Gemini", "https://generativelanguage.googleapis.com/v1beta/openai"),
-    oa("deepseek", "DeepSeek", "https://api.deepseek.com/v1"),
-    oa("zai", "Z.ai (GLM)", "https://api.z.ai/api/paas/v4"),
-    oa("mistral", "Mistral", "https://api.mistral.ai/v1"),
-    oa("xai", "xAI", "https://api.x.ai/v1"),
-    oa("openrouter", "OpenRouter", "https://openrouter.ai/api/v1"),
-    oa("groq", "Groq", "https://api.groq.com/openai/v1"),
-    oa("together", "Together", "https://api.together.xyz/v1"),
-    oa("fireworks", "Fireworks", "https://api.fireworks.ai/inference/v1"),
-    oa("cerebras", "Cerebras", "https://api.cerebras.ai/v1"),
-    oa("perplexity", "Perplexity", "https://api.perplexity.ai"),
-    oa("moonshot", "Moonshot (Kimi)", "https://api.moonshot.ai/v1"),
-    oa("qwen", "Qwen (Alibaba Cloud)", "https://dashscope-intl.aliyuncs.com/compatible-mode/v1"),
-    oa("custom", "OpenAI-compatible", ""),
+    Provider { id: "anthropic", name: "Anthropic", shape: Shape::Anthropic, base: "https://api.anthropic.com/v1", auth: Auth::XApiKey, keys_at: "platform.claude.com" },
+    oa("openai", "OpenAI", "https://api.openai.com/v1", "platform.openai.com"),
+    oa("gemini", "Google Gemini", "https://generativelanguage.googleapis.com/v1beta/openai", "aistudio.google.com"),
+    oa("deepseek", "DeepSeek", "https://api.deepseek.com/v1", "platform.deepseek.com"),
+    oa("zai", "Z.ai (GLM)", "https://api.z.ai/api/paas/v4", "z.ai"),
+    oa("mistral", "Mistral", "https://api.mistral.ai/v1", "console.mistral.ai"),
+    oa("xai", "xAI", "https://api.x.ai/v1", "console.x.ai"),
+    oa("openrouter", "OpenRouter", "https://openrouter.ai/api/v1", "openrouter.ai"),
+    oa("groq", "Groq", "https://api.groq.com/openai/v1", "console.groq.com"),
+    oa("together", "Together", "https://api.together.xyz/v1", "api.together.ai"),
+    oa("fireworks", "Fireworks", "https://api.fireworks.ai/inference/v1", "app.fireworks.ai"),
+    oa("cerebras", "Cerebras", "https://api.cerebras.ai/v1", "cloud.cerebras.ai"),
+    oa("perplexity", "Perplexity", "https://api.perplexity.ai", "perplexity.ai"),
+    oa("moonshot", "Moonshot (Kimi)", "https://api.moonshot.ai/v1", "platform.moonshot.ai"),
+    oa("qwen", "Qwen (Alibaba Cloud)", "https://dashscope-intl.aliyuncs.com/compatible-mode/v1", "modelstudio.console.alibabacloud.com"),
+    oa("custom", "OpenAI-compatible", "", ""),
 ];
 
 pub fn provider(id: &str) -> Option<&'static Provider> {
@@ -190,19 +192,27 @@ pub fn models_request(key: &Key) -> Result<Request, String> {
     Ok(Request { method: "GET", url: format!("{}/models", base_of(key)?), headers: headers(p, key), body: None })
 }
 
+/// Whether a model by this name answers a chat: a provider lists its models for pictures, sound,
+/// search and moderation among them
+fn chats(id: &str) -> bool {
+    !["embed", "whisper", "tts", "dall-e", "moderation", "babbage", "davinci", "-image", "imagen", "veo-", "sora", "transcribe", "realtime", "-audio", "rerank", "instruct-0914", "-aqa"].iter().any(|w| id.contains(w))
+}
+
+/// The models a provider lists for a chat, the newest first
 pub fn parse_models(body: &[u8]) -> Vec<String> {
     let v: Value = serde_json::from_slice(body).unwrap_or_default();
-    let mut out: Vec<String> = v["data"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|m| m["id"].as_str())
-        .filter(|id| id.len() <= 128)
-        .map(String::from)
-        .take(1000)
-        .collect();
-    out.sort();
-    out.dedup();
+    // when it came out: OpenAI's shape says seconds, Anthropic's a date. One without stays where the provider put it
+    let came = |m: &Value| (m["created"].as_u64().unwrap_or(0), m["created_at"].as_str().unwrap_or("").to_string());
+    let mut all: Vec<&Value> = v["data"].as_array().into_iter().flatten().take(1000).collect();
+    all.sort_by_key(|m| std::cmp::Reverse(came(m)));
+    let mut out: Vec<String> = vec![];
+    for id in all.into_iter().filter_map(|m| m["id"].as_str()).filter(|id| id.len() <= 128 && chats(id)) {
+        if !out.iter().any(|had| had == id) {
+            out.push(id.into());
+        }
+    }
+    // the first is what a new chat uses: one every chat can use, not one with an API of its own
+    out.sort_by_key(|id| ["-pro", "codex", "deep-research", "computer-use", "preview"].iter().any(|w| id.contains(w)));
     out
 }
 
@@ -566,8 +576,12 @@ pub(crate) mod tests {
 
     #[test]
     fn models_are_read_bounded_and_sorted() {
-        let m = parse_models(br#"{"data":[{"id":"b"},{"id":"a"},{"id":"a"}]}"#);
-        assert_eq!(m, vec!["a", "b"]);
+        assert_eq!(parse_models(br#"{"data":[{"id":"b"},{"id":"a"},{"id":"a"}]}"#), ["b", "a"], "in the provider's order");
+        // what a new chat uses is the first: a chat model, and a new one
+        let openai = br#"{"data":[{"id":"babbage-002","created":1},{"id":"chat-1","created":5},{"id":"text-embedding-3","created":9},{"id":"chat-2-pro","created":8},{"id":"chat-2","created":7},{"id":"tts-1","created":9}]}"#;
+        assert_eq!(parse_models(openai), ["chat-2", "chat-1", "chat-2-pro"]);
+        let anthropic = br#"{"data":[{"id":"old","created_at":"2026-01-01T00:00:00Z"},{"id":"new","created_at":"2026-10-01T00:00:00Z"}]}"#;
+        assert_eq!(parse_models(anthropic), ["new", "old"]);
         assert!(parse_models(b"not json").is_empty());
         assert_eq!(models_request(&key("anthropic")).unwrap().url, "https://api.anthropic.com/v1/models");
     }

@@ -1,5 +1,5 @@
-// The walk's AI, made up: off at first, a model for this device that
-// "downloads", one provider key, two chats, and answers that come word by
+// The walk's AI, made up: off at first with nothing to answer, a
+// provider key, a model for this device that "downloads", two chats, and answers that come word by
 // word with their provenance. As the app does (app/ai): typed words are
 // kept, locked or not, and an answer cut by a lock goes on after it.
 // Nothing leaves the machine
@@ -22,14 +22,14 @@ struct World {
     writing: Vec<(String, Value)>,
 }
 
-const MODEL: u64 = 2_740_937_888;
-const SMALL: u64 = 1_280_835_840;
+const LARGE: u64 = 2_740_937_888;
+const MODEL: u64 = 1_280_835_840;
 
 fn local(w: &World) -> Value {
     let m = |id: &str, name: &str, size: u64, got: u64| json!({ "id": id, "name": name, "licence": "Apache-2.0", "size": size, "got": got, "ready": got == size });
-    json!({ "offered": true, "looked": true, "gpu": "NVIDIA GeForce RTX 4060 Laptop GPU", "suits": "qwen3.5-4b",
-        "models": [m("qwen3.5-4b", "Qwen3.5 4B", MODEL, w.got), m("qwen3.5-2b", "Qwen3.5 2B", SMALL, 0)],
-        "getting": w.getting.then_some("qwen3.5-4b") })
+    json!({ "offered": true, "looked": true, "gpu": null, "suits": "qwen3.5-2b",
+        "models": [m("qwen3.5-4b", "Qwen3.5 4B", LARGE, 0), m("qwen3.5-2b", "Qwen3.5 2B", MODEL, w.got)],
+        "getting": w.getting.then_some("qwen3.5-2b") })
 }
 
 static WORLD: Mutex<Option<World>> = Mutex::new(None);
@@ -45,7 +45,7 @@ fn world() -> std::sync::MutexGuard<'static, Option<World>> {
         let c1 = hex(1);
         *w = Some(World {
             settings: json!({ "on": false, "where": "anywhere", "services": { "mail": { "on": true, "devices": true, "boxes": true, "community": false, "providers": false } }, "at": 1 }),
-            keys: vec![json!({ "id": hex(9), "provider": "anthropic", "providerName": "Anthropic", "name": "Anthropic", "last4": "x7Qa", "base": null, "added": 1_797_000_000 })],
+            keys: vec![],
             apps: vec![json!({ "id": hex(8), "name": "Editor", "limit": { "provider": hex(9) }, "made": 1_797_000_000, "lastUsed": 1_797_100_000, "lastProgram": "code" })],
             chats: vec![
                 json!({ "id": c1, "title": "Kettle descaling", "folder": "", "at": 1_797_200_000, "pin": { "provider": hex(9), "model": "claude-opus-5-5" } }),
@@ -119,7 +119,7 @@ pub fn ai(action: &Value) -> Result<Value, String> {
                     tell(json!({ "local": true }));
                     return;
                 }
-                let d = json!({ "download": { "id": "qwen3.5-4b", "got": w.got, "size": MODEL } });
+                let d = json!({ "download": { "id": "qwen3.5-2b", "got": w.got, "size": MODEL } });
                 let over = w.got == most;
                 drop(g);
                 tell(d);
@@ -146,7 +146,7 @@ pub fn ai(action: &Value) -> Result<Value, String> {
         Some("warm") => Ok(json!({ "ok": true })),
         Some("state") => Ok(json!({
             "settings": w.settings, "keys": w.keys, "apps": w.apps,
-            "providers": commonty_ai::provider::PROVIDERS.iter().map(|p| json!({ "id": p.id, "name": p.name, "custom": p.base.is_empty() })).collect::<Vec<_>>(),
+            "providers": commonty_ai::provider::PROVIDERS.iter().map(|p| json!({ "id": p.id, "name": p.name, "custom": p.base.is_empty(), "keysAt": p.keys_at })).collect::<Vec<_>>(),
             "endpoint": { "offered": true, "port": w.port },
             "local": local(w),
         })),
@@ -166,7 +166,9 @@ pub fn ai(action: &Value) -> Result<Value, String> {
         Some("models") => Ok(json!({ "models": ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"] })),
         Some("addKey") => {
             let p = commonty_ai::provider::provider(action["provider"].as_str().unwrap_or("")).ok_or("not a provider")?;
-            let k = json!({ "id": next(), "provider": p.id, "providerName": p.name, "name": p.name, "last4": "abcd", "base": action["base"], "added": 1_797_300_000 });
+            // the first is the one the made-up chats were asked with
+            let id = if w.keys.is_empty() { hex(9) } else { next() };
+            let k = json!({ "id": id, "provider": p.id, "providerName": p.name, "name": p.name, "last4": "abcd", "base": action["base"], "added": 1_797_300_000 });
             w.keys.push(k.clone());
             Ok(json!({ "key": k, "models": ["model-a", "model-b"] }))
         }
@@ -250,7 +252,7 @@ pub fn ai(action: &Value) -> Result<Value, String> {
                     }
                     tell(json!({ "chat": chat2, "id": a2, "text": word }));
                 }
-                let mut prov = json!({ "route": "device", "name": "", "proof": "own", "model": { "id": "qwen3.5-4b", "quant": "Q4_K_M", "sha256": "" }, "tokens": { "prompt": 20, "output": 56 }, "units": 0, "used": [], "leftOut": [] });
+                let mut prov = json!({ "route": "device", "name": "", "proof": "own", "model": { "id": "qwen3.5-2b", "quant": "Q4_K_M", "sha256": "" }, "tokens": { "prompt": 20, "output": 56 }, "units": 0, "used": [], "leftOut": [] });
                 if provider {
                     prov = json!({ "route": "provider", "name": "Anthropic", "proof": "own", "providerModel": "claude-opus-5-5", "tokens": { "prompt": 20, "output": 56 }, "units": 0, "used": [], "leftOut": [] });
                 }

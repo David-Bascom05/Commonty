@@ -1,6 +1,5 @@
 // AI (docs/design/ai.md, Chat): the chats beside a reading column and the
-// composer; turning AI on, with a model for this device or a provider key,
-// where there is nothing to answer yet. Answers stream in as the app tells
+// composer; a provider key to add where there is nothing to answer yet. Answers stream in as the app tells
 // them. Drawn at once from what was last read, read again behind. Answers
 // are text: no remote picture is ever loaded and links are shown with
 // their whole address, never followed from here
@@ -242,7 +241,7 @@ const aiScreen = {
         if (what === "download" && shown === "start") { main.firstChild?.progress?.(); return; }
         shown = now;
         comp = null;
-        page.replaceChildren(...(ai.state.settings.on ? [sidebar("ai", chatId)] : []), main);
+        page.replaceChildren(sidebar("ai", chatId), main);
         main.className = "ai-main middle";
         main.replaceChildren(start());
         return;

@@ -44,7 +44,7 @@
 /* its settings */
 .ai-form { display: flex; flex-direction: column; gap: var(--s3); min-width: 0; }
 .ai-form .c-popup-text { margin: 0; }
-.ai-form c-field[hidden] { display: none; }
+.ai-form [hidden] { display: none; }
 .ai-progress { display: block; width: calc(100% - 40px); height: 6px; margin: 0 20px 16px; appearance: none; border: 0; border-radius: 3px; overflow: hidden; background: var(--grey-bg); }
 .ai-progress::-webkit-progress-bar { background: var(--grey-bg); }
 .ai-progress::-webkit-progress-value { background: var(--green); }

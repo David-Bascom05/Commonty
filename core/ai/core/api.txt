@@ -238,6 +238,7 @@ crate::provider: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub struct Provide
 crate::provider: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub struct Provider :: pub auth: Auth
 crate::provider: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub struct Provider :: pub base: &'static str
 crate::provider: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub struct Provider :: pub id: &'static str
+crate::provider: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub struct Provider :: pub keys_at: &'static str
 crate::provider: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub struct Provider :: pub name: &'static str
 crate::provider: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub struct Provider :: pub shape: Shape
 crate::provider: #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)] pub enum Shape

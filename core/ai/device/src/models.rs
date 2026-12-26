@@ -77,13 +77,10 @@ pub struct Hardware {
     pub ram: u64,
 }
 
-/// The model offered here: the best one that fits a GPU whole; with no GPU
-/// that holds one, the smallest, which a processor answers with at reading
-/// speed. None: this device has not the memory for any
+/// The model offered first here: the one that answers quickly on a processor, card or none.
+/// None: this device has not the memory for any
 pub fn suits(hw: &Hardware) -> Option<Model> {
-    let gpu = hw.gpu.as_ref().map_or(0, |g| g.1);
-    let all = all();
-    all.iter().find(|m| m.gpu_memory <= gpu).or_else(|| all.last().filter(|m| m.ram * 2 <= hw.ram)).cloned()
+    all().into_iter().next_back().filter(|m| m.ram * 2 <= hw.ram)
 }
 
 /// The computer's memory in bytes; 0 where it cannot be told
@@ -126,13 +123,10 @@ mod tests {
     }
 
     #[test]
-    fn a_laptop_with_an_8_gb_card_gets_the_better_model_and_one_without_a_card_the_small_one() {
+    fn the_quick_model_is_offered_first_with_a_card_or_without() {
         let hw = |gpu: Option<u64>, ram: u64| Hardware { gpu: gpu.map(|g| ("a card".into(), g)), ram: ram * GIB };
-        // cards say a little less than is on the box
         let id = |hw| suits(&hw).map(|m| m.id);
-        assert_eq!(id(hw(Some(7_900_000_000), 16)), Some("qwen3.5-4b"));
-        assert_eq!(id(hw(Some(4 * GIB), 16)), Some("qwen3.5-2b"));
-        assert_eq!(id(hw(None, 16)), Some("qwen3.5-2b"));
+        assert_eq!(id(hw(Some(8 * GIB), 16)), Some("qwen3.5-2b"));
         assert_eq!(id(hw(None, 7)), Some("qwen3.5-2b"));
         assert_eq!(id(hw(None, 4)), None);
     }
