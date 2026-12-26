@@ -1083,6 +1083,17 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn opening_passwords_looks_through_trash() {
+        // a process has one Passwords, for the first device in it: the other
+        // tests' devices are not in this one's
+        const ALONE: &str = "COMMONTY_TEST_ALONE";
+        if std::env::var_os(ALONE).is_none() {
+            let out = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "passwords::tests::opening_passwords_looks_through_trash", "--nocapture"])
+                .env(ALONE, "1").output().unwrap();
+            let said = String::from_utf8_lossy(&out.stdout);
+            assert!(out.status.success() && said.contains("1 passed"), "{said}{}", String::from_utf8_lossy(&out.stderr));
+            return;
+        }
         crate::register();
         use super::PasswordsExt;
         use commonty_app_device::testing::{alone, told_the_time, PIN};
