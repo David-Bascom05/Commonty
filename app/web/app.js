@@ -621,7 +621,8 @@ const reminding = reminders({
   ask: () => window.__TAURI__.core.invoke("pages", { action: { do: "reminders" } }),
   say: ({ page, block, text, title }) => toast(`Reminder: ${text || title || "Untitled"}`, "stays", [["Open", () => go("pages", { page, at: { block } })]]),
 });
-setInterval(() => { if (isOpen()) reminding.look().catch(() => null); }, reminding.every);
+// (asked again at the next look: an error every quarter minute would be no help)
+setInterval(() => { if (isOpen()) reminding.look().catch(keep); }, reminding.every);
 window.addEventListener("commonty-changed", (e) => { if (e.detail?.services?.includes("pages")) reminding.changed(); });
 window.addEventListener("commonty-dates", reminding.changed);
 window.addEventListener("commonty-locked", reminding.changed);
