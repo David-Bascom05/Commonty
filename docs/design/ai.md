@@ -498,7 +498,9 @@ clear(slot)         drop a slot's cache before another session uses it
   offers this device's own model, which needs no account: one, the smallest
   that is useful, with its size and how long that takes said before anything
   is asked of the network, and what is left while it comes. A provider key is
-  the other way in, with where one is made, and nothing to download. Where no
+  the other way in, with where one is made, and nothing to download.
+  A box of the person's own stands beside it, off; turned on, its model's size
+  and time are said the same way, and it is downloaded when they press. Where no
   model suits (too little memory, or not Linux yet) the page asks for a key.
   The other models are in AI's own Settings, which also hold the keys and the
   programs and turn AI off. Off, nothing answers: not the chat, not the endpoint.
@@ -509,7 +511,7 @@ clear(slot)         drop a slot's cache before another session uses it
   what came is saved. A model on this device goes on from its last word at the
   next unlock. A provider's answer is not asked for again by itself, as that is
   a second paid request: it is kept as it was cut short, with Try again.
-- A long text (800 letters and more) for this device's model is read as soon
+- A long text (800 letters and more) for this device's model (not a box's) is read as soon
   as it is typed or pasted, not only once it is sent: without a graphics card
   that is most of the wait for the first word. The composer says how much is
   read, with Cancel. Nothing waits for it: the person types on, sends, or
