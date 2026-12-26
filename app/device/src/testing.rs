@@ -102,6 +102,12 @@ pub fn alone(dir: &Path) -> Device {
     again(dir)
 }
 
+/// `device` as it is once the new stored form is agreed on, or before
+/// (files.rs, ARRANGES)
+pub fn arranging(device: &Device, on: bool) {
+    device.arranges.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// A text another device typed under `name` meanwhile, as a sync brings it: an
 /// app's `saves` shows it among `others`. Unlocked only
 pub fn typed_elsewhere(device: &Device, name: &str, text: &[u8]) {

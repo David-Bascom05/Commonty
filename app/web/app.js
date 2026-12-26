@@ -34,6 +34,7 @@ import * as moviesScreens from "./screens/movies/movies.js";
 import * as projectsScreens from "./screens/projects/projects.js";
 import * as musicScreens from "./screens/music/music.js";
 import * as pagesScreens from "./screens/pages/pages.js";
+import * as filesStore from "./screens/files/store.js";
 import * as passwordsScreens from "./screens/passwords/passwords.js";
 import { spaceList, currentSpace, loadSpaces, onSpaces, pickSpace } from "./space.js";
 import { screenOn, onApps, settingsChanged, catalog, appOn } from "./apps.js";
@@ -97,7 +98,7 @@ export function take(id) { const v = $(id).value; $(id).value = ""; return v; }
 export let status = null;
 
 // Each screen: { frame: "gate" | "locked" | "app", service, search,
-// placeholder, sub (or sub(params)), render(params) -> element, leave(),
+// placeholder, monty (the search's mark for Monty), sub (or sub(params)), render(params) -> element, leave(),
 // back(), onSearch(text) for a search of its own }
 const screens = {
   welcome: signin.welcome, typeCode: signin.typeCode, login: signin.login, approve: signin.approve, securityKey: signin.securityKey, recovery: signin.recovery,
@@ -155,9 +156,9 @@ export function go(name, params = {}) {
     const sub = typeof screen.sub === "function" ? screen.sub(params) : screen.sub;
     const space = spaceBar(screen);
     header.update({ service: screen.service ?? "Commonty", search: screen.search !== false && !status?.guest,
-      placeholder: screen.placeholder ?? "",
+      placeholder: screen.placeholder ?? "", monty: screen.monty ?? "",
       name: status?.username ?? "", sub: Boolean(sub), query: params.query ?? "", spaces: space });
-  }
+  } else if (header.monty) header.monty = "";
   renderBanner();
   renderOffline();
   const view = $("view");
@@ -431,27 +432,31 @@ function renderBanner() {
 
 // locking, closing or quitting while something typed is not saved. An entry or a Send
 // in Passwords asks to save it first (Save, Discard, Keep editing); what Pages holds
-// no page took goes only on the person's yes (the app asks the same way, leaving.rs)
+// no page took, or a change in Files not made yet, goes only on the person's yes (the
+// app asks the same way, leaving.rs)
 async function askLeaving(what, go) {
   if (passwordsScreens.holds() && !(await passwordsScreens.settleEdits())) {
     // Keep editing: the question is over and nothing goes ahead
     invoke("leave", { holds: holdsAny() }).catch(fail);
     return;
   }
-  if (!pagesScreens.holds()) {
+  const inPages = pagesScreens.holds();
+  if (!inPages && !filesStore.holds()) {
     try { await go(); } catch (e) { fail(e); }
     return;
   }
   let gone = false;
   const word = { lock: "lock", close: "close", quit: "quit" }[what];
-  confirmPopup({ title: "Something you typed is not saved",
-    text: `Pages could not save it on this device. If you ${word} now, it is gone.`, anytime: true,
+  confirmPopup({ title: inPages ? "Something you typed is not saved" : "Files is not done",
+    text: inPages ? `Pages could not save it on this device. If you ${word} now, it is gone.` : `If you ${word} now, what is not done is left.`, anytime: true,
     yes: word[0].toUpperCase() + word.slice(1),
     onyes: async () => { gone = true; try { await go(); } catch (e) { gone = false; fail(e); throw e; } },
     onclose: () => { if (!gone) invoke("leave", { holds: holdsAny() }).catch(fail); } });
 }
-// what was typed is with the app, or `ms` have passed
-const sent = (ms) => within(Promise.all([pagesScreens.sendNow(), current?.screen.flush?.()]), ms).catch(() => {});
+// what was typed (a screen's own unsaved words too) is with the app, or `ms` have passed
+const typed = (ms) => within(Promise.all([pagesScreens.sendNow(), current?.screen.flush?.()]), ms).catch(() => {});
+// and what was changed in Files, or 2 s have passed: a lock never hangs on it
+const sent = (ms) => Promise.all([typed(ms), within(filesStore.settled(), 2000).catch(() => {})]);
 // closing, quitting and every lock from outside the window wait for this (a lock 300 ms, leaving.rs)
 window.addEventListener("commonty-ending", async () => {
   await sent(2000);
@@ -461,8 +466,8 @@ async function lockNow() {
   await invoke("lock");
   await refresh();
 }
-// the person's lock: what was typed is saved, 300 ms at most, and what could
-// not be is asked about
+// the person's lock: what was typed is saved, 300 ms at most, what was changed
+// in Files is waited for, and what could not be is asked about
 export async function lock() {
   await sent(300);
   if (holdsAny()) await askLeaving("lock", lockNow);
