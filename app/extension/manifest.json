@@ -41,6 +41,27 @@
         "https://*/*"
       ],
       "js": [
+        "bridge.js"
+      ],
+      "run_at": "document_start"
+    },
+    {
+      "matches": [
+        "http://*/*",
+        "https://*/*"
+      ],
+      "js": [
+        "passkeys.js"
+      ],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
+    {
+      "matches": [
+        "http://*/*",
+        "https://*/*"
+      ],
+      "js": [
         "watch.js"
       ],
       "all_frames": true,
@@ -51,7 +72,8 @@
     {
       "resources": [
         "menu.html",
-        "keep.html"
+        "keep.html",
+        "passkey.html"
       ],
       "matches": [
         "http://*/*",

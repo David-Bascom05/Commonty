@@ -1313,7 +1313,8 @@ mod tests {
             fn level(&self, _: &Program, _: Service) -> proto::Level { proto::Level::All }
             fn serve(&self, _: Request, _: Option<&Path>, confirm: &mut dyn FnMut(Risk) -> Result<bool, String>) -> Result<Reply, String> {
                 for r in [Risk::DeleteFile { name: "a".into() }, Risk::ManySites { most: 30 }, Risk::ManyLogins { most: 30 }, Risk::ManyFound { most: 100 },
-                    Risk::PinLogin { login: "Bank".into(), site: "bank.example".into() }, Risk::GiveDetails { name: "Visa".into(), site: "shop.example".into(), card: true, pin: false }] {
+                    Risk::PinLogin { login: "Bank".into(), site: "bank.example".into() }, Risk::GiveDetails { name: "Visa".into(), site: "shop.example".into(), card: true, pin: false },
+                    Risk::PinPasskey { login: "Bank".into(), site: "bank.example".into() }] {
                     assert!(confirm(r)?);
                 }
                 Ok(Reply::Json(json!([])))
@@ -1327,7 +1328,8 @@ mod tests {
         c.call(&Request::ComputersList).unwrap();
         assert_eq!(*guard(&backend.0), ["use Computers", "see your logins for more than 30 sites in a minute",
             "fill more than 30 different logins in an hour", "search through more than 100 of your logins in an hour", "fill \u{201c}Bank\u{201d} on bank.example",
-            "give shop.example your card \u{201c}Visa\u{201d}"].map(String::from));
+            "give shop.example your card \u{201c}Visa\u{201d}",
+            "sign in to bank.example with the passkey of \u{201c}Bank\u{201d}"].map(String::from));
         server.stop();
     }
 

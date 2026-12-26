@@ -2767,6 +2767,7 @@ dependencies = [
  "getrandom 0.4.3",
  "hkdf 0.13.0",
  "hmac 0.13.0",
+ "p256 0.14.0",
  "quick-xml",
  "rsa",
  "rustls",

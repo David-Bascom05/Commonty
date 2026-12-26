@@ -6,7 +6,7 @@
 //   cargo build -p commonty-app-passwords --example passwords_stand_in
 //   node tests/extension/fill.mjs [--shots <folder>] [--only <words of a test's name>]
 import { createRequire } from "node:module";
-import { createHash, X509Certificate } from "node:crypto";
+import { createHash, generateKeyPairSync, verify, X509Certificate } from "node:crypto";
 import { spawn, spawnSync, execFileSync } from "node:child_process";
 import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:https";
@@ -28,7 +28,8 @@ const shots = process.argv.includes("--shots") ? process.argv[process.argv.index
 
 const dir = mkdtempSync(join(tmpdir(), "commonty-fill-"));
 const socket = join(dir, "agent", "agent.sock");
-const env = { ...process.env, COMMONTY_AGENT: socket };
+const passkey = generateKeyPairSync("ec", { namedCurve: "P-256" });
+const env = { ...process.env, COMMONTY_AGENT: socket, PASSKEY: passkey.privateKey.export({ type: "pkcs8", format: "der" }).toString("base64url") };
 const profile = join(dir, "profile");
 mkdirSync(join(profile, "NativeMessagingHosts"), { recursive: true });
 const known = (name, path, id) => writeFileSync(join(profile, `NativeMessagingHosts/${name}.json`), JSON.stringify({ name, description: "A test", path, type: "stdio", allowed_origins: [`chrome-extension://${id}/`] }));
@@ -207,6 +208,8 @@ test("typing narrows the menu", async () => {
   await shows(["Library, Ana", "Library, family"]);
   await p.keyboard.type("MORENO"); await shows(["Library, Ana", "Library, family"]);
   await p.keyboard.type("@"); await shows([]);
+  // the mark of having been seen, gone too: else it would be the old one that is read below
+  await until(() => m.evaluate(() => document.body.dataset.seen === "false"), "not seen while empty");
   await p.keyboard.press("Backspace"); await shows(["Library, Ana", "Library, family"]);
   await until(() => m.evaluate(() => document.body.dataset.seen === "true"), "seen again"); await wait(300);
   await p.keyboard.press("ArrowDown"); await wait(100);
@@ -1109,6 +1112,185 @@ test("a_site_learns_no_card_and_gets_none_unasked", async () => {
   await o.evaluate(() => { const f = document.createElement("iframe"); f.src = "https://evil.test/card"; f.width = 600; f.height = 300; document.body.append(f); });
   const f = await until(() => o.frames().find((f) => f.url() === "https://evil.test/card")); await wait(400);
   await f.locator("#c").click(); await wait(600); assert.ok(!menuOf(o));
+});
+
+// ---- passkeys: a key made up for this run, whose other half checks what is signed ----
+const askOf = (p) => p.frames().find((f) => f.url().includes("passkey.html"));
+const askUp = (p) => until(async () => { const m = askOf(p); return m && await m.locator("button").count().catch(() => 0) && await m.evaluate(() => document.body.dataset.seen === "true").catch(() => false) ? m : null; }, "the question, seen").then(async (m) => { await wait(300); return m; });
+const CHALLENGE = "bWFkZS11cC1jaGFsbGVuZ2UtMTIz";
+// what a site's own page does; the outcome is left in `window.got`
+const press = (p) => p.locator("body").click({ position: { x: 3, y: 3 } });
+const wants = async (p, over = {}) => { await press(p); await asks(p, over); };
+const asks = (p, over = {}) => p.evaluate(([challenge, over]) => {
+  const bytes = (s) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
+  window.got = null; window.stop = new AbortController();
+  const { allow, ...more } = over;
+  navigator.credentials.get({ signal: stop.signal, publicKey: { challenge: bytes(challenge), rpId: "library.test", userVerification: "preferred", ...(allow && { allowCredentials: allow.map((id) => ({ type: "public-key", id: bytes(id) })) }), ...more } })
+    .then((c) => { window.got = { ...c.toJSON(), is: c instanceof PublicKeyCredential && c.response instanceof AuthenticatorAssertionResponse, same: c.rawId.byteLength, user: c.response.userHandle?.byteLength }; }, (e) => { window.got = { error: e.name }; });
+}, [CHALLENGE, over]);
+const got = (p) => until(() => p.evaluate(() => window.got), "an outcome");
+// as a site checks it
+const signed = (v, origin, verified) => {
+  const [data, client] = [v.response.authenticatorData, v.response.clientDataJSON].map((s) => Buffer.from(s, "base64url"));
+  assert.deepEqual(JSON.parse(client), { type: "webauthn.get", challenge: CHALLENGE, origin, crossOrigin: false });
+  assert.deepEqual(data.subarray(0, 32), createHash("sha256").update("library.test").digest());
+  assert.equal(data[32] & 5, verified ? 5 : 1, "the person proven, or only there");
+  assert.ok(verify("sha256", Buffer.concat([data, createHash("sha256").update(client).digest()]), passkey.publicKey, Buffer.from(v.response.signature, "base64url")));
+};
+// the browser's own way, with nothing to offer: it says no at once
+const browsers = async (p) => { const c = await ctx.newCDPSession(p); await c.send("WebAuthn.enable"); };
+
+test("signs in with a passkey", async () => {
+  await freshCounts(); seen = [];
+  const p = await visit("/none"); await browsers(p);
+  await wants(p);
+  let m = await askUp(p);
+  assert.deepEqual(await m.locator(".name").allTextContents(), ["Library, Ana", "Library, family"]);
+  assert.equal(await m.locator("h1").textContent(), "Sign in to library.test");
+  assert.ok(!seen.some((l) => l.startsWith("signed")), "nothing signed before the press");
+  await shot(p, "passkey", 200);
+  await m.locator(".row", { hasText: "Ana" }).click();
+  const v = await got(p);
+  signed(v, "https://library.test", false);
+  assert.deepEqual([v.is, v.same, v.type, v.id], [true, 16, "public-key", Buffer.from("0f0e0d0c0b0a49088706050403020100", "hex").toString("base64url")]);
+  await until(() => !askOf(p), "gone");
+  assert.ok(!seen.some((l) => l.startsWith("asked ") && l.includes("passkey")), "no PIN where the site does not need one");
+  // the site names the one it takes; from a page under it, too
+  const w = await visit("/none", "www.library.test"); await browsers(w);
+  await wants(w, { allow: [Buffer.from("1f0e0d0c0b0a49088706050403020101", "hex").toString("base64url")] });
+  m = await askUp(w);
+  assert.deepEqual(await m.locator(".name").allTextContents(), ["Library, family"]);
+  await m.locator(".row").click();
+  signed(await got(w), "https://www.library.test", false);
+  // another way, and the page's own end of it: the browser's own
+  await wants(p); m = await askUp(p);
+  await m.locator("button", { hasText: "Another way" }).click();
+  await until(() => !askOf(p), "gone");
+  await p.evaluate(() => stop.abort());
+  assert.equal((await got(p)).error, "AbortError");
+  await wants(p); await askUp(p);
+  await p.evaluate(() => stop.abort());
+  assert.equal((await got(p)).error, "AbortError");
+  await until(() => !askOf(p), "gone with the request");
+  // under a field and by itself, or locked: the browser's alone
+  seen = [];
+  await p.evaluate(() => { navigator.credentials.get({ mediation: "conditional", signal: stop.signal, publicKey: { challenge: new Uint8Array(20), rpId: "library.test" } }).catch(() => {}); });
+  await wait(500); assert.deepEqual(seen, []);
+  await say("lock"); await wants(p); await wait(700);
+  assert.ok(!askOf(p) && !seen.includes("unlock window"));
+  await say("unlock");
+});
+
+test("a site that wants its person proven gets the PIN's word for one request", async () => {
+  await freshCounts();
+  const p = await visit("/none"); await browsers(p);
+  const sign = async () => { await wants(p, { userVerification: "required" }); const m = await askUp(p); await m.locator(".row", { hasText: "Ana" }).click(); return m; };
+  const asked = () => seen.filter((l) => l.startsWith("asked ") && l.includes("sign in to library.test with the passkey of")).length;
+  seen = [];
+  await sign(); signed(await got(p), "https://library.test", true);
+  assert.equal(asked(), 1);
+  // the next is asked again; and one that does not need it is not told of it
+  await sign(); signed(await got(p), "https://library.test", true);
+  assert.equal(asked(), 2);
+  await wants(p); await (await askUp(p)).locator(".row", { hasText: "Ana" }).click();
+  signed(await got(p), "https://library.test", false);
+  // refused: nothing is signed, and that is said
+  await say("deny"); seen = [];
+  const m = await sign();
+  await until(async () => (await m.locator("h1").textContent()) === "Not signed in", "said");
+  assert.ok(!seen.some((l) => l.startsWith("signed")));
+  assert.equal(await p.evaluate(() => window.got), null);
+  await say("allow");
+});
+
+test("a_page_that_asks_silently_learns_nothing", async () => {
+  await freshCounts(); seen = [];
+  const p = await visit("/none"); await browsers(p);
+  const here = Buffer.from("0f0e0d0c0b0a49088706050403020100", "hex").toString("base64url"), none = "AQIDBAUGBwgJCgsMDQ4PEA";
+  // in the page's own words, past our script there: how long until what
+  const probe = (allow, n) => p.evaluate(([challenge, allow, n]) => new Promise((done) => {
+    const t = performance.now();
+    const heard = (e) => { const m = JSON.parse(e.detail); if (m.n === n) { removeEventListener("commonty-passkey-answer", heard); done({ answer: m.answer, ms: performance.now() - t }); } };
+    addEventListener("commonty-passkey-answer", heard);
+    setTimeout(() => done({ ms: Infinity }), 2500);
+    dispatchEvent(new CustomEvent("commonty-passkey", { detail: JSON.stringify({ n, rp: "library.test", challenge, allow, verify: false }) }));
+  }), [CHALLENGE, allow, n]);
+  const told = () => seen.filter((l) => l.startsWith("passkeys")).length;
+  const alike = (all) => {
+    assert.ok(all.every((v) => v.answer === null), JSON.stringify(all));
+    const ms = all.map((v) => v.ms);
+    assert.ok(Math.min(...ms) >= 690 && Math.max(...ms) - Math.min(...ms) < 120, `not alike in time: ${ms}`);
+  };
+  // not pressed: one that is here and one that is not, one by one and many at once
+  const silent = [await probe([here], 1), await probe([none], 2), await probe([], 3), ...await Promise.all([4, 5, 6, 7].map((n) => probe([n % 2 ? here : none], n)))];
+  alike(silent);
+  // a press the page makes itself is none
+  await p.evaluate(() => { document.body.click(); document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
+  silent.push(await probe([here], 8));
+  // by the browser's call
+  await asks(p, { allow: [here] }); await wait(900);
+  assert.ok(!askOf(p));
+  await p.evaluate(() => stop.abort());
+  assert.equal(told(), 0, "the app was asked");
+  // pressed, and none here: no other than those
+  await press(p); silent.push(await probe([none], 9));
+  assert.equal(told(), 1);
+  // that press is used up
+  silent.push(await probe([here], 10));
+  assert.equal(told(), 1);
+  // one at a time: while one is asked about, the others get the same no, pressed or not
+  await wants(p, { allow: [here] }); await askUp(p);
+  await press(p); silent.push(await probe([here], 11), await probe([none], 12));
+  assert.equal(told(), 2);
+  assert.ok(askOf(p), "the first is still there");
+  await p.evaluate(() => stop.abort());
+  await until(() => !askOf(p), "gone");
+  // locked, and pressed
+  await say("lock"); await press(p); silent.push(await probe([here], 13)); await say("unlock");
+  alike(silent);
+  // a press some time ago is over
+  await press(p); await wait(5300); silent.push(await probe([here], 14)); alike(silent);
+});
+
+test("a_lying_page_gets_no_passkey", async () => {
+  await freshCounts(); seen = [];
+  const evil = await visit("/none", "evil.test"); await browsers(evil);
+  const said = () => seen.filter((l) => /^(passkeys|signed)/.test(l));
+  // for another site, by the browser's call
+  await wants(evil); await wait(900);
+  // past our script, in its own words: the site said in every way there is
+  // each with a press of its own, so that only the site is in its way
+  await evil.evaluate(() => { window.heard = []; addEventListener("commonty-passkey-answer", (e) => heard.push(JSON.parse(e.detail).answer)); });
+  const lie = { n: 900, rp: "library.test", challenge: CHALLENGE, allow: [], verify: false, site: "https://library.test", origin: "https://library.test", from: { origin: "https://library.test", frameId: 0 }, tab: { url: "https://library.test" }, id: "ana", passkey: "0f0e0d0c-0b0a-4908-8706-050403020100", do: "sign" };
+  for (const bad of [JSON.stringify(lie), "", "null", "[]", "{", JSON.stringify({ ...lie, n: 901, rp: "test" }), JSON.stringify({ ...lie, n: 902, rp: ["library.test"] })]) {
+    await press(evil);
+    await evil.evaluate((detail) => dispatchEvent(new CustomEvent("commonty-passkey", { detail })), bad);
+    await wait(800);
+  }
+  assert.ok(!askOf(evil), "nothing is asked for it");
+  assert.ok((await evil.evaluate(() => heard)).every((v) => v === null));
+  assert.ok(said().length >= 4 && said().every((l) => l.startsWith("passkeys https://evil.test")), JSON.stringify(said()));
+  // and pretending to be another address
+  await evil.evaluate(() => { history.replaceState(null, "", "/library.test"); document.title = "library.test"; });
+  await wants(evil); await wait(900); assert.ok(!askOf(evil));
+  // the site itself in another's frame, and another's frame in the site
+  for (const [outer, inner] of [["evil.test", "library.test"], ["library.test", "evil.test"]]) {
+    seen = [];
+    const p = await visit("/none", outer);
+    await p.evaluate((src) => { const f = document.createElement("iframe"); f.allow = "publickey-credentials-get *"; f.src = src; document.body.append(f); }, `https://${inner}/none`);
+    const f = await until(() => p.frames().find((f) => f.url() === `https://${inner}/none`), "the frame");
+    await wants(f);
+    await f.evaluate((challenge) => dispatchEvent(new CustomEvent("commonty-passkey", { detail: JSON.stringify({ n: 1, rp: "library.test", challenge, allow: [], verify: false }) })), CHALLENGE);
+    await wait(600);
+    assert.ok(!askOf(p)); assert.deepEqual(said(), [], `${inner} in ${outer}`);
+  }
+  // on the site, a page that covers the question gets no press
+  const p = await visit("/none"); await wants(p); const m = await askUp(p);
+  await p.evaluate(COVERS.covered); await wait(500);
+  await m.locator(".row").first().click({ force: true, timeout: 2000 }).catch(() => {});
+  await wait(400);
+  assert.ok(!said().some((l) => l.startsWith("signed")));
+  assert.equal(await p.evaluate(() => window.got), null);
 });
 
 // everything the extension has stored after all of the above, by the

@@ -77,6 +77,9 @@ Each has a test of that name before the part ships: in
 | A login opened from the popup is filled on another site | One press opens the page it was saved for (its path, never what follows a `?`), and fills it there once, within half a minute. The app is asked with the site the browser shows then, so a site that has moved or was taken over gets nothing. Not where a person has begun, not over http, not on another host of the site: there the menu is, with its warning | `opened_and_filled_only_where_it_is_saved`, `a_login_opens_at_the_page_it_was_saved_for` |
 | What is copied from the popup | A press on its name; user names are there already, a password or code is put there by the app, counts as a login filled, and is never in the browser. By the login's own site, as the app told it. One that asks for the PIN is copied in the app alone. The clipboard is the computer's: other programs read it, so it is taken away again after 90 seconds (below) | `copied from the popup` |
 | A site gets a card or an address nobody meant to give, or counts them | Asked in Commonty's window every time, for that site; only the parts shown; one height | `a_card_is_given_after_a_yes_each_time`, `a_site_learns_no_card_and_gets_none_unasked` |
+| A page asks for another site's passkey, or says it is another | The site is the browser's word; the app signs for it alone, with its name in what is signed | `a_lying_page_gets_no_passkey`, `a_passkey_answers_no_other_site` |
+| A page asks without a press whether a passkey of its own is here | Nothing before a press, one request for each, and every no alike in words and time | `a_page_that_asks_silently_learns_nothing` |
+| A site is told the person was proven when nobody was | Only by the PIN given for that one request | `a_passkey_signs_for_its_site_and_says_proven_only_after_the_pin` |
 | Something of a login is stored in the browser | Settings alone, read back whole | `what is stored` |
 | A form is sent that a person did not mean to send | Off until it is chosen; one clear button, everything filled, else left | `signs in by itself only once that is chosen` |
 | A page brings up the menu for a code | Only in the tab, on the very site, and within three minutes of a login with codes being filled there; once, for that login alone; filled by a press like any other. What the extension keeps for it is the login's id | `the code after a login comes up by itself` |
@@ -121,6 +124,31 @@ so anyone can compare them.
   presses in such a field; not how many, the menu being as high for one as for ten.
 - Dates go in as the field writes them; in a list the entry that says the same
   is chosen, months and countries in the page's language too, or none.
+
+**Passkeys**: signing in with one that is kept in a login. A script of ours in
+the page (`passkeys.js`) takes the page's call and asks; the page can see and
+change that script, so nothing it says is believed:
+
+- **Whose site it is** comes from the browser's own record of the frame that
+  asked, never from the page or our script in it. The app holds the name the
+  page wants a passkey for against that site: itself or one it is under, over
+  https. Only the window's own page is answered, no frame in it.
+- **The key** stays in the app, which writes what is signed itself, the site's
+  name in it. The browser gets the signature.
+- **Only after a press on the page**, one request for each, within five
+  seconds. A page that asks by itself gets nothing, and the app is not asked:
+  it would know its visitors by their passkeys, signed out too.
+- **Every no is the same**: none here, not pressed, not allowed, locked. The
+  same answer, after the same 0.7 seconds; then the browser's own window.
+- **A press** in our question picks the passkey, by the rules of the menu.
+- **"The person is proven"** is told to the site only after the PIN was given
+  in Commonty's window for that one request, tied to it by its challenge. A
+  site that insists on it, or a login that asks for its PIN, asks each time.
+- **None that fits, locked, "Another way"**, or a request without a window
+  (under a field, by itself): the browser's own window, as without us.
+
+Making passkeys comes next. Until there is a public list of domain endings, a
+new one will be for the exact site only.
 
 **A copied password** is put on the clipboard by the app and taken off again
 by it after 90 seconds, if nothing else was copied since (passwords.md,

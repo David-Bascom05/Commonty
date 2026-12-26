@@ -533,6 +533,8 @@ fn passwords(app: &AppHandle, device: &Device, req: Request, confirm: &mut dyn F
         }
         Request::PasswordsDetails { origin, kind } => json!({ "do": "details", "origin": origin, "kind": kind }),
         Request::PasswordsDetail { origin, id, parts } => json!({ "do": "detail", "origin": origin, "id": id, "parts": parts }),
+        Request::PasswordsPasskeys { origin, rp, allow } => json!({ "do": "passkeys", "origin": origin, "rp": rp, "allow": allow }),
+        Request::PasswordsPasskey { origin, rp, allow, challenge, id, passkey, verify } => json!({ "do": "passkey", "origin": origin, "rp": rp, "allow": allow, "challenge": challenge, "id": id, "passkey": passkey, "verify": verify }),
         Request::PasswordsUsed { password, copy } => {
             if copy {
                 copied = Some(("", ""));

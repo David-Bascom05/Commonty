@@ -10638,6 +10638,11 @@ rec {
             packageId = "hmac 0.13.0";
           }
           {
+            name = "p256";
+            packageId = "p256 0.14.0";
+            features = [ "ecdsa" "pkcs8" ];
+          }
+          {
             name = "quick-xml";
             packageId = "quick-xml";
           }

@@ -542,6 +542,8 @@ sharing link, as Photos' "anyone with the link" links are (photos.md):
   discoverable, dates.
 - Signature counters: the record keeps the highest counter seen. A conflict
   keeps both item versions as for any item, and both passkeys still work.
+- Commonty's own browser extension signs in with them (extension.md,
+  Passkeys).
 - The Passwords screen shows passkeys and deletes them; it does not use
   them itself. Moving passkeys in and out by the FIDO Credential Exchange
   format is later.
