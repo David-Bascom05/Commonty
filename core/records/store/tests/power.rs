@@ -523,7 +523,8 @@ fn history(steps: &[Step], dir: &Path) -> Vec<Did> {
     std::fs::create_dir_all(at.join("tmp")).unwrap();
     *notes() = Some(Notes { root: at.to_str().unwrap().into(), ..Notes::default() });
     let mut a = Some(open(&at, 11).unwrap());
-    let mut now = DAY;
+    // a checkpoint reads the device's own clock
+    let mut now = std::time::UNIX_EPOCH.elapsed().unwrap().as_millis() as u64;
     let sync = |db: &mut Db, now: u64| {
         let _ = db.syncer().unwrap().sync_at(&boxes, now);
         db.refresh().unwrap();
@@ -624,14 +625,15 @@ fn judge(disk: &Disk, left: Left, again: bool, dir: &Path) -> Result<Option<Stri
             check("recovered again, the store", &held(&a).0, None, &[])?;
         }
     }
+    let later = std::time::UNIX_EPOCH.elapsed().unwrap().as_millis() as u64 + 5000 * DAY;
     let place = Place(Arc::new(Mutex::new(disk.boxed.clone())));
     let boxes: [&dyn PieceStore; 1] = [&place];
     for _ in 0..2 {
-        a.syncer().unwrap().sync_at(&boxes, 5000 * DAY).map_err(|e| format!("does not sync: {e}"))?;
+        a.syncer().unwrap().sync_at(&boxes, later).map_err(|e| format!("does not sync: {e}"))?;
     }
     a.refresh().map_err(|e| e.to_string())?;
     let mut c = open(&new, 13).map_err(|e| e.to_string())?;
-    c.syncer().unwrap().sync_at(&boxes, 5000 * DAY).map_err(|e| format!("a new device does not sync: {e}"))?;
+    c.syncer().unwrap().sync_at(&boxes, later).map_err(|e| format!("a new device does not sync: {e}"))?;
     c.refresh().map_err(|e| e.to_string())?;
     let waiting: Vec<String> = a.unsent().iter().filter_map(|u| String::from_utf8(u.value.clone()?).ok()).collect();
     // what was counted and could not be told is put to the person

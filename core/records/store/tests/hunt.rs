@@ -15,7 +15,12 @@ const T: Table = Table::new("notes", 1);
 const A: Text = Text::new("a");
 const PLAYS: Counter = Counter::new("plays");
 const LEFT: Latest = Latest::new("left");
-const DAY: u64 = 24 * 3600 * 1000;
+
+/// So many days from now: a checkpoint reads the device's own clock
+fn days(n: u64) -> u64 {
+    let now = std::time::UNIX_EPOCH.elapsed().unwrap().as_millis() as u64;
+    now + n * 24 * 3600 * 1000
+}
 
 fn keys(who: u8) -> Keys {
     let mut ring = Ring::default();
@@ -68,20 +73,20 @@ fn the_time_of_a_change_made_again() {
     let film = add(&mut a, "film");
     for _ in 0..2 {
         for db in [&mut a, &mut b, &mut c] {
-            sync(db, &boxes, DAY);
+            sync(db, &boxes, days(1));
         }
     }
     add(&mut b, "b is not silent");
-    sync(&mut b, &boxes, 100 * DAY);
-    sync(&mut c, &boxes, 100 * DAY);
+    sync(&mut b, &boxes, days(100));
+    sync(&mut c, &boxes, days(100));
     b.edit(&T, |e| e.put(film, LEFT, "early")).unwrap();
     std::thread::sleep(Duration::from_millis(5));
     a.edit(&T, |e| e.put(film, LEFT, "late")).unwrap();
     // a alone is set aside for silence, and joins again by itself
-    sync(&mut c, &boxes, 190 * DAY);
-    sync(&mut a, &boxes, 190 * DAY);
+    sync(&mut c, &boxes, days(190));
+    sync(&mut a, &boxes, days(190));
     assert_eq!(a.text(&T, film, LEFT).as_deref(), Some("late"));
-    sync(&mut b, &boxes, 190 * DAY);
+    sync(&mut b, &boxes, days(190));
     assert_eq!(b.text(&T, film, LEFT).as_deref(), Some("late"));
 }
 
@@ -95,26 +100,26 @@ fn counts_after_a_log_closed_late() {
     let at = d.path().join("a");
     let (mut a, mut c) = (open(&at, 11), open(&d.path().join("c"), 13));
     let song = add(&mut a, "song");
-    sync(&mut a, &boxes, DAY);
-    sync(&mut c, &boxes, DAY);
+    sync(&mut a, &boxes, days(1));
+    sync(&mut c, &boxes, days(1));
     // c never reads these two before it sets the silent a aside
     a.edit(&T, |e| e.count(song, PLAYS, 1)).unwrap();
     a.edit(&T, |e| e.count(song, PLAYS, 1)).unwrap();
     let before = d.path().join("before");
     copy_dir(&d.path().join("box"), &before);
-    sync(&mut a, &boxes, DAY);
+    sync(&mut a, &boxes, days(1));
     drop(a);
     // the box answers c with what it had before
     let older = DirStore::create_local(&before).unwrap();
-    sync(&mut c, &[&older], DAY);
+    sync(&mut c, &[&older], days(1));
     damage(&at);
     let (mut a, _) = Db::recover(&at, keys(11), Box::new(|_| Standing::Now), Indexes::default()).unwrap();
     println!("recovered: {}", a.total(&T, song, PLAYS));
     a.edit(&T, |e| e.count(song, PLAYS, 10)).unwrap();
     let had = a.total(&T, song, PLAYS);
-    sync(&mut c, &[&older], 200 * DAY);
+    sync(&mut c, &[&older], days(200));
     copy_dir(&before.join("records"), &d.path().join("box/records"));
-    sync(&mut a, &boxes, 200 * DAY);
+    sync(&mut a, &boxes, days(200));
     println!("had {had}, now {}", a.total(&T, song, PLAYS));
     assert!(a.total(&T, song, PLAYS) >= had, "{} of {had}", a.total(&T, song, PLAYS));
 }
@@ -151,21 +156,21 @@ fn a_fork_elsewhere_stops_no_one_writing() {
     let (at, other) = (d.path().join("a"), d.path().join("a2"));
     let (mut a, mut c) = (open(&at, 11), open(&d.path().join("c"), 13));
     for _ in 0..2 {
-        sync(&mut a, &both, DAY);
-        sync(&mut c, &both, DAY);
+        sync(&mut a, &both, days(1));
+        sync(&mut c, &both, days(1));
     }
     drop(a);
     copy(&at, &other);
     let (mut a, mut a2) = (open(&at, 11), open(&other, 11));
     add(&mut a, "one copy");
-    sync(&mut a, &[&x], DAY);
+    sync(&mut a, &[&x], days(1));
     // c reads that, and writes on top of it
-    sync(&mut c, &[&x], DAY);
+    sync(&mut c, &[&x], days(1));
     let mine = add(&mut c, "mine");
-    sync(&mut c, &[&x], DAY);
+    sync(&mut c, &[&x], days(1));
     add(&mut a2, "the other copy");
-    sync(&mut a2, &[&y], DAY);
-    let _ = c.syncer().unwrap().sync_at(&both, DAY);
+    sync(&mut a2, &[&y], days(1));
+    let _ = c.syncer().unwrap().sync_at(&both, days(1));
     c.refresh().unwrap();
     println!("c reads its own: {:?}", c.text(&T, mine, A));
     let wrote = c.edit(&T, |e| e.put(mine, A, "changed"));
@@ -187,17 +192,17 @@ fn counts_that_cannot_be_put_back_are_said() {
     let (mut a, mut b) = (open(&d.path().join("a"), 11), open(&d.path().join("b"), 12));
     let song = add(&mut a, "song");
     for _ in 0..2 {
-        sync(&mut a, &boxes, DAY);
-        sync(&mut b, &boxes, DAY);
+        sync(&mut a, &boxes, days(1));
+        sync(&mut b, &boxes, days(1));
     }
     a.edit(&T, |e| e.count(song, PLAYS, 5)).unwrap();
     b.edit(&T, |e| e.delete(song)).unwrap();
-    sync(&mut b, &boxes, DAY);
-    sync(&mut b, &boxes, 200 * DAY);
-    sync(&mut a, &boxes, 200 * DAY);
+    sync(&mut b, &boxes, days(1));
+    sync(&mut b, &boxes, days(200));
+    sync(&mut a, &boxes, days(200));
     b.edit(&T, |e| e.restore(song)).unwrap();
-    sync(&mut b, &boxes, 200 * DAY);
-    sync(&mut a, &boxes, 200 * DAY);
+    sync(&mut b, &boxes, days(200));
+    sync(&mut a, &boxes, days(200));
     println!("total {}, waiting {:?}", a.total(&T, song, PLAYS), a.unsent());
     assert!(a.total(&T, song, PLAYS) == 5 || a.unsent().iter().any(|u| u.field == "plays"), "five plays gone without a word");
 }
@@ -241,18 +246,18 @@ fn the_network_goes_while_a_device_comes_back() {
     let boxes: [&dyn PieceStore; 1] = [&place];
     let (at, home) = (d.path().join("a"), d.path().join("home"));
     let (mut a, mut b) = (open(&at, 11), open(&d.path().join("b"), 12));
-    sync(&mut a, &boxes, DAY);
-    sync(&mut b, &boxes, DAY);
+    sync(&mut a, &boxes, days(1));
+    sync(&mut b, &boxes, days(1));
     let mine = add(&mut a, "written away");
     drop(a);
-    sync(&mut b, &boxes, 200 * DAY);
+    sync(&mut b, &boxes, days(200));
     let mut wrong = Vec::new();
     for calls in 0..40 {
         copy(&at, &home);
         let a = open(&home, 11);
         let going = Going(&place, std::sync::atomic::AtomicI64::new(calls));
         let one: [&dyn PieceStore; 1] = [&going];
-        if a.syncer().unwrap().sync_at(&one, 200 * DAY).is_ok() {
+        if a.syncer().unwrap().sync_at(&one, days(200)).is_ok() {
             break;
         }
         drop(a);
@@ -278,7 +283,7 @@ fn a_count_that_arrived_unanswered_is_counted_once() {
     let song = add(&mut a, "song");
     // a settled checkpoint, so that what was counted before can be told
     a.checkpoint(&boxes).unwrap();
-    sync(&mut a, &boxes, DAY);
+    sync(&mut a, &boxes, days(1));
     a.edit(&T, |e| e.count(song, PLAYS, 1)).unwrap();
     drop(a);
     let kept = d.path().join("kept");
@@ -290,12 +295,12 @@ fn a_count_that_arrived_unanswered_is_counted_once() {
         copy(&at, &home);
         let a = open(&home, 11);
         let going = Going(&place, std::sync::atomic::AtomicI64::new(calls));
-        let done = a.syncer().unwrap().sync_at(&[&going], DAY).is_ok();
+        let done = a.syncer().unwrap().sync_at(&[&going], days(1)).is_ok();
         drop(a);
         damage(&home);
         let (mut a, _) = Db::recover(&home, keys(11), Box::new(|_| Standing::Now), Indexes::default()).unwrap();
         for _ in 0..2 {
-            sync(&mut a, &[&place], DAY);
+            sync(&mut a, &[&place], days(1));
         }
         assert!(a.total(&T, song, PLAYS) == 1 || !a.unsent().is_empty(), "the network gone after {calls} calls: {} for 1", a.total(&T, song, PLAYS));
         if done {
@@ -314,7 +319,7 @@ fn a_folder_that_lacks_a_file_is_recovered() {
     let (at, home) = (d.path().join("a"), d.path().join("home"));
     let mut a = open(&at, 11);
     let one = add(&mut a, "one");
-    sync(&mut a, &boxes, DAY);
+    sync(&mut a, &boxes, days(1));
     let two = add(&mut a, "two");
     drop(a);
     let mut wrong = Vec::new();
@@ -332,7 +337,7 @@ fn a_folder_that_lacks_a_file_is_recovered() {
             }
         };
         let offline = (a.text(&T, one, A).is_some(), a.text(&T, two, A).is_some());
-        let synced = (0..2).map(|_| a.syncer().unwrap().sync_at(&boxes, DAY).map_err(|e| e.to_string())).collect::<Vec<_>>();
+        let synced = (0..2).map(|_| a.syncer().unwrap().sync_at(&boxes, days(1)).map_err(|e| e.to_string())).collect::<Vec<_>>();
         a.refresh().unwrap();
         let after = (a.text(&T, one, A).is_some(), a.text(&T, two, A).is_some());
         let wrote = a.edit(&T, |e| e.put(one, A, "more")).is_ok();
@@ -359,20 +364,20 @@ fn what_a_sync_makes_again_is_shown() {
     }
     for _ in 0..3 {
         let _ = a.checkpoint(&boxes);
-        sync(&mut c, &boxes, DAY);
-        sync(&mut a, &boxes, DAY);
+        sync(&mut c, &boxes, days(1));
+        sync(&mut a, &boxes, days(1));
     }
     assert!(a.store().unwrap().replica.settled().is_some(), "nothing settled");
     let before = d.path().join("before");
     copy_dir(&d.path().join("box"), &before);
     let late = add(&mut a, "sent and not read by c");
-    sync(&mut a, &boxes, DAY);
+    sync(&mut a, &boxes, days(1));
     drop(a);
     damage(&at);
     drop(Db::recover(&at, keys(11), Box::new(|_| Standing::Now), Indexes::default()).unwrap());
     // the box answers c with what it had before, for half a year
     let older = DirStore::create_local(&before).unwrap();
-    sync(&mut c, &[&older], 200 * DAY);
+    sync(&mut c, &[&older], days(200));
     add(&mut c, "c goes on");
     for _ in 0..3 {
         c.checkpoint(&[&older]).unwrap();
@@ -387,12 +392,12 @@ fn what_a_sync_makes_again_is_shown() {
         let mut a = open(&home, 11);
         a.store().unwrap().replica.spare_pages = 0;
         let going = Going(&place, std::sync::atomic::AtomicI64::new(calls));
-        let done = a.syncer().unwrap().sync_at(&[&going], 200 * DAY).is_ok();
+        let done = a.syncer().unwrap().sync_at(&[&going], days(200)).is_ok();
         let _ = a.edit(&T, |e| {
             let id = e.new_record();
             e.put(id, A, "meanwhile");
         });
-        let after: Vec<_> = (0..3).map(|_| a.syncer().unwrap().sync_at(&[&place], 200 * DAY).map_err(|e| e.to_string())).collect();
+        let after: Vec<_> = (0..3).map(|_| a.syncer().unwrap().sync_at(&[&place], days(200)).map_err(|e| e.to_string())).collect();
         a.refresh().unwrap();
         assert!(after[2].is_ok(), "{after:?}");
         let held = !a.store().unwrap().replica.cells().record("notes", &late).is_empty();
@@ -419,17 +424,65 @@ fn a_count_before_the_app_has_looked() {
     let song = add(&mut a, "song");
     a.edit(&T, |e| e.count(song, PLAYS, 1)).unwrap();
     for _ in 0..2 {
-        sync(&mut a, &boxes, DAY);
-        sync(&mut c, &boxes, DAY);
+        sync(&mut a, &boxes, days(1));
+        sync(&mut c, &boxes, days(1));
     }
     a.edit(&T, |e| e.count(song, PLAYS, 10)).unwrap();
-    sync(&mut c, &boxes, 200 * DAY);
-    a.syncer().unwrap().sync_at(&boxes, 200 * DAY).unwrap();
+    sync(&mut c, &boxes, days(200));
+    a.syncer().unwrap().sync_at(&boxes, days(200)).unwrap();
     a.edit(&T, |e| e.count(song, PLAYS, 100)).unwrap();
     a.edit(&T, |e| e.count(song, PLAYS, 1000)).unwrap();
     for _ in 0..2 {
-        sync(&mut a, &boxes, 200 * DAY);
-        sync(&mut c, &boxes, 200 * DAY);
+        sync(&mut a, &boxes, days(200));
+        sync(&mut c, &boxes, days(200));
     }
     assert_eq!((a.total(&T, song, PLAYS), c.total(&T, song, PLAYS)), (1111, 1111));
+}
+
+/// One member of a space puts bytes that are no checkpoint where the settled
+/// one goes: the others put the real one beside it before what is under it is
+/// deleted, and a new device reads everything
+#[test]
+fn a_settled_checkpoint_that_is_none() {
+    assert_eq!(read_by_a_new_device(false).as_deref(), Some("song"), "with every member honest");
+    assert_eq!(read_by_a_new_device(true).as_deref(), Some("song"), "with one that lies");
+}
+
+fn read_by_a_new_device(lies: bool) -> Option<String> {
+    let d = tempfile::TempDir::new().unwrap();
+    let place = DirStore::create_local(&d.path().join("box")).unwrap();
+    let boxes: [&dyn PieceStore; 1] = [&place];
+    let (mut a, mut bad) = (open(&d.path().join("a"), 11), open(&d.path().join("bad"), 12));
+    let song = add(&mut a, "song");
+    for _ in 0..2 {
+        sync(&mut a, &boxes, days(1));
+        sync(&mut bad, &boxes, days(1));
+    }
+    let _ = a.checkpoint(&boxes);
+    // it knows what the settled one will count as soon as one is offered
+    let total: u64 = {
+        let store = a.store().unwrap();
+        let (mut most, own) = (0, store.log());
+        store.replica.applied().iter().for_each(|(log, h)| most += h.count - u64::from(*log == own));
+        most
+    };
+    let (keys, log) = (keys(12), bad.store().unwrap().log());
+    let name = keys.settled_name(total, &log);
+    if lies {
+        place.put(&name, &keys.seal_as(&name, b"nothing").unwrap()).unwrap();
+    }
+    for _ in 0..3 {
+        sync(&mut bad, &boxes, days(1));
+        sync(&mut a, &boxes, days(1));
+    }
+    let settled = a.store().unwrap().replica.settled().map(|c| c.frontier.values().map(|h| h.count).sum::<u64>());
+    assert_eq!(settled, Some(total), "the history does not say what it should");
+    let mut new = open(&d.path().join("new"), 13);
+    for _ in 0..3 {
+        let _ = new.syncer().unwrap().sync_at(&boxes, days(1));
+        sync(&mut a, &boxes, days(1));
+        let _ = a.checkpoint(&boxes);
+    }
+    new.refresh().unwrap();
+    new.text(&T, song, A)
 }
