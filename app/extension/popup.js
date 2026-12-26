@@ -9,9 +9,21 @@ const words = () => find.value.trim();
 const press = (e, m) => { if (e.isTrusted || byKey) port.postMessage(m); };
 const show = (v) => {
   if (v.site === null && v.ok) return list.replaceChildren(note("Open a site to fill a login there"));
-  draw(list, v, press);
+  draw(list, v, copy, true);
 };
+// a part of a login onto the clipboard: a user name is here already, the
+// rest is asked for now, and kept nowhere
+let told;
+const say = (words) => { clearTimeout(told); $("told").textContent = words; told = setTimeout(() => { $("told").textContent = ""; }, 4000); };
+const PARTS = { user: "User name", password: "Password", code: "One-time code" };
+const onto = (text, what) => navigator.clipboard.writeText(text).then(() => say(`${PARTS[what]} copied`), () => say("It could not be copied"));
+function copy(e, m) {
+  if (m.do !== "copy") return press(e, m);
+  if (!e.isTrusted) return;
+  if (m.what === "user") onto(m.user, "user"); else port.postMessage({ do: "copy", what: m.what, id: m.id });
+}
 port.onMessage.addListener((v) => {
+  if (v.copy) return v.text ? onto(v.text, v.copy) : say(v.error ?? "It could not be copied");
   if (v.filled || v.put) return window.close();
   if (v.put === false) return void ($("said").textContent = "There is no field for a new password on this page");
   if (v.made !== undefined) return made(v);
@@ -36,7 +48,7 @@ find.addEventListener("input", () => {
 });
 addEventListener("keydown", (e) => {
   if (!e.isTrusted || !gen.hidden) return;
-  const rows = [...list.querySelectorAll("button")], i = rows.indexOf(document.activeElement);
+  const rows = [...list.querySelectorAll(".row, .go")], i = rows.indexOf(document.activeElement);
   if (e.key === "Enter" && e.target === find && !e.isComposing) {
     // the words as they are now, not an answer to those before
     if (words() === asked) { byKey = true; rows[0]?.click(); byKey = false; }

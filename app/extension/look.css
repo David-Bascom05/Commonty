@@ -5,7 +5,7 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 button:focus-visible { outline: 3px solid #E0A21B; outline-offset: -2px; }
 .menu #list[hidden] { display: none; }
 .menu #list { background: #fff; border: 1px solid #C4CAD2; border-radius: 12px; padding: 5px; max-height: 398px; overflow: auto; }
-.popup { width: 340px; background: #fff; }
+.popup { width: 400px; background: #fff; }
 .popup #list { padding: 6px; max-height: 420px; overflow: auto; }
 .popup header { display: flex; align-items: center; gap: 10px; padding: 12px; border-bottom: 1px solid #E3E6E1; }
 .popup h1 { font-size: 16px; margin: 0; flex: 1; }
@@ -21,6 +21,13 @@ button:focus-visible { outline: 3px solid #E0A21B; outline-offset: -2px; }
 #gen input:focus-visible { outline: 3px solid #E0A21B; outline-offset: 2px; }
 #length { flex: 1; min-width: 0; }
 #long { min-width: 2ch; text-align: right; }
+#told { margin: 0; padding: 0 16px 10px; font-size: 14px; color: #4A524D; }
+#told:empty { display: none; }
+.line { display: flex; align-items: center; gap: 4px; }
+.line .row { flex: 1; min-width: 0; width: auto; }
+.copies { flex: none; }
+.parts { display: flex; flex-wrap: wrap; gap: 4px; padding: 0 4px 6px 48px; }
+.parts[hidden] { display: none; }
 .kinds { display: flex; gap: 24px; }
 .kinds input { width: 18px; height: 18px; margin: 0; }
 #said { margin: 0; min-height: 21px; font-size: 14px; color: #4A524D; }

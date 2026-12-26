@@ -4,7 +4,9 @@ Status: the first piece is built: choose a login field, press a login in the
 menu, and it is filled; the same from the popup. And a login sent is offered
 for saving, a changed password for updating; one-time codes are filled in
 fields that ask for one; a field for a new password is offered a strong one;
-the popup looks through all logins; a right-click on a field fills or saves a
+the popup looks through all logins, opens a site and fills it there in one
+press, and copies a user name, password or code; after a login the menu for
+its code comes up by itself; a right-click on a field fills or saves a
 login where the finder saw none. For Chrome, Chromium, Edge
 and Brave on Linux and Mac, tried on Linux in Chromium. The rest below is the
 plan. Passwords only. What 1Password's does and the rounds to match it: [extension-parity.md](extension-parity.md).
@@ -71,7 +73,10 @@ Each has a test of that name before the part ships: in
 | A page gets a login saved | Only one that was sent with a person's press behind it, for its own site, and after a press on the question, which takes none while covered, faded or moved; ten a minute | `covered_question_takes_no_press`, `not every press is a login sent` |
 | The browser asks for everything | More than 30 different sites in a minute, or 30 different logins in an hour: the app's own window asks, also at "Allow everything"; after a no, nothing new for a minute. More than ten different logins in a minute are refused without a question. Tabs that come back ask nothing: only a press does | `a_rush_is_stopped`, `many_logins_in_an_hour_are_asked_about`, `a_browsers_questions_are_asked_at_every_level`, `fifty tabs at once` |
 | A right-click fills or reads where nothing else would | It chooses the field, not the site: the same question to the app, the same press in the menu, and not in a frame of another site. What is typed is read only for "Save this login", and kept only after a press on the question | `a_right_click_opens_no_other_site` |
-| The popup's search reads every name | It answers with eight at most, by name, user name and website alone, without a secret. More than 100 different logins in an hour are asked about in the app, also at "Allow everything". One found for another site opens that site and is never filled on this one | `a_search_through_everything_is_asked_about`, `a_search_says_no_secret_and_fills_nothing_elsewhere` |
+| A login opened from the popup is filled on another site | One press opens the page it was saved for (its path, never what follows a `?`), and fills it there once, within half a minute. The app is asked with the site the browser shows then, so a site that has moved or was taken over gets nothing. Not where a person has begun, not over http, not on another host of the site: there the menu is, with its warning | `opened_and_filled_only_where_it_is_saved`, `a_login_opens_at_the_page_it_was_saved_for` |
+| What is copied from the popup | A press on its name; user names are there already, a password or code is asked for then, counts as a login filled, goes to the clipboard and is not kept or shown. By the login's own site, as the app told it. One that asks for the PIN is copied in the app alone. The clipboard is the computer's: other programs read it, and it is not emptied | `copied from the popup` |
+| A page brings up the menu for a code | Only in the tab, on the very site, and within three minutes of a login with codes being filled there; once, for that login alone; filled by a press like any other. What the extension keeps for it is the login's id | `the code after a login comes up by itself` |
+| The popup's search reads every name | It answers with eight at most, by name, user name and website (with its path) alone, without a secret. More than 100 different logins in an hour are asked about in the app, also at "Allow everything". One found for another site opens that site and is never filled on this one | `a_search_through_everything_is_asked_about`, `a_search_says_no_secret_and_fills_nothing_elsewhere` |
 | A page tries passwords by sending its form again and again: whether the question to save comes up shows if one was right | Ten logins sent on one site in a minute are compared, whatever came of them; then no question comes up. So a page can try ten a minute, for as long as a person goes on pressing there, on the logins of its own site and of a host it is inside of, or that is inside it; never on one that asks for the PIN | `a_page_cannot_guess_a_password`, `a_site_has_ten_logins_a_minute_compared` |
 | Something is written among the passwords made | From a browser only one made for it since Passwords was opened, once it is used | `a_browser_keeps_only_a_password_that_was_made_for_it` |
 | A bad update | Below | `package_is_the_source` |
@@ -100,7 +105,8 @@ so anyone can compare them.
 **Permissions**: reading and changing pages on all sites (to find fields;
 the browser words it frighteningly, so the first start explains it before);
 `nativeMessaging` (the app); `scripting` (the finder only where there is a
-field); `storage` (options, no item); `contextMenus` (a right-click on a field). Asked only when wanted:
+field); `contextMenus` (a right-click on a field). Later, with the first option:
+`storage` (options, no item). Asked only when wanted:
 `privacy`, to turn off the browser's own saving. Not history, tabs or traffic.
 
 ## Browsers

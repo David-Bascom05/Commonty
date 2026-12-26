@@ -6,6 +6,7 @@
 //   cargo build -p commonty-app-passwords --example passwords_stand_in
 //   node tests/extension/fill.mjs [--shots <folder>] [--only <words of a test's name>]
 import { createRequire } from "node:module";
+import { createHash, X509Certificate } from "node:crypto";
 import { spawn, spawnSync, execFileSync } from "node:child_process";
 import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:https";
@@ -35,6 +36,9 @@ known(HOST, cli, ID);
 
 // ---- the made-up sites, over https with a certificate made now ----
 execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", "/CN=library.test", "-keyout", join(dir, "k.pem"), "-out", join(dir, "c.pem")], { stdio: "ignore" });
+// this one certificate is good to the browser itself: Playwright's own word for
+// it can reach a tab that the extension opens too late, which then shows an error
+const cert = createHash("sha256").update(new X509Certificate(readFileSync(join(dir, "c.pem"))).publicKey.export({ type: "spki", format: "der" })).digest("base64");
 const form = `<form onsubmit="return false"><label>User name <input name="username" id="u"></label><br><br><label>Password <input type="password" name="password" id="p"></label><button>Sign in</button></form>`;
 const page = (body) => `<!doctype html><title>Library</title><style>body{font:18px Georgia;margin:60px;height:900px}input{height:40px;width:340px}</style>${body}`;
 const PAGES = {
@@ -55,10 +59,14 @@ const PAGES = {
   "/one": page(`<form action="/two"><label>User name <input id="u" name="username" autocomplete="username"></label><button>Next</button></form>`),
   "/two": page(`<form action="/none"><label>Password <input id="p" type="password" autocomplete="current-password"></label><button>Sign in</button></form>`),
   "/odd": page(`<div><label>Reference <input id="u" name="q1"></label><label>Security code <input id="p" type="password" name="q2" autocomplete="cc-csc"></label><button>Go</button></div>`),
+  "/step": page(form.replace(' onsubmit="return false"', ' action="/code"')),
+  "/stay": page(`<div id="w">${form.replace("return false", 'setTimeout(() => { w.innerHTML = document.querySelector("template").innerHTML; }, 300); return false').replaceAll('document.querySelector("template")', "document.querySelector('template')")}</div><template><form onsubmit="return false"><label>Verification code <input id="c" name="code" inputmode="numeric" maxlength="6" autocomplete="one-time-code"></label><button>Verify</button></form></template>`),
+  "/slow": page(`<input type="search" aria-label="Search"><script>setTimeout(() => document.body.insertAdjacentHTML("beforeend", ${JSON.stringify(form)}), 1200)</script>`),
   "/focus": page(form.replace('id="u"', 'id="u" autofocus')),
 };
 let serverPort;
 const served = (q, a) => {
+  if (q.url === "/away") return void a.writeHead(302, { location: "https://evil.test/" }).end();
   const body = PAGES[new URL(q.url, "https://x").pathname];
   a.writeHead(body ? 200 : 404, { "content-type": "text/html" });
   a.end((body ?? "").replaceAll(":PORT", ""));
@@ -527,20 +535,23 @@ test("search in the popup", async () => {
   await pop.fill("#find", "b"); await wait(300);
   assert.deepEqual([await names(pop), seen], [at, []], "one letter looks for nothing");
   await looks(pop, "bank", ["Bank"]);
-  assert.deepEqual([await pop.locator(".sub").textContent(), await pop.locator(".does").textContent()], ["4471 · bank.test", "Open site"]);
+  assert.deepEqual([await pop.locator(".sub").textContent(), await pop.locator(".does").textContent()], ["4471 · bank.test", "Open and fill"]);
   assert.ok(!(await pop.content()).includes("made-up"), "no secret");
   if (shots) await pop.screenshot({ path: join(shots, "search.png") });
   await looks(pop, "nobody", []);
   assert.equal(await pop.locator(".note").textContent(), "Nothing found");
   await looks(pop, "", at);
-  // another site's login opens that site, and nothing is filled on this one
+  // another site's login opens that site and is filled there, not on this one
   await looks(pop, "bank", ["Bank"]);
   seen = [];
   await pop.locator(".row").click();
   // by the browser's own account; what the tabs hold instead is said
   const tabs = () => w.evaluate(() => chrome.tabs.query({}).then((all) => all.map((x) => `${x.url} ${x.status}`)));
   await until(async () => (await tabs()).includes("https://bank.test/ complete"), "the site opened").catch(async (e) => { e.message += `; tabs: ${await tabs()}`; throw e; });
-  assert.deepEqual([await values(p), seen.filter((l) => l.startsWith("fill"))], [["", ""], []]);
+  await until(() => seen.includes("fill https://bank.test bank"), "asked for");
+  const there = await until(() => ctx.pages().find((x) => x.url() === "https://bank.test/"));
+  await until(async () => (await values(there))[1], "filled there");
+  assert.deepEqual([await values(there), await values(p), seen.filter((l) => l.startsWith("fill"))], [["4471", "made-up-bank"], ["", ""], ["fill https://bank.test bank"]]);
   await pop.close();
   // this site's own is filled, by the keyboard alone
   const again = await open(p);
@@ -558,6 +569,113 @@ test("search in the popup", async () => {
   assert.equal(await last.locator("#find").isVisible(), false);
   await say("unlock");
   await last.close();
+});
+
+const popupOver = async (over) => { const w = ctx.serviceWorkers()[0]; const [pop] = await Promise.all([ctx.waitForEvent("page"), over.bringToFront().then(() => w.evaluate(() => chrome.tabs.create({ url: "popup.html", active: false })))]); await pop.waitForSelector("#find:not([hidden])"); return pop; };
+const freshCounts = async () => { await say("lock"); await say("unlock"); };
+
+test("opened_and_filled_only_where_it_is_saved", async () => {
+  await freshCounts();
+  const p = await visit("/none");
+  const go = async (name) => {
+    const pop = await popupOver(p);
+    await pop.fill("#find", name);
+    await pop.locator(".row", { hasText: name }).waitFor();
+    seen = [];
+    const [tab] = await Promise.all([ctx.waitForEvent("page"), pop.locator(".row", { hasText: name }).click()]);
+    await pop.close();
+    return tab;
+  };
+  // at the page it was saved for, whose form comes later
+  const slow = await go("Slow");
+  // told by the app first: a look into the page from here counts as a person's press there
+  await until(() => seen.includes("fill https://slow.test slow"), "asked for");
+  await until(async () => (await values(slow))[1], "filled");
+  assert.deepEqual([slow.url(), await values(slow)], ["https://slow.test/slow", ["sol", "made-up-slow"]]);
+  // a person who has begun there goes on alone
+  const mine = await go("Slow");
+  await mine.waitForSelector("[type=search]"); await mine.click("[type=search]");
+  await mine.waitForSelector("#u"); await wait(1500);
+  assert.deepEqual([await values(mine), seen.filter((l) => l.startsWith("fill"))], [["", ""], []]);
+  // a saved address that now leads to another site: that one gets nothing
+  const moved = await go("Moved");
+  await until(() => seen.includes("fill https://evil.test moved"), "the app is told where it really is");
+  await wait(500);
+  assert.deepEqual([moved.url(), await values(moved)], ["https://evil.test/", ["", ""]]);
+  // and opened by hand, nothing is filled
+  seen = [];
+  const hand = await visit("/slow", "slow.test"); await wait(2000);
+  assert.deepEqual([await values(hand), seen], [["", ""], []]);
+});
+
+test("copied from the popup", async () => {
+  await freshCounts();
+  await ctx.grantPermissions(["clipboard-read", "clipboard-write"]);
+  const p = await visit("/"), pop = await popupOver(p);
+  await pop.bringToFront();
+  const take = async (name, part) => {
+    const l = pop.locator(".login", { hasText: name });
+    if (!await l.locator(".parts").isVisible()) await l.locator(".copies").click();
+    await l.locator(".parts button", { hasText: part }).click();
+    await until(async () => (await pop.locator("#told").textContent()) === `${part} copied`, `${part} copied`);
+    return pop.evaluate(() => navigator.clipboard.readText());
+  };
+  seen = [];
+  assert.equal(await take("Library, Ana", "User name"), "ana.moreno");
+  assert.deepEqual(seen, [], "the app is not asked for what is shown");
+  assert.equal(await take("Library, Ana", "Password"), "made-up-ana");
+  assert.equal(await take("Library, Ana", "One-time code"), "287082");
+  if (shots) await pop.screenshot({ path: join(shots, "copy.png") });
+  assert.ok(!(await pop.content()).includes("made-up"), "no password in the popup's page");
+  assert.equal(await pop.locator(".login", { hasText: "family" }).locator(".parts button").count(), 2, "no code where there is none");
+  // one of another site, by its own; nothing is filled or opened
+  await pop.fill("#find", "bank"); await pop.locator(".row", { hasText: "Bank" }).waitFor();
+  const tabs = ctx.pages().length;
+  assert.equal(await take("Bank", "Password"), "made-up-bank");
+  assert.deepEqual([await values(p), ctx.pages().length], [["", ""], tabs]);
+  // one that asks for the PIN is copied in the app alone
+  await pop.fill("#find", "safe"); await pop.locator(".row", { hasText: "Safe" }).waitFor();
+  await pop.locator(".copies").click();
+  assert.deepEqual(await pop.locator(".parts button").allTextContents(), ["User name", "Password in Commonty"]);
+  // locked meanwhile: said, and no window comes up by itself
+  await pop.fill("#find", "bank"); await pop.locator(".row", { hasText: "Bank" }).waitFor();
+  await say("lock");
+  await pop.locator(".copies").click(); await pop.locator(".parts button", { hasText: "Password" }).click();
+  await until(async () => /locked/.test(await pop.locator(".note").textContent().catch(() => "")), "locked, said");
+  assert.ok(!seen.includes("unlock window"));
+  await say("unlock");
+});
+
+test("the code after a login comes up by itself", async () => {
+  await freshCounts();
+  const login = async (path, name) => {
+    const p = await visit(path);
+    await p.click("#u");
+    const m = await menuUp(p); await wait(300);
+    await m.locator(".row", { hasText: name }).click();
+    await until(async () => (await values(p))[1], "filled");
+    await p.click("button");
+    await p.waitForSelector("#c");
+    return p;
+  };
+  // on the next page, and in the same one
+  for (const path of ["/step", "/stay"]) {
+    const p = await login(path, "Library, Ana");
+    const m = await menuUp(p); await wait(300);
+    assert.deepEqual(await m.locator(".name").allTextContents(), ["Library, Ana"]);
+    assert.equal(await p.inputValue("#c"), "", "not before a press");
+    await shot(p, "next-code");
+    await m.locator(".row").click();
+    await until(() => p.inputValue("#c"), "the code");
+    assert.equal(await p.inputValue("#c"), "287082");
+    await wait(1200); assert.ok(!menuOf(p), "once");
+  }
+  // sent away with Escape: not again
+  const p = await login("/step", "Library, Ana");
+  await menuUp(p); await p.keyboard.press("Escape"); await wait(1200); assert.ok(!menuOf(p));
+  // a login without codes, and a page nobody signed in on
+  const q = await login("/step", "Library, family"); await wait(1200); assert.ok(!menuOf(q));
+  const r = await visit("/code"); await wait(1200); assert.ok(!menuOf(r));
 });
 
 test("a new password from the popup", async () => {
@@ -804,7 +922,7 @@ try {
   await say("unlock");
   ctx = await chromium.launchPersistentContext(profile, {
     channel: "chromium", headless: true, env, ignoreHTTPSErrors: true, viewport: null,
-    args: [`--disable-extensions-except=${extension}`, `--load-extension=${extension}`, `--host-resolver-rules=MAP *.test:443 127.0.0.1:${serverPort}, MAP *.test:80 127.0.0.1:${plain.address().port}`, "--disable-features=HttpsUpgrades,HttpsFirstBalancedMode", "--no-proxy-server", "--window-size=900,800", `--force-device-scale-factor=${shots ? 2 : 1}`],
+    args: [`--disable-extensions-except=${extension}`, `--load-extension=${extension}`, `--host-resolver-rules=MAP *.test:443 127.0.0.1:${serverPort}, MAP *.test:80 127.0.0.1:${plain.address().port}`, "--disable-features=HttpsUpgrades,HttpsFirstBalancedMode", "--no-proxy-server", `--ignore-certificate-errors-spki-list=${cert}`, "--window-size=900,800", `--force-device-scale-factor=${shots ? 2 : 1}`],
   });
   await until(() => ctx.serviceWorkers().length, "the extension's worker");
   assert.ok(ctx.serviceWorkers()[0].url().includes(ID), "the id the app knows");

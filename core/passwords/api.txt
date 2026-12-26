@@ -225,6 +225,7 @@ crate::fit: impl Site :: pub fn address(&self) -> String
 crate::fit: impl Site :: pub fn fits(&self, page: &Site) -> Option<Fit>
 crate::fit: impl Site :: pub fn open(&self) -> bool
 crate::fit: impl Site :: pub fn origin(s: &str) -> Option<Site>
+crate::fit: impl Site :: pub fn page(s: &str) -> Option<String>
 crate::fit: impl Site :: pub fn saved(s: &str) -> Option<Site>
 crate::fit: pub const FOUND: usize
 crate::fit: pub fn asks(r: &Value) -> bool

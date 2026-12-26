@@ -43,12 +43,46 @@ const menus = new Map();
 // the user name of a first step
 const sent = new Map(), names = new Map();
 
+// by tab: a login opened from the popup to be filled there, { id, code }, and
+// one just filled whose code is asked for next, { id, site }. No secret in either
+const going = new Map(), next = new Map();
+const put = (map, tab, v, ms) => { clearTimeout(map.get(tab)?.end); map.set(tab, { ...v, end: setTimeout(() => map.delete(tab), ms) }); };
+const drop = (map, tab) => { clearTimeout(map.get(tab)?.end); map.delete(tab); };
+const filled = (tab, id, site, code) => {
+  if (!code) return drop(next, tab);
+  put(next, tab, { id, site }, 180_000);
+};
+
+// the page opened for a login has a field: filled once, if it is the site the
+// app knows the login for and nobody has begun there; else the menu is there
+async function arrived(tab, document, site) {
+  const g = going.get(tab);
+  while (g && going.get(tab) === g) {
+    const wants = await chrome.tabs.sendMessage(tab, { do: "wants" }, { documentId: document }).catch(() => undefined);
+    if (wants === undefined) return; // this page is gone: the next one says so itself
+    if (wants?.touched) return drop(going, tab);
+    if (!wants?.login) { await new Promise((r) => setTimeout(r, 400)); continue; }
+    if (going.get(tab) !== g) return;
+    drop(going, tab);
+    const v = await ask({ do: "passwords.fill", origin: site, id: g.id, near: false }, true);
+    if (!v.ok) return;
+    const did = await chrome.tabs.sendMessage(tab, { do: "fill", alone: true, values: v.ok }, { documentId: document }).catch(() => false);
+    if (did === true) { filled(tab, g.id, site, g.code && !wants.code); expect(tab, document, site); }
+  }
+}
+const expect = (tab, document, site) => { if (next.get(tab)?.site === site) chrome.tabs.sendMessage(tab, { do: "expect" }, { documentId: document }).catch(() => {}); };
+
 // a page's frame, or the menu's own
 chrome.runtime.onMessage.addListener((m, from, answer) => {
   if (from.id !== chrome.runtime.id || !from.tab) return;
   const at = { tabId: from.tab.id, documentIds: [from.documentId] };
   if (m.do === "field") {
-    chrome.scripting.executeScript({ target: at, files: FILES }).catch(() => {});
+    const site = origin(from.origin);
+    chrome.scripting.executeScript({ target: at, files: FILES }).then(() => {
+      if (!site || site !== origin(from.tab.url)) return;
+      expect(from.tab.id, from.documentId, site);
+      if (from.frameId === 0) return arrived(from.tab.id, from.documentId, site);
+    }).catch(() => {});
   } else if (m.do === "menu") {
     const site = from.origin;
     if (!origin(site) || site !== origin(from.tab.url)) { answer(false); return; }
@@ -56,7 +90,13 @@ chrome.runtime.onMessage.addListener((m, from, answer) => {
     // something to show
     const code = m.code === true;
     const make = m.fresh === true;
-    const first = make ? made(true) : fits(site, code);
+    // the login just filled here, whose code this is: that one alone
+    const of = code && next.get(from.tab.id)?.site === site ? next.get(from.tab.id).id : null;
+    if (of) drop(next, from.tab.id);
+    const first = make ? made(true) : fits(site, code).then((v) => {
+      const its = of && v.ok ? v.ok.logins.filter((l) => l.id === of) : [];
+      return its.length ? { ...v, ok: { logins: its } } : v;
+    });
     menus.set(m.token, { tab: from.tab.id, document: from.documentId, site, code, make, first });
     first.then((v) => {
       const up = m.asked === true || (v.ok ? make || v.ok.logins.length > 0 : v.why === "locked" || v.why === "closed");
@@ -106,7 +146,7 @@ function menu(p, token) {
   const page = (m) => chrome.tabs.sendMessage(at.tab, { token, ...m }, { documentId: at.document }).catch(() => {});
   p.onDisconnect.addListener(() => { menus.delete(token); page({ do: "close" }); });
   if (at.make) making(p, page, at.first);
-  else serve(p, () => at.site, at.code, page);
+  else serve(p, () => at.site, at.code, page, { tab: at.tab, document: () => at.document });
   p.onMessage.addListener((m) => { if (m.do === "size") page({ do: "size", height: m.height }); });
   at.first.then((v) => { if (menus.get(token) === at) p.postMessage(v); });
 }
@@ -114,9 +154,13 @@ function menu(p, token) {
 async function popup(p) {
   const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
   const site = origin(tab?.url);
-  let top = null, found = [];
+  let top = null, found = [], here = [];
   // over a page that is no site: only whether the app is open
-  const look = async (person) => site ? fits(site, false, person) : { ...(await fits("https://commonty.invalid", false, person)), site: null };
+  const look = async (person) => {
+    const v = site ? await fits(site, false, person) : { ...(await fits("https://commonty.invalid", false, person)), site: null };
+    here = v.ok?.logins ?? [];
+    return v;
+  };
   const say = (v) => { try { p.postMessage(v); } catch { /* the popup is gone */ } };
   const page = async (m) => {
     // the document that is there now, and only if it is still that site
@@ -142,18 +186,30 @@ async function popup(p) {
       say(v.why === "locked" || v.why === "closed" ? v : { ...v, found: text });
     } else if (m.do === "go") {
       // the website the app told for it, in a tab of its own
-      const to = origin(found.find((l) => l.id === m.id)?.site);
-      if (to) await chrome.tabs.create({ url: to }); else await ask({ do: "passwords.open" }, true);
+      const l = found.find((l) => l.id === m.id);
+      if (!origin(l?.site)) return void await ask({ do: "passwords.open" }, true);
+      const { id } = await chrome.tabs.create({ url: l.site });
+      // not without encryption: that takes a press that has been told so
+      if (l.site.startsWith("https:")) put(going, id, { id: l.id, code: l.code === true }, 30_000);
+    } else if (m.do === "copy") {
+      // one the app told of, by the site it told: this one, or the login's own
+      const l = [...found, ...here].find((l) => l.id === m.id), of = l?.other ? origin(l.site) : site;
+      const what = m.what === "code" ? "code" : "password";
+      if (!of || l.asks) return say({ copy: what });
+      // onto the clipboard, not onto a page: another host of the site, or one
+      // without encryption, gets nothing by it
+      const v = await ask({ do: `passwords.${what === "code" ? "code" : "fill"}`, origin: of, id: l.id, near: true });
+      say(v.ok ? { copy: what, text: v.ok[what] } : v.why === "locked" || v.why === "closed" ? v : { copy: what, error: v.error });
     }
   });
-  serve(p, () => site, false, page, look);
+  serve(p, () => site, false, page, { tab: tab?.id, document: () => top }, look);
   say(await look(false));
 }
 
 // what a person may do in either; `page` sends to the site's own frame. The
 // popup is gone when Commonty's own window came up to ask: the login is filled
 // all the same, with nobody to tell
-function serve(p, site, code, page, look = (person) => fits(site(), code, person)) {
+function serve(p, site, code, page, at, look = (person) => fits(site(), code, person)) {
   let there = true;
   p.onDisconnect.addListener(() => { there = false; });
   const say = (v) => { if (there) p.postMessage(v); };
@@ -173,7 +229,13 @@ function serve(p, site, code, page, look = (person) => fits(site(), code, person
         if (v.ok) Object.assign(values, v.ok);
         else if (what === "fill" || !wants.login) return say(v);
       }
-      say({ filled: await page({ do: "fill", values }) === true });
+      const did = await page({ do: "fill", values }) === true;
+      if (did && wants.login) {
+        drop(going, at.tab);
+        filled(at.tab, m.id, site(), m.code === true && !wants.code);
+        expect(at.tab, at.document(), site());
+      }
+      say({ filled: did });
     }
   });
 }
@@ -228,7 +290,7 @@ async function login(tab, site, user, password, asked = false) {
 }
 
 function loaded(tab, change) { if (change.status === "complete" && sent.has(tab)) bar(tab); }
-chrome.tabs.onRemoved.addListener((tab) => { forget(tab); names.delete(tab); });
+chrome.tabs.onRemoved.addListener((tab) => { forget(tab); names.delete(tab); drop(going, tab); drop(next, tab); });
 
 async function bar(tab) {
   const s = sent.get(tab);

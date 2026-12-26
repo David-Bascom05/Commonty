@@ -92,6 +92,17 @@ impl Site {
         format!("http{}://{}{port}", if self.https { "s" } else { "" }, self.host)
     }
 
+    /// The page to open for a website as it is saved: its site, then the path
+    /// kept with it, where the login form often is. What follows a `?` or `#`
+    /// can hold something private, and is not told
+    pub fn page(s: &str) -> Option<String> {
+        let site = Site::saved(s)?.address();
+        let rest = s.trim().split_once("://").map_or(s.trim(), |(_, r)| r);
+        let path = rest.split(['?', '#']).next().and_then(|r| Some(&r[r.find('/')?..])).unwrap_or_default();
+        let plain = path.len() <= 2000 && !path.chars().any(|c| c.is_control() || c.is_whitespace());
+        Some(if plain && path.len() > 1 { format!("{site}{path}") } else { site })
+    }
+
     fn numbers(&self) -> bool {
         self.host.rsplit('.').next().is_some_and(|l| l.bytes().all(|b| b.is_ascii_digit()))
     }
@@ -198,7 +209,7 @@ pub fn find<'a>(items: impl Iterator<Item = &'a Value>, page: Option<&Site>, tex
             }
             let (rank, v) = match page.and_then(|p| fitting(r, p)) {
                 Some(v) => (u8::from(!v["near"].is_null()), v),
-                None => (2, json!({ "id": r["id"], "name": name(r), "user": user(r), "other": true, "site": sites.first().map(Site::address) })),
+                None => (2, json!({ "id": r["id"], "name": name(r), "user": user(r), "other": true, "site": first_page(r), "asks": asks(r), "code": codes(r).is_some() })),
             };
             Some((rank, !of[0].starts_with(&text), r["favorite"] != true, of[0].clone(), v))
         })
@@ -210,6 +221,11 @@ pub fn find<'a>(items: impl Iterator<Item = &'a Value>, page: Option<&Site>, tex
 /// The ids of those a search found beside the site's own
 pub fn others(found: &[Value]) -> impl Iterator<Item = &str> + Clone {
     found.iter().filter(|l| l["other"] == true).filter_map(|l| l["id"].as_str())
+}
+
+// where a login of another site is opened
+fn first_page(r: &Value) -> Option<String> {
+    r["login"]["uris"].as_array()?.iter().find_map(|u| Site::page(u["uri"].as_str()?))
 }
 
 fn codes(r: &Value) -> Option<crate::codes::Codes> {
@@ -506,6 +522,24 @@ mod tests {
     }
 
     #[test]
+    fn a_login_opens_at_the_page_it_was_saved_for() {
+        for (saved, page) in [
+            ("https://bank.example/login?to=home", Some("https://bank.example/login")),
+            (" Bank.example/sign-in ", Some("https://bank.example/sign-in")),
+            ("https://bank.example/", Some("https://bank.example")),
+            ("https://bank.example?a", Some("https://bank.example")),
+            ("https://bank.example:8443/a#b", Some("https://bank.example:8443/a")),
+            ("https://bank.example/a b", Some("https://bank.example")),
+            // read one way by some and another by others: not opened
+            ("https://bank.example\\@evil.example/", None),
+            ("https://bank.example@evil.example/", None),
+            ("javascript://bank.example/%0aalert(1)", None),
+        ] {
+            assert_eq!(Site::page(saved).as_deref(), page, "{saved}");
+        }
+    }
+
+    #[test]
     fn a_search_says_no_secret_and_fills_nothing_elsewhere() {
         let bank = "https://bank.example:8443/in?x=1";
         let items = [
@@ -528,7 +562,7 @@ mod tests {
         let v = find("a");
         assert!(!Value::from(v.clone()).to_string().contains("s3cret") && !Value::from(v.clone()).to_string().contains("SEED"));
         assert_eq!(v[0], list(items.iter(), &page)[0], "one that fits is told as in the list");
-        assert_eq!(find("4471")[0], json!({ "id": "bank", "name": "My bank", "user": "4471", "other": true, "site": "https://bank.example:8443" }));
+        assert_eq!(find("4471")[0], json!({ "id": "bank", "name": "My bank", "user": "4471", "other": true, "site": "https://bank.example:8443/in", "asks": false, "code": false }));
         assert_eq!(find("card")[0]["site"], Value::Null);
         assert!(values(&items[1], &page, true, true).is_err(), "found, and still not filled here");
         let many: Vec<Value> = (0..20).map(|n| made(&n.to_string(), "u", "p", json!({}))).collect();

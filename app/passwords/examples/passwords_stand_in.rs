@@ -172,6 +172,8 @@ fn main() -> io::Result<()> {
     let mut safe = login("safe", "Safe", "sam", "https://safe.test");
     safe["reprompt"] = 1.into();
     safe["login"]["totp"] = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ".into();
+    let mut slow = login("slow", "Slow", "sol", "https://slow.test/slow");
+    slow["login"]["totp"] = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ".into();
     let b = Arc::new(StandIn {
         unlocked: AtomicBool::new(false),
         epoch: AtomicU64::new(1),
@@ -185,6 +187,8 @@ fn main() -> io::Result<()> {
             login("bank", "Bank", "4471", "https://bank.test"),
             login("plain", "Plain", "pia", "http://plain.test"),
             safe,
+            slow,
+            login("moved", "Moved", "mo", "https://moved.test/away"),
         ]),
     });
     let server = Server::start(b.clone(), Listener::bind(socket)?, &socket.with_extension("tmp"));

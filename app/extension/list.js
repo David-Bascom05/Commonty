@@ -17,8 +17,22 @@ export const STATES = {
   away: ["The Commonty app is not running"],
 };
 
-/** The app's answer drawn into `at`; `pressed(event, message)` sends what a person pressed */
-export function draw(at, v, pressed) {
+// beside a login in the popup: its parts to copy, for where filling is no help
+const copying = (l, row, pressed) => {
+  const part = (words, what) => el("button", { className: "quiet", textContent: words, onclick: (e) => pressed(e, { do: "copy", what, id: l.id, user: l.user }) });
+  // a login that asks for the PIN: Commonty's window takes it, and this one closes then
+  const parts = el("div", { className: "parts", hidden: true }, l.user && part("User name", "user"),
+    ...(l.asks ? [el("button", { className: "quiet", textContent: "Password in Commonty", onclick: (e) => pressed(e, { do: "open" }) })]
+      : (!l.other || l.site) ? [part("Password", "password"), l.code && part("One-time code", "code")] : []));
+  if (!parts.children.length) return row;
+  const more = el("button", { className: "quiet copies", textContent: "Copy", ariaLabel: `Copy from ${l.name}`, ariaExpanded: "false" });
+  more.onclick = () => { parts.hidden = !parts.hidden; more.ariaExpanded = String(!parts.hidden); };
+  return el("div", { className: "login" }, el("div", { className: "line" }, row, more), parts);
+};
+
+/** The app's answer drawn into `at`; `pressed(event, message)` sends what a
+ *  person pressed; `copies`: with each login's parts to copy */
+export function draw(at, v, pressed, copies = false) {
   if (v.ok?.password) {
     const another = (symbols) => (e) => pressed(e, { do: "another", symbols });
     const plain = !/[^A-Za-z0-9]/.test(v.ok.password);
@@ -29,12 +43,13 @@ export function draw(at, v, pressed) {
   if (v.ok) {
     if (!v.ok.logins.length) return at.replaceChildren(note(v.found ? "Nothing found" : "No login saved for this site"));
     return at.replaceChildren(...v.ok.logins.map((l) => {
+      const whole = (row) => copies ? copying(l, row, pressed) : row;
       // one of another site, from a search: that site is opened, nothing is filled here
       if (l.other) {
         const where = l.site ? new URL(l.site).host.replace(/^www\./, "") : "No website";
-        return el("button", { className: "row", onclick: (e) => pressed(e, { do: "go", id: l.id }) }, tile(l.name),
+        return whole(el("button", { className: "row", onclick: (e) => pressed(e, { do: "go", id: l.id }) }, tile(l.name),
           el("span", { className: "words" }, el("span", { className: "name", textContent: l.name }), el("span", { className: "sub", textContent: [l.user, where].filter(Boolean).join(" · ") })),
-          el("span", { className: "does", textContent: l.site ? "Open site" : "Open app" }));
+          el("span", { className: "does", textContent: !l.site ? "Open app" : l.site.startsWith("https:") ? "Open and fill" : "Open site" })));
       }
       // what is said before a second press: another host of the site, or a site without encryption
       const twice = [l.near && `Saved for ${l.near}`, l.open && "Not encrypted"].filter(Boolean).join(". ");
@@ -44,9 +59,9 @@ export function draw(at, v, pressed) {
         if (twice && !row.dataset.sure) { row.dataset.sure = "1"; sub.textContent = `Press again. ${twice}`; return; }
         // asked for in Commonty's own window, never here
         if (l.asks) sub.textContent = "Enter your PIN in Commonty";
-        pressed(e, { do: "fill", id: l.id, near: Boolean(twice) });
+        pressed(e, { do: "fill", id: l.id, near: Boolean(twice), code: l.code === true });
       };
-      return row;
+      return whole(row);
     }));
   }
   const say = STATES[v.why] ?? [v.error ?? "Something went wrong"];

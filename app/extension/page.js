@@ -76,6 +76,23 @@ if (!globalThis.commonty.page) {
     show(field, token, as); // of no height until its page has something to show
     if (await up !== true && open?.token === token) close();
   };
+  // the code that a login just filled here will be asked for: its menu comes
+  // up by itself, once, and is filled by a press like any other
+  let expected = 0;
+  const expect = () => {
+    if (!own || expected) return;
+    const until = performance.now() + 180_000;
+    expected = setInterval(() => {
+      if (performance.now() > until) return void (expected = clearInterval(expected) ?? 0);
+      if (document.visibilityState !== "visible" || open) return;
+      const f = form();
+      if (!f?.code.length || f.username || f.password || f.code.some((e) => e.value)) return;
+      const r = f.code[0].getBoundingClientRect();
+      if (r.top < 0 || r.bottom > innerHeight) return;
+      expected = clearInterval(expected) ?? 0;
+      offer(f.code[0]);
+    }, 500);
+  };
   const target = (e) => { const t = e.composedPath()[0]; return t?.localName === "input" ? t : null; };
 
   addEventListener("click", (e) => { if (e.isTrusted && target(e)) offer(target(e)); else if (e.isTrusted) close(); }, true);
@@ -111,17 +128,20 @@ if (!globalThis.commonty.page) {
 
   chrome.runtime.onMessage.addListener((m, from, answer) => {
     if (from.id !== chrome.runtime.id || from.tab) return;
-    if (m.do === "offer") {
+    if (m.do === "expect") expect();
+    else if (m.do === "offer") {
       const field = own && active();
       if (field) offer(field, m.as);
       answer(Boolean(field));
     // what there is to fill, asked before the app is
     } else if (m.do === "wants") {
       const f = own && (m.token ? (open?.token === m.token ? formOf(open.field, open.as) : null) : form(null, m.fresh));
-      answer(f ? { login: Boolean(f.username || f.password), code: f.code.length > 0, fresh: f.fresh.length > 0 } : null);
+      answer(f ? { touched: navigator.userActivation.hasBeenActive, login: Boolean(f.username || f.password), code: f.code.length > 0, fresh: f.fresh.length > 0 } : null);
     } else if (m.do === "fill") {
       // the fields as they are found now: a page may have changed since
       const f = m.token ? (open?.token === m.token ? formOf(open.field, open.as) : null) : form(null, m.fresh);
+      // for one opened to be filled: a person who has begun here goes on alone
+      if (m.alone && navigator.userActivation.hasBeenActive) return answer(false);
       close();
       if (f && own) {
         put(f.username, m.values.username);
