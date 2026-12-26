@@ -1037,11 +1037,12 @@ impl Pages {
                 if key == "depth" && e["value"].as_u64().is_none_or(|d| d > DEEPEST) { return Err("not a depth".into()); }
                 if key == "column" && !e["value"].is_null() && !e["value"].as_u64().is_some_and(|n| (1..=COLUMNS).contains(&n)) { return Err("not a column".into()); }
                 if matches!(key, "header" | "side") && !e["value"].is_boolean() { return Err("on or off".into()); }
-                if !["checked", "language", "name", "namespace", "photo", "size", "header", "side", "icon", "tone", "depth", "column", "inline", button::BUTTON, web::PREVIEW].contains(&key) { return Err("unknown property".into()); }
+                if !["checked", "language", "name", "namespace", "photo", "size", "header", "side", "icon", "tone", "depth", "column", "inline", button::BUTTON, web::PREVIEW, shown::SHOWN].contains(&key) { return Err("unknown property".into()); }
                 let of = |ok: fn(&str) -> bool| e["value"].is_null() || e["value"].as_str().is_some_and(ok);
                 if (key == "icon" && !of(an_icon)) || (key == "tone" && !of(|t| TONES.contains(&t))) { return Err("not an icon or a colour".into()); }
                 if key == button::BUTTON && !of(button::may) { return Err("not a button's lines".into()); }
                 if key == web::PREVIEW && !of(web::may) { return Err("not what a page says".into()); }
+                if key == shown::SHOWN && !of(shown::may) { return Err("not a view".into()); }
                 // one value goes in one object
                 if e["value"].to_string().len() > MAX_TEXT { return Err("too long".into()); }
                 // a file's name and where it is: short text, nothing else
@@ -1195,6 +1196,10 @@ fn has_page(nodes: &[PageNode], page: &str) -> bool {
 
 #[path = "pages_db.rs"]
 mod db;
+#[path = "pages_kinds.rs"]
+mod kinds;
+#[path = "pages_shown.rs"]
+mod shown;
 #[path = "pages_views.rs"]
 mod views;
 #[path = "pages_comments.rs"]
@@ -1329,6 +1334,7 @@ fn drawn_json(b: &Block) -> Value {
         }
     }
     if let Some(x) = button::of(b) { v["type"] = json!(button::BUTTON); v[button::BUTTON] = json!(x); }
+    if let Some((db, view)) = shown::of(b) { v["type"] = json!(shown::SHOWN); v["page"] = json!(db); v[shown::SHOWN] = json!(view); }
     if let Some(x) = web::of(b) { v["type"] = json!(web::PREVIEW); v[web::PREVIEW] = json!(x); }
     v
 }

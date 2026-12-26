@@ -29,9 +29,10 @@ pub(super) fn a_picture(path: &str) -> bool {
 pub fn file_name(path: &str) -> &str { path.rsplit('/').next().unwrap_or(path) }
 
 impl Pages {
-    /// The files put into a page, as its blocks name them
+    /// The files put into a page, as its blocks and a table's cells name them
     pub fn files_of(&mut self, page: &str) -> Result<Vec<String>, String> {
-        Ok(self.page_doc(page)?.blocks().iter().filter_map(|b| b.props.get("name")?.as_str().filter(|n| file_parts(n).is_some()).map(String::from)).collect())
+        let d = self.page_doc(page)?;
+        Ok(d.blocks().iter().filter_map(|b| b.props.get("name")?.as_str().filter(|n| file_parts(n).is_some()).map(String::from)).chain(kinds::files(d)).collect())
     }
 
     /// Whether a file may be put into this page now

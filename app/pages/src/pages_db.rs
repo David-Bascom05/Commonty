@@ -14,7 +14,7 @@ type Related = (BTreeMap<String, BTreeMap<String, Cell>>, Vec<String>);
 pub const MAX_ROWS: usize = 50_000;
 pub const MAX_COLUMNS: usize = 100;
 pub const MAX_CELL: usize = 10_000;
-const TYPES: &[&str] = &["text", "number", "checkbox", "select", "date", "formula", "relation", "rollup"];
+pub(super) const TYPES: &[&str] = &["text", "number", "checkbox", "select", "date", "formula", "relation", "rollup"];
 const ROLLUPS: &[&str] = &["count", "sum", "min", "max", "list"];
 
 pub fn to_cell(v: &Value) -> Result<Cell, String> {
@@ -84,10 +84,8 @@ fn column_ok(def: &Value) -> Result<(), String> {
         if def["relation"].as_str().is_none() || def["prop"].as_str().is_none() { return Err("a rollup names a relation and a column".into()); }
         if !def["fn"].as_str().is_some_and(|f| ROLLUPS.contains(&f)) { return Err("a rollup counts, sums, finds the least or most, or lists".into()); }
     }
-    if kind == "select" && def["options"].as_array().is_some_and(|o| o.len() > 100 || o.iter().any(|x| x.as_str().is_none_or(|s| s.len() > 80))) {
-        return Err("a select has up to 100 short options".into());
-    }
-    Ok(())
+    if !kinds::known(def) { return Err("not a column type".into()); }
+    kinds::options_ok(def)
 }
 
 // a rollup reads a relation of this database
@@ -99,7 +97,7 @@ fn check_links(def: &Value, schema: &BTreeMap<String, Value>) -> Result<(), Stri
 }
 
 // ids the window makes (rows) and columns: short, plain
-fn id_ok(id: &str) -> Result<(), String> {
+pub(super) fn id_ok(id: &str) -> Result<(), String> {
     if id.is_empty() || id.len() > 64 || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') {
         return Err("not an id".into());
     }
@@ -108,6 +106,7 @@ fn id_ok(id: &str) -> Result<(), String> {
 
 // no column's id (`id_ok`): marks a row that is shown whatever the filter
 const ALSO: &str = "*also";
+const LATER: &str = "a newer version of the app made that column: update to change it";
 const MAX_FILTERS: usize = 50;
 
 // The window's conditions (filter.js), all of which hold. One on a column that is
@@ -177,6 +176,7 @@ impl Pages {
             options.insert(k.clone(), json!(order.iter().filter_map(|id| rows.get(id).map(|r| json!({ "id": id, "name": r.get("name").map(formula::text_of).unwrap_or_default() }))).collect::<Vec<_>>()));
             targets.insert(k.clone(), (rows, order));
         }
+        let mut with: BTreeMap<String, serde_json::Map<String, Value>> = values.iter_mut().map(|(id, cells)| (id.clone(), kinds::read(cells, &schema))).collect();
         // rollups, from each row's related rows; then formulas, which may read them
         for cells in values.values_mut() {
             for (k, def) in schema.iter().filter(|(_, d)| d["type"] == "rollup") {
@@ -250,11 +250,14 @@ impl Pages {
         let ids: Vec<&String> = groups.iter().flat_map(|g| g.rows.iter()).collect();
         let rows: Vec<Value> = ids.iter().filter(|id| a["row"].as_str().is_none_or(|r| r == id.as_str())).map(|id| json!({
             "id": id,
+            "with": with.remove(id.as_str()).unwrap_or_default(),
             "cells": values[*id].iter().filter(|(k, _)| *k != ALSO).map(|(k, c)| (k.clone(), from_cell(c))).collect::<serde_json::Map<_, _>>(),
         })).collect();
         let mut columns: Vec<Value> = schema.iter().map(|(k, def)| {
             let mut c = def.clone();
             c["id"] = json!(k);
+            // (made by a later version: it is read here and never written)
+            if !kinds::known(def) { c["unknown"] = json!(true); }
             c
         }).collect();
         // the Name column first, the rest in the order they were made (ids sort by time)
@@ -328,9 +331,10 @@ impl Pages {
                     if def["type"] == "relation" && !matches!(&e["value"], Value::Array(l) if l.iter().all(|x| x.as_str().is_some_and(|t| t.len() <= 64))) {
                         return Err("a relation holds row ids".into());
                     }
-                    let cell = to_cell(&e["value"])?;
+                    if !kinds::known(&def) { return Err(LATER.into()); }
+                    let new = match kinds::cells(prop, &def, &e["value"])? { Some(l) => l, None => vec![(prop.to_string(), to_cell(&e["value"])?)] };
                     if !on.get_or_insert_with(|| d.order().into_iter().collect()).contains(s("row")?) { return Err(err(commonty_pages_engine::Error::Refused("no such row".into()))); }
-                    d.set_cell(s("row")?, prop, &cell).map_err(err)?;
+                    for (prop, cell) in &new { d.set_cell(s("row")?, prop, cell).map_err(err)?; }
                 }
                 Some("set_view") => { id_ok(s("view")?)?; views::set(d, s("view")?, &e["set"])?; }
                 Some("add_column") => {
@@ -344,7 +348,7 @@ impl Pages {
                 }
                 Some("set_column") => {
                     let col = s("column")?;
-                    if !d.schema().contains_key(col) { return Err("no such column".into()); }
+                    if !kinds::known(d.schema().get(col).ok_or("no such column")?) { return Err(LATER.into()); }
                     column_ok(&e["def"])?;
                     check_links(&e["def"], &d.schema())?;
                     d.set_schema(col, &e["def"]).map_err(err)?;

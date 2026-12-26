@@ -4,7 +4,8 @@
 // part of a view is an entry of its own, "<view>/<part>": two devices that change
 // different views, or different parts of one, both keep what they did. A database
 // without any has one view, a table, "first", which is written once it is changed.
-// A part or a form that is not known here is left as it is
+// A part or a form that is not known here is left as it is. What a view says of one
+// column ("wide/<column>") is a part too: two devices that change two columns both keep it
 use super::*;
 use std::collections::BTreeMap;
 
@@ -16,11 +17,17 @@ fn part_ok(part: &str, v: &Value) -> Result<(), String> {
     // (nothing: as if it had never been set)
     if v.is_null() { return Ok(()); }
     let short = |n: usize| v.as_str().is_some_and(|t| !t.trim().is_empty() && t.chars().count() <= n);
+    // a column's own: its width in the table, whether it is left out, what is worked out under it
+    if let Some((of, col)) = part.split_once('/') {
+        let ok = match of { "wide" => v.as_f64().is_some_and(|w| (40.0..=2000.0).contains(&w)), "hide" => v.is_boolean(), "sum" => short(20), _ => return Err("a view has no such part".into()) };
+        return if ok { db::id_ok(col) } else { Err(format!("not a view's {of}")) };
+    }
     let ok = match part {
         "name" => short(80),
         "type" | "group" | "date" => short(64),
         "at" => v.is_number(),
         "gone" => v.is_boolean(),
+        "order" => v.as_array().is_some_and(|l| l.len() <= db::MAX_COLUMNS && l.iter().all(|c| c.as_str().is_some_and(|c| db::id_ok(c).is_ok()))),
         "sort" => v.as_array().is_some_and(|l| l.len() <= 10 && l.iter().all(|s| s["prop"].is_string())),
         "filter" => v.as_array().is_some_and(|l| l.len() <= 50 && l.iter().all(|f| f["prop"].is_string() && f["how"].is_string())),
         _ => return Err("a view has no such part".into()),
@@ -45,7 +52,13 @@ pub(super) fn list(d: &Doc) -> Vec<Value> {
     all.entry(FIRST.into()).or_default();
     let of = |on: &dyn Fn(&str, &serde_json::Map<String, Value>) -> bool| -> Vec<Value> {
         let mut l: Vec<_> = all.iter().filter(|(id, p)| on(id, p)).map(|(id, p)| {
-            let mut v = p.clone();
+            let mut v = serde_json::Map::new();
+            for (part, x) in p {
+                match part.split_once('/') {
+                    Some((of, col)) => { if let Some(m) = v.entry(of).or_insert(json!({})).as_object_mut() { m.insert(col.into(), x.clone()); } }
+                    None => { v.insert(part.clone(), x.clone()); }
+                }
+            }
             v.insert("id".into(), json!(id));
             v.entry("type").or_insert(json!("table"));
             Value::Object(v)
