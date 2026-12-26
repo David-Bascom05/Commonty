@@ -79,7 +79,7 @@ crate::commands: pub fn control(device: State<'_, Device>, action: serde_json::V
 crate::commands: pub fn crash(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
 crate::commands: pub fn explain(device: State<'_, Device>, text: String) -> Result<serde_json::Value, String>
 crate::commands: pub fn games(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
-crate::commands: pub fn git(device: State<'_, Device>, action: serde_json::Value, space: Option<String>) -> Result<serde_json::Value, String>
+crate::commands: pub fn git(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value, space: Option<String>) -> Result<serde_json::Value, String>
 crate::commands: pub fn guests(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
 crate::commands: pub fn leave(app: tauri::AppHandle, holds: bool, go: Option<String>)
 crate::commands: pub fn list_things(device: State<'_, Device>, space: Option<String>) -> Result<Vec<Thing>, String>
@@ -204,6 +204,8 @@ crate::walk_crash: pub fn set(name: &str, value: &Value) -> Option<Result<Value,
 crate::walk_crash: pub fn settings() -> (bool, bool)
 crate::walk_crash: pub fn waiting() -> usize
 crate::walk_crash: pub fn world(v: &Value)
+crate::walk_domains: impl Controller for Made
+crate::walk_domains: impl World
 crate::walk_games: impl Source for Stand
 crate::walk_games: pub fn cover(path: &str) -> Result<(Vec<u8>, &'static str, bool), String>
 crate::walk_games: pub fn games(action: &Value) -> Result<Value, String>

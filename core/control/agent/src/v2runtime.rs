@@ -190,6 +190,10 @@ fn connect(
     let mut net_hinted = true;
     let mut compute_asked = 0_u64;
     let mut compute_hinted = true;
+    // the tunnels this box is a door of: at once, on a hint, and hourly
+    let mut doors_asked = 0_u64;
+    let mut doors_hinted = true;
+    let door = config.capabilities.iter().any(|c| c == commonty_control_worker::doors::DOOR);
     // what the owner's devices were last told of this box, kept across
     // reconnects and restarts so a change is told once
     let state_file = path.with_file_name("owner-state.json");
@@ -223,6 +227,8 @@ fn connect(
             Ok(Message::Text(text)) if text == "net-v2" => net_hinted = true,
             // orders wait for this box's computers
             Ok(Message::Text(text)) if text == "compute-v1" => compute_hinted = true,
+            // the sites' tunnel changes
+            Ok(Message::Text(text)) if text == commonty_control_worker::doors::HINT => doors_hinted = true,
             Ok(Message::Text(text)) => {
                 slow_until = receive(config, journal, path, &text)?;
                 let want = report_every(super::now()?, slow_until);
@@ -309,6 +315,26 @@ fn connect(
                 });
             }
         }
+        // a box whose release no longer makes it a door leaves them too
+        let keys = path.with_file_name(commonty_control_agent::doors::KEYS);
+        if hint_due(super::now()?, doors_asked, doors_hinted, 3600, HINT_GAP) {
+            doors_asked = super::now()?;
+            doors_hinted = false;
+            use commonty_control_agent::doors;
+            let answer = if door {
+                doors::have(&keys)
+                    .and_then(|have| serde_json::to_string(&commonty_control_worker::doors::Ask { have }).map_err(|e| e.to_string()))
+                    .and_then(|ask| super::enrollment::call(config, "sites-door", ask, key))
+                    .and_then(|a| serde_json::from_str(&a).map_err(|e| e.to_string()))
+            } else {
+                Ok(Default::default())
+            };
+            // unanswered, it stays on the tunnels it is on
+            match answer {
+                Ok(a) => doors::settle(&keys, &a, &mut systemctl).iter().for_each(|e| eprintln!("sites' tunnel: {e}")),
+                Err(e) => eprintln!("sites' tunnels: {e}"),
+            }
+        }
         // jobs the owner sent this box, public ones placed on it, and those
         // it runs: on a hint, while any run, or every half hour
         let now = super::now()?;
@@ -337,6 +363,10 @@ fn connect(
             ))
             .map_err(|e| e.to_string())?;
     }
+}
+fn systemctl(verb: &str, unit: &str) -> Result<(), String> {
+    let done = std::process::Command::new("systemctl").args([verb, unit]).status().map_err(|e| e.to_string())?;
+    done.success().then_some(()).ok_or_else(|| format!("{unit} did not {verb}"))
 }
 /// a hint is taken at most this often (seconds)
 pub const HINT_GAP: u64 = 60;
@@ -450,6 +480,9 @@ pub fn run(args: &[String]) -> Result<(), String> {
             .trim(),
     )?;
     let key = ed25519_dalek::SigningKey::from_bytes(&seed);
+    for e in commonty_control_agent::doors::resume(&path.with_file_name(commonty_control_agent::doors::KEYS), &mut systemctl) {
+        eprintln!("sites' tunnel: {e}");
+    }
     // the fleet services the boxes placed here, started and stopped as
     // storage says, whatever the controller's link is doing
     if !config.copies_file.is_empty() {

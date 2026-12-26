@@ -26,6 +26,7 @@ mod walk_org;
 mod walk_games;
 mod walk_projects;
 mod walk_computers;
+mod walk_domains;
 mod walk_passwords;
 mod walk_pages;
 mod walk_crash;

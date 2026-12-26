@@ -35,6 +35,19 @@ commonty git actions <repo>   (the actions its workflows use, pinned)
 commonty git action-updates <repo>
 commonty git action-update <repo> <owner/repo@ref> <commit>   (asked in the app first)
 commonty git action-add <repo> <owner/repo@ref>
+commonty site show <repo>   (its deployments, and which is live)
+commonty site set-up <repo> [--name <name>] [--install <command>] [--build <command>] [--output <folder>]
+commonty site live <repo> <deployment> [--hold]   (with --hold pushes wait until one is put live)
+commonty site previews <repo> on | off   (pull requests' previews at public addresses)
+commonty site mine-only <repo> on | off   (only your own boxes hold it)
+commonty site let-back <repo>   (boxes taken out for a wrong answer may hold it again)
+commonty site forget <repo> <deployment>
+commonty site secret-set <repo> <NAME> [--for live | previews]   (the value on stdin; for both without --for)
+commonty site secret-delete <repo> <NAME>
+commonty site again <repo> never | hour | day | week   (built again without a push)
+commonty site domain <repo> [<domain> | --remove <domain>]   (a domain of your own, and the DNS records it needs)
+commonty site remove <repo>
+  every change to a site is asked in the app first
 commonty pr | issue | queue ...   (issues, pull requests and the merge queue, as JSON)
 commonty files list [<folder>]
 commonty files get <name> [<file> | -]
@@ -145,9 +158,7 @@ fn git(args: &[String]) -> Result<(), String> {
         "secrets" => Request::GitSecrets { repo: repo_arg(&plain)? },
         "secret-set" => match plain.as_slice() {
             [r, name] => {
-                let mut value = String::new();
-                std::io::stdin().read_to_string(&mut value).map_err(|e| e.to_string())?;
-                let value = value.strip_suffix('\n').map(|v| v.strip_suffix('\r').unwrap_or(v)).unwrap_or(&value).to_string();
+                let value = secret_on_stdin()?;
                 let list = |f: &str| named.get(f).map(|v| v.split(',').filter(|p| !p.is_empty()).map(str::to_string).collect()).unwrap_or_default();
                 Request::GitSecretSet { repo: repo_arg(std::slice::from_ref(r))?, name: name.clone(), value, branches: list("branches"), workflows: list("workflows") }
             }
@@ -243,6 +254,139 @@ fn git(args: &[String]) -> Result<(), String> {
         Some(list) => list.iter().for_each(|m| println!("{}", show_repo(m))),
         None if v.is_object() => println!("{}", show_repo(&v)),
         None => {}
+    }
+    Ok(())
+}
+
+// a deployment by the start of its id, as `site show` prints it
+fn deployment(site: &Value, start: &str) -> Result<String, String> {
+    let ids = site["site"]["deployments"].as_array().into_iter().flatten().filter_map(|d| d["id"].as_str());
+    let mut found = ids.filter(|i| !start.is_empty() && i.starts_with(start));
+    match (found.next(), found.next()) {
+        (Some(id), None) => Ok(id.into()),
+        (None, _) => Err(format!("no deployment {start}")),
+        _ => Err(format!("{start} is the start of several deployments")),
+    }
+}
+
+// without the end of its last line
+fn secret_on_stdin() -> Result<String, String> {
+    let mut value = String::new();
+    std::io::stdin().read_to_string(&mut value).map_err(|e| e.to_string())?;
+    Ok(value.strip_suffix('\n').map(|v| v.strip_suffix('\r').unwrap_or(v)).unwrap_or(&value).to_string())
+}
+
+// what `site <what>` asks to change; `now` reads the site as it is
+fn site_change(args: &[String], now: impl Fn(&str) -> Result<Value, String>, value: impl Fn() -> Result<String, String>) -> Result<(String, Option<Value>), String> {
+    let what = args.first().map(String::as_str).ok_or(USAGE)?;
+    let (plain, named) = flags(&args[1..], &["name", "install", "build", "output", "for"])?;
+    let repo = repo_arg(&plain)?;
+    let on = || match plain.get(1).map(String::as_str) {
+        Some("on") => Ok(true),
+        Some("off") => Ok(false),
+        _ => Err(format!("site {what} <repo> on | off")),
+    };
+    let id = || deployment(&now(&repo)?, plain.get(1).ok_or("which deployment?")?);
+    let change = match what {
+        "show" => None,
+        "set-up" => {
+            let v = now(&repo)?;
+            if let Some(instead) = v["plan"]["needsServer"].as_str() {
+                return Err(format!("{} needs a server, and sites are only files for now: {instead}", v["plan"]["framework"].as_str().unwrap_or("this")));
+            }
+            let or = |flag: &str, found: &Value| named.get(flag).cloned().unwrap_or_else(|| found.as_str().unwrap_or("").into());
+            Some(json!({ "to": "setUp", "name": or("name", &v["name"]), "install": or("install", &v["plan"]["install"]),
+                "build": or("build", &v["plan"]["build"]), "output": or("output", &v["plan"]["output"]) }))
+        }
+        "live" => Some(json!({ "to": "live", "id": id()?, "hold": named.contains_key("hold") })),
+        "previews" => Some(json!({ "to": "previews", "open": on()? })),
+        "mine-only" => Some(json!({ "to": "mineOnly", "on": on()? })),
+        "let-back" => Some(json!({ "to": "letBack" })),
+        "forget" => Some(json!({ "to": "forget", "id": id()? })),
+        "remove" => Some(json!({ "to": "remove" })),
+        "secret-set" => {
+            let name = plain.get(1).ok_or("site secret-set <repo> <NAME>, the value on stdin")?;
+            let on = named.get("for").map(String::as_str);
+            if !matches!(on, None | Some("live" | "previews")) {
+                return Err("--for live or previews; for both without it".into());
+            }
+            Some(json!({ "to": "setSecret", "name": name, "value": value()?, "production": on != Some("previews"), "preview": on != Some("live") }))
+        }
+        "again" => match plain.get(1).map(String::as_str) {
+            Some(every @ ("never" | "hour" | "day" | "week")) => Some(json!({ "to": "again", "every": every })),
+            _ => return Err("never, hour, day or week?".into()),
+        },
+        "secret-delete" => Some(json!({ "to": "dropSecret", "name": plain.get(1).ok_or("which secret?")? })),
+        _ => return Err(USAGE.into()),
+    };
+    Ok((repo, change))
+}
+
+// what `site domain` asks
+fn site_domains(args: &[String]) -> Result<Request, String> {
+    let (plain, mut named) = flags(args, &["remove"])?;
+    Ok(Request::GitSiteDomains { repo: repo_arg(&plain)?, add: plain.get(1).cloned(), remove: named.remove("remove") })
+}
+
+fn site_domain(args: &[String]) -> Result<(), String> {
+    let req = site_domains(args)?;
+    req.check()?;
+    let v = Client::connect(Service::Git)?.call(&req)?;
+    if v["open"] != true {
+        return Err("sites have no domains of their own yet".into());
+    }
+    let at = |v: &Value, k: &str| safe(v[k].as_str().unwrap_or(""));
+    let seen = |yes: bool| if yes { "seen" } else { "not seen yet" };
+    for d in v["domains"].as_array().into_iter().flatten() {
+        println!("{}  {}", at(d, "domain"), match () {
+            _ if d["taken"] == true => "another member's TXT record is still in its DNS",
+            _ if d["proof"]["missing"].as_u64().unwrap_or(0) > 0 => "its TXT record is gone",
+            _ if d["hosts"][0]["works"] == true => "works",
+            _ if d["full"] == true => "waits for a place",
+            _ if d["proof"]["seen"] == true && d["hosts"][0]["seen"] == true => "getting a certificate",
+            _ => "waiting for DNS",
+        });
+        println!("  TXT  {}  {}  {}", at(&d["proof"], "name"), at(&d["proof"], "value"), seen(d["proof"]["seen"] == true && d["proof"]["missing"] == 0));
+        for h in d["hosts"].as_array().into_iter().flatten() {
+            println!("  {}  {}  {}  {}", at(h, "record"), at(h, "name"), at(h, "value"), seen(h["seen"] == true));
+        }
+    }
+    Ok(())
+}
+
+fn site(args: &[String]) -> Result<(), String> {
+    if args.first().is_some_and(|a| a == "domain") {
+        return site_domain(&args[1..]);
+    }
+    let ask = |repo: &str, change: Option<Value>| {
+        let req = Request::GitSite { repo: repo.into(), change };
+        req.check()?;
+        Client::connect(Service::Git)?.call(&req)
+    };
+    let (repo, change) = site_change(args, |repo| ask(repo, None), secret_on_stdin)?;
+    let v = ask(&repo, change)?;
+    let s = &v["site"];
+    let Some(label) = s["label"].as_str() else {
+        println!("{repo} has no site");
+        return Ok(());
+    };
+    println!("{label}  from {}{}{}{}", s["branch"].as_str().unwrap_or(""), if s["held"] == true { "  pushes wait" } else { "" },
+        if s["mineOnly"] == true { "  my hardware only" } else { "" },
+        s["out"].as_u64().filter(|n| *n > 0).map(|n| format!("  {n} taken out (site let-back)")).unwrap_or_default());
+    match s["again"].as_str() {
+        Some(every @ ("hour" | "day" | "week")) => println!("built again every {every}"),
+        Some("own") => println!("built again as site.yml says"),
+        _ => {}
+    }
+    for secret in s["secrets"].as_array().into_iter().flatten() {
+        let on: Vec<&str> = [("production", "live"), ("preview", "previews")].into_iter().filter(|(k, _)| secret[*k] == true).map(|(_, n)| n).collect();
+        println!("secret {}  {}", safe(secret["name"].as_str().unwrap_or("")), on.join(", "));
+    }
+    for d in s["deployments"].as_array().into_iter().flatten() {
+        let at = |k: &str| safe(d[k].as_str().unwrap_or(""));
+        let pull = d["pull"].as_u64().map(|n| format!("  pull request {n}")).unwrap_or_default();
+        println!("{}  {}  {}  {}{pull}{}", at("id").get(..12).unwrap_or(""), when(d["built"].as_u64().unwrap_or(0)), at("commit").get(..7).unwrap_or(""),
+            at("summary"), if d["live"] == true { "  live" } else { "" });
     }
     Ok(())
 }
@@ -1154,6 +1298,7 @@ fn main() -> ExitCode {
     let r = match args.first().map(String::as_str) {
         Some("git") => git(&args[1..]),
         Some(what @ ("pr" | "issue" | "queue")) => return talk(what, &args[1..]),
+        Some("site") => site(&args[1..]),
         Some("files") => files(&args[1..]),
         Some("mail") => mail(&args[1..]),
         Some("photos") => photos(&args[1..]),
@@ -1181,6 +1326,44 @@ mod tests {
 
     fn words(s: &str) -> Vec<String> {
         s.split(' ').map(str::to_string).collect()
+    }
+
+    #[test]
+    fn site_commands_are_changes_the_protocol_takes_and_asks_about() {
+        let now = |_: &str| Ok(json!({ "name": "blog", "plan": { "install": "npm ci", "build": "npm run build", "output": "dist" },
+            "site": { "deployments": [{ "id": "ab12" }, { "id": "ab34" }] } }));
+        let of = |s: &str| site_change(&words(s), now, || Ok("the value".into()));
+        assert_eq!(of("show me/Blog").unwrap(), ("Blog".into(), None));
+        assert_eq!(of("set-up blog --output out").unwrap().1.unwrap(),
+            json!({ "to": "setUp", "name": "blog", "install": "npm ci", "build": "npm run build", "output": "out" }));
+        assert_eq!(of("live blog ab1 --hold").unwrap().1.unwrap(), json!({ "to": "live", "id": "ab12", "hold": true }));
+        assert_eq!(of("mine-only blog off").unwrap().1.unwrap(), json!({ "to": "mineOnly", "on": false }));
+        assert_eq!(of("secret-set blog A_KEY --for live").unwrap().1.unwrap(),
+            json!({ "to": "setSecret", "name": "A_KEY", "value": "the value", "production": true, "preview": false }));
+        assert_eq!(of("again blog day").unwrap().1.unwrap(), json!({ "to": "again", "every": "day" }));
+        for wrong in ["again blog", "again blog often", "secret-set blog", "secret-set blog A --for all", "live blog ab", "live blog zz", "forget blog", "previews blog maybe", "nothing blog", "remove"] {
+            assert!(of(wrong).is_err(), "{wrong}");
+        }
+        for changes in ["set-up blog", "live blog ab1", "previews blog on", "mine-only blog on", "let-back blog", "forget blog ab3", "remove blog", "secret-set blog A_KEY", "secret-delete blog A_KEY", "again blog hour"] {
+            let (repo, change) = of(changes).unwrap();
+            let req = Request::GitSite { repo, change };
+            assert!(req.check().is_ok() && req.writes() && req.risk().is_some(), "{changes}");
+        }
+    }
+
+    #[test]
+    fn a_sites_domain_is_looked_at_freely_and_changed_only_when_asked() {
+        let of = |s: &str| site_domains(&words(s)).unwrap();
+        let look = of("me/blog");
+        assert!(look.check().is_ok() && !look.writes() && look.risk().is_none());
+        for (typed, said) in [("blog example.com", "show the site of blog at example.com"), ("blog --remove example.com", "show the site of blog at example.com no more")] {
+            let req = of(typed);
+            assert!(req.check().is_ok() && req.writes(), "{typed}");
+            assert_eq!(req.risk().unwrap().words(), said);
+        }
+        for wrong in ["blog example.com --remove example.org", "blog https://example.com", "blog a\u{202e}b.com"] {
+            assert!(of(wrong).check().is_err(), "{wrong}");
+        }
     }
 
     // every command's actions are ones the protocol takes, and the dangerous

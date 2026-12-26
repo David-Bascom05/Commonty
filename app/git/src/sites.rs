@@ -1,0 +1,178 @@
+//! A repository's site brought to the boxes that answer for it
+//! (docs/design/sites.md, On a box): placed by this device, every box told
+//! which hold it, and those given what is live. All of it works on a copy of
+//! the client, so nothing a person does waits for an upload.
+
+use crate::beside::GitStorage;
+use commonty_app_device::device::Device;
+use commonty_app_device::sitting::OfSitting;
+use commonty_git::sites;
+use commonty_sites_box::given::{bring_up, take_down, OnBox, Ways};
+use commonty_storage::boxes::PieceStore;
+use commonty_storage::public;
+use commonty_storage_net::front::answerer;
+use commonty_storage_net::remote::{parse_spec, RemoteStore};
+use commonty_sites::preview;
+use std::collections::HashMap;
+use std::sync::{Arc, Weak};
+
+const NO_SITE: &str = "no site";
+
+/// Previews open on this device at once.
+const MOST_OPEN: usize = 20;
+
+/// Those open, by deployment: the address, and whether it still answers.
+#[derive(Default)]
+struct Previews(HashMap<String, (String, Weak<()>)>);
+
+impl OfSitting for Previews {
+    const APP: &'static str = "git";
+}
+
+/// Brings the boxes up to the site's records; what came of it, for a person.
+pub fn show(device: &Device, repo: &str) -> Result<String, String> {
+    let mut c = device.read_copy()?.read_copy();
+    let on: HashMap<[u8; 32], (u64, OnBox)> =
+        c.cat.boxes.iter().filter_map(|b| Some((parse_spec(&b.path)?.0, (b.place, OnBox(c.store(b.place)?.clone()))))).collect();
+    let there = |k: &[u8; 32]| on.get(k).is_some_and(|(place, _)| device.net.answering(*place));
+    let boxes: HashMap<[u8; 32], OnBox> = on.iter().map(|(k, (_, b))| (*k, OnBox(b.0.clone()))).collect();
+    let Some(at) = sites::now(&mut c, repo)? else {
+        // taken down: every box drops it, unless another repository has the
+        // address now
+        if let Some(label) = sites::gone(&mut c, repo).filter(|l| !commonty_git::siteapp::labels(&mut c).contains(l)) {
+            take_down(&label, boxes.values());
+        }
+        return Ok(NO_SITE.into());
+    };
+    if at.live.production.is_none() && at.live.previews.is_empty() {
+        return Ok("nothing to show yet".into());
+    }
+    let label = at.site.label.as_str();
+    let placer = c.read_copy();
+    let mut place = |wanted: &_, gen, held: &[[u8; 32]]| {
+        let mut tokens = |n: u32, key: Option<[u8; 32]>| match key.map(|k| device.take_tokens(n as usize, &k)) {
+            Some(Ok(t)) => t,
+            Some(Err(e)) => {
+                eprintln!("allowance for {label}: {e}");
+                vec![]
+            }
+            None => vec![],
+        };
+        device.net.place_service(&placer, wanted, gen, held, &at.site.out, &mut tokens)
+    };
+    let signers = c.signers();
+    let mut tell = |b: &OnBox| sites::tell(&mut c, repo, b).map(|_| ());
+    let ways = Ways { there: &there, place: &mut place, tell: &mut tell };
+    bring_up(label, at.site.mine_only, &at.site.out, &signers, commonty_app_device::device::now(), &boxes, ways)
+}
+
+/// A kept deployment opened on this device for the member alone, and its
+/// address for their browser (docs/design/sites.md, Previews only for
+/// members). It closes when the app locks.
+pub fn open(device: &Device, repo: &str, id: &str) -> Result<String, String> {
+    let sitting = device.this_sitting().ok_or("locked")?;
+    // pressed again: the one there is
+    let there = sitting.memory(|Previews(open)| {
+        open.retain(|_, (_, there)| there.strong_count() > 0);
+        open.get(id).map(|(address, _)| address.clone()).ok_or(open.len())
+    });
+    match there.ok_or("locked")? {
+        Ok(address) => return Ok(address),
+        Err(n) if n >= MOST_OPEN => return Err("too many previews are open: each closes an hour after it was last looked at".into()),
+        Err(_) => {}
+    }
+    let (d, bundle) = sites::one(&mut device.read_copy()?.read_copy(), repo, id)?;
+    let mut secret = [0; 32];
+    getrandom::getrandom(&mut secret).map_err(|e| e.to_string())?;
+    // goes with the server
+    let there = Arc::new(());
+    let open = Arc::downgrade(&there);
+    let its = sitting.clone();
+    let stands = move || Arc::strong_count(&there) > 0 && its.now();
+    let address = preview::open(d, Arc::new(bundle), &secret, preview::UNUSED, stands).map_err(|e| format!("opening the preview: {e}"))?;
+    sitting.memory(|Previews(all)| all.insert(id.into(), (address.clone(), open))).ok_or("locked")?;
+    Ok(address)
+}
+
+/// After a change to a site here: the boxes told behind what the person does.
+pub fn show_soon(device: &Device, repo: &str) {
+    let repo = repo.to_string();
+    device.behind("git", move |s| {
+        match show(s.device(), &repo) {
+            // its domains go with it
+            Ok(said) if said == NO_SITE => crate::domains::keep_up(s.device()).unwrap_or_else(|e| eprintln!("sites' domains: {e}")),
+            Ok(_) => {}
+            Err(e) => eprintln!("the site of {repo}: {e}"),
+        }
+    });
+}
+
+/// The same for each repository with a site, for what changed on another
+/// device and for boxes that went away.
+pub fn show_all(device: &Device, repos: &[String]) {
+    for repo in repos {
+        if let Err(e) = show(device, repo) {
+            eprintln!("the site of {repo}: {e}");
+        }
+    }
+}
+
+/// Whether the admins suspended a site, kept for its Site tab: their list, as
+/// any box has it. With no word from a box, what was known stands.
+fn tell_suspended(device: &Device, local: &commonty_git::app::Local, repos: &[String]) -> Result<(), String> {
+    let mut c = device.read_copy()?.read_copy();
+    let signer = c.access().signer;
+    let boxes: Vec<(String, Arc<dyn PieceStore>)> = c.cat.boxes.iter().filter_map(|b| parse_spec(&b.path))
+        .map(|(k, routes)| (hex::encode(k), Arc::new(RemoteStore::new(k, signer.clone(), routes)) as Arc<dyn PieceStore>))
+        .collect();
+    let (list, silent) = public::suspended(&device.cfg.admins, &boxes);
+    if list.is_none() && !silent.is_empty() {
+        return Err(silent.join("; "));
+    }
+    let sites = list.map(|l| l.1.sites).unwrap_or_default();
+    repos.iter().try_for_each(|repo| commonty_git::siteapp::note_suspended(&mut c, local, repo, &sites))
+}
+
+/// The boxes a wrong answer is laid to taken out, and the site placed on
+/// others at once. One of a name this device does not know is a door that
+/// holds nothing of the member's: only an admin can close it.
+fn take_out(device: &Device, local: &commonty_git::app::Local, repo: &str, by: &[String]) -> Result<(), String> {
+    let mut c = device.read_copy()?.read_copy();
+    let Some(at) = sites::now(&mut c, repo)? else { return Ok(()) };
+    let boxes: Vec<[u8; 32]> = c.cat.boxes.iter().filter_map(|b| Some(parse_spec(&b.path)?.0)).filter(|k| by.contains(&answerer(&at.site.label, k))).collect();
+    if boxes.is_empty() {
+        return Ok(());
+    }
+    device.git_behind(|c| commonty_git::siteapp::take_out(c, local, repo, &boxes)).ok_or("locked, or a sync has the device")??;
+    show(device, repo).map(|_| ())
+}
+
+/// Each live site held against what was signed, as a visitor gets it
+/// (docs/design/sites.md, A box is not trusted). What is wrong is kept for the
+/// Site tab.
+pub fn check_all(device: &Device, local: &commonty_git::app::Local, repos: &[String]) {
+    if local.sites.is_none() {
+        return;
+    }
+    if let Err(e) = tell_suspended(device, local, repos) {
+        eprintln!("which sites are suspended: {e}");
+    }
+    for repo in repos {
+        let mut pick = [0; 8];
+        let done = getrandom::getrandom(&mut pick).map_err(|e| e.to_string()).and_then(|()| {
+            // on a copy: nothing waits for a site that is slow to answer
+            let mut c = device.read_copy()?.read_copy();
+            commonty_git::siteapp::check(&mut c, local, repo, u64::from_le_bytes(pick), &|label| device.net.site_doubts(label))
+        });
+        match done {
+            Ok(None) => {}
+            Ok(Some(w)) => {
+                eprintln!("the site of {repo} answered {} with something else than was deployed", w.path);
+                if let Err(e) = take_out(device, local, repo, &w.by) {
+                    eprintln!("the site of {repo}: no box taken out: {e}");
+                }
+            }
+            Err(e) => eprintln!("the site of {repo} not checked: {e}"),
+        }
+    }
+}
