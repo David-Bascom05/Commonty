@@ -90,7 +90,9 @@ pub struct Remote {
     agent: ureq::Agent,
     // where the server sent the first request on: asked for the parts that follow, a hop less
     direct: Arc<Mutex<String>>,
-    size: u64,
+    // as listed; a person's own server may give another, said with its first answer (`own`)
+    size: Arc<AtomicU64>,
+    own: bool,
     allow_local: bool,
     listed: bool,
     // it took longer than `SOON` once: it is given its time from then on
@@ -131,12 +133,12 @@ pub(crate) fn unless_away<T>(up: &dyn Fn() -> bool, ask: impl Fn() -> io::Result
 pub(crate) fn unread(e: String) -> io::Error { io::Error::new(io::ErrorKind::NotConnected, e) }
 
 impl RangeSource for Reading {
-    fn size(&self) -> u64 { self.file.size }
+    fn size(&self) -> u64 { self.file.size() }
     fn far(&self) -> bool { true }
     // a public file of the web, and no key: what waits for its answer is not waited for
     fn stop(&self) -> bool { self.left.store(true, Ordering::Release); true }
     fn read_at(&self, at: u64, buf: &mut [u8]) -> io::Result<usize> {
-        read(self.file.size, at, buf, &|i, two| {
+        read(self.file.size(), at, buf, &|i, two| {
             unless_away(&*self.up, || {
                 let wanted = || !self.left.load(Ordering::Acquire);
                 if !wanted() { return Err(let_go()); }
@@ -210,11 +212,14 @@ impl Remote {
     /// every read), says no size, or the file is too big.
     pub fn open(url: &str) -> io::Result<Remote> { Remote::open_with(url, false) }
 
-    pub(crate) fn open_with(url: &str, allow_local: bool) -> io::Result<Remote> {
+    pub(crate) fn open_with(url: &str, allow_local: bool) -> io::Result<Remote> { Remote::open_by(&new_agent(false), url, allow_local) }
+
+    /// The same over connections that are there already.
+    pub(crate) fn open_by(agent: &ureq::Agent, url: &str, allow_local: bool) -> io::Result<Remote> {
         if !(url.starts_with("https://") || url.starts_with("http://")) { return Err(io::Error::other("not a web address")); }
         if !allow_local && local_host(url) { return Err(io::Error::other("an address on this computer's own network is not asked")); }
         // the first part is asked for whole: it says the size and is the start the player reads
-        let agent = new_agent(false);
+        let agent = agent.clone();
         let (status, total, body, at) = range(&agent, url, 0, BLOCK - 1, false, &|| true)?;
         let size = match (status, total) {
             (206, Some(t)) if !body.is_empty() => t,
@@ -224,7 +229,7 @@ impl Remote {
         if body.len() as u64 != size.min(BLOCK) { return Err(io::Error::other("a part came back wrong")); }
         if !allow_local && local_host(&at) { return Err(io::Error::other("an address on this computer's own network is not asked")); }
         let start = Arc::new(Mutex::new(vec![(0, body)]));
-        Ok(Remote { url: url.to_string(), agent, direct: Arc::new(Mutex::new(at)), size, allow_local, listed: false, slow: AtomicBool::new(false), blocks: Mutex::default(), onward: Default::default(), at: Default::default(), start, coming: Default::default() })
+        Ok(Remote { url: url.to_string(), agent, direct: Arc::new(Mutex::new(at)), size: Arc::new(AtomicU64::new(size)), own: false, allow_local, listed: false, slow: AtomicBool::new(false), blocks: Mutex::default(), onward: Default::default(), at: Default::default(), start, coming: Default::default() })
     }
 
     /// A file whose size its source has listed: nothing is asked before it plays. `near`: the server
@@ -232,20 +237,27 @@ impl Remote {
     pub(crate) fn listed(url: &str, near: Option<&str>, size: u64, agent: &ureq::Agent) -> io::Result<Remote> {
         let near = near.filter(|n| n.starts_with("https://") && !local_host(n)).unwrap_or(url);
         if !url.starts_with("https://") || local_host(url) || size == 0 || size > MOST_SIZE { return Err(io::Error::other("not a file we play")); }
-        Ok(Remote { url: url.to_string(), agent: agent.clone(), direct: Arc::new(Mutex::new(near.to_string())), size, allow_local: false, listed: true, slow: AtomicBool::new(false), blocks: Mutex::default(), onward: Default::default(), at: Default::default(), start: Default::default(), coming: Default::default() })
+        Ok(Remote { url: url.to_string(), agent: agent.clone(), direct: Arc::new(Mutex::new(near.to_string())), size: Arc::new(AtomicU64::new(size)), own: false, allow_local: false, listed: true, slow: AtomicBool::new(false), blocks: Mutex::default(), onward: Default::default(), at: Default::default(), start: Default::default(), coming: Default::default() })
+    }
+
+    /// The same on a server the person named: it may be on their own network, and over http. What it sends
+    /// may be another copy than the one it listed: its first answer says how long that is.
+    pub(crate) fn of_server(url: &str, size: u64, agent: &ureq::Agent) -> io::Result<Remote> {
+        if !(url.starts_with("https://") || url.starts_with("http://")) || size == 0 || size > MOST_SIZE { return Err(io::Error::other("not a file we play")); }
+        Ok(Remote { url: url.to_string(), agent: agent.clone(), direct: Arc::new(Mutex::new(url.to_string())), size: Arc::new(AtomicU64::new(size)), own: true, allow_local: true, listed: true, slow: AtomicBool::new(false), blocks: Mutex::default(), onward: Default::default(), at: Default::default(), start: Default::default(), coming: Default::default() })
     }
 
     /// The same for a test's server on this computer.
     #[cfg(test)]
     pub(crate) fn listed_here(url: &str, size: u64, agent: &ureq::Agent) -> Remote {
-        Remote { url: url.to_string(), agent: agent.clone(), direct: Arc::new(Mutex::new(url.to_string())), size, allow_local: true, listed: true, slow: AtomicBool::new(false), blocks: Mutex::default(), onward: Default::default(), at: Default::default(), start: Default::default(), coming: Default::default() }
+        Remote { url: url.to_string(), agent: agent.clone(), direct: Arc::new(Mutex::new(url.to_string())), size: Arc::new(AtomicU64::new(size)), own: false, allow_local: true, listed: true, slow: AtomicBool::new(false), blocks: Mutex::default(), onward: Default::default(), at: Default::default(), start: Default::default(), coming: Default::default() }
     }
 
     /// For one playing of it. A listed file's parts go with the playing, all but
     /// its start: an album's songs do not pile up in memory behind the one heard.
     pub(crate) fn for_playing(self: &Arc<Remote>) -> Arc<Remote> {
         if !self.listed { return self.clone(); }
-        Arc::new(Remote { url: self.url.clone(), agent: self.agent.clone(), direct: self.direct.clone(), size: self.size, allow_local: self.allow_local, listed: true, slow: AtomicBool::new(false), blocks: Mutex::default(), onward: Default::default(), at: Default::default(), start: self.start.clone(), coming: self.coming.clone() })
+        Arc::new(Remote { url: self.url.clone(), agent: self.agent.clone(), direct: self.direct.clone(), size: self.size.clone(), own: self.own, allow_local: self.allow_local, listed: true, slow: AtomicBool::new(false), blocks: Mutex::default(), onward: Default::default(), at: Default::default(), start: self.start.clone(), coming: self.coming.clone() })
     }
 
     /// What a play reads before its first sound, fetched now: the head, and where
@@ -255,10 +267,10 @@ impl Remote {
         if !wanted() { return Err(let_go()); }
         let part = commonty_music_play::source::tag_len(&self.block(0, false, &wanted)?) / BLOCK;
         if part < HEAD {
-            for i in 1..HEAD.min(self.size.div_ceil(BLOCK)) { self.block(i, false, &wanted)?; }
+            for i in 1..HEAD.min(self.size().div_ceil(BLOCK)) { self.block(i, false, &wanted)?; }
             return Ok(());
         }
-        if part * BLOCK >= self.size { return Ok(()); }
+        if part * BLOCK >= self.size() { return Ok(()); }
         let (coming, told) = &*self.coming;
         let mut c = told.wait_while(coming.lock().unwrap_or_else(|e| e.into_inner()), |c| c.ahead.is_some()).unwrap_or_else(|e| e.into_inner());
         (c.head, c.ahead) = (None, Some(part)); // the picture is not asked for
@@ -284,14 +296,16 @@ impl Remote {
     /// what is left of it: the player begins with the first, and a tag with a
     /// picture in it is passed without a second question.
     fn head(&self, on: Option<(u64, Head)>, wanted: Wanted) -> io::Result<Option<(u64, Head)>> {
-        let end = (HEAD * BLOCK).min(self.size);
+        let asked = (HEAD * BLOCK).min(self.size());
         let ask = |place: &str| -> io::Result<Head> {
             use ureq::ResponseExt as _;
             if !self.allow_local && local_host(place) { return Err(io::Error::other("an address on this computer's own network is not asked")); }
-            let resp = request(&self.agent, place, 0, end - 1, !self.slow.load(Ordering::Relaxed)).map_err(nobody)?;
+            let resp = request(&self.agent, place, 0, asked - 1, !self.slow.load(Ordering::Relaxed)).map_err(nobody)?;
             let at = resp.get_uri().to_string();
             if !self.allow_local && local_host(&at) { return Err(io::Error::other("an address on this computer's own network is not asked")); }
-            if resp.status().as_u16() != 206 || total(&resp).is_some_and(|t| t != self.size) { return Err(io::Error::other("a part came back wrong")); }
+            if self.own && resp.status().as_u16() == 200 { return Err(io::Error::other("that server does not send parts of a file")); }
+            if let Some(t) = total(&resp).filter(|t| self.own && (1..=MOST_SIZE).contains(t)) { self.size.store(t, Ordering::Release); }
+            if resp.status().as_u16() != 206 || total(&resp).is_some_and(|t| t != self.size()) { return Err(io::Error::other("a part came back wrong")); }
             *self.direct.lock().unwrap_or_else(|e| e.into_inner()) = at;
             Ok(resp.into_body().into_reader())
         };
@@ -303,12 +317,13 @@ impl Remote {
                 (0, ask(&direct).or_else(|e| if direct == self.url { Err(e) } else { ask(&self.url) })?)
             }
         };
-        let most = (end - i * BLOCK).min(BLOCK) as usize;
+        let end = asked.min(self.size());
+        let most = end.saturating_sub(i * BLOCK).min(BLOCK) as usize;
         let mut b = taken(&mut body, STEP.min(most), wanted)?;
         // its first bytes name where the sound begins: behind a picture longer than this answer, that
         // place is asked for while the first part still comes, and the rest of the picture is let go
         let sound = if i == 0 { commonty_music_play::source::tag_len(&b) } else { 0 };
-        let behind = sound / BLOCK >= HEAD && sound < self.size;
+        let behind = sound / BLOCK >= HEAD && sound < self.size();
         std::thread::scope(|s| {
             // what does not come is asked for by who needs it
             if behind {
@@ -340,7 +355,7 @@ impl Remote {
     /// The parts that cover the first `bytes` of the file, fetched now: what
     /// the player reads first is here before it asks.
     pub fn prefetch(&self, bytes: u64) {
-        for i in 0..bytes.min(self.size).div_ceil(BLOCK) { let _ = self.block(i, false, &|| true); }
+        for i in 0..bytes.min(self.size()).div_ceil(BLOCK) { let _ = self.block(i, false, &|| true); }
     }
 
     fn here(&self, i: u64) -> bool {
@@ -402,8 +417,8 @@ impl Remote {
         // read on from the block before: more at once, up to what is here already
         let mut n = 1;
         let most = if i > 0 && self.have(i - 1).is_some() { ONWARD } else if two { 2 } else { 1 };
-        while n < most && (i + n) * BLOCK < self.size && self.have(i + n).is_none() { n += 1; }
-        let (from, to) = (i * BLOCK, ((i + n) * BLOCK).min(self.size) - 1);
+        while n < most && (i + n) * BLOCK < self.size() && self.have(i + n).is_none() { n += 1; }
+        let (from, to) = (i * BLOCK, ((i + n) * BLOCK).min(self.size()) - 1);
         if !self.allow_local && local_host(&self.url) { return Err(io::Error::other("an address on this computer's own network is not asked")); }
         let direct = self.direct.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let soon = !self.slow.load(Ordering::Relaxed);
@@ -419,7 +434,7 @@ impl Remote {
         let resp = request(&self.agent, place, from, to, soon).map_err(nobody)?;
         let at = resp.get_uri().to_string();
         if !self.allow_local && local_host(&at) { return Err(io::Error::other("an address on this computer's own network is not asked")); }
-        if resp.status().as_u16() != 206 || total(&resp).is_some_and(|t| t != self.size) { return Err(io::Error::other("a part came back wrong")); }
+        if resp.status().as_u16() != 206 || total(&resp).is_some_and(|t| t != self.size()) { return Err(io::Error::other("a part came back wrong")); }
         let mut body = resp.into_body().into_reader();
         let mut first = None;
         for k in i..=to / BLOCK {
@@ -448,7 +463,7 @@ impl Remote {
     fn read_on(self: &Arc<Remote>, i: u64, left: &Arc<AtomicBool>) {
         let next = i + 1;
         // two parts in a row: a player that reads the tag and goes past the picture does not ask for the picture
-        if i == 0 || next * BLOCK >= self.size || self.here(next) || !self.here(i - 1) || next < HEAD && !self.listed { return; }
+        if i == 0 || next * BLOCK >= self.size() || self.here(next) || !self.here(i - 1) || next < HEAD && !self.listed { return; }
         let mut on = self.onward.0.lock().unwrap_or_else(|e| e.into_inner());
         if !on.is_empty() || self.here(next) { return; }
         // the head's parts are waited for where its answer is kept (`Coming`)
@@ -460,7 +475,7 @@ impl Remote {
             let _feeding = feeding;
             let wanted = || !left.load(Ordering::Acquire);
             // what does not come is asked for by who needs it
-            if next < HEAD { for k in next..HEAD.min(file.size.div_ceil(BLOCK)) { if file.block(k, false, &wanted).is_err() { break; } } } else { let _ = file.ask(next, false, &wanted); }
+            if next < HEAD { for k in next..HEAD.min(file.size().div_ceil(BLOCK)) { if file.block(k, false, &wanted).is_err() { break; } } } else { let _ = file.ask(next, false, &wanted); }
             file.landed(parts);
             // the player came to the last part in hand meanwhile, and was told one is on its way
             if wanted() { file.read_on(file.at.load(Ordering::SeqCst), &left); }
@@ -470,9 +485,9 @@ impl Remote {
 }
 
 impl RangeSource for Remote {
-    fn size(&self) -> u64 { self.size }
+    fn size(&self) -> u64 { self.size.load(Ordering::Acquire) }
     fn far(&self) -> bool { true }
-    fn read_at(&self, at: u64, buf: &mut [u8]) -> io::Result<usize> { read(self.size, at, buf, &|i, two| self.block(i, two, &|| true)) }
+    fn read_at(&self, at: u64, buf: &mut [u8]) -> io::Result<usize> { read(self.size(), at, buf, &|i, two| self.block(i, two, &|| true)) }
 }
 
 #[cfg(test)]
@@ -605,7 +620,7 @@ pub(crate) mod tests {
         let tag = BLOCK * 6 + 500; // the size in seven bits a byte
         file[..10].copy_from_slice(&[b'I', b'D', b'3', 4, 0, 0, (((tag - 10) >> 21) & 0x7f) as u8, (((tag - 10) >> 14) & 0x7f) as u8, (((tag - 10) >> 7) & 0x7f) as u8, ((tag - 10) & 0x7f) as u8]);
         let (url, asked) = serve(file.clone(), true);
-        let r = Arc::new(Remote { url: url.clone(), agent: new_agent(false), direct: Arc::new(Mutex::new("http://127.0.0.1:1/gone".into())), size: file.len() as u64, allow_local: true, listed: true, slow: AtomicBool::new(false), blocks: Mutex::default(), onward: Default::default(), at: Default::default(), start: Default::default(), coming: Default::default() });
+        let r = Arc::new(Remote { url: url.clone(), agent: new_agent(false), direct: Arc::new(Mutex::new("http://127.0.0.1:1/gone".into())), size: Arc::new(AtomicU64::new(file.len() as u64)), own: false, allow_local: true, listed: true, slow: AtomicBool::new(false), blocks: Mutex::default(), onward: Default::default(), at: Default::default(), start: Default::default(), coming: Default::default() });
         r.warm().unwrap();
         assert_eq!(asked.load(Ordering::SeqCst), 2, "the head, and where the sound begins");
         assert_eq!(*r.direct.lock().unwrap(), url, "found once, asked there from then on");

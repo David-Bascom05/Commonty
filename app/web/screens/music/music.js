@@ -770,16 +770,13 @@ const recordTile = (r) => { const n = tile({ name: r.title, sub: r.by, art: r.ar
 const recordCard = (r) => ({ name: `${r.source}/${r.id}`, of: [r.title, r.by, r.art], draw: () => recordTile(r) });
 
 function warmRecord(r, song) {
-  const key = `${r.source}\n${r.id}\n${song?.id ?? ""}`;
-  if (warmed.has(key)) return;
-  warmed.add(key);
-  ask({ do: "catalogueWarm", source: r.source, id: r.id, song: song?.id }).catch(() => warmed.delete(key));
+  warmOnce(`${r.source}\n${r.id}\n${song?.id ?? ""}`, { do: "catalogueWarm", source: r.source, id: r.id, song: song?.id });
 }
 // the songs after the one that plays, for a press on Next: once it sounds, whose start comes
 // first, and again when others follow
 let nextAsked = "";
 function warmNext(s) {
-  if (!s?.playing || !s.ms || !s.podcast?.record) return;
+  if (!s?.playing || !s.ms || !s.podcast) return;
   const follow = s.order.slice(s.at + 1, s.at + 4).map((i) => s.queue[i]).join("\n");
   if (!follow || nextAsked === follow) return;
   nextAsked = follow;
@@ -899,9 +896,9 @@ const titleCell = (title, sub, pic) => el("td", {}, el("div", { className: "mu-r
 // songs in a table: { key, title, sub, art, ms, play, more }. A row stays while its song does; what it
 // does and its number are the newest given
 const tablePart = (rows) => ({ name: "table", draw: () => table(rows), again: (n) => fillRows(n, rows) });
-function table(rows) {
+function table(rows, what = "Title") {
   return fillRows(el("table", { className: "mu-table" },
-    el("thead", {}, el("tr", {}, el("th", { text: "#" }), el("th", { text: "Title" }), el("th", { className: "r", text: "Time" }))), el("tbody")), rows);
+    el("thead", {}, el("tr", {}, el("th", { text: what === "Title" ? "#" : "" }), el("th", { text: what }), el("th", { className: "r", text: "Time" }))), el("tbody")), rows);
 }
 function fillRows(t, rows) {
   t.__rows = rows;
@@ -911,21 +908,21 @@ function fillRows(t, rows) {
   const rest = (name, n) => long && { name, draw: () => el("tr", { className: "mu-rest", ariaHidden: "true" }, el("td", { colSpan: 3 })), again: (r) => { r.firstChild.style.height = `${n * (t.__high ?? ROW)}px`; } };
   if (long) t.ariaRowCount = String(rows.length + 1); else t.removeAttribute("aria-rowcount");
   const body = fill(t.tBodies[0], [rest("above", from), ...rows.slice(from, to).map((s, i) => {
-    return { name: names[from + i], of: [s.title, s.sub, s.art, s.ms, Boolean(s.more)], draw: () => {
+    return { name: names[from + i], of: [s.title, s.sub, s.art, s.ms, s.sign, Boolean(s.more)], draw: () => {
       const does = (what, ...x) => tr.__song[what](...x);
       const tr = el("tr", { dataset: { id: s.key }, tabIndex: 0, ...ahead(() => tr.__song.soon?.()), onclick: () => does("play"), onkeydown: (e) => { if (e.key === "Enter" && e.target === e.currentTarget) does("play"); } },
         numCell("", s.title, () => does("play")),
-        titleCell(s.title, s.sub || "Unknown artist", cover(s.title, s.art)),
+        titleCell(s.title, s.sub || (s.sign === undefined ? "Unknown artist" : ""), cover(s.of ?? s.title, s.art)),
         el("td", { className: "r" }, el("span", { text: s.ms ? clock(s.ms) : "" }),
           s.more ? round(`More for ${s.title}`, "more", (e) => { e.stopPropagation(); does("more", e.currentTarget); }, "mu-more") : null));
       return tr;
     } };
   }), rest("below", rows.length - to)]);
   rows.slice(from, to).forEach((s, i) => {
-    const tr = body.children[i + (long ? 1 : 0)], num = tr.querySelector(".num"), n = from + i + 1;
+    const tr = body.children[i + (long ? 1 : 0)], num = tr.querySelector(".num"), n = from + i + 1, sign = s.sign ?? String(n); // an episode has none, or that it was heard
     tr.__song = s;
     if (long) tr.ariaRowIndex = String(n + 1); else tr.removeAttribute("aria-rowindex");
-    if (num.textContent !== String(n)) num.textContent = String(n);
+    if (num.textContent !== sign) num.textContent = sign;
   });
   return t;
 }
@@ -992,43 +989,58 @@ function listed({ kind, title, by, facts, art_, ids, list }) {
     !rows.length && { name: "none", draw: () => el("p", { className: "mu-empty", text: list ? "No songs yet. Add one from the menu at the end of its row." : "Nothing in here yet." }) }];
 }
 
+// the head of a page of the web's: a podcast, an item of the Archive, an album or a server
+function webHead(kind, title, art_, by) {
+  const head = el("div", { className: "mu-hero" }, art_ === undefined ? null : cover(title, art_), el("div", {}, el("span", { className: "kind", text: kind }), el("h1", { text: title }), by ? el("span", { className: "by" }, ...by) : null));
+  head.style.setProperty("--h", hue(title));
+  return head;
+}
+
 // a podcast: its episodes newest first, where the person got to, Play from there
 function podcastView() {
   const body = el("div", { className: "mu-podcast" }, el("p", { className: "mu-empty", text: "Opening the feed…" }));
+  const mine = view;
   ask({ do: "podcastShow", url: view.id }).then((s) => {
-    if (view.kind !== "podcast" || view.id !== s.feed) return;
+    if (view !== mine || !page?.isConnected) return;
     const art_ = s.image ? `pc:${s.feed}` : null;
     if (s.image) images.set(art_, s.image);
-    const head = el("div", { className: "mu-hero" }, cover(s.title, art_), el("div", {}, el("span", { className: "kind", text: "Podcast" }), el("h1", { text: s.title }),
-      el("span", { className: "by" }, el("b", { text: s.author || "" }), ` · ${plural(s.episodes.length, "episode")}`)));
-    head.style.setProperty("--h", hue(s.title));
-    const playing = status?.podcast?.episode;
-    const rows = s.episodes.map((e) => el("tr", { className: e.id === playing ? "now" : "", dataset: { id: e.id }, tabIndex: 0, onclick: () => playEpisode(s, e), onkeydown: (k) => { if (k.key === "Enter") playEpisode(s, e); } },
-      numCell(e.done ? "✓" : "", e.title, () => playEpisode(s, e)),
-      titleCell(e.title, [e.published ? new Date(e.published * 1000).toLocaleDateString() : "", e.seconds ? minutes(e.seconds * 1000) : "", !e.done && e.ms ? `at ${clock(e.ms)}` : ""].filter(Boolean).join(" · "), cover(s.title, art_)),
-      el("td", { className: "r", text: e.seconds ? clock(e.seconds * 1000) : "" })));
-    body.replaceChildren(head,
-      el("div", { className: "mu-actions" }, sym("Follow", "heart", "mu-save", false, () =>
-        ask({ do: s.followed ? "podcastUnfollow" : "podcastFollow", url: s.feed }).then(() => ask({ do: "podcasts" })).then((p) => { podcasts = p.feeds; drawSide(whole(lib)); drawMain(undefined, true); }, fail), Boolean(s.followed))),
-      el("table", { className: "mu-table" }, el("thead", {}, el("tr", {}, el("th", { text: "" }), el("th", { text: "Episode" }), el("th", { className: "r", text: "Time" }))), el("tbody", {}, ...rows)));
-  }, (e) => body.replaceChildren(says(el("p", { className: "mu-empty" }), `The feed did not open: ${e}`)));
+    body.replaceChildren(webHead("Podcast", s.title, art_, [el("b", { text: s.author || "" }), `${s.author ? " · " : ""}${plural(s.episodes.length, "episode")}`]),
+      el("div", { className: "mu-actions" }, followButton(s)),
+      table(s.episodes.map((e) => ({ key: e.id, title: e.title, of: s.title, art: art_, ms: e.seconds ? e.seconds * 1000 : null, sign: e.done ? "✓" : "",
+        sub: [e.published ? new Date(e.published * 1000).toLocaleDateString() : "", e.seconds ? minutes(e.seconds * 1000) : "", !e.done && e.ms ? `at ${clock(e.ms)}` : ""].filter(Boolean).join(" · "),
+        play: () => playEpisode(s, e), soon: () => warmOnce(`${s.feed}\n${e.id}`, { do: "podcastWarm", url: s.feed, episode: e.id }) })), "Episode"));
+    markNow();
+  }, (e) => { if (view === mine) body.replaceChildren(says(el("p", { className: "mu-empty" }), `The feed did not open: ${e}`)); });
   return body;
+}
+// followed or no longer: on the page at the press, then kept; refused, taken back. One after the other
+function followButton(s) {
+  let on = Boolean(s.followed), going = Promise.resolve();
+  const say = (to) => { on = to; b.pressed = on; };
+  const b = sym("Follow", "heart", "mu-save", false, () => {
+    const to = !on;
+    say(to);
+    going = going.then(() => ask({ do: to ? "podcastFollow" : "podcastUnfollow", url: s.feed })).then(() => ask({ do: "podcasts" }))
+      .then((p) => { podcasts = p.feeds; if (page?.isConnected) drawSide(whole(lib)); }, (e) => { say(!to); fail(e); });
+  }, on);
+  return b;
 }
 
 // the Internet Archive's audio: searched by the words typed (only those are sent), played from the Archive
 function archiveView() {
   const list = el("div", { className: "mu-cards" }, el("p", { className: "mu-empty", text: "Search the Archive's free audio: live recordings, old records, spoken word." }));
   const find = el("input", { type: "search", className: "mu-name", placeholder: "Search the Internet Archive", ariaLabel: "Search the Internet Archive",
-    onkeydown: (k) => {
-      if (k.key !== "Enter" || !find.value.trim()) return;
+    onkeydown: (k) => { if (k.key === "Enter") look(); } });
+  const look = () => {
+      if (!find.value.trim()) return;
       list.replaceChildren(el("p", { className: "mu-empty", text: "Searching…" }));
       ask({ do: "archiveSearch", words: find.value }).then((r) => {
         list.replaceChildren(...(r.items.length ? r.items.map((i) => tile({ name: i.title, sub: i.creator, art: `ia-${i.id}` }, () => show({ kind: "archiveitem", id: i.id }))) : [el("p", { className: "mu-empty", text: "Nothing found." })]));
       }, (e) => list.replaceChildren(says(el("p", { className: "mu-empty" }), `The Archive did not answer: ${e}`)));
-    } });
-  const head = el("div", { className: "mu-hero" }, el("div", {}, el("span", { className: "kind", text: "Free catalogue" }), el("h1", { text: "Internet Archive" })));
-  head.style.setProperty("--h", hue("Internet Archive"));
-  const body = el("div", { className: "mu-podcast" }, head, find, list);
+  };
+  const body = el("div", { className: "mu-podcast" }, webHead("Free catalogue", "Internet Archive"), find, list);
+  // from the player: what else is there of the maker of what plays
+  if (view.words) { find.value = view.words; look(); }
   setTimeout(() => find.focus());
   return body;
 }
@@ -1038,20 +1050,21 @@ let itemFiles = null;
 const warmed = new Set();
 const archiveKey = (id, name) => `archive\n${id}\n${name}`;
 // asked ahead: the file opened and its first seconds fetched, so the press has nothing to wait for
-function warm(id, name) {
-  const key = archiveKey(id, name);
+function warmOnce(key, action) {
   if (warmed.has(key)) return;
   warmed.add(key);
-  ask({ do: "archiveWarm", id, file: name }).catch(() => warmed.delete(key));
+  ask(action).catch(() => warmed.delete(key)); // the press asks for it then
 }
+const warm = (id, name) => warmOnce(archiveKey(id, name), { do: "archiveWarm", id, file: name });
 function playArchive(item, f) {
   startStream({ title: f.title, show: item.creator || item.title, feed: "", episode: "", key: archiveKey(item.id, f.name), art: `ia-${item.id}`, seconds: f.seconds },
     { do: "archivePlay", id: item.id, file: f.name }, { name: item.title, to: { kind: "archiveitem", id: item.id } });
-  // the next file is asked ahead while this one plays
+  // the next file is asked ahead while this one plays: an item whose files are not all in the queue
   const at = itemFiles?.files.findIndex((x) => x.name === f.name) ?? -1;
   if (at >= 0 && itemFiles.files[at + 1]) warm(item.id, itemFiles.files[at + 1].name);
 }
-// a file of the Archive that has ended goes on to the next one of its item
+// a file of the Archive that has ended goes on to the next one of its item, where the queue does not
+// have them all (an item that does not say how long its files are)
 function followOn(was, now) {
   const key = was?.podcast?.key;
   if (!key?.startsWith("archive\n") || !was.playing || now?.playing || !was.length || was.ms < was.length - 2500 || !itemFiles) return;
@@ -1074,66 +1087,66 @@ function archiveItemView() {
     if (view.kind !== "archiveitem" || view.id !== r.item.id) return;
     itemFiles = r;
     const art_ = `ia-${r.item.id}`;
-    const head = el("div", { className: "mu-hero" }, cover(r.item.title, art_), el("div", {}, el("span", { className: "kind", text: "Internet Archive" }), el("h1", { text: r.item.title }), el("span", { className: "by", text: r.item.creator })));
-    head.style.setProperty("--h", hue(r.item.title));
-    const rows = r.files.map((f) => {
-      const press = () => playArchive(r.item, f);
-      let timer = 0;
-      return el("tr", { tabIndex: 0, dataset: { id: archiveKey(r.item.id, f.name) }, onclick: press, onkeydown: (k) => { if (k.key === "Enter") press(); },
-        onpointerenter: () => { timer = setTimeout(() => warm(r.item.id, f.name), 120); }, onpointerleave: () => clearTimeout(timer), onfocus: () => warm(r.item.id, f.name) },
-        numCell(f.track ?? "", f.title, press),
-        titleCell(f.title, f.format, cover(r.item.title, art_, "small")),
-        el("td", { className: "r", text: f.seconds ? clock(f.seconds * 1000) : "" }));
-    });
-    body.replaceChildren(head, rows.length ? el("table", { className: "mu-table" }, el("thead", {}, el("tr", {}, el("th", { text: "#" }), el("th", { text: "Title" }), el("th", { className: "r", text: "Time" }))), el("tbody", {}, ...rows))
-      : el("p", { className: "mu-empty", text: "This item has no audio files we can play." }));
+    const has = () => { const k = status?.podcast?.key?.split("\n"); return k?.[0] === "archive" && k[1] === r.item.id; };
+    body.replaceChildren(...[webHead("Internet Archive", r.item.title, art_, r.item.creator ? [el("button", { type: "button", className: "mu-link", text: r.item.creator, onclick: () => show({ kind: "archive", words: r.item.creator }) })] : null),
+      r.files.length ? el("div", { className: "mu-actions" }, bigPlay(has, () => playArchive(r.item, r.files[0]))) : null,
+      r.files.length ? table(r.files.map((f) => ({ key: archiveKey(r.item.id, f.name), title: f.title, sub: f.format, of: r.item.title, art: art_, ms: f.seconds ? f.seconds * 1000 : null, play: () => playArchive(r.item, f), soon: () => warm(r.item.id, f.name) })))
+        : el("p", { className: "mu-empty", text: "This item has no audio files we can play." })].filter(Boolean));
     markNow();
   }, (e) => body.replaceChildren(says(el("p", { className: "mu-empty" }), `The Archive did not answer: ${e}`)));
   return body;
 }
 
 const serverArt = (id, x) => (x.cover ? `sv:${id}\n${x.cover}` : null);
+const serverKey = (id, so) => `${id}\n${so.id}`;
+const warmServer = (id, album, so) => warmOnce(serverKey(id, so), { do: "serverWarm", id, album: album ?? "", song: so.id });
 // another Subsonic server: its newest albums, or a search of it; opening one lists its songs
 function serverView() {
   const id = view.id;
   const name = servers.find((v) => v.id === id)?.name ?? "Server";
-  const body = el("div", { className: "mu-podcast" });
   const list = el("div", { className: "mu-cards" });
-  const find = el("input", { type: "search", className: "mu-name", placeholder: `Search ${name}`, ariaLabel: `Search ${name}`,
+  const find = el("input", { type: "search", className: "mu-name", placeholder: `Search ${name}`, ariaLabel: `Search ${name}`, value: view.query ?? "",
     onkeydown: (k) => { if (k.key === "Enter") load(find.value); } });
+  let turn = 0;
   const load = (query) => {
+    const mine = ++turn;
     list.replaceChildren(el("p", { className: "mu-empty", text: "Asking the server…" }));
     ask({ do: "serverBrowse", id, query }).then((r) => {
+      if (mine !== turn) return; // looked for something else since
       list.replaceChildren(
         ...r.albums.map((a) => tile({ name: a.name, sub: a.artist, art: serverArt(id, a) }, () => show({ kind: "serveralbum", id, album: a.id }))),
-        ...r.songs.map((so) => tile({ name: so.title, sub: so.artist, art: serverArt(id, so) }, () => serverPlay(id, null, so))));
+        ...r.songs.map((so) => { const go = () => serverPlay(id, null, so); return tile({ name: so.title, sub: so.artist, art: serverArt(id, so), is: among([serverKey(id, so)]) }, go, false, go, () => warmServer(id, null, so)); }));
       if (!r.albums.length && !r.songs.length) list.replaceChildren(el("p", { className: "mu-empty", text: "Nothing found." }));
-    }, (e) => list.replaceChildren(says(el("p", { className: "mu-empty" }), `The server did not answer: ${e}`)));
+      markNow();
+    }, (e) => { if (mine === turn) list.replaceChildren(says(el("p", { className: "mu-empty" }), `The server did not answer: ${e}`)); });
   };
-  const head = el("div", { className: "mu-hero" }, el("div", {}, el("span", { className: "kind", text: "Server" }), el("h1", { text: name })));
-  head.style.setProperty("--h", hue(name));
-  body.append(head, find,
-    el("div", { className: "mu-actions" }, el("button", { type: "button", className: "mu-btn", text: "Remove this server", onclick: () => confirmPopup({ title: `Remove ${name}?`, text: "Its albums stay on the server; only this link to it goes.", yes: "Remove", safe: true,
-      onyes: () => ask({ do: "serverRemove", id }).then(() => ask({ do: "servers" })).then((p) => { servers = p.servers; drawSide(whole(lib)); show({ kind: "home" }); }, fail) }) })), list);
-  load("");
+  const remove = () => confirmPopup({ title: `Remove ${name}?`, text: "Its albums stay on the server; only this link to it goes.", yes: "Remove", safe: true,
+    onyes: () => ask({ do: "serverRemove", id }).then(() => ask({ do: "servers" })).then((p) => { servers = p.servers; drawSide(whole(lib)); show({ kind: "home" }); }, fail) });
+  const body = el("div", { className: "mu-podcast" }, webHead("Server", name), find,
+    el("div", { className: "mu-actions" }, round(`More for ${name}`, "more", (e) => menu(e.currentTarget, [{ label: "Remove this server…", onpick: remove }]))), list);
+  load(find.value);
   return body;
 }
 
 function serverAlbumView() {
   const body = el("div", { className: "mu-podcast" }, el("p", { className: "mu-empty", text: "Asking the server…" }));
-  ask({ do: "serverAlbum", id: view.id, album: view.album }).then((r) => {
-    const head = el("div", { className: "mu-hero" }, cover(r.album.name, serverArt(view.id, r.album)), el("div", {}, el("span", { className: "kind", text: "Album on a server" }), el("h1", { text: r.album.name }),
-      el("span", { className: "by" }, el("b", { text: r.album.artist }), r.album.year ? ` · ${r.album.year}` : "")));
-    head.style.setProperty("--h", hue(r.album.name));
-    const rows = r.songs.map((so) => el("tr", { tabIndex: 0, dataset: { id: `${view.id}\n${so.id}` }, onclick: () => serverPlay(view.id, r.album.id, so), onkeydown: (k) => { if (k.key === "Enter") serverPlay(view.id, r.album.id, so); } },
-      numCell(so.track ?? "", so.title, () => serverPlay(view.id, r.album.id, so)), titleCell(so.title, so.artist, cover(r.album.name, serverArt(view.id, r.album))), el("td", { className: "r", text: so.seconds ? clock(so.seconds * 1000) : "" })));
-    body.replaceChildren(head, el("table", { className: "mu-table" }, el("thead", {}, el("tr", {}, el("th", { text: "#" }), el("th", { text: "Title" }), el("th", { className: "r", text: "Time" }))), el("tbody", {}, ...rows)));
-  }, (e) => body.replaceChildren(says(el("p", { className: "mu-empty" }), `The server did not answer: ${e}`)));
+  const mine = view, { id } = view;
+  ask({ do: "serverAlbum", id, album: view.album }).then((r) => {
+    if (view !== mine || !page?.isConnected) return;
+    const a = r.album, art_ = serverArt(id, a);
+    const go = (so) => serverPlay(id, a.id, so, a.name);
+    const rows = r.songs.map((so) => ({ key: serverKey(id, so), title: so.title, sub: so.artist || a.artist, of: a.name, art: art_, ms: so.seconds ? so.seconds * 1000 : null, play: () => go(so), soon: () => warmServer(id, a.id, so) }));
+    body.replaceChildren(webHead("Album on a server", a.name, art_, [a.artist ? el("button", { type: "button", className: "mu-link", text: a.artist, onclick: () => show({ kind: "server", id, query: a.artist }) }) : null, a.year ? `${a.artist ? " · " : ""}${a.year}` : ""].filter(Boolean)),
+      el("div", { className: "mu-actions" }, bigPlay(ofList(rows.map((s) => s.key), { kind: "serveralbum", id }), () => go(r.songs[0]), !rows.length)), table(rows));
+    markNow();
+  }, (e) => { if (view === mine) body.replaceChildren(says(el("p", { className: "mu-empty" }), `The server did not answer: ${e}`)); });
   return body;
 }
 
-function serverPlay(id, album, so) {
-  startStream({ title: so.title, show: so.artist, feed: "", episode: "", key: `${id}\n${so.id}`, art: serverArt(id, so), seconds: so.seconds }, { do: "serverPlay", id, album: album ?? "", song: so.id }, album && so.album ? { name: so.album, to: { kind: "serveralbum", id, album } } : null);
+// a song of an album and those after it; one a search found, by itself
+function serverPlay(id, album, so, name = so.album) {
+  const of = album ?? so.albumId;
+  startStream({ title: so.title, show: so.artist, feed: "", episode: "", key: serverKey(id, so), art: serverArt(id, so), seconds: so.seconds }, { do: "serverPlay", id, album: album ?? "", song: so.id }, of && name ? { name, to: { kind: "serveralbum", id, album: of } } : null);
 }
 
 // add a server: its address, the account and its password (checked once, then kept with the person's own records)
@@ -1436,8 +1449,13 @@ function names(s, cur) {
   const p = s?.podcast;
   if (p?.record) return { by: { name: p.show, to: { kind: "maker", source: p.record.source, name: p.show } }, of: p.record.title ? { name: p.record.title, to: { kind: "record", source: p.record.source, id: p.record.id } } : null };
   if (p?.feed) return { by: { name: p.show, to: { kind: "podcast", id: p.feed } } };
-  if (p?.key?.startsWith("archive\n")) return { by: { name: p.show, to: { kind: "archiveitem", id: p.key.split("\n")[1] } } };
-  if (p) return s.from?.to?.kind === "serveralbum" ? { of: s.from } : {};
+  // the item or the album it was started from, and what else there is of its maker where it is from
+  const [at, id] = p?.key?.split("\n") ?? [], from = s?.from?.to ? s.from : null;
+  if (at === "archive") {
+    const item = { name: from?.to.kind === "archiveitem" ? from.name : p.show, to: { kind: "archiveitem", id } };
+    return { of: item, by: p.show && p.show !== item.name ? { name: p.show, to: { kind: "archive", words: p.show } } : null };
+  }
+  if (p) return { of: from?.to.kind === "serveralbum" ? from : null, by: p.show && servers.some((v) => v.id === at) ? { name: p.show, to: { kind: "server", id: at, query: p.show } } : null };
   if (!cur) return {};
   const l = whole(lib);
   const has = (x) => x.tracks.includes(s.track);
@@ -1532,7 +1550,7 @@ function drawBar() {
       onpointerdown: () => { seeking = true; }, onchange: () => { seeking = false; control("seek", { ms: Math.round((seek.value / 1000) * (status?.length ?? 0)) }); } });
     // the next song of the same record: its cover stays
     const art_ = cur?.art ?? null;
-    const pic = !cur ? null : art_ && barBits?.art === art_ && barBits.pic ? barBits.pic : cover(cur.title, art_);
+    const pic = !cur ? null : art_ && barBits?.art === art_ && barBits.pic ? barBits.pic : cover(of?.name ?? cur.title, art_);
     barBits = { big, t1, t2, seek, playing: null, art: art_, pic };
     // a button in hand by the keyboard is so in the new bar too
     const named = (b) => b.ariaLabel || b.textContent, kind = (b) => (b.closest("c-iconbutton") ?? b).className;
