@@ -1205,6 +1205,40 @@ mod hiding {
         assert!(op_from(r#"{"do":"hide"}"#).is_err());
     }
 
+    // what a cold start reads back is what was kept, whatever a record holds
+    #[test]
+    fn a_snapshot_keeps_every_role_rung_setting_and_place() {
+        use commonty_accounts_core::access::{new_access, Grant, KeySet, Kind, Rung, Service, Team, Where, Who};
+        use commonty_accounts_core::org::{Leaving, Member, Removers, Role, StorageMode};
+        for kind in [Kind::Family, Kind::Work, Kind::Personal] {
+            let mut a = new_access([1; 32], kind, 7);
+            a.org.members = [Role::Owner, Role::Admin, Role::Member, Role::Guest]
+                .into_iter()
+                .enumerate()
+                .map(|(i, role)| Member { key: [i as u8 + 1; 32], role, since: i as u64 })
+                .collect();
+            a.teams = vec![Team { id: 3, name: b"design".to_vec(), people: vec![[2; 32]] }];
+            let places = [Where::Everything, Where::Service(Service::Git), Where::Thing(Service::Photos, [5; 32]),
+                Where::Service(Service::Movies), Where::Service(Service::Files)];
+            a.grants = [Rung::Read, Rung::Comment, Rung::Write, Rung::Manage, Rung::Owner]
+                .into_iter()
+                .zip(places)
+                .map(|(rung, at)| Grant { who: if rung == Rung::Read { Who::Team(3) } else { Who::Person([2; 32]) }, rung, at })
+                .collect();
+            a.keys = places.iter().enumerate().map(|(i, at)| KeySet { at: *at, epoch: i as u64 + 1 }).collect();
+            (a.next_epoch, a.next_team, a.org.epoch, a.closed) = (9, 4, 2, kind == Kind::Work);
+            let s = &mut a.org.settings;
+            (s.storage, s.leaving, s.removers) = if kind == Kind::Work {
+                (StorageMode::Shared, Leaving::Go, Removers::Owners)
+            } else {
+                (StorageMode::Owners, Leaving::Stay, Removers::OwnersAndAdmins)
+            };
+            let kept = crate::snapshot::to_json(&a);
+            let back = crate::snapshot::from_json(&kept).expect("a snapshot reads back");
+            assert_eq!(crate::snapshot::to_json(&back), kept);
+        }
+    }
+
     #[test]
     fn a_snapshot_keeps_what_is_hidden() {
         let mut a = commonty_accounts_core::access::new_access([1; 32], commonty_accounts_core::access::Kind::Work, 0);
@@ -1218,5 +1252,39 @@ mod hiding {
         let mut bad = v;
         bad["hidden"] = json!(255);
         assert!(crate::snapshot::from_json(&bad).is_none());
+    }
+}
+
+#[cfg(test)]
+mod placed {
+    use super::*;
+    use ed25519_dalek::{Signer, SigningKey};
+
+    // the Worker's word on a change's place holds for that record, at that
+    // place, after that change, and by its names key only
+    #[test]
+    fn a_change_is_the_workers_only_with_its_signature_on_that_place() {
+        let (owner, record, prev) = ([1; 32], [2; 32], [3; 32]);
+        let names = SigningKey::from_bytes(&[4; 32]);
+        let change = Change { record: hex::encode(record), index: 5, account: hex::encode([6; 32]), by: hex::encode([7; 32]),
+            op: "{}".into(), names: 1, head: String::new(), at: 2, signature: hex::encode([8; 64]) };
+        let head = stored_hash(&prev, &change, 9);
+        let attest = hex::encode(names.sign(&attest_bytes(&owner, &record, 5, &head, &prev)).to_bytes());
+        let good = Stored { change, names_at: 9, hash: hex::encode(head), attest };
+        let key = names.verifying_key().to_bytes();
+        assert!(placed_by(&owner, &record, &prev, &good, &key));
+        let other = SigningKey::from_bytes(&[10; 32]).verifying_key().to_bytes();
+        assert!(!placed_by(&owner, &record, &prev, &good, &other));
+        assert!(!placed_by(&[0; 32], &record, &prev, &good, &key));
+        assert!(!placed_by(&owner, &[0; 32], &prev, &good, &key));
+        assert!(!placed_by(&owner, &record, &[0; 32], &good, &key));
+        for bad in [
+            Stored { hash: hex::encode([0; 32]), ..good.clone() },
+            Stored { attest: String::new(), ..good.clone() },
+            Stored { attest: hex::encode([0; 64]), ..good.clone() },
+            Stored { names_at: 10, ..good.clone() },
+        ] {
+            assert!(!placed_by(&owner, &record, &prev, &bad, &key), "{bad:?}");
+        }
     }
 }
