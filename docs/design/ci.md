@@ -1078,8 +1078,9 @@ builds all; so does a complete run, whatever the record says. As with every
 earlier pass, who may already push here could forge one, by a planted cache of
 their branch too.
 
-In the same job, the tests that evaluate every check run for a change to what
-an evaluation reads or to `.github`; the disk keys' power cuts for one to
+In the same job, beside the building, run the scripts' own tests; the one that
+evaluates every check runs for a change to what an evaluation reads or to
+`.github`; the disk keys' power cuts for one to
 `os/base/disks`, `tests/disks` or `.github` (`STEPS`, `changes.py`).
 
 A run started by hand for one VM test (`check`) is titled `vm by hand
