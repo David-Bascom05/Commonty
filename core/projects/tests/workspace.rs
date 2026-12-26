@@ -369,3 +369,25 @@ fn a_project_keeps_a_summary_and_web_pages() {
     assert_eq!(web(&mut w).len(), 1);
     assert_eq!(ask(&mut w, json!({ "do": "project", "id": p }))["project"]["summary"], "Out by spring");
 }
+
+#[test]
+fn my_issues_are_those_assigned_created_and_subscribed_to_over_every_team() {
+    let mut w = ws();
+    let a = team(&mut w);
+    let b = ask(&mut w, json!({ "do": "newTeam", "name": "Garden", "prefix": "GRD" }))["id"].as_str().unwrap().to_string();
+    let mut ids = vec![];
+    for t in [&a, &b] {
+        ids.push(ask(&mut w, json!({ "do": "create", "team": t, "title": "Made", "status": "todo" }))["id"].as_str().unwrap().to_string());
+    }
+    w.notice(); // as each tick of the app does
+    let list = |w: &mut Workspace, scope: &str| ask(w, json!({ "do": "list", "scope": scope, "group": "status", "layout": "list" }));
+    assert_eq!((&list(&mut w, "mine")["count"], &list(&mut w, "created")["count"], &list(&mut w, "subscribed")["count"]), (&json!(0), &json!(2), &json!(2)));
+    // the teams' groups of one name are one
+    let made = list(&mut w, "created");
+    let todo: Vec<&Value> = made["groups"].as_array().unwrap().iter().filter(|g| g["name"] == "Todo").collect();
+    assert_eq!((todo.len(), &todo[0]["count"], todo[0]["rows"].as_array().unwrap().len()), (1, &json!(2), 2));
+    ask(&mut w, json!({ "do": "subscribe", "issue": ids[0], "on": false }));
+    assert_eq!(list(&mut w, "subscribed")["count"], 1);
+    ask(&mut w, json!({ "do": "set", "ids": [ids[1]], "field": "status", "value": "done" }));
+    assert_eq!((&list(&mut w, "created")["count"], &list(&mut w, "subscribed")["count"]), (&json!(1), &json!(0)), "closed ones are not listed");
+}

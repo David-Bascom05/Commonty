@@ -488,6 +488,8 @@ impl Workspace {
                     "deleted" => true,
                     "triage" => kind == Some(StatusKind::Triage) && !i.snoozed.is_some_and(|d| d > day),
                     "mine" => i.assignee.as_deref() == Some(&self.me) && !kind.is_some_and(|k| k.closed()),
+                    "created" => i.creator == self.me && !kind.is_some_and(|k| k.closed()),
+                    "subscribed" => self.personal.subscribed(&i.id) && !kind.is_some_and(|k| k.closed()),
                     "backlog" => kind == Some(StatusKind::Backlog),
                     "active" => kind.is_some_and(|k| k != StatusKind::Triage && !k.closed()),
                     "cycle" => current.is_some() && cycle_fn(i) == current,
@@ -715,7 +717,16 @@ impl Workspace {
                 let cols = if group == Group::None { &Group::Status } else { &group };
                 out_board = serde_json::to_value(views::board(&refs, cols, &lanes, order, &names)).unwrap_or(Value::Null);
             } else {
-                out_groups.extend(views::group(&refs, &group, order, &names, true));
+                for g in views::group(&refs, &group, order, &names, true) {
+                    // of several teams, what is called the same is one group
+                    match out_groups.iter_mut().find(|x: &&mut views::Bucket| teams.len() > 1 && x.name == g.name) {
+                        Some(x) => {
+                            x.count += g.count;
+                            x.rows.extend(g.rows);
+                        }
+                        None => out_groups.push(g),
+                    }
+                }
             }
         }
         Ok(json!({ "rows": rows, "groups": out_groups, "board": out_board, "count": rows.len() }))

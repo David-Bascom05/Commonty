@@ -382,6 +382,10 @@ async function rowsOfProjects(p, width) {
     const acts = [...document.querySelectorAll(".pj-row .acts")][0]?.querySelectorAll("button") ?? [];
     no("Triage's answers have no names", [...acts].map((b) => b.ariaLabel).join() === "Accept,Decline,Duplicate,Snooze");
     m.go("projects", { place: { kind: "mine" } }); await wait(300);
+    for (const [name, scope] of [["Created", "created"], ["Subscribed", "subscribed"], ["Assigned", "mine"]]) {
+      [...document.querySelectorAll(".pj-bar button")].find((b) => b.textContent === name)?.click(); await wait(200);
+      no("My issues: " + name + " is not asked for", window.__sent.findLast((a) => a.do === "list")?.scope === scope && $(".pj-nav-item.on .label")?.textContent === "My issues");
+    }
     no("My issues shows groups of nothing", ![...document.querySelectorAll(".pj-group .n")].some((n) => n.textContent === "0"));
     return found; })()`);
 }

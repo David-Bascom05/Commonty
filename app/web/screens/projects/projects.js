@@ -92,7 +92,7 @@ async function loadHome() {
 function listAction(p = place) {
   const s = shape(p);
   const a = { do: "list", layout: s.layout, group: s.layout === "calendar" ? "none" : s.group, lanes: s.lanes, order: s.order, filter: s.filter };
-  if (p.kind === "mine") return { ...a, scope: "mine", layout: "list" };
+  if (p.kind === "mine") return { ...a, scope: p.scope || "mine", layout: "list" };
   if (p.kind === "project") return { ...a, team: p.team, scope: `project:${p.project}` };
   return { ...a, team: p.team, scope: p.scope ?? "" };
 }
@@ -387,7 +387,7 @@ function issueMenu(e) {
 }
 
 function navItem(label, p, { count, ic, sub } = {}) {
-  const on = placeKey(p) === placeKey(besideInbox() ? place.from : place);
+  const on = p.kind === "mine" ? place.kind === "mine" : placeKey(p) === placeKey(besideInbox() ? place.from : place);
   return el("button", { type: "button", className: `pj-nav-item${sub ? " sub" : ""}${on ? " on" : ""}`, ariaCurrent: on ? "page" : undefined,
     onclick: () => moveTo(p) },
   ic ? icon(ic, 16) : null, el("span", { className: "label", text: label }), count ? el("span", { className: "count", text: String(count) }) : null);
@@ -576,6 +576,7 @@ function toolbar(s, triage) {
   if (!triage && place.kind !== "mine" && place.scope !== "deleted") {
     bar.append(seg("Layout", [["list", "List"], ["board", "Board"], ["calendar", "Calendar"]], s.layout, (v) => { s.layout = v; draw(); refresh(); }));
   }
+  if (place.kind === "mine") bar.append(seg("Which", [["", "Assigned"], ["created", "Created"], ["subscribed", "Subscribed"]], place.scope ?? "", (scope) => moveTo({ kind: "mine", scope })));
   bar.append(displayFor(s));
   const v = viewNow();
   if (v) bar.append(starButton("view", v.id, place.team, v.name));
