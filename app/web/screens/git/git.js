@@ -2349,7 +2349,7 @@ async function theirDays(list, about) {
   const repos = [];
   await Promise.all(Array.from({ length: 4 }, async () => {
     for (let r = waiting.shift(); r; r = waiting.shift()) {
-      const a = await about(r.name).catch(() => null);
+      const a = await about(r.name).catch(() => null); // the card counts it among those not counted
       if (a?.days) repos.push({ name: r.name, days: a.days });
     }
   }));
