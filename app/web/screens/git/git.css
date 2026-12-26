@@ -76,6 +76,14 @@ c-badge.vis { height: 22px; padding: 0 9px; border-radius: 11px; }
 .repo-row p { margin: 0; font-size: 14px; color: var(--ink-2); }
 .repo-row .meta { display: flex; align-items: center; gap: 20px; font-size: 13px; color: var(--ink-2); }
 .repo-row .meta:empty { display: none; }
+.git .stars { display: inline-flex; align-items: center; gap: 4px; font-variant-numeric: tabular-nums; }
+.git .gbtn.star .n { color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.git .gbtn.star[aria-pressed="true"] .icon { color: var(--amber, var(--link)); }
+.git .orders { display: flex; gap: 16px; margin-left: auto; font-size: var(--t-sm); }
+.git .orders a { color: var(--ink-2); }
+.git .orders a[aria-current] { color: var(--ink); font-weight: 700; }
+.git .starred { margin-top: 32px; }
+.git .starred .head { flex-wrap: wrap; gap: 8px 20px; margin-bottom: 14px; }
 
 .git-home { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 32px; }
 .side-col { display: flex; flex-direction: column; gap: 16px; }
@@ -403,8 +411,8 @@ c-repohead .forked a { color: var(--link); }
 .git .thead { display: flex; align-items: flex-start; gap: 12px; }
 .git .thead h1 { font-size: 26px; font-weight: 700; overflow-wrap: anywhere; }
 .git .thead h1 .num { color: var(--ink-3); font-weight: 400; }
-.git .retitle-form { flex: 1; display: flex; gap: 10px; }
-.git .retitle-form .retitle { flex: 1; }
+.git .retitle-form { flex: 1; display: flex; flex-wrap: wrap; gap: 10px; }
+.git .retitle-form .retitle { flex: 1 1 220px; min-width: 0; }
 .git .tstatus { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 14px; color: var(--ink-2); padding-bottom: 14px; border-bottom: 1px solid var(--line-soft); }
 .git .tstatus b { color: var(--ink); }
 .git .by-name { font-weight: 600; color: inherit; }
@@ -450,6 +458,7 @@ c-repohead .forked a { color: var(--link); }
 .git .tside .check-row .wf { color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .git .tside.merge.ready { border-color: var(--green); }
 .git .tside.merge .why { color: var(--ink-2); }
+.git .tside.merge .whys { display: contents; }
 .git .tside.merge .row { display: flex; gap: 10px; }
 .git .tside.merge c-select { flex: 1; min-width: 0; }
 

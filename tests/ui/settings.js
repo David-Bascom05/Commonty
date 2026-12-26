@@ -73,6 +73,28 @@ const TESTS = {
     must(p.asked("setPublic").length === 1, "not made private");
     must(p.toasts.some((t) => t.includes("already fetched")), `no word on copies already fetched: ${p.toasts}`);
   },
+  async "who can post is chosen, and a member blocked and let in again"() {
+    let state = { everyone: true, blocked: [] }, refuse = false;
+    const posting = (repo, change) => {
+      if (change && refuse) fails();
+      if (change?.everyone !== undefined) state.everyone = change.everyone;
+      if (change?.member) state.blocked = change.blocked ? [{ key: "ab12", name: change.member }] : [];
+      return structuredClone(state);
+    };
+    const p = await page("access", { repo: { public: true }, posting });
+    type("Who can open issues and comment", "me"); await settle();
+    must(state.everyone === false && setting("Who can open issues and comment").textContent.includes("Saved"), "not narrowed");
+    refuse = true;
+    type("Who can open issues and comment", "everyone"); await settle();
+    must(shows("Who can open issues and comment") === "me" && box.textContent.includes("the box said no"), "shown as chosen though refused");
+    refuse = false;
+    type("Blocked members", "@bob"); await press("Block");
+    must(setting("bob") && state.blocked[0].name === "bob", "bob is not blocked");
+    await press("Unblock");
+    must(!setting("bob") && JSON.stringify(p.asked("posting").at(-1)) === JSON.stringify(["posting", "garden", { member: "ab12", blocked: false }]), "bob is not let in");
+    await page("access", { posting });
+    must(!setting("Blocked members"), "offered on a private repository, where no one else posts");
+  },
   async "a default branch that was not saved is not shown as chosen"() {
     await page("general", { describe: fails });
     type("Default branch", "dry");

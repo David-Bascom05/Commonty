@@ -146,8 +146,17 @@ where the list's one file allows:
 - The list is decrypted and parsed once per change of it, kept in the
   sitting's memory (a lock drops it) and read from there.
 - The screen asks for 100 messages at a time, and more as it is scrolled.
-- A search reads at most 300 message texts a page and goes on page by page,
-  newest first.
+- A search reads the texts this device keeps for it: in small letters, the
+  first 64 KB of each message, compressed and sealed to a key of this
+  device's, in a file of the app's (`mail-search-<account>`), which is never
+  synced. They are taken when a message is read anyway, and behind the window
+  from those still on this device; none is fetched for it. A deleted
+  message's text goes with it, and the file lost or damaged is made again.
+  Messages it does not have are read themselves, at most 300 a page, newest
+  first.
+- New mail is shown and opens before it is saved, from the sitting's memory.
+  Its copies on the boxes stay until it is saved, so an app that closes
+  meanwhile takes it in again. Of a great many at once the first twenty are.
 - Opening a message reads that message. The screen marks it read behind it,
   so opening never waits for a sync.
 - A look for new mail that finds none, with the list unchanged, reads nothing
@@ -155,8 +164,8 @@ where the list's one file allows:
   reads and locking go on meanwhile.
 
 Still growing with the mailbox: a change to one message (read, spam, a label,
-new mail) rewrites the whole list, and a search that goes to the end reads
-every text once.
+new mail) rewrites the whole list, behind what the screen shows, and a search
+that goes to the end looks through every text once.
 
 ## Drafts
 
