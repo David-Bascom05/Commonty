@@ -51,7 +51,7 @@ pub(crate) fn settled(d: &Device, ids: &[String]) {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub(crate) fn any(d: &Device) -> bool {
     with(d, |a| !a.0.is_empty())
 }
