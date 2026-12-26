@@ -152,7 +152,6 @@ fn a_mail_that_waits_and_is_changed_or_wrong_goes_to_nobody() {
     away.go(REFUSES);
     let t = text("bob", "", "", "at ten");
     assert_eq!(go(ann, &t, keep(ann, &t)).unwrap()["waits"], true);
-    std::thread::sleep(Duration::from_millis(1100));
     let changed = DraftText { body: "at noon".into(), ..t };
     keep(ann, &changed);
     away.back();
@@ -168,4 +167,131 @@ fn a_mail_that_waits_and_is_changed_or_wrong_goes_to_nobody() {
     assert_eq!(tries(), json!({ "sent": 0, "waiting": 0, "problems": [{ "id": ID, "why": "nobody is not a member" }] }));
     assert_eq!(tries()["problems"], json!([]));
     assert_eq!(ann.mail(&Mail::Drafts).unwrap()[0]["waits"], false);
+}
+
+fn tries(d: &Device) -> Value {
+    d.mail(&Mail::SendWaiting { but: vec![] }).unwrap()
+}
+
+// two that wait for bob, "one" and "two", and the line back
+fn two_wait(ann: &Device, away: &Away) {
+    away.go(REFUSES);
+    for (id, body) in [(ID, "one"), (OTHER, "two")] {
+        assert_eq!(go(ann, &text("bob", "", "", body), keep_as(ann, id, &text("bob", "", "", body))).unwrap()["waits"], true);
+    }
+    away.back();
+}
+
+const OTHER: &str = "0123456789abcdef0123456789abcdee";
+
+fn keep_as(d: &Device, id: &str, t: &DraftText) -> DraftRef {
+    let on = d.mail(&Mail::DraftOpen { id: id.into() }).unwrap()["stamp"].as_str().map(String::from);
+    let saved = d.mail(&Mail::DraftSave { id: id.into(), text: t.clone(), on, now: true }).unwrap();
+    DraftRef { id: id.into(), stamp: saved["stamp"].as_str().unwrap().into() }
+}
+
+fn bodies(who: &(Device, PathBuf)) -> Vec<String> {
+    receive(who);
+    let l = list(&who.0, MailFilter::default());
+    let open = |e: &Value| who.0.mail(&Mail::Open { id: e["id"].as_str().unwrap().into(), quietly: true }).unwrap()["parts"].to_string();
+    let mut all: Vec<_> = l["entries"].as_array().unwrap().iter().map(open).collect();
+    all.sort();
+    all
+}
+
+#[test]
+fn a_mail_that_waits_does_not_go_once_it_is_discarded() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut w = world(tmp.path());
+    let (ann, away) = &ann(&mut w);
+    let bob = &w.member("bob");
+    pump(&w.svc, &w.mail, now());
+    let hold = |held: bool| ann.mail(&Mail::DraftHold { id: ID.into(), held }).unwrap();
+    two_wait(ann, away);
+    hold(true);
+    assert_eq!(tries(ann)["sent"], 1);
+    // the app ends before the Undo has passed: it is a draft
+    ann.lock(Why::Asked);
+    ann.unlock_now(Some("654321"), &|_| Ok(())).unwrap();
+    assert_eq!(tries(ann), json!({ "sent": 0, "waiting": 0, "problems": [] }));
+    assert_eq!(bodies(bob).len(), 1);
+    let left = ann.mail(&Mail::Drafts).unwrap();
+    assert_eq!((left.as_array().unwrap().len(), &left[0]["id"], &left[0]["waits"]), (1, &json!(ID), &json!(false)));
+    // Undo: it waits again
+    hold(false);
+    assert_eq!(ann.mail(&Mail::Drafts).unwrap()[0]["waits"], true);
+    assert_eq!(tries(ann)["sent"], 1);
+    assert_eq!(bodies(bob).len(), 2);
+}
+
+#[test]
+fn what_is_changed_or_discarded_while_another_goes_does_not_go() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut w = world(tmp.path());
+    let (ann, away) = &ann(&mut w);
+    let (bob, carol) = (&w.member("bob"), &w.member("carol"));
+    pump(&w.svc, &w.mail, now());
+    // both changed while the first goes, whichever it is
+    two_wait(ann, away);
+    let d = ann.clone();
+    crate::send::stop::then(ann, 1, Box::new(move || {
+        for id in [ID, OTHER] {
+            keep_as(&d, id, &text("bob", "", "", "three"));
+        }
+        Ok(())
+    }));
+    for _ in 0..3 {
+        tries(ann);
+    }
+    let had = bodies(bob);
+    assert!(had.len() == 1 && !had[0].contains("three"), "{had:?}");
+    // the new words are all there, also of the one that went
+    for id in [ID, OTHER] {
+        let now = ann.mail(&Mail::DraftOpen { id: id.into() }).unwrap();
+        assert_eq!((&now["body"], &now["waits"]), (&json!("three"), &json!(false)));
+        ann.mail(&Mail::DraftRemove { draft: DraftRef { id: id.into(), stamp: now["stamp"].as_str().unwrap().into() } }).unwrap();
+    }
+    // discarded between two people: the second does not get it
+    const THIRD: &str = "0123456789abcdef0123456789abcded";
+    away.go(REFUSES);
+    let t = text("bob, carol", "", "", "four");
+    assert_eq!(go(ann, &t, keep_as(ann, THIRD, &t)).unwrap()["waits"], true);
+    away.back();
+    let d = ann.clone();
+    crate::send::stop::then(ann, 1, Box::new(move || d.mail(&Mail::DraftHold { id: THIRD.into(), held: true }).map(drop)));
+    assert_eq!(tries(ann), json!({ "sent": 0, "waiting": 0, "problems": [] }));
+    assert_eq!(tries(ann)["sent"], 0);
+    assert_eq!((bodies(bob).len(), bodies(carol).len()), (2, 0));
+}
+
+#[test]
+fn only_what_send_was_pressed_for_goes_later() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut w = world(tmp.path());
+    let (ann, away) = &ann(&mut w);
+    let bob = &w.member("bob");
+    pump(&w.svc, &w.mail, now());
+    away.go(REFUSES);
+    // another text took the draft's place before Send was heard, in the same
+    // second: neither goes by itself
+    let draft = keep(ann, &text("bob", "", "", "ours"));
+    keep(ann, &text("bob", "", "", "theirs"));
+    assert_eq!(go(ann, &text("bob", "", "", "ours"), draft).unwrap_err(), "The mail service did not answer: not sent");
+    assert_eq!(ann.mail(&Mail::Drafts).unwrap()[0]["waits"], false);
+    away.back();
+    assert_eq!(tries(ann)["sent"], 0);
+    assert_eq!(bodies(bob).len(), 0);
+    // changed within the second that Send was pressed in
+    away.go(REFUSES);
+    let t = text(" bob ,", "", "", "ours");
+    assert_eq!(go(ann, &text("bob ,", "", "", "ours"), keep(ann, &t)).unwrap()["waits"], true);
+    keep(ann, &text("bob", "", "", "changed"));
+    away.back();
+    assert_eq!(tries(ann)["sent"], 0);
+    // and the names as the window sends them, without the spaces, are the same
+    away.go(REFUSES);
+    assert_eq!(go(ann, &text("bob ,", "", "", "ours"), keep(ann, &t)).unwrap()["waits"], true);
+    away.back();
+    assert_eq!(tries(ann)["sent"], 1);
+    assert_eq!(bodies(bob).len(), 1);
 }

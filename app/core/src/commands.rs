@@ -581,6 +581,8 @@ pub enum Mail {
     DraftSave { id: String, text: DraftText, #[serde(default)] on: Option<String>, #[serde(default)] now: bool },
     /// discarded: what `stamp` stands for, on every device
     DraftRemove { draft: DraftRef },
+    /// one that waits to be sent does not go while its discard can be undone
+    DraftHold { id: String, held: bool },
     /// the mails that wait because the mail service gave no answer, but for
     /// those the window has in hand
     SendWaiting { but: Vec<String> },
