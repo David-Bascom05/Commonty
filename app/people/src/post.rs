@@ -425,6 +425,9 @@ struct TakenOff {
     // when its recovery key last asked for one, 0: never. How many it did, and how
     // many of those were called off, is not said
     by_root: u64,
+    // how often its recovery key was replaced: what was asked before that, and
+    // called off, is forgotten with it
+    rotations: u64,
 }
 
 impl TakenOff {
@@ -433,18 +436,17 @@ impl TakenOff {
         let gone: BTreeSet<Key> = w.removed.iter().copied().chain(w.pending.iter().map(|p| p.key)).collect();
         let asked = w.asks.iter().map(|a| a.n).sum::<u64>();
         let all = [&w.root[..], &w.asked_at.to_be_bytes(), &asked.to_be_bytes(), &gone.iter().flatten().copied().collect::<Vec<u8>>()].concat();
-        Some(TakenOff { ways: blake3::hash(&all).to_hex().to_string(), gone: gone.len() as u64, asked, by_root: w.asked_at })
+        Some(TakenOff { ways: blake3::hash(&all).to_hex().to_string(), gone: gone.len() as u64, asked, by_root: w.asked_at, rotations: w.rotations })
     }
 
     // how many newer keys may be to come since `had` was read, or since ever
     fn more(&self, had: Option<&crate::kept::Theirs>) -> u64 {
-        let (gone, asked, by_root) = had.map_or((0, 0, 0), |h| (h.gone, h.asked, h.by_root));
-        if self.by_root != 0 && self.by_root != by_root {
+        let (gone, asked, by_root, rotations) = had.map_or((0, 0, 0, 0), |h| (h.gone, h.asked, h.by_root, h.rotations));
+        // nothing says how many
+        if self.rotations != rotations || (self.by_root != 0 && self.by_root != by_root) {
             return u64::MAX;
         }
-        // the count begins again with a new recovery key
-        let asked = if self.asked < asked { self.asked } else { self.asked - asked };
-        self.gone.saturating_sub(gone).max(asked).max(u64::from(had.is_some()))
+        self.gone.saturating_sub(gone).max(self.asked.saturating_sub(asked)).max(u64::from(had.is_some()))
     }
 }
 
@@ -468,7 +470,7 @@ fn their_key(sitting: &Sitting, to: &Key) -> Result<Key, String> {
     let owed = same.map_or_else(|| off.more(had.as_ref()).saturating_add(had.as_ref().map_or(0, |h| h.owed)), |h| h.owed);
     let owed = owed.saturating_sub(had.as_ref().map_or(0, |h| gen.saturating_sub(h.gen)));
     let new = crate::kept::Theirs {
-        key: hex::encode(key), gen, ways: off.ways, gone: off.gone, asked: off.asked, by_root: off.by_root, owed, doubt: false,
+        key: hex::encode(key), gen, ways: off.ways, gone: off.gone, asked: off.asked, by_root: off.by_root, rotations: off.rotations, owed, doubt: false,
         since: same.map_or(t, |h| h.since), at: had.as_ref().map_or(t, |h| t.max(h.at + 1)),
     };
     changing(sitting, |r| {

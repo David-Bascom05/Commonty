@@ -1324,6 +1324,43 @@ fn a_removal_called_off_does_not_pass_for_the_next_one() {
     }
 }
 
+// The recovery key replaced moves the key too, and with it the names log forgets
+// what was asked before: a removal called off before or after it is not missed
+#[test]
+fn a_removal_called_off_beside_a_new_recovery_key_is_not_missed() {
+    for off_first in [true, false] {
+        asked_off(0, |w, ann, ben, moved, says| {
+            let first = Phone::of(ben, ann);
+            let lost = Phone { key: SigningKey::from_bytes(&[72; 32]), pass: Pass(first.pass.0), ..first };
+            let old = Keys::from_recovery(&w.recovery.lock().unwrap()["ben"]).unwrap();
+            let new = SigningKey::from_bytes(&[73; 32]);
+            let users = ben.users().unwrap();
+            let me = ben.with_client(|c| Ok(c.device_key())).unwrap();
+            lost.on(ben);
+            let called_off = |root: &dyn Speaker| {
+                lost.ask_off(ben);
+                users.cancel_removal(&first.me, root, &lost.key.verifying_key().to_bytes()).unwrap();
+            };
+            if off_first {
+                called_off(&Speak(old.signer()));
+            }
+            let step = users.rotate_root_signed(&first.me, &Speak(old.signer()), &new, &Speak(me.as_ref())).unwrap();
+            users.send_signed(&step).unwrap();
+            if !off_first {
+                called_off(&new);
+            }
+            moved(1);
+            assert_eq!(says(), 1);
+            for d in [ann, ben] {
+                days_later(d, 8);
+                w.reach(d);
+            }
+            moved(2);
+            assert_eq!(says(), 2, "called off first: {off_first}");
+        });
+    }
+}
+
 // A round reads the list, and the device is locked and unlocked before it saves:
 // what was chosen meanwhile stands
 #[test]

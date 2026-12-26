@@ -79,12 +79,14 @@ pub struct Theirs {
     /// (`post::TakenOff`), and how many: when that changes, so does the key
     pub ways: String,
     pub gone: u64,
-    /// how many its devices had asked for, called off or not, and when its
-    /// recovery key last asked
+    /// how many its devices had asked for, called off or not, when its recovery
+    /// key last asked, and how often that key was replaced
     #[serde(default)]
     pub asked: u64,
     #[serde(default)]
     pub by_root: u64,
+    #[serde(default)]
+    pub rotations: u64,
     /// how many newer keys are still to come for those; 0: this one stands
     pub owed: u64,
     /// since when the names log says that, as seen here

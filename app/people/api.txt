@@ -60,6 +60,7 @@ crate::kept: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub stru
 crate::kept: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Theirs :: pub gone: u64
 crate::kept: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Theirs :: pub key: String
 crate::kept: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Theirs :: pub owed: u64
+crate::kept: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Theirs :: pub rotations: u64
 crate::kept: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Theirs :: pub since: u64
 crate::kept: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Theirs :: pub ways: String
 crate::kept: #[derive(Clone, Default, Serialize, Deserialize)] pub struct Kept
