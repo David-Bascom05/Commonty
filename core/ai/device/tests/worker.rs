@@ -84,15 +84,16 @@ fn what_was_read_of_a_start_outlives_its_process_and_nothing_else_does() {
         let (mut text, mut looked) = (String::new(), 0);
         w.turn().load(CHAT_SHA, &chat_model(), false).unwrap();
         w.turn().run(&job, &mut |e| {
-            if let Event::Text { text: t } = e {
-                looked += u32::from(t.is_empty() && text.is_empty());
-                text += &t;
+            match e {
+                Event::Reading { .. } => looked += 1,
+                Event::Text { text: t } => text += &t,
+                _ => {}
             }
             Flow::Go
         }).unwrap();
         (text, looked)
     };
-    // each stretch of the question is asked about before it is read
+    // each stretch of the question is told before it is read
     let (first, whole) = ask(true, &w);
     assert!(whole > 3, "{whole}");
     w.end();

@@ -68,7 +68,7 @@ function modelRow(m, first = false) {
 
 // AI on a box: the switch, and its model while it is on
 function boxRows(b) {
-  return [el("c-row", { icon: "box", title: b.name, meta: "Reads a chat while it answers",
+  return [el("c-row", { icon: "box", title: `AI on ${b.name}`, meta: "Reads a chat while it answers",
     end: toggle(`AI on ${b.name}`, b.on, (on) => act(ask({ do: on ? "boxOn" : "boxOff", box: b.id }))) }), b.on ? boxRow(b) : null];
 }
 
