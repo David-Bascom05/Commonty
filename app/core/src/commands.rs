@@ -533,8 +533,14 @@ pub enum Mail {
     /// what the boxes hold, taken in, and the addresses asked for again: the
     /// screen calls it behind the list it has drawn
     TakeIn,
-    Open { id: String },
+    /// `quietly` writes nothing (the screen marks it read after), so it
+    /// waits for no sync
+    Open { id: String, #[serde(default)] quietly: bool },
     Mark { id: String, read: Option<bool>, spam: Option<bool> },
+    /// the same for several at once, as one change; `archived` puts them away
+    /// or back into the inbox. Answers the `ids` it changed something of,
+    /// which are what an Undo puts back
+    MarkAll { ids: Vec<String>, #[serde(default)] read: Option<bool>, #[serde(default)] spam: Option<bool>, #[serde(default)] archived: Option<bool> },
     Label { id: String, label: String, on: bool },
     /// to a member: sealed for them on this device. To an alias, only once
     /// the person confirms the username it reaches (`confirm`): the mail
@@ -546,13 +552,15 @@ pub enum Mail {
     /// files picked by the person in the system's own dialog, added to a
     /// draft's: the window never names a file
     Attach { #[serde(default)] files: Vec<DraftFile> },
+    /// the same with the files last dropped on the window, whose paths the
+    /// app keeps to itself
+    AttachDropped { #[serde(default)] files: Vec<DraftFile> },
     /// every draft, the newest first
     Drafts,
     DraftOpen { id: String },
     /// kept on this device before the answer: works locked and offline
-    /// `on` is what of it the window had when this was typed (none: new);
-    /// `now` when the screen goes (left, hidden, locking), with no pause
-    DraftSave { id: String, text: DraftText, #[serde(default)] on: Option<String>, #[serde(default)] now: bool },
+    /// `on` is what of it the window had when this was typed (none: new)
+    DraftSave { id: String, text: DraftText, #[serde(default)] on: Option<String> },
     /// discarded: what `stamp` stands for, on every device
     DraftRemove { draft: DraftRef },
     /// the draft the window has open (and where in it), or none
@@ -561,6 +569,9 @@ pub enum Mail {
     /// one attachment, written where the person picks in the system's own
     /// dialog; never opened
     Save { id: String, index: usize },
+    /// a piece of one attachment from byte `from` on, for the page's own
+    /// viewer: `size`, `id` (which bytes these are) and `data` in base64
+    Look { id: String, index: usize, #[serde(default)] from: usize },
     /// a link of the message, by its place in `MailMessage::links`, opened in
     /// the system browser
     OpenLink { id: String, index: usize },
@@ -579,9 +590,13 @@ pub struct DraftText {
     pub files: Vec<DraftFile>,
 }
 
-/// A file attached to a draft, kept by the hash of its bytes
+/// A file attached to a draft, kept under `id`, a random name: one made from
+/// its bytes would tell whoever has the disk which file it is
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct DraftFile {
+    /// none in a draft of the version before: its files are kept by hash
+    #[serde(default)]
+    pub id: String,
     pub name: String,
     pub mime: String,
     pub size: u64,
@@ -607,8 +622,15 @@ pub struct MailFilter {
     pub spam: bool,
     /// the mail this account sent instead of the inbox
     pub sent: bool,
-    /// searched on the device, in the summaries and the messages themselves
+    /// what was archived instead of the inbox
+    pub archived: bool,
+    /// searched on the device, in the summaries and the messages themselves:
+    /// everywhere but spam, unless one of the folders above is named
     pub text: Option<String>,
+    /// the most entries answered, and where to go on from (`MailList::next`);
+    /// none: all of them
+    pub limit: Option<usize>,
+    pub after: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -638,6 +660,18 @@ pub struct MailEntry {
     /// the display name looks like an address other than `from_address`
     pub spoofed: bool,
     pub attachments: u32,
+    /// every message of its conversation, oldest first and itself among them;
+    /// empty for one that stands alone
+    pub conversation: Vec<String>,
+}
+
+/// Another message of the conversation an open one is in
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct MailTurn {
+    pub entry: MailEntry,
+    /// its first words
+    pub start: String,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -649,12 +683,18 @@ pub struct MailList {
     pub unread: usize,
     /// the member's addresses: username, earlier names, aliases
     pub addresses: Vec<String>,
+    /// every label in use
+    pub labels: Vec<String>,
+    /// set when there is more to look at: ask again with it as `after`
+    pub next: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct MailMessage {
     pub entry: MailEntry,
+    /// the others of its conversation, oldest first
+    pub conversation: Vec<MailTurn>,
     pub text: String,
     /// the sandboxed frame's document (crate::message::show), or none
     pub html: Option<String>,
