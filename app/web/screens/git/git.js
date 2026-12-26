@@ -2601,10 +2601,15 @@ export function appData(call, me, onChange) {
       const quiet = (p) => p.catch(() => {});
       for (const get of [() => this.branches(o, r), () => this.tags(o, r), () => this.runs(o, r), () => this.releases(o, r), () => this.issues(o, r, "issue", "open"), () => this.issues(o, r, "pull", "open"),
         () => this.tree(o, r, ref, ""), () => this.commits(o, r, ref, "", 1), () => this.readme(o, r, ref), () => this.commits(o, r, ref, "", 30)]) quiet(get());
-      if (ahead.has(`${o}/${r}`)) return;
-      ahead.add(`${o}/${r}`);
-      for (const get of [() => this.packages(o, r), () => this.activity(o, r), () => this.issues(o, r, "issue", "closed"), () => this.issues(o, r, "pull", "closed"),
-        ...(own(o) ? [() => this.images(r, ref), () => this.caches(r), () => this.actions(r)] : [])]) quiet(get());
+      const once = { packages: () => this.packages(o, r), activity: () => this.activity(o, r), closed: () => this.issues(o, r, "issue", "closed"), closedPulls: () => this.issues(o, r, "pull", "closed"),
+        ...(own(o) ? { images: () => this.images(r, ref), caches: () => this.caches(r), actions: () => this.actions(r) } : {}) };
+      for (const [what, get] of Object.entries(once)) {
+        const key = `${o}/${r}\n${what}`;
+        if (ahead.has(key)) continue;
+        ahead.add(key);
+        // not answered, as before a first push: read again with the next page
+        get().catch(() => ahead.delete(key));
+      }
     },
     newForkPull: (r, title, body, base, head, draft) => wrote(call({ do: "newForkPull", repo: r, title, body, base, head, draft })),
     notifications: () => call({ do: "notifications" }),
