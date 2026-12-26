@@ -92,6 +92,7 @@ FILES = {
     "app/web/screens/photos/added.test.mjs": ("tests/default.nix", "${../app/web/screens/photos/added.test.mjs}"),
     "app/web/screens/photos/glances.test.mjs": ("tests/default.nix", "${../app/web/screens/photos/glances.test.mjs}"),
     "app/web/reminders.test.mjs": ("tests/default.nix", " web/reminders.test.mjs"),
+    "app/web/shared/editor/adds.test.mjs": ("tests/default.nix", " web/shared/editor/adds.test.mjs"),
     "app/web/shared/editor/dates.test.mjs": ("tests/default.nix", " web/shared/editor/dates.test.mjs"),
     "app/web/shared/editor/kinds.test.mjs": ("tests/default.nix", " web/shared/editor/kinds.test.mjs"),
     "app/web/shared/editor/lines.test.mjs": ("tests/default.nix", " web/shared/editor/lines.test.mjs"),

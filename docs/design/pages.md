@@ -846,6 +846,15 @@ the document model in JavaScript).
   written down outside the documents. No notice of the system comes yet: it
   would show a page's words on a locked screen.
 
+## Buttons
+
+- A line that adds lines when it is pressed: right under it, the cursor in
+  the first, taken back by one Undo. Its name and its lines are set in a
+  panel, the lines written as in a page.
+- It is a line of text whose words are its name, with the property `button`:
+  the lines as Markdown (`pages_button.rs`). Older apps show the name as a
+  line and keep the property, though their Duplicate drops it.
+
 ## People
 
 - "@" offers the people of the organisations and families the person is in,

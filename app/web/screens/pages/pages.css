@@ -214,6 +214,12 @@
 .pages-screen .filecard > .fplay { flex: 0 1 auto; min-width: 0; }
 .pages-screen .filecard > audio.fplay { width: 420px; }
 /* (a small one has room for its buttons, which would stand past the window's side) */
+.pages-screen .pbutton { display: flex; align-items: center; gap: var(--s1); padding: 3px 0; }
+.pages-screen .pbutton > .dbx { margin-left: auto; }
+.pbuttonform { display: flex; flex-direction: column; gap: var(--s4); }
+.pbuttonform .adds { display: flex; flex-direction: column; gap: 6px; }
+.pbuttonform .label { font-weight: 600; font-size: 13px; }
+.pbuttonform .go { display: flex; justify-content: flex-end; }
 .pages-screen .filecard.pic.seen { min-width: 128px; min-height: 48px; }
 .pages-screen .filecard.pic.seen > .dbx,
 .pages-screen .filecard.pic.seen > .fsave { position: absolute; top: 8px; right: 8px; border-radius: var(--r-sm); background: var(--paper); }

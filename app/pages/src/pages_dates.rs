@@ -153,6 +153,16 @@ mod tests {
         }
     }
 
+    // and with the line under it a button: the older app shows its name, and parts it
+    #[test]
+    fn an_older_app_keeps_the_buttons() {
+        for saved in [&include_bytes!("../tests/button-0.14.json")[..], include_bytes!("../tests/button-main.json")] {
+            let r = shown(saved).1;
+            assert_eq!((&r[1]["type"], &r[1]["text"], &r[1]["button"]), (&json!("button"), &json!("Then "), &json!("- [ ] Shop")));
+            assert_eq!((&r[2]["type"], &r[2]["text"]), (&json!("text"), &json!("New Year")));
+        }
+    }
+
     #[test]
     fn a_person_is_an_accounts_key() {
         let mut p = pages();
@@ -175,6 +185,7 @@ mod tests {
             { "do": "mark", "block": b, "start": 9, "end": 15, "key": key, "value": v },
             { "do": "add_block", "after": b, "new": "w", "type": "text" }, { "do": "set_text", "block": "w", "text": "Then New Year" },
             { "do": "mark", "block": "w", "start": 5, "end": 13, "key": key, "value": v2 }]));
+        if std::env::var("BUTTON").is_ok() { edit(&mut p, &page, json!([{ "do": "set_prop", "block": "w", "key": "button", "value": "- [ ] Shop" }])); }
         p.push(&mut ma).unwrap();
         let all: BTreeMap<String, String> = files.borrow().iter().map(|(n, b)| (n.clone(), STANDARD.encode(b))).collect();
         std::fs::write(std::env::var("DATES").unwrap(), serde_json::to_vec(&all).unwrap()).unwrap();

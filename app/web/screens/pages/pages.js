@@ -164,7 +164,7 @@ function drawTaken(v, data) {
   if (now !== mirror.title) repaint(title, mirror.title, now, () => { title.textContent = now; });
   field.show(data.icon ?? "");
   Object.assign(mirror, { title: now, icon: data.icon, drawn: data.drawn });
-  const shape = (b) => JSON.stringify([b.id, b.type, b.checked, b.name, b.namespace, b.photo, b.title, b.icon, b.tone, b.depth, b.column, b.inline, b.kind, CARDS.includes(b.type) && Boolean(b.text),
+  const shape = (b) => JSON.stringify([b.id, b.type, b.checked, b.name, b.namespace, b.photo, b.title, b.icon, b.tone, b.depth, b.column, b.inline, b.kind, b.button, b.type === "button" ? b.text : CARDS.includes(b.type) && Boolean(b.text),
     b.table && [b.table.header, b.table.side, b.table.cols, b.table.rows.map((r) => [r.id, r.cells.map((c) => c.id)])]]);
   const words = (b) => JSON.stringify([b.text ?? "", b.spans?.map((x) => [x.text, [...x.marks].sort(), x.color, x.highlight, x.link, x.emoji, x.date, x.mention, x.page, x.title, x.icon, x.gone])]);
   const same = mirror.blocks.map(shape).join() === data.blocks.map(shape).join();
@@ -178,7 +178,7 @@ function drawTaken(v, data) {
     const b = nb.id && had.get(nb.id);
     if (!b) return { ...nb };
     const was = b.text ?? "", changed = words(b) !== words(nb), text = ed.rowOf(b.id);
-    Object.assign(b, { spans: undefined, checked: undefined, table: undefined, icon: undefined, tone: undefined, depth: undefined, column: undefined, inline: undefined }, nb);
+    Object.assign(b, { spans: undefined, checked: undefined, table: undefined, icon: undefined, tone: undefined, depth: undefined, column: undefined, inline: undefined, button: undefined }, nb);
     if (same && changed && text) repaint(text, was, b.text ?? "", () => ed.paintText(text, b), data.at);
     if (b.id === on && at) place = data.at ?? moved(at, was, b.text ?? "");
     return b;
@@ -1291,6 +1291,33 @@ async function linkTo(b, mirror, page, start, end) {
   if (onScreen(mirror)) mirror.v.ed.focusAt(b.id, start + title.length + 1);
 }
 
+// ---- buttons (button.js) ----
+
+// what it says and adds, asked; a line is one once that is set
+async function setButton(b, mirror) {
+  const { askButton } = await import("./button.js");
+  askButton({ text: b.text, ...(b.type === "button" ? { button: b.button } : {}), open: (url) => ask({ do: "open_link", url }).catch(fail), fail, done({ text, button }) {
+    const l = mirror.blocks.find((x) => x.id === b.id);
+    if (!l) return;
+    const was = l.text ?? "";
+    if (text !== was) mirror.v.send({ do: "set_text", block: l.id, text }, was);
+    mirror.v.send({ do: "set_prop", block: l.id, key: "button", value: button });
+    Object.assign(l, { type: "button", text, button, spans: undefined });
+    if (!onScreen(mirror)) return;
+    mirror.v.ed.redraw(mirror);
+    mirror.v.ed.body.querySelector(`[data-id="${CSS.escape(l.id)}"] .press button`)?.focus();
+  } });
+}
+// a press: its lines right under it, the cursor in the first
+async function press(b, mirror) {
+  const { adds } = await import("../../shared/editor/adds.js"), lines_ = adds(b.button ?? "");
+  if (!lines_.length) { setButton(b, mirror); return; }
+  await flush();
+  const r = await ask({ do: "put_template", page: mirror.id, after: b.id, lines: lines_ });
+  await takeIn();
+  if (onScreen(mirror)) mirror.v.ed.focusAt(r.made[0], "end");
+}
+
 // ---- people (people.js) ----
 
 const people = crowd((id) => invoke("org", { action: { do: "read", id } }));
@@ -1339,6 +1366,19 @@ function rowEl(b, mirror, index) {
       el("button", { type: "button", className: "plain-btn", onclick: () => pickFile(b, mirror) }, b.name ? "Change" : "Choose file"),
       el("button", { type: "button", className: "dbx", ariaLabel: "Remove", onclick: () => mirror.v.ed.takeOut(b, mirror) }, icon("x", 12)));
   }
+  if (b.type === "button") {
+    const beside = (e) => {
+      const to = e.target.closest(".press") && { ArrowUp: -1, ArrowDown: 1 }[e.key];
+      if (!to) return;
+      e.preventDefault();
+      const next = mirror.blocks[mirror.v.ed.near(mirror, index, to)];
+      if (next) mirror.v.ed.focusAt(next.id, to < 0 ? "end" : 0);
+    };
+    return el("div", { className: "blk pbutton", dataset: { id: b.id }, onkeydown: beside },
+      el("c-button", { className: "press", label: b.text || "Untitled", variant: "secondary", size: "tiny", onclick: () => press(b, mirror).catch(fail) }),
+      el("c-iconbutton", { icon: "pen", size: "small", label: "Change the button", onclick: () => setButton(b, mirror) }),
+      el("c-iconbutton", { className: "dbx", icon: "x", size: "small", label: "Remove", onclick: () => mirror.v.ed.takeOut(b, mirror) }));
+  }
   if (b.type === "page" && b.inline) return insetEl(b, mirror);
   if (b.type === "page") {
     return el("div", { className: "blk pline", dataset: { id: b.id } },
@@ -1367,6 +1407,7 @@ const hostOf = (v, aside) => ({
   },
   pick(k, b, mirror) {
     if (k.type === "page" || k.type === "database") { pageInside(b, mirror, k.type, k.form); return true; }
+    if (k.type === "button") { v.ed.sendText(b, ""); v.ed.redraw(mirror, b.id, 0); setButton(b, mirror); return true; }
     if (k.type !== "attach") return false;
     v.ed.sendText(b, "");
     v.ed.redraw(mirror, b.id, 0);

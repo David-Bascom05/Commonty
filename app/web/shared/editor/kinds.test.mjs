@@ -23,6 +23,7 @@ test("a command is found by any word a person would try", () => {
     turn: ["turn into", "turn", "convert", "become"], colour: ["colour", "color", "text colour", "text color", "background", "highlight"],
     copy: ["duplicate", "copy", "clone"], up: ["move up", "move", "up"], down: ["down", "move down"], moveout: ["move to", "move to page", "transfer"], comment: ["comment", "discuss"], delete: ["delete", "remove", "trash"],
     tone: ["red", "red behind", "red background", "green", "gray", "yellow highlight", "no colour"], become: ["turn into heading", "turn into quote"],
+    button: ["button", "press"],
     person: ["person", "people", "someone"],
     remind: ["reminder", "remind", "alarm", "due", "deadline"],
     template: ["template", "meeting notes", "recipe", "boilerplate"],

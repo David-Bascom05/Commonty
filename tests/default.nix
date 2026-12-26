@@ -1162,7 +1162,7 @@ in
         cp ${../app/web/reminders.js} web/reminders.js
         cp ${../app/web/reminders.test.mjs} web/reminders.test.mjs
         cp ${../app/web/kit/mdparts.js} web/kit/mdparts.js
-        HOME=$TMPDIR node --test web/reminders.test.mjs web/shared/editor/dates.test.mjs web/shared/editor/kinds.test.mjs web/shared/editor/lines.test.mjs web/shared/editor/marks.test.mjs web/shared/editor/nest.test.mjs web/shared/editor/table.test.mjs web/shared/editor/take.test.mjs web/shared/editor/undo.test.mjs
+        HOME=$TMPDIR node --test web/reminders.test.mjs web/shared/editor/adds.test.mjs web/shared/editor/dates.test.mjs web/shared/editor/kinds.test.mjs web/shared/editor/lines.test.mjs web/shared/editor/marks.test.mjs web/shared/editor/nest.test.mjs web/shared/editor/table.test.mjs web/shared/editor/take.test.mjs web/shared/editor/undo.test.mjs
         HOME=$TMPDIR node ${./window}/editor.mjs ${../app/web} ${pkgs.chromium}/bin/chromium > log
         cat log
         mv log $out
