@@ -223,4 +223,8 @@ fn a_check_says_what_a_send_would_and_sends_nothing() {
     bob.test_box_fetch(bob_box);
     bob.mail(&Mail::TakeIn).unwrap();
     assert_eq!(count(bob, false, &s.body), 1);
+    // To offers whom each has written with, and no member besides
+    w.member("carol");
+    let people = |d: &Device| d.mail(&Mail::People).unwrap();
+    assert_eq!((people(ann), people(bob)), (json!(["bob"]), json!(["ann"])));
 }

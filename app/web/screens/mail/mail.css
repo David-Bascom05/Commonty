@@ -129,6 +129,12 @@
 .compose-form .line { display: flex; align-items: center; gap: 16px; height: 52px; border-bottom: 1px solid var(--line-soft); }
 .compose-form .line > span { width: 64px; font-size: 14px; font-weight: 600; flex-shrink: 0; }
 .compose-form .line input { flex: 1; min-width: 0; border: 0; outline: 0; font: 15px var(--sans); color: var(--ink); background: transparent; }
+.mail-names { min-width: 220px; padding: 6px; }
+.mail-names .name { display: flex; align-items: center; min-height: 36px; padding: 0 10px; border-radius: var(--r-sm); font: 500 var(--t-sm) var(--sans); cursor: pointer; }
+.mail-names .name:hover { background: var(--panel); }
+.mail-names .name[aria-selected="true"] { background: var(--picked); }
+@media (pointer: coarse) { .mail-names .name { min-height: 46px; } }
+@media (forced-colors: active) { .mail-names .name[aria-selected="true"] { outline: 2px solid Highlight; outline-offset: -2px; } }
 .compose-form textarea { flex: 1; min-height: 200px; margin-top: 16px; border: 0; outline: 0; resize: none; font: 16px/1.65 var(--sans); color: var(--ink); }
 .compose-form .attached { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 12px; }
 .compose-form .attached:empty { display: none; }
