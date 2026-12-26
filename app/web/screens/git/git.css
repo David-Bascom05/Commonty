@@ -404,6 +404,8 @@ c-repohead .forked a { color: var(--link); }
 .git .retitle-form .retitle { flex: 1; }
 .git .tstatus { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 14px; color: var(--ink-2); padding-bottom: 14px; border-bottom: 1px solid var(--line-soft); }
 .git .tstatus b { color: var(--ink); }
+.git .by-name { font-weight: 600; color: inherit; }
+.git .by-name:hover { color: var(--link); text-decoration: underline; }
 .git .tstatus .branches a { color: var(--link); background: var(--picked); padding: 1px 6px; border-radius: var(--r-sm); font-size: 13px; }
 .git .tlabels { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .git .tlabels:empty { display: none; }
