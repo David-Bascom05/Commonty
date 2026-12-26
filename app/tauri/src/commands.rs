@@ -36,6 +36,26 @@ pub fn list_things(device: State<'_, Device>, space: Option<String>) -> Result<V
     }
 })}
 
+/// A file of this device shown as a PDF: the session for `mountPdf`, or why not
+/// (the window then shows the file card). The person's own files and the files of a page; a shared
+/// space's file is shown as its card until it is read here the same way
+#[tauri::command(async)]
+pub fn open_pdf(device: State<'_, Device>, name: String) -> Result<u64, String> { device.in_one_sitting(|| {
+    // a page's own file, also one still on its way to storage
+    if commonty_app_pages::attach::is_page_file(&name) { return crate::pdf::open(&device, device.page_file(&name)?); }
+    if device.settings().space.is_some() { return Err("not shown here".into()); }
+    crate::pdf::open_file(&device, name)
+})}
+
+/// A mail attachment shown as a PDF: the session for `mountPdf`, or why not
+/// (the window then offers only Save)
+#[tauri::command(async)]
+pub fn open_mail_pdf(device: State<'_, Device>, id: String, index: usize) -> Result<u64, String> { device.in_one_sitting(|| {
+    device.activity();
+    let (name, bytes) = device.attachment(&id, index)?;
+    crate::pdf::open_attached(&device, name, bytes)
+})}
+
 #[tauri::command(async)]
 pub fn open_thing(device: State<'_, Device>, name: String, namespace: Option<String>) -> Result<View, String> { device.in_one_sitting(|| {
     // a page's own file, also one still on its way to storage
@@ -789,6 +809,49 @@ pub fn pages(app: tauri::AppHandle, device: State<'_, Device>, action: serde_jso
     }
     Ok(out)
 })}
+
+/// The PDF viewer's door (docs/design/pdf.md): what the window asks of a PDF
+/// an app opened with `pdf::open`. It holds nothing of any app; the pictures
+/// come by the `pdf:` scheme (lib.rs), not through here
+#[tauri::command(async)]
+pub fn pdf(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
+    device.activity();
+    if action["do"] == "openLink" {
+        use tauri_plugin_opener::OpenerExt;
+        app.opener().open_url(crate::pdf::link(&device, &action)?, None::<&str>).map_err(|e| e.to_string())?;
+        return Ok(serde_json::json!({ "ok": true }));
+    }
+    if action["do"] == "copy" {
+        let (name, bytes) = crate::pdf::copy(&device, &action)?;
+        return save_copy(&app, &name, &bytes);
+    }
+    let out = crate::pdf::handle(&device, &action)?;
+    if action["do"] == "save" {
+        sync_soon(&app);
+    }
+    Ok(out)
+})}
+
+/// Saved where the person picks, in the system's dialog
+#[cfg(not(target_os = "android"))]
+fn save_copy(app: &tauri::AppHandle, name: &str, bytes: &[u8]) -> Result<serde_json::Value, String> {
+    use tauri_plugin_dialog::DialogExt;
+    let Some(to) = app.dialog().file().set_title("Save a copy").set_file_name(name).blocking_save_file() else {
+        return Ok(serde_json::json!({ "saved": false }));
+    };
+    let to = to.into_path().map_err(|e| e.to_string())?;
+    commonty_app_core::files::replace_file(&to, |f| std::io::Write::write_all(f, bytes).map_err(|e| e.to_string()))?;
+    Ok(serde_json::json!({ "saved": true }))
+}
+
+#[cfg(target_os = "android")]
+fn save_copy(_: &tauri::AppHandle, name: &str, bytes: &[u8]) -> Result<serde_json::Value, String> {
+    match commonty_app_device::android::save(name, "application/pdf", bytes) {
+        Ok(()) => Ok(serde_json::json!({ "saved": true })),
+        Err(e) if e == "not saved" => Ok(serde_json::json!({ "saved": false })),
+        Err(e) => Err(e),
+    }
+}
 
 /// What a page asks of the system's dialogs. The window never names a file to
 /// read, nor a place to write

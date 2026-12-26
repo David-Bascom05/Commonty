@@ -1,0 +1,562 @@
+//! The PDF viewer's backend, shared by the apps (docs/design/pdf.md, The
+//! viewer's door). It uses core (`commonty-pdf`) and nothing of any app or of
+//! the device: it is handed what to show.
+//!
+//! The door is two things and no more:
+//! - what an app does with it in Rust: [`Sessions::open`] with the bytes (the app
+//!   got them its own way: from Files' storage, a mail's attachment, a page's
+//!   embed) and the session id it gives back, which the app hands to its own
+//!   window code, and [`Sessions::close`];
+//! - what the window asks of it, one JSON action at a time, through the
+//!   shell's single `pdf` command: [`Sessions::handle`].
+//!
+//! Opening is the app's, so an app decides what may be opened and by whom.
+#![forbid(unsafe_code)]
+
+use commonty_pdf::{Cancel, Document, Error, Goal, Limits, Link, Places};
+use commonty_pdf_edit::lines::{lines, width, PAD};
+use commonty_pdf_edit::{fields, fill, has_form, has_sums, laid, mark, marks, tall, may_delete, may_save, save, unmarked, words, Arrangement, Bounds, Change, Field, Kind, Mark, Placed, Refused, Shape};
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, OnceLock};
+
+/// How many PDFs one window keeps open at once
+pub const MAX_OPEN: usize = 8;
+
+/// Why a PDF could not be shown: the window then shows the file card (name, size, a way to save it)
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Failure {
+    /// not a PDF
+    NotPdf,
+    /// encrypted, and not with the empty password
+    Encrypted,
+    /// past a limit, or too broken to read: what it was
+    Unreadable(String),
+    /// the viewer already holds `MAX_OPEN` PDFs
+    TooMany,
+    /// stopped
+    Stopped,
+    /// the page took longer than it may
+    TooSlow,
+    /// a letter text on a page cannot have yet
+    Letter(char),
+    /// the library failed on this file (a bug, caught at the edge): the window shows the file card
+    Crashed,
+    /// it cannot be changed: why, for the person
+    Fixed(&'static str),
+}
+
+impl From<Refused> for Failure {
+    fn from(r: Refused) -> Failure {
+        match r {
+            Refused::Damaged(_) => Failure::Fixed("This PDF is damaged, so it cannot be changed safely."),
+            Refused::Encrypted => Failure::Fixed("This PDF is encrypted. It cannot be changed yet."),
+            Refused::Unchanged => Failure::Fixed("Nothing was changed."),
+            Refused::OtherFile => Failure::Fixed("These are not the pages of this PDF."),
+            Refused::TooMuch => Failure::Fixed("That is more than one save takes."),
+            Refused::OffPage => Failure::Fixed("A mark is not on its page."),
+            Refused::Letter(c) => Failure::Letter(c),
+            Refused::ReadBack(_) => Failure::Fixed("The changed PDF did not read back right, so it was not saved."),
+            Refused::Pdf(Error::Cancelled) => Failure::Stopped,
+            Refused::Pdf(e) => Failure::Unreadable(e.to_string()),
+        }
+    }
+}
+
+impl std::fmt::Display for Failure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Failure::NotPdf => write!(f, "This is not a PDF file."),
+            Failure::Encrypted => write!(f, "This PDF is locked with a password."),
+            Failure::Unreadable(why) => write!(f, "This PDF cannot be shown: {why}."),
+            Failure::TooMany => write!(f, "Too many PDFs are open."),
+            Failure::Stopped => write!(f, "Stopped."),
+            Failure::TooSlow => write!(f, "This page takes too long to draw."),
+            Failure::Letter(c) => write!(f, "“{c}” cannot be written on a page yet. Letters of Western Europe can."),
+            Failure::Crashed => write!(f, "This PDF could not be shown."),
+            Failure::Fixed(why) => write!(f, "{why}"),
+        }
+    }
+}
+
+/// One page as the window lays it out: its size as shown, in points (1/72 inch)
+#[derive(Clone, Debug, PartialEq)]
+pub struct PageInfo {
+    pub width: f64,
+    pub height: f64,
+}
+
+/// What the window needs before it draws anything
+#[derive(Clone, Debug, PartialEq)]
+pub struct Info {
+    pub title: Option<String>,
+    pub pages: Vec<PageInfo>,
+    /// things in the file that were not as they should be and were read round
+    pub warnings: usize,
+}
+
+impl Info {
+    /// The pages' sizes as the window reads them
+    pub fn sizes(&self) -> Value {
+        self.pages.iter().map(|p| json!({ "w": p.width, "h": p.height })).collect()
+    }
+}
+
+pub struct Viewer {
+    doc: Document,
+    pages: Vec<commonty_pdf::Page>,
+    info: Info,
+    /// where its links go, read at the first that is asked for
+    places: OnceLock<Places>,
+}
+
+/// One line of a page's text, where it is on the page as shown (points from the top left)
+#[derive(Clone, Debug, PartialEq)]
+pub struct TextLine {
+    pub text: String,
+    pub bounds: [f64; 4],
+}
+
+/// Where a search found its words
+#[derive(Clone, Debug, PartialEq)]
+pub struct Hit {
+    pub page: usize,
+    pub line: usize,
+    pub text: String,
+    /// where the line is, as `TextLine` has it
+    pub bounds: [f64; 4],
+}
+
+/// The most hits a search gives, and the longest query it takes
+pub const MAX_HITS: usize = 500;
+pub const MAX_QUERY: usize = 200;
+
+impl Viewer {
+    pub fn open(bytes: Vec<u8>, cancel: &Cancel) -> Result<Viewer, Failure> {
+        let doc = Document::open(bytes, Limits::default(), cancel).map_err(|e| match e {
+            Error::NotPdf => Failure::NotPdf,
+            Error::Encrypted => Failure::Encrypted,
+            Error::Cancelled => Failure::Stopped,
+            e => Failure::Unreadable(e.to_string()),
+        })?;
+        Viewer::of(doc, cancel)
+    }
+
+    fn of(doc: Document, cancel: &Cancel) -> Result<Viewer, Failure> {
+        let pages = doc.pages(cancel).map_err(|e| if e == Error::Cancelled { Failure::Stopped } else { Failure::Unreadable(e.to_string()) })?;
+        let info = Info {
+            title: doc.title(),
+            pages: pages.iter().map(|p| { let (width, height) = p.size(); PageInfo { width, height } }).collect(),
+            warnings: doc.warnings().len(),
+        };
+        Ok(Viewer { doc, pages, info, places: OnceLock::new() })
+    }
+
+    /// The lines of page `n` (counted from 0), as the window lays them over the picture of the page
+    pub fn text(&self, n: usize, cancel: &Cancel) -> Result<Vec<TextLine>, Failure> {
+        let page = self.pages.get(n).ok_or_else(|| Failure::Unreadable("no such page".into()))?;
+        let t = self.doc.page_text(page, cancel).map_err(|e| if e == Error::Cancelled { Failure::Stopped } else { Failure::Unreadable(e.to_string()) })?;
+        Ok(t.lines().into_iter().map(|l| TextLine { bounds: l.view_box(page), text: l.text }).collect())
+    }
+
+    /// The lines that hold `query` (every word of it, in any case), page by page; stops at `MAX_HITS` or when stopped
+    pub fn search(&self, query: &str, cancel: &Cancel) -> Result<Vec<Hit>, Failure> {
+        let words: Vec<String> = query.chars().take(MAX_QUERY).collect::<String>().split_whitespace().map(str::to_lowercase).collect();
+        let mut hits = vec![];
+        if words.is_empty() {
+            return Ok(hits);
+        }
+        for n in 0..self.pages.len() {
+            for (i, l) in self.text(n, cancel)?.into_iter().enumerate() {
+                let low = l.text.to_lowercase();
+                if words.iter().all(|w| low.contains(w.as_str())) {
+                    hits.push(Hit { page: n, line: i, text: l.text, bounds: l.bounds });
+                    if hits.len() >= MAX_HITS {
+                        return Ok(hits);
+                    }
+                }
+            }
+        }
+        Ok(hits)
+    }
+
+    /// Page `n` (from 0) drawn at `scale` pixels per point as a PNG. It runs on the caller's thread, which is
+    /// meant to be a worker, never the window's; a watchdog stops it after `Limits::page_ms` (or when `stop`
+    /// is stopped), and a panic inside the library ends in `Failure::Crashed` and nothing worse.
+    pub fn tile(&self, n: usize, scale: f64, stop: &Cancel) -> Result<Vec<u8>, Failure> {
+        self.tile_within(n, scale, self.doc.limits().page_ms, stop)
+    }
+
+    pub fn tile_within(&self, n: usize, scale: f64, ms: u64, stop: &Cancel) -> Result<Vec<u8>, Failure> {
+        if stop.stopped() {
+            return Err(Failure::Stopped);
+        }
+        let page = self.pages.get(n).ok_or_else(|| Failure::Unreadable("no such page".into()))?;
+        // asked for no more than the library will draw: a few times the page's own size
+        let scale = if scale.is_finite() { scale.clamp(0.05, 8.0) } else { 1.0 };
+        let work = Cancel::new();
+        let (done, rx) = std::sync::mpsc::channel::<()>();
+        let timed_out = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let dog = {
+            let (work, stop, flag) = (work.clone(), stop.clone(), timed_out.clone());
+            std::thread::spawn(move || {
+                let step = std::time::Duration::from_millis(5);
+                let start = std::time::Instant::now();
+                loop {
+                    match rx.recv_timeout(step) {
+                        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                            if stop.stopped() {
+                                work.stop();
+                                return;
+                            }
+                            if start.elapsed().as_millis() as u64 >= ms {
+                                flag.store(true, std::sync::atomic::Ordering::Relaxed);
+                                work.stop();
+                                return;
+                            }
+                        }
+                        _ => return,
+                    }
+                }
+            })
+        };
+        let out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            // the marks the window draws over it are not in the picture too
+            self.doc.render_page(&unmarked(&self.doc, page), scale, &work).and_then(|b| b.to_png())
+        }));
+        let _ = done.send(());
+        let _ = dog.join();
+        match out {
+            Err(_) => Err(Failure::Crashed),
+            Ok(Ok(png)) => Ok(png),
+            Ok(Err(Error::Cancelled)) => Err(if timed_out.load(std::sync::atomic::Ordering::Relaxed) { Failure::TooSlow } else { Failure::Stopped }),
+            Ok(Err(e)) => Err(Failure::Unreadable(e.to_string())),
+        }
+    }
+
+    /// Whether its pages can be changed and saved, asked before the person begins
+    pub fn may_arrange(&self, cancel: &Cancel) -> Result<(), Failure> {
+        let ask = std::panic::AssertUnwindSafe(|| may_save(&self.doc, cancel));
+        Ok(std::panic::catch_unwind(ask).map_err(|_| Failure::Crashed)??)
+    }
+
+    /// Whether a page can be taken out of it, and whether that breaks a signature
+    pub fn may_delete(&self, cancel: &Cancel) -> Result<bool, Failure> {
+        let ask = std::panic::AssertUnwindSafe(|| may_delete(&self.doc, cancel));
+        Ok(std::panic::catch_unwind(ask).map_err(|_| Failure::Crashed)??)
+    }
+
+    /// This PDF with only `pages`, in their order and turned so: read back
+    /// already, its bytes in `document().data()`. This one stays as it is
+    pub fn arranged(&self, pages: Vec<Placed>, cancel: &Cancel) -> Result<Viewer, Failure> {
+        let to = Arrangement::placed(self.pages.len(), pages).ok_or(Refused::OtherFile)?;
+        let make = std::panic::AssertUnwindSafe(|| save(&self.doc, &to, cancel));
+        Viewer::of(std::panic::catch_unwind(make).map_err(|_| Failure::Crashed)??, cancel)
+    }
+
+    /// This PDF as the window asks to save it: its pages (`"pages"`, see
+    /// `placed`), marks put on and taken off (`"marks"`, see `marked`), or a
+    /// form filled in (`"fields"`: `[[of, value]]`, see `fields`)
+    pub fn changed(&self, action: &Value, cancel: &Cancel) -> Result<Viewer, Failure> {
+        if !action["fields"].is_null() {
+            let values: Vec<(u32, String)> = serde_json::from_value(action["fields"].clone()).map_err(|_| Refused::OtherFile)?;
+            let make = std::panic::AssertUnwindSafe(|| fill(&self.doc, &values, cancel));
+            return Viewer::of(std::panic::catch_unwind(make).map_err(|_| Failure::Crashed)??, cancel);
+        }
+        if action["marks"].is_null() {
+            return self.arranged(placed(&action["pages"]).ok_or(Refused::OtherFile)?, cancel);
+        }
+        let changes = marked(&action["marks"]).ok_or(Refused::OtherFile)?;
+        let make = std::panic::AssertUnwindSafe(|| mark(&self.doc, &changes, cancel));
+        Viewer::of(std::panic::catch_unwind(make).map_err(|_| Failure::Crashed)??, cancel)
+    }
+
+    /// Where its form is filled in, page by page, and whether the form would
+    /// work something out itself
+    pub fn fields(&self) -> Result<Value, Failure> {
+        let read = std::panic::AssertUnwindSafe(|| {
+            let pages: Vec<Vec<Value>> = self.pages.iter().map(|p| fields(&self.doc, p).iter().map(shown).collect()).collect();
+            json!({ "pages": pages, "sums": has_sums(&self.doc) })
+        });
+        std::panic::catch_unwind(read).map_err(|_| Failure::Crashed)
+    }
+
+    /// The marks page `n` has, as the window draws them; `at` names one to take off
+    pub fn marks(&self, n: usize) -> Result<Value, Failure> {
+        let page = self.pages.get(n).ok_or_else(|| Failure::Unreadable("no such page".into()))?;
+        let read = std::panic::AssertUnwindSafe(|| marks(&self.doc, page));
+        let there = std::panic::catch_unwind(read).map_err(|_| Failure::Crashed)?;
+        Ok(there.iter().map(|f| {
+            let [r, g, b] = f.mark.color;
+            let answers: Vec<Value> = f.answers.iter().map(|(by, text)| json!({ "by": by, "text": text })).collect();
+            let mut out = json!({ "at": f.at, "color": format!("#{r:02x}{g:02x}{b:02x}"), "text": f.mark.text, "by": f.by, "answers": answers });
+            match &f.mark.shape {
+                Shape::Text { at, size, wide } => {
+                    let rows = lines(&f.mark.text, *size, wide - 2.0 * PAD);
+                    (out["kind"], out["spot"], out["size"], out["wide"]) = (json!("text"), json!(at), json!(size), json!(wide));
+                    (out["tall"], out["rows"]) = (json!(tall(rows.len(), *size)), rowed(&rows, *size));
+                }
+                Shape::Highlight(boxes) => (out["kind"], out["boxes"]) = (json!("highlight"), json!(boxes)),
+                Shape::Note(spot) => (out["kind"], out["spot"]) = (json!("note"), json!(spot)),
+                Shape::Draw { lines, width } => (out["kind"], out["lines"], out["width"]) = (json!("draw"), json!(lines), json!(width)),
+            }
+            out
+        }).collect())
+    }
+
+    fn places(&self, cancel: &Cancel) -> Result<&Places, Failure> {
+        if let Some(there) = self.places.get() {
+            return Ok(there);
+        }
+        let read = self.doc.places(&self.pages, cancel).map_err(|e| Failure::from(Refused::Pdf(e)))?;
+        Ok(self.places.get_or_init(|| read))
+    }
+
+    /// The links of page `n`: to a page of this PDF, or to an address of the web or of mail
+    pub fn links(&self, n: usize, cancel: &Cancel) -> Result<Vec<Link>, Failure> {
+        let page = self.pages.get(n).ok_or_else(|| Failure::Unreadable("no such page".into()))?;
+        let read = std::panic::AssertUnwindSafe(|| Ok(self.doc.links(page, &self.pages, self.places(cancel)?)));
+        std::panic::catch_unwind(read).map_err(|_| Failure::Crashed)?
+    }
+
+    /// The address link `index` of page `n` goes to. The shell opens this one, never one the window names
+    pub fn address(&self, n: usize, index: usize) -> Option<String> {
+        match self.links(n, &Cancel::new()).ok()?.into_iter().nth(index)?.goal {
+            Goal::Address(to) => Some(to),
+            Goal::Page(..) => None,
+        }
+    }
+
+    /// Its contents list: `[{ title, depth, page?, down? }]`
+    pub fn outline(&self, cancel: &Cancel) -> Result<Value, Failure> {
+        let read = std::panic::AssertUnwindSafe(|| {
+            let all = self.doc.outline(&self.pages, self.places(cancel)?, cancel).map_err(|e| Failure::from(Refused::Pdf(e)))?;
+            Ok(all.iter().map(|h| {
+                let mut out = json!({ "title": h.title, "depth": h.depth });
+                if let Some(Goal::Page(page, down)) = &h.goal {
+                    (out["page"], out["down"]) = (json!(page), json!(down));
+                }
+                out
+            }).collect())
+        });
+        std::panic::catch_unwind(read).map_err(|_| Failure::Crashed)?
+    }
+
+    /// The words of page `n`, to be marked: `[left, top, right, bottom, run]`
+    pub fn words(&self, n: usize, cancel: &Cancel) -> Result<Value, Failure> {
+        let page = self.pages.get(n).ok_or_else(|| Failure::Unreadable("no such page".into()))?;
+        let text = self.doc.page_text(page, cancel).map_err(|e| Failure::from(Refused::Pdf(e)))?;
+        Ok(words(&text, page).iter().map(|w| json!([w.bounds[0], w.bounds[1], w.bounds[2], w.bounds[3], w.run])).collect())
+    }
+
+    pub fn info(&self) -> &Info {
+        &self.info
+    }
+
+    pub fn document(&self) -> &Document {
+        &self.doc
+    }
+}
+
+/// The PDFs open in a window, by the id the app handed its window code
+#[derive(Default)]
+pub struct Sessions {
+    next: Mutex<(u64, HashMap<u64, Arc<Viewer>>)>,
+}
+
+impl Sessions {
+    pub fn new() -> Sessions {
+        Sessions::default()
+    }
+
+    /// Reads `bytes` as a PDF and keeps it open; the id is what the app gives its window code
+    pub fn open(&self, bytes: Vec<u8>, cancel: &Cancel) -> Result<u64, Failure> {
+        if self.lock().1.len() >= MAX_OPEN {
+            return Err(Failure::TooMany);
+        }
+        let v = Arc::new(Viewer::open(bytes, cancel)?);
+        let mut g = self.lock();
+        if g.1.len() >= MAX_OPEN {
+            return Err(Failure::TooMany);
+        }
+        g.0 += 1;
+        let id = g.0;
+        g.1.insert(id, v);
+        Ok(id)
+    }
+
+    /// `v` in the place of the open PDF `id`, under an id of its own, so that
+    /// no picture of the old one is taken for the new. None: `id` is not open
+    pub fn replace(&self, id: u64, v: Viewer) -> Option<u64> {
+        let mut g = self.lock();
+        g.1.remove(&id)?;
+        g.0 += 1;
+        let new = g.0;
+        g.1.insert(new, Arc::new(v));
+        Some(new)
+    }
+
+    pub fn close(&self, id: u64) {
+        self.lock().1.remove(&id);
+    }
+
+    pub fn get(&self, id: u64) -> Option<Arc<Viewer>> {
+        self.lock().1.get(&id).cloned()
+    }
+
+    /// A page of an open PDF as a PNG (what the shell's `pdf:` scheme answers with)
+    pub fn tile(&self, id: u64, page: usize, scale: f64, stop: &Cancel) -> Result<Vec<u8>, Failure> {
+        self.get(id).ok_or_else(|| Failure::Unreadable("this PDF is not open".into()))?.tile(page, scale, stop)
+    }
+
+    /// Everything open dropped (a lock)
+    pub fn close_all(&self) {
+        self.lock().1.clear();
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, (u64, HashMap<u64, Arc<Viewer>>)> {
+        self.next.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// One action from the window (`{ "do": "info" | "text" | "links" | "contents" | "search" | "marks" | "words" | "fields" | "arrange" | "delete" | "close", "session": id }`).
+    /// `save` is the shell's, which has the storage: it makes the new PDF with `Viewer::changed`
+    pub fn handle(&self, action: &Value) -> Result<Value, String> {
+        let id = action["session"].as_u64().ok_or("no session")?;
+        match action["do"].as_str() {
+            Some("info") => {
+                let v = self.get(id).ok_or("this PDF is not open")?;
+                let i = v.info();
+                Ok(json!({
+                    "title": i.title,
+                    "pages": i.sizes(),
+                    "warnings": i.warnings,
+                    "form": has_form(v.document()),
+                    "contents": v.document().has_outline(),
+                }))
+            }
+            Some("text") => {
+                let v = self.get(id).ok_or("this PDF is not open")?;
+                let n = action["page"].as_u64().ok_or("no page")? as usize;
+                let lines = v.text(n, &Cancel::new()).map_err(|e| e.to_string())?;
+                Ok(json!({ "lines": lines.iter().map(|l| json!({ "text": l.text, "box": l.bounds })).collect::<Vec<_>>() }))
+            }
+            Some("links") => {
+                let v = self.get(id).ok_or("this PDF is not open")?;
+                let n = action["page"].as_u64().ok_or("no page")? as usize;
+                let links = v.links(n, &Cancel::new()).map_err(|e| e.to_string())?;
+                Ok(json!({ "links": links.iter().map(|l| match &l.goal {
+                    Goal::Page(page, down) => json!({ "box": l.bounds, "page": page, "down": down }),
+                    Goal::Address(to) => json!({ "box": l.bounds, "address": to }),
+                }).collect::<Vec<_>>() }))
+            }
+            Some("contents") => {
+                let v = self.get(id).ok_or("this PDF is not open")?;
+                Ok(json!({ "contents": v.outline(&Cancel::new()).map_err(|e| e.to_string())? }))
+            }
+            Some("search") => {
+                let v = self.get(id).ok_or("this PDF is not open")?;
+                let q = action["query"].as_str().ok_or("no query")?;
+                let hits = v.search(q, &Cancel::new()).map_err(|e| e.to_string())?;
+                Ok(json!({ "hits": hits.iter().map(|h| json!({ "page": h.page, "line": h.line, "text": h.text, "box": h.bounds })).collect::<Vec<_>>() }))
+            }
+            Some(what @ ("marks" | "words")) => {
+                let v = self.get(id).ok_or("this PDF is not open")?;
+                let n = action["page"].as_u64().ok_or("no page")? as usize;
+                let out = if what == "marks" { v.marks(n) } else { v.words(n, &Cancel::new()) };
+                Ok(json!({ what: out.map_err(|e| e.to_string())? }))
+            }
+            Some("lay") => {
+                let v = self.get(id).ok_or("this PDF is not open")?;
+                lay(&v, action).map_err(|e| e.to_string())
+            }
+            Some("fields") => {
+                let v = self.get(id).ok_or("this PDF is not open")?;
+                v.fields().map_err(|e| e.to_string())
+            }
+            // may the person change it? Refused here with why, or fine
+            Some("arrange") => {
+                let v = self.get(id).ok_or("this PDF is not open")?;
+                v.may_arrange(&Cancel::new()).map_err(|e| e.to_string())?;
+                Ok(json!({ "ok": true }))
+            }
+            // the same for taking pages out, asked at the first
+            Some("delete") => {
+                let v = self.get(id).ok_or("this PDF is not open")?;
+                Ok(json!({ "signed": v.may_delete(&Cancel::new()).map_err(|e| e.to_string())? }))
+            }
+            Some("close") => {
+                self.close(id);
+                Ok(json!({ "ok": true }))
+            }
+            _ => Err("unknown action".into()),
+        }
+    }
+}
+
+fn shown(f: &Field) -> Value {
+    let mut out = json!({ "of": f.of, "name": f.name, "box": f.bounds, "value": f.value, "locked": f.locked, "required": f.required, "size": f.size, "align": f.align, "drawn": f.drawn });
+    match &f.kind {
+        Kind::Text { lines, most, .. } => (out["kind"], out["lines"], out["most"]) = (json!("text"), json!(lines), json!(most)),
+        Kind::Tick { state, one } => (out["kind"], out["state"], out["one"]) = (json!("tick"), json!(state), json!(one)),
+        Kind::Choice { options, typed, .. } => (out["kind"], out["options"], out["typed"]) = (json!("choice"), json!(options), json!(typed)),
+    }
+    out
+}
+
+/// The pages the window asks to save: `[{ "page": n, "turn": quarters }]`
+pub fn placed(pages: &Value) -> Option<Vec<Placed>> {
+    let one = |p: &Value| Some(Placed { page: usize::try_from(p["page"].as_u64()?).ok()?, quarters: u8::try_from(p["turn"].as_u64()?).ok()? });
+    pages.as_array()?.iter().map(one).collect()
+}
+
+/// Text for a box on a page, before it is there: `{ "text", "size", "x" }` to its lines and size
+fn lay(v: &Viewer, action: &Value) -> Result<Value, Failure> {
+    let page = action["page"].as_u64().and_then(|n| v.pages.get(n as usize)).ok_or(Refused::OtherFile)?;
+    let (Some(text), Some(size), Some(x)) = (action["text"].as_str(), action["size"].as_f64(), action["x"].as_f64()) else { return Err(Refused::TooMuch.into()) };
+    let (rows, wide) = laid(text, size, x, page.size().0)?;
+    Ok(json!({ "wide": wide, "tall": tall(rows.len(), size), "rows": rowed(&rows, size) }))
+}
+
+// each line with how wide it is, for the window to draw it as wide
+fn rowed(rows: &[String], size: f64) -> Value {
+    rows.iter().map(|r| json!([r, width(r, size)])).collect()
+}
+
+/// The marks the window asks to save: `{ "gone": [[page, at]], "new": [{ "page", "kind", "color", "text", ... }] }`,
+/// a highlight with its `boxes`, a note with its `spot`, a
+/// drawing with its `lines` and `width`, a text box with its `spot`, `size` and how `wide` it is. One in `new` with `was` is the mark at that place, changed
+pub fn marked(marks: &Value) -> Option<Vec<(usize, Change)>> {
+    let int = |v: &Value| usize::try_from(v.as_u64()?).ok();
+    let gone = marks["gone"].as_array()?.iter().map(|g| Some((int(&g[0])?, Change::Off(int(&g[1])?))));
+    let new = marks["new"].as_array()?.iter().map(|m| {
+        let shape = match m["kind"].as_str()? {
+            "highlight" => Shape::Highlight(m["boxes"].as_array()?.iter().map(bounds).collect::<Option<_>>()?),
+            "draw" => Shape::Draw {
+                lines: serde_json::from_value(m["lines"].clone()).ok()?,
+                width: m["width"].as_f64()?,
+            },
+            "text" => Shape::Text {
+                at: [m["spot"][0].as_f64()?, m["spot"][1].as_f64()?],
+                size: m["size"].as_f64()?,
+                wide: m["wide"].as_f64()?,
+            },
+            "note" => Shape::Note([m["spot"][0].as_f64()?, m["spot"][1].as_f64()?]),
+            _ => return None,
+        };
+        let mark = Mark { color: color(&m["color"])?, shape, text: m["text"].as_str()?.to_string() };
+        Some((int(&m["page"])?, if m["was"].is_null() { Change::On(mark) } else { Change::To(int(&m["was"])?, mark) }))
+    });
+    gone.chain(new).collect()
+}
+
+fn bounds(b: &Value) -> Option<Bounds> {
+    let v = b.as_array()?.iter().map(Value::as_f64).collect::<Option<Vec<_>>>()?;
+    v.try_into().ok()
+}
+
+// "#rrggbb"
+fn color(c: &Value) -> Option<[u8; 3]> {
+    let hex = c.as_str()?.strip_prefix('#').filter(|h| h.len() == 6 && h.bytes().all(|b| b.is_ascii_hexdigit()))?;
+    let [_, r, g, b] = u32::from_str_radix(hex, 16).ok()?.to_be_bytes();
+    Some([r, g, b])
+}

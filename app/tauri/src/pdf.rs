@@ -1,0 +1,364 @@
+//! The PDF viewer in the window (docs/design/pdf.md, The viewer's door): what
+//! `commonty-shared-pdf` holds of the PDFs open is held here in the device's
+//! memory of the sitting, so that a lock drops every one, and each picture
+//! is drawn on a thread of the sitting, off the window's thread.
+use commonty_app_device::device::Device;
+use commonty_app_device::sitting::OfSitting;
+use commonty_shared_pdf::{Failure, Sessions};
+use commonty_storage::VersionId;
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
+
+/// The PDFs open in this sitting
+#[derive(Default)]
+struct Open(Sessions, HashMap<u64, Kept>);
+
+/// What an open PDF was read from. The window never names what is written: a
+/// save goes to the person's own file it came from and nowhere else
+#[derive(Clone)]
+struct Kept {
+    name: String,
+    // a file of the person's own: a mail's is only read
+    own: bool,
+    // the version that was read: a save goes on top of it, or beside what replaced it
+    base: Option<VersionId>,
+}
+
+impl OfSitting for Open {
+    const APP: &'static str = "pdf";
+}
+
+fn sessions<R>(device: &Device, f: impl FnOnce(&Sessions) -> R) -> Result<R, String> {
+    let s = device.this_sitting().ok_or("locked")?;
+    s.memory(|o: &mut Open| f(&o.0)).ok_or_else(|| "locked".to_string())
+}
+
+/// What the window asks of a PDF an app opened with `open`
+pub fn handle(device: &Device, action: &Value) -> Result<Value, String> {
+    if action["do"] == "save" {
+        return save(device, action);
+    }
+    sessions(device, |s| s.handle(action))?
+}
+
+/// The address of a link in an open PDF, by the link's place on its page:
+/// the window names no address
+pub fn link(device: &Device, action: &Value) -> Result<String, String> {
+    let place = |k: &str| action[k].as_u64().and_then(|n| usize::try_from(n).ok());
+    let (Some(id), Some(page), Some(index)) = (action["session"].as_u64(), place("page"), place("index")) else { return Err("no such link".into()) };
+    sessions(device, |s| s.get(id))?.and_then(|v| v.address(page, index)).ok_or_else(|| "no such link".into())
+}
+
+/// What an app's own command does to show a PDF: the bytes it read its own
+/// way, the session id for the window code (`mountPdf`), or why it cannot be
+/// shown (the app then shows its file card)
+pub fn open(device: &Device, bytes: Vec<u8>) -> Result<u64, String> {
+    sessions(device, |s| s.open(bytes, &commonty_pdf::Cancel::new()).map_err(|e: Failure| e.to_string()))?
+}
+
+/// A mail's attachment, which is only read; `name` is what a copy of it is called
+pub fn open_attached(device: &Device, name: String, bytes: Vec<u8>) -> Result<u64, String> {
+    let id = open(device, bytes)?;
+    keep(device, id, Kept { name, own: false, base: None })?;
+    Ok(id)
+}
+
+/// An open PDF as it was last saved, to give to the system's dialog: a name for it and its bytes
+pub fn copy(device: &Device, action: &Value) -> Result<(String, Vec<u8>), String> {
+    let id = action["session"].as_u64().ok_or("no session")?;
+    let s = device.this_sitting().ok_or("locked")?;
+    let (viewer, kept) = s.memory(|o: &mut Open| (o.0.get(id), o.1.get(&id).cloned())).ok_or("locked")?;
+    let viewer = viewer.ok_or("this PDF is not open")?;
+    Ok((copy_name(kept.as_ref().map_or("", |k| &k.name)), viewer.document().data().to_vec()))
+}
+
+// a file's own name without its folders, and always a PDF's: a mail names its attachments as its sender likes
+fn copy_name(name: &str) -> String {
+    let last = name.rsplit(['/', '\\']).next().unwrap_or_default();
+    let last: String = last.chars().filter(|c| !c.is_control() && !"<>:\"|?*".contains(*c)).collect();
+    let bare = last.trim_matches(['.', ' ']);
+    let stem = match bare.char_indices().rev().nth(3) {
+        Some((i, _)) if bare[i..].eq_ignore_ascii_case(".pdf") => &bare[..i],
+        _ => bare,
+    };
+    let stem: String = stem.trim_matches(['.', ' ']).chars().take(120).collect();
+    format!("{}.pdf", if stem.is_empty() { "document" } else { &stem })
+}
+
+/// A file of the person's own, which may be changed and saved
+pub fn open_file(device: &Device, name: String) -> Result<u64, String> {
+    // the version that is read, and first: one newer than it, come between or
+    // still on its way, is kept beside the save. A conflict copy is stored at
+    // another name; its save is a file of its own
+    let base = device.read_copy()?.resolve(&name).ok().filter(|v| v.path == name.as_bytes()).map(|v| v.id);
+    let id = open(device, device.get_file(&name)?)?;
+    keep(device, id, Kept { name, own: true, base })?;
+    Ok(id)
+}
+
+fn keep(device: &Device, id: u64, kept: Kept) -> Result<(), String> {
+    let s = device.this_sitting().ok_or("locked")?;
+    s.memory(|o: &mut Open| {
+        let Open(open, files) = o;
+        // those closed since are let go
+        files.retain(|id, _| open.get(*id).is_some());
+        files.insert(id, kept);
+    })
+    .ok_or_else(|| "locked".to_string())
+}
+
+/// The PDF with its pages or marks as the window has them, as a new version of its
+/// file: made and read back first, then given to storage, which keeps the
+/// version before. `beside`: another device had changed the file meanwhile,
+/// and both are kept
+fn save(device: &Device, action: &Value) -> Result<Value, String> {
+    let id = action["session"].as_u64().ok_or("no session")?;
+    let s = device.this_sitting().ok_or("locked")?;
+    let (viewer, kept) = s.memory(|o: &mut Open| (o.0.get(id), o.1.get(&id).cloned())).ok_or("locked")?;
+    let viewer = viewer.ok_or("this PDF is not open")?;
+    let Kept { name, base, .. } = kept.filter(|k| k.own).ok_or("This PDF cannot be saved here.")?;
+    let new = viewer.changed(action, &commonty_pdf::Cancel::new()).map_err(|e| e.to_string())?;
+    let (version, beside) = device.by("pdf").with_client_mut(|c| {
+        let beside = c.heads_of(&name).first().map(|v| v.id) != base;
+        let v = c.put_on(&name, new.document().data(), base).map_err(|e| device.write_failed(e))?;
+        Ok((v, beside))
+    })?;
+    let pages = new.info().sizes();
+    let session = s.memory(|o: &mut Open| o.0.replace(id, new)).flatten().ok_or("locked")?;
+    keep(device, session, Kept { name, own: true, base: Some(version) })?;
+    Ok(json!({ "session": session, "pages": pages, "beside": beside }))
+}
+
+// pages being drawn at once: the rest wait their turn, so that scrolling a long
+// PDF does not draw a screenful of pages together
+static DRAWING: AtomicUsize = AtomicUsize::new(0);
+const AT_ONCE: usize = 3;
+const WAIT_MS: u64 = 10_000;
+
+/// The `pdf:` scheme: "/<session>/<page>/<scale>" answers with that page as a
+/// PNG, drawn on a thread of this sitting, stoppable and bounded in time
+pub fn scheme(device: Device, path: String, responder: tauri::UriSchemeResponder) {
+    let responder = Arc::new(std::sync::Mutex::new(Some(responder)));
+    let answer = {
+        let responder = responder.clone();
+        move |status: u16, body: Vec<u8>| {
+            let taken = responder.lock().unwrap_or_else(|e| e.into_inner()).take();
+            if let Some(r) = taken {
+                let mut b = tauri::http::Response::builder().status(status);
+                if status == 200 {
+                    b = b.header("content-type", "image/png").header("cache-control", "no-store");
+                }
+                if let Ok(resp) = b.body(body) {
+                    r.respond(resp);
+                }
+            }
+        }
+    };
+    let started = {
+        let answer = answer.clone();
+        device.behind("pdf", move |sitting| {
+            let mut it = path.trim_start_matches('/').split('/');
+            let asked = (|| Some((it.next()?.parse::<u64>().ok()?, it.next()?.parse::<usize>().ok()?, it.next()?.parse::<f64>().ok()?)))();
+            let Some((id, page, scale)) = asked else { return answer(404, b"bad address".to_vec()) };
+            // the viewer is taken out of the sitting's memory, and drawn outside it
+            let Some(Some(viewer)) = sitting.memory(|o: &mut Open| o.0.get(id)) else { return answer(404, b"not open".to_vec()) };
+            let waited = std::time::Instant::now();
+            while DRAWING.fetch_add(1, Ordering::SeqCst) >= AT_ONCE {
+                DRAWING.fetch_sub(1, Ordering::SeqCst);
+                if !sitting.now() || waited.elapsed().as_millis() as u64 > WAIT_MS {
+                    return answer(503, b"busy".to_vec());
+                }
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            let stop = commonty_pdf::Cancel::new();
+            let out = viewer.tile(page, scale, &stop);
+            DRAWING.fetch_sub(1, Ordering::SeqCst);
+            match out {
+                Ok(png) if sitting.now() => answer(200, png),
+                Ok(_) => answer(404, b"locked".to_vec()),
+                Err(e) => answer(404, e.to_string().into_bytes()),
+            }
+        })
+    };
+    if !started {
+        answer(404, b"locked".to_vec());
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use commonty_app_core::lock::Why;
+    use commonty_app_device::testing::{alone, second, until_whole, with_slow_box, PIN};
+
+    const N: &str = "Taxes/lease.pdf";
+
+    fn device(dir: &std::path::Path) -> (Device, Vec<u8>) {
+        let d = alone(dir);
+        d.unlock(Some(PIN)).unwrap();
+        let file = crate::walk_pdf::file(3);
+        d.save_file(N, &file).unwrap();
+        (d, file)
+    }
+    #[test]
+    fn a_copy_is_what_was_last_saved_under_a_name_that_can_do_no_harm() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (d, file) = device(tmp.path());
+        let id = open_file(&d, N.into()).unwrap();
+        let of = |session: &Value| copy(&d, &json!({ "session": session }));
+        assert_eq!(of(&json!(id)), Ok(("lease.pdf".into(), file.clone())));
+        let saved = handle(&d, &without_the_first(&json!(id))).unwrap();
+        let (name, now) = of(&saved["session"]).unwrap();
+        assert_eq!((name.as_str(), &now, now == file), ("lease.pdf", &d.get_file(N).unwrap(), false));
+        assert!(of(&json!(id)).is_err());
+        // a mail's can be copied, and still not saved
+        let mail = json!(open_attached(&d, "../../.bashrc".into(), file.clone()).unwrap());
+        assert_eq!(of(&mail), Ok(("bashrc.pdf".into(), file)));
+        assert!(handle(&d, &without_the_first(&mail)).is_err());
+        d.lock(Why::Asked);
+        assert!(of(&mail).is_err());
+        for (from, to) in [("", "document.pdf"), ("a/", "document.pdf"), ("x.PDF", "x.pdf"), ("run.exe", "run.exe.pdf"), ("C:\\x\\y.pdf", "y.pdf"), (".pdf", "pdf.pdf"), ("Zoë\n?.pdf", "Zoë.pdf"), ("é.pdf", "é.pdf")] {
+            assert_eq!(copy_name(from), to, "{from}");
+        }
+    }
+
+    fn without_the_first(session: &Value) -> Value {
+        json!({ "do": "save", "session": session, "pages": [{ "page": 1, "turn": 0 }, { "page": 2, "turn": 1 }] })
+    }
+    fn heads(d: &Device) -> usize {
+        d.with_client(|c| Ok(c.heads_of(N).len())).unwrap()
+    }
+
+    #[test]
+    fn a_save_is_a_new_version_and_the_one_before_stays() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (d, file) = device(tmp.path());
+        let first = d.with_client(|c| Ok(c.heads_of(N)[0].id)).unwrap();
+        let id = open_file(&d, N.into()).unwrap();
+        let out = handle(&d, &without_the_first(&json!(id))).unwrap();
+        assert_eq!((&out["beside"], &out["pages"]), (&json!(false), &json!([{ "w": 595.0, "h": 842.0 }, { "w": 842.0, "h": 595.0 }])));
+        let new = d.get_file(N).unwrap();
+        // the page taken out is not in it, and is in the version before
+        let says = |f: &[u8], what: &str| f.windows(what.len()).any(|w| w == what.as_bytes());
+        assert!(says(&file, "(Page 1)") && !says(&new, "(Page 1)") && says(&new, "(Page 2)"));
+        d.with_client(|c| {
+            assert!(c.versions_of(N).iter().any(|v| v.id == first) && !c.is_forgotten(first));
+            Ok(())
+        }).unwrap();
+        // the old session is gone; the new one is saved again, on top
+        assert!(handle(&d, &without_the_first(&json!(id))).is_err());
+        let again = json!({ "do": "save", "session": out["session"], "pages": [{ "page": 1, "turn": 0 }] });
+        assert_eq!(handle(&d, &again).unwrap()["beside"], json!(false));
+        let last = d.get_file(N).unwrap();
+        assert!(!says(&last, "(Page 2)") && says(&last, "(Page 3)"));
+        assert_eq!(heads(&d), 1);
+    }
+
+    #[test]
+    fn a_highlight_is_saved_into_the_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (d, file) = device(tmp.path());
+        let id = open_file(&d, N.into()).unwrap();
+        let new = json!([{ "page": 1, "kind": "highlight", "color": "#ffe66d", "text": "", "boxes": [[72, 80, 200, 120]] }]);
+        let out = handle(&d, &json!({ "do": "save", "session": id, "marks": { "gone": [], "new": new } })).unwrap();
+        assert!(d.get_file(N).unwrap().starts_with(&file));
+        let marks = handle(&d, &json!({ "do": "marks", "session": out["session"], "page": 1 })).unwrap();
+        assert_eq!(marks["marks"][0]["boxes"], json!([[72.0, 80.0, 200.0, 120.0]]));
+    }
+
+    #[test]
+    fn a_form_filled_in_is_saved_and_the_version_before_stays() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (d, _) = device(tmp.path());
+        let first = d.with_client(|c| Ok(c.heads_of(N)[0].id)).unwrap();
+        let id = open_file(&d, N.into()).unwrap();
+        assert_eq!(handle(&d, &json!({ "do": "info", "session": id })).unwrap()["form"], json!(true));
+        let of = |session: &Value| handle(&d, &json!({ "do": "fields", "session": session })).unwrap()["pages"][2][0].clone();
+        let field = of(&json!(id));
+        assert_eq!((&field["name"], &field["value"]), (&json!("Full name"), &json!("")));
+        let fill = |session: &Value, of: &Value, v: &str| handle(&d, &json!({ "do": "save", "session": session, "fields": [[of, v]] }));
+        assert!(fill(&json!(id), &field["of"], "Łucja").unwrap_err().contains('Ł'));
+        assert!(fill(&json!(id), &json!("x"), "Zoë").is_err() && fill(&json!(id), &json!(1), "Zoë").is_err());
+        assert_eq!(heads(&d), 1);
+        let out = fill(&json!(id), &field["of"], "Zoë").unwrap();
+        assert_eq!(of(&out["session"])["value"], json!("Zoë"));
+        d.with_client(|c| {
+            assert!(c.versions_of(N).iter().any(|v| v.id == first) && !c.is_forgotten(first));
+            Ok(())
+        }).unwrap();
+    }
+
+    #[test]
+    fn what_another_device_saved_meanwhile_is_kept_beside_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (d, _) = device(tmp.path());
+        let id = open_file(&d, N.into()).unwrap();
+        d.save_file(N, &crate::walk_pdf::file(5)).unwrap();
+        let out = handle(&d, &without_the_first(&json!(id))).unwrap();
+        assert_eq!(out["beside"], json!(true));
+        assert_eq!(heads(&d), 2);
+    }
+
+    // the other device tells of its version before the contents are up
+    #[test]
+    fn a_version_still_on_its_way_is_kept_beside_the_save() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (d, slow) = with_slow_box(&tmp.path().join("a"));
+        d.unlock(Some(PIN)).unwrap();
+        d.save_file(N, &crate::walk_pdf::file(3)).unwrap();
+        until_whole(&d);
+        let mut other = second(&d, &tmp.path().join("b"), &slow);
+        let newer = crate::walk_pdf::file(5);
+        other.upload_elsewhere = true;
+        other.put(N, &newer).unwrap();
+        other.sync().unwrap();
+        d.sync_whole().unwrap();
+        assert!(d.with_client(|c| Ok(c.on_its_way(N))).unwrap());
+
+        let id = open_file(&d, N.into()).unwrap();
+        let out = handle(&d, &without_the_first(&json!(id))).unwrap();
+        let mine = d.get_file(N).unwrap();
+        other.upload_elsewhere = false;
+        other.sync().unwrap();
+        until_whole(&d);
+        let listed: Vec<Vec<u8>> = d.with_client(|c| Ok(c.list().iter().filter(|l| l.path == N).map(|l| c.get(&l.name).unwrap()).collect())).unwrap();
+        assert!(listed.len() == 2 && listed.contains(&mine) && listed.contains(&newer), "{} listed", listed.len());
+        assert_eq!(out["beside"], json!(true));
+    }
+
+    // it is stored at another name than it is shown under
+    #[test]
+    fn a_conflict_copy_says_nothing_of_another_device() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (d, _) = device(tmp.path());
+        let id = open_file(&d, N.into()).unwrap();
+        d.save_file(N, &crate::walk_pdf::file(5)).unwrap();
+        handle(&d, &without_the_first(&json!(id))).unwrap();
+        let copy = d.with_client(|c| Ok(c.list().into_iter().find(|l| l.conflict).unwrap().name)).unwrap();
+        let id = open_file(&d, copy).unwrap();
+        assert_eq!(handle(&d, &without_the_first(&json!(id))).unwrap()["beside"], json!(false));
+        assert_eq!(heads(&d), 2);
+    }
+
+    #[test]
+    fn nothing_is_written_for_a_refusal_a_mail_or_a_locked_app() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (d, file) = device(tmp.path());
+        let id = open_file(&d, N.into()).unwrap();
+        for pages in [json!([]), json!([{ "page": 9, "turn": 0 }]), json!(null)] {
+            assert!(handle(&d, &json!({ "do": "save", "session": id, "pages": pages })).is_err());
+        }
+        // opened by Mail: no file of the person's, and no name taken from the window
+        let mail = open(&d, file.clone()).unwrap();
+        let mut asked = without_the_first(&json!(mail));
+        asked["name"] = json!(N);
+        assert_eq!(handle(&d, &asked), Err("This PDF cannot be saved here.".into()));
+        d.lock(Why::Asked);
+        assert_eq!(handle(&d, &without_the_first(&json!(id))), Err("locked".into()));
+        d.unlock(Some(PIN)).unwrap();
+        assert_eq!(d.get_file(N).unwrap(), file);
+        assert_eq!(heads(&d), 1);
+    }
+}
