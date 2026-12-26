@@ -273,7 +273,7 @@ function draw() {
   else if (place.kind === "cycles") main.append(drawCycles());
   else if (place.kind === "inbox") main.append(inbox.split());
   else if (place.kind === "notify") main.append(inbox.drawSettings());
-  else if (place.kind === "settings") main.append(settings.page(place, { title: [backTo(), el("h1", { className: "pj-title", text: "Settings" })], names: home.teams, mine: inbox.settingsBody, moveTo,
+  else if (place.kind === "settings") main.append(settings.page(place, { title: [backTo(), el("h1", { className: "pj-title", text: "Settings" })], names: home.teams, mine: inbox.settingsBody, moveTo, askDay,
     issueForm: (m, was, save, remove) => { metas.set(m.id, m); createIssue({ ...was, team: m.id }, { name: was?.name, save, remove: was && remove }); } }));
   else if (ex.EXTRA_KINDS.includes(place.kind)) main.append(ex.draw(place));
   else main.append(drawList());

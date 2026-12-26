@@ -376,7 +376,10 @@ async function displayed(p) {
     for (const place of [{ kind: "settings" }, { kind: "settings", team: "T" }]) { m.go("projects", { place }); await wait(300); no("settings have a browser's list", $("[data-choice]") && !$(".pj-settings-page select")); }
     window.__sent.length = 0; const size = $('[data-choice="Estimates"]'); size.click(); await wait(100); lines().find((o) => o.textContent.startsWith("Hours")).click(); await wait(100);
     no("what is picked in settings is not sent", window.__sent.some((a) => a.do === "setTeam" && a.field === "estimates" && a.value === "hours"));
-    const every = $('[data-choice="Repeats"]'); every.click(); await wait(100); lines().at(-1).click(); await wait(60); no("a day of the month asks for a weekday", $('[data-choice="Weekday"]').hidden);
+    const add = (label) => [...document.querySelectorAll(".pj-settings .pj-addline button")].find((b) => b.textContent === label).click();
+    no("settings have a form standing open", !$(".pj-settings :is(.pj-rec, input[type=date])")); add("New recurring issue"); await wait(150); const every = $('.c-popup [data-choice="Repeats"]'); every.click(); await wait(100); lines().at(-1).click(); await wait(60); no("a day of the month asks for a weekday", $('[data-choice="Weekday"]').hidden); $(".c-popup-x").click(); await wait(100);
+    add("New field"); await wait(150); no("a text field asks for options", $('.c-popup [data-choice="Kind"]').textContent === "Text" && [...document.querySelectorAll(".c-popup c-field")].filter((f) => !f.hidden).length === 1); $(".c-popup-x").click(); await wait(100);
+    add("Holiday"); await wait(150); $(".c-popup input[type=date]").value = "2027-01-06"; $(".c-popup input[type=date]").dispatchEvent(new Event("input", { bubbles: true })); $(".c-popup-foot button").click(); await wait(100); no("a holiday is not sent", window.__sent.some((a) => a.do === "setCalendar" && a.holidays?.includes("2027-01-06")));
     return found; })()`);
 }
 // The inbox and the issue open beside it: J and K go on through the inbox, what

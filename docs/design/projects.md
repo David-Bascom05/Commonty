@@ -362,7 +362,8 @@ links         Git links, page links, attachments (Integrations)
   money page holds only what is known. One of a few (how a list is grouped, a
   setting, what reaches you, the issue time is logged on) is a symbol that
   opens the kit's list beside it (`choice` in `parts.js`), never the browser's;
-  so does the filter. Every line of Find has a symbol, and a related issue its
+  so does the filter. A recurring issue, a field and a holiday are added in a
+  popup. Every line of Find has a symbol, and a related issue its
   status.
 - Roadmap: the space's projects on a time line, grouped by team, dragged to
   move their dates.
