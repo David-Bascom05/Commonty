@@ -96,10 +96,18 @@ appears. Replies to outside addresses are not built yet; the message says so.
 - HTML mail is cleaned in the app (no scripts, styles, forms or frames) and
   shown in a sandboxed frame. The email's own scripts are never run: the
   frame runs only the app's fixed click script, allowed by its hash, which
-  tells the app which link was clicked and nothing else. Nothing remote is
+  tells the app which link was clicked and which key was pressed (Mail's keys
+  work on after a click into the message), and nothing else. Nothing remote is
   ever loaded, so no tracking pixels: images are shown only when they are
   part of the message. Links show their real target and open in the system
   browser only from the app, after a click.
+- A conversation is mail to and from one member under one subject. It is
+  worked out from the list at each look and kept nowhere; a subject without
+  its "Re:" begins another, and a search shows each message it finds. Its row
+  is its newest message with their number; the others stand around the open
+  one, unread ones open. Archive, Spam and Mark read take all of it.
+- Several selected messages are labelled at once, and a label is a whole
+  conversation's.
 - A search looks through the inbox, the archive and the sent mail at once, and
   through spam from there.
 - The list works from the keyboard; `?` shows the keys. Several messages are
@@ -110,7 +118,12 @@ appears. Replies to outside addresses are not built yet; the message says so.
   labels do; a version that does not know it shows the message in the inbox.
   Archive and Spam have Undo.
 - Attachments are listed with name, type and size, and saved where the
-  person picks; never opened by the app.
+  person picks; no other program is ever started with one. A file that has a
+  viewer ([previews.md](previews.md)) can be looked at in its message: only
+  when the person asks, read in the viewer's worker as every file there, and
+  held by the app no longer than its last piece or the lock.
+- Files are attached from the system's dialog or dropped on the window while a
+  mail is written; the app keeps their paths, the window never names one.
 - Member mail can carry files, sealed whole with the message (25 MB in
   all). The sender keeps a copy, sealed to their own mail key, as sent, on
   all their devices.
@@ -146,7 +159,9 @@ is one name, `mail/drafts/<id>`: who it is to, the subject, the text and the
 list of attached files, each kept under a random name (text is
 at most 1 MB a save; the files with it 25 MB as sent). Mail opens on the draft
 that was open when the app locked, quit or showed another screen, at the same
-place. A reply is written under the message it answers; opening another message
+place. A reply is written under the message it answers, and
+**Quote** puts that message's text into it; what a message quotes at its end is
+folded away; opening another message
 leaves it under Drafts. Sending or discarding removes it on every device; a discarded one is
 removed 10 seconds later or at the lock, so that its Undo brings back all of
 it.

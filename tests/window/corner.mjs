@@ -29,12 +29,12 @@ const APP = `
     return new Promise(() => {});
   } } };`;
 
-export async function serve(web) {
+export async function serve(web, script = "") {
   const server = createServer(async (req, res) => {
     const path = normalize(decodeURIComponent(new URL(req.url, "http://x").pathname)).replace(/^\/+/, "") || "index.html";
     try {
       const bytes = await readFile(join(web, path));
-      res.writeHead(200, { "content-type": TYPES[extname(path)] ?? "application/octet-stream", "content-security-policy": "default-src 'self'; img-src 'self' data:; object-src 'none'" });
+      res.writeHead(200, { "content-type": TYPES[extname(path)] ?? "application/octet-stream", "content-security-policy": `default-src 'self'; script-src 'self' ${script}; img-src 'self' data:; object-src 'none'` });
       res.end(bytes);
     } catch { res.writeHead(404); res.end(); }
   });
@@ -122,6 +122,7 @@ export async function page(b, { width = 1000, height = 700, scale = 1, coarse = 
     rest: () => run(`window.__rested = (async () => { const wait = (ms) => new Promise((r) => setTimeout(r, ms)); await wait(400);
       while (document.getAnimations().some((a) => a.playState === "running" && a.effect.getComputedTiming().endTime !== Infinity)) await wait(30); })()`),
     shot: async (clip) => Buffer.from((await send("Page.captureScreenshot", { format: "png", ...(clip ? { clip: { scale: 1, ...clip } } : {}) })).data, "base64"),
+    resize: (w, h) => send("Emulation.setDeviceMetricsOverride", { width: w, height: h, deviceScaleFactor: scale, mobile: coarse }),
     close: () => b.send("Target.closeTarget", { targetId }),
   };
 }

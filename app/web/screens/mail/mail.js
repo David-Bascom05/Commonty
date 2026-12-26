@@ -9,6 +9,8 @@ import { failure } from "../../kit/failure.js";
 import { keeps } from "../../kit/keeps.js";
 import { popup } from "../../kit/popup.js";
 import { moreRows, rows } from "../../kit/rows.js";
+import { pieces } from "../../shared/preview/pieces.js";
+import { kindOf, preview } from "../../shared/preview/preview.js";
 import { invoke, $, status, go, toast, fail, size, when, moment, isToday, phone } from "../../app.js";
 
 // the page's one frame, kept in index.html's #frames while no HTML shows
@@ -260,6 +262,9 @@ async function read() {
   drawList();
   drawPicked();
   fill();
+  // the open conversation has another message by now
+  const e = screen.open && entryFor(screen.open);
+  if (e && screen.message && idsOf(e).join() !== idsOf(screen.message.entry).join()) openAgain();
 }
 
 // a search that has not found a page yet goes on through older mail
@@ -382,7 +387,7 @@ function drawList(from = 0) {
   const make = (e) => {
     if (typeof e === "string") return el("span", { className: "day", text: e });
     const picked = screen.picked.has(e.id);
-    const row = el("button", { type: "button", className: `msg${e.read ? "" : " unread"}${screen.open === e.id ? " on" : ""}${picked ? " picked" : ""}`, ariaPressed: screen.picked.size ? String(picked) : null,
+    const row = el("button", { type: "button", className: `msg${e.read ? "" : " unread"}${idsOf(e).includes(screen.open) ? " on" : ""}${picked ? " picked" : ""}`, ariaPressed: screen.picked.size ? String(picked) : null,
       onclick: (ev) => {
         if (took()) return;
         // on a phone, while some are picked, a tap picks
@@ -390,6 +395,7 @@ function drawList(from = 0) {
         else open(e.id);
       } },
       el("span", { className: "top" }, el("span", { className: "who", text: who(e), title: who(e) }),
+        idsOf(e).length > 1 ? el("span", { className: "many", text: String(idsOf(e).length), title: `${idsOf(e).length} messages` }) : null,
         el("span", { className: "time" }, e.attachments ? icon("clip", 14) : null, when(e.received))),
       el("span", { className: "below" }, el("span", { className: "subj", text: e.subject || "(no subject)", title: e.subject || "(no subject)" }),
         e.sent ? null : el("span", { className: "pick", ariaHidden: "true" }, icon("check", 12))));
@@ -405,7 +411,7 @@ function markOpen() {
   for (const r of screen.items.querySelectorAll(".msg.on")) r.classList.remove("on");
   if (screen.open) rowOf(screen.open)?.classList.add("on");
 }
-const rowOf = (id) => screen.items.querySelector(`.msg[data-id="${CSS.escape(id)}"]`);
+const rowOf = (id) => screen.items.querySelector(`.msg[data-id="${CSS.escape(entryFor(id)?.id ?? id)}"]`);
 
 function drawDrafts() {
   if (screen.draftsFailed) { sayNotRead(screen.draftsFailed); return; }
@@ -443,18 +449,36 @@ async function open(id) {
   }
   if (!screen || screen.open !== id) return;
   screen.message = m;
-  const e = screen.entries.find((x) => x.id === id);
-  if (!m.entry.read) {
-    m.entry.read = true;
-    // marked behind the message shown
-    invoke("mail", { action: { do: "mark", id, read: true, spam: null } }).catch(() => {}); // it shows as unread at the next look
-    if (m.entry.spam !== true) screen.unread = Math.max(0, (screen.unread ?? 1) - 1);
-    if (e) e.read = true;
-    rowOf(id)?.classList.remove("unread");
-    drawFolders();
-  }
+  sawIt(m, m.entry);
   screen.root.classList.add("reading");
   if (phone.matches) $("header").update({ sub: true });
+  drawReader();
+}
+
+// read now: marked behind the message shown. Its row says so once the whole
+// conversation `m` is of has been
+function sawIt(m, entry) {
+  if (entry.read) return;
+  entry.read = true;
+  invoke("mail", { action: { do: "mark", id: entry.id, read: true, spam: null } }).catch(() => {}); // it shows as unread at the next look
+  if (entry.spam !== true) screen.unread = Math.max(0, (screen.unread ?? 1) - 1);
+  if (m.entry.read && (m.conversation ?? []).every((t) => t.entry.read)) {
+    const e = entryFor(entry.id);
+    if (e) e.read = true;
+    rowOf(entry.id)?.classList.remove("unread");
+  }
+  drawFolders();
+}
+
+// the open message as the device has it now, its conversation above all: an
+// answer came or was sent. Not under a reply being written
+async function openAgain() {
+  const mine = screen, was = mine?.message;
+  if (!was || mine.answer) return;
+  const m = await mailDo({ do: "open", id: was.entry.id, quietly: true }).catch((e) => console.error("mail: the conversation as it stands stays", e));
+  if (!m || screen !== mine || mine.message !== was || mine.answer) return;
+  m.turned = was.turned;
+  mine.message = m;
   drawReader();
 }
 
@@ -469,13 +493,13 @@ function closeMessage() {
 }
 
 // the person's word before a link leaves for the browser: its real host
-function askOpen(index) {
-  const url = screen.message.links[index];
+function askOpen(index, m = screen.message) {
+  const url = m.links[index];
   if (!url) return;
   let host = url;
   try { host = new URL(url).host; } catch { /* shown whole */ }
   screen.asking?.remove();
-  const id = screen.message.entry.id;
+  const id = m.entry.id;
   const bar = el("div", { className: "ask-open", role: "alertdialog", ariaLabel: `Open ${host}?` },
     el("span", {}, "Open ", el("span", { className: "host", text: host }), "?"),
     el("span", { className: "grow" }),
@@ -492,10 +516,12 @@ function askOpen(index) {
 
 // a link clicked in the frame: the app's one script there says which by its
 // place in the message's links. Only from the frame, only a place in range;
-// the address opened is the app's own parse of the message, never sent here
+// the address opened is the app's own parse of the message, never sent here.
+// After a click in the frame the keys go there: it passes them on
 window.addEventListener("message", (e) => {
   if (!e.source || e.source !== frame.contentWindow) return;
   const m = screen?.message;
+  if (typeof e.data?.key === "string") { onKey({ key: e.data.key, target: frame, preventDefault() {} }); return; }
   const n = e.data?.link;
   if (!m || m.html === null || !Number.isInteger(n) || n < 0 || n >= m.links.length) return;
   askOpen(n);
@@ -503,10 +529,109 @@ window.addEventListener("message", (e) => {
 
 // text mail as the app split it: its links are the app's own list, each
 // asked for by its place, never found here
-function linked(m) {
-  return m.parts.map((p) => (p.link === null || p.link === undefined || !m.links[p.link]
+function linked(m, parts = m.parts) {
+  return parts.map((p) => (p.link === null || p.link === undefined || !m.links[p.link]
     ? p.text
-    : el("button", { type: "button", className: "link", text: m.links[p.link], title: m.links[p.link], onclick: () => askOpen(p.link) })));
+    : el("button", { type: "button", className: "link", text: m.links[p.link], title: m.links[p.link], onclick: () => askOpen(p.link, m) })));
+}
+
+// Where the text a message quotes at its end begins ("On ..., bob wrote:" and
+// lines with ">"), or -1
+function quotedAt(text) {
+  const lines = text.split("\n");
+  let n = lines.length;
+  while (n && (!lines[n - 1].trim() || lines[n - 1].startsWith(">"))) n--;
+  if (!lines.slice(n).some((l) => l.startsWith(">"))) return -1;
+  // the line naming whose they are, which may be over two
+  if (n && /:\s*$/.test(lines[n - 1])) n -= n > 1 && !/^On\b/.test(lines[n - 1]) && /^On\b/.test(lines[n - 2]) ? 2 : 1;
+  const at = lines.slice(0, n).join("\n");
+  // nothing but a quote: shown
+  return at.trim() ? at.length : -1;
+}
+
+// A text message, what it quotes folded away
+function textOf(m) {
+  const said = (p) => (p.link === null || p.link === undefined || !m.links[p.link] ? p.text ?? "" : m.links[p.link]);
+  const at = quotedAt(m.parts.map(said).join(""));
+  const body = el("div", { className: "text-body" });
+  if (at < 0) { body.append(...linked(m)); return body; }
+  const own = [], quoted = [];
+  let n = 0;
+  for (const p of m.parts) {
+    const t = said(p), end = n + t.length;
+    if (end <= at) own.push(p);
+    else if (n >= at) quoted.push(p);
+    else { own.push({ text: t.slice(0, at - n) }); quoted.push({ text: t.slice(at - n) }); }
+    n = end;
+  }
+  const rest = el("div", { className: "quoted", hidden: true }, ...linked(m, quoted));
+  const fold = el("c-iconbutton", { icon: "more", label: "Show quoted text", variant: "edge", size: "small", pressed: false, onclick: () => { rest.hidden = !rest.hidden; fold.pressed = !rest.hidden; } });
+  body.append(el("div", {}, ...linked(m, own)), fold, rest);
+  return body;
+}
+
+// a message's text as an answer quotes it
+const quote = (m) => `On ${new Date(m.entry.received * 1000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}, ${m.entry.from} wrote:\n${m.text.trimEnd().split("\n").map((l) => (l ? `> ${l}` : ">")).join("\n")}`;
+
+// a message's files. One with a viewer (shared/preview) is looked at below
+// them, one at a time
+function filesOf(m) {
+  const viewer = (a) => preview({ id: `mail ${m.entry.id} ${a.index}`, name: a.name, size: a.size, bytes: () => pieces((from) => mailDo({ do: "look", id: m.entry.id, index: a.index, from })) });
+  const place = el("div", { className: "looked" });
+  const seen = m.attachments.filter((a) => !["unshown", null].includes(kindOf(a.name)));
+  const buttons = new Map(seen.map((a) => [a, el("c-button", { size: "small", variant: "secondary", onclick: () => { m.looked = m.looked === a.index ? null : a.index; show(); place.scrollIntoView({ block: "nearest" }); } })]));
+  function show() {
+    for (const [a, b] of buttons) b.label = a.index === m.looked ? "Hide" : "View";
+    // drawn again: what was looked at stays
+    const now = seen.find((a) => a.index === m.looked);
+    place.replaceChildren(...(now ? [viewer(now)] : []));
+    place.hidden = !now;
+  }
+  show();
+  return el("div", { className: "files" }, ...m.attachments.map((a) => el("div", { className: "file-chip" },
+    icon("clip"),
+    // the real extension on its own: a name cannot hide it
+    el("c-badge", { text: a.ext ? a.ext.toUpperCase() : "No extension", tone: "grey" }),
+    el("span", { className: "about" }, el("span", { className: "fname", text: a.name, title: a.mime }), el("span", { className: "fsize", text: size(a.size) })),
+    buttons.get(a) ?? null,
+    btn("Save", async () => {
+      try {
+        const done = await invoke("mail", { action: { do: "save", id: m.entry.id, index: a.index } });
+        if (done?.ok) toast(`Saved ${a.name}`);
+      } catch (err) { fail(err); }
+    }))), place);
+}
+
+// Another message of the open one's conversation: a line that opens to its
+// text in place. HTML has the page's one frame, so that one takes the open
+// message's place
+function turn(m, t) {
+  const e = t.entry, turned = m.turned ??= new Map();
+  const box = el("section", { className: `turn${e.read ? "" : " unread"}` });
+  const head = el("button", { type: "button", className: "turn-head", ariaExpanded: "false", onclick: () => show(head.ariaExpanded !== "true") }, // a conversation's own fold
+    el("span", { className: "avatar", text: (e.from || "?").slice(0, 1).toUpperCase() }),
+    el("b", { text: e.sent ? "You" : e.from }), el("span", { className: "start", text: t.start }), el("span", { className: "time", text: moment(e.received) }));
+  const body = el("div", { className: "turn-body", hidden: true });
+  async function show(on) {
+    if (on && !turned.get(e.id)?.of) {
+      let of;
+      try { of = await mailDo({ do: "open", id: e.id, quietly: true }); } catch (err) { fail(err); return; }
+      if (screen?.message !== m) return;
+      if (of.html !== null) { open(e.id); return; }
+      turned.set(e.id, { of });
+    }
+    const it = turned.get(e.id);
+    if (!it) return;
+    it.on = on;
+    if (on && !body.firstChild) body.append(...(it.of.attachments.length ? [filesOf(it.of)] : []), textOf(it.of));
+    head.ariaExpanded = String(on);
+    body.hidden = !on;
+    if (on) { sawIt(m, e); box.classList.remove("unread"); }
+  }
+  box.append(head, body);
+  // unread ones stand open, and what was opened stays so
+  if (turned.has(e.id) ? turned.get(e.id).on : !e.read) show(true);
+  return box;
 }
 
 function drawReader() {
@@ -545,8 +670,11 @@ function drawMessage() {
     if (e.label === "unverified") badges.push(el("c-badge", { text: "Unverified", tone: "amber" }));
   }
   const route = e.sent ? `${full(status.username)} → ${full(e.to)}` : `${e.member ? full(e.from) : e.fromAddress} → ${full(e.to)}`;
+  const before = (t) => idsOf(e).indexOf(t.entry.id) < idsOf(e).indexOf(e.id);
+  const turns = m.conversation ?? [];
   const parts = [
     el("h2", { text: e.subject || "(no subject)" }),
+    ...turns.filter(before).map((t) => turn(m, t)),
     el("div", { className: "sender" },
       el("span", { className: "avatar", text: (name || "?").slice(0, 1).toUpperCase() }),
       el("span", { className: "names" },
@@ -559,24 +687,12 @@ function drawMessage() {
   const tags = e.labels.filter((l) => l !== "filtered" && l !== "archived");
   parts.push(el("div", { className: "tags", hidden: !tags.length }, ...tags.map((t) => el("span", { className: "chip" }, el("span", { className: "name", text: t, title: t }),
     el("button", { type: "button", ariaLabel: `Remove label ${t}`, onclick: () => setLabel(t, false) }, icon("x")))))); // a chip's own remove, as in c-chips
-  if (m.attachments.length) {
-    parts.push(el("div", { className: "files" }, ...m.attachments.map((a) => el("div", { className: "file-chip" },
-      icon("clip"),
-      // the real extension on its own: a name cannot hide it
-      el("c-badge", { text: a.ext ? a.ext.toUpperCase() : "No extension", tone: "grey" }),
-      el("span", { className: "about" }, el("span", { className: "fname", text: a.name, title: a.mime }), el("span", { className: "fsize", text: size(a.size) })),
-      btn("Save", async () => {
-        try {
-          const done = await invoke("mail", { action: { do: "save", id: e.id, index: a.index } });
-          if (done?.ok) toast(`Saved ${a.name}`);
-        } catch (err) { fail(err); }
-      })))));
-  }
+  if (m.attachments.length) parts.push(filesOf(m));
   // HTML only in the mail frame, as the app cleaned it; else the text
   if (m.html !== null) {
     parts.push(el("div", { className: "html-body" }));
   } else {
-    parts.push(el("div", { className: "text-body" }, ...linked(m)));
+    parts.push(textOf(m));
   }
   const notes = [];
   if (m.blocked) notes.push(`${m.blocked} remote ${m.blocked === 1 ? "image" : "images"} not loaded`);
@@ -584,6 +700,7 @@ function drawMessage() {
   // why Reply is off, said on the page and not only in the button's tip
   if (!e.canReply && !e.sent && m.noReply) notes.push(m.noReply);
   if (notes.length) parts.push(el("span", { className: "quiet", text: notes.join(". ") }));
+  parts.push(...turns.filter((t) => !before(t)).map((t) => turn(m, t)));
   parts.push(el("div", { className: "phone-acts" },
     e.canReply ? el("c-button", { label: "Reply", onclick: reply }) : null,
     e.sent || e.spam ? null : el("c-button", { label: archived(e) ? "Move to inbox" : "Archive", variant: "secondary", onclick: () => putAway(e) }),
@@ -607,7 +724,8 @@ const still = (mine, e) => screen === mine && mine.open === e.id;
 async function mark(change) {
   const mine = screen, e = mine.message.entry;
   try {
-    await invoke("mail", { action: { do: "mark", id: e.id, read: change.read, spam: null } });
+    // read: the whole conversation; unread: this message of it
+    await mailDo({ do: "markAll", ids: change.read ? idsOf(e) : [e.id], read: change.read });
     e.read = change.read;
     if (still(mine, e)) drawReader();
     if (screen === mine) await load();
@@ -629,17 +747,20 @@ async function markPicked() {
   const mine = screen, list = pickedOnes(), read = list.some((e) => !e.read);
   for (const e of list) {
     e.read = read;
-    if (still(mine, e)) { mine.message.entry.read = read; drawReader(); }
+    if (read ? idsOf(e).includes(mine.open) : still(mine, e)) { mine.message.entry.read = read; drawReader(); }
   }
   drawList();
   drawPicked();
-  try { await mailDo({ do: "markAll", ids: list.map((e) => e.id), read }); } catch (err) { fail(err); }
+  try { await mailDo({ do: "markAll", ids: list.flatMap((e) => (read ? idsOf(e) : [e.id])), read }); } catch (err) { fail(err); }
   if (screen === mine) await load();
 }
 
 // ---- several messages picked: a click on a row's box, Ctrl or Shift with a
 // click, X, or a long press ----
 
+// a row stands for its whole conversation
+const idsOf = (e) => (e.conversation?.length ? e.conversation : [e.id]);
+const entryFor = (id) => screen.entries.find((e) => e.id === id) ?? screen.entries.find((e) => idsOf(e).includes(id));
 const pickedOnes = () => screen.entries.filter((e) => screen.picked.has(e.id));
 function pickRow(id, range = false) {
   const list = screen.entries, at = list.findIndex((e) => e.id === id);
@@ -672,7 +793,35 @@ function drawPicked() {
   bar.replaceChildren(act("x", "Clear selection", unpick), el("b", {}, String(list.length), el("span", { text: " selected" })), btn("All", pickAll), el("span", { className: "grow" }),
     ...(list.some((e) => e.spam) ? [] : [act("box", list.every(archived) ? "Move to inbox" : "Archive", () => putAway(...pickedOnes()))]),
     act("spam", list.every((e) => e.spam) ? "Not spam" : "Spam", () => asSpam(...pickedOnes())),
+    // the same one however often the bar is drawn: its menu may be open
+    screen.labelMany ??= withMenu(act("label", "Label"), labelsFor, { label: "Label", align: "end" }),
     act("read", list.some((e) => !e.read) ? "Mark read" : "Mark unread", markPicked));
+}
+// the labels there are, ticked where all the selected have them, and a new one
+function labelsFor() {
+  const all = (l) => pickedOnes().every((e) => e.labels.includes(l));
+  const there = [...view.labels].sort().map((l) => ({ label: l, many: true, checked: all(l), onpick: () => labelPicked(l, !all(l)) }));
+  return [...there, ...(there.length ? ["-"] : []), { label: "New label", icon: "plus", onpick: askNewLabel }];
+}
+function askNewLabel() {
+  const field = el("c-field", { label: "Label", autofocus: true });
+  const p = popup({ title: "New label", body: el("form", { className: "new-label", onsubmit: async (ev) => {
+    ev.preventDefault();
+    const label = field.value.trim();
+    if (label && await labelPicked(label, true)) p.close();
+  } }, field, el("c-button", { label: "Add", type: "submit" })) });
+}
+async function labelPicked(label, on) {
+  const mine = screen, list = pickedOnes();
+  try { await mailDo({ do: "label", ids: list.flatMap(idsOf), label, on }); } catch (err) { fail(err); return false; }
+  // the open message is another copy of its row's
+  for (const e of new Set([...list, ...(mine.message && list.some((x) => idsOf(x).includes(mine.open)) ? [mine.message.entry] : [])])) e.labels = [...e.labels.filter((l) => l !== label), ...(on ? [label] : [])];
+  if (screen !== mine) return true;
+  if (on) view.labels.add(label);
+  if (mine.message && !mine.answer) drawReader();
+  drawFolders();
+  load();
+  return true;
 }
 // a finger held on a row picks it; the click that follows is not another
 function held(row, id) {
@@ -692,7 +841,7 @@ function held(row, id) {
 // messages to another folder, and Undo, wherever the person is by then. Out
 // of the list at once, saved behind it
 async function move(list, change, said) {
-  const ids = list.map((e) => e.id);
+  let ids = list.flatMap(idsOf);
   const mine = screen, send = (c) => mailDo({ do: "markAll", ids, ...c });
   const [what, on] = Object.entries(change)[0];
   // (a search and a label's list hold it still: they are read again)
@@ -703,7 +852,8 @@ async function move(list, change, said) {
   if (ids.includes(mine.open)) closeMessage();
   if (view.folder !== "drafts") drawList();
   drawPicked();
-  try { await send(change); } catch (err) {
+  // Undo puts back what this changed, and nothing that was so before
+  try { ids = (await send(change)).ids ?? ids; } catch (err) {
     fail(err);
     if (screen) load();
     return;
@@ -722,7 +872,7 @@ let undo = null;
 // the message after or before the one open, or where the last one left the list
 function step(by) {
   if (view.folder === "drafts") return;
-  const list = screen.entries, at = list.findIndex((e) => e.id === screen.open);
+  const list = screen.entries, at = list.indexOf(entryFor(screen.open));
   const next = list[at >= 0 ? at + by : (screen.beside ?? 0) + (by < 0 ? -1 : 0)];
   if (!next) return;
   open(next.id);
@@ -742,7 +892,7 @@ function onKey(ev) {
   const on = (many, b) => () => (screen.picked.size ? many() : press(b)());
   const act = {
     j: () => step(1), k: () => step(-1), x: () => pickRow(screen.open), a: pickAll,
-    e: on(() => { if (!pickedOnes().some((e) => e.spam)) putAway(...pickedOnes()); }, screen.archive), "!": on(() => asSpam(...pickedOnes()), screen.spam), u: on(markPicked, screen.read), l: press(screen.label), r: press(screen.reply),
+    e: on(() => { if (!pickedOnes().some((e) => e.spam)) putAway(...pickedOnes()); }, screen.archive), "!": on(() => asSpam(...pickedOnes()), screen.spam), u: on(markPicked, screen.read), l: on(() => press(screen.labelMany)(), screen.label), r: press(screen.reply),
     c: () => go("compose"), "/": () => { const f = $("header").querySelector("input[type=search]"); f.focus(); f.select(); }, z: () => undo?.(),
     Escape: () => { if (screen.picked.size) unpick(); else if (screen.open) closeMessage(); else if (screen.query) find(""); },
     "?": () => popup({ title: "Keys", className: "mail-keys", body: el("dl", {}, ...KEYS.flatMap(([k, w]) => [el("dt", {}, el("kbd", { text: k })), el("dd", { text: w })])) }),
@@ -770,7 +920,7 @@ async function addLabel() {
 async function setLabel(label, on) {
   const mine = screen, e = mine.message.entry;
   try {
-    await invoke("mail", { action: { do: "label", id: e.id, label, on } });
+    await invoke("mail", { action: { do: "label", ids: idsOf(e), label, on } });
   } catch (err) { fail(err); return false; }
   e.labels = [...e.labels.filter((l) => l !== label), ...(on ? [label] : [])];
   if (still(mine, e)) drawReader();
@@ -790,7 +940,8 @@ function reply() {
       w.el.remove();
       if (mine.answer?.w === w) mine.answer = null;
       if (writing === w) writing = null;
-    }, true);
+      openAgain();
+    }, mine.message);
     mine.answer = { id: e.id, w };
     mine.reader.querySelector(".reader-in").append(w.el);
   }
@@ -865,10 +1016,10 @@ document.addEventListener("visibilitychange", () => { if (document.hidden) flush
 window.addEventListener("pagehide", flush);
 window.addEventListener("commonty-closing", () => { flush(); discardNow(); });
 
-// What a mail is written in: a screen of its own, or (`under`) a part below
-// the message it answers. `over`: what follows once it is sent, closed or
+// What a mail is written in: a screen of its own, or a part below
+// `under`, the message it answers. `over`: what follows once it is sent, closed or
 // discarded
-function writer(p, over, under = false) {
+function writer(p, over, under = null) {
     let id = p.draft ?? newId();
     const to = el("input", { id: "compose-to", ariaLabel: "To (a member)", autocomplete: "off", spellcheck: false, value: p.to ?? "", autofocus: !p.to && !p.draft });
     const subject = el("input", { id: "compose-subject", ariaLabel: "Subject", autocomplete: "off", value: p.subject ?? "" });
@@ -997,7 +1148,7 @@ function writer(p, over, under = false) {
       problem.hidden = true;
       confirm.hidden = true;
       // a slow line: it says that it is sending, and what is being sent stands
-      const still = (on) => { send.disabled = on; send.label = on ? "Sending" : "Send"; for (const f of [to, subject, body]) f.readOnly = on; for (const b of [attach, discard]) b.disabled = on; };
+      const still = (on) => { send.disabled = on; send.label = on ? "Sending" : "Send"; for (const f of [to, subject, body]) f.readOnly = on; for (const b of [attach, discard]) b.disabled = on; quoting.disabled = on || quoted; };
       still(true);
       try {
         await atOnce();
@@ -1026,10 +1177,10 @@ function writer(p, over, under = false) {
       if (!to.value.trim()) { say("Who is it to? A member's username."); to.focus(); return; }
       sendAs(null);
     });
-    const attach = btn("Attach", async () => {
+    const addFiles = async (how) => {
       try {
         const had = files.length;
-        const all = await mailDo({ do: "attach", files });
+        const all = await mailDo({ do: how, files });
         if (!Array.isArray(all)) return;
         // the new ones, beside those there are by now
         files = [...files, ...all.slice(had)];
@@ -1037,7 +1188,18 @@ function writer(p, over, under = false) {
         changed();
         keeper.now();
       } catch (e) { fail(e); }
-    }, { icon: "clip" });
+    };
+    const attach = btn("Attach", () => addFiles("attach"), { icon: "clip" });
+    // what is quoted stands in the text, so that it can be seen and cut
+    let quoted = false;
+    const quoting = btn("Quote", () => {
+      const at = body.selectionStart;
+      body.value = `${body.value.trimEnd()}\n\n${quote(under)}`;
+      quoted = quoting.disabled = true;
+      body.focus();
+      body.setSelectionRange(at, at);
+      changed();
+    });
     const discard = btn("Discard", async () => {
       const was = text();
       mine.closed = true;
@@ -1059,7 +1221,8 @@ function writer(p, over, under = false) {
       go("compose", has ? { draft: id, at } : p);
     };
 
-    const mine = { keeper, closed: false, failed: false, reload, close, place, atOnce, stamped: () => stamp, untouched: () => !typed && !stamp };
+    const mine = { keeper, closed: false, failed: false, reload, close, place, atOnce, stamped: () => stamp, untouched: () => !typed && !stamp,
+      drop: () => { if (!attach.disabled) addFiles("attachDropped"); } };
     writing = mine;
     if (p.draft) {
       settling.then(() => mailDo({ do: "draftOpen", id })).then(async (d) => {
@@ -1088,7 +1251,7 @@ function writer(p, over, under = false) {
         el("div", { className: "reply-to" }, icon("reply", 16), el("span", { text: p.to }), el("span", { className: "grow" }),
           btn("Full page", whole)),
         body, attached, problem, confirm, others,
-        el("div", { className: "reply-acts" }, send, attach, el("span", { className: "grow" }), discard));
+        el("div", { className: "reply-acts" }, send, attach, quoting, el("span", { className: "grow" }), discard));
       mine.focus = () => { body.focus(); mine.el.scrollIntoView({ block: "nearest" }); };
       return mine;
     }
@@ -1101,6 +1264,14 @@ function writer(p, over, under = false) {
         attached, problem, confirm, others, body));
     return mine;
 }
+
+// files dropped on the window go into what is being written, if anything is.
+// The app has them, the page is told only that they came (app/tauri/src/lib.rs)
+window.addEventListener("commonty-drop", (e) => {
+  const on = writing?.el?.isConnected ? writing : null;
+  on?.el.classList.toggle("over", e.detail === true);
+  if (e.detail === "dropped") on?.drop();
+});
 
 // what is being written goes (another screen, or the lock): saved at once, and
 // where the person was

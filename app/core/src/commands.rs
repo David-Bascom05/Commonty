@@ -537,9 +537,10 @@ pub enum Mail {
     Open { id: String, #[serde(default)] quietly: bool },
     Mark { id: String, read: Option<bool>, spam: Option<bool> },
     /// the same for several at once, as one change; `archived` puts them away
-    /// or back into the inbox
+    /// or back into the inbox. Answers the `ids` it changed something of,
+    /// which are what an Undo puts back
     MarkAll { ids: Vec<String>, #[serde(default)] read: Option<bool>, #[serde(default)] spam: Option<bool>, #[serde(default)] archived: Option<bool> },
-    Label { id: String, label: String, on: bool },
+    Label { ids: Vec<String>, label: String, on: bool },
     /// to a member: sealed for them on this device. To an alias, only once
     /// the person confirms the username it reaches (`confirm`): the mail
     /// service alone says whose an alias is
@@ -550,6 +551,9 @@ pub enum Mail {
     /// files picked by the person in the system's own dialog, added to a
     /// draft's: the window never names a file
     Attach { #[serde(default)] files: Vec<DraftFile> },
+    /// the same with the files last dropped on the window, whose paths the
+    /// app keeps to itself
+    AttachDropped { #[serde(default)] files: Vec<DraftFile> },
     /// every draft, the newest first
     Drafts,
     DraftOpen { id: String },
@@ -564,6 +568,9 @@ pub enum Mail {
     /// one attachment, written where the person picks in the system's own
     /// dialog; never opened
     Save { id: String, index: usize },
+    /// a piece of one attachment from byte `from` on, for the page's own
+    /// viewer: `size`, `id` (which bytes these are) and `data` in base64
+    Look { id: String, index: usize, #[serde(default)] from: usize },
     /// a link of the message, by its place in `MailMessage::links`, opened in
     /// the system browser
     OpenLink { id: String, index: usize },
@@ -652,6 +659,18 @@ pub struct MailEntry {
     /// the display name looks like an address other than `from_address`
     pub spoofed: bool,
     pub attachments: u32,
+    /// every message of its conversation, oldest first and itself among them;
+    /// empty for one that stands alone
+    pub conversation: Vec<String>,
+}
+
+/// Another message of the conversation an open one is in
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct MailTurn {
+    pub entry: MailEntry,
+    /// its first words
+    pub start: String,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -673,6 +692,8 @@ pub struct MailList {
 #[serde(rename_all = "camelCase")]
 pub struct MailMessage {
     pub entry: MailEntry,
+    /// the others of its conversation, oldest first
+    pub conversation: Vec<MailTurn>,
     pub text: String,
     /// the sandboxed frame's document (crate::message::show), or none
     pub html: Option<String>,

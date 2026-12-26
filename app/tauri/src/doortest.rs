@@ -242,9 +242,10 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         json!({ "do": "open", "id": id }),
         json!({ "do": "mark", "id": id, "read": true, "spam": null }),
         json!({ "do": "markAll", "ids": [id], "archived": true }),
-        json!({ "do": "label", "id": id, "label": "x", "on": true }),
+        json!({ "do": "label", "ids": [id], "label": "x", "on": true }),
         json!({ "do": "send", "to": "bo", "subject": "x", "body": "x" }),
         json!({ "do": "attach" }),
+        json!({ "do": "attachDropped" }),
         json!({ "do": "drafts" }),
         json!({ "do": "draftOpen", "id": id }),
         json!({ "do": "draftSave", "id": id, "text": {}, "on": null, "now": true }),
@@ -252,6 +253,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         json!({ "do": "draftKeepOpen", "open": null }),
         json!({ "do": "draftLastOpen" }),
         json!({ "do": "save", "id": id, "index": 0 }),
+        json!({ "do": "look", "id": id, "index": 0 }),
         json!({ "do": "openLink", "id": id, "index": 0 }),
         json!({ "do": "aliases" }),
         json!({ "do": "makeAlias", "name": "shop.k7d2" }),
@@ -374,6 +376,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
     let commit = "1".repeat(40);
     git.extend([
         repo("blob", r#","path":"a""#),
+        repo("bytes", r#","path":"a""#),
         repo("commit", &format!(r#","id":"{commit}""#)),
         repo("visibility", r#","public":true"#),
         repo("rename", r#","to":"y""#),

@@ -37,20 +37,22 @@ const MOST_LINKS: usize = 500;
 
 /// The app's one script in the frame, never the message's: a click on a
 /// link is kept in the frame and the page told the link's place
-/// (`data-link`), nothing else. The page takes it only from the frame, and
-/// only a place among the message's links (web/screens/mail/mail.js)
-pub const FRAME_SCRIPT: &str = r#"document.addEventListener("click",function(e){var a=e.target instanceof Element?e.target.closest("a"):null;if(!a)return;e.preventDefault();var n=a.getAttribute("data-link");if(n!==null)parent.postMessage({link:Number(n)},"*")},true);"#;
+/// (`data-link`); and once the message was clicked the keys go to the frame,
+/// so it tells the page which was pressed, for the page's own keys. Nothing
+/// else. The page takes both only from the frame, and only a place among the
+/// message's links (web/screens/mail/mail.js)
+pub const FRAME_SCRIPT: &str = r#"document.addEventListener("click",function(e){var a=e.target instanceof Element?e.target.closest("a"):null;if(!a)return;e.preventDefault();var n=a.getAttribute("data-link");if(n!==null)parent.postMessage({link:Number(n)},"*")},true);document.addEventListener("keydown",function(e){if(e.isTrusted&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&(e.key.length===1&&e.key!==" "||e.key==="Escape"))parent.postMessage({key:e.key},"*")},true);"#;
 
 /// `FRAME_SCRIPT`'s hash, as content policies name it: the frame's policy
 /// allows that script alone, and the window's (which a srcdoc frame
 /// inherits, so it must allow it too) names it beside its own
-pub const FRAME_SCRIPT_HASH: &str = "'sha256-jrS9N+Jlaspn24CPqlBszmrhkkcly1ZSf1UUKrkQmWE='";
+pub const FRAME_SCRIPT_HASH: &str = "'sha256-qfasxWdPLw7HDlQ1/Lj03yZLWJYvWdMYSKDweDBz+aQ='";
 
 /// The policy written into the frame's own document, on top of the
 /// window's: the app's one script, and nothing but the message's own
 /// images, as data
 pub const FRAME_POLICY: &str =
-    "default-src 'none'; script-src 'sha256-jrS9N+Jlaspn24CPqlBszmrhkkcly1ZSf1UUKrkQmWE='; img-src data:; form-action 'none'; base-uri 'none'";
+    "default-src 'none'; script-src 'sha256-qfasxWdPLw7HDlQ1/Lj03yZLWJYvWdMYSKDweDBz+aQ='; img-src data:; form-action 'none'; base-uri 'none'";
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
