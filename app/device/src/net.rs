@@ -1118,17 +1118,15 @@ impl Net {
     }
 
     /// Something left in another person's inbox, at the first box that takes
-    /// it (commonty_storage_net::people). `by` is never this device's key
-    pub fn leave(&self, c: &Client, by: &ed25519_dalek::SigningKey, owner: &Key, body: &[u8]) -> commonty_storage_net::people::Left {
+    /// it (commonty_storage_net::people). `by` is never this device's key;
+    /// `had`: where a box may have it already, what it was, as hashes; `change`: it
+    /// changes an ask
+    pub fn leave(&self, c: &Client, by: &ed25519_dalek::SigningKey, owner: &Key, body: &[u8], had: &std::collections::BTreeSet<Key>, change: bool) -> commonty_storage_net::people::Left {
         let (reached, link) = self.ways(c);
-        commonty_storage_net::people::leave(&reached, link.as_ref(), by, owner, body)
-    }
-
-    /// What of it waits there, written with `by`, as hashes; and whether every box
-    /// said (commonty_storage_net::people)
-    pub fn left(&self, c: &Client, by: &ed25519_dalek::SigningKey, owner: &Key) -> (std::collections::BTreeSet<Key>, bool) {
-        let (reached, link) = self.ways(c);
-        commonty_storage_net::people::holds(&reached, link.as_ref(), by, owner)
+        if had.is_empty() {
+            return commonty_storage_net::people::leave(&reached, link.as_ref(), by, owner, body);
+        }
+        commonty_storage_net::people::leave_again(&reached, link.as_ref(), by, owner, body, had, change)
     }
 
     /// This month's key for stamps, as a box read it
