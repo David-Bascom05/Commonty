@@ -518,11 +518,7 @@ Built:
   oldest runner in use, and what came later goes beside it (`spec.rs`,
   `Told`). `core/games/core/tests/runner_v0_48.rs` reads today's description
   of every game with 0.48's own code. Where that runner knows no mods for a
-  game, the Mods tab says that a rebuild brings them, with the button: the
-  box puts the server on its newest games image, /home kept, so the game, its
-  world, backups and settings stay. Only the owner may ask, and only while
-  the box has a newer image (`renew` in the status). It does this itself:
-  the controller takes no rebuild of a game server.
+  game, the Mods tab says that this server can't take them yet.
 - Mods from their sources (`core/games/mods`, `commonty-games-mods`):
   Modrinth search by loader and game version, the newest matching version's
   primary file and its required dependencies; Thunderstore search by
