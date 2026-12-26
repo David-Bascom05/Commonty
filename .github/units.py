@@ -219,14 +219,13 @@ def plan(files, names, deps, walked=None):
     """What a change runs. files None: everything (main, tags, an unknown range).
     walked: the sections of a file of the whole walk of which only some steps changed"""
     walked = walked or {}
+    guided = {s for f in files or [] if f.endswith(".md") for k, v in GUIDES.items() if matches(f, k) for s in v}
     dirs = sorted(deps)
     if files is None or any(matches(f, p) for f in files for p in EVERYTHING):
         return {"all": True, "units": sorted(names[d] for d in dirs), "touched": [], "promised": [], "audits": [],
                 "sections": list(SECTIONS), "walk": True}
-    touched, promised, sections, tested = set(), set(), set(), set()
-    for f in files:
-        sections.update(*(v for k, v in GUIDES.items() if f.endswith(".md") and matches(f, k)))
     files = [f for f in files if not any(matches(f, p) for p in NOTHING)]
+    touched, promised, sections, tested = set(), set(), set(), set()
     for f in files:
         for p, ds in TESTS_READ.items():
             if matches(f, p):
@@ -241,6 +240,7 @@ def plan(files, names, deps, walked=None):
                 promised.add(d)
     rev = dependents(deps)
     run = touched | up(promised, rev)
+    sections.update(guided)
     for d in run:
         sections.update(WALKED.get(names[d], []))
     # started only for their audits of what they read: apart, so they never
