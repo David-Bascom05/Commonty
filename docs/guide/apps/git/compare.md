@@ -23,6 +23,8 @@ In a commit of your own repository, these files show their change as a picture i
 
 ## When nothing seems to change
 
+Under **Overlay**, or above a table, a line can say so:
+
 - **The same shape**: the file is different, but the part it describes is not.
 - **Nothing drawn has changed**: the same, for a KiCad drawing.
 - **The same cells**: the same, for a table.

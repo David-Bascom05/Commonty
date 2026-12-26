@@ -28,7 +28,7 @@ Under **Working days**, switch each weekday on or off. To add a holiday, choose 
 
 ## If something goes wrong
 
-- "A field needs a name, without a colon": take the colon out of the name.
+- "A field needs a name, without a colon": type the field again, without a colon in its name.
 - You removed a label or field by mistake: press `Ctrl Z`.
 
 ## Related

@@ -18,7 +18,7 @@ A project without both dates shows **Set dates**. Press it to start today and en
 An initiative is a larger goal, with projects from any of your teams.
 
 1. Press **Initiatives**, then **New initiative**.
-2. Type a **Name**. A **Description** and **Target** are up to you.
+2. Type a **Name**. A **Description** and **Target** are up to you. **Team**, if you see it, sets whose people can see the initiative.
 3. Press **Create**.
 4. Under the initiative, press **Projects** and tick the ones that belong to it.
 

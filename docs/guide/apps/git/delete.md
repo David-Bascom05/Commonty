@@ -8,8 +8,8 @@ You cannot undo this in the app. [Clone it](clone.md) first if you may want the 
 ## Steps
 
 1. Open your repository, then **Settings**.
-2. Beside **Delete this repository**, click **Delete**.
-3. Type the repository's full name: your name, a slash and its name.
+2. At the end of the page, beside **Delete this repository**, click **Delete**.
+3. Scroll down if you need to, and type the repository's full name: your name, a slash and its name.
 4. Click **Delete**, or **Delete forever** if it is public. **Keep it** goes back.
 
 A private repository leaves the list and can no longer be opened. Its earlier versions stay on your boxes, encrypted.
