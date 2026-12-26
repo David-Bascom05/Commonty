@@ -40,9 +40,12 @@ fn unhex(s: &str) -> Option<Vec<u8>> {
     (s.len() % 2 == 0 && s.is_ascii()).then(|| (0..s.len() / 2).map(|i| u8::from_str_radix(&s[2 * i..2 * i + 2], 16).ok()).collect()).flatten()
 }
 
+// a batch as served, and who may sign for its giver
+type Batch = (Vec<u8>, Signers);
+
 // the star batches the site serves, each with its writer's account; whether
 // that was all of them
-fn served(site: &str, username: &str, repo: &str, owner: &Key) -> Result<(Vec<(Vec<u8>, Signers)>, bool), String> {
+fn served(site: &str, username: &str, repo: &str, owner: &Key) -> Result<(Vec<Batch>, bool), String> {
     let mut out = Vec::new();
     for page in 1..=MOST_PAGES {
         let v = collabapp::site_get(site, &format!("repos/{username}/{repo}/stars?page={page}"))?;
