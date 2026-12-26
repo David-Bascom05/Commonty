@@ -33,10 +33,10 @@ const shut = "document.querySelectorAll('.c-popup-x').forEach((x) => x.click());
 await look({
   app: APP,
   views: [
-    ["list", "settings", at, shut, { full: [["Organisation", true], ["laptop.ann.internal", true], ["This device", true], ["desktop.ann.internal", true], ["Connecting", true], ["Another program has this port", true], ["fd7a:", false]],
+    ["list", "settings", at, shut, { full: [["Your network", true], ["Game server", true], ["Organisation", true], ["Joined through the system, commonty0", true], ["laptop.ann.internal", true], ["This device", true], ["desktop.ann.internal", true], ["Connecting", true], ["Another program has this port", true], ["fd7a:", false]],
       empty: [["No networks yet", true], ["Make a computer", true], ["Forwards", false], ["Join through the system", true]], refused: [["the disk does not answer", true], ["Try again", true], ["No networks yet", false]], waiting: [["No networks yet", false]] }],
     ["addresses", "settings", at, `${shut} document.querySelectorAll('.network-tab .act').forEach((b) => b.textContent === 'Addresses' && b.click())`, { full: [["100.64.0.2", true], ["fd7a:115c:a1e0:ab12:4843:cd96:6258:3", true]] }],
-    ["add", "settings", at, `${shut} [...document.querySelectorAll('.network-tab c-button button')].find((b) => b.textContent === 'Add')?.click()`, { full: [["Forward a port", true], ["Port", true]] }],
+    ["add", "settings", at, `${shut} [...document.querySelectorAll('.network-tab c-button button')].find((b) => b.textContent === 'Forward a port')?.click()`, { full: [["Forward a port", true], ["Port", true]] }],
     ["system", "settings", at, `${shut} document.querySelector('.network-tab c-toggle button')?.click()`, { full: [["Join through the system?", true], ["Allow", true]], empty: [["Allow", true]] }],
   ],
   also: async (p, mode) => {
@@ -50,12 +50,14 @@ await look({
       toggle().button.click(); await wait(); press(".c-popup button", "Allow"); await wait();
       if (!toggle().checked) found.push("off after Allow"); same("Allow", [{ do: "system", on: true }]);
       toggle().button.click(); await wait(); if (toggle().checked) found.push("on after turning off"); same("off", [{ do: "system", on: false }]);
-      press(".network-tab c-button button", "Add"); await wait();
+      press(".network-tab c-button button", "Forward a port"); await wait();
       const [name, port] = document.querySelectorAll(".forward-form input"), type = (i, v) => { i.value = v; i.dispatchEvent(new Event("input", { bubbles: true })); };
       type(name, " db.blog.internal "); type(port, "99999"); press(".c-popup button", "Add"); await wait(); same("a port that is none", []);
       type(port, "5432"); press(".c-popup button", "Add"); await wait(); same("Add", [{ do: "forward", name: "db.blog.internal", port: 5432 }]);
       if (document.querySelector(".forward-form")) found.push("the popup stays after Add");
-      const a = () => document.querySelector(".network-tab .act"); a().click(); await wait(); if (!document.querySelector(".network-tab .at")) found.push("no addresses"); a().click(); await wait(); if (document.querySelector(".network-tab .at")) found.push("addresses do not close");
+      const a = () => document.querySelector(".network-tab .act"); a().click(); await wait(); if (!document.querySelector(".network-tab .at")) found.push("no addresses");
+      const kept = []; navigator.clipboard.writeText = async (t) => { kept.push(t); }; for (const b of document.querySelectorAll(".network-tab .address c-iconbutton button")) b.click(); await wait();
+      const shown = [...document.querySelectorAll(".network-tab .address code")].map((c) => c.textContent); if (shown.length !== 3 || kept.join() !== shown.join()) found.push("copied " + kept + " of " + shown); a().click(); await wait(); if (document.querySelector(".network-tab .at")) found.push("addresses do not close");
       return JSON.stringify(found); })()`));
   },
 });
