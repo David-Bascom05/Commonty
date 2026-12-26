@@ -105,6 +105,11 @@ button { font: inherit; color: inherit; }
 .icon { display: inline-block; flex-shrink: 0; width: 18px; height: 18px; box-shadow: 1px 1px transparent; background: currentColor; -webkit-mask: var(--i) center / contain no-repeat; mask: var(--i) center / contain no-repeat; }
 .icon.s12 { width: 12px; height: 12px; } .icon.s14 { width: 14px; height: 14px; } .icon.s16 { width: 16px; height: 16px; } .icon.s20 { width: 20px; height: 20px; }
 .icon.s22 { width: 22px; height: 22px; } .icon.s34 { width: 34px; height: 34px; } .icon.s40 { width: 40px; height: 40px; }
+.i-status-triage { --i: url(icons/status-triage.svg); } .i-status-backlog { --i: url(icons/status-backlog.svg); } .i-status-todo { --i: url(icons/status-todo.svg); } .i-status-started { --i: url(icons/status-started.svg); }
+.i-status-later { --i: url(icons/status-later.svg); } .i-status-done { --i: url(icons/status-done.svg); } .i-status-cancelled { --i: url(icons/status-cancelled.svg); } .i-priority-none { --i: url(icons/priority-none.svg); }
+.i-priority-low { --i: url(icons/priority-low.svg); } .i-priority-medium { --i: url(icons/priority-medium.svg); } .i-priority-high { --i: url(icons/priority-high.svg); } .i-priority-urgent { --i: url(icons/priority-urgent.svg); }
+.i-calendar { --i: url(icons/calendar.svg); } .i-cycle { --i: url(icons/cycle.svg); } .i-estimate { --i: url(icons/estimate.svg); } .i-milestone { --i: url(icons/milestone.svg); } .i-blocked { --i: url(icons/blocked.svg); } .i-chart { --i: url(icons/chart.svg); } .i-gantt { --i: url(icons/gantt.svg); }
+.i-nobody { --i: url(icons/nobody.svg); }
 .i-search { --i: url(icons/search.svg); } .i-mail { --i: url(icons/mail.svg); } .i-folder { --i: url(icons/folder.svg); }
 .i-file { --i: url(icons/file.svg); } .i-menu { --i: url(icons/menu.svg); } .i-plus { --i: url(icons/plus.svg); }
 .i-spam { --i: url(icons/spam.svg); } .i-read { --i: url(icons/read.svg); } .i-reply { --i: url(icons/reply.svg); }
@@ -118,6 +123,7 @@ button { font: inherit; color: inherit; }
 .i-recovery { --i: url(icons/recovery.svg); } .i-invite { --i: url(icons/invite.svg); } .i-person { --i: url(icons/person.svg); }
 .i-play { --i: url(icons/play.svg); } .i-pause { --i: url(icons/pause.svg); } .i-previous { --i: url(icons/previous.svg); } .i-next { --i: url(icons/next.svg); } .i-gear { --i: url(icons/gear.svg); } .i-film { --i: url(icons/film.svg); } .i-music { --i: url(icons/music.svg); } .i-sound { --i: url(icons/sound.svg); } .i-mute { --i: url(icons/mute.svg); } .i-full { --i: url(icons/full.svg); } .i-shuffle { --i: url(icons/shuffle.svg); } .i-repeat { --i: url(icons/repeat.svg); } .i-repeat-one { --i: url(icons/repeat-one.svg); } .i-lyrics { --i: url(icons/lyrics.svg); } .i-queue { --i: url(icons/queue.svg); } .i-speaker { --i: url(icons/speaker.svg); }
 .i-power { --i: url(icons/power.svg); } .i-lock { --i: url(icons/lock.svg); } .i-padlock { --i: url(icons/padlock.svg); } .i-info { --i: url(icons/info.svg); }
+.i-skip-back { --i: url(icons/skip-back.svg); } .i-skip-fwd { --i: url(icons/skip-fwd.svg); } .i-cc { --i: url(icons/cc.svg); } .i-speed { --i: url(icons/speed.svg); } .i-cast { --i: url(icons/cast.svg); } .i-exit-full { --i: url(icons/exit-full.svg); } .i-pip { --i: url(icons/pip.svg); }
 .i-box { --i: url(icons/box.svg); } .i-passkey { --i: url(icons/passkey.svg); } .i-copy { --i: url(icons/copy.svg); }
 .i-mic { --i: url(icons/mic.svg); } .i-note { --i: url(icons/note.svg); } .i-clock { --i: url(icons/clock.svg); } .i-warn { --i: url(icons/warn.svg); } .i-ok { --i: url(icons/ok.svg); }
 .i-repo { --i: url(icons/repo.svg); } .i-branch { --i: url(icons/branch.svg); } .i-commit { --i: url(icons/commit.svg); }
@@ -458,7 +464,7 @@ c-chips input { flex: 1; min-width: 140px; height: 32px; border: 0; outline: 0; 
 }
 
 /* popup (popup.js): the page below the header dimmed and blurred */
-.i-terminal { --i: url(icons/terminal.svg); } .i-more { --i: url(icons/more.svg); } .i-grip { --i: url(icons/grip.svg); }
+.i-terminal { --i: url(icons/terminal.svg); } .i-more { --i: url(icons/more.svg); } .i-grip { --i: url(icons/grip.svg); } .i-sliders { --i: url(icons/sliders.svg); }
 .c-veil { position: fixed; inset: var(--header) 0 0 0; z-index: 50; display: grid; grid-template-columns: minmax(0, 1fr); place-items: center; padding: var(--s6);
   background: rgba(15, 31, 51, .42); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); overflow: auto; }
 .c-popup { width: min(600px, 100%); max-height: calc(100vh - var(--header) - 48px); display: flex; flex-direction: column;
@@ -487,3 +493,52 @@ c-chips input { flex: 1; min-width: 140px; height: 32px; border: 0; outline: 0; 
 .c-btn[aria-busy=true]:disabled { opacity: .8; }
 @media (max-width: 720px) { .c-veil { padding: var(--s3); align-items: end; } }
 .i-home { --i: url(icons/home.svg); } .i-grid { --i: url(icons/grid.svg); } .i-list { --i: url(icons/list.svg); }
+
+/* c-sidenav's count at the end of a section */
+c-sidenav .count { font: 500 13px var(--sans); color: var(--ink-5); font-variant-numeric: tabular-nums; }
+c-sidenav button[aria-selected="true"] .count { color: var(--navy); font-weight: 700; }
+
+/* c-listitem: an entry of a list you pick from */
+c-listitem { display: flex; align-items: center; gap: 12px; padding: 10px 12px; min-height: 56px; border-radius: var(--r-sm); cursor: pointer; }
+c-listitem:hover { background: var(--panel); }
+c-listitem[aria-selected="true"] { background: var(--picked); box-shadow: inset 3px 0 0 var(--green); }
+c-listitem:focus-visible { outline: 3px solid var(--navy-2); outline-offset: -3px; }
+c-listitem .tile { width: 36px; height: 36px; border-radius: 9px; flex-shrink: 0; display: grid; place-items: center; color: #fff; font: 700 15px var(--sans); background: var(--navy-2); }
+c-listitem .tile.t1 { background: var(--green); } c-listitem .tile.t2 { background: var(--warn-ink); } c-listitem .tile.t3 { background: var(--wait-ink); }
+c-listitem .tile.t4 { background: var(--link); } c-listitem .tile.t5 { background: var(--green-dark); } c-listitem .tile.t6 { background: var(--navy); }
+c-listitem .lines { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+c-listitem .title { font: 600 15px var(--sans); color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+c-listitem .meta { font: 13px var(--sans); color: var(--ink-4); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* c-meter: a bar and a word */
+c-meter { display: inline-flex; align-items: center; gap: 8px; font: 13px var(--sans); color: var(--ink-4); }
+c-meter .bar { width: 90px; height: 6px; border-radius: 9px; background: var(--line-soft); overflow: hidden; }
+c-meter .bar i { display: block; height: 100%; background: var(--green); }
+c-meter.tone-amber .bar i { background: var(--amber); } c-meter.tone-red .bar i { background: var(--danger); }
+c-meter b { color: var(--ink-3); }
+
+/* c-ring: a countdown */
+c-ring { display: inline-flex; align-items: center; gap: 8px; font: 13px var(--sans); color: var(--ink-4); }
+c-ring .ring { width: 26px; height: 26px; border-radius: 50%; position: relative; background: conic-gradient(var(--green) var(--p, 100%), var(--line-soft) 0); }
+c-ring .ring::after { content: ""; position: absolute; inset: 5px; background: var(--paper); border-radius: 50%; }
+
+/* c-copyfield: a label over a value, a large Copy at its end */
+c-copyfield .cf { display: flex; align-items: center; gap: 12px; padding: 14px 18px; border-bottom: 1px solid var(--line-soft); }
+c-copyfield:last-child .cf { border-bottom: 0; }
+c-copyfield .cf-words { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+c-copyfield .cf-label { font: 600 12px var(--sans); color: var(--ink-4); }
+c-copyfield .val { font: 17px var(--sans); overflow-wrap: anywhere; }
+c-copyfield .val.mono { font-family: var(--mono); }
+c-copyfield .acts { display: flex; gap: 8px; }
+@media (max-width: 760px) { c-copyfield .cf { flex-wrap: wrap; } c-copyfield .acts { width: 100%; } c-copyfield .acts c-button { flex: 1; } }
+/* c-sidenav.strong: the picked section is plain to see: filled, bold, its icon and count white, a mark at its
+   edge; the keyboard's focus is a ring beside it, and in forced colours (high contrast) the system's own
+   highlight with a border */
+c-sidenav.strong button[aria-selected="true"] { background: var(--navy); color: #fff; font-weight: 700; box-shadow: inset 4px 0 0 var(--amber); }
+c-sidenav.strong button[aria-selected="true"] .icon, c-sidenav.strong button[aria-selected="true"] .count { color: #fff; }
+c-sidenav.strong button:focus-visible { outline: 3px solid var(--navy-2); outline-offset: 2px; }
+c-sidenav.strong button[aria-selected="true"]:focus-visible { outline-color: var(--amber); }
+@media (forced-colors: active) {
+  c-sidenav.strong button[aria-selected="true"] { forced-color-adjust: none; background: Highlight; color: HighlightText; border: 2px solid Highlight; }
+  c-sidenav.strong button[aria-selected="true"] .icon, c-sidenav.strong button[aria-selected="true"] .count { color: HighlightText; }
+}
