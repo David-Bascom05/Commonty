@@ -32,7 +32,12 @@ mod back {
             // a record as this version has it, changed as it does
             assert_eq!(c.get("mail/words").unwrap(), b"stored");
             c.put("mail/words", b"stored before").unwrap();
-            Ok(super::folder(&d.storage_dir()).give(c, true))
+            let given = super::folder(&d.storage_dir()).give(c, true);
+            // a file written whole is one it takes in too, but for one in the
+            // app's hidden folder, which it does not know and leaves
+            assert_eq!(c.get("mail/written").unwrap(), b"written too");
+            assert!(c.get(".commonty/mail/written").is_err());
+            Ok(given)
         })
         .unwrap();
         d.lock(commonty_app_core::lock::Why::Asked);
