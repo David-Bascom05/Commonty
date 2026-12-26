@@ -645,8 +645,14 @@ impl<D: Disk, S: Seal> Replica<D, S> {
     }
 
     /// Writes one batch: confirmed, on disk, when this returns
-    pub fn write(&mut self, ops: Vec<Op>, time: u64) -> Result<u64, Refused> {
-        let (n, plain, batch) = self.next(ops, time)?;
+    pub fn write(&mut self, mut ops: Vec<Op>, time: u64) -> Result<u64, Refused> {
+        ops.iter_mut().for_each(|o| o.time = time);
+        self.write_again(ops)
+    }
+
+    /// The same for changes made before: each keeps its writer's time
+    pub fn write_again(&mut self, ops: Vec<Op>) -> Result<u64, Refused> {
+        let (n, plain, batch) = self.next(ops)?;
         // what it replaces was not all read
         if self.broken() {
             return Err(Refused::Disk);
@@ -684,8 +690,7 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         self.held.retain(|(log, _), _| *log != self.log);
         self.refold();
         for (_, ops) in own {
-            let time = ops.first().map_or(0, |o| o.time);
-            let (n, plain, batch) = self.next(ops, time)?;
+            let (n, plain, batch) = self.next(ops)?;
             let sealed = self.seal.seal(&self.log, n, &plain);
             self.take_own(n, &plain, sealed, batch);
         }
@@ -776,7 +781,7 @@ impl<D: Disk, S: Seal> Replica<D, S> {
     }
 
     /// The batch these changes make here and now
-    fn next(&mut self, mut ops: Vec<Op>, time: u64) -> Result<(u64, Vec<u8>, Batch), Refused> {
+    fn next(&mut self, mut ops: Vec<Op>) -> Result<(u64, Vec<u8>, Batch), Refused> {
         let head = self.fold.applied.get(&self.log).copied().unwrap_or_default();
         let n = head.count;
         if n >= self.access.upto(&self.log) && !self.keeps_own {
@@ -790,7 +795,6 @@ impl<D: Disk, S: Seal> Replica<D, S> {
             return Err(Refused::Behind);
         }
         for op in ops.iter_mut() {
-            op.time = time;
             op.creates = self.fold.cells.record(&op.table, &op.record).is_empty();
             if op.kind.replaces() {
                 // what this writer sees: the cell now

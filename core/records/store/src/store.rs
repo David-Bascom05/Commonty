@@ -275,14 +275,20 @@ impl Store {
 
     /// Writes one batch: on this device when it returns, on the boxes at the
     /// next sync
-    pub fn write(&mut self, ops: Vec<Op>, time: u64) -> Result<(), Error> {
+    pub fn write(&mut self, mut ops: Vec<Op>, time: u64) -> Result<(), Error> {
+        ops.iter_mut().for_each(|o| o.time = time);
+        self.write_again(ops)
+    }
+
+    /// The same for changes made before: each keeps its writer's time
+    pub(crate) fn write_again(&mut self, ops: Vec<Op>) -> Result<(), Error> {
         if !self.listed() {
             return Err(Error::Refused(Refused::NotAWriter));
         }
         if !self.syncing {
             self.replica.compact();
         }
-        self.replica.write(ops, time).map(|_| ()).map_err(Error::Refused)
+        self.replica.write_again(ops).map(|_| ()).map_err(Error::Refused)
     }
 
     fn save_links(&self) -> Result<(), Error> {

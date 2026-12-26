@@ -301,7 +301,7 @@ impl Store {
             again.push(op);
         }
         for some in again.chunks(AT_ONCE) {
-            self.write(some.to_vec(), 0)?;
+            self.write_again(some.to_vec())?;
         }
         unsure.retain(|o| o.kind != Kind::Counter);
         if !unsure.is_empty() {
