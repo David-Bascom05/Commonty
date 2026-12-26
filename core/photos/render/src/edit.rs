@@ -29,6 +29,16 @@ pub fn source(original: &[u8]) -> Result<RgbImage, String> {
 /// The edited picture as a JPEG, or why it cannot be made here: a file this
 /// device does not draw
 pub fn edited(original: &[u8], recipe: &Recipe) -> Result<Vec<u8>, String> {
+    let img = drawn(original, recipe)?;
+    let mut out = Vec::new();
+    jpeg_encoder::Encoder::new(&mut out, 92)
+        .encode(img.as_raw(), img.width() as u16, img.height() as u16, jpeg_encoder::ColorType::Rgb)
+        .map_err(|e| e.to_string())?;
+    Ok(out)
+}
+
+/// The same, its pixels.
+pub(crate) fn drawn(original: &[u8], recipe: &Recipe) -> Result<RgbImage, String> {
     recipe.check()?;
     let mut img = source(original)?;
     if recipe.flip {
@@ -40,13 +50,10 @@ pub fn edited(original: &[u8], recipe: &Recipe) -> Result<Vec<u8>, String> {
     if recipe.straighten != 0.0 {
         img = straighten(&img, recipe.straighten);
     }
-    if let Some(r) = recipe.crop {
-        let (w, h) = (img.width() as f32, img.height() as f32);
-        let x = (r.x * w).floor().max(0.0) as u32;
-        let y = (r.y * h).floor().max(0.0) as u32;
-        let cw = ((r.w * w).round() as u32).clamp(1, img.width() - x.min(img.width() - 1));
-        let ch = ((r.h * h).round() as u32).clamp(1, img.height() - y.min(img.height() - 1));
-        img = imageops::crop_imm(&img, x.min(img.width() - 1), y.min(img.height() - 1), cw, ch).to_image();
+    if recipe.crop.is_some() {
+        // (turned already)
+        let (x, y, w, h) = Recipe { turns: 0, ..recipe.clone() }.frame(img.width(), img.height());
+        img = imageops::crop_imm(&img, x, y, w, h).to_image();
     }
     adjust(&mut img, recipe);
     let w = img.width() as f32;
@@ -57,11 +64,7 @@ pub fn edited(original: &[u8], recipe: &Recipe) -> Result<Vec<u8>, String> {
     for m in &recipe.markup {
         draw(&mut img, m, w)?;
     }
-    let mut out = Vec::new();
-    jpeg_encoder::Encoder::new(&mut out, 92)
-        .encode(img.as_raw(), img.width() as u16, img.height() as u16, jpeg_encoder::ColorType::Rgb)
-        .map_err(|e| e.to_string())?;
-    Ok(out)
+    Ok(img)
 }
 
 // turned by `deg` clockwise about the middle and drawn larger just enough
