@@ -746,6 +746,22 @@ fn a_passkey_made_is_kept_first() {
     api.screen(&json!({ "do": "answered", "what": "newPasskey", "yes": true, "origin": "https://library.example", "id": "new", "challenge": two })).unwrap();
     assert!(ben(two).unwrap()["public"].is_string());
     assert_eq!(logins().len(), 2);
+    // the PIN to make one is not the PIN to sign in with it, nor the other way
+    // round: the site may use the same challenge again at once
+    let same = "c2FtZS1tYWRlLXVwLWNoYWxsZW5nZQ";
+    let yes = |what: &str| api.screen(&json!({ "do": "answered", "what": what, "yes": true, "origin": "https://library.example", "id": id, "challenge": same })).unwrap();
+    let make = || ask(json!({ "verify": true, "challenge": same })).unwrap();
+    let key = logins().iter().find(|r| r["id"] == id.as_str()).unwrap()["login"]["fido2Credentials"][0]["credentialId"].clone();
+    let sign = || api.screen(&json!({ "do": "passkey", "origin": "https://library.example", "rp": "library.example", "allow": [], "challenge": same, "verify": true, "id": id, "passkey": key })).unwrap();
+    yes("newPasskey");
+    assert!(make()["public"].is_string());
+    assert!(sign()["ask"].is_object(), "made with the PIN, and signed in without one");
+    yes("newPasskey");
+    assert!(sign()["ask"].is_object(), "the PIN to make one, used to sign in");
+    yes("passkey");
+    assert!(make()["ask"].is_object(), "the PIN to sign in, used to make one");
+    yes("passkey");
+    assert!(sign()["signature"].is_string());
 }
 
 // a passkey (extension.md): only the site itself or one under its name is
