@@ -14,6 +14,9 @@ pub struct Access {
     since: BTreeMap<LogId, u64>,
     /// what each log must have applied before its first write
     starts: BTreeMap<LogId, Vec<(LogId, u64)>>,
+    /// the checkpoints a listed device vouched for, each with who could write
+    /// when it settled
+    vouched: BTreeMap<Hash, Vec<LogId>>,
 }
 
 impl Access {
@@ -45,6 +48,21 @@ impl Access {
             *cut = Some((count, last));
             self.version += 1;
         }
+    }
+    /// Takes the word of a listed device that the checkpoint `id` settled under
+    /// a list since lost, when `writers` could write
+    pub fn vouch(&mut self, id: Hash, writers: Vec<LogId>) {
+        self.vouched.entry(id).or_insert(writers);
+        self.version += 1;
+    }
+    /// Who could write when the checkpoint `id` settled, if one vouched for it
+    pub fn vouched(&self, id: &Hash) -> Option<&[LogId]> {
+        self.vouched.get(id).map(Vec::as_slice)
+    }
+    /// A change this version does not know and may pass over: counted, so that
+    /// all devices number the list alike
+    pub fn pass(&mut self) {
+        self.version += 1;
     }
     /// How many batches of `log` may count: none for a log never admitted
     pub fn upto(&self, log: &LogId) -> u64 {

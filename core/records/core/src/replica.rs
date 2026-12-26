@@ -1,6 +1,6 @@
 //! One device's copy of a store: the batches it holds above its last settled
 //! checkpoint, the cells they fold into, and its own log.
-use commonty_records_rules::{self as rules, Cut, Need, Vote};
+use commonty_records_rules::{self as rules, Cut, Need, Vote, Word};
 use crate::batch::{Batch, Kind, Op, OpRef, MOST_BATCH, MOST_MEMBER, MOST_NAME};
 use crate::checkpoint::{self, PageStore};
 use crate::checkpoint::{count, Checkpoint, Frontier, Head};
@@ -214,7 +214,7 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         let Some(checkpoint) = Checkpoint::decode_manifest(manifest) else { return false };
         let id = hash(manifest);
         let base = Base { id: Some(id), checkpoint, acks };
-        base.id != self.base.id && base.checkpoint.id() == id && self.ahead_of_base(&base.checkpoint.frontier) && self.agreed(&base)
+        base.id != self.base.id && base.checkpoint.id() == id && self.ahead_of_base(&base.checkpoint.frontier) && (self.agreed(&base) || self.vouched(&base))
     }
 
     /// What [`checkpoint::gather`] and [`checkpoint::page_names`] read the
@@ -308,10 +308,36 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         let version = base.checkpoint.access;
         let was_writer = |log: &LogId| self.access.since(log).is_some_and(|since| since <= version);
         // a writer removed since may have agreed past where it was cut
-        let said = |log: &LogId| {
-            base.acks.get(log).is_some_and(|a| self.seal.open(log, a.n, &a.sealed).as_deref().and_then(Batch::decode).is_some_and(|b| b.log == *log && b.n == a.n && b.ack == base.id && self.saw_under(&b, &base.checkpoint)))
-        };
+        let said = |log: &LogId| self.said(base, log);
         self.access.open().filter(|log| was_writer(log)).all(said) && base.acks.keys().any(|log| was_writer(log) && said(log))
+    }
+
+    /// Whether `log`'s own signed agreement to `base` comes with it
+    fn said(&self, base: &Base, log: &LogId) -> bool {
+        base.acks.get(log).is_some_and(|a| self.seal.open(log, a.n, &a.sealed).as_deref().and_then(Batch::decode).is_some_and(|b| b.log == *log && b.n == a.n && b.ack == base.id && self.saw_under(&b, &base.checkpoint)))
+    }
+
+    /// The same for one that settled under a list the first box lost: a listed
+    /// device says who could write then, and each of those agreed by its own
+    /// hand. That it leaves nobody out is its word alone (records-safety.md, D6)
+    fn vouched(&self, base: &Base) -> bool {
+        let Some(then) = base.id.and_then(|id| self.access.vouched(&id)) else { return false };
+        let logs: BTreeSet<&LogId> = then.iter().chain(self.access.open()).collect();
+        let words: Vec<Word> = logs
+            .into_iter()
+            .map(|log| {
+                let named = then.contains(log);
+                Word { then: named, now: self.access.upto(log) == u64::MAX, agreed: named && self.said(base, log), covered: count(&base.checkpoint.frontier, log) }
+            })
+            .collect();
+        // nor may it hide what a writer since removed wrote and this device
+        // shows: that one is not here to make it again
+        let hides = |log: &LogId| {
+            let covered = count(&base.checkpoint.frontier, log);
+            let floor = base.checkpoint.floor.iter().map(|(log, c)| (*log, *c));
+            count(&self.fold.applied, log) > covered && self.chosen(log, covered).is_none_or(|h| !self.saw_all(&h.batch, floor))
+        };
+        rules::vouched(&words) && !self.access.removed().any(|(log, _)| hides(log))
     }
 
     /// The settled checkpoint and the agreements to it, to keep on the boxes

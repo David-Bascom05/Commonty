@@ -499,6 +499,9 @@ impl Syncing<'_> {
                 Some(Change::Admit { signer: admitted, .. }) => admitted == signer,
                 Some(Change::Remove { log, .. }) => self.chain.signers.get(&log).is_some_and(|s| (self.accepts)(s) != Standing::Now),
                 Some(Change::SetAside { .. }) => true,
+                // a removed one's word moves nobody: one of those who agreed
+                // has to be a writer still
+                Some(Change::Vouch { .. } | Change::Other { .. }) => true,
                 None => false,
             };
             if !matches!((self.accepts)(&signer), Standing::Before | Standing::Reads) || !harmless || !self.chain.clone().take(&plain) {
@@ -817,6 +820,7 @@ impl Syncing<'_> {
             return Err(Error::Chain);
         }
         let mut lost: std::collections::VecDeque<Change> = self.links[at..].iter().filter_map(|plain| crate::chain::Link::decode(plain)).map(|l| l.change).collect();
+        lost.extend(self.to_vouch_for(&ahead));
         // each turn takes a link of the box or puts one there
         for _ in 0..1 << 16 {
             let name = self.keys.link_name(ahead.length);
@@ -849,6 +853,28 @@ impl Syncing<'_> {
             }
         }
         Err(Error::Chain)
+    }
+
+    /// The word that the checkpoint settled here did settle, for a device that
+    /// joined on the first box's list and cannot tell: where it did so under
+    /// links that box lost (`kept`: those it has too). Who could write then is
+    /// read from the list as it was
+    fn to_vouch_for(&self, kept: &Chain) -> Option<Change> {
+        let settled = self.replica.settled()?;
+        let id = settled.id();
+        if settled.access <= kept.access.version || self.chain.access.vouched(&id).is_some() {
+            return None;
+        }
+        let mut then = Chain::default();
+        for plain in &self.links {
+            if then.access.version == settled.access {
+                break;
+            }
+            then.take(plain);
+        }
+        let writers: Vec<LogId> = then.access.open().copied().collect();
+        let agreed: BTreeSet<&LogId> = self.replica.agreed_by().collect();
+        (then.access.version == settled.access && writers.iter().all(|log| agreed.contains(log))).then_some(Change::Vouch { id, writers })
     }
 
     /// Where this device's own log is two: a copy of its folder wrote on. The
