@@ -125,6 +125,11 @@ pub fn album_songs(answer: &str) -> Result<(Album, Vec<Song>), String> {
     Ok((a, songs))
 }
 
+/// `getSong`: one song by its id.
+pub fn one_song(answer: &str) -> Result<Song, String> {
+    song(&response(answer)?["song"]).ok_or_else(|| "no such song".into())
+}
+
 /// `search3`: albums and songs.
 pub fn search(answer: &str) -> Result<(Vec<Album>, Vec<Song>), String> {
     let r = response(answer)?;
