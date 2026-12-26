@@ -226,6 +226,27 @@ impl World {
 }
 
 impl World {
+    /// The repository has a site, and pull request `pull` from `branch` its
+    /// preview, as a passed build leaves one; or, with no branch, no site any
+    /// more
+    pub fn preview(&self, repo: &str, of: Option<(u32, &str)>) -> Result<(), String> {
+        use commonty_git::sites;
+        let mut c = Client::open(&self.storage()).map_err(|e| format!("storage: {e}"))?;
+        ordered(&c.owner());
+        let _ = c.sync();
+        let fresh = commonty_git::repo::Fresh::sync(&mut c, 0);
+        let Some((pull, branch)) = of else { return sites::remove(&mut c, repo, &fresh) };
+        let work = self.root.join(format!("work-{repo}"));
+        let left = self.root.join("preview.tar");
+        self.stock_git(&work, &["archive", "--format=tar", &format!("--prefix={}/", commonty_sites::build::ARTIFACT), &format!("--add-virtual-file={}/index.html:Beans in rows", commonty_sites::build::ARTIFACT), &format!("--output={}", left.display()), &format!("{branch}^{{tree}}")])?;
+        let commit = std::fs::read_to_string(work.join(".git/refs/heads").join(branch)).map_err(|e| e.to_string())?;
+        sites::set_up(&mut c, repo, &format!("{repo}--{}", self.username), "main", Default::default(), &fresh)?;
+        let built = sites::Built { commit: commit.trim(), branch, pull: Some(pull), turn: 1, now: commonty_app_device::device::now(), again: false };
+        let mut left = std::fs::File::open(&left).map_err(|e| e.to_string())?;
+        sites::deploy(&mut c, repo, &built, &mut left, commonty_sites::way::TUNNEL, &fresh)?.ok_or("nothing for the preview")?;
+        Ok(())
+    }
+
     /// `text` pushed as the repository's front page, and the files its build
     /// leaves kept as its site's next deployment, as a passed run's are
     /// (ci.rs, deploy_site)

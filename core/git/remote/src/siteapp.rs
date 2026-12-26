@@ -160,6 +160,17 @@ fn failed<'a>(builds: &'a [RunRecord], deployments: &[sites::Deployed]) -> Optio
     (nothing && deployments.iter().all(|d| d.built <= last.finished)).then_some(last)
 }
 
+// builds that passed and left nothing to show, by commit, for the pull request
+// each is of; one that was deployed after all is not among them
+fn refused(builds: &[RunRecord], deployments: &[sites::Deployed]) -> BTreeMap<String, String> {
+    let mut out = BTreeMap::new();
+    for b in builds.iter().filter(|b| b.outputs.iter().any(|o| o.name == REFUSED) && deployments.iter().all(|d| d.commit != b.commit)) {
+        // the last to end is first
+        out.entry(b.commit.clone()).or_insert_with(|| b.run.clone());
+    }
+    out
+}
+
 fn show(c: &mut dyn Storage, local: &Local, repo: &str, branch: &str, at: Option<Now>) -> Result<Value, String> {
     let Some(at) = at else {
         let found = match plan(local, repo, branch) {
@@ -170,7 +181,7 @@ fn show(c: &mut dyn Storage, local: &Local, repo: &str, branch: &str, at: Option
         return Ok(json!({ "site": null, "domain": local.sites, "name": suggested(repo), "branch": branch, "plan": found }));
     };
     let builds = builds(c, repo)?;
-    let failed = failed(&builds, &at.deployments);
+    let (failed, refused) = (failed(&builds, &at.deployments), refused(&builds, &at.deployments));
     let secrets: Vec<Value> = secrets(c, repo)?.into_iter().map(|(name, on)| json!({ "name": name, "production": on.contains("production"), "preview": on.contains("preview") })).collect();
     let titles = titles(&Git::at(&local.bare(repo)), at.deployments.iter().map(|d| d.commit.as_str()).chain(failed.map(|r| r.commit.as_str())));
     let kept: Vec<Value> = at
@@ -188,6 +199,7 @@ fn show(c: &mut dyn Storage, local: &Local, repo: &str, branch: &str, at: Option
     Ok(json!({ "domain": local.sites, "site": {
         "label": s.label, "branch": s.branch, "openPreviews": s.open_previews, "mineOnly": s.mine_only, "held": s.choice.held, "deployments": kept,
         "wrong": wrong(local, repo)?, "out": s.out.len(), "secrets": secrets, "again": again(local, repo, &s), "suspended": suspended_file(local, repo).exists(),
+        "refused": refused,
         "failed": failed.map(|r| json!({ "run": r.run, "commit": r.commit, "at": r.finished, "summary": titles.get(&r.commit), "passed": r.conclusion == "success" })),
     } }))
 }

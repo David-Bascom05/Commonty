@@ -1108,6 +1108,11 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
         if let Some(repo) = value["gitSite"].as_str() {
             walk_git()?.push_site(repo, value["page"].as_str().unwrap_or("a page"))?;
         }
+        // a pull request's preview, or no site any more
+        if let Some(repo) = value["gitPreview"].as_str() {
+            walk_git()?.preview(repo, value["pull"].as_u64().map(|n| (n as u32, "beans")))?;
+            commonty_git::app::tell_moved(repo);
+        }
         // what stands in the made-up DNS of members' domains
         if let Some(dns) = value["siteDns"].as_str() {
             crate::walk_domains::dns(dns);
@@ -1805,6 +1810,8 @@ fn desktop() -> Vec<Step> {
         s("GitPulls", "__w.world({ gitBranch: 'garden' }).then(() => __w.click('c-repohead .tabs a', 'Pull requests'))", "=document.querySelector('.trows .empty')?.textContent === 'No open pull requests'"),
         s("GitNewPull", "__w.click('.tools a.gbtn', 'New pull request')", "=document.querySelector('#pull-head')?.value === 'beans' && document.querySelector('#pull-base')?.value === 'main' && document.querySelector('#pull-title')?.value === 'Beans'"),
         s("GitPullOpened", "__w.type('#pull-title', 'Where the beans go'); __w.click('.talk-form button[type=submit]')", "=document.querySelector('.thead .num')?.textContent === ' #2' && document.querySelector('.tstatus .branches')?.textContent === '· beans into main' && document.querySelector('.tside.merge h2')?.textContent === 'Ready to merge' && document.querySelector('.tside.checks .note')?.textContent === 'No checks on this revision' && [...document.querySelectorAll('.tevent')].some((e) => e.textContent.includes('opened revision 1'))"),
+        s("GitPullPreview", "__w.world({ sites: true, gitPreview: 'garden', pull: 2 }).then(() => __w.import('./app.js')).then((a) => a.refresh()).then(() => { __w.click('c-repohead .tabs a', 'Pull requests'); setTimeout(() => __w.click('.trow .ttitle', 'Where the beans go'), 400); })", "=!document.querySelector('.site-preview')?.hidden && document.querySelector('.site-preview .note')?.textContent === 'Only you can open it.' && [...document.querySelectorAll('.site-preview c-button')].map((b) => b.label).join() === 'Open'"),
+        s("GitPullNoSite", "__w.world({ sites: false, gitPreview: 'garden' }).then(() => __w.import('./app.js')).then((a) => a.refresh()).then(() => { __w.click('c-repohead .tabs a', 'Pull requests'); setTimeout(() => __w.click('.trow .ttitle', 'Where the beans go'), 400); })", "=document.querySelector('.tside.merge h2')?.textContent === 'Ready to merge' && document.querySelector('.site-preview')?.hidden !== false"),
         s("GitPullMerged", "document.querySelector('.tside.merge select').value = 'squash'; __w.click('.tside.merge .gbtn', 'Merge')", "=document.querySelector('.tstatus c-badge')?.textContent === 'Merged' && document.querySelector('.tevent.merged')?.textContent.includes('merged') && !document.querySelector('.tside.merge')"),
         s("GitPullsOpenNone", "__w.click('c-repohead .tabs a', 'Pull requests')", "=document.querySelector('.trows .empty')?.textContent === 'No open pull requests' && [...document.querySelectorAll('.states .state')].map((s) => s.textContent).join() === '0 Open,1 Closed'"),
         s("GitPullsMerged", "__w.click('.states .state', 'Closed')", "=[...document.querySelectorAll('.trow .ttitle')].map((t) => t.textContent).join() === 'Where the beans go' && document.querySelector('.trow .st-merged')"),

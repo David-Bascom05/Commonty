@@ -188,6 +188,33 @@ try {
   await shows(null);
   is($(".site-domains").hidden, true, "no domain for My hardware only");
 
+  const sha = (c) => c.repeat(40);
+  const pull = { number: 2, kind: "pull", title: "Beans", body: "", author: "david", state: "open", created: 1, labels: [], base: "main", head: "beans", revisions: [{ n: 1, head: sha("c"), by: "david", time: 1 }] };
+  const side = async (its, more = {}, who = "david") => {
+    answers.issue = async () => ({ ...pull, ...its });
+    now = { ...base, site: { ...site, ...more } };
+    await page(to.pull(who, "garden", 2));
+    const box = $(".site-preview");
+    return !box || box.hidden ? "none" : box.textContent;
+  };
+  is((await side({})).includes("Only you can open it."), true, "a pull request shows its preview");
+  await press(".site-preview button", "Open");
+  is(asked.at(-1), "open c", "and opens it");
+  is((await side({}, { openPreviews: true })).includes("pr-2--garden--david.sites.example"), true, "with its address once previews are open");
+  const newer = { revisions: [...pull.revisions, { n: 2, head: sha("d"), by: "david", time: 2 }] };
+  is((await side(newer)).includes("Of an earlier revision"), true, "an older revision's is said to be one");
+  is((await side(newer, { refused: { [sha("d")]: "r9" } })).includes("could not be deployed"), true, "a build that was refused");
+  await press(".site-preview button", "Build log");
+  is(asked.at(-1), "log r9", "with its log");
+  is((await side({ state: "merged" })).includes("ended with the pull request"), true, "none after it");
+  is(work.querySelectorAll(".site-preview c-button").length, 0, "and nothing to open");
+  is((await side({ headRepo: "ann/garden", number: 3 })).includes("from a fork"), true, "none for a fork");
+  is((await side({ number: 4 })).includes("once the site's build has passed"), true, "one not built yet");
+  is(await side({}, {}, "ann"), "none", "nothing on another member's");
+  now = { ...base, site: null };
+  await page(to.pull("david", "garden", 2));
+  is($(".site-preview").hidden, true, "nothing without a site");
+
   now = failure("no box answered");
   await page(to.site("david", "garden"));
   is($("c-empty .said")?.firstChild.textContent, "no box answered", "a site that cannot be read");

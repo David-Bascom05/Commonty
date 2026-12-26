@@ -46,6 +46,9 @@ Rules that follow:
   their hash, while its deployment is kept.
 - A pull request from a fork is built once approved, but gets no preview: a
   stranger's page would stand at a member's address.
+- A pull request of the member's own shows its preview beside its checks: of
+  which revision, its address once previews are open, or why there is none.
+  Visitors to the public Git site do not see this part yet.
 - A preview is only for members until its site's previews are opened. Till then
   it is not in the live record and no box is given it, since anyone could then
   fetch it: the app opens it on the member's device (Previews only for
@@ -499,8 +502,7 @@ walk sets. Not tried: a member's own box, the tunnel, and a site's build in
 CI's VM.
 
 Not yet: the tunnel itself (its code and tests are there, no controller is set
-to make it), the users Worker's order for withdrawals, the check on the pull
-request, a page to report a site on, automatic scanning, and a list of all
+to make it), a page to report a site on, automatic scanning, and a list of all
 sites. Members' own domains are built and tested against a made-up DNS and
 Cloudflare, and no controller is set to take any. Each deployment keeps all
 its files, also those the last one had, and a box's store keeps deleted ones as

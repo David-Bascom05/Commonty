@@ -16,7 +16,7 @@ import "../../kit/tree.js";
 import "../../kit/code.js";
 import "../../kit/diff.js";
 import { ciData, ciSettings, liveRun, summaryOf } from "./ci.js";
-import { siteData, sitePage } from "./site.js";
+import { previewSide, siteData, sitePage } from "./site.js";
 
 // ---- addresses
 
@@ -1352,12 +1352,15 @@ function settings(p, host, root) {
   });
 }
 
+// what the site's parts need of this screen
+const shows = (p) => ({ ago, commit: (id) => link(to.commit(p.owner, p.repo, id), { className: "id", text: short(id) }), pull: (n) => to.pull(p.owner, p.repo, n), actions: to.actions(p.owner, p.repo) });
+
 // the repository's site (docs/design/sites.md)
 function site(p, host, root) {
   if (p.owner !== host.me() || !host.sites) { problem("Not found", root); return; }
   repoPage(p, host, root, "site", (main) => {
     main.classList.add("settings-main");
-    sitePage(p, host, main, { ago, commit: (id) => link(to.commit(p.owner, p.repo, id), { className: "id", text: short(id) }), pull: (n) => to.pull(p.owner, p.repo, n), actions: to.actions(p.owner, p.repo) });
+    sitePage(p, host, main, shows(p));
   });
 }
 
@@ -1611,6 +1614,7 @@ function thread(p, host, root) {
             const [cw, ct] = CONCLUSION[k.conclusion] ?? [k.conclusion ? String(k.conclusion) : "Running", "blue"];
             return el("div", { className: "check-row" }, el("c-badge", { text: cw, tone: ct }), el("b", { text: k.name }), el("span", { className: "mono wf", text: k.workflow }));
           }) : [el("span", { className: "note", text: "No checks on this revision" })])));
+        if (host.sites && !host.web && !host.readOnly && p.owner === me) side.push(previewSide(p, host, t, shows(p)));
         if (t.merge && !host.readOnly) {
           const method = el("c-select", { label: "How to merge", bare: true, size: "small", options: [
             { value: "merge", label: "Merge commit" }, { value: "squash", label: "Squash and merge" }, { value: "rebase", label: "Rebase and merge" }] });

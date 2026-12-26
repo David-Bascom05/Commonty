@@ -23,6 +23,37 @@ export function siteData(call, k, at, me) {
   };
 }
 
+// a pull request's preview, beside its checks: nothing without a site
+export function previewSide(p, host, t, show) {
+  const box = el("section", { className: "card tside site-preview", hidden: true }, el("h2", { text: "Site preview" }));
+  const draw = ({ site, domain }) => {
+    if (!site) return;
+    const head = (t.revisions ?? []).at(-1)?.head;
+    const its = site.deployments.filter((d) => d.pull === t.number).sort((a, b) => b.built - a.built);
+    const d = its.find((x) => x.commit === head) ?? its[0];
+    const over = t.state !== "open";
+    const run = head && site.refused?.[head];
+    const says = t.headRepo ? "A pull request from a fork gets no preview: it would stand at your site's address."
+      : over ? "It ended with the pull request."
+        : d && d.commit === head ? ""
+          : run ? "The build passed but could not be deployed. The end of its log says why."
+            : d ? "Of an earlier revision. The newest is not built yet, or its build failed." : "There is one once the site's build has passed.";
+    box.hidden = false;
+    const address = `pr-${t.number}--${site.label}.${domain}`;
+    const open = el("c-button", { label: "Open", variant: "secondary", size: "tiny", onclick: () => {
+      open.disabled = true;
+      host.data.openDeployment(p.repo, d.id).catch(host.fail).finally(() => { open.disabled = false; });
+    } });
+    box.append(...[says ? el("span", { className: "note", text: says }) : null,
+      ...(run && !over ? logOf(p, host, run) : []),
+      ...(d && !over ? [el("span", { className: "by" }, show.commit(d.commit), el("span", { text: show.ago(d.built) })),
+        site.openPreviews && !site.mineOnly ? el("span", { className: "mono address", text: address }) : el("span", { className: "note", text: "Only you can open it." }), open] : [])].filter(Boolean));
+  };
+  // the pull request stands without it
+  host.data.site(p.repo).then(draw).catch(() => {});
+  return box;
+}
+
 const size = (b) => (b < 1e6 ? `${Math.max(1, Math.round(b / 1e3))} KB` : `${(b / 1e6).toFixed(1)} MB`);
 const note = (text) => el("p", { className: "note", text });
 const button = (label, onclick, variant = "secondary") => el("c-button", { label, onclick, variant, size: "tiny" });

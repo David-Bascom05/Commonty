@@ -369,6 +369,9 @@ c-repohead .forked a { color: var(--link); }
 .git .tside .check-row .wf { color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .git .tside.merge.ready { border-color: var(--green); }
 .git .tside.merge .why { color: var(--ink-2); }
+.git .tside.site-preview .by { display: flex; gap: 12px; color: var(--ink-2); }
+.git .tside.site-preview .address { overflow-wrap: anywhere; }
+.git .tside.site-preview c-button { align-self: flex-start; }
 .git .tside.merge .row { display: flex; gap: 10px; }
 .git .tside.merge c-select { flex: 1; min-width: 0; }
 

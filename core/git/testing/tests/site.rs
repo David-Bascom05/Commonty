@@ -284,10 +284,13 @@ fn builds_and_their_logs(w: &World) {
     kept("refused", "d", siteapp::FILE, "success", 4_000, &[siteapp::REFUSED], "no index.html");
     let v = seen(w);
     assert_eq!((&v["failed"]["run"], &v["failed"]["passed"]), (&json!("refused"), &json!(true)));
+    assert_eq!(v["refused"], json!({ "d".repeat(40): "refused" }), "the pull request it is of can say so");
     sent("e", 5_000);
     kept("good", "e", siteapp::FILE, "success", 5_001, &[], &"a line of it\n".repeat(40_000));
     let v = seen(w);
     assert_eq!((&v["failed"], &runs(&v)[0]), (&Value::Null, &json!("good")), "a later build that worked ends it");
+    sent("d", 5_500);
+    assert_eq!(seen(w)["refused"], json!({}), "nor one whose commit was deployed after all");
 
     let mut c = fresh_client();
     let local = commonty_git::app::Local::new(&w.p("appgit"), "ann");
