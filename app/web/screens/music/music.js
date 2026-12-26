@@ -370,7 +370,7 @@ function trashView() {
   // asked first, and only what is on the page: a song that comes to Trash meanwhile stays
   const empty = el("c-button", { label: "Empty Trash", variant: "secondary", size: "small", hidden: true, onclick: () => {
     const ids = shown;
-    confirmPopup({ title: "Empty Trash?", text: `${plural(ids.length, "song")} will be deleted for good on all your devices. The space is free after a week.`, yes: "Empty Trash",
+    confirmPopup({ title: "Empty Trash?", text: `${plural(ids.length, "song")} will be deleted for good on all your devices. The space is free after 30 days.`, yes: "Empty Trash",
       onyes: async () => { await trashed({ do: "emptyTrash", tracks: ids }); read(); } });
   } });
   const body = el("div", { className: "mu-podcast" }, el("div", { className: "mu-trashtop" }, el("h1", { className: "mu-h1", text: "Trash" }), empty), list);

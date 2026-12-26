@@ -631,6 +631,17 @@ struct Going(Option<Arc<Radio>>);
 impl commonty_app_device::sitting::OfSitting for Going {
     const APP: &'static str = "music";
 }
+/// Files are being stored again: one at a time on this device.
+static STORING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Store again what a freeing took and a song still names, with the library free for the screens.
+fn store_lost(lib: &RwLock<Music>, b: &dyn Blobs) {
+    let lost = lib.read().unwrap_or_else(|e| e.into_inner()).lost_files();
+    for f in lost {
+        // tried again at the next look; until then the song is not shown
+        if let Err(e) = f.store(b).and_then(|_| lib.write().unwrap_or_else(|e| e.into_inner()).found(b, &f)) { eprintln!("music: a file is stored again later: {e}"); }
+    }
+}
+
 /// Where the queue that plays was started from, as the page named it.
 #[derive(Default)]
 struct PlayingFrom(Option<(commonty_music_play::Alive, Value)>);
@@ -825,8 +836,16 @@ impl MusicExt for Device {
                 let store = Store(self);
                 let mine = Mine(&store);
                 refresh_library(&o.lib, &store, &mine, now() as i64)?;
-                // what was emptied from Trash a week ago is freed; while that cannot be, it waits, and nobody is told
+                // what was emptied from Trash a month ago is freed; while that cannot be, it waits, and nobody is told
                 if let Err(e) = o.lib.write().unwrap_or_else(|e| e.into_inner()).finish_emptied(&store, &mine, now() as i64, &nobody) { eprintln!("music: Trash is emptied later: {e}"); }
+                // a song brought back after its file was freed, and the file is here: stored again, behind
+                if !o.lib.read().unwrap_or_else(|e| e.into_inner()).lost_files().is_empty() && !STORING.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                    let lib = o.lib.clone();
+                    if !self.behind("music", move |s| {
+                        store_lost(&lib, &Store(s.device()));
+                        STORING.store(false, std::sync::atomic::Ordering::SeqCst);
+                    }) { STORING.store(false, std::sync::atomic::Ordering::SeqCst); } // locked: the next look
+                }
                 Ok(json!({ "ok": true }))
             }
             Some("status") => {

@@ -43,6 +43,8 @@ crate: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct
 crate: impl Adder
 crate: impl Adder :: pub fn store(&self, b: &dyn Blobs, open: &dyn Fn() -> std::io::Result<Box<dyn Read>>, read: &tags::Read, edited: Tags, small: Option<&dyn Fn() -> std::io::Result<Box<dyn Read>>>, now: i64, same: &dyn Fn(&str) -> Option<String>) -> Result<Added, String>
 crate: impl Default for LibrarySettings
+crate: impl LostFile
+crate: impl LostFile :: pub fn store(&self, b: &dyn Blobs) -> Result<(), String>
 crate: impl Music
 crate: impl Music :: pub fn add_file(&mut self, b: &dyn Blobs, open: &dyn Fn() -> std::io::Result<Box<dyn Read>>, read: &tags::Read, edited: Tags, small: Option<&dyn Fn() -> std::io::Result<Box<dyn Read>>>, now: i64) -> Result<String, String>
 crate: impl Music :: pub fn add_folder(&mut self, mine: &Mine, name: &str, now: i64) -> Result<String, String>
@@ -74,6 +76,7 @@ crate: impl Music :: pub fn entry(&self, id: &str) -> Option<&Entry>
 crate: impl Music :: pub fn fetch(from: Snapshot, b: &dyn Blobs, mine: &Mine) -> Result<Fetched, String>
 crate: impl Music :: pub fn finish_emptied(&mut self, b: &dyn Blobs, mine: &Mine, now: i64, standing: &dyn Fn(&str, u64) -> Standing) -> Result<usize, String>
 crate: impl Music :: pub fn folders(&self) -> &Folders
+crate: impl Music :: pub fn found(&mut self, b: &dyn Blobs, f: &LostFile) -> Result<(), String>
 crate: impl Music :: pub fn free(&self) -> &Free
 crate: impl Music :: pub fn grouped(&self) -> commonty_music_core::group::Grouped
 crate: impl Music :: pub fn history(&self) -> Vec<Play>
@@ -82,6 +85,7 @@ crate: impl Music :: pub fn holds(&self, fp: &str) -> Option<String>
 crate: impl Music :: pub fn keep_free(&mut self, mine: &Mine, songs: Vec<FreeSong>) -> Result<(), String>
 crate: impl Music :: pub fn library_settings(&self) -> LibrarySettings
 crate: impl Music :: pub fn listened(&mut self, mine: &Mine, url: &str, episode: &str, ms: u64, done: bool, now: i64) -> Result<(), String>
+crate: impl Music :: pub fn lost_files(&self) -> Vec<LostFile>
 crate: impl Music :: pub fn lyrics(&self, track: &str) -> Option<&StoredLyrics>
 crate: impl Music :: pub fn mark(&mut self, mine: &Mine, item: &Item, star: bool, rating: Option<u8>, now: i64) -> Result<(), String>
 crate: impl Music :: pub fn marks(&self, space: &str) -> Option<&Marks>
@@ -128,9 +132,11 @@ crate: impl Music :: pub fn trash(&self) -> Vec<(&Track, i64)>
 crate: impl Music :: pub fn unsubscribe(&mut self, mine: &Mine, url: &str, now: i64) -> Result<(), String>
 crate: impl Music :: pub fn warm(&self, b: &dyn Blobs, track: &str, q: Quality) -> Result<(), String>
 crate: impl OfflineFile
+crate: impl Read for Parts<'_>
 crate: impl commonty_music_core::source::RangeSource for OfflineFile
 crate: pub const CACHE_PHONE: u64
 crate: pub const CLOCK_DOUBT: i64
+crate: pub const EMPTIED_HOLD: i64
 crate: pub const GRACE: i64
 crate: pub const LAG: i64
 crate: pub const MOST_READ: u64
@@ -148,6 +154,7 @@ crate: pub mod mine
 crate: pub struct Added
 crate: pub struct Adder
 crate: pub struct Fetched
+crate: pub struct LostFile
 crate: pub struct Mine<'a>(pub &'a dyn Blobs)
 crate: pub struct Music
 crate: pub struct OfflineFile

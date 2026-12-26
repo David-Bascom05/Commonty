@@ -461,19 +461,28 @@ Under `music/` in its space's storage, every object sealed by storage
   by itself: its button Empty Trash asks first, and takes the songs that
   are on the page. They are gone from Trash at once on every device, also
   offline, because the click only marks them (`music/gone/<id>` ending in
-  "emptied"); a week later any of the person's devices frees them, and only
+  "emptied"); 30 days later any of the person's devices frees them, and only
   them. The store can also free what has been in Trash for 30 days; nothing
   in the app runs that. Both free in
   Photos' safe way, not a delete on what a device last read: it reads
   storage again first, then MARKS each track whose time is up
   (`music/gone/<id>`, the day and the Trash time it was marked for), and
-  frees it only when the mark is a week old by its own date and by when this
-  device first saw it, and a read then still has the track in that same
+  frees it only when the mark is a week old (30 days, when a person emptied
+  Trash) by its own date and by when this device first saw it, and a read then still has the track in that same
   Trash. A track brought back, edited or put in Trash again by any device
   in between loses its mark and stays; a mark dated from the future (a
   clock that disagrees) stops the pass. Freed: its lyrics, the entry's last
   version a signed tombstone, and the original and small copy only when no
-  entry refers to them.
+  entry refers to them. An entry that cannot be fetched or read stops the
+  pass, since it may name any file; it is read again each time.
+- A device away for longer than that may have put a song back, or added its
+  file again, before it heard of the freeing. Its word stands: a version
+  whose Trash was changed since the one that was freed wins over the
+  tombstone. If the file is gone from storage, the song is shown on no
+  device until one that holds the file whole (a download, the cache) has
+  stored it again, which it does behind the screens. And a device whose view
+  of storage is more than a day old stores an added file anew, whatever it
+  thinks is there.
 - Two devices changing one entry at once: storage keeps both, the second as
   "music/t/<id> (conflict from <device>)". Every device reads those copies
   too and merges them field by field, never by taking one: each version
