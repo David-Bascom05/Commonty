@@ -1,5 +1,6 @@
 // The apps the crawl walks (crawl.js), each with made-up data
 import { render, to, up, parse } from "./screens/git/git.js";
+import { siteHost } from "./site/public.js";
 
 const id = "a".repeat(40);
 const who = { name: "ann" };
@@ -8,7 +9,7 @@ const repo = { owner: "ann", name: "garden", public: true, defaultBranch: "main"
 const thread = (kind) => ({ number: 1, kind, title: "Dry beds", body: "Water them", state: "open", author: "ann", created: 1, labels: [], assignees: [], reviewers: [], comments: [], reactions: [], reviews: [], timeline: [], revisions: [], checks: [], head: "dry", base: "main", mine: true, canManage: true });
 const ANSWERS = {
   mine: [repo], userRepos: [repo], recent: { hits: [{ ...repo, owner: "bo", name: "shed" }] }, repo,
-  branches: [{ name: "main", commit }, { name: "dry", commit }], tags: [],
+  branches: [{ name: "main", commit }, { name: "dry", commit }], tags: [{ name: "v1", commit }],
   tree: { entries: [{ name: "src", path: "src", kind: "dir" }, { name: "README.md", path: "README.md", kind: "file" }] },
   blob: { text: "water", size: 5 }, readme: { text: "# Garden", path: "README.md" }, paths: ["README.md"], last: {},
   commits: { commits: [commit] }, commit: { commit, files: [{ path: "README.md", additions: 1, deletions: 0, hunks: [] }] },
@@ -18,7 +19,7 @@ const ANSWERS = {
   activity: { days: [[20000, 1]], contributors: [{ name: "ann", commits: 1 }] }, accountActivity: { repos: [{ name: "garden", days: [[20000, 1]] }], elsewhere: 0 },
   actions: [], secrets: [], environments: [], environmentWaiting: [], jobTokens: [], workflows: { workflows: [] }, onFailure: {},
   notifications: { unread: 1, items: [{ owner: "ann", repo: "garden", number: 1, what: "commented", by: "bo", title: "Dry beds", time: 1, why: "yours" }] },
-  watch: { level: "all" }, keys: { address: "http://127.0.0.1:1/ann/", repos: ["garden"], keys: [] },
+  blame: { runs: [] }, contributors: { total: 1, contributors: [{ name: "ann", commits: 1, last: 1 }] }, watch: { level: "all" }, keys: { address: "http://127.0.0.1:1/ann/", repos: ["garden"], keys: [] },
   searchRepos: { hits: [repo], total: 1 }, searchCode: { hits: [], total: 0 },
 };
 const data = new Proxy({}, {
@@ -40,7 +41,7 @@ const git = {
   pages: [
     to.home(), to.search("water"), to.newRepo(), to.notifications(), to.keys(), to.profile("ann"), to.repo("ann", "garden"),
     to.tree("ann", "garden", "", "src"), to.blob("ann", "garden", "", "README.md"), to.commits("ann", "garden"), to.commit("ann", "garden", id),
-    to.branches("ann", "garden"), to.activity("ann", "garden"), to.settings("ann", "garden"), to.settings("ann", "garden", "access"), to.settings("ann", "garden", "rules"), to.settings("ann", "garden", "actions"),
+    to.branches("ann", "garden"), to.tags("ann", "garden"), to.activity("ann", "garden"), to.settings("ann", "garden"), to.settings("ann", "garden", "access"), to.settings("ann", "garden", "rules"), to.settings("ann", "garden", "actions"),
     to.settings("ann", "garden", "keys"), to.settings("ann", "garden", "danger"), to.actions("ann", "garden"), to.releases("ann", "garden"),
     to.packages("ann", "garden"), to.images("ann", "garden"), to.issues("ann", "garden"), to.pulls("ann", "garden"),
     to.issue("ann", "garden", 1), to.pull("ann", "garden", 2), to.pullFiles("ann", "garden", 2), to.pullFiles("ann", "garden", 2, "README.md"), to.newIssue("ann", "garden"), to.newPull("ann", "garden"),
@@ -49,4 +50,28 @@ const git = {
   stuck: [],
 };
 
-export const APPS = [git];
+// the same screens as they show for another member's repository, and on a
+// phone, which reads and changes nothing
+const theirs = {
+  ...git, name: "git, another member's",
+  render: (href) => render(href, { ...host, me: () => "bo" }),
+  // a repository's settings and images are its owner's
+  pages: git.pages.filter((h) => !["settings", "images"].includes(parse(h).view)),
+};
+const phone = {
+  ...git, name: "git, reading only",
+  render: (href) => render(href, { ...host, readOnly: true }),
+  pages: git.pages.filter((h) => !["settings", "new", "newPull", "keys"].includes(parse(h).view)),
+};
+
+// git.commonty.org, where nobody is signed in
+const APP_ONLY = ["new", "notifications", "keys", "settings", "activity", "images"];
+const site = {
+  ...git, name: "git.commonty.org",
+  render: (href) => render(href, siteHost({ ...host, web: true, me: () => "" })),
+  // its list of repositories is the search with no words
+  up: (href) => (href === to.search("") ? null : ["search", "profile"].includes(parse(href).view) ? to.search("") : up(href)),
+  pages: [...git.pages.filter((h) => !APP_ONLY.includes(parse(h).view) && !parse(h).files), to.contributors("ann", "garden"), to.blame("ann", "garden", "", "README.md")],
+};
+
+export const APPS = [git, theirs, phone, site];
