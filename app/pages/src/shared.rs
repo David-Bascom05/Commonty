@@ -7,7 +7,7 @@
 //! An edit is on this device's disk before the window hears back, then an
 //! object of its own among those that wait (`out/`), then in shared content.
 //! No two devices write one name, so people who write at once keep every word
-use crate::pages::{parse_object, Chain, Objects, Pages, PRIVATE, ROOT};
+use crate::pages::{file_parts, parse_object, Chain, Objects, Pages, PRIVATE, ROOT};
 use crate::pages_boxes::{keep_file, own_devices, restored_in, Disk};
 use crate::{close, now_ms, writes, Docs, Open, PagesExt};
 use commonty_accounts::users::hex32;
@@ -31,6 +31,11 @@ const TOGETHER: Duration = Duration::from_secs(10);
 // without a signal a space is looked at again after this long
 const LOOK_AGAIN: Duration = Duration::from_secs(300);
 const TRIES: usize = 4;
+
+#[path = "shared_files.rs"]
+mod shared_files;
+pub(crate) use shared_files::{file, file_to, states, takes};
+
 const SHARED: &str = "shared";
 
 type Read = BTreeMap<String, Result<Vec<u8>, String>>;
@@ -59,6 +64,8 @@ struct Place {
     // the objects there when last looked, once it was
     names: Option<BTreeSet<String>>,
     looked: Option<Instant>,
+    // files that are to go with these pages (shared_files.rs)
+    wanted: BTreeSet<String>,
     // a send is on its way
     planned: bool,
     // the person is no longer in the space: kept here, shown nowhere
@@ -191,7 +198,8 @@ fn open_place(d: &Device, ns: Namespace, has: Standing, key: &dyn DeviceKey) -> 
     let mut pages = if new { Pages::new(device) } else { restored_in(&dir, key)? };
     pages.owned_by(own_of(d)?);
     keep_place(&dir, &seal, &ns, &has)?;
-    Ok(Place { ns, open: Open { pages, dir, seal, device }, has, names: None, looked: None, planned: false, left: false })
+    let wanted = shared_files::wanted(&dir, key)?;
+    Ok(Place { ns, open: Open { pages, dir, seal, device }, has, names: None, looked: None, wanted, planned: false, left: false })
 }
 
 fn keep_place(dir: &Path, seal: &Key, ns: &Namespace, has: &Standing) -> Result<(), String> {
@@ -264,6 +272,8 @@ pub(crate) fn action(d: &Device, s: &Sitting, a: &Value) -> Option<Result<Value,
     match a["do"].as_str() {
         Some("people") => return Some(people(d, s, a)),
         Some("share" | "unshare") => return Some(share(d, s, a)),
+        // files: attach.rs, which asks here where they are
+        Some("file_put" | "file_show" | "files" | "emoji_use" | "web_preview") => return None,
         // several pages stand there, each in a shared content of its own
         Some("deleted") if a["section"] == SHARED => return Some(Ok(json!({ "pages": [] })).map(|mut out| { add(s, a, &mut out); out })),
         _ => {}
@@ -300,9 +310,6 @@ fn begin(d: &Device, s: &Sitting, record: &str) -> Result<String, String> {
 }
 
 fn run(d: &Device, s: &Sitting, at: &str, a: &Value) -> Result<Value, String> {
-    if matches!(a["do"].as_str(), Some("file_put" | "file_add" | "file_dropped" | "emoji_use" | "web_preview")) {
-        return Err("Pictures and files cannot be put into a shared page yet".into());
-    }
     let mut a = a.clone();
     if a["section"].is_string() { a["section"] = json!(PRIVATE); }
     let changes = writes(&a);
@@ -322,6 +329,9 @@ fn run(d: &Device, s: &Sitting, at: &str, a: &Value) -> Result<Value, String> {
                 Err(e) if each => out["unwritten"] = json!(e),
                 kept => kept.map_err(|e| format!("could not keep the change on this device: {e}"))?,
             }
+            let mut files = BTreeSet::new();
+            shared_files::named(&a, &mut files);
+            place.want(files)?;
         }
         if out["section"] == PRIVATE { out["section"] = json!(place.section()); }
         let plan = changes && !place.planned;
@@ -333,7 +343,7 @@ fn run(d: &Device, s: &Sitting, at: &str, a: &Value) -> Result<Value, String> {
         d.behind("pages", move |s| {
             std::thread::sleep(TOGETHER);
             if s.memory(|p: &mut Places| p.all.get_mut(&at).map(|x| x.planned = false)).is_none() { return; }
-            if let Err(e) = sync_one(s.device(), s, &at) { eprintln!("pages: kept here, sent with the next sync: {e}"); }
+            if let Err(e) = sync_one(s.device(), s, &at).and_then(|_| shared_files::send(s.device(), s, &at)) { eprintln!("pages: kept here, sent with the next sync: {e}"); }
         });
     }
     Ok(out)
@@ -438,6 +448,8 @@ fn sync_one(d: &Device, s: &Sitting, at: &str) -> Result<bool, String> {
             came |= taken > 0;
             x.open.pages.caught_up(&Space { dir: &dir, key: key.as_ref(), names: &names, got: None });
             if taken > 0 { x.open.pages.save(&mut Disk { dir: &dir, seal: x.open.seal, device: x.open.device }, true)?; }
+            // a file came that the page names already
+            came |= !first && names.iter().any(|n| file_parts(n).is_some() && !x.names.as_ref().is_some_and(|had| had.contains(n)));
             x.names = Some(names);
             x.looked = Some(Instant::now());
             Ok::<_, String>(first && may && x.open.pages.unsent())
@@ -507,6 +519,10 @@ pub(crate) fn sync(s: &Sitting) {
     if search {
         match discover(d, s) { Ok(c) => came |= c, Err(e) => eprintln!("pages: the spaces were not looked through: {e}") }
     }
+    let files = s.memory(|p: &mut Places| p.all.iter().filter(|(_, x)| shared_files::waits(d, x)).map(|(t, _)| t.clone()).collect::<Vec<_>>());
+    for at in files.into_iter().flatten() {
+        if let Err(e) = shared_files::send(d, s, &at) { eprintln!("pages: a shared page's file, left for the next sync: {e}"); }
+    }
     if came { tell(d); }
 }
 
@@ -560,6 +576,8 @@ fn share(d: &Device, s: &Sitting, a: &Value) -> Result<Value, String> {
         Org::Grant { id, who: person, rung: rung.into(), at, pin }
     })?;
     if let Err(e) = sync_one(d, s, &ns.thing) { eprintln!("pages: shared, read again with the next sync: {e}"); }
+    let at = ns.thing.clone();
+    d.behind("pages", move |s| if let Err(e) = shared_files::send(s.device(), s, &at) { eprintln!("pages: a shared page's file, left for the next sync: {e}"); });
     people(d, s, a)
 }
 
@@ -582,7 +600,9 @@ fn apart(d: &Device, s: &Sitting, page: &str) -> Result<Namespace, String> {
     place.names = Some(BTreeSet::new());
     let o = &mut place.open;
     o.pages.take_in(whole)?;
+    let files = o.pages.files_all();
     o.pages.save(&mut Disk { dir: &o.dir, seal: o.seal, device: o.device }, true)?;
+    place.want(files.into_iter().collect())?;
     s.memory(|p: &mut Places| { p.all.insert(ns.thing.clone(), place); }).ok_or("locked")?;
     s.memory(|o: &mut Docs| {
         let o = o.0.as_mut().ok_or("locked")?;
@@ -599,11 +619,14 @@ fn apart(d: &Device, s: &Sitting, page: &str) -> Result<Namespace, String> {
 fn late(d: &Device, s: &Sitting) {
     let there = s.memory(|p: &mut Places| p.all.iter().filter(|(_, x)| x.has.whose == Whose::Mine).map(|(t, x)| (t.clone(), x.open.pages.versions())).collect::<Vec<_>>());
     for (at, versions) in there.into_iter().flatten() {
-        let Some(late) = s.memory(|o: &mut Docs| o.0.as_ref().map(|o| o.pages.later_than(&versions))).flatten() else { return };
+        let Some((late, files)) = s.memory(|o: &mut Docs| o.0.as_ref().map(|o| (o.pages.later_than(&versions), o.pages.files_in(versions.iter().map(|(id, _)| id))))).flatten() else { return };
         let new = s.memory(|p: &mut Places| p.all.get_mut(&at).map(|x| {
             let o = &mut x.open;
             let new = o.pages.take_late(late)?;
-            if new { o.pages.save(&mut Disk { dir: &o.dir, seal: o.seal, device: o.device }, true)?; }
+            if new {
+                o.pages.save(&mut Disk { dir: &o.dir, seal: o.seal, device: o.device }, true)?;
+                x.want(files.into_iter().collect())?;
+            }
             Ok::<_, String>(new)
         })).flatten();
         match new { Some(Ok(true)) => tell(d), Some(Err(e)) => eprintln!("pages: what was written late, left for the next sync: {e}"), _ => {} }
@@ -632,7 +655,7 @@ pub(crate) fn all(d: &Device) -> Result<(), String> {
     let s = d.this_sitting().ok_or("locked")?;
     load(d, &s)?;
     discover(d, &s)?;
-    for at in s.memory(|p: &mut Places| p.all.iter().filter(|(_, x)| !x.left).map(|(t, _)| t.clone()).collect::<Vec<_>>()).ok_or("locked")? { sync_one(d, &s, &at)?; }
+    for at in s.memory(|p: &mut Places| p.all.iter().filter(|(_, x)| !x.left).map(|(t, _)| t.clone()).collect::<Vec<_>>()).ok_or("locked")? { sync_one(d, &s, &at)?; shared_files::send(d, &s, &at)?; }
     Ok(())
 }
 

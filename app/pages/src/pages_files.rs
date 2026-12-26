@@ -28,12 +28,27 @@ pub(super) fn a_picture(path: &str) -> bool {
 /// A file's own name
 pub fn file_name(path: &str) -> &str { path.rsplit('/').next().unwrap_or(path) }
 
+fn named_in(d: &Doc) -> impl Iterator<Item = String> {
+    let lines: Vec<String> = d.blocks().iter().filter_map(|b| b.props.get("name")?.as_str().filter(|n| file_parts(n).is_some()).map(String::from)).collect();
+    lines.into_iter().chain(kinds::files(d))
+}
+
 impl Pages {
     /// The files put into a page, as its blocks and a table's cells name them
     pub fn files_of(&mut self, page: &str) -> Result<Vec<String>, String> {
         let d = self.page_doc(page)?;
-        Ok(d.blocks().iter().filter_map(|b| b.props.get("name")?.as_str().filter(|n| file_parts(n).is_some()).map(String::from)).chain(kinds::files(d)).collect())
+        Ok(named_in(d).collect())
     }
+
+    /// The files these documents name, in their lines, their tables and as a page's sign
+    pub(crate) fn files_in<'a>(&self, docs: impl Iterator<Item = &'a DocId>) -> Vec<String> {
+        let signs = self.all_nodes();
+        docs.filter_map(|id| Some((id, self.pages.get(id)?))).flat_map(|(id, d)| {
+            let sign = signs.iter().find(|(_, n, _)| unhex(&n.page).as_ref() == Some(id)).map(|(_, n, _)| n.own.clone());
+            named_in(d).chain(sign.filter(|s| file_parts(s).is_some())).collect::<Vec<_>>()
+        }).collect()
+    }
+    pub(crate) fn files_all(&self) -> Vec<String> { self.files_in(self.pages.keys()) }
 
     /// Whether a file may be put into this page now
     pub fn takes_files(&mut self, page: &str) -> Result<(), String> {

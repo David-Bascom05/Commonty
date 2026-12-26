@@ -194,3 +194,4 @@ crate::shared: impl Objects for Space<'_>
 crate::shared: impl OfSitting for Places
 crate::shared: impl Place
 crate::shared: impl Places
+crate::shared::shared_files: impl Place

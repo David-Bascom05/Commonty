@@ -31,6 +31,22 @@ fn write(d: &Device, page: &str, text: &str) -> Result<Value, String> {
 }
 fn tree(d: &Device) -> Vec<Value> { d.pages(&json!({ "do": "open" })).unwrap()["tree"].as_array().unwrap().clone() }
 
+// a file put into a page, with the line that names it
+fn put(d: &Device, page: &str, file: &str, bytes: &[u8]) -> Result<String, String> {
+    let name = d.page_file_add(page, file, &mut &*bytes)?["name"].as_str().unwrap().to_string();
+    names(d, page, &name);
+    Ok(name)
+}
+fn names(d: &Device, page: &str, name: &str) {
+    let id = format!("f{}", crate::pages::file_parts(name).unwrap().1);
+    d.pages(&json!({ "do": "edit", "page": page, "edits": [{ "do": "add_block", "after": null, "new": id, "type": "file" }, { "do": "set_prop", "block": id, "key": "name", "value": name }] })).unwrap();
+}
+fn state(d: &Device, page: &str, name: &str) -> String {
+    let r = d.pages(&json!({ "do": "files", "page": page })).unwrap();
+    r["files"].as_array().unwrap().iter().find(|f| f["name"] == *name).unwrap()["state"].as_str().unwrap().to_string()
+}
+fn saved(d: &Device, name: &str) -> Result<Vec<u8>, String> { let mut to = vec![]; d.page_file_to(name, &mut to).map(|()| to) }
+
 // two people's devices, unlocked, in one family; `reach` lets a device know the boxes
 struct Two<'a> {
     ann: &'a Device,
@@ -241,4 +257,76 @@ fn a_page_of_ones_own_is_shared_with_a_person_and_taken_back() { two(|Two { ann,
     let _ = shared::all(ravi);
     assert!(!tree(ravi).iter().any(|n| n["id"] == *page));
     assert_eq!(tree(ann).iter().find(|n| n["id"] == *page).unwrap()["section"], "private");
+}) }
+
+#[test]
+fn the_files_of_a_shared_page_are_there_for_its_people() { two(|Two { ann, ravi, reach, org, family, ravis }| {
+    let id = |v: Value| v["id"].as_str().unwrap().to_string();
+    let both = || { for _ in 0..2 { shared::all(ann).unwrap(); ravi.shared_maintenance().unwrap(); shared::all(ravi).unwrap(); } };
+    // larger than a piece, and two that are pictures by their name
+    let (paper, pic) = ((0..3_000_000u32).map(|i| (i % 251) as u8).collect::<Vec<_>>(), b"a picture".to_vec());
+
+    // hers alone, a page inside it too; one is only in what the page inside it names, and
+    // one stands in a page she does not share
+    let page = id(ann.pages(&json!({ "do": "add_page" })).unwrap());
+    let inside = id(ann.pages(&json!({ "do": "add_page", "parent": page })).unwrap());
+    let other = id(ann.pages(&json!({ "do": "add_page" })).unwrap());
+    let (plan, photo) = (put(ann, &page, "plan.pdf", &paper).unwrap(), put(ann, &inside, "a.png", &pic).unwrap());
+    let own = put(ann, &other, "salary.pdf", b"hers").unwrap();
+    // in her storage, and no more in the folder
+    crate::attach::give_now(ann);
+    ann.pages(&json!({ "do": "share", "page": page, "name": "ravi", "rung": "write", "pin": PIN })).unwrap();
+    both();
+    assert_eq!(ravi.page_file(&plan).unwrap(), paper);
+    assert_eq!(saved(ravi, &plan).unwrap(), paper);
+    assert_eq!(state(ravi, &inside, &photo), "boxes");
+    assert!(ravi.pages(&json!({ "do": "file_show", "name": photo })).unwrap()["base64"].is_string());
+    assert_eq!(state(ravi, &inside, &photo), "here", "a picture stays on the device");
+    assert_eq!(ravi.page_file(&photo).unwrap(), pic);
+    assert!(ravi.page_file(&own).is_err());
+
+    // he puts one in: hers at once after a sync, his own from the first
+    let his = put(ravi, &page, "b.png", b"his").unwrap();
+    assert_eq!((state(ravi, &page, &his).as_str(), ravi.page_file(&his).unwrap()), ("here", b"his".to_vec()));
+    both();
+    assert_eq!(ann.page_file(&his).unwrap(), b"his");
+
+    // he writes the name of a file of hers into the page: it stays hers
+    names(ravi, &page, &own);
+    both();
+    assert_eq!(state(ravi, &page, &own), "coming");
+    assert!(ravi.page_file(&own).is_err());
+    // she puts it in herself: now it is there
+    let line = |v: &str| json!([{ "do": "add_block", "after": null, "new": v, "type": "file" }, { "do": "set_prop", "block": v, "key": "name", "value": own }]);
+    ann.pages(&json!({ "do": "edit", "page": inside, "edits": line("again") })).unwrap();
+    both();
+    assert_eq!(ravi.page_file(&own).unwrap(), b"hers");
+
+    // put in and locked before it was sent
+    let late = put(ann, &page, "late.pdf", b"late").unwrap();
+    ann.lock(Why::Asked);
+    ann.unlock(Some(PIN)).unwrap();
+    reach(ann);
+    assert_eq!(ann.page_file(&late).unwrap(), b"late");
+    both();
+    assert_eq!(ravi.page_file(&late).unwrap(), b"late");
+
+    // only to read: he puts none in, and once he is out he reads none that is not on his device
+    ann.pages(&json!({ "do": "share", "page": page, "person": ravis, "rung": "read", "pin": PIN })).unwrap();
+    let _ = shared::all(ravi);
+    assert_eq!(put(ravi, &page, "no.png", b"no"), Err("You can read this page, not change it".into()));
+    ann.pages(&json!({ "do": "unshare", "page": page, "person": ravis, "pin": PIN })).unwrap();
+    let _ = shared::all(ravi);
+    assert!(ravi.page_file(&plan).is_err());
+    assert_eq!(ann.page_file(&plan).unwrap(), paper);
+
+    // the same in a family's page, and Files shows none of it, nor does what is shared in it
+    let page = id(ann.pages(&json!({ "do": "add_page", "section": family })).unwrap());
+    let f = put(ann, &page, "trip.pdf", b"trip").unwrap();
+    both();
+    assert_eq!(ravi.page_file(&f).unwrap(), b"trip");
+    assert!(ann.shared_things(&family).unwrap().iter().any(|t| t.name == f));
+    for d in [ann, ravi] { assert!(d.space_things(&family).unwrap().is_empty()); }
+    let choices = org(json!({ "do": "read", "id": family }))["things"].clone();
+    assert_eq!(choices, json!([]));
 }) }

@@ -468,8 +468,16 @@ keeps Owner.
   disk; a turn is written whole or not at all, and one that lost to another
   person's is read again and written once more. A space sends 10 seconds after
   the first word, since each turn asks the users Worker several things. An app from before this
-  lists the objects in the space's Files under `.commonty/pages/`. Not yet:
-  comments for those who may only comment, files in a shared page.
+  lists the objects in the space's Files under `.commonty/pages/`: seen there,
+  not deleted, since Files deletes in nobody's space. Not yet: comments for
+  those who may only comment.
+- As built, files in a shared page (`shared_files.rs`): each is an object of the
+  page's shared content under the name its block has, so whoever has the page has
+  the file. It is on this device's disk first, then the words go, then each file
+  in a turn of its own. When a page is shared its files go with it; one of the
+  person's own that they put into a shared page later goes too. A name somebody
+  else wrote brings nothing out of a person's own files. A picture once shown
+  stays on the device, sealed; other files are read from the boxes each time.
 - As built, one page and its people (`share` there, `pages_whole.rs`): the page
   goes with all in it, its comments and its history into a shared content of its
   own under the person's own access record, whole on the disk there before it is
