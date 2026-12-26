@@ -64,7 +64,7 @@ const made = {
   "parts.3mf": parts(),
   "large.stl": binary(ball([0, 0, 0], 50, 300)),
   "lamp.kicad_sch": kicad.sheet(), "lamp2.kicad_sch": kicad.sheet(kicad.placed(40, 60, 130, 0, "U9")),
-  "copper.gbr": boards.copper(), "copper2.gbr": boards.copper("G04 none*"), "holes.drl": boards.holes(),
+  "copper.gbr": boards.copper(), "copper2.gbr": boards.copper("G04 none*"), "holes.drl": boards.holes(), "plate.dxf": boards.plate(), "plate2.dxf": boards.plate(boards.pairs(0, "CIRCLE", 8, "OUTLINE", 10, 28, 20, 30, 40, 8)), "cut.dxf": boards.plate().subarray(0, 40),
   "lamp.kicad_pcb": kicad.board(), "lamp2.kicad_pcb": kicad.board("", kicad.part(20, 20, 0) + kicad.part(40, 18, 90, "R2")),
   "lamp.kicad_mod": kicad.footprint(), "lamp.kicad_sym": kicad.library(...Array.from({ length: 30 }, (_, i) => kicad.CHIP(`CHIP${10 + i}`))),
   "cut.kicad_sch": kicad.sheet().subarray(0, 900),
@@ -260,7 +260,7 @@ for (const [width, height, coarse] of [[1100, 800, false], [390, 844, true]]) {
     const o = await p.keep(`${kind}-over-${width}`);
     hold(share(o, GREEN) > 0.0003 && (kind === "sch" || share(o, RED) > 0.0003), `what came and went of a ${kind} ${at}`);
   }
-  // a layer as it goes to be made, and its holes
+  // a layer as it goes to be made, its holes, and a drawing with its layers
   await p.show("copper.gbr");
   hold(await p.run("p.querySelector('.size').textContent") === "58 × 28 mm", `a Gerber layer's size ${at}: ${await p.run("p.querySelector('.size').textContent")}`);
   hold(share(await p.keep(`gerber-${width}`), copper) > 0.02, `copper is drawn ${at}`);
@@ -271,6 +271,21 @@ for (const [width, height, coarse] of [[1100, 800, false], [390, 844, true]]) {
   await p.show("holes.drl");
   hold(await p.run("[...p.querySelectorAll('.pv-list button')].map((b) => b.textContent).join('; ')") === "0.6 mm, 2; 1 mm, 1; 3.2 mm, 2", `holes by their tools ${at}`);
   await p.keep(`holes-${width}`);
+  await p.show("plate.dxf");
+  hold(await p.run("[...p.querySelectorAll('.pv-list button')].filter((b) => b.ariaPressed === 'false').map((b) => b.textContent).join()") === "HIDDEN", `a layer that is off in the file is off ${at}`);
+  const yellow = (r, g, bl) => r > 150 && g > 150 && bl < 90;
+  const noted = share(await p.keep(`dxf-${width}`), yellow);
+  hold(noted > 0.0003, `what is written on a drawing ${at}`);
+  if (coarse) await p.run("p.querySelector('c-iconbutton:last-child button').click()");
+  await p.run("[...p.querySelectorAll('.pv-list button')].find((x) => x.textContent === 'NOTES').click()");
+  await p.until("p.view.still", "the notes gone");
+  hold(share(await p.keep(`dxf-without-${width}`), yellow) < noted / 5, `a drawing's layer is hidden ${at}`);
+  await p.show("plate.dxf", "plate2.dxf");
+  await tab("Overlay");
+  await p.rest();
+  hold(share(await p.keep(`dxf-over-${width}`), GREEN) > 0.0003, `a circle that came ${at}`);
+  await p.show("cut.dxf");
+  hold(await p.run("p.dataset.state === 'plain' && p.innerText.endsWith('the text of cut.dxf')"), `a damaged drawing gives way ${at}`);
   await p.show("cut.kicad_sch");
   hold(await p.run("p.dataset.state === 'plain' && p.innerText.endsWith('the text of cut.kicad_sch')"), `a damaged one gives way ${at}`);
   hold(await p.run("document.documentElement.scrollWidth <= innerWidth"), `no drawing is wider than the window ${at}`);
