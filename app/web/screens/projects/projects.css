@@ -100,8 +100,8 @@ c-tabs.pj-tabs { padding: 0 var(--s6); background: var(--paper); }
 c-button.pj-delete > button { color: var(--danger); }
 /* less room for the bar: what a list is set up with waits */
 @media (min-width: 1001px) {
-  .picking .pj-bar { box-sizing: border-box; min-height: var(--bar-was); }
-  .picking .pj-filter { min-width: 90px; }
+  .pj-page.picking .pj-bar { box-sizing: border-box; min-height: var(--bar-was); }
+  .pj-page.picking .pj-filter { min-width: 90px; }
 }
 .pj-prop .mixed .w, .pj-prop.mixed .v { color: var(--ink-4); font-style: italic; padding-right: 3px; } .pj-prop .mixed .pj-label .w { font-style: normal; }
 .pj-label.some { border-style: dashed; border-color: var(--edge); }
