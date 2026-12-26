@@ -47,7 +47,7 @@ every photo.
 | Question | Choice |
 | --- | --- |
 | Sealing | AES-256-GCM, HKDF and PBKDF2, all of which every browser has: the page needs no library. Segments of 256 KiB open alone, so a film can be played from the middle. |
-| Password | 600,000 rounds of PBKDF2-SHA256 in the browser. It is part of the list key, so a box cannot get around it, and the door sees a proof of it before it sends a byte. Argon2id is stronger against a hostile box that has the whole link too, and no browser has it. A password can be set, changed or taken off without a new link. |
+| Password | 600,000 rounds of PBKDF2-SHA256 in the browser. It is part of the list key, so a box cannot get around it, and the door sees a proof of it before it sends a byte. Argon2id is stronger against a hostile box that has the whole link too, and no browser has it. A password can be set, changed or taken off without a new link. **A short password can still be guessed** by whoever has the whole link and the sealed copy (a box that breaks the rules): the 20 tries an hour are the door's. So the app offers a password it makes, long enough that guessing is hopeless. |
 | End date | Kept by the door by the Worker's clock. None unless chosen. |
 | Ended, expired, never made | One answer for all. |
 | A changed folder or album | The link follows it: only what is new is sealed and sent. |
