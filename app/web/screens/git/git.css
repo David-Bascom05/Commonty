@@ -200,6 +200,7 @@ c-badge.vis { height: 22px; padding: 0 9px; border-radius: 11px; }
 .clone-pop .wl { font-size: 13px; font-weight: 700; color: var(--ink-2); }
 .clone-pop .url { display: flex; align-items: center; gap: 8px; height: 38px; padding: 0 4px 0 12px; border: 1px solid var(--edge); border-radius: var(--r-sm); background: var(--bar); }
 .clone-pop .u { flex: 1; min-width: 0; font: 13px var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; user-select: all; }
+.clone-pop .row { display: flex; flex-wrap: wrap; gap: 8px; }
 .clone-pop .sq { width: 30px; height: 28px; border: 0; background: transparent; }
 .files-pop { right: 0; top: 42px; width: 380px; padding: 8px; }
 .fork-pop { right: 0; width: 320px; padding: 16px; gap: 12px; }

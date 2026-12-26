@@ -394,6 +394,8 @@ almost nothing:
   suggestions.
 - Merging (merge, squash or rebase) happens on a device, never on a box,
   and is pushed like any push.
+- Clone offers the owner the branch shown as a `.zip` or `.tar.gz`, made by
+  git from this device's copy and saved in Downloads.
 - Approvals stick to the change, not the commit: a rebase that changes
   nothing keeps them.
 - Stacked pull requests from the start: a pull request may be based on
