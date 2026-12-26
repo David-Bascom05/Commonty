@@ -670,7 +670,8 @@ Built:
   whole; a refresh of the records closes every connection the new ones do
   not allow), the OS interface (`tun`), a VM's link with its attach socket
   (`vm`), and the app's own stack with port forwarding (`userspace`,
-  smoltcp). Placements are the controller's signed word
+  smoltcp, with the congestion control Linux has: a window sent whole is
+  dropped at the peer's queue of 64 packets). Placements are the controller's signed word
   (`book::Placement`, `commonty network placement v1`, at most two days).
   Proved in Lean (`proofs/model/Network/Admission.lean`): nothing from a
   key that carries no node; the source is always the sender's own node; a
