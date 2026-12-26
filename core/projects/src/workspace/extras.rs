@@ -88,23 +88,26 @@ impl Workspace {
             "timerStart" => {
                 let id = s(a, "issue");
                 self.find(&id)?;
+                // the same one again runs on; another one's hours are logged
+                // first, and where they cannot be it runs on too
+                if self.timer().is_some_and(|(issue, _)| issue == id) {
+                    return Ok(self.timer_json(now));
+                }
+                let was = self.log_timer("", now)?;
                 self.set_timer(Some(id), now)?;
-                Ok(self.timer_json(now))
+                let mut out = self.timer_json(now);
+                out["was"] = was;
+                Ok(out)
             }
             "timerStop" => {
-                let Some((issue, at)) = self.timer() else {
+                if self.timer().is_none() {
                     return Err("no timer is running".into());
-                };
-                let hours = (((now - at).max(0) as f64 / 3600.0) * 100.0).round() / 100.0;
-                if hours < 0.01 {
-                    self.set_timer(None, now)?;
-                    return Ok(json!({ "logged": false }));
                 }
-                let r = self.log_time(&json!({ "issue": issue, "hours": hours.min(MAX_HOURS), "date": today(at).to_string(), "note": s(a, "note") }), now)?;
-                // the hours first: cut short between the two, the timer still runs
-                self.keep()?;
+                // `drop`: hours that cannot be logged, let go of by the person
+                let drop = a.get("drop").and_then(|d| d.as_bool()) == Some(true);
+                let was = if drop { json!({ "logged": false }) } else { self.log_timer(&s(a, "note"), now)? };
                 self.set_timer(None, now)?;
-                Ok(json!({ "logged": true, "hours": hours.min(MAX_HOURS), "id": r["id"] }))
+                Ok(was)
             }
             "timer" => Ok(self.timer_json(now)),
             "money" => self.money_view(&s(a, "team"), now),
@@ -375,6 +378,21 @@ impl Workspace {
         let at = self.personal.timers.get(&self.device).map_or(now, |t| now.max(t.0 + 1));
         self.personal.timers.insert(self.device.clone(), (at, issue));
         self.save_personal()
+    }
+
+    /// The running timer's hours as a time entry, the timer itself left as it
+    /// is: cut short after this, it still runs
+    fn log_timer(&mut self, note: &str, now: i64) -> Result<Value, String> {
+        let Some((issue, at)) = self.timer() else { return Ok(Value::Null) };
+        let ran = (((now - at).max(0) as f64 / 3600.0) * 100.0).round() / 100.0;
+        if ran < 0.01 {
+            return Ok(json!({ "logged": false }));
+        }
+        let hours = ran.min(MAX_HOURS);
+        let r = self.log_time(&json!({ "issue": issue, "hours": hours, "date": today(at).to_string(), "note": note }), now)?;
+        self.keep()?;
+        let key = self.find(&issue).ok().and_then(|t| self.teams[t].team.issue(&issue).map(|i| self.key(t, &i)));
+        Ok(json!({ "logged": true, "hours": hours, "ran": ran, "id": r["id"], "key": key }))
     }
 
     fn timer_json(&self, now: i64) -> Value {
