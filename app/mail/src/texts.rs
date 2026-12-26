@@ -80,12 +80,17 @@ fn with<R>(d: &Device, f: impl FnOnce(&mut Shelf) -> R) -> Option<R> {
 
 /// This device is no longer the account's: the texts go, and their key
 pub(crate) fn remove(d: &Device) {
-    for e in std::fs::read_dir(&d.dir).into_iter().flatten().flatten() {
-        if e.file_name().to_string_lossy().starts_with(FOLDER) {
-            if let Err(e) = std::fs::remove_dir_all(e.path()) {
-                eprintln!("mail: the search's texts not removed: {e}");
+    let all = || -> std::io::Result<()> {
+        for e in std::fs::read_dir(&d.dir)? {
+            let e = e?;
+            if e.file_name().to_string_lossy().starts_with(FOLDER) {
+                std::fs::remove_dir_all(e.path())?;
             }
         }
+        Ok(())
+    };
+    if let Err(e) = all() {
+        eprintln!("mail: the search's texts not removed: {e}");
     }
 }
 
