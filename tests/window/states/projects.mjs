@@ -42,7 +42,7 @@ const APP = `(() => {
       project: () => ({ project: projects[1], milestones: [{ id: "m", name: "Keys", date: day(9), issues: 4, done: 1 }], updates: [{ id: "u", health: "onTrack", text: "On the way", by: "ann", name: "Ann", at: now - 9e4 }], team: team(), today: day(0), extras: {} }),
       roadmap: () => ({ projects: some([projects[0], { ...projects[1], name: "Garden" }]), initiatives: some([{ id: "I", team: "T", name: "A new house", description: "By summer", target: day(90), rung: "owner" }]), today: day(0) }),
       cycles: () => ({ cycles: some([{ id: "c1", number: 1, start: day(-28), end: day(-15), past: true, issues: 9, done: 7, carried: 2 }, { id: "c2", number: 2, start: day(-14), end: day(0), current: true, issues: 6, done: 2, carried: 0 }]), today: day(0) }),
-      inbox: () => ({ notes: some([{ id: "n", issue: "i2", key: "HM-2", title: issues[1].title, what: "comment", detail: "Bought the paint", byName: "Ann", at: now - 60, read: false }]), unread: 1 }),
+      inbox: () => ({ notes: some([...(window.__more ?? []), { id: "n", issue: "i2", key: "HM-2", title: issues[1].title, what: "comment", detail: "Bought the paint", byName: "Ann", at: now - 60, read: false }]), unread: 1 }),
       alarms: () => ({ alarms: some([{ issue: "i1", key: "HM-1", title: "Paint the door", due: day(1), overdue: false }]) }),
       notifySettings: () => ({ kinds: [{ kind: "assigned", reach: "popup" }, { kind: "comments", reach: "inbox" }], muted: [], off: [], teams: some([{ id: "T", name: "House", projects: [{ id: "P", name: "Move", subscribed: true }] }]) }),
       create: () => ({ id: "i99", key: "HM-99" }),
@@ -338,11 +338,34 @@ async function displayed(p) {
     $(".pj-display button").click(); await wait(60); no("the symbol does not shut it", !$(".c-popover"));
     return found; })()`);
 }
+// The inbox and the issue open beside it: J and K go on through the inbox, what
+// is opened is read, and Backspace archives it and opens the next
+async function beside(p, width) {
+  return p.run(`(async () => {
+    const m = await import("./app.js"), found = [], wait = (ms) => new Promise((r) => setTimeout(r, ms)), no = (what, ok) => { if (!ok) found.push(what); }, $ = (q) => document.querySelector(q);
+    const key = async (k) => { document.activeElement?.blur(); document.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true })); await wait(250); };
+    const seen = (q) => Boolean($(q)?.getClientRects().length), sent = (action, ids) => window.__sent.some((a) => a.do === "note" && a.action === action && a.ids.join() === ids), wide = ${width} > 1000;
+    const note = (id, issue, what) => ({ id, issue, key: "HM-9", title: "Hang the lamp", what, detail: "", byName: "Bo", at: Date.now() / 1000 - 9, read: false });
+    window.__more = [note("a", "i9", "assigned"), note("b", "i9", "mentioned")];
+    m.go("projects", { place: { kind: "inbox" } }); await wait(300);
+    no("the inbox is not one page with the open issue's place", seen(".pj-inbox") && seen(".pj-split-open") === wide && !$(".pj-issue"));
+    await key("j"); await key("j");
+    no("J opens nothing beside the inbox", seen(".pj-issue") && seen(".pj-inbox") === wide && $(".pj-note-row.on"));
+    no("what is opened is not read", sent("read", "a,b"));
+    const at = () => $(".pj-note-row.on")?.dataset.note;
+    if (at() === "n") await key("k"); no("K does not go back", at() === "a" || $(".pj-due-row.on"));
+    while (at() !== "a" && !found.length) { await key("j"); if (!at()) break; }
+    window.__more = []; await key("Backspace");
+    no("Backspace does not archive all of the issue", sent("archive", "a,b") && !$('.pj-note-row[data-note="a"]'));
+    no("the next is not opened", at() === "n" && seen(".pj-issue"));
+    await key("Escape"); no("Esc does not shut the issue", !$(".pj-issue") && seen(".pj-inbox"));
+    return found; })()`);
+}
 await look({
   app: APP,
   views,
   also: async (p, mode, width) => {
-    if (mode === "full") return [...await board(p, mode), ...await symbols(p, width), ...await picked(p, width), ...await document_(p), ...await reading(p), ...await finding(p), ...await displayed(p)];
+    if (mode === "full") return [...await board(p, mode), ...await symbols(p, width), ...await picked(p, width), ...await document_(p), ...await reading(p), ...await finding(p), ...await displayed(p), ...await beside(p, width)];
     if (mode === "waiting") return board(p, mode);
     if (mode === "empty") return bare(p);
     const wait = "new Promise((r) => setTimeout(r, 200))", read = () => p.run("document.querySelector('.pj-main').innerText"), found = [];
