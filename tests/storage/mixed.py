@@ -1,12 +1,14 @@
 # Mixed releases (docs/design/addresses.md): two boxes of the release before
 # and two of this release, first under the released storage Worker, then
 # under this one with the same rows, then updated in place one at a time.
+# Each of the three is a part of the test, with a fleet of its own on GitHub.
 # In each state every box in turn is lost and its pieces are rebuilt by
 # whichever kind of box the rule picks: under either Worker both kinds must
-# have rebuilt some, and every file reads. All that time no box of this release passes the Cloudflare relay's
-# budget (core/storage/net/src/relay_budget.rs, BOX).
+# have rebuilt some, and every file reads. All that time no box of this
+# release passes the Cloudflare relay's budget (core/storage/net/src/relay_budget.rs, BOX).
 import itertools
 import json
+import os
 import re
 import time
 from typing import Any, cast
@@ -463,23 +465,45 @@ with subtest("devices of both releases keep files on boxes of both"):
     # each box's rounds reach every sibling, before any is lost
     until("every box sees its siblings", settled)
 
-with subtest("the released Worker: boxes of both releases repair"):
-    # a1's pieces have just moved when a2 is lost: that loss waits
-    lost_in_turn("old", {"old", "new"}, waits="a2")
 
-with subtest("this Worker, deployed first: boxes of both releases repair"):
-    run_worker("new")
-    lost_in_turn("new", {"old", "new"})
+def released_worker():
+    with subtest("the released Worker: boxes of both releases repair"):
+        # a1's pieces have just moved when a2 is lost: that loss waits
+        lost_in_turn("old", {"old", "new"}, waits="a2")
 
-for name in ("b2", "a1"):
-    with subtest(f"{name} takes this release in place: nothing it held is lost"):
-        kept_whole(f"before {name} is updated")
-        out = named[name].execute("/etc/next/bin/switch-to-configuration test 2>&1")[1]
-        named[name].succeed("systemctl start commonty-storage")
-        came_back(name)
-        assert "commonty-retention" in named[name].succeed("systemctl list-units --no-legend 'commonty-*'"), out
-        older.discard(name)
-        until("quiet after the update", settled)
-        # a copy that went from this box has its piece on another
-        kept_whole(f"after {name} is updated")
-        lost_in_turn("new", {"new"} | ({"old"} if older else set()), which=["b1", name])
+
+def this_worker():
+    if "released-worker" not in ran:
+        # what the released Worker writes of a repair is there for this one
+        lose("a1", "old")
+        until("quiet after a1", settled)
+    with subtest("this Worker, deployed first: boxes of both releases repair"):
+        run_worker("new")
+        lost_in_turn("new", {"old", "new"})
+
+
+def updates():
+    if "this-worker" not in ran:
+        run_worker("new")
+        until("quiet under this Worker", settled)
+    for name in ("b2", "a1"):
+        with subtest(f"{name} takes this release in place: nothing it held is lost"):
+            kept_whole(f"before {name} is updated")
+            out = named[name].execute("/etc/next/bin/switch-to-configuration test 2>&1")[1]
+            named[name].succeed("systemctl start commonty-storage")
+            came_back(name)
+            assert "commonty-retention" in named[name].succeed("systemctl list-units --no-legend 'commonty-*'"), out
+            older.discard(name)
+            until("quiet after the update", settled)
+            # a copy that went from this box has its piece on another
+            kept_whole(f"after {name} is updated")
+            lost_in_turn("new", {"new"} | ({"old"} if older else set()), which=["b1", name])
+
+
+# each on GitHub with a fleet of its own (`passthru.parts`, .github/vm-plan.py)
+parts = {"released-worker": released_worker, "this-worker": this_worker, "updates": updates}
+assert list(parts) == json.loads(str(nix["parts"])), "mixed.nix lists other parts"
+ran: list[str] = []
+for part in [os.environ["PART"]] if os.environ.get("PART") else parts:
+    parts[part]()
+    ran.append(part)

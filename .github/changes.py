@@ -79,7 +79,7 @@ STEPS = {"flake": ["*.nix", "flake.lock", "*.json", "*.toml", "Cargo.lock", "*SO
 ASKED_BY = {("storage", "tests"): RUST + closure(STORAGE) + [".github/test-run.py", ".github/workflows/storage.yml"]}
 
 # what runs a VM test
-VM_JOB = [".github/actions/vm-test", ".github/vm-plan.py", ".github/kept.py", ".github/workflows/vm.yml", ".github/apt-install.sh"]
+VM_JOB = [".github/actions/vm-test", ".github/actions/nix-crates", ".github/vm-plan.py", ".github/kept.py", ".github/workflows/vm.yml", ".github/apt-install.sh"]
 # the VM tests (tests/default.nix, by folder) a change starts in the queue, by
 # the longest path that holds the file. A path that is not here starts none in
 # a crate that is in no box (boxes, below), those of the box's crates built from
@@ -456,8 +456,12 @@ def jobs_of(asked, folders):
     out = []
     for t in asked:
         name, text = t["check"], ""
-        with contextlib.suppress(OSError, KeyError), open(os.path.join(ROOT, f"tests/{folders[name]}/{name}.nix")) as f:
-            text = f.read()
+        folder = folders.get(name, "")
+        # a test may leave its folder's name out of its file's
+        for stem in (name, name.removeprefix(f"{folder}-")):
+            with contextlib.suppress(OSError), open(os.path.join(ROOT, f"tests/{folder}/{stem}.nix")) as f:
+                text = f.read()
+                break
         parts = re.search(r"(?m)^  parts = \[([^\]]*)\];", text)
         out += [{**t, "part": p} for p in (re.findall(r'"([\w-]+)"', parts[1]) if parts else [""])]
     return out

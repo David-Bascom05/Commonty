@@ -200,7 +200,7 @@ class Asked(Case):
                 return sorted(t["check"] for t in json.loads(self.plan("vm", ["tests/default.nix"])["vm"]))
 
         self.assertEqual(asked('# a check\n  site = pkgs.runCommand "site" { } "true"', '# the check\n  site = pkgs.runCommand "site" { } "false"'), [])
-        self.assertEqual(asked("timeout = 1", "timeout = 2"), ["storage-mixed"])
+        self.assertEqual(asked("timeout = 1", "timeout = 2"), ["storage-mixed"] * 3)  # a job a part
         self.assertEqual(asked("  git-vm =", '  mail-vm = vm "mail" "mail-vm" { };\n  git-vm ='), ["mail-vm"])
         self.assertGreater(len(asked("shared = 1", "shared = 2")), 40)
 
@@ -215,6 +215,11 @@ class Asked(Case):
         parts = re.findall(r'"([\w-]+)": ', text[text.index("run_parts({"):])
         got = changes.jobs_of([{"check": "releases-switch", "same": []}, {"check": "git-vm", "same": [BASE]}], changes.tests())
         self.assertEqual(got, [{"check": "releases-switch", "same": [], "part": p} for p in parts] + [{"check": "git-vm", "same": [BASE], "part": ""}])
+
+    def test_a_part_is_found_where_the_file_leaves_the_folder_s_name_out(self):
+        parts = re.findall(r'"([\w-]+)": \w+[,}]', re.search(r"(?m)^parts = \{.*", open(os.path.join(changes.ROOT, "tests/storage/mixed.py")).read())[0])
+        self.assertEqual(len(parts), 3)
+        self.assertEqual([j["part"] for j in changes.jobs_of([{"check": "storage-mixed", "same": []}], changes.tests())], parts)
 
     def test_every_area_is_a_folder_of_tests(self):
         for path, areas in changes.AREAS.items():

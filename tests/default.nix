@@ -1317,8 +1317,8 @@ in
   #   5,420 s  this Worker: 720 for the boxes to connect, and the same
   #   6,800 s  two updates: 900, 2 boxes lost and 300 each
   #  35,200 s  up to 8 more losses in each of those 4 turns, 1,100 each
-  # 52,840 s. Each wait ends the test by itself; this is what a job of 150
-  # minutes (vm.yml) has left after some 20 of building, with room
+  # 52,840 s. Each wait ends the test by itself; this is for the whole of it,
+  # which GitHub runs as three jobs (mixed.nix, parts) of 90 minutes at most
   storage-mixed = vm "storage" "mixed" { timeout = 6000; };
   # a retained copy is reclaimed once its pin has expired, by signed time moved on 91 days
   storage-expiry = vm "storage" "expiry" { timeout = 1500; };
