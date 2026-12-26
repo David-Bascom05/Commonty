@@ -6,6 +6,7 @@
 "use strict";
 
 import { el, icon } from "../../kit/dom.js";
+import { nearDay } from "./symbols.js";
 import { when } from "../../app.js";
 import { act, addLine, seg } from "./parts.js";
 
@@ -129,7 +130,7 @@ function noteRow(n) {
 function dueRow(a) {
   return el("div", { className: `pj-note-row pj-due-row${a.overdue ? " late" : ""}${a.issue === ctx.open() ? " on" : ""}`, role: "row", title: `${a.key} ${a.title}: ${a.overdue ? "overdue since" : "due"} ${a.due}`, onclick: () => ctx.openIssue(a.issue) },
     el("span", { className: "dot" }), icon("clock", 16), el("span", { className: "title" }, el("span", { className: "key", text: a.key }), el("span", { className: "ttl", text: a.title })),
-    el("span", { className: "line" }, el("span", { className: "what", text: a.overdue ? "Overdue" : "Due" })), el("time", { text: a.due }));
+    el("span", { className: "line" }, el("span", { className: "what", text: a.overdue ? "Overdue" : "Due" })), el("time", { text: nearDay(a.due) }));
 }
 
 function drawInbox() {
