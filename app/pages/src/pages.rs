@@ -201,6 +201,7 @@ impl Pages {
             Some("undo") => self.back(action, true),
             Some("redo") => self.back(action, false),
             Some("export") => self.export(action),
+            Some("export_signs") => self.export_signs(action),
             // what the file is called: asked before it is made
             Some("export_place") => {
                 let title = self.read(action["page"].as_str().ok_or("no page")?)?["title"].as_str().unwrap_or_default().to_string();
@@ -501,7 +502,8 @@ impl Pages {
         Ok(json!({ "id": page }))
     }
 
-    fn export(&mut self, a: &Value) -> Result<Value, String> {
+    // the page's title and lines as a file has them
+    fn exports(&mut self, a: &Value) -> Result<(String, Vec<Value>), String> {
         let page = a["page"].as_str().ok_or("no page")?;
         let read = self.read(page)?;
         let title = read["title"].as_str().unwrap_or_default().to_string();
@@ -532,12 +534,32 @@ impl Pages {
         for b in blocks.iter_mut() {
             if let Some(name) = b["name"].as_str().filter(|n| file_parts(n).is_some()).map(|n| file_name(n).to_string()) { b["name"] = json!(name); }
         }
+        Ok((title, blocks))
+    }
+
+    // what a PDF of the page needs drawn, for the window to draw (pages_pdf.rs)
+    fn export_signs(&mut self, a: &Value) -> Result<Value, String> {
+        let (title, mut blocks) = self.exports(a)?;
+        let own = own_emoji(&mut blocks);
+        let signs = crate::pages_pdf::signs(&title, &blocks, &own).into_iter();
+        Ok(json!({ "signs": signs.map(|(s, bold)| if own.iter().any(|o| o.0 == s) { json!({ "file": s, "bold": bold }) } else { json!({ "text": s, "bold": bold }) }).collect::<Vec<_>>() }))
+    }
+
+    fn export(&mut self, a: &Value) -> Result<Value, String> {
+        let (title, mut blocks) = self.exports(a)?;
         let name = export_name(&title, a["format"].as_str())?;
         Ok(match a["format"].as_str() {
             // a PDF is bytes: it goes as base64, the name saying so
             Some("pdf") => {
                 use base64::Engine;
-                json!({ "name": name, "base64": base64::engine::general_purpose::STANDARD.encode(crate::pages_pdf::export_pdf(&title, &blocks)) })
+                use base64::engine::general_purpose::STANDARD;
+                let own = own_emoji(&mut blocks);
+                let mut signs = crate::pages_pdf::Signs::default();
+                for s in a["signs"].as_array().into_iter().flatten() {
+                    let (Some(what), Some(jpeg)) = (s["file"].as_str().or(s["text"].as_str()), s["jpeg"].as_str()) else { continue };
+                    signs.put(what, s["bold"] == true, STANDARD.decode(jpeg).map_err(|e| format!("a drawn sign: {e}"))?);
+                }
+                json!({ "name": name, "base64": STANDARD.encode(crate::pages_pdf::export_pdf(&title, &blocks, &crate::pages_pdf::With { own: &own, signs: &signs })) })
             }
             Some("html") => json!({ "name": name, "text": crate::pages_md::export_html(&title, &blocks) }),
             _ => json!({ "name": name, "text": crate::pages_md::export_markdown(&title, &blocks) }),
@@ -1094,6 +1116,26 @@ impl Pages {
         self.alias.insert((id, block.to_string()), new.clone());
         Ok(new)
     }
+}
+
+// The person's own emoji in these lines, (file, name), each a character of its
+// own in the text from here on (pages_pdf.rs, OWN)
+fn own_emoji(blocks: &mut [Value]) -> Vec<(String, String)> {
+    fn one(b: &mut Value, own: &mut Vec<(String, String)>) {
+        for r in b["table"]["rows"].as_array_mut().into_iter().flatten() { for c in r["cells"].as_array_mut().into_iter().flatten() { one(c, own); } }
+        let Some(spans) = b["spans"].as_array().filter(|s| s.iter().any(|s| s["emoji"].is_string())) else { return };
+        let mut text = String::new();
+        for s in spans {
+            let words = s["text"].as_str().unwrap_or_default();
+            let Some(file) = s["emoji"].as_str() else { text.push_str(words); continue };
+            let i = own.iter().position(|o| o.0 == file).unwrap_or_else(|| { own.push((file.to_string(), words.to_string())); own.len() - 1 });
+            match char::from_u32(crate::pages_pdf::OWN + i as u32).filter(|_| i < 0xffff) { Some(c) => text.push(c), None => text.push_str(words) }
+        }
+        b["text"] = json!(text);
+    }
+    let mut own = vec![];
+    for b in blocks { if b.is_object() { one(b, &mut own); } }
+    own
 }
 
 fn export_name(title: &str, format: Option<&str>) -> Result<String, String> {
