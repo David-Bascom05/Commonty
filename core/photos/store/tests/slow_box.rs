@@ -164,7 +164,8 @@ fn a_refresh_overtaken_again_and_again_ends_and_holds_no_change() {
 
 // what the library shows, and how far it says it is, each time its box is
 // asked for an entry; one entry never reads
-struct Watched<'a> { mem: &'a Mem, lib: &'a Shared, never: String, seen: Mutex<Vec<(usize, Option<(usize, usize)>)>> }
+struct Watched<'a> { mem: &'a Mem, lib: &'a Shared, never: String, seen: Mutex<Vec<Seen>> }
+type Seen = (usize, Option<(usize, usize)>);
 impl Blobs for Watched<'_> {
     fn get(&self, n: &str) -> Result<Vec<u8>, String> {
         self.seen.lock().unwrap().push((self.lib.read().library().items.len(), self.lib.reading()));
