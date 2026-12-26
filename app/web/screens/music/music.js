@@ -1305,7 +1305,7 @@ function keepPlaying(button) {
   const f = freeOf({ kind: "album", source: r.source, id: r.id, title: r.title, by: r.by, art: p.art }, { id: r.song, title: p.title, by: p.show, seconds: p.seconds ?? (status.length ? status.length / 1000 : null) });
   return lists.addTo(button, [f.id], [f]);
 }
-const lead = (x, className) => el("button", { type: "button", className: `mu-lead ${className}`, text: x.name, onclick: () => show(x.to) }); // a name in the text, not a button's look
+const lead = (x, className) => el("button", { type: "button", className: `mu-lead ${className}`, text: x.name, title: x.name, onclick: () => show(x.to) }); // a name in the text, not a button's look
 let seeking = false;
 function drawBar() {
   const bar = page?.querySelector(".mu-bar");
@@ -1343,7 +1343,7 @@ function drawBar() {
         at && pic ? el("button", { type: "button", className: "mu-tocover", ariaLabel: `Open ${at.name}`, onclick: () => show(at.to) }, pic) : pic,
         on && (s?.podcast ? s.podcast.record?.song : cur) ? round("Add this song to a playlist", "plus", (e) => keepPlaying(e.currentTarget), "mu-keep") : null,
         el("span", {}, el("b", {}, at && cur ? lead({ name: cur.title, to: at.to }, "title") : cur?.title ?? (on ? "A song no longer in your music" : "Nothing playing")), el("small", {}, by?.name ? lead(by, "by") : cur ? cur.artist || "Unknown artist" : ""), of ? lead(of, "of") : null,
-          from ? el("small", { className: "mu-from-line" }, "Playing from ", lead(from, "from")) : null)),
+          from ? el("small", { className: "mu-from-line", title: `Playing from ${from.name}` }, "Playing from ", lead(from, "from")) : null)),
       el("div", { className: "mu-mid" },
         el("div", { className: "mu-ctls" }, btn("Previous", "previous", () => control("previous")), big, btn("Next", "next", () => control("next"))),
         el("div", { className: "mu-prog" }, t1, seek, t2)),

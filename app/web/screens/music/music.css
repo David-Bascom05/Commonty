@@ -189,14 +189,14 @@
 .mu-now .mu-from-line { display: flex; gap: .3em; }
 .mu-from-line .mu-lead { min-width: 0; }
 .mu-tocover { position: relative; z-index: 2; flex: none; padding: 0; border: 0; border-radius: 6px; background: none; cursor: pointer; }
-.mu-bar.open .mu-tocover { align-self: center; width: max(160px, min(100%, 100vh - 480px)); }
+.mu-bar.open .mu-tocover { align-self: center; width: max(160px, min(100%, 100vh - 560px)); }
 .mu-bar.open .mu-now .mu-tocover .mu-art { width: 100%; }
 /* the player over the page: the same bar, grown */
 .mu-bar.open { position: absolute; inset: 0; z-index: 10; height: auto; flex-direction: column; flex-wrap: nowrap; align-items: center; justify-content: center; gap: 20px; padding: 16px 28px 24px; overflow-y: auto; }
 .mu-bar.open > * { width: min(100%, 560px); }
 .mu-bar.open .mu-down { display: inline-flex; width: 100%; margin: 0 0 auto -12px; }
 .mu-bar.open .mu-now { flex: 0 0 auto; flex-direction: column; align-items: stretch; gap: 20px; text-align: left; }
-.mu-bar.open .mu-now .mu-art { width: max(160px, min(100%, 100vh - 480px)); height: auto; aspect-ratio: 1; margin: 0 auto; border-radius: 10px; }
+.mu-bar.open .mu-now .mu-art { width: max(160px, min(100%, 100vh - 560px)); height: auto; aspect-ratio: 1; margin: 0 auto; border-radius: 10px; }
 .mu-bar.open .mu-now .mu-art b { font-size: var(--t-xl); padding: 20px; }
 .mu-bar.open .mu-now > span:last-of-type { display: grid; justify-items: start; gap: 4px; }
 .mu-bar.open .mu-now > span:last-of-type > * { max-width: 100%; }
