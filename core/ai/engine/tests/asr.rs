@@ -111,6 +111,36 @@ fn a_recognition_that_is_no_longer_wanted_is_given_up_and_the_next_one_is_whole(
 }
 
 #[test]
+fn given_up_at_any_moment_it_leaves_what_was_heard_whole() {
+    let g = loaded(0);
+    let pcm = [jfk(), jfk()].concat()[..16_000 * 15].to_vec();
+    let whole = words(&hear(&g, &pcm, &[], &[])[0].2);
+    g.clear(0).unwrap();
+    hear(&g, &pcm[..16_000 * 9], &[], &[]);
+    // more is said each time, and it is given up a little later than the time before: in the encoder, while the sound is read in, while
+    // the last words are checked
+    let mut stopped = 0;
+    for i in 0..24usize {
+        let job = Job::Transcribe { pcm: pcm[..16_000 * 9 + (i + 1) * 4_000].to_vec(), languages: vec![], context: vec![] };
+        std::thread::scope(|s| {
+            let running = s.spawn(|| g.run(&job, &mut |_| Flow::Go).unwrap());
+            std::thread::sleep(std::time::Duration::from_millis(60 + 15 * i as u64));
+            g.hurry();
+            stopped += usize::from(running.join().unwrap().finish == commonty_ai_runtime::backend::Finish::Stopped);
+        });
+    }
+    assert!(stopped > 0, "none was given up");
+    println!("{stopped} of 24 given up");
+    assert_eq!(words(&hear(&g, &pcm, &[], &[])[0].2), whole);
+    // a recording that only begins as the last one did
+    let mut parted = pcm[..16_000 * 8].to_vec();
+    parted[16_000 * 5..].fill(0.0);
+    let after = hear(&g, &parted, &[], &[]);
+    g.clear(0).unwrap();
+    assert_eq!(words(&after[0].2), words(&hear(&g, &parted, &[], &[])[0].2));
+}
+
+#[test]
 fn silence_is_no_words() {
     let g = loaded(0);
     let got = hear(&g, &vec![0.0f32; 16_000 * 4], &[], &[]);

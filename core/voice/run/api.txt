@@ -64,7 +64,7 @@ crate: pub trait Source: Send + Sync :: fn open(&self, device: Option<&str>, sin
 crate: pub type Sink = Box<dyn FnMut(&[f32]) + Send>
 crate::live: impl Backend for Rest<'_>
 crate::live: impl Hearing
-crate::live: impl Hearing :: pub fn begin(buf: Arc<Mutex<AudioBuffer>>, engines: Arc<Mutex<Option<Arc<Engines>>>>, heard: Arc<Mutex<String>>, (languages, context): (Vec<String>, Vec<String>)) -> Hearing
+crate::live: impl Hearing :: pub fn begin(buf: Arc<Mutex<AudioBuffer>>, engines: Arc<Mutex<Option<Arc<Engines>>>>, heard: Arc<Mutex<String>>, hint: (Vec<String>, Vec<String>)) -> Hearing
 crate::live: impl Hearing :: pub fn finish<'a>(mut self, ears: &'a dyn Backend, pcm: &[f32]) -> Rest<'a>
 crate::live: impl Hearing :: pub fn over(&self, ears: Option<&dyn Backend>)
 crate::live: impl Sentences

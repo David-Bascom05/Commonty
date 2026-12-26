@@ -336,6 +336,80 @@ fn what_was_said_is_written_down_while_it_is_spoken_and_only_the_last_stretch_is
 }
 
 #[test]
+fn what_was_heard_with_other_words_to_expect_is_heard_again() {
+    let pcm: Vec<f32> = [vec![0.1f32; 32_000], vec![0.0; 16_000]].concat();
+    let (a, d, v) = (Account { clean_up: false, ..Account::default() }, Device::default(), Vocabulary::default());
+    for (languages, again) in [(vec![], 0), (vec!["de".to_string()], 1)] {
+        let all = Arc::new(AtomicBool::new(false));
+        let ears = Arc::new(Talking::default());
+        let r = Recorder::with_engines(Arc::new(Fast(pcm.clone(), all.clone())), Engines { ears: ears.clone(), brain: None, vad: None, warm: None });
+        r.hint(languages, v.context(400));
+        r.start(Kind::Dictation, None).unwrap();
+        let began = std::time::Instant::now();
+        while !(all.load(Ordering::SeqCst) && ears.asked.lock().unwrap().last().is_some_and(|n| *n > 32_000)) {
+            assert!(began.elapsed() < std::time::Duration::from_secs(30), "heard to its last word while it was spoken");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let before = ears.asked.lock().unwrap().len();
+        let Finished::Dictation(done) = r.stop(std::path::Path::new("/nonexistent"), &ctx(&a, &d, &v)).unwrap() else { panic!("not a dictation") };
+        assert_eq!(done.outcome.raw, "Sentence 10.");
+        assert_eq!(ears.asked.lock().unwrap().len() - before, again);
+    }
+}
+
+/// An engine whose every answer takes a minute, unless it is told that it is no longer wanted.
+#[derive(Default)]
+struct Endless {
+    begun: AtomicBool,
+    hurried: AtomicBool,
+    forgot: AtomicBool,
+}
+
+impl commonty_ai_runtime::backend::Backend for Endless {
+    fn describe(&self) -> commonty_ai_runtime::backend::Described {
+        commonty_ai_runtime::backend::Described { engine: "e".into(), version: String::new(), model: None, slots: 1, context: 0 }
+    }
+    fn load(&self, _: &commonty_ai_runtime::backend::LoadSpec, _: &std::path::Path, _: Option<&std::path::Path>) -> Result<(), commonty_ai_runtime::backend::Error> {
+        Ok(())
+    }
+    fn unload(&self) {}
+    fn run(&self, _: &commonty_ai_runtime::backend::Job, _: &mut dyn FnMut(commonty_ai_runtime::backend::Event) -> commonty_ai_runtime::backend::Flow) -> Result<commonty_ai_runtime::backend::Done, commonty_ai_runtime::backend::Error> {
+        use commonty_ai_runtime::backend::*;
+        let began = std::time::Instant::now();
+        self.begun.store(true, Ordering::SeqCst);
+        while !self.hurried.load(Ordering::SeqCst) && began.elapsed() < std::time::Duration::from_secs(60) {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        Ok(Done { usage: Default::default(), finish: Finish::Stopped })
+    }
+    fn clear(&self, _: u32) -> Result<(), commonty_ai_runtime::backend::Error> {
+        self.forgot.store(true, Ordering::SeqCst);
+        Ok(())
+    }
+    fn hurry(&self) {
+        self.hurried.store(true, Ordering::SeqCst);
+    }
+}
+
+#[test]
+fn a_recording_thrown_away_or_locked_ends_the_pass_that_runs_and_leaves_nothing_in_the_engine() {
+    for lock in [false, true] {
+        let ears = Arc::new(Endless::default());
+        let r = Recorder::with_engines(Arc::new(Fast(vec![0.1; 48_000], Default::default())), Engines { ears: ears.clone(), brain: None, vad: None, warm: None });
+        r.start(Kind::Dictation, None).unwrap();
+        let began = std::time::Instant::now();
+        while !ears.begun.load(Ordering::SeqCst) {
+            assert!(began.elapsed() < std::time::Duration::from_secs(30), "it is heard while it is spoken");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let t = std::time::Instant::now();
+        if lock { drop(r) } else { r.cancel() }
+        assert!(t.elapsed() < std::time::Duration::from_secs(5), "nothing is waited for");
+        assert!(ears.hurried.load(Ordering::SeqCst) && ears.forgot.load(Ordering::SeqCst));
+    }
+}
+
+#[test]
 fn a_lock_in_the_middle_of_a_recording_ends_all_that_listens_to_it() {
     let open = Arc::new(AtomicBool::new(false));
     let ears = Arc::new(Counting(Default::default(), std::time::Duration::from_millis(10)));

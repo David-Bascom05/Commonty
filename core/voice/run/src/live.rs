@@ -84,6 +84,8 @@ impl Sentences {
 #[derive(Default)]
 pub(crate) struct Hearing {
     state: Arc<Mutex<State>>,
+    /// the languages and the words to expect that it was heard with
+    hint: (Vec<String>, Vec<String>),
     thread: Option<std::thread::JoinHandle<()>>,
 }
 
@@ -117,7 +119,8 @@ fn ask(ears: &dyn Backend, pcm: Vec<f32>, from: usize, languages: &[String], con
 impl Hearing {
     /// Begins to listen to `buf`; `heard` is given the words so far. It ends with `finish` or `over`, and by itself on a
     /// computer that is too slow for it.
-    pub fn begin(buf: Arc<Mutex<AudioBuffer>>, engines: Arc<Mutex<Option<Arc<Engines>>>>, heard: Arc<Mutex<String>>, (languages, context): (Vec<String>, Vec<String>)) -> Hearing {
+    pub fn begin(buf: Arc<Mutex<AudioBuffer>>, engines: Arc<Mutex<Option<Arc<Engines>>>>, heard: Arc<Mutex<String>>, hint: (Vec<String>, Vec<String>)) -> Hearing {
+        let (languages, context) = hint.clone();
         let state = Arc::new(Mutex::new(State::default()));
         let shared = state.clone();
         // ends with the recording (`over`)
@@ -178,7 +181,7 @@ impl Hearing {
                 *heard.lock().unwrap_or_else(|e| e.into_inner()) = s.text();
             }
         });
-        Hearing { state, thread: Some(thread) }
+        Hearing { state, hint, thread: Some(thread) }
     }
 
     /// No more is listened to, and what the engine does now is given up.
@@ -205,7 +208,7 @@ impl Hearing {
             let _ = t.join();
         }
         let heard = std::mem::take(&mut lock(&self.state).heard);
-        Rest { ears, pieces, heard }
+        Rest { ears, pieces, heard, hint: self.hint }
     }
 }
 
@@ -223,6 +226,7 @@ pub(crate) struct Rest<'a> {
     ears: &'a dyn Backend,
     pieces: Vec<Piece>,
     heard: Vec<(Piece, Vec<Event>)>,
+    hint: (Vec<String>, Vec<String>),
 }
 
 impl Backend for Rest<'_> {
@@ -241,8 +245,10 @@ impl Backend for Rest<'_> {
         if models::needs_whisper(languages) {
             return self.ears.run(job, out);
         }
+        // the person changed them meanwhile: what was heard without the change is heard again
+        let same = (languages, context) == (&self.hint.0, &self.hint.1);
         for p in &self.pieces {
-            let events = match self.heard.iter().find(|h| h.0 == *p) {
+            let events = match self.heard.iter().find(|h| same && h.0 == *p) {
                 Some(h) => h.1.clone(),
                 None => ask(self.ears, pcm[p.0..p.1].to_vec(), p.0, languages, context)?.ok_or_else(|| Error::Engine("the engine gave up".into()))?,
             };
