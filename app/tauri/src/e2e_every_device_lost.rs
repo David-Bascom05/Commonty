@@ -401,8 +401,9 @@ fn fill_mail(d: &Arc<Device>, fleet: &Fleet) {
         // once the mail service has heard of the name
         until("the mail service takes no mail for ann", || {
             let agent: ureq::Agent = ureq::Agent::config_builder().http_status_as_error(false).build().into();
-            let r = agent.post(&format!("{}/test/email", fleet.mail)).header("x-from", "shop@example.net").header("x-to", "ann@commonty.org").send(raw.as_bytes()).unwrap();
-            r.status().as_u16() == 200
+            let mut r = agent.post(&format!("{}/test/email", fleet.mail)).header("x-from", "shop@example.net").header("x-to", "ann@commonty.org").send(raw.as_bytes()).unwrap();
+            // it answers 200 to one it refuses too, and says so
+            r.status().as_u16() == 200 && serde_json::from_str::<Value>(&r.body_mut().read_to_string().unwrap()).unwrap()["rejected"].is_null()
         });
     };
     let subjects = ["Order", "Receipt", "Offer"];
