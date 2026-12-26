@@ -116,16 +116,23 @@ type Picture = Result<Vec<u8>, Failure>;
 pub enum Which {
     /// the first page's, begun as the file was opened
     Begun,
-    /// a page, from 0, and its scale
+    /// a page, from 0, and its scale, without the marks: the window draws those over it
     Page(usize, f64),
+    /// the same with its marks, for paper and wherever the window draws none
+    Whole(usize, f64),
 }
 
-/// What an address of the shell's `pdf:` scheme asks for: "/<session>/<page>/<scale>" or "/<session>/begun"
+/// What an address of the shell's `pdf:` scheme asks for: "/<session>/<page>/<scale>", the same and
+/// "/whole", or "/<session>/begun"
 pub fn asked(path: &str) -> Option<(u64, Which)> {
     let (id, which) = path.trim_start_matches('/').split_once('/')?;
     let which = if which == "begun" { Which::Begun } else {
         let (page, scale) = which.split_once('/')?;
-        Which::Page(page.parse().ok()?, scale.parse().ok()?)
+        let page = page.parse().ok()?;
+        match scale.strip_suffix("/whole") {
+            Some(scale) => Which::Whole(page, scale.parse().ok()?),
+            None => Which::Page(page, scale.parse().ok()?),
+        }
     };
     Some((id.parse().ok()?, which))
 }
@@ -250,6 +257,7 @@ impl Viewer {
         match which {
             Which::Begun => self.begun(),
             Which::Page(n, scale) => self.tile(n, scale, stop),
+            Which::Whole(n, scale) => self.drawn(n, scale, self.doc.limits().page_ms, true, stop),
         }
     }
 
@@ -267,6 +275,10 @@ impl Viewer {
     }
 
     pub fn tile_within(&self, n: usize, scale: f64, ms: u64, stop: &Cancel) -> Result<Vec<u8>, Failure> {
+        self.drawn(n, scale, ms, false, stop)
+    }
+
+    fn drawn(&self, n: usize, scale: f64, ms: u64, whole: bool, stop: &Cancel) -> Result<Vec<u8>, Failure> {
         if stop.stopped() {
             return Err(Failure::Stopped);
         }
@@ -301,7 +313,8 @@ impl Viewer {
         };
         let out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             // the marks the window draws over it are not in the picture too
-            self.doc.render_page(&unmarked(&self.doc, page), scale, &work).and_then(|b| b.to_png())
+            let bare = (!whole).then(|| unmarked(&self.doc, page));
+            self.doc.render_page(bare.as_ref().unwrap_or(page), scale, &work).and_then(|b| b.to_png())
         }));
         let _ = done.send(());
         let _ = dog.join();

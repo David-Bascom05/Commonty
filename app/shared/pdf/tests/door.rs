@@ -344,6 +344,8 @@ fn marks_the_window_draws_are_put_on_and_read_again() {
     assert_eq!(new.changed(&json!({ "marks": { "gone": [[0, 0]], "new": [] } }), &Default::default(), &Cancel::new()).unwrap().marks(0).unwrap(), json!([]));
     // the window draws it: the picture is without it, though the library would draw it
     assert!(new.tile(0, 1.0, &Cancel::new()).unwrap() == bare && whole(&new) != bare);
+    // paper has no window over it
+    assert!(new.picture(Which::Whole(0, 1.0), &Cancel::new()).unwrap() == whole(&new));
     let mut other = mark.clone();
     (other["was"], other["color"]) = (json!(0), json!("#a9d2ff"));
     assert_eq!(new.changed(&json!({ "marks": { "gone": [], "new": [other] } }), &Default::default(), &Cancel::new()).unwrap().marks(0).unwrap()[0]["color"], "#a9d2ff");
@@ -375,7 +377,8 @@ fn pages_that_are_not_the_files_are_refused() {
 fn the_first_page_is_begun_as_the_file_is_opened_and_given_once() {
     assert_eq!(asked("/3/begun"), Some((3, Which::Begun)));
     assert_eq!(asked("/3/0/1.5"), Some((3, Which::Page(0, 1.5))));
-    for bad in ["", "/", "/3", "/x/begun", "/3/begun/1", "/3/-1/1", "/3/0/x"] {
+    assert_eq!(asked("/3/0/1.5/whole"), Some((3, Which::Whole(0, 1.5))));
+    for bad in ["", "/", "/3", "/x/begun", "/3/begun/1", "/3/-1/1", "/3/0/x", "/3/0/whole", "/3/0/1/2", "/3/0/1/whole/whole"] {
         assert_eq!(asked(bad), None, "{bad}");
     }
     let s = Sessions::new();
