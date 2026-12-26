@@ -370,3 +370,36 @@ test("a record whose source did not answer is asked for again by the page itself
   await settled();
   assert.equal(gone.due.length, 0, "what is gone is not asked for again");
 });
+
+test("the large button of a list's page is Pause while a song of it sounds, and does what it shows", () => {
+  const line = (from) => { const a = text.indexOf(from); assert.ok(a > 0, from); return text.slice(a, text.indexOf("\n", a)); };
+  const m = new Function("el", "CSS", `let status = null, page = null; const did = [];
+    const icon = () => el("i"), toggle = () => { did.push("toggle"); status = { ...status, playing: !status.playing }; };
+    const nowId = () => status?.podcast?.record ? "" : status?.track;
+    ${line("const among =")}
+    ${line("const ofRecord =")}
+    ${cut("function playAll(")}
+    ${cut("function markNow() {")}
+    return { did, playAll, among, ofRecord, markNow, on: (all) => { page = { querySelectorAll: (q) => (q === ".mu-play.all" ? all : []) }; }, set: (s) => { status = s; markNow(); } };`)(el, { escape: String });
+  const list = m.playAll(m.among(["s1", "s2"]), () => m.did.push("list")), record = m.playAll(m.ofRecord({ source: "a", id: "r1" }), () => m.did.push("record"));
+  m.on([list, record]);
+  const shown = () => [list, record].map((x) => [x.ariaLabel, x.className.split(" ").includes("playing")].join());
+  const [PLAY, PAUSE] = ["Play,false", "Pause,true"];
+  m.markNow();
+  assert.deepEqual(shown(), [PLAY, PLAY]);
+  list.onclick();
+  m.set({ playing: true, track: "s2" });
+  assert.deepEqual(shown(), [PAUSE, PLAY]);
+  list.onclick(); // it pauses, and goes on where it was
+  m.markNow();
+  assert.deepEqual(shown(), [PLAY, PLAY]);
+  list.onclick();
+  record.onclick();
+  m.set({ playing: true, podcast: { record: { source: "a", id: "r1", song: "2" } } });
+  assert.deepEqual(shown(), [PLAY, PAUSE]);
+  record.onclick();
+  m.set({ playing: true, track: "s9" });
+  assert.deepEqual(shown(), [PLAY, PLAY], "a song of another list");
+  list.onclick();
+  assert.deepEqual(m.did, ["list", "toggle", "toggle", "record", "toggle", "list"]);
+});

@@ -114,6 +114,8 @@
 .mu-hero .by b { color: var(--mu-ink); }
 .mu-actions { display: flex; align-items: center; gap: 20px; padding: 16px 28px; background: rgba(0, 0, 0, .12); }
 .mu-play { width: 56px; height: 56px; border: 0; border-radius: 28px; background: var(--mu-amber); color: var(--mu-dark); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; gap: 8px; font: 700 var(--t) var(--sans); }
+.mu-play.all .i-pause, .mu-play.all.playing .i-play { display: none; }
+.mu-play.all.playing .i-pause { display: block; }
 .mu-play.wide { width: auto; padding: 0 22px; }
 .mu-play:hover:not(:disabled) { filter: brightness(1.08); }
 .mu-play:disabled { opacity: .5; cursor: default; }

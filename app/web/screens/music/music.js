@@ -848,7 +848,7 @@ function recordView() {
         head.style.setProperty("--h", hue(r.title));
         return head;
       }, again: (n) => { n.querySelector(".by").lastChild.textContent = facts; } },
-      { name: "actions", of: [r.title, r.by, r.art], draw: () => el("div", { className: "mu-actions" }, el("button", { type: "button", className: "mu-play", ariaLabel: "Play", onclick: () => playRecord(r) }, icon("play")), saveButton(r), radioButton(() => radioRecord(r)),
+      { name: "actions", of: [r.title, r.by, r.art], draw: () => el("div", { className: "mu-actions" }, playAll(ofRecord(r), () => playRecord(r)), saveButton(r), radioButton(() => radioRecord(r)),
         round(`Add ${r.title} to a playlist`, "plus", (e) => { const all = now.songs ?? []; if (all.length) lists.addTo(e.currentTarget, all.map((x) => x.id), all); }),
         round(`More for ${r.title}`, "more", (e) => menu(e.currentTarget, queueing({ source, id }, r.title)))) },
       songs && tablePart(songs.map((x) => ({ key: `${source}/${id}/${x.id}`, title: x.title, sub: x.by || r.by, art: r.art, ms: x.seconds ? x.seconds * 1000 : null, play: () => playRecord(r, x), soon: () => warmRecord(r, x), more: (b) => songMenu(b, r, x) }))),
@@ -966,7 +966,7 @@ function listed({ kind, title, by, facts, art_, ids, list }) {
     }, again: (n) => { const f = n.querySelector(".by").lastChild; if (f.textContent !== facts) f.textContent = facts; } },
     { name: "actions", of: [title, kind, rows.length > 0], draw: () => {
       const n = el("div", { className: "mu-actions" },
-        el("button", { type: "button", className: "mu-play", ariaLabel: "Play", disabled: !rows.length, onclick: () => play(n.__here.here, 0, here_()) }, icon("play")),
+        playAll(() => among(n.__here.here)(), () => play(n.__here.here, 0, here_()), !rows.length),
         list ? round(`More for ${title}`, "more", (e) => lists.ofPlaylist(e.currentTarget, n.__here.list)) : null,
         !list && rows.length && kind !== "Library" ? round(`Add ${title} to a playlist`, "plus", (e) => lists.addTo(e.currentTarget, n.__here.here)) : null,
         !list && rows.length ? round(`More for ${title}`, "more", (e) => menu(e.currentTarget, queueing({ tracks: n.__here.here }, title))) : null,
@@ -1337,6 +1337,12 @@ const nowId = () => {
   if (p?.record) return `${p.record.source}/${p.record.id}/${p.record.song}`;
   return p ? p.key || p.episode : status?.track;
 };
+// the large button of a list's own page: Pause while a song of it sounds, as on its card
+function playAll(is, onplay, disabled = false) {
+  const b = el("button", { type: "button", className: "mu-play all", ariaLabel: "Play", disabled, onclick: () => (is() ? toggle() : onplay()) }, icon("play"), icon("pause"));
+  b.__is = is;
+  return b;
+}
 function markNow() {
   const id = nowId();
   // the rows of the song that plays, and those marked before: a press does not go through a long list
@@ -1353,6 +1359,11 @@ function markNow() {
     const sounding = Boolean(status?.playing && c.__is?.());
     c.classList.toggle("playing", sounding);
     const b = c.lastChild, label = `${sounding ? "Pause" : "Play"} ${b.dataset.label}`;
+    if (b.ariaLabel !== label) b.ariaLabel = label;
+  }
+  for (const b of page?.querySelectorAll(".mu-play.all") ?? []) {
+    const sounding = Boolean(status?.playing && b.__is()), label = sounding ? "Pause" : "Play";
+    b.classList.toggle("playing", sounding);
     if (b.ariaLabel !== label) b.ariaLabel = label;
   }
 }
