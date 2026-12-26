@@ -42,6 +42,7 @@ const allowed = new Set([
   "projects",
   "passwords",
   "explain",
+  "files",
   "translate",
 ]);
 window.__TAURI_ISOLATION_HOOK__ = (payload) => {

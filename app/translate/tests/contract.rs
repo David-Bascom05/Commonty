@@ -380,18 +380,18 @@ fn only_a_save_writes_the_words_and_only_text() {
     with_files(dir.path());
     let (t, _) = translator(dir.path(), Plan::default(), phone());
     let never = |_: &str, _: &[u8]| -> Result<(), String> { panic!("nothing to write") };
-    assert!(t.save("2026-12-23 14.05", never).is_err());
+    assert!(t.save("2026-12-23 14.05.09", never).is_err());
     ask(&t, json!({ "do": "start" }));
     hear_lines(&t, 1);
     assert!(t.save("../../etc", never).is_err());
     let mut written = Vec::new();
-    t.save("2026-12-23 14.05", |name, bytes| {
+    t.save("2026-12-23 14.05.09", |name, bytes| {
         written.push((name.to_string(), String::from_utf8(bytes.to_vec()).unwrap()));
         Ok(())
     })
     .unwrap();
     assert_eq!(written.len(), 1);
-    assert_eq!(written[0].0, "Translations/2026-12-23 14.05.txt");
+    assert_eq!(written[0].0, "Translations/2026-12-23 14.05.09.txt");
     assert!(written[0].1.contains("你好"));
 }
 
