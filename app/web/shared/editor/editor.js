@@ -113,6 +113,7 @@ const bar = {
 //   drop(b, mirror)         takes a line of its own out and says so, or not
 //   does                    true: whole lines can be chosen, Ctrl+Enter ticks a line or folds it, and
 //                           a "+" stands beside it; else those keys are the host's
+//   leaves                  true: Esc on chosen lines is also the host's, which shuts
 //   lines(b, lines, mirror, own) puts lines (`adds.js`) under a line; `own`: those the edit
 //                           `keep_lines` named last, as they were
 //   acts                    what its own commands do, by their `does` (kinds.js): fn(b, mirror, k)
@@ -577,7 +578,7 @@ export function editor(host) {
   }
   // ---- several lines at once (many.js) ----
 
-  const many = !host.does ? null : manyLines({ body, rows, shut, lines: () => now.blocks, whole: (b) => whole(b, now),
+  const many = !host.does ? null : manyLines({ body, rows, shut, leaves: host.leaves, lines: () => now.blocks, whole: (b) => whole(b, now),
     back(id, left) { focusAt(id, "end"); leaving = Boolean(left); },
     act: (name, list, e) => together[name](list, e),
     copied(list) {
