@@ -1117,7 +1117,7 @@ uses `pull_request_target` or a runner of ours. `.github/tests` holds these.
 ```
 job                    tests
 app  linux             every crate's tests and clippy but storage's
-     walk              the window driven, by section, on up to three machines
+     walk              the window driven, by section, on up to six machines
      platforms         the app's crates on Windows and the Macs
      platforms-lint    their clippy
      android           the app and its key store, built for Android
@@ -1325,7 +1325,7 @@ Home, the offline banner, locking) and one section a service. Each starts from
 Home, so it holds alone; `NEEDS` names the one that relies on another
 (`org` on `settings`). `WALK_SECTIONS=photos,git` walks the shell and those.
 `units.py` says which sections a unit or a page has (`WALKED`, `SCREENS`) and
-splits them over up to three machines of about equal time (`shards`); each
+splits them over up to six machines of about equal time (`shards`); each
 walks the shell and its share, one of them also the agent test.
 
 ## Required proofs

@@ -305,7 +305,7 @@ jobs:
           compression-level: 0
           retention-days: 1
 
-  # the window, loaded and driven, its sections over up to three machines
+  # the window, loaded and driven, its sections over up to six machines
   # (units.shards). It reads Linux's cache and writes none
   walk:
     needs: [changes, walk-build]
