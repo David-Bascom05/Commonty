@@ -63,8 +63,8 @@ leave the boxes once the encrypted copy is safe.
 - Safe means the encrypted copy is on the boxes: every file under the
   repository's private name in a bundle whose pieces were placed.
 - The device that goes private writes the purge down in its own folder
-  (`git-purges/<repo>`) first. When the users service answered its order
-  with the private record as the current one, and the copy is safe, it
+  (`git-purges/<repo>`) first. When the copy is safe and the users service,
+  asked right then, says the private record is the current one, it
   signs the purge and puts it on every box it reaches at once. Otherwise,
   and for every box that has not taken it, the purge stays written down,
   and the device tries it again on each git request and each look at the
@@ -93,8 +93,11 @@ leave the boxes once the encrypted copy is safe.
   the next try or the box's next retention poll; the repository reads,
   private, throughout.
 - A device with an old view (the app's look at a repository it holds as
-  private) purges only while the users service says its private record is
-  current.
+  private) lists what is left in the clear, then asks, and clears and purges
+  only while the users service says its private record is current, asked
+  again every 2 seconds while it clears. No answer, or a repository the
+  service knows no record of yet, clears nothing: another device may be
+  making it public, whose files come before the record that says so.
 - A public repository's files deleted while it stays public (a deleted CI
   run's outputs, a release's assets, a cache, a package) are public
   plaintext too. The device puts a history purge naming exactly those
@@ -271,9 +274,11 @@ Decided 2026-12-05 (David approved the direction).
   `commonty git private <repo> --lose-missing`
   goes private without them (they are gone): a box can then hold
   going private up only until the owner says so, and nothing is ever left
-  in the clear to get there. Going public that fails part
-  way takes back the parts it wrote. Going public deletes from storage
-  only the objects it moved, so an upload whose push has not come yet is
+  in the clear to get there. Going public that fails before
+  its record is on the boxes takes back the parts it wrote. Going public
+  reads every pack, record and object back from the boxes, whole, before
+  that record is written, sends again what is not there, and only then
+  deletes from storage the objects it moved and no others, so an upload whose push has not come yet is
   kept. Renaming copies them the same way; deleting a repository
   deletes them.
 - Devices need git-lfs beside git: Linux packages, `brew install git-lfs`

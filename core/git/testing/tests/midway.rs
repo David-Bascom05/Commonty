@@ -1,0 +1,252 @@
+// A repository made public on one device while another of the member's looks
+// at it (git.md, Public and private): the other still holds the record that
+// says private, and clears nothing the change has sent. Its own test binary:
+// the order is the process's (commonty_git::order::set).
+use commonty_git::app::{Action, Local};
+use commonty_git::area::sha256_hex;
+use commonty_git::order::{Head, Order};
+use commonty_git::repo::{self, Fresh};
+use commonty_git_testing::MemoryOrder;
+use commonty_storage::boxes::{DirStore, PieceStore};
+use commonty_storage::catalog::BoxRec;
+use commonty_storage::client::{finish_join, request_join, Client};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use tempfile::TempDir;
+
+type Then = Box<dyn FnOnce() + Send>;
+
+// The users service of a test, and what happens elsewhere once the box holds
+// so many files in the clear in a folder (`lfs`, `packs`, `tips`, `meta`):
+// where public Git is placed is asked after each write
+#[derive(Default)]
+struct Midway {
+    order: MemoryOrder,
+    then: Mutex<Option<(PathBuf, usize, Then)>>,
+}
+
+impl Midway {
+    fn once(&self, top: &Path, dir: &str, n: usize, f: impl FnOnce() + Send + 'static) {
+        *self.then.lock().unwrap() = Some((top.join("box/git/pub/garden").join(dir), n, Box::new(f)));
+    }
+    fn silent(&self, on: bool) {
+        self.order.away.store(on, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+impl Order for Midway {
+    fn current(&self, repo: &[u8; 32]) -> Result<(Option<Head>, bool), String> {
+        self.order.current(repo)
+    }
+    fn order(&self, repo: &[u8; 32], seq: u64, meta: &[u8; 32], public: bool) -> Result<Head, String> {
+        self.order.order(repo, seq, meta, public)
+    }
+    fn migrated(&self) -> Result<(), String> {
+        self.order.migrated()
+    }
+    fn placed(&self) -> Option<Vec<String>> {
+        let due = self.then.lock().unwrap().take_if(|(d, n, _)| std::fs::read_dir(d).map_or(0, |d| d.count()) >= *n);
+        if let Some((_, _, f)) = due {
+            f();
+        }
+        None
+    }
+}
+
+struct World {
+    tmp: TempDir,
+    order: Arc<Midway>,
+    // two large files: name (its SHA-256) and bytes
+    large: Vec<(String, Vec<u8>)>,
+}
+
+fn git(cwd: &Path, args: &[&str]) -> String {
+    let o = std::process::Command::new("git").args(args).current_dir(cwd).env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_AUTHOR_NAME", "Ann").env("GIT_AUTHOR_EMAIL", "ann@example.org").env("GIT_COMMITTER_NAME", "Ann").env("GIT_COMMITTER_EMAIL", "ann@example.org")
+        .output().unwrap();
+    assert!(o.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&o.stderr));
+    String::from_utf8_lossy(&o.stdout).trim().to_string()
+}
+
+// ann's laptop and phone on one box, and her private repository "garden"
+// with two large files
+fn world() -> World {
+    let tmp = TempDir::new().unwrap();
+    let p = |s: &str| tmp.path().join(s);
+    let (mut c, _) = Client::init(&p("laptop"), "laptop").unwrap();
+    c.add_box(&p("box"), "r", "h", "box").unwrap();
+    c.sync().unwrap();
+    let order = Arc::new(Midway::default());
+    commonty_git::order::set(&c.owner(), Some(order.clone()));
+
+    let store: Arc<dyn PieceStore> = Arc::new(DirStore::open(&p("box")).unwrap());
+    let path = std::fs::canonicalize(p("box")).unwrap().to_string_lossy().into_owned();
+    let place = u64::from_le_bytes(blake3::hash(path.as_bytes()).as_bytes()[..8].try_into().unwrap());
+    let rec = BoxRec { place, path, region: "r".into(), home: "h".into(), name: "box".into() };
+    let code = request_join(&p("phone"), "phone", store.clone(), &rec).unwrap();
+    c.approve(&code).unwrap();
+    let (mut phone, _) = finish_join(&p("phone"), store).unwrap();
+    phone.add_box(&p("box"), "r", "h", "box").unwrap();
+    phone.sync().unwrap();
+    c.sync().unwrap();
+
+    let large: Vec<(String, Vec<u8>)> = [b"a large model\n".repeat(900), b"another one\n".repeat(700)].into_iter().map(|b| (sha256_hex(&b), b)).collect();
+    std::fs::create_dir_all(p("a")).unwrap();
+    git(&p("a"), &["init", "-q", "-b", "main"]);
+    for (i, (oid, b)) in large.iter().enumerate() {
+        std::fs::write(p("a").join(format!("{i}.stl")), format!("version https://git-lfs.github.com/spec/v1\noid sha256:{oid}\nsize {}\n", b.len())).unwrap();
+    }
+    git(&p("a"), &["add", "-A"]);
+    git(&p("a"), &["commit", "-q", "-m", "models"]);
+    let w = World { tmp, order, large };
+    w.pushed(&mut c);
+    drop(c);
+    w.look();
+    w
+}
+
+impl World {
+    fn p(&self, s: &str) -> PathBuf {
+        self.tmp.path().join(s)
+    }
+    fn client(&self, device: &str) -> Client {
+        commonty_git_testing::open(&self.p(device)).unwrap()
+    }
+    fn pushed(&self, c: &mut Client) {
+        for (oid, b) in &self.large {
+            let f = self.p("one");
+            std::fs::write(&f, b).unwrap();
+            repo::area(c, "garden", false).lfs_put(oid, &f).unwrap();
+        }
+        let fresh = Fresh::sync(c, 0);
+        let g = commonty_git::gitcli::Git { dir: Some(self.p("a/.git")) };
+        let up = repo::Update { src: Some(git(&self.p("a"), &["rev-parse", "HEAD"])), dst: "refs/heads/main".into(), force: false };
+        let (said, _) = repo::push(c, &g, "garden", "ann", &[up], &Default::default(), &fresh, &self.p("laptop-git/seen"), &|_, _| true);
+        for (r, e) in said {
+            assert!(e.is_ok(), "{r}: {e:?}");
+        }
+        c.sync().unwrap();
+        assert_eq!(repo::named_objects(c, "garden").unwrap().len(), 2);
+        assert!(!repo::locate(c, "garden").1);
+    }
+    fn local(&self, device: &str) -> Local {
+        Local::new(&self.p(&format!("{device}-git")), "ann")
+    }
+    fn public(&self, on: bool) -> Result<serde_json::Value, String> {
+        self.local("laptop").run(&mut self.client("laptop"), Action::Visibility { repo: "garden".into(), public: on })
+    }
+    // the phone looks at the repository afresh
+    fn look(&self) {
+        look(self.tmp.path());
+    }
+    // the parts of large files the box holds in the clear
+    fn in_the_clear(&self) -> usize {
+        clear(self.tmp.path()).len()
+    }
+    fn is_public(&self, device: &str) -> bool {
+        let mut c = self.client(device);
+        c.sync().unwrap();
+        repo::locate(&mut c, "garden").1
+    }
+    // every large file, whole, from where the repository now is
+    fn all_there(&self, device: &str) {
+        let mut c = self.client(device);
+        c.sync().unwrap();
+        let public = repo::locate(&mut c, "garden").1;
+        for (oid, b) in &self.large {
+            let f = self.p("back");
+            repo::area(&mut c, "garden", public).lfs_get(oid, b.len() as u64, &f).unwrap_or_else(|e| panic!("{device}, public {public}: {e}"));
+            assert_eq!(&std::fs::read(&f).unwrap(), b);
+        }
+    }
+}
+
+fn look(top: &Path) {
+    let mut c = commonty_git_testing::open(&top.join("phone")).unwrap();
+    let _ = c.sync();
+    Local::new(&top.join("phone-git"), "ann").tidy(&mut c, "garden").unwrap();
+}
+
+fn clear(top: &Path) -> Vec<PathBuf> {
+    std::fs::read_dir(top.join("box/git/pub/garden/lfs")).into_iter().flatten().flatten().map(|e| e.path()).collect()
+}
+
+#[test]
+fn a_look_in_the_middle_of_going_public_clears_nothing() {
+    let w = world();
+    let top = w.tmp.path().to_path_buf();
+    // both large files are sent, the record that says public is not
+    w.order.once(w.tmp.path(), "lfs", 2, move || {
+        assert_eq!(clear(&top).len(), 2);
+        look(&top);
+    });
+    w.public(true).unwrap();
+    assert!(w.is_public("laptop") && w.is_public("phone"));
+    w.all_there("laptop");
+    w.all_there("phone");
+}
+
+#[test]
+fn a_users_service_that_says_nothing_has_nothing_cleared() {
+    let w = world();
+    let top = w.tmp.path().to_path_buf();
+    let o = w.order.clone();
+    w.order.once(w.tmp.path(), "lfs", 1, move || {
+        o.silent(true);
+        look(&top);
+        o.silent(false);
+        assert_eq!(clear(&top).len(), 1);
+    });
+    w.public(true).unwrap();
+    w.all_there("phone");
+}
+
+// What was sent is gone again before the change is through, whoever took it
+// away: the private copies stay until each public one was read back whole,
+// and what lacks is sent again
+#[test]
+fn private_copies_go_only_once_the_public_ones_are_there() {
+    for (dir, n) in [("lfs", 2), ("packs", 1), ("tips", 1), ("meta", 1)] {
+        let w = world();
+        let top = w.tmp.path().to_path_buf();
+        w.order.once(w.tmp.path(), dir, n, move || clear(&top).into_iter().for_each(|f| std::fs::remove_file(f).unwrap()));
+        let r = w.public(true);
+        assert!(r.is_ok(), "{dir}: {r:?}");
+        w.all_there("laptop");
+        w.all_there("phone");
+    }
+    // the box away for good once it all was sent: nothing is thrown away
+    let w = world();
+    let (from, to) = (w.p("box/git/pub"), w.p("aside"));
+    w.order.once(w.tmp.path(), "packs", 1, move || {
+        std::fs::rename(&from, &to).unwrap();
+        std::fs::write(&from, b"no folder").unwrap();
+    });
+    assert!(w.public(true).is_err());
+    std::fs::remove_file(w.p("box/git/pub")).unwrap();
+    w.all_there("laptop");
+}
+
+// Private, and the users service says so: what a box kept of the public time
+// goes, as before
+#[test]
+fn what_is_left_of_the_public_time_is_cleared() {
+    let w = world();
+    w.public(true).unwrap();
+    let kept: Vec<(PathBuf, Vec<u8>)> = clear(w.tmp.path()).into_iter().map(|f| (f.clone(), std::fs::read(f).unwrap())).collect();
+    assert_eq!(kept.len(), 2);
+    w.public(false).unwrap();
+    assert_eq!(w.in_the_clear(), 0);
+    let again = || {
+        std::fs::create_dir_all(w.p("box/git/pub/garden/lfs")).unwrap();
+        kept.iter().for_each(|(f, b)| std::fs::write(f, b).unwrap());
+    };
+    again();
+    w.order.silent(true);
+    w.look();
+    assert_eq!(w.in_the_clear(), 2);
+    w.order.silent(false);
+    w.look();
+    assert_eq!(w.in_the_clear(), 0);
+    w.all_there("phone");
+}
