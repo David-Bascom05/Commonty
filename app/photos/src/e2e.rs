@@ -129,7 +129,24 @@ fn photos_answer_only_unlocked_and_hidden_ones_ask_again() {
     ask(serde_json::json!({ "do": "draft", "id": id, "recipe": { "turns": 1 }, "over": half })).unwrap();
     ask(serde_json::json!({ "do": "draft", "id": id, "recipe": null })).unwrap();
     assert!(ask(serde_json::json!({ "do": "edits", "id": id })).unwrap()["draft"].is_null());
-    ask(serde_json::json!({ "do": "edit", "id": id, "recipe": null, "over": half })).unwrap();
+    // a draft made while an older edit is being saved is neither held up by
+    // that save nor taken away with it
+    let newer = serde_json::json!({ "turns": 2 });
+    let held = crate::photos::library_of(&laptop).unwrap();
+    let saving = held.write().unwrap();
+    std::thread::scope(|s| {
+        let (said, hears) = std::sync::mpsc::channel();
+        let (ask, id, newer) = (&ask, &id, &newer);
+        s.spawn(move || said.send(ask(serde_json::json!({ "do": "draft", "id": id, "recipe": newer, "over": null }))));
+        let kept = hears.recv_timeout(std::time::Duration::from_secs(10));
+        drop(saving);
+        assert!(matches!(kept, Ok(Ok(_))), "the draft waited for the save: {kept:?}");
+    });
+    ask(serde_json::json!({ "do": "edit", "id": id, "recipe": { "turns": 1 }, "over": half })).unwrap();
+    assert_eq!(ask(serde_json::json!({ "do": "edits", "id": id })).unwrap()["draft"]["recipe"]["turns"], 2, "the save took a newer draft away");
+    ask(serde_json::json!({ "do": "edit", "id": id, "recipe": newer, "over": { "turns": 1 } })).unwrap();
+    assert!(ask(serde_json::json!({ "do": "edits", "id": id })).unwrap()["draft"].is_null());
+    ask(serde_json::json!({ "do": "edit", "id": id, "recipe": null, "over": newer })).unwrap();
     // another photo's leaving does not let this one go; its own does
     ask(serde_json::json!({ "do": "deepDone", "id": secret })).unwrap();
     assert!(pic("d/0/0-0", &id).is_ok());

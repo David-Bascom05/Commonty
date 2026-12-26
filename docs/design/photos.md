@@ -442,11 +442,13 @@ Everything is searched on the device; boxes only hold encrypted indexes.
   for good goes at the weekly clean-up. If it cannot be read, the editor says
   so and does not open the marks as solid.
 - Edits not saved yet are kept on this device, sealed with its other small
-  records and never in storage, half a second after each change, one draft a
+  records and never in storage, half a second after each change (at once
+  while a save runs, and before a lock, a close or a quit), one draft a
   photo. After a lock that came by itself, or a stop, the editor opens on
   them with Save waiting, and Undo takes them away. If the saved edits
   changed since, it opens on those, and Redo brings the draft. Save and
-  Discard end it; a photo deleted for good takes its draft along. A drafts
+  Discard end it (not one of something done while that save ran, which
+  neither waits for the save nor goes with it); a photo deleted for good takes its draft along. A drafts
   file that cannot be read is neither used nor written over; a damaged one
   is put aside and a new one begins.
 - When another device saved edits to the photo while it was open here, Save

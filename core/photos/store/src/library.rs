@@ -121,8 +121,22 @@ pub struct Asked {
 #[derive(Serialize, Deserialize)]
 struct Settings { trash_days: u32 }
 
+/// The library's small records of this device alone (`Photos::local`).
+pub struct Locals {
+    disk: Arc<Disk>,
+    // one change of a record that is read first at a time
+    turn: Mutex<()>,
+}
+
+impl Locals {
+    pub fn get(&self, name: &str) -> Result<Option<Vec<u8>>, String> { self.disk.kept(&format!("local/{name}")) }
+    pub fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String> { self.disk.keep(&format!("local/{name}"), bytes) }
+    /// Held while one is read and written back.
+    pub fn turn(&self) -> std::sync::MutexGuard<'_, ()> { self.turn.lock().unwrap_or_else(std::sync::PoisonError::into_inner) }
+}
+
 pub struct Photos {
-    disk: Disk,
+    disk: Arc<Disk>,
     // pictures viewed lately, within the person's cap (cache.rs, Recent)
     recent: Recent,
     // one read from storage at a time for each picture or pack: a screen of
@@ -133,8 +147,7 @@ pub struct Photos {
     // videos' opening seconds near the screen
     heads: Memory,
     fp_key: [u8; 32],
-    // one change of a small record that is read first at a time (local_turn)
-    turn: Mutex<()>,
+    locals: Arc<Locals>,
     lib: Library,
     packs: Packs,
     stamps: BTreeMap<String, String>,
@@ -450,9 +463,9 @@ impl Photos {
 
     /// Opened with the recent cache's cap, in bytes (0 keeps none).
     pub fn open_with(dir: &Path, key: [u8; 32], fp_key: [u8; 32], recent: u64) -> Result<Photos, String> {
-        let disk = Disk::new(dir, key)?;
+        let disk = Arc::new(Disk::new(dir, key)?);
         let local: Local = disk.get(STATE).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-        Ok(Photos { disk, recent: Recent::new(dir, key, recent, crate::cache::PHOTOS)?, fetching: Mutex::new(HashMap::new()), tiles: Memory::new(MOST_TILES), screens: Memory::new(MOST_SCREENS), heads: Memory::new(MOST_HEADS), fp_key, turn: Mutex::new(()), lib: local.lib, packs: local.packs, stamps: local.stamps, seen_marks: local.seen_marks, last_weekly: local.last_weekly, unread: 0 })
+        Ok(Photos { recent: Recent::new(dir, key, recent, crate::cache::PHOTOS)?, fetching: Mutex::new(HashMap::new()), tiles: Memory::new(MOST_TILES), screens: Memory::new(MOST_SCREENS), heads: Memory::new(MOST_HEADS), fp_key, locals: Arc::new(Locals { disk: disk.clone(), turn: Mutex::new(()) }), lib: local.lib, packs: local.packs, stamps: local.stamps, seen_marks: local.seen_marks, last_weekly: local.last_weekly, unread: 0, disk })
     }
 
     /// The recent cache's cap changed (Settings): what is past it goes now.
@@ -502,11 +515,14 @@ impl Photos {
 
     /// This device's own small records (its backup's folders and what it has
     /// sent), sealed on its disk with the rest, never in storage.
-    pub fn local(&self, name: &str) -> Result<Option<Vec<u8>>, String> { self.disk.kept(&format!("local/{name}")) }
-    pub fn put_local(&self, name: &str, bytes: &[u8]) -> Result<(), String> { self.disk.keep(&format!("local/{name}"), bytes) }
+    pub fn local(&self, name: &str) -> Result<Option<Vec<u8>>, String> { self.locals.get(name) }
+    pub fn put_local(&self, name: &str, bytes: &[u8]) -> Result<(), String> { self.locals.put(name, bytes) }
+    /// Those records alone: read and written also while the library is held,
+    /// as a save on its way holds it.
+    pub fn locals(&self) -> Arc<Locals> { self.locals.clone() }
     /// Held while one of them is read and written back, so that no other
     /// change of it comes between.
-    pub fn local_turn(&self) -> std::sync::MutexGuard<'_, ()> { self.turn.lock().unwrap_or_else(std::sync::PoisonError::into_inner) }
+    pub fn local_turn(&self) -> std::sync::MutexGuard<'_, ()> { self.locals.turn() }
 
     fn writable(b: &dyn Blobs) -> Result<(), String> {
         match b.age() {
