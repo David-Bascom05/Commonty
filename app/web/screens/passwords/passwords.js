@@ -8,7 +8,7 @@
 "use strict";
 
 import { el, icon } from "../../kit/dom.js";
-import { invoke, fail, toast, go, take } from "../../app.js";
+import { invoke, fail, toast, go, take, isOpen } from "../../app.js";
 import { lockCard } from "../signin/signin.js";
 import { passwordsSettings } from "./settings.js";
 import { popup } from "../../kit/popup.js";
@@ -59,6 +59,7 @@ const here = () => document.querySelector(".pw");
 
 // a lock: nothing read from the vault stays in the page
 export function forgetSession() {
+  document.querySelector(".locked.over")?.remove();
   data = null; kind = "all"; picked = null; shown = new Set(); tab = "items";
   sends = null; sendPicked = null; emergency = null;
   endEdit();
@@ -528,7 +529,7 @@ function unlockOver(page, first = false) {
       await load(page);
     },
   }));
-  document.body.append(veil);
+  if (isOpen()) document.body.append(veil);
 }
 
 export const passwords = {
