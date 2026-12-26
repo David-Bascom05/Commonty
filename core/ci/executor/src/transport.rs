@@ -385,6 +385,16 @@ pub fn read(config: &Config, request: &Read, now: u64) -> Result<Part, String> {
 pub fn read_local(config: &Config, request: &Read, now: u64) -> Result<Part, String> {
     read_checked(config, request, now, false)
 }
+/// The sealed end of a running attempt's log, for the box's own agent to put
+/// in its owner's space; None before it printed anything and once it is over
+pub fn live_local(config: &Config, attempt: &str) -> Result<Option<String>, String> {
+    paths(config, attempt)?;
+    match fs::read(adapter::live_log(config, attempt)) {
+        Ok(bytes) => Ok(Some(STANDARD.encode(bytes))),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e.to_string()),
+    }
+}
 fn read_checked(config: &Config, request: &Read, now: u64, signed: bool) -> Result<Part, String> {
     if !reference(&request.digest) || request.limit == 0 || request.limit as usize > CHUNK {
         return Err("invalid CI read range".into());

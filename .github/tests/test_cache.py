@@ -128,6 +128,88 @@ class Said(unittest.TestCase):
             self.assertIn("compiled 3 crates (4 builds of them)", self.run_cache(d, "report", "target").stderr)
 
 
+class Lock(unittest.TestCase):
+    """What makes main build every crate again: an outside one, not a line of ours"""
+    LOCK = """version = 4
+
+[[package]]
+name = "ours"
+version = "0.1.0"
+dependencies = [
+ "serde",
+]
+
+[[package]]
+name = "serde"
+version = "1.0.1"
+source = "registry+x"
+checksum = "aa"
+"""
+    TOML = """[workspace]
+members = ["ours"]
+
+[profile.dev]
+debug = 1
+
+[profile.dev.package."*"]
+opt-level = 1
+"""
+
+    def setUp(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(d.name)
+        self.write()
+
+    def write(self, lock=("", ""), toml=("", "")):
+        pathlib.Path("Cargo.lock").write_text(self.LOCK.replace(*lock))
+        pathlib.Path("Cargo.toml").write_text(self.TOML.replace(*toml))
+
+    def key(self, cargo="cargo 1", **changed):
+        self.write(**changed)
+        with mock.patch.object(cache.subprocess, "run", return_value=mock.Mock(stdout=cargo)):
+            return cache.lock()
+
+    def test_a_line_about_our_own_crates_keeps_the_key(self):
+        one = self.key()
+        self.assertEqual(one, self.key(lock=(' "serde",', ' "other",\n "serde",')))
+        self.assertEqual(one, self.key(lock=("0.1.0", "0.2.0")))
+        self.assertEqual(one, self.key(toml=('["ours"]', '["ours", "new"]')))
+
+    def test_an_outside_crate_a_profile_or_cargo_changes_it(self):
+        keys = [self.key(), self.key(lock=("1.0.1", "1.0.2")), self.key(lock=('"aa"', '"ab"')), self.key(cargo="cargo 2"),
+                self.key(toml=("debug = 1", "debug = 2")), self.key(toml=("opt-level = 1", "opt-level = 3")),
+                self.key(toml=("[profile.dev]", "[patch.crates-io]\nserde = 1\n\n[profile.dev]"))]
+        self.assertEqual(len(set(keys)), len(keys))
+
+    def left(self, ref="refs/heads/main", **changed):
+        """What a restore leaves of a build by the files as they were"""
+        self.write()
+        for crate in ("ours", "serde"):
+            for at in ("target/debug", "target/x/debug"):
+                pathlib.Path(at, "build", crate, "01").mkdir(parents=True, exist_ok=True)
+                pathlib.Path(at, "build", crate, "01", "out").write_text("x")
+        with contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()):
+            with mock.patch.dict(os.environ, {"GITHUB_REF": "refs/heads/main"}):
+                cache.own_afresh("target")
+                for f in ("target/debug", "target/x/debug"):
+                    pathlib.Path(f, "build", "ours", "01").mkdir(parents=True, exist_ok=True)
+            self.write(**changed)
+            with mock.patch.dict(os.environ, {"GITHUB_REF": ref}):
+                cache.restore("target", "p-src", "p-src2", "p-")
+        return sorted(str(p.relative_to("target")) for p in pathlib.Path("target").glob("**/build/*"))
+
+    def test_main_builds_our_own_afresh_once_their_files_changed(self):
+        serde = ["debug/build/serde", "x/debug/build/serde"]
+        both = sorted(["debug/build/ours", "x/debug/build/ours", *serde])
+        line = {"lock": (' "serde",', ' "other",\n "serde",')}
+        self.assertEqual(self.left(), both)
+        self.assertEqual(self.left(**line), serde)
+        # a queue run saves nothing: it builds on what is there
+        self.assertEqual(self.left(ref="refs/heads/queue/7", **line), both)
+
+
 class Grow(unittest.TestCase):
     def restored(self, ref, matched):
         with tempfile.TemporaryDirectory() as d:
@@ -136,6 +218,8 @@ class Grow(unittest.TestCase):
             try:
                 os.makedirs("target/debug")
                 pathlib.Path("target/debug/old-crate").write_text("x")
+                for name in ("Cargo.lock", "Cargo.toml"):
+                    pathlib.Path(name).write_text("")
                 with mock.patch.dict(os.environ, {"GITHUB_REF": ref}), contextlib.redirect_stderr(io.StringIO()), \
                         contextlib.redirect_stdout(io.StringIO()):
                     cache.restore("target", matched, "cargo-a-lock1-src2", "cargo-a-lock1-")

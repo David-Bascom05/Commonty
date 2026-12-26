@@ -38,6 +38,8 @@ yet). What a site is, where it runs and its addresses are decided in
 
 An open page follows all of it by itself: queued, building, live, or why not.
 The window is told when a run begins, fails and ends, and when a box takes it.
+The log of a build going on can be opened under it and follows it
+([ci.md](ci.md), Following a job).
 The address on the page can be copied, and opened once something is live; the
 app makes the address it opens, never the page.
 
