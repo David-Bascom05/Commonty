@@ -20,6 +20,7 @@ pub mod emoji;
 pub mod feed;
 pub mod files;
 pub mod guest_words;
+pub mod here;
 pub mod hooks;
 #[cfg(not(target_os = "android"))]
 pub mod instance;

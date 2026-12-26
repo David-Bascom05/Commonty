@@ -152,6 +152,14 @@ fn of<'a>(all: &'a [Entry], name: &'a str) -> impl Iterator<Item = &'a Entry> {
     all[all.partition_point(|e| e.shown.as_str() < name)..].iter().take_while(move |e| if is_folder(name) { e.shown.starts_with(name) } else { e.shown == name })
 }
 
+/// The stored names of the person's file `name`, or of all in the folder; None
+/// when there is none of that name
+pub fn stored(d: &Device, name: &str) -> Result<Option<Vec<String>>, String> {
+    let all = entries(&*d.read_copy()?);
+    let mut found = of(&all, name).peekable();
+    Ok(found.peek().is_some().then(|| found.filter(|e| !is_folder(&e.shown)).map(|e| e.stored.clone()).collect()))
+}
+
 fn none(name: &str) -> String {
     format!("{}: no such file", name.trim_end_matches('/'))
 }
@@ -316,6 +324,14 @@ impl Device {
             };
         }
         let change = |f: &dyn Fn(&mut Client) -> Result<Value, String>| self.by("files").with_client_mut(f);
+        // what is kept on this device stays so under its new name
+        let carried = |from: &mut dyn Iterator<Item = &String>, done: Result<Value, String>| {
+            if let Ok(done) = &done {
+                let to = done["names"].as_array().into_iter().flatten().filter_map(Value::as_str);
+                self.here_moved("files", &from.cloned().zip(to.map(str::to_string)).collect::<Vec<_>>());
+            }
+            done
+        };
         match action {
             Action::List {} => {
                 let c = self.read_copy()?;
@@ -330,19 +346,19 @@ impl Device {
             }
             Action::NewFolder { .. } | Action::Rename { .. } | Action::Move { .. } | Action::MoveBack { .. } if !self.arranges() => Err("not in this version".into()),
             Action::NewFolder { name } => change(&|c| new_folder(c, name)),
-            Action::Rename { name, to } => change(&|c| {
+            Action::Rename { name, to } => carried(&mut [name].into_iter(), change(&|c| {
                 let to = if is_folder(name) { format!("{}/", to.trim_end_matches('/')) } else { to.clone() };
                 relocate(c, &[(name.clone(), to)], false)
-            }),
-            Action::Move { names, to } => change(&|c| {
+            })),
+            Action::Move { names, to } => carried(&mut names.iter(), change(&|c| {
                 let to = if to.is_empty() || is_folder(to) { to.clone() } else { format!("{to}/") };
                 let mut done = relocate(c, &names.iter().map(|n| (n.clone(), format!("{to}{}", last(n)))).collect::<Vec<_>>(), true)?;
                 // what takes it back: Undo hands it to MoveBack as it is
                 let back: Vec<_> = done["names"].as_array().into_iter().flatten().zip(names).map(|(now, before)| json!([now, before])).collect();
                 done["undo"] = json!({ "do": "moveBack", "names": back });
                 Ok(done)
-            }),
-            Action::MoveBack { names } => change(&|c| relocate(c, names, true)),
+            })),
+            Action::MoveBack { names } => carried(&mut names.iter().map(|(from, _)| from), change(&|c| relocate(c, names, true))),
             Action::Delete { names } => change(&|c| delete(c, names, self.arranges())),
             Action::PutBack { items, folders } => change(&|c| put_back(c, items, folders, self.arranges())),
             _ => Err("no such action".into()),
