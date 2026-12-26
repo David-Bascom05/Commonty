@@ -37,6 +37,8 @@ Click the button with the dots beside a song, or at the top of an album, artist,
 
 In **Queue**, drag a song by its handle to move it, or click the cross to take it out. A right click, or a long press, has **Play next**, **Move up**, **Move down** and **Remove from the queue**.
 
+The queue comes back when you open Commonty again, paused where you were. A device of yours with no queue of its own gets it too.
+
 ## Queue and lyrics
 
 1. Click **Queue** to see what is coming. Click a song there to go to it.
