@@ -9,7 +9,8 @@
 # caller by itself of one that a person asks for, is read by a second person.
 #
 # This list does not see what is written over or renamed over, a page's
-# script, a shell script or a Nix file.
+# script, a shell script or a Nix file, nor who calls a wrapper that has a name
+# of its own: one that hands on what others give it goes into deletes.py's CALL.
 import os
 import sys
 import unittest
@@ -20,7 +21,7 @@ import deletes  # noqa: E402
 
 # its own half-written file, scratch, socket or lock, or what it makes again
 OWN = "its own, or made again"
-# hands a delete on to a store: who calls it is here with a reason
+# hands a delete on: its callers are here, if deletes.py knows its name
 CARRIES = "carries another's"
 # a person asked for this one, just now
 ASKED = "a person asked"
@@ -101,11 +102,12 @@ MAY = {
     "core/accounts/worker/src/mls.rs": {"past what a group's log keeps": "evict_for", SPENT: "post"},
     "core/accounts/worker/src/orgs.rs": {SPENT: "post"},
     "core/accounts/worker/src/service.rs": {
-        CARRIES: "with_writes",
         ASKED: "email mailbox_delete",
         SPENT: "ack_one batch drop_stale_notices mailbox_put password_finish",
-        "the log says the account is removed or expired": "forget_account",
+        CARRIES: "forget_account with_writes",
+        "closed, not restored, and the log's time is past its last day": "expire_due",
     },
+    "core/buckets/src/s3.rs": {ASKED: "remove"},
     "core/buckets/src/service.rs": {ASKED: "delete"},
     "core/ci/executor/src/adapter.rs": {OWN: "remove_staged"},
     "core/ci/executor/src/cache.rs": {OWN: "drop evict keep overlay sweep"},
@@ -184,6 +186,7 @@ MAY = {
     "core/git/remote/src/serve.rs": {OWN: "drop handle"},
     "core/git/remote/src/shared.rs": {CARRIES: "delete_repository"},
     "core/git/remote/src/stars.rs": {ASKED: "list_shown star"},
+    "core/git/remote/src/storage.rs": {CARRIES: "delete"},
     "core/git/view/src/search.rs": {OWN: "forget"},
     "core/loopback/src/http.rs": {OWN: "drop"},
     "core/loopback/src/kept.rs": {CARRIES: "remove"},
@@ -218,23 +221,31 @@ MAY = {
     "core/photos/store/src/library.rs": {
         ASKED: "album",
         OWN: "write_packs",
-        "asked for, or its days in Trash; one put back since stays": "purge",
-        "marked long enough by both clocks, no date ahead of now, and nothing names it": "gc",
+        "asked for, or its days in Trash": "purge",
+        "marked long enough by both clocks": "gc",
         "once a week: what purge and gc let go": "weekly",
     },
     "core/photos/store/src/shared.rs": {CARRIES: "delete"},
     "core/storage/media/src/cache.rs": {OWN: "forget remove trim"},
     "core/storage/net/src/bin/commonty-storage.rs": {OWN: "public"},
+    "core/storage/net/src/bin/retention/custodian.rs": {
+        OWN: "bootstrap_root_index migrate_commitments serve",
+        SPENT: "cached_time",
+        "the view it was made for is gone": "drain_checkpoint_gc remove_view_checkpoints",
+        "a clock that ran towards an end, as the thing is held again": "observe_coverage_resumable observe_receipt_coverage",
+    },
+    "core/storage/net/src/bin/retention/rootfs.rs": {CARRIES: "remove", OWN: "publish"},
     "core/storage/net/src/bin/retention/snapshots.rs": {
         OWN: "held_sizes_bounded prune_sizes",
         "a newer snapshot of the same disk is whole": "run",
     },
+    "core/storage/net/src/closed.rs": {"the log says the close expired, and 90 days of signed time are over; no time, no pass": "pass"},
     "core/storage/net/src/disks.rs": {CARRIES: "delete"},
     "core/storage/net/src/public.rs": {
         "a newer record is published": "put_record",
         "no record or staging names it, all of them read, past the days old ones are kept": "sweep_checked",
     },
-    "core/storage/net/src/removed.rs": {"a signed decision that the account is erased": "erase_space"},
+    "core/storage/net/src/removed.rs": {CARRIES: "erase_space", "a signed decision that the account is erased": "erase_noted"},
     "core/storage/net/src/server.rs": {
         CARRIES: "answer_now",
         SPENT: "join",
@@ -243,40 +254,73 @@ MAY = {
     "core/storage/net/src/service.rs": {SPENT: "search"},
     "core/storage/net/src/shared.rs": {CARRIES: "delete perform"},
     "core/storage/store/src/adding.rs": {SPENT: "ask clear withdraw"},
-    "core/storage/store/src/boxes.rs": {CARRIES: "delete", OWN: "write_whole"},
+    "core/storage/store/src/boxes.rs": {CARRIES: "delete remove_flushed", OWN: "bootstrap_retention open_local write_whole"},
     "core/storage/store/src/cli.rs": {ASKED: "run"},
     "core/storage/store/src/client.rs": {
-        OWN: "append_to_bundles read_chunk_as tell trim_kept",
-        SPENT: "finish_join_as finish_join_with",
+        OWN: "append_to_bundles move_bundle read_chunk_as tell trim_kept write_chunks",
+        CARRIES: "drop_stripe",
+        SPENT: "commit_again finish_join_as finish_join_with hand_over_from refresh_account send_catalog sync_take_timed",
         "the key is saved in its new form": "open",
         "its piece is whole on another box, and the pieces sit apart without this one": "drain_from drop_strays",
         "no record of the stripe puts the piece there, and its box answers now": "clean_strays",
-        "nothing names the bundle: only for what a person started": "drop_stripe",
+        "every other device's list was read, and none needs the old cut": "drop_migrated",
+        "a bundle the catalog knows has the same bytes": "drop_second_files",
+        "its save is in the catalog": "take_inbox",
+        "the device was taken off, and its last catalog was taken in first": "revoke sync_finish_timed",
+        "a person ran it; nothing uses the bundle, and it was marked in a round before": "gc",
     },
+    "core/storage/store/src/direct.rs": {"the bundle is stored on the boxes as this very stripe": "drop_cached"},
     "core/storage/store/src/folder.rs": {CARRIES: "remove"},
     "core/storage/store/src/kept.rs": {"a copy of it was set aside": "give_up_damaged"},
-    "core/storage/store/src/last_word.rs": {"the device was taken off, and all it saved is here": "delete_catalog"},
-    "core/storage/store/src/nofollow.rs": {CARRIES: "remove_file"},
+    "core/storage/store/src/last_word.rs": {CARRIES: "delete_catalog"},
+    "core/storage/store/src/nofollow.rs": {CARRIES: "remove_dir remove_file remove_strict"},
     "core/storage/store/src/outbox.rs": {
         SPENT: "acknowledge",
         OWN: "discover_legacy",
         "what waited is on the boxes: its note is gone, not unreadable": "reclaim",
     },
+    "core/storage/store/src/paged.rs": {OWN: "clean drop remove_other_generations"},
+    "core/storage/store/src/paged_set.rs": {OWN: "save"},
+    "core/storage/store/src/pin_ledger.rs": {"the list now in force is written, or its commit retired": "collect migrate"},
     "core/storage/store/src/public.rs": {OWN: "trim"},
+    "core/storage/store/src/purge.rs": {
+        CARRIES: "remove",
+        SPENT: "clear",
+        "an owner's signed purge, newer than the last one run": "finish finish_history",
+        "the same purge, and no other name holds the same bytes": "collect",
+    },
     "core/storage/store/src/recovery.rs": {OWN: "drop export_with_policy put"},
-    "core/storage/store/src/recovery_client.rs": {OWN: "verify_recovery_synthetic"},
+    "core/storage/store/src/recovery_client.rs": {
+        OWN: "retain_recovery_auxiliary verify_recovery_synthetic",
+        SPENT: "verify_recovery_if_due",
+        "a copy of it was set aside": "resign_home_pins",
+        "a record past its end by signed time": "recovery_records",
+    },
+    "core/storage/store/src/reference_index.rs": {OWN: "collect discard_next merge_top remove_legacy"},
     "core/storage/store/src/repair.rs": {
         SPENT: "deliver",
         "the newest record that checks out does not put it on this box, or it is damaged and made again": "run_box_names",
     },
+    "core/storage/store/src/retention.rs": {
+        OWN: "bootstrap_pin_index publish",
+        "no kept name holds the bytes: all of them read, and a full count since": "collect_object",
+    },
+    "core/storage/store/src/retention_lifecycle.rs": {
+        CARRIES: "remove",
+        SPENT: "poll_internal unindex_successor",
+        "its wait begins again, or its bytes are purged": "forget_version observe_delete observe_publish",
+        "the whole wait by signed time, and nothing live or pinned needs it": "reclaim",
+    },
     "core/storage/store/src/retention_rpc.rs": {CARRIES: "dispatch", OWN: "serve"},
     "core/storage/store/src/round.rs": {CARRIES: "delete"},
+    "core/storage/store/src/shared_authority.rs": {SPENT: "admit authorize challenge"},
     "core/storage/store/src/upload.rs": {OWN: "drop"},
     "core/storage/store/src/usage_index.rs": {OWN: "cache_dir create drop remove"},
 }
 
 # On its way in open pull requests, which so need not touch this file: a line
-# moves up once it lands, and goes when its pull request is closed
+# moves up once it lands, and goes when its pull request is closed. Till then
+# a delete put into a function of that name passes
 COMING = {
     "app/ai/src/chatgpt.rs": {ASKED: "clear end_removed"},
     "app/ai/src/keys.rs": {"the owner removed that key, and the removal is kept": "clear"},
@@ -300,8 +344,8 @@ COMING = {
     "core/git/remote/src/whole.rs": {OWN: "made"},
     "core/passwords/src/recent.rs": {ASKED: "gone"},
     "core/photos/store/src/library.rs": {
-        "asked for, or its days in Trash; read again, and one put back since stays": "purge_read",
-        "marked long enough by both clocks, no date ahead of now, every note read, and nothing names it": "gc_read",
+        "asked for, or its days in Trash": "purge_read",
+        "marked long enough by both clocks": "gc_read",
     },
     "core/sites/box/src/given.rs": {
         ASKED: "remove",
@@ -324,6 +368,8 @@ fn a(&self) { self.store.delete(&name)?; }
 fn b() { let _ = std::fs::remove_file(p); let _ = fs::remove_dir_all(d); }
 fn c() { fn inner() { x.purge(id) } inner() }
 fn d(w: &mut Writes) { w.delete.push(key); }
+fn a2() { crate::nofollow::remove_file(p)?; }
+fn a3() { files.iter().try_for_each(fs::remove_file)?; self.dir.remove(p)?; }
 fn e() { zfs(&["destroy", &name]) }
 impl S { fn f(&self, a: [u8; 32]) { sql.exec("DELETE FROM t WHERE x < ?", now) } }
 """
@@ -343,7 +389,7 @@ def each(whys):
 
 class Deletes(unittest.TestCase):
     def test_what_deletes_is_found_by_its_function(self):
-        self.assertEqual(deletes.found(DELETES), ["a", "b", "d", "e", "f", "inner"])
+        self.assertEqual(deletes.found(DELETES), ["a", "a2", "a3", "b", "d", "e", "f", "inner"])
 
     def test_what_does_not_is_not(self):
         self.assertEqual(deletes.found(KEEPS), [])

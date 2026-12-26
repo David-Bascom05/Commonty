@@ -8,9 +8,16 @@ import re
 import unread
 
 CALL = re.compile(
-    r"(?:\.\s*|\bfs::|(?<![\w.:]))(?:delete|delete_version|delete_multiple|purge|erase|remove_file|remove_dir_all|lfs_delete)\s*\("
-    # a service's rows, a server's saved worlds, a database's rows, a disk's snapshot
-    r"|\.\s*delete\s*\.\s*(?:push|extend|insert)\s*\(|\bsaves\s*\.\s*remove\s*\(|\"DELETE FROM |\"destroy\""
+    r"(?:\.\s*|\b\w+::|(?<![\w.:]))(?:delete|delete_version|delete_multiple|purge|erase|remove_file|remove_dir|remove_dir_all|unlink|unlinkat|lfs_delete)\s*\("
+    # the same handed on by name
+    r"|\b(?:fs|nofollow)::remove_(?:file|dir|dir_all)\b"
+    # the wrappers with a name of their own
+    r"|\b(?:collect_object|delete_catalog|delete_repository|drop_stripe|drop_strays|erase_space|forget_account)\s*\("
+    # a storage folder's file, a server's saved worlds, a kept version on a box
+    r"|(?<![\w.:])remove\s*\(\s*root\b"
+    r"|\b(?:dir|saves)\s*\.\s*remove\s*\("
+    # a service's rows, a database's rows, a disk's snapshot
+    r"|\.\s*delete\s*\.\s*(?:push|extend|insert)\s*\(|\bDELETE FROM |\"destroy\""
 )
 # what only tests and the app's own walks through itself run
 TRIES = re.compile(r"/(?:testing|careless|agenttest|doortest|livecheck|walk\w*)\.rs$|/e2e_\w+/|/build\.rs$")
