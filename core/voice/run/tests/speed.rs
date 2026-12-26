@@ -147,7 +147,7 @@ fn from_the_last_word_to_the_text() {
     let r = Recorder::new(source.clone());
     r.supervise(&dir, Arc::new(|| std::process::Command::new(env!("CARGO_BIN_EXE_commonty-voice-worker"))));
     let (account, device, vocab) = (Account::default(), Device::default(), Vocabulary::default());
-    let mut say = |pcm: Vec<f32>| {
+    let say = |pcm: Vec<f32>| {
         *source.pcm.lock().unwrap() = Arc::new(pcm);
         r.start(Kind::Dictation, None).unwrap();
         while !source.said.load(Relaxed) {

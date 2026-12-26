@@ -17,7 +17,7 @@ dir="${XDG_CACHE_HOME:-$HOME/.cache}/commonty-speed"
 mkdir -p "$dir/models" "$dir/speech"
 fetch() { # <address> <sha256> <file>
   [ -f "$3" ] && return
-  curl -fL --retry 3 -C - -o "$3.part" "$1"
+  curl -fsSL --retry 3 -C - -o "$3.part" "$1"
   echo "$2  $3.part" | sha256sum -c --quiet
   mv "$3.part" "$3"
 }
