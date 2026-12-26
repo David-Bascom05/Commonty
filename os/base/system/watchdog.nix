@@ -64,14 +64,16 @@ let
       if [ "$(cut -d' ' -f3 "$dir/last" 2>/dev/null)" != "$boot" ]; then
         why=clean
         for s in /sys/class/watchdog/*/bootstatus; do
-          [ -e "$s" ] && [ $(($(cat "$s") & 0x20)) != 0 ] && why=watchdog
+          fired=$(cat "$s" 2>/dev/null || true)
+          if [[ "$fired" =~ ^[0-9]+$ ]] && [ $((fired & 0x20)) != 0 ]; then why=watchdog; fi
         done
         if [ "$why" = clean ] && [ -n "$before" ] && [ "$before" != clean ]; then why=unclean; fi
         # a kernel that crashed left its log in the firmware, in parts, kept by
-        # systemd-pstore: put together in time order, with a line saying what
+        # systemd-pstore (which makes its folder with the first one): put
+        # together in time order, with a line saying what
         crash=
         if [ "$why" != clean ] && [ -e "$dir/running" ]; then
-          crash=$(find /var/lib/systemd/pstore -name dmesg.txt -newer "$dir/running" 2>/dev/null)
+          crash=$(find /var/lib/systemd/pstore -name dmesg.txt -newer "$dir/running" 2>/dev/null || true)
         fi
         # the watchdog's word stands where it fired (a kernel that crashed and
         # then hung); the crash is said beside it

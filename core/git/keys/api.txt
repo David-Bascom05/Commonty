@@ -1,0 +1,36 @@
+# commonty-git-keys: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct May
+crate: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct May :: pub delete: bool
+crate: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct May :: pub force: bool
+crate: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct May :: pub packages: bool
+crate: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct May :: pub pulls: bool
+crate: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct May :: pub releases: bool
+crate: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct May :: pub workflows: bool
+crate: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct May :: pub write: bool
+crate: impl May
+crate: pub const MOST_PUSH: u64
+crate: pub fn door(checker: &Checker, ask: &Ask<Repository>, now: &Now) -> Option<Permit<Repository>>
+crate: pub fn give_id(c: &mut dyn Storage, dir: &Path, repo: &str) -> Result<[u8; 16], String>
+crate: pub fn grant(name: &str, repos: &[[u8; 16]], may: May, life: u64, now: u64) -> Grant
+crate: pub fn id_of(c: &mut dyn Storage, repo: &str) -> Option<[u8; 16]>
+crate: pub fn may(keys: &Store, id: &str, thing: [u8; 32], action: Repository, part: &str, adds: u64, time: u64) -> Option<Permit<Repository>>
+crate: pub fn part(refname: &str) -> &str
+crate: pub fn thing(rid: &[u8; 16]) -> [u8; 32]
+crate: pub fn workflows_kept(dir: &Path, tip: &str, tips: &[String], new_ref: bool) -> Result<bool, String>
+crate: pub mod server
+crate::server: impl Call
+crate::server: impl Drop for Running
+crate::server: impl Drop for Scratch
+crate::server: impl From<String> for No
+crate::server: impl Scratch
+crate::server: impl Served
+crate::server: pub const PORT: u16
+crate::server: pub fn serve(keys: Arc<Store>, owner: Arc<dyn Owner>, port: u16) -> Result<Running, String>
+crate::server: pub struct Running
+crate::server: pub struct Running :: pub address: std::net::SocketAddr
+crate::server: pub trait Owner: Send + Sync + 'static
+crate::server: pub trait Owner: Send + Sync + 'static :: fn copy(&self, repo: &str) -> Result<PathBuf, String>
+crate::server: pub trait Owner: Send + Sync + 'static :: fn handle(&self, req: Request, input: Option<&Path>, confirm: &mut dyn FnMut(Risk) -> Result<bool, String>) -> Result<Reply, String>
+crate::server: pub trait Owner: Send + Sync + 'static :: fn id(&self, repo: &str) -> Result<Option<[u8; 16]>, String>
+crate::server: pub trait Owner: Send + Sync + 'static :: fn scratch(&self) -> Result<PathBuf, String>
+crate::server: pub trait Owner: Send + Sync + 'static :: fn username(&self) -> Result<String, String>

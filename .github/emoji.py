@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Writes the icon picker's list, app/web/screens/pages/emoji.js, from Unicode's data:
+"""Writes the emoji picker's list, app/web/shared/emoji/list.js, from Unicode's data:
 emoji.py <emoji-test.txt> <common/annotations/en.xml>, the second from Unicode's CLDR."""
 import pathlib
 import re
@@ -37,4 +37,4 @@ for name, lines in out.items():
     assert not any(c in "\n".join(lines) for c in "`\\$")
     page += [f'  ["{name}", `' + "\n".join(lines) + "`],"]
 page += ["].map(([name, lines]) => [name, lines.split(\"\\n\").map((l) => { const at = l.indexOf(\" \"); return [l.slice(0, at), l.slice(at + 1)]; })]);", ""]
-(pathlib.Path(__file__).parent.parent / "app/web/screens/pages/emoji.js").write_text("\n".join(page), encoding="utf-8")
+(pathlib.Path(__file__).parent.parent / "app/web/shared/emoji/list.js").write_text("\n".join(page), encoding="utf-8")

@@ -11,13 +11,17 @@
     lanzaboote.inputs.nixpkgs.follows = "nixpkgs";
     sops-nix.url = "github:Mic92/sops-nix";
     sops-nix.inputs.nixpkgs.follows = "nixpkgs";
-    # the last release every box has run, whose code the mixed-release tests
-    # run beside this tree's (tests/storage/mixed.nix, tests/control/
-    # control-vm.nix, tests/network/
-    # mixed-feed.nix); nothing that ships reads it. It goes with the code
-    # for 0.46 (docs/design/addresses.md, Mixed releases)
-    released.url = "github:David-Bascom05/Commonty/v0.46";
+    # the release the boxes run, whose code the mixed-release tests run beside
+    # this tree's (docs/design/addresses.md, Mixed releases); nothing that
+    # ships reads it. Moved with tests/storage/released-package.nix after each
+    # box release
+    released.url = "github:David-Bascom05/Commonty/v0.47";
     released.flake = false;
+    # the controller that is live, which must open the state this tree's writes
+    # (tests/default.nix, control-way-back). Changed on each deploy of a
+    # controller, to its commit
+    controller.url = "github:David-Bascom05/Commonty/548fba26c5bd74659d68faeebec4cd3f17a677f3";
+    controller.flake = false;
   };
 
   outputs =

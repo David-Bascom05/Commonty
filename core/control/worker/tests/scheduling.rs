@@ -201,6 +201,21 @@ fn submit(e: &mut Engine, c: &Config, id: u8, now: u64) -> JobSubmission {
     e.client(c, &r, accounts(), "home", now, &key(1)).unwrap();
     s
 }
+// a job two devices name the same (a schedule's) is admitted once: another
+// device's submission of it, or the same with other keys, is told it is taken
+#[test]
+fn a_job_submitted_already_under_that_name_is_taken() {
+    let (mut e, c) = setup();
+    let s = submit(&mut e, &c, 7, 100);
+    let mut try_again = |k: u8, manifest: u8| {
+        let again = JobSubmission { manifest: hash(manifest), ..s.clone() };
+        let nonce = challenge(&mut e, &c, 100);
+        let r = request_by(k, &c, &nonce, "submit", serde_json::to_string(&again).unwrap(), 100);
+        e.client(&c, &r, accounts(), "home", 100, &key(1)).map(|_| ()).unwrap_err()
+    };
+    let other_keys = try_again(3, 21);
+    assert!(other_keys.contains("job-taken"), "{other_keys}");
+}
 fn permit(
     e: &mut Engine,
     c: &Config,
@@ -728,6 +743,76 @@ fn a_box_its_owner_retires_loses_its_job_at_once() {
     durable::save(&mut store, &e).unwrap();
     let recovered = durable::load(&store).unwrap().unwrap();
     assert_eq!(recovered.fleet.boxes.len(), 1);
+}
+// What is asked about a job asks the check, for the job's own account, and
+// needs the names log.
+#[test]
+fn what_is_asked_about_a_job_asks_the_check() {
+    let (mut e, c) = setup();
+    submit(&mut e, &c, 45, 100);
+    let id = e.state.jobs[&hash(45)].assignment.unwrap();
+    let a = e.state.assignments[&id].clone();
+    e.receiver.commits.insert(hash(46), commonty_control_worker::receiver::Commit { object: hash(48), bytes: vec![1], job: hash(45) });
+    let me = key(3).verifying_key().to_bytes();
+    // the account without the device
+    let mut unlisted = acc().0.clone();
+    for w in &mut unlisted.signin.accounts { w.ways.retain(|x| x.key != me); }
+    // the device with another account
+    let mut moved = unlisted.clone();
+    let way = commonty_accounts_core::signin::Way { key: me, kind: commonty_accounts_core::signin::DEVICE };
+    moved.signin.accounts.iter_mut().find(|w| hex::encode(w.account) != acc().2).unwrap().ways.push(way);
+    let job = serde_json::to_string(&hash(45)).unwrap();
+    for (op, payload) in [("inspect", job.clone()), ("job-placed", job.clone()), ("target", a.id.to_string()),
+        ("inspect-effect", serde_json::to_string(&hash(46)).unwrap()), ("cancel", job)] {
+        let ask = |e: &mut Engine, with: Option<&commonty_accounts_worker::service::State>| {
+            let nonce = challenge(e, &c, 101);
+            let r = request(&c, &nonce, op, payload.clone(), 101);
+            e.client(&c, &r, with.map(|s| (s, acc().1)), "home", 101, &key(1)).map(|_| ())
+        };
+        // on a copy: a network holds only so many challenges
+        let code = |r: Result<(), String>| commonty_control_worker::admin::refusal(&r.unwrap_err()).map(|(s, w)| (s, w.split(':').next().unwrap().to_string()));
+        assert_eq!(code(ask(&mut e.clone(), None)), Some((503, "names-log-unavailable".into())), "{op}");
+        for (st, what) in [(&unlisted, "unlisted"), (&moved, "another account's")] {
+            assert_eq!(code(ask(&mut e.clone(), Some(st))), Some((403, "not-speaker".into())), "{op}: {what}");
+        }
+        assert_eq!(e.state.jobs[&hash(45)].status, JobStatus::Running, "{op}");
+        ask(&mut e, Some(&acc().0)).unwrap_or_else(|x| panic!("{op}: {x}"));
+    }
+    assert_eq!(e.state.jobs[&hash(45)].status, JobStatus::Canceled);
+}
+
+// A running job goes on where it is.
+#[test]
+fn running_jobs_go_on() {
+    let (mut e, c) = setup();
+    submit(&mut e, &c, 44, 100);
+    permit(&mut e, &c, &hash(44), "start", 100);
+    let (at, job) = (e.state.jobs[&hash(44)].assignment.unwrap(), e.state.jobs[&hash(44)].clone());
+    let mut st = acc().0.clone();
+    let me = key(3).verifying_key().to_bytes();
+    let w = st.signin.accounts.iter_mut().find(|w| w.ways.iter().any(|x| x.key == me)).unwrap();
+    let by = w.root;
+    w.pending.push(commonty_accounts_core::signin::Pending { key: me, since: 100, wait: commonty_accounts_core::signin::WAIT, by, contestable: true, disputed: false });
+    e.accounts_changed(&c.fleet, &st, acc().1, 101, u64::MAX, &key(1)).unwrap();
+    e.reconcile(101).unwrap();
+    assert_eq!(serde_json::to_value(&e.state.jobs[&hash(44)]).unwrap(), serde_json::to_value(&job).unwrap());
+    assert!(e.state.assignments[&at].desired);
+    // its device sees it, stops it, and begins none
+    let ask = |e: &mut Engine, op: &str, payload: String| {
+        let nonce = challenge(e, &c, 101);
+        let r = request(&c, &nonce, op, payload, 101);
+        e.client(&c, &r, Some((&st, acc().1)), "home", 101, &key(1)).map(|_| ())
+    };
+    let id = serde_json::to_string(&hash(44)).unwrap();
+    for (op, payload) in [("inspect", id.clone()), ("job-placed", id.clone()), ("target", at.to_string())] {
+        ask(&mut e, op, payload).unwrap_or_else(|x| panic!("{op}: {x}"));
+    }
+    for op in ["submit", "renew", "start", "prepare", "approve", "job-public"] {
+        let no = ask(&mut e.clone(), op, id.clone()).unwrap_err();
+        assert!(no.contains("being-removed"), "{op}: {no}");
+    }
+    ask(&mut e, "cancel", id).unwrap();
+    assert_eq!(e.state.jobs[&hash(44)].status, JobStatus::Canceled);
 }
 #[test]
 fn lifecycle_expiry_preserves_existing_work_but_blocks_fresh_placement() {
@@ -2737,6 +2822,50 @@ fn a_box_on_battery_is_kept_apart_from_what_it_observed() {
     e.report(&c, &envelope(&c, 1, 11, 2, 160, &says(false, None)), 160, &key(1)).unwrap();
     assert!(e.on_battery.is_empty());
     assert!(!serde_json::to_string(&e).unwrap().contains("battery"));
+}
+
+// the alarm's work in the same report forgets a box taken out, which the
+// report then must not read
+#[test]
+fn a_departed_boxs_stop_acknowledgement_is_taken() {
+    let (mut e, c) = setup();
+    // a release on record, as every deployed controller has: the plan names it
+    e.releases.history.insert(
+        "release".into(),
+        commonty_control_worker::releases::AdmittedContracts {
+            signed: commonty_control_worker::releases::SignedRelease { message: "release".into(), signature: String::new(), provenance: None },
+            capabilities: None,
+            architecture: None,
+            system: "/nix/store/test-system".into(),
+            counter: 1,
+            release: hash(9),
+            trust: String::new(),
+            digest: String::new(),
+            contracts: vec![contract(1), contract(4)],
+        },
+    );
+    submit(&mut e, &c, 36, 100);
+    let a = e.state.assignments[&e.state.jobs[&hash(36)].assignment.unwrap()].clone();
+    // every other thing on the box gone, so nothing but this job names it
+    e.state.assignments.retain(|id, x| *id == a.id || x.box_id != a.box_id);
+    e.state.exclude(a.box_id, 1, 2, Lifecycle::Revoked).unwrap();
+    let k = a.box_id as u8 + 10;
+    let report = commonty_control_worker::engine::Report { stopped: vec![a.id], ..Default::default() };
+    let env = commonty_control_worker::wire::Envelope {
+        fleet: c.fleet.clone(),
+        audience: "control-v2".into(),
+        sender: a.box_id,
+        epoch: 1,
+        sequence: 1,
+        expires: 190,
+        operation: "report-v2".into(),
+        payload: serde_json::to_string(&report).unwrap(),
+        signature: String::new(),
+    }
+    .sign(&key(k))
+    .unwrap();
+    e.report(&c, &env, 101, &key(1)).unwrap();
+    assert!(!e.state.assignments.contains_key(&a.id));
 }
 
 // computers and CI jobs share the room a box gives computers: a job waits

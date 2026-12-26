@@ -6,7 +6,7 @@ mod common;
 
 use common::*;
 use commonty_music_play::gain::{self, Gain};
-use commonty_music_play::player::AHEAD_MS;
+use commonty_music_play::player::{Refused, AHEAD_MS};
 use commonty_music_play::{encode_small, LockedQueue, Network, Repeat, State};
 
 const R: u32 = 44_100;
@@ -54,6 +54,210 @@ fn next_track_is_opened_and_decoded_ahead() {
     assert_eq!(lib.opened(), ["a", "b"]);
     clock.take(22_050 + 100);
     assert_eq!(p.status().at, 1);
+}
+
+#[test]
+fn next_plays_what_was_opened_while_the_song_before_played() {
+    let mut lib = Lib::default();
+    let refs: Vec<_> = ["a", "b", "c"].iter().map(|n| lib.add(n, wav(R, 2, &tone(R, 2, 30 * 44_100, 440.0, 0.3)))).collect();
+    let (p, clock) = player(R, 2);
+    p.set_queue(LockedQueue::build(&lib, &refs).unwrap(), 0).unwrap();
+    // each is open long before the one that plays ends, and is not opened again by the press
+    for (at, all) in [(0, vec!["a", "b"]), (1, vec!["a", "b", "c"]), (2, vec!["a", "b", "c"])] {
+        clock.take(441);
+        assert_eq!(p.status().at, at);
+        if at < 2 {
+            eventually("the next song is ready", || { clock.take(1); p.status().next_ready_ms.is_some_and(|ms| ms >= 1000) });
+        }
+        assert_eq!(lib.opened(), all);
+        p.next().unwrap();
+    }
+}
+
+// the next song opened ahead could not be read then: it is opened again when it is its turn
+#[test]
+fn a_next_song_that_failed_ahead_of_its_turn_is_tried_again() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+    struct Away(Arc<AtomicUsize>, Arc<Slow>);
+    impl commonty_music_play::FileHandle for Away {
+        fn open(&self) -> std::io::Result<Arc<dyn commonty_music_play::RangeSource>> {
+            if self.0.fetch_add(1, Ordering::SeqCst) == 0 { Err(std::io::Error::other("away")) } else { Ok(self.1.clone()) }
+        }
+    }
+    struct Two(Arc<Slow>, Arc<AtomicUsize>);
+    impl commonty_music_play::Library for Two {
+        fn item(&self, r: &commonty_music_core::entry::TrackRef) -> Result<commonty_music_play::Item, commonty_music_play::Error> {
+            let original: Arc<dyn commonty_music_play::FileHandle> = if r.id == "b" { Arc::new(Away(self.1.clone(), self.0.clone())) } else { Arc::new(SlowFile(self.0.clone())) };
+            Ok(commonty_music_play::Item { track_ref: r.clone(), track: entry(&r.id, &self.0.bytes), original, small: None })
+        }
+    }
+    let gate = Arc::new(Gate { open: std::sync::Mutex::new(true), cv: Default::default(), reading: Default::default() });
+    let opens = Arc::new(AtomicUsize::new(0));
+    let lib = Two(Arc::new(Slow { bytes: wav(R, 2, &tone(R, 2, 30 * 44_100, 440.0, 0.3)), gate }), opens.clone());
+    let refs = ["a", "b"].map(|id| commonty_music_core::entry::TrackRef::new("me", id));
+    let (p, clock) = player(R, 2);
+    p.set_queue(LockedQueue::build(&lib, &refs).unwrap(), 0).unwrap();
+    eventually("the next song is tried", || { clock.take(1); opens.load(Ordering::SeqCst) == 1 });
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    p.next().unwrap();
+    assert!(clock.take(4410).iter().any(|s| *s != 0.0), "it sounds");
+    assert_eq!((p.status().at, p.status().last_error), (1, None));
+}
+
+#[test]
+fn songs_added_play_after_the_last_and_only_in_the_queue_they_are_for() {
+    let mut lib = Lib::default();
+    let refs: Vec<_> = ["a", "b", "c"].iter().map(|n| lib.add(n, wav(8000, 1, &tone(8000, 1, 8000, 440.0, 0.3)))).collect();
+    let (p, clock) = player(8000, 1);
+    let queue = |i: usize| LockedQueue::build(&lib, &refs[i..=i]).unwrap();
+    p.set_queue(queue(0), 0).unwrap();
+    let of = p.alive();
+    clock.run_ms(500);
+    assert!(p.add(&of, queue(1)).unwrap());
+    clock.run_ms(1000);
+    assert_eq!((p.status().at, p.status().playing), (1, true), "on into the one added");
+    // played out before more came: it goes on
+    clock.run_ms(2000);
+    assert!(!p.status().playing);
+    assert!(p.add(&of, queue(2)).unwrap());
+    clock.run_ms(300);
+    assert_eq!((p.status().at, p.status().playing, p.snapshot().queue.len()), (2, true, 3));
+    // paused, it stays so; and what comes for a queue put away is not in the new one
+    p.pause();
+    assert!(p.add(&of, queue(0)).unwrap());
+    assert!(!p.status().playing);
+    p.set_queue(queue(1), 0).unwrap();
+    assert!(!p.add(&of, queue(2)).unwrap());
+    assert_eq!(p.snapshot().queue.len(), 1);
+    // a list repeated goes through what was added before it begins again
+    p.set_repeat(Repeat::All).unwrap();
+    clock.run_ms(900);
+    assert!(p.add(&p.alive(), queue(2)).unwrap());
+    clock.run_ms(500);
+    assert_eq!(p.status().at, 1);
+}
+
+#[test]
+fn the_queue_is_changed_by_hand_while_it_plays() {
+    let mut lib = Lib::default();
+    let names = ["a", "b", "c", "d", "x", "y"];
+    let refs: Vec<_> = names.iter().map(|n| lib.add(n, wav(8000, 1, &tone(8000, 1, 8000, 440.0, 0.3)))).collect();
+    let (p, clock) = player(8000, 1);
+    let queue = |some: &[usize]| LockedQueue::build(&lib, &some.iter().map(|&i| refs[i].clone()).collect::<Vec<_>>()).unwrap();
+    // the songs as they will play, and the one that does
+    let now = || {
+        let s = p.snapshot();
+        let name = |i: usize| names[refs.iter().position(|r| *r == s.queue[i]).unwrap()];
+        (s.order.iter().map(|&i| name(i)).collect::<String>(), s.order.get(s.at).map(|&i| name(i)).unwrap_or("-"))
+    };
+    assert_eq!(p.insert(queue(&[4]), true), Err(Refused::Empty));
+    p.set_queue(queue(&[0, 1, 2, 3]), 1).unwrap();
+    clock.run_ms(100);
+    let at = p.status().position_ms;
+    p.insert(queue(&[4]), true).unwrap();
+    p.insert(queue(&[5, 0]), false).unwrap();
+    assert_eq!(now(), ("abxcdya".into(), "b"));
+    assert!(p.status().position_ms >= at && p.status().playing, "what plays goes on");
+    // the second of a song that stands twice, and one already gone
+    p.take_out(6, &refs[0]).unwrap();
+    p.take_out(5, &refs[5]).unwrap();
+    p.take_out(5, &refs[5]).unwrap();
+    assert_eq!(now(), ("abxcd".into(), "b"));
+    p.move_to(4, 0, &refs[3]).unwrap();
+    assert_eq!(now(), ("dabxc".into(), "b"));
+    p.move_to(0, 9, &refs[3]).unwrap();
+    p.move_to(1, 3, &refs[1]).unwrap();
+    assert_eq!(now(), ("axcbd".into(), "b"));
+    p.move_to(3, 1, &refs[1]).unwrap();
+    // shuffled and back, the order made by hand stands
+    p.set_shuffle(true).unwrap();
+    assert_eq!(now().1, "b");
+    p.insert(queue(&[5]), true).unwrap();
+    assert!(now().0.starts_with("by"));
+    p.set_shuffle(false).unwrap();
+    assert_eq!(now(), ("abyxcd".into(), "b"));
+    assert!(!p.status().by_hand);
+    // it plays in that order, through what was opened ahead before the change
+    clock.run_ms(700);
+    eventually("the next song opened ahead", || { clock.run_ms(1); p.status().next_ready_ms.is_some() });
+    p.move_to(3, 2, &refs[4]).unwrap();
+    clock.run_ms(400);
+    assert_eq!(now(), ("abxycd".into(), "x"));
+    assert!(p.status().by_hand);
+    // the one that plays taken out: the next, playing as it was
+    p.take_out(2, &refs[4]).unwrap();
+    assert_eq!((now(), p.status().playing), (("abycd".into(), "y"), true));
+    p.pause();
+    p.take_out(2, &refs[5]).unwrap();
+    assert_eq!((now(), p.status().playing), (("abcd".into(), "c"), false));
+    p.play().unwrap();
+    // the first of two alike pressed is the first, the second the second
+    p.insert(queue(&[0]), false).unwrap();
+    p.play_item(4).unwrap();
+    assert_eq!(p.status().at, 4);
+    // taken out at the end it stops; one more goes on
+    p.take_out(4, &refs[0]).unwrap();
+    assert_eq!((now(), p.status().playing), (("abcd".into(), "d"), false));
+    p.insert(queue(&[4]), true).unwrap();
+    clock.run_ms(100);
+    assert_eq!((now(), p.status().playing), (("abcdx".into(), "x"), true));
+    // paused at the last song is not played out: nothing starts by itself
+    p.pause();
+    p.insert(queue(&[5]), false).unwrap();
+    assert_eq!((now(), p.status().playing), (("abcdxy".into(), "x"), false));
+    // the last one goes, and with it the queue
+    p.set_queue(queue(&[0]), 0).unwrap();
+    p.take_out(0, &refs[0]).unwrap();
+    assert!(p.snapshot().queue.is_empty() && !p.status().playing);
+    // locked, nothing goes in or out
+    p.set_queue(queue(&[0, 1]), 0).unwrap();
+    p.lock();
+    assert_eq!(p.insert(queue(&[4]), true), Err(Refused::Locked));
+    assert_eq!(p.take_out(1, &refs[1]), Err(Refused::Locked));
+    assert_eq!(p.move_to(1, 0, &refs[1]), Err(Refused::Locked));
+}
+
+#[test]
+fn a_wait_for_sound_is_told_once_per_press_and_jump() {
+    let mut lib = Lib::default();
+    let refs: Vec<_> = ["a", "b"].iter().map(|n| lib.add(n, wav(8000, 1, &tone(8000, 1, 80_000, 440.0, 0.3)))).collect();
+    let (p, clock) = player(8000, 1);
+    let queue = || LockedQueue::build(&lib, &refs).unwrap();
+    let told = || p.heard().iter().map(|h| h.jump).collect::<Vec<_>>();
+    // what was asked before the queue was ready is in it
+    let since = std::time::Instant::now() - std::time::Duration::from_millis(700);
+    p.set_queue_since(queue(), 0, since).unwrap();
+    assert!(p.heard().is_empty(), "no sound yet");
+    clock.take(800);
+    let first = p.heard();
+    assert!(first.len() == 1 && !first[0].jump && first[0].ms >= 700, "{first:?}");
+    clock.take(800);
+    assert!(p.heard().is_empty(), "each once");
+    p.seek(5000).unwrap();
+    clock.take(800);
+    assert_eq!(told(), [true]);
+    p.next().unwrap();
+    clock.take(800);
+    assert_eq!(told(), [false]);
+    // begun where it was left: one press
+    p.set_queue(queue(), 0).unwrap();
+    p.seek(5000).unwrap();
+    clock.take(800);
+    assert_eq!(told(), [false]);
+    // the next song by itself, a jump while paused and one stopped waiting for are no waits
+    p.seek(9950).unwrap();
+    clock.take(1600);
+    assert_eq!((told(), p.status().at), (vec![true], 1));
+    p.pause();
+    p.seek(1000).unwrap();
+    p.play().unwrap();
+    clock.take(800);
+    p.seek(2000).unwrap();
+    p.pause();
+    p.play().unwrap();
+    clock.take(800);
+    assert!(p.heard().is_empty());
 }
 
 #[test]
@@ -201,12 +405,18 @@ fn what_is_held_in_memory_is_bounded() {
     let (p, clock) = player(R, 2);
     p.set_queue(LockedQueue::build(&lib, &[ra, rb]).unwrap(), 0).unwrap();
     clock.take(441);
-    p.pause();
-    let cap = 2 * AHEAD_MS + 2 * 4096 * 1000 / u64::from(R) + 100;
-    eventually("the decoder fills its buffer", || p.status().buffered_ms >= AHEAD_MS - 100);
-    std::thread::sleep(std::time::Duration::from_millis(100));
-    let b = p.status().buffered_ms;
-    assert!(b <= cap, "{b} ms decoded ahead, cap {cap}");
+    // the next track is made ready once this one has enough and plays on;
+    // looked at once both decoders have stopped at a full buffer
+    eventually("the decoder fills its buffer", || p.status().buffered_ms >= AHEAD_MS / 2 + 500);
+    clock.take(441);
+    let held = std::cell::Cell::new(0);
+    eventually("the decoders fill their buffers", || {
+        let before = held.replace(p.status().buffered_ms);
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        held.get() > 2 * AHEAD_MS - 300 && held.get() == before
+    });
+    let held = held.get();
+    assert!(held <= 2 * AHEAD_MS, "{held} ms decoded ahead, no more than {} may be", 2 * AHEAD_MS);
 }
 
 /// A file whose reads wait until the test lets them go: a decoder stuck in
@@ -214,6 +424,7 @@ fn what_is_held_in_memory_is_bounded() {
 struct Gate {
     open: std::sync::Mutex<bool>,
     cv: std::sync::Condvar,
+    reading: std::sync::atomic::AtomicBool,
 }
 
 struct Slow {
@@ -226,6 +437,7 @@ impl commonty_music_play::RangeSource for Slow {
         self.bytes.len() as u64
     }
     fn read_at(&self, at: u64, buf: &mut [u8]) -> std::io::Result<usize> {
+        self.gate.reading.store(true, std::sync::atomic::Ordering::Release);
         let mut open = self.gate.open.lock().unwrap();
         while !*open {
             open = self.gate.cv.wait(open).unwrap();
@@ -259,7 +471,7 @@ impl commonty_music_play::Library for SlowLib {
 fn a_busy_decoder_never_holds_up_the_controls() {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Arc;
-    let gate = Arc::new(Gate { open: std::sync::Mutex::new(false), cv: Default::default() });
+    let gate = Arc::new(Gate { open: std::sync::Mutex::new(false), cv: Default::default(), reading: AtomicBool::new(false) });
     let slow = Arc::new(Slow { bytes: wav(R, 2, &tone(R, 2, 44_100, 440.0, 0.3)), gate: gate.clone() });
     let lib = SlowLib(slow);
     let r = commonty_music_core::entry::TrackRef::new("me", "slow");
@@ -267,7 +479,9 @@ fn a_busy_decoder_never_holds_up_the_controls() {
     let p = Arc::new(p);
     p.set_queue(LockedQueue::build(&lib, std::slice::from_ref(&r)).unwrap(), 0).unwrap();
 
-    // dropping the stream waits for its decoder, stuck in the read
+    // dropping the stream waits for its decoder, stuck in the read: one that
+    // has not begun to read yet ends at once, and then nothing is waited for
+    eventually("the decoder reads", || gate.reading.load(Ordering::Acquire));
     let cleared = Arc::new(AtomicBool::new(false));
     let clearing = {
         let (p, cleared) = (p.clone(), cleared.clone());
@@ -296,4 +510,132 @@ fn a_busy_decoder_never_holds_up_the_controls() {
     clearing.join().unwrap();
     assert!(cleared.load(Ordering::Acquire));
     assert!(p.status().track.is_none());
+}
+
+#[test]
+fn volume_goes_there_without_a_click_and_stays() {
+    let whole = to_f32(&tone(R, 2, 88_200, 440.0, 0.5));
+    let mut lib = Lib::default();
+    let file = wav(R, 2, &tone(R, 2, 88_200, 440.0, 0.5));
+    let a = lib.add_entry(entry("a", &file), file, None);
+    let (p, clock) = player(R, 2);
+    p.set_queue(LockedQueue::build(&lib, std::slice::from_ref(&a)).unwrap(), 0).unwrap();
+    assert_eq!(clock.take(4410), whole[..8820], "full volume leaves the samples as they are");
+    p.set_volume(0.25);
+    let got = clock.take(8820);
+    let want = &whole[8820..];
+    // each frame's part of the sample moves by no more than the ramp's step
+    let parts: Vec<f32> = got.iter().zip(want).filter(|(_, w)| w.abs() > 0.1).map(|(g, w)| g / w).collect();
+    assert!(parts.windows(2).all(|w| w[1] <= w[0] + 1e-4 && w[0] - w[1] < 0.05), "a step is heard");
+    assert!(got[8820..].iter().zip(&want[8820..]).all(|(g, w)| (g - w * 0.25).abs() < 1e-4));
+    // the next queue is as loud; none at all is silence
+    p.set_volume(0.0);
+    p.pause();
+    p.set_volume(0.0);
+    p.set_queue(LockedQueue::build(&lib, &[a]).unwrap(), 0).unwrap();
+    assert!(clock.take(4410).iter().all(|s| *s == 0.0));
+    p.set_volume(f32::NAN);
+    clock.take(4410);
+    assert_ne!(clock.take(441)[200], 0.0);
+}
+
+/// A file on a network that can be away, or a server that has lost it.
+struct Web {
+    bytes: Vec<u8>,
+    away: std::sync::atomic::AtomicBool,
+    lost: std::sync::atomic::AtomicBool,
+    asked_away: std::sync::atomic::AtomicUsize,
+}
+
+impl commonty_music_play::RangeSource for Web {
+    fn size(&self) -> u64 {
+        self.bytes.len() as u64
+    }
+    fn far(&self) -> bool {
+        true
+    }
+    fn read_at(&self, at: u64, buf: &mut [u8]) -> std::io::Result<usize> {
+        use std::sync::atomic::Ordering::SeqCst;
+        if self.lost.load(SeqCst) {
+            return Err(std::io::Error::other("not there"));
+        }
+        if self.away.load(SeqCst) {
+            self.asked_away.fetch_add(1, SeqCst);
+            return Err(std::io::ErrorKind::NotConnected.into());
+        }
+        // small parts, as from a server: most of the song is still to come
+        let n = buf.len().min(4096);
+        self.bytes.read_at(at, &mut buf[..n])
+    }
+}
+
+struct WebLib(Vec<std::sync::Arc<Web>>);
+
+struct WebFile(std::sync::Arc<Web>);
+
+impl commonty_music_play::FileHandle for WebFile {
+    fn open(&self) -> std::io::Result<std::sync::Arc<dyn commonty_music_play::RangeSource>> {
+        Ok(self.0.clone())
+    }
+}
+
+impl commonty_music_play::Library for WebLib {
+    fn item(&self, r: &commonty_music_core::entry::TrackRef) -> Result<commonty_music_play::Item, commonty_music_play::Error> {
+        let w = self.0[r.id.parse::<usize>().unwrap()].clone();
+        Ok(commonty_music_play::Item { track_ref: r.clone(), track: entry(&r.id, &w.bytes), original: std::sync::Arc::new(WebFile(w)), small: None })
+    }
+}
+
+fn web(songs: &[&[i16]]) -> (WebLib, Vec<commonty_music_core::entry::TrackRef>) {
+    let lib = WebLib(songs.iter().map(|s| std::sync::Arc::new(Web { bytes: wav(R, 2, s), away: Default::default(), lost: Default::default(), asked_away: Default::default() })).collect());
+    let refs = (0..songs.len()).map(|i| commonty_music_core::entry::TrackRef::new("web", &i.to_string())).collect();
+    (lib, refs)
+}
+
+#[test]
+fn a_network_that_goes_in_the_middle_of_a_song_costs_silence_and_nothing_of_it() {
+    use std::sync::atomic::Ordering::SeqCst;
+    let whole = tone(R, 2, 20 * 44_100, 440.0, 0.5);
+    let (lib, refs) = web(&[&whole, &whole]);
+    let (p, clock) = player(R, 2);
+    p.set_queue(LockedQueue::build(&lib, &refs).unwrap(), 0).unwrap();
+    let mut got = clock.take(2 * 44_100);
+    lib.0.iter().for_each(|w| w.away.store(true, SeqCst));
+    eventually("a read met the network away", || lib.0[0].asked_away.load(SeqCst) > 1);
+    // back by itself while the player waits for the sound: nobody presses anything
+    let back = lib.0.to_vec();
+    let t = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(600));
+        back.iter().for_each(|w| w.away.store(false, SeqCst));
+    });
+    got.extend(clock.take(18 * 44_100));
+    t.join().unwrap();
+    let worst = to_f32(&whole).iter().zip(&got).map(|(a, b)| (a - b).abs()).fold(0f32, f32::max);
+    assert!(worst < 1e-6, "a part of the song is missing or came twice: {worst}");
+    let s = p.status();
+    assert!(s.last_error.is_none() && s.playing, "{:?}", s.last_error);
+}
+
+#[test]
+fn a_song_is_let_go_of_at_once_while_the_network_is_away_and_one_its_server_lost_is_passed_over() {
+    use std::sync::atomic::Ordering::SeqCst;
+    let whole = tone(R, 2, 20 * 44_100, 440.0, 0.5);
+    let (lib, refs) = web(&[&whole, &whole]);
+    let (p, clock) = player(R, 2);
+    lib.0[0].away.store(true, SeqCst);
+    p.set_queue(LockedQueue::build(&lib, &refs).unwrap(), 0).unwrap();
+    eventually("it waits", || lib.0[0].asked_away.load(SeqCst) > 1);
+    let t = std::time::Instant::now();
+    p.next().unwrap();
+    assert!(t.elapsed().as_millis() < 500, "{:?}", t.elapsed());
+    assert!(clock.take(4410).iter().any(|s| *s != 0.0));
+    assert_eq!(p.status().at, 1);
+    // no network's fault: said, and gone past, as ever
+    lib.0[0].away.store(false, SeqCst);
+    lib.0[0].lost.store(true, SeqCst);
+    p.play_item(0).unwrap();
+    clock.take(4410);
+    let s = p.status();
+    assert_eq!(s.at, 1);
+    assert!(s.last_error.is_some());
 }

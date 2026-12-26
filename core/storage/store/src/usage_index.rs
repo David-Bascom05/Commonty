@@ -23,7 +23,13 @@ struct Entry {inode:Inode,owner:String,version:bool,ctime:i64}
 struct Scan {dir:PathBuf,entries:crate::nofollow::ReadDir}
 enum Report<'a>{All,Namespace(&'a str),None}
 static NEXT_ID:std::sync::atomic::AtomicU64=std::sync::atomic::AtomicU64::new(1);
-struct Index {#[cfg(test)] updates:usize,instance:u64,capture_targets:BTreeMap<String,(u64,u64)>,user_bytes:u64,pending:Vec<Scan>,walk:Vec<Scan>,pass:i64,passes:u64,sweeping:Option<(PathBuf,Vec<u8>)>,changes:BTreeSet<PathBuf>,queued_bytes:usize,root:PathBuf,custody:bool,byte_limit:usize,identity:Inode,db:Cache,rows:BTreeMap<String,Usage>}
+/// Which count of `root` this is, and the entries it has looked at
+#[cfg(test)]
+pub(crate) fn progress(root:&Path)->Option<(u64,u64)> {
+    let caches=CACHES.get()?.lock().unwrap_or_else(|e|e.into_inner());
+    caches.get(root).map(|i|(i.instance,i.steps))
+}
+struct Index {#[cfg(test)] updates:usize,#[cfg(test)] steps:u64,instance:u64,capture_targets:BTreeMap<String,(u64,u64)>,user_bytes:u64,pending:Vec<Scan>,walk:Vec<Scan>,pass:i64,passes:u64,sweeping:Option<(PathBuf,Vec<u8>)>,changes:BTreeSet<PathBuf>,queued_bytes:usize,root:PathBuf,custody:bool,byte_limit:usize,identity:Inode,db:Cache,rows:BTreeMap<String,Usage>}
 /// Paths the store changed, per indexed root, until a slice takes them.
 struct Noted {paths:BTreeSet<PathBuf>,bytes:usize,overflow:bool}
 static NOTES:Mutex<BTreeMap<PathBuf,Noted>>=Mutex::new(BTreeMap::new());
@@ -138,7 +144,7 @@ impl Index {
         let instance=NEXT_ID.fetch_add(1,std::sync::atomic::Ordering::Relaxed);
         // notes start before the first pass, so nothing written during it is lost
         NOTES.lock().unwrap_or_else(|e|e.into_inner()).insert(root.to_path_buf(),Noted{paths:BTreeSet::new(),bytes:0,overflow:false});
-        let mut index=Self{#[cfg(test)] updates:0,instance,capture_targets:BTreeMap::new(),user_bytes:0,pending:Vec::new(),walk:Vec::new(),pass:0,passes:0,sweeping:None,changes:BTreeSet::new(),queued_bytes:0,root:root.into(),custody,byte_limit,identity:(m.dev(),m.ino()),db:Cache::create(instance)?,rows:BTreeMap::new()};
+        let mut index=Self{#[cfg(test)] updates:0,#[cfg(test)] steps:0,instance,capture_targets:BTreeMap::new(),user_bytes:0,pending:Vec::new(),walk:Vec::new(),pass:0,passes:0,sweeping:None,changes:BTreeSet::new(),queued_bytes:0,root:root.into(),custody,byte_limit,identity:(m.dev(),m.ino()),db:Cache::create(instance)?,rows:BTreeMap::new()};
         match index.reconcile(){Ok(())=>(),Err(e) if e.kind()==io::ErrorKind::WouldBlock=>(),Err(e)=>return Err(e)}Ok(index)
     }
     /// Whether the first full pass has completed.
@@ -240,6 +246,7 @@ impl Index {
     // One step of the walk: the next entry, or after a directory ends, a page
     // of its cached children this pass did not see, re-examined or removed.
     fn walk_step(&mut self)->io::Result<()> {
+        #[cfg(test)] {self.steps+=1;}
         if let Some((dir,after))=self.sweeping.take() {
             let gone:Vec<Vec<u8>>={let mut q=self.db.db.prepare_cached("SELECT path FROM entries WHERE parent=?1 AND pass<>?2 AND path>?3 ORDER BY path LIMIT 64").map_err(sql)?;let rows=q.query_map(rusqlite::params![key(&dir),self.pass,after],|r|r.get(0)).map_err(sql)?.collect::<Result<_,_>>().map_err(sql)?;rows};
             let last=gone.last().cloned();
@@ -276,13 +283,13 @@ impl Index {
         // every slice advances at least one entry, even if the thread was descheduled past its deadline
         while work<256 && (work==0 || std::time::Instant::now()<deadline) {
             if let Some(scan)=self.pending.last_mut(){
-                match scan.entries.next(){Some(entry)=>{let path=entry?.path();work+=1;
+                match scan.entries.next(){Some(entry)=>{let path=entry?.path();work+=1;#[cfg(test)] {self.steps+=1;}
                     let m=match fs::symlink_metadata(&path){Ok(m)=>m,Err(e) if e.kind()==io::ErrorKind::NotFound=>continue,Err(e)=>return Err(e)};
                     let new=self.db.entry(&path)?.is_none();self.refresh(&path,&m)?;if m.is_dir() && new{self.push(false,&path)?;}
                 },None=>{self.pending.pop();}}
                 continue;
             }
-            if let Some(path)=self.changes.pop_first(){self.queued_bytes=self.queued_bytes.saturating_sub(path.as_os_str().len()+64);work+=1;self.changed(&path)?;continue;}
+            if let Some(path)=self.changes.pop_first(){self.queued_bytes=self.queued_bytes.saturating_sub(path.as_os_str().len()+64);work+=1;#[cfg(test)] {self.steps+=1;}self.changed(&path)?;continue;}
             // the walk: fast until the first pass completes, slow after
             if self.ready() && walked>=WALK_STEPS{break;}
             let before=self.passes;self.walk_step()?;work+=1;walked+=1;

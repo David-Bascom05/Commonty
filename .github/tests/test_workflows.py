@@ -4,14 +4,19 @@ pull request near a secret or a cache, a failure fails.
 python3 -m unittest discover -s .github/tests -p 'test_*.py'
 """
 
+import json
 import os
 import pathlib
 import re
 import subprocess
+import sys
 import tempfile
 import unittest
 
 GITHUB = pathlib.Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(GITHUB))
+import units  # noqa: E402
+
 WORKFLOWS = GITHUB / "workflows"
 
 
@@ -72,21 +77,27 @@ class Workflows(unittest.TestCase):
 
     def test_the_tests_that_need_nix_have_it_in_ci(self):
         checks = jobs((WORKFLOWS / "os.yml").read_text())["checks"]
-        self.assertRegex(checks, r"VM_PLAN_NEEDS_NIX: 1\n +run: \|(\n.*)*?\.github/\$d")
+        self.assertRegex(checks, r"VM_PLAN_NEEDS_NIX: \$\{\{ steps\.steps\.outputs\.flake == 'true' && '1' \|\| '' \}\}\n +run: \|(\n.*)*?\.github/\$d")
 
-    def test_no_run_takes_store_paths_from_another_run(self):
-        """a path from an artifact is trusted as it comes: only the run's own build job may have made it"""
+    def test_no_run_takes_what_another_run_built(self):
+        """but main's caches, for the tests alone (test_only_main_s_cache_builds_save_a_cache)"""
+        crates = GITHUB / "actions/nix-crates/action.yml"
         for path in [*sorted(WORKFLOWS.glob("*.yml")), *sorted(GITHUB.glob("actions/*/action.yml"))]:
             text = path.read_text()
-            if re.search(r"--import\b|vm-plan\.py|nix copy --from|substituters", text):
-                self.assertNotRegex(text, r"gh run download|\brun-id:|actions/artifacts|actions/runs/", path.name)
-        vm = jobs((WORKFLOWS / "vm.yml").read_text())
-        self.assertNotRegex(vm["build"], r"actions: |GH_TOKEN|github\.token")
-        # a token that reads, for the step that fetches; the step that runs the test has none
-        fetch, run = vm["vm"].split("vm-plan.py fetch")
-        self.assertRegex(fetch, r"ARTIFACT: \$\{\{ needs\.build\.outputs\.artifact \}\}\n +GH_TOKEN: ")
-        self.assertEqual(vm["vm"].count("github.token"), 1)
-        self.assertNotRegex(run, r"GH_TOKEN|github\.token")
+            if path == crates:
+                # one folder, out of the cache kept.yml saves on main, and no other
+                line = 'echo "extra-substituters = file://$RUNNER_TEMP/crates?trusted=true"'
+                self.assertEqual(text.count(line), 1)
+                text = text.replace(line, "")
+                self.assertEqual(re.findall(r"\n +(?:restore-)?keys?: (.*)", text), ["nix-crates-"] * 2)
+            self.assertNotRegex(text, r"ghcr\.io|--import\b|nix copy --from|substituters", path.name)
+        users = {(p.name, n) for p in WORKFLOWS.glob("*.yml") for n, j in jobs(p.read_text()).items() if "actions/nix-crates" in j}
+        self.assertEqual(users, {("os.yml", "checks")})
+        # nor does the step that runs a test have the job's token
+        vm = jobs((WORKFLOWS / "vm.yml").read_text())["vm"]
+        self.assertNotRegex(vm, r"GH_TOKEN|github\.token|: write|cache/save")
+        self.assertEqual(re.findall(r"\n +(?:restore-)?keys?: (.*)", vm), ["nix-kept-"] * 2)
+        self.assertIn("sudo sed -i '/^access-tokens/d' /etc/nix/nix.conf", vm.split("- name: The test")[0])
 
     def test_no_job_may_fail_unseen(self):
         for path in sorted(WORKFLOWS.glob("*.yml")):
@@ -127,7 +138,8 @@ class Workflows(unittest.TestCase):
         for path in sorted(WORKFLOWS.glob("*.yml")):
             text = path.read_text()
             for match in re.finditer(r"\n( *)- (?:if: (.*)\n\1  )?uses: actions/cache/save@", text):
-                self.assertIn("needs.changes.outputs.mode == 'cache'", match.group(2) or "", path.name)
+                on_main = "github.ref == 'refs/heads/main'" if path.name in ("kept.yml", "passed.yml") else "needs.changes.outputs.mode == 'cache'"
+                self.assertIn(on_main, match.group(2) or "", path.name)
             for match in re.finditer(r"          save: true\n          keep: (.*)\n", text):
                 self.assertIn(match.group(1), ("false", "${{ needs.changes.outputs.mode == 'cache' }}"), path.name)
             self.assertEqual(text.count("          save: true\n"), text.count("          keep: "), path.name)
@@ -135,7 +147,7 @@ class Workflows(unittest.TestCase):
 
     def test_what_ships_reads_no_cache_and_a_tag_starts_nothing(self):
         for name in ("release.yml", "package.yml"):
-            for marker in ("actions/cache", "cargo-cache", "rust-cache", "cache-nix", "cargo-unify"):
+            for marker in ("actions/cache", "cargo-cache", "rust-cache", "cache-nix", "cargo-unify", "nix-crates"):
                 self.assertNotIn(marker, (WORKFLOWS / name).read_text(), name)
         for path in WORKFLOWS.glob("*.yml"):
             self.assertNotRegex(triggers(path.read_text()), r"\n    tags:", path.name)
@@ -160,7 +172,7 @@ class App(unittest.TestCase):
         self.jobs = jobs((WORKFLOWS / "app.yml").read_text())
 
     def test_the_tested_builds_unify_features(self):
-        for job in ("linux", "walk", "platforms", "platforms-lint", "android"):
+        for job in ("linux", "walk-build", "walk", "platforms", "platforms-lint", "android"):
             body = self.jobs[job]
             # before the cache, whose key names the cargo that built it
             self.assertLess(body.index("actions/cargo-unify"), body.index("actions/cargo-cache"), job)
@@ -171,6 +183,28 @@ class App(unittest.TestCase):
             for var in set(re.findall(r"(?m)^ +if:.*\benv\.(\w+)", body)) - {"CARGO_CACHE_FRESH"}:
                 self.assertRegex(body, rf"(?m)^      {var}: ", name)
 
+    def test_the_walk_s_machines_share_one_build_and_one_alone_builds_for_itself(self):
+        build, walk = self.jobs["walk-build"], self.jobs["walk"]
+        many = re.search(r"if: contains\(needs\.changes\.outputs\.walk, '(.+)'\)", build).group(1)
+        self.assertIn(many, json.dumps(units.shards(units.SECTIONS)))
+        self.assertNotIn(many, json.dumps(units.shards(["mail"])))
+        self.assertNotIn(many, json.dumps(units.shards([])))
+        # what compiles is left out when the build is handed over, and only then
+        steps = walk.split("\n      - ")[1:]
+        for own in ("dtolnay/rust-toolchain", "actions/cargo-unify", "actions/cargo-cache", "app-build.sh"):
+            found = [s for s in steps if own in s]
+            self.assertTrue(found, own)
+            for s in found:
+                self.assertIn("if: needs.walk-build.result == 'skipped'", s, own)
+        # a build that failed or was stopped walks nothing, and fails the gate
+        self.assertIn("""contains(fromJSON('["success", "skipped"]'), needs.walk-build.result)""", walk)
+        self.assertIn("walk-build", re.search(r"needs: \[(.*)\]", self.jobs["app-required"]).group(1))
+        # every program the native check and the walk's git world look for
+        handed = build.split("-C target/debug", 1)[1].split("\n      - ", 1)[0].split()
+        check = (GITHUB.parent / "app/check-native-ui.sh").read_text()
+        for name in re.search(r"for helper in (.+); do", check).group(1).split() + ["commonty-app", "commonty-test-agent"]:
+            self.assertIn(name, handed)
+
     def test_main_s_cache_builds_run_no_test(self):
         for job in ("linux", "platforms"):
             tests = [s for s in self.jobs[job].split("\n      - ") if re.search(r"test-run\.py|cargo test (?!--no-run)", s)]
@@ -178,6 +212,14 @@ class App(unittest.TestCase):
             for step in tests:
                 self.assertIn("if: env.MODE == 'test'", step, job)
 
+
+    def test_a_cache_holds_what_its_job_s_clippy_reads(self):
+        # clippy reads nothing the build wrote: left out of main's cache run,
+        # it checks every outside crate again in each run
+        for job in ("linux", "platforms"):
+            step = next(s for s in self.jobs[job].split("\n      - ") if "cargo clippy" in s)
+            self.assertNotIn("mode", re.search(r"if: (.*)", step).group(1), job)
+            self.assertIn("env.CARGO_CACHE_FRESH != 'true'", step, job)
 
     def test_the_macs_caches_by_hand_are_the_daily_run_s_and_pass_nothing(self):
         text = (WORKFLOWS / "app.yml").read_text()

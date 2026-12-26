@@ -78,9 +78,9 @@ HARMLESS = {
     "app/tauri/src/drive/bookmarks.rs": 2,
     "app/tauri/src/drive/linux.rs": 2,
     "app/tauri/src/drive/read.rs": 2,
-    "app/tauri/src/headless.rs": 2,
+    "app/tauri/src/headless.rs": 1,
     "app/tauri/src/livecheck.rs": 2,
-    "app/tauri/src/walk.rs": 7,
+    "app/tauri/src/walk.rs": 6,
     "app/tauri/src/webdata.rs": 2,
     "app/updater/src/updater.rs": 1,
     "core/ci/executor/src/adapter.rs": 4,
@@ -96,7 +96,6 @@ HARMLESS = {
     "core/control/agent/src/observe.rs": 9,
     "core/games/runner/src/game.rs": 1,
     "core/games/runner/src/players.rs": 1,
-    "core/git/box/src/http.rs": 1,
     "core/git/box/src/scan.rs": 2,
     "core/git/remote/src/app.rs": 4,
     "core/git/remote/src/helper.rs": 1,
@@ -153,9 +152,10 @@ let c = fs::read(&f).map_err(|e| e.to_string())?;
 match fs::read(&f) { Ok(b) => b, Err(e) => return Err(e) }
 // fs::read(&f).unwrap_or_default()
 let d = fs::read("/proc/self/status").unwrap_or_default();
+for p in fs::read_dir("/proc").into_iter().flatten() {}
 let e = store.read(&f).ok();
 #[cfg(test)]
-mod tests { fn t() { let a = fs::read(&f).ok(); } }
+mod tests { fn t() { let q = ['"', '}']; let a = fs::read(&f).ok(); } }
 """
 
 
