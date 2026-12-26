@@ -15,7 +15,7 @@ Change **Name** or **Description** and save.
 
 ## Delete it
 
-1. Click **Delete this repository**.
-2. **Type the repository name** and click **Delete**.
+1. Beside **Delete this repository**, click **Delete**.
+2. **Type the repository name**, then click the red button beside **Keep it**.
 
 It leaves the list and can no longer be opened. Its earlier versions stay on your boxes, encrypted.

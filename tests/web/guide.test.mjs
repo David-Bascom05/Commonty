@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 import { around, folders, frontMatter, resolve, sections, slug, unpack } from "../../app/web/screens/docs/guide.js";
 import { find, marked, passages } from "../../app/web/screens/docs/find.js";
+import { follow, read, steps } from "./guide-walk.mjs";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const guide = join(root, "docs", "guide");
@@ -93,6 +94,37 @@ test("a name from another app's screens is found out, unless the guide goes ther
   assert.deepEqual(missing("apps/files/x", "Open **Photos** and press **New album**."), []);
   assert.deepEqual(missing("apps/photos/x", "Press **New album**, then **Nowhere to be seen**."), ["Nowhere to be seen"]);
   assert.deepEqual(missing("apps/files/x", "It says **Nothing is ever said so.**"), ["Nothing is ever said so."]);
+});
+
+// a walk of five screens: Home, Git's first page, its Settings (open on Keys), a search and a repository
+const look = (app, at, names, pressed = []) => ({ app, at, names: [...at, ...names], pressed, wide: true });
+const GIT = ["Repositories", "Notifications", "Settings"];
+const walk = (...more) => read(JSON.stringify({ sections: ["shell", "git"], looks: [
+  look("Commonty", ["Good morning"], ["Git", "Files"]),
+  look("Git", ["Repositories"], [...GIT, "New"], [["Git"]]),
+  look("Git", ["Settings", "Keys"], [...GIT, "New key", "Name", "Ends", "Make key"], [["Settings"]]),
+  look("Git", ["Search"], GIT, [["Search"]]),
+  look("Git", ["garden", "Code"], [...GIT, "Issues", "Clone", "Fork"], [["garden"]]), ...more] }));
+const faults = (list, on = walk(), id = "apps/git/x") => follow(id, list, on, new Map([["Git", "git"], ["Files", "files"], ["Settings", "settings"]])).wrong.map((w) => `${w.from} > ${w.name}`);
+
+test("a guide is followed screen by screen: a button that moved is found out", () => {
+  assert.deepEqual(faults("1. In **Git**, click **Settings**, then **Keys**.\n2. Under **New key**, type a **Name** and click **Make key**."), []);
+  // as Git's guide said when its keys had moved into its settings
+  assert.deepEqual(faults("1. In **Git**, click **Keys**."), ["Git > Keys"]);
+  assert.deepEqual(faults("1. Open **Git** and click **New**.\n2. Click **Fork**."), ["New > Fork"]);
+  // Settings is in sight on every page, but not open on this one
+  assert.deepEqual(faults("1. In **Git**, click **Settings**, then **Clone**."), ["Settings > Clone"]);
+  // after a choice, whichever leads there
+  assert.deepEqual(faults("1. Click **Settings** or **Clone**.\n2. Click **Fork**."), []);
+});
+
+test("what the walk did not see is said, not held against a guide", () => {
+  const got = follow("apps/git/x", "1. In **Git**, click **Archive**.\n2. Click **Clone**.", walk(), new Map([["Git", "git"]]));
+  assert.deepEqual([got.wrong, got.unseen], [[], ["Archive"]]);
+  assert.deepEqual(faults("1. Open **Files** and click **Trash**."), []);
+  assert.deepEqual(faults("1. Click **Clone**.\n\nThen:\n\n1. Click **Make key**."), []);
+  assert.throws(() => read('{"sections":["shell"],"looks":null}'), /no screen/);
+  assert.deepEqual(steps("**Out**\n\n1. Press **A**. On a phone, tap **B**.\n   - **C**\n").map((l) => l.map((s) => [s.name, s.phone])), [[["A", false], ["B", true]]]);
 });
 
 test("a link from a page resolves from its folder", () => {

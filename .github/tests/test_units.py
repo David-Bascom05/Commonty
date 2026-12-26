@@ -125,6 +125,14 @@ class Units(unittest.TestCase):
         self.assertEqual(plan("workers/mail/index.js")["units"], ["commonty-app-mail"])
         self.assertIn("commonty-app-device", plan("fleet/fleet.json")["units"])
 
+    def test_a_guide_walks_its_app(self):
+        p = plan("docs/guide/apps/git/settings.md")
+        self.assertEqual((p["sections"], p["units"]), (["shell", "git"], []))
+        self.assertEqual(plan("docs/guide/sharing/people.md")["sections"], ["shell", "org"])
+        self.assertFalse(plan("docs/guide/apps/git/code.png", "docs/guide/developers/index.md")["walk"])
+        for app in os.listdir(os.path.join(units.ROOT, "docs/guide/apps")):
+            self.assertIn(f"docs/guide/apps/{app}", units.GUIDES)
+
     def test_notes_run_nothing(self):
         p = plan("docs/design/ci.md", "app/photos/NOTES.md")
         self.assertEqual(p["units"], [])

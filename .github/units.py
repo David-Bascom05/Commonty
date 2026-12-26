@@ -84,8 +84,13 @@ WALK_FILES = {
     "app/tauri/src/walk_ssh.rs": ["computers"],
     "app/tauri/src/walk_org.rs": ["org"],
 }
-WALK_ALL = ["app/tauri/src/walk.rs", "app/tauri/src/walk_layout.js", "app/check-native-ui.sh",
-            "tests/photos/samples.sh", "tests/movies/walk-film.sh"]
+WALK_ALL = ["app/tauri/src/walk.rs", "app/tauri/src/walk_layout.js", "app/tauri/src/walk_names.js", "app/check-native-ui.sh",
+            "tests/web/guide-walk.mjs", "tests/photos/samples.sh", "tests/movies/walk-film.sh"]
+
+# the guides, held to the screens the walk has seen (tests/web/guide-walk.mjs);
+# apps/<name> is that app's section
+GUIDES = {"docs/guide/start-here": ["settings"], "docs/guide/your-boxes": ["settings"], "docs/guide/sharing": ["org"]}
+GUIDES |= {f"docs/guide/apps/{s}": [s] for s in SECTIONS if s not in ("shell", "settings", "org")}
 
 # files outside a crate that crates read: the units they touch
 READ_BY = {
@@ -218,8 +223,10 @@ def plan(files, names, deps, walked=None):
     if files is None or any(matches(f, p) for f in files for p in EVERYTHING):
         return {"all": True, "units": sorted(names[d] for d in dirs), "touched": [], "promised": [], "audits": [],
                 "sections": list(SECTIONS), "walk": True}
-    files = [f for f in files if not any(matches(f, p) for p in NOTHING)]
     touched, promised, sections, tested = set(), set(), set(), set()
+    for f in files:
+        sections.update(*(v for k, v in GUIDES.items() if f.endswith(".md") and matches(f, k)))
+    files = [f for f in files if not any(matches(f, p) for p in NOTHING)]
     for f in files:
         for p, ds in TESTS_READ.items():
             if matches(f, p):

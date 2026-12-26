@@ -375,7 +375,7 @@ def app(base, head, mode, event):
     # the window and the commands, which the app's and Git's tests run
     out["app_build"] = any(DIRS[n].startswith(("app/", "core/git", "core/cli", "core/loopback")) for n in out["linux"] if n not in plan["audits"])
     out["linux"] = " ".join(out["linux"])
-    window = units.reads("app/tauri", DEPS) + ["tests/photos/samples.sh", "tests/movies/walk-film.sh"] + APP
+    window = units.reads("app/tauri", DEPS) + ["tests/photos/samples.sh", "tests/movies/walk-film.sh", "tests/web/guide-walk.mjs", *units.GUIDES] + APP
     sections = [s for s in (plan["sections"] if plan["walk"] else [])
                 if not past.passed("walk", window, lambda run: held(run, "sections", s))]
     out["walk"] = json.dumps(units.shards(sections))
