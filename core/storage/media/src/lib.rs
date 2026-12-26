@@ -59,6 +59,16 @@ pub trait Blobs: Sync {
     fn list(&self, prefix: &str) -> Result<Vec<(String, String)>, String>;
     /// Seconds since this device last took storage's state, if it has.
     fn age(&self) -> Option<i64>;
+    /// The file at `name` deleted if its stamp is still this one; false, and
+    /// nothing done, if another version took its place.
+    fn delete_if(&self, name: &str, stamp: &str) -> Result<bool, String> {
+        let same = self.list(name)?.iter().any(|(n, s)| n == name && s == stamp);
+        if same { self.delete(name)?; }
+        Ok(same)
+    }
+    /// Whether another device's newer version of a file under `prefix` is
+    /// known of and not here yet.
+    fn coming(&self, _prefix: &str) -> bool { false }
     /// A file written from a reader, for one too large to hold whole.
     fn put_reader(&self, name: &str, r: &mut dyn std::io::Read) -> Result<(), String> {
         let mut all = Vec::new();

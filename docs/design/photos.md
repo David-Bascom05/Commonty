@@ -95,8 +95,15 @@ lost to a bug.
   freed only if every entry was read: one that changes while the pass runs
   counts as last read in it, as an entry never refers to another original
   than its own; one that was never read stops the freeing.
+- A photo another device changed, that change known of and still on its way,
+  stays in Trash until it is here; no original is freed while a change to an
+  entry, an album or a mark is on its way. The version read is the one deleted,
+  so a restore arriving in between wins. By time nothing leaves while Trash's
+  time is on its way or not read; of two times set apart on two devices the
+  longer holds.
 - "Empty Trash" is an order kept on the device, sealed with the library's own
-  record: which photos were in Trash, and when each had last changed. Trash
+  record: which photos Trash showed as it was pressed, and when each had last
+  changed; what came in meanwhile is not meant. Trash
   shows none of them from then on, after a restart too. They are deleted
   behind the person, once a sync that began after the order has taken in what
   the other devices wrote, at every sync until all are gone; one no box gave

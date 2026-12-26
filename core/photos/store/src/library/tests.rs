@@ -24,6 +24,8 @@ fn up(name: &str, bytes: Vec<u8>, modified: i64) -> Upload { Upload { name: name
 fn device(dir: &Path) -> Photos { Photos::open(dir, [3; 32], [9; 32]).unwrap() }
 fn ids(a: &[Added]) -> Vec<[u8; 32]> { a.iter().map(|x| match x { Added::Entry { id, .. } => *id, Added::Failed(e) => panic!("{e}") }).collect() }
 const T: i64 = 1_700_000_000;
+// Trash emptied as it shows, Hidden open or not
+fn empty(p: &mut Photos, now: i64, heard: Option<i64>, open: bool) -> Result<usize, String> { let shown = p.trash_shown(open); p.empty(now, heard, &shown) }
 
 #[test]
 fn photos_added_on_one_device_show_on_another_from_its_own_disk() {
@@ -1007,7 +1009,7 @@ fn an_order_an_older_version_dropped_deletes_nothing() {
     let mut p = device(d.path());
     let a = ids(&p.add(&b, vec![up("a.jpg", jpeg(1), T), up("b.jpg", jpeg(2), T)], T).unwrap());
     for id in &a { p.change(&b, id, T, |l| l.trash(id, T)).unwrap(); }
-    assert_eq!(p.empty(T + 1, None, false).unwrap(), 2);
+    assert_eq!(empty(&mut p, T + 1, None, false).unwrap(), 2);
     let trash = |p: &Photos| p.listed(View::Trash, false).len();
     assert_eq!(trash(&p), 0);
     let mut kept: serde_json::Value = serde_json::from_slice(&p.disk.get(STATE).unwrap()).unwrap();
@@ -1035,7 +1037,7 @@ fn an_order_that_cannot_be_kept_is_refused() {
     let at = d.path().join("photos_state");
     std::fs::rename(&at, d.path().join("aside")).unwrap();
     std::fs::create_dir(&at).unwrap();
-    assert!(p.empty(T + 1, None, false).is_err());
+    assert!(empty(&mut p, T + 1, None, false).is_err());
     assert_eq!(p.listed(View::Trash, false).len(), 1);
     std::fs::remove_dir(&at).unwrap();
     p.note().keep().unwrap();

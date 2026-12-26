@@ -142,8 +142,6 @@ impl Shared {
     fn purged(&self, b: &dyn Blobs, now: i64) -> Result<(usize, usize), String> {
         self.refresh(b)?;
         self.made_of(b, PASS_TRIES, |p, _| Ok(p.purge_reads(now, &Why::Due)), |p, read| {
-            // how long photos stay in Trash is set there
-            if !read.listed(vec!["photos/settings".into()])?.iter().all(|n| read.got(n)) { return Err("how long Trash is kept could not be read".into()); }
             p.purge_read(read, now, &Why::Due, &|n| read.got(n))
         })
     }
@@ -254,6 +252,8 @@ impl Blobs for Read<'_> {
     }
     fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String> { self.b.put(name, bytes)?; self.wrote(name, Some(bytes)); Ok(()) }
     fn delete(&self, name: &str) -> Result<(), String> { self.b.delete(name)?; self.wrote(name, None); Ok(()) }
+    fn delete_if(&self, name: &str, stamp: &str) -> Result<bool, String> { let gone = self.b.delete_if(name, stamp)?; if gone { self.wrote(name, None); } Ok(gone) }
+    fn coming(&self, prefix: &str) -> bool { self.b.coming(prefix) }
     fn put_stamped(&self, name: &str, bytes: &[u8]) -> Result<Option<String>, String> { let stamp = self.b.put_stamped(name, bytes)?; self.wrote(name, Some(bytes)); Ok(stamp) }
     fn change(&self, name: &str, join: merged::Join, seen: Option<&str>, before: &[u8], mine: &[u8]) -> Result<(Option<String>, Vec<u8>), String> { self.b.change(name, join, seen, before, mine) }
     fn update_here(&self, name: &str, join: merged::Join, change: &mut merged::Change) -> Result<Option<Vec<u8>>, String> { self.b.update_here(name, join, change) }

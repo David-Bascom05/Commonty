@@ -759,6 +759,7 @@ crate::client::arrival: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Read
 crate::client::arrival: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Read :: pub bytes: Vec<u8>
 crate::client::arrival: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Read :: pub newer_coming: bool
 crate::client::arrival: impl Client
+crate::client::arrival: impl Client :: pub fn any_on_its_way(&self, prefix: &str) -> bool
 crate::client::arrival: impl Client :: pub fn on_its_way(&self, path: &str) -> bool
 crate::client::arrival: impl Client :: pub fn read(&self, name: &str) -> Result<Read, Error>
 crate::client::based: impl Client

@@ -438,10 +438,13 @@ export const photos = {
       try { const r = await invoke("photos", { action: { do: "add" } }); if (!r.length) return; forgetMonths(); toast(...addedText(r)); go("photos", { view }); } catch (e) { fail(e); }
     } });
     const empty = view === "trash" ? el("button", { type: "button", className: "ph-btn", text: "Empty Trash", dataset: { monty: "photos.empty-trash" }, onclick: () => {
+      // what the page shows now, and no other
+      const { drawn, summary: at } = shows, n = at.reduce((k, m) => k + m.count, 0);
+      if (!n) return;
       const ask = confirmPopup({ title: "Empty Trash?", yes: "Empty Trash",
-        text: `Everything in Trash will be deleted for good${count.textContent ? `: ${count.textContent}` : ""}. This cannot be undone.`,
+        text: `Everything in Trash will be deleted for good: ${n === 1 ? "1 photo" : `${n.toLocaleString()} photos`}. This cannot be undone.`,
         onyes: async () => {
-          try { await invoke("photos", { action: { do: "emptyTrash" } }); } catch (e) { fail(e); throw e; }
+          try { await invoke("photos", { action: { do: "emptyTrash", drawn } }); } catch (e) { fail(e); open(); throw e; }
           forgetMonths();
           go("photos", { view });
         } });
@@ -773,12 +776,16 @@ export const photos = {
     });
     // what the grid shows: the summary as last read, drawn now, and again
     // whenever the device answers with another
-    let shown = "";
+    let shown = "", shows = { summary: [] };
     const show = (o) => {
       if (!base) { base = `${scheme}${o.token}/`; session = Promise.resolve(); }
-      const key = JSON.stringify(o.summary);
+      const key = JSON.stringify([o.summary, o.drawn]);
       if (key === shown) return;
+      // other photos in Trash, as many or not: none kept from before is
+      // drawn, so what the page shows is what emptying it takes
+      if (view === "trash" && shows.drawn !== o.drawn) for (const k of [...months.keys()]) if (k.startsWith("trash/")) months.delete(k);
       shown = key;
+      shows = o;
       if (o.first) {
         const c = o.summary.find((m) => m.month === o.first.month)?.count;
         months.set(`${view}/${o.first.month}`, { count: c, p: Promise.resolve(noted(o.first.entries)) });

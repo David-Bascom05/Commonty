@@ -70,6 +70,7 @@ crate::colours: pub fn change(b: &dyn Blobs, what: &Change) -> Result<Colours, S
 crate::colours: pub fn read(b: &dyn Blobs) -> Colours
 crate::joined: pub fn album(base: Option<&[u8]>, a: &[u8], b: &[u8]) -> Option<Vec<u8>>
 crate::joined: pub fn entry(base: Option<&[u8]>, a: &[u8], b: &[u8]) -> Option<Vec<u8>>
+crate::joined: pub fn settings(_: Option<&[u8]>, a: &[u8], b: &[u8]) -> Option<Vec<u8>>
 crate::library: #[derive(Clone)] pub struct Photos
 crate::library: #[derive(Clone, Debug, Default, PartialEq)] pub struct Given
 crate::library: #[derive(Clone, Debug, Default, PartialEq)] pub struct Given :: pub caption: Option<String>
@@ -116,7 +117,7 @@ crate::library: impl Photos :: pub fn check(&self, ids: &[[u8; 32]], open: bool)
 crate::library: impl Photos :: pub fn commit(&mut self, b: &dyn Blobs, ready: Vec<Ready>, now: i64) -> Result<Vec<Added>, String>
 crate::library: impl Photos :: pub fn edit(&mut self, b: &dyn Blobs, id: &[u8; 32], now: i64, recipe: Option<Recipe>) -> Result<(), String>
 crate::library: impl Photos :: pub fn edit_over(&mut self, b: &dyn Blobs, id: &[u8; 32], now: i64, recipe: Option<Recipe>, over: Option<Recipe>, seen: &[Recipe], instead: &[Recipe]) -> Result<Option<Asked>, String>
-crate::library: impl Photos :: pub fn empty(&mut self, now: i64, heard: Option<i64>, open: bool) -> Result<usize, String>
+crate::library: impl Photos :: pub fn empty(&mut self, now: i64, heard: Option<i64>, shown: &[([u8; 32], i64)]) -> Result<usize, String>
 crate::library: impl Photos :: pub fn finish(&mut self, b: &dyn Blobs, ready: Vec<Ready>, now: i64) -> Result<Vec<Added>, String>
 crate::library: impl Photos :: pub fn flush_kept(&self)
 crate::library: impl Photos :: pub fn fp_key(&self) -> [u8; 32]
@@ -164,6 +165,7 @@ crate::library: impl Photos :: pub fn settled(&self) -> bool
 crate::library: impl Photos :: pub fn summary(&self, view: View, open: bool) -> Vec<index::Month>
 crate::library: impl Photos :: pub fn take(&mut self, l: Look) -> Option<bool>
 crate::library: impl Photos :: pub fn trash_days(&self) -> u32
+crate::library: impl Photos :: pub fn trash_shown(&self, open: bool) -> Vec<([u8; 32], i64)>
 crate::library: impl Photos :: pub fn undated(&self) -> Vec<[u8; 32]>
 crate::library: impl Photos :: pub fn unread(&self) -> usize
 crate::library: impl Photos :: pub fn video_head(&self, b: &dyn Blobs, id: &[u8; 32], open: bool) -> Result<(u64, Arc<Vec<u8>>), String>
