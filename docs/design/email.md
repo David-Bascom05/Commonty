@@ -131,6 +131,13 @@ appears. Replies to outside addresses are not built yet; the message says so.
   and merges as labels do and a person's own label `archived` stays a label; a
   version that does not know it shows the message in the inbox.
   Archive and Spam have Undo.
+- Delete puts a message into the Trash, with Undo; Put back brings it to where
+  it was. Nothing is deleted for good: the Trash is not emptied, by hand or by
+  age. It is the label `" trash"`, kept as `" archived"` is, and all else known
+  of the message stands beside it (its archive, its spam mark, its labels), so
+  it goes back by taking the label off. What is in the Trash is in no other
+  folder, count, conversation or search. A version that does not know it shows
+  the message where it was, with `trash` as a label on it.
 - Attachments are listed with name, type and size, and saved where the
   person picks; no other program is ever started with one. A file that has a
   viewer ([previews.md](previews.md)) can be looked at in its message: only

@@ -788,7 +788,8 @@ fn mail(action: Value) -> Result<Value, String> {
             let list: Vec<Value> = entries()
                 .into_iter()
                 .filter(|_| f["sent"] != true && f["spam"] != true)
-                .filter(|e| archived().iter().any(|id| e["id"] == id.as_str()) == (f["archived"] == true))
+                .filter(|e| trashed().iter().any(|id| e["id"] == id.as_str()) == (f["trash"] == true))
+                .filter(|e| f["trash"] == true || archived().iter().any(|id| e["id"] == id.as_str()) == (f["archived"] == true))
                 .filter(|e| f["unread"] != true || e["read"] == false)
                 .filter(|e| f["membersOnly"] != true || e["member"] == true)
                 .filter(|e| text.is_empty() || e["subject"].as_str().unwrap_or_default().to_lowercase().contains(&text))
@@ -804,11 +805,11 @@ fn mail(action: Value) -> Result<Value, String> {
         }
         "markAll" => {
             let ids: Vec<String> = action["ids"].as_array().into_iter().flatten().filter_map(|i| i.as_str().map(String::from)).collect();
-            if let Some(on) = action["archived"].as_bool() {
-                let mut all = archived();
+            for (what, mut all) in [("archived", archived()), ("trashed", trashed())] {
+                let Some(on) = action[what].as_bool() else { continue };
                 all.retain(|id| !ids.contains(id));
                 if on {
-                    all.extend(ids);
+                    all.extend(ids.iter().cloned());
                 }
             }
             Ok(json!({ "ok": true }))
@@ -857,6 +858,11 @@ fn mail(action: Value) -> Result<Value, String> {
 // Mail's drafts, kept while the walk runs
 static DRAFTS: Mutex<Vec<(String, Value)>> = Mutex::new(Vec::new());
 static ARCHIVED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+// what is in the Trash
+fn trashed() -> std::sync::MutexGuard<'static, Vec<String>> {
+    static TRASHED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+    TRASHED.lock().unwrap_or_else(|e| e.into_inner())
+}
 fn archived() -> std::sync::MutexGuard<'static, Vec<String>> {
     ARCHIVED.lock().unwrap_or_else(|e| e.into_inner())
 }
@@ -1677,6 +1683,11 @@ fn desktop() -> Vec<Step> {
         s("MailPicked", "[...document.querySelectorAll('.mail .msg .pick')].slice(0, 2).forEach((p) => p.click())", "=document.querySelector('.pick-bar')?.checkVisibility() && document.querySelectorAll('.msg.picked').length === 2"),
         s("MailArchived", "window.__n = document.querySelectorAll('.mail .msg').length; __w.click('.pick-bar button[aria-label=Archive]')", "=document.querySelectorAll('.mail .msg').length === window.__n - 2 && [...document.querySelectorAll('.c-toast')].some((t) => t.textContent.includes('2 archived'))"),
         s("MailArchiveUndo", "__w.click('.c-toast button', 'Undo')", "=document.querySelectorAll('.mail .msg').length === window.__n"),
+        // into the Trash, and put back from there
+        s("MailDeleted", "[...document.querySelectorAll('.mail .msg .pick')].slice(0, 2).forEach((p) => p.click()); setTimeout(() => __w.click('.pick-bar button[aria-label=Delete]'), 300)", "=document.querySelectorAll('.mail .msg').length === window.__n - 2 && [...document.querySelectorAll('.c-toast')].some((t) => t.textContent.includes('2 moved to Trash'))"),
+        s("MailTrash", "__w.click('.folder', 'Trash')", "=document.querySelector('.list-head h1').textContent === 'Trash' && document.querySelectorAll('.mail .msg').length === 2"),
+        s("MailPutBack", "[...document.querySelectorAll('.mail .msg .pick')].forEach((p) => p.click()); setTimeout(() => __w.click('.pick-bar button[aria-label=\"Put back\"]'), 300)", "=!document.querySelector('.mail .msg') && [...document.querySelectorAll('.c-toast')].some((t) => t.textContent.includes('2 put back'))"),
+        s("MailBackInInbox", "__w.click('.folder', 'Inbox')", "=document.querySelectorAll('.mail .msg').length === window.__n"),
         s("MailReplyAll", "__w.click('.mail .msg', 'Box is plugged in'); setTimeout(() => __w.click('.cmdbar button', 'Reply all'), 600)", "=/^[a-z]+, bob/.test(document.querySelector('.reply-to')?.textContent)"),
         s("MailForward", "__w.click('.mail .msg', 'Photos from the weekend'); setTimeout(() => __w.click('.cmdbar button', 'Forward'), 600)", "=document.activeElement?.id === 'compose-to' && document.querySelector('.compose textarea')?.value.includes('Forwarded message')"),
         s("MailSeveral", "(async () => { for (const [f, v] of [['to', 'bob, sam'], ['cc', 'ann']]) { if (f === 'cc') __w.click('.compose .ccs button'); const i = document.querySelector('#compose-' + f); i.value = v; i.dispatchEvent(new Event('input', { bubbles: true })); } __w.click('.compose-bar .send button'); })()", "=[...document.querySelectorAll('.c-toast')].some((t) => t.textContent.includes('Sending')) && document.querySelector('.mail .msg')"),
