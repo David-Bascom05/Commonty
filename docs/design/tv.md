@@ -1,0 +1,78 @@
+# Commonty on a TV
+
+An app for Android TV and Google TV. A TV stands in a living room: anyone
+there may pick up the remote, visitors too, and it is sold or given away with
+little thought. So it is not one of the person's devices. It is a limited key
+(limited-keys.md) used by proof, and gets the least that lets it play.
+
+Status: this page is the design. What is built is said at its end.
+
+## What a TV may open and keep
+
+- **It opens** the films and series the person lets it have, and nothing
+  else: their names, pictures, subtitles and the videos themselves. Photos
+  and Music come later, each off until the person turns it on, and Photos
+  only as albums picked one by one.
+- **It never opens** mail, passwords, files, Git, settings, or anything in
+  Movies that was not given to it. It holds no key of the account, so this is
+  not a rule the TV follows: it has nothing that would open them.
+- **It changes nothing**, but for one thing: it leaves a note of where a film
+  was stopped, which the person's own devices take in. It cannot add, delete,
+  share, invite, or approve another device.
+- **It keeps** its own key, in the TV's keystore, and its list of titles with
+  their pictures, sealed under that key. Videos are held in memory while they
+  play and never saved. There are no downloads on a TV.
+- **Letting it in:** the TV shows a code; a signed-in phone or computer scans
+  it, both show the same six digits, and the person presses Approve. No name,
+  PIN or password is ever typed on a TV.
+- **Locking:** a TV starts open, as anyone in the room may watch. A person can
+  set a PIN for it. The PIN keeps children and visitors out; it does not
+  stop someone who takes the TV apart. Removing it does.
+- **Removing:** from any signed-in device, under Devices. Boxes refuse the TV
+  within 10 seconds. The TV, once it hears, clears itself. No key of the
+  account changes, as the TV never had one. It also stops by itself after a
+  year, or at once when the account ends.
+- **What removing cannot take back:** what was already played or listed. A TV
+  someone broke into may have copied the keys of the films it was given, and
+  those open only those films, and only with a box that breaks the rules.
+
+## How
+
+The TV makes a key pair for signing and one for sealing. Approving it adds a
+key to the person's list with service `tv`, the one action to play and the
+one to leave a note, ending in 366 days at most.
+
+A person's device writes the TV's shelf: a sealed list of its titles, and for
+each video the keys of that file's own chunks
+(`commonty_storage::shared::SharedFile`), sealed to the TV. The key of a
+generation, which opens everything, is never in it. The shelf names the
+stored objects its videos are in; a box serves the TV those and no others. A
+title added later reaches the TV when one of the person's devices is next
+open.
+
+A stored object may also hold pieces of other files of the person. They stay
+sealed under keys the TV was never given.
+
+A box learns that a key of this account asked for these objects, and when: no
+name, no title, and no key that opens anything.
+
+## Threats
+
+| Threat | Met by |
+| --- | --- |
+| A visitor with the remote reads mail or files | the TV holds no key to them; no such request exists for it |
+| A sold or stolen TV | remove it: refused within 10 seconds; it ends by itself within a year |
+| A TV that was broken into asks a box for other objects | the box serves only what the shelf names, whatever the TV says |
+| It asks for more, or approves another device | a limited key has no action of the account, and is never edited |
+| It writes to storage | one note of its own, of a fixed most size; nothing else is taken |
+| A false note from a TV | it can move where a film was stopped, only for titles on its shelf |
+| A code photographed, or someone standing between | the six digits and the press on the signed-in device (accounts.md, Adding a device) |
+| Approved as a full device by mistake | the TV says it is a TV in what the code's secret seals, and the approver can answer it only with a limited key |
+| A box or the users Worker swaps the shelf | sealed to the TV and signed by a device of the account; an older one is refused |
+| An old request sent again | a proof is for one box and one request, once (limited-keys.md) |
+
+Each gets its test with the part that meets it.
+
+## Built
+
+Nothing yet.
