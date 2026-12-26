@@ -50,6 +50,15 @@ c-tabs.pj-tabs { padding: 0 var(--s6); background: var(--paper); }
 .pj-by .x { display: grid; place-items: center; align-self: stretch; min-width: 26px; color: var(--ink-4); }
 .pj-select { min-width: 0; max-width: 100%; display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--ink-4); }
 .pj-select select { min-width: 0; font: inherit; color: var(--ink); padding: 5px 8px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--paper); }
+.pj-display-panel { width: min(300px, calc(100vw - 32px)); box-sizing: border-box; }
+.pj-display-body { display: flex; flex-direction: column; gap: var(--s3); }
+.pj-display-body .pj-select { display: grid; grid-template-columns: minmax(0, 1fr) 160px; font-size: var(--t-sm); }
+.pj-shown { display: flex; flex-wrap: wrap; gap: 6px; padding-top: var(--s3); border-top: 1px solid var(--line-soft); }
+.pj-shown button { padding: 4px 10px; border: 1px solid var(--line); border-radius: 999px; background: none; color: var(--ink-4); font: var(--t-sm) var(--sans); cursor: pointer; }
+.pj-shown button[aria-pressed="true"] { border-color: var(--edge); background: var(--bar); color: var(--ink); }
+.pj-display-body .foot { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--s2); padding-top: var(--s3); border-top: 1px solid var(--line-soft); }
+@media (max-width: 720px) { .pj-bar > .pj-filter, .pj-bar > .pj-seg { order: 1; } .pj-bar > .pj-chips { order: 2; } } /* the symbols beside the name */
+@media (pointer: coarse) { .pj-shown button { min-height: 44px; } }
 .pj-loading { min-height: 200px; }
 .pj-broken { margin: var(--s4); }
 .pj-none { padding: var(--s10); text-align: center; color: var(--ink-5); }
@@ -93,7 +102,6 @@ c-button.pj-delete > button { color: var(--danger); }
 /* less room for the bar: what a list is set up with waits */
 @media (min-width: 1001px) {
   .picking .pj-bar { box-sizing: border-box; min-height: var(--bar-was); }
-  .picking .pj-bar .pj-select > span, .picking .pj-bar > c-button:not(.pj-act) { display: none; }
   .picking .pj-filter { min-width: 90px; }
 }
 .pj-prop .mixed .w, .pj-prop.mixed .v { color: var(--ink-4); font-style: italic; padding-right: 3px; } .pj-prop .mixed .pj-label .w { font-style: normal; }

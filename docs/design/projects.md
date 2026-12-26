@@ -1048,6 +1048,11 @@ sections above:
   commits only link.
 - Status follows Git forward only: an issue already further on (or done)
   is never moved back by a branch or a draft.
+- How a list is shown (group, lanes, order, what its rows have, the view it is
+  saved as) is behind one symbol in its bar, Display (Shift V), and what it is
+  filtered by behind another (F): the bar itself has no words but the page's
+  name and the layouts. A list that is filtered can be saved as a view from the
+  line of its filters.
 - Descriptions, comments, updates and a new issue's text are written in the
   editor every app shares (app.md, The editor): "/" commands, headings,
   checklists, tables, and an address is a link by itself. What is stored stays

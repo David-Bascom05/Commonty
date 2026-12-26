@@ -55,7 +55,7 @@ const shapes = new Map();
 export function forgetSession() {
   home = null; broken = null; metas.clear(); lists.clear(); issues.clear(); roadmapAns = null; projectAns.clear(); cycleAns.clear();
   place = { kind: "mine" }; root = null; selected = new Set(); cursor = 0; anchor = null; shownRows = []; pendingG = 0; trail = []; recent = [];
-  forgetWritten(); views.clear(); held = null; seenAt.clear(); drafts.clear(); halfUpdates.clear(); unmade.clear(); saidMany = null; drawnAt = ""; dragged = [];
+  forgetWritten(); views.clear(); held = null; seenAt.clear(); drafts.clear(); halfUpdates.clear(); unmade.clear(); saidMany = null; displayButton = null; shownFor = null; drawnAt = ""; dragged = [];
   inbox.forget(); links.forget(); ex.forget(); forgetCalendar(); settings.forget();
 }
 
@@ -549,7 +549,8 @@ function filterChips(s, list) {
       b(t.not ? "is not" : "is", "is", () => setFilter(s, list.with(i, filters.term({ ...t, not: !t.not })))),
       f ? b(values, "v", () => filterValues(s, f, i)) : el("span", { className: "v", text: values }),
       b("Remove", "x", () => setFilter(s, list.toSpliced(i, 1)), `Remove the filter on ${name}`));
-  }), act("Clear", () => setFilter(s, []), { variant: "quiet", cls: "pj-chips-clear" }));
+  }), act("Clear", () => setFilter(s, []), { variant: "quiet", cls: "pj-chips-clear" }),
+  place.team && place.kind === "list" && !place.scope && !viewNow() ? act("Save view", () => saveView(s)) : null);
 }
 
 function toolbar(s, triage) {
@@ -564,33 +565,62 @@ function toolbar(s, triage) {
       if (e.key === "Escape") find.blur();
     } });
   const bar = el("div", { className: "pj-bar" },
-    backTo(), el("h1", { className: "pj-title", text: title() }), act("Filter", () => filterMenu(s), { ic: "filter", title: "Filter (F)" }), find);
+    backTo(), el("h1", { className: "pj-title", text: title() }), el("c-iconbutton", { className: "pj-filter-by", icon: "filter", label: "Filter (F)", size: "small", variant: "edge", onclick: () => filterMenu(s) }), find);
   if (list.length > words.length) bar.append(filterChips(s, list));
   if (!triage && place.kind !== "mine" && place.scope !== "deleted") {
     bar.append(seg("Layout", [["list", "List"], ["board", "Board"], ["calendar", "Calendar"]], s.layout, (v) => { s.layout = v; draw(); refresh(); }));
   }
-  if (s.layout === "calendar" && place.kind !== "mine") {
-    if (place.team && place.kind === "list") bar.append(...viewButtons(s));
-    return bar;
-  }
-  const groups = [...GROUPS.slice(0, -1), ...(meta(place.team)?.fields ?? []).filter((f) => f.kind === "select").map((f) => [`field:${f.id}`, f.name]), GROUPS.at(-1)];
-  bar.append(select("Group", s.group, groups, (v) => { s.group = v; draw(); refresh(); }));
-  if (s.layout === "board" && place.kind !== "mine") bar.append(select("Lanes", s.lanes, [["", "None"], ...groups.filter((g) => g[0] !== "none")], (v) => { s.lanes = v; draw(); refresh(); }));
-  bar.append(select("Order", s.order, ORDERS, (v) => { s.order = v; draw(); refresh(); }));
-  if (s.layout === "list") bar.append(act("Show", () => pickShown(s)));
-  if (place.team && place.kind === "list" && place.scope !== "deleted") bar.append(...viewButtons(s));
+  bar.append(displayFor(s));
+  const v = viewNow();
+  if (v) bar.append(starButton("view", v.id, place.team, v.name));
   return bar;
+}
+
+// what a row can show, and may leave out
+const SHOWN = [["priority", "Priority"], ["labels", "Labels"], ["project", "Project"], ["estimate", "Estimate"], ["cycle", "Cycle"], ["due", "Due date"], ["assignee", "Assignee"]];
+
+// How a list is shown, behind one symbol: grouping, lanes, order, what its rows
+// have, and the view it is saved as. The button is the same one in every bar
+// drawn, as its panel stays open while the list behind it changes
+let displayButton = null;
+let shownFor = null; // the shape its panel changes
+function displayFor(s) {
+  shownFor = s;
+  displayButton ??= el("c-iconbutton", { className: "pj-display", icon: "sliders", label: "Display (Shift V)", size: "small", variant: "edge", onclick: () => openDisplay() });
+  return displayButton;
+}
+async function openDisplay() {
+  const { popover } = await import("../../kit/popover.js");
+  if (!displayButton.isConnected) return;
+  const s = shownFor, calendar = s.layout === "calendar" && place.kind !== "mine", again = () => { draw(); refresh(); };
+  const groups = [...GROUPS.slice(0, -1).filter((g) => place.kind !== "project" || g[0] !== "project"),
+    ...(meta(place.team)?.fields ?? []).filter((f) => f.kind === "select").map((f) => [`field:${f.id}`, f.name]), GROUPS.at(-1)];
+  const body = el("div", { className: "pj-display-body" });
+  if (!calendar) {
+    body.append(select("Group", s.group, groups, (v) => { s.group = v; again(); }));
+    if (s.layout === "board" && place.kind !== "mine") body.append(select("Lanes", s.lanes, [["", "None"], ...groups.filter((g) => g[0] !== "none")], (v) => { s.lanes = v; again(); }));
+    body.append(select("Order", s.order, ORDERS, (v) => { s.order = v; again(); }));
+  }
+  if (s.layout === "list" || place.kind === "mine") body.append(el("div", { className: "pj-shown", role: "group", ariaLabel: "Shown in the list" }, ...SHOWN.filter(([k]) => k !== "project" || place.kind !== "project").map(([k, label]) =>
+    el("button", { type: "button", ariaPressed: String(!s.hide.includes(k)), text: label, onclick: (e) => { // small and many, each on or off: not the kit's buttons
+      const off = s.hide.includes(k);
+      s.hide = off ? s.hide.filter((x) => x !== k) : [...s.hide, k];
+      e.target.ariaPressed = String(off);
+      draw();
+    } }))));
+  if (place.team && place.kind === "list" && place.scope !== "deleted" && place.scope !== "triage") body.append(el("div", { className: "foot" }, ...viewButtons(s, () => shown?.close(false))));
+  const shown = popover(displayButton, { label: "Display", className: "pj-display-panel", align: "end", body });
 }
 
 const teamHome = (id) => home?.teams.find((t) => t.id === id);
 const viewNow = () => teamHome(place.team)?.views.find((v) => v.id === place.view);
 
 // a list saved as a view; an open view saved again, shared or deleted
-function viewButtons(s) {
+function viewButtons(s, close) {
   const v = viewNow();
-  const b = (label, onclick, variant = "secondary") => el("c-button", { label, variant, size: "small", onclick });
+  const b = (label, does, variant = "secondary") => el("c-button", { label, variant, size: "small", onclick: () => { close(); does(); } });
   if (!v) return [b("Save view", () => saveView(s))];
-  return [starButton("view", v.id, place.team, v.name), b("Save", () => sendView(s, v.name, v.mine, v.id)), v.mine ? b("Share with the team", () => sendView(s, v.name, false, v.id)) : null,
+  return [b("Save", () => sendView(s, v.name, v.mine, v.id)), v.mine ? b("Share with the team", () => sendView(s, v.name, false, v.id)) : null,
     b("Delete view", () => {
       const { team } = place;
       const t = teamHome(team);
@@ -617,17 +647,6 @@ async function sendView(s, name, mine, id) {
     if (!id) saveView(s, name);
   }
   refresh();
-}
-
-const SHOWN = [["priority", "Priority"], ["labels", "Labels"], ["project", "Project"], ["estimate", "Estimate"], ["cycle", "Cycle"], ["due", "Due date"], ["assignee", "Assignee"]];
-
-function pickShown(s) {
-  const body = el("div", { className: "pj-form" }, ...SHOWN.map(([k, label]) => {
-    const t = el("c-toggle", { label, checked: !s.hide.includes(k) });
-    t.addEventListener("change", (e) => { s.hide = e.detail ? s.hide.filter((x) => x !== k) : [...s.hide, k]; draw(); });
-    return el("div", { className: "pj-set-row" }, el("span", { text: label }), t);
-  }));
-  popup({ title: "Show in the list", className: "small", body });
 }
 
 function drawList() {
@@ -1046,7 +1065,7 @@ function onKey(e) {
   // a key a popup took is not the page's too: Esc in one leaves the page
   if (!root?.isConnected || e.defaultPrevented) return;
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); commandMenu(); return; }
-  if (document.querySelector(".c-veil, .c-menu, .c-picker")) return;
+  if (document.querySelector(".c-veil, .c-menu, .c-picker, .c-popover")) return;
   if (typing(e)) return;
   if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "z") { e.preventDefault(); undoLast(e.shiftKey); return; }
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "b") { e.preventDefault(); copyBranch(); return; }
@@ -1068,7 +1087,7 @@ function onKey(e) {
     Enter: () => shownRows[cursor] && openIssue(shownRows[cursor]), Escape: () => back(),
     a: () => pickSymbol("Assignee", targets()), i: () => setField(targets(), "assignee", home?.me), s: () => pickSymbol("Status", targets()),
     p: () => pickSymbol("Priority", targets()), l: () => pickSymbol("Labels", targets()), e: () => pickSymbol("Estimate", targets()), D: () => pickSymbol("Due date", targets()),
-    f: () => root.querySelector(".pj-filter") && filterMenu(shape()), g: () => { pendingG = Date.now(); }, "/": () => root.querySelector(".pj-filter")?.focus(), "?": () => keyList(),
+    f: () => root.querySelector(".pj-filter") && filterMenu(shape()), V: () => displayButton?.isConnected && openDisplay(), g: () => { pendingG = Date.now(); }, "/": () => root.querySelector(".pj-filter")?.focus(), "?": () => keyList(),
   }[k];
   if (!act) return;
   e.preventDefault();
@@ -1125,7 +1144,7 @@ function backTo() {
 const KEYS = [
   ["C", "New issue"], ["J / K", "Down / up, or the next / previous issue"], ["Alt Shift ↑ / ↓", "Move the issue up / down"], ["X", "Pick"], ["Shift X", "Pick a range"], ["Enter", "Open"], ["Esc", "Back"],
   ["S", "Status"], ["P", "Priority"], ["A", "Assign"], ["I", "Assign to me"], ["L", "Labels"], ["E", "Estimate"], ["Shift D", "Due date"],
-  ["Ctrl B", "Copy branch name"], ["Ctrl Z", "Undo"], ["Ctrl Shift Z", "Do again"], ["G then I", "Inbox"], ["G then M", "My issues"], ["G then T", "Triage"], ["G then R", "Roadmap"], ["F", "Filter"], ["/", "Find in this list"], ["Ctrl K", "Find anything"], ["?", "These keys"],
+  ["Ctrl B", "Copy branch name"], ["Ctrl Z", "Undo"], ["Ctrl Shift Z", "Do again"], ["G then I", "Inbox"], ["G then M", "My issues"], ["G then T", "Triage"], ["G then R", "Roadmap"], ["Shift V", "Display"], ["F", "Filter"], ["/", "Find in this list"], ["Ctrl K", "Find anything"], ["?", "These keys"],
 ];
 
 function keyList() {
@@ -1865,7 +1884,7 @@ function drawProject() {
     ...v.updates.map((u) => el("article", { className: "pj-update" }, el("div", { className: "who" }, healthBadge(u.health), face(u.name), el("strong", { text: u.name }), el("time", { text: when(u.at) })),
       written(u.text, { open: openSite }))));
   const s = shape(), ans = listNow();
-  const issuesBox = el("section", { className: "pj-project-issues" }, el("div", { className: "pj-project-issues-head" }, el("h2", { text: "Issues" }), select("Group", s.group, GROUPS.filter((g) => g[0] !== "project"), (g) => { s.group = g; draw(); refresh(); })),
+  const issuesBox = el("section", { className: "pj-project-issues" }, el("div", { className: "pj-project-issues-head" }, el("h2", { text: "Issues" }), displayFor(s)),
     ans ? drawRows(ans, false) : el("div", { className: "pj-loading" }));
   if (!ans) loadList().then(() => { if (place.kind === "project") draw(); }, fail);
   box.append(bar, el("div", { className: "pj-doc" }, head, links.projectSection(p.id, m.id), desc, miles, ups, issuesBox));
@@ -2037,7 +2056,7 @@ function find(text, first) {
       { name: "Projects", typed: true, items: teams.flatMap((t) => (meta(t.id)?.projects ?? []).map((p) => foundProject(p, meta(t.id)))) },
       { name: "Views", typed: true, items: teams.flatMap((t) => t.views.map((v) => ({ label: v.name, sub: t.name, mark: () => icon("filter", 16), run: () => moveTo({ kind: "list", team: t.id, scope: "", view: v.id }) }))) },
       { name: "Do", items: [...(open ? [c("Delete project", () => deleteProject(open.project, open.team.id))] : []), c("New issue", () => createIssue(), "C"),
-        ...(root.querySelector(".pj-filter") ? [c("Filter", () => filterMenu(shape()), "F")] : []), c("Undo", () => undoLast(), "Ctrl Z"), c("Do again", () => undoLast(true), "Ctrl Shift Z"),
+        ...(root.querySelector(".pj-filter") ? [c("Filter", () => filterMenu(shape()), "F"), c("Display", () => openDisplay(), "Shift V")] : []), c("Undo", () => undoLast(), "Ctrl Z"), c("Do again", () => undoLast(true), "Ctrl Shift Z"),
         c("New team", () => newTeam()), ...(place.team ? [c("New project", () => newProject())] : []), ...teams.map((t) => c(`Import into ${t.name}`, () => moveTo({ kind: "import", team: t.id }))), c("Keys", keyList, "?")] },
       { name: "Go to", items: [to("Inbox", { kind: "inbox" }, "G then I"), to("My issues", { kind: "mine" }, "G then M"), to("Roadmap", { kind: "roadmap" }, "G then R"), to("Initiatives", { kind: "initiatives" }),
         ...teams.flatMap((t) => [["triage", "list", "triage"], ["issues", "list", ""], ["projects", "projects"], ["cycles", "cycles"], ["Gantt", "gantt"], ["time and money", "time"], ["reports", "reports"], ["deleted issues", "list", "deleted"]]
