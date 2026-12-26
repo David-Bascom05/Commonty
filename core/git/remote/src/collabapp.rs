@@ -566,6 +566,49 @@ pub fn revise(c: &mut dyn Storage, local: &Local, h: &Held, repo: &str, number: 
     Ok(true)
 }
 
+// Another branch for a pull request to go into, in the member's own
+// repository. With it a revision on that branch: what is shown and what was
+// approved are of a change, and the change is another one there
+pub fn move_base(c: &mut dyn Storage, local: &Local, h: &Held, repo: &str, number: u64, to: &str) -> Result<(), String> {
+    let t = h.fold.threads.iter().find(|t| t.number == number).ok_or("no such pull request")?;
+    let head = t.head.as_ref().ok_or("not a pull request")?;
+    if !h.mine || head.fork.is_some() {
+        return Err("only a pull request between your repository's own branches moves to another".into());
+    }
+    if t.merged.is_some() || t.state != 0 {
+        return Err("not an open pull request".into());
+    }
+    if t.queued.is_some() {
+        return Err("it is in the merge queue: take it out first".into());
+    }
+    if t.base == to.as_bytes() {
+        return Ok(());
+    }
+    if head.branch == to.as_bytes() {
+        return Err("a branch does not go into itself".into());
+    }
+    let mut prs = stack_prs(c, local, h, repo);
+    if let Some(p) = prs.iter_mut().find(|p| p.number == number) {
+        p.base = to.as_bytes().to_vec();
+    }
+    let mut at = number;
+    for _ in 0..prs.len() {
+        let Some(n) = prs.iter().find(|p| p.number == at).and_then(|p| commonty_git_core::stack::below(&prs, p)) else { break };
+        if n == number {
+            return Err(format!("{to} waits for this pull request itself"));
+        }
+        at = n;
+    }
+    let (l, _) = local.fill(c, repo)?;
+    let git = Git::at(&local.bare(repo));
+    let tip = l.target(&format!("refs/heads/{}", text(&head.branch))).ok_or("its branch is gone")?;
+    let base = l.target(&format!("refs/heads/{to}")).ok_or("no such branch")?;
+    let patch = patch_id(&git, &base, &tip)?;
+    let n = t.revisions.len() as u64 + 1;
+    let moved = set(h, number, Field::Base, vec![], to.as_bytes().to_vec(), &c.owner())?;
+    write(c, h, repo, &[moved, Body::Revision { thread: number, n, head: oid_bytes(&tip), base: oid_bytes(&base), patch }])
+}
+
 // A fork's pull request whose branch moved, revised by its author: the
 // fork is theirs, here; the base is the original's as the site serves it
 fn revise_fork(c: &mut dyn Storage, local: &Local, h: &Held, repo: &str, number: u64) -> Result<bool, String> {
