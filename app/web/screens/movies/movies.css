@@ -168,7 +168,7 @@
    The window's width, which the player always fills: never a container
    query, as WebKitGTK's layouts for one leave the page's media queries as
    they were (the header kept its desktop rules at 640 px, 2026-12-17) */
-@media (max-width: 560px) {
+@media (max-width: 720px) {
   .mv-controls { padding: 32px 12px 12px; }
   .mv-player .mv-now { max-width: 100%; }
   /* the time on a line of its own, so the buttons keep their size */
