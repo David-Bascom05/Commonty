@@ -117,10 +117,11 @@ struct Local {
     // free a file is on this clock too (photos' library.rs)
     #[serde(default)]
     marked: BTreeMap<String, i64>,
-    // what this version does not know of a record is in `lib` too. Kept by an
-    // older one, it is not, and every record is read once more
+    // records an older version kept, without what it did not know of them: each
+    // is read once more, and until then stands as it is, its stamp the version
+    // a change is made on. None: an older version wrote this
     #[serde(default)]
-    whole: bool,
+    again: Option<std::collections::BTreeSet<String>>,
 }
 
 /// A video kept on this device for watching offline (movies.md, Downloads),
@@ -216,7 +217,7 @@ pub struct Fetched {
 /// What a refresh starts from: the stamps this device has read, and how
 /// many changes it had made then.
 #[derive(Clone)]
-pub struct Snapshot { stamps: BTreeMap<String, String>, changes: u64, space: String }
+pub struct Snapshot { stamps: BTreeMap<String, String>, again: std::collections::BTreeSet<String>, changes: u64, space: String }
 
 /// Opening bytes to read from storage: the object, from where, how much.
 pub struct Opening { head: String, pub object: String, pub at: u64, pub len: u64 }
@@ -253,9 +254,8 @@ impl Movies {
         if !ok_name(space) { return Err("not a space".into()); }
         let disk = Disk::new(dir, key)?;
         let mut local: Local = disk.get(STATE).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-        if !local.whole {
-            local.stamps.clear();
-            local.whole = true;
+        if local.again.is_none() {
+            local.again = Some(local.stamps.keys().filter(|n| n.starts_with("movies/t/") || n.starts_with("movies/v/")).cloned().collect());
         }
         let recent = Recent::new(dir, key, recent, cache::MOVIES)?;
         Ok(Movies { disk, recent, art: Memory::new(64 << 20), heads: Memory::new(64 << 20), fp_key, space: space.to_string(), local, changes: AtomicU64::new(0), unread: Default::default(), freed: Default::default() })
@@ -305,7 +305,7 @@ impl Movies {
 
     /// Where a refresh read without the library held starts from.
     pub fn snapshot(&self) -> Snapshot {
-        Snapshot { stamps: self.local.stamps.clone(), changes: self.changes.load(Ordering::SeqCst), space: self.space.clone() }
+        Snapshot { stamps: self.local.stamps.clone(), again: self.local.again.clone().unwrap_or_default(), changes: self.changes.load(Ordering::SeqCst), space: self.space.clone() }
     }
 
     /// What changed in storage since `from`, read with nothing held: the
@@ -315,12 +315,17 @@ impl Movies {
         let mut got = BTreeMap::new();
         // entries that did not come: the rest are read, these tried again next time
         let mut failed = Vec::new();
+        // one read once more that does not come leaves the others for the next
+        // time: the library has them, and a silent box is waited for once
+        let mut again = true;
         for (prefix, kind) in [("movies/t/", 0u8), ("movies/v/", 1), ("movies/m/", 2)] {
             let listed = folded(b, prefix, record::join).0?;
             for (name, stamp) in &listed {
-                if !ok_name(&name[prefix.len()..]) || from.stamps.get(name) == Some(stamp) { continue; }
+                let known = from.stamps.get(name) == Some(stamp);
+                if !ok_name(&name[prefix.len()..]) || known && !(again && from.again.contains(name)) { continue; }
                 match b.get(name) {
                     Ok(bytes) => { got.insert(name.clone(), bytes); }
+                    Err(e) if known => { eprintln!("movies: {name} not read once more: {e}"); again = false; }
                     Err(e) => { eprintln!("movies: {name} not read: {e}"); failed.push(name.clone()); }
                 }
             }
@@ -361,8 +366,9 @@ impl Movies {
                     _ => serde_json::from_slice::<Details>(bytes).ok().map(|d| self.local.details.insert(id, d)).is_some(),
                 };
                 // one that does not read as its record is looked at again
-                if read { self.local.stamps.insert(name, stamp); } else { unread.insert(name); }
+                if read { self.taken(name, stamp); } else { unread.insert(name); }
             }
+            if let Some(again) = &mut self.local.again { again.retain(|n| n.strip_prefix(prefix).is_none_or(|id| seen.contains(id))); }
             // gone from storage: gone here
             match kind {
                 0 => self.local.lib.titles.retain(|k, _| seen.contains(k)),
@@ -432,6 +438,12 @@ impl Movies {
 
     fn put_json<T: Serialize>(b: &dyn Blobs, name: &str, v: &T) -> Result<(), String> {
         b.put(name, &serde_json::to_vec(v).map_err(|e| e.to_string())?)
+    }
+
+    // a record of the library read whole
+    fn taken(&mut self, name: String, stamp: String) {
+        if let Some(again) = &mut self.local.again { again.remove(&name); }
+        self.local.stamps.insert(name, stamp);
     }
 
     // a new record, and the version it is: what a person changes of it next is
@@ -1017,7 +1029,7 @@ impl Movies {
                 }
                 seen.insert(id.clone());
                 let held = if prefix == "movies/t/" { self.local.lib.titles.contains_key(&id) } else { self.local.lib.videos.contains_key(&id) };
-                if held && self.local.stamps.get(&name) == Some(&stamp) { continue; }
+                if held && self.local.stamps.get(&name) == Some(&stamp) && !self.local.again.as_ref().is_some_and(|a| a.contains(&name)) { continue; }
                 let bytes = match b.get(&name) {
                     Ok(bytes) => bytes,
                     Err(e) => { eprintln!("movies: {name} not read: {e}"); whole = false; continue; }
@@ -1027,7 +1039,7 @@ impl Movies {
                 } else {
                     serde_json::from_slice::<Video>(&bytes).ok().filter(|v| v.id == id).map(|v| self.local.lib.videos.insert(id, v)).is_some()
                 };
-                if read { self.local.stamps.insert(name, stamp); } else { whole = false; }
+                if read { self.taken(name, stamp); } else { whole = false; }
             }
             if prefix == "movies/t/" { self.local.lib.titles.retain(|k, _| seen.contains(k)); }
             else { self.local.lib.videos.retain(|k, _| seen.contains(k)); }
@@ -1113,20 +1125,21 @@ impl Movies {
 mod tests {
     use super::*;
 
-    // the library an older version kept lets go of fields it did not know:
-    // every record is read once more, and only once
+    // of a library an older version kept every title and video is read once
+    // more, and only once; what each was read as stays known meanwhile
     #[test]
     fn a_library_kept_by_an_older_version_is_read_again_once() {
         let dir = tempfile::tempdir().unwrap();
         let open = || Movies::open(dir.path(), [1; 32], [2; 32], "me").unwrap();
-        let stamps = BTreeMap::from([("movies/t/a".to_string(), "1.1".to_string())]);
+        let stamps: BTreeMap<_, _> = ["movies/t/a", "movies/v/b", "movies/m/a"].map(|n| (n.to_string(), "1.1".to_string())).into();
         let mut kept = serde_json::to_value(Local { stamps: stamps.clone(), ..Default::default() }).unwrap();
-        kept.as_object_mut().unwrap().retain(|k, _| k != "whole");
+        kept.as_object_mut().unwrap().remove("again").unwrap();
         open().disk.put(STATE, &serde_json::to_vec(&kept).unwrap()).unwrap();
         let mut m = open();
-        assert!(m.local.stamps.is_empty());
-        m.local.stamps = stamps.clone();
+        assert_eq!(m.local.stamps, stamps);
+        assert_eq!(m.local.again, Some(["movies/t/a", "movies/v/b"].map(String::from).into()));
+        for n in ["movies/t/a", "movies/v/b"] { m.taken(n.into(), "1.1".into()); }
         m.save().unwrap();
-        assert_eq!(open().local.stamps, stamps);
+        assert_eq!(open().local.again, Some(Default::default()));
     }
 }

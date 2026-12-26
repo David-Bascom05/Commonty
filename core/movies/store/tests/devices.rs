@@ -57,7 +57,8 @@ impl Blobs for Device {
 }
 
 struct World {
-    _dir: TempDir,
+    dir: TempDir,
+    store: Arc<MemStore>,
     devices: Vec<(Device, Movies)>,
     title: String,
     video: String,
@@ -84,12 +85,26 @@ fn world() -> World {
     let title = m.title_for(b, a.kind, &a.title, a.year, 100).unwrap();
     let open = || -> std::io::Result<Box<dyn std::io::Read>> { Ok(Box::new(std::io::Cursor::new(b"film".to_vec()))) };
     let video = m.add_file(b, &open, a, &title, 100).unwrap();
-    let mut w = World { _dir: dir, devices, title, video };
+    let mut w = World { dir, store, devices, title, video };
     w.sync();
     w
 }
 
 impl World {
+    // the library of the second device as a version kept it that knew nothing
+    // of fields it does not know, opened by this one; with no record on it but
+    // in that library
+    fn kept_by_an_older_version(&mut self) {
+        let dir = self.dir.path().join("m1");
+        let disk = commonty_storage_media::cache::Disk::new(&dir, [1; 32]).unwrap();
+        let mut kept: serde_json::Value = serde_json::from_slice(&disk.get("movies/state").unwrap()).unwrap();
+        for new in ["again", "whole"] { kept.as_object_mut().unwrap().remove(new); }
+        for kind in ["titles", "videos"] {
+            for r in kept["lib"][kind].as_object_mut().unwrap().values_mut() { r.as_object_mut().unwrap().remove("later"); }
+        }
+        disk.put("movies/state", &serde_json::to_vec(&kept).unwrap()).unwrap();
+        self.devices[1].1 = Movies::open(&dir, [1; 32], [2; 32], "me").unwrap();
+    }
     fn sync(&mut self) {
         for _ in 0..2 {
             for (b, _) in &self.devices {
@@ -164,6 +179,59 @@ fn a_change_undoes_nothing_of_a_newer_record() {
         let lib = w.look(1);
         assert!(lib.titles[&t].unmatched && lib.titles[&t].trashed.is_none() && lib.videos[&v].trashed.is_none(), "here: {here}");
     }
+}
+
+// The first change after an update, beside a box that gives nothing: made on
+// the version the older library was read from, so nothing of it is undone, and
+// nobody is told that the library was not read
+#[test]
+fn a_change_before_an_older_library_is_read_once_more_stands() {
+    use std::sync::atomic::Ordering::SeqCst;
+    let mut w = world();
+    let (t, v) = (w.title.clone(), w.video.clone());
+    let (b, m) = &mut w.devices[0];
+    let second = m.title_for(b, Kind::Film, "Zulu", Some(1964), 100).unwrap();
+    w.sync();
+    w.devices[1].0.client().keep_prefixes.clear();
+    w.look(1);
+    w.kept_by_an_older_version();
+    w.store.offline.store(true, SeqCst);
+    let (b, m) = &mut w.devices[1];
+    m.refresh(b, &commonty_movies_store::Mine(b)).unwrap();
+    assert_eq!(m.unread(), 0, "it is all there");
+    for name in [format!("movies/t/{t}"), format!("movies/t/{second}"), format!("movies/v/{v}")] { assert!(!merged::here(&b.client(), &name), "{name}"); }
+    m.trash(b, &t, 200).unwrap();
+    m.change_title(b, &second, |x| x.name = "Alamo".into()).unwrap();
+    w.store.offline.store(false, SeqCst);
+    w.sync();
+    w.look(1);
+    w.sync();
+    for d in 0..2 {
+        let lib = w.look(d);
+        assert_eq!((lib.titles[&t].trashed, lib.videos[&v].trashed, lib.titles[&second].name.as_str()), (Some(200), Some(200), "Alamo"), "{d}");
+    }
+}
+
+// What an older library left out of a record is there once that was read once
+// more, and a change made then keeps it
+#[test]
+fn what_an_older_library_left_out_is_read() {
+    let mut w = world();
+    let name = format!("movies/t/{}", w.title);
+    let t = w.title.clone();
+    let b = &w.devices[0].0;
+    let mut r: serde_json::Value = serde_json::from_slice(&b.get(&name).unwrap()).unwrap();
+    r["later"] = 7.into();
+    b.put(&name, &serde_json::to_vec(&r).unwrap()).unwrap();
+    w.sync();
+    w.look(1);
+    w.kept_by_an_older_version();
+    assert!(!w.devices[1].1.library().titles[&t].other.contains_key("later"));
+    assert_eq!(w.look(1).titles[&t].other["later"], 7);
+    let (b, m) = &mut w.devices[1];
+    m.trash(b, &t, 200).unwrap();
+    let r: serde_json::Value = serde_json::from_slice(&b.get(&name).unwrap()).unwrap();
+    assert_eq!((r["later"].as_i64(), r["trashed"].as_i64()), (Some(7), Some(200)));
 }
 
 #[test]
