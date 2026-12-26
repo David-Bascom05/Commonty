@@ -448,10 +448,15 @@ impl Pages {
             let at = at.saturating_sub(blocks.iter().find(|x| x.id == b).map_or(0, table::lead));
             // by the name the window knows it by
             let line = self.pages.get(&id).and_then(|d| d.blocks().iter().find(|x| x.id == b).and_then(lines::target).map(|p| format!("{}{p}", lines::ID)));
-            let b = line.or_else(|| self.alias.iter().find(|((p, _), real)| *p == id && **real == b).map(|((_, k), _)| k.clone())).unwrap_or(b);
+            let b = line.unwrap_or_else(|| self.known_as(&id, &b));
             json!({ "block": b, "start": at, "end": at })
         });
         Ok(json!({ "did": true, "at": at, "pages": pages }))
+    }
+
+    // a line by the name the window knows it by: one it made keeps the name it gave it
+    pub(crate) fn known_as(&self, page: &DocId, block: &str) -> String {
+        self.alias.iter().find(|((p, _), real)| p == page && *real == block).map_or(block, |((_, k), _)| k).to_string()
     }
 
     fn read(&mut self, page: &str) -> Result<Value, String> {

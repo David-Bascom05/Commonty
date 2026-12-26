@@ -48,7 +48,7 @@ impl Pages {
             let Some(d) = self.pages.get(&id) else { continue };
             let now = d.version();
             let found = was.remove(&id).filter(|(v, _)| *v == now).unwrap_or_else(|| (now, reminds(d)));
-            all.extend(found.1.iter().map(|(b, words, v)| json!({ "page": n.page, "title": n.title, "block": b, "text": words, "date": v })));
+            all.extend(found.1.iter().map(|(b, words, v)| json!({ "page": n.page, "title": n.title, "block": self.known_as(&id, b), "text": words, "date": v })));
             self.reminds.insert(id, found);
         }
         json!({ "reminders": all })
@@ -94,6 +94,12 @@ mod tests {
         assert_eq!(spans(&mut p, &copy), is);
         edit(&mut p, &page, json!([{ "do": "mark", "block": b, "start": 9, "end": 15, "key": "date", "value": "2026-12-28" }]));
         assert_eq!(p.handle(&json!({ "do": "reminders" })).unwrap()["reminders"].as_array().unwrap().len(), 1);
+        // a line the window made is told of by the name the window gave it
+        edit(&mut p, &page, json!([{ "do": "add_block", "after": b, "new": "new-1", "type": "text" }, { "do": "set_text", "block": "new-1", "text": "Friday" },
+            { "do": "mark", "block": "new-1", "start": 0, "end": 6, "key": "date", "value": "2027-01-01/0" }]));
+        let r = p.handle(&json!({ "do": "reminders" })).unwrap()["reminders"].clone();
+        assert!(r.as_array().unwrap().iter().any(|r| r["text"] == "Friday" && r["block"] == "new-1"), "{r}");
+        edit(&mut p, &page, json!([{ "do": "delete_block", "block": "new-1" }]));
         // of a page that was deleted, none
         p.handle(&json!({ "do": "delete_page", "page": copy })).unwrap();
         assert_eq!(p.handle(&json!({ "do": "reminders" })).unwrap()["reminders"], json!([]));
