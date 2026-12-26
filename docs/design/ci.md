@@ -933,8 +933,12 @@ Threats, and the test for each:
   itself; git's `url.<copy>.insteadOf` sends each pinned action to its
   Commonty copy, and each `uses:` is rewritten to its pinned commit, so the
   unmodified engine runs exactly the locked code.
+- `actions/checkout`, `upload-artifact`, `download-artifact` and `cache` the
+  engine does itself, whatever version is named: nothing is fetched or pinned
+  for them, and a workflow that uses only these starts with no lock.
 - GitHub's own actions that talk to github.com are answered by Commonty's
-  core actions (`core/ci/actions`): `actions/checkout` is `commonty/checkout`,
+  core actions (`core/ci/actions`): `actions/checkout` of another repository is
+  `commonty/checkout`,
   which leaves the job's own commit as the guest checked it out and fetches
   anything else from Commonty Git.
 
@@ -1753,7 +1757,7 @@ Not yet:
 - Triggers wired to the records that raise them (the dispatcher);
   publishing the core actions under the `commonty` account (`commonty` is a
   reserved username no one can claim, so the system's own account needs a
-  way to be made; until then `actions/checkout` cannot be pinned); boxes signing
+  way to be made; until then `actions/checkout` of another repository cannot be pinned); boxes signing
   check records with their identity key and storing them beside the
   repository's records; the cache service jobs talk to while they run
   (the store below is the device's side); uploading release files from the

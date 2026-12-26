@@ -437,7 +437,7 @@ pub fn run(
     // GitHub's emulator action is the image's own emulator, so never fetched
     commonty_ci_workflow::images::emulator_steps(&mut document, &input.job_name)?;
     if let Some(lock) = &input.actions {
-        let redirects = commonty_ci_workflow::actions::rewrite(&mut document, lock)?;
+        let redirects = commonty_ci_workflow::actions::rewrite(&mut document, lock, commonty_ci_client::ENGINE_REV)?;
         write_git_config(workspace, &redirects)?;
     }
     check_actions(&document)?;
