@@ -212,7 +212,15 @@ at the size it is shown. It is met by making loading and drawing fast:
     place shows its photo's colours in the frame it comes on screen, before
     its month is read. The device makes them once from each pack of tiles,
     behind the window and never while it asks for a picture. A computer reads
-    the packs it never held for this, one at a time; a phone makes them only
+    the packs it never held for this, one at a time, and keeps them on its
+    disk, the newest months first, while they fill less than half of what
+    "Keep recently viewed" allows (`Photos::pack_ahead`): a month opened later
+    has its tiles here, and nothing looked at goes for them. Packs
+    are read from storage three at a time, the one asked for last first
+    (`turns.rs`): a drag through the years asks for every month it passes.
+    20,040 photos over a line of 50 Mbit/s and 40 ms, from a fast drag's stop
+    to its pictures: 6.5 s before and 0.07 s with the tiles kept; 6.8 s and
+    1.4 s on a computer that has none yet. A phone makes them only
     of what it looked at, so no data is spent on them, and a month never seen
     there comes as before. Kept sealed on the device (the local record
     `glances`), never in storage. The same drags: 98 to 100 % of the places
@@ -369,7 +377,13 @@ sealed `photos/state`, 17 MB for 20,000 photos) never makes anyone wait:
   meanwhile, it looks again. Nothing new, nothing is written.
 - A photo's change writes that entry alone, at once, beside the record
   (`photos/state-since`), so a photo just hidden is hidden after a sudden
-  stop too. The next whole record takes it in.
+  stop too. The next whole record takes it in. An album's change likewise
+  (`photos/state-since-albums`), each with the version storage has of it.
+- It says which fields its writer knew (`form`). An older version on the same
+  device writes it anew without a field it does not know (0.14 leaves out an
+  edit's filter) and with every stamp as it was: the entries that may have had
+  one are read from storage again at the next refresh. Until then an edit with
+  nothing in it shows by the record beside the entry (`photos/marks`).
 
 ## Map
 

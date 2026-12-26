@@ -172,11 +172,13 @@ window.__hands = (() => {
       if (await colour(was) < 20) wrong.push("the photo has no colour to begin with");
       // Download gives one without edits at once, one with them as picked
       const downloads = () => window.__TAURI__.core.invoke("photos", { action: { do: "walkDownloads" } }).then(String);
+      // what was saved once the system's dialog is answered and gone
+      const saved = async () => { for (let i = 0; i < 80; i++) { const got = await downloads(); if (got) { await wait(300); return got; } await wait(100); } return "nothing"; };
       const choices = () => [...document.querySelectorAll(".c-menu [role=menuitem]")];
       const down = async () => { await click($('.ph-viewer [aria-label="Download"]')); await wait(300); };
       await downloads();
       await down();
-      if (choices().length || await downloads() !== "edited") wrong.push("one without edits is not saved at once");
+      if (choices().length || await saved() !== "edited") wrong.push("one without edits is not saved at once");
       const edit = $('.ph-viewer [aria-label="Edit"]');
       await click(edit);
       if (!await until(() => $(".ph-ed-src > img") && $(".ph-shapes"))) throw new Error("no editor");
@@ -194,8 +196,8 @@ window.__hands = (() => {
         const said = choices().map((c) => c.textContent).join("|");
         if (said !== "With your edits|Original, without them") { wrong.push(`Download offers ${said || "nothing"}`); break; }
         if (await downloads() !== "") wrong.push("saved before anything was picked");
-        await click(choices()[n]); await wait(200);
-        const got = await downloads();
+        await click(choices()[n]);
+        const got = await saved();
         if (got !== what) wrong.push(`the choice ${n + 1} of Download saved ${got}`);
       }
       const r = $(".ph-pic").getBoundingClientRect(), st = $(".ph-stage").getBoundingClientRect();

@@ -572,6 +572,60 @@ fn an_older_version_reads_this_ones_record_and_its_copies_are_kept() {
     assert!(!p.image(&b, Size::Grid, &a[0], false).unwrap().is_empty());
 }
 
+// 0.14 opened the library once: it wrote the whole record down anew in its own
+// form, without the filter it does not know and with every stamp as it was
+#[test]
+fn a_filter_an_older_version_left_out_of_the_record_is_read_from_storage_again() {
+    let b = Mem::default();
+    let d = tempfile::tempdir().unwrap();
+    let mut p = device(d.path());
+    let a = ids(&p.add(&b, (0..3).map(|i| up(&format!("{i}.jpg"), jpeg(i), T + i64::from(i))).collect(), T).unwrap());
+    let mono = || Some(commonty_photos_core::recipe::Recipe { filter: Some(commonty_photos_core::recipe::Filter { name: "Mono".into(), strength: 1.0 }), ..Default::default() });
+    p.edit(&b, &a[0], T + 10, mono()).unwrap();
+    p.refresh(&b).unwrap();
+    p.save().unwrap();
+    // one more, written down alone
+    p.edit(&b, &a[1], T + 20, mono()).unwrap();
+    drop(p);
+    let disk = Disk::new(d.path(), [3; 32]).unwrap();
+    let older = |taken_in: bool| {
+        let since: Vec<Item> = serde_json::from_slice(&disk.get(SINCE).unwrap()).unwrap();
+        let mut rec: serde_json::Value = serde_json::from_slice(&disk.get(STATE).unwrap()).unwrap();
+        rec.as_object_mut().unwrap().retain(|k, _| ["lib", "packs", "stamps", "seen_marks", "last_weekly"].contains(&k.as_str()));
+        for i in since.iter().filter(|_| taken_in) {
+            rec["lib"]["items"][hex::encode(i.id)] = serde_json::to_value(i).unwrap();
+            rec["stamps"][entry_name(&i.id)] = b.list(&entry_name(&i.id)).unwrap()[0].1.clone().into();
+        }
+        for (_, i) in rec["lib"]["items"].as_object_mut().unwrap() {
+            if let Some(r) = i["edits"].as_object_mut() { r.retain(|k, _| ["turns", "flip", "straighten", "crop", "brightness", "contrast", "warmth", "saturation", "trim", "markup"].contains(&k.as_str())); }
+        }
+        assert!(!rec.to_string().contains("Mono"));
+        disk.put(STATE, &serde_json::to_vec(&rec).unwrap()).unwrap();
+    };
+    older(true);
+    let known = |p: &Photos| p.stamps.keys().filter(|n| n.starts_with("photos/e/")).count();
+    let filter = |p: &Photos, i: usize| p.lib.get(&a[i]).unwrap().edits.as_ref().and_then(|e| e.filter.clone());
+    let mut p = device(d.path());
+    assert!(filter(&p, 1).is_some(), "what was written down alone is whole, and here at once");
+    p.refresh(&b).unwrap();
+    assert!(filter(&p, 0).is_some() && filter(&p, 1).is_some());
+    drop(p);
+    // once: a later start reads none of them again
+    let mut p = device(d.path());
+    assert!(filter(&p, 0).is_some());
+    assert_eq!(known(&p), 3);
+    // and one changed before it was read again keeps it too
+    p.save().unwrap();
+    drop(p);
+    disk.put(SINCE, b"[]").unwrap();
+    older(false);
+    let mut p = device(d.path());
+    assert!(filter(&p, 0).is_none() && known(&p) == 1, "only those with edits are doubted");
+    p.change(&b, &a[0], T + 30, |l| l.favourite(&a[0], true)).unwrap();
+    let there: Item = serde_json::from_slice(&b.get(&entry_name(&a[0])).unwrap()).unwrap();
+    assert!(there.favourite && there.edits.unwrap().filter.is_some());
+}
+
 // David's library (2026-12-14): videos and HEIC from old backups, with no
 // date the device read, all fell in the month their files were copied and
 // drew as empty space. A video is dated by its own movie header now, and
@@ -880,6 +934,41 @@ fn a_change_is_written_alone_and_is_there_after_a_sudden_stop() {
     four.disk.put(SINCE, &serde_json::to_vec(&vec![old, gone]).unwrap()).unwrap();
     let five = device(dir.path());
     assert!(five.lib.get(&a[0]).unwrap().hidden && five.lib.get(&[5; 32]).is_none());
+}
+
+#[test]
+fn an_album_is_written_alone_and_is_there_after_a_sudden_stop() {
+    let (b, dir) = (Mem::default(), tempfile::tempdir().unwrap());
+    let mut one = device(dir.path());
+    let a = ids(&one.add(&b, vec![up("a.jpg", jpeg(1), T), up("b.jpg", jpeg(2), T)], T).unwrap());
+    one.album(&b, "gone", |l| l.album_new("gone", "Gone", T)).unwrap();
+    one.save().unwrap();
+    let whole = one.disk.get(STATE).unwrap();
+    one.album(&b, "lake", |l| l.album_new("lake", "Lake", T)).unwrap();
+    one.album(&b, "lake", |l| l.album_add("lake", &a)).unwrap();
+    one.album(&b, "gone", |l| { l.albums.remove("gone"); Ok(()) }).unwrap();
+    assert_eq!(one.disk.get(STATE).unwrap(), whole, "20,000 photos written again for one album");
+    // stopped, opened, changed again, stopped: each as it was left last
+    let mut two = device(dir.path());
+    assert!(two.lib.albums["lake"].items.len() == 2 && !two.lib.albums.contains_key("gone"));
+    let early = two.note();
+    two.album(&b, "lake", |l| l.album_remove("lake", &a[..1])).unwrap();
+    early.keep().unwrap();
+    let mut three = device(dir.path());
+    assert_eq!(three.lib.albums["lake"].items, a[1..], "changed after the note was taken");
+    // once the whole is written nothing is noted beside it
+    three.save().unwrap();
+    assert_eq!(three.disk.get(SINCE_ALBUMS).unwrap(), b"{}");
+    assert_eq!(device(dir.path()).lib.albums, three.lib.albums);
+    // what another device did since comes with the next refresh, whatever was noted
+    three.album(&b, "lake", |l| l.album_add("lake", &a[..1])).unwrap();
+    let d2 = tempfile::tempdir().unwrap();
+    let mut other = device(d2.path());
+    other.refresh(&b).unwrap();
+    other.album(&b, "lake", |l| { l.albums.remove("lake"); Ok(()) }).unwrap();
+    let mut four = device(dir.path());
+    four.refresh(&b).unwrap();
+    assert!(four.lib.albums.is_empty() && device(dir.path()).lib.albums.is_empty());
 }
 
 #[test]

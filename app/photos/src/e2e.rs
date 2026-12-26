@@ -177,6 +177,11 @@ fn photos_answer_only_unlocked_and_hidden_ones_ask_again() {
     let i = image::load_from_memory(&bytes).unwrap().into_rgb8();
     assert!(name.ends_with("-edited.jpg") && i.dimensions() == (120, 120), "{name} {:?}", i.dimensions());
     assert!(i.pixels().all(|p| p.0.iter().max().unwrap() - p.0.iter().min().unwrap() < 8), "saved with its colours");
+    // it says when the photo was taken, so it sorts beside the original
+    assert_eq!(commonty_photos_core::exif::read(&bytes).taken, entry(&id)["taken"].as_i64());
+    for (what, name) in [("edited", &name), ("original", &laptop.photos_original(&serde_json::json!({ "id": id })).unwrap().0)] {
+        assert_eq!(&laptop.photos_download_name(&serde_json::json!({ "id": id, "what": what })).unwrap(), name);
+    }
     assert_eq!(down(serde_json::json!({ "id": id, "what": "edited" })).1, bytes);
     let original = laptop.photos_original(&serde_json::json!({ "id": id })).unwrap();
     assert!(down(serde_json::json!({ "id": id, "what": "original" })) == original && original.1 != bytes);
@@ -192,6 +197,24 @@ fn photos_answer_only_unlocked_and_hidden_ones_ask_again() {
     assert!(ask(serde_json::json!({ "do": "edit", "id": id, "recipe": null, "over": square })).unwrap()["edit"].is_null());
     assert!([plain("g"), plain("v/160x100"), plain("s"), plain("gs")] == taken[..4] && entry(&id)["edit"].is_null());
     assert!(down(serde_json::json!({ "id": id })) == original, "one without edits is its original");
+    // an older version left the filter out of the entry (0.14 does, whatever it
+    // writes it for): it shows all the same, by the record beside it
+    let mono = serde_json::json!({ "filter": { "name": "Mono", "strength": 1.0 } });
+    ask(serde_json::json!({ "do": "edit", "id": id, "recipe": mono })).unwrap();
+    let at = format!("photos/e/{id}");
+    let mut poorer: serde_json::Value = serde_json::from_slice(&store.get(&at).unwrap()).unwrap();
+    poorer["edits"].as_object_mut().unwrap().remove("filter");
+    poorer["changed"] = (poorer["changed"].as_i64().unwrap() + 1).into();
+    store.put(&at, &serde_json::to_vec(&poorer).unwrap()).unwrap();
+    crate::photos::read_again(&laptop);
+    let named = format!("{id}.{}", entry(&id)["edit"]);
+    for kind in ["g", "v/160x100"] {
+        let i = image::load_from_memory(&pic(kind, &named).unwrap().0).unwrap().into_rgb8();
+        assert!(i.pixels().all(|p| p.0.iter().max().unwrap() - p.0.iter().min().unwrap() < 8), "{kind} is without its filter");
+    }
+    assert!(ask(serde_json::json!({ "do": "edits", "id": id })).unwrap()["edits"]["filter"]["name"] == "Mono");
+    ask(serde_json::json!({ "do": "edit", "id": id, "recipe": null, "over": mono })).unwrap();
+    assert!(entry(&id)["edit"].is_null());
     // another photo's leaving does not let this one go; its own does
     ask(serde_json::json!({ "do": "deepDone", "id": secret })).unwrap();
     assert!(pic("d/0/0-0", &id).is_ok());

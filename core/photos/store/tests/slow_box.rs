@@ -276,6 +276,46 @@ fn a_photo_that_changes_at_every_read_keeps_no_other_from_leaving() {
     }
 }
 
+// what an album is here is known by its version: it is never asked for again
+struct AlbumsKnown<'a>(&'a Mem);
+impl Blobs for AlbumsKnown<'_> {
+    fn get(&self, n: &str) -> Result<Vec<u8>, String> { assert!(!n.starts_with("photos/a/"), "{n} read again"); self.0.get(n) }
+    fn put(&self, n: &str, b: &[u8]) -> Result<(), String> { self.0.put(n, b) }
+    fn delete(&self, n: &str) -> Result<(), String> { self.0.delete(n) }
+    fn list(&self, p: &str) -> Result<Vec<(String, String)>, String> { self.0.list(p) }
+    fn age(&self) -> Option<i64> { Some(0) }
+}
+
+#[test]
+fn an_album_written_alone_is_known_by_its_version_after_a_restart() {
+    let (dir, mem) = (tempfile::tempdir().unwrap(), Mem::default());
+    let (mut p, ids) = library(dir.path(), &mem);
+    let open = || Photos::open(dir.path(), [1; 32], [2; 32]).unwrap();
+    let items = |p: &Photos| p.library().albums["lake"].items.clone();
+    p.album(&mem, "lake", |l| l.album_new("lake", "Lake", T)).unwrap();
+    p.refresh(&mem).unwrap();
+    p.note().keep().unwrap();
+    p.album(&mem, "lake", |l| l.album_add("lake", &ids)).unwrap();
+    drop(p);
+    let mut p = open();
+    p.refresh(&AlbumsKnown(&mem)).unwrap();
+    assert_eq!(items(&p), ids);
+    // a version that writes no such note ran in between, and wrote the whole
+    // with a later change: the note left behind is old, and is seen to be
+    let note = std::fs::read_dir(dir.path()).unwrap().map(|e| e.unwrap().path()).find(|f| f.to_string_lossy().contains("albums")).expect("the note");
+    p.album(&mem, "lake", |l| l.album_remove("lake", &ids[1..])).unwrap();
+    p.album(&mem, "lake", |l| l.album_add("lake", &ids[1..])).unwrap();
+    let old = std::fs::read(&note).unwrap();
+    p.album(&mem, "lake", |l| l.album_remove("lake", &ids[..1])).unwrap();
+    p.note().keep().unwrap();
+    drop(p);
+    std::fs::write(&note, old).unwrap();
+    let mut p = open();
+    assert_eq!(items(&p).len(), 2, "the note is what shows first");
+    p.refresh(&mem).unwrap();
+    assert_eq!(items(&p), ids[1..], "and is let go for what storage has");
+}
+
 // storage where another device does `then` as the entries are listed for the
 // `at`th time; `lost` never reads
 struct Arrives<'a> { mem: &'a Mem, at: usize, lists: Mutex<usize>, lost: Option<String>, then: &'a (dyn Fn(&Mem) + Sync) }

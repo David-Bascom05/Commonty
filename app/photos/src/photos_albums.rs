@@ -173,7 +173,6 @@ pub trait PhotosAlbumsExt {
     fn photo_shared_bytes(&self, rest: &str) -> Result<Vec<u8>, String>;
     fn shared_entry(&self, ns: &Namespace, id: &Key) -> Result<(Shared, Vec<BoxStore>), String>;
     fn shared_video(&self, rest: &str, start: u64, len: u64) -> Result<crate::photos::Played, String>;
-    #[cfg(not(target_os = "android"))]
     fn shared_original(&self, album: &str, id: &str) -> Result<(String, Vec<u8>), String>;
     fn shared_tile_keep_named(&self, name: &str, bytes: &[u8]);
 }
@@ -594,7 +593,6 @@ impl PhotosAlbumsExt for Device {
 
     /// A shared album's original, as its adder took it (a video this window
     /// cannot play, saved where the person picks): its name and bytes.
-    #[cfg(not(target_os = "android"))]
     fn shared_original(&self, album: &str, id: &str) -> Result<(String, Vec<u8>), String> {
         self.photos_unlocked()?;
         let ns = parse(album)?;
@@ -613,7 +611,6 @@ impl PhotosAlbumsExt for Device {
 }
 
 // a saved original's extension, from its first bytes
-#[cfg(not(target_os = "android"))]
 fn extension(b: &[u8]) -> &'static str {
     use commonty_photos_core::kept::{sniff, Kind};
     match sniff(b) {
