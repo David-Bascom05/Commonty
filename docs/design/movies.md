@@ -447,6 +447,11 @@ that made them).
   One case is known: GStreamer 1.24.2's software H.264 decoder stops when it
   begins at a key picture of an open group (it makes up the pictures before it
   and loses count of them; `gst-launch-1.0` alone shows it, with nothing cut).
+- A film's pieces do not each begin with a key picture. While a jump waits for
+  a place not loaded, the stream it left adds nothing more: the window took that
+  piece for the one it waited for, AV1's decoder refused every picture of it and
+  the film stood there on a wrong picture (`tests/movies/jumps.py --edge` makes
+  such jumps: two in 23 before, none since).
 - A jump whose place is loaded and that has not landed in 3 s is made again;
   if that does not land in 3 s either, the player is begun again there, playing
   or paused as it was (AV1, now and then: WebKitGTK's player never landed any

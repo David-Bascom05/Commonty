@@ -134,10 +134,15 @@ function player(video, source, url) {
   // the picture's track, and how many ticks late it is in the file (lagOf)
   let pictures = 0, lag = 0;
 
+  // the place of the last jump the video told of
+  let toldOf = 0;
   const within = (b, t) => { for (let i = 0; i < b.length; i++) if (b.start(i) <= t + NEAR && t < b.end(i)) return true; return false; };
   // each track's SourceBuffer takes its segments one after another
   const feed = (sb) => {
     if (sb.updating || !sb.queue.length || source.readyState !== "open") return;
+    // a jump just made and not told of yet (seeking): what is queued is for the
+    // place left, and the window would take it for the picture it waits for
+    if (video.seeking && video.currentTime !== toldOf && !within(sb.buffered, video.currentTime)) return;
     // what a jump waits for can come with the next segment: together, then (pieces.js)
     if (times && !within(sb.buffered, video.currentTime) && edgeAt(sb.queue[0], times, video.currentTime)) {
       if (sb.queue.length > 1) sb.queue.splice(0, 2, joined(sb.queue[0], sb.queue[1]));
@@ -325,6 +330,7 @@ function player(video, source, url) {
   };
   // a seek elsewhere reads from the keyframe before it
   const seeking = () => {
+    toldOf = video.currentTime;
     if (!ready || stopped) return;
     if (!lost && holds(video.currentTime)) { pump(); return; }
     lost = false;
