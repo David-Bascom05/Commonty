@@ -14,6 +14,7 @@ crate: pub mod control
 crate: pub mod crash
 crate: pub mod device
 crate: pub mod devkey
+crate: pub mod emoji
 crate: pub mod feed
 crate: pub mod files
 crate: pub mod guest_words
@@ -363,6 +364,11 @@ crate::devkey: pub fn check_new_pin(pin: &str) -> Result<(), String>
 crate::devkey: pub fn confirm(store: &dyn KeyStore, pin: Option<&str>, public: &Key) -> Result<(), String>
 crate::devkey: pub fn promote(store: &dyn KeyStore, pin: Option<&str>) -> Result<(), String>
 crate::devkey: pub struct HeldKey(FileDeviceKey)
+crate::emoji: impl Device
+crate::emoji: impl Device :: pub fn emoji(&self, action: &Value) -> Result<Value, String>
+crate::emoji: impl Device :: pub fn emoji_picture(&self, id: &str) -> Result<(String, Vec<u8>), String>
+crate::emoji: impl Device :: pub fn own_emoji(&self) -> Result<List, String>
+crate::emoji: impl Mergeable for Record
 crate::feed: #[cfg(target_os = "android")] pub fn push_handle(dir: &std::path::Path, storage: Option<&str>, device: Arc<dyn commonty_storage::keys::DeviceKey>, notify: Option<&str>) -> Option<Vec<u8>>
 crate::feed: #[derive(Default)] pub struct Feed
 crate::feed: #[derive(Default, Debug, Clone, PartialEq, Eq)] pub struct Pending

@@ -49,6 +49,24 @@ pub fn from_cell(c: &Cell) -> Value {
     }
 }
 
+/// A cell in words, for a document that has no table; nothing for an empty one
+pub fn said(v: &Value, options: &Value) -> Option<String> {
+    let t = match v {
+        Value::Bool(b) => if *b { "yes".into() } else { "no".into() },
+        Value::Array(l) => l.iter().filter_map(|x| {
+            // a relation holds ids: the name of what each points at
+            let named = options.as_array().into_iter().flatten().find(|o| o["id"] == *x);
+            named.map_or_else(|| said(x, &Value::Null), |o| o["name"].as_str().map(str::to_string))
+        }).collect::<Vec<_>>().join(", "),
+        Value::Object(_) => {
+            let (y, m, d) = formula::civil_from_days(v["date"].as_i64()?.div_euclid(86_400_000));
+            format!("{y:04}-{m:02}-{d:02}")
+        }
+        v => formula::text_of(&to_cell(v).ok()?),
+    };
+    (!t.is_empty()).then_some(t)
+}
+
 fn column_ok(def: &Value) -> Result<(), String> {
     let kind = def["type"].as_str().ok_or("a column has a type")?;
     if def.to_string().len() > crate::pages::MAX_TEXT { return Err("that column's settings are too long".into()); }
@@ -109,7 +127,8 @@ impl Pages {
     pub(super) fn db_read(&mut self, a: &Value) -> Result<Value, String> {
         let page = a["page"].as_str().ok_or("no page")?.to_string();
         let (title, icon) = { let (_, n) = self.find(&page).ok_or("no such page")?; (n.title, n.icon) };
-        self.last = Some(page.clone());
+        // (one that stands in a page is not the page looked at)
+        if a["inside"] != true { self.last = Some(page.clone()); }
         let (schema, order, rows, deleted) = { let d = self.database(&page)?; (d.schema(), d.order(), d.rows(), d.gone_rows().len() + d.gone_schema().len()) };
         let mut values: BTreeMap<String, BTreeMap<String, Cell>> = rows.into_iter().collect();
         // relations: what each points at, for the cells' choices and the rollups
@@ -174,7 +193,7 @@ impl Pages {
             groups.iter().map(|g| json!({ "key": from_cell(&g.key), "rows": g.rows })).collect()
         } else { vec![] };
         let ids: Vec<&String> = groups.iter().flat_map(|g| g.rows.iter()).collect();
-        let rows: Vec<Value> = ids.iter().map(|id| json!({
+        let rows: Vec<Value> = ids.iter().filter(|id| a["row"].as_str().is_none_or(|r| r == id.as_str())).map(|id| json!({
             "id": id,
             "cells": values[*id].iter().map(|(k, c)| (k.clone(), from_cell(c))).collect::<serde_json::Map<_, _>>(),
         })).collect();
@@ -268,6 +287,7 @@ impl Pages {
             }
         }
         self.touched.push(id);
+        self.rows_changed(&page, edits)?;
         Ok(json!({ "ok": true }))
     }
 }

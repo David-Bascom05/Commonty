@@ -14,31 +14,103 @@ fn s<'a>(b: &'a Value, k: &str) -> &'a str {
     b[k].as_str().unwrap_or_default()
 }
 
+// a block's words with what is marked in them, `write` for each run
+fn runs(b: &Value, write: fn(&Value) -> String) -> Option<String> {
+    Some(b["spans"].as_array()?.iter().map(write).collect())
+}
+fn marked(r: &Value, mark: &str) -> bool {
+    r["marks"].as_array().is_some_and(|m| m.iter().any(|x| x == mark))
+}
+// Markdown has bold, italic, struck, code and links; the rest is said by its words
+fn md_run(r: &Value) -> String {
+    let text = s(r, "text");
+    let words = text.trim();
+    // marks touch the words: a space inside them would end them for most readers
+    if words.is_empty() || words.contains('\n') { return text.into(); }
+    let mut t = words.to_string();
+    if marked(r, "code") && !t.contains('`') { t = format!("`{t}`"); }
+    for (mark, sign) in [("strike", "~~"), ("italic", "*"), ("bold", "**")] {
+        if marked(r, mark) { t = format!("{sign}{t}{sign}"); }
+    }
+    if let Some(to) = r["link"].as_str().filter(|u| crate::pages::web_address(u)) {
+        t = format!("[{}](<{}>)", t.replace(['[', ']'], ""), to.replace(['<', '>'], ""));
+    }
+    let lead = text.len() - text.trim_start().len();
+    format!("{}{t}{}", &text[..lead], &text[lead + words.len()..])
+}
+fn html_run(r: &Value) -> String {
+    let mut t = escape(s(r, "text"));
+    for (mark, tag) in [("code", "code"), ("strike", "s"), ("underline", "u"), ("italic", "i"), ("bold", "b")] {
+        if marked(r, mark) { t = format!("<{tag}>{t}</{tag}>"); }
+    }
+    for (key, what) in [("color", "color"), ("highlight", "background")] {
+        if let Some((words, behind)) = tone(s(r, key)) {
+            t = format!("<span style=\"{what}:{}\">{t}</span>", if key == "color" { words } else { behind });
+        }
+    }
+    match r["link"].as_str().filter(|u| crate::pages::web_address(u)) {
+        Some(to) => format!("<a href=\"{}\" rel=\"noreferrer noopener\">{t}</a>", escape(to)),
+        None => t,
+    }
+}
+// a colour's name as the words' tone and the one behind them (app/web/shared/kit/tones.js)
+fn tone(name: &str) -> Option<(&'static str, &'static str)> {
+    Some(match name {
+        "grey" => ("#5B635E", "#E8EBE9"), "brown" => ("#7A5239", "#F0E6DE"), "orange" => ("#A8500F", "#FBE6D3"),
+        "yellow" => ("#80610A", "#FAF0C8"), "green" => ("#1F6B4A", "#DDF0E6"), "blue" => ("#1F5A96", "#DCEAF8"),
+        "purple" => ("#6A4397", "#EBE1F6"), "pink" => ("#A0366F", "#F9E0EC"), "red" => ("#A83232", "#F9DEDC"),
+        _ => return None,
+    })
+}
+
+/// How deep each line stands as it is shown, at most one more than the line
+/// before it, and what counts it in a numbered list (0 in none)
+pub fn outline(blocks: &[Value]) -> Vec<(usize, usize)> {
+    let mut at: Vec<usize> = vec![];
+    blocks.iter().map(|b| {
+        let d = (b["depth"].as_u64().unwrap_or(0) as usize).min(at.len());
+        at.resize(d + 1, 0);
+        at[d] = if s(b, "type") == "number" { at[d] + 1 } else { 0 };
+        (d, at[d])
+    }).collect()
+}
+
 /// A page as Markdown: the title, then its blocks
 pub fn export_markdown(title: &str, blocks: &[Value]) -> String {
     let mut out = format!("# {}\n\n", one_line(title));
-    let mut number = 0;
     let mut last = "";
-    for b in blocks {
-        let (kind, text) = (s(b, "type"), s(b, "text"));
-        number = if kind == "number" { number + 1 } else { 0 };
+    // how far in what stands inside each line above begins: behind a list's sign
+    let mut far = vec![0];
+    for (b, (depth, number)) in blocks.iter().zip(outline(blocks)) {
+        let kind = s(b, "type");
+        let rich = if kind == "code" { None } else { runs(b, md_run) };
+        let text = rich.as_deref().unwrap_or(s(b, "text"));
         let line = match kind {
             "h1" => format!("# {text}"),
             "h2" => format!("## {text}"),
             "h3" => format!("### {text}"),
-            "bullet" => format!("- {text}"),
+            "bullet" | "toggle" => format!("- {text}"),
             "number" => format!("{number}. {text}"),
             "todo" => format!("- [{}] {text}", if b["checked"].as_bool().unwrap_or(false) { "x" } else { " " }),
+            "toc" => headings(blocks).iter().map(|(d, t)| format!("{}- {}", "  ".repeat(*d), one_line(t))).chain((!text.is_empty()).then(|| format!("\n{text}"))).collect::<Vec<_>>().join("\n"),
+            "callout" => format!("{} {text}", s(b, "icon")).trim_start().lines().map(|l| format!("> {l}")).collect::<Vec<_>>().join("\n"),
             "quote" => text.lines().map(|l| format!("> {l}")).collect::<Vec<_>>().join("\n"),
             "code" => format!("```\n{}\n```", text.replace("```", "``\u{200b}`")),
             // words another device wrote in the line it was made of
             "divider" if !text.is_empty() => format!("---\n\n{text}"),
             "divider" => "---".to_string(),
+            "table" => md_table(b, text),
             "file" => format!("File: {}", s(b, "name")),
             _ => text.to_string(),
         };
         // list items stay together; everything else has a blank line between
-        let together = matches!(kind, "bullet" | "number" | "todo") && last == kind;
+        let list = |k: &str| matches!(k, "bullet" | "number" | "todo" | "toggle");
+        let deep = far.len() > depth + 1 || far.get(depth).is_some_and(|f| *f > 0);
+        let together = list(kind) && (last == kind || (deep && list(last)));
+        far.truncate(depth + 1);
+        let from = far[depth];
+        far.push(from + match kind { "number" => number.to_string().len() + 2, k if list(k) => 2, _ => 0 });
+        let line = if from > 0 { line.lines().map(|l| if l.is_empty() { String::new() } else { format!("{}{l}", " ".repeat(from)) }).collect::<Vec<_>>().join("\n") } else { line };
         out.push_str(if together || last.is_empty() { "" } else { "\n" });
         out.push_str(&line);
         out.push('\n');
@@ -49,6 +121,50 @@ pub fn export_markdown(title: &str, blocks: &[Value]) -> String {
 
 fn one_line(t: &str) -> String {
     t.replace(['\n', '\r'], " ")
+}
+
+/// The headings, each with how far in it stands
+pub fn headings(blocks: &[Value]) -> Vec<(usize, String)> {
+    let all: Vec<(usize, String)> = blocks.iter().filter_map(|b| {
+        let d = ["h1", "h2", "h3"].iter().position(|h| b["type"] == *h)?;
+        (!s(b, "text").trim().is_empty()).then(|| (d, s(b, "text").to_string()))
+    }).collect();
+    let top = all.iter().map(|h| h.0).min().unwrap_or(0);
+    all.into_iter().map(|(d, t)| (d - top, t)).collect()
+}
+
+/// A table's cells, row by row, each written by `write`
+pub fn cells(b: &Value, write: impl Fn(&Value) -> String) -> Vec<Vec<String>> {
+    let rows = b["table"]["rows"].as_array().into_iter().flatten();
+    rows.map(|r| r["cells"].as_array().into_iter().flatten().map(&write).collect()).collect()
+}
+
+// Markdown's tables have a head: an empty one where this one has none
+fn md_table(b: &Value, under: &str) -> String {
+    let mut rows = cells(b, |c| runs(c, md_run).unwrap_or_else(|| s(c, "text").to_string()).trim().replace('|', "\\|").replace('\n', "<br>"));
+    let n = b["table"]["cols"].as_array().map_or(1, Vec::len);
+    if b["table"]["header"] != true || rows.is_empty() { rows.insert(0, vec![String::new(); n]); }
+    let line = |r: &Vec<String>| format!("| {} |", r.join(" | "));
+    let mut out = vec![line(&rows[0]), line(&vec!["---".into(); n])];
+    out.extend(rows[1..].iter().map(line));
+    if !under.is_empty() { out.extend([String::new(), under.to_string()]); }
+    out.join("\n")
+}
+
+fn html_table(b: &Value, under: &str) -> String {
+    let (header, side) = (b["table"]["header"] == true, b["table"]["side"] == true);
+    let mut out = "<table border=\"1\" cellspacing=\"0\" cellpadding=\"6\">\n".to_string();
+    for (i, r) in cells(b, |c| runs(c, html_run).unwrap_or_else(|| escape(s(c, "text"))).replace('\n', "<br>")).iter().enumerate() {
+        out.push_str("<tr>");
+        for (j, c) in r.iter().enumerate() {
+            let tag = if (header && i == 0) || (side && j == 0) { "th" } else { "td" };
+            out.push_str(&format!("<{tag}>{c}</{tag}>"));
+        }
+        out.push_str("</tr>\n");
+    }
+    out.push_str("</table>\n");
+    if !under.is_empty() { out.push_str(&format!("<p>{under}</p>\n")); }
+    out
 }
 
 /// The characters that could start markup in HTML, as text
@@ -70,30 +186,43 @@ pub fn escape(t: &str) -> String {
 /// A page as a whole HTML document, with no script and nothing loaded
 pub fn export_html(title: &str, blocks: &[Value]) -> String {
     let mut body = String::new();
-    let mut open = "";
-    for b in blocks {
-        let (kind, text) = (s(b, "type"), escape(s(b, "text")));
+    let mut open = ("", 0);
+    for (b, (depth, number)) in blocks.iter().zip(outline(blocks)) {
+        let (kind, text) = (s(b, "type"), runs(b, html_run).unwrap_or_else(|| escape(s(b, "text"))));
         let list = match kind { "bullet" | "todo" => "ul", "number" => "ol", _ => "" };
-        if list != open {
-            if !open.is_empty() { body.push_str(&format!("</{open}>\n")); }
-            if !list.is_empty() { body.push_str(&format!("<{list}>\n")); }
-            open = list;
+        let deep = if depth > 0 { format!(" style=\"margin-left:{}px\"", depth * 26) } else { String::new() };
+        if (list, depth) != open {
+            if !open.0.is_empty() { body.push_str(&format!("</{}>\n", open.0)); }
+            let start = if number > 1 { format!(" start=\"{number}\"") } else { String::new() };
+            if !list.is_empty() { body.push_str(&format!("<{list}{start}{deep}>\n")); }
+            open = (list, depth);
         }
-        body.push_str(&match kind {
+        let line = match kind {
             "h1" => format!("<h2>{text}</h2>\n"),
             "h2" => format!("<h3>{text}</h3>\n"),
             "h3" => format!("<h4>{text}</h4>\n"),
             "bullet" | "number" => format!("<li>{text}</li>\n"),
             "todo" => format!("<li>{} {text}</li>\n", if b["checked"].as_bool().unwrap_or(false) { "&#9745;" } else { "&#9744;" }),
             "quote" => format!("<blockquote>{text}</blockquote>\n"),
+            "callout" => {
+                let behind = tone(s(b, "tone")).or_else(|| tone("grey")).map_or("", |t| t.1);
+                format!("<p style=\"background:{behind};padding:10px 12px\">{} {text}</p>\n", escape(s(b, "icon")))
+            }
+            "toc" => {
+                let list: String = headings(blocks).iter().map(|(d, t)| format!("<li style=\"margin-left:{}px\">{}</li>\n", d * 20, escape(t))).collect();
+                format!("<ul>\n{list}</ul>\n{}", if text.is_empty() { String::new() } else { format!("<p>{text}</p>\n") })
+            }
             "code" => format!("<pre>{text}</pre>\n"),
             "divider" if !text.is_empty() => format!("<hr>\n<p>{text}</p>\n"),
             "divider" => "<hr>\n".to_string(),
+            "table" => html_table(b, &text),
             "file" => format!("<p>File: {}</p>\n", escape(s(b, "name"))),
+            "toggle" => format!("<p>&#9662; {text}</p>\n"),
             _ => format!("<p>{text}</p>\n"),
-        });
+        };
+        body.push_str(&if depth > 0 && list.is_empty() { format!("<div{deep}>{line}</div>\n") } else { line });
     }
-    if !open.is_empty() { body.push_str(&format!("</{open}>\n")); }
+    if !open.0.is_empty() { body.push_str(&format!("</{}>\n", open.0)); }
     format!("<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'\"><title>{t}</title></head>\n<body>\n<h1>{t}</h1>\n{body}</body></html>\n", t = escape(title))
 }
 
@@ -322,6 +451,19 @@ mod tests {
         assert_eq!(kinds, ["h2", "text", "bullet", "bullet", "todo", "number", "quote", "code", "divider"]);
         assert_eq!(back[4]["checked"], true);
         assert_eq!(back[7]["text"], "let x = 1;");
+    }
+
+    #[test]
+    fn marks_links_and_colours_are_exported() {
+        let run = |text: &str, marks: Value, key: &str, v: &str| { let mut r = json!({ "text": text, "marks": marks }); if !key.is_empty() { r[key] = json!(v); } r };
+        let mut line = b("text", "a bold word, a site, red & a trap");
+        line["spans"] = json!([run("a ", json!([]), "", ""), run("bold ", json!(["bold", "italic"]), "", ""), run("site", json!([]), "link", "https://a.example/x?y=\"1"),
+            run(" red & ", json!([]), "color", "red"), run("trap", json!([]), "link", "javascript:alert(1)"), run("x", json!(["code"]), "highlight", "\" onclick=\"x")]);
+        let blocks = [line];
+        assert_eq!(export_markdown("T", &blocks), "# T\n\na ***bold*** [site](<https://a.example/x?y=\"1>) red & trap`x`\n");
+        let html = export_html("T", &blocks);
+        assert!(html.contains("<p>a <b><i>bold </i></b><a href=\"https://a.example/x?y=&quot;1\" rel=\"noreferrer noopener\">site</a><span style=\"color:#A83232\"> red &amp; </span>trap<code>x</code></p>"), "{html}");
+        assert!(!html.contains("javascript") && !html.contains("onclick"));
     }
 
     #[test]

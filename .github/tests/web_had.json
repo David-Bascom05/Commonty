@@ -32,7 +32,6 @@
     "app/web/screens/mail/mail.js": 10,
     "app/web/screens/movies/movies.js": 25,
     "app/web/screens/music/music.js": 47,
-    "app/web/screens/pages/icons.js": 5,
     "app/web/screens/pages/menu.js": 2,
     "app/web/screens/pages/pages.js": 66,
     "app/web/screens/passwords/passwords.js": 18,
@@ -58,6 +57,7 @@
     "app/web/screens/settings/org.js": 2,
     "app/web/screens/settings/settings.js": 4,
     "app/web/screens/signin/signin.js": 10,
+    "app/web/shared/emoji/picker.js": 5,
     "app/web/shared/photo/parts.js": 1,
     "app/web/shared/photo/viewer.js": 1
   },
