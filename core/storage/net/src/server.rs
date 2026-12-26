@@ -1861,11 +1861,16 @@ mod staged_tests {
         let store = Arc::new(DirStore::create_local(&dir.path().join("box")).unwrap());
         let doors = dir.path().join("doors.json");
         let s = PieceServer::new(store.clone(), SigningKey::from_bytes(&[8; 32]), &[admin, member], &[], &[], 0).with_sites(Some(doors.clone()));
+        let asked = std::cell::RefCell::new(1u128);
         let ask = |from: Key, space: Key| {
             let mut r = Request::new(Op::Get, &format!("{}{NAME}", owner_prefix(&space)), 0, 0, s.me, vec![]);
             r.from = from;
+            // as its signer stamps it
+            (r.time, r.nonce) = (now(), asked.replace_with(|n| *n + 1).to_be_bytes());
             s.answer(&r)
         };
+        // a request of the very second it started is refused
+        s.started.store(0, std::sync::atomic::Ordering::Relaxed);
         assert_eq!(ask(admin, admin).status, Status::Refused, "nothing written yet");
         let sites = vec![Site { label: "blog--ann".into(), ..Default::default() }];
         std::fs::write(file(&doors), serde_json::to_vec(&Here { readers: vec![crate::wire::hex(&admin)], sites: sites.clone() }).unwrap()).unwrap();
