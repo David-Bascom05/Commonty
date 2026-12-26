@@ -76,6 +76,7 @@ class Web(unittest.TestCase):
         self.run_node("tests/web/pictures.test.mjs")
         self.run_node("tests/web/kicad.test.mjs")
         self.run_node("tests/web/drawings.test.mjs")
+        self.run_node("tests/web/robots.test.mjs")
         self.run_node("tests/web/shapes.test.mjs")
 
     def test_movies_refresh_behind_the_page(self):

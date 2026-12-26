@@ -16,7 +16,7 @@ const picture = [() => import("./picture.js"), () => new Worker(new URL("./pictu
 const table = [() => import("./table.js"), () => new Worker(new URL("./table-worker.js", import.meta.url), { type: "module" })];
 const fg = [() => import("./fg.js"), () => new Worker(new URL("./fg-worker.js", import.meta.url), { type: "module" })];
 const plan = [() => import("./plan.js"), () => new Worker(new URL("./plan-worker.js", import.meta.url), { type: "module" })];
-const VIEWERS = { stl: solid, "3mf": solid, step: solid, image: picture, svg: picture, csv: table, tsv: table, fg, kicad_pcb: plan, kicad_mod: plan, gerber: plan, drill: plan, dxf: plan, kicad_sch: plan, kicad_sym: plan };
+const VIEWERS = { stl: solid, "3mf": solid, step: solid, urdf: solid, image: picture, svg: picture, csv: table, tsv: table, fg, kicad_pcb: plan, kicad_mod: plan, gerber: plan, drill: plan, dxf: plan, kicad_sch: plan, kicad_sym: plan };
 
 adopt("preview", `
 .pv { background: var(--paper); border: 1px solid var(--line); border-radius: var(--r-lg); overflow: hidden; }
@@ -121,6 +121,7 @@ export function open(root, of) {
   async function heard({ data }) {
     if (over) return;
     try {
+      if (data.is === "wants") { await fetched(data); return; }
       if (data.is === "bad") { plainly(data.why); return; }
       const all = await viewer.heard(data);
       if (!all || over) return;
@@ -132,6 +133,13 @@ export function open(root, of) {
       console.error("preview:", e);
       plainly("This file can't be drawn.");
     }
+  }
+
+  // a file its reader wants beside this one, from the first place it is in
+  async function fetched({ of: side, paths }) {
+    let got = null;
+    for (const path of paths) { if (over || got) break; got = await of.beside?.(path, side).catch(() => null) ?? null; } // not there: the next
+    if (!over) frame.ask({ got });
   }
 
   delete root.took;
@@ -167,7 +175,7 @@ export function open(root, of) {
       all[to] = [];
       for (const piece of bytes) { worker?.postMessage({ of: to, piece }); await new Promise((done) => setTimeout(done, 0)); }
     }
-    worker?.postMessage({ kind: of.kind, name: of.name, ...all }, [...new Set(Object.values(all).filter((b) => b instanceof ArrayBuffer))]);
+    worker?.postMessage({ kind: of.kind, name: of.name, from: of.from, ...all }, [...new Set(Object.values(all).filter((b) => b instanceof ArrayBuffer))]);
     try { await coming; } catch (e) { console.error("preview:", e); plainly(e.said ?? "This device can't show this file."); }
   })();
 
