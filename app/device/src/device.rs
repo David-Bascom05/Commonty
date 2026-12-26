@@ -1362,10 +1362,7 @@ impl Device {
             Ok(t) => match self.client_away(wait, |client| client.sync_finish(t)) {
                 Some(Ok(done)) => {
                     whole = done.whole;
-                    if whole && !self.giving.gave_way() {
-                        let sitting = self.session();
-                        self.inner().heard_whole = sitting.map(|s| (s, began));
-                    }
+                    self.note_heard_whole(whole, began);
                     if done.took_in() && !self.giving.left_calls() {
                         self.took_in(asked);
                     } else {
@@ -1752,6 +1749,16 @@ impl Device {
         self.inner().heard = asked;
         if let Err(e) = commonty_storage::boxes::atomic_write(view.dir(), TAKEN_IN, asked.to_string().as_bytes(), None) {
             eprintln!("sync: when it was is not kept: {e}");
+        }
+    }
+
+    // A sync begun at `began` has ended: noted for `heard_whole` if it was
+    // whole and left no call for someone. That is only looked at (`left_calls`):
+    // whoever ends the pass still has to be told of it (`gave_way`)
+    fn note_heard_whole(&self, whole: bool, began: std::time::Instant) {
+        if whole && !self.giving.left_calls() {
+            let sitting = self.session();
+            self.inner().heard_whole = sitting.map(|s| (s, began));
         }
     }
 
@@ -4822,6 +4829,25 @@ pub(crate) mod tests {
         assert!(d.unlocked_now().is_ok());
         assert_eq!(d.sync_whole(), Ok(true));
         assert_eq!(d.get_file("beans.txt").unwrap(), b"beans");
+    }
+
+    // A sync that left a call for someone is not whole, for what goes for good
+    // by it and for everyone who asks after that
+    #[cfg(unix)]
+    #[test]
+    fn a_sync_that_left_a_call_is_whole_to_nobody() {
+        use commonty_storage::boxes::PieceStore as _;
+        let tmp = tempfile::tempdir().unwrap();
+        let (d, slow) = crate::testing::with_slow_box(tmp.path());
+        let box_ = crate::net::Reach::new(slow);
+        d.giving.wait_begins();
+        assert!(d.giving.within(|| box_.free()).is_err(), "left");
+        d.giving.wait_ends();
+        let before = d.heard_whole();
+        assert_eq!(d.sync_whole(), Ok(false), "taken for a whole one after the look");
+        assert_eq!(d.heard_whole(), before, "noted as whole");
+        assert_eq!(d.sync_whole(), Ok(true));
+        assert!(d.heard_whole() > before);
     }
 
     // Someone changes something all the time: the sync still ends, and what
