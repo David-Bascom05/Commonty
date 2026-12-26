@@ -7,7 +7,7 @@ import { popup } from "../../kit/popup.js";
 import { failure } from "../../kit/failure.js";
 
 const FORMATS = [{ value: "pdf", label: "PDF", line: "To read or print, the same everywhere" }, { value: "html", label: "HTML", line: "A web page, opened by any browser" },
-  { value: "markdown", label: "Markdown", line: "Plain text, for another app" }];
+  { value: "markdown", label: "Markdown", line: "Plain text, for another app. Pictures by their names" }];
 // work shorter than this shows nothing: it would only flicker
 const SOON = 500;
 // closes the last "Saved": its Open is for the file saved last, so one stands at a time
@@ -46,9 +46,33 @@ async function drawn(signs, pictureOf) {
   return out;
 }
 
+// The pictures in the page, as large as a printed page needs and no larger.
+// `sourceOf(p)`: an address of one. One that does not open is left out: its
+// name stands there, and the person is told
+const MOST = 1600;
+async function pictured(list, sourceOf) {
+  const out = [];
+  for (const p of list) {
+    try {
+      const img = el("img", { crossOrigin: "anonymous", src: await sourceOf(p) });
+      await img.decode();
+      const by = Math.min(1, MOST / Math.max(img.naturalWidth, img.naturalHeight));
+      const on = el("canvas", { width: Math.max(1, Math.round(img.naturalWidth * by)), height: Math.max(1, Math.round(img.naturalHeight * by)) });
+      const to = on.getContext("2d");
+      // (a JPEG has no see-through: the paper is behind it)
+      if (!p.small) { to.fillStyle = "white"; to.fillRect(0, 0, on.width, on.height); }
+      to.drawImage(img, 0, 0, on.width, on.height);
+      const base64 = (p.small ? on.toDataURL("image/png") : on.toDataURL("image/jpeg", 0.88)).split(",")[1];
+      on.width = 0; // its memory is given back now
+      out.push({ key: p.key, base64 });
+    } catch { /* counted by who asked */ }
+  }
+  return out;
+}
+
 // ask: the `pages` command; ready(): what is typed is with the app; `inside`:
 // how many pages stand in this one
-export function exportPage(page, { ask, ready, fail, toast, inside, pictureOf }) {
+export function exportPage(page, { ask, ready, fail, toast, inside, pictureOf, sourceOf }) {
   let as = "pdf", all = false;
   const format = el("c-choice", { cols: 1, value: as, options: FORMATS, onchange: (e) => { as = e.detail; } });
   const wrong = el("c-notice", { tone: "warn", hidden: true });
@@ -63,12 +87,14 @@ export function exportPage(page, { ask, ready, fail, toast, inside, pictureOf })
       const place = await ask({ do: "export_place", page, format: as });
       if (!place.ok) return;
       timer = setTimeout(() => { go.busy = true; }, SOON);
-      const signs = as === "pdf" ? await drawn((await ask({ do: "export_signs", page, inside: all })).signs, pictureOf) : [];
-      const r = await ask({ do: "export", page, format: as, inside: all, at: place.at, signs });
+      const want = as === "markdown" ? { signs: [], pictures: [] } : await ask({ do: "export_signs", page, format: as, inside: all });
+      const signs = await drawn(want.signs, pictureOf), pictures = await pictured(want.pictures, sourceOf);
+      const lost = want.pictures.length - pictures.length;
+      const r = await ask({ do: "export", page, format: as, inside: all, at: place.at, signs, pictures });
       if (!r.ok) return;
       p.close();
       saved?.();
-      saved = await toast(`Saved ${r.name}`, "long", [["Open", open("export_open")], ...(r.folder ? [["Show in folder", open("export_show")]] : [])]);
+      saved = await toast(`Saved ${r.name}${lost ? `, without ${lost} picture${lost === 1 ? "" : "s"} that did not open` : ""}`, "long", [["Open", open("export_open")], ...(r.folder ? [["Show in folder", open("export_show")]] : [])]);
     } catch (e) {
       // (the person closed the window meanwhile: it is said all the same)
       if (!wrong.isConnected) { fail(e); return; }

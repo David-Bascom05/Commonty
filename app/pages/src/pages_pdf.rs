@@ -79,7 +79,7 @@ const BOLD: [u16; 224] = [
 
 /// The pictures the window drew, by what is on them and whether it is bold
 #[derive(Default)]
-pub struct Signs(BTreeMap<(String, bool), Sign>);
+pub struct Signs(BTreeMap<(String, bool), Sign>, BTreeMap<String, Sign>);
 // `at`: its place among them
 struct Sign { at: usize, jpeg: Vec<u8>, w: u16, h: u16, grey: bool }
 
@@ -91,6 +91,13 @@ impl Signs {
         let key = (what.to_string(), bold);
         let at = self.0.get(&key).map_or(self.0.len(), |s| s.at);
         self.0.insert(key, Sign { at, jpeg, w, h, grey: colours == 1 });
+    }
+    /// Takes a picture that stands in the page, by its name there (pages_pictures.rs)
+    pub fn picture(&mut self, key: &str, jpeg: Vec<u8>) {
+        let Some((w, h, colours)) = jpeg_size(&jpeg) else { return };
+        if w == 0 || h == 0 || !matches!(colours, 1 | 3) || self.1.contains_key(key) { return; }
+        let at = self.1.len();
+        self.1.insert(key.to_string(), Sign { at, jpeg, w, h, grey: colours == 1 });
     }
 }
 
@@ -217,6 +224,22 @@ enum Rule {
     /// a line of a table's row: how many columns, whether the row ends with it,
     /// whether it is the head, and how high the row is, at its first line
     Row { columns: usize, last: bool, head: bool, high: f32 },
+    /// a picture: its place among them, and its size on the page
+    Picture { at: usize, wide: f32, high: f32 },
+}
+// under a picture
+const CLEAR: f32 = 4.0;
+// (one in a link's card is small)
+const CARD: (f32, f32) = (160.0, 110.0);
+
+// a picture as large as on a screen, where that has room
+fn picture(b: &Value, depth: usize, with: &With) -> Option<Line> {
+    let p = with.signs.1.get(b["picture"].as_str()?)?;
+    let indent = 14.0 * depth as f32;
+    let most = if b["type"] == "preview" { CARD } else { (W - 2.0 * MARGIN - indent, H - 2.0 * MARGIN - CLEAR - REST) };
+    let (w, h) = (f32::from(p.w), f32::from(p.h));
+    let by = (most.0 / w).min(most.1 / h).min(0.75);
+    Some(Line { indent, gap: 6.0, rule: Some(Rule::Picture { at: p.at, wide: w * by, high: h * by }), ..Line::default() })
 }
 // between a table's words and its lines: at the sides, and under a row
 const SIDE: f32 = 5.0;
@@ -263,6 +286,7 @@ fn lines(title: &str, blocks: &[Value], with: &With) -> Vec<Line> {
             if b["text"].as_str().is_none_or(str::is_empty) { continue; }
         }
         let (kind, text) = (b["type"].as_str().unwrap_or("text"), b["text"].as_str().unwrap_or_default());
+        if let Some(p) = picture(b, depth, with) { lines.push(p); if kind != "preview" { continue; } }
         let add = |lines: &mut Vec<Line>, size, bold, indent: f32, gap, text| add(lines, size, bold, indent + 14.0 * depth as f32, gap, text);
         match kind {
             "h1" => add(&mut lines, 18.0, true, 0.0, 10.0, text.into()),
@@ -281,6 +305,7 @@ fn lines(title: &str, blocks: &[Value], with: &With) -> Vec<Line> {
             }
             "divider" => lines.push(Line { size: 11.0, rule: Some(Rule::Across), ..Line::default() }),
             "file" => add(&mut lines, 11.0, false, 0.0, 4.0, format!("File: {}", b["name"].as_str().unwrap_or_default())),
+            "photo" => add(&mut lines, 11.0, false, 0.0, 4.0, crate::pages_md::PHOTO.into()),
             _ => add(&mut lines, 11.0, false, 0.0, 5.0, text.into()),
         }
     }
@@ -311,7 +336,7 @@ pub fn export_pdf(title: &str, blocks: &[Value], with: &With) -> Vec<u8> {
         stroke(cur, x, top, (x, low));
     };
     for Line { size, bold, indent, gap, beside, parts, rule } in lines(title, blocks, with) {
-        let lead = if beside { 0.0 } else { size * LEAD };
+        let lead = match rule { _ if beside => 0.0, Some(Rule::Picture { high, .. }) => high + CLEAR, _ => size * LEAD };
         if !beside { y -= std::mem::take(&mut under); }
         let end = if let Some(Rule::Row { last: true, .. }) = rule { UNDER } else { 0.0 };
         // a row stays whole where a page can hold it
@@ -341,6 +366,7 @@ pub fn export_pdf(title: &str, blocks: &[Value], with: &With) -> Vec<u8> {
                 down(&mut cur, columns, top, low);
                 (under, open) = (end, (!last).then_some(columns));
             }
+            Some(Rule::Picture { at, wide, high }) => cur.extend_from_slice(format!("q {wide:.2} 0 0 {high:.2} {:.2} {:.2} cm /P{at} Do Q\n", MARGIN + indent, y + CLEAR).as_bytes()),
             None => {}
         }
         let mut x = MARGIN + indent;
@@ -370,8 +396,8 @@ pub fn export_pdf(title: &str, blocks: &[Value], with: &With) -> Vec<u8> {
     pages.push(cur);
     // the objects: 1 catalog, 2 pages, 3 and 4 the fonts, the pictures' names
     // and the pictures if there are any, then a page and its content each
-    let mut drawn: Vec<&Sign> = with.signs.0.values().collect();
-    drawn.sort_by_key(|s| s.at);
+    let mut drawn: Vec<(char, &Sign)> = with.signs.0.values().map(|s| ('S', s)).chain(with.signs.1.values().map(|s| ('P', s))).collect();
+    drawn.sort_by_key(|(kind, s)| (*kind, s.at));
     let first = if drawn.is_empty() { 5 } else { 6 + drawn.len() };
     let mut objs: Vec<Vec<u8>> = vec![];
     let kids: String = (0..pages.len()).map(|i| format!("{} 0 R ", first + 2 * i)).collect();
@@ -386,9 +412,9 @@ pub fn export_pdf(title: &str, blocks: &[Value], with: &With) -> Vec<u8> {
         s
     };
     if !drawn.is_empty() {
-        let names: String = (0..drawn.len()).map(|i| format!("/S{i} {} 0 R ", 6 + i)).collect();
+        let names: String = drawn.iter().enumerate().map(|(i, (kind, s))| format!("/{kind}{} {} 0 R ", s.at, 6 + i)).collect();
         objs.push(format!("<< {names}>>").into_bytes());
-        for d in &drawn {
+        for (_, d) in &drawn {
             objs.push(stream(format!("/Type /XObject /Subtype /Image /Width {} /Height {} /BitsPerComponent 8 /ColorSpace /{} /Filter /DCTDecode ", d.w, d.h, if d.grey { "DeviceGray" } else { "DeviceRGB" }), &d.jpeg));
         }
     }

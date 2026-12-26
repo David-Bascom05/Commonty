@@ -540,6 +540,9 @@ impl Pages {
             let name = format!("{} {title}", b["icon"].as_str().unwrap_or_default());
             *b = json!({ "type": "text", "text": name.trim() });
         }
+        for b in blocks.iter_mut() {
+            if let Some(key) = crate::pages_pictures::of(b) { b["picture"] = json!(key); }
+        }
         // a file put into it by its own
         for b in blocks.iter_mut() {
             if let Some(name) = b["name"].as_str().filter(|n| file_parts(n).is_some()).map(|n| file_name(n).to_string()) { b["name"] = json!(name); }
@@ -547,17 +550,22 @@ impl Pages {
         Ok((title, blocks))
     }
 
-    // what a PDF of the page needs drawn, for the window to draw (pages_pdf.rs)
+    // what a PDF of the page needs drawn, for the window to draw (pages_pdf.rs), and
+    // the pictures in the page, which it gives along (pages_pictures.rs)
     fn export_signs(&mut self, a: &Value) -> Result<Value, String> {
         let (title, mut blocks) = self.exports(a)?;
+        let web = a["format"] == "html";
+        let pictures = crate::pages_pictures::wanted(&blocks, web);
+        if web { return Ok(json!({ "signs": [], "pictures": pictures })); }
         let own = own_emoji(&mut blocks);
         let signs = crate::pages_pdf::signs(&title, &blocks, &own).into_iter();
-        Ok(json!({ "signs": signs.map(|(s, bold)| if own.iter().any(|o| o.0 == s) { json!({ "file": s, "bold": bold }) } else { json!({ "text": s, "bold": bold }) }).collect::<Vec<_>>() }))
+        Ok(json!({ "signs": signs.map(|(s, bold)| if own.iter().any(|o| o.0 == s) { json!({ "file": s, "bold": bold }) } else { json!({ "text": s, "bold": bold }) }).collect::<Vec<_>>(), "pictures": pictures }))
     }
 
     fn export(&mut self, a: &Value) -> Result<Value, String> {
         let (title, mut blocks) = self.exports(a)?;
         let name = export_name(&title, a["format"].as_str())?;
+        let pictures = crate::pages_pictures::given(&a["pictures"])?;
         Ok(match a["format"].as_str() {
             // a PDF is bytes: it goes as base64, the name saying so
             Some("pdf") => {
@@ -569,9 +577,13 @@ impl Pages {
                     let (Some(what), Some(jpeg)) = (s["file"].as_str().or(s["text"].as_str()), s["jpeg"].as_str()) else { continue };
                     signs.put(what, s["bold"] == true, STANDARD.decode(jpeg).map_err(|e| format!("a drawn sign: {e}"))?);
                 }
+                for (key, bytes) in pictures { signs.picture(&key, bytes); }
                 json!({ "name": name, "base64": STANDARD.encode(crate::pages_pdf::export_pdf(&title, &blocks, &crate::pages_pdf::With { own: &own, signs: &signs })) })
             }
-            Some("html") => json!({ "name": name, "text": crate::pages_md::export_html(&title, &blocks) }),
+            Some("html") => {
+                crate::pages_pictures::put(&mut blocks, &pictures);
+                json!({ "name": name, "text": crate::pages_md::export_html(&title, &blocks) })
+            }
             _ => json!({ "name": name, "text": crate::pages_md::export_markdown(&title, &blocks) }),
         })
     }
