@@ -785,7 +785,7 @@ forgets what was answered to it and to its first letters.
 are in the listing. The first 256 KB are asked for in one request, sent to
 the server the Archive names for the item, and each 64 KB is used as it lands:
 the first sound waits for the first of them, or for the one behind a picture
-in the file's tag. The start of a song is asked for ahead when the pointer rests on
+in the file's tag, which is asked for as soon as the first bytes say where it is. The start of a song is asked for ahead when the pointer rests on
 it for 120 ms or a finger touches it, when its record is opened, and when one
 of the three songs before it plays: a press then waits for nothing. The last
 40 such starts are kept in memory. The next song, whatever its source, is also

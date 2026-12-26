@@ -57,7 +57,7 @@ type Block = (u64, Vec<u8>);
 struct Coming { head: Option<(u64, Head)>, reading: bool, ahead: Option<u64>, left: bool }
 type Head = ureq::BodyReader<'static>;
 /// Whether what is read is still wanted: looked at every `STEP` of an answer.
-type Wanted<'a> = &'a dyn Fn() -> bool;
+type Wanted<'a> = &'a (dyn Fn() -> bool + Sync);
 const STEP: usize = 8 * 1024;
 
 /// Up to `most` bytes of an answer, as long as they are wanted: one let go of ends its connection,
@@ -304,7 +304,22 @@ impl Remote {
             }
         };
         let most = (end - i * BLOCK).min(BLOCK) as usize;
-        let b = taken(&mut body, most, wanted)?;
+        let mut b = taken(&mut body, if i == 0 { most.min(STEP) } else { most }, wanted)?;
+        // its first bytes say where the sound begins: behind a picture that this answer does not get past,
+        // that place is asked for now, while the rest of the first part comes
+        let place = if i == 0 { commonty_music_play::source::tag_len(&b) / BLOCK } else { 0 };
+        if place >= HEAD && place * BLOCK < self.size {
+            std::thread::scope(|s| -> io::Result<()> {
+                s.spawn(|| { let _ = self.ask(place, false, wanted); }); // not come: who needs it asks for it
+                b.extend(taken(&mut body, most - b.len(), wanted)?);
+                drop(body); // the picture is not asked for
+                Ok(())
+            })?;
+            if b.len() < most { return Err(io::Error::new(io::ErrorKind::NotConnected, "it broke off")); }
+            self.start.lock().unwrap_or_else(|e| e.into_inner()).push((0, b));
+            return Ok(None);
+        }
+        if b.len() < most { b.extend(taken(&mut body, most - b.len(), wanted)?); }
         if b.len() < most { return Err(io::Error::new(io::ErrorKind::NotConnected, "it broke off")); }
         self.start.lock().unwrap_or_else(|e| e.into_inner()).push((i, b));
         Ok(((i + 1) * BLOCK < end).then_some((i + 1, body)))
@@ -713,6 +728,43 @@ pub(crate) mod tests {
             assert!(sent.load(Ordering::SeqCst) >= (HEAD * BLOCK) as usize, "{}", sent.load(Ordering::SeqCst));
         });
         assert!(asked.load(Ordering::SeqCst) >= (HEAD * BLOCK) as usize);
+    }
+
+    #[test]
+    fn behind_a_picture_the_sound_is_asked_for_while_the_first_part_still_comes() {
+        let mut file = data(BLOCK as usize * 12);
+        let tag = 500_000u32; // its sound begins in the eighth part
+        file[..10].copy_from_slice(&[b'I', b'D', b'3', 3, 0, 0, (tag >> 21) as u8 & 0x7f, (tag >> 14) as u8 & 0x7f, (tag >> 7) as u8 & 0x7f, tag as u8 & 0x7f]);
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://127.0.0.1:{}/a.mp3", l.local_addr().unwrap().port());
+        let (sent, asked) = (file.clone(), Arc::new(Mutex::new(Vec::new())));
+        let (list, (two, second)) = (asked.clone(), std::sync::mpsc::channel::<()>());
+        let second = Arc::new(Mutex::new(second));
+        std::thread::spawn(move || for c in l.incoming().flatten() {
+            let (sent, list, two, second) = (sent.clone(), list.clone(), two.clone(), second.clone());
+            std::thread::spawn(move || -> io::Result<()> {
+                let mut r = BufReader::new(c.try_clone()?);
+                let (mut c, mut line, mut want) = (c, String::new(), (0, 0));
+                while r.read_line(&mut line)? > 2 {
+                    if let Some(v) = line.to_lowercase().strip_prefix("range: bytes=") { let (a, b) = v.trim().split_once('-').unwrap(); want = (a.parse::<usize>().unwrap(), b.parse::<usize>().unwrap()); }
+                    line.clear();
+                }
+                list.lock().unwrap().push(want.0);
+                write!(c, "HTTP/1.1 206 Partial Content\r\ncontent-range: bytes {}-{}/{}\r\ncontent-length: {}\r\n\r\n", want.0, want.1, sent.len(), want.1 - want.0 + 1)?;
+                let at = if want.0 == 0 { STEP } else { two.send(()).unwrap(); 0 };
+                c.write_all(&sent[want.0..want.0 + at])?;
+                // the rest of the first answer is held back until the second question is here
+                if want.0 == 0 { second.lock().unwrap().recv_timeout(Duration::from_secs(20)).map_err(io::Error::other)?; }
+                c.write_all(&sent[want.0 + at..=want.1])
+            });
+        });
+        let r = Remote::listed_here(&url, file.len() as u64, &new_agent(false));
+        let mut buf = vec![0u8; 4096];
+        for at in [0, u64::from(tag) + 10, BLOCK - 9] {
+            assert_eq!(r.read_at(at, &mut buf).unwrap(), 4096);
+            assert!(buf == file[at as usize..at as usize + 4096]);
+        }
+        assert_eq!(asked.lock().unwrap()[..2], [0, 7 * BLOCK as usize]);
     }
 
     #[test]
