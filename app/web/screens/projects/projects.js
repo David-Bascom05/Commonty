@@ -1798,7 +1798,7 @@ function drawIssue() {
   const rels = el("section", { className: "pj-rels" }, el("h3", { text: "Relations" }),
     ...v.relations.map((x) => el("div", { className: "pj-rel" },
       el("span", { className: "kind", text: relWord(x) }),
-      el("button", { type: "button", className: "pj-link", onclick: () => openIssue(x.other) }, x.status ? markOfStatus(m, statusOf(m, x.status)) : null, el("span", { className: "key", text: x.key ?? "" }), el("span", { className: "t", text: x.title ?? "" })),
+      el("button", { type: "button", className: "pj-link", title: `${x.key ?? ""} ${x.title ?? ""}`, onclick: () => openIssue(x.other) }, x.status ? markOfStatus(m, statusOf(m, x.status)) : null, el("span", { className: "key", text: x.key ?? "" }), el("span", { className: "t", text: x.title ?? "" })),
       el("button", { type: "button", className: "pj-x", ariaLabel: "Remove relation", onclick: () => {
         v.relations = v.relations.filter((y) => y !== x);
         draw();

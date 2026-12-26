@@ -346,6 +346,13 @@ button.pj-sym:hover, button.pj-sym[aria-expanded="true"] { background: var(--pic
   .pj-picked .foot { margin-top: var(--s2); padding-top: var(--s2); min-height: 64px; } /* beside the round button over the page */
 }
 
+/* no room for two columns beside the sidebar: an issue's properties over its text */
+@media (max-width: 920px) {
+  .pj-cycle { grid-template: "mark name progress" "mark dates dates" / 20px minmax(0, 1fr) auto; row-gap: 2px; } .pj-cycle .mark { grid-area: mark; } .pj-cycle .name { grid-area: name; } .pj-cycle .dates { grid-area: dates; } .pj-cycle .pj-progress { grid-area: progress; }
+  .pj-issue-cols { grid-template-columns: 1fr; }
+  .pj-props { position: static; order: -1; flex-flow: row wrap; gap: 0 var(--s1); padding: var(--s2); }
+  .pj-props > .pj-prop:not(.sym) { flex: 1 0 100%; }
+}
 @media (max-width: 720px) {
   .pj-page { grid-template-columns: 1fr; height: auto; }
   .pj-nav { flex-direction: row; overflow-x: auto; border-right: 0; border-bottom: 1px solid var(--line-soft); padding: var(--s2); }
@@ -355,7 +362,6 @@ button.pj-sym:hover, button.pj-sym[aria-expanded="true"] { background: var(--pic
   .pj-new kbd { display: none; }
   .pj-bar { padding: var(--s2) var(--s3); top: 0; }
   .pj-row { grid-template-columns: 26px 64px 26px minmax(0, 1fr) 28px; gap: 6px; padding: 0 var(--s3); }
-  .pj-cycle { grid-template: "mark name progress" "mark dates dates" / 20px minmax(0, 1fr) auto; row-gap: 2px; } .pj-cycle .mark { grid-area: mark; } .pj-cycle .name { grid-area: name; } .pj-cycle .dates { grid-area: dates; } .pj-cycle .pj-progress { grid-area: progress; }
   .pj-pick-box { display: none; } .pj-project-issues .pj-row { padding-left: var(--s2); }
   .pj-row .pj-syms, .pj-row .acts { display: none; }
   .pj-issue-head, .pj-project .pj-bar { column-gap: var(--s1); }
@@ -363,11 +369,8 @@ button.pj-sym:hover, button.pj-sym[aria-expanded="true"] { background: var(--pic
   .pj-cell-col, .pj-colhead { scroll-snap-align: start; }
   /* the last button of the page clear of the round one over it */
   .pj-issue { padding: var(--s3) var(--s3) 84px; }
-  .pj-issue-cols { grid-template-columns: 1fr; }
   .pj-issue-main { padding-left: 0; }
   /* its symbols on a few lines, the title in view under them */
-  .pj-props { position: static; order: -1; flex-flow: row wrap; gap: 0 var(--s1); padding: var(--s2); }
-  .pj-props > .pj-prop:not(.sym) { flex: 1 0 100%; }
   .pj-doc { padding: var(--s4) var(--s3) var(--s8); gap: var(--s5); }
   .pj-project-row { grid-template-columns: 28px minmax(0, 1fr) auto 28px; }
   .pj-project-row > :nth-child(4), .pj-project-row > :nth-child(5) { display: none; }
