@@ -92,7 +92,7 @@ fn pushed(d: &Device, tmp: &Path, pushes: usize, files: usize, size: usize) {
         d.with_client_mut(|c| {
             let up = [commonty_git::repo::Update { src: Some(tip.clone()), dst: "refs/heads/main".into(), force: false }];
             let fresh = commonty_git::repo::Fresh::sync(c, 0);
-            let (answers, _) = commonty_git::repo::push(c, &g, "garden", "maria", &up, &listed, &fresh, &kept, &|_, _| true);
+            let (answers, _) = commonty_git::repo::push(c, &g, "first-garden", "maria", &up, &listed, &fresh, &kept, &|_, _| true);
             answers.into_iter().try_for_each(|(_, a)| a)
         }).unwrap();
         listed.insert("refs/heads/main".to_string(), tip);
@@ -101,7 +101,7 @@ fn pushed(d: &Device, tmp: &Path, pushes: usize, files: usize, size: usize) {
 }
 
 fn page() -> [Value; 4] {
-    [json!({ "do": "repo", "repo": "garden" }), json!({ "do": "tree", "repo": "garden" }), json!({ "do": "commits", "repo": "garden" }), json!({ "do": "readme", "repo": "garden" })]
+    [json!({ "do": "repo", "repo": "first-garden" }), json!({ "do": "tree", "repo": "first-garden" }), json!({ "do": "commits", "repo": "first-garden" }), json!({ "do": "readme", "repo": "first-garden" })]
 }
 
 fn act(v: &Value) -> commonty_git::app::Action {
@@ -114,7 +114,7 @@ fn open(tmp: &Path, c: &mut Client) -> (Vec<(String, Duration, Value)>, Duration
     let began = Instant::now();
     let list = local.run(c, act(&json!({ "do": "repos" }))).unwrap();
     let mut got = vec![("repos".to_string(), began.elapsed(), list)];
-    let going = local.beginning("garden");
+    let going = local.beginning("first-garden");
     let whole = std::thread::scope(|s| {
         let behind = s.spawn(|| {
             let _going = going;
@@ -131,6 +131,7 @@ fn open(tmp: &Path, c: &mut Client) -> (Vec<(String, Duration, Value)>, Duration
     (got, whole)
 }
 
+// a name no other test pushes to: a push says so by name to the whole process
 #[test]
 fn the_front_page_is_there_before_the_copy_is_whole() {
     let tmp = tempfile::tempdir().unwrap();
@@ -142,11 +143,11 @@ fn the_front_page_is_there_before_the_copy_is_whole() {
         assert!(*at < whole / 2, "{what} at {at:?}, the copy at {whole:?}");
     }
     let of = |what: &str| &got.iter().find(|g| g.0 == what).unwrap().2;
-    assert_eq!(of("repos")[0]["name"], "garden");
+    assert_eq!(of("repos")[0]["name"], "first-garden");
     assert_eq!(of("readme")["text"], "# Garden\n\nPush 1\n");
     // the whole copy says the same, but for the files' sizes and the language
     let local = Local::new(&tmp.path().join("two/git"), "maria");
-    assert!(!local.cold("garden") && !tmp.path().join("two/git/kept/garden/first.git").exists());
+    assert!(!local.cold("first-garden") && !tmp.path().join("two/git/kept/first-garden/first.git").exists());
     let now = |i: usize| local.quick(&act(&page()[i])).unwrap().unwrap();
     assert_eq!(&now(2), of("commits"));
     assert_eq!(&now(3), of("readme"));
@@ -167,20 +168,20 @@ fn the_app_fetches_a_first_copy_once_behind_the_page() {
     let (d, _) = with_slow_box(&dir);
     pushed(&d, tmp.path(), 2, 3, 2 << 20);
     let local = crate::git::local(&d, &dir.join("git"), "maria");
-    assert!(local.cold("garden"));
+    assert!(local.cold("first-garden"));
     let list = d.git_in(None, act(&json!({ "do": "repos" }))).unwrap();
-    assert_eq!(list[0]["name"], "garden");
-    assert!(local.cold("garden"), "the list made the copy");
+    assert_eq!(list[0]["name"], "first-garden");
+    assert!(local.cold("first-garden"), "the list made the copy");
     let ask = |a: &Value| d.git_in(None, act(a)).unwrap();
     let got: Vec<Value> = std::thread::scope(|s| page().map(|a| s.spawn(move || ask(&a))).into_iter().map(|t| t.join().unwrap()).collect());
     assert_eq!(got[3]["text"], "# Garden\n\nPush 1\n");
     assert_eq!(got[2]["commits"].as_array().unwrap().len(), 2);
     // a file only the whole copy has, waited for
-    let blob = ask(&json!({ "do": "blob", "repo": "garden", "path": "assets/0-0.bin" }));
+    let blob = ask(&json!({ "do": "blob", "repo": "first-garden", "path": "assets/0-0.bin" }));
     assert_eq!(blob["size"], 2 << 20);
     assert!(d.git_in(None, act(&json!({ "do": "repo", "repo": "nothing" }))).is_err());
     let began = Instant::now();
-    while local.cold("garden") || dir.join("git/kept/garden/first.git").exists() {
+    while local.cold("first-garden") || dir.join("git/kept/first-garden/first.git").exists() {
         assert!(began.elapsed() < Duration::from_secs(30), "never whole");
         std::thread::sleep(Duration::from_millis(5));
     }
