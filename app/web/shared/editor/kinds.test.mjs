@@ -23,6 +23,7 @@ test("a command is found by any word a person would try", () => {
     turn: ["turn into", "turn", "convert", "become"], colour: ["colour", "color", "text colour", "text color", "background", "highlight"],
     copy: ["duplicate", "copy", "clone"], up: ["move up", "move", "up"], down: ["down", "move down"], moveout: ["move to", "move to page", "transfer"], comment: ["comment", "discuss"], delete: ["delete", "remove", "trash"],
     tone: ["red", "red behind", "red background", "green", "gray", "yellow highlight", "no colour"], become: ["turn into heading", "turn into quote"],
+    template: ["template", "meeting notes", "recipe", "boilerplate"],
     history: ["history", "versions"], export: ["export", "download", "print"], address: ["share", "copy link"],
   };
   for (const [what, words] of Object.entries(by)) for (const w of words) assert.equal(found(w)[0] && name(found(w)[0]), what, w);
