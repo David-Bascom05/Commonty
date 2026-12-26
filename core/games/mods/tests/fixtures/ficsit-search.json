@@ -1,0 +1,175 @@
+{
+ "data": {
+  "getMods": {
+   "mods": [
+    {
+     "mod_reference": "AreaActions",
+     "name": "Area Actions",
+     "short_description": "Do stuff that usually takes too long, with just a few clicks",
+     "downloads": 213607,
+     "versions": [
+      {
+       "game_version": ">=210096",
+       "targets": [
+        {
+         "targetName": "Windows"
+        }
+       ]
+      },
+      {
+       "game_version": ">=173618",
+       "targets": [
+        {
+         "targetName": "Windows"
+        }
+       ]
+      },
+      {
+       "game_version": ">=150216",
+       "targets": [
+        {
+         "targetName": "Windows"
+        }
+       ]
+      },
+      {
+       "game_version": ">=117050",
+       "targets": [
+        {
+         "targetName": "Windows"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "mod_reference": "AreaActionsReborn",
+     "name": "Area Actions Reborn",
+     "short_description": "Copy and paste, clear machine inventories, dismantle entire factories.",
+     "downloads": 441,
+     "versions": [
+      {
+       "game_version": ">=520140",
+       "targets": [
+        {
+         "targetName": "LinuxServer"
+        },
+        {
+         "targetName": "Windows"
+        },
+        {
+         "targetName": "WindowsServer"
+        }
+       ]
+      },
+      {
+       "game_version": ">=520140",
+       "targets": [
+        {
+         "targetName": "LinuxServer"
+        },
+        {
+         "targetName": "Windows"
+        },
+        {
+         "targetName": "WindowsServer"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "mod_reference": "RadioactiveAdditions",
+     "name": "Radioactive Additions",
+     "short_description": "Adds late-game radiation-based recipes and buildings.",
+     "downloads": 596,
+     "versions": [
+      {
+       "game_version": ">=383729",
+       "targets": [
+        {
+         "targetName": "LinuxServer"
+        },
+        {
+         "targetName": "Windows"
+        },
+        {
+         "targetName": "WindowsServer"
+        }
+       ]
+      },
+      {
+       "game_version": ">=383729",
+       "targets": [
+        {
+         "targetName": "LinuxServer"
+        },
+        {
+         "targetName": "Windows"
+        },
+        {
+         "targetName": "WindowsServer"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "mod_reference": "BetterJunctions",
+     "name": "BetterJunctions",
+     "short_description": "Keeps self-driving trucks from gridlocking at crossroads",
+     "downloads": 4661,
+     "versions": [
+      {
+       "game_version": ">=520140",
+       "targets": [
+        {
+         "targetName": "LinuxServer"
+        },
+        {
+         "targetName": "Windows"
+        },
+        {
+         "targetName": "WindowsServer"
+        }
+       ]
+      },
+      {
+       "game_version": ">=520140",
+       "targets": [
+        {
+         "targetName": "Windows"
+        },
+        {
+         "targetName": "WindowsServer"
+        }
+       ]
+      },
+      {
+       "game_version": ">=502094",
+       "targets": [
+        {
+         "targetName": "Windows"
+        },
+        {
+         "targetName": "WindowsServer"
+        }
+       ]
+      },
+      {
+       "game_version": ">=502094",
+       "targets": [
+        {
+         "targetName": "Windows"
+        },
+        {
+         "targetName": "WindowsServer"
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  }
+ }
+}

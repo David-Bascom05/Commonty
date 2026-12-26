@@ -23,7 +23,7 @@ fn zip_of(entries: &[(&str, &[u8])]) -> Vec<u8> {
 }
 
 fn plugins() -> Mods {
-    Mods { source: ModSource::Thunderstore, folder: "BepInEx/plugins".into(), loader: None, community: Some("valheim".into()) }
+    Mods { source: ModSource::Thunderstore, folder: "BepInEx/plugins".into(), loader: None, community: Some("valheim".into()), build: None, players: Default::default() }
 }
 
 #[test]
@@ -101,7 +101,7 @@ fn a_mod_archive_climbing_out_writes_nothing_and_odd_names_are_refused() {
     let ok = mods::install(&f, &m, "Pack.zip", &zip_of(&[("a.dll", b"x")])).unwrap();
     assert_eq!((ok.name.as_str(), ok.on), ("Pack", true));
     mods::switch(&f, &m, "Pack", false).unwrap();
-    assert_eq!(mods::list(&f, &m).unwrap(), [mods::Installed { name: "Pack".into(), on: false }]);
+    assert_eq!(mods::list(&f, &m).unwrap(), [mods::Installed { name: "Pack".into(), on: false, version: None }]);
 }
 
 #[test]

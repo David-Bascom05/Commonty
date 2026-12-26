@@ -442,6 +442,11 @@ pub fn org(device: State<'_, Device>, action: commonty_app_core::org::Org) -> Re
 #[tauri::command(async)]
 pub fn games(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
     device.activity();
+    // the page a player installs a mod from
+    if action["do"] == "modPage" {
+        device.unlocked_here()?;
+        return if action["url"].as_str().is_some_and(|u| u.starts_with("https://ficsit.app/mod/")) { open_site(&app, &action) } else { Err("not a mod's page".into()) };
+    }
     // a kept world saved where the person picks
     #[cfg(not(target_os = "android"))]
     if action["do"] == "download" {

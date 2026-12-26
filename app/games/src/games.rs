@@ -49,6 +49,10 @@ const NONE_RUNS: [&str; 3] = ["the server is asleep", "the server is not running
 const CONFIGURE_FOR: u64 = 900;
 /// a mod's file, at most, in one ask (the ask is at most 8 MiB, in base64)
 pub const MOD_MOST: usize = 6 << 20;
+// a piece of one sent to a box that takes them so
+const MOD_PIECE: usize = 4 << 20;
+// what the box of an older release says of a game it knows no mods for
+const NO_MODS_THERE: &str = "this game takes no mods";
 /// Join shows a server starting this long at most while it wakes
 const JOINING_FOR: u64 = 300;
 
@@ -232,7 +236,7 @@ pub struct Games {
     waits: Mutex<BTreeMap<String, Arc<()>>>,
 }
 
-fn catalogue() -> &'static Catalogue {
+pub(crate) fn catalogue() -> &'static Catalogue {
     static C: OnceLock<Catalogue> = OnceLock::new();
     C.get_or_init(bundled)
 }
@@ -704,7 +708,8 @@ impl Games {
         if up {
             h.players = self.ask(src, &k, node_ask(&k.node, json!({ "do": "players" })), LOOK_WAIT).unwrap_or(Value::Null);
             if catalogue().game(&game).is_some_and(|g| g.mods.is_some()) {
-                h.mods = self.ask(src, &k, node_ask(&k.node, json!({ "do": "mods" })), LOOK_WAIT).unwrap_or(Value::Null);
+                h.mods = self.ask(src, &k, node_ask(&k.node, json!({ "do": "mods" })), LOOK_WAIT)
+                    .unwrap_or_else(|e| if e.contains(NO_MODS_THERE) { json!({ "older": true }) } else { Value::Null });
             }
         }
         if h.players.is_null() {
@@ -762,6 +767,7 @@ impl Games {
         p["backupFailed"] = json!(took);
         // a world from another host: the owner's, where it can be laid out
         let takes = crate::games_worlds::Uploads::of(p["game"].as_str().unwrap_or_default()).is_some();
+        p["modsOlder"] = json!(heard.mods["older"] == true);
         p["can"]["upload"] = json!(cfg!(not(target_os = "android")) && takes && p["owner"].is_null());
         // one tap for someone already on another server of theirs; anyone else
         // is invited by typing their exact username. The page is never given
@@ -783,6 +789,17 @@ impl Games {
         }
         Ok(p)
     }
+}
+
+/// A server's mods as the page lists them: Satisfactory's with the page each
+/// is installed from
+pub fn mods_shown(g: Option<&Game>, heard: &Value) -> Value {
+    let ficsit = g.and_then(|g| g.mods.as_ref()).is_some_and(|m| m.source == ModSource::Ficsit);
+    let mut mods = heard["mods"].as_array().cloned().unwrap_or_default();
+    for m in mods.iter_mut().filter(|_| ficsit) {
+        m["page"] = json!(commonty_games_mods::ficsit::page(m["name"].as_str().unwrap_or_default()));
+    }
+    json!(mods)
 }
 
 /// A server's page from what is known of it
@@ -834,7 +851,7 @@ fn page(k: &Known, h: &Heard, joining: bool, list: &Value, names: &BTreeMap<Stri
         "configured": !h.settings.is_null() || h.status["waiting"].is_null(),
         "online": online,
         "invited": players.iter().map(|(id, name, guest)| json!({ "id": id, "name": name, "guest": guest })).collect::<Vec<_>>(),
-        "mods": h.mods["mods"].as_array().cloned().unwrap_or_default(),
+        "mods": mods_shown(g, &h.mods),
         "backups": h.backups["backups"].as_array().cloned().unwrap_or_default(),
         "worlds": if h.worlds.is_object() { h.worlds.clone() } else { json!({ "kept": [], "others": [] }) },
         "needs": { "memory_mib": memory },
@@ -1304,17 +1321,33 @@ impl Games {
     }
 
     fn mod_search(&self, src: &dyn Source, id: &str, q: &str) -> Result<Value, String> {
-        use commonty_games_mods::{modrinth, thunderstore};
+        use commonty_games_mods::{ficsit, modrinth, thunderstore};
         let k = self.known(src, id)?;
         let (_, m) = self.mods_of(src, &k)?;
         let get = |url: &str| -> Result<Value, String> { serde_json::from_slice(&src.mods_get(url)?).map_err(|_| "the mod source said something else".to_string()) };
         let found = match m.source {
             ModSource::Modrinth => modrinth::search(&get(&modrinth::search_url(q, m.loader.as_deref(), None, false))?),
             ModSource::Thunderstore => thunderstore::search(&get(&thunderstore::search_url(m.community.as_deref().unwrap_or_default(), q))?),
-            _ => return Err("this game's mods come as files: drop one here".into()),
+            ModSource::Ficsit => {
+                let build = self.game_build(&self.mods_on(src, &k)?)?;
+                ficsit::search(&get(&ficsit::search_url(q))?, &build)
+            }
+            ModSource::Files => return Err("this game's mods come as files: drop one here".into()),
         }
         .map_err(|e| e.to_string())?;
         Ok(json!(found.iter().take(20).map(|f| json!({ "project": f.project, "name": f.name, "summary": f.summary, "downloads": f.downloads })).collect::<Vec<_>>()))
+    }
+
+    /// What the server's box says of its mods now
+    fn mods_on(&self, src: &dyn Source, k: &Known) -> Result<Value, String> {
+        self.ask(src, k, node_ask(&k.node, json!({ "do": "mods" })), LOOK_WAIT).map_err(|e| {
+            if e.contains(NO_MODS_THERE) { "this server's box takes mods for this game after its update".into() } else { e }
+        })
+    }
+
+    // the build of the game its server says is installed
+    fn game_build(&self, on: &Value) -> Result<String, String> {
+        on["build"].as_str().map(String::from).ok_or_else(|| "the server has not said which version of the game it runs: start it first".into())
     }
 
     // the Minecraft version a server runs, for Modrinth: its setting, or
@@ -1336,13 +1369,14 @@ impl Games {
     /// A mod and what it requires, from its source, checked, and put in the
     /// server's mod folder; the server asks to be restarted
     fn mod_install(&self, src: &dyn Source, id: &str, project: &str) -> Result<Value, String> {
-        use commonty_games_mods::{check, modrinth, thunderstore, with_dependencies, Error};
+        use commonty_games_mods::{check, ficsit, modrinth, thunderstore, with_dependencies, Error};
         let k = self.known(src, id)?;
         if !may(k.place, Action::Mods) {
             return Err("only the server's owner and managers may".into());
         }
         let (g, m) = self.mods_of(src, &k)?;
         let form = self.at(src, |st| st.form_heard(id))?;
+        let on = self.mods_on(src, &k)?;
         let get = |url: &str| -> Result<Value, Error> { serde_json::from_slice(&src.mods_get(url).map_err(Error::Network)?).map_err(|_| Error::Answer("not JSON")) };
         let files = match m.source {
             ModSource::Modrinth => {
@@ -1351,22 +1385,51 @@ impl Games {
                 with_dependencies(project, &mut |p| modrinth::pick(p, &get(&modrinth::versions_url(p, &loader, &gv))?, &loader, &gv))
             }
             ModSource::Thunderstore => with_dependencies(project, &mut |p| thunderstore::pick(&get(&thunderstore::package_url(p).ok_or(Error::Answer("a package name"))?)?)),
-            _ => return Err("this game's mods come as files: drop one here".into()),
+            ModSource::Ficsit => {
+                let build = self.game_build(&on)?;
+                let held: Vec<(String, String)> = on["mods"].as_array().into_iter().flatten()
+                    .filter_map(|m| Some((m["name"].as_str()?.to_string(), m["version"].as_str().unwrap_or_default().to_string()))).collect();
+                ficsit::choose(project, &held, &build, &mut |r| ficsit::read(&get(&ficsit::mods_url(r))?))
+            }
+            ModSource::Files => return Err("this game's mods come as files: drop one here".into()),
         }
         .map_err(|e| e.to_string())?;
-        let mut installed = vec![];
+        // all of it is here before any of it goes
+        let mut whole = vec![];
         for f in &files {
             let bytes = src.mods_get(&f.url)?;
             check(f, &bytes).map_err(|e| e.to_string())?;
-            if bytes.len() > MOD_MOST {
-                return Err(format!("{} is larger than the 6 MB a mod may be here yet", f.file_name));
+            if bytes.len() > MOD_MOST && on["pieces"] != true {
+                return Err(format!("{} is larger than the 6 MB its box takes before its update", f.name));
             }
-            let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
-            self.ask(src, &k, node_ask(&k.node, json!({ "do": "mod-install", "name": f.file_name, "bytes_b64": b64 })), CHANGE_WAIT)?;
+            whole.push(bytes);
+        }
+        let mut installed = vec![];
+        for (f, bytes) in files.iter().zip(&whole) {
+            // only ficsit.app's take the place of an older one of their name
+            self.mod_send(src, &k, &f.file_name, bytes, on["pieces"] == true, m.source == ModSource::Ficsit)?;
             installed.push(f.file_name.clone());
         }
         self.at(src, |st| st.look_again(id))?;
         Ok(json!({ "restart": true, "installed": installed }))
+    }
+
+    /// One mod file to the server's box, in pieces where it takes them
+    fn mod_send(&self, src: &dyn Source, k: &Known, name: &str, bytes: &[u8], pieces: bool, replace: bool) -> Result<(), String> {
+        let b64 = |b: &[u8]| base64::engine::general_purpose::STANDARD.encode(b);
+        if !pieces {
+            self.ask(src, k, node_ask(&k.node, json!({ "do": "mod-install", "name": name, "bytes_b64": b64(bytes) })), CHANGE_WAIT)?;
+            return Ok(());
+        }
+        let sha256 = commonty_games_mods::sha256(bytes);
+        let last = bytes.len().div_ceil(MOD_PIECE).max(1) - 1;
+        for n in 0..=last {
+            let at = n * MOD_PIECE;
+            let piece = &bytes[at..bytes.len().min(at + MOD_PIECE)];
+            let ask = json!({ "do": "mod-write", "name": name, "offset": at, "bytes_b64": b64(piece), "end": n == last, "sha256": sha256, "replace": replace });
+            self.ask(src, k, node_ask(&k.node, ask), CHANGE_WAIT)?;
+        }
+        Ok(())
     }
 }
 
@@ -1769,6 +1832,9 @@ mod tests {
     // A source for one sitting: a lock ends it wherever a test says
     #[derive(Default)]
     struct Fake {
+        // what the box says of its mods, and the mods sent to it
+        mods: Mutex<Option<Result<Value, String>>>,
+        sent: Mutex<Vec<Value>>,
         over: std::sync::atomic::AtomicBool,
         kept: Mutex<Option<Vec<u8>>>,
         // what the box says to a form, and the forms it was given
@@ -1838,6 +1904,10 @@ mod tests {
                     return if self.silent.load(std::sync::atomic::Ordering::SeqCst) { Err("its box did not answer".into()) } else { Ok(json!({})) };
                 }
                 self.did.lock().unwrap().push(format!("game {what}"));
+                if what == "mods" {
+                    if let Some(m) = self.mods.lock().unwrap().clone() { return m; }
+                }
+                if what == "mod-write" || what == "mod-install" { self.sent.lock().unwrap().push(ask["req"].clone()); }
                 if what == "stop" {
                     let m = self.meanwhile.lock().unwrap().take();
                     if let Some(m) = m { m() }
@@ -1881,7 +1951,18 @@ mod tests {
         }
         fn poke(&self, _: &str, _: u16) -> Result<(), String> { Ok(()) }
         fn ssh_key(&self) -> Result<String, String> { Ok("ssh-ed25519 AAAA".into()) }
-        fn mods_get(&self, _: &str) -> Result<Vec<u8>, String> { Err("none".into()) }
+        fn mods_get(&self, url: &str) -> Result<Vec<u8>, String> {
+            // two of ficsit.app's mods, SML larger than one piece
+            let file = |r: &str| if r == "SML" { vec![7u8; 5 << 20] } else { b"smart".to_vec() };
+            if let Some(r) = url.strip_prefix("https://api.ficsit.app/v1/version/") {
+                return Ok(file(r.split('/').next().unwrap()));
+            }
+            if !url.starts_with("https://api.ficsit.app/v2/query?") { return Err("none".into()); }
+            let one = |r: &str, version: &str, needs: Value| json!({ "mod_reference": r, "name": r, "versions": [{ "version": version, "game_version": ">=520140", "stability": "release", "dependencies": needs,
+                "targets": [{ "targetName": "LinuxServer", "link": format!("/v1/version/{r}/LinuxServer/download"), "size": 9, "hash": commonty_games_mods::sha256(&file(r)) }] }] });
+            let needs = json!([{ "mod_reference": "SML", "condition": "^3.12.1", "optional": false }]);
+            Ok(json!({ "data": { "getMods": { "mods": [one("SML", "3.12.1", json!([])), one("Smart", "1.0.0", needs)] } } }).to_string().into_bytes())
+        }
         fn kept(&self) -> Result<Option<Vec<u8>>, String> { Ok(self.kept.lock().unwrap().clone()) }
         fn keep(&self, bytes: &[u8]) { *self.kept.lock().unwrap() = Some(bytes.to_vec()); }
         fn here(&self) -> Option<u64> { (!self.over.load(std::sync::atomic::Ordering::SeqCst)).then_some(1) }
@@ -1932,6 +2013,37 @@ mod tests {
         assert!(no(one, false).starts_with("You may run 1 game server at a time on other people's boxes"), "{}", no(one, false));
         for words in [one, PAST_ALLOWANCE, PAST_PIN, ITS_BOX_FULL] {
             assert_ne!(said(format!("refused not-changed: {words}")), words);
+        }
+    }
+
+    #[test]
+    fn a_satisfactory_mod_goes_with_what_it_needs() {
+        let (g, f, src) = fake(1);
+        g.list_heard(&*src, Ok(json!({ "games": [{ "id": "00000000000000a1", "name": "plant", "game": "satisfactory", "boxKey": hex::encode([2u8; 32]) }] })));
+        let add = |says: Result<Value, String>| {
+            *f.mods.lock().unwrap() = Some(says);
+            f.sent.lock().unwrap().clear();
+            let r = g.mod_install(&*src, "00000000000000a1", "Smart");
+            (r, f.sent.lock().unwrap().clone())
+        };
+        let (r, sent) = add(Ok(json!({ "mods": [], "build": "520140", "pieces": true })));
+        assert_eq!(r.unwrap()["installed"], json!(["SML.zip", "Smart.zip"]));
+        // SML first, in two pieces with the whole's hash, taking an older one's place
+        let of = |s: &Value| (s["name"].as_str().unwrap().to_string(), s["offset"].as_u64().unwrap(), s["end"] == true, s["replace"] == true);
+        assert_eq!(sent.iter().map(of).collect::<Vec<_>>(), [("SML.zip".into(), 0, false, true), ("SML.zip".into(), 4 << 20, true, true), ("Smart.zip".into(), 0, true, true)]);
+        assert_eq!(sent[1]["sha256"], commonty_games_mods::sha256(&vec![7u8; 5 << 20]));
+        // SML is there: only the mod goes
+        let (_, sent) = add(Ok(json!({ "mods": [{ "name": "SML", "on": true, "version": "3.12.1" }], "build": "520140", "pieces": true })));
+        assert_eq!(sent.len(), 1);
+        // nothing goes to a server of another game version, one that has not said its own, or an older box
+        for (says, why) in [
+            (Ok(json!({ "mods": [], "build": "500000", "pieces": true })), "Smart has no version for a server of this game version"),
+            (Ok(json!({ "mods": [], "build": null, "pieces": true })), "start it first"),
+            (Err("this game takes no mods".to_string()), "after its update"),
+        ] {
+            let (r, sent) = add(says);
+            let e = r.unwrap_err();
+            assert!(e.contains(why) && sent.is_empty(), "{e}");
         }
     }
 

@@ -35,12 +35,17 @@ crate::allowance: impl Share :: pub fn plus(self, o: Share) -> Share
 crate::allowance: pub fn after_take_back(need: Share, own_hardware: bool, owner_allowance: Share, chips: &ChipIns) -> AfterTakeBack
 crate::allowance: pub fn fit(need: Share, own_hardware: bool, owner_allowance: Share, chips: &ChipIns) -> Fit
 crate::allowance: pub fn may_start_elsewhere(running_elsewhere: u32, per_member: u32) -> bool
+crate::catalogue: #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub enum Playing
+crate::catalogue: #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub enum Playing :: None
+crate::catalogue: #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub enum Playing :: Same
+crate::catalogue: #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub enum Playing :: Some
 crate::catalogue: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum Kind
 crate::catalogue: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum Kind :: Bool
 crate::catalogue: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum Kind :: Number
 crate::catalogue: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum Kind :: Password
 crate::catalogue: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum Kind :: Text
 crate::catalogue: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum ModSource
+crate::catalogue: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum ModSource :: Ficsit
 crate::catalogue: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum ModSource :: Files
 crate::catalogue: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum ModSource :: Modrinth
 crate::catalogue: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum ModSource :: Thunderstore
@@ -88,9 +93,11 @@ crate::catalogue: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub
 crate::catalogue: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Game :: pub wine: bool
 crate::catalogue: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Game :: pub world: Vec<String>
 crate::catalogue: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Mods
+crate::catalogue: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Mods :: pub build: Option<String>
 crate::catalogue: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Mods :: pub community: Option<String>
 crate::catalogue: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Mods :: pub folder: String
 crate::catalogue: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Mods :: pub loader: Option<String>
+crate::catalogue: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Mods :: pub players: Playing
 crate::catalogue: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Mods :: pub source: ModSource
 crate::catalogue: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Rcon
 crate::catalogue: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Rcon :: pub enable: Option<serde_json::Value>

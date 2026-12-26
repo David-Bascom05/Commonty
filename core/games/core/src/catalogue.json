@@ -4018,6 +4018,7 @@
    "memory_mib": 2048,
    "mods": {
     "folder": "mods",
+    "players": "same",
     "source": "files"
    },
    "name": "Factorio",
@@ -7573,6 +7574,7 @@
    "mods": {
     "folder": "plugins",
     "loader": "paper",
+    "players": "none",
     "source": "modrinth"
    },
    "name": "Minecraft: Paper",
@@ -12196,6 +12198,12 @@
    "id": "satisfactory",
    "join": "In Satisfactory, open the Server Manager, choose Add Server, and paste the address with port 7777. The first to join claims the server.",
    "memory_mib": 12288,
+   "mods": {
+    "build": "Engine/Binaries/Linux",
+    "folder": "FactoryGame/Mods",
+    "players": "same",
+    "source": "ficsit"
+   },
    "name": "Satisfactory",
    "ports": {
     "RELIABLE_PORT": 8888,
@@ -16237,6 +16245,7 @@
    "memory_mib": 1024,
    "mods": {
     "folder": "ServerPlugins",
+    "players": "none",
     "source": "files"
    },
    "name": "Terraria: TShock",

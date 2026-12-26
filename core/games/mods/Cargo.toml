@@ -1,6 +1,6 @@
 [package]
 name = "commonty-games-mods"
-description = "Mods for Commonty game servers from Modrinth and Thunderstore: search, matching versions, dependencies, checked downloads"
+description = "Mods for Commonty game servers from Modrinth, Thunderstore and ficsit.app: search, matching versions, dependencies, checked downloads"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

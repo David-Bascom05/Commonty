@@ -135,6 +135,24 @@ pub struct Mods {
     pub loader: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub community: Option<String>,
+    // the folder whose `.version` file says which build of the game this is
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub build: Option<String>,
+    #[serde(default)]
+    pub players: Playing,
+}
+
+/// What those who play need of a server's mods on their own computers.
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Playing {
+    /// the same mods, at the same versions
+    Same,
+    /// each mod's page says whether it is needed
+    #[default]
+    Some,
+    /// nothing: they are the server's alone
+    None,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -142,6 +160,8 @@ pub struct Mods {
 pub enum ModSource {
     Modrinth,
     Thunderstore,
+    // ficsit.app, Satisfactory's
+    Ficsit,
     // files dropped or linked only
     Files,
 }
@@ -291,7 +311,7 @@ pub fn check_game(g: &Game) -> Result<(), Invalid> {
         return bad("a world folder");
     }
     if let Some(m) = &g.mods {
-        if !is_inside(&m.folder) {
+        if !is_inside(&m.folder) || m.build.as_ref().is_some_and(|b| !is_inside(b)) {
             return bad("the mods folder");
         }
     }

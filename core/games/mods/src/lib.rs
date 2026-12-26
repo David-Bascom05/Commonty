@@ -1,12 +1,14 @@
-//! Mods from Modrinth (Minecraft) and Thunderstore (Valheim and other Unity
-//! games), as games.md, Mods has them: search, the version that matches the
+//! Mods from Modrinth (Minecraft), Thunderstore (Valheim and other Unity
+//! games) and ficsit.app (Satisfactory), as games.md, Mods has them: search, the version that matches the
 //! server's loader and game version, its dependencies, and the file,
 //! fetched only from the source's own download hosts and checked against
-//! the hash the source gives. Neither needs a key. Reading the answers is
+//! the hash the source gives. None needs a key. Reading the answers is
 //! pure (and tested on recorded answers); `fetch` is the one place that
 //! goes on the network.
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+
+pub mod ficsit;
 
 pub const USER_AGENT: &str = concat!("commonty-games/", env!("CARGO_PKG_VERSION"), " (+https://commonty.org)");
 const MODRINTH: &str = "https://api.modrinth.com/v2";
@@ -33,6 +35,9 @@ pub struct File {
     pub url: String,
     // sha512 hex for Modrinth; none for Thunderstore, whose zips are checked by name and size
     pub sha512: Option<String>,
+    // sha256 hex for ficsit.app
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sha256: Option<String>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -40,6 +45,10 @@ pub enum Error {
     Network(String),
     Answer(&'static str),
     NoMatchingVersion,
+    /// no version of this mod for a server of this game version
+    NoneFits(String),
+    /// what is on the server needs another version of this one
+    Clash(String),
     NotFromTheSource,
     HashMismatch,
     TooLarge,
@@ -51,6 +60,8 @@ impl std::fmt::Display for Error {
             Error::Network(e) => write!(f, "the mod source did not answer: {e}"),
             Error::Answer(w) => write!(f, "the mod source's answer was not as expected: {w}"),
             Error::NoMatchingVersion => f.write_str("no version of this mod for this server's game version and loader"),
+            Error::NoneFits(m) => write!(f, "{m} has no version for a server of this game version"),
+            Error::Clash(m) => write!(f, "the mods on this server and this one need different versions of {m}"),
             Error::NotFromTheSource => f.write_str("a download from somewhere other than the mod source"),
             Error::HashMismatch => f.write_str("the file is not the one the mod source lists"),
             Error::TooLarge => f.write_str("the file is too large for a mod"),
@@ -66,7 +77,7 @@ fn s(v: &Value, k: &str) -> String {
 pub fn allowed_url(url: &str) -> bool {
     let Some(rest) = url.strip_prefix("https://") else { return false };
     let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
-    matches!(host, "cdn.modrinth.com" | "thunderstore.io" | "gcdn.thunderstore.io")
+    matches!(host, "cdn.modrinth.com" | "thunderstore.io" | "gcdn.thunderstore.io" | "api.ficsit.app" | "storage.ficsit.app")
 }
 
 /// A file name safe for the mod folder: the last part of the URL, decoded,
@@ -143,7 +154,7 @@ pub mod modrinth {
             .map(|d| d.iter().filter(|d| d["dependency_type"] == "required").filter_map(|d| d["project_id"].as_str().map(String::from)).collect())
             .unwrap_or_default();
         Ok((
-            File { project: project.into(), name: s(v, "name"), version: s(v, "version_number"), file_name, url, sha512: f["hashes"]["sha512"].as_str().map(String::from) },
+            File { project: project.into(), name: s(v, "name"), version: s(v, "version_number"), file_name, url, sha512: f["hashes"]["sha512"].as_str().map(String::from), sha256: None },
             deps,
         ))
     }
@@ -199,7 +210,7 @@ pub mod thunderstore {
             })
             .unwrap_or_default();
         Ok((
-            File { file_name: format!("{}-{}.zip", s(answer, "full_name"), version), project, name: s(answer, "name"), version, url, sha512: None },
+            File { file_name: format!("{}-{}.zip", s(answer, "full_name"), version), project, name: s(answer, "name"), version, url, sha512: None, sha256: None },
             deps,
         ))
     }
@@ -228,8 +239,14 @@ pub fn with_dependencies(first: &str, pick: &mut dyn FnMut(&str) -> Picked) -> R
     Ok(out)
 }
 
+/// The sha256 of a file, in hex
+pub fn sha256(bytes: &[u8]) -> String {
+    use sha2::Digest;
+    sha2::Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
+}
+
 /// The bytes, checked: from the source's hosts, not over MAX_FILE, and
-/// matching the sha512 the source lists where it lists one.
+/// matching the hash the source lists where it lists one.
 pub fn check(file: &File, bytes: &[u8]) -> Result<(), Error> {
     if !allowed_url(&file.url) {
         return Err(Error::NotFromTheSource);
@@ -237,13 +254,11 @@ pub fn check(file: &File, bytes: &[u8]) -> Result<(), Error> {
     if bytes.len() as u64 > MAX_FILE {
         return Err(Error::TooLarge);
     }
-    if let Some(want) = &file.sha512 {
-        use sha2::Digest;
-        let got = sha2::Sha512::digest(bytes);
-        let got: String = got.iter().map(|b| format!("{b:02x}")).collect();
-        if !got.eq_ignore_ascii_case(want) {
-            return Err(Error::HashMismatch);
-        }
+    use sha2::Digest;
+    let hex = |d: &[u8]| d.iter().map(|b| format!("{b:02x}")).collect::<String>();
+    let same = |want: &Option<String>, got: &dyn Fn() -> String| want.as_ref().is_none_or(|w| got().eq_ignore_ascii_case(w));
+    if !same(&file.sha512, &|| hex(&sha2::Sha512::digest(bytes))) || !same(&file.sha256, &|| sha256(bytes)) {
+        return Err(Error::HashMismatch);
     }
     Ok(())
 }
@@ -260,25 +275,50 @@ fn enc(s: &str) -> String {
     out
 }
 
+/// Where an answer that says "over there" sends us: only to a source's own
+/// download hosts
+fn onward(from: &str, to: &str) -> Result<String, Error> {
+    let to = match to.strip_prefix('/') {
+        Some(_) if !to.starts_with("//") => {
+            let host = from.strip_prefix("https://").and_then(|r| r.split('/').next()).unwrap_or_default();
+            format!("https://{host}{to}")
+        }
+        _ => to.to_string(),
+    };
+    if allowed_url(&to) { Ok(to) } else { Err(Error::NotFromTheSource) }
+}
+
 /// GET a JSON answer, or a file's bytes, from one of the sources.
 pub fn fetch(url: &str) -> Result<Vec<u8>, Error> {
-    let api = url.starts_with(MODRINTH) || url.starts_with(&format!("{THUNDERSTORE}/api/"));
+    let api = url.starts_with(MODRINTH) || url.starts_with(&format!("{THUNDERSTORE}/api/")) || url.starts_with(&format!("{}/v2/query?", ficsit::API));
     if !api && !allowed_url(url) {
         return Err(Error::NotFromTheSource);
     }
+    // a file may be large and a line slow
+    let secs = if api { 60 } else { 600 };
     let agent: ureq::Agent = ureq::Agent::config_builder()
-        .timeout_global(Some(std::time::Duration::from_secs(60)))
-        .max_redirects(3)
+        .timeout_global(Some(std::time::Duration::from_secs(secs)))
+        .max_redirects(0)
+        .max_redirects_will_error(false)
         .build()
         .into();
-    let r = agent.get(url).header("User-Agent", USER_AGENT).call().map_err(|e| Error::Network(e.to_string()))?;
-    let mut body = Vec::new();
-    use std::io::Read;
-    r.into_body().into_reader().take(MAX_FILE + 1).read_to_end(&mut body).map_err(|e| Error::Network(e.to_string()))?;
-    if body.len() as u64 > MAX_FILE {
-        return Err(Error::TooLarge);
+    let mut at = url.to_string();
+    for _ in 0..4 {
+        let r = agent.get(&at).header("User-Agent", USER_AGENT).call().map_err(|e| Error::Network(e.to_string()))?;
+        if r.status().is_redirection() {
+            let to = r.headers().get("location").and_then(|l| l.to_str().ok()).ok_or(Error::Answer("a redirect to nowhere"))?;
+            at = onward(&at, to)?;
+            continue;
+        }
+        let mut body = Vec::new();
+        use std::io::Read;
+        r.into_body().into_reader().take(MAX_FILE + 1).read_to_end(&mut body).map_err(|e| Error::Network(e.to_string()))?;
+        if body.len() as u64 > MAX_FILE {
+            return Err(Error::TooLarge);
+        }
+        return Ok(body);
     }
-    Ok(body)
+    Err(Error::Answer("too many redirects"))
 }
 
 #[cfg(test)]

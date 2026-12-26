@@ -3,6 +3,7 @@ crate: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct
 crate: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct File :: pub file_name: String
 crate: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct File :: pub name: String
 crate: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct File :: pub project: String
+crate: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct File :: pub sha256: Option<String>
 crate: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct File :: pub sha512: Option<String>
 crate: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct File :: pub url: String
 crate: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct File :: pub version: String
@@ -13,9 +14,11 @@ crate: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct
 crate: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Found :: pub summary: String
 crate: #[derive(Debug, PartialEq, Eq)] pub enum Error
 crate: #[derive(Debug, PartialEq, Eq)] pub enum Error :: Answer(&'static str)
+crate: #[derive(Debug, PartialEq, Eq)] pub enum Error :: Clash(String)
 crate: #[derive(Debug, PartialEq, Eq)] pub enum Error :: HashMismatch
 crate: #[derive(Debug, PartialEq, Eq)] pub enum Error :: Network(String)
 crate: #[derive(Debug, PartialEq, Eq)] pub enum Error :: NoMatchingVersion
+crate: #[derive(Debug, PartialEq, Eq)] pub enum Error :: NoneFits(String)
 crate: #[derive(Debug, PartialEq, Eq)] pub enum Error :: NotFromTheSource
 crate: #[derive(Debug, PartialEq, Eq)] pub enum Error :: TooLarge
 crate: impl std::fmt::Display for Error
@@ -25,10 +28,23 @@ crate: pub fn allowed_url(url: &str) -> bool
 crate: pub fn check(file: &File, bytes: &[u8]) -> Result<(), Error>
 crate: pub fn fetch(url: &str) -> Result<Vec<u8>, Error>
 crate: pub fn file_name_of(url: &str) -> Option<String>
+crate: pub fn sha256(bytes: &[u8]) -> String
 crate: pub fn with_dependencies(first: &str, pick: &mut dyn FnMut(&str) -> Picked) -> Result<Vec<File>, Error>
+crate: pub mod ficsit
 crate: pub mod modrinth
 crate: pub mod thunderstore
 crate: pub type Picked = Result<(File, Vec<String>), Error>
+crate::ficsit: #[derive(Clone, Debug)] pub struct Mod
+crate::ficsit: pub const API: &str
+crate::ficsit: pub fn choose(want: &str, held: &[(String, String)], build: &str, get: &mut dyn FnMut(&[String]) -> Result<Mods, Error>) -> Result<Vec<File>, Error>
+crate::ficsit: pub fn fits(version: &str, condition: &str) -> bool
+crate::ficsit: pub fn mods_url(references: &[String]) -> String
+crate::ficsit: pub fn page(reference: &str) -> String
+crate::ficsit: pub fn read(answer: &Value) -> Result<Mods, Error>
+crate::ficsit: pub fn reference_ok(r: &str) -> bool
+crate::ficsit: pub fn search(answer: &Value, build: &str) -> Result<Vec<Found>, Error>
+crate::ficsit: pub fn search_url(q: &str) -> String
+crate::ficsit: pub type Mods = BTreeMap<String, Mod>
 crate::modrinth: pub fn pick(project: &str, versions: &Value, loader: &str, game_version: &str) -> Result<(File, Vec<String>), Error>
 crate::modrinth: pub fn search(answer: &Value) -> Result<Vec<Found>, Error>
 crate::modrinth: pub fn search_url(q: &str, loader: Option<&str>, game_version: Option<&str>, modpacks: bool) -> String

@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 use sha2::Digest;
 
 fn file(project: &str, url: &str, sha512: Option<String>) -> File {
-    File { project: project.into(), name: project.into(), version: "1".into(), file_name: format!("{project}.jar"), url: url.into(), sha512 }
+    File { project: project.into(), name: project.into(), version: "1".into(), file_name: format!("{project}.jar"), url: url.into(), sha512, sha256: None }
 }
 
 #[test]

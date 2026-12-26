@@ -121,6 +121,14 @@ pub fn set(value: &Value) {
             w.boxes.insert("quiet.david".into(), s);
         }
     }
+    // a Satisfactory server of the member's, with no mods yet (`gamesFactory`)
+    if value["gamesFactory"] == true {
+        let mut w = world();
+        w.games.push(entry("00000000000000d4", "plant", "satisfactory", 12288));
+        let mut s = server("satisfactory", &[], vec![]);
+        s.settings = json!({});
+        w.boxes.insert("plant.david".into(), s);
+    }
     if let Some(on) = value["gamesOld"].as_bool() { OLD.store(on, Ordering::SeqCst); }
     if let Some(on) = value["gamesSilent"].as_bool() { SILENT.store(on, Ordering::SeqCst); }
     if let Some(on) = value["gamesMute"].as_bool() { MUTE.store(on, Ordering::SeqCst); }
@@ -237,7 +245,7 @@ impl Source for Stand {
             "status" if !s.vm => json!({ "vm": false, "spec": false, "status": null, "want_running": !s.asleep, "asleep": s.asleep, "game": s.game }),
             "status" => json!({ "vm": true, "spec": true, "status": { "status": "running" }, "want_running": true, "asleep": false, "game": s.game }),
             "players" => json!({ "players": s.players }),
-            "mods" => json!({ "mods": s.mods }),
+            "mods" => json!({ "mods": s.mods, "build": "520140", "pieces": true }),
             "console" => {
                 let after = req["after"].as_u64().unwrap_or(0) as usize;
                 json!({ "lines": s.console.iter().enumerate().skip(after).map(|(n, l)| json!([n, l])).collect::<Vec<_>>(), "next": s.console.len() })
@@ -254,6 +262,15 @@ impl Source for Stand {
             "mod-install" => {
                 s.mods.push(json!({ "name": req["name"], "on": true }));
                 json!({ "installed": true, "restart": true })
+            }
+            // it comes in pieces; the last says the whole's hash
+            "mod-write" => {
+                if req["end"] == true {
+                    let name = req["name"].as_str().unwrap_or_default().trim_end_matches(".zip");
+                    s.mods.retain(|m| m["name"] != name);
+                    s.mods.push(json!({ "name": name, "on": true, "version": if name == "SML" { "3.12.1" } else { "35.1.8" } }));
+                }
+                json!({ "restart": true })
             }
             "mod-switch" => {
                 for m in s.mods.iter_mut().filter(|m| m["name"] == req["name"]) {
@@ -323,6 +340,17 @@ impl Source for Stand {
     }
 
     fn mods_get(&self, url: &str) -> Result<Vec<u8>, String> {
+        // ficsit.app's answers, two mods of them
+        if url.starts_with("https://api.ficsit.app/v2/query?") {
+            let mods = |r: &str, name: &str, version: &str, needs: Value| json!({ "mod_reference": r, "name": name, "short_description": "Build faster", "downloads": 9, "versions": [{
+                "version": version, "game_version": ">=520140", "stability": "release", "dependencies": needs,
+                "targets": [{ "targetName": "LinuxServer", "link": format!("/v1/version/{r}/LinuxServer/download"), "size": 9, "hash": "382af7c842531159b052bdbae2f57c4092574ad9c98d6eda9a9a67a82b87d7e9" }] }] });
+            let all = [mods("SML", "Satisfactory Mod Loader", "3.12.1", json!([])), mods("SmartFoundations", "Smart!", "35.1.8", json!([{ "mod_reference": "SML", "condition": "^3.12.1", "optional": false }]))];
+            return Ok(json!({ "data": { "getMods": { "mods": all } } }).to_string().into_bytes());
+        }
+        if url.starts_with("https://api.ficsit.app/v1/version/") {
+            return Ok(b"PK a mod".to_vec());
+        }
         if url.contains("/api/cyberstorm/listing/") {
             return Ok(json!({ "results": [
                 { "namespace": "denikson", "name": "BepInExPack_Valheim", "description": "BepInEx pack", "download_count": 9 },

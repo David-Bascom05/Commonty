@@ -372,6 +372,13 @@ Decided 2026-12-08 (David).
 - CurseForge later: its API needs a key and has its own terms.
 - Modrinth and Thunderstore need no key; the app asks them directly, with
   an identifying User-Agent as their terms ask.
+- Satisfactory's mods come from ficsit.app (David, 2026-12-26: "we need mod
+  support for all games"). Its API needs no key; its terms (read 2026-12-26)
+  allow it to any application that is not closed-source, and forbid
+  downloading far more than is usual: a file is fetched once for each time a
+  person adds it, and nothing is mirrored. Only versions with a LinuxServer
+  file for the build of the game the server runs are offered, and SML, the
+  loader, comes along as the dependency it is.
 
 ## Running a server
 
@@ -459,6 +466,16 @@ Built:
   lines name variables, never values), who may do what at a server (a
   guest joins and nothing more), chipping in and the allowance, auto-stop
   and the backup period with each game's defaults, and the state words.
+- Satisfactory's mods (`core/games/mods/src/ficsit.rs`): the newest version of
+  each that everything on the server allows (a mod's dependencies, and what
+  the mods already there require of them), one that fits left as it is.
+  The runner answers `mods` with the game's build, read from the game's own
+  `.version` file, and takes a mod of up to 256 MB in pieces (`mod-write`),
+  checks the whole's sha256, unpacks it beside the mod folder with the rules
+  every archive has, names it as its `.uplugin` is named and moves it in
+  whole, in the place of an older one. A redirect of a download is followed
+  only to a source's own hosts. Tested on recorded answers; not yet on a real
+  server.
 - Mods from their sources (`core/games/mods`, `commonty-games-mods`):
   Modrinth search by loader and game version, the newest matching version's
   primary file and its required dependencies; Thunderstore search by
@@ -676,7 +693,6 @@ Not yet:
   and an invite list carried with a chip-in held to the request's size
   (about 200 accounts).
 - A custom server from an egg or a
-  Dockerfile, mods larger than a request line (8 MiB on `game.sock`, so 6
-  MB a file from the app), dropped or linked mod files, the players'
+  Dockerfile, dropped or linked mod files, the players'
   modpack code, scheduled restarts, logs kept in
   storage, and everything else.

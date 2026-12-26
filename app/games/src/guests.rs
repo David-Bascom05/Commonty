@@ -230,6 +230,7 @@ impl GuestsExt for Device {
         let mut s = self.guest_server_of(account, thing)?;
         let node = s["address"].as_str().unwrap_or_default().trim_end_matches(".internal").to_string();
         let status = self.game_ask(thing, &node, json!({ "do": "status" }));
+        let game = status.as_ref().and_then(|v| crate::games::catalogue().game(v["game"].as_str()?));
         let (label, tone) = match &status {
             Some(v) if v["asleep"] == true => ("Asleep", "idle"),
             Some(v) if v["status"] == "running" => ("Running", "ok"),
@@ -240,7 +241,8 @@ impl GuestsExt for Device {
         s["state"] = json!({ "label": label, "tone": tone });
         if status.is_some() {
             s["online"] = self.game_ask(thing, &node, json!({ "do": "players" })).map(|v| v["players"].clone()).unwrap_or(json!([]));
-            s["mods"] = self.game_ask(thing, &node, json!({ "do": "mods" })).map(|v| v["mods"].clone()).unwrap_or(json!([]));
+            s["mods"] = self.game_ask(thing, &node, json!({ "do": "mods" })).map(|v| crate::games::mods_shown(game, &v)).unwrap_or(json!([]));
+            s["modded"] = json!(game.and_then(|g| g.mods.as_ref()).map(|m| m.players));
         }
         Ok(s)
     }

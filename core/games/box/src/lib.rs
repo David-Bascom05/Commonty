@@ -265,7 +265,7 @@ pub fn deadline(req: &Value) -> Duration {
     Duration::from_secs(match req["do"].as_str() {
         // a stop is the game's minute, then the world copied
         Some("stop" | "save" | "rollback" | "restore" | "whitelist" | "backup-read" | "backup-write") => 180,
-        Some("mod-install") => 120,
+        Some("mod-install" | "mod-write") => 120,
         _ => 30,
     })
 }

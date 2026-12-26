@@ -364,6 +364,7 @@ def library(g):
         "disk_bytes": g["disk_bytes"],
         "free": g["memory_mib"] <= FREE_MIB and g["cores"] <= 2,
         "mods": (g.get("mods") or {}).get("source"),
+        "modded": (g.get("mods") or {}).get("players", "some") if g.get("mods") else None,
         "settings": [s for s in g["settings"] if s["editable"]],
         "auto_stop": g["auto_stop"],
         "backup_secs": g["backup_secs"],

@@ -13,6 +13,7 @@ use commonty_games_core::state::Status;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::io::{Read, Seek, Write};
+use sha2::{Digest, Sha256};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -37,6 +38,8 @@ pub enum Request {
     Start,
     Mods,
     ModInstall { name: String, bytes_b64: String },
+    // one of any size, a piece at a time; the last says the whole's sha256
+    ModWrite { name: String, offset: u64, bytes_b64: String, end: bool, #[serde(default)] sha256: String, #[serde(default)] replace: bool },
     ModSwitch { name: String, on: bool },
     ModRemove { name: String },
     AutoStop { enabled: bool, after_secs: u64 },
@@ -52,6 +55,7 @@ pub enum Request {
 pub const PIECE: u64 = 4 << 20;
 const OUT: &str = "out.zip";
 const IN: &str = "in.zip";
+const MOD: &str = "mod.part";
 
 pub struct Control {
     pub server: Arc<Server>,
@@ -67,10 +71,32 @@ pub struct Control {
     // the backup archives on their way out and in, beside the saves
     transfer: Folder,
     outbox: Mutex<Option<u64>>,
+    // one mod comes in at a time
+    incoming: Mutex<()>,
 }
 
 fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+/// A piece added to what has come in of a file so far, which it follows on
+fn put_piece(transfer: &Folder, at: &str, what: &str, most: u64, offset: u64, bytes_b64: &str) -> Result<cap_std::fs::File, String> {
+    let io = |e: std::io::Error| e.to_string();
+    let bytes = base64_decode(bytes_b64).ok_or("not base64")?;
+    if bytes.len() as u64 > PIECE {
+        return Err("a piece is at most 4 MiB".into());
+    }
+    let mut f = if offset == 0 { transfer.create(at) } else { transfer.open_file(at, true) }.map_err(|_| format!("put a {what} from its start"))?;
+    let have = f.seek(std::io::SeekFrom::End(0)).map_err(io)?;
+    if have != offset {
+        return Err(format!("the {what} so far is {have} bytes, not {offset}"));
+    }
+    if have + bytes.len() as u64 > most {
+        let _ = transfer.remove(at);
+        return Err(format!("a {what} too large to put {}", if what == "mod" { "in" } else { "back" }));
+    }
+    f.write_all(&bytes).map_err(io)?;
+    Ok(f)
 }
 
 impl Control {
@@ -91,6 +117,7 @@ impl Control {
             lock: Mutex::new(()),
             transfer,
             outbox: Mutex::new(None),
+            incoming: Mutex::new(()),
         })
     }
 
@@ -206,22 +233,9 @@ impl Control {
     /// new save, to roll back to.
     fn backup_write(&self, offset: u64, bytes_b64: &str, end: bool) -> Result<Value, String> {
         let io = |e: std::io::Error| e.to_string();
-        let bytes = base64_decode(bytes_b64).ok_or("not base64")?;
-        if bytes.len() as u64 > PIECE {
-            return Err("a piece is at most 4 MiB".into());
-        }
-        let mut f = if offset == 0 { self.transfer.create(IN) } else { self.transfer.open_file(IN, true) }.map_err(|_| "put a backup from its start".to_string())?;
-        let have = f.seek(std::io::SeekFrom::End(0)).map_err(io)?;
-        if have != offset {
-            return Err(format!("the backup so far is {have} bytes, not {offset}"));
-        }
-        if have + bytes.len() as u64 > world::ARCHIVE_MAX {
-            let _ = self.transfer.remove(IN);
-            return Err("a backup too large to put back".into());
-        }
-        f.write_all(&bytes).map_err(io)?;
+        let mut f = put_piece(&self.transfer, IN, "backup", world::ARCHIVE_MAX, offset, bytes_b64)?;
         if !end {
-            return Ok(json!({"offset": have + bytes.len() as u64}));
+            return Ok(json!({"offset": f.seek(std::io::SeekFrom::End(0)).map_err(io)?}));
         }
         f.rewind().map_err(io)?;
         let _one = self.lock.lock().unwrap();
@@ -230,6 +244,30 @@ impl Control {
         let _ = self.transfer.remove(IN);
         let files = put.map_err(io)?;
         Ok(json!({"save": n, "files": files}))
+    }
+
+    /// A piece of a mod coming in at `offset`; the last one, with the whole's
+    /// sha256, puts it in the mod folder.
+    fn mod_write(&self, name: &str, offset: u64, bytes_b64: &str, sha256: Option<&str>, replace: bool) -> Result<Value, String> {
+        let io = |e: std::io::Error| e.to_string();
+        let m = self.mods_of()?;
+        let _one = self.incoming.lock().unwrap();
+        let mut f = put_piece(&self.transfer, MOD, "mod", mods::MAX_FILE, offset, bytes_b64)?;
+        let Some(want) = sha256 else {
+            return Ok(json!({"offset": f.seek(std::io::SeekFrom::End(0)).map_err(io)?}));
+        };
+        let put = (|| {
+            let mut sum = Sha256::new();
+            f.rewind().and_then(|()| std::io::copy(&mut f, &mut sum)).map_err(io)?;
+            let got: String = sum.finalize().iter().map(|b| format!("{b:02x}")).collect();
+            if !got.eq_ignore_ascii_case(want) {
+                return Err("the mod did not come whole: its hash is another".to_string());
+            }
+            f.rewind().map_err(io)?;
+            mods::install_from(&self.server.folder, m, name, f, replace).map_err(io)
+        })();
+        let _ = self.transfer.remove(MOD);
+        Ok(json!({"installed": put?, "restart": true}))
     }
 
     fn mods_of(&self) -> Result<&commonty_games_core::catalogue::Mods, String> {
@@ -285,7 +323,9 @@ impl Control {
                 self.asleep.store(false, Ordering::SeqCst);
                 json!({"status": s.status()})
             }
-            Request::Mods => json!({"mods": mods::list(&s.folder, self.mods_of()?).map_err(io)?}),
+            // `pieces`: it takes mods with mod-write
+            Request::Mods => json!({"mods": mods::list(&s.folder, self.mods_of()?).map_err(io)?, "build": mods::build(&s.folder, self.mods_of()?), "pieces": true}),
+            Request::ModWrite { name, offset, bytes_b64, end, sha256, replace } => self.mod_write(&name, offset, &bytes_b64, end.then_some(sha256.as_str()), replace)?,
             Request::ModInstall { name, bytes_b64 } => {
                 let bytes = base64_decode(&bytes_b64).ok_or("not base64")?;
                 json!({"installed": mods::install(&s.folder, self.mods_of()?, &name, &bytes).map_err(io)?, "restart": true})
@@ -417,6 +457,7 @@ mod tests {
         game.recipe.startup = format!("echo Done; while read l; do case \"$l\" in 'save-all flush') echo 'Saved the game';; list) echo '{list}';; stop) exit 0;; *) echo \"? $l\";; esac; done");
         game.recipe.ready = Some("Done".into());
         game.recipe.files = json!({});
+        game.mods = bundled().game("satisfactory").unwrap().mods.clone();
         game.ports.insert("SERVER_PORT".into(), 0);
         let mut env = commonty_games_core::settings::Env::new();
         env.insert("SERVER_PORT".into(), "0".into());
@@ -432,6 +473,35 @@ mod tests {
         let layout = Layout { state: dir.join("state"), server: dir.join("server"), wrap: vec![], xvfb: None };
         let server = Arc::new(Server::new(spec, layout).unwrap());
         Arc::new(Control::new(server, Folder::open(&dir.join("saves")).unwrap()).unwrap())
+    }
+
+    #[test]
+    fn a_mod_comes_in_pieces_and_goes_in_only_whole() {
+        let tmp = tempfile::tempdir().unwrap();
+        let c = control(tmp.path(), None);
+        let mut z = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        for (name, bytes) in [("SML.uplugin", &br#"{"SemVersion":"3.12.1"}"#[..]), ("Binaries/Linux/libSML.so", b"so")] {
+            z.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+            z.write_all(bytes).unwrap();
+        }
+        let file = z.finish().unwrap().into_inner();
+        let sum: String = Sha256::digest(&file).iter().map(|b| format!("{b:02x}")).collect();
+        let (a, b) = file.split_at(file.len() / 2);
+        let put = |offset: usize, bytes: &[u8], end: bool, sha256: &str| {
+            c.handle(Request::ModWrite { name: "SML.zip".into(), offset: offset as u64, bytes_b64: base64_encode(bytes), end, sha256: sha256.into(), replace: true })
+        };
+        let on = || c.handle(Request::Mods).unwrap();
+        assert_eq!(on(), json!({"mods": [], "build": null, "pieces": true}));
+        assert!(put(9, b, true, &sum).is_err(), "not from its start");
+        put(0, a, false, "").unwrap();
+        assert!(put(a.len(), b"another end", true, &sum).unwrap_err().contains("whole"));
+        assert_eq!(on()["mods"], json!([]));
+        // the pieces of a bad one are gone: it is sent again from its start
+        assert!(put(a.len(), b, true, &sum).is_err());
+        put(0, a, false, "").unwrap();
+        assert_eq!(put(a.len(), b, true, &sum).unwrap()["restart"], true);
+        assert_eq!(on()["mods"], json!([{"name": "SML", "on": true, "version": "3.12.1"}]));
+        assert!(tmp.path().join("server/FactoryGame/Mods/SML/Binaries/Linux/libSML.so").exists());
     }
 
     #[test]

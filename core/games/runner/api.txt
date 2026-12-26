@@ -43,6 +43,7 @@ crate::control: #[derive(Debug, Deserialize)] pub enum Request :: Kick { name: S
 crate::control: #[derive(Debug, Deserialize)] pub enum Request :: ModInstall { name: String, bytes_b64: String }
 crate::control: #[derive(Debug, Deserialize)] pub enum Request :: ModRemove { name: String }
 crate::control: #[derive(Debug, Deserialize)] pub enum Request :: ModSwitch { name: String, on: bool }
+crate::control: #[derive(Debug, Deserialize)] pub enum Request :: ModWrite { name: String, offset: u64, bytes_b64: String, end: bool, sha256: String, replace: bool }
 crate::control: #[derive(Debug, Deserialize)] pub enum Request :: Mods
 crate::control: #[derive(Debug, Deserialize)] pub enum Request :: Players
 crate::control: #[derive(Debug, Deserialize)] pub enum Request :: Restore { save: u64 }
@@ -110,7 +111,11 @@ crate::game: pub use commonty_games_core::spec::Spec
 crate::mods: #[derive(Debug, PartialEq, Eq, serde::Serialize)] pub struct Installed
 crate::mods: #[derive(Debug, PartialEq, Eq, serde::Serialize)] pub struct Installed :: pub name: String
 crate::mods: #[derive(Debug, PartialEq, Eq, serde::Serialize)] pub struct Installed :: pub on: bool
+crate::mods: #[derive(Debug, PartialEq, Eq, serde::Serialize)] pub struct Installed :: pub version: Option<String>
+crate::mods: pub const MAX_FILE: u64
+crate::mods: pub fn build(server: &Folder, m: &Mods) -> Option<String>
 crate::mods: pub fn install(server: &Folder, m: &Mods, name: &str, bytes: &[u8]) -> std::io::Result<Installed>
+crate::mods: pub fn install_from<R: Read + Seek>(server: &Folder, m: &Mods, name: &str, mut file: R, replace: bool) -> std::io::Result<Installed>
 crate::mods: pub fn is_mod_name(s: &str) -> bool
 crate::mods: pub fn list(server: &Folder, m: &Mods) -> std::io::Result<Vec<Installed>>
 crate::mods: pub fn remove(server: &Folder, m: &Mods, name: &str) -> std::io::Result<()>

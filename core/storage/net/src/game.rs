@@ -46,7 +46,7 @@ pub fn needs(ask: &Value) -> Option<Action> {
             "start" | "stop" => Action::StartStop,
             "auto-stop" => Action::Settings,
             "save" | "saves" | "restore" | "backups" | "backup-read" | "backup-write" | "rollback" => Action::Worlds,
-            "mod-install" | "mod-switch" | "mod-remove" => Action::Mods,
+            "mod-install" | "mod-write" | "mod-switch" | "mod-remove" => Action::Mods,
             _ => return None,
         });
     }
@@ -224,6 +224,7 @@ mod tests {
             r#"{"node":"craft.alice","req":{"do":"stop"}}"#,
             r#"{"node":"craft.alice","req":{"do":"kick","name":"x"}}"#,
             r#"{"node":"craft.alice","req":{"do":"mod-install","name":"a.jar","bytes_b64":""}}"#,
+            r#"{"node":"craft.alice","req":{"do":"mod-write","name":"a.jar","offset":0,"bytes_b64":"","end":true}}"#,
             r#"{"node":"craft.alice","req":{"do":"rollback","save":3}}"#,
             r#"{"node":"craft.alice","req":{"do":"backup-read","save":3,"offset":0}}"#,
             r#"{"node":"craft.alice","box":{"do":"settings"}}"#,

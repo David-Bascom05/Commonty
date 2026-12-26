@@ -1,21 +1,31 @@
 //! Mods in a server's mod folder (games.md, Mods): a file put in as it came
 //! (a Modrinth jar, a dropped dll), or a package unpacked into a folder of its
-//! own (Thunderstore's zips), each switched on and off by moving it out of
-//! the folder the game loads from. All of it through the confined folder;
-//! an archive's entry names are checked one by one, links in it are left
-//! out, and its size is capped.
+//! own (Thunderstore's zips, Satisfactory's), each switched on and off by
+//! moving it out of the folder the game loads from. All of it through the
+//! confined folder; an archive's entry names are checked one by one, links in
+//! it are left out, its size is capped, and it is unpacked beside the mods and
+//! moved in whole.
 use crate::confined::Folder;
-use commonty_games_core::catalogue::Mods;
-use std::io::Read;
+use commonty_games_core::catalogue::{is_inside, ModSource, Mods};
+use std::io::{Read, Seek};
 
 const OFF: &str = ".commonty/mods-off";
+const NEW: &str = ".commonty/mods-new";
+const OLD: &str = ".commonty/mods-old";
 const MAX_ENTRIES: usize = 10_000;
 const MAX_UNPACKED: u64 = 1 << 30;
+/// a mod file at most, as the app fetches them
+pub const MAX_FILE: u64 = 256 << 20;
+// Satisfactory's mods that say GameFeature go one folder deeper
+const FEATURES: &str = "GameFeatures";
 
 #[derive(Debug, PartialEq, Eq, serde::Serialize)]
 pub struct Installed {
     pub name: String,
     pub on: bool,
+    /// as the mod says it itself, where its kind does
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
 }
 
 pub fn is_mod_name(s: &str) -> bool {
@@ -36,70 +46,153 @@ fn err(why: &str) -> std::io::Error {
 /// Put a mod in, switched on. A zip becomes a folder named after it; any
 /// other file goes in as it is.
 pub fn install(server: &Folder, m: &Mods, name: &str, bytes: &[u8]) -> std::io::Result<Installed> {
+    install_from(server, m, name, std::io::Cursor::new(bytes), false)
+}
+
+/// The same from a file. With `replace` it takes the place of one of its name,
+/// on or off as that was, once all of it is there.
+pub fn install_from<R: Read + Seek>(server: &Folder, m: &Mods, name: &str, mut file: R, replace: bool) -> std::io::Result<Installed> {
     if !is_mod_name(name) {
         return Err(err("not a name a mod file can have"));
     }
-    let is_zip = bytes.starts_with(b"PK\x03\x04") && name.to_ascii_lowercase().ends_with(".zip");
-    let target = if is_zip { name[..name.len() - 4].to_string() } else { name.to_string() };
-    if server.exists(&format!("{}/{target}", m.folder)) || server.exists(&format!("{}/{target}", off_dir(m))) {
-        return Err(err("a mod by that name is already in"));
-    }
-    if is_zip {
-        unpack(server, &format!("{}/{target}", m.folder), bytes)?;
-    } else {
-        server.write(&format!("{}/{target}", m.folder), bytes)?;
-    }
-    Ok(Installed { name: target, on: true })
+    let mut head = [0u8; 4];
+    let zipped = file.read_exact(&mut head).is_ok() && &head == b"PK\x03\x04";
+    file.rewind()?;
+    let is_zip = zipped && name.to_ascii_lowercase().ends_with(".zip");
+    let _ = server.remove(NEW);
+    let made = (|| {
+        let (target, deeper) = if m.source == ModSource::Ficsit {
+            if !is_zip {
+                return Err(err("not a mod of this game"));
+            }
+            unpack_from(server, &format!("{NEW}/mod"), file)?;
+            let own = plugin_of(server, &format!("{NEW}/mod"))?;
+            (own.name, own.feature)
+        } else if is_zip {
+            unpack_from(server, &format!("{NEW}/mod"), file)?;
+            (name[..name.len() - 4].to_string(), false)
+        } else {
+            let mut out = server.create(&format!("{NEW}/mod"))?;
+            std::io::copy(&mut file, &mut out)?;
+            out.sync_all()?;
+            (name.to_string(), false)
+        };
+        if !is_mod_name(&target) {
+            return Err(err("not a name a mod can have"));
+        }
+        let had = place(server, m, &target);
+        if had.is_some() && !replace {
+            return Err(err("a mod by that name is already in"));
+        }
+        let on = had.as_ref().is_none_or(|(_, on)| *on);
+        let base = if on { m.folder.clone() } else { off_dir(m) };
+        let to = if deeper { format!("{base}/{FEATURES}/{target}") } else { format!("{base}/{target}") };
+        server.remove(OLD)?;
+        if let Some((at, _)) = &had {
+            server.rename(at, &format!("{OLD}/mod"))?;
+        }
+        if let Err(e) = server.rename(&format!("{NEW}/mod"), &to) {
+            if let Some((at, _)) = &had {
+                server.rename(&format!("{OLD}/mod"), at)?;
+            }
+            return Err(e);
+        }
+        let _ = server.remove(OLD);
+        Ok(Installed { version: version_of(server, m, &to, &target), name: target, on })
+    })();
+    let _ = server.remove(NEW);
+    made
 }
 
-fn unpack(server: &Folder, into: &str, bytes: &[u8]) -> std::io::Result<()> {
-    unpack_from(server, into, std::io::Cursor::new(bytes))
+// where a mod is, and whether it is on
+fn place(server: &Folder, m: &Mods, name: &str) -> Option<(String, bool)> {
+    [(m.folder.clone(), true), (off_dir(m), false)]
+        .into_iter()
+        .flat_map(|(dir, on)| [(format!("{dir}/{name}"), on), (format!("{dir}/{FEATURES}/{name}"), on)])
+        .find(|(p, _)| (m.source == ModSource::Ficsit || !p.contains(FEATURES)) && server.exists(p))
 }
 
-/// An archive's files into a folder, each entry's name checked, links left
-/// out, the whole capped; nothing written unless all of it reads.
-pub(crate) fn unpack_from<R: Read + std::io::Seek>(server: &Folder, into: &str, archive: R) -> std::io::Result<()> {
+struct Plugin {
+    name: String,
+    feature: bool,
+}
+
+/// Satisfactory's mod as its own `.uplugin` has it: its folder must be named
+/// as that file is, or the game does not load it
+fn plugin_of(server: &Folder, dir: &str) -> std::io::Result<Plugin> {
+    let mut found = server.files_under(dir)?.into_iter().filter_map(|(p, _)| {
+        let name = p.strip_prefix(&format!("{dir}/"))?.strip_suffix(".uplugin")?;
+        (!name.contains('/')).then(|| (name.to_string(), p.clone()))
+    });
+    let (Some((name, path)), None) = (found.next(), found.next()) else { return Err(err("not a mod of this game")) };
+    let says = said(server, &path).ok_or_else(|| err("a mod that does not say what it is"))?;
+    Ok(Plugin { name, feature: says["GameFeature"] == true })
+}
+
+fn said(server: &Folder, path: &str) -> Option<serde_json::Value> {
+    let bytes = server.read(path).ok()?;
+    serde_json::from_slice(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes)).ok()
+}
+
+fn version_of(server: &Folder, m: &Mods, at: &str, name: &str) -> Option<String> {
+    if m.source != ModSource::Ficsit {
+        return None;
+    }
+    let says = said(server, &format!("{at}/{name}.uplugin"))?;
+    ["SemVersion", "VersionName"].iter().find_map(|k| says[*k].as_str()).map(String::from)
+}
+
+/// An archive's files into a new folder, each entry's name checked, links left
+/// out, the whole capped; a bad archive leaves nothing behind.
+fn unpack_from<R: Read + Seek>(server: &Folder, into: &str, archive: R) -> std::io::Result<()> {
     let mut z = zip::ZipArchive::new(archive).map_err(|e| err(&e.to_string()))?;
     if z.len() > MAX_ENTRIES {
         return Err(err("an archive with too many files"));
     }
-    let mut total = 0u64;
-    let mut files = Vec::new();
-    for i in 0..z.len() {
-        let mut e = z.by_index(i).map_err(|e| err(&e.to_string()))?;
-        if e.is_dir() || e.is_symlink() {
-            continue;
+    let written = (|| {
+        let mut total = 0u64;
+        for i in 0..z.len() {
+            let mut e = z.by_index(i).map_err(|e| err(&e.to_string()))?;
+            if e.is_dir() || e.is_symlink() {
+                continue;
+            }
+            // the name as written, checked by our rule: no `..`, no absolute path
+            let name = e.name().map_err(|x| err(&x.to_string()))?.replace('\\', "/");
+            if !is_inside(&name) {
+                return Err(err("an archive entry outside its folder"));
+            }
+            let mut out = server.create(&format!("{into}/{name}"))?;
+            total += std::io::copy(&mut (&mut e).take(MAX_UNPACKED - total + 1), &mut out)?;
+            if total > MAX_UNPACKED {
+                return Err(err("an archive that unpacks too large"));
+            }
         }
-        // the name as written, checked by our rule: no `..`, no absolute path
-        let name = e.name().map_err(|x| err(&x.to_string()))?.replace('\\', "/");
-        if !commonty_games_core::catalogue::is_inside(&name) {
-            return Err(err("an archive entry outside its folder"));
-        }
-        let mut out = Vec::new();
-        (&mut e).take(MAX_UNPACKED - total + 1).read_to_end(&mut out)?;
-        total += out.len() as u64;
-        if total > MAX_UNPACKED {
-            return Err(err("an archive that unpacks too large"));
-        }
-        files.push((name, out));
+        if total == 0 { Err(err("an archive with nothing in it")) } else { Ok(()) }
+    })();
+    if written.is_err() {
+        let _ = server.remove(into);
     }
-    // all checked before anything is written: a bad archive leaves nothing
-    for (name, out) in files {
-        server.write(&format!("{into}/{name}"), &out)?;
-    }
-    Ok(())
+    written
 }
 
 pub fn list(server: &Folder, m: &Mods) -> std::io::Result<Vec<Installed>> {
     let mut out = Vec::new();
     for (dir, on) in [(m.folder.clone(), true), (off_dir(m), false)] {
-        let mut names: Vec<String> = server
+        let mut names: Vec<(String, String)> = server
             .files_under(&dir)?
             .into_iter()
-            .filter_map(|(p, _)| p.strip_prefix(&format!("{dir}/")).and_then(|r| r.split('/').next()).map(str::to_string))
+            .filter_map(|(p, _)| {
+                let mut parts = p.strip_prefix(&format!("{dir}/"))?.split('/');
+                let first = parts.next()?;
+                Some(match parts.next() {
+                    Some(second) if m.source == ModSource::Ficsit && first == FEATURES => (second.to_string(), format!("{dir}/{FEATURES}/{second}")),
+                    _ => (first.to_string(), format!("{dir}/{first}")),
+                })
+            })
             .collect();
+        names.sort();
         names.dedup();
-        out.extend(names.into_iter().filter(|n| is_mod_name(n)).map(|name| Installed { name, on }));
+        out.extend(names.into_iter().filter(|(n, _)| is_mod_name(n)).map(|(name, at)| Installed { version: version_of(server, m, &at, &name), name, on }));
     }
     out.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(out)
@@ -109,26 +202,39 @@ pub fn switch(server: &Folder, m: &Mods, name: &str, on: bool) -> std::io::Resul
     if !is_mod_name(name) {
         return Err(err("not a mod name"));
     }
+    let (at, is) = place(server, m, name).ok_or_else(|| err("no mod by that name"))?;
+    if is == on {
+        return Ok(());
+    }
     let (from, to) = if on { (off_dir(m), m.folder.clone()) } else { (m.folder.clone(), off_dir(m)) };
-    server.rename(&format!("{from}/{name}"), &format!("{to}/{name}"))
+    server.rename(&at, &at.replacen(&from, &to, 1))
 }
 
 pub fn remove(server: &Folder, m: &Mods, name: &str) -> std::io::Result<()> {
     if !is_mod_name(name) {
         return Err(err("not a mod name"));
     }
-    server.remove(&format!("{}/{name}", m.folder))?;
-    server.remove(&format!("{}/{name}", off_dir(m)))
+    while let Some((at, _)) = place(server, m, name) {
+        server.remove(&at)?;
+    }
+    Ok(())
+}
+
+/// The build of the game that is installed, as Unreal writes it beside the
+/// server's program, where the catalogue says to look
+pub fn build(server: &Folder, m: &Mods) -> Option<String> {
+    let dir = m.build.as_ref()?;
+    let files = server.files_under(dir).ok()?;
+    files.iter().filter(|(p, _)| p.ends_with(".version")).find_map(|(p, _)| said(server, p)?["Changelist"].as_u64()).map(|n| n.to_string())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use commonty_games_core::catalogue::ModSource;
     use std::io::Write;
 
     fn mods() -> Mods {
-        Mods { source: ModSource::Thunderstore, folder: "BepInEx/plugins".into(), loader: None, community: Some("valheim".into()) }
+        Mods { source: ModSource::Thunderstore, folder: "BepInEx/plugins".into(), loader: None, community: Some("valheim".into()), build: None, players: Default::default() }
     }
 
     fn zip_of(entries: &[(&str, &[u8])]) -> Vec<u8> {
@@ -148,11 +254,11 @@ mod tests {
         install(&s, &m, "Jotunn.zip", &zip_of(&[("manifest.json", b"{}"), ("plugins/Jotunn.dll", b"dll")])).unwrap();
         install(&s, &m, "Extra.dll", b"MZ").unwrap();
         assert!(install(&s, &m, "Extra.dll", b"MZ").is_err());
-        assert_eq!(list(&s, &m).unwrap(), vec![Installed { name: "Extra.dll".into(), on: true }, Installed { name: "Jotunn".into(), on: true }]);
+        assert_eq!(list(&s, &m).unwrap(), vec![Installed { name: "Extra.dll".into(), on: true, version: None }, Installed { name: "Jotunn".into(), on: true, version: None }]);
         assert_eq!(s.read("BepInEx/plugins/Jotunn/plugins/Jotunn.dll").unwrap(), b"dll");
         switch(&s, &m, "Jotunn", false).unwrap();
         assert!(!s.exists("BepInEx/plugins/Jotunn"));
-        assert!(list(&s, &m).unwrap().contains(&Installed { name: "Jotunn".into(), on: false }));
+        assert!(list(&s, &m).unwrap().contains(&Installed { name: "Jotunn".into(), on: false, version: None }));
         switch(&s, &m, "Jotunn", true).unwrap();
         remove(&s, &m, "Jotunn").unwrap();
         assert_eq!(list(&s, &m).unwrap().len(), 1);
@@ -177,5 +283,51 @@ mod tests {
         assert!(install(&s, &m, "Good.dll", b"MZ").is_err());
         assert!(install(&s, &m, "Good.zip", &zip_of(&[("a.dll", b"x")])).is_err());
         assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 0);
+    }
+
+    fn satisfactory() -> Mods {
+        Mods { source: ModSource::Ficsit, folder: "FactoryGame/Mods".into(), loader: None, community: None, build: Some("Engine/Binaries/Linux".into()), players: Default::default() }
+    }
+
+    #[test]
+    fn a_satisfactory_mod_goes_where_its_own_file_says() {
+        let tmp = tempfile::tempdir().unwrap();
+        let s = Folder::open(tmp.path()).unwrap();
+        let m = satisfactory();
+        let sml = |v: &str| zip_of(&[("SML.uplugin", format!("\u{feff}{{\"SemVersion\":\"{v}\"}}").as_bytes()), ("Binaries/Linux/libSML.so", v.as_bytes())]);
+        // whatever it was sent as, its folder is its plugin's name
+        assert_eq!(install(&s, &m, "other.zip", &sml("3.12.0")).unwrap(), Installed { name: "SML".into(), on: true, version: Some("3.12.0".into()) });
+        assert!(s.exists("FactoryGame/Mods/SML/SML.uplugin"));
+        let feature = zip_of(&[("Deep.uplugin", b"{\"VersionName\":\"1.0.0\",\"GameFeature\":true}")]);
+        install(&s, &m, "Deep.zip", &feature).unwrap();
+        assert!(s.exists("FactoryGame/Mods/GameFeatures/Deep/Deep.uplugin"));
+        assert_eq!(list(&s, &m).unwrap().iter().map(|i| (i.name.as_str(), i.version.as_deref().unwrap(), i.on)).collect::<Vec<_>>(), [("Deep", "1.0.0", true), ("SML", "3.12.0", true)]);
+        // one deeper goes off, on and away like the others
+        switch(&s, &m, "Deep", false).unwrap();
+        assert!(!s.exists("FactoryGame/Mods/GameFeatures/Deep"));
+        switch(&s, &m, "Deep", true).unwrap();
+        assert!(s.exists("FactoryGame/Mods/GameFeatures/Deep"));
+        remove(&s, &m, "Deep").unwrap();
+        // a newer one takes its place, on or off as it was, nothing of the old left
+        assert!(install(&s, &m, "SML.zip", &sml("3.12.1")).is_err());
+        switch(&s, &m, "SML", false).unwrap();
+        install_from(&s, &m, "SML.zip", std::io::Cursor::new(sml("3.12.1")), true).unwrap();
+        assert_eq!(list(&s, &m).unwrap(), [Installed { name: "SML".into(), on: false, version: Some("3.12.1".into()) }]);
+        // a bad one leaves the one that was there, and nothing of its own
+        for bad in [zip_of(&[("readme.txt", b"x")]), zip_of(&[("A.uplugin", b"{}"), ("B.uplugin", b"{}")]), zip_of(&[("SML.uplugin", b"not json")]), zip_of(&[("SML.uplugin", b"{}"), ("../../x", b"x")]), b"MZ".to_vec()] {
+            assert!(install_from(&s, &m, "SML.zip", std::io::Cursor::new(bad), true).is_err());
+        }
+        assert_eq!(list(&s, &m).unwrap()[0].version.as_deref(), Some("3.12.1"));
+        assert!(!s.exists(NEW) && !s.exists(OLD));
+    }
+
+    #[test]
+    fn the_game_says_its_build() {
+        let tmp = tempfile::tempdir().unwrap();
+        let s = Folder::open(tmp.path()).unwrap();
+        assert_eq!(build(&s, &satisfactory()), None);
+        s.write("Engine/Binaries/Linux/FactoryServer-Linux-Shipping.version", b"{\"MajorVersion\":5,\"Changelist\":520140,\"BranchName\":\"x\"}").unwrap();
+        assert_eq!(build(&s, &satisfactory()).as_deref(), Some("520140"));
+        assert_eq!(build(&s, &mods()), None);
     }
 }
