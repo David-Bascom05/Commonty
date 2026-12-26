@@ -5,6 +5,7 @@
 import { el, icon } from "../../kit/dom.js";
 import { popup } from "../../kit/popup.js";
 import { act, addLine, field } from "./parts.js";
+import { longText, written } from "./written.js";
 
 const writes = (rung) => ["write", "manage", "owner"].includes(rung);
 
@@ -20,7 +21,7 @@ export function page(ans, kit) {
     box.append(el("section", { className: "pj-initiative" },
       el("div", { className: "head" }, icon("globe", 18), el("h2", { text: x.name }), x.target ? el("span", { className: "date", text: kit.shortDate(x.target) }) : null, kit.progress(sum("done"), sum("issues")),
         x.id !== "new" && writes(x.rung) ? el("c-iconbutton", { icon: "pen", label: "Change", size: "small", onclick: () => edit(ans, kit, x) }) : null),
-      x.description ? el("p", { text: x.description }) : null,
+      x.description ? written(x.description, { open: kit.openSite }) : null,
       ...mine.map((p) => kit.projectRow(p)),
       x.id === "new" ? null : addLine("Projects", () => pick(ans, kit, x, mine))));
   }
@@ -43,7 +44,7 @@ function edit(ans, kit, was = {}) {
   if (!teams.length) { kit.toast("Your role does not allow this"); return; }
   const name = field("Name", { value: was.name ?? "", autofocus: true });
   const target = field("Target", { type: "date", value: was.target ?? "" });
-  const what = field("Description", { lines: 4, value: was.description ?? "" });
+  const what = longText({ cls: "pj-what", label: "Description", hint: "Add a description, or press / for commands", value: was.description ?? "", open: kit.openSite, fail: kit.fail });
   // whose people see it; it can hold every team's projects
   const team = el("c-select", { label: "Team", options: teams.map((t) => ({ value: t.id, label: t.name })), value: was.team ?? teams[0]?.id });
   const send = (x) => {
@@ -55,10 +56,10 @@ function edit(ans, kit, was = {}) {
     kit.ask({ do: "initiative", id: was.id, ...x }).then(() => { if (x.deleted) kit.toast(`${was.name} deleted`, "", kit.undo); },
       (e) => { ans.initiatives = kept; kit.draw(); kit.fail(e); if (!x.deleted) edit(ans, kit, was.id ? was : x); }).then(kit.refresh);
   };
-  const p = popup({ title: was.id ? "Initiative" : "New initiative", className: "small", body: el("div", { className: "pj-form" }, name, what, target, was.id || teams.length < 2 ? null : team),
+  const p = popup({ title: was.id ? "Initiative" : "New initiative", className: "small", body: el("div", { className: "pj-form" }, name, what.el, target, was.id || teams.length < 2 ? null : team),
     foot: [was.id ? el("c-button", { label: "Delete", variant: "danger", onclick: () => send({ team: was.team, deleted: true }) }) : null,
       el("c-button", { label: was.id ? "Save" : "Create", onclick: () => {
         if (!name.value.trim()) { name.focus(); return; }
-        send({ team: was.id ? was.team : team.value, name: name.value.trim(), description: what.value, target: target.value });
+        send({ team: was.id ? was.team : team.value, name: name.value.trim(), description: what.value.trim(), target: target.value });
       } })].filter(Boolean) });
 }

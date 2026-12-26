@@ -262,7 +262,7 @@ function draw() {
   else if (besideInbox()) main.append(inbox.split(drawIssue()));
   else if (place.kind === "issue") main.append(drawIssue());
   else if (place.kind === "roadmap") main.append(drawRoadmap());
-  else if (place.kind === "initiatives") main.append(initiatives.page(roadmapAns, { ...kit, teams: () => home.teams.map((t) => meta(t.id)).filter(Boolean), shortDate, progress, behind: behindPage, undo: () => undoLast(),
+  else if (place.kind === "initiatives") main.append(initiatives.page(roadmapAns, { ...kit, teams: () => home.teams.map((t) => meta(t.id)).filter(Boolean), shortDate, progress, openSite, behind: behindPage, undo: () => undoLast(),
     projectRow: (p) => projectRow(p, { kind: "initiatives" }) }));
   else if (place.kind === "projects") main.append(drawProjects());
   else if (place.kind === "project") main.append(drawProject());
@@ -1815,7 +1815,7 @@ function movedBy(g) {
 // a comment's text in a field where it stood; it stays there when it could
 // not be saved
 function editComment(issue, c, item) {
-  const box = longText({ cls: "pj-comment-in", label: "Edit comment", hint: "", value: c.text, open: openSite, fail, people: () => issues.get(issue)?.team.people ?? [], team: () => issues.get(issue)?.team.id });
+  const box = longText({ cls: "pj-comment-in", label: "Edit comment", hint: "Press / for commands", value: c.text, open: openSite, fail, people: () => issues.get(issue)?.team.people ?? [], team: () => issues.get(issue)?.team.id });
   const save = async () => {
     const text = box.value.trim();
     if (!text) return;
@@ -1898,7 +1898,7 @@ function writeComment(v, to = null) {
   const m = v.team, half = to ? `${v.issue.id} ${to}` : v.issue.id;
   const shut = () => { answering.delete(to); drafts.delete(half); draw(); };
   // half a comment stays while the page is drawn again around it
-  const box = longText({ cls: "pj-comment-in", hint: to ? "Leave a reply" : "Leave a comment", label: to ? "Reply" : "Comment", value: drafts.get(half) ?? "", open: openSite, fail, people: () => m.people, team: () => m.id,
+  const box = longText({ cls: "pj-comment-in", hint: `${to ? "Leave a reply" : "Leave a comment"}, or press / for commands`, label: to ? "Reply" : "Comment", value: drafts.get(half) ?? "", open: openSite, fail, people: () => m.people, team: () => m.id,
     onchange: (text) => drafts.set(half, text) });
   const send = async () => {
     const t = box.value.trim();
@@ -2047,7 +2047,7 @@ function pickForProject(name, p, m, at) {
 function writeUpdate(v) {
   const id = v.project.id, half = halfUpdates.get(id) ?? { health: v.updates[0]?.health ?? "onTrack", text: "" };
   const keep = (x) => { Object.assign(half, x); halfUpdates.set(id, half); };
-  const text = longText({ cls: "pj-comment-in", hint: "Write an update", label: "Update", value: half.text, open: openSite, fail, team: () => v.team.id, onchange: (words) => keep({ text: words }) });
+  const text = longText({ cls: "pj-comment-in", hint: "Write an update, or press / for commands", label: "Update", value: half.text, open: openSite, fail, team: () => v.team.id, onchange: (words) => keep({ text: words }) });
   const health = symbol("Health", v.team, half.health, { p: HEALTH, onclick: () => openList(() => (health.isConnected ? health : root.querySelector(".pj-update-new [data-prop=Health]")), { label: "Health", value: half.health,
     items: Object.entries(HEALTH_WORD).map(([value, label], n) => ({ value, label, key: String(n + 1), mark: () => healthMark(value) })), onpick: (h) => { keep({ health: h }); draw(); } }) });
   const post = async () => {

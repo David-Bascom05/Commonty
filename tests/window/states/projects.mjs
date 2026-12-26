@@ -525,6 +525,29 @@ async function wideSettings(p, width) {
     if (columns !== (${width} > 1100 ? 2 : 1)) found.push("Settings has " + columns + " columns");
     return found; })()`);
 }
+// Every long text says that "/" has commands, and has them: an update, a
+// comment, one changed, an initiative's description, which reads as written
+async function commands(p) {
+  return p.run(`(async () => {
+    const m = await import("./app.js"), found = [], wait = (ms) => new Promise((r) => setTimeout(r, ms)), $ = (q) => document.querySelector(q);
+    const go = async (place) => { m.go("projects", { place }); await wait(400); }, press = async (q, words = "") => { [...document.querySelectorAll(q)].find((b) => b.textContent.includes(words))?.click(); await wait(250); };
+    const look = async (what, q) => {
+      const e = $(q), hint = e?.querySelector("[data-placeholder]")?.dataset.placeholder ?? ""; if (!e?.text) { found.push(what + " is not written in the editor"); return; }
+      const was = e.text.me.value; e.text.me.value = ""; await wait(30);
+      const said = e.querySelector("[data-placeholder]")?.dataset.placeholder ?? hint; if (!said.includes("press / for commands") && !said.includes("Press / for commands")) found.push(what + " does not say what / does: " + said);
+      e.text.me.focus(); document.execCommand("insertText", false, "/"); await wait(120);
+      const l = e.querySelector(".slash"), r = l?.getBoundingClientRect(); if (!l?.textContent.includes("Heading 1")) found.push(what + ": / opens nothing");
+      else if (r.left < 0 || r.right > innerWidth || r.top < 0 || r.bottom > innerHeight || !l.contains(document.elementFromPoint((r.left + r.right) / 2, r.bottom - 12))) found.push(what + ": the commands are cut off");
+      document.execCommand("delete"); await wait(30); e.text.me.value = was; await wait(30);
+    };
+    await go({ kind: "project", team: "T", project: "Q" }); await look("an update", ".pj-update-new .etext");
+    await go({ kind: "issue", id: "i2" }); await look("a comment", ".pj-thread > .pj-comment-box .etext");
+    await press(".pj-comment button", "Edit"); await look("a comment changed", ".pj-comment .etext");
+    await go({ kind: "initiatives" }); await press(".pj-bar button", "New initiative"); await look("an initiative", ".pj-what");
+    $(".c-popup input").value = "Garden"; $(".pj-what").text.me.value = "## Beds\\n- first"; window.__sent.length = 0; await press(".c-popup-foot button", "Create");
+    if (window.__sent.find((a) => a.do === "initiative")?.description !== "## Beds\\n- first") found.push("an initiative's text is sent as " + JSON.stringify(window.__sent));
+    return found; })()`);
+}
 // a line's handle in a long text stays inside the page
 async function handles(p) {
   return p.run(`(async () => {
@@ -558,7 +581,7 @@ await look({
   app: APP,
   views,
   also: async (p, mode, width) => {
-    if (mode === "full") return [...await wideSettings(p, width), ...await board(p, mode), ...await symbols(p, width), ...await picked(p, width), ...await document_(p), ...await reading(p), ...await finding(p), ...await displayed(p), ...await beside(p, width), ...await rowsOfProjects(p, width), ...await oneRow(p), ...await related(p), ...await choosers(p), ...await handles(p), ...await named(p), ...await answered(p), ...await pictured(p), ...await remembered(p)];
+    if (mode === "full") return [...await wideSettings(p, width), ...await commands(p), ...await board(p, mode), ...await symbols(p, width), ...await picked(p, width), ...await document_(p), ...await reading(p), ...await finding(p), ...await displayed(p), ...await beside(p, width), ...await rowsOfProjects(p, width), ...await oneRow(p), ...await related(p), ...await choosers(p), ...await handles(p), ...await named(p), ...await answered(p), ...await pictured(p), ...await remembered(p)];
     if (mode === "waiting") return board(p, mode);
     if (mode === "empty") return bare(p);
     const wait = "new Promise((r) => setTimeout(r, 200))", read = () => p.run("document.querySelector('.pj-main').innerText"), found = [];
