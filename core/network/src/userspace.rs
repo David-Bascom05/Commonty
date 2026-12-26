@@ -17,7 +17,7 @@ use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, Mutex};
 use std::task::Poll;
 use std::time::Duration;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream, UdpSocket};
 use tokio::sync::mpsc;
 
@@ -32,6 +32,19 @@ pub const UDP_IDLE: Duration = Duration::from_secs(5 * 60);
 // datagrams waiting one way for one program, at most: more are dropped, as
 // any network drops them
 const DATAGRAMS: usize = 64;
+
+/// connections one served node takes at once, at most
+pub const SERVED: usize = 32;
+// a served connection whose other side fell silent is asked after this long,
+// and ended after four times that
+const SILENT: smoltcp::time::Duration = smoltcp::time::Duration::from_secs(30);
+
+/// Either end of what a served port is connected to
+pub trait Local: AsyncRead + AsyncWrite + Send + Unpin {}
+impl<T: AsyncRead + AsyncWrite + Send + Unpin> Local for T {}
+
+/// What a served node connects a taken port to; None where it cannot
+pub type Dial = Arc<dyn Fn(u16) -> futures_util::future::BoxFuture<'static, Option<Box<dyn Local>>> + Send + Sync>;
 
 struct Wire {
     rx: VecDeque<Bytes>,
@@ -120,10 +133,18 @@ impl Stack {
     /// A computer on the network, for the tests of what connects to one:
     /// its port `taken` answered by what listens at `by` on this machine
     pub fn computer(router: Arc<Router>, port: Port, taken: u16, by: SocketAddr) -> Option<Arc<Stack>> {
-        Self::run(router, port, Some((taken, by)))
+        Self::serve(router, port, vec![taken], Arc::new(move |_| Box::pin(async move {
+            TcpStream::connect(by).await.ok().map(|s| Box::new(s) as Box<dyn Local>)
+        })))
     }
 
-    fn run(router: Arc<Router>, mut port: Port, answers: Option<(u16, SocketAddr)>) -> Option<Arc<Stack>> {
+    /// A node that answers for something else: each connection to one of
+    /// `ports`, and to no other, is carried to what `dial` connects it to
+    pub fn serve(router: Arc<Router>, port: Port, ports: Vec<u16>, dial: Dial) -> Option<Arc<Stack>> {
+        Self::run(router, port, Some((ports, dial)))
+    }
+
+    fn run(router: Arc<Router>, mut port: Port, answers: Option<(Vec<u16>, Dial)>) -> Option<Arc<Stack>> {
         let nets = router.networks();
         let x = nets.iter().find(|n| n.id == port.net)?.nodes.iter().find(|x| x.key() == port.node)?.clone();
         let (net, node) = (port.net, port.node.clone());
@@ -143,22 +164,32 @@ impl Stack {
             let mut datagrams: Vec<Datagrams> = vec![];
             let mut next_port: u16 = 49152;
             let buffers = || tcp::Socket::new(tcp::SocketBuffer::new(vec![0; 1 << 18]), tcp::SocketBuffer::new(vec![0; 1 << 18]));
-            let mut waiting: Option<SocketHandle> = None;
+            let mut waiting: HashMap<u16, SocketHandle> = HashMap::new();
             loop {
-                if let Some((taken, by)) = answers {
-                    if let Some(handle) = waiting.take_if(|h| sockets.get::<tcp::Socket>(*h).state() != tcp::State::Listen) {
+                for (taken, dial) in answers.iter().flat_map(|(ports, dial)| ports.iter().map(move |p| (*p, dial))) {
+                    if waiting.get(&taken).is_some_and(|h| sockets.get::<tcp::Socket>(*h).state() != tcp::State::Listen) {
+                        let handle = waiting.remove(&taken).expect("waiting");
                         let (up, from_local) = mpsc::channel(64);
                         let (to_local, down) = mpsc::channel::<Vec<u8>>(64);
+                        let local = dial(taken);
                         tokio::spawn(async move {
-                            if let Ok(local) = TcpStream::connect(by).await {
+                            if let Some(local) = local.await {
                                 between(local, up, down).await;
                             }
                         });
                         flows.push(Flow { handle, up: VecDeque::new(), from_local, to_local: Some(to_local), local_done: false });
                     }
-                    if waiting.is_none() {
+                    if flows.len() >= SERVED {
+                        if let Some(h) = waiting.remove(&taken) {
+                            sockets.remove(h);
+                        }
+                    } else if let std::collections::hash_map::Entry::Vacant(at) = waiting.entry(taken) {
                         let mut s = buffers();
-                        waiting = s.listen(taken).is_ok().then(|| sockets.add(s));
+                        s.set_keep_alive(Some(SILENT));
+                        s.set_timeout(Some(SILENT * 4));
+                        if s.listen(taken).is_ok() {
+                            at.insert(sockets.add(s));
+                        }
                     }
                 }
                 let now = Instant::now();
@@ -207,6 +238,11 @@ impl Stack {
             }
         });
         Some(Arc::new(Stack { router, net, node, open: open_tx }))
+    }
+
+    /// Whether it ended: its node is gone, or another took its port
+    pub fn ended(&self) -> bool {
+        self.open.is_closed()
     }
 
     /// An address on the network by name, from the records.
@@ -330,8 +366,8 @@ impl Drop for Program {
 }
 
 // one local connection's bytes and a flow's, both ways, until both ended
-async fn between(mut local: TcpStream, up_tx: mpsc::Sender<Vec<u8>>, mut down_rx: mpsc::Receiver<Vec<u8>>) {
-    let (mut lr, mut lw) = local.split();
+async fn between(local: impl Local, up_tx: mpsc::Sender<Vec<u8>>, mut down_rx: mpsc::Receiver<Vec<u8>>) {
+    let (mut lr, mut lw) = tokio::io::split(local);
     let up = async {
         let mut buf = vec![0u8; 16384];
         while let Ok(n) = lr.read(&mut buf).await {

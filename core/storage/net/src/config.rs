@@ -151,6 +151,13 @@ pub struct BoxConfig {
     pub compute_wake: Option<PathBuf>,
     #[serde(default)]
     pub compute_game: Option<PathBuf>,
+    // the home program's socket and the file the control agent names this
+    // box's owner in: with both and the router, the owner's devices reach
+    // what they switched on in this box's home (home.rs)
+    #[serde(default)]
+    pub home_devices: Option<PathBuf>,
+    #[serde(default)]
+    pub home_owner: Option<PathBuf>,
     // copies across homes (copies.rs): the fleet services this box can run,
     // its room, its front door. None: it places and holds no copies
     #[serde(default)]

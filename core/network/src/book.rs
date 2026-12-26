@@ -124,6 +124,7 @@ pub fn facts(r: &dyn Records, controller: &VerifyingKey, placements: &[Signed], 
         orgs: r.orgs(),
         servers: r.servers(),
         guests: r.guests(),
+        homes: vec![],
         people,
     }
 }

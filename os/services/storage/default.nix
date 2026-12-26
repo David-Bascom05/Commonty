@@ -86,9 +86,12 @@ let
     compute_now = cfg.computeNow;
     compute_wake = cfg.computeWake;
     compute_game = cfg.computeGame;
+    home_devices = if cfg.homeDevices then homeSocket else null;
+    home_owner = if cfg.homeDevices then "/run/commonty-control/owner.json" else null;
     inherit (cfg) copies;
   };
   file = pkgs.writeText "commonty-storage-box.json" (builtins.toJSON settings);
+  homeSocket = "/run/commonty-home/sock";
   snapshotAncestors = path:
     [ "-${if path == "/" then "" else path}/.zfs" ] ++ lib.optionals (path != "/") (snapshotAncestors (dirOf path));
   retentionMappings = lib.imap0 (disk: root: {
@@ -452,6 +455,12 @@ in
       default = null;
       description = "The compute service's game.sock (os/services/compute): with it, the devices on a game server's network reach its runner, as their place there allows. null: they do not.";
     };
+    homeDevices = lib.mkOption {
+      type = lib.types.bool;
+      default = cfg.transport;
+      defaultText = lib.literalExpression "config.commonty.storage.transport";
+      description = "Let this box's owner look at the home it stands in from their devices and switch devices there on for their private network (docs/design/compute.md, Devices at home). Nothing there is looked at or reached until they do.";
+    };
     networkAttachGroup = lib.mkOption {
       type = lib.types.nullOr lib.types.str;
       default = null;
@@ -693,6 +702,68 @@ in
         OnBootSec = "2m";
         OnUnitActiveSec = "15m";
         Unit = "commonty-retention-snapshots.service";
+      };
+    };
+    # the only program here that touches the home's network: it looks when the
+    # owner asks, and connects to what they switched on. It has no key, no
+    # list and none of the box's files, and reaches private addresses only,
+    # so nothing it is told by a device there gets further
+    systemd.services.commonty-home = lib.mkIf cfg.homeDevices {
+      description = "Devices in this box's home, for its owner";
+      wantedBy = [ "multi-user.target" ];
+      after = [ "commonty-storage.service" ];
+      serviceConfig = {
+        ExecStart = "${cfg.package}/bin/commonty-storage-box home ${homeSocket}";
+        DynamicUser = true;
+        # the storage service's, to which alone the socket answers
+        Group = "commonty-storage";
+        RuntimeDirectory = "commonty-home";
+        RuntimeDirectoryMode = "0750";
+        StateDirectory = "commonty-home";
+        StateDirectoryMode = "0700";
+        Restart = "always";
+        RestartSec = 5;
+        MemoryMax = "128M";
+        TasksMax = 32;
+        IPAddressDeny = "any";
+        IPAddressAllow = [
+          "10.0.0.0/8"
+          "172.16.0.0/12"
+          "192.168.0.0/16"
+        ];
+        # what the group could read
+        InaccessiblePaths = [
+          "-${cfg.dataDir}"
+          "-${cfg.stateDir}"
+          "-${dirOf cfg.keyFile}"
+          "-/run/commonty-feed"
+          "-/run/commonty-network"
+          "-/run/commonty-control"
+        ]
+        ++ map (d: "-${d}") cfg.diskDirs;
+        ProtectSystem = "strict";
+        ProtectHome = true;
+        PrivateTmp = true;
+        PrivateDevices = true;
+        NoNewPrivileges = true;
+        ProtectKernelTunables = true;
+        ProtectKernelModules = true;
+        ProtectKernelLogs = true;
+        ProtectControlGroups = true;
+        ProtectClock = true;
+        ProtectHostname = true;
+        RestrictAddressFamilies = [
+          "AF_INET"
+          "AF_UNIX"
+        ];
+        RestrictNamespaces = true;
+        RestrictRealtime = true;
+        LockPersonality = true;
+        MemoryDenyWriteExecute = true;
+        SystemCallArchitectures = "native";
+        SystemCallFilter = [ "@system-service" ];
+        CapabilityBoundingSet = "";
+        AmbientCapabilities = "";
       };
     };
     systemd.services.commonty-storage = {

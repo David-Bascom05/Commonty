@@ -25,6 +25,9 @@ pub enum Role {
     Hub,
     /// a player's device on a game server's network: reaches the hub only
     Spoke,
+    /// a device in the home a box stands in, on its owner's network (home.rs):
+    /// the owner's own devices reach it, and nothing they run does
+    Home,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -78,7 +81,10 @@ impl Network {
     /// Addresses from the names; one node per `name.owner` (the first), and
     /// an IPv4 address only to the first, by that order, of names that clash
     pub fn new(id: NetId, kind: Kind, label: &str, mut entries: Vec<Entry>) -> Network {
-        entries.sort_by(|a, b| (&a.owner, &a.name, a.carrier).cmp(&(&b.owner, &b.name, b.carrier)));
+        // devices at home last: not every node knows of them, and one that does
+        // must give everything else the address the others give it
+        let order = |e: &Entry| (e.role == Role::Home, e.owner.clone(), e.name.clone(), e.carrier);
+        entries.sort_by_key(order);
         let mut seen = HashSet::new();
         let mut v4s = HashSet::new();
         let mut nodes = vec![];
@@ -118,6 +124,9 @@ pub fn may(net: &Network, a: usize, b: usize) -> bool {
     a != b && match (x.role, y.role) {
         (Role::Spoke, Role::Hub) | (Role::Hub, Role::Spoke) => true,
         (Role::Spoke, _) | (_, Role::Spoke) => false,
+        (Role::Home, Role::Full) => !y.hosted,
+        (Role::Full, Role::Home) => !x.hosted,
+        (Role::Home, _) | (_, Role::Home) => false,
         _ => true,
     }
 }

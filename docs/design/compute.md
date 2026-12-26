@@ -1207,6 +1207,83 @@ What could go wrong, each with its test (`core/network/tests/stack.rs`):
 Any program on this computer can use a forward, as with TCP before; nothing
 outside the computer can, as it listens on 127.0.0.1 alone.
 
+### Devices at home
+
+The owner of a box looks at the home it stands in from their own device,
+switches on a printer, a NAS or a camera there, and reaches it from anywhere as
+`printer.home.<owner>.internal`. Off until then, device by device.
+
+- **The scan** (`core/network/src/homelan.rs`) runs only when the owner presses
+  it. The box asks the at most 254 addresses around its own who is there, by
+  one empty datagram each and the kernel's own neighbour table; then asks each
+  device alone what it is (mDNS and UPnP, sent to it and not to the group, so
+  the box's firewall lets nothing new in) and tries 30 common ports. A device is
+  shown with its name, a kind (printer, NAS, camera, TV, router, other) and its
+  ports. IPv4 only.
+- **Who signs the list** (`core/network/src/home.rs`). A device of the owner's
+  signs, for one box, which devices are on: the name on the network, the
+  hardware address, the ports found open. It counts while that device is in the
+  account's newest chain, for the box's owner, with a version past any taken
+  before (kept on disk). The list goes to that box and to the owner's devices.
+  It is **not** one of the records boxes pass on: no other member's box, no
+  Worker and no controller learns what stands in somebody's home.
+- **A switch is taken at once** (`app/device/src/homes.rs`,
+  `core/storage/net/src/home_list.rs`): kept on the device until the box has it,
+  given at the next chance, never waited for. The device first reads the box's
+  list and puts its own switches into that, so two devices switching at once
+  lose nothing. A version is a time, and none from more than a day ahead is
+  taken, so a removed device cannot have signed one that no later list passes.
+  What a removed device had switched on ends with it on the box, until another
+  of the owner's devices, which holds the list, signs it again at its next sync.
+- **Who is the owner**: the space the owner's device sealed to the box at
+  joining, which the control agent has checked (feed.md) and now tells the
+  storage service in a file only it reads (`/run/commonty-control/owner.json`).
+  A box that joined before that copy answers once its owner's app has given it.
+- **How it is reached**. Each device is a node of the owner's own network with
+  a role of its own (`Role::Home`), carried by the box and answered there by
+  the in-app stack (`Stack::serve`): the ports switched on, TCP only, at most
+  16 devices a box, 32 connections each and 64 in all. Only the owner's own
+  **devices** reach it: not their computers, sites or game servers, not an
+  organisation's network, not a player, not another device at home. Proved in
+  Lean (`home_devices_only`).
+- **An address that changes** never opens another device. The list has no
+  address in it. The box connects where it last saw the hardware address, and
+  passes on no byte unless the kernel heard that address from that very
+  hardware. A device that moved is not found until the next scan. One that
+  makes up a new hardware address each time (some phones) has to be switched on
+  again.
+- **The program** `commonty-storage-box home` runs as a user of its own
+  (`commonty-home.service`). It may send to private addresses only, holds no
+  key and no list, sees none of the box's files, and answers the storage
+  service alone. Hosted computers, sites, games and CI keep their own rules
+  (`egress.rs`): nothing of theirs changes.
+
+What a hostile box could do. It stands in that house and can already do all of
+this without us: look at the home whenever it likes, talk to every device there,
+and read or change what passes through it unencrypted. What this adds for it:
+the names the owner gave, and that somebody uses the device now. It cannot put
+a node on the owner's network that the owner did not sign, or stand in for
+another box's.
+
+What stays open, plainly. Someone in the house can give their own machine a
+printer's hardware address and be opened for it; they could deceive the house's
+own computers the same way. The scan shows the owner the other people's devices
+in the house, as the home's router does.
+
+| Threat | Test |
+|---|---|
+| anything reached before a device is switched on, or a port that was not | `nothing_is_reached_until_a_device_is_switched_on_and_then_only_it` (`core/storage/net/tests/home.rs`) |
+| a connection that goes on after the switch is off; an old list said again, also after a restart | the same; `what_is_switched_off_stays_off_after_a_restart` |
+| another member, a removed device, a list for another box or account, a box that changed hands | `only_the_owners_devices_ask_and_only_their_word_counts` |
+| two devices switching at once; a box that lost its list | `two_devices_switching_at_once_lose_nothing_and_a_removed_ones_word_is_said_again` |
+| a switch off that is lost while the box is away | `a_switch_at_home_waits_for_its_box_over_a_restart_and_the_last_word_counts` (`privnet.rs`) |
+| the owner's computers or sites reach the home; the list travels with the records | `what_the_owner_runs_and_other_members_do_not_reach_the_home` |
+| the router lends the printer's address to another device | `network-home` (`tests/network/home-lan.py`) |
+| a device's answer that is malformed, endless, or points elsewhere | `a_hostile_answer_ends_and_is_only_words` (`core/network/tests/homelan.rs`) |
+
+Not tried: a real home or a real device, and names from devices that answer mDNS
+only to the group.
+
 ### Gaps, in the order they are built
 
 Asked for by David, 2026-12-26. None of this is built.

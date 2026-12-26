@@ -75,6 +75,9 @@ pub struct Facts {
     pub hosted: Vec<Hosted>,
     pub servers: Vec<Server>,
     pub guests: Guests,
+    /// what the boxes whose lists this node goes by may reach in their homes
+    /// (home.rs), each with the device key that signed it
+    pub homes: Vec<(Key, crate::home::List)>,
 }
 
 /// The rung on an organisation's network.
@@ -164,6 +167,12 @@ pub fn networks(f: &Facts) -> Vec<Network> {
         }
         let mut nodes: Vec<Entry> = devices(p, Role::Full).collect();
         nodes.extend(things.iter().filter(|h| h.owner == p.account).map(|h| hosted(h, &me, Role::Full)));
+        // only by the word of a device the account lists now
+        for (by, l) in &f.homes {
+            if l.account() == Some(p.account) && p.devices.iter().any(|(_, k)| k.0 == *by) {
+                nodes.extend(l.entries(&me));
+            }
+        }
         out.push(Network::new(NetId::of("member", &p.account), Kind::Member, &me, nodes));
     }
     for o in f.orgs.iter().filter(|o| !o.access.closed) {
