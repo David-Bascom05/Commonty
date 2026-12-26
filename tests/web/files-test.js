@@ -53,6 +53,11 @@ const doing = {
     device.folders = device.folders.filter((f) => !goes(f));
     return { undo: { do: "putBack", items, folders: dirs } };
   },
+  copy: ({ names, to }) => ({ names: names.flatMap((n) => {
+    const made = named((to ? `${to}/` : "") + last(n));
+    device.things.push(...device.things.filter((t) => has(t.name, n)).map((t) => ({ ...t, name: made + t.name.slice(n.length) })));
+    return [made];
+  }) }),
   putBack: ({ items, folders }) => { device.things.push(...items); device.folders.push(...folders); return { names: [] }; },
 };
 const answers = {
@@ -132,7 +137,7 @@ const tests = {
       check("nothing is asked of the device", !device.asked.length, device.asked);
       row("b.txt").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 300, clientY: 200 }));
       await until("the menu", () => menu().length);
-      check("a file's menu", menu().join() === "Open,Delete", menu());
+      check("a file's menu", menu().join() === "Open,Make a copy,Delete", menu());
       document.querySelector(".fs c-sidebar c-button button").click();
       await until("the New menu", () => menu().includes("Upload files"));
       check("the New menu", menu().join() === "Upload files,Upload a folder", menu());
@@ -147,6 +152,25 @@ const tests = {
     files.look({ details: false });
     await until("the menu", () => document.querySelector(".c-menu"));
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  },
+  async "a copy is there at once, beside what is there, and an earlier version is put back"() {
+    await fresh(["a.txt", "In/b.txt"]);
+    const { files } = await import("/screens/files/files.js");
+    const key = (k) => document.querySelector(".fs-body").dispatchEvent(new KeyboardEvent("keydown", { key: k, ctrlKey: true, bubbles: true }));
+    const go = hold();
+    files.pick(["a.txt", "In"]);
+    key("c"); key("v");
+    check("shown before the device answers", names().slice().sort().join() === "In,In (2),a (2).txt,a.txt", names());
+    go(); await until("done", () => device.asked.length === 1 && !waits());
+    check("asked once", JSON.stringify(device.asked[0]) === JSON.stringify({ do: "copy", names: ["In/", "a.txt"], to: "" }) || JSON.stringify(device.asked[0]) === JSON.stringify({ do: "copy", names: ["a.txt", "In/"], to: "" }), device.asked);
+    check("as the device has it", device.things.map((t) => t.name).sort().join() === "In (2)/b.txt,In/b.txt,a (2).txt,a.txt" && names().length === 4, names());
+    Object.assign(device.more, { versions: () => [{ version: "1.9", size: 5, time: now, device: "laptop" }, { version: "1.2", size: 3, time: now - 9e4, device: "phone" }], restore: () => ({ names: ["a.txt"] }) });
+    files.pick(["a.txt"]); files.look({ details: true });
+    await until("the versions", () => all(".fs-past button").length === 1);
+    all(".fs-past button")[0].click();
+    await until("put back", () => device.asked.some((a) => a.do === "restore"));
+    check("the one asked for", device.asked.find((a) => a.do === "restore").version === "1.2", device.asked);
+    files.look({ details: false }); device.more = {};
   },
   async "a file renamed to a taken name is picked under the name it got"() {
     await fresh(["a.txt", "b.txt"]);

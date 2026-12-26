@@ -79,6 +79,18 @@ pub fn files(action: &Value) -> Result<Value, String> {
             }
             Ok(json!({ "names": [], "undo": { "do": "moveBack", "names": back } }))
         }
+        // beside its own, as the device names it
+        "copy" => {
+            for from in texts("names") {
+                let (stem, end) = from.rsplit_once('.').map_or((from.as_str(), String::new()), |(s, e)| (s, format!(".{e}")));
+                let Some((_, size, time)) = k.files.iter().find(|f| f.0 == from).cloned() else { return Err("no such file".into()) };
+                k.files.push((format!("{stem} (2){end}"), size, time));
+            }
+            Ok(json!({ "names": [] }))
+        }
+        "versions" => Ok(json!([(900, 0, "laptop"), (700, 1, "phone"), (420, 9, "phone")].iter()
+            .map(|(s, d, on)| json!({ "version": format!("1.{s}"), "size": s, "time": now() - d * 86400 - 600, "device": on })).collect::<Vec<_>>())),
+        "restore" => Ok(json!({ "names": [] })),
         "delete" => {
             let names = texts("names");
             let (gone, left): (Vec<File>, Vec<File>) = std::mem::take(&mut k.files).into_iter().partition(|f| names.iter().any(|n| has(n, &f.0)));
