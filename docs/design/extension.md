@@ -37,8 +37,11 @@ browser alone, one site and one login at a time.
   the app. **Locked**: after a press on Unlock, the app's
   own window asks for the PIN; the browser never does. Locking the app ends
   the connection.
-- **Windows** is not built: hosts are found through its registry there, and it
-  may start them through a shell. On **Mac** it is built, not tried. The agent knows a browser there by its
+- **Windows**: the host is named in this user's registry, under each browser
+  that is there. Chrome, Edge and Brave start it through a shell there:
+  the system's own `cmd.exe` counts as the browser only where a browser started
+  it and its whole command line is our command, for our extension, between the
+  browser's two pipes. CI tries it on Windows (`app.yml`). On **Mac** it is built, not tried. The agent knows a browser there by its
   process, so it would ask at each start of the browser; on Linux after each
   update. For this service a browser is kept by its maker's signature
   (Windows, Mac) or by a file only an administrator can change (Linux).
@@ -237,12 +240,19 @@ One source of plain JavaScript, no library, no build step.
 | --- | --- | --- |
 | Chrome, Brave | Brave installs from Chrome's store | A developer account, $5 once; accept its terms |
 | Edge | The same package | An account, no fee |
-| Firefox | A page in place of the worker; each version signed by Mozilla; says what data it collects (none) | An account |
+| Firefox | The same package, 153 or later: a page in place of the worker, below; each version signed by Mozilla; says what leaves the browser for the app on the same computer (logins, and for which site) | An account |
 | Safari | Inside a Mac app; other messaging (not tried) | Apple's programme, $99 a year, or its waiver for a nonprofit |
 
 Stores ask for one purpose, the fewest permissions with a reason for each, a
 privacy page and pictures. Order: Chrome with Brave, Edge, Firefox; Safari in
 round 4.
+
+In Firefox the browser has no word of its own on whether a menu is covered. So
+the script in the page looks (`box.js`), ten times a second and at each press:
+nothing came up over the menu after it, the page has not faded, clipped or turned
+it, and five points of it are it. Something raised since puts ours up again, and
+no press counts for a quarter of a second. A frame cannot tell what lies over
+itself: no menu comes up in one, and the popup fills it.
 
 ## Parts
 
@@ -305,8 +315,13 @@ On Linux in Chromium 159 (`tests/extension/browser.mjs`, `fill.mjs`):
   closed shadow root is found as well; the menu goes into a window the page
   has opened over itself, as nothing outside it can be pressed. A field that
   the page cuts off to nothing is a trap, and left alone.
+- In a real Firefox 153 (`firefox.mjs`), through the same command and door: the
+  menu, the keyboard, a login filled and saved, a one-time code, another site
+  refused, a page that covers the menu, and locked.
 - The agent's ordinary rule looks past a shell script to the browser that ran
   it. Hence "with no shell between" above.
 
 Not tried: the running app itself with a real login (its part is compiled,
-and its reads are tested in `core/passwords`); Firefox, Edge, Brave, Safari, Windows, Mac, Snap, Flatpak.
+and its reads are tested in `core/passwords`); Edge, Brave, Safari, Mac, Snap, Flatpak;
+in Firefox a passkey, the right-click menu and the popup. On Windows CI runs a new login
+saved, one filled and another site refused; no person has used it there.

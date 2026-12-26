@@ -24,8 +24,8 @@ Today. Each is in the tables below.
 9. **Warnings**: a saved password pasted on another site; weak and used twice.
 10. **The browser's own password saving turned off.** Another permission.
 11. **Cards and addresses typed in a form, saved.**
-12. **Without the app**, on Firefox, Safari and Windows: ours is Chromium's
-    browsers on Linux and Mac, with the app open.
+12. **Without the app**, and in Safari: ours is Chromium's browsers and Firefox
+    on Linux, Mac and Windows, with the app open.
 
 - **Ours today**: what the Passwords app and its server can already do.
   *Yes*: done. *Kept*: the items hold it, and nothing uses it yet. *No*.
@@ -110,7 +110,7 @@ Today. Each is in the tables below.
 
 | What theirs does | Ours today | The extension needs | Size | Round |
 | --- | --- | --- | --- | --- |
-| Chrome, Edge, Brave and Firefox, with the app | The app's door for programs | Native messaging (proved on Linux) | L | 1 |
+| Chrome, Edge, Brave and Firefox, with the app | The app's door for programs | Native messaging (proved on Linux; on Windows by CI alone) | L | 1 |
 | Turns the browser's own password saving off | – | A permission asked for then | S | 1 |
 | Moves in from other managers | Yes, import | A link to it | S | 1 |
 | Safari on a Mac **[out]** (Apple's programme) | – | The same source inside a Mac app | L | 4 |

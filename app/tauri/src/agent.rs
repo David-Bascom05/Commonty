@@ -576,7 +576,7 @@ fn passwords(app: &AppHandle, device: &Device, req: Request, confirm: &mut dyn F
 // Passwords switch is
 fn tell_browsers(on: bool) {
     let done = install::home().and_then(|home| match on {
-        true => commonty_agent::browser::tell(&home, &install::bin_dir()?.join("commonty")).map(|_| ()),
+        true => commonty_agent::browser::tell(&home, &install::bin_dir()?.join(format!("commonty{}", std::env::consts::EXE_SUFFIX))).map(|_| ()),
         false => {
             commonty_agent::browser::untell(&home);
             Ok(())

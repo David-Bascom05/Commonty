@@ -25,7 +25,7 @@ const built = join(process.env.CARGO_TARGET_DIR ?? join(root, "target"), "debug"
 // --quick: a small set of them with an app's side of its own (stand-in.mjs) and
 // no Rust, as CI runs it (tests/default.nix, extension-window)
 const quick = process.argv.includes("--quick");
-const app = quick ? null : realpathSync(join(built, "examples/passwords_stand_in"));
+const app = quick ? null : realpathSync(join(built, `examples/passwords_stand_in${process.platform === "win32" ? ".exe" : ""}`));
 const extension = join(root, "app/extension");
 const rust = readFileSync(join(root, "app/agent/src/browser.rs"), "utf8");
 const [HOST, ID] = ["HOST", "CHROMIUM_ID"].map((n) => rust.match(new RegExp(`${n}: &str = "([^"]+)"`))[1]);
@@ -37,14 +37,21 @@ const shots = process.argv.includes("--shots") ? process.argv[process.argv.index
 
 let seen = []; // what the app was asked
 const dir = mkdtempSync(join(tmpdir(), "commonty-fill-"));
-const socket = join(dir, "agent", "agent.sock");
+const windows = process.platform === "win32", exe = windows ? ".exe" : "";
+if (windows && !process.env.CI) throw Error("this would change your own registry: it runs in CI");
+const socket = windows ? `\\\\.\\pipe\\commonty-fill-${process.pid}` : join(dir, "agent", "agent.sock");
 const passkey = generateKeyPairSync("ec", { namedCurve: "P-256" });
 const env = { ...process.env, COMMONTY_AGENT: socket, PASSKEY: passkey.privateKey.export({ type: "pkcs8", format: "der" }).toString("base64url") };
 const profile = join(dir, "profile");
 mkdirSync(join(profile, "NativeMessagingHosts"), { recursive: true });
-const known = (name, path, id) => writeFileSync(join(profile, `NativeMessagingHosts/${name}.json`), JSON.stringify({ name, description: "A test", path, type: "stdio", allowed_origins: [`chrome-extension://${id}/`] }));
+const known = (name, path, id) => {
+  const file = join(profile, `NativeMessagingHosts/${name}.json`);
+  writeFileSync(file, JSON.stringify({ name, description: "A test", path, type: "stdio", allowed_origins: [`chrome-extension://${id}/`] }));
+  // Windows' browsers find it by the user's registry, not by the profile
+  if (windows) execFileSync("reg", ["add", `HKCU\\Software\\Chromium\\NativeMessagingHosts\\${name}`, "/ve", "/d", file, "/f"]);
+};
 const inside = quick && await standIn(dir, (l) => seen.push(l));
-const cli = quick ? inside.command : realpathSync(join(built, "commonty-cli"));
+const cli = quick ? inside.command : realpathSync(join(built, `commonty-cli${exe}`));
 known(HOST, cli, ID);
 
 // ---- the made-up sites, over https with a certificate made now ----
@@ -74,7 +81,7 @@ const PAGES = {
   "/odd": page(`<div><label>Reference <input id="u" name="q1"></label><label>Security code <input id="p" type="password" name="q2" autocomplete="cc-csc"></label><button>Go</button></div>`),
   "/step": page(form.replace(' onsubmit="return false"', ' action="/code"')),
   "/stay": page(`<div id="w">${form.replace("return false", 'setTimeout(() => { w.innerHTML = document.querySelector("template").innerHTML; }, 300); return false').replaceAll('document.querySelector("template")', "document.querySelector('template')")}</div><template><form onsubmit="return false"><label>Verification code <input id="c" name="code" inputmode="numeric" maxlength="6" autocomplete="one-time-code"></label><button>Verify</button></form></template>`),
-  "/slow": page(`<input type="search" aria-label="Search"><script>setTimeout(() => document.body.insertAdjacentHTML("beforeend", ${JSON.stringify(form)}), 1200)</script>`),
+  "/slow": page(`<input type="search" aria-label="Search"><script>setTimeout(() => document.body.insertAdjacentHTML("beforeend", ${JSON.stringify(form)}), 1200);document.addEventListener("input", (e) => { if (e.target.type === "password") fetch("/filled"); })</script>`),
   "/in": page(form.replace(' onsubmit="return false"', ' action="/none"').replace('<button>', '<button name="show" type="submit">Show</button><button name="google">Sign in with Google</button><button name="go" disabled>') + `<script>addEventListener("input", () => setTimeout(() => { document.querySelector("[name=go]").disabled = !document.querySelector("#p").value; }, 200))</script>`),
   "/more": page(form.replace(' onsubmit="return false"', ' action="/none"').replace("<button>", '<label>The letters in the picture <input id="x"></label><button>')),
   "/two-ways": page(form.replace(' onsubmit="return false"', ' action="/none"').replace("Sign in</button>", "Sign in</button><button>Log in</button>")),
@@ -96,9 +103,11 @@ const PAGES = {
   "/focus": page(form.replace('id="u"', 'id="u" autofocus')),
 };
 let serverPort;
+let told = 0; // how often a page said that its password was filled
 const served = (q, a) => {
   if (q.url === "/away") return void a.writeHead(302, { location: "https://evil.test/" }).end();
   const { pathname } = new URL(q.url, "https://x");
+  if (pathname === "/filled") told++;
   const body = realPage(q.headers.host ?? "", pathname) ?? PAGES[pathname];
   a.writeHead(body ? 200 : 404, { "content-type": "text/html; charset=utf-8" });
   a.end((body ?? "").replaceAll(":PORT", ""));
@@ -621,8 +630,8 @@ test("opened_and_filled_only_where_it_is_saved", async () => {
   };
   // at the page it was saved for, whose form comes later
   const slow = await go("Slow");
-  // told by the app first: a look into the page from here counts as a person's press there
-  await until(() => seen.includes("fill https://slow.test slow"), "asked for");
+  // told by the page: a look into it from here counts as a person's press there, and would end the filling
+  await until(() => told && seen.includes("fill https://slow.test slow"), "asked for and filled");
   await until(async () => (await values(slow))[1], "filled");
   assert.deepEqual([slow.url(), await values(slow)], ["https://slow.test/slow", ["sol", "made-up-slow"]]);
   // a person who has begun there goes on alone

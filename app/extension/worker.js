@@ -2,7 +2,8 @@
 // keys are): it carries questions and answers and keeps no item. A login just
 // sent is held in memory, never stored, until it is answered for or three
 // minutes are over. The site is always the browser's own record of who is asking
-importScripts("settings.js");
+// a worker in Chromium; in Firefox a page, which has settings.js already
+globalThis.importScripts?.("settings.js");
 const { settings, notOn } = globalThis.chosen;
 const HOST = "org.commonty.passwords";
 let port = null, n = 0, idle = 0;
@@ -155,7 +156,7 @@ chrome.runtime.onMessage.addListener((m, from, answer) => {
     gathering.get(m.n)?.(from, m.parts);
   } else if (m.do === "menu") {
     const site = from.origin;
-    if (!origin(site) || site !== origin(from.tab.url)) { answer(false); return; }
+    if (!origin(site) || site !== origin(from.tab.url) || (ASKS && from.frameId !== 0)) { answer(false); return; }
     // asked while the menu's page loads, which draws nothing until there is
     // something to show
     const code = m.code === true;
@@ -229,9 +230,20 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   else chrome.action.openPopup?.().catch(() => { /* its window is not in front any more */ });
 });
 
+// Firefox alone has a page here, not a worker, and no word of its own on what
+// lies over what: before a press in a menu or a question counts, the page it is
+// in is asked (box.js). Not in a frame, which cannot tell what lies over itself
+const ASKS = typeof document !== "undefined";
+const seenBy = (p, tab, token, target) => !ASKS ? p : {
+  onDisconnect: p.onDisconnect, postMessage: (m) => p.postMessage(m), disconnect: () => p.disconnect(),
+  onMessage: { addListener: (f) => p.onMessage.addListener(async (m) => {
+    if (m.do === "size" || await chrome.tabs.sendMessage(tab, { do: "clear", token }, target).catch(() => false) === true) f(m);
+  }) },
+};
+
 // the extension's own pages: the menu, and the popup
 chrome.runtime.onConnect.addListener((p) => {
-  if (p.sender.id !== chrome.runtime.id || p.sender.origin !== `chrome-extension://${chrome.runtime.id}`) return p.disconnect();
+  if (p.sender.id !== chrome.runtime.id || p.sender.origin !== location.origin) return p.disconnect();
   if (p.name === "popup") popup(p);
   else if (p.name.startsWith("keep:")) keep(p, p.name.slice(5));
   else if (p.name.startsWith("passkey:")) passkey(p, p.name.slice(8));
@@ -241,7 +253,7 @@ chrome.runtime.onConnect.addListener((p) => {
 function menu(p, token) {
   const at = menus.get(token);
   if (!at || at.port) return p.disconnect(); // one page for one menu
-  at.port = p;
+  p = at.port = seenBy(p, at.tab, token, at.top ? { frameId: 0 } : { documentId: at.document });
   const page = (m) => {
     if (at.top) window0(at.tab, { token, ...m });
     return chrome.tabs.sendMessage(at.tab, { token, ...m }, { documentId: at.document }).catch(() => {});
@@ -450,7 +462,7 @@ async function bar(tab) {
 function keep(p, token) {
   const [tab, s] = [...sent].find(([, s]) => s.token === token) ?? [];
   if (!s || s.port) return p.disconnect();
-  s.port = p;
+  p = s.port = seenBy(p, tab, token, { documentId: s.document });
   const page = (m) => chrome.tabs.sendMessage(tab, { token, ...m }, { documentId: s.document }).catch(() => {});
   p.onDisconnect.addListener(() => { if (s.port === p) s.port = s.putting = null; });
   // nothing left to ask: gone by itself
@@ -545,7 +557,7 @@ chrome.tabs.onRemoved.addListener((tab) => keys.delete(tab));
 function passkey(p, token) {
   const [tab, k] = [...keys].find(([, k]) => k.token === token) ?? [];
   if (!k || k.port) return p.disconnect();
-  k.port = p;
+  p = k.port = seenBy(p, tab, token, { documentId: k.document });
   const say = (v) => { try { p.postMessage(v); } catch { /* the question is gone */ } };
   p.onDisconnect.addListener(() => unasked(tab, k));
   p.onMessage.addListener(async (m) => {
