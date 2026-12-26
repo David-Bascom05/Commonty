@@ -19,6 +19,13 @@ pub fn bytes(path: &str) -> Option<Result<Vec<u8>, String>> {
     let mut parts = path.trim_start_matches('/').splitn(4, '/').skip(1);
     let (kind, _, name) = (parts.next()?, parts.next()?, parts.next()?);
     let name = String::from_utf8(hex::decode(name).ok()?).ok()?;
+    // the files of Mail's first message, by its place (walk.rs, opened)
+    let (kind, name) = match (kind, name.as_str()) {
+        ("ev", "m1 0") => ("fv", "lake-sunset.jpg".to_string()),
+        ("ev", "m1 2") => ("fv", "Budget.xlsx".into()),
+        ("ev", "m1 3") => ("fv", "Report.docx".into()),
+        _ => (kind, name),
+    };
     let step = || commonty_app_git::gitworld::step_blocks("Bracket", &[([0., 0., 0.], [60., 40., 6.])]).into_bytes();
     if kind == "fs" { return Some(commonty_shapes::shapes(&name, step(), &mut |_| Ok(None), || true)); }
     if kind != "fv" { return None; }

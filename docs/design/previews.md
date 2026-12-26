@@ -28,8 +28,8 @@ inline script, so the public pages' content policy can take it as it is.
 ## A file open
 
 An app opens a file in one place, `app/web/shared/file/file.js`, whatever kind
-it is. Files does, and a page's file opens there too; Mail and Git
-don't yet (below).
+it is. Files does, a page's file opens there too, and so does a mail's
+attachment; Git doesn't yet (below).
 
 - One bar everywhere: Back, the name, what the app itself does with the file,
   and Save. Under it is the kind's viewer with its own buttons.
@@ -42,6 +42,10 @@ don't yet (below).
   limits as in Git and Mail.
 - In Files the bytes come by address, a part at a time (`files_open.rs`;
   `app/tauri/src/opened.rs` for a page's file and for shapes).
+- In Mail an attachment opens over the mail, from its View, with the message's
+  other files a key away. Its bytes come by an address of their own that names
+  the message and the place in it (`attachment_part` in `app/mail`), its text by
+  `look`. A PDF can be read and saved there, not changed. A HEIC has no View.
 - In a shared space only text, code and Markdown open, and a table as its text.
 
 | What could go wrong | What holds it | Test |
@@ -49,11 +53,14 @@ don't yet (below).
 | a page's large file fills the memory | the read ends at 100 MB, 64 MB for shapes | `a_pages_file_too_large_ends_the_read` |
 | an address outlives a lock | it carries the sitting's token, and shapes end at a lock | `nothing_is_read_or_drawn_without_this_sittings_address` |
 | a file names an app's file, or one outside the person's | only the person's own names are looked up | `a_file_is_opened_by_this_sittings_address_a_part_at_a_time` |
+| an attachment names the person's own files | only the files of its own message are looked up, and none for what the app makes of it | none |
+| a large attachment fills the memory | a message is 25 MB at most (`message.rs`), and one attachment is held, until its last part is given | the bound: `tests/contract.rs` in `app/mail` |
+| a key acts on the mail behind an open file | keys are the viewer's while one is open | `tests/window/states/mail.mjs` |
 | stepping through a folder leaves a row of programs running | the next file's shapes end the one before | none |
 
-### Mail and Git, not done yet
+### Git, not done yet
 
-Both still open files their own way. What whoever takes them on needs to know:
+It still opens files its own way. What whoever takes it on needs to know:
 
 **The shared part.** `fileViewer({ back, before, after })` gives `node`,
 `show(file)`, `stop()`, `holds()` and `takes(e)`; the head of `file.js` lists
@@ -61,16 +68,6 @@ what a file may hand over. `screens/files/view.js` is the example to follow,
 and `holds()` must be asked before the screen is left: a PDF may be unsaved.
 Kinds with a viewer read by address (`url`), a range at a time, not from the
 `bytes()` that `preview` takes.
-
-**Mail** (`filesOf` and `openPdf` in `screens/mail/mail.js`)
-- A PDF opens over the mail with Close, other kinds under the message with View
-  and Hide. Save stands beside each file. Video and sound have no viewer.
-- An attachment has no address yet, only `look`, which gives it in pieces. It
-  needs a kind of its own beside `fv` and `fs` in `app/tauri/src/opened.rs`, with
-  this sitting's token, the read ended at a size, and nothing given after a lock.
-- `pdf` is handed `open_mail_pdf`. The PDF must be closed when the message is
-  left: only so many are held open, and the next one would not open.
-- `save` is Mail's own action. In Mail a PDF is only read, not changed.
 
 **Git** (`screens/git/git.js`, where a file is drawn; `inapp.js`)
 - The public pages run the same `git.js`. They get no viewer because `preview` is
@@ -82,12 +79,12 @@ Kinds with a viewer read by address (`url`), a range at a time, not from the
   `beside` must read the same version.
 - `changed` (two versions side by side) stays as it is; it is not a file open.
 
-**With either**
+**With it**
 - Add the app to `app/web/shared/file` in `.github/units.py`, or its tests are
   not run when the shared part changes. Apps don't import each other
   (`test_web_layers.py`).
-- The limits in this document stay. An attachment and another person's
-  repository are the most hostile files there are.
+- The limits in this document stay. Another person's repository
+  and an attachment are the most hostile files there are.
 - A new address or action gets its line in `doortest.rs`, and each kind a step
   in the walk (`FilePicture` to `FileOfPage` are Files').
 - STEP, .fg and DWG need the `commonty-shapes` program beside the app. Without it

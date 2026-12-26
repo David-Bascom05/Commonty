@@ -338,7 +338,10 @@ fn opened(id: &str) -> Result<Value, String> {
             vec![],
             0,
             json!([{ "index": 0, "name": "lake-sunset.jpg", "mime": "image/jpeg", "size": 4_200_000, "ext": "jpg" },
-                { "index": 1, "name": "lease.pdf", "mime": "application/pdf", "size": 2_100, "ext": "pdf" }]),
+                { "index": 1, "name": "lease.pdf", "mime": "application/pdf", "size": 2_100, "ext": "pdf" },
+                { "index": 2, "name": "Budget.xlsx", "mime": "application/octet-stream", "size": 7_400, "ext": "xlsx" },
+                { "index": 3, "name": "Report.docx", "mime": "application/octet-stream", "size": 6_900, "ext": "docx" },
+                { "index": 4, "name": "backup.py", "mime": "text/x-python", "size": 700, "ext": "py" }]),
         ),
         "m2" => {
             let shown = message::show(shop_mail().as_bytes());
@@ -363,7 +366,7 @@ fn opened(id: &str) -> Result<Value, String> {
         (parts, links) = message::text_parts(&text);
     }
     Ok(json!({
-        "entry": e, "text": text, "html": html, "links": links, "parts": parts, "attachments": files, "blocked": blocked, "conversation": earlier,
+        "entry": e, "text": text, "html": html, "links": links, "parts": parts, "attachments": files, "token": "walk", "blocked": blocked, "conversation": earlier,
         "note": null, "noReply": (!member).then_some(commonty_mail::summary::NO_REPLY),
     }))
 }
@@ -799,8 +802,8 @@ fn mail(action: Value) -> Result<Value, String> {
             Ok(json!({ "ok": true }))
         }
         "open" => opened(action["id"].as_str().unwrap_or_default()),
-        // the picture of m1: one dot
-        "look" => Ok(json!({ "size": 68, "id": "m1 0", "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=" })),
+        // m1's file with text
+        "look" => Ok(json!({ "name": "backup.py", "size": 700, "text": crate::walk_files::text("backup.py") })),
         "aliases" => Ok(json!([{ "name": "shopping.k7d2", "on": true }, { "name": "bank.p4x9", "on": true }, { "name": "newsletter.m2c8", "on": false }])),
         "attach" | "attachDropped" => Ok(json!([])),
         "drafts" => Ok(json!(drafts().iter().map(|(id, text)| json!({ "id": id, "to": text["to"], "subject": text["subject"], "at": now(), "files": 0, "versions": 1 })).collect::<Vec<_>>())),
@@ -1703,8 +1706,8 @@ fn desktop() -> Vec<Step> {
         s("DocsLeft", "__w.click('.doc-side c-button button')", "=!document.querySelector('.docs-page') && document.querySelector('.home-page .apps')"),
         s("Mail", "__w.click('.home-page .app', 'Mail')", ".mail .msg"),
         s("MailRead", "const r = document.querySelector('.mail .msg'); r.dataset.kept = '1'; r.click()", "=document.querySelector('.reader .text-body') && document.querySelector('.mail .msg[data-kept].on:not(.unread)')"),
-        // a PDF that came with it, over the mail, with its name and a Close; leaving Mail lets go of it
-        s("MailPdf", "{ const b = [...document.querySelectorAll('.file-chip')].find((c) => c.textContent.includes('lease.pdf')).querySelector('c-button button'); b.click(); b.click(); }", "=document.querySelectorAll('.pdf-over').length === 1 && document.querySelector('.pdfv-tile')?.naturalWidth > 0 && document.querySelector('.pdfv-name')?.textContent === 'lease.pdf' && (window.__note = [...document.querySelectorAll('.pdfv-tools button')].filter((b) => b.offsetWidth && b.ariaLabel).map((b) => b.ariaLabel).join()) === 'Contents,Comments,Zoom out,Zoom in,Save a copy,Print,Close'"),
+        // a PDF that came with it, over the mail in the viewer every app has; leaving Mail lets go of it
+        s("MailPdf", "{ const b = [...document.querySelectorAll('.file-chip')].find((c) => c.textContent.includes('lease.pdf')).querySelector('c-button button'); b.click(); b.click(); }", "=document.querySelectorAll('.file-over').length === 1 && document.querySelector('.pdfv-tile')?.naturalWidth > 0 && document.querySelector('.fv-bar .name')?.textContent === 'lease.pdf' && document.querySelector('.fv-bar .count').textContent === '2 of 5' && (window.__note = [...document.querySelectorAll('.pdfv-tools button')].filter((b) => b.offsetWidth && b.ariaLabel).map((b) => b.ariaLabel).join()) === 'Contents,Comments,Zoom out,Zoom in,Print'"),
         s("MailPdfLeft", "window.__pdf = Number(new URL(document.querySelector('.pdfv-tile').src).pathname.split('/')[1]); __w.click('c-header .home'); setTimeout(() => { const i = window.__TAURI__.core.invoke; i('pdf', { action: { do: 'info', session: window.__pdf } }).then(() => { window.__let = 'still open'; }, () => { window.__let = 'closed'; }); __w.click('.home-page .app', 'Mail'); }, 600)", "=window.__pdf > 0 && window.__let === 'closed' && !document.querySelector('.pdfv') && document.querySelector('.mail .msg')"),
         s("MailHtml", "__w.click('.mail .msg', 'Your order has shipped')", ".html-body iframe#mail-html"),
         s("MailLink", "__w.click('.mail .msg', 'Box is plugged in'); setTimeout(() => __w.click('.text-body .link'), 600)", ".ask-open"),
@@ -1715,7 +1718,12 @@ fn desktop() -> Vec<Step> {
         s("MailReply", "__w.click('.cmdbar .cmd', 'Reply')", "=document.querySelector('.reader .reply textarea')?.checkVisibility() && document.querySelector('.reader .text-body')?.checkVisibility()"),
         s("MailQuote", "__w.click('.reply button', 'Quote')", "=((t) => t.includes('sam wrote:') && t.includes('> It') && t.includes('in the closet now'))(document.querySelector('.reply textarea')?.value ?? '')"),
         s("MailReplySent", "__w.click('.reply .send button')", "=!document.querySelector('.reply') && document.querySelector('.reader .text-body') && [...document.querySelectorAll('.c-toast')].some((t) => t.textContent.trim().startsWith('Sent'))"),
-        s("MailPicture", "__w.click('.mail .msg', 'Photos from the weekend'); setTimeout(() => __w.click('.file-chip button', 'View'), 600)", "=document.querySelector('.looked c-preview')?.dataset.state === 'done'"),
+        // its other files in the same viewer, one after the other, each with its Save; Back is to the message
+        s("MailPicture", "__w.click('.mail .msg', 'Photos from the weekend'); setTimeout(() => __w.click('.file-chip button', 'View'), 600)", "=document.querySelector('.file-over c-preview')?.dataset.state === 'done' && document.querySelector('.fv-stage').dataset.kind === 'picture' && document.querySelector('.fv-bar [aria-label=Save]').offsetWidth > 0"),
+        s("MailSheet", "document.querySelector('.fv-bar .next button').click(); setTimeout(() => document.querySelector('.fv-bar .next button').click(), 700)", "=document.querySelector('.file-over c-preview')?.dataset.state === 'done' && document.querySelector('.pv-sheet .over')?.textContent.includes('$1,250.00')"),
+        s("MailDocument", "document.querySelector('.fv-bar .next button').click()", "=document.querySelector('.file-over c-preview')?.dataset.state === 'done' && document.querySelector('.fv-stage').dataset.kind === 'document' && document.querySelector('.file-over').textContent.includes('Annual report')"),
+        s("MailCode", "document.querySelector('.fv-bar .next button').click()", "=document.querySelector('.file-over c-code')?.textContent.includes('import shutil') && document.querySelector('.fv-bar .next button').disabled"),
+        s("MailFileShut", "document.querySelector('.fv-bar [aria-label=Back]').click()", "=!document.querySelector('.fv') && document.querySelector('.reader h2')?.textContent.includes('Photos')"),
         // J, and ? for the list of keys
         s("MailKeyNext", "document.activeElement?.blur(); window.__key = (key) => document.body.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })); window.__key('j')", "=document.querySelector('.mail .msg.on')?.textContent.includes('Your order has shipped')"),
         s("MailKeys", "window.__key('?')", ".mail-keys dd"),
