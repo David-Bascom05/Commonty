@@ -437,6 +437,29 @@ await look({
       await p.run(`window.dispatchEvent(new CustomEvent("commonty-finish", { detail: [] }))`);
       await see(gone, "a mail that waits does not go when the app ends");
       await see(tells("Sent"), "a mail that went is not said to be sent");
+      if (width < 720) {
+        // by hand on a phone: Reply and Archive without scrolling, Back closes
+        // a menu and then the message, also one found by a search
+        const reads = `document.querySelector(".mail.reading") !== null`;
+        await mail();
+        await p.run(`document.querySelector('.items .msg[data-id="1"]').click()`);
+        await see(`${reads} && document.querySelector(".phone-acts")`, "a message does not open");
+        const acts = `(() => { const r = document.querySelector(".phone-acts").getBoundingClientRect(); return r.bottom <= innerHeight && r.top >= 0; })()`;
+        if (!await p.run(`document.querySelector(".reader-in").scrollTop === 0 && ${acts}`)) found.push("Reply is not at hand at the start of a message");
+        await p.run(`document.querySelector(".reader-in").scrollTop = 1e6`);
+        if (!await p.run(`Math.round(document.querySelector(".phone-acts").getBoundingClientRect().bottom) === innerHeight`)) found.push("Reply moves at the end of a message");
+        await p.run(`document.querySelector(".phone-acts c-iconbutton button").click()`);
+        await see(`document.querySelector(".c-layer")`, "the message's menu does not open");
+        if (!await p.run(`window.__back() && !document.querySelector(".c-layer") && ${reads}`)) found.push("Back leaves a menu open, or the message behind it");
+        if (!await p.run(`window.__back() && !${reads}`)) found.push("Back does not leave a message");
+        await p.run(`(() => { document.querySelector("c-header .search-open").click(); const i = document.querySelector("c-header input"); i.value = "boiler"; i.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+        await see(`document.querySelector(".list-head").innerText.includes("boiler") && document.querySelector(".items .msg")`, "a phone's search finds nothing as it is typed");
+        await p.run(`document.querySelector('.items .msg').click()`);
+        await see(`${reads} && document.querySelector("c-header .home").checkVisibility()`, "a found message has no way back");
+        await p.run(`document.querySelector("c-header .home").click()`);
+        await see(`!${reads} && document.querySelector(".list-head").innerText.includes("boiler")`, "back from a found message does not lead to what was found");
+        await p.run(`document.querySelector(".list-head c-iconbutton button").click()`);
+      }
       // a message that comes from a box: what the list knows of it at once, and
       // it does not open when another was picked meanwhile
       await mail();
