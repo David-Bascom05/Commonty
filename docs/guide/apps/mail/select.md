@@ -3,6 +3,8 @@ title: Select several messages
 description: Archive, label or mark many messages in one go.
 ---
 
+![Two selected messages and the bar over the list](select.png)
+
 ## Select
 
 On a computer:
