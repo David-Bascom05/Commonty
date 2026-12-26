@@ -914,11 +914,12 @@ async function historyBar(page) {
 const pastShown = () => Boolean(past?.panel.isConnected && past.past());
 // The page with the lines of another time, drawn as the page is: only read, and
 // copied from. `lines`: [{ b, how }]
-function pastEl(page, lines) {
+async function pastEl(page, lines) {
+  const tables = await Promise.all(lines.map(({ b }) => (b.inline && tree.some((n) => n.id === b.page && n.kind === "database") ? pastTable(b).catch(() => null) : null))); // its line stands there
   const of = (gone) => ({ id: page, v: view, blocks: lines.filter((x) => (x.how === "gone") === gone).map((x) => (x.b.inline ? { ...x.b, inline: false } : x.b)) });
   const kept = of(false), gone = of(true), at = { true: 0, false: 0 };
-  const rows = lines.map(({ b, how }) => {
-    const on = how === "gone" ? gone : kept, i = at[how === "gone"]++, row = view.ed.line(on.blocks[i], on, i);
+  const rows = lines.map(({ b, how }, n) => {
+    const on = how === "gone" ? gone : kept, i = at[how === "gone"]++, row = tables[n] ?? view.ed.line(on.blocks[i], on, i);
     if (how) { row.classList.add(`h${how}`); row.prepend(el("span", { className: "hsaid", text: `${{ new: "New", changed: "Changed", gone: "Taken out" }[how]}: ` })); }
     return row;
   });
@@ -940,6 +941,18 @@ function pastEl(page, lines) {
   head.inert = true;
   if (!n?.icon) head.classList.add("pthenbare");
   return el("article", { className: "pbody pthen" }, head, el("h1", { className: "ptitle", text: n?.title || "Untitled" }), body);
+}
+
+// a table that stands in such a page, with the rows it has today: they are what
+// Restore leaves there. What is in its cells is words, to be read and copied
+async function pastTable(b) {
+  const { holder, first } = databaseBox(b.page, true), d = await first();
+  holder.querySelector(".dbbar").remove();
+  for (const x of holder.querySelectorAll("td input, td select")) {
+    const text = x.matches("select") ? [...x.selectedOptions].map((o) => o.text).join(", ") : x.type === "date" && x.value ? new Date(`${x.value}T00:00`).toLocaleDateString() : x.value;
+    x.replaceWith(el("span", { className: "dbval", text }));
+  }
+  return el("div", { className: "blk pinset" }, el("div", { className: "pititle", text: d.title || "Untitled" }), holder);
 }
 
 // the page's comments (comments.js), in a panel beside it: `block`, for one line

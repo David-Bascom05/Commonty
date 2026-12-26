@@ -313,6 +313,8 @@
 .pages-screen .hfoot { display: flex; gap: 8px; padding-top: 12px; border-top: 1px solid var(--line); }
 .pages-screen .hfoot[hidden], .pages-screen .pbody[hidden] { display: none; }
 .pages-screen .pthenbare { visibility: hidden; }
+.pages-screen .pthen .dbval { min-height: 36px; color: var(--ink); }
+.pages-screen .pthen .dbnext, .pages-screen .pthen .dbname c-iconbutton { display: none; }
 .pages-screen .hcopy { position: absolute; left: -9999px; }
 .pages-screen .hsaid { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .pages-screen .pthen .plain-btn, .pages-screen .pthen .dbx, .pages-screen .pthen .fsave, .pages-screen .pthen .ptgrip, .pages-screen .pthen .ptplus, .pages-screen .pthen .pline c-iconbutton, .pages-screen .pthen .callout > c-iconbutton { display: none; }
