@@ -113,7 +113,7 @@ pub struct Making<'a> {
     pub key: &'a ShelfKey,
     /// the library's storage: pictures and subtitles not on this device
     pub from: &'a dyn Blobs,
-    /// a stored file's own chunk keys (`Client::shared_file`)
+    /// a stored file's own chunk keys (`Client::keyed_file`: nothing is read or sent for it)
     pub keys: &'a mut dyn FnMut(&str) -> Result<SharedFile, Error>,
     pub put: &'a mut dyn FnMut(Item) -> Result<(), String>,
 }

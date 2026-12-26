@@ -60,7 +60,7 @@ impl World {
         self.movies.tv_shelf(given, &mut Making {
             key: &self.key,
             from: files,
-            keys: &mut |n| files.0.lock().unwrap().shared_file(n),
+            keys: &mut |n| files.0.lock().unwrap().keyed_file(n),
             put: &mut |i| { on_box.insert(i.name, i.bytes); Ok(()) },
         }).unwrap()
     }
@@ -70,7 +70,7 @@ impl World {
         let f = shared::decode(&self.item(keys)).unwrap();
         assert!(shared::bundles(&f.chunks).is_subset(&shelf.objects), "the pass names all it needs");
         let stores: HashMap<u64, Arc<dyn PieceStore>> = [(100, self.boxed.clone() as Arc<dyn PieceStore>)].into();
-        RefReader::new(self.files.0.lock().unwrap().owner(), stores).range(&f, stored_at(at), len).unwrap()
+        RefReader::new(self.files.0.lock().unwrap().owner(), stores).range_keyed(&f, stored_at(at), len).unwrap()
     }
 }
 
