@@ -158,7 +158,7 @@
 .mu-bar c-iconbutton:has([aria-pressed="true"])::after { content: ""; position: absolute; left: 50%; bottom: 1px; width: 4px; height: 4px; margin-left: -2px; border-radius: 50%; background: var(--mu-amber); pointer-events: none; }
 .mu-castto { max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--mu-amber); font-weight: 600; }
 .mu-loud { display: flex; align-items: center; gap: 4px; }
-.mu-loud c-slider { width: 96px; --accent: #fff; --edge: #33465C; }
+.mu-loud c-slider { width: 96px; --accent: var(--mu-ink); --edge: var(--mu-line); }
 @media (max-width: 1000px) { .mu-loud c-slider { display: none; } }
 .mu-error { position: absolute; left: 16px; right: 16px; bottom: 100%; margin: 0 0 6px; padding: 6px 12px; border-radius: 6px; background: #6E1E15; color: var(--mu-ink); font-size: var(--t-xs); line-height: 1.4; }
 .mu-pop { position: fixed; z-index: 30; display: grid; min-width: 180px; padding: 6px; border-radius: 8px; background: var(--mu-pop); box-shadow: 0 8px 24px rgba(0, 0, 0, .5); }
