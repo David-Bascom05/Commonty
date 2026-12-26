@@ -23,6 +23,16 @@ To change a mark, click it. A highlight or a line then has **Comment**, **Delete
 
 While reading, click a note, or a highlight with a comment, to see what it says and what others answered.
 
+## Change the text of a PDF
+
+1. Open the PDF in Files, choose **More** (the three dots), then **Edit text**.
+2. Click a line, change its words and choose **Change**. The page shows the line as it will be.
+3. Choose **Save**. Until then, **Undo** takes the last change back.
+
+A line stays one line: the words after your change move along, and a line that would run off the page is refused. New letters are in the PDF's own font where it has them, else in one that looks like it. Letters of Western Europe can be typed.
+
+Some text cannot be changed: a scan is a picture of its words, and text that is aslant, in a drawing or written from right to left is not offered yet. A signed PDF is left alone, as new words would break its signature.
+
 ## Move, turn and delete pages
 
 1. Open the PDF and choose **Pages**.
@@ -72,6 +82,7 @@ Both use the PDF as you last saved it. You can print up to 50 pages at a time. A
 ## What is gone after you save
 
 - **A page you deleted.** Its text, pictures, notes, form fields and bookmarks are no longer in the PDF. What other pages also use stays, such as a logo. So do attached files and the title.
+- **The words you changed with Edit text.** They are no longer in the PDF, but for a title, a bookmark or a hidden description that says them too. To be sure that something is gone, use Redact.
 - **A note, a text or a stamp you deleted or changed.** Its words are no longer in the PDF. In a signed PDF they are, out of sight, as taking them out would break the signature. The same goes for the few PDFs that cannot be written anew.
 - **A highlight or a line you deleted.** It no longer shows, but its place stays in the file.
 

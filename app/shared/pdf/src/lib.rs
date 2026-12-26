@@ -15,7 +15,7 @@
 
 use commonty_pdf::{Cancel, Document, Error, Goal, Limits, Link, Places};
 use commonty_pdf_edit::lines::{lines, width, PAD};
-use commonty_pdf_edit::{fields, fill, has_form, has_sums, join, laid, mark, marks, tall, may_delete, may_save, redact, save, stamped, unmarked, words, Arrangement, Bounds, Change, Field, Kind, Mark, Placed, Refused, Shape, BOLD, FRAME};
+use commonty_pdf_edit::{fields, fill, has_form, has_sums, join, laid, mark, marks, tall, may_delete, may_save, redact, retype, save, stamped, typed, unmarked, words, Arrangement, Bounds, Change, Field, Kind, Mark, Placed, Refused, Shape, BOLD, FRAME};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -323,12 +323,16 @@ impl Viewer {
 
     /// This PDF as the window asks to save it: its pages (`"pages"`, see
     /// `placed`), marks put on and taken off (`"marks"`, see `marked`), or a
-    /// form filled in (`"fields"`: `[[of, value]]`, see `fields`)
+    /// form filled in (`"fields"`: `[[of, value]]`, see `fields`), or lines of its
+    /// own text changed (`"lines"`: `[[page, line, text]]`, see `typed`)
     pub fn changed(&self, action: &Value, guests: &Guests, cancel: &Cancel) -> Result<Viewer, Failure> {
         if !action["fields"].is_null() {
             let values: Vec<(u32, String)> = serde_json::from_value(action["fields"].clone()).map_err(|_| Refused::OtherFile)?;
             let make = std::panic::AssertUnwindSafe(|| fill(&self.doc, &values, cancel));
             return Viewer::of(std::panic::catch_unwind(make).map_err(|_| Failure::Crashed)??, cancel);
+        }
+        if !action["lines"].is_null() {
+            return self.retyped(&action["lines"], cancel);
         }
         if action["marks"].is_null() {
             if !guests.is_empty() {
@@ -339,6 +343,26 @@ impl Viewer {
         let changes = marked(&action["marks"]).ok_or(Refused::OtherFile)?;
         let make = std::panic::AssertUnwindSafe(|| mark(&self.doc, &changes, cancel));
         Viewer::of(std::panic::catch_unwind(make).map_err(|_| Failure::Crashed)??, cancel)
+    }
+
+    /// The lines of page `n` that can be changed: `[{ "box", "text" }]`
+    pub fn typed(&self, n: usize) -> Result<Value, Failure> {
+        let page = self.pages.get(n).ok_or_else(|| Failure::Unreadable("no such page".into()))?;
+        let read = std::panic::AssertUnwindSafe(|| typed(&self.doc, page, &Cancel::new()));
+        let lines = std::panic::catch_unwind(read).map_err(|_| Failure::Crashed)??;
+        Ok(lines.iter().map(|l| json!({ "box": l.bounds, "text": l.text })).collect())
+    }
+
+    /// This PDF with lines of its text changed: `[[page, line, text]]`
+    fn retyped(&self, lines: &Value, cancel: &Cancel) -> Result<Viewer, Failure> {
+        let changes: Vec<(usize, usize, String)> = serde_json::from_value(lines.clone()).map_err(|_| Refused::OtherFile)?;
+        let make = std::panic::AssertUnwindSafe(|| retype(&self.doc, &changes, cancel));
+        let new = std::panic::catch_unwind(make).map_err(|_| Failure::Crashed)?.map_err(|e| match e {
+            Refused::OffPage => Failure::Fixed("The line would run off the page. Make it shorter."),
+            Refused::Cannot(_) => Failure::Fixed("This PDF is signed. Changing its text would break the signature."),
+            e => e.into(),
+        })?;
+        Viewer::of(new, cancel)
     }
 
     /// A new PDF without what is under `action["boxes"]` (`[[page, [left, top, right, bottom]]]`),
@@ -465,7 +489,11 @@ impl Sessions {
         if self.lock().1.len() >= MAX_OPEN {
             return Err(Failure::TooMany);
         }
-        let v = Arc::new(Viewer::open(bytes, cancel)?);
+        self.add(Viewer::open(bytes, cancel)?)
+    }
+
+    fn add(&self, v: Viewer) -> Result<u64, Failure> {
+        let v = Arc::new(v);
         let mut g = self.lock();
         if g.1.len() >= MAX_OPEN {
             return Err(Failure::TooMany);
@@ -515,7 +543,7 @@ impl Sessions {
         self.next.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// One action from the window (`{ "do": "info" | "text" | "links" | "contents" | "search" | "marks" | "words" | "fields" | "arrange" | "delete" | "close", "session": id }`).
+    /// One action from the window (`{ "do": "info" | "text" | "links" | "contents" | "search" | "marks" | "words" | "fields" | "typed" | "retype" | "arrange" | "delete" | "close", "session": id }`).
     /// `save` is the shell's, which has the storage: it makes the new PDF with `Viewer::changed`
     pub fn handle(&self, action: &Value) -> Result<Value, String> {
         let id = action["session"].as_u64().ok_or("no session")?;
@@ -569,6 +597,18 @@ impl Sessions {
             Some("fields") => {
                 let v = self.get(id).ok_or("this PDF is not open")?;
                 v.fields().map_err(|e| e.to_string())
+            }
+            Some("typed") => {
+                let v = self.get(id).ok_or("this PDF is not open")?;
+                let n = action["page"].as_u64().ok_or("no page")? as usize;
+                Ok(json!({ "lines": v.typed(n).map_err(|e| e.to_string())? }))
+            }
+            // the lines as the person has them, under an id of its own: to be
+            // looked at before it is saved, and closed by the window
+            Some("retype") => {
+                let v = self.get(id).ok_or("this PDF is not open")?;
+                let new = v.retyped(&action["lines"], &Cancel::new()).and_then(|v| self.add(v)).map_err(|e| e.to_string())?;
+                Ok(json!({ "session": new }))
             }
             // may the person change it? Refused here with why, or fine
             Some("arrange") => {

@@ -12,6 +12,8 @@ pub struct Op {
     pub operands: Vec<Object>,
     /// for `BI`: the image's bytes (its dictionary is the one operand)
     pub inline: Option<Vec<u8>>,
+    /// where it is written: from its first operand to the end of its operator
+    pub at: std::ops::Range<usize>,
 }
 
 impl Op {
@@ -28,6 +30,7 @@ pub fn operations(data: &[u8], max: u64, nesting: usize, cancel: &Cancel) -> Res
     let mut p = Parser::new(data, 0, nesting);
     let mut ops: Vec<Op> = vec![];
     let mut operands: Vec<Object> = vec![];
+    let mut from = None;
     loop {
         if ops.len() as u64 >= max {
             return Err(crate::Error::Limit("operators"));
@@ -41,14 +44,15 @@ pub fn operations(data: &[u8], max: u64, nesting: usize, cancel: &Cancel) -> Res
             TokenKind::Keyword(k) if !matches!(k.as_slice(), b"true" | b"false" | b"null") => {
                 if k == b"BI" {
                     let (dict, data_bytes) = inline_image(&mut p);
-                    ops.push(Op { operator: k, operands: vec![Object::Dict(dict)], inline: Some(data_bytes) });
+                    ops.push(Op { operator: k, operands: vec![Object::Dict(dict)], inline: Some(data_bytes), at: from.take().unwrap_or(t.span.start)..p.lex.pos });
                 } else {
-                    ops.push(Op { operator: k, operands: std::mem::take(&mut operands), inline: None });
+                    ops.push(Op { operator: k, operands: std::mem::take(&mut operands), inline: None, at: from.take().unwrap_or(t.span.start)..p.lex.pos });
                 }
                 operands.clear();
             }
             _ => {
                 p.lex.pos = save;
+                from.get_or_insert(t.span.start);
                 match p.object() {
                     Ok(o) => {
                         // an operand list longer than any operator takes is junk

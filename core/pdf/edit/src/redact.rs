@@ -1333,7 +1333,7 @@ fn check(doc: &Document, was: &[Page], new: &Document, looks: &[Look], cancel: &
 }
 
 // both pages drawn, and compared away from the places given
-fn alike(doc: &Document, a: &Page, new: &Document, b: &Page, but: &[Bounds], cancel: &Cancel) -> Result<bool, Refused> {
+pub(crate) fn alike(doc: &Document, a: &Page, new: &Document, b: &Page, but: &[Bounds], cancel: &Cancel) -> Result<bool, Refused> {
     let (w, h) = a.size();
     // a page about this many pixels large shows a missing letter
     let scale = (700.0 / w.max(h).max(1.0)).min(1.0);

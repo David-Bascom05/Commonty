@@ -20,6 +20,7 @@ crate: pub use forms::
 crate: pub use join::join
 crate: pub use marks::
 crate: pub use redact::
+crate: pub use retype::
 crate: pub use rewrite::may_delete
 crate::anew: #[derive(Default)] pub struct Used(Dict)
 crate::anew: impl Used
@@ -167,6 +168,13 @@ crate::redact: pub fn redact(doc: &Document, boxes: &[(usize, Vec<Bounds>)], can
 crate::redact: pub struct Redacted
 crate::redact: pub struct Redacted :: pub doc: Document
 crate::redact: pub struct Redacted :: pub left: Vec<(String, Vec<usize>)>
+crate::retype: #[derive(Clone, Debug, PartialEq)] pub struct Typed
+crate::retype: #[derive(Clone, Debug, PartialEq)] pub struct Typed :: pub bounds: Bounds
+crate::retype: #[derive(Clone, Debug, PartialEq)] pub struct Typed :: pub text: String
+crate::retype: impl Lines
+crate::retype: impl Show
+crate::retype: pub fn retype(doc: &Document, changes: &[(usize, usize, String)], cancel: &Cancel) -> Result<Document, Refused>
+crate::retype: pub fn typed(doc: &Document, page: &Page, cancel: &Cancel) -> Result<Vec<Typed>, Refused>
 crate::rewrite: impl Numbers
 crate::rewrite: impl<'a> Rewrite<'a>
 crate::rewrite: impl<'a> Rewrite<'a> :: pub fn catalog(&self) -> (u32, Dict)

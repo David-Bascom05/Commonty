@@ -382,6 +382,24 @@ mod tests {
     }
 
     #[test]
+    fn a_line_changed_is_looked_at_first_and_then_saved() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (d, file) = device(tmp.path());
+        let id = open_file(&d, N.into()).unwrap();
+        let line = |session: &Value| handle(&d, &json!({ "do": "typed", "session": session, "page": 1 })).unwrap()["lines"][0]["text"].clone();
+        assert_eq!(line(&json!(id)), "Page 2");
+        let lines = json!([[1, 0, "Leaf 7"]]);
+        let draft = handle(&d, &json!({ "do": "retype", "session": id, "lines": lines })).unwrap()["session"].clone();
+        // the draft says it, the file does not yet, and the draft is no file to save
+        assert_eq!((line(&draft), line(&json!(id)), d.get_file(N).unwrap()), (json!("Leaf 7"), json!("Page 2"), file));
+        assert!(handle(&d, &json!({ "do": "save", "session": draft, "lines": lines })).is_err());
+        let out = handle(&d, &json!({ "do": "save", "session": id, "lines": lines })).unwrap();
+        assert_eq!(line(&out["session"]), "Leaf 7");
+        assert_eq!(heads(&d), 1);
+        assert!(handle(&d, &json!({ "do": "retype", "session": out["session"], "lines": [[1, 0, "W".repeat(200)]] })).unwrap_err().contains("run off the page"));
+    }
+
+    #[test]
     fn a_form_filled_in_is_saved_and_the_version_before_stays() {
         let tmp = tempfile::tempdir().unwrap();
         let (d, _) = device(tmp.path());

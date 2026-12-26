@@ -92,6 +92,27 @@ with who made it, its comment and the answers to it.
 - Undo, Save, Done and Cancel are as in the Pages view. Places are sent as on the page as shown, and turned
   back into the page's own space here.
 
+## The page's own text (`retype.rs`)
+
+`typed` says which lines of a page can be changed, and `retype` changes them; the window's half is
+`app/web/shared/pdf/retype.js`, opened with Edit text under More. Tests: `tests/retype.rs`.
+
+- A line is what the page writes one after another at one height. Spaces that are only left out between words are
+  shown as spaces. Text in a form (`Do`), aslant, unseen, of a Type 3 font, or that does not say what it reads as is
+  not offered; nor are letters written from right to left, whose order on the page is not the one read.
+- Only what differs is set anew: what is the same at the line's start and end stays as it was written, and the end
+  moves along. Each operation that shows text ends where it ended, so nothing after the line moves. The page's
+  other instructions stay byte for byte.
+- A new letter is in the font of the letter it replaces where that font surely has it: used on the page, or the font is
+  whole. Else the whole word is in the standard font that looks most like it, which is not put into the file.
+- `ActualText`, `Alt` and `E` around a changed line said the words before, and go. Those in the structure tree, titles
+  and bookmarks stay: this is no redaction, and the guide says so.
+- The page is drawn before and after, and has to be the same away from the line, or nothing is saved. The file is
+  written anew, so the words before are not in an earlier part of it. A signed PDF is refused.
+- The window asks for a draft (`"retype"`): the PDF with all changes so far, open under an id of its own. The pages are
+  drawn from it, so the person sees them as they will be. Saving makes it again from the PDF as it is.
+- Lines are not broken anew. A line that would run off the page is refused.
+
 ## Forms
 
 `fields` says where a form is filled in and `fill` puts values there (`core/pdf/edit/src/forms.rs`); the window's

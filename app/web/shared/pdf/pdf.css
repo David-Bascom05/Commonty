@@ -73,6 +73,12 @@
 .pdfv .pdfv-cover .pdfv-covers { opacity: .45; }
 .pdfv .pdfv-cover .pdfv-covered { cursor: pointer; }
 .pdfv .pdfv-cover [aria-pressed="true"], .pdfv .pdfv-cover i:focus-visible { outline: 3px solid var(--amber); }
+/* the lines whose words can be changed (retype.js) */
+.pdfv .pdfv-lines { position: absolute; inset: 0; z-index: 2; pointer-events: none; }
+.pdfv .pdfv-lines button { position: absolute; padding: 0; border: 0; border-radius: 2px; background: none; outline: 1px dashed var(--edge); outline-offset: 1px; cursor: text; pointer-events: auto; }
+.pdfv .pdfv-lines button:hover { background: color-mix(in srgb, var(--navy) 10%, transparent); }
+.pdfv .pdfv-lines .pdfv-retyped { outline: 1px solid var(--navy); }
+.pdfv .pdfv-lines button:focus-visible { outline: 2px solid var(--navy); }
 .pdfv-left { max-height: 30vh; overflow: auto; margin: 8px 0; padding-left: 20px; overflow-wrap: anywhere; }
 /* where a signature is drawn, in a popup: outside the viewer's own box */
 .pdfv-ready { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }

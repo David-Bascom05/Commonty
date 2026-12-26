@@ -54,6 +54,7 @@ crate::cmap: impl CMap :: pub fn is_empty(&self) -> bool
 crate::cmap: impl CMap :: pub fn lookup(&self, c: u32) -> Option<String>
 crate::cmap: impl CMap :: pub fn parse(data: &[u8]) -> CMap
 crate::content: #[derive(Clone, Debug)] pub struct Op
+crate::content: #[derive(Clone, Debug)] pub struct Op :: pub at: std::ops::Range<usize>
 crate::content: #[derive(Clone, Debug)] pub struct Op :: pub inline: Option<Vec<u8>>
 crate::content: #[derive(Clone, Debug)] pub struct Op :: pub operands: Vec<Object>
 crate::content: #[derive(Clone, Debug)] pub struct Op :: pub operator: Vec<u8>
