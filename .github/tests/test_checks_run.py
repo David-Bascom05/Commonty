@@ -161,6 +161,9 @@ FILES = {
     "tests/android/signin.sh": None,  # sourced by walk.sh
     "tests/android/after.sh": None,  # sourced by walk.sh
     "tests/android/walk.sh": None,  # the android-vm check, above
+    # by hand, as root: the rules of sites-config and ci-egress-rules tried in
+    # network namespaces; sites-whole and ci-reach ask the same on a box
+    "tests/lib/egress.sh": None,
     "tests/ci/windows-one-level.sh": None,  # the ci-windows-one-level check, above
     "tests/ci/ubuntu-full-workflows.sh": None,  # by hand: a booted image and the network
     "tests/monty/run-matrix.sh": None,  # the model survey on the laptop: GGUFs and a GPU (tests/monty/README.md)
