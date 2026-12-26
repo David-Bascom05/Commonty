@@ -583,6 +583,11 @@ impl Device {
         Ok((account, st))
     }
 
+    /// Refuses whoever is no admin by the names log as checked now
+    pub fn only_admins(&self) -> Result<(), String> {
+        self.admin_only().map(|_| ())
+    }
+
     /// An admin's key for box records, made on this device and published:
     /// members' apps seal each new box's record to it
     pub fn publish_admin_key(&self) -> Result<String, String> {

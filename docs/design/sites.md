@@ -435,6 +435,22 @@ one that does not answer is said to be missing.
   own (`core/storage/net/src/site_visits.rs`), and nobody another's.
 - **A box may lie** about them. Nothing is decided by them.
 
+## All sites
+
+Settings, Admin lists every member's site that is up: whose it is, the boxes
+that serve it, pages opened in the last 30 days, and the live version's size.
+What is suspended stays on the list, so that it can be lifted.
+
+- **Each box says what is on it** (`core/storage/net/src/site_list.rs`). Its
+  program for sites writes the list; its storage gives it only to a device of
+  an admin by the checked names log. A box that is away is counted, not
+  waited for.
+- **Pages opened** are counted as under Visits.
+- **A box may lie** about its sites and their visits. The list decides nothing.
+- **Suspend at the row** changes the list under Suspended, signed with an
+  admin's SSH key: one in `~/.ssh` or in the ssh agent of that computer. On a
+  phone, or without such a key, the list can only be read.
+
 ## Speed
 
 Measured 2026-12-24: a page of 750 KB (30 KB of HTML, a style sheet, a 300 KB
@@ -558,8 +574,7 @@ CI's VM.
 
 Not yet: the tunnel itself (its code and tests are there, no controller is set
 to make it), the users Worker's order for withdrawals, reports and automatic
-scanning, and a list of all sites. Members' own domains are built and tested
-against a made-up DNS and Cloudflare, and no controller is set to take any.
-Each deployment keeps all
+scanning. Members' own domains are built and tested against a made-up DNS and
+Cloudflare, and no controller is set to take any. Each deployment keeps all
 its files, also those the last one had, and a box's store keeps deleted ones as
 long as it keeps any.

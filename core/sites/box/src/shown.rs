@@ -16,6 +16,7 @@ use commonty_storage::public::suspended_at;
 use commonty_storage_net::copies::{copy_id, Placement};
 use commonty_storage_net::front::Door;
 use commonty_storage_net::service::signers_in;
+use commonty_storage_net::site_list::{self, Here, Site};
 use commonty_storage_net::site_visits::{self, All};
 use serde::Deserialize;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -279,6 +280,25 @@ impl Shown {
         doors
     }
 
+    /// The sites up here, for the fleet's admins, whose storage names
+    /// `readers` are (docs/design/sites.md, All sites).
+    pub fn here(&self, readers: &[Key]) -> Here {
+        let visits = self.sites.visits();
+        let mut labels: Vec<String> = self.last.lock().unwrap_or_else(PoisonError::into_inner).keys().cloned().collect();
+        labels.sort();
+        let site = |label: String| {
+            let live = self.sites.may_show(&label).into_iter().next()?;
+            Some(Site {
+                bytes: live.files.values().map(|f| f.size).sum(),
+                files: live.files.len() as u64,
+                built: live.built,
+                visits: visits.get(&label).cloned().unwrap_or_default(),
+                label,
+            })
+        };
+        Here { readers: readers.iter().map(hex::encode).collect(), sites: labels.into_iter().filter_map(site).collect() }
+    }
+
     /// How often each site here was opened, for its owner
     /// (docs/design/sites.md, Visits).
     pub fn visits(&self) -> All {
@@ -433,15 +453,20 @@ pub(crate) fn write(path: &Path, what: &impl serde::Serialize) -> std::io::Resul
     std::fs::rename(new, path)
 }
 
+/// Members by username, and the admins among them, each by storage name.
+type Known = (Vec<(String, Key)>, Vec<Key>);
+
 // every member now, by the names log as checked here
-fn members(users: &Users) -> Result<Vec<(String, Key)>, String> {
+fn members(users: &Users) -> Result<Known, String> {
     let st = users.state()?;
     let named = st.names.accounts.iter().filter_map(|a| {
         let name = String::from_utf8_lossy(a.name.bytes()).into_owned();
         let i = commonty_accounts_core::signin::find(&st.signin, &a.key)?;
         (st.member_named(&name) == Some(a.key)).then(|| (name, st.signin.accounts[i].storage))
     });
-    Ok(named.collect())
+    let storage = |a: &Key| Some(st.signin.accounts[commonty_accounts_core::signin::find(&st.signin, a)?].storage);
+    let admins = st.names.accounts.iter().filter(|a| st.current_admin(&a.key)).filter_map(|a| storage(&a.key)).collect();
+    Ok((named.collect(), admins))
 }
 
 /// Serves until the listener fails.
@@ -463,20 +488,21 @@ pub async fn run(c: Config) -> Result<(), String> {
     std::thread::spawn(move || crate::checks::run(&checking, &domain, &doors));
     let looking = shown.clone();
     std::thread::spawn(move || {
-        let (mut known, mut told) = (Vec::new(), None);
+        let (mut known, mut told) = ((Vec::new(), Vec::new()), None);
         if let Some(kept) = &c.kept {
             looking.count_on(kept);
         }
         // when the visits were written last, and what
         let mut counted: Option<(Instant, All)> = None;
+        let mut listed: Option<(Instant, Here)> = None;
         loop {
             match members(&users) {
                 Ok(m) => known = m,
                 // whoever was a member is served on
                 Err(e) => eprintln!("commonty-site-box: the names log: {e}"),
             }
-            if !known.is_empty() {
-                let doors = looking.look(&known);
+            if !known.0.is_empty() {
+                let doors = looking.look(&known.0);
                 if told.as_ref() != Some(&doors) {
                     match write(&c.doors, &doors) {
                         Ok(()) => told = Some(doors),
@@ -492,6 +518,13 @@ pub async fn run(c: Config) -> Result<(), String> {
                         }
                     }
                     counted = Some((Instant::now(), visits));
+                }
+                let here = looking.here(&known.1);
+                if listed.as_ref().is_none_or(|(at, l)| *l != here && (at.elapsed() >= VISITS_EVERY || l.readers != here.readers)) {
+                    if let Err(e) = write(&site_list::file(&c.doors), &here) {
+                        eprintln!("commonty-site-box: {}: {e}", site_list::file(&c.doors).display());
+                    }
+                    listed = Some((Instant::now(), here));
                 }
             }
             std::thread::sleep(every);
