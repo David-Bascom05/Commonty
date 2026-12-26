@@ -7126,6 +7126,11 @@ rec {
             packageId = "zeroize";
             features = [ "serde" ];
           }
+          {
+            name = "zstd";
+            packageId = "zstd";
+            usesDefaultFeatures = false;
+          }
         ];
         devDependencies = [
           {
@@ -7408,6 +7413,18 @@ rec {
           }
         ];
         devDependencies = [
+          {
+            name = "commonty-accounts-core";
+            packageId = "commonty-accounts-core";
+          }
+          {
+            name = "commonty-accounts-worker";
+            packageId = "commonty-accounts-worker";
+          }
+          {
+            name = "commonty-app-authn";
+            packageId = "commonty-app-authn";
+          }
           {
             name = "commonty-app-device";
             packageId = "commonty-app-device";
@@ -7774,6 +7791,10 @@ rec {
         src = lib.cleanSourceWith { filter = sourceFilter;  src = ./app/projects; };
         libName = "commonty_app_projects";
         dependencies = [
+          {
+            name = "base64";
+            packageId = "base64 0.22.1";
+          }
           {
             name = "commonty-app-core";
             packageId = "commonty-app-core";
