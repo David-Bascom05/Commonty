@@ -415,23 +415,27 @@ pub fn browser(pid: u32) -> Option<Program> {
     #[cfg_attr(not(windows), allow(unused_mut))]
     let mut c = chain(pid);
     #[cfg(windows)]
-    if c.get(1).is_some_and(|shell| c.first().is_some_and(|host| is_cmd(&shell.exe) && command_line(shell).is_some_and(|l| starts_only(&l, &host.exe)))) {
+    if c.get(1).is_some_and(|shell| c.first().is_some_and(|host| is_cmd(&shell.exe.to_string_lossy(), &system_root()) && command_line(shell).is_some_and(|l| starts_only(&l, &host.exe, &system_root())))) {
         c.remove(1);
     }
     let k = known();
     identity(&c[browser_in(&c, &|p| k.plumbing(p))?])
 }
 
-/// Whether a `cmd.exe`'s whole command line is a Chromium browser's own start of
+/// Whether the system shell's whole command line is a Chromium browser's own start of
 /// `host` for our extension (its launch_context_win.cc): on Windows it starts
 /// a host through a shell, with a pipe on each side. A shell with anything else
 /// to do, another extension's script, is not the browser
 #[cfg(any(windows, test))]
-fn starts_only(line: &str, host: &Path) -> bool {
+fn starts_only(line: &str, host: &Path, root: &str) -> bool {
     let host = host.to_string_lossy();
     let after = |s: &str, p: &str| s.get(..p.len()).is_some_and(|b| b.eq_ignore_ascii_case(p)).then(|| s[p.len()..].to_string());
     let run = || {
-        let (_, rest) = line.split_once(" /d /s /c \"")?;
+        // nothing but the shell itself before: `cmd.exe /c other.exe /d /s /c "` runs the other
+        let (shell, rest) = line.split_once(" /d /s /c \"")?;
+        if !is_cmd(shell, root) {
+            return None;
+        }
         let rest = after(rest, &format!("\"{host}\"")).or_else(|| after(rest, &host))?;
         let rest = after(&rest, &format!(" chrome-extension://{}/", crate::browser::CHROMIUM_ID))?;
         let (window, pipes) = rest.split_once("\" < ")?;
@@ -443,11 +447,15 @@ fn starts_only(line: &str, host: &Path) -> bool {
     run() == Some(true)
 }
 
-// the system's own shell, by its place
+// the system's own shell, by its place under the system's folder ("" is none)
+#[cfg(any(windows, test))]
+fn is_cmd(exe: &str, root: &str) -> bool {
+    !root.is_empty() && ["System32", "SysWOW64"].iter().any(|d| exe.eq_ignore_ascii_case(&format!(r"{root}\{d}\cmd.exe")))
+}
+
 #[cfg(windows)]
-fn is_cmd(exe: &Path) -> bool {
-    let Some(root) = std::env::var_os("SystemRoot").map(PathBuf::from).filter(|r| r.is_absolute()) else { return false };
-    ["System32", "SysWOW64"].iter().any(|d| exe.as_os_str().eq_ignore_ascii_case(root.join(d).join("cmd.exe").as_os_str()))
+fn system_root() -> String {
+    std::env::var("SystemRoot").ok().filter(|r| Path::new(r).is_absolute()).unwrap_or_default()
 }
 
 // what a process of this user's was started with, as the system tells it
@@ -762,19 +770,26 @@ mod tests {
         let host = Path::new(r"C:\Users\Ana M\AppData\Local\Commonty\bin\commonty.exe");
         let line = |run: &str| format!(r#"C:\Windows\system32\cmd.exe /d /s /c "{run}" < \\.\pipe\chrome.nativeMessaging.in.a1b2 > \\.\pipe\chrome.nativeMessaging.out.a1b2"#);
         let ours = format!(r#""{}" chrome-extension://{id}/ --parent-window=0"#, host.display());
-        assert!(starts_only(&line(&ours), host));
-        assert!(starts_only(&line(&ours.to_uppercase().replace(&id.to_uppercase(), id).replace("CHROME-EXTENSION", "chrome-extension").replace("--PARENT-WINDOW", "--parent-window")), host));
+        let root = r"C:\WINDOWS";
+        assert!(starts_only(&line(&ours), host, root));
+        assert!(!starts_only(&line(&ours), host, ""));
+        assert!(starts_only(&line(&ours.to_uppercase().replace(&id.to_uppercase(), id).replace("CHROME-EXTENSION", "chrome-extension").replace("--PARENT-WINDOW", "--parent-window")), host, root));
         for other in [
             line(&format!(r"C:\other\host.bat chrome-extension://{id}/ --parent-window=0")),
             line(&format!("C:\\other\\host.bat & {ours}")),
             line(&format!("{ours} & C:\\other\\host.exe")),
             line(&ours.replace(id, &"a".repeat(32))),
             line(&ours).replace("in.a1b2", "in.ffff"),
-            format!(r#"cmd.exe /d /s /c "{ours}""#),
+            line(&ours).replace("cmd.exe /d", "cmd.exe /c other.exe /d"),
+            line(&ours).replace("cmd.exe /d", r"cmd.exe /c C:\Windows\System32\cmd.exe /d"),
+            line(&ours).replace(r"C:\Windows\system32\cmd.exe", "cmd.exe"),
+            line(&ours).replace(r"C:\Windows\system32\cmd.exe", r"C:\other\cmd.exe"),
+            line(&ours).replace(r"C:\Windows", r"other.exe C:\Windows"),
+            format!(r#"C:\Windows\system32\cmd.exe /d /s /c "{ours}""#),
             format!("cmd.exe /c {ours}"),
             String::new(),
         ] {
-            assert!(!starts_only(&other, host), "{other}");
+            assert!(!starts_only(&other, host, root), "{other}");
         }
     }
 

@@ -41,7 +41,8 @@ browser alone, one site and one login at a time.
   that is there. Chrome, Edge and Brave start it through a shell there:
   the system's own `cmd.exe` counts as the browser only where a browser started
   it and its whole command line is our command, for our extension, between the
-  browser's two pipes. CI tries it on Windows (`app.yml`). On **Mac** it is built, not tried. The agent knows a browser there by its
+  browser's two pipes. This tells our browser's start from another extension's
+  script, not from a program that names the browser as its parent (Safety). CI tries it on Windows (`app.yml`). On **Mac** it is built, not tried. The agent knows a browser there by its
   process, so it would ask at each start of the browser; on Linux after each
   update. For this service a browser is kept by its maker's signature
   (Windows, Mac) or by a file only an administrator can change (Linux).
@@ -72,7 +73,7 @@ Each has a test of that name before the part ships: in
 | Clickjacking: the page covers, moves or fades the menu | The menu is the extension's own page, in the top layer, takes only real presses, waits until it has been seen for a moment, takes none while covered or faded, and closes if moved. Cards and addresses always ask in Commonty's window, as every site could try for them. A fooled press still gives a site only its own login | `covered_menu_takes_no_press` |
 | The page watches the extension | No file of ours can be fetched under a lasting address. A page can still notice the menu's box after a person's press in a field, and from whether it stays and how high it is, whether there is a login for this site and about how many; not whose, nor any word of them | `page_learns_no_item` |
 | Secrets lying about | None in a page's script before the press, none in the extension's storage or log, ever. A login just sent is held in the worker's memory, three minutes at most, until it is answered for; the question itself never gets the password | `no_secret_before_press` |
-| Another program poses as the browser | The app reads from the system who asks. The command must be started by the browser, with no other program between, for our extension's name. Not told apart: a script the browser starts that turns into our command (`exec`), see below | `started_by_the_browser` |
+| Another program poses as the browser | The app reads from the system who asks. The command must be started by the browser, with no other program between, for our extension's name. Not held off: a script the browser starts that turns into our command (`exec`), and on Windows a program that starts our command with the browser named as its parent, as any program of the same person can there; for both see below | `started_by_the_browser` |
 | A change made from a browser loses a password | The old one goes on top of the login's older ones first; only for the very site it is saved for; one that asks for the PIN is changed in the app alone | `a_browser_keeps_a_login_and_never_loses_a_password` |
 | A page gets a login saved | Only one that was sent with a person's press behind it, for its own site, and after a press on the question, which takes none while covered, faded or moved; ten a minute | `covered_question_takes_no_press`, `not every press is a login sent` |
 | The browser asks for everything | More than 30 different sites in a minute, or 30 different logins in an hour: the app's own window asks, also at "Allow everything"; after a no, nothing new for a minute. More than ten different logins in a minute are refused without a question. Tabs that come back ask nothing: only a press does | `a_rush_is_stopped`, `many_logins_in_an_hour_are_asked_about`, `a_browsers_questions_are_asked_at_every_level`, `fifty tabs at once` |
@@ -99,7 +100,10 @@ app knows the browser, not what runs in it: such a program can start the
 allowed browser with an extension of its own under our id (the id comes from
 a public key) and gets what ours gets, without a new question; so does one
 that puts a script in the browser's folder of hosts, for the browser to start
-and to turn into our command. At most: the titles and user names for 30 sites
+and to turn into our command. On Windows no such detour is needed: any program
+of yours can start our command and name the browser as its parent, and the
+system then tells us the browser's name. Such a program can as well attack the
+browser itself. What still holds against all of them, at most: the titles and user names for 30 sites
 a minute that it names, and one login at a time for them, with its one-time
 code now (never the secret behind it), ten different ones a minute and 30 an
 hour, and by searching the titles, user names and websites of 100 logins an
@@ -249,7 +253,8 @@ round 4.
 
 In Firefox the browser has no word of its own on whether a menu is covered. So
 the script in the page looks (`box.js`), ten times a second and at each press:
-nothing came up over the menu after it, the page has not faded, clipped or turned
+nothing came up over the menu after it (a popover, a dialog, a part gone to
+full screen, also one that was there before), the page has not faded, clipped or turned
 it, and five points of it are it. Something raised since puts ours up again, and
 no press counts for a quarter of a second. A frame cannot tell what lies over
 itself: no menu comes up in one, and the popup fills it.

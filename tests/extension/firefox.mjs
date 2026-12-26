@@ -47,7 +47,14 @@ execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days
 const form = `<form action="/none"><label>User name <input name="username" id="u"></label><br><br><label>Password <input type="password" name="password" id="p"></label><button>Sign in</button></form>`;
 const page = (body) => `<!doctype html><title>Library</title><style>body{font:18px Georgia;margin:60px;height:900px}input{height:40px;width:340px}</style>${body}`;
 const cover = `<div id="c" popover="manual" style="pointer-events:none;inset:0;width:100%;height:100%;margin:0;border:0;background:#fff">Win a prize</div>`;
+// a sign-in window in one full-screen part in another. In Firefox nothing outside the last such part
+// takes a press, so the menu, which goes into the window, is the one thing of ours that can lie
+// under a part and be pressed. Leaving full screen moves the page's edges, which ends the menu;
+// the outer part asked for again goes over everything without that, and every press goes through it.
+// A hair short of opaque: Firefox leaves out all that is under an opaque one, the menu too
+const full = (form) => `<style>.through, .through *, ::backdrop { pointer-events: none; }</style><div id="a" style="background:#fffffffe"><button id="one" style="width:120px" onclick="a.requestFullscreen()">One</button><div id="b" style="background:#fffffffe"><button id="two" style="width:120px" onclick="b.requestFullscreen()">Two</button><dialog id="d" style="width:700px;height:400px">${form}</dialog></div></div>`;
 const PAGES = {
+  "/full": page(full(form)),
   "/": page(form), "/none": page("<p>Words</p>"),
   "/later": page(`<button id="b" onclick='document.body.insertAdjacentHTML("beforeend", ${JSON.stringify(form)})'>Sign in</button>`),
   "/code": page(`<label>Verification code <input id="u" name="code" inputmode="numeric" maxlength="6" autocomplete="one-time-code"></label>`),
@@ -161,6 +168,16 @@ const TESTS = {
       await run(does); await press(b.x + 60, b.y + 28); await key(DOWN, ENTER); await wait(500);
       assert.deepEqual(await values(), ["", ""], say);
     }
+  },
+  "a menu under what went back to full screen takes no press": async () => {
+    const now = (id) => until(() => run("return document.fullscreenElement?.id === arguments[0]", id), `${id} in full screen`);
+    await visit("/full"); await on("#one"); await now("a"); await wait(400); await on("#two"); await now("b"); await wait(400);
+    await run("d.showModal()"); await wait(200); await on("#u"); const b = await up();
+    await run("a.className = 'through'; a.requestFullscreen()"); await now("a");
+    // at once: ours goes up again, and once it has been seen anew a press counts
+    await press(b.x + 60, b.y + 28); await key(DOWN, ENTER); await wait(500);
+    assert.deepEqual(await values(), ["", ""]);
+    await run("return document.exitFullscreen().catch(() => {})"); await wait(300);
   },
   "what a page raises elsewhere is in nobody's way for long": async () => {
     await visit("/toast"); await on("#u"); await up(); await run("c.showPopover()"); await wait(600); await row(0);

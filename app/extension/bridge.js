@@ -18,6 +18,8 @@
   // that has no word of its own on what lies over what
   const raised = globalThis.commontyRaised = new WeakSet();
   addEventListener("beforetoggle", (e) => { if (e.newState === "open") raised.add(e.composedPath()[0]); }, true);
+  // gone to full screen, for the first time or again: over everything as well
+  addEventListener("fullscreenchange", (e) => { const at = e.composedPath()[0]; if (at.matches?.(":fullscreen")) raised.add(at); }, true);
   const stop = (n) => chrome.runtime.sendMessage({ do: "passkey-stop", n }).catch(() => {});
 
   addEventListener("commonty-passkey", (e) => {

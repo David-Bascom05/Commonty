@@ -61,7 +61,10 @@ execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days
 const cert = createHash("sha256").update(new X509Certificate(readFileSync(join(dir, "c.pem"))).publicKey.export({ type: "spki", format: "der" })).digest("base64");
 const form = `<form onsubmit="return false"><label>User name <input name="username" id="u"></label><br><br><label>Password <input type="password" name="password" id="p"></label><button>Sign in</button></form>`;
 const page = (body) => `<!doctype html><title>Library</title><style>body{font:18px Georgia;margin:60px;height:900px}input{height:40px;width:340px}</style>${body}`;
+// a sign-in window in one full-screen part in another (firefox.mjs has the same)
+const full = (form) => `<style>.through, .through *, ::backdrop { pointer-events: none; }</style><div id="a" style="background:#fffffffe"><button id="one" style="width:120px" onclick="a.requestFullscreen()">One</button><div id="b" style="background:#fffffffe"><button id="two" style="width:120px" onclick="b.requestFullscreen()">Two</button><dialog id="d" style="width:700px;height:400px">${form}</dialog></div></div>`;
 const PAGES = {
+  "/full": page(full(form)),
   "/": page(form),
   "/none": page("<p>Words</p>"),
   "/later": page(`<button id="b" onclick='document.body.insertAdjacentHTML("beforeend", ${JSON.stringify(form)})'>Sign in</button>`),
@@ -504,6 +507,18 @@ test("covered_menu_takes_no_press", async () => {
     await p.close();
   }
   assert.deepEqual(held, [], "filled through a menu that was not seen");
+});
+
+test("a menu under what went back to full screen takes no press", async () => {
+  const p = await visit("/full");
+  const now = (id) => p.waitForFunction((id) => document.fullscreenElement?.id === id, id);
+  await p.click("#one"); await now("a"); await wait(400); await p.click("#two"); await now("b"); await wait(400);
+  await p.evaluate(() => d.showModal());
+  await p.click("#u");
+  const box = await (await (await menuUp(p)).frameElement()).boundingBox(); await wait(400);
+  await p.evaluate(() => { a.className = "through"; return a.requestFullscreen(); }); await now("a"); await wait(300);
+  for (let i = 0; i < 3; i++) { await p.mouse.click(box.x + 60, box.y + 30); await wait(120); }
+  assert.deepEqual(await values(p), ["", ""]);
 });
 
 test("page_learns_no_item, no_secret_before_press", async () => {
@@ -1870,7 +1885,7 @@ try {
   assert.ok(ctx.serviceWorkers()[0].url().includes(ID), "the id the app knows");
   // each of the extension's own parts once: what a change to it breaks first
   const QUICK = ["nothing_before_a_press", "chosen, pressed, filled", "by the keyboard", "a form put in later, and", "hidden_and_foreign_frames", "other_site_gets_nothing", "a new login is saved", "a one-time code, in one field",
-    "a strong password for a new", "covered_menu_takes_no_press", "page_learns_no_item", "locked, closed, away", ...["p03", "p05", "p07", "p08", "p09", "p14", "p21", "p31"].map((p) => `a real page: ${p}`)];
+    "a strong password for a new", "covered_menu_takes_no_press", "a menu under what went back", "page_learns_no_item", "locked, closed, away", ...["p03", "p05", "p07", "p08", "p09", "p14", "p21", "p31"].map((p) => `a real page: ${p}`)];
   if (quick) for (const q of QUICK) assert.equal(tests.filter(([name]) => name.startsWith(q)).length, 1, `one test for "${q}"`);
   const mine = tests.filter(([name]) => (!quick || QUICK.some((q) => name.startsWith(q))) && (!only || name.includes(only)))
     .filter(([name], i, all) => Math.floor(i * parts / all.length) === part - 1 || name === "what is stored");
