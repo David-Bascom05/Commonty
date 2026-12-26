@@ -20,13 +20,18 @@ export function around(host) {
   const inside = (n) => { const all = host.tree(), up = []; for (let x = all.find((y) => y.id === n.parent); x; x = all.find((y) => y.id === x.parent)) up.unshift(nameOf(x)); return up.join(" / "); };
 
   // what is typed is looked for in the titles and the text; before that, the pages seen last
+  // and then the others
   async function search() {
     const { picker } = await import("../../kit/picker.js");
     const field = document.querySelector("c-header .search") ?? document.querySelector(".pages-screen");
     const line = (n, group, hint) => ({ value: n.id, label: nameOf(n), mark: () => host.sign(n), hint, group });
     picker(field, { label: "Search pages", none: "No page matches", onpick: (page) => host.go(page), items: async (text) => {
       const all = host.tree();
-      if (!text) return seen.list().map((id) => all.find((n) => n.id === id)).filter((n) => n && n.id !== host.page()).map((n) => line(n, "Seen last", inside(n)));
+      if (!text) {
+        const last = seen.list().map((id) => all.find((n) => n.id === id)).filter((n) => n && n.id !== host.page());
+        const rest = all.filter((n) => !n.row && n.id !== host.page() && !last.includes(n)).slice(0, Math.max(0, MOST - last.length));
+        return [...last.map((n) => line(n, "Seen last", inside(n))), ...rest.map((n) => line(n, "Pages", inside(n)))];
+      }
       const { hits } = await host.ask({ do: "search", query: text.slice(0, 200) });
       return hits.map((h) => [h, all.find((n) => n.id === h.id)]).filter(([, n]) => n).map(([h, n]) => line(n, null, h.snippet || inside(n)));
     } });
