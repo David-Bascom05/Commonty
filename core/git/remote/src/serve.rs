@@ -521,7 +521,9 @@ fn protected(c: &mut dyn Storage, local: &Local, repo: &str, l: &mut Loaded) {
         (Some(site), true) => crate::talk::fetch(site, &local.username, repo).unwrap_or_default(),
         _ => vec![],
     };
-    let recs = crate::talk::load(repo::area(c, repo, public).as_mut(), &owner, &rid, &signers, &served, None);
+    // with the names key: without it no pull request is read, and a merge made
+    // before a rule was would be judged as if it named none
+    let recs = crate::talk::load(repo::area(c, repo, public).as_mut(), &owner, &rid, &signers, &served, local.names_key.as_ref());
     if recs.is_empty() {
         return;
     }

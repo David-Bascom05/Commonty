@@ -459,3 +459,19 @@ fn a_job_of_an_environment_is_sent_only_as_its_rules_say() {
     ask(&w, json!({ "do": "environmentSet", "repo": "orchard", "name": "release" }));
     assert_eq!(ask(&w, json!({ "do": "environments", "repo": "orchard" }))[0]["secrets"], json!([]));
 }
+
+// A rule made after a pull request was merged judges what comes next: the
+// merge still counts, for git in a terminal as in the app
+#[test]
+fn a_rule_made_after_a_merge_leaves_the_merge_standing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let w = World::at(tmp.path(), "david").unwrap();
+    garden(&w);
+    let n = pull(&w, "beans");
+    ask(&w, json!({ "do": "merge", "repo": "garden", "number": n, "method": "merge" }));
+    let merged = main_tip(&w);
+    w.push_file("garden", "beans", "docs/before.md", "Before the rule.\n").unwrap();
+    ask(&w, json!({ "do": "queueSetting", "repo": "garden", "depth": 1, "checks": ["test"] }));
+    w.push_file("garden", "beans", "docs/after.md", "After the rule.\n").unwrap();
+    assert_eq!(main_tip(&w), merged);
+}
