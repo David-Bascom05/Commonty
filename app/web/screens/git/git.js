@@ -42,6 +42,7 @@ export const to = {
   notifications: () => "/notifications",
   // `settings` is nobody's username
   keys: () => "/settings/keys",
+  account: (section) => `/settings/${section}`,
   profile: (o) => `/${enc(o)}`,
   repo: (o, r) => `/${enc(o)}/${enc(r)}`,
   tree: (o, r, ref, path) => (path ? `/${enc(o)}/${enc(r)}/tree/${encPath(path)}${qs({ ref })}` : `/${enc(o)}/${enc(r)}${qs({ ref })}`),
@@ -83,7 +84,7 @@ export function parse(href) {
   }
   if (segs[0] === "new" && segs.length === 1) return { view: "new" };
   if (segs[0] === "notifications" && segs.length === 1) return { view: "notifications" };
-  if (segs[0] === "settings") return segs.length === 2 && segs[1] === "keys" ? { view: "keys" } : { view: "missing" };
+  if (segs[0] === "settings") return segs.length <= 2 && ACCOUNT.some(([key]) => key === (segs[1] ?? "keys")) ? { view: "keys", section: segs[1] ?? "keys" } : { view: "missing" };
   const owner = segs[0];
   if (segs.length === 1) return { view: "profile", owner };
   const repo = segs[1];
@@ -155,7 +156,7 @@ export function title(href) {
     case "search": return p.q ? `${p.q}: search` : "Search";
     case "new": return "New repository";
     case "notifications": return "Notifications";
-    case "keys": return "Keys";
+    case "keys": return p.section === "keys" ? "Keys" : "Git settings";
     case "profile": return p.owner;
     case "missing": return "Not found";
     case "file": return `${p.path.slice(p.path.lastIndexOf("/") + 1)} in ${p.owner}/${p.repo}`;
@@ -210,6 +211,23 @@ function lang(name) {
 
 function vis(pub) {
   return el("c-badge", { className: "vis", text: pub ? "Public" : "Private", tone: pub ? "green" : "amber", icon: pub ? "globe" : "lock" });
+}
+
+// a file of a run, a release or a package: a link on the website; in the app a
+// button, `mine` for one's own repository, or anyone's public one saved where
+// the person says. Words only where there is no way to it
+function fileOf(host, p, f, mine, { text = f.name, className = "" } = {}) {
+  const name = f.name.split("/").pop();
+  if (f.url && host.web) return el("a", { className, href: f.url, download: name, text });
+  const save = mine ?? (f.url && (async () => {
+    b.disabled = true;
+    try { const r = await host.data.savePublic(p.owner, p.repo, f.oid, name); if (r.saved) host.toast(`Saved ${r.name}`); }
+    catch (e) { host.fail(e); }
+    b.disabled = false;
+  }));
+  if (!save) return el("span", { className, text });
+  const b = el("button", { type: "button", className: className || "linkish", text, onclick: save });
+  return b;
 }
 
 function findField(placeholder, oninput, width) {
@@ -465,7 +483,7 @@ function profile(p, host, root) {
   };
   root.append(el("main", { className: "git-page git-profile" },
     el("aside", { className: "who" }, avatar(owner, 120), el("h1", { text: owner }), count),
-    el("div", { className: "main-col" }, own ? accountActivity(host) : null, section)));
+    el("div", { className: "main-col" }, host.web ? null : accountActivity(host, owner), section)));
   host.data.userRepos(owner).then((l) => {
     list = l.filter((r) => r.public).sort(byUpdated);
     count.textContent = plural(list.length, "public repository", "public repositories");
@@ -618,6 +636,20 @@ function httpsOf(p, repo) {
   return /^https:\/\//.test(repo.cloneUrl ?? "") ? repo.cloneUrl : `https://git.commonty.org/${p.owner}/${p.repo}.git`;
 }
 
+// one's own files as one file, made from this device's copy
+function downloads(p, host, repo) {
+  if (host.web || host.readOnly || p.owner !== host.me() || !repo.commits) return [];
+  const save = async (e, kind) => {
+    const pressed = e.currentTarget;
+    pressed.disabled = true;
+    try { const r = await host.data.archive(p.repo, p.ref, kind); host.toast(`Saved to ${r.path}`); }
+    catch (err) { host.fail(err); }
+    pressed.disabled = false;
+  };
+  return [el("span", { className: "wl", text: "Or without git" }),
+    el("div", { className: "row" }, ["zip", "tar.gz"].map((kind) => el("c-button", { variant: "secondary", size: "small", label: `Download ${kind}`, onclick: (e) => save(e, kind) })))];
+}
+
 function cloneBox(p, host, repo) {
   const button = el("button", { type: "button", className: "gbtn primary", ariaHasPopup: "dialog" }, icon("code", 16), el("span", { text: "Clone" }), icon("down", 14));
   const https = httpsOf(p, repo);
@@ -628,15 +660,16 @@ function cloneBox(p, host, repo) {
   const panel = el("div", { className: "pop clone-pop", role: "dialog", ariaLabel: "Clone" }, el("b", { text: "Clone" }),
     ...ways.map(([label, url]) => el("div", { className: "way" }, el("span", { className: "wl", text: label }),
       el("div", { className: "url" }, el("span", { className: "u", text: url, title: url }), copyButton(url, `Copy ${label} address`)),
-      el("div", { className: "url" }, el("span", { className: "u", text: `git clone ${url}`, title: `git clone ${url}` }), copyButton(`git clone ${url}`, `Copy the ${label} command`)))), ...(host.cloneMore?.(p, repo) ?? []));
+      el("div", { className: "url" }, el("span", { className: "u", text: `git clone ${url}`, title: `git clone ${url}` }), copyButton(`git clone ${url}`, `Copy the ${label} command`)))), ...(host.cloneMore?.(p, repo) ?? downloads(p, host, repo)));
   return popup(button, panel);
 }
 
 // how closely the person follows a repository (git.md, Notifications)
+const HEARD = [{ value: "all", label: "All activity" }, { value: "participating", label: "Participating and mentions" }, { value: "ignore", label: "Ignore" }];
+
 function watchBox(p, host) {
   if (host.web) return null;
-  const pick = el("c-select", { label: "Watch", bare: true, size: "small", title: "What you hear of", options: [
-    { value: "all", label: "All activity" }, { value: "participating", label: "Participating and mentions" }, { value: "ignore", label: "Ignore" }] });
+  const pick = el("c-select", { label: "Watch", bare: true, size: "small", title: "What you hear of", options: HEARD });
   host.data.watch(p.owner, p.repo).then((w) => { pick.value = w.level; }).catch(() => {});
   pick.addEventListener("change", () => host.data.watch(p.owner, p.repo, pick.value).then(() => host.toast("Watching changed"), (e) => host.fail(e)));
   return el("span", { className: "watch-box" }, icon("bell", 16), pick);
@@ -654,16 +687,19 @@ function notifications(p, host, root) {
   const WHY = { yours: "Yours", mention: "Mentioned", participating: "Participating", watching: "Watching" };
   host.data.notifications().then((n) => {
     read.hidden = !n.unread;
-    list.replaceChildren(...(n.items.length ? n.items.map((i) => link((i.pull ? to.pull : to.issue)(i.owner, i.repo, i.number), { className: `nrow${i.unread ? " unread" : ""}` },
-      el("span", { className: `st ${i.what === "merged" ? "st-merged" : "st-open"}` }, icon(i.pull ? (i.what === "merged" ? "merge" : "pull") : "issue", 18)),
+    list.replaceChildren(...(n.items.length ? n.items.map((i) => link(noticeOf(i), { className: `nrow${i.unread ? " unread" : ""}` },
+      el("span", { className: `st ${i.what === "merged" ? "st-merged" : "st-open"}` }, icon(!i.number ? "warn" : i.pull ? (i.what === "merged" ? "merge" : "pull") : "issue", 18)),
       el("span", { className: "what" },
-        el("span", { className: "head" }, el("b", { text: i.by }), ` ${i.what} `, el("span", { className: "ttl", text: i.title }), el("span", { className: "num", text: ` #${i.number}` })),
+        el("span", { className: "head" }, el("b", { text: i.by }), ` ${i.number ? i.what : "failed"} `, el("span", { className: "ttl", text: i.title }), i.number ? el("span", { className: "num", text: ` #${i.number}` }) : null),
         i.text ? el("span", { className: "snip", text: i.text, title: i.text }) : null,
         el("span", { className: "by" }, el("span", { className: "mono", text: `${i.owner}/${i.repo}` }), el("span", { text: WHY[i.why] ?? "" }), el("span", { text: ago(i.time) }))),
       i.unread ? el("span", { className: "dot", ariaLabel: "Unread" }) : el("span")))
       : [nothing("Nothing yet")]));
   }).catch((e) => list.replaceChildren(wrong(e)));
 }
+
+// where a notice leads: its thread, and a failed run, which has none, its runs
+const noticeOf = (i) => (i.number ? (i.pull ? to.pull : to.issue)(i.owner, i.repo, i.number) : to.actions(i.owner, i.repo));
 
 // another member's public repository, forked under the person's own name
 // (git.md, Forks): the original's name unless they give another
@@ -751,7 +787,7 @@ function code(p, host, root) {
       const state = el("span", { className: "head-check" });
       if (!path && head) checkState(p, host, head.id, state);
       files.replaceChildren(lastBar(p, head, el("span", { className: "bar-end" }, state, link(to.commits(p.owner, p.repo, p.ref, path), { className: "count-link" }, icon("clock", 15),
-        el("span", { text: path ? "History" : plural(repo.commits ?? 0, "commit") })))), ...rows);
+        el("span", { text: path || !repo.commits ? "History" : plural(repo.commits, "commit") })))), ...rows);
       host.data.last(p.owner, p.repo, ref, path).then((last) => {
         for (const [name, [msg, when]] of lasts) {
           const c = last?.[name];
@@ -822,11 +858,11 @@ const today = () => Math.floor(Date.now() / 86400000);
 // how much was committed lately, over its calendar
 function yearCard(days) {
   return [el("div", { className: "year-top" }, el("b", { text: `${plural(sum(days, today() - 371), "commit")} in the last year` }), el("span", { className: "note", text: `${sum(days, today() - 30).toLocaleString("en-US")} in the last 30 days` })),
-    el("c-year", { days, one: "commit" })];
+    el("c-year", { days, unit: "commit" })];
 }
 
 // the account's own year: every repository's days together, and each one's sum
-function accountActivity(host) {
+function accountActivity(host, owner) {
   const box = el("section", { className: "card year-card", ariaLabel: "Activity", hidden: true });
   const show = (a) => {
     const by = new Map();
@@ -834,10 +870,10 @@ function accountActivity(host) {
     const each = a.repos.map((r) => [r.name, sum(r.days, today() - 371)]).filter(([, n]) => n).sort((x, y) => y[1] - x[1]).slice(0, 5);
     box.hidden = !a.repos.length;
     box.replaceChildren(...yearCard([...by].sort((x, y) => x[0] - y[0])),
-      ...each.map(([name, n]) => link(to.activity(host.me(), name), { className: "about-line" }, icon("repo", 15), el("span", { text: name }), el("span", { className: "note", text: plural(n, "commit") }))),
-      ...(a.counting ? [el("p", { className: "note", text: "Counting" })] : a.elsewhere ? [el("p", { className: "note", text: `${plural(a.elsewhere, "repository", "repositories")} not on this device yet ${a.elsewhere === 1 ? "is" : "are"} not counted.` })] : []));
+      ...each.map(([name, n]) => link(to.activity(owner, name), { className: "about-line" }, icon("repo", 15), el("span", { text: name }), el("span", { className: "note", text: plural(n, "commit") }))),
+      ...(a.counting ? [el("p", { className: "note", text: "Counting" })] : a.elsewhere ? [el("p", { className: "note", text: `${plural(a.elsewhere, "repository", "repositories")}${owner === host.me() ? " not on this device yet" : ""} ${a.elsewhere === 1 ? "is" : "are"} not counted.` })] : []));
   };
-  host.data.accountActivity().then(whileCounting(box, () => host.data.accountActivity(true), show)).catch(() => {}); // beside the repositories: left out if it cannot be read
+  host.data.accountActivity(owner).then(whileCounting(box, () => host.data.accountActivity(owner, true), show)).catch(() => {}); // beside the repositories: left out if it cannot be read
   return box;
 }
 
@@ -1262,6 +1298,32 @@ function tags(p, host, root) {
   });
 }
 
+// A merged pull request's branch, to delete where the merge is read. Only
+// while it stands at the revision that was merged (a later push is in no
+// other place) and no open pull request goes into it or comes from it
+function mergedBranch(p, host, t) {
+  if (host.web || host.readOnly || p.owner !== host.me() || !t.merged || !t.head || t.headRepo) return null;
+  const tip = (t.revisions ?? []).find((r) => r.n === t.merged.rev)?.head;
+  const free = async () => {
+    const [repo, all, open] = await Promise.all([host.data.repo(p.owner, p.repo), host.data.branches(p.owner, p.repo, true), host.data.issues(p.owner, p.repo, "pull", "open")]);
+    return Boolean(tip) && t.head !== repo.defaultBranch && all.some((b) => b.name === t.head && b.commit?.id === tip)
+      && !open.items.some((o) => o.base === t.head || (o.head === t.head && !o.headRepo));
+  };
+  const box = el("section", { className: "card tside", hidden: true });
+  const gone = async () => {
+    try {
+      if (await free()) { await host.data.deleteBranch(p.repo, t.head); host.toast(`Deleted ${t.head}`); }
+      else host.toast(`${t.head} was kept: it changed since the merge`);
+      box.hidden = true;
+    } catch (e) { host.fail(e); }
+  };
+  box.append(el("h2", { text: "Branch" }), el("span", { className: "mono", text: t.head }),
+    el("c-button", { variant: "secondary", icon: "trash", label: "Delete branch",
+      onclick: () => confirmPopup({ title: `Delete ${t.head}?`, text: `What is on it was merged into ${t.base}.`, yes: "Delete branch", onyes: gone }) }));
+  free().then((yes) => { box.hidden = !yes; }).catch(() => {}); // the Branches page deletes it too
+  return box;
+}
+
 // Two steps for anything that deletes: the button, then "Delete?" with Keep
 function askDelete(label, what, act) {
   const end = el("span", { className: "end" });
@@ -1293,10 +1355,7 @@ function actions(p, host, root) {
       if (run.live) return liveRun(run, commitLink);
       const [word, tone] = CONCLUSION[run.conclusion] ?? [run.conclusion || "Unknown", "blue"];
       const took = run.finished > run.started ? `${Math.round((run.finished - run.started) / 60)} min` : "";
-      const outs = (run.outputs ?? []).map((o) => (o.url
-        ? el("a", { className: "out", href: o.url, download: o.name.split("/").pop(), text: `${o.name} · ${size(o.size)}` })
-        : mine ? el("button", { type: "button", className: "out", text: `${o.name} · ${size(o.size)}`, onclick: () => save(run, o) })
-          : el("span", { className: "out", text: `${o.name} · ${size(o.size)}` })));
+      const outs = (run.outputs ?? []).map((o) => fileOf(host, p, o, mine ? () => save(run, o) : null, { className: "out", text: `${o.name} · ${size(o.size)}` }));
       return el("div", { className: "rrow" },
         el("div", { className: "what" },
           el("span", { className: "head" }, el("c-badge", { text: word, tone }), el("b", { text: run.job }), workflowName(p, run)),
@@ -1422,9 +1481,7 @@ function releases(p, host, root) {
       rel.notes ? el("div", { className: "notes" }, markdown(rel.notes)) : null,
       (rel.assets ?? []).length ? el("div", { className: "assets" }, ...(rel.assets ?? []).map((a) => el("div", { className: "asset" },
         icon("file", 16),
-        a.url ? el("a", { href: a.url, download: a.name, text: a.name })
-          : mine ? el("button", { type: "button", className: "linkish", text: a.name, onclick: () => save(rel, a) })
-            : el("span", { text: a.name }),
+        fileOf(host, p, a, mine ? () => save(rel, a) : null),
         el("span", { className: "grow" }), el("span", { className: "size", text: size(a.size) })))) : null))
       : [el("div", { className: "card" }, nothing("No releases yet"))]));
     if (mine) {
@@ -1501,9 +1558,7 @@ function packages(p, host, root) {
           el("b", { className: "mono", text: v.version }),
           el("span", { className: "when", text: ago(v.published) }),
           el("span", { className: "files" }, ...(v.files ?? []).filter((f) => pkg.kind !== "oci").map((f) =>
-            f.url ? el("a", { href: f.url, download: f.name, text: f.name })
-              : mine ? el("button", { type: "button", className: "linkish", text: f.name, onclick: () => save(v, f) })
-                : el("span", { text: f.name }))),
+            fileOf(host, p, f, mine ? () => save(v, f) : null))),
           el("span", { className: "grow" }),
           el("span", { className: "size", text: size((v.files ?? []).reduce((n, f) => n + f.size, 0)) }),
           mine ? askDelete("Delete", "version", async () => {
@@ -1593,13 +1648,43 @@ function images(p, host, root) {
   });
 }
 
+// the account's Git settings: its keys first
+const ACCOUNT = [["keys", "Keys"], ["notifications", "Notifications"]];
+
 function keys(p, host, root) {
-  keysPage(host, root);
+  const main = el("main", { className: "git-page settings-main" });
+  root.append(main);
+  main.append(sideNav(ACCOUNT, p.section, to.account));
+  if (p.section === "keys") keysPage(host, main);
+  else main.append(el("div", { className: "settings-page" }, el("h1", { text: "Notifications" }), heard(host)));
+}
+
+const sideNav = (sections, on, at) => el("nav", { className: "settings-side", ariaLabel: "Settings" }, sections.map(([key, label]) =>
+  link(at(key), { text: label, className: key === "danger" ? "danger" : "", ariaCurrent: on === key ? "page" : null })));
+
+// what is heard from a repository, saved as it is chosen
+function hearing(title, host, owner, name) {
+  const pick = el("c-select", { label: `Hear of ${name}`, bare: true, size: "small", disabled: true, options: HEARD });
+  let kept = "";
+  const { row, save } = setting(title, pick, () => { pick.value = kept; });
+  pick.addEventListener("change", () => { const level = pick.value; save(async () => { await host.data.watch(owner, name, level); kept = level; }); });
+  host.data.watch(owner, name).then((w) => { kept = w.level; pick.update({ value: w.level, disabled: false }); }).catch((e) => says(row.querySelector(".said"), e));
+  return row;
+}
+
+// the account's repositories, each with what is heard of it
+function heard(host) {
+  const card = el("div", { className: "card" }, loading());
+  host.data.mine().then((all) => {
+    const names = all.map((r) => r.name).sort((a, b) => a.localeCompare(b));
+    card.replaceChildren(...(names.length ? names.map((n) => hearing(link(to.repo(host.me(), n), { text: n }), host, host.me(), n)) : [nothing("No repositories yet")]));
+  }).catch((e) => card.replaceChildren(wrong(e)));
+  return card;
 }
 
 // a repository's settings: a section each, listed beside it. A change is
 // saved where it is made, and says so there
-const SECTIONS = [["general", "General"], ["access", "Access"], ["rules", "Branch and tag rules"], ["actions", "Actions"], ["keys", "Deploy keys"], ["danger", "Danger zone"]];
+const SECTIONS = [["general", "General"], ["access", "Access"], ["rules", "Branch and tag rules"], ["actions", "Actions"], ["keys", "Deploy keys"], ["notifications", "Notifications"], ["danger", "Danger zone"]];
 
 // one setting: what it is, what saves it, and "Saved" beside it for a while
 // A setting on its own row, saved where it is changed. Saves go one after
@@ -1609,7 +1694,7 @@ const SECTIONS = [["general", "General"], ["access", "Access"], ["rules", "Branc
 function setting(title, control, refused) {
   const saved = el("span", { className: "saved", role: "status" });
   const said = el("span", { className: "said", role: "alert" });
-  const row = el("div", { className: "setting" }, el("h3", { text: title }), saved, control, said);
+  const row = el("div", { className: "setting" }, el("h3", {}, title), saved, control, said);
   let timer = 0, newest = 0, last = Promise.resolve();
   const mark = (text) => { clearTimeout(timer); saved.textContent = text; saved.classList.toggle("unsaved", text === "Not saved"); };
   const save = (change) => {
@@ -1736,11 +1821,11 @@ function settings(p, host, root) {
       rules: () => [rulesPage(host, p.repo)],
       actions: () => ciSettings(p, host),
       keys: () => [deployKeys(host, p.repo, to.keys())],
+      notifications: () => [el("div", { className: "card" }, hearing("What you hear of", host, p.owner, p.repo))],
       danger: () => danger(p, host, repo),
     };
     main.append(
-      el("nav", { className: "settings-side", ariaLabel: "Settings" }, SECTIONS.map(([key, label]) =>
-        link(to.settings(p.owner, p.repo, key), { text: label, className: key === "danger" ? "danger" : "", ariaCurrent: p.section === key ? "page" : null }))),
+      sideNav(SECTIONS, p.section, (key) => to.settings(p.owner, p.repo, key)),
       el("div", { className: "settings-page" }, el("h1", { text: SECTIONS.find(([key]) => key === p.section)[1] }), bodies[p.section]()));
   });
 }
@@ -2057,6 +2142,9 @@ function thread(p, host, root) {
         }
       }
 
+      const branch = pull ? mergedBranch(p, host, t) : null;
+      if (branch) side.push(branch);
+
       // what can be said and done next
       const ends = [];
       if (host.threadEnd) ends.push(...host.threadEnd(p, t));
@@ -2181,6 +2269,24 @@ function kept(onChange) {
   };
 }
 
+// Another member's year: the days of their public repositories, the newest 20,
+// four asked at a time. A repository whose boxes do not count days yet, or
+// that cannot be read now, is among those not counted
+const MOST_YEARS = 20;
+async function theirDays(list, about) {
+  const all = list.filter((r) => r.public).sort(byUpdated);
+  const waiting = all.slice(0, MOST_YEARS);
+  const repos = [];
+  await Promise.all(Array.from({ length: 4 }, async () => {
+    for (let r = waiting.shift(); r; r = waiting.shift()) {
+      const a = await about(r.name).catch(() => null); // the card counts it among those not counted
+      if (a?.days) repos.push({ name: r.name, days: a.days });
+    }
+  }));
+  repos.sort((a, b) => (a.name < b.name ? -1 : 1)); // not as the answers came
+  return { repos, elsewhere: all.length - repos.length };
+}
+
 // The site: its own API, same origin
 export function webData() {
   const get = async (path, query = {}) => {
@@ -2293,6 +2399,8 @@ export function appData(call, me, onChange) {
     return out;
   };
   const own = (o) => o === me();
+  const ahead = new Set(); // whose tabs were read ahead
+  const mineDays = (now) => (now ? k.readFresh : k.read)("\nactivity", () => call({ do: "activity" }).then((a) => ({ ...a, counting: a.repos.some((r) => r.counting) })), now ? 0 : undefined);
   const pick = (o, mineFn, theirs) => (own(o) ? mineFn() : theirs());
   const whose = (o) => (own(o) ? null : o);
   const merge = (a, b) => {
@@ -2318,7 +2426,7 @@ export function appData(call, me, onChange) {
     // and the list are read again when next drawn, now if shown
     moved: (r) => { k.stale(`${me()}/${r}\n`); k.stale("\nrepos"); looked.delete(r); looked.delete(""); k.changed(); },
     // everything kept dropped, as after a restart
-    forget: () => { k.clear(); cards.clear(); looked.clear(); },
+    forget: () => { k.clear(); cards.clear(); looked.clear(); ahead.clear(); },
     mine: () => {
       const list = k.read("\nrepos", () => call({ do: "repos" }));
       if (mayLook("")) {
@@ -2361,7 +2469,9 @@ export function appData(call, me, onChange) {
     activity(o, r, now) {
       return own(o) ? (now ? this.aboutNow(o, r, "") : this.about(o, r, "")) : k.read(at(o, r, "contributors"), () => pub.contributors(o, r));
     },
-    accountActivity: (now) => (now ? k.readFresh : k.read)("\nactivity", () => call({ do: "activity" }).then((a) => ({ ...a, counting: a.repos.some((r) => r.counting) })), now ? 0 : undefined),
+    accountActivity(o, now) {
+      return own(o) ? mineDays(now) : k.read(`${o}\nactivity`, async () => theirDays(await this.userRepos(o), (r) => this.activity(o, r)), 60000);
+    },
     paths: (o, r, ref) => k.read(at(o, r, "paths", ref), () => pick(o, () => call({ do: "paths", repo: r, ref: ref || null }), () => pub.paths(o, r, ref))),
     userRepos: (o) => pick(o, () => k.read("\nrepos", () => call({ do: "repos" })), () => k.read(`${o}\nuserRepos`, () => pub.userRepos(o))),
     recent: () => pub.recent().catch(() => empty),
@@ -2403,11 +2513,21 @@ export function appData(call, me, onChange) {
     libraryAdd: (r, path, commit, follow, visibility) => wrote(call({ do: "libraryAdd", repo: r, path, ref: commit, follow, visibility })),
     libraryUpdate: (name, ref) => wrote(call({ do: "libraryUpdate", name, ref: ref || null })),
     // what the repository's other tabs show, read behind the one open, so
-    // moving to them is instant
+    // moving to them is instant; what one tab alone shows is read ahead once,
+    // and again by that tab
     prefetch(o, r, ref) {
       const quiet = (p) => p.catch(() => {});
       for (const get of [() => this.branches(o, r), () => this.tags(o, r), () => this.runs(o, r), () => this.releases(o, r), () => this.issues(o, r, "issue", "open"), () => this.issues(o, r, "pull", "open"),
         () => this.tree(o, r, ref, ""), () => this.commits(o, r, ref, "", 1), () => this.readme(o, r, ref), () => this.commits(o, r, ref, "", 30)]) quiet(get());
+      const once = { packages: () => this.packages(o, r), activity: () => this.activity(o, r), closed: () => this.issues(o, r, "issue", "closed"), closedPulls: () => this.issues(o, r, "pull", "closed"),
+        ...(own(o) ? { images: () => this.images(r, ref), caches: () => this.caches(r), actions: () => this.actions(r) } : {}) };
+      for (const [what, get] of Object.entries(once)) {
+        const key = `${o}/${r}\n${what}`;
+        if (ahead.has(key)) continue;
+        ahead.add(key);
+        // not answered, as before a first push: read again with the next page
+        get().catch(() => ahead.delete(key));
+      }
     },
     newForkPull: (r, title, body, base, head, draft) => wrote(call({ do: "newForkPull", repo: r, title, body, base, head, draft })),
     notifications: () => call({ do: "notifications" }),
@@ -2419,9 +2539,11 @@ export function appData(call, me, onChange) {
     saveRun: (r, run, name) => call({ do: "runSave", repo: r, run, name }),
     newRelease: (r, tag, name, notes, prerelease) => wrote(call({ do: "releaseNew", repo: r, tag, name, notes, prerelease })),
     deleteRelease: (r, tag) => wrote(call({ do: "releaseDelete", repo: r, tag })),
+    archive: (r, ref, format) => call({ do: "archive", repo: r, ref: ref || null, format }),
+    savePublic: (o, r, oid, name) => call({ do: "publicSave", owner: o, repo: r, oid, name }),
     saveRelease: (r, tag, name) => call({ do: "releaseSave", repo: r, tag, name }),
     deleteCaches: (r, key) => wrote(call({ do: "cacheDelete", repo: r, key: key ?? null })),
-    actions: (r) => call({ do: "actions", repo: r }),
+    actions: (r) => k.read(at(me(), r, "actions"), () => call({ do: "actions", repo: r })),
     actionUpdates: (r) => call({ do: "actionUpdates", repo: r }),
     updateAction: (r, uses, toCommit) => wrote(call({ do: "actionUpdate", repo: r, uses, to: toCommit })),
     addAction: (r, uses) => wrote(call({ do: "actionAdd", repo: r, uses })),

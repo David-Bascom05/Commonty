@@ -77,6 +77,8 @@ impl World {
         if let Some((_, a, _)) = agents.iter().find(|(s, _, _)| *s == self.storage()) {
             return Ok(a.clone());
         }
+        let names = commonty_git::record::hex(Counter::world().key.verifying_key().as_bytes());
+        std::fs::write(self.storage().join("names-key"), names).map_err(|e| format!("names-key: {e}"))?;
         let address = self.root.join("agent").join("agent.sock");
         let mut child = Command::new("commonty-test-agent")
             .arg("serve")
