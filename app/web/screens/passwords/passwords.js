@@ -181,9 +181,7 @@ function sidebar(page) {
   const sects = sections({ counts, folders, trash: everyItem().filter((r) => r.deletedDate).length, links: sends?.available ? sends.sends.length : null });
   const nav = el("c-sidenav", { className: "strong", label: "Passwords", tabs: sects.map((x) => ({ key: x.key, label: x.label, icon: x.icon, count: x.count })), active: kind });
   nav.addEventListener("change", async (e) => { if (!(await settleEdits())) { redraw(page); return; } kind = e.detail; endEdit(); query = ""; picked = kind === "links" ? null : inView()[0]?.id ?? null; redraw(page); nav.focusActive?.(); });
-  const settings = el("c-button", { label: "Passwords settings", variant: "quiet", onclick: () => go("passwordsSettings") });
-  settings.classList.add("pw-settings");
-  return [nav, settings];
+  return [nav];
 }
 
 // the list: a search that is always on top, New, and the rows; or one line and its one action
@@ -690,6 +688,7 @@ async function keys(e) {
 }
 
 export const passwords = {
+  settings: "passwordsSettings",
   frame: "app",
   service: "Passwords",
   render() {
