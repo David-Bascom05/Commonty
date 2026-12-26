@@ -122,8 +122,12 @@ box.succeed("mkdir -p /tmp/b && systemd-run --setenv=PATH=/run/current-system/sw
 box.wait_until_succeeds("test -s /tmp/b/ids")
 net = dict(line.split() for line in box.succeed("cat /tmp/b/ids").strip().splitlines())["alice-Member"]
 
+# the creating device's key: the box takes no server without one
+box.succeed("ssh-keygen -q -t ed25519 -N '' -C dana@a -f /root/k")
+key = box.succeed("cat /root/k.pub").strip()
+
 with subtest("a server on 0.48's image, with a world, settings, a mod and two backups"):
-    order(dict(do="create", user="dana", ssh_keys=[], settings=dict(
+    order(dict(do="create", user="dana", ssh_keys=[key], settings=dict(
         id=ID, name="craft", os="games", cpuMillis=1000, memory=GIB, rootBytes=8 * GIB, homeBytes=GIB,
         where="any", nested=False, networks=[dict(network=net, node=NODE)])))
     kept = json.loads(box.succeed("cat /etc/commonty-test/settings.json"))
