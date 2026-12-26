@@ -36,14 +36,16 @@ that shows, reads or writes the person's files goes through it.
 `app/device/src/files.rs` makes them, in the names the person sees; a folder
 is named with a slash after it.
 
-- `ARRANGES` is off: earlier versions store no folder's own entry, no version
-  that goes on under another name and no reserved name (Names), so none is
-  written until David has agreed to them. Then New folder, rename and move are
-  not offered, a folder is there as long as a file is in it, a new file whose
-  name would be reserved is refused, and a file put back beside one that took
-  its name is a new file. What another device wrote of them is read, and never
-  changed: such a folder or reserved file is not deleted, replaced or put back here.
-  The rest of this part is how it is with `ARRANGES` on.
+- `ARRANGES` is on: a folder's own entry, a version that goes on under another
+  name and a reserved name (Names) are written. App 0.14 reads a renamed or
+  moved file under its new name alone, and can save and delete it there. It
+  shows an empty folder as an empty file it cannot open, and a reserved name
+  with its `~`. A file changed on another device under its old name before
+  it knew of the move stays there beside the moved one: neither is lost.
+- Off, none of these is written: New folder, rename and move are not offered, a
+  folder is there as long as a file is in it, a new file whose name would be
+  reserved is refused, and what another device wrote of them is read, and never
+  changed.
 - New folder, rename, move, delete and put back are each one change in
   storage: all of it or none.
 - A change goes before the rest of a sync and is never refused for one.
@@ -107,7 +109,7 @@ file. A new viewer is one line in `kinds.js`.
 behind the window, each step by step (storage.md, Taking in a large file).
 
 - The paths come from the system's own dialog or a drop. The page names none.
-- A folder goes in whole, its empty ones too (with `ARRANGES`). A link inside it is left out.
+- A folder goes in whole, its empty ones too. A link inside it is left out.
 - A name already there asks in its own row: keep both, a new version, or skip.
   The others go on.
 - One that fails says why in its row, and can be tried again. So does one

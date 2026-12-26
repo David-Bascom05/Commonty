@@ -366,6 +366,44 @@ fn files_as_a_person(t: &T) {
     t.click(".fv-bar button", "");
     t.shows("back in the folder", &row("Trip/plan.txt"));
     mark("Files: a file and a folder uploaded, seen at once and opened");
+    arranges_as_a_person(t, &row);
+}
+
+// New folder, rename and move, on a real device: each is seen, and stored once
+fn arranges_as_a_person(t: &T, row: &dyn Fn(&str) -> String) {
+    let stored = |what: &str, names: &[&str], folders: &[&str]| t.wait(what, 60, || {
+        t.device().read_copy().is_ok_and(|c| {
+            let l: Vec<String> = c.list().into_iter().map(|l| l.name).filter(|n| n.ends_with(".md") || n.ends_with(".txt")).collect();
+            l == names && c.folders() == folders
+        })
+    });
+    let name = |v: &str| t.eval(&format!(
+        "(async () => {{ for (let i = 0; i < 600; i++) {{ const f = document.querySelector('.fs-name');\
+           if (f) {{ f.value = {v:?}; f.dispatchEvent(new KeyboardEvent('keydown', {{ key: 'Enter', bubbles: true }})); return; }} await new Promise((r) => setTimeout(r, 100)); }} }})();"
+    ));
+    t.click(".fs-top .up", "My files");
+    t.shows("My files again", &row("hello.md"));
+    t.click(".fs c-sidebar c-button button", "New");
+    t.click(".c-menu button", "Folder");
+    name("Letters");
+    t.shows("the new folder", &row("Letters"));
+    stored("the new folder stored", &["Trip/day one/notes.txt", "Trip/plan.txt", "hello.md"], &["Letters"]);
+    t.eval(&format!("{{ const r = {}; r.click(); r.focus(); r.dispatchEvent(new KeyboardEvent('keydown', {{ key: 'F2', bubbles: true }})); }}", row("hello.md")));
+    name("greeting.md");
+    t.shows("the file by its new name alone", &format!("{} && !{}", row("greeting.md"), row("hello.md")));
+    stored("the rename stored", &["Trip/day one/notes.txt", "Trip/plan.txt", "greeting.md"], &["Letters"]);
+    t.eval(&format!("{}.click()", row("greeting.md")));
+    t.click(".fs-act button[aria-label=Move]", "");
+    t.click(".fs-dir", "Letters");
+    t.click(".fs-pane c-button button", "Move here");
+    t.shows("moved out of this folder", &format!("!{}", row("greeting.md")));
+    stored("the move stored", &["Letters/greeting.md", "Trip/day one/notes.txt", "Trip/plan.txt"], &["Letters"]);
+    t.eval(&format!("{}.dispatchEvent(new MouseEvent('dblclick', {{ bubbles: true }}))", row("Letters")));
+    t.shows("in its new folder", &row("Letters/greeting.md"));
+    t.eval(&format!("{}.dispatchEvent(new MouseEvent('dblclick', {{ bubbles: true }}))", row("Letters/greeting.md")));
+    t.shows("it opens there", "document.querySelector('.fv-page h1')?.textContent === 'Hello from my computer'");
+    t.click(".fv-bar button", "");
+    mark("Files: a folder made, a file renamed and moved into it, each stored once, and opened there");
 }
 
 fn steps(t: &T) {

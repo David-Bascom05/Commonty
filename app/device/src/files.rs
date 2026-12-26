@@ -77,7 +77,7 @@ fn version_of(s: &str) -> Option<VersionId> {
 /// Whether folders are made, and files renamed, moved and kept at a reserved
 /// name: earlier versions store none of these. Off, all that is written is a
 /// file under the very name it is shown by, and a deletion.
-pub(crate) const ARRANGES: bool = false;
+pub(crate) const ARRANGES: bool = true;
 
 // a file or a folder's own entry: the name it is shown under, the name
 // storage lists it under, and its name were it no conflict copy
@@ -418,8 +418,7 @@ mod tests {
         assert_eq!(all(&d), before);
     }
 
-    // as people have it until the new form is agreed on: what is stored holds
-    // only what earlier versions store too
+    // switched off, what is stored holds only what earlier versions store too
     #[test]
     fn without_arranging_only_files_and_deletions_are_stored() {
         let tmp = tempfile::tempdir().unwrap();
@@ -510,13 +509,12 @@ mod tests {
         for t in trash(d).as_array().unwrap() { let _ = ask(d, json!({ "do": "putBack", "items": [{ "name": t["name"], "version": t["version"] }], "folders": ["Gone/"] })); }
     }
 
-    // David has not agreed to the new stored form yet: until then nothing of
-    // it is written, whatever is asked
+    // switched off, nothing of the new stored form is written, whatever is asked
     #[test]
     fn with_arranging_off_nothing_is_written_in_the_new_form() {
         let tmp = tempfile::tempdir().unwrap();
-        // as the app starts: turned on only with David's yes
-        assert!(!crate::testing::alone(&tmp.path().join("new")).arranges());
+        // the app starts with it on
+        assert!(crate::testing::alone(&tmp.path().join("new")).arranges());
         let d = opened(tmp.path());
         let names = ["In/a.txt", "b.txt", "photos/cat.jpg", "In/", "mail/a.txt", "photos/state", ".commonty/x", "git/a/b"];
         put(&d, &["In/a.txt", "b.txt", "photos/cat.jpg", "mail/index.json"]);
