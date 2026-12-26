@@ -263,12 +263,13 @@ def plan(files, names, deps):
 
 
 # The walk over up to SHARDS machines side by side: seconds each section took
-# in one whole walk, to share them out evenly; only the balance depends on these
+# in one whole walk, to share them out evenly; only the balance depends on
+# these. Measured on GitHub's machines, 2026-12-25
 SHARDS = 3
-SECONDS = {"mail": 16, "photos": 119, "movies": 177, "files": 10, "git": 192, "settings": 213, "games": 40,
-           "computers": 59, "org": 92, "passwords": 15, "pages": 60, "projects": 90, "music": 30}
-# projects and music: guesses from their steps (47 and 15, about 1.7 s each as
-# Passwords' were), not measured yet
+SECONDS = {"mail": 26, "photos": 136, "movies": 180, "files": 20, "git": 205, "settings": 226, "games": 80,
+           "computers": 49, "org": 89, "passwords": 192, "pages": 162, "projects": 300, "music": 215}
+# the agent, locked-app and mail-frame tests, on the first machine
+AGENT = 130
 # organisations' steps start from Settings (walk.rs, NEEDS)
 TOGETHER = {"org": "settings"}
 
@@ -279,7 +280,7 @@ def shards(sections, n=SHARDS):
     for s in SECONDS:
         if s in sections:
             groups.setdefault(TOGETHER.get(s, s), []).append(s)
-    bins = [[0, []] for _ in range(n)]
+    bins = [[AGENT if i == 0 else 0, []] for i in range(n)]
     for group in sorted(groups.values(), key=lambda g: (-sum(SECONDS[s] for s in g), g[0])):
         least = min(bins, key=lambda b: b[0])
         least[0] += sum(SECONDS[s] for s in group)
