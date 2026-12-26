@@ -18,7 +18,7 @@ import * as filters from "./filters.js";
 import * as ex from "./extras.js";
 import * as initiatives from "./initiatives.js";
 import { description, forgetWritten, longText, settle, written } from "./written.js";
-import { landing, moved, nudge, stays } from "./order.js";
+import { landing, moved, movedCards, nudge, stays } from "./order.js";
 import { HEALTH_WORD, OTHER_DAY, PRIORITY, PROJECT_ICONS, PROJECT_SYMBOLS, STATE_WORD, SYMBOLS, dayFrom, dot, dress, face, healthMark, initials, itemsOf, markOfStatus, priorityMark, projectIcon, shortDate, sign, statusMark, symbol } from "./symbols.js";
 import { finder } from "./finder.js";
 import { act, addLine, backLink, drawIdle, field, growing, inPlace, note, seg } from "./parts.js";
@@ -922,9 +922,13 @@ function moveRows(ans, g, ids, spot) {
   if (here && (!spot || stays(g.rows, ids, rowOf(ids[0])?.parent, spot))) { draw(); return; }
   const set = here ? {} : valueOf(group, g.key);
   moved(group === "label" ? [g] : ans.groups, g, ids, spot);
+  // the board of the same groups holds its own answer: gone to before the next
+  // one, it has them where they were put
+  const kept = lists.get(`${placeKey()} board`), board = kept?.board?.columns.every((c) => ans.groups.some((x) => x.key === c.key)) ? kept : null;
+  if (board) movedCards(board.board, g.key, ids, g.rows, group === "label");
   for (const id of ids) {
     const { custom, ...own } = set;
-    if (ans.rows[id]) Object.assign(ans.rows[id], own, "project" in own ? { milestone: null } : {});
+    for (const r of new Set([ans.rows[id], board?.rows[id]])) if (r) Object.assign(r, own, "project" in own ? { milestone: null } : {});
   }
   whole = ++rev;
   draw();
