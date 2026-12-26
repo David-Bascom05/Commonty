@@ -205,7 +205,7 @@ MAY = {
     "core/passwords/src/api.rs": {
         ASKED: "api screen",
         OWN: "upload",
-        "thirty days in Trash by a time another computer confirmed, and still there": "empty_trash",
+        "thirty days in Trash by a time another computer confirmed": "empty_trash",
     },
     "core/passwords/src/draft.rs": {
         SPENT: "drop_all drop_one",
@@ -263,11 +263,11 @@ MAY = {
         "the key is saved in its new form": "open",
         "its piece is whole on another box, and the pieces sit apart without this one": "drain_from drop_strays",
         "no record of the stripe puts the piece there, and its box answers now": "clean_strays",
-        "every other device's list was read, and none needs the old cut": "drop_migrated",
+        "the new cut is whole on the boxes and every box has the list that names it; after a ratio set by hand, the other devices' lists were read too": "drop_migrated",
         "a bundle the catalog knows has the same bytes": "drop_second_files",
         "its save is in the catalog": "take_inbox",
         "the device was taken off, and its last catalog was taken in first": "revoke sync_finish_timed",
-        "a person ran it; nothing uses the bundle, and it was marked in a round before": "gc",
+        "a person ran it; nothing uses the bundle, and every device still in use has seen it marked": "gc",
     },
     "core/storage/store/src/direct.rs": {"the bundle is stored on the boxes as this very stripe": "drop_cached"},
     "core/storage/store/src/folder.rs": {CARRIES: "remove"},
