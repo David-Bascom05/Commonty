@@ -1421,7 +1421,7 @@ fn desktop() -> Vec<Step> {
         // a video from the grid: playing from this device's opening seconds
         // at full quality, then a seek past them, to what the network brings
         s("VideoOpen", "__w.click('.ph-act[aria-label=Back]'); setTimeout(() => { const t = [...document.querySelectorAll('.ph-tile')].find((x) => x.querySelector('.ph-dur')); t.scrollIntoView({ block: 'center' }); setTimeout(() => t.click(), 400); }, 600)", "=(window.__note = `video starts ${Math.round(window.__videoStarted)} ms (${JSON.stringify(window.__videoPhases ?? {})}), ${document.querySelector('.ph-stage video')?.videoWidth}x${document.querySelector('.ph-stage video')?.videoHeight}, turned ${document.querySelector('.ph-stage video')?.dataset.turned ?? 'by the window'} ${document.querySelector('.ph-cannot')?.dataset.why ?? ''}`) && window.__videoStarted >= 0 && window.__videoStarted < 300 && ((v) => v.videoHeight > v.videoWidth || ['90', '270'].includes(v.dataset.turned))(document.querySelector('.ph-stage video'))"),
-        s("VideoSeek", "(() => { window.__seeked = -1; window.__seekedAt = -1; const v = document.querySelector('.ph-stage video'); const t = performance.now(); v.addEventListener('seeked', () => { window.__seeked = performance.now() - t; window.__seekedAt = v.currentTime; }, { once: true }); v.currentTime = 6; })()", "=(window.__note = `seek ${Math.round(window.__seeked)} ms, landed at ${window.__seekedAt?.toFixed(2)}`) && window.__seeked >= 0 && Math.abs(window.__seekedAt - 6) < 1"),
+        s("VideoSeek", "(() => { window.__seeked = -1; window.__seekedAt = -1; const v = document.querySelector('.ph-stage video'); if (!v) return; const t = performance.now(); v.addEventListener('seeked', () => { window.__seeked = performance.now() - t; window.__seekedAt = v.currentTime; }, { once: true }); v.currentTime = 6; })()", "=(window.__note = `seek ${Math.round(window.__seeked)} ms, landed at ${window.__seekedAt?.toFixed(2)}`) && window.__seeked >= 0 && Math.abs(window.__seekedAt - 6) < 1"),
         // Music (music.md, The screens): the library drawn from this device
         // in one call (first paint under 100 ms), an album, Play on a song
         // (the player answers under 200 ms), pause, Queue and Lyrics, and
@@ -3006,6 +3006,9 @@ fn verdict(value: &Value) {
         println!("walk: {} screens, no errors", steps.len());
         crate::testexit::end(0);
     }
+    if NO_VIDEO.load(Ordering::SeqCst) {
+        bad.insert(0, "WALK_VIDEO or WALK_VIDEO_HEVC names no file that can be read, so no video could play (app/check-native-ui.sh makes both)".into());
+    }
     for b in &bad {
         eprintln!("walk: {b}");
     }
@@ -3275,6 +3278,9 @@ fn shared_album(action: &Value) -> Result<Value, String> {
     }
 }
 
+// a step asked for the walk's video, and no file was named for it
+static NO_VIDEO: AtomicBool = AtomicBool::new(false);
+
 /// Part of the walk's video ("/walk/m/<id>", or a shared album's), the file WALK_VIDEO names (the
 /// app check makes one with ffmpeg): its opening seconds at once, as from
 /// this device's disk, and anything later after a slow network's delay.
@@ -3295,7 +3301,7 @@ pub fn video(path: &str, start: u64, len: u64) -> Result<commonty_app_photos::ph
     // an iPhone's HEVC video, for ids ending "eeee"; a Pixel's H.264 for the rest
     let file = if path.ends_with("eeee") { &HEVC } else { &FILE }
         .get_or_init(|| std::env::var_os(if path.ends_with("eeee") { "WALK_VIDEO_HEVC" } else { "WALK_VIDEO" }).and_then(|p| std::fs::read(p).ok()))
-        .as_ref().ok_or("no video in this walk")?;
+        .as_ref().ok_or_else(|| { NO_VIDEO.store(true, Ordering::SeqCst); "no video in this walk" })?;
     let total = file.len() as u64;
     if start >= total { return Err("past the video's end".into()); }
     let len = len.min(commonty_photos_store::library::MOST_READ).min(total - start);
