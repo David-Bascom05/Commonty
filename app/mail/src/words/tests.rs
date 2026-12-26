@@ -12,6 +12,10 @@ fn known(c: &Client) -> BTreeMap<String, String> {
     merged::read::<Words>(c, WORDS).unwrap().value.unwrap_or_default().words
 }
 
+fn of(raw: &[u8]) -> String {
+    of_text(&message::text_of(raw))
+}
+
 fn some(words: &[(&str, &str)]) -> Words {
     Words { words: words.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect() }
 }
@@ -56,13 +60,13 @@ fn an_older_app_that_writes_the_list_leaves_the_words() {
 fn a_message_that_is_not_here_is_not_fetched_for_its_words() {
     let (_dir, mut d) = devices(2);
     let one = take(&mut d[0], 1);
-    assert_eq!(words_here(&d[0], &one).as_deref(), Some("body 1"));
+    assert_eq!(text_here(&d[0], &one).as_deref().map(str::trim), Some("body 1"));
     sync(&mut d);
-    assert_eq!(words_here(&d[1], &one), None);
+    assert_eq!(text_here(&d[1], &one), None);
     assert!(!d[1].is_here(&message_file(&one)), "it was fetched");
     assert!(d[1].get(&message_file(&one)).is_ok(), "it could have been");
     // nor taken from a message that is not the one that came in
     let other = Entry { hash: "0".repeat(64), ..one };
     d[0].put(&message_file(&other), b"Subject: x\r\n\r\nanother").unwrap();
-    assert_eq!(words_here(&d[0], &other), None);
+    assert_eq!(text_here(&d[0], &other), None);
 }

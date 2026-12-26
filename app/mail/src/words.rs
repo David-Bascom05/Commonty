@@ -5,6 +5,7 @@
 //! from the messages. No message is ever fetched from a box for its words.
 use crate::lists::{self, List};
 use crate::mail::{message_file, INDEX};
+use crate::texts;
 use commonty_app_core::message;
 use commonty_app_device::device::Device;
 use commonty_app_device::sitting::{OfSitting, Sitting};
@@ -23,6 +24,8 @@ const MOST: usize = 100;
 /// messages read between two saves: few first, what the screen shows
 const FIRST: usize = 200;
 const NEXT: usize = 5000;
+/// and held in memory at once for their texts
+const TEXTS: usize = 200;
 
 /// By message id; a message with none (a picture alone) has empty ones, so
 /// that it is not read for them again
@@ -54,13 +57,8 @@ impl Mergeable for Words {
     }
 }
 
-/// A message's first words, without those it quotes and without characters
-/// nobody sees, which mailings pad their beginning with
-pub(crate) fn of(raw: &[u8]) -> String {
-    of_text(&message::text_of(raw))
-}
-
-/// The same from its text
+/// The first words of a message's text, without those it quotes and without
+/// characters nobody sees, which mailings pad their beginning with
 pub(crate) fn of_text(text: &str) -> String {
     let unseen = |c: &char| {
         !matches!(c, '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}')
@@ -130,6 +128,11 @@ fn read(s: &Sitting) -> Option<Arc<Words>> {
     }
 }
 
+/// The first words of texts, by id
+pub(crate) fn in_short<'a>(texts: impl Iterator<Item = (&'a String, &'a String)>) -> BTreeMap<String, String> {
+    texts.map(|(id, text)| (id.clone(), of_text(text))).collect()
+}
+
 /// Those of mail taken in, with the client that took it. Not kept, they are
 /// found again from the messages
 pub(crate) fn add(c: &mut Client, new: BTreeMap<String, String>) {
@@ -191,10 +194,11 @@ pub(crate) fn met(d: &Device, missing: Vec<Entry>, deleted: Vec<String>, found: 
     }
 }
 
-/// Messages read, for whatever reason: their words, by id, are known now
-pub(crate) fn seen(d: &Device, mut found: BTreeMap<String, String>) {
+/// Messages read, for whatever reason: their texts, by id
+pub(crate) fn seen(d: &Device, read: BTreeMap<String, String>) {
+    texts::add(d, &read);
     let Some(known) = here(d) else { return };
-    found.retain(|id, _| !known.words.contains_key(id));
+    let found = in_short(read.iter().filter(|(id, _)| !known.words.contains_key(*id)));
     if let (false, Some(s)) = (found.is_empty(), d.this_sitting()) {
         s.memory(|l: &mut Looking| {
             l.found.extend(found);
@@ -240,17 +244,20 @@ fn turn(s: &Sitting, all: bool, tell: bool, found: BTreeMap<String, String>, mut
     }
     if all {
         let list = crate::records::record::<List>(d, INDEX)?.unwrap_or_default();
+        let no_text = texts::unknown(d, list.0.entries.iter().map(|e| e.id.as_str()));
         d.with_client(|c| {
             for e in &list.0.entries {
-                match words.words.contains_key(&e.id) {
-                    true if lists::gone(c, e) => drop(deleted.insert(e.id.clone())),
-                    false if c.is_here(&message_file(e)) => missing.push(e.clone()),
-                    _ => {}
+                let known = words.words.contains_key(&e.id);
+                if known && lists::gone(c, e) {
+                    deleted.insert(e.id.clone());
+                } else if (!known || no_text.contains(e.id.as_str())) && c.is_here(&message_file(e)) {
+                    missing.push(e.clone());
                 }
             }
             Ok(())
         })?;
     }
+    texts::tidy(d, &deleted);
     let shown = tell && !found.is_empty();
     save(d, found, &deleted)?;
     if shown {
@@ -261,15 +268,20 @@ fn turn(s: &Sitting, all: bool, tell: bool, found: BTreeMap<String, String>, mut
     while !rest.is_empty() {
         let (now, later) = rest.split_at(rest.len().min(most));
         let (mut found, mut not) = (BTreeMap::new(), Vec::new());
-        d.with_client(|c| {
-            for e in now {
-                match words_here(c, e) {
-                    Some(w) => drop(found.insert(e.id.clone(), w)),
-                    None => not.push(e.id.clone()),
+        for some in now.chunks(TEXTS) {
+            let mut read = BTreeMap::new();
+            d.with_client(|c| {
+                for e in some {
+                    match text_here(c, e) {
+                        Some(text) => drop(read.insert(e.id.clone(), text)),
+                        None => not.push(e.id.clone()),
+                    }
                 }
-            }
-            Ok(())
-        })?;
+                Ok(())
+            })?;
+            texts::add(d, &read);
+            found.extend(in_short(read.iter().filter(|(id, _)| !words.words.contains_key(*id))));
+        }
         s.memory(|l: &mut Looking| l.not.extend(not)).ok_or("locked")?;
         let some = !found.is_empty();
         save(d, found, &BTreeSet::new())?;
@@ -283,10 +295,10 @@ fn turn(s: &Sitting, all: bool, tell: bool, found: BTreeMap<String, String>, mut
 }
 
 // from the message as it was taken in, if all of it is on this device
-fn words_here(c: &Client, e: &Entry) -> Option<String> {
+fn text_here(c: &Client, e: &Entry) -> Option<String> {
     let file = message_file(e);
     let raw = c.is_here(&file).then(|| c.get(&file).ok()).flatten()?;
-    (blake3::hash(&raw).to_hex().as_str() == e.hash).then(|| of(&raw))
+    (blake3::hash(&raw).to_hex().as_str() == e.hash).then(|| message::text_of(&raw))
 }
 
 fn save(d: &Device, found: BTreeMap<String, String>, deleted: &BTreeSet<String>) -> Result<(), String> {

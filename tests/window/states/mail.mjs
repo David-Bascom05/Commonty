@@ -458,6 +458,13 @@ await look({
       // an outside address is refused here, and the mail service not asked
       await p.run(`document.querySelector("#compose-to").value = "friend@elsewhere.example"; [...document.querySelectorAll(".compose-bar button")].find((b) => b.textContent.includes("Send")).click()`);
       await see(`document.querySelector(".compose").textContent.includes("members only") && !window.__mail.some((a) => a.do === "send" && a.to.includes("elsewhere"))`, "an outside address is not refused at once");
+      // the narrowest phones name what is written, also while it is sent
+      if (width < 720) {
+        await p.resize(360, 740);
+        const cut = await p.run(`(() => { const h = document.querySelector(".compose-bar h1"), b = document.querySelector(".compose-bar .send"), was = b.label; b.label = "Sending"; const cut = h.scrollWidth > h.clientWidth; b.label = was; return cut; })()`);
+        if (cut) found.push("the heading of a new mail is cut short on a narrow phone");
+        await p.resize(width, 844);
+      }
       await p.run(`document.querySelector("#compose-to").value = ""`);
       await p.run(`(() => { const b = document.querySelector("#compose-body"); b.value = "a long letter"; b.dispatchEvent(new Event("input", { bubbles: true })); })()`);
       await see(`window.__mail.some((a) => a.do === "draftSave" && a.text.body === "a long letter")`, "a draft is not saved");
