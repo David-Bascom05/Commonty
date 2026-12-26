@@ -1580,8 +1580,13 @@ impl Saves {
 
     /// The stamp of the newest text, which is not read; None when there is none
     pub fn stamp(&self, name: &str) -> Result<Option<Stamp>, String> {
+        Ok(self.stamps(name)?.first().copied())
+    }
+
+    /// The stamp of every text, newest first; none is asked of a box
+    pub fn stamps(&self, name: &str) -> Result<Vec<Stamp>, String> {
         let (_, all, _) = self.folder().look(|| self.device.read_copy(), self.app, name)?;
-        Ok(all.first().map(|t| t.stamp))
+        Ok(all.iter().map(|t| t.stamp).collect())
     }
 
     // One text's bytes: a box asked for them is waited for as long as for
