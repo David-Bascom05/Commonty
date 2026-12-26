@@ -80,6 +80,7 @@ LAYERS = {
     "core/passwords": "passwords",
     "core/photos": "photos",
     "core/projects": "projects",
+    "core/translate": "translate",
 }
 
 

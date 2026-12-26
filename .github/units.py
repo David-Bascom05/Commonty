@@ -14,7 +14,7 @@ import tomllib
 ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 
 # The walk's sections (app/tauri/src/walk.rs, SECTIONS); "shell" always walks
-SECTIONS = ["shell", "mail", "photos", "music", "movies", "files", "git", "settings", "games", "projects", "computers", "pages", "passwords", "org"]
+SECTIONS = ["shell", "mail", "photos", "music", "movies", "files", "git", "settings", "games", "projects", "computers", "pages", "passwords", "translate", "org"]
 
 # what each app crate's code is walked by. The device's settings and files
 # screens are its own; app-core's commands are every screen's. The window's
@@ -32,6 +32,7 @@ WALKED = {
     "commonty-app-computers": ["computers"],
     "commonty-app-passwords": ["passwords"],
     "commonty-app-games": ["games"],
+    "commonty-app-translate": ["translate"],
     "commonty-app-org": ["org"],
     "commonty-app-pages": ["pages"],
     "commonty-app-music": ["music"],
@@ -58,6 +59,8 @@ SCREENS = {
     "app/web/screens/settings/movies.js": ["settings", "movies"],
     "app/web/screens/settings/pages.js": ["settings", "pages"],
     "app/web/screens/settings/music.js": ["settings", "music"],
+    "app/web/screens/settings/translate.js": ["settings", "translate"],
+    "app/web/screens/translate": ["translate"],
     "app/web/screens/settings": ["settings"],
     "app/web/screens/signin": ["shell"],
     "app/web/screens/home.js": ["shell"],
@@ -263,7 +266,7 @@ def plan(files, names, deps):
 # in one whole walk, to share them out evenly; only the balance depends on these
 SHARDS = 3
 SECONDS = {"mail": 16, "photos": 119, "movies": 177, "files": 10, "git": 192, "settings": 213, "games": 40,
-           "computers": 59, "org": 92, "passwords": 15, "pages": 60, "projects": 90, "music": 30}
+           "computers": 59, "org": 92, "passwords": 15, "pages": 60, "projects": 90, "music": 30, "translate": 65}
 # projects and music: guesses from their steps (47 and 15, about 1.7 s each as
 # Passwords' were), not measured yet
 # organisations' steps start from Settings (walk.rs, NEEDS)
