@@ -499,8 +499,8 @@ c-ring .ring::after { content: ""; position: absolute; inset: 5px; background: v
 /* c-copyfield: a label over a value, a large Copy at its end */
 c-copyfield .cf { display: flex; align-items: center; gap: 12px; padding: 14px 18px; border-bottom: 1px solid var(--line-soft); }
 c-copyfield:last-child .cf { border-bottom: 0; }
-c-copyfield .fv { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-c-copyfield .fl { font: 600 12px var(--sans); color: var(--ink-4); }
+c-copyfield .cf-words { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+c-copyfield .cf-label { font: 600 12px var(--sans); color: var(--ink-4); }
 c-copyfield .val { font: 17px var(--sans); overflow-wrap: anywhere; }
 c-copyfield .val.mono { font-family: var(--mono); }
 c-copyfield .acts { display: flex; gap: 8px; }
