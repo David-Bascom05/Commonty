@@ -1,0 +1,573 @@
+// The PDF viewer's window half, shared by the apps (docs/design/pdf.md, The
+// viewer's door). It imports the kit and nothing of any app: the app that
+// shows a PDF hands it everything.
+//
+//   mountPdf(host, { session, call, tileUrl, title, actions, arrange, onClose })  ->  { close(), holds() }
+//
+// - host: the element it fills
+// - session: the id the app got from its own command, from `Sessions::open`
+// - call(action): the way to the shell's `pdf` command, `(a) => invoke("pdf", { action: a })`
+//   as the app has it; the viewer adds `session` to every action
+// - tileUrl(session, page, scale): the address of a page's picture (a PNG), the app's own scheme
+//   (`pdf:` in the shell); only pages near the screen are asked for, and far ones are let go
+// - title: the file's name, shown where the viewer has a Close of its own (else the app's screen shows it);
+//   the file's own title is used when none
+// - actions: what the person may do here, `[{ label, onclick }]`, each a button
+//   in the bar (put it in a page...): the app's, not the viewer's. Save a copy and Print are the viewer's own
+// - arrange: true where the app can save the PDF changed (the shell's `save`
+//   action knows the file); the bar then has Mark (marks.js), Pages (arrange.js)
+//   and, for a PDF with a form, Fill in (fill.js); More has Redact (redact.js)
+// - holds(): whether something was changed and not saved: the app asks before it leaves
+// - onClose: called when the person closes the viewer (the app leaves its screen)
+//
+// A PDF that cannot be shown is the app's file card, never this: the app asks
+// `Sessions::open` first and shows its card when that fails.
+"use strict";
+
+import { el } from "../../kit/dom.js";
+import { says } from "../../kit/failure.js";
+import { confirmPopup } from "../../kit/popup.js";
+import { arrangePages } from "./arrange.js";
+import { pdfForm } from "./fill.js";
+import { pdfMarks } from "./marks.js";
+import { printPages } from "./print.js";
+import { pdfRedact } from "./redact.js";
+
+const NEAR = 1.5;        // screens either side of the view that keep their picture
+const STEP = 0.25;       // pictures are asked for at steps of this scale, so a resize does not ask again
+const MOST = 16e6;       // pixels of one page's picture, at most
+const INCH = 96 / 72;    // a point at 100 %, in the screen's pixels
+const PHONE = /Android/.test(navigator.userAgent);
+const ZOOMS = [0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4];
+const percent = (z) => ({ value: String(z), label: `${Math.round(z * 100)} %` });
+const FITS = [{ value: "wide", label: "Fit width" }, { value: "page", label: "Whole page" }];
+
+export function mountPdf(host, { session, call, tileUrl = null, title = "", actions = [], arrange = false, onClose = null }) {
+  const ask = (a) => call({ ...a, session });
+  const pages = el("div", { className: "pdfv-pages", role: "list", ariaLabel: "Pages", tabIndex: 0, dataset: { zoom: "wide" } });
+  const name = el("b", { className: "pdfv-name", text: title, title });
+  const find = el("c-field", { label: "Search this PDF", placeholder: "Search", bare: true });
+  const found = el("span", { className: "pdfv-found", role: "status" });
+  const hop = (label, icon, by) => el("c-iconbutton", { label, icon, size: "small", hidden: true, className: by < 0 ? "pdfv-up" : "", onclick: () => go(at + by) });
+  const hops = [hop("Previous match", "down", -1), hop("Next match", "down", 1)];
+  const where = el("c-field", { label: "Page", bare: true, inputmode: "numeric", className: "pdfv-where" });
+  const count = el("span", { className: "pdfv-count" });
+  const less = el("c-iconbutton", { label: "Zoom out", icon: "minus", size: "small", className: "pdfv-by", onclick: () => step(-1) });
+  const more = el("c-iconbutton", { label: "Zoom in", icon: "plus", size: "small", className: "pdfv-by", onclick: () => step(1) });
+  const size = el("c-select", { label: "Zoom", bare: true, size: "small", options: [...FITS, ...ZOOMS.map(percent)], value: "wide", onchange: () => zoomTo(size.value) });
+  const fills = el("c-button", { label: "Fill in", variant: "secondary", size: "small", hidden: true, onclick: openForm });
+  const lists = el("c-iconbutton", { label: "Contents", icon: "menu", size: "small", hidden: true, onclick: () => listTo(side.hidden) });
+  const back = el("c-iconbutton", { label: "Back to where you were", icon: "back", size: "small", hidden: true, onclick: goBack });
+  const also = el("c-iconbutton", { label: "More", icon: "more", size: "small" });
+  import("../../kit/menu.js").then((m) => m.menuButton(also, () => [
+    { label: "Save a copy", onpick: saveCopy },
+    // a phone's window has no printing
+    ...(arrange ? [{ label: "Redact", disabled: !sizes.length, onpick: openRedact }] : []),
+    ...(PHONE ? [] : [{ label: "Print", disabled: !sizes.length || !tileUrl, onpick: print }]),
+  ], { label: "More", align: "end" })).catch(() => { also.hidden = true; }); // the rest works without it
+  const side = el("nav", { className: "pdfv-side", ariaLabel: "Contents", hidden: true });
+  const searchbar = el("div", { className: "pdfv-search" }, find, found, hops);
+  const bar = el("div", { className: "pdfv-bar" }, onClose ? name : null,
+    el("div", { className: "pdfv-tools" },
+      el("span", { className: "pdfv-group" }, lists, where, count, back),
+      el("span", { className: "pdfv-group" }, less, size, more),
+      searchbar),
+    el("span", { className: "pdfv-acts" },
+      // the kit's button, never one made here
+      fills,
+      ...(arrange ? [el("c-button", { label: "Mark", variant: "quiet", size: "small", onclick: openMarks })] : []),
+      ...(arrange ? [el("c-button", { label: "Pages", variant: "quiet", size: "small", onclick: openPages })] : []),
+      ...actions.map((a) => el("c-button", { label: a.label, variant: "quiet", size: "small", onclick: a.onclick })),
+      also,
+      ...(onClose ? [el("c-button", { label: "Close", variant: "quiet", size: "small", onclick: () => { close(); onClose(); } })] : [])));
+  const why = el("div", { className: "pdfv-wrong" });
+  const root = el("section", { className: "pdfv", ariaLabel: title || "PDF" }, bar, why, el("div", { className: "pdfv-desk" }, side, pages));
+  host.replaceChildren(root);
+  pages.append(el("div", { className: "pdfv-note", text: "Opening…" }));
+
+  let closed = false;
+  let sizes = [];
+  let observer = null;
+  let hits = [];
+  let at = -1;
+  const state = new Map();   // page index -> { img, text, scale, texted }
+
+  // how wide a text is in the text layer's letters, to their height
+  let pen = null;
+  function wide(text, layer) {
+    if (!pen) {
+      pen = document.createElement("canvas").getContext("2d");
+      pen.font = `100px ${getComputedStyle(layer).fontFamily}`;
+    }
+    return pen.measureText(text).width / 100;
+  }
+
+  // a point of a page in the screen's pixels, for its text layer
+  const widths = new ResizeObserver((all) => {
+    for (const { target } of all) target.style.setProperty("--pt", `${target.clientWidth / sizes[Number(target.dataset.page) - 1].w}px`);
+  });
+
+  // the pages are another size: --tall for a whole page, and pictures as sharp as that, once it is still
+  let still = 0;
+  let breadth = 0;
+  const room = new ResizeObserver(() => {
+    pages.style.setProperty("--tall", `${pages.clientHeight - 32}px`);
+    // what was at the top stays there
+    if (pages.clientWidth !== breadth && read && sizes.length && !pages.hidden) putBack(read);
+    breadth = pages.clientWidth;
+    sharpen();
+  });
+  room.observe(pages);
+  function sharpen() {
+    clearTimeout(still);
+    still = setTimeout(() => { if (!closed && !pages.hidden) state.forEach((_, i) => load(pages.children[i], i)); }, 120);
+  }
+
+  // the page at a height of the view, and where in it (0 to 1)
+  function spot(y = pages.clientHeight / 2, x = pages.clientWidth / 2) {
+    const all = pages.children, top = pages.scrollTop + y;
+    let lo = 0, hi = all.length - 1;
+    while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (all[mid].offsetTop <= top) lo = mid; else hi = mid - 1; }
+    const b = all[lo];
+    return { i: lo, x, y, fx: (pages.scrollLeft + x - b.offsetLeft) / b.offsetWidth, fy: Math.min(1, (top - b.offsetTop) / b.offsetHeight) };
+  }
+
+  let read = null;   // the spot at the top of the view
+  function putBack(to) {
+    const b = pages.children[Math.min(to.i, sizes.length - 1)];
+    pages.scrollTo(pages.scrollLeft, b.offsetTop + to.fy * b.offsetHeight);
+  }
+
+  // "wide", "page", or how large: what is at (x, y) of the view stays there
+  let zoom = "wide";
+  function zoomTo(to, x, y) {
+    if (!sizes.length || pages.hidden) return;
+    const at = spot(y, x);
+    zoom = Number(to) ? Math.min(ZOOMS.at(-1), Math.max(ZOOMS[0], Math.round(to * 100) / 100)) : to;
+    pages.dataset.zoom = Number(zoom) ? "set" : zoom;
+    pages.style.setProperty("--zoom", Number(zoom) ? zoom * INCH : 1);
+    const b = pages.children[at.i];
+    pages.scrollTo(b.offsetLeft + at.fx * b.offsetWidth - at.x, b.offsetTop + at.fy * b.offsetHeight - at.y);
+    if (Number(zoom) && !ZOOMS.includes(zoom)) size.options = [...FITS, ...[...ZOOMS, zoom].sort((a, b) => a - b).map(percent)];
+    size.value = String(zoom);
+    shown();
+    sharpen();
+  }
+  const large = () => Number(zoom) || (() => { const { i } = spot(); return pages.children[i].offsetWidth / sizes[i].w / INCH; })();
+  function step(by) {
+    if (!sizes.length) return;
+    const is = large(), next = by > 0 ? ZOOMS.find((z) => z > is + 0.01) : ZOOMS.findLast((z) => z < is - 0.01);
+    if (next) zoomTo(next);
+  }
+
+  // the focus on the pages, for the keys that scroll; its ring only once someone comes to it by the keyboard
+  function rest() {
+    pages.classList.add("pdfv-quiet");
+    pages.focus({ preventScroll: true });
+  }
+  pages.addEventListener("blur", () => pages.classList.remove("pdfv-quiet"));
+
+  // which page is being read
+  function shown() {
+    if (!sizes.length || pages.hidden) return;
+    if (!where.contains(document.activeElement)) where.value = String(spot().i + 1);
+    read = spot(0);
+    headed();
+    const is = large();
+    less.disabled = is <= ZOOMS[0] + 0.01;
+    more.disabled = is >= ZOOMS.at(-1) - 0.01;
+  }
+  let frame = 0;
+  pages.addEventListener("scroll", () => { frame ||= requestAnimationFrame(() => { frame = 0; if (!closed) shown(); }); }, { passive: true });
+  // to a page, or to a place on it, in points from its top left
+  function turnTo(i, box = null) {
+    const b = pages.children[i], pt = b.offsetWidth / sizes[i].w;
+    if (!box) { pages.scrollTo(pages.scrollLeft, b.offsetTop - 16); return; }
+    const left = b.offsetLeft + box[0] * pt, right = b.offsetLeft + box[2] * pt;
+    const seen = left >= pages.scrollLeft && right <= pages.scrollLeft + pages.clientWidth;
+    pages.scrollTo(seen ? pages.scrollLeft : left - 24, b.offsetTop + box[1] * pt - pages.clientHeight / 3);
+  }
+  // to where a link or a heading leads, and back from there
+  let trail = [];
+  function follow(page, down) {
+    trail.push(spot(0));
+    back.hidden = false;
+    if (down === null || down === undefined) turnTo(page);
+    else {
+      const b = pages.children[page];
+      pages.scrollTo(pages.scrollLeft, b.offsetTop + down * b.offsetWidth / sizes[page].w - 16);
+    }
+  }
+  function goBack() {
+    const to = trail.pop();
+    if (to) putBack(to);
+    back.hidden = !trail.length;
+    if (back.hidden) rest();
+  }
+  // an address is the shell's to open, by the link's place, once the person has seen where it leads
+  let going = null;
+  function leaveFor(page, index, address) {
+    let host = address.replace(/^mailto:/i, "");
+    try { host = new URL(address).host || host; } catch { /* shown whole */ }
+    going = confirmPopup({ title: `Open ${host}?`, text: address, yes: "Open", danger: false, onclose: () => { going = null; }, onyes: async () => {
+      try { await ask({ do: "openLink", page, index }); why.replaceChildren(); }
+      catch (e) { if (!closed) why.replaceChildren(el("c-notice", { failure: e })); }
+    } });
+  }
+
+  // the contents list, read when it is first shown
+  let headings = null;
+  async function listTo(show) {
+    if (show && !headings) {
+      try { headings = (await ask({ do: "contents" })).contents; }
+      catch (e) { if (!closed) why.replaceChildren(el("c-notice", { failure: e })); return; }
+      if (closed) return;
+      side.replaceChildren(...headings.map((h) => h.page === undefined
+        ? el("span", { text: h.title, style: `--deep: ${Math.min(h.depth, 6)}` })
+        // a line of a list that goes as deep as the file says: the kit's rows and trees are of files and sections
+        : el("button", { type: "button", text: h.title || `Page ${h.page + 1}`, title: h.title, style: `--deep: ${Math.min(h.depth, 6)}`, onclick: () => { // a line of the list
+          // on a phone it lies over the pages
+          if (getComputedStyle(side).position === "absolute") listTo(false);
+          follow(h.page, h.down);
+        } })));
+    }
+    side.hidden = !show;
+    lists.pressed = show;
+    headed();
+  }
+  // the heading being read under
+  function headed() {
+    if (side.hidden || !headings || !sizes.length) return;
+    const { i, fy } = spot(40), down = fy * sizes[i].h;
+    const now = headings.findLastIndex((h) => h.page < i || (h.page === i && (h.down ?? 0) <= down));
+    const was = side.querySelector("[aria-current]"), is = side.children[now];
+    if (was === is) return;
+    if (was) was.ariaCurrent = null;
+    if (!is) return;
+    is.ariaCurrent = "true";
+    if (is.offsetTop < side.scrollTop || is.offsetTop + is.offsetHeight > side.scrollTop + side.clientHeight) side.scrollTop = is.offsetTop - side.clientHeight / 2;
+  }
+
+  where.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter" && e.key !== "Escape") return;
+    e.preventDefault();
+    const n = Math.round(Number(where.value));
+    rest();
+    if (e.key === "Enter" && n && sizes.length) turnTo(Math.min(sizes.length, Math.max(1, n)) - 1);
+    shown();
+  });
+  where.addEventListener("focusin", () => where.input.select());
+  where.addEventListener("focusout", () => setTimeout(shown, 0));
+
+  // a reader's keys, wherever the focus is: not under a popup, nor once the viewer has gone
+  function keys(e) {
+    if (root.isConnected && !pages.hidden && !bar.hidden && e.altKey && e.key === "ArrowLeft" && trail.length) { e.preventDefault(); goBack(); return; }
+    if (!root.isConnected || pages.hidden || !(e.ctrlKey || e.metaKey) || e.altKey || document.querySelector(".c-popup")) return;
+    const does = { "f": bar.hidden ? null : () => { find.focus(); find.input.select(); }, "+": () => step(1), "=": () => step(1), "-": () => step(-1), "0": () => zoomTo("wide"),
+      "s": bar.hidden ? null : saveCopy, "p": bar.hidden || PHONE || !sizes.length || !tileUrl ? null : print }[e.key.toLowerCase()];
+    if (!does) return;
+    e.preventDefault();
+    does();
+  }
+  document.addEventListener("keydown", keys);
+  pages.addEventListener("wheel", (e) => {
+    if (!e.ctrlKey || !sizes.length) return;
+    e.preventDefault();
+    const r = pages.getBoundingClientRect();
+    zoomTo(large() * Math.exp(-Math.max(-60, Math.min(60, e.deltaMode ? e.deltaY * 20 : e.deltaY)) / 300), e.clientX - r.left, e.clientY - r.top);
+  }, { passive: false });
+  // two fingers, while it is read
+  let pinch = null;
+  const apart = ([a, b]) => Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+  pages.addEventListener("touchstart", (e) => { pinch = e.touches.length === 2 && !bar.hidden && sizes.length ? { from: apart(e.touches), is: large() } : null; }, { passive: true });
+  pages.addEventListener("touchmove", (e) => {
+    if (!pinch || e.touches.length !== 2) return;
+    e.preventDefault();
+    const r = pages.getBoundingClientRect(), [a, b] = e.touches;
+    zoomTo(pinch.is * apart(e.touches) / pinch.from, (a.clientX + b.clientX) / 2 - r.left, (a.clientY + b.clientY) / 2 - r.top);
+  }, { passive: false });
+
+  function scaleFor(box, i) {
+    const w = box.getBoundingClientRect().width || 1;
+    const want = (w * (window.devicePixelRatio || 1)) / sizes[i].w;
+    const most = Math.min(8, Math.sqrt(MOST / (sizes[i].w * sizes[i].h)));
+    return Math.max(STEP, Math.min(Math.round(want / STEP), Math.floor(most / STEP)) * STEP);
+  }
+
+  function load(box, i) {
+    marks.load(box, i, sizes[i]);
+    form.load(box, i, sizes[i]);
+    redact.load(box, i, sizes[i]);
+    if (!tileUrl) return;
+    const sc = scaleFor(box, i);
+    let st = state.get(i);
+    if (!st) {
+      st = { img: null, text: el("div", { className: "pdfv-text" }), links: el("div", { className: "pdfv-links" }), scale: 0, texted: false };
+      box.append(st.text, st.links);
+      widths.observe(box);
+      state.set(i, st);
+    }
+    if (st.scale !== sc) {
+      st.scale = sc;
+      box.classList.remove("pdfv-bad");
+      // a new picture for a new scale, in its place under the text
+      const img = el("img", { className: "pdfv-tile", alt: "", draggable: false, src: tileUrl(session, i, sc) });
+      img.addEventListener("error", () => { box.classList.add("pdfv-bad"); box.title = "This page could not be drawn"; });
+      const last = st.img;
+      st.img = img;
+      // the one before stays until this one is there
+      if (last) img.addEventListener("load", () => { if (st.img === img) { box.querySelectorAll(".pdfv-tile").forEach((t) => t.remove()); box.prepend(img); st.drawn?.(); st.drawn = null; } });
+      else box.prepend(img);
+    }
+    if (!st.texted) {
+      st.texted = true;
+      ask({ do: "links", page: i }).then((r) => {
+        if (closed) return;
+        const { w, h } = sizes[i];
+        st.links.replaceChildren(...r.links.map((l, k) => el("button", { type: "button", title: l.address ?? `Page ${l.page + 1}`, ariaLabel: l.address ?? `To page ${l.page + 1}`, // a place on the picture
+          style: `left:${l.box[0] / w * 100}%;top:${l.box[1] / h * 100}%;width:${(l.box[2] - l.box[0]) / w * 100}%;height:${(l.box[3] - l.box[1]) / h * 100}%`,
+          onclick: () => { if (l.address) leaveFor(i, k, l.address); else follow(l.page, l.down); } })));
+      }).catch(() => {}); // a page whose links cannot be read is read without them
+      ask({ do: "text", page: i }).then((r) => {
+        if (closed) return;
+        st.text.replaceChildren(...r.lines.map((l, k) => {
+          const [x0, y0, x1, y1] = l.box;
+          const w = sizes[i].w, h = sizes[i].h;
+          // a line that runs down a page turned on its side
+          const down = l.text.length > 1 && y1 - y0 > x1 - x0;
+          const [long, tall] = down ? [y1 - y0, x1 - x0] : [x1 - x0, y1 - y0];
+          // its letters as tall as the line and stretched to its length, so that they lie on those of the picture
+          // (running down, a letter's box is wider than its size: small enough to stay in the line)
+          const high = down ? tall * 0.84 : tall;
+          const fit = long / (wide(l.text, st.text) * high || 1);
+          // a line's end, so that what is copied has its lines
+          return [el("span", { text: l.text, dataset: { line: String(k) },
+            style: `left:${(x0 / w * 100).toFixed(3)}%;top:${(y0 / h * 100).toFixed(3)}%;font-size:calc(var(--pt) * ${high.toFixed(2)});transform:${down ? "scaleY" : "scaleX"}(${fit.toFixed(4)})${down ? `;writing-mode:vertical-rl;line-height:calc(var(--pt) * ${tall.toFixed(2)})` : ""}` }), el("br")];
+        }).flat());
+        mark();
+      }).catch(() => { st.texted = false; });
+    }
+  }
+
+  function unload(box, i) {
+    marks.unload(i);
+    form.unload(i);
+    redact.unload(i);
+    const st = state.get(i);
+    if (!st) return;
+    box.querySelectorAll(".pdfv-tile").forEach((t) => t.remove());
+    st.text.remove();
+    st.links.remove();
+    widths.unobserve(box);
+    state.delete(i);
+  }
+
+  function watch() {
+    observer?.disconnect();
+    if (typeof IntersectionObserver === "undefined") return;
+    // pages within NEAR screens keep their picture; the rest are let go, so a long PDF holds a few
+    observer = new IntersectionObserver((entries) => {
+      for (const e of entries) {
+        const i = Number(e.target.dataset.page) - 1;
+        if (e.isIntersecting) load(e.target, i); else unload(e.target, i);
+      }
+    }, { root: pages, rootMargin: `${NEAR * 100}% 0px ${NEAR * 100}% 0px` });
+    pages.querySelectorAll(".pdfv-page").forEach((b) => observer.observe(b));
+  }
+
+  function mark() {
+    // the words found are marked in their lines, in the text layers there are
+    pages.querySelectorAll(".pdfv-hit").forEach((n) => { n.classList.remove("pdfv-hit", "pdfv-here"); n.textContent = n.textContent; });
+    hits.forEach((h, k) => {
+      const n = state.get(h.page)?.text.querySelector(`[data-line="${h.line}"]`);
+      if (!n) return;
+      n.classList.add("pdfv-hit");
+      n.classList.toggle("pdfv-here", k === at);
+      n.replaceChildren(...n.textContent.split(words).map((t, j) => j % 2 ? el("mark", { text: t }) : t));
+    });
+  }
+
+  function go(k) {
+    if (!hits.length) return;
+    at = (k + hits.length) % hits.length;
+    found.textContent = `${at + 1} of ${hits.length}`;
+    turnTo(hits[at].page, hits[at].box);
+    // a page that is not near yet marks its own when its text comes
+    mark();
+  }
+
+  let searching = 0;
+  let words = /(?!)/;   // what is looked for, as it is split out of a line
+  async function search(q) {
+    const mine = ++searching;
+    hops.forEach((b) => { b.hidden = true; });
+    if (!q.trim()) { hits = []; at = -1; found.textContent = ""; mark(); return; }
+    found.textContent = "Searching…";
+    try {
+      const r = await ask({ do: "search", query: q });
+      if (closed || mine !== searching) return;
+      hits = r.hits;
+      at = -1;
+      words = new RegExp(`(${q.trim().split(/\s+/).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).sort((a, b) => b.length - a.length).join("|")})`, "giu");
+      if (!hits.length) { found.textContent = "No match"; mark(); return; }
+      hops.forEach((b) => { b.hidden = false; });
+      // from the page being read on
+      const from = spot(0).i;
+      go(Math.max(0, hits.findIndex((h) => h.page >= from)));
+    } catch (e) { if (!closed && mine === searching) found.textContent = "Could not search"; }
+  }
+  find.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") { e.preventDefault(); find.value = ""; find._last = null; search(""); rest(); return; }
+    if (e.key !== "Enter") return;
+    e.preventDefault();
+    if (hits.length && find.value === find._last) go(e.shiftKey ? at - 1 : at + 1);
+    else { find._last = find.value; search(find.value); }
+  });
+
+  // the pages of the PDF, laid out anew
+  function lay() {
+    searching++;
+    hits = [];
+    at = -1;
+    found.textContent = "";
+    hops.forEach((b) => { b.hidden = true; });
+    find._last = null;
+    state.clear();
+    widths.disconnect();
+    // other pages, other places on them
+    headings = null;
+    trail = [];
+    back.hidden = true;
+    if (!side.hidden) listTo(true);
+    marks.lay();
+    pages.replaceChildren(...sizes.map((p, i) => el("div", { className: "pdfv-page", role: "listitem", ariaLabel: `Page ${i + 1}`,
+      style: `aspect-ratio: ${p.w} / ${p.h}; --w: ${p.w}; --h: ${p.h}`, dataset: { page: String(i + 1) } })));
+    count.textContent = `of ${sizes.length}`;
+    watch();
+    shown();
+  }
+
+  // the person changes this PDF, if it can be: one way at a time
+  let asking = false;
+  async function begin(how) {
+    if (asking || !sizes.length) return;
+    asking = true;
+    try {
+      await ask({ do: "arrange" });
+      if (closed) return;
+      why.replaceChildren();
+      await how();
+    } catch (e) {
+      if (!closed) why.replaceChildren(el("c-notice", { failure: e }));
+    } finally { asking = false; }
+  }
+
+  const reading = (is) => { bar.hidden = !is; root.classList.toggle("pdfv-busy", !is); };
+  const marks = pdfMarks(root, pages, {
+    ask,
+    onSaved: (id) => {
+      session = id;
+      // a picture asked of the session before is asked for again
+      state.forEach((st, i) => {
+        if (st.img && !(st.img.complete && st.img.naturalWidth)) { st.scale = 0; load(pages.children[i], i); }
+      });
+    },
+    onDone: () => reading(true),
+  });
+  const form = pdfForm(root, pages, {
+    ask,
+    onSaved: (id, drawn) => {
+      session = id;
+      state.forEach((st, i) => { st.scale = 0; st.drawn = () => drawn(i); load(pages.children[i], i); });
+    },
+    onDone: () => reading(true),
+  });
+  const redact = pdfRedact(root, pages, {
+    ask,
+    onReplaced: (id, now) => { session = id; sizes = now; lists.hidden = fills.hidden = side.hidden = true; lists.pressed = false; lay(); },
+    onDone: (says) => { reading(true); if (says) why.replaceChildren(el("c-notice", { tone: "ok", text: says })); },
+  });
+  function openRedact() {
+    begin(() => { reading(false); redact.open(); state.forEach((_, i) => redact.load(pages.children[i], i, sizes[i])); });
+  }
+  function openForm() {
+    begin(async () => {
+      if (!await form.open()) { why.replaceChildren(el("c-notice", { text: "This PDF has no form that can be filled in here." })); return; }
+      reading(false);
+      state.forEach((_, i) => form.load(pages.children[i], i, sizes[i]));
+    });
+  }
+  function openMarks() { begin(() => { reading(false); marks.open(); }); }
+
+  // the Pages view over this one, which stays as it was under it
+  let arranging = null;
+  function openPages() {
+    begin(() => {
+      let changed = false;
+      const under = [bar, pages.parentElement, pages];
+      under.forEach((n) => { n.hidden = true; });
+      arranging = arrangePages(root, {
+        ask, sizes,
+        picture: (page, width) => tileUrl(session, page, Math.max(STEP / 5, width * (window.devicePixelRatio || 1) / sizes[page].w)),
+        onSaved: (id, now) => {
+          session = id;
+          sizes = now;
+          changed = true;
+        },
+        onDone: () => {
+          arranging.close();
+          arranging = null;
+          under.forEach((n) => { n.hidden = false; });
+          if (changed) lay();
+        },
+      });
+    });
+  }
+
+  // the PDF as it was last saved, where the person picks in the system's dialog
+  let copying = false;
+  async function saveCopy() {
+    if (copying) return;
+    copying = true;
+    why.replaceChildren();
+    try { await ask({ do: "copy" }); }
+    catch (e) { if (!closed) why.replaceChildren(el("c-notice", { failure: `No copy was saved: ${String(e)}` })); }
+    copying = false;
+  }
+  let printing = null;
+  function print() {
+    printing?.done();
+    printing = printPages({ sizes, now: read?.i ?? 0, picture: (page, scale) => tileUrl(session, page, scale.toFixed(3)) });
+  }
+
+  ask({ do: "info" }).then((info) => {
+    if (closed || !root.isConnected) return;
+    if (!title && info.title) { name.textContent = info.title; name.title = info.title; }
+    sizes = info.pages;
+    fills.hidden = !(arrange && info.form);
+    lists.hidden = !info.contents;
+    lay();
+    // so that the arrows, Page Down and End scroll it at once
+    if (document.activeElement?.contains(host)) rest(); // nothing in it has the keys
+  }).catch((e) => { if (root.isConnected) pages.replaceChildren(says(el("div", { className: "pdfv-note", role: "alert" }), e)); });
+
+  function close() {
+    if (closed) return;
+    closed = true;
+    observer?.disconnect();
+    widths.disconnect();
+    room.disconnect();
+    clearTimeout(still);
+    document.removeEventListener("keydown", keys);
+    going?.close();
+    printing?.done();
+    arranging?.close();
+    marks.close();
+    form.close();
+    redact.close();
+    state.clear();
+    ask({ do: "close" }).catch(() => {}); // the viewer is leaving: a close that fails leaves the session to the lock, which drops every one
+    root.remove();
+  }
+  return { close, holds: () => Boolean(arranging?.holds() || marks.holds() || form.holds() || redact.holds()) };
+}

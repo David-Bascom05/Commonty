@@ -1,0 +1,602 @@
+//! What a person puts on a page: marks, each a standard annotation (ISO
+//! 32000-1, 12.5) with its own look, so other programs show it as well.
+//! Places are those of the page as shown: points from its top left.
+use crate::append::{append, check, may_append, Clean, MOST_NUMBER};
+use crate::arrange::{dict_of, whole_tree, Placed};
+use crate::lines::{code, lines, width, PAD, PITCH, RISE};
+use crate::rewrite::{may_delete, rewrite};
+use crate::Refused;
+use commonty_pdf::{text_string, Cancel, Dict, Document, Name, ObjId, Object, Page, PageText, PdfString, Stream, StreamData};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
+
+/// The most marks one save takes and one page is read for, and the most boxes in one
+pub const MOST: usize = 10_000;
+/// The most letters in one note
+pub const MOST_TEXT: usize = 20_000;
+/// The most points in one drawing
+pub const MOST_POINTS: usize = 50_000;
+// what dresses a text box beyond its letters' size and colour
+const DRESS: [&str; 12] = ["C", "RC", "DS", "BS", "BE", "Border", "CL", "LE", "IT", "RD", "Q", "Rotate"];
+/// How wide and high a note's sign is on the page
+pub const SIGN: f64 = 20.0;
+// what a reader neither shows nor prints: hidden, and not to be viewed (12.5.3)
+const HIDDEN: i64 = 2 | 32;
+
+/// `[left, top, right, bottom]`
+pub type Bounds = [f64; 4];
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Mark {
+    pub color: [u8; 3],
+    pub shape: Shape,
+    /// what the person says with it, or nothing
+    pub text: String,
+}
+
+/// A mark a page has
+#[derive(Clone, Debug, PartialEq)]
+pub struct Found {
+    /// its place among the page's annotations
+    pub at: usize,
+    pub mark: Mark,
+    /// who made it, as the file says
+    pub by: String,
+    /// what was answered to it, and by whom
+    pub answers: Vec<(String, String)>,
+}
+
+/// What is to become of a page's marks
+#[derive(Clone, Debug, PartialEq)]
+pub enum Change {
+    /// the mark at this place among the page's annotations taken off
+    Off(usize),
+    On(Mark),
+    /// the mark at this place made like this one: what else it holds (who made it, a comment, answers) stays
+    To(usize, Mark),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Shape {
+    /// text marked over, a box to a line
+    Highlight(Vec<Bounds>),
+    /// a sign on the page that holds words: its left and top
+    Note([f64; 2]),
+    /// lines drawn by hand, each through its points, and how wide
+    Draw { lines: Vec<Vec<[f64; 2]>>, width: f64 },
+    /// the mark's words on the page itself: the left and top of their box, how
+    /// large the letters are, and how wide the box is
+    Text { at: [f64; 2], size: f64, wide: f64 },
+}
+
+/// A word of a page, to be marked. Words of one line that follow one another have the same `run`
+#[derive(Clone, Debug, PartialEq)]
+pub struct Word {
+    pub bounds: Bounds,
+    pub run: usize,
+}
+
+pub(crate) fn key(s: &str) -> Name {
+    Name::new(s)
+}
+pub(crate) fn name(s: &str) -> Object {
+    Object::Name(key(s))
+}
+pub(crate) fn reals(v: &[f64]) -> Object {
+    // a hundredth of a point is finer than anyone sees
+    Object::Array(v.iter().map(|x| Object::Real((x * 100.0).round() / 100.0)).collect())
+}
+
+// `Page::to_view` undone
+pub fn from_view(page: &Page, x: f64, y: f64) -> (f64, f64) {
+    let [l, b, r, t] = page.crop_box;
+    match page.rotate {
+        90 => (l + y, b + x),
+        180 => (r - x, b + y),
+        270 => (r - y, t - x),
+        _ => (l + x, t - y),
+    }
+}
+
+// a box with its corners in order, whichever two were given
+fn bounds(a: (f64, f64), b: (f64, f64)) -> Bounds {
+    [a.0.min(b.0), a.1.min(b.1), a.0.max(b.0), a.1.max(b.1)]
+}
+pub(crate) fn to_view(page: &Page, b: Bounds) -> Bounds {
+    bounds(page.to_view(b[0], b[1]), page.to_view(b[2], b[3]))
+}
+
+/// The words in the order the page writes them, which keeps columns apart
+pub fn words(text: &PageText, page: &Page) -> Vec<Word> {
+    let mut out: Vec<Word> = vec![];
+    // the word being read: its box in the page's own space, and its line
+    let mut word: Option<Bounds> = None;
+    let mut run = 0;
+    let mut last: Option<(f64, f64, f64)> = None;
+    for g in &text.glyphs {
+        if out.len() >= MOST * 5 {
+            break;
+        }
+        // text that does not run across the page as written has no width here
+        if g.size <= 0.0 || g.x1 <= g.x0 {
+            continue;
+        }
+        let same_line = last.is_some_and(|(_, y, size)| (y - g.y).abs() <= 0.3 * size.max(g.size));
+        let gap = last.map_or(0.0, |(x, _, _)| g.x0 - x);
+        let new_run = !same_line || gap > 2.0 * g.size || gap < -0.5 * g.size;
+        let space = g.text.trim().is_empty();
+        if new_run || space || gap > 0.25 * g.size {
+            out.extend(word.take().map(|b| Word { bounds: to_view(page, b), run }));
+        }
+        run += usize::from(new_run && last.is_some());
+        last = Some((g.x1, g.y, g.size));
+        if !space {
+            let b = [g.x0, g.y - 0.2 * g.size, g.x1, g.y + 0.8 * g.size];
+            word = Some(word.map_or(b, |w| [w[0].min(b[0]), w[1].min(b[1]), w[2].max(b[2]), w[3].max(b[3])]));
+        }
+    }
+    out.extend(word.map(|b| Word { bounds: to_view(page, b), run }));
+    out
+}
+
+pub(crate) fn annotations(doc: &Document, page: &Page) -> Vec<Object> {
+    doc.dict_get(&page.dict, "Annots").and_then(|a| a.as_array().map(<[Object]>::to_vec)).unwrap_or_default()
+}
+
+/// The marks a page has
+pub fn marks(doc: &Document, page: &Page) -> Vec<Found> {
+    let list: Vec<(Object, Dict)> = annotations(doc, page).into_iter().take(MOST).map(|a| { let d = doc.resolve(&a).as_dict().cloned().unwrap_or_default(); (a, d) }).collect();
+    let answers = answers(doc, &list);
+    list.iter().enumerate().filter(|(at, _)| !answers.contains_key(at)).filter_map(|(at, (_, d))| {
+        let of = answers.iter().filter(|(_, to)| **to == at).map(|(i, _)| (text(doc, &list[*i].1, "T"), text(doc, &list[*i].1, "Contents")));
+        Some(Found { at, mark: read(doc, page, d)?, by: text(doc, d, "T"), answers: of.collect() })
+    }).collect()
+}
+
+// the notes that answer another annotation (12.5.6.2), each with the place of
+// the one the talk began with. An answer to nothing here is a note of its own
+fn answers(doc: &Document, list: &[(Object, Dict)]) -> BTreeMap<usize, usize> {
+    let at: BTreeMap<ObjId, usize> = list.iter().enumerate().filter_map(|(i, (o, _))| Some((o.as_ref()?, i))).collect();
+    let to = |i: usize| -> Option<usize> {
+        let d = &list[i].1;
+        let note = doc.dict_get(d, "Subtype").is_some_and(|s| s.as_name().is_some_and(|s| s == "Text"));
+        d.get(&key("IRT")).filter(|_| note).and_then(Object::as_ref).and_then(|r| at.get(&r)).copied()
+    };
+    (0..list.len()).filter_map(|i| {
+        let (mut first, mut steps) = (to(i)?, 0);
+        while let Some(up) = to(first) {
+            first = up;
+            steps += 1;
+            // answers in a ring answer nothing
+            if steps > 100 {
+                return None;
+            }
+        }
+        Some((i, first))
+    }).collect()
+}
+
+pub(crate) fn text(doc: &Document, d: &Dict, k: &str) -> String {
+    match doc.dict_get(d, k).as_deref() {
+        Some(Object::String(s)) => text_string(&s.bytes).replace("\r\n", "\n").replace('\r', "\n").chars().filter(|c| *c == '\n' || !c.is_control()).take(MOST_TEXT).collect(),
+        _ => String::new(),
+    }
+}
+
+pub(crate) fn numbers(doc: &Document, d: &Dict, k: &str) -> Vec<f64> {
+    let list = doc.dict_get(d, k);
+    let list = list.as_deref().and_then(Object::as_array).unwrap_or_default();
+    list.iter().take(MOST * 8).map_while(|x| doc.resolve(x).as_f64().filter(|x| x.is_finite())).collect()
+}
+
+/// The page without the marks `marks` reads: the window draws those itself, so
+/// that one can be changed without the page being drawn again
+pub fn unmarked(doc: &Document, page: &Page) -> Page {
+    let mut page = page.clone();
+    let ours: BTreeSet<usize> = marks(doc, &page).into_iter().map(|f| f.at).collect();
+    if !ours.is_empty() {
+        let list = annotations(doc, &page);
+        // answers are read with what they answer
+        let all: Vec<(Object, Dict)> = list.iter().map(|a| (a.clone(), doc.resolve(a).as_dict().cloned().unwrap_or_default())).collect();
+        let ours: BTreeSet<usize> = answers(doc, &all).into_iter().filter(|(_, to)| ours.contains(to)).map(|(i, _)| i).chain(ours.iter().copied()).collect();
+        let left = list.into_iter().enumerate().filter(|(i, _)| !ours.contains(i)).map(|(_, a)| a).collect();
+        page.dict.insert(key("Annots"), Object::Array(left));
+    }
+    page
+}
+
+fn read(doc: &Document, page: &Page, d: &Dict) -> Option<Mark> {
+    if doc.dict_get(d, "F").and_then(|f| f.as_i64()).unwrap_or(0) & HIDDEN != 0 {
+        return None;
+    }
+    let made = |shape| Some(Mark { color: color(doc, d), shape, text: text(doc, d, "Contents") });
+    let rect = || match numbers(doc, d, "Rect")[..] {
+        [a, b, c, e] => Some(to_view(page, [a, b, c, e])),
+        _ => None,
+    };
+    let kind = doc.dict_get(d, "Subtype")?;
+    if kind.as_name()? == "Text" {
+        let r = numbers(doc, d, "Rect");
+        let (x, y) = (r.first()?.min(*r.get(2)?), r.get(1)?.max(*r.get(3)?));
+        let [l, t, ..] = to_view(page, [x, y, x, y]);
+        return made(Shape::Note([l, t]));
+    }
+    if kind.as_name()? == "FreeText" {
+        // dressed by another program: the page's picture shows it as it looks
+        if d.contains_key(&key("AP")) && DRESS.iter().any(|k| d.contains_key(&key(k))) {
+            return None;
+        }
+        let [l, t, r, _] = rect()?;
+        let (size, rgb) = dressed(&text(doc, d, "DA"));
+        let size = if size > 0.0 { size } else { 12.0 };
+        let shape = Shape::Text { at: [l, t], size, wide: r - l };
+        return Some(Mark { color: rgb, shape, text: text(doc, d, "Contents") }).filter(|m| !m.text.trim().is_empty());
+    }
+    if kind.as_name()? == "Ink" {
+        let list = doc.dict_get(d, "InkList")?;
+        let mut left = MOST_POINTS;
+        let lines: Vec<Vec<[f64; 2]>> = list.as_array()?.iter().take(MOST).map(|line| {
+            let line = doc.resolve(line);
+            let at: Vec<f64> = line.as_array().unwrap_or_default().iter().take(left * 2).map_while(|x| doc.resolve(x).as_f64().filter(|x| x.is_finite())).collect();
+            left -= at.len() / 2;
+            at.chunks_exact(2).map(|p| page.to_view(p[0], p[1]).into()).collect()
+        }).filter(|l: &Vec<_>| !l.is_empty()).collect();
+        let style = doc.dict_get(d, "BS").and_then(|s| doc.dict_get(s.as_dict()?, "W")?.as_f64());
+        let width = style.or(numbers(doc, d, "Border").get(2).copied()).filter(|w| w.is_finite()).unwrap_or(1.0).clamp(0.0, 100.0);
+        return if lines.is_empty() { None } else { made(Shape::Draw { lines, width }) };
+    }
+    if kind.as_name()? != "Highlight" {
+        return None;
+    }
+    let mut boxes: Vec<Bounds> = numbers(doc, d, "QuadPoints").chunks_exact(8).map(|q| {
+        let (x, y) = ([q[0], q[2], q[4], q[6]], [q[1], q[3], q[5], q[7]]);
+        let least = |v: [f64; 4]| v.into_iter().fold(f64::MAX, f64::min);
+        let most = |v: [f64; 4]| v.into_iter().fold(f64::MIN, f64::max);
+        to_view(page, [least(x), least(y), most(x), most(y)])
+    }).collect();
+    if boxes.is_empty() {
+        boxes.push(rect()?);
+    }
+    made(Shape::Highlight(boxes))
+}
+
+// a mark's colour on white paper: grey, RGB or CMYK, made lighter by its opacity
+// how large and in what colour a text box writes (12.7.4.3): operators, of
+// which the last of each kind counts; 0 for as large as fits
+pub(crate) fn dressed(da: &str) -> (f64, [u8; 3]) {
+    let (mut size, mut rgb, mut nums) = (0.0, [0.0; 3], vec![]);
+    for word in da.split_ascii_whitespace().take(1000) {
+        if let Some(n) = word.parse::<f64>().ok().filter(|n| n.is_finite()) {
+            nums.push(n);
+            continue;
+        }
+        match (word, &nums[..]) {
+            ("Tf", [.., s]) => size = s.clamp(0.0, 1000.0),
+            ("g", [.., g]) => rgb = [*g; 3],
+            ("rg", [.., r, g, b]) => rgb = [*r, *g, *b],
+            ("k", [.., c, m, y, k]) => rgb = [c, m, y].map(|x| (1.0 - x) * (1.0 - k)),
+            _ => {}
+        }
+        nums.clear();
+    }
+    (size, rgb.map(|x| (x.clamp(0.0, 1.0) * 255.0).round() as u8))
+}
+
+fn color(doc: &Document, d: &Dict) -> [u8; 3] {
+    let c: Vec<f64> = numbers(doc, d, "C").iter().map(|x| x.clamp(0.0, 1.0)).collect();
+    let rgb = match c[..] {
+        [g] => [g, g, g],
+        [r, g, b] => [r, g, b],
+        [c, m, y, k] => [c, m, y].map(|x| (1.0 - x) * (1.0 - k)),
+        _ => [1.0, 0.9, 0.4],
+    };
+    let opacity = doc.dict_get(d, "CA").and_then(|a| a.as_f64()).filter(|a| a.is_finite()).unwrap_or(1.0).clamp(0.0, 1.0);
+    rgb.map(|x| ((1.0 - opacity * (1.0 - x)) * 255.0).round() as u8)
+}
+
+/// `doc` with its marks changed, each on its page, read back: an update after
+/// its own bytes. Words taken off are not left in those: the file is then
+/// written anew, unless it is signed or that cannot be done safely
+pub fn mark(doc: &Document, changes: &[(usize, Change)], cancel: &Cancel) -> Result<Document, Refused> {
+    may_append(doc)?;
+    let (_, pages) = whole_tree(doc, cancel)?;
+    if changes.is_empty() {
+        return Err(Refused::Unchanged);
+    }
+    if changes.len() > MOST {
+        return Err(Refused::TooMuch);
+    }
+    let mut touched: BTreeMap<usize, Vec<&Change>> = BTreeMap::new();
+    for (page, change) in changes {
+        touched.entry(*page).or_default().push(change);
+    }
+    let mut clean = Clean::new(doc, cancel);
+    // whether words went, and the objects that held them
+    let (mut words_went, mut dead) = (false, HashSet::new());
+    let mut out = Out { changed: BTreeMap::new(), next: doc.size() };
+    for (page, changes) in touched {
+        cancel.check()?;
+        let page = pages.get(page).ok_or(Refused::OtherFile)?;
+        let mut d = dict_of(doc, page.id)?;
+        let there: BTreeMap<usize, Found> = marks(doc, page).into_iter().map(|f| (f.at, f)).collect();
+        let (mut gone, mut met) = (BTreeSet::new(), BTreeSet::new());
+        for c in &changes {
+            let (Change::Off(at) | Change::To(at, _)) = c else { continue };
+            // marks alone, and each once
+            if !there.contains_key(at) || !met.insert(*at) {
+                return Err(Refused::OtherFile);
+            }
+            if let Change::Off(at) = c {
+                gone.insert(*at);
+            }
+        }
+        let held = d.get(&key("Annots"));
+        let whole = match held {
+            None | Some(Object::Array(_) | Object::Null) => true,
+            Some(Object::Ref(r)) => clean.is(r.num) && matches!(&*doc.resolve(&Object::Ref(*r)), Object::Array(_)),
+            Some(_) => false,
+        };
+        if !whole || !clean.is(page.id.num) {
+            return Err(Refused::Damaged("an object to change was not read whole"));
+        }
+        let mut list = annotations(doc, page);
+        // answers go with what they answer
+        let all: Vec<(Object, Dict)> = list.iter().map(|a| (a.clone(), doc.resolve(a).as_dict().cloned().unwrap_or_default())).collect();
+        let gone: BTreeSet<usize> = gone.iter().copied().chain(answers(doc, &all).into_iter().filter(|(_, to)| gone.contains(to)).map(|(i, _)| i)).collect();
+        words_went |= gone.iter().any(|g| !text(doc, &all[*g].1, "Contents").is_empty());
+        let mut new = vec![];
+        for c in &changes {
+            let (was, m) = match c {
+                Change::Off(_) => continue,
+                Change::On(m) => (None, m),
+                Change::To(at, m) => (Some(*at), m),
+            };
+            if m.text.chars().count() > MOST_TEXT {
+                return Err(Refused::TooMuch);
+            }
+            let (made, look) = written(m, page)?;
+            let mut d = was.and_then(|at| doc.resolve(&list[at]).as_dict().cloned()).unwrap_or_default();
+            // its strength was made part of its colour
+            d.remove(&key("CA"));
+            if was.map_or("", |at| there[&at].mark.text.as_str()) != m.text {
+                words_went |= was.is_some_and(|at| !there[&at].mark.text.is_empty());
+                // the words again, with their looks
+                for k in ["Contents", "RC"] {
+                    d.remove(&key(k));
+                }
+                if !m.text.is_empty() {
+                    d.insert(key("Contents"), said(&m.text));
+                }
+            }
+            // how another program dressed its text box is not how this one does
+            if matches!(m.shape, Shape::Text { .. }) {
+                for k in DRESS {
+                    d.remove(&key(k));
+                }
+            }
+            d.extend(made);
+            d.insert(key("AP"), Object::Dict(Dict::from([(key("N"), out.add(Object::Stream(look))?)])));
+            match was.map(|at| (at, list[at].as_ref())) {
+                Some((_, Some(r))) if !clean.is(r.num) => return Err(Refused::Damaged("an object to change was not read whole")),
+                Some((_, Some(r))) => { out.changed.insert(r.num, Object::Dict(d)); }
+                Some((at, None)) => list[at] = out.add(Object::Dict(d))?,
+                None => new.push(out.add(Object::Dict(d))?),
+            }
+        }
+        // the window some programs open for a mark goes with it
+        let popups: Vec<Object> = gone.iter().filter_map(|g| doc.resolve(&list[*g]).as_dict()?.get(&key("Popup")).cloned()).collect();
+        dead.extend(gone.iter().map(|g| &list[*g]).chain(&popups).filter_map(Object::as_ref).map(|r| r.num));
+        let mut left: Vec<Object> = list.into_iter().enumerate().filter(|(i, o)| !gone.contains(i) && !popups.contains(o)).map(|(_, o)| o).collect();
+        left.append(&mut new);
+        // the page's own list, even where it was shared with another page
+        d.insert(key("Annots"), Object::Array(left));
+        out.changed.insert(page.id.num, Object::Dict(d));
+    }
+    finish(doc, &pages, out, words_went, dead, cancel)
+}
+
+// the update made and read back; where words were taken off, the file then
+// written anew without them
+pub(crate) fn finish(doc: &Document, pages: &[Page], out: Out, words_went: bool, dead: HashSet<u32>, cancel: &Cancel) -> Result<Document, Refused> {
+    let new = Document::open(append(doc, &out.changed), doc.limits().clone(), cancel)?;
+    check(doc, &new, &out.changed)?;
+    let (root, there) = whole_tree(&new, cancel).map_err(|_| Refused::ReadBack("its pages"))?;
+    if !there.iter().map(|p| p.id).eq(pages.iter().map(|p| p.id)) {
+        return Err(Refused::ReadBack("its pages"));
+    }
+    if words_went && may_delete(&new, cancel) == Ok(false) {
+        let all: Vec<Placed> = (0..there.len()).map(|page| Placed { page, quarters: 0 }).collect();
+        if let Ok(anew) = rewrite(&new, root, &there, &all, dead, cancel) {
+            return Ok(anew);
+        }
+        cancel.check()?;
+    }
+    Ok(new)
+}
+
+// a text string (7.9.2.2): as it is, or in UTF-16
+pub(crate) fn said(s: &str) -> Object {
+    let s = s.replace('\n', "\r");
+    let plain = s.bytes().all(|b| b == b'\r' || (b' '..=b'~').contains(&b));
+    let bytes = if plain { s.into_bytes() } else { [0xfeffu16].into_iter().chain(s.encode_utf16()).flat_map(u16::to_be_bytes).collect() };
+    Object::String(PdfString { bytes, hex: !plain })
+}
+
+/// The objects of the update, new ones numbered after the file's own
+pub(crate) struct Out {
+    pub(crate) changed: BTreeMap<u32, Object>,
+    pub(crate) next: u32,
+}
+
+impl Out {
+    // a reference to what was added
+    pub(crate) fn add(&mut self, o: Object) -> Result<Object, Refused> {
+        // one is left for the cross-reference stream
+        if self.next >= MOST_NUMBER {
+            return Err(Refused::Damaged("its object numbers are too high"));
+        }
+        self.changed.insert(self.next, o);
+        self.next += 1;
+        Ok(Object::Ref(ObjId::new(self.next - 1, 0)))
+    }
+}
+
+// the annotation but for its words, and its look: a form (8.10)
+fn written(m: &Mark, page: &Page) -> Result<(Dict, Stream), Refused> {
+    match &m.shape {
+        Shape::Highlight(boxes) => highlight(m.color, boxes, page),
+        Shape::Note(at) => note(m.color, *at, page),
+        Shape::Draw { lines, width } => drawing(m.color, lines, *width, page),
+        Shape::Text { at, size, wide } => text_box(m, *at, *size, *wide, page),
+    }
+}
+
+fn annotation(kind: &str, rect: &Bounds, rgb: [f64; 3], page: &Page) -> Dict {
+    Dict::from([
+        (key("Type"), name("Annot")),
+        (key("Subtype"), name(kind)),
+        (key("Rect"), reals(rect)),
+        (key("C"), Object::Array(rgb.iter().map(|x| Object::Real((x * 1000.0).round() / 1000.0)).collect())),
+        // printed with the page
+        (key("F"), Object::Int(4)),
+        (key("P"), Object::Ref(page.id)),
+    ])
+}
+
+pub(crate) fn form(look: String, rect: &Bounds, more: Dict) -> Stream {
+    let mut dict = Dict::from([(key("Type"), name("XObject")), (key("Subtype"), name("Form")), (key("BBox"), reals(rect)), (key("Length"), Object::Int(look.len() as i64))]);
+    dict.extend(more);
+    Stream { dict, data: StreamData::Owned(look.into_bytes()) }
+}
+
+fn rgb(color: [u8; 3]) -> [f64; 3] {
+    color.map(|c| f64::from(c) / 255.0)
+}
+
+// a sheet with three lines. A note never turns with its page (12.5.6.4): the
+// corner that is its top left on the page unturned stays where it is
+fn note(color: [u8; 3], [x, y]: [f64; 2], page: &Page) -> Result<(Dict, Stream), Refused> {
+    let (w, h) = page.size();
+    if !x.is_finite() || !y.is_finite() {
+        return Err(Refused::TooMuch);
+    }
+    // whole on the page, as far as it can be
+    let (x, y) = (x.min(w - SIGN).max(0.0), y.min(h - SIGN).max(0.0));
+    let (left, top) = from_view(page, x, y);
+    let rect = [left, top - SIGN, left + SIGN, top];
+    let [r, g, b] = rgb(color);
+    let look = format!("{r:.3} {g:.3} {b:.3} rg 0.2 0.2 0.2 RG 1 w 1 1 18 18 re B 5 14 m 15 14 l 5 10 m 15 10 l 5 6 m 11 6 l S\n");
+    let mut d = annotation("Text", &rect, [r, g, b], page);
+    d.insert(key("Name"), name("Note"));
+    // printed, and neither turned nor made larger with the page
+    d.insert(key("F"), Object::Int(4 + 8 + 16));
+    Ok((d, form(look, &[0.0, 0.0, SIGN, SIGN], Dict::new())))
+}
+
+/// How high a box is around so many lines
+pub fn tall(lines: usize, size: f64) -> f64 {
+    lines as f64 * size * PITCH + 2.0 * PAD
+}
+
+/// Text for a box that begins at `x` on a page `page_wide` wide: its lines, and how wide the box then is
+pub fn laid(text: &str, size: f64, x: f64, page_wide: f64) -> Result<(Vec<String>, f64), Refused> {
+    if text.chars().count() > MOST_TEXT || !(1.0..=1000.0).contains(&size) || !x.is_finite() {
+        return Err(Refused::TooMuch);
+    }
+    if let Some(c) = text.chars().find(|c| *c != '\n' && code(*c).is_none()) {
+        return Err(Refused::Letter(c));
+    }
+    let lines = lines(text, size, (page_wide - x - 2.0 * PAD).max(size));
+    let wide = lines.iter().map(|l| width(l, size)).fold(0.0, f64::max) + 2.0 * PAD;
+    Ok((lines, wide))
+}
+
+// what stands upright in a box turned by so many quarters
+pub(crate) const UPRIGHT: [[f64; 6]; 4] = [[1.0, 0.0, 0.0, 1.0, 0.0, 0.0], [0.0, 1.0, -1.0, 0.0, 0.0, 0.0], [-1.0, 0.0, 0.0, -1.0, 0.0, 0.0], [0.0, -1.0, 1.0, 0.0, 0.0, 0.0]];
+
+// the resources of a look whose words are in /Helv (lines.rs)
+pub(crate) fn helvetica() -> Object {
+    let font = Dict::from([(key("Type"), name("Font")), (key("Subtype"), name("Type1")), (key("BaseFont"), name("Helvetica")), (key("Encoding"), name("WinAnsiEncoding"))]);
+    let fonts = Object::Dict(Dict::from([(key("Helv"), Object::Dict(font))]));
+    Object::Dict(Dict::from([(key("Font"), fonts)]))
+}
+
+fn text_box(m: &Mark, [x, y]: [f64; 2], size: f64, wide: f64, page: &Page) -> Result<(Dict, Stream), Refused> {
+    let (w, h) = page.size();
+    if !y.is_finite() || !(0.0..=1e6).contains(&wide) || m.text.trim().is_empty() {
+        return Err(Refused::TooMuch);
+    }
+    // checked as if anew; the box is as wide as it was said to be
+    laid(&m.text, size, x, w)?;
+    let lines = lines(&m.text, size, (wide - 2.0 * PAD).max(size));
+    let high = tall(lines.len(), size);
+    if x >= w || y >= h || x + wide <= 0.0 || y + high <= 0.0 {
+        return Err(Refused::OffPage);
+    }
+    let rect = bounds(from_view(page, x, y), from_view(page, x + wide, y + high));
+    let rgb = rgb(m.color);
+    let paint = format!("{:.3} {:.3} {:.3} rg /Helv {size:.2} Tf", rgb[0], rgb[1], rgb[2]);
+    let mut look = format!("BT {paint}\n");
+    for (i, l) in lines.iter().enumerate() {
+        let hex: String = l.chars().filter_map(code).map(|b| format!("{b:02x}")).collect();
+        look += &format!("1 0 0 1 {PAD} {:.2} Tm <{hex}> Tj\n", high - PAD - size * (RISE + i as f64 * PITCH));
+    }
+    look += "ET\n";
+    // upright on the page as it is turned
+    let turn = UPRIGHT[page.rotate.rem_euclid(360) as usize / 90];
+    let more = Dict::from([(key("Resources"), helvetica()), (key("Matrix"), reals(&turn))]);
+    let mut d = annotation("FreeText", &rect, rgb, page);
+    // that would be the colour behind the text
+    d.remove(&key("C"));
+    d.insert(key("DA"), Object::String(PdfString { bytes: paint.into_bytes(), hex: false }));
+    Ok((d, form(look, &[0.0, 0.0, wide, high], more)))
+}
+
+fn drawing(color: [u8; 3], lines: &[Vec<[f64; 2]>], width: f64, page: &Page) -> Result<(Dict, Stream), Refused> {
+    let (w, h) = page.size();
+    if lines.iter().map(Vec::len).sum::<usize>() > MOST_POINTS || !(0.0..=100.0).contains(&width) || lines.iter().flatten().flatten().any(|x| !x.is_finite()) {
+        return Err(Refused::TooMuch);
+    }
+    // what is off the page is drawn along its edge
+    let lines: Vec<Vec<(f64, f64)>> = lines.iter().filter(|l| !l.is_empty()).map(|l| l.iter().map(|[x, y]| from_view(page, x.clamp(0.0, w), y.clamp(0.0, h))).collect()).collect();
+    let around = lines.iter().flatten().map(|(x, y)| [x - width, y - width, x + width, y + width]);
+    let rect = around.reduce(|a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]).ok_or(Refused::OffPage)?;
+    let rgb = rgb(color);
+    let mut look = format!("{:.3} {:.3} {:.3} RG {width:.2} w 1 J 1 j\n", rgb[0], rgb[1], rgb[2]);
+    for l in &lines {
+        look += &format!("{:.2} {:.2} m\n", l[0].0, l[0].1);
+        // one point is a dot: a line to itself, with round ends
+        for (x, y) in if l.len() > 1 { &l[1..] } else { l } {
+            look += &format!("{x:.2} {y:.2} l\n");
+        }
+        look += "S\n";
+    }
+    let mut d = annotation("Ink", &rect, rgb, page);
+    d.insert(key("InkList"), Object::Array(lines.iter().map(|l| reals(&l.iter().flat_map(|(x, y)| [*x, *y]).collect::<Vec<_>>())).collect()));
+    d.insert(key("BS"), Object::Dict(Dict::from([(key("W"), Object::Real(width))])));
+    Ok((d, form(look, &rect, Dict::new())))
+}
+
+fn highlight(color: [u8; 3], boxes: &[Bounds], page: &Page) -> Result<(Dict, Stream), Refused> {
+    let (w, h) = page.size();
+    if boxes.len() > MOST || boxes.iter().flatten().any(|x| !x.is_finite()) {
+        return Err(Refused::TooMuch);
+    }
+    // what is off the page is cut
+    let on = |b: &Bounds| [b[0].clamp(0.0, w), b[1].clamp(0.0, h), b[2].clamp(0.0, w), b[3].clamp(0.0, h)];
+    let boxes: Vec<Bounds> = boxes.iter().map(on).filter(|b| b[2] > b[0] && b[3] > b[1]).map(|b| bounds(from_view(page, b[0], b[1]), from_view(page, b[2], b[3]))).collect();
+    let rect = boxes.iter().copied().reduce(|a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]).ok_or(Refused::OffPage)?;
+    // top left, top right, bottom left, bottom right: the order programs write, whatever 12.5.6.10 says
+    let quads: Vec<f64> = boxes.iter().flat_map(|[l, b, r, t]| [*l, *t, *r, *t, *l, *b, *r, *b]).collect();
+    let rgb = rgb(color);
+    let mut look = format!("/M gs {:.3} {:.3} {:.3} rg\n", rgb[0], rgb[1], rgb[2]);
+    for [l, b, r, t] in &boxes {
+        look += &format!("{l:.2} {b:.2} {:.2} {:.2} re\n", r - l, t - b);
+    }
+    look += "f\n";
+    let mut d = annotation("Highlight", &rect, rgb, page);
+    d.insert(key("QuadPoints"), reals(&quads));
+    // laid over the text as ink is, so the letters stay black
+    let blend = Dict::from([(key("M"), Object::Dict(Dict::from([(key("BM"), name("Multiply"))])))]);
+    let blend = Object::Dict(Dict::from([(key("ExtGState"), Object::Dict(blend))]));
+    Ok((d, form(look, &rect, Dict::from([(key("Resources"), blend)]))))
+}
