@@ -68,7 +68,7 @@ export function make({ of, root, body, size, offer, ask, plainly }) {
     const number = (text) => { const n = el("span", { className: "n", role: "rowheader", text }); n.style.width = `${first}px`; return n; };
     const line = (row) => { row.style.width = `${lefts[all.columns.length]}px`; return row; };
     top.replaceChildren(number(""));
-    for (let c = left; c < right; c++) top.append(place(el("span", { className: `${kind(c)} ${all.columns[c].said}`, role: "columnheader", text: all.columns[c].name, title: all.columns[c].name }), c));
+    for (let c = left; c < right; c++) top.append(place(el("span", { className: `${kind(c)} ${all.columns[c].said}`, role: "columnheader", text: all.columns[c].name, title: all.columns[c].name }), c)); // c, num, new, gone alone
     line(top);
     const out = [];
     for (let i = from; i < to; i++) {
@@ -87,7 +87,7 @@ export function make({ of, root, body, size, offer, ask, plainly }) {
         for (let c = Math.max(left, l); c < Math.min(right, l + COLUMNS); c++) {
           const v = cells[c - l], column = said === "gone" || said === "new" ? "" : ` ${all.columns[c].said}`;
           const e = Array.isArray(v)
-            ? el("span", { className: `${kind(c)} is`, role: "cell", title: `${v[0]} → ${v[1]}` }, el("del", { className: "was", text: v[0] || "empty" }), v[1] || "empty")
+            ? el("span", { className: `${kind(c)} is`, role: "cell", title: `${v[0]} → ${v[1]}` }, el("del", { className: "was", text: v[0] || "empty" }), v[1] || "empty") // c, num alone
             : el("span", { className: `${kind(c)}${column}`, role: "cell", text: v, title: v });
           made.append(place(e, c));
         }

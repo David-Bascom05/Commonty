@@ -1376,6 +1376,43 @@ const GIT_HOME_TIMED: &str = "(() => { window.__homeMs = -1; const t = performan
 // the page, then Git's home, which takes its fresh look of the list
 const GIT_COLD: &str = "__w.world({ gitCold: true }).then(() => { window.dispatchEvent(new CustomEvent('commonty-git-forget')); __w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Git'), 300); })";
 
+// the sound that is heard is the file's: one tone (WALK_SOUND, 220 Hz) and
+// nothing beside it, for three seconds. A window hears its own sound from
+// 1.1 s on; read at the wrong places its beginning is lost, to 2.2 s and more
+const FILE_SOUND: &str = r#"window.__heard = { right: 0, wrong: [], c: new AudioContext() };
+import('./app.js').then(async (app) => {
+  // listening already as the file is opened
+  const c = window.__heard.c, on = c.createConstantSource(); on.offset.value = 0; on.connect(c.destination); on.start(); await c.resume();
+  while (!(c.currentTime > 0.2)) await new Promise((r) => setTimeout(r, 20));
+  app.go('file', { name: 'lullaby.m4a' });
+  const h = window.__heard, look = () => {
+    const a = document.querySelector('.fv-box audio[src]');
+    if (a && !h.n) {
+      const n = h.n = c.createAnalyser();
+      n.fftSize = 4096; n.smoothingTimeConstant = 0;
+      c.createMediaElementSource(a).connect(n); n.connect(c.destination);
+    }
+    if (h.n && a?.currentTime > 0) {
+      const f = new Float32Array(h.n.frequencyBinCount), at = (i) => i * h.c.sampleRate / 4096;
+      h.n.getFloatFrequencyData(f);
+      let top = 0, beside = -200;
+      f.forEach((v, i) => { if (v > f[top]) top = i; });
+      f.forEach((v, i) => { if (Math.abs(at(i) - 220) > 80) beside = Math.max(beside, v); });
+      const right = f[top] > -90 && Math.abs(at(top) - 220) < 15 && beside < f[top] - 25;
+      if (right) { h.right++; h.first ??= a.currentTime; }
+      // an edge as it begins is none
+      else if (a.currentTime > h.first + 0.1) h.wrong.push(`${Math.round(at(top))} Hz at ${f[top].toFixed()} dB and ${beside.toFixed()} dB beside it at ${a.currentTime.toFixed(2)} s`);
+    }
+    if (!(a?.currentTime > 3)) setTimeout(look, 40);
+  };
+  look();
+})"#;
+const FILE_HEARD: &str = r#"=(() => {
+  const a = document.querySelector('.fv-box audio'), h = window.__heard;
+  if (a?.currentTime > 3 && h.first < 1.7 && !h.wrong.length) { window.__note = `heard from ${h.first.toFixed(2)} s, right ${h.right} times`; return true; }
+  throw new Error(a ? `heard from ${h.first} s, right ${h.right} times, wrong ${h.wrong.length}: ${h.wrong.slice(0, 3).join('; ')}; error ${a.error?.code}, paused ${a.paused}, ready ${a.readyState}, at ${a.currentTime} of ${a.duration}, ${h.c?.state}` : `shows ${document.querySelector('.fv-stage')?.textContent}`);
+})()"#;
+
 fn desktop() -> Vec<Step> {
     vec![
         s("Login", "", "c-field#name"),
@@ -1946,17 +1983,26 @@ fn desktop() -> Vec<Step> {
         s("FilesUndo", "__w.click('.fs-foot button', 'Undo')", "=[...document.querySelectorAll('.fs-body [data-id]')].map((r) => r.dataset.id).includes('Lake house') && [...document.querySelectorAll('.fs-body [data-id]')].map((r) => r.dataset.id).includes('backup.py') && document.querySelector('.fs-foot').hidden"),
         s("FilesUploads", "window.dispatchEvent(new CustomEvent('commonty-drop', { detail: 'dropped' }))", "=document.querySelector('[data-id=\"birthday.mp4\"] .fs-bar')?.ariaValueNow === '50' && [...document.querySelectorAll('[data-id=\"bread.jpg\"] .fs-small')].map((b) => b.textContent).join() === 'Keep both,New version,Skip' && document.querySelector('.fs-sending b')?.textContent === '0 of 3'"),
         s("FilesUploadsStop", "document.querySelector('.fs-sending .fs-act button[aria-label=Stop]').click()", "=document.querySelector('.fs-sending').hidden && !document.querySelector('[data-id=\"birthday.mp4\"]')"),
-        s("FilesMenu", "import('./screens/files/files.js').then((m) => m.files.pick(['Lake house plan.md', 'bread.jpg', 'dock at dawn.jpg'])); setTimeout(() => document.querySelector('[data-id=\"bread.jpg\"]').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 700, clientY: 380 })), 200)", "=[...document.querySelectorAll('.c-menu button')].map((b) => b.textContent).join() === 'Move,Delete'"),
-        s("FilesGrid", "document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); import('./screens/files/files.js').then((m) => { m.files.pick([]); m.files.look({ grid: true }); })", ".fs-grid .pic"),
+        s("FilesMenu", "import('./screens/files/files.js').then((m) => m.files.pick(['Lake house plan.md', 'bread.jpg', 'dock at dawn.jpg'])); setTimeout(() => document.querySelector('[data-id=\"bread.jpg\"]').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 700, clientY: 380 })), 200)", "=[...document.querySelectorAll('.c-menu button')].map((b) => b.textContent).join() === 'Move,Download,Delete'"),
+        s("FilesDownload", "document.querySelector('.fs-top .fs-act button[aria-label=Download]').click()", "=document.querySelector('.fs-line b')?.textContent === '1 of 2' && document.querySelector('.fs-line .fs-bar').ariaValueNow === '60'"),
+        s("FilesDownloadStop", "document.querySelector('.fs-line .fs-act button[aria-label=\"Stop download\"]').click()", "=document.querySelector('.fs-sending').hidden"),
+        s("FilesGrid", "document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); import('./screens/files/files.js').then((m) => { m.files.pick([]); m.files.look({ grid: true }); })", "=document.querySelector('.fs-grid .pic img')?.naturalWidth > 100 && !document.querySelector('.fs-grid .pic img').parentNode.querySelector('.icon')"),
         s("FilesTrash", "import('./screens/files/files.js').then((m) => m.files.look({ grid: false })); __w.click('.fs c-sidebar button', 'Trash')", "=document.querySelector('.fs-row .t')?.textContent === 'old list.txt' && document.querySelector('.fs-row .fs-small')?.textContent === 'Put back'"),
         s("FilesPutBack", "__w.click('.fs-row .fs-small', 'Put back')", "=document.querySelector('.fs-none b')?.textContent === 'Trash is empty'"),
         s("FilesSettings", "__w.click('.fs c-sidebar button', 'My files'); setTimeout(() => { document.querySelector('.fs-act button[aria-label=\"Files settings\"]').click(); setTimeout(() => document.querySelector('.fs-set c-toggle button').click(), 200); }, 400)", "=[...document.querySelectorAll('.fs-body [data-id]')].map((r) => r.dataset.id).includes('old list.txt') && ![...document.querySelectorAll('.fs-body [data-id]')].map((r) => r.dataset.id).includes('photos') && [...document.querySelectorAll('.fs c-sidebar button')].some((b) => b.textContent === \"Apps' folders\")"),
-        s("FilesApps", "__w.click('.fs c-sidebar button', \"Apps' folders\")", "=[...document.querySelectorAll('.fs-body [data-id]')].map((r) => r.dataset.id).join() === 'git,movies,photos' && document.querySelector('.fs-row .of')?.textContent === 'Git'"),
+        s("FilesApps", "__w.click('.fs c-sidebar button', \"Apps' folders\")", "=[...document.querySelectorAll('.fs-body [data-id]')].map((r) => r.dataset.id).join() === 'git,movies,Photos' && document.querySelector('.fs-row .of')?.textContent === 'Git'"),
+        s("FilesPhotos", "import('./app.js').then((a) => a.go('files', { view: 'apps', folder: 'Photos/2025/12 December' }))", "=[...document.querySelectorAll('.fs-row .t')].map((t) => t.textContent).join() === '2025-12-24 18.02.05.jpg,lake (2).jpg,lake.jpg' && document.querySelectorAll('.fs-row .thumb img').length > 0"),
+        s("FilesPhotoOpen", "[...document.querySelectorAll('.fs-row')].at(-1).dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))", "=document.querySelector('.ph-viewer .ph-pic img')?.naturalWidth > 0 && [...document.querySelectorAll('.ph-bar button')].map((b) => b.ariaLabel).join() === 'Back,Details' && !document.querySelector('.ph-viewer textarea')"),
+        s("FilesPhotoBack", "document.querySelector('.ph-bar button').click()", "=document.querySelector('.fs-row.on .t')?.textContent === 'lake.jpg' && Boolean(document.querySelector('.fs-set c-toggle button'))"),
         s("FileMarkdown", "document.querySelector('.fs-set c-toggle button').click(); setTimeout(() => { import('./screens/files/files.js').then((m) => m.files.look({ set: false })); setTimeout(() => document.querySelector('[data-id=\"Lake house plan.md\"]').dispatchEvent(new MouseEvent('dblclick', { bubbles: true })), 300); }, 500)", "=document.querySelector('.fv-page.md h1')?.textContent === 'Lake house plan'"),
         s("FileCode", "import('./app.js').then((a) => a.go('file', { name: 'backup.py' }))", "=document.querySelectorAll('c-code.fv-page .line').length > 10"),
+        s("FilePicture", "import('./app.js').then((a) => a.go('file', { name: 'lake.jpg' }))", "=document.querySelector('.fv-pic')?.naturalWidth > 1000"),
+        s("FileVideo", "import('./app.js').then((a) => a.go('file', { name: 'swim race.mp4' }))", "=document.querySelector('.fv-video')?.videoWidth > 0 && document.querySelector('.fv-video').currentTime > 0"),
+        s("FileSound", FILE_SOUND, FILE_HEARD),
         s("FileOther", "import('./app.js').then((a) => a.go('file', { name: 'model.blend' }))", "=document.querySelector('.fv-other b')?.textContent === 'model.blend'"),
         // Files looks through its own names from the header, as Git does
-        s("FilesSearch", "__w.type('c-header .search input', 'lake'); document.querySelector('c-header .search input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))", "=!!document.querySelector('.fs-body [data-id]') && [...document.querySelectorAll('.fs-body [data-id]')].every((r) => r.dataset.id.toLowerCase().includes('lake')) && !document.querySelector('.results')"),
+        s("FilesSearch", "document.querySelector('c-header .search input').focus(); __w.type('c-header .search input', 'lake')", "=document.activeElement === document.querySelector('c-header .search input') && !!document.querySelector('.fs-body [data-id]') && [...document.querySelectorAll('.fs-body [data-id]')].every((r) => r.dataset.id.toLowerCase().includes('lake')) && !document.querySelector('.results')"),
+        s("FilesSearchOpen", "document.querySelector('c-header .search input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))", ".fv-stage"),
         s("FilesBuckets", "import('./app.js').then((a) => { a.go('files'); setTimeout(() => __w.click('.fs c-sidebar button', 'Buckets'), 400); })", "=document.querySelectorAll('.buckets c-row').length >= 1 && document.querySelector('.buckets form')"),
         // and a screen with no search of its own looks through every app
         s("Search", "import('./app.js').then((a) => { a.go('settings'); setTimeout(() => { __w.type('c-header .search input', 'lake'); document.querySelector('c-header .search input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' })); }, 400); })", ".results .hit"),
@@ -3397,6 +3443,8 @@ fn photos(action: &Value) -> Result<Value, String> {
             Ok(walk_month(action["month"].as_u64().unwrap_or(0) as u32))
         }
         "open" => Ok(json!({ "token": walk_token(), "summary": walk_summary(month_of), "first": { "month": month_of(0), "entries": walk_month(month_of(0)) } })),
+        "named" => Ok(json!([("lake.jpg", 0), ("lake (2).jpg", 1), ("2025-12-24 18.02.05.jpg", 3)].map(|(n, i)| json!({ "id": photo_id(202512, i),
+            "name": format!("Photos/2025/12 December/{n}"), "size": 4_000_000, "time": 1_764_000_000, "media": 0, "w": 4000, "h": 3000 })))),
         "details" => Ok(json!({ "id": action["id"], "taken": 1_764_000_000, "camera": "NIKON Z 50", "name": "DSC_6052.NEF",
             "width": 6048, "height": 4024, "place": { "lat": 42.36, "lon": -71.06 }, "from": "Imported from Ente", "caption": null })),
         "albums" => Ok(json!([{ "id": "a".repeat(32), "name": "Grandma 90", "count": 86, "cover": photo_id(202512, 3), "items": [] },
@@ -3612,9 +3660,10 @@ fn shared_album(action: &Value) -> Result<Value, String> {
 pub fn video(path: &str, start: u64, len: u64) -> Result<commonty_app_photos::photos::Played, String> {
     static FILE: std::sync::OnceLock<Option<Vec<u8>>> = std::sync::OnceLock::new();
     static HEVC: std::sync::OnceLock<Option<Vec<u8>>> = std::sync::OnceLock::new();
+    static SOUND: std::sync::OnceLock<Option<Vec<u8>>> = std::sync::OnceLock::new();
     // the library's, a movie's, or a shared album's ("/walk/a/<album>/m/<id>")
     let shared = path.strip_prefix("/walk/a/").and_then(|r| r.split_once('/')).is_some_and(|(_, r)| r.starts_with("m/"));
-    if !path.starts_with("/walk/m/") && !path.starts_with("/walk/mv/") && !shared { return Err("no such video".into()); }
+    if !path.starts_with("/walk/m/") && !path.starts_with("/walk/mv/") && !path.starts_with("/walk/fv/") && !shared { return Err("no such video".into()); }
     // a video no window can play: bytes that are not one
     if path.ends_with("ffff") {
         let junk = vec![7u8; 64 << 10];
@@ -3623,9 +3672,10 @@ pub fn video(path: &str, start: u64, len: u64) -> Result<commonty_app_photos::ph
         if at >= to { return Err("past the video's end".into()); }
         return Ok(commonty_app_photos::photos::Played { bytes: junk[at..to].to_vec(), start, total: junk.len() as u64 });
     }
-    // an iPhone's HEVC video, for ids ending "eeee"; a Pixel's H.264 for the rest
-    let file = if path.ends_with("eeee") { &HEVC } else { &FILE }
-        .get_or_init(|| std::env::var_os(if path.ends_with("eeee") { "WALK_VIDEO_HEVC" } else { "WALK_VIDEO" }).and_then(|p| std::fs::read(p).ok()))
+    // Files' sound (its name ends in ".m4a", in hex); an iPhone's HEVC video,
+    // for ids ending "eeee"; a Pixel's H.264 for the rest
+    let (file, of) = if path.ends_with("2e6d3461") { (&SOUND, "WALK_SOUND") } else if path.ends_with("eeee") { (&HEVC, "WALK_VIDEO_HEVC") } else { (&FILE, "WALK_VIDEO") };
+    let file = file.get_or_init(|| std::env::var_os(of).and_then(|p| std::fs::read(p).ok()))
         .as_ref().ok_or("no video in this walk")?;
     let total = file.len() as u64;
     if start >= total { return Err("past the video's end".into()); }
@@ -3703,7 +3753,7 @@ fn walk_deep() -> Result<&'static commonty_photos_render::Deep, String> {
 pub fn photo(path: &str) -> Result<(Vec<u8>, &'static str, bool), String> {
     let mut parts = path.trim_start_matches('/').splitn(3, '/');
     if !parts.next().is_some_and(|t| t.starts_with("walk")) { return Err("no such picture".into()); }
-    let size = parts.next().unwrap_or("");
+    let size = match parts.next().unwrap_or("") { "ft" => "g2", "fp" => "s", s => s }; // Files' own
     let rest = parts.next().unwrap_or("");
     let id = rest.rsplit('/').next().unwrap_or("");
     let n = id.bytes().fold(0usize, |a, b| a.wrapping_mul(31).wrapping_add(b as usize));

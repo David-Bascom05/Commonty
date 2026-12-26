@@ -16,7 +16,7 @@ async function until(what, ready) {
 }
 
 // the device: names as app/device/src/files.rs makes them
-const device = { things: [], folders: [], held: null, asked: [], left: [], more: {} };
+const device = { things: [], folders: [], held: null, asked: [], left: [], more: {}, photos: [], changed: [] };
 const has = (n, name) => (name.endsWith("/") ? n.startsWith(name) : n === name);
 const taken = (n) => device.things.some((t) => t.name === n || t.name.startsWith(`${n}/`)) || device.folders.some((f) => f.startsWith(`${n}/`));
 const named = (path) => {
@@ -40,7 +40,7 @@ function relocate(pairs) {
 }
 const last = (n) => n.replace(/\/$/, "").split("/").pop() + (n.endsWith("/") ? "/" : "");
 const doing = {
-  list: () => ({ things: device.things.map((t) => ({ ...t })), folders: [...device.folders], arranges: true, apps: [], stars: [] }),
+  list: () => ({ token: "t", things: device.things.map((t) => ({ ...t })), folders: [...device.folders], arranges: true, apps: [], stars: [] }),
   newFolder: ({ name }) => { const made = named(`${name}/`); device.folders.push(made); return { name: made }; },
   rename: ({ name, to }) => relocate([[name, name.endsWith("/") ? `${to}/` : to]]),
   move: ({ names, to }) => relocate(names.map((n) => [n, (to ? `${to}/` : "") + last(n)])),
@@ -65,6 +65,13 @@ const answers = {
     const f = device.more[action.do] ?? doing[action.do];
     if (!f) throw `no such action: ${action.do}`;
     return f(action);
+  },
+  photos: ({ action }) => {
+    if (action.do === "named") return device.photos;
+    if (action.do === "session") return { token: "t" };
+    if (action.do === "details") return { name: "lake.jpg", taken: now, width: 40, height: 30, caption: "At the lake" };
+    device.changed.push(action.do);
+    return {};
   },
   leave: (said) => { device.left.push(said); },
   lock: () => { device.left.push("locked"); },
@@ -125,7 +132,7 @@ const tests = {
       check("nothing is asked of the device", !device.asked.length, device.asked);
       row("b.txt").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 300, clientY: 200 }));
       await until("the menu", () => menu().length);
-      check("a file's menu", menu().join() === "Open,Delete", menu());
+      check("a file's menu", menu().join() === "Open,Download,Delete", menu());
       document.querySelector(".fs c-sidebar c-button button").click();
       await until("the New menu", () => menu().includes("Upload files"));
       check("the New menu", menu().join() === "Upload files,Upload a folder", menu());
@@ -140,6 +147,38 @@ const tests = {
     files.look({ details: false });
     await until("the menu", () => document.querySelector(".c-menu"));
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  },
+  async "a file that cannot be shown is saved from where it is open, and says how far it is and why it is not"() {
+    const { go } = await import("/app.js");
+    await fresh(["model.blend"]);
+    let down = { active: false, count: 0, done: 0, sent: 0, total: 0, missing: 0, failed: [] };
+    const view = () => ({ active: false, paused: false, count: 0, done: 0, total: 0, sent: 0, left: null, asks: 0, items: [], down });
+    Object.assign(device.more, { uploads: view,
+      download: () => { down = { ...down, active: true, count: 1, sent: 2, total: 5 }; return view(); },
+      downloadStop: () => { down = { ...down, active: false, missing: 0, failed: [] }; return view(); } });
+    const box = () => document.querySelector(".fv-save"), button = (l) => [...(box()?.querySelectorAll("button") ?? [])].find((b) => b.textContent.trim() === l);
+    try {
+      go("file", { name: "model.blend", size: 5 });
+      await until("the button", () => button("Download"));
+      button("Download").click();
+      await until("how far it is", () => /Downloading, 2 B of 5 B/.test(box().textContent));
+      check("that very file", JSON.stringify(device.asked.find((a) => a.do === "download")) === JSON.stringify({ do: "download", names: ["model.blend"] }), device.asked);
+      down = { ...down, active: false, missing: 1, failed: [{ name: "model.blend", why: "the disk is full" }] };
+      await until("why it is not saved", () => box().textContent.includes("Not saved: the disk is full") && button("Download"));
+      button("Download").click();
+      await until("tried again", () => button("Stop"));
+      button("Stop").click();
+      await until("stopped", () => button("Download") && !box().textContent.includes("Not saved"));
+      go("files", {});
+      await until("the list", () => row("model.blend"));
+      (await import("/screens/files/files.js")).files.pick(["model.blend"]);
+      const top = document.querySelector(".fs-top [aria-label=Download]");
+      check("and from the list", Boolean(top));
+      top.click();
+      await until("the line", () => document.querySelector(".fs-line.out b")?.textContent === "0 of 1");
+      down = { ...down, active: false, missing: 1, failed: [{ name: "model.blend", why: "the disk is full" }] };
+      await until("told", () => document.querySelector(".fs-line .bad")?.textContent === "model.blend: the disk is full");
+    } finally { device.more = {}; }
   },
   async "a file renamed to a taken name is picked under the name it got"() {
     await fresh(["a.txt", "b.txt"]);
@@ -261,6 +300,81 @@ const tests = {
       }
     } finally { document.removeEventListener("click", hear); }
   },
+  async "search finds at each letter, on the same page, and Enter opens the first"() {
+    const many = Array.from({ length: 10_000 }, (_, i) => `f${String(i).padStart(5, "0")}.txt`);
+    await fresh(["Lake house/porch.txt", "Lake house/steps.bin", "lake.txt", ...many]);
+    const { here } = await import("/app.js");
+    const field = document.querySelector("c-header .search input"), page = document.querySelector(".fs");
+    let worst = 0;
+    const type = (t) => { const at = performance.now(); field.value = t; field.dispatchEvent(new Event("input", { bubbles: true })); document.body.getBoundingClientRect(); worst = Math.max(worst, performance.now() - at); };
+    const same = () => document.querySelector(".fs") === page && document.activeElement === field && field.isConnected;
+    field.focus();
+    for (const t of ["f", "f0", "f00", "f000", "f0004", "f00042"]) type(t);
+    check("found", names().join() === "f00042.txt", names().slice(0, 5));
+    for (const t of ["l", "la", "lak"]) type(t);
+    const kept = row("lake.txt");
+    type("lake");
+    // a folder's name finds what is in it
+    check("a folder's files too", names().slice().sort().join() === "Lake house/porch.txt,Lake house/steps.bin,lake.txt", names());
+    check("what is found again stays", row("lake.txt") === kept);
+    check("the field keeps its focus, on the same page", same());
+    type("nothing has this name");
+    check("it says so", document.querySelector(".fs-none")?.textContent === "Nothing found", document.querySelector(".fs-body").textContent.slice(0, 80));
+    const enter = () => field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    type("");
+    await until("emptied, all is back", () => names().length === 10_002);
+    check("still the same page", same());
+    type("steps");
+    enter();
+    check("Enter opens the first", here() === "file" && document.querySelector(".fv-bar .name").textContent === "steps.bin", here());
+    // one that cannot be shown says what it is and how large
+    await until("it is open", () => document.querySelector(".fv-other"));
+    check("what it is, and how large", /, 11 B$/.test(document.querySelector(".fv-other > b + span").textContent), document.querySelector(".fv-stage").innerHTML.slice(0, 600));
+    document.querySelector(".fv-bar [aria-label=Back]").click();
+    check("back to what was found", names().join() === "Lake house/steps.bin" && document.querySelector("c-header .search input").value === "steps", names());
+    // from an open file too, letter by letter, in the field as it then is
+    const { go } = await import("/app.js");
+    const now = () => document.querySelector("c-header .search input");
+    go("file", { name: "lake.txt" });
+    now().focus();
+    for (const c of "steps ") { const f = now(); f.setRangeText(c, f.value.length, f.value.length, "end"); f.dispatchEvent(new Event("input", { bubbles: true })); check(`"${c}" typed over an open file`, here() === "files" && document.activeElement === now() && now().selectionStart === now().value.length, now().value); }
+    check("found from an open file", now().value === "steps " && names().join() === "Lake house/steps.bin", names());
+    go("file", { name: "lake.txt" }); go("home");
+    now().value = "x"; now().dispatchEvent(new Event("input", { bubbles: true }));
+    check("a file that was left hears no more", here() === "home", here());
+    said["a letter typed over 10000 files, ms"] = Math.round(worst);
+    check(`the page hangs at a letter: ${Math.round(worst)} ms`, worst < 2000); // this is for a hang alone
+  },
+  async "a file of any kind can be read once it is open, or says what it is"() {
+    const { go } = await import("/app.js");
+    const { kindOf } = await import("/screens/files/kinds.js");
+    const kinds = ["model.blend", "letter.eml", "paper.pdf", "lake.jpg", "swim.mp4", "song.mp3", "plan.md", "run.py", "notes.txt"];
+    const rgb = (c) => { const [r, g, b, a = 1] = c.match(/[\d.]+/g).map(Number); return { a, l: [r, g, b].map((v) => (v /= 255) <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4).reduce((t, v, i) => t + v * [.2126, .7152, .0722][i], 0) }; };
+    const ground = (e) => { for (; e; e = e.parentElement) { const c = rgb(getComputedStyle(e).backgroundColor); if (c.a === 1) return c.l; } return 1; };
+    answers.open_thing = ({ name }) => ({ name, size: 5, text: /\.(md|py|txt)$/.test(name) ? "words" : null });
+    await fresh(kinds);
+    for (const t of device.things) t.size = 5;
+    // the first was asked for and not saved: that is read there too
+    device.more.uploads = () => ({ active: false, paused: false, count: 0, done: 0, total: 0, sent: 0, left: null, asks: 0, items: [], down: { active: false, count: 1, done: 0, sent: 0, total: 5, missing: 1, failed: [{ name: "model.blend", why: "the disk is full" }] } });
+    window.dispatchEvent(new CustomEvent("commonty-changed", { detail: { services: ["files"] } }));
+    await until("their sizes", () => all(".fs-body [data-id]").every((r) => r.textContent.includes("5 B")));
+    try {
+      for (const name of kinds) {
+        go("file", { name }); // as from the search over every app, which says no size
+        const words = () => all(".fv-stage *").filter((e) => [...e.childNodes].some((n) => n.nodeType === 3 && n.data.trim()) && e.getClientRects().length);
+        if (name === "model.blend") await until("why it is not saved", () => document.querySelector(".fv-save .bad"));
+        await until(`${name} open`, () => words().length || document.querySelector(".fv-stage :is(img, video, audio)"));
+        for (const e of words()) {
+          const [a, b] = [rgb(getComputedStyle(e).color).l, ground(e)].sort((x, y) => y - x), contrast = (a + .05) / (b + .05);
+          check(`${name}: "${e.textContent.slice(0, 20)}" can be read`, contrast >= 4.5, contrast.toFixed(1));
+        }
+        // the bytes here are no sound: that is what it is and its size, not the page's own words for it
+        if (name === "song.mp3") await until("the sound that cannot play", () => document.querySelector(".fv-other"));
+        if (document.querySelector(".fv-other")) check(`${name}: its size`, /, 5 B$/.test(document.querySelector(".fv-other > b + span").textContent), document.querySelector(".fv-other").textContent);
+        check(`${name}: the stage is the viewer's own dark`, ground(document.querySelector(".fv-stage")) < .05, kindOf(name));
+      }
+    } finally { delete answers.open_thing; device.more = {}; }
+  },
   async "ten thousand files stay as they are while others come in"() {
     const many = Array.from({ length: 10_000 }, (_, i) => `f${String(i).padStart(5, "0")}.txt`);
     await fresh(many);
@@ -332,6 +446,57 @@ const tests = {
     line.querySelector("[aria-label=Close]").click();
     await until("closed", () => line.hidden);
   },
+  async "small pictures are asked for where the list stands, not where it was scrolled past"() {
+    performance.setResourceTimingBufferSize(20_000);
+    performance.clearResourceTimings();
+    await fresh(Array.from({ length: 10_000 }, (_, i) => `p${String(i).padStart(5, "0")}.jpg`));
+    const box = document.querySelector(".fs-body");
+    for (let i = 0; i < 40; i++) { box.scrollTop += 3000; await frame(); }
+    const view = box.getBoundingClientRect();
+    const seen = () => all(".fs-body [data-id]").filter((r) => { const q = r.getBoundingClientRect(); return q.bottom > view.top && q.top < view.bottom; });
+    const t = performance.now();
+    await until("those in view", () => seen().length > 5 && seen().every((r) => r.querySelector("img")?.naturalWidth));
+    const ms = Math.round(performance.now() - t), asked = performance.getEntriesByType("resource").filter((r) => r.name.includes("/ft/")).length;
+    said["small pictures after scrolling by 2700 rows, ms"] = ms; said["small pictures asked for"] = asked;
+    check(`no more than what stood in view: ${asked}`, asked < 120); // of 2700 rows scrolled past
+    check(`they hang: ${ms} ms`, ms < 20_000); // the count above is the limit; this is for a hang alone
+    check("and back at the top", (box.scrollTop = 0, true));
+    await until("the first ones", () => row("p00000.jpg")?.querySelector("img")?.naturalWidth && !row("p00000.jpg").querySelector(".thumb .icon"));
+  },
+};
+
+// made-up photos, by the names the device gives them
+tests["photos are shown by their names, opened, and changed nowhere here"] = async () => {
+  const { go, status } = await import("/app.js");
+  const id = (n) => String(n).repeat(64), dir = "Photos/2026/12 December";
+  device.photos = ["lake.jpg", "lake (2).jpg"].map((n, i) => ({ id: id(i + 1), name: `${dir}/${n}`, size: 9, time: now, media: 0, w: 40, h: 30 }));
+  const list = doing.list;
+  doing.list = () => ({ ...list(), apps: [{ app: "photos", name: `photos/o/${id("a")}`, size: 5, time: now }, { app: "git", name: "git/tips", size: 5, time: now }] });
+  const shown = () => all(".fs-body .t").map((t) => t.textContent);
+  try {
+    // off: they are nowhere, and Photos is not asked
+    await fresh([`${dir}/lake.jpg`, "b.txt"]);
+    go("files", { view: "search", query: "lake" }); await until("the search", () => names().length === 1);
+    status.settings.filesApps = true;
+    go("files", { view: "apps" }); await until("the apps' folders", () => shown().join() === "git,Photos");
+    go("files", { view: "apps", folder: dir }); await until("the photos", () => shown().join() === "lake (2).jpg,lake.jpg");
+    // asked for as Photos has it, not by a name of Files
+    const pictures = () => performance.getEntriesByType("resource").map((e) => e.name).filter((n) => n.includes("/t/g/"));
+    await until("their small pictures", () => pictures().length >= 2);
+    check("each its own", [1, 2].every((n) => pictures().some((u) => u.endsWith(id(n)))), pictures());
+    check("no letters", !document.querySelector(".fs").textContent.includes("aaaa"));
+    // one of the person's own is called the same: Delete is for theirs alone
+    go("files", { view: "search", query: "lake" }); await until("both kinds", () => names().length === 3);
+    click(id(1)); key("Delete"); key("F2"); await frame();
+    check("a photo is not deleted or renamed", !device.asked.length && !document.querySelector(".fs-name") && device.things.length === 2, device.asked);
+    go("files", { view: "apps", folder: dir }); await until("the photos again", () => names().length === 2);
+    row(id(1)).dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    await until("the viewer", () => document.querySelector(".ph-viewer .ph-fact"));
+    check("only looked at", all(".ph-bar button").map((b) => b.ariaLabel).join() === "Back,Details" && !document.querySelector(".ph-viewer textarea"), all(".ph-bar button").map((b) => b.ariaLabel));
+    check("nothing of Photos changed", !device.changed.some((d) => ["trash", "hide", "edit", "caption", "favourite"].includes(d)), device.changed);
+    document.querySelector(".ph-bar button").click();
+    await until("back at it", () => picked().join() === id(1));
+  } finally { doing.list = list; status.settings.filesApps = false; go("files"); }
 };
 
 async function run() {
