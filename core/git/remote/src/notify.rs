@@ -233,7 +233,19 @@ pub fn list(c: &mut dyn Storage, local: &Local, most: usize) -> Value {
     all.sort_by_key(|e| std::cmp::Reverse(e.time));
     // the runs that failed, the moment they did (this device sends the jobs)
     let failed = crate::dispatch::Queue::at(&local.dir).runs().notices();
-    let unread = all.iter().filter(|e| e.time > kept.read).count() + failed.iter().filter(|f| f.at > kept.read).count();
+    let mut sites = Vec::new();
+    if local.sites.is_some() {
+        for (_, repo, watch) in followed(c, local, &kept).into_iter().filter(|(o, ..)| *o == local.username) {
+            if watch == Watch::Ignore {
+                continue;
+            }
+            match crate::siteapp::notices(c, local, &repo) {
+                Ok(its) => sites.extend(its.into_iter().map(|n| (repo.clone(), n))),
+                Err(e) => eprintln!("git: the site of {repo}: {e}"),
+            }
+        }
+    }
+    let unread = sites.iter().filter(|(_, n)| n.at > kept.read).count() + all.iter().filter(|e| e.time > kept.read).count() + failed.iter().filter(|f| f.at > kept.read).count();
     all.truncate(most);
     let who = |k: &Key| by_names.get(k).cloned().unwrap_or_else(|| format!("member {}", &crate::record::hex(k)[..8]));
     let mut items: Vec<Value> = failed
@@ -243,6 +255,11 @@ pub fn list(c: &mut dyn Storage, local: &Local, most: usize) -> Value {
             "what": "ci failed", "by": "CI", "time": f.at, "text": format!("failed: {}", f.job), "why": "yours",
             "unread": f.at > kept.read, "commit": f.commit,
         }))
+        .chain(sites.iter().map(|(repo, n)| json!({
+            "owner": local.username, "repo": repo, "number": 0, "pull": false, "title": n.label,
+            "what": n.what, "by": "Site", "time": n.at, "text": n.summary, "why": "yours",
+            "unread": n.at > kept.read, "commit": n.commit,
+        })))
         .collect();
     let mut out = json!({
         "unread": unread,

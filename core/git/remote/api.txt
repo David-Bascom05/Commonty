@@ -1064,6 +1064,12 @@ crate::signed: pub trait Record: Serialize + DeserializeOwned + Clone :: fn repo
 crate::signed: pub trait Record: Serialize + DeserializeOwned + Clone :: fn seq(&self) -> u64
 crate::signed: pub trait Record: Serialize + DeserializeOwned + Clone :: fn shape_ok(&self) -> bool
 crate::signed: pub type Moved = (Vec<(String, Vec<u8>)>, BTreeMap<String, u64>)
+crate::siteapp: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Notice
+crate::siteapp: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Notice :: pub at: u64
+crate::siteapp: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Notice :: pub commit: String
+crate::siteapp: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Notice :: pub label: String
+crate::siteapp: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Notice :: pub summary: String
+crate::siteapp: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Notice :: pub what: &'static str
 crate::siteapp: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Change
 crate::siteapp: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Change :: Build
 crate::siteapp: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Change :: Forget { id: String }
@@ -1082,6 +1088,7 @@ crate::siteapp: pub fn check(c: &mut dyn Storage, local: &Local, repo: &str, pic
 crate::siteapp: pub fn end_previews(c: &mut dyn Storage, local: &Local, repo: &str) -> Result<(), String>
 crate::siteapp: pub fn labels(c: &mut dyn Storage) -> Vec<String>
 crate::siteapp: pub fn note_suspended(c: &mut dyn Storage, local: &Local, repo: &str, sites: &BTreeSet<String>) -> Result<(), String>
+crate::siteapp: pub fn notices(c: &mut dyn Storage, local: &Local, repo: &str) -> Result<Vec<Notice>, String>
 crate::siteapp: pub fn run(c: &mut dyn Storage, local: &Local, repo: &str, change: Option<Change>) -> Result<Value, String>
 crate::siteapp: pub fn unbuilts(local: &Local) -> Result<Vec<String>, String>
 crate::sites: #[derive(Clone, Debug, PartialEq, Eq, Serialize)] pub struct Now
