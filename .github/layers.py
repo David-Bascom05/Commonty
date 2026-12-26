@@ -40,6 +40,8 @@ LAYERS = {
     "core/feed": CORE,
     # S3 and public sites over a store: the app serves them here, a box there
     "core/buckets": CORE,
+    # links for people outside, for every app that shares: a box serves them
+    "core/links": CORE,
     "core/network": CORE,
     "core/control": CORE,
     "core/compute": CORE,

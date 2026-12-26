@@ -18,6 +18,28 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+/// A file's chunks, each with what opens it alone, and the file's size.
+/// `known` gives the hash of a chunk by its key, which is then not read again.
+pub fn chunks(content: &Content<'_>, name: &str, known: &HashMap<&str, &str>) -> Result<(Vec<Chunk>, u64), String> {
+    let file = content.range_file(name)?;
+    let mut chunks = Vec::new();
+    let mut at = 0u64;
+    for opener in file.openers() {
+        let key = serde_json::to_string(&opener).map_err(|e| e.to_string())?;
+        let len = opener.size() as u64;
+        let hash = match known.get(key.as_str()) {
+            Some(hash) => hash.to_string(),
+            None => hex::encode(Sha256::digest(file.read_range(at, len)?)),
+        };
+        at += len;
+        chunks.push(Chunk { hash, len, key });
+    }
+    if at != file.size() {
+        return Err("a file's chunks do not add up to its size".into());
+    }
+    Ok((chunks, at))
+}
+
 /// The list of everything in the bucket. `content` is its space, open. `last`
 /// is the list published before: a chunk it names is not read again for its
 /// hash. The bucket's space holds the bucket alone, which openers require.
@@ -39,22 +61,7 @@ pub fn list(
     let mut files = std::collections::BTreeMap::new();
     for name in view.files.keys().filter(|n| !n.starts_with(OWN)) {
         let Some(kept) = view.kept(name) else { continue };
-        let file = content.range_file(name)?;
-        let mut chunks = Vec::new();
-        let mut at = 0u64;
-        for opener in file.openers() {
-            let key = serde_json::to_string(&opener).map_err(|e| e.to_string())?;
-            let len = opener.size() as u64;
-            let hash = match known.get(key.as_str()) {
-                Some(hash) => hash.to_string(),
-                None => hex::encode(Sha256::digest(file.read_range(at, len)?)),
-            };
-            at += len;
-            chunks.push(Chunk { hash, len, key });
-        }
-        if at != file.size() {
-            return Err("a file's chunks do not add up to its size".into());
-        }
+        let (chunks, at) = chunks(content, name, &known)?;
         let kind = kept.headers.get("content-type").cloned().unwrap_or_else(|| "application/octet-stream".into());
         files.insert(name.clone(), File { size: at, etag: kept.etag, modified: kept.time, kind, chunks });
     }

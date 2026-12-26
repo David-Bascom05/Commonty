@@ -2454,6 +2454,7 @@ impl Service {
             "git/number" if post => self.git_number(body, now),
             "ordered" if post => self.order_list(body, now),
             "ordered/read" if post => self.read_list(body, now),
+            "ordered/read-many" if post => self.read_lists(body, now),
             "allowance/key" if method == "GET" => self.allowance_key(query, now),
             "allowance/issue" if post => self.allowance_issue(body, now, rng),
             "allowance/check" if post => self.allowance_check(body, now),

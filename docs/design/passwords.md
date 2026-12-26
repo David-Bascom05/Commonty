@@ -515,8 +515,8 @@ sharing link, as Photos' "anyone with the link" links are (photos.md):
   server; the link opens on Commonty's public link page in any browser.
 - The record in `sends/` keeps what the member needs to list, copy again or
   delete it. Deleting a Send, or its expiry passing, deletes the link's
-  file on the boxes; a password wraps the key with Argon2id on the
-  opener's side.
+  file on the boxes; a password is stretched in the opener's browser and
+  goes into the key (links.md, Decided: PBKDF2, which every browser has).
 - The number of opens is counted by the box that serves it: a promise an
   honest box keeps, not a lock. Whoever opened it may have kept it.
 - A Send made in a Bitwarden app (David, 2026-12-20: Send stays on there):

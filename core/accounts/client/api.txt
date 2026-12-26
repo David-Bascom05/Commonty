@@ -58,6 +58,7 @@ crate::content: impl Users :: pub fn remember_content(&self, receipts: &[Receipt
 crate::ordered: impl Users
 crate::ordered: impl Users :: pub fn order_list(&self, account: &Key, by: &dyn Speaker, id: &Key, next: &Order) -> Result<(), String>
 crate::ordered: impl Users :: pub fn read_list(&self, account: &Key, id: &Key) -> Result<(Option<Order>, u64), String>
+crate::ordered: impl Users :: pub fn read_lists(&self, lists: &[(Key, Key)]) -> Result<(Vec<Option<Order>>, u64), String>
 crate::ownership: pub fn open(copies: &[Sealed], secret: &SecretKey) -> Result<Record, String>
 crate::ownership: pub fn seal(record: &Record, admins: &[Key]) -> Result<Vec<Sealed>, String>
 crate::ownership: pub fn seal_targets(published: &[AdminKey], listed: &[String], state: &commonty_accounts_worker::service::State, fleet: &Key) -> Result<Vec<Key>, String>

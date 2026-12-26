@@ -1,0 +1,14 @@
+# commonty-links-boxes: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: #[derive(Clone)] pub struct Asked
+crate: impl Asked
+crate: impl Asked :: pub fn new(users: Arc<Users>) -> Asked
+crate: impl Asked :: pub fn sent(&self, account: &Key, by: &Key, bytes: &[u8], signature: &[u8; 64], now: u64) -> bool
+crate: impl Worker for Asked
+crate: pub fn list_id(account: &Key) -> Key
+crate: pub fn next_number(users: &Users, account: &Key) -> Result<u64, String>
+crate: pub fn order(users: &Users, account: &Key, by: &dyn Speaker, index: &Index) -> Result<(), String>
+crate: pub fn parts(content: &Content<'_>, id: &Key, packs: u32, last: Option<&Parts>) -> Result<Parts, String>
+crate: pub fn put_pack(content: &mut Content<'_>, id: &Key, pack: u32, from: &mut dyn Read, time: u64) -> Result<(), String>
+crate: pub fn remove_packs(content: &mut Content<'_>, id: &Key) -> Result<(), String>
+crate: pub fn sign(users: &Users, account: &Key, by: &dyn Speaker, bytes: &[u8]) -> [u8; 64]
+crate: pub fn stage(door: &Door, asked: &Asked, account: &Key, by: &Key, bytes: &[u8], signature: &[u8; 64], now: u64) -> Result<Vec<String>, Refused>
