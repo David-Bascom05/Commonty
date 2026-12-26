@@ -290,10 +290,18 @@
   .pages-screen .calwd { display: inline; width: 40px; font-size: var(--t-sm); color: var(--ink-4); }
   .pages-screen .calrow { flex: 1 0 100%; padding: 8px 10px; }
 }
-.pages-screen .photocard { flex-direction: column; align-items: flex-start; gap: 6px; }
+.pages-screen .photocard { align-items: center; gap: 6px; }
+.pages-screen .photocard.seen { position: relative; width: fit-content; max-width: 100%; min-width: 128px; min-height: 48px; }
+.pages-screen .photocard.seen > .dbx,
+.pages-screen .photocard.seen > .fsave { position: absolute; top: 8px; right: 8px; margin: 0; border-radius: var(--r-sm); background: var(--paper); }
+.pages-screen .photocard.seen > .fsave { right: 40px; padding: 4px 10px; }
+@media (hover: hover) {
+  .pages-screen .photocard.seen:not(:hover, :focus-within) > .dbx,
+  .pages-screen .photocard.seen:not(:hover, :focus-within) > .fsave { opacity: 0; }
+}
 .pages-screen .pphoto { max-width: 100%; max-height: 520px; border-radius: var(--r); object-fit: contain; background: var(--panel); }
 .pages-screen .ppick,
-.pages-pop .ppick { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 4px; max-height: 420px; overflow-y: auto; }
+.pages-pop .ppick { width: min(480px, 84vw); display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 4px; max-height: 420px; overflow-y: auto; }
 .pages-screen .ppicktile,
 .pages-pop .ppicktile { padding: 0; border: 0; background: var(--panel); aspect-ratio: 1; cursor: pointer; }
 .pages-screen .ppicktile img,
@@ -302,6 +310,9 @@
 .pages-screen .psaid { margin: 18px 4px 0; padding: 8px 10px; border-radius: var(--r-sm); background: var(--panel); font-size: 12px; color: var(--ink-3); }
 .pages-screen .psaid summary { cursor: pointer; color: var(--danger, var(--ink-2)); }
 .pages-screen .psaid p { margin: 6px 0 0; overflow-wrap: anywhere; font-family: var(--mono, monospace); }
+.pages-pop > .dbform { width: min(340px, 84vw); }
+.pages-pop > .pbuttonform { width: min(420px, 84vw); }
+.pages-pop > .pgone { width: min(400px, 84vw); max-height: 60vh; overflow-y: auto; }
 .pages-pop .pgone { display: flex; flex-direction: column; }
 .pages-pop .pgonerow { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--line-soft, var(--edge)); }
 .pages-pop .pgonerow:last-child { border-bottom: 0; }
