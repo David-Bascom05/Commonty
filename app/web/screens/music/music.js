@@ -1321,8 +1321,8 @@ function sym(label, name, className, disabled, onclick, pressed = null) {
 }
 // how loud, of 100, as this device has it; `before`: where it was when it was silenced
 const LOUD = "commonty.music.volume";
-const kept = () => { try { const v = Number(localStorage.getItem(LOUD) ?? 100); return v >= 0 && v <= 100 ? Math.round(v) : 100; } catch { return 100; } };
-let volume = kept(), before = volume || 100;
+const keptVolume = () => { try { const v = Number(localStorage.getItem(LOUD) ?? 100); return v >= 0 && v <= 100 ? Math.round(v) : 100; } catch { return 100; } };
+let volume = keptVolume(), before = volume || 100;
 const tellVolume = () => ask({ do: "control", op: "volume", to: volume });
 function setVolume(to) {
   if (to) before = to;
