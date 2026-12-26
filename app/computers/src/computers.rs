@@ -381,6 +381,10 @@ pub trait ComputersExt {
     fn computers_listed(&self, sitting: &Sitting, username: &str) -> Result<(Value, Option<String>), String>;
     fn keep_computers(&self, username: &str, all: &Value);
     fn computers_kept(&self, username: &str) -> Option<Value>;
+    fn nows_kept(&self, sitting: &Sitting, username: &str) -> Value;
+    fn keep_now(&self, sitting: &Sitting, username: &str, id: &str, v: &Value);
+    fn seal_kept(&self, file: &str, v: &Value);
+    fn unsealed(&self, file: &str, username: &str) -> Option<Value>;
     fn computer_by_id(&self, sitting: &Sitting, username: &str, id: &str) -> Result<Value, String>;
     fn computer_now(&self, sitting: &Sitting, username: &str, id: &str) -> Result<Value, String>;
     fn computer_address(&self, name: &str) -> Result<(String, Value), String>;
@@ -422,6 +426,7 @@ impl ComputersExt for Device {
             "list" => {
                 let (all, error) = self.computers_listed(sitting, &username)?;
                 let mut v = list_shown(&all, &username);
+                v["nows"] = self.nows_kept(sitting, &username);
                 if let Some(e) = error {
                     v["error"] = json!(e);
                 }
@@ -437,7 +442,11 @@ impl ComputersExt for Device {
                         LIST.with(|| sitting.stands(), |l| l.keep_good(&username, v.clone()));
                     }),
                 };
-                Ok(all.map(|a| list_shown(&a, &username)).unwrap_or(Value::Null))
+                Ok(all.map(|a| {
+                    let mut v = list_shown(&a, &username);
+                    v["nows"] = self.nows_kept(sitting, &username);
+                    v
+                }).unwrap_or(Value::Null))
             }
             "create" => {
                 let mut id = [0u8; 8];
@@ -461,7 +470,10 @@ impl ComputersExt for Device {
                     eprintln!("computers: what one is doing now: {why}");
                 }
                 sitting.memory(|Said(last)| *last = why);
-                now
+                let mut v = now?;
+                v["at"] = json!(commonty_app_device::device::now());
+                self.keep_now(sitting, &username, id, &v);
+                Ok(v)
             }
             "terminal" => {
                 let id = action["id"].as_str().ok_or("which computer")?;
@@ -491,37 +503,75 @@ impl ComputersExt for Device {
     }
 
     fn keep_computers(&self, username: &str, all: &Value) {
+        self.seal_kept(KEPT_LIST, &json!({ "who": username, "list": all }));
+    }
+
+    fn seal_kept(&self, file: &str, v: &Value) {
         let Ok(key) = self.controller_key() else { return };
-        let plain = Zeroizing::new(json!({ "who": username, "list": all }).to_string());
+        let plain = Zeroizing::new(v.to_string());
         let Ok(sealed) = commonty_storage::keys::seal_to(&key.seal_public(), plain.as_bytes()) else { return };
-        if let Err(e) = commonty_storage::boxes::atomic_write(&self.dir, KEPT_LIST, &sealed, None) {
-            eprintln!("computers: the list not kept: {e}");
+        if let Err(e) = commonty_storage::boxes::atomic_write(&self.dir, file, &sealed, None) {
+            eprintln!("computers: {file} not written: {e}");
         }
     }
 
-    // the list kept on the device, with only the key kept for this sitting:
-    // never waits on the client
     fn computers_kept(&self, username: &str) -> Option<Value> {
+        self.unsealed(KEPT_LIST, username).map(|v| v["list"].clone())
+    }
+
+    // what this account kept on the device, with only the key kept for this
+    // sitting: never waits on the client
+    fn unsealed(&self, file: &str, username: &str) -> Option<Value> {
         let key = self.this_sitting()?.memory(|k: &mut KeptKey| k.0.clone())??;
-        let sealed = std::fs::read(self.dir.join(KEPT_LIST)).ok()?;
+        let sealed = std::fs::read(self.dir.join(file)).ok()?;
         let plain = Zeroizing::new(key.unseal(&sealed).ok()?);
         let v: Value = serde_json::from_slice(&plain).ok()?;
-        (v["who"] == username).then(|| v["list"].clone())
+        (v["who"] == username).then_some(v)
+    }
+
+    // what each computer was doing when its box last said, by id, each with
+    // its `at`: this sitting's, or the ones kept on the device
+    fn nows_kept(&self, sitting: &Sitting, username: &str) -> Value {
+        let had = sitting.memory(|k: &mut KeptNows| k.who == username).unwrap_or(false);
+        if !had {
+            let kept = self.unsealed(KEPT_NOWS, username).and_then(|v| v["nows"].as_object().cloned()).unwrap_or_default();
+            sitting.memory(|k: &mut KeptNows| {
+                if k.who != username {
+                    *k = KeptNows { who: username.into(), by: kept, wrote: 0 };
+                }
+            });
+        }
+        sitting.memory(|k: &mut KeptNows| Value::Object(k.by.clone())).unwrap_or_else(|| json!({}))
+    }
+
+    // the newest word on one, in memory at once and on the device at most
+    // once in NOWS_EVERY: an open page looks every few seconds
+    fn keep_now(&self, sitting: &Sitting, username: &str, id: &str, v: &Value) {
+        self.nows_kept(sitting, username);
+        let listed = LIST.with(|| sitting.stands(), |l| l.good(username)).flatten();
+        let write = sitting.memory(|k: &mut KeptNows| k.keep(id, v, listed.as_ref(), commonty_app_device::device::now())).flatten();
+        if let Some(by) = write {
+            self.seal_kept(KEPT_NOWS, &json!({ "who": username, "nows": by }));
+        }
     }
 
     // one of the member's computers by id, as the controller last said
     fn computer_by_id(&self, sitting: &Sitting, username: &str, id: &str) -> Result<Value, String> {
         let (all, _) = self.computers_listed(sitting, username)?;
-        all["computers"].as_array().and_then(|l| l.iter().find(|c| c["id"] == id).cloned())
-            .filter(|c| c["kind"].as_str().unwrap_or(commonty_control_worker::compute::KIND_COMPUTER) == commonty_control_worker::compute::KIND_COMPUTER)
-            .ok_or_else(|| "no computer of yours by that id".into())
+        one_computer(&all, id).ok_or_else(|| "no computer of yours by that id".into())
     }
 
     /// What one of the member's computers is doing now, asked of the box it
     /// runs on over the transport (commonty_storage_net::compute_now), with
     /// this device's own connections to it
     fn computer_now(&self, sitting: &Sitting, username: &str, id: &str) -> Result<Value, String> {
-        let c = self.computer_by_id(sitting, username, id)?;
+        // the list this device has names its box: a look never waits for the
+        // controller, which the page asks beside it
+        let have = LIST.with(|| sitting.stands(), |l| l.good(username)).flatten().and_then(|l| one_computer(&l, id));
+        let c = match have {
+            Some(c) => c,
+            None => self.computer_by_id(sitting, username, id)?,
+        };
         let name = c["name"].as_str().unwrap_or_default().to_string();
         let mine = connects(&self.dir).remove(&format!("{username}/{name}")).unwrap_or_default();
         let key: [u8; 32] = hex::decode(c["boxKey"].as_str().unwrap_or_default()).ok().and_then(|k| k.try_into().ok())
@@ -767,6 +817,44 @@ pub fn forget(ended: u64) {
 
 // the last list, beside the device's files, sealed to its key
 const KEPT_LIST: &str = "computers-kept";
+// what each was doing at its last look, the same way
+const KEPT_NOWS: &str = "computers-now-kept";
+/// the least between two writes of KEPT_NOWS
+const NOWS_EVERY: u64 = 60;
+
+/// What each computer was doing when its box last said, by id
+#[derive(Default)]
+struct KeptNows {
+    who: String,
+    by: serde_json::Map<String, Value>,
+    wrote: u64,
+}
+impl OfSitting for KeptNows {
+    const APP: &'static str = "computers";
+}
+
+impl KeptNows {
+    /// `v` kept as `id`'s newest, those no longer in the list dropped; what
+    /// to write to the device when that is due
+    fn keep(&mut self, id: &str, v: &Value, listed: Option<&Value>, now: u64) -> Option<serde_json::Map<String, Value>> {
+        self.by.insert(id.into(), v.clone());
+        if let Some(l) = listed {
+            self.by.retain(|k, _| one_computer(l, k).is_some());
+        }
+        // a clock set back counts as due
+        if self.wrote <= now && now < self.wrote.saturating_add(NOWS_EVERY) {
+            return None;
+        }
+        self.wrote = now;
+        Some(self.by.clone())
+    }
+}
+
+/// The computer `id` in the controller's list, never a game server
+fn one_computer(list: &Value, id: &str) -> Option<Value> {
+    list["computers"].as_array()?.iter().find(|c| c["id"] == id)
+        .filter(|c| c["kind"].as_str().unwrap_or(commonty_control_worker::compute::KIND_COMPUTER) == commonty_control_worker::compute::KIND_COMPUTER).cloned()
+}
 
 /// SSH's wire strings: a u32 length, then the bytes
 fn ssh_string<'a>(b: &mut &'a [u8]) -> Option<&'a [u8]> {
@@ -990,6 +1078,23 @@ mod tests {
         tx.send(()).unwrap();
         slow.join().unwrap();
         assert!(!list.with(|| Some(0), |p| p.asking).unwrap());
+    }
+
+    // an open page looks every four seconds: the device's disk is written
+    // once a minute, and a purged computer's numbers go
+    #[test]
+    fn the_last_numbers_are_kept_a_minute_apart() {
+        let list = json!({ "computers": [{ "id": "a" }, { "id": "b" }, { "id": "g", "kind": "game-server" }] });
+        let mut k = KeptNows::default();
+        let start = 1_797_000_000u64;
+        let writes = (0..180).step_by(4).filter(|t| k.keep("a", &json!({ "at": start + t }), Some(&list), start + t).is_some()).count();
+        assert_eq!(writes, 3);
+        assert_eq!(k.by["a"]["at"], start + 176, "the newest is in memory at once");
+        k.keep("b", &json!({}), Some(&list), start + 180);
+        k.keep("b", &json!({}), Some(&json!({ "computers": [{ "id": "b" }] })), start + 181);
+        assert_eq!(k.by.keys().collect::<Vec<_>>(), ["b"]);
+        assert!(k.keep("b", &json!({}), None, start - 500).is_some(), "a clock set back");
+        assert!(one_computer(&list, "g").is_none(), "a game server is Games'");
     }
 
     #[test]

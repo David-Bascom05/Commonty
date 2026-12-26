@@ -819,7 +819,11 @@ Built:
   (the person's own terminal running the command: `$TERMINAL`, the
   system's default, then the usual ones; Terminal on a Mac), Open in
   VS Code (shown disabled: not built yet) and its `.internal` name; Now, its CPU, memory, system and home disk every four
-  seconds; and Activity. Each call to the controller is signed by the
+  seconds; and Activity. The last numbers are drawn at once with their age
+  (kept on the device, sealed to its key, written at most once a minute),
+  then each box's as it answers, waiting for neither the controller nor
+  another box. A share under 1 % is said as such, never 0, and a number
+  the box did not give is said to be unknown. Each call to the controller is signed by the
   device. The SSH key a computer lets in is the creating device's own,
   made in the app and kept sealed to the device key.
 - The room for a new computer (`compute::Computers::room`, in the
