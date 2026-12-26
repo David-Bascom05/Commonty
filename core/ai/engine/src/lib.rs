@@ -36,7 +36,7 @@ unsafe extern "C" {
     fn ce_gpu_memory(name: *mut c_char, cap: c_int) -> c_ulonglong;
 }
 
-type Said = unsafe extern "C" fn(*mut c_void, *const c_char, c_int) -> c_int;
+type Said = unsafe extern "C" fn(*mut c_void, *const c_char, c_int, c_int, c_int) -> c_int;
 
 #[repr(C)]
 #[derive(Default)]
@@ -290,9 +290,17 @@ pub fn gpu() -> Option<(String, u64)> {
     (memory > 0).then(|| (unsafe { CStr::from_ptr(name.as_ptr()) }.to_string_lossy().into_owned(), memory))
 }
 
+/// What `answer` is told
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Told<'a> {
+    /// the conversation is still being read: so many of its new tokens, of so many
+    Read(u32, u32),
+    Text(&'a str),
+}
+
 /// What the C layer tells `answer`: whole characters go on, a character cut between two pieces waits for the rest.
 struct Teller<'a> {
-    out: &'a mut dyn FnMut(&str) -> bool,
+    out: &'a mut dyn FnMut(Told<'_>) -> bool,
     part: Vec<u8>,
 }
 
@@ -307,15 +315,15 @@ impl Teller<'_> {
         };
         let text = String::from_utf8_lossy(&self.part[..whole]).into_owned();
         self.part.drain(..whole);
-        (self.out)(&text)
+        (self.out)(Told::Text(&text))
     }
 }
 
-unsafe extern "C" fn said(to: *mut c_void, bytes: *const c_char, n: c_int) -> c_int {
+unsafe extern "C" fn said(to: *mut c_void, bytes: *const c_char, n: c_int, read: c_int, all: c_int) -> c_int {
     // SAFETY: `to` is the Teller `answer` holds for the whole call, on this thread; bytes are valid for n.
     let (t, b) = unsafe { (&mut *(to as *mut Teller), std::slice::from_raw_parts(bytes as *const u8, n.max(0) as usize)) };
     // a panic must not cross the C layer: it ends the answer
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| t.take(b))).map_or(1, |go| c_int::from(!go))
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| if all > 0 { (t.out)(Told::Read(read as u32, all as u32)) } else { t.take(b) })).map_or(1, |go| c_int::from(!go))
 }
 
 /// A chat model (GGUF).
@@ -359,13 +367,27 @@ impl Llama {
     }
 
     /// Answers a conversation (role and words, oldest first), telling `out` each piece as it is written; `out`
-    /// answers whether to go on, and is asked with an empty piece while the conversation is still being read.
+    /// answers whether to go on, and is told how far it is while the conversation is still being read.
     /// A last message of the "assistant" is an answer cut short: only what comes after it is told.
     /// What was read stays in the model's memory until `forget`, `chat` or a conversation that does not go on
     /// from it, so the next message of the same one is not read from the start. `Error::Audio` is a conversation
     /// too long for the context.
-    pub fn answer(&mut self, messages: &[(&str, &str)], max_new: usize, how: Sampling, out: &mut dyn FnMut(&str) -> bool) -> Result<Answered, Error> {
-        if messages.is_empty() || max_new == 0 {
+    pub fn answer(&mut self, messages: &[(&str, &str)], max_new: usize, how: Sampling, out: &mut dyn FnMut(Told<'_>) -> bool) -> Result<Answered, Error> {
+        if max_new == 0 {
+            return Err(Error::Audio);
+        }
+        self.converse(messages, max_new, false, how, out)
+    }
+
+    /// Reads a conversation whose last message is still being typed, and answers nothing: the `answer` to it, with
+    /// room for `max_new`, goes on from there. Stopped, what was read by then counts. Changed at its start, only
+    /// the draft is read again and not what was said before it
+    pub fn read(&mut self, messages: &[(&str, &str)], max_new: usize, out: &mut dyn FnMut(Told<'_>) -> bool) -> Result<Answered, Error> {
+        self.converse(messages, max_new, true, Sampling { temperature: 0.0, top_p: 1.0, seed: 0 }, out)
+    }
+
+    fn converse(&mut self, messages: &[(&str, &str)], max_new: usize, only_read: bool, how: Sampling, out: &mut dyn FnMut(Told<'_>) -> bool) -> Result<Answered, Error> {
+        if messages.is_empty() {
             return Err(Error::Audio);
         }
         let own = |s: &str| CString::new(s).map_err(|_| Error::Language);
@@ -380,7 +402,7 @@ impl Llama {
         let room = max_new.min(self.n_ctx / 4);
         // SAFETY: every pointer lives until the call returns; `said` is called on this thread, only during it.
         let rc = unsafe {
-            ce_llama_answer(self.raw, r.as_ptr(), t.as_ptr(), messages.len() as c_int, max_new as c_int, room as c_int, how.temperature, how.top_p, how.seed, said, (&raw mut teller).cast(), &mut done)
+            ce_llama_answer(self.raw, r.as_ptr(), t.as_ptr(), messages.len() as c_int, if only_read { 0 } else { max_new as c_int }, room as c_int, how.temperature, how.top_p, how.seed, said, (&raw mut teller).cast(), &mut done)
         };
         let ended = match rc {
             0 => Ended::Whole,

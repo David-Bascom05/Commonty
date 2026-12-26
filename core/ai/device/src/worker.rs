@@ -299,8 +299,8 @@ impl Turn<'_> {
     }
 
     /// Each event as it comes. Never starts a process: one ended since its
-    /// `load` (a lock) is not given the words. `out` is asked, with an empty text, while the
-    /// question is still being read too
+    /// `load` (a lock) is not given the words. `out` is told how far it is while the
+    /// question is still being read
     pub fn run(&self, job: &Job, out: &mut dyn FnMut(Event) -> Flow) -> Result<Done, String> {
         self.with(|l| {
             if l.model.is_none() {

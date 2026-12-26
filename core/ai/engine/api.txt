@@ -15,6 +15,9 @@ crate: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Ended
 crate: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Ended :: Limit
 crate: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Ended :: Stopped
 crate: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Ended :: Whole
+crate: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Told<'a>
+crate: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Told<'a> :: Read(u32, u32)
+crate: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Told<'a> :: Text(&'a str)
 crate: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub struct Answered
 crate: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub struct Answered :: pub ended: Ended
 crate: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub struct Answered :: pub output: u32
@@ -38,10 +41,11 @@ crate: impl Drop for Llama
 crate: impl Drop for Vad
 crate: impl Drop for Whisper
 crate: impl Llama
-crate: impl Llama :: pub fn answer(&mut self, messages: &[(&str, &str)], max_new: usize, how: Sampling, out: &mut dyn FnMut(&str) -> bool) -> Result<Answered, Error>
+crate: impl Llama :: pub fn answer(&mut self, messages: &[(&str, &str)], max_new: usize, how: Sampling, out: &mut dyn FnMut(Told<'_>) -> bool) -> Result<Answered, Error>
 crate: impl Llama :: pub fn chat(&mut self, system: &str, user: &str, max_new: usize) -> Result<String, Error>
 crate: impl Llama :: pub fn forget(&mut self)
 crate: impl Llama :: pub fn open(path: &Path, n_ctx: usize, gpu_layers: usize, threads: usize) -> Result<Llama, Error>
+crate: impl Llama :: pub fn read(&mut self, messages: &[(&str, &str)], max_new: usize, out: &mut dyn FnMut(Told<'_>) -> bool) -> Result<Answered, Error>
 crate: impl Teller<'_>
 crate: impl Vad
 crate: impl Vad :: pub fn open(path: &Path, threads: usize) -> Result<Vad, Error>

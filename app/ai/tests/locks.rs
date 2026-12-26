@@ -616,3 +616,45 @@ fn a_providers_answer_keeps_what_was_paid_for() {
     assert!(text(&after).starts_with(&before) && after["error"].as_str().unwrap().contains("locked"), "{after}");
     d.lock(Why::Asked);
 }
+
+/// Read as it is typed, told how far, ended by Cancel and by a lock; the answer then goes on from it
+#[test]
+fn a_long_draft_is_read_before_it_is_sent() {
+    static FAR: std::sync::Mutex<Vec<Value>> = std::sync::Mutex::new(vec![]);
+    let (_one, tmp) = turn();
+    let dir = tmp.path();
+    commonty_app_ai::tell_through(Box::new(|v| {
+        if v["reading"].is_object() {
+            FAR.lock().unwrap().push(v["reading"].clone());
+        }
+    }));
+    let far = || std::mem::take(&mut *FAR.lock().unwrap());
+    let d = unlocked(dir);
+    with_model(dir);
+    let id = ok(&d, json!({ "do": "drafted" }))["chat"].clone();
+    let page = "The boat left the harbour early, and nobody saw it go. ".repeat(60);
+    let read = |t: &str| ok(&d, json!({ "do": "read", "chat": id, "text": t }));
+    let over = |what: &str| until(what, || FAR.lock().unwrap().iter().any(|f| f["far"].is_null()).then_some(()));
+    read(&page);
+    over("read");
+    let told = far();
+    assert!(told.len() > 3 && told[0]["far"] == 0.0 && told.iter().all(|f| f["chat"] == id), "{told:?}");
+    // nothing of it is a message, and nothing is kept of it
+    assert_eq!(ok(&d, json!({ "do": "chats" }))["chats"], json!([]));
+    // Cancel ends it within a stretch
+    read(&format!("Another. {page}{page}"));
+    until("begun", || (!FAR.lock().unwrap().is_empty()).then_some(()));
+    ok(&d, json!({ "do": "readStop" }));
+    over("cancelled");
+    assert!(far().len() < 6);
+    // sent: the answer comes
+    let sent = ok(&d, json!({ "do": "send", "chat": id, "text": format!("Another. {page}{page}") }));
+    some(&d, &sent, 10);
+    stopped(&d, &sent);
+    // a lock in the middle of it ends the process that has the words
+    read(&format!("A third. {page}{page}"));
+    until("begun", || (!FAR.lock().unwrap().is_empty()).then_some(()));
+    d.lock(Why::Asked);
+    assert_eq!(engines(), 0);
+    assert!(handle(&d, &json!({ "do": "read", "chat": id, "text": page })).is_err());
+}

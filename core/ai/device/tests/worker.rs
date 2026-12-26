@@ -34,7 +34,7 @@ fn words_come_as_they_are_written_and_stop_ends_them() {
     let (mut first, mut n) = (None, 0);
     let began = Instant::now();
     let d = w.turn().run(&count(120), &mut |e| {
-        if matches!(e, Event::Text { text } if !text.is_empty()) {
+        if matches!(e, Event::Text { .. }) {
             first.get_or_insert_with(|| began.elapsed());
             n += 1;
         }

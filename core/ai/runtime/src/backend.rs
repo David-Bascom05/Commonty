@@ -123,6 +123,10 @@ pub enum Job {
         #[serde(default)]
         slot: Option<u32>,
     },
+    /// a conversation whose last message is still being typed, read and not
+    /// answered: the `Generate` of it with a slot and the same limits goes on
+    /// from there. Only this device's own engine does it
+    Read { messages: Vec<Message>, limits: Limits },
     Embed { texts: Vec<String> },
     /// text to speech on the device (answer 10)
     Speak { text: String, voice: String },
@@ -142,6 +146,8 @@ pub enum Job {
 #[serde(tag = "event", rename_all = "camelCase")]
 pub enum Event {
     Text { text: String },
+    /// the conversation is still being read: tokens, of those not read before
+    Reading { read: u32, all: u32 },
     /// a tool call, whole (backends gather the streamed pieces)
     ToolCall { call: ToolCall },
     Embedding { index: usize, vector: Vec<f32> },

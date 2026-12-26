@@ -51,6 +51,7 @@ window.addEventListener("commonty-ai", ({ detail: d }) => {
     ai.draw?.("download");
     return;
   }
+  if (d.reading) { ai.draw?.("reading", d.reading); return; }
   if (d.done) {
     const c = ai.opened.get(d.chat);
     if (c) { c.records.set(d.done.id, d.done); c.leaf = d.done.id; }
@@ -61,6 +62,7 @@ window.addEventListener("commonty-ai", ({ detail: d }) => {
   }
   const at = ai.live.get(d.id) ?? { chat: d.chat, id: d.id, text: "" };
   at.text = d.whole ?? at.text + (d.text ?? "");
+  at.far = d.far ?? at.far;
   ai.live.set(d.id, at);
   ai.draw?.("words", at);
 });

@@ -5,6 +5,7 @@
 #include "llama.h"
 #include "ggml-backend.h"
 #include <algorithm>
+#include <cctype>
 #include <cstring>
 #include <new>
 #include <string>
@@ -21,6 +22,11 @@ struct ce_llama {
     // the template's own (1) or a person's or the model's words (0): a conversation
     // that begins with it is read on from there, not from the start
     std::string seen, seen_own;
+    // where a draft's reading began: how much of `seen` that was, its place in the model's memory, and the part of
+    // the memory that cannot be taken back a word at a time. A draft changed at its start costs only itself
+    size_t base = 0;
+    int base_pos = 0;
+    std::vector<uint8_t> base_state;
 };
 
 static bool g_backends = false;
@@ -54,6 +60,39 @@ void ce_llama_close(ce_llama * l) {
     delete l;
 }
 
+static void no_base(ce_llama * l) {
+    std::fill(l->base_state.begin(), l->base_state.end(), 0);
+    l->base_state.clear();
+    l->base = 0;
+    l->base_pos = 0;
+}
+
+static int next_pos(ce_llama * l) {
+    return (int) llama_memory_seq_pos_max(llama_get_memory(l->ctx), 0) + 1;
+}
+
+// A draft is about to be read after what is there: how to come back to here
+static void keep_base(ce_llama * l) {
+    no_base(l);
+    if (l->seen.empty()) return;
+    const size_t n = llama_state_seq_get_size_ext(l->ctx, 0, LLAMA_STATE_SEQ_FLAGS_PARTIAL_ONLY);
+    l->base_state.resize(n);
+    if (n && llama_state_seq_get_data_ext(l->ctx, l->base_state.data(), n, 0, LLAMA_STATE_SEQ_FLAGS_PARTIAL_ONLY) != n) { no_base(l); return; }
+    l->base = l->seen.size();
+    l->base_pos = next_pos(l);
+}
+
+// Back to before the draft; false: it cannot be, and all is to be forgotten
+static bool to_base(ce_llama * l) {
+    if (!l->base) return false;
+    const size_t n = l->base_state.size();
+    if (n && llama_state_seq_set_data_ext(l->ctx, l->base_state.data(), n, 0, LLAMA_STATE_SEQ_FLAGS_PARTIAL_ONLY) == 0) return false;
+    if (!llama_memory_seq_rm(llama_get_memory(l->ctx), 0, l->base_pos, -1) || next_pos(l) != l->base_pos) return false;
+    l->seen.resize(l->base);
+    l->seen_own.resize(l->base);
+    return true;
+}
+
 // Drops what the model has read: nothing of a conversation is left in its memory.
 void ce_llama_forget(ce_llama * l) {
     if (!l) return;
@@ -61,6 +100,7 @@ void ce_llama_forget(ce_llama * l) {
     std::fill(l->seen.begin(), l->seen.end(), 0);
     l->seen.clear();
     l->seen_own.clear();
+    no_base(l);
 }
 
 // One chat turn with the model's own template: `system` (may be empty) and
@@ -111,8 +151,9 @@ int ce_llama_chat(ce_llama * l, const char * system, const char * user, int max_
     return w;
 }
 
-// Told each piece as it is written (n = 0 while the question is still being read): 0 goes on, anything else stops.
-typedef int (*ce_said)(void * to, const char * bytes, int n);
+// Told each piece as it is written: 0 goes on, anything else stops. While the question is still being read there is
+// no piece (n = 0), and `read` of its `all` tokens are.
+typedef int (*ce_said)(void * to, const char * bytes, int n, int read, int all);
 
 struct ce_done { int prompt; int reused; int output; };
 
@@ -121,9 +162,12 @@ struct ce_done { int prompt; int reused; int output; };
 // text, never as the start of another message. At most `max_new` tokens, fewer when the context ends first.
 // `temp` <= 0: always the likeliest word. Returns 0 (it ended), 1 (cut at the limit), 2 (stopped by `said`),
 // -1 (failed), -2 (the conversation leaves no room for `room` tokens of answer).
+// `max_new` 0: nothing is answered. The conversation is only read, but for the end of its last message, which may
+// still be typed on; the same one asked after it is read on from there.
 int ce_llama_answer(ce_llama * l, const char ** roles, const char ** texts, int n, int max_new, int room,
                     float temp, float top_p, unsigned seed, ce_said said, void * to, ce_done * done) {
-    if (!l || n <= 0 || max_new <= 0 || !said || !done) return -1;
+    if (!l || n <= 0 || max_new < 0 || !said || !done) return -1;
+    const bool only_read = max_new == 0;
     *done = {0, 0, 0};
     const char * tmpl = llama_model_chat_template(l->model, nullptr);
     if (!tmpl) return -1;
@@ -153,18 +197,17 @@ int ce_llama_answer(ce_llama * l, const char ** roles, const char ** texts, int 
         at = m + marks[i].size();
     }
     // the last message an answer: it is written on from there, not answered
-    if (std::strcmp(roles[n - 1], "assistant")) {
+    if (!only_read && std::strcmp(roles[n - 1], "assistant")) {
         add(form.substr(at), 1);
         if (thinks) add(no_think, 1);
     }
 
-    llama_memory_t mem = llama_get_memory(l->ctx);
-    size_t from = l->seen.size();
-    if (from == 0 || from >= all.size() || all.compare(0, from, l->seen) != 0 || own.compare(0, from, l->seen_own) != 0) {
-        ce_llama_forget(l);
-        from = 0;
-    }
-    const int before = from ? (int) llama_memory_seq_pos_max(mem, 0) + 1 : 0;
+    auto begins = [&](size_t k) { return k > 0 && k < all.size() && all.compare(0, k, l->seen, 0, k) == 0 && own.compare(0, k, l->seen_own, 0, k) == 0; };
+    // a draft with nothing new in it
+    if (only_read && l->seen.size() >= all.size() && l->seen.compare(0, all.size(), all) == 0 && l->seen_own.compare(0, own.size(), own) == 0) return 0;
+    if (!begins(l->seen.size()) && !(l->base && begins(l->base) && to_base(l))) ce_llama_forget(l);
+    const size_t from = l->seen.size();
+    const int before = from ? next_pos(l) : 0;
     std::vector<llama_token> toks;
     for (size_t i = from; i < all.size();) {
         size_t j = i;
@@ -177,12 +220,44 @@ int ce_llama_answer(ce_llama * l, const char ** roles, const char ** texts, int 
     }
     const int ctx = (int) llama_n_ctx(l->ctx), total = before + (int) toks.size();
     if (toks.empty()) return -1;
-    if (total + std::min(room, max_new) > ctx) return -2;
+    if (total + (only_read ? room : std::min(room, max_new)) > ctx) return -2;
     max_new = std::min(max_new, ctx - total);
     done->prompt = total;
     done->reused = before;
 
-    // what is in the model's memory is only known again when this answer is done
+    // each token's end in `all`
+    std::vector<size_t> ends(toks.size());
+    size_t end_at = from;
+    for (size_t i = 0; i < toks.size(); i++) {
+        char piece[256];
+        int k = llama_token_to_piece(l->vocab, toks[i], piece, sizeof piece, 0, true);
+        const bool same = k >= 0 && end_at + k <= all.size() && all.compare(end_at, k, piece, k) == 0;
+        // a mark the model puts before everything stands for no words
+        if (!same && !from && i == 0 && toks[i] == llama_vocab_bos(l->vocab)) k = 0;
+        else if (!same) { ends.clear(); break; }
+        ends[i] = end_at += k;
+    }
+    // A place to stop at, the last up to `most`: between two words or lines, where the text reads the same in two
+    // halves as in one; without one (a language with no spaces) between two characters. `least`: there is none
+    auto between = [&](size_t least, size_t most) {
+        size_t whole = least;
+        for (size_t i = most; !ends.empty() && i > least; i--) {
+            size_t at = ends[i - 1];
+            if (at == 0 || at + 1 >= all.size() || own[at] || own[at - 1]) continue;
+            if (all[at] == ' ' && std::isalnum((unsigned char) all[at + 1]) && std::isalnum((unsigned char) all[at - 1])) return i;
+            if (all[at - 1] == '\n' && !std::isspace((unsigned char) all[at])) return i;
+            if (whole == least && ((unsigned char) all[at] & 0xC0) != 0x80) whole = i;
+        }
+        return whole;
+    };
+    size_t upto = toks.size();
+    if (only_read) {
+        upto = between(0, toks.size() - 1);
+        if (!upto) return 0;
+        if (!l->base) keep_base(l);
+    }
+    if (said(to, "", 0, 0, (int) upto)) return 2;
+    // what is in the model's memory is only known again when this is done, or stopped between two words
     l->seen.clear();
     l->seen_own.clear();
     llama_sampler * s = llama_sampler_chain_init(llama_sampler_chain_default_params());
@@ -196,9 +271,24 @@ int ce_llama_answer(ce_llama * l, const char ** roles, const char ** texts, int 
     }
     int end = 1;
     // in short stretches, so Stop is heard while a long question is read
-    for (size_t i = 0; i < toks.size() && end == 1; i += 128) {
-        if (said(to, "", 0)) end = 2;
-        else if (llama_decode(l->ctx, llama_batch_get_one(toks.data() + i, (int) std::min<size_t>(128, toks.size() - i))) != 0) end = -1;
+    size_t read = 0;
+    while (read < upto && end == 1) {
+        if (read && said(to, "", 0, (int) read, (int) upto)) { end = 2; break; }
+        size_t to_read = std::min<size_t>(read + 128, upto);
+        if (to_read < upto) { size_t b = between(read + 64, to_read); to_read = b > read + 64 ? b : to_read; }
+        if (llama_decode(l->ctx, llama_batch_get_one(toks.data() + read, (int) (to_read - read))) != 0) end = -1;
+        else read = to_read;
+    }
+    if (only_read || (end == 2 && read)) {
+        llama_sampler_free(s);
+        // read this far, and gone on from here by the same conversation
+        if (end > 0 && read && between(read - 1, read) == read) {
+            l->seen = all.substr(0, ends[read - 1]);
+            l->seen_own = own.substr(0, ends[read - 1]);
+        } else {
+            ce_llama_forget(l);
+        }
+        return end == 1 ? 0 : end;
     }
     std::string text;
     for (int i = 0; i < max_new && end == 1; i++) {
@@ -211,7 +301,7 @@ int ce_llama_answer(ce_llama * l, const char ** roles, const char ** texts, int 
         // read back before it is told, so what was told is always what the model remembers
         if (llama_decode(l->ctx, llama_batch_get_one(&t, 1)) != 0) { end = -1; break; }
         text.append(piece, k);
-        if (said(to, piece, k)) { end = 2; break; }
+        if (said(to, piece, k, 0, 0)) { end = 2; break; }
     }
     llama_sampler_free(s);
     if (end < 0 || (end == 2 && !done->output)) {
@@ -220,6 +310,7 @@ int ce_llama_answer(ce_llama * l, const char ** roles, const char ** texts, int 
         l->seen = all + text;
         l->seen_own = own;
         l->seen_own.append(text.size(), 0);
+        no_base(l);
     }
     return end;
 }

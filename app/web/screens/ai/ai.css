@@ -37,6 +37,9 @@
 .ai-composer textarea { border: 0; outline: 0; resize: none; font: var(--t-md)/1.5 var(--sans); background: none; color: var(--ink); max-height: 260px; }
 .ai-bar { display: flex; align-items: center; gap: var(--s2); min-width: 0; }
 .ai-pick { min-width: 0; max-width: 300px; }
+.ai-reading { display: flex; align-items: center; gap: var(--s3); }
+.ai-reading[hidden] { display: none; }
+.ai-reading c-meter { flex: 1; }
 .ai-attach[hidden] { display: none; }
 .ai-attached { display: flex; gap: 6px; flex-wrap: wrap; }
 .ai-thumb { width: 56px; height: 56px; object-fit: cover; border-radius: var(--r-sm); }

@@ -481,6 +481,7 @@ trait AiDevice {
     fn ai_chat(&self, id: &str) -> Result<Chat, String>;
     fn ai_meta(&self, id: &str) -> Meta;
     fn ai(&self, action: &Value) -> Result<Value, String>;
+    fn ai_read(&self, action: &Value) -> Result<Value, String>;
     fn ai_send(&self, action: &Value) -> Result<Value, String>;
 }
 
@@ -665,6 +666,11 @@ impl AiDevice for Device {
             Some("pause") => local::pause(),
             Some("removeModel") => local::remove(self, action["model"].as_str().unwrap_or("")),
             Some("warm") => local::warm(self),
+            Some("read") => self.ai_read(action),
+            Some("readStop") => {
+                local::stop_reading();
+                Ok(json!({ "ok": true }))
+            }
             Some("open") => {
                 let id = action["chat"].as_str().ok_or("which chat")?;
                 let ch = self.ai_chat(id)?;
@@ -732,6 +738,21 @@ impl AiDevice for Device {
             Some("voice") => Err("Voice comes with Dictation on this device".into()),
             _ => Err("not an AI action".into()),
         }
+    }
+
+    /// A long message still being typed, read by this device's model before it is sent. Nothing of it is kept
+    /// here, and the model has it as it has a chat: until a lock, or until it is let go
+    fn ai_read(&self, action: &Value) -> Result<Value, String> {
+        let text = action["text"].as_str().filter(|t| t.len() <= MOST_TEXT).ok_or("no text to read")?;
+        if !self.ai_settings().on {
+            return Err("Turn AI on first".into());
+        }
+        let chat_id = action["chat"].as_str().filter(|c| chat::id_ok(c)).ok_or("which chat")?.to_string();
+        let mut ch = self.ai_chat(&chat_id)?;
+        let q = Record { id: chat::new_id(), parent: str_of(action, "parent").filter(|p| chat::id_ok(p)), role: Role::User, parts: vec![Part::Text { text: text.into() }], tool_calls: vec![], tool_call_id: None, provenance: None, error: None, at: now(), unfinished: false };
+        let id = q.id.clone();
+        ch.add(q);
+        local::read(self, ch.messages(&id), limits(), move |far| tell(&json!({ "reading": { "chat": chat_id, "far": far.map(|(n, all)| f64::from(n) / f64::from(all.max(1))) } })))
     }
 
     /// A message sent: kept at once, answered behind, streamed to the window
@@ -807,6 +828,11 @@ impl AiDevice for Device {
     }
 }
 
+/// The same for a message read before it is sent and for its answer: the room left for one decides what is read
+fn limits() -> Limits {
+    Limits { max_output: 16_000, ..Default::default() }
+}
+
 /// How often an answer is saved while it is written, against a crash; a lock saves it as it is
 const KEPT_EVERY: Duration = Duration::from_secs(5);
 
@@ -846,7 +872,7 @@ fn write(d: &Device, chat_id: &str, ch: &Chat, pin: Limit, r: Record) -> Result<
             tell(&json!({ "chat": w.chat, "id": id, "whole": said }));
         }
         let mut kept = Instant::now();
-        let ask = Ask { settings: &settings, limit: &pin, candidates: &cands, max_wait: 30.0, messages, passages: vec![], tools: vec![], limits: Limits { max_output: 16_000, ..Default::default() } };
+        let ask = Ask { settings: &settings, limit: &pin, candidates: &cands, max_wait: 30.0, messages, passages: vec![], tools: vec![], limits: limits() };
         let result = engine::answer(ask, &runner, &mut |e| {
             // once stopped, by the person or a lock, nothing more is added
             let stop = held(&w.stop);
@@ -857,6 +883,9 @@ fn write(d: &Device, chat_id: &str, ch: &Chat, pin: Limit, r: Record) -> Result<
                 said.push_str(text);
                 held(&w.record).parts = vec![Part::Text { text: said.clone() }];
                 tell(&json!({ "chat": w.chat, "id": id, "text": text }));
+            }
+            if let Event::Reading { read, all } = e {
+                tell(&json!({ "chat": w.chat, "id": id, "far": f64::from(read) / f64::from(all.max(1)) }));
             }
             drop(stop);
             if kept.elapsed() > KEPT_EVERY {
