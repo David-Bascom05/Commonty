@@ -3,6 +3,7 @@ crate: impl Service for Games
 crate: pub fn register()
 crate: pub mod games
 crate: pub mod games_covers
+crate: pub mod games_mods
 crate: pub mod games_worlds
 crate: pub mod guests
 crate: pub mod prelude
@@ -54,6 +55,7 @@ crate::games: pub fn disk_gib(g: &Game) -> u64
 crate::games: pub fn guests_state(status: Option<&Value>) -> Value
 crate::games: pub fn invited_from(f: &commonty_network::records::Facts, account: &[u8; 32], device: &[u8; 32]) -> Vec<Invited>
 crate::games: pub fn live() -> &'static Games
+crate::games: pub fn mods_shown(g: Option<&Game>, heard: &Value) -> Value
 crate::games: pub fn new_name(g: &Game, ending: [u8; 3]) -> String
 crate::games: pub fn players_from(f: &commonty_network::records::Facts, thing: &str) -> Vec<(String, String, bool)>
 crate::games: pub fn port(g: &Game, settings: &Value) -> u16
@@ -75,6 +77,7 @@ crate::games: pub struct Live(Option<Sitting>)
 crate::games: pub trait Source: Send + Sync
 crate::games: pub trait Source: Send + Sync :: fn ask(&self, carrier: &[u8; 32], ask: &Value, wait: Duration) -> Result<Value, String>
 crate::games: pub trait Source: Send + Sync :: fn controller(&self, op: &str, payload: &Value) -> Result<Value, String>
+crate::games: pub trait Source: Send + Sync :: fn dropped(&self) -> Vec<std::path::PathBuf>
 crate::games: pub trait Source: Send + Sync :: fn here(&self) -> Option<u64>
 crate::games: pub trait Source: Send + Sync :: fn invited(&self) -> Vec<Invited>
 crate::games: pub trait Source: Send + Sync :: fn invites(&self, thing: &str) -> Option<Value>
@@ -104,6 +107,11 @@ crate::games_covers: pub fn cover(device: &Device, path: &str) -> Result<(Vec<u8
 crate::games_covers: pub fn held(device: &Device) -> u64
 crate::games_covers: pub fn recap(device: &Device)
 crate::games_covers: pub fn store_id(path: &str) -> Option<u32>
+crate::games_mods: #[derive(Default)] pub struct Dropped(Option<(Vec<PathBuf>, Instant)>)
+crate::games_mods: impl Games
+crate::games_mods: impl Games :: pub fn mods_put(&self, src: &dyn Source, id: &str, paths: &[PathBuf]) -> Result<Value, String>
+crate::games_mods: impl OfSitting for Dropped
+crate::games_mods: pub fn dropped(device: &Device, paths: Vec<PathBuf>)
 crate::games_worlds: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Uploads
 crate::games_worlds: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Uploads :: Java
 crate::games_worlds: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Uploads :: Modded

@@ -3,7 +3,7 @@
 //! know when it is ready, take commands, and stop it the egg's way.
 use crate::confined::Folder;
 use crate::console::Console;
-use crate::{files, players};
+use crate::{files, ids, players};
 use commonty_games_core::render;
 use commonty_games_core::settings::Env;
 use commonty_games_core::state::Status;
@@ -92,7 +92,14 @@ impl Server {
             env.insert("WINEDEBUG".into(), "-all".into());
             env.insert("DISPLAY".into(), ":99".into());
         }
+        if let Some(i) = self.by_id() {
+            ids::variables(&self.folder, i, &mut env);
+        }
         env
+    }
+
+    fn by_id(&self) -> Option<&commonty_games_core::catalogue::ModIds> {
+        self.spec.game.mods.as_ref()?.ids.as_ref()
     }
 
     fn command(&self, script: &str) -> Command {
@@ -144,10 +151,14 @@ impl Server {
     const INSTALLED: &'static str = ".commonty-installed";
 
     /// The egg's install script, once, and again only when the owner asks
-    /// for updates on start. `chown`, `apt` and `apt-get` do nothing and
+    /// for updates on start or the mods it fetches changed. `chown`, `apt` and `apt-get` do nothing and
     /// `sudo` runs its command: the VM is the game's alone, already set up.
     pub fn install(&self) -> Result<(), String> {
-        if self.folder.exists(Self::INSTALLED) && !self.spec.update_on_start {
+        let anew = match self.by_id() {
+            Some(i) => ids::refetch(&self.folder, i).map_err(|e| e.to_string())?,
+            None => false,
+        };
+        if !anew && self.folder.exists(Self::INSTALLED) && !self.spec.update_on_start {
             return Ok(());
         }
         self.say(Status::Installing);
@@ -164,11 +175,19 @@ impl Server {
             return Err(format!("the install script failed ({status})"));
         }
         self.folder.write(Self::INSTALLED, b"").map_err(|e| e.to_string())?;
+        if let Some(i) = self.by_id() {
+            ids::fetched(&self.folder, i).map_err(|e| e.to_string())?;
+        }
         Ok(())
     }
 
     pub fn configure(&self) {
         let env = self.environment();
+        if let Some(i) = self.by_id() {
+            for p in ids::tell(&self.folder, i, &env) {
+                self.console.push(&format!("== mods {p}"));
+            }
+        }
         for p in files::rewrite_all(&self.folder, &self.spec.game.recipe.files, &env) {
             self.console.push(&format!("== config {p}"));
         }

@@ -5,6 +5,7 @@ pub mod console;
 pub mod control;
 pub mod files;
 pub mod game;
+pub mod ids;
 pub mod mods;
 pub mod players;
 pub mod rcon;

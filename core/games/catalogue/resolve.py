@@ -364,6 +364,7 @@ def library(g):
         "disk_bytes": g["disk_bytes"],
         "free": g["memory_mib"] <= FREE_MIB and g["cores"] <= 2,
         "mods": (g.get("mods") or {}).get("source"),
+        "modded": (g.get("mods") or {}).get("players", "some") if g.get("mods") else None,
         "settings": [s for s in g["settings"] if s["editable"]],
         "auto_stop": g["auto_stop"],
         "backup_secs": g["backup_secs"],
@@ -374,3 +375,6 @@ with open(os.path.join(app_dir, "library.json"), "w") as f:
     json.dump([library(g) for g in games], f, separators=(",", ":"), sort_keys=True)
     f.write("\n")
 print(len(games), "games,", sum(g["cover"] for g in games), "with covers,", sum(g["wine"] for g in games), "under Wine")
+
+# what each takes for mods
+subprocess.run([sys.executable, os.path.join(here, "mods.py")], check=True)

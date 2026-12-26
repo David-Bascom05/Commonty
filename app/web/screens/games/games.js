@@ -636,9 +636,74 @@ const modded = new Map();
 // a username being typed, by server id: the page is drawn again under it
 const typed = new Map();
 
+// what those who play need of a server's mods, as the catalogue has it
+const modsForPlayers = (needs, game) => el("p", { className: "spec", text: {
+  same: `Everyone who plays needs these mods on their own computer too, at the same versions.${game === "satisfactory" ? " Satisfactory Mod Manager puts them in." : ""}`,
+  some: "Players may need some of these too: each mod's own page says which.",
+  none: "Only the server needs these. Players install nothing.",
+  sent: "The server sends these to those who join. Players install nothing by hand.",
+}[needs] });
+
+// a mod's name with its version, and its page where the app knows one
+const modName = (m) => [el("span", { text: m.version ? `${m.name} ${m.version}` : m.title ?? m.name }),
+  m.page ? btn("Its page", () => { ask({ do: "modPage", url: m.page }).catch(fail); }) : null];
+
+// the mods tab that takes what is dropped on the window (lib.rs keeps the
+// paths; the page only hears that something came)
+let modZone = null;
+window.addEventListener("commonty-drop", (e) => { if (modZone?.isConnected) modZone.took(e.detail); });
+
+function modDrop(s, g, kept, changed) {
+  const said = el("span", { className: "grow", text: g.modFolders ? "Drop a mod here: its file, zip or folder" : "Drop a mod's file here" });
+  const add = async (action) => {
+    if (kept.adding) return;
+    kept.adding = true;
+    zone.busy();
+    try {
+      const r = await ask({ id: s.id, ...action });
+      if (r?.leftOut) toast(`${r.leftOut} file${r.leftOut === 1 ? "" : "s"} in it ${r.leftOut === 1 ? "is" : "are"} no mod of this game and stayed out`);
+      if (r?.restart) kept.added?.();
+    } catch (err) { fail(err); } finally { kept.adding = false; if (modZone?.isConnected) modZone.busy(); }
+  };
+  const zone = el("div", { className: "mod-drop" }, said,
+    btn("Choose files", () => add({ do: "modPick" })),
+    g.modFolders ? btn("Choose a folder", () => add({ do: "modPick", folder: true })) : null);
+  const words = said.textContent;
+  zone.busy = () => { said.textContent = kept.adding ? "Adding…" : words; for (const b of zone.querySelectorAll("c-button")) b.disabled = kept.adding; };
+  zone.took = (what) => { zone.classList.toggle("over", what === true); if (what === "dropped") add({ do: "modDropped" }); };
+  kept.added = changed;
+  modZone = zone;
+  if (kept.adding) zone.busy();
+  return zone;
+}
+
+// a mod its game's server fetches itself, by its id or its page's address
+const MOD_IDS = {
+  steam: "A mod's Steam Workshop address or id",
+  curseforge: "A mod's CurseForge project id",
+  modio: "A mod's mod.io id",
+  reforger: "A mod's Workshop address or id",
+};
+function modById(s, g, kept, changed) {
+  const field = el("c-field", { bare: true, label: MOD_IDS[g.modSite], placeholder: MOD_IDS[g.modSite], value: kept.q });
+  field.addEventListener("input", () => { kept.q = field.value; });
+  const add = main("Add", async () => {
+    if (!field.value.trim()) return;
+    try {
+      await ask({ do: "modAdd", id: s.id, mod: field.value });
+      kept.q = "";
+      field.value = "";
+      changed();
+    } catch (e) { fail(e); }
+  });
+  field.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); add.click(); } });
+  return el("div", { className: "row" }, field, add);
+}
+
 function modsSection(s, again) {
   const g = byId.get(s.game);
-  if (!g?.mods) return el("p", { className: "spec", text: "This game takes no mods here." });
+  if (!g?.mods) return el("p", { className: "spec", text: g?.noMods ? `This game's server takes no mods. ${g.noMods}` : g?.modSay ?? "Mods for this game can't be added here yet." });
+  if (s.modsOlder) return el("p", { className: "spec", text: "This server's box takes mods for this game after its update." });
   const kept = modded.get(s.id) ?? { q: "", found: [], restart: false };
   modded.set(s.id, kept);
   const results = el("ul", { className: "plist" });
@@ -646,7 +711,7 @@ function modsSection(s, again) {
     el("span", { text: "Restart the server to use the change." }),
     main("Restart", () => { kept.restart = false; restart.hidden = true; end(s, "restart", again); document.querySelector(".server-page .spanel")?.scrollIntoView({ block: "nearest" }); }));
   const changed = () => { if (s.state.state === "running") { kept.restart = true; restart.hidden = false; } again(); };
-  const q = el("c-search", { label: `Search ${g.mods === "modrinth" ? "Modrinth" : g.mods === "thunderstore" ? "Thunderstore" : "mods"}`, value: kept.q });
+  const q = el("c-search", { label: `Search ${g.mods === "modrinth" ? "Modrinth" : g.mods === "thunderstore" ? "Thunderstore" : g.mods === "ficsit" ? "ficsit.app" : "mods"}`, value: kept.q });
   q.addEventListener("input", () => { kept.q = q.value; });
   const showFound = () => results.replaceChildren(...kept.found.map((m) => el("li", {}, el("span", { text: m.name }), el("span", { className: "kind", text: m.summary ?? "" }),
     doing("Add", { do: "modInstall", id: s.id, mod: m }, changed))));
@@ -658,13 +723,20 @@ function modsSection(s, again) {
       kept.show();
     } catch (err) { fail(err); }
   });
+  const names = s.mods.map((m) => m.name);
+  const earlier = (i) => doing("Earlier", { do: "modOrder", id: s.id, names: names.with(i, names[i - 1]).with(i - 1, names[i]) }, changed);
   return el("div", {},
-    s.can.mods && !s.can.modsNow ? el("p", { className: "spec", text: "Mods can be changed while the server is up." }) : null,
-    s.can.modsNow && g.mods !== "files" ? q : null, s.can.modsNow ? results : null, restart,
-    s.unheard && !s.mods.length ? null : el("h3", { text: s.can.mods ? "On this server" : "Install these to play" }),
-    el("ul", { className: "plist" }, ...s.mods.map((m) => el("li", {}, el("span", { text: m.name }),
+    g.modSay ? el("p", { className: "spec", text: g.modSay }) : null,
+    !s.can.mods || !s.can.modsNow ? el("p", { className: "spec", text: "Mods can be changed while the server is up." }) : null,
+    s.can.modsNow && g.mods === "files" ? null : g.mods === "ids" ? modById(s, g, kept, changed) : q, s.can.modsNow ? results : null, s.can.modFiles ? modDrop(s, g, kept, changed) : null, restart,
+    s.unheard && !s.mods.length ? null : el("h3", { text: s.can.mods || g.modded === "none" ? "On this server" : "Install these to play" }),
+    s.mods.length ? modsForPlayers(g.modded, g.id) : null,
+    el("ul", { className: "plist" }, ...s.mods.map((m, i) => el("li", {}, ...modName(m),
+      s.can.mods && g.modOrdered && i ? earlier(i) : null,
       s.can.modsNow ? doing(m.on ? "Turn off" : "Turn on", { do: "modSwitch", id: s.id, name: m.name, on: !m.on }, changed) : el("span", { className: "kind", text: m.on ? "" : "off" }),
-      s.can.modsNow ? doing("Remove", { do: "modRemove", id: s.id, name: m.name }, changed) : null))));
+      s.can.modsNow ? doing("Remove", { do: "modRemove", id: s.id, name: m.name }, changed) : null,
+      m.parts ? el("ul", { className: "plist parts" }, ...m.parts.map((p) => el("li", {}, el("span", { text: p.name }),
+        s.can.mods ? doing(p.on ? "Turn off" : "Turn on", { do: "modSwitch", id: s.id, name: `${m.name}/${p.name}`, on: !p.on }, changed) : el("span", { className: "kind", text: p.on ? "" : "off" })))) : null))));
 }
 
 const sentence = (t) => `${String(t).slice(0, 1).toUpperCase()}${String(t).slice(1)}`;
@@ -885,8 +957,9 @@ export const guestServer = {
         el("div", { className: "gsection" },
           el("h3", { text: s.unheard && ["running", "unknown"].includes(s.state.state) ? "Who is on is not known: its box has not answered" : onNow(s) }),
           el("ul", { className: "plist" }, ...(s.online ?? []).map((n) => el("li", {}, el("span", { text: n })))),
-          s.mods?.length ? el("h3", { text: "Install these to play" }) : null,
-          el("ul", { className: "plist" }, ...(s.mods ?? []).map((m) => el("li", {}, el("span", { text: m.name }), el("span", { className: "kind", text: m.version ?? "" })))))));
+          s.mods?.length && s.modded !== "none" ? el("h3", { text: "Install these to play" }) : null,
+          s.mods?.length && s.modded ? modsForPlayers(s.modded, s.game) : null,
+          el("ul", { className: "plist" }, ...(s.mods ?? []).map((m) => el("li", {}, ...modName(m), el("span", { className: "kind", text: m.on === false ? "off" : "" })))))));
     };
     const known = guestList?.find((x) => x.thing === p.thing);
     if (known) draw(known);
