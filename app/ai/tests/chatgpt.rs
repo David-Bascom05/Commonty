@@ -252,6 +252,18 @@ fn given_up_or_locked_nothing_listens_and_nothing_is_kept() {
     until("closed", || TcpStream::connect(("127.0.0.1", p)).is_err());
     d.unlock(Some(PIN)).unwrap();
     assert_eq!((&state(&d)["waiting"], &state(&d)["signedIn"]), (&json!(false), &json!(false)));
+    // pressed twice: the first is given up, and the second has its port
+    let first = pressed(&d);
+    let q = pressed(&d);
+    assert!(visit(port(&first), "127.0.0.1", &format!("state={}&code=c1&client_id=app_1", first["state"])).starts_with("HTTP/1.1 404"));
+    ok(&d, json!({ "do": "chatgptCancel" }));
+    until("closed", || TcpStream::connect(("127.0.0.1", port(&q))).is_err());
+    // another program has the port: said, and nothing waits
+    let taken = TcpListener::bind(("127.0.0.1", 1455)).unwrap();
+    let why = handle(&d, &json!({ "do": "chatgptSignIn" })).unwrap_err();
+    assert_eq!(why, "Another program uses port 1455, which the ChatGPT sign-in needs. Close it, then sign in");
+    assert_eq!((&state(&d)["waiting"], &state(&d)["said"]), (&json!(false), &json!(why)));
+    drop(taken);
     // not registered: said on the page, in plain words
     let q = pressed(&d);
     visit(port(&q), "127.0.0.1", &format!("state={}&error=invalid_client", q["state"]));

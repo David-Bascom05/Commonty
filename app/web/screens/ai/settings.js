@@ -74,12 +74,11 @@ export function start() {
 }
 
 // Answers on the person's own ChatGPT plan: signed in to in their browser, by this press only
-const signIn = () => act((ai.state.settings.on ? Promise.resolve() : setOn(true)).then(() => ask({ do: "chatgptSignIn" })));
-export const manageChatgpt = () => ask({ do: "chatgptManage" }).catch(fail);
+const signIn = () => (ai.state.settings.on ? Promise.resolve() : setOn(true)).then(() => ask({ do: "chatgptSignIn" })).catch(fail).then(reload);
 ai.connected = () => {
   const p = popup({ title: "ChatGPT is connected", className: "small",
     body: el("p", { className: "c-popup-text", text: "Its answers use your ChatGPT plan." }),
-    foot: [el("c-button", { label: "Manage usage", variant: "secondary", size: "small", onclick: manageChatgpt }), el("c-button", { label: "Done", size: "small", onclick: () => p.close() })] });
+    foot: [el("c-button", { label: "Done", size: "small", onclick: () => p.close() })] });
 };
 
 function chatgptButton() {
@@ -92,11 +91,8 @@ function chatgptRow() {
   const { signedIn, email, waiting, said } = ai.state.chatgpt;
   const sent = "Sent to OpenAI: chats that use it, and a random id for this device";
   if (signedIn) {
-    const row = rowOf({ icon: "spark", title: "ChatGPT", meta: [email, sent].filter(Boolean).join(" · "), action: "Sign out",
+    return rowOf({ icon: "spark", title: "ChatGPT", meta: [email, sent].filter(Boolean).join(" · "), action: "Sign out",
       onaction: () => confirmPopup({ title: "Sign out of ChatGPT?", text: "Chats that use it wait until another model is picked.", yes: "Sign out", onyes: () => ask({ do: "chatgptSignOut" }).then(reload) }) });
-    row.onaction2 = manageChatgpt;
-    row.update({ action2: "Manage usage" });
-    return row;
   }
   return waiting ? rowOf({ icon: "spark", title: "ChatGPT", meta: "Finish signing in in your browser", action: "Cancel", onaction: () => act(ask({ do: "chatgptCancel" })) })
     : rowOf({ icon: "spark", title: "ChatGPT", meta: said || sent, action: "Continue with ChatGPT", onaction: signIn });

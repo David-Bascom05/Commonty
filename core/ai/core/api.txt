@@ -112,7 +112,6 @@ crate::chatgpt: pub const CALLBACK: &str
 crate::chatgpt: pub const ID: &str
 crate::chatgpt: pub const NAME: &str
 crate::chatgpt: pub const PORT: u16
-crate::chatgpt: pub const SETTINGS_AT: &str
 crate::chatgpt: pub fn models(http: &dyn Http, reach: &Reach, access: &str) -> Result<Vec<(String, String)>, Fail>
 crate::chatgpt: pub fn new_host() -> Result<String, String>
 crate::chatgpt: pub fn reach() -> Reach

@@ -552,8 +552,8 @@ pub fn ai(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::
     // words typed are saved even as it locks (`draft`): what was done stays done
     device.in_one_sitting(|| {
         let out = commonty_app_ai::handle(&device, &action)?;
-        // ChatGPT's pages, pressed for: in the system's browser, and the window never has the address
-        if let Some(url) = out["open"].as_str().filter(|_| ["chatgptSignIn", "chatgptManage"].iter().any(|a| action["do"] == *a)) {
+        // ChatGPT's sign-in, pressed for: in the system's browser, and the window never has the address
+        if let Some(url) = out["open"].as_str().filter(|_| action["do"] == "chatgptSignIn") {
             use tauri_plugin_opener::OpenerExt;
             if let Err(e) = app.opener().open_url(url, None::<&str>) {
                 let _ = commonty_app_ai::handle(&device, &serde_json::json!({ "do": "chatgptCancel" }));

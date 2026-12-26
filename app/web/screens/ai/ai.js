@@ -10,7 +10,7 @@ import { markdown } from "../../kit/markdown.js";
 import { confirmPopup } from "../../kit/popup.js";
 import { go, fail, toast, status } from "../../app.js";
 import { ai, ask, canAnswer, draft, dropDraft, loadChats, loadState, localModels, openChat, readyModel, words, sendNow, forgetSession as forget } from "./state.js";
-import { aiSettings, manageChatgpt, start } from "./settings.js";
+import { aiSettings, start } from "./settings.js";
 
 const PLACE = { device: "This device", helpers: "Your", own: "Your box", family: "Family box", community: "Community box" };
 
@@ -125,7 +125,7 @@ function composer(chatId, meta) {
   };
   const attach = el("c-iconbutton", { icon: "plus", label: "Attach a picture", className: "ai-attach", onclick: () => fileIn.click() });
   const act = el("c-iconbutton", { className: "ai-send", variant: "primary" });
-  const plan = el("div", { className: "ai-plan", hidden: true }, el("span", { text: "Using ChatGPT plan" }), el("c-button", { label: "Manage usage", variant: "quiet", size: "small", onclick: manageChatgpt }));
+  const plan = el("div", { className: "ai-plan", hidden: true }, el("span", { text: "Using ChatGPT plan" }));
   // this device's model reads text only, and ChatGPT takes no pictures from apps
   const where = picker(meta, (pin) => { attach.hidden = !pin.provider || pin.provider === CHATGPT; plan.hidden = pin.provider !== CHATGPT; });
   const send = async (again = null) => {

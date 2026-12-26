@@ -853,7 +853,8 @@ JSON"):
 - Off until the person presses it, in the app itself. The sign-in is in
   their own browser: an authorization code with PKCE and no secret, brought
   back to `127.0.0.1`. The app listens only while it waits, ten minutes at
-  most, takes the one answer with this sign-in's `state`, and closes.
+  most, takes the one answer with this sign-in's `state`, and closes. It is
+  port 1455, OpenAI's own example; when another program has it, the page says so.
 - The first sign-in registers the app: OpenAI gives it a client id, kept
   and used from then on, and another one in an answer is refused. This
   device's id there is made up and says nothing of whose it is.
@@ -874,8 +875,8 @@ JSON"):
   unless the person picks it. Programs on this computer do not get it.
 - Not certain until the first real sign-in (marked UNCERTAIN in
   core/ai/core/src/chatgpt.rs and app/ai/src/chatgpt.rs): whether OpenAI
-  registers Commonty this way, whether another port than 1455 is taken,
-  the address of ChatGPT's usage settings, and the shape of its errors.
+  registers Commonty this way, and the shape of its errors. The address of
+  ChatGPT's usage settings is not known, so nothing leads there yet.
 
 ## API
 

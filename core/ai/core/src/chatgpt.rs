@@ -24,12 +24,9 @@ const UNREGISTERED: &str = "dynamic_agent_client";
 const RESOURCE: &str = "https://api.openai.com/v1";
 const PLAN: &str = "chatgpt.tokens.use.direct";
 const SCOPES: &str = "openid profile email offline_access resource.invoke chatgpt.tokens.use.direct";
-/// The port their pages use, asked for first
+/// The port their pages use, and the only one: whether another is taken they do not say
 pub const PORT: u16 = 1455;
 pub const CALLBACK: &str = "/auth/callback";
-/// Where the plan's use is seen and an app is disconnected.
-/// UNCERTAIN: their pages name ChatGPT's settings and no address of them
-pub const SETTINGS_AT: &str = "https://chatgpt.com/#settings";
 /// The most read of an answer that is not a stream
 const MOST: u64 = 4 << 20;
 

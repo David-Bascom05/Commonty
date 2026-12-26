@@ -186,7 +186,6 @@ pub fn ai(action: &Value) -> Result<Value, String> {
             w.chatgpt = "";
             Ok(json!({ "ok": true }))
         }
-        Some("chatgptManage") => Ok(json!({ "ok": true })),
         Some("models") if action["key"] == "chatgpt" => Ok(json!({ "models": ["gpt-x"], "named": { "gpt-x": "GPT X" } })),
         Some("models") => Ok(json!({ "models": ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"] })),
         Some("addKey") => {

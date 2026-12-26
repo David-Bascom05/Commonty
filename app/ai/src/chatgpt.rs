@@ -120,8 +120,7 @@ pub fn sign_in(d: &Device) -> Result<String, String> {
         before.store(true, Ordering::SeqCst);
     }
     let began = (|| {
-        // UNCERTAIN: whether another port than their example's is taken at the first sign-in
-        let l = TcpListener::bind(("127.0.0.1", api::PORT)).or_else(|_| TcpListener::bind(("127.0.0.1", 0))).map_err(|e| e.to_string())?;
+        let l = listener()?;
         l.set_nonblocking(true).map_err(|e| e.to_string())?;
         let port = l.local_addr().map_err(|e| e.to_string())?.port();
         let one = SignIn::new(kept.client.clone(), port)?;
@@ -132,10 +131,25 @@ pub fn sign_in(d: &Device) -> Result<String, String> {
         }
         Ok(url)
     })();
-    if began.is_err() {
-        done(&s, &stop, None);
+    if let Err(why) = &began {
+        // it stays on the page
+        done(&s, &stop, Some(why.clone()));
     }
     began
+}
+
+/// OpenAI's answer comes to this port or not at all
+fn listener() -> Result<TcpListener, String> {
+    // the sign-in given up just now lets go of it in a moment
+    let until = Instant::now() + Duration::from_secs(2);
+    loop {
+        match TcpListener::bind(("127.0.0.1", api::PORT)) {
+            Ok(l) => return Ok(l),
+            Err(e) if e.kind() != std::io::ErrorKind::AddrInUse => return Err(e.to_string()),
+            Err(_) if Instant::now() < until => std::thread::sleep(Duration::from_millis(50)),
+            Err(_) => return Err(format!("Another program uses port {}, which the ChatGPT sign-in needs. Close it, then sign in", api::PORT)),
+        }
+    }
 }
 
 /// Whether this was still the sign-in under way; it no longer is

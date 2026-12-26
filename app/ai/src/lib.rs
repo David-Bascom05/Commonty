@@ -664,9 +664,8 @@ impl AiDevice for Device {
                 self.behind(APP, |s| clear(s.device()));
                 Ok(json!({ "ok": true }))
             }
-            // `open`: an address for the system's browser, which the window never sees
+            // `open`: OpenAI's address for the system's browser, which the window never sees
             Some("chatgptSignIn") => Ok(json!({ "open": chatgpt::sign_in(self)? })),
-            Some("chatgptManage") => Ok(json!({ "open": api::SETTINGS_AT })),
             Some("chatgptCancel") => chatgpt::cancel(self),
             Some("chatgptSignOut") => chatgpt::sign_out(self),
             Some("models") if action["key"] == api::ID => chatgpt::models(self),
