@@ -3763,8 +3763,6 @@ fn desktop() -> Vec<Step> {
         s("TranslateSettings", "__w.menu('Translate settings')", "=document.querySelector('.aset[data-app=translate] .aset-head h1')?.textContent === 'Translate settings' && document.querySelector('.aset c-row .meta')?.textContent === '3.5 MB'"),
         s("TranslateDelete", "__w.click('.aset c-row .act', 'Delete'); setTimeout(() => __w.click('.aset c-row .act.danger', 'Delete'), 200)", "=document.querySelector('.aset c-row .meta')?.textContent === 'Not downloaded'"),
         s("TranslateSettingsBack", "__w.click('.aset-head c-button button')", ".tr-screen .tr-said"),
-        // back where the next steps begin
-        s("TranslateLeft", "__w.click('c-header .home')", ".home-page .apps"),
     ]
 }
 
