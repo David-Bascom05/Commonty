@@ -79,6 +79,9 @@ class Web(unittest.TestCase):
     def test_movies_refresh_behind_the_page(self):
         self.run_node("tests/web/movies.test.mjs")
 
+    def test_the_isolation_frame(self):
+        self.run_node("tests/web/isolation.test.mjs")
+
     def test_the_screen_a_state_gives_and_the_settings_race(self):
         self.run_node("tests/web/app.test.mjs")
 

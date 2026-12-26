@@ -95,6 +95,7 @@ FILES = {
     "tests/movies/player.test.mjs": (".github/tests/test_web.py", "tests/movies/player.test.mjs"),
     "tests/web/example_screen.test.mjs": (".github/tests/test_web.py", "tests/web/example_screen.test.mjs"),
     "tests/web/app.test.mjs": (".github/tests/test_web.py", "tests/web/app.test.mjs"),
+    "tests/web/isolation.test.mjs": (".github/tests/test_web.py", "tests/web/isolation.test.mjs"),
     "tests/web/preview.test.mjs": (".github/tests/test_web.py", "tests/web/preview.test.mjs"),
     "tests/web/pictures.test.mjs": (".github/tests/test_web.py", "tests/web/pictures.test.mjs"),
     "tests/web/kicad.test.mjs": (".github/tests/test_web.py", "tests/web/kicad.test.mjs"),
