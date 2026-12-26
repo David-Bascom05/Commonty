@@ -96,15 +96,67 @@ appears. Replies to outside addresses are not built yet; the message says so.
 - HTML mail is cleaned in the app (no scripts, styles, forms or frames) and
   shown in a sandboxed frame. The email's own scripts are never run: the
   frame runs only the app's fixed click script, allowed by its hash, which
-  tells the app which link was clicked and nothing else. Nothing remote is
+  tells the app which link was clicked and which key was pressed (Mail's keys
+  work on after a click into the message), and nothing else. Nothing remote is
   ever loaded, so no tracking pixels: images are shown only when they are
   part of the message. Links show their real target and open in the system
   browser only from the app, after a click.
+- A conversation is mail to and from one member under one subject. It is
+  worked out from the list at each look and kept nowhere; a subject without
+  its "Re:" begins another, and a search shows each message it finds. Its row
+  is its newest message with their number; the others stand around the open
+  one, unread ones open. Archive, Spam and Mark read take all of it.
+- The list shows a message's first words, a hundred characters without what it
+  quotes. They are in a file of their own beside the list (`mail/words.json`),
+  sealed and synced as it is: a version that does not know it, which writes the
+  list without what it does not know, leaves it alone. They are taken as mail
+  comes in and as a message is sent; of older mail behind the window, newest
+  first, from the messages still on this device, and of any other when it is
+  read anyway (opened, in a conversation, by a search). No message is fetched
+  for them, and the list never waits for them: its row has no such line until
+  then. A deleted message's words go with it. The file lost, it is made again.
+- Several selected messages are labelled at once, and a label is a whole
+  conversation's.
+- A search looks through the inbox, the archive and the sent mail at once, and
+  through spam from there.
+- The list works from the keyboard; `?` shows the keys. Several messages are
+  archived, marked spam or marked read as one change of the list.
+- Archive puts a message out of the inbox and its count, and nowhere else: it
+  is under Archive, its labels, its address and a search. It is kept as the
+  label `" archived"`, with a space before it that no one can type, so it syncs
+  and merges as labels do and a person's own label `archived` stays a label; a
+  version that does not know it shows the message in the inbox.
+  Archive and Spam have Undo.
 - Attachments are listed with name, type and size, and saved where the
-  person picks; never opened by the app.
+  person picks; no other program is ever started with one. A file that has a
+  viewer ([previews.md](previews.md)) can be looked at in its message: only
+  when the person asks, read in the viewer's worker as every file there, and
+  held by the app no longer than its last piece or the lock.
+- Files are attached from the system's dialog or dropped on the window while a
+  mail is written; the app keeps their paths, the window never names one.
 - Member mail can carry files, sealed whole with the message (25 MB in
   all). The sender keeps a copy, sealed to their own mail key, as sent, on
   all their devices.
+
+## A large mailbox
+
+What is asked for by the screen costs the same however much mail there is,
+where the list's one file allows:
+
+- The list is decrypted and parsed once per change of it, kept in the
+  sitting's memory (a lock drops it) and read from there.
+- The screen asks for 100 messages at a time, and more as it is scrolled.
+- A search reads at most 300 message texts a page and goes on page by page,
+  newest first.
+- Opening a message reads that message. The screen marks it read behind it,
+  so opening never waits for a sync.
+- A look for new mail that finds none, with the list unchanged, reads nothing
+  of it. The boxes and the mail service are asked with the client lent, so
+  reads and locking go on meanwhile.
+
+Still growing with the mailbox: a change to one message (read, spam, a label,
+new mail) rewrites the whole list, and a search that goes to the end reads
+every text once.
 
 ## Drafts
 
@@ -118,7 +170,12 @@ is one name, `mail/drafts/<id>`: who it is to, the subject, the text and the
 list of attached files, each file kept once by the hash of its bytes (text is
 at most 1 MB a save; the files with it 25 MB as sent). Mail opens on the draft
 that was open when the app locked, quit or showed another screen, at the same
-place. Sending or discarding removes it on every device.
+place. A reply is written under the message it answers, and
+**Quote** puts that message's text into it; what a message quotes at its end is
+folded away; opening another message
+leaves it under Drafts. Sending or discarding removes it on every device; a discarded one is
+removed 10 seconds later or at the lock, so that its Undo brings back all of
+it.
 
 Two devices that typed on one draft keep both texts: the newest is the draft,
 the other is shown beside it until the person deletes it or opens it as a
