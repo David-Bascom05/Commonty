@@ -64,6 +64,21 @@ async function run() {
       await look();
     }
   }
+  // an upload that failed says why in its own row, in the list and the grid
+  const { files } = await import("./screens/files/files.js");
+  window.engine.answers = { "files list": { things: [], folders: [], apps: [], stars: [] }, "files uploads": { active: false, paused: false, count: 1, done: 0, total: 9, sent: 0, left: null, asks: 1,
+    items: [{ id: 1, name: `${MARK}.pdf`, size: 9, sent: 0, state: "failed", why: SAYS }] } };
+  for (const grid of [false, true]) {
+    at = `files, an upload that failed, ${grid ? "grid" : "list"}`;
+    const before = shown;
+    await open(["files"]);
+    files.look({ grid });
+    for (let i = 0; i < 50 && !document.querySelector(".fs-ask .bad"); i++) await settle();
+    await look();
+    if (shown === before) bad.add(`${at}: not shown`);
+  }
+  files.look({ grid: false });
+  window.engine.answers = {};
   at = "";
   await settle();
   for (const t of copied) {

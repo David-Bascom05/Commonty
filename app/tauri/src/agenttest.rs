@@ -12,7 +12,8 @@
 //! cuts a program off and forgets it; locking ends every connection, and a
 //! program allowed before it is not asked again after the unlock; each
 //! service's switch starts off and a level holds (cli.md); turning
-//! it off takes the commands away. Run by the app check (app/package.nix).
+//! it off takes the commands away. Before that, Files as a person uses it:
+//! New, a file and a folder uploaded, both in the list at once, and opened. Run by the app check (app/package.nix).
 #[allow(unused_imports)]
 use crate::services::prelude::*;
 use commonty_app_device::device::Device;
@@ -47,6 +48,14 @@ pub fn start() {
         eprintln!("agent test: no verdict within fifteen minutes");
         crate::testexit::end(1);
     });
+}
+
+/// What the system's dialog would answer, in this test alone: a file, or a
+/// folder with folders in it (the phone has no such dialog)
+#[cfg(not(target_os = "android"))]
+pub fn picked(folders: bool) -> Option<Vec<PathBuf>> {
+    let from = PathBuf::from(std::env::var_os("HOME").filter(|_| on())?).join("pick");
+    Some(vec![from.join(if folders { "Trip" } else { "hello.md" })])
 }
 
 fn mark(what: &str) {
@@ -170,6 +179,23 @@ impl T {
             label = if allow { "Allow" } else { "Deny" }
         ));
         self.wait(&format!("answered {}", if allow { "Allow" } else { "Deny" }), 30, || self.question().as_deref() != Some(words));
+    }
+
+    // the page shows `js`, looked at each frame for up to 60 s: how long after
+    // this was asked
+    fn shows(&self, what: &str, js: &str) -> u64 {
+        static NTH: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let tag = format!("seen{}-", NTH.fetch_add(1, Ordering::SeqCst));
+        self.eval(&format!(
+            "(async () => {{ const t = performance.now(); while (performance.now() - t < 60000) {{ if ({js}) {{ history.replaceState(null, '', '#{tag}' + Math.round(performance.now() - t)); return; }}\
+               await new Promise((r) => requestAnimationFrame(r)); }} }})();"
+        ));
+        let said = || {
+            let url = self.app.get_webview_window("main")?.url().ok()?;
+            url.fragment()?.strip_prefix(&tag)?.parse().ok()
+        };
+        self.wait(what, 60, || said().is_some());
+        said().unwrap_or_default()
     }
 
     // a program of the test's: `timeout` running a shell's commands, so the
@@ -303,11 +329,51 @@ pub fn run(app: tauri::AppHandle) {
     });
 }
 
+// Files with nothing in it: New, Upload files, New, Upload a folder; each is in
+// the list at once, and opens
+fn files_as_a_person(t: &T) {
+    let from = PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join("pick");
+    let made = || -> std::io::Result<()> {
+        std::fs::create_dir_all(from.join("Trip/day one"))?;
+        std::fs::write(from.join("hello.md"), "# Hello from my computer")?;
+        std::fs::write(from.join("Trip/plan.txt"), "take the early train")?;
+        std::fs::write(from.join("Trip/day one/notes.txt"), "rain")
+    };
+    made().unwrap_or_else(|e| fail(format!("the files to upload: {e}")));
+    let row = |id: &str| format!("document.querySelector('.fs-body [data-id={id:?}]')");
+    let upload = |label: &str, id: &str| {
+        t.click(".fs c-sidebar c-button button", "New");
+        t.shows("New offers both", "['Upload files', 'Upload a folder'].every((l) => [...document.querySelectorAll('.c-menu button')].some((b) => b.textContent === l))");
+        t.click(".c-menu button", label);
+        let ms = t.shows(&format!("{label}: in the list"), &row(id));
+        if ms > 1000 { fail(format!("{label}: in the list after {ms} ms, not at once")); }
+        mark(&format!("{label}: in the list {ms} ms after the click"));
+    };
+    let open = |id: &str| t.eval(&format!("{}.dispatchEvent(new MouseEvent('dblclick', {{ bubbles: true }}))", row(id)));
+    t.click(".home-page .app", "Files");
+    t.shows("Files, with its sidebar", "document.querySelector('.fs c-sidebar') && document.querySelector('.fs-body c-empty')");
+    upload("Upload files", "hello.md");
+    upload("Upload a folder", "Trip");
+    t.shows("all of it is in", "document.querySelector('.fs-sending').hidden && !document.querySelector('.fs-body .fresh')");
+    open("hello.md");
+    t.shows("the file, open", "document.querySelector('.fv-page h1')?.textContent === 'Hello from my computer'");
+    t.click(".fv-bar button", "");
+    t.shows("back in the list", &row("Trip"));
+    open("Trip");
+    t.shows("the folder, open", &format!("{} && {}", row("Trip/day one"), row("Trip/plan.txt")));
+    open("Trip/plan.txt");
+    t.shows("a file in it, open", "document.querySelector('.fv-page')?.textContent.includes('take the early train')");
+    t.click(".fv-bar button", "");
+    t.shows("back in the folder", &row("Trip/plan.txt"));
+    mark("Files: a file and a folder uploaded, seen at once and opened");
+}
+
 fn steps(t: &T) {
     let bin = commonty_agent::install::bin_dir().unwrap_or_else(|e| fail(e.to_string()));
 
     // unlocked with the PIN in the window, then turned on there with it again
     t.unlock_in_the_window();
+    files_as_a_person(t);
     if Command::new("commonty").env("PATH", &t.path).arg("files").arg("list").output().is_ok_and(|o| o.status.success()) {
         fail("a command answered before Developer settings was on".into());
     }
@@ -393,13 +459,15 @@ fn steps(t: &T) {
 
     // Files, a delete asked about
     let f = t.sh(
-        "set -e; echo hello > f.txt; commonty files put f.txt notes/f.txt; commonty files list;\
-         commonty files get notes/f.txt back.txt; cat back.txt; commonty files delete notes/f.txt",
+        "set -e; echo hello > f.txt; commonty files put f.txt notes/f.txt; commonty files put f.txt photos/f.txt; commonty files list;\
+         commonty files get notes/f.txt back.txt; cat back.txt; commonty files get photos/f.txt - > back.txt; cmp f.txt back.txt;\
+         if commonty files get .commonty/apps - 2>/dev/null; then exit 1; fi; commonty files delete notes/f.txt",
     );
     t.answer(&format!("{} wants to use Files", t.term()), true);
     t.answer(&format!("{} wants to delete notes/f.txt", t.term()), true);
     let out = t.finish("files put, list, get and delete", f, true);
-    if !out.contains("notes/f.txt") || !out.contains("hello") {
+    // a folder called like an app's is the person's (docs/design/files.md, Names)
+    if !out.contains("notes/f.txt") || !out.contains(" photos/f.txt") || !out.contains("hello") {
         fail(format!("files: {out}"));
     }
 

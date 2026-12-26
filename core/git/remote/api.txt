@@ -60,6 +60,7 @@ crate::actions: pub fn updates(c: &mut dyn Storage, local: &Local, repo: &str) -
 crate::actions: pub struct Device<'a>
 crate::actions: pub struct Device<'a> :: pub c: &'a mut dyn Storage
 crate::actions: pub struct Device<'a> :: pub local: &'a Local
+crate::app: #[derive(Clone)] pub struct Handed
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: ActionAdd { repo: String, uses: String }
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: ActionUpdate { repo: String, uses: String, to: String }
@@ -67,6 +68,7 @@ crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: A
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Actions { repo: String }
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Blob { repo: String, reference: Option<String>, path: String}
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Branches { repo: String }
+crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Bytes { repo: String, reference: Option<String>, path: String, from: u64}
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: CacheDelete { repo: String, key: Option<String>}
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Caches { repo: String }
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Comment { owner: Option<String>, repo: String, number: u64, text: String}
@@ -131,6 +133,8 @@ crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: T
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Tree { repo: String, reference: Option<String>, path: Option<String>}
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Visibility { repo: String, public: bool }
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Watch { owner: Option<String>, repo: String, level: Option<String>}
+crate::app: impl Handed
+crate::app: impl Handed :: pub fn read(which: &str, all: impl FnOnce() -> Result<Vec<u8>, String>) -> Result<Handed, String>
 crate::app: impl Local
 crate::app: impl Local :: pub fn bare(&self, repo: &str) -> PathBuf
 crate::app: impl Local :: pub fn fill(&self, c: &mut dyn Storage, repo: &str) -> Result<(Loaded, BTreeMap<String, String>), String>
@@ -150,6 +154,7 @@ crate::app: impl Local :: pub fn wants_whole(&self, owner: &[u8; 32]) -> bool
 crate::app: impl Local :: pub fn with_counter(mut self, counter: std::sync::Arc<dyn crate::talk::Counter + Send + Sync>, names_key: Option<crate::record::Key>) -> Local
 crate::app: impl Local :: pub fn with_github(mut self, url: &str, api: &str) -> Local
 crate::app: impl Local :: pub fn with_names(mut self, names: std::sync::Arc<dyn crate::collabapp::Names + Send + Sync>) -> Local
+crate::app: impl Local :: pub fn with_pieces(mut self, pieces: std::sync::Arc<dyn Pieces>) -> Local
 crate::app: impl Local :: pub fn with_site(mut self, url: &str) -> Local
 crate::app: impl Local :: pub fn within(mut self, still: impl Fn() -> Option<u64> + Send + Sync + 'static) -> Local
 crate::app: impl Ops
@@ -167,6 +172,9 @@ crate::app: pub struct Local :: pub names: Option<std::sync::Arc<dyn crate::coll
 crate::app: pub struct Local :: pub names_key: Option<crate::record::Key>
 crate::app: pub struct Local :: pub site: Option<String>
 crate::app: pub struct Local :: pub username: String
+crate::app: pub trait Pieces: Send + Sync
+crate::app: pub trait Pieces: Send + Sync :: fn held(&self) -> Option<Handed>
+crate::app: pub trait Pieces: Send + Sync :: fn hold(&self, file: Option<Handed>)
 crate::app: pub use commonty_held::Held
 crate::area: impl Area for Private<'_>
 crate::area: impl Area for Public

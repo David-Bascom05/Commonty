@@ -1,7 +1,8 @@
 /* Games: the old Games page's look (a library of covers, the ribbon) in the
    kit's palette. A cover is the game's name on a colour of the palette (by
-   its id) until the picture is over it. An opened game is a card
-   over the library, its settings scrolling inside it */
+   its id) until the picture is over it. The ribbon's numbers are David's: 460 px high, a 450 px
+   cover standing proud of it, the fields scrolling inside with a fade,
+   the description three lines, Start at the far right */
 
 .games-page { padding: var(--s8) var(--s6) var(--s14); width: 100%; }
 .games-page h1 { font-size: 26px; font-weight: 700; letter-spacing: -.02em; }
@@ -52,44 +53,49 @@
 .state-word.broken { color: var(--danger); }
 .state-word.off { color: var(--ink-5); }
 
-/* a game opened over the library: a card, the library blurred and dimmed
-   around it, below the header, which stays sharp. WebKitGTK draws
-   backdrop-filter only with compositing on, and draws nothing at all for a
-   filter over something as tall as the whole library, so what is on screen
-   is blurred piece by piece (.soft) */
+/* a game opened over the library: the ribbon, and behind it the library as
+   it was scrolled, blurred and dimmed, below the header, which stays sharp.
+   WebKitGTK draws backdrop-filter only with compositing on, and draws
+   nothing at all for a filter over something as tall as the whole library,
+   so what is on screen is blurred piece by piece (.soft) */
 .games-page .veil { position: fixed; inset: var(--header) 0 0 0; background: rgba(15, 31, 51, .28); z-index: 10; }
 .games-page .soft { filter: blur(6px); }
-.games-page .ribbon { position: fixed; inset: var(--header) 0 0 0; z-index: 11; width: min(960px, calc(100% - 48px)); height: fit-content;
-  max-height: calc(100% - var(--header) - 40px); margin: auto; overflow: auto; background: var(--paper); border-radius: var(--r-lg);
-  box-shadow: 0 28px 70px -16px rgba(0, 0, 0, .6), 0 0 0 1px rgba(15, 31, 51, .12); }
-.games-page .ribbon .close { position: absolute; top: 14px; right: 14px; width: 38px; height: 38px; display: grid; place-items: center;
+.games-page .ribbon { position: fixed; top: 50%; left: 0; right: 0; transform: translateY(-50%); z-index: 11; background: var(--paper);
+  box-shadow: 0 24px 60px -20px rgba(0, 0, 0, .55), 0 -24px 60px -20px rgba(0, 0, 0, .55); }
+.games-page .ribbon .close { position: absolute; top: 16px; right: 20px; width: 38px; height: 38px; display: grid; place-items: center;
   border: 0; border-radius: 50%; background: var(--panel); color: var(--ink); cursor: pointer; z-index: 1; }
-.games-page .open { display: grid; grid-template-columns: 240px minmax(0, 1fr) 190px; grid-template-rows: 100%; gap: 28px; align-items: center; padding: 32px; height: 460px; }
-.games-page .cover.big { width: 240px; border-radius: var(--r-md); font-size: 26px; padding: 20px; box-shadow: var(--shadow-pop); }
+.games-page .open { display: grid; grid-template-columns: 450px minmax(0, 1fr) auto; grid-template-rows: 100%; gap: 48px; align-items: center;
+  max-width: 1400px; margin: 0 auto; padding: 32px 56px; height: 460px; }
+.games-page .cover.big { width: 450px; margin-block: -108px; border-radius: var(--r-md);
+  box-shadow: 0 24px 60px -12px rgba(0, 0, 0, .65), 0 0 0 1px rgba(255, 255, 255, .06); }
+.games-page .cover.big { font-size: 30px; padding: 24px; }
 .games-page .open .body { min-width: 0; height: 100%; display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
-.games-page .open h2 { font-size: 28px; margin: 0 40px 8px 0; letter-spacing: -.02em; }
+.games-page .open h2 { font-size: 32px; margin: 0 0 8px; letter-spacing: -.02em; }
 .games-page .open .desc { color: var(--ink-4); font-size: 15px; margin: 0 0 16px; max-width: 70ch; max-height: 4.5em; overflow: auto; padding-right: 8px; }
 /* the fade says more is below; the space under the last field is as high
    as the fade, and at the end there is none */
-.games-page .open .fields { flex: 1; min-height: 0; overflow: auto; padding: 0 12px 28px 4px;
+.games-page .open .fields { flex: 1; min-height: 0; overflow: auto; padding: 0 12px 28px 0;
   mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent); scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
 .games-page .open .fields.end { mask-image: none; }
 .games-page .open .actions { display: flex; flex-direction: column; align-items: flex-end; gap: 12px; text-align: right; min-width: 190px; }
 .games-page .open .refusal { margin: 0; color: var(--del-ink); font-weight: 600; }
 .games-page .spec { font-size: 13px; color: var(--ink-4); margin: 0; max-width: 260px; }
-.games-page .spec.fit.free { color: var(--ok-ink); }
-@media (max-width: 900px) {
-  .games-page .open { grid-template-columns: 180px minmax(0, 1fr); grid-template-rows: auto; height: auto; padding: 24px; gap: 20px; }
-  .games-page .cover.big { width: 180px; }
-  .games-page .open .body { height: 340px; }
-  .games-page .open .actions { grid-column: 1 / -1; }
+@media (max-width: 1100px) {
+  .games-page .open { grid-template-columns: 300px minmax(0, 1fr) auto; gap: 32px; padding: 28px 36px; height: 400px; }
+  .games-page .cover.big { width: 300px; margin-block: -80px; }
 }
-@media (max-width: 560px) {
-  .games-page .ribbon { width: calc(100% - 24px); max-height: calc(100% - var(--header) - 24px); }
-  .games-page .open { grid-template-columns: minmax(0, 1fr); padding: 20px; gap: 16px; }
-  .games-page .cover.big { width: 120px; font-size: var(--t); padding: 10px; }
+/* a small window: the name and the settings keep room beside the cover */
+@media (max-width: 900px) {
+  .games-page .open { grid-template-columns: 220px minmax(0, 1fr) auto; gap: 24px; padding: 28px; }
+  .games-page .cover.big { width: 220px; margin-block: 0; }
+}
+@media (max-width: 760px) {
+  .games-page .ribbon { top: var(--header); bottom: 0; transform: none; overflow: auto; }
+  .games-page .open { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; gap: 20px; padding: 24px; height: auto; }
+  .games-page .cover.big { width: 180px; margin-block: 0; }
   .games-page .open .body { height: auto; }
   .games-page .open .fields { flex: none; overflow: visible; mask-image: none; padding-bottom: 0; }
+  .games-page .open .actions { align-items: flex-start; text-align: left; }
 }
 
 /* the settings form */
@@ -120,6 +126,9 @@
 .games-page .plist .kind { color: var(--ink-5); font-size: 13px; }
 .games-page .check { display: flex; gap: 8px; align-items: center; margin: 16px 0; font-size: 14px; }
 .games-page .invite-link { margin-top: 12px; }
+.games-page .unheard { display: flex; gap: 12px; align-items: center; justify-content: space-between; margin: 0 0 12px; }
+.games-page .unheard[hidden] { display: none; }
+.games-page .unheard p { margin: 0; max-width: none; flex: 1; }
 .games-page .addmember { display: flex; gap: 8px; align-items: center; margin: 8px 0; max-width: 360px; }
 .games-page .addmember c-field { flex: 1; min-width: 0; }
 .games-page .row.known { margin-top: 0; }

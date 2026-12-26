@@ -33,6 +33,14 @@ pub enum Git {
         at: Option<String>,
         path: String,
     },
+    Bytes {
+        repo: String,
+        #[serde(rename = "ref", default)]
+        at: Option<String>,
+        path: String,
+        #[serde(default)]
+        from: u64,
+    },
     Readme {
         repo: String,
         #[serde(rename = "ref", default)]
@@ -453,7 +461,7 @@ impl Git {
             Git::Refresh { repo: None } => Ok(()),
             Git::Repo { repo: r } | Git::Branches { repo: r } | Git::Tags { repo: r } | Git::Delete { repo: r } | Git::Visibility { repo: r, .. } => repo(r),
             Git::Tree { repo: r, at: a, path: p } | Git::Last { repo: r, at: a, path: p } => repo(r).and(at(a)).and(path(p)),
-            Git::Blob { repo: r, at: a, path: p } => repo(r).and(at(a)).and(path(&Some(p.clone()))).and(if p.is_empty() { Err("which file?".into()) } else { Ok(()) }),
+            Git::Blob { repo: r, at: a, path: p } | Git::Bytes { repo: r, at: a, path: p, .. } => repo(r).and(at(a)).and(path(&Some(p.clone()))).and(if p.is_empty() { Err("which file?".into()) } else { Ok(()) }),
             Git::Readme { repo: r, at: a } | Git::Paths { repo: r, at: a } => repo(r).and(at(a)),
             Git::Commits { repo: r, at: a, path: p, after, .. } => repo(r).and(at(a)).and(path(p)).and(match after.as_deref() {
                 Some(x) if !id_ok(x) => Err("not a commit id".into()),
