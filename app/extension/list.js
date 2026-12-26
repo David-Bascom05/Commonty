@@ -43,6 +43,16 @@ export function draw(at, v, pressed, copies = false) {
       el("button", { className: "row", onclick: (e) => pressed(e, { do: "use" }) }, el("span", { className: "words" }, el("span", { className: "name", textContent: "Use a strong password" }), el("span", { className: "sub made", textContent: v.ok.password }))),
       el("div", { className: "more" }, el("button", { textContent: "Another", onclick: another(!plain) }), el("button", { textContent: plain ? "With symbols" : "Without symbols", onclick: another(plain) })));
   }
+  // cards or addresses: the first, and the others after a press, so that
+  // the page, which sees how high the menu is, cannot tell how many there are
+  if (v.ok?.details) {
+    const row = (d) => {
+      const sub = el("span", { className: "sub", textContent: d.about });
+      return el("button", { className: "row", onclick: (e) => { sub.textContent = d.asks ? "Enter your PIN in Commonty" : "Answer in Commonty"; pressed(e, { do: "detail", id: d.id }); } },
+        tile(d.name), el("span", { className: "words" }, el("span", { className: "name", textContent: d.name }), sub));
+    };
+    return at.replaceChildren(...(v.all ? v.ok.details : v.ok.details.slice(0, 1)).map(row));
+  }
   if (v.ok) {
     if (!v.ok.logins.length) return at.replaceChildren(note(v.found ? "Nothing found" : "No login saved for this site"));
     return at.replaceChildren(...v.ok.logins.map((l) => {

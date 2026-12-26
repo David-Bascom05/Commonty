@@ -7,24 +7,27 @@ tried in it. How ours works: [extension.md](extension.md).
 
 ## What a person still misses, the most used first
 
-For passwords alone, today. Each is in the tables below.
+Today. Each is in the tables below.
 
-1. **Passkeys.** Theirs makes them and signs in with them.
-2. **Choosing what is offered**, by kind. "Not on this site" is built.
-3. **Signing in by itself where the button is not plain.** Built, off until it
+1. **A card in a payment company's frame**, as many shops have it. Cards and
+   addresses in the shop's own page are built.
+2. **Passkeys.** Theirs makes them and signs in with them.
+3. **Choosing what is offered**, by kind. "Not on this site" is built.
+4. **Signing in by itself where the button is not plain.** Built, off until it
    is turned on; ours needs a form with one button that can be meant.
-4. **A code put in without a press.** Theirs fills it after the login; ours
+5. **A code put in without a press.** Theirs fills it after the login; ours
    brings the menu to it, and a press fills it.
-5. **"Sign in with …" remembered.** A new field in a login.
-6. **An item seen and changed in the popup**: its notes, own fields, older
+6. **"Sign in with …" remembered.** A new field in a login.
+7. **An item seen and changed in the popup**: its notes, own fields, older
    passwords; a new one. Ours copies the three parts used daily and opens the
    app for the rest.
-7. **Easy-to-say passwords** from words.
-8. **The folder chosen when a login is saved.**
-9. **A code's QR picture** read from the page.
-10. **Warnings**: a saved password pasted on another site; weak and used twice.
-11. **The browser's own password saving turned off.** Another permission.
-12. **Without the app**, on Firefox, Safari and Windows: ours is Chromium's
+8. **Easy-to-say passwords** from words.
+9. **The folder chosen when a login is saved.**
+10. **A code's QR picture** read from the page.
+11. **Warnings**: a saved password pasted on another site; weak and used twice.
+12. **The browser's own password saving turned off.** Another permission.
+13. **Cards and addresses typed in a form, saved.**
+14. **Without the app**, on Firefox, Safari and Windows: ours is Chromium's
     browsers on Linux and Mac, with the app open.
 
 - **Ours today**: what the Passwords app and its server can already do.
@@ -43,8 +46,8 @@ For passwords alone, today. Each is in the tables below.
 | Two-step logins, shadow roots, pages that change | The finder (its form set passes); filling tried on a form put in later | Filling tried on the rest | M | 1 |
 | Fill from the popup, a shortcut and the right-click menu | **Built** | – | S | 1 |
 | One-time codes with the login, also in split boxes and on the page after | **Built**, all kinds; on the page after, the menu comes up by itself and takes a press | Nothing but the press | M | 1 |
-| Cards and addresses, with lists for dates, states and countries; cards ask first | Items yes | The finder, a confirm window | M | 1 |
-| Not on foreign frames for logins; cards allowed there | – | The same, and a question first | M | 1 |
+| Cards and addresses, with lists for dates, states and countries; cards ask first | **Built**; both ask in Commonty's window every time. A state is found only as it is saved | – | M | 1 |
+| Not on foreign frames for logins; cards allowed there | Logins as theirs; cards not in such frames yet | A question that names both sites | M | 1 |
 | Signs in by itself after a fill; can be off | **Built**, off until turned on; not for one item | – | S | 1 |
 | Per site of an item: anywhere on the site, only this host, never | Kept (`match`) | The app's screen for it, the shared matching | M | 2 |
 | Sites that belong together share logins | No (an empty list) | Our own list, kept by hand | M | 2 |

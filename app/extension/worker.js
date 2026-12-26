@@ -30,7 +30,7 @@ function ask(what, person = false) {
 
 const rest = () => { if (!waiting.size && !sent.size) { port?.disconnect(); port = null; } };
 
-const FILES = ["find.js", "read.js", "box.js", "page.js", "sent.js"];
+const FILES = ["find.js", "read.js", "box.js", "details.js", "page.js", "sent.js"];
 // what fits a site; for a field that takes a code, the logins that have one
 const fits = async (site, code, person = false) => {
   const v = await ask({ do: "passwords.fits", origin: site }, person);
@@ -94,6 +94,7 @@ chrome.runtime.onMessage.addListener((m, from, answer) => {
     // something to show
     const code = m.code === true;
     const make = m.fresh === true;
+    const details = m.details === "card" || m.details === "address" ? m.details : null;
     // the login just filled here, whose code this is: that one alone
     const of = code && next.get(from.tab.id)?.site === site ? next.get(from.tab.id).id : null;
     if (of) drop(next, from.tab.id);
@@ -101,12 +102,13 @@ chrome.runtime.onMessage.addListener((m, from, answer) => {
     const first = quiet(site).then(async (no) => {
       if (no && m.asked !== true) return { why: "quiet" };
       if (make) return made(true);
+      if (details) return kept(site, details);
       const v = await fits(site, code), its = of && v.ok ? v.ok.logins.filter((l) => l.id === of) : [];
       return its.length ? { ...v, ok: { logins: its } } : v;
     });
-    menus.set(m.token, { tab: from.tab.id, document: from.documentId, site, code, make, first, asked: m.asked === true });
+    menus.set(m.token, { tab: from.tab.id, document: from.documentId, site, code, make, details, first, asked: m.asked === true });
     first.then((v) => {
-      const up = m.asked === true || (v.ok ? make || v.ok.logins.length > 0 : v.why === "locked" || v.why === "closed");
+      const up = m.asked === true || (v.ok ? make || (v.ok.details ?? v.ok.logins).length > 0 : v.why === "locked" || v.why === "closed");
       if (!up) menus.delete(m.token);
       answer(up);
     });
@@ -157,6 +159,7 @@ function menu(p, token) {
   const page = (m) => chrome.tabs.sendMessage(at.tab, { token, ...m }, { documentId: at.document }).catch(() => {});
   p.onDisconnect.addListener(() => { menus.delete(token); page({ do: "close" }); });
   if (at.make) making(p, page, at.first);
+  else if (at.details) detailing(p, page, at.site, at.details);
   else serve(p, () => at.site, at.code, page, { tab: at.tab, document: () => at.document });
   p.onMessage.addListener((m) => {
     if (m.do === "size") page({ do: "size", height: m.height });
@@ -273,6 +276,27 @@ function making(p, page, first) {
       // end. The form does not wait for that, nor is anyone asked to unlock
       ask({ do: "passwords.used", password: now });
       p.postMessage({ filled: await page({ do: "fill", values: { fresh: now } }) === true });
+    }
+  });
+}
+
+// the cards or addresses kept, by name
+const kept = (site, kind, person = false) => ask({ do: "passwords.details", origin: site, kind }, person);
+
+// the menu under a field of a card or an address: only the parts the form
+// shows are asked for, and the app asks the person every time
+function detailing(p, page, site, kind) {
+  let there = true;
+  p.onDisconnect.addListener(() => { there = false; });
+  const say = (v) => { if (there) p.postMessage(v); };
+  p.onMessage.addListener(async (m) => {
+    if (m.do === "unlock") say(await kept(site, kind, true));
+    else if (m.do === "open") { await ask({ do: "passwords.open" }, true); if (there) p.disconnect(); }
+    else if (m.do === "detail") {
+      const wants = await page({ do: "parts" });
+      if (wants?.kind !== kind) return say({ filled: false });
+      const v = await ask({ do: "passwords.detail", origin: site, id: m.id, parts: wants.parts }, true);
+      say(v.ok ? { filled: await page({ do: "details", values: v.ok }) === true } : v);
     }
   });
 }

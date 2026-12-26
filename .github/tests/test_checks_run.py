@@ -122,6 +122,7 @@ FILES = {
     "tests/web/shapes.test.mjs": (".github/tests/test_web.py", "tests/web/shapes.test.mjs"),
     "tests/web/music.test.mjs": (".github/tests/test_web.py", "tests/web/music.test.mjs"),
     "tests/web/computers.test.mjs": (".github/tests/test_web.py", "tests/web/computers.test.mjs"),
+    "tests/extension/details.test.mjs": (".github/tests/test_web.py", "tests/extension/details.test.mjs"),
     "tests/extension/find.test.mjs": (".github/tests/test_web.py", "tests/extension/find.test.mjs"),
     "tests/web/movies.test.mjs": (".github/tests/test_web.py", "tests/web/movies.test.mjs"),
     "tests/web/git_runs.test.mjs": (".github/tests/test_web.py", "tests/web/git_runs.test.mjs"),

@@ -7,9 +7,10 @@ fields that ask for one; a field for a new password is offered a strong one;
 the popup looks through all logins, opens a site and fills it there in one
 press, and copies a user name, password or code; after a login the menu for
 its code comes up by itself; a right-click on a field fills or saves a
-login where the finder saw none. For Chrome, Chromium, Edge
+login where the finder saw none; a card or an address is filled in a page's
+own form after a yes in Commonty. For Chrome, Chromium, Edge
 and Brave on Linux and Mac, tried on Linux in Chromium. The rest below is the
-plan. Passwords only. What 1Password's does and the rounds to match it: [extension-parity.md](extension-parity.md).
+plan. What 1Password's does and the rounds to match it: [extension-parity.md](extension-parity.md).
 
 **Version 1** fills user names, passwords, one-time codes, passkeys, cards
 and addresses; offers to save and to update; makes passwords; shows a list
@@ -65,7 +66,7 @@ Each has a test of that name before the part ships: in
 | Look-alike names | Compared letter for letter; a name in mixed alphabets is shown in its plain `xn--` form. Nothing fits, so nothing is offered | `look_alike_is_not_offered` |
 | Filling unasked | Never without a press: a script in a page, an advert's too, can read a field once filled, so filling at load would hand over logins nobody meant to use | `nothing_before_a_press` |
 | Hidden fields and frames | Only fields that are drawn; the menu names what it fills. In a frame of another site: nothing yet; later, that frame's own site only, after a question in the browser's own window naming both sites | `hidden_and_foreign_frames` |
-| Clickjacking: the page covers, moves or fades the menu | The menu is the extension's own page, in the top layer, takes only real presses, waits until it has been seen for a moment, takes none while covered or faded, and closes if moved. Cards and addresses always ask in the browser's window, as every site could try for them. A fooled press still gives a site only its own login | `covered_menu_takes_no_press` |
+| Clickjacking: the page covers, moves or fades the menu | The menu is the extension's own page, in the top layer, takes only real presses, waits until it has been seen for a moment, takes none while covered or faded, and closes if moved. Cards and addresses always ask in Commonty's window, as every site could try for them. A fooled press still gives a site only its own login | `covered_menu_takes_no_press` |
 | The page watches the extension | No file of ours can be fetched under a lasting address. A page can still notice the menu's box after a person's press in a field, and from whether it stays and how high it is, whether there is a login for this site and about how many; not whose, nor any word of them | `page_learns_no_item` |
 | Secrets lying about | None in a page's script before the press, none in the extension's storage or log, ever. A login just sent is held in the worker's memory, three minutes at most, until it is answered for; the question itself never gets the password | `no_secret_before_press` |
 | Another program poses as the browser | The app reads from the system who asks. The command must be started by the browser, with no other program between, for our extension's name. Not told apart: a script the browser starts that turns into our command (`exec`), see below | `started_by_the_browser` |
@@ -75,6 +76,7 @@ Each has a test of that name before the part ships: in
 | A right-click fills or reads where nothing else would | It chooses the field, not the site: the same question to the app, the same press in the menu, and not in a frame of another site. What is typed is read only for "Save this login", and kept only after a press on the question | `a_right_click_opens_no_other_site` |
 | A login opened from the popup is filled on another site | One press opens the page it was saved for (its path, never what follows a `?`), and fills it there once, within half a minute. The app is asked with the site the browser shows then, so a site that has moved or was taken over gets nothing. Not where a person has begun, not over http, not on another host of the site: there the menu is, with its warning | `opened_and_filled_only_where_it_is_saved`, `a_login_opens_at_the_page_it_was_saved_for` |
 | What is copied from the popup | A press on its name; user names are there already, a password or code is put there by the app, counts as a login filled, and is never in the browser. By the login's own site, as the app told it. One that asks for the PIN is copied in the app alone. The clipboard is the computer's: other programs read it, so it is taken away again after 90 seconds (below) | `copied from the popup` |
+| A site gets a card or an address nobody meant to give, or counts them | Asked in Commonty's window every time, for that site; only the parts shown; one height | `a_card_is_given_after_a_yes_each_time`, `a_site_learns_no_card_and_gets_none_unasked` |
 | Something of a login is stored in the browser | Settings alone, read back whole | `what is stored` |
 | A form is sent that a person did not mean to send | Off until it is chosen; one clear button, everything filled, else left | `signs in by itself only once that is chosen` |
 | A page brings up the menu for a code | Only in the tab, on the very site, and within three minutes of a login with codes being filled there; once, for that login alone; filled by a press like any other. What the extension keeps for it is the login's id | `the code after a login comes up by itself` |
@@ -103,6 +105,22 @@ password tried on such a one is right. A program that only calls itself a browse
 takes a second signature of ours, so a stolen store account is not enough: we
 turn that on. No code is fetched. The files shipped are the source, unbuilt,
 so anyone can compare them.
+
+**Cards and addresses** belong to no site, so any site could try for one:
+
+- **A press in the field** brings up the first (favourites first), with a
+  card's last four digits or a person's name; the others after one more press.
+- **The person is asked every time in Commonty's own window**, which names the
+  site and what it gets; the PIN too for one that asks for it. A press taken
+  by a trick in the page gives nothing.
+- **Only the parts the form shows** leave the app: no security code for a form
+  without a field for it. Passport and national numbers are never offered.
+- **Never on a site without encryption**, nor in a frame of another site yet:
+  many shops take a card in the payment company's frame, which is the next piece.
+- **What a page can notice**: that some card or address is kept, once a person
+  presses in such a field; not how many, the menu being as high for one as for ten.
+- Dates go in as the field writes them; in a list the entry that says the same
+  is chosen, months and countries in the page's language too, or none.
 
 **A copied password** is put on the clipboard by the app and taken off again
 by it after 90 seconds, if nothing else was copied since (passwords.md,

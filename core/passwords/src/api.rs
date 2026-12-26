@@ -467,6 +467,30 @@ impl Api {
                     _ => crate::fit::values(r, &page, sure, proved),
                 };
             }
+            // cards and identities: no site's own, so the person is asked every
+            // time, and gives the PIN there for one that asks for it
+            Some("details") => {
+                let page = crate::fit::Site::origin(action["origin"].as_str().unwrap_or_default()).ok_or("not a site")?;
+                let kind = crate::details::Kind::read(action["kind"].as_str().unwrap_or_default()).ok_or("neither a card nor an address")?;
+                if let Err(h) = o.rush.site(Instant::now(), &page.host) {
+                    return crate::rush::say(h);
+                }
+                return Ok(json!({ "details": crate::details::list(o.vault.items.values(), &page, kind) }));
+            }
+            Some(what @ "detail") => {
+                let page = crate::fit::Site::origin(action["origin"].as_str().unwrap_or_default()).ok_or("not a site")?;
+                let (id, now) = (id()?, Instant::now());
+                let r = o.vault.items.get(&id).ok_or("no such entry")?;
+                let question = crate::details::question(r, &page)?;
+                if let Err(h) = o.rush.login(now, &id) {
+                    return crate::rush::say(h);
+                }
+                if !o.rush.take(now, &id, &page.host, what) {
+                    return Ok(question);
+                }
+                let parts: Vec<&str> = action["parts"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+                return crate::details::values(r, &parts);
+            }
             Some("answered") => {
                 use crate::rush::Many;
                 let (now, yes) = (Instant::now(), action["yes"] == true);
@@ -474,11 +498,11 @@ impl Api {
                     Some("sites") => o.rush.answered(now, Many::Sites, yes),
                     Some("logins") => o.rush.answered(now, Many::Logins, yes),
                     Some("found") => o.rush.answered(now, Many::Found, yes),
-                    Some("pin") if yes => {
+                    Some("pin" | "details") if yes => {
                         let page = crate::fit::Site::origin(action["origin"].as_str().unwrap_or_default()).ok_or("not a site")?;
                         o.rush.given(now, &id()?, &page.host);
                     }
-                    Some("pin") => {}
+                    Some("pin" | "details") => {}
                     _ => return Err("not a question".into()),
                 }
                 return Ok(Value::Null);

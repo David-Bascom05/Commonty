@@ -120,6 +120,14 @@ fn ref_name(r: &str) -> Result<(), String> {
 /// The longest one `git.wait` stays open; a program waits again.
 pub const MOST_WAIT: u32 = 600;
 
+/// What a form of a page is for, beside a login
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Details {
+    Card,
+    Address,
+}
+
 /// Every request there is. Nothing else parses
 /// What of a login is copied
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -455,6 +463,13 @@ pub enum Request {
         #[serde(default)]
         near: bool,
     },
+    /// the cards or addresses kept, for a form of any site: names, and a
+    /// card's last four digits
+    #[serde(rename = "passwords.details")]
+    PasswordsDetails { origin: String, kind: Details },
+    /// one of them for that form: the parts it shows, after the person's yes
+    #[serde(rename = "passwords.detail")]
+    PasswordsDetail { origin: String, id: String, parts: Vec<String> },
     /// that login's password or code put on the clipboard by the app, which
     /// takes it away again after a while. The browser is not told it
     #[serde(rename = "passwords.copy")]
@@ -569,17 +584,19 @@ pub enum Risk {
     ManyFound { most: u64 },
     /// a login that asks for the PIN each time, for one site: an Allow is the PIN
     PinLogin { login: String, site: String },
+    /// a card or an address for a form of any site; `pin`: one that asks for the PIN
+    GiveDetails { name: String, site: String, card: bool, pin: bool },
 }
 
 impl Risk {
     /// Asked at every level, "Allow everything" too: passwords go to a
     /// browser, and what runs in it nobody can tell (extension.md, Safety)
     pub fn always(&self) -> bool {
-        matches!(self, Self::ManySites { .. } | Self::ManyLogins { .. } | Self::ManyFound { .. } | Self::PinLogin { .. })
+        matches!(self, Self::ManySites { .. } | Self::ManyLogins { .. } | Self::ManyFound { .. } | Self::PinLogin { .. } | Self::GiveDetails { .. })
     }
     /// Whether the person proves who they are with the Allow
     pub fn proof(&self) -> bool {
-        matches!(self, Self::PinLogin { .. })
+        matches!(self, Self::PinLogin { .. } | Self::GiveDetails { pin: true, .. })
     }
     pub fn in_owner(mut self, owner: &str) -> Self {
         match &mut self {
@@ -640,6 +657,7 @@ impl Risk {
             Risk::ManySites { most } => format!("see your logins for more than {most} sites in a minute"),
             Risk::ManyLogins { most } => format!("fill more than {most} different logins in an hour"),
             Risk::ManyFound { most } => format!("search through more than {most} of your logins in an hour"),
+            Risk::GiveDetails { name, site, card, .. } => format!("give {site} your {} \u{201c}{name}\u{201d}", if *card { "card" } else { "details" }),
             Risk::PinLogin { login, site } => format!("fill \u{201c}{login}\u{201d} on {site}"),
         }
     }
@@ -830,7 +848,7 @@ impl Request {
             PhotosList { .. } | PhotosGet { .. } | PhotosImport { .. } | PhotosExport { .. } | PhotosAlbums
             | PhotosAlbumAdd { .. } | PhotosAlbumRemove { .. } | PhotosTrash { .. } => Service::Photos,
             ComputersList | ComputersReach { .. } | ComputersConnect { .. } | ComputersKey | ComputersSign { .. } => Service::Computers,
-            PasswordsFits { .. } | PasswordsFind { .. } | PasswordsFill { .. } | PasswordsCode { .. } | PasswordsCopy { .. } | PasswordsMake { .. } | PasswordsUsed { .. } | PasswordsKnown { .. } | PasswordsKeep { .. } | PasswordsOpen => Service::Passwords,
+            PasswordsFits { .. } | PasswordsFind { .. } | PasswordsFill { .. } | PasswordsCode { .. } | PasswordsCopy { .. } | PasswordsDetails { .. } | PasswordsDetail { .. } | PasswordsMake { .. } | PasswordsUsed { .. } | PasswordsKnown { .. } | PasswordsKeep { .. } | PasswordsOpen => Service::Passwords,
         }
     }
 
@@ -846,7 +864,7 @@ impl Request {
             | GitPackageDownload { .. } | GitCaches { .. } | GitSecrets { .. } | GitOnFailure { choice: None, .. } | GitActions { .. } | GitActionUpdates { .. }
             | FilesList { .. } | FilesGet { .. } | MailList { .. } | MailRead { .. } | PhotosList { .. }
             | PhotosGet { .. } | PhotosExport { .. } | PhotosAlbums | ComputersList | ComputersReach { .. }
-            | ComputersKey | PasswordsFits { .. } | PasswordsFind { .. } | PasswordsFill { .. } | PasswordsCode { .. } | PasswordsMake { .. } | PasswordsKnown { .. } | PasswordsOpen => false,
+            | ComputersKey | PasswordsFits { .. } | PasswordsFind { .. } | PasswordsFill { .. } | PasswordsCode { .. } | PasswordsDetails { .. } | PasswordsDetail { .. } | PasswordsMake { .. } | PasswordsKnown { .. } | PasswordsOpen => false,
             GitTalk { action } => talk(action).map_or(true, |t| t.writes),
             GitPush { .. } | GitLfsUpload { .. } | GitPublic { .. } | GitPrivate { .. } | GitDescribe { .. }
             | GitDelete { .. } | GitRerun { .. } | GitRunWorkflow { .. } | GitRunDelete { .. } | GitReleasePublish { .. } | GitReleaseDelete { .. }
@@ -923,6 +941,8 @@ impl Request {
             PasswordsFill { .. } => "passwords.fill",
             PasswordsCode { .. } => "passwords.code",
             PasswordsCopy { .. } => "passwords.copy",
+            PasswordsDetails { .. } => "passwords.details",
+            PasswordsDetail { .. } => "passwords.detail",
             PasswordsFind { .. } => "passwords.find",
             PasswordsMake { .. } => "passwords.make",
             PasswordsUsed { .. } => "passwords.used",
@@ -1279,6 +1299,13 @@ impl Request {
                 origin.as_deref().map_or(Ok(()), site)
             }
             PasswordsUsed { password, .. } => ((8..=64).contains(&password.len()) && password.bytes().all(|b| b.is_ascii_graphic())).then_some(()).ok_or_else(|| "not a password made here".into()),
+            PasswordsDetails { origin, .. } => site(origin),
+            PasswordsDetail { origin, id, parts } => {
+                site(origin)?;
+                login_id(id)?;
+                let ok = (1..=20).contains(&parts.len()) && parts.iter().all(|p| !p.is_empty() && p.len() <= 20 && p.bytes().all(|b| b.is_ascii_alphanumeric()));
+                ok.then_some(()).ok_or_else(|| "not parts of a form".into())
+            }
             PasswordsMake { length, .. } => (8..=64).contains(length).then_some(()).ok_or_else(|| "a password of 8 to 64 characters".into()),
             PasswordsFill { origin, id, .. } | PasswordsCode { origin, id, .. } | PasswordsCopy { origin, id, .. } => {
                 site(origin)?;

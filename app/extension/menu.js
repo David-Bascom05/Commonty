@@ -1,7 +1,7 @@
 // The menu under a login field: an extension page in a frame. A press counts
 // only when it is a real one on a menu that has been seen, still and
 // uncovered, for a moment (docs/design/extension.md, Clickjacking)
-import { draw, never } from "./list.js";
+import { draw, el, never } from "./list.js";
 import { watch } from "./seen.js";
 const list = document.getElementById("list");
 const port = chrome.runtime.connect({ name: location.hash.slice(1) });
@@ -22,7 +22,11 @@ const show = (v) => {
   // none goes with it: nothing in the way of the typing, until some do again
   if (typed && now.ok?.logins && !now.ok.logins.length) list.replaceChildren();
   else draw(list, now, (e, m) => { if (byKey || (e.isTrusted && performance.now() - drawn > 250)) press(m); });
-  if (list.children.length && !asked) list.append(never((e) => { if (byKey || (e.isTrusted && performance.now() - drawn > 250)) press({ do: "never" }); }));
+  if (list.children.length && !asked) {
+    const foot = never((e) => { if (byKey || (e.isTrusted && performance.now() - drawn > 250)) press({ do: "never" }); });
+    if (now.ok?.details?.length > 1 && !now.all) foot.prepend(el("button", { textContent: "Others", onclick: (e) => { if ((byKey || (e.isTrusted && performance.now() - drawn > 250)) && seen()) show({ ...now, all: true }); } }));
+    list.append(foot);
+  }
   list.hidden = !list.children.length;
   // a row that has just come under the pointer was not the one meant
   drawn = performance.now();

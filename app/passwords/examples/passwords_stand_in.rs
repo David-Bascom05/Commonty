@@ -9,6 +9,7 @@ use commonty_agent::peer::{self, Known};
 use commonty_agent::proto::{Request, Risk, COPY_IN_FRONT, PASSWORDS_CLOSED};
 use commonty_agent::server::{Backend, Question, Reply, Server};
 use commonty_passwords::fit::{self, Site};
+use commonty_passwords::details;
 use commonty_passwords::rush::{self, Many, Rush};
 use serde_json::{json, Value};
 use std::io::{self, BufRead};
@@ -62,6 +63,8 @@ impl Backend for StandIn {
             Request::PasswordsCode { origin, id, near } => json!({ "do": "code", "origin": origin, "id": id, "near": near }),
             Request::PasswordsKnown { origin, user, password } => json!({ "do": "known", "origin": origin, "user": user, "password": password }),
             Request::PasswordsKeep { origin, user, password, name, id } => json!({ "do": "keep", "origin": origin, "user": user, "password": password, "name": name, "id": id }),
+            Request::PasswordsDetails { origin, kind } => json!({ "do": "details", "origin": origin, "kind": kind }),
+            Request::PasswordsDetail { origin, id, parts } => json!({ "do": "detail", "origin": origin, "id": id, "parts": parts }),
             // as the app's own (app/tauri/src/agent.rs)
             Request::PasswordsCopy { origin, id, what } => {
                 copy = Some(what.word().1);
@@ -146,6 +149,24 @@ impl StandIn {
                     _ => fit::values(r, &page, sure, proved),
                 }
             }
+            Some("details") => {
+                let kind = details::Kind::read(a["kind"].as_str().unwrap_or_default()).ok_or("no such kind")?;
+                asked.site(now, &page.host).map_or_else(rush::say, |()| Ok(json!({ "details": details::list(items.iter(), &page, kind) })))
+            }
+            Some("detail") => {
+                let r = items.iter().find(|r| r["id"] == id).ok_or("no such entry")?;
+                let question = details::question(r, &page)?;
+                if let Err(h) = asked.login(now, id) {
+                    return rush::say(h);
+                }
+                if !asked.take(now, id, &page.host, "detail") {
+                    return Ok(question);
+                }
+                let parts: Vec<&str> = a["parts"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+                let v = details::values(r, &parts)?;
+                println!("gave {} {}", page.host, v.as_object().map(|o| o.keys().cloned().collect::<Vec<_>>().join(",")).unwrap_or_default());
+                Ok(v)
+            }
             Some("known") => match asked.site(now, &page.host).and_then(|()| asked.compare(now, &page.host)) {
                 Err(h) => rush::say(h),
                 Ok(()) => {
@@ -211,6 +232,10 @@ fn main() -> io::Result<()> {
             login("family", "Library, family", "family@moreno.test", "https://www.library.test/login"),
             login("bank", "Bank", "4471", "https://bank.test"),
             login("plain", "Plain", "pia", "http://plain.test"),
+            // made up: the card networks' own number for tests
+            json!({ "id": "visa", "type": 3, "name": "Everyday", "favorite": true, "deletedDate": null, "card": { "cardholderName": "Ana Moreno", "number": "4111 1111 1111 1111", "expMonth": "8", "expYear": "2030", "code": "123" } }),
+            json!({ "id": "master", "type": 3, "name": "Business", "reprompt": 1, "deletedDate": null, "card": { "cardholderName": "Ana Moreno", "number": "5555555555554444", "expMonth": "11", "expYear": "2031", "code": "456" } }),
+            json!({ "id": "home", "type": 4, "name": "Home", "deletedDate": null, "identity": { "firstName": "Ana", "lastName": "Moreno", "address1": "Calle Mayor 1", "address2": "3 B", "postalCode": "28013", "city": "Madrid", "country": "Spain", "phone": "+34 600 000 000", "email": "ana@library.test", "ssn": "made-up-ssn" } }),
             safe,
             slow,
             login("moved", "Moved", "mo", "https://moved.test/away"),

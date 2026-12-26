@@ -43,6 +43,7 @@ pub fn asking(action: &Value, serve: &mut dyn FnMut(&Value) -> Result<Value, Str
             Some("sites") => Risk::ManySites { most },
             Some("logins") => Risk::ManyLogins { most },
             Some("found") => Risk::ManyFound { most },
+            Some("details") => Risk::GiveDetails { name: word("name"), site: word("site"), card: ask["card"] == true, pin: ask["pin"] == true },
             Some("pin") => Risk::PinLogin { login: word("name"), site: word("site") },
             _ => return Err("not a question".into()),
         };
@@ -180,6 +181,19 @@ mod tests {
             assert_eq!(asked, [Risk::PinLogin { login: "Bank".into(), site: "bank.example".into() }]);
             assert_eq!(heard[1], json!({ "do": "answered", "what": "pin", "yes": yes, "origin": "https://bank.example", "id": "a" }));
             assert_eq!((r.is_ok(), heard.len()), (yes, if yes { 3 } else { 2 }));
+        }
+        // a card: always asked, with the PIN only for one that asks for it
+        for pin in [true, false] {
+            let mut n = 0;
+            let give = json!({ "do": "detail", "origin": "https://shop.example", "id": "c", "parts": ["cardNumber"] });
+            let r = asking(&give, &mut |_| {
+                n += 1;
+                Ok(if n == 1 { json!({ "ask": { "what": "details", "name": "Visa", "site": "shop.example", "card": true, "pin": pin } }) } else { json!({}) })
+            }, &mut |risk| {
+                assert_eq!((risk.always(), risk.proof(), risk.words()), (true, pin, "give shop.example your card \u{201c}Visa\u{201d}".into()));
+                Ok(true)
+            });
+            assert!(r.is_ok());
         }
         // one that asks for ever is given up, never served
         assert!(asking(&fill, &mut |_| Ok(json!({ "ask": { "what": "sites", "most": 30 } })), &mut |_| Ok(true)).is_err());

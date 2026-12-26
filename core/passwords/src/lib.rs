@@ -11,6 +11,7 @@ pub mod draft;
 pub mod crypto;
 pub mod emergency;
 pub mod codes;
+pub mod details;
 pub mod fit;
 pub mod made;
 pub mod rush;

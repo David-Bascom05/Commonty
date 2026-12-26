@@ -65,6 +65,9 @@ const PAGES = {
   "/in": page(form.replace(' onsubmit="return false"', ' action="/none"').replace('<button>', '<button name="show" type="submit">Show</button><button name="google">Sign in with Google</button><button name="go" disabled>') + `<script>addEventListener("input", () => setTimeout(() => { document.querySelector("[name=go]").disabled = !document.querySelector("#p").value; }, 200))</script>`),
   "/more": page(form.replace(' onsubmit="return false"', ' action="/none"').replace("<button>", '<label>The letters in the picture <input id="x"></label><button>')),
   "/two-ways": page(form.replace(' onsubmit="return false"', ' action="/none"').replace("Sign in</button>", "Sign in</button><button>Log in</button>")),
+  "/card": page(`<form onsubmit="return false"><label>Name on card <input id="n" name="ccname"></label><label>Card number <input id="c" name="cardnumber" inputmode="numeric"></label><label>Expiry <input id="x" name="exp-date" placeholder="MM/YY"></label><button>Pay</button></form>`),
+  "/card-lists": page(`<form onsubmit="return false"><label>Card number <input id="c" autocomplete="cc-number"></label><label>Month <select id="m" autocomplete="cc-exp-month"><option value="">-</option><option value="7">July</option><option value="8">August</option></select></label><label>Year <select id="y" autocomplete="cc-exp-year"><option>29</option><option>30</option></select></label><label>CVC <input id="s" autocomplete="cc-csc" maxlength="4"></label><button>Pay</button></form>`),
+  "/address": page(`<form onsubmit="return false"><label>First name <input id="g" autocomplete="given-name"></label><label>Last name <input id="f" autocomplete="family-name"></label><label>Address <input id="a" autocomplete="address-line1"></label><label>Postcode <input id="z" autocomplete="postal-code"></label><label>City <input id="t" autocomplete="address-level2"></label><label>Country <select id="k" autocomplete="country"><option value="">-</option><option value="FR">France</option><option value="ES">Spain</option></select></label><input type="hidden" name="ssn" id="h"><input autocomplete="tel" id="hid" style="position:absolute;left:-900px"><button>Next</button></form>`),
   "/focus": page(form.replace('id="u"', 'id="u" autofocus')),
 };
 let serverPort;
@@ -1022,6 +1025,90 @@ test("started_by_the_browser", async () => {
     p.postMessage(m);
   }), { ...JSON.parse(m), ask: { do: "passwords.fits", origin: "https://library.test" } });
   assert.ok(became.ok || /minute/.test(became.error), JSON.stringify(became));
+});
+
+// ---- cards and addresses: no site's own, so asked every time in Commonty's own window ----
+const has = (p, ids) => p.evaluate((ids) => ids.map((id) => document.getElementById(id).value), ids);
+const high = (p) => p.evaluate(() => Math.max(...[...document.querySelectorAll("html > div")].map((d) => d.getBoundingClientRect().height)));
+const questions = () => seen.filter((l) => l.startsWith("asked ") && l.includes(" your "));
+
+test("fills a card after a yes in Commonty", async () => {
+  await freshCounts();
+  const p = await visit("/card"); seen = [];
+  await p.click("#c");
+  const m = await menuUp(p); await wait(300);
+  assert.deepEqual([await m.locator(".name").allTextContents(), await m.locator(".sub").allTextContents()], [["Everyday"], ["•••• 1111"]]);
+  await shot(p, "card");
+  assert.deepEqual(await has(p, ["n", "c", "x"]), ["", "", ""], "nothing before the press");
+  await m.locator(".row").click();
+  await until(async () => (await has(p, ["c"]))[0], "filled");
+  assert.deepEqual(await has(p, ["n", "c", "x"]), ["Ana Moreno", "4111111111111111", "08/30"]);
+  assert.equal(questions().length, 1); assert.match(questions()[0], /give library.test your card “Everyday”/);
+  // the form has no field for the code on the back: it never left the app
+  assert.ok(seen.includes("gave library.test cardName,cardNumber,month,year"), JSON.stringify(seen));
+  // the next time is asked again; and a no gives nothing
+  await say("deny");
+  const q = await visit("/card"); seen = [];
+  await q.click("#c"); const n = await menuUp(q); await wait(300);
+  await n.locator(".row").click();
+  await until(() => questions().length === 1, "asked again"); await wait(300);
+  assert.deepEqual([await has(q, ["n", "c", "x"]), seen.some((l) => l.startsWith("gave"))], [["", "", ""], false]);
+  await say("allow");
+});
+
+test("a card in lists, another card, and one that asks for the PIN", async () => {
+  await freshCounts();
+  const p = await visit("/card-lists");
+  await p.click("#c"); let m = await menuUp(p); await wait(300);
+  await m.locator(".row").click();
+  await until(async () => (await has(p, ["c"]))[0], "filled");
+  assert.deepEqual(await has(p, ["c", "m", "y", "s"]), ["4111111111111111", "8", "30", "123"]);
+  const q = await visit("/card"); seen = [];
+  await q.click("#c"); m = await menuUp(q); await wait(300);
+  await m.locator("button", { hasText: "Others" }).click(); await wait(500);
+  assert.deepEqual(await m.locator(".name").allTextContents(), ["Everyday", "Business"]);
+  await until(() => m.evaluate(() => document.body.dataset.seen === "true"), "seen again"); await wait(300);
+  await m.locator(".row", { hasText: "Business" }).click();
+  await until(async () => (await has(q, ["c"]))[0], "filled");
+  assert.deepEqual(await has(q, ["c", "x"]), ["5555555555554444", "11/31"]);
+});
+
+test("fills an address, and nothing the form does not show", async () => {
+  await freshCounts();
+  const p = await visit("/address"); seen = [];
+  await p.click("#g"); const m = await menuUp(p); await wait(300);
+  assert.deepEqual([await m.locator(".name").allTextContents(), await m.locator(".sub").allTextContents()], [["Home"], ["Ana Moreno"]]);
+  await shot(p, "address");
+  await m.locator(".row").click();
+  await until(async () => (await has(p, ["g"]))[0], "filled");
+  assert.deepEqual(await has(p, ["g", "f", "a", "z", "t", "k"]), ["Ana", "Moreno", "Calle Mayor 1, 3 B", "28013", "Madrid", "ES"]);
+  assert.deepEqual(await has(p, ["h", "hid"]), ["", ""], "a field that is not drawn gets nothing");
+  assert.ok(seen.includes("gave library.test city,country,family,given,line1,postcode"), JSON.stringify(seen));
+});
+
+test("a_site_learns_no_card_and_gets_none_unasked", async () => {
+  await freshCounts();
+  // any site may show such a form, so the menu is as high for one as for many
+  const p = await visit("/card", "evil.test"); await p.click("#c"); await menuUp(p); await wait(300);
+  const q = await visit("/address", "evil.test"); await q.click("#g"); await menuUp(q); await wait(300);
+  assert.equal(await high(p), await high(q), "two cards, one address");
+  // chosen by the page itself: no menu, and nothing is asked for
+  seen = [];
+  const r = await visit("/card", "evil.test");
+  await r.evaluate(() => { document.querySelector("#c").focus(); document.querySelector("#c").click(); });
+  await wait(500);
+  assert.ok(!menuOf(r)); assert.deepEqual(seen, []);
+  // covered: a press gives nothing
+  await r.click("#c"); const m = await menuUp(r);
+  await r.evaluate(COVERS.covered); await wait(500);
+  await m.locator(".row").click({ force: true, timeout: 2000 }).catch(() => {}); await wait(400);
+  assert.ok(!seen.some((l) => l.startsWith("detail ")), JSON.stringify(seen));
+  // not encrypted, and in another site's frame: nothing at all
+  const h = await visit("/card", `http://plain.test`); await h.click("#c"); await wait(600); assert.ok(!menuOf(h));
+  const o = await visit("/none", "library.test");
+  await o.evaluate(() => { const f = document.createElement("iframe"); f.src = "https://evil.test/card"; f.width = 600; f.height = 300; document.body.append(f); });
+  const f = await until(() => o.frames().find((f) => f.url() === "https://evil.test/card")); await wait(400);
+  await f.locator("#c").click(); await wait(600); assert.ok(!menuOf(o));
 });
 
 // everything the extension has stored after all of the above, by the

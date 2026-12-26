@@ -669,6 +669,37 @@ fn a_pin_login_is_given_once_after_the_pin() {
     assert_eq!(fill("https://bank.example").unwrap(), asked, "asked again the next time");
 }
 
+// a card (extension.md): for any site, so the person is asked every time, and
+// only the parts the form shows are given
+#[test]
+fn a_card_is_given_after_a_yes_each_time() {
+    let d = device();
+    let api = d.p.api().unwrap().clone();
+    sign_in(&d, approve);
+    let item = json!({ "type": 3, "name": "Visa", "reprompt": 1, "card": { "cardholderName": "Ana", "number": "4111111111111111", "expMonth": "8", "expYear": "2030", "code": "123" } });
+    let id = api.screen(&json!({ "do": "save", "item": item })).unwrap()["id"].as_str().unwrap().to_string();
+    let list = |o: &str, kind: &str| api.screen(&json!({ "do": "details", "origin": o, "kind": kind }));
+    let give = |o: &str| api.screen(&json!({ "do": "detail", "origin": o, "id": id, "parts": ["cardNumber", "expiry"] }));
+    let answer = |what: &str, o: &str, yes: bool| api.screen(&json!({ "do": "answered", "what": what, "yes": yes, "origin": o, "id": id })).unwrap();
+    let shop = "https://shop.example";
+    assert_eq!(list(shop, "card").unwrap()["details"][0], json!({ "id": id, "name": "Visa", "about": "\u{2022}\u{2022}\u{2022}\u{2022} 1111", "asks": true }));
+    assert_eq!(list(shop, "address").unwrap(), json!({ "details": [] }));
+    assert!(list(shop, "login").is_err());
+    assert_eq!(list("http://shop.example", "card").unwrap(), json!({ "details": [] }));
+    assert!(give("http://shop.example").is_err());
+    let asked = json!({ "ask": { "what": "details", "name": "Visa", "site": "shop.example", "card": true, "pin": true } });
+    assert_eq!(give(shop).unwrap(), asked);
+    answer("details", shop, false);
+    assert_eq!(give(shop).unwrap(), asked, "a no gives nothing");
+    answer("details", "https://other.example", true);
+    assert_eq!(give(shop).unwrap(), asked, "a yes for another site is none");
+    answer("details", shop, true);
+    assert_eq!(give(shop).unwrap(), json!({ "cardNumber": "4111111111111111", "month": "08", "year": "2030" }));
+    assert_eq!(give(shop).unwrap(), asked, "asked again the next time");
+    // and never as a login
+    assert!(api.screen(&json!({ "do": "fill", "origin": shop, "id": id, "near": true })).is_err());
+}
+
 // a login sent in a browser (extension.md): kept once, its old password kept
 // with it, none for another site, and a rush of them stopped
 #[test]

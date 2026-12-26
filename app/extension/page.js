@@ -3,7 +3,7 @@
 // secret before that press. What is typed is read only in a user name's field,
 // while the menu is up, to narrow it
 if (!globalThis.commonty.page) {
-  const { find, read, box, sends } = globalThis.commonty;
+  const { find, read, box, sends, detail } = globalThis.commonty;
   let open = null; // the menu up now: { field, token, close }
   let tabbed = -Infinity;
 
@@ -23,6 +23,17 @@ if (!globalThis.commonty.page) {
       if (fresh || g.kind === "signup") continue; // no login yet to fill
       f.fresh = [];
       if (!field || f.username === field || f.password === field || f.code.includes(field)) return f;
+    }
+    return null;
+  };
+
+  /** The card or the address a field is part of, as found now: its elements by what they are */
+  const details = (field) => {
+    const { fields, at } = read(document);
+    for (const g of find(fields)) {
+      if (g.kind !== "card" && g.kind !== "address") continue;
+      const parts = Object.fromEntries(Object.entries(g.fields).map(([role, ids]) => [role, at(ids[0])]));
+      if (Object.values(parts).includes(field)) return { kind: g.kind, parts };
     }
     return null;
   };
@@ -67,12 +78,14 @@ if (!globalThis.commonty.page) {
   };
 
   const offer = async (field, as) => {
-    if (!own || (!as && (open?.field === field || !form(field)))) return;
+    if (!own || (!as && open?.field === field)) return;
+    const other = as || form(field) ? null : details(field);
+    if (!as && !other && !form(field)) return;
     close();
     // not randomUUID: a page over http has none
     const token = [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("");
-    const f = formOf(field, as);
-    const up = chrome.runtime.sendMessage({ do: "menu", token, code: !f.username && !f.password, fresh: f.fresh.length > 0, asked: Boolean(as) }).catch(() => null);
+    const f = other ? { fresh: [] } : formOf(field, as);
+    const up = chrome.runtime.sendMessage({ do: "menu", token, code: !f.username && !f.password, fresh: f.fresh.length > 0, details: other?.kind, asked: Boolean(as) }).catch(() => null);
     show(field, token, as); // of no height until its page has something to show
     if (await up !== true && open?.token === token) close();
   };
@@ -161,6 +174,20 @@ if (!globalThis.commonty.page) {
     } else if (m.do === "wants") {
       const f = own && (m.token ? (open?.token === m.token ? formOf(open.field, open.as) : null) : form(null, m.fresh));
       answer(f ? { touched: navigator.userActivation.hasBeenActive, login: Boolean(f.username || f.password), code: f.code.length > 0, fresh: f.fresh.length > 0 } : null);
+    // a card or an address: which parts the form shows, then those alone
+    } else if (m.do === "parts") {
+      const d = own && open?.token === m.token ? details(open.field) : null;
+      answer(d && { kind: d.kind, parts: Object.keys(d.parts) });
+    } else if (m.do === "details") {
+      const d = own && open?.token === m.token ? details(open.field) : null;
+      close();
+      const lang = document.documentElement.lang || navigator.language;
+      for (const [role, e] of Object.entries(d?.parts ?? {})) {
+        const f = { tag: e.localName, type: e.type, hint: `${e.placeholder ?? ""} ${e.labels?.[0]?.textContent ?? ""}`, max: e.maxLength > 0 ? e.maxLength : 0, options: [...e.options ?? []].map((o) => ({ value: o.value, text: o.text })) };
+        const v = detail(role, m.values, f, lang);
+        if (v) put(e, v);
+      }
+      answer(Boolean(d));
     } else if (m.do === "fill") {
       // the fields as they are found now: a page may have changed since
       const byHandNow = Boolean(open?.as);
