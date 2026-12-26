@@ -33,8 +33,9 @@ export function comments({ ask, fail, flush }) {
     shown?.el.remove();
     const page = v.mirror.id;
     const shut = () => box.remove();
-    const done = async (action) => {
-      try { await flush(); await ask({ page, ...action }); await read(v); return true; } catch (e) { fail(e); return false; }
+    // (`sent`: once it is kept, before the threads are drawn anew)
+    const done = async (action, sent) => {
+      try { await flush(); await ask({ page, ...action }); sent?.(); await read(v); return true; } catch (e) { fail(e); return false; }
     };
     // a line's words, which lead to it
     const quote = (id) => {
@@ -49,15 +50,15 @@ export function comments({ ask, fail, flush }) {
     const about = el("div", { className: "cabout" });
     const drawAbout = () => about.replaceChildren(...(block ? [quote(block), el("c-iconbutton", { icon: "x", size: "small", label: "Comment on the page instead", onclick: () => { block = null; drawAbout(); fresh.focus(); } })] : []));
     const list = el("div", { className: "clist" });
+    const settle = (t) => el("c-button", { className: "cdone", icon: "check", label: t.resolved ? "Reopen" : "Resolve", variant: "quiet", size: "small", onclick: () => done({ do: "comment_resolve", thread: t.id, resolved: !t.resolved }) });
     const row = (t) => {
       const answer = el("c-field", { label: "Reply", placeholder: "Reply…", bare: true, lines: 2, maxlength: 10000 });
       return el("section", { className: `cthread${t.resolved ? " resolved" : ""}`, dataset: { thread: t.id } }, t.block ? quote(t.block) : null,
         ...t.replies.map((r) => el("p", { className: "cmsg" }, el("b", { text: r.mine ? "You" : `Device ${String(r.device).slice(0, 4)}` }),
           el("span", { className: "cat", text: new Date(r.at).toLocaleString() }), el("span", { className: "ctext", text: r.text }))),
-        t.resolved ? null : el("div", { className: "creply" }, answer, el("c-button", { label: "Reply", variant: "quiet", size: "small", onclick: () => {
-          if (answer.value.trim()) done({ do: "comment_reply", thread: t.id, text: answer.value }).then((ok) => { if (ok) kept.delete(t.id); });
-        } })),
-        el("c-button", { className: "cdone", icon: "check", label: t.resolved ? "Reopen" : "Resolve", variant: "quiet", size: "small", onclick: () => done({ do: "comment_resolve", thread: t.id, resolved: !t.resolved }) }));
+        t.resolved ? el("div", { className: "cdo" }, settle(t)) : el("div", { className: "creply" }, answer, el("div", { className: "cdo" }, settle(t), el("c-button", { label: "Reply", variant: "quiet", size: "small", onclick: () => {
+          if (answer.value.trim()) done({ do: "comment_reply", thread: t.id, text: answer.value }, () => { answer.value = ""; });
+        } }))));
     };
     // what is being written stays when the threads are drawn anew
     const kept = new Map();
