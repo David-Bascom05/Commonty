@@ -477,7 +477,9 @@ M7:
   MP4's, or compressed ones in a Matroska file, of which nothing was said) has
   them read behind the window from the stored original, a film at a time, with
   nothing held: a Matroska file's by its index, never the whole film. One the
-  index does not list is said.
+  index does not list is said. The film being watched does not wait its turn:
+  the player asks for its own as it opens, says in the menu that they are being
+  read, shows them there as they come, and turns on the person's language.
 - Sidecar .srt, .vtt and .ass files ("Film.en.srt", "Film.English.srt",
   "Film.en.forced.srt", "Film.srt"), in UTF-8, UTF-16 or windows-1252, are
   kept with the video and listed by their language.

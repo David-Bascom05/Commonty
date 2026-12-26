@@ -171,10 +171,11 @@ fn an_older_mp4s_subtitles_are_read_from_storage() {
     let v = m.add_file(&lib, &open, a, &t, 100).unwrap();
     let due = m.wordless(10);
     assert_eq!(due.len(), 1);
+    assert_eq!(m.wordless_one(&v).map(|w| w.id), Some(v.clone()));
     assert!(commonty_movies_store::read_words(&Silent(&lib, 7), &due[0]).is_none(), "asked again another time");
     let w = commonty_movies_store::read_words(&lib, &due[0]).expect("read");
     m.set_words(&lib, &v, w).unwrap();
-    assert!(m.wordless(10).is_empty(), "read once");
+    assert!(m.wordless(10).is_empty() && m.wordless_one(&v).is_none(), "read once");
     let kept = &m.library().videos[&v];
     assert!(kept.unread.is_empty());
     assert_eq!(kept.subtitles.iter().map(|s| s.0.as_str()).collect::<Vec<_>>(), ["fr", "deu"]);

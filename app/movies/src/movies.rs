@@ -424,6 +424,17 @@ impl MoviesExt for Device {
                 let (lang, vtt) = o.lib.read().unwrap_or_else(|e| e.into_inner()).subtitle(self.movies_reader(&space).as_ref(), id_of(action, "video")?, n)?;
                 Ok(json!({ "lang": lang, "vtt": vtt }))
             }
+            // the subtitles of the film being watched, added before they could be
+            // read: here at once, and kept when this device may write now
+            "words" => {
+                let id = id_of(action, "video")?;
+                let due = o.lib.read().unwrap_or_else(|e| e.into_inner()).wordless_one(id);
+                let Some(due) = due else { return Ok(json!({ "read": [], "unread": [] })) };
+                let words = commonty_movies_store::read_words(self.movies_reader(&space).as_ref(), &due).ok_or("its subtitles could not be reached")?;
+                if space == ME || held()["write"] == json!(true) { keep_words(self, &space, &o, id, words.clone()); }
+                Ok(json!({ "read": words.read.iter().map(|(lang, vtt)| json!({ "lang": lang, "vtt": vtt })).collect::<Vec<_>>(),
+                    "unread": words.unread.iter().map(|(lang, why)| json!({ "lang": lang, "why": why })).collect::<Vec<_>>() }))
+            }
             "downloadRemove" => {
                 o.lib.write().unwrap_or_else(|e| e.into_inner()).download_remove(id_of(action, "video")?)?;
                 Ok(json!({ "ok": true }))
@@ -748,8 +759,7 @@ impl MoviesExt for Device {
         for v in due {
             if self.movies_unlocked().is_err() { return; }
             let Some(words) = commonty_movies_store::read_words(self.movies_reader(space).as_ref(), &v) else { continue };
-            let kept = self.with_movies(space, true, |b, _| o.lib.write().unwrap_or_else(|e| e.into_inner()).set_words(b, &v.id, words));
-            if let Err(e) = kept { eprintln!("movies: a film's subtitles not kept: {e}"); }
+            keep_words(self, space, &o, &v.id, words);
         }
     }
 
@@ -954,6 +964,12 @@ pub(crate) fn unsent(device: &Device, space: &str) -> Vec<String> {
     opened(device, space).unwrap().lib.read().unwrap_or_else(|e| e.into_inner()).unsent()
 }
 
+// a film's subtitles read later than it was added: not kept now, they are read again
+fn keep_words(device: &Device, space: &str, o: &Opened, id: &str, words: commonty_movies_store::Words) {
+    let kept = device.with_movies(space, true, |b, _| o.lib.write().unwrap_or_else(|e| e.into_inner()).set_words(b, id, words));
+    if let Err(e) = kept { eprintln!("movies: a film's subtitles not kept: {e}"); }
+}
+
 fn opened(device: &Device, space: &str) -> Result<Opened, String> {
     let s = device.this_sitting().ok_or("locked")?;
     let open = || s.memory(|m: &mut Mem| m.open.get(space).cloned()).ok_or("locked");
@@ -1101,6 +1117,8 @@ fn video_json(m: &Movies, v: &library::Video, now: i64) -> Value {
         "subs": v.subtitles.iter().map(|(lang, _)| lang).collect::<Vec<_>>(),
         // text tracks in it this could not read: language and why
         "unread": v.unread.iter().map(|(lang, why)| json!({ "lang": lang, "why": why })).collect::<Vec<_>>(),
+        // added before they could be read: the player asks for them ("words")
+        "wordless": commonty_movies_store::is_wordless(v),
         // picture subtitles inside the file, burned in by a converter
         "burn": v.tracks.iter().filter(|t| t.kind == "text").enumerate()
             .filter(|(_, t)| commonty_movies_core::subtitles::is_image(&t.codec)).map(|(i, t)| json!({ "n": i, "lang": t.language })).collect::<Vec<_>>() })

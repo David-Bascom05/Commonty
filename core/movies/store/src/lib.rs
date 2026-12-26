@@ -63,16 +63,21 @@ impl commonty_movies_core::probe::At for StoredFile<'_> {
 /// A video whose own subtitles were not all read, nor said, when it was added.
 pub struct Wordless { pub id: String, content: String, container: String, size: u64 }
 
+impl Wordless {
+    fn of(v: &Video) -> Wordless { Wordless { id: v.id.clone(), content: v.content.clone(), container: v.container.clone(), size: v.size } }
+}
+
 /// A video's subtitles as WebVTT, and those that cannot be read: each one's
 /// language, then its text or why.
+#[derive(Clone)]
 pub struct Words { pub read: Vec<(String, String)>, pub unread: Vec<(String, String)> }
 
 // what an import before MP4's timed text, or a zlib track, was read said of it
 fn old_reason(why: &str) -> bool { why.starts_with("tx3g subtitles in a .") || why == "zlib compression" }
 
-// a video whose file holds more text tracks than were kept or said of it: an
-// import before they were read says nothing of them
-fn is_wordless(v: &Video) -> bool {
+/// Whether a video's file holds more text tracks than were kept or said of it:
+/// an import before they were read says nothing of them.
+pub fn is_wordless(v: &Video) -> bool {
     use commonty_movies_core::subtitles::is_text;
     let holds = v.tracks.iter().filter(|t| t.kind == "text" && (is_text(&t.codec) || t.codec == "tx3g")).count();
     v.trashed.is_none() && (v.unread.iter().any(|u| old_reason(&u.1)) || v.subtitles.len() + v.unread.len() < holds)
@@ -575,8 +580,13 @@ impl Movies {
         self.local.lib.videos.values()
             .filter(|v| is_wordless(v))
             .take(most)
-            .map(|v| Wordless { id: v.id.clone(), content: v.content.clone(), container: v.container.clone(), size: v.size })
+            .map(Wordless::of)
             .collect()
+    }
+
+    /// One of them, when it is: the film being watched does not wait its turn.
+    pub fn wordless_one(&self, id: &str) -> Option<Wordless> {
+        self.local.lib.videos.get(id).filter(|v| is_wordless(v)).map(Wordless::of)
     }
 
     /// What `read_words` read, kept with its video as an import keeps it: a

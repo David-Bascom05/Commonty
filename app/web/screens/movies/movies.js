@@ -675,6 +675,11 @@ function play(t, v, resume, convert = false, burn = null) {
   // Drawn by the page over the picture, never by the window's own tracks
   const choices = [{ label: "Off" }, ...(v.subs || []).map((lang, n) => ({ label: langName(lang) || `Subtitles ${n + 1}`, lang, n })),
     ...(lib?.converts ? (v.burn || []).map((b) => ({ label: `${langName(b.lang) || "Subtitles"} (picture)`, lang: b.lang, burn: b.n })) : [])];
+  // words to show at once (not a picture burned in): kept with the video, or just read
+  const spoken = (c) => c.n !== undefined || c.vtt !== undefined;
+  // what the menu says cannot be read; while the file is asked for its own,
+  // added before they could be read, nothing is said of them but that
+  let unreadable = v.unread || [], reading = Boolean(v.wordless);
   let lastLook = 0;
   let chosen = burn !== null ? Math.max(0, choices.findIndex((c) => c.burn === burn)) : 0;
   const subsLine = el("div", { className: "mv-subs", ariaLive: "off" });
@@ -699,9 +704,9 @@ function play(t, v, resume, convert = false, burn = null) {
     cues = [];
     showCues();
     if (remember) keepSubs(c.lang ?? "");
-    if (c.n === undefined) return;
+    if (!spoken(c)) return;
     let r;
-    try { r = await ask({ do: "subtitle", video: v.id, n: c.n }); } catch { if (chosen === i && video.isConnected) say("These subtitles could not be loaded just now. Choose them again in a moment.", 6000); return; }
+    try { r = c.vtt !== undefined ? c : await ask({ do: "subtitle", video: v.id, n: c.n }); } catch { if (chosen === i && video.isConnected) say("These subtitles could not be loaded just now. Choose them again in a moment.", 6000); return; }
     if (chosen !== i || !video.isConnected) return;
     cues = parseVtt(r.vtt);
     if (!cues.length) say("This subtitle track has no lines to show.", 6000);
@@ -725,6 +730,26 @@ function play(t, v, resume, convert = false, burn = null) {
   const keepLook = (k) => { try { localStorage.setItem("movies.subsbg", k); } catch { /* not kept */ } };
   const lookNow = () => { try { return localStorage.getItem("movies.subsbg") || "box"; } catch { return "box"; } };
   let menu = null;
+  // the person's language, when this video has it
+  const inLanguage = () => {
+    const language = lib?.subtitles?.language;
+    if (burn !== null || !language || chosen > 0) return;
+    const i = choices.findIndex((c) => lang3(c.lang) === lang3(language) && spoken(c));
+    if (i > 0) showSubs(i, false);
+  };
+  const readWords = () => ask({ do: "words", video: v.id }).then((r) => {
+    unreadable = r.unread;
+    // beside those it has, before the pictures; the one chosen stays chosen
+    const at = choices.findIndex((c) => c.burn !== undefined), was = choices[chosen];
+    choices.splice(at < 0 ? choices.length : at, 0, ...r.read.map((w) => ({ label: langName(w.lang) || "Subtitles", lang: w.lang, vtt: w.vtt })));
+    chosen = choices.indexOf(was);
+    lastLook = 0;
+  }, () => {}).then(() => { // not reached now: said as it was, and read at another time
+    reading = false;
+    if (playing?.video !== video) return;
+    if (menu?.dataset.for === "subtitles") { closeMenu(); subsBtn.click(); }
+    inLanguage();
+  });
   const closeMenu = () => { menu?.remove(); menu = null; subsBtn.ariaExpanded = "false"; speedBtn.ariaExpanded = "false"; awake(); };
   subsBtn.addEventListener("click", () => {
     if (menu) { closeMenu(); return; }
@@ -738,7 +763,7 @@ function play(t, v, resume, convert = false, burn = null) {
       } })));
     // what the file holds and this cannot read, said and never left out
     const pictures = lib?.converts ? [] : (v.burn || []).map((b) => ({ lang: b.lang, why: "pictures, which a computer that converts films has to draw in" }));
-    const unread = [...(v.unread || []), ...pictures].map((u) => el("div", { className: "item unread", role: "menuitem", ariaDisabled: "true", text: `${langName(u.lang) || "Subtitles"}: cannot be read here (${u.why})` }));
+    const unread = [...(reading ? [] : unreadable), ...pictures].map((u) => el("div", { className: "item unread", role: "menuitem", ariaDisabled: "true", text: `${langName(u.lang) || "Subtitles"}: cannot be read here (${u.why})` }));
     const lookRow = el("div", { className: "sizes bg", role: "group", ariaLabel: "Subtitle background" }, el("span", { text: "Background" }),
       ...looks.map(([k, label]) => btn({ text: label, ariaLabel: label, ariaPressed: String(overlay.dataset.subsbg === k), onclick: (e) => {
         overlay.dataset.subsbg = k;
@@ -746,7 +771,9 @@ function play(t, v, resume, convert = false, burn = null) {
         for (const b of e.currentTarget.parentElement.querySelectorAll("button")) b.ariaPressed = String(b === e.currentTarget);
       } })));
     menu = el("div", { className: "mv-menu", role: "menu", ariaLabel: "Subtitles" }, ...(choices.length > 1 ? choices.map(item) : []), ...unread,
-      ...(choices.length > 1 ? [sizeRow, lookRow] : unread.length ? [] : [el("div", { className: "none", role: "menuitem", ariaDisabled: "true", text: `No captions in this ${t.kind === "show" ? "episode" : "film"}` })]));
+      ...(reading ? [el("div", { className: "none", role: "menuitem", ariaDisabled: "true", text: "Reading the film's subtitles…" })] : []),
+      ...(choices.length > 1 ? [sizeRow, lookRow] : unread.length || reading ? [] : [el("div", { className: "none", role: "menuitem", ariaDisabled: "true", text: `No captions in this ${t.kind === "show" ? "episode" : "film"}` })]));
+    menu.dataset.for = "subtitles";
     controls.append(menu);
     subsBtn.ariaExpanded = "true";
     awake();
@@ -867,9 +894,8 @@ function play(t, v, resume, convert = false, burn = null) {
   overlay.addEventListener("click", (e) => { if (onPicture(e)) { if (menu) closeMenu(); else if (touch) tap(e); else toggle(); } });
   overlay.addEventListener("dblclick", (e) => { if (onPicture(e) && !touch) full(); });
 
-  // the person's language, when this video has it
-  const language = lib?.subtitles?.language;
-  if (burn === null && language) { const i = choices.findIndex((c) => lang3(c.lang) === lang3(language) && c.n !== undefined); if (i > 0) showSubs(i, false); }
+  inLanguage();
+  if (reading) readWords();
   subsBtn.ariaPressed = String(chosen > 0);
   const of = () => (Number.isFinite(video.duration) ? Math.round(video.duration) : null);
   let lastLocal = 0, lastStored = performance.now(), stilled = Boolean(t.poster || t.still);
@@ -968,7 +994,7 @@ function play(t, v, resume, convert = false, burn = null) {
     else if (e.key === "End" && len && !cast) seekTo(Math.max(0, len - 1));
     else if ((e.key === "," || e.key === ".") && video.paused && !cast) seekTo(Math.max(0, video.currentTime + (e.key === "." ? 1 : -1) / 24));
     else if (e.key === ">" || e.key === "<") { const i = speeds.indexOf(video.playbackRate); const at = i < 0 ? speeds.indexOf(1) : i; setSpeed(speeds[Math.max(0, Math.min(speeds.length - 1, at + (e.key === ">" ? 1 : -1)))]); }
-    else if (e.key === "c" && choices.length > 1) { if (chosen > 0) { lastLook = chosen; showSubs(0, true); } else showSubs(lastLook || choices.findIndex((c) => c.n !== undefined), true); }
+    else if (e.key === "c" && choices.length > 1) { if (chosen > 0) { lastLook = chosen; showSubs(0, true); } else showSubs(lastLook || choices.findIndex(spoken), true); }
     else if (e.key === "i") toSmall();
     else if (e.key === "f") full();
     else if (e.key === "m") muteBtn.click();
