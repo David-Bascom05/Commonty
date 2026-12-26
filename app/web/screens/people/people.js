@@ -57,12 +57,17 @@ function row(p, meta, ...acts) {
 const sect = (title, rows, id) => (rows.length
   ? el("section", { className: "sect", dataset: { part: id } }, el("h2", { text: title }), el("div", { className: "card rows" }, ...rows)) : null);
 
+const CLOSES = "Game servers you only show to friends close to them.";
+const KEEPS = "What you invited them to or shared with them stays open until you stop it there.";
 const remove = (p) => confirmPopup({ title: `Remove ${nameOf(p)}?`, yes: "Remove",
-  text: "You leave each other's lists. They get no message. What you shared stays shared until you stop it there.",
+  text: `You leave each other's lists. They get no message. ${CLOSES} ${KEEPS}`,
   onyes: () => act({ do: "remove", person: p.id }, `${nameOf(p)} removed`) });
-const block = (p) => confirmPopup({ title: `Block ${nameOf(p)}?`, yes: "Block",
-  text: `${list?.friends.some((f) => f.id === p.id) ? "You leave each other's lists, and they" : "They"} can no longer ask to be your friend. They get no message. Game servers they invite you to no longer show. What you shared stays shared until you stop it there.`,
-  onyes: () => act({ do: "block", person: p.id }, `${nameOf(p)} blocked`) });
+const block = (p) => {
+  const friend = list?.friends.some((f) => f.id === p.id);
+  return confirmPopup({ title: `Block ${nameOf(p)}?`, yes: "Block",
+    text: `${friend ? "You leave each other's lists, and they" : "They"} can no longer ask to be your friend. They get no message. Game servers they invite you to no longer show. ${friend ? `${CLOSES} ` : ""}${KEEPS}`,
+    onyes: () => act({ do: "block", person: p.id }, `${nameOf(p)} blocked`) });
+};
 
 const unblocked = (p) => `${nameOf(p)} unblocked. To be friends, one of you asks again.`;
 

@@ -47,7 +47,7 @@ Game servers show only when you [turn that on](../apps/games/friends.md).
 - **Remove** takes you off each other's lists.
 - **Block** does that too, stops them asking again and hides the game servers they invite you to.
 
-They get no message either way. What you shared with them stays shared until you stop it there.
+They get no message either way. Game servers you only show to friends close to them. What you invited them to or shared with them stays open until you stop it there.
 
 To undo a block, open **Blocked** and click **Unblock**. You are friends again once one of you asks and the other accepts.
 

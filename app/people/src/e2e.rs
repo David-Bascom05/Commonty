@@ -26,6 +26,7 @@ use commonty_storage_net::server::PieceServer;
 use ed25519_dalek::SigningKey;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
+use commonty_storage::keys::Keys;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
@@ -79,6 +80,8 @@ struct World {
     users: Users,
     david: [u8; 32],
     laptop: SigningKey,
+    // each one's recovery key, as it was shown
+    recovery: Mutex<BTreeMap<String, String>>,
     spent: std::sync::Mutex<std::collections::BTreeMap<String, usize>>,
     _rt: tokio::runtime::Runtime,
 }
@@ -175,7 +178,7 @@ impl World {
         let laptop = SigningKey::from_bytes(&[6; 32]);
         let david = users.sign_up(&first, "david", &SigningKey::from_bytes(&[4; 32]), &laptop, None).unwrap();
         let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
-        let mut w = World { tmp, url, admin, names_key, boxes: vec![], users, david, laptop, spent: Default::default(), down: Default::default(), keys: Default::default(), ahead, _rt: rt };
+        let mut w = World { tmp, url, admin, names_key, boxes: vec![], users, david, laptop, recovery: Default::default(), spent: Default::default(), down: Default::default(), keys: Default::default(), ahead, _rt: rt };
         // signed up before there are boxes: whom they serve is known then
         let people: Vec<Device> = names.iter().map(|n| w.sign_up(n)).collect();
         let accounts: Vec<[u8; 32]> = people.iter().map(|d| d.with_client(|c| Ok(c.owner())).unwrap()).collect();
@@ -215,7 +218,8 @@ impl World {
         let secret = new_secret().unwrap();
         self.users.invite(&self.david, &self.laptop, &Speaker::public(&invite_key(&secret)), None, None).unwrap();
         d.sign_in(&SignIn::Hold { invite: invite_code(&secret), name: name.into() }).unwrap();
-        d.test_sign_up(Some(Zeroizing::new("654321".into()))).unwrap();
+        let shown = d.test_sign_up(Some(Zeroizing::new("654321".into()))).unwrap().recovery.unwrap();
+        self.recovery.lock().unwrap().insert(name.into(), shown.to_string());
         d.with_client(|c| {
             d.publish_mail_key(c);
             Ok(())
@@ -1468,6 +1472,78 @@ fn what_waits_for_a_box_goes_under_the_newest_key() {
     w.until(&[ann], "and once more", || to() == Some(hex::encode(key)));
     w.lose(NOTHING);
     w.until(&[ann, ben], "it goes", || names(ben, "friends").is_empty() && sent(ann));
+}
+
+// A removal asked for and called off is in no list any more, yet it moved the key:
+// the next newer key may be that one's, not the one of the device then taken off.
+// Asked by another device, or by the recovery key
+#[test]
+fn a_removal_called_off_does_not_pass_for_the_next_one() {
+    for by_recovery in [false, true] {
+        asked_off(0, |w, ann, ben, moved, says| {
+            let first = Phone::of(ben, ann);
+            let [lost, sold] = [70, 71].map(|k| Phone { key: SigningKey::from_bytes(&[k; 32]), pass: Pass(first.pass.0), ..first });
+            let root = Keys::from_recovery(&w.recovery.lock().unwrap()["ben"]).unwrap();
+            let (users, me) = (ben.users().unwrap(), first.me);
+            let off = |p: &Phone| {
+                let key = p.key.verifying_key().to_bytes();
+                if by_recovery { users.remove_way(&me, &Speak(root.signer()), &key).unwrap() } else { p.ask_off(ben) }
+                key
+            };
+            lost.on(ben);
+            sold.on(ben);
+            let gone = off(&lost);
+            users.cancel_removal(&me, &Speak(root.signer()), &gone).unwrap();
+            w.ahead.fetch_add(3700, Ordering::SeqCst);
+            off(&sold);
+            // ann wrote nothing meanwhile, and the key of the first is there
+            moved(1);
+            assert_eq!(says(), 1);
+            for d in [ann, ben] {
+                days_later(d, 8);
+                w.reach(d);
+            }
+            moved(2);
+            assert_eq!(says(), 2, "asked by the recovery key: {by_recovery}");
+        });
+    }
+}
+
+// The recovery key replaced moves the key too, and with it the names log forgets
+// what was asked before: a removal called off before or after it is not missed
+#[test]
+fn a_removal_called_off_beside_a_new_recovery_key_is_not_missed() {
+    for off_first in [true, false] {
+        asked_off(0, |w, ann, ben, moved, says| {
+            let first = Phone::of(ben, ann);
+            let lost = Phone { key: SigningKey::from_bytes(&[72; 32]), pass: Pass(first.pass.0), ..first };
+            let old = Keys::from_recovery(&w.recovery.lock().unwrap()["ben"]).unwrap();
+            let new = SigningKey::from_bytes(&[73; 32]);
+            let users = ben.users().unwrap();
+            let me = ben.with_client(|c| Ok(c.device_key())).unwrap();
+            lost.on(ben);
+            let called_off = |root: &dyn Speaker| {
+                lost.ask_off(ben);
+                users.cancel_removal(&first.me, root, &lost.key.verifying_key().to_bytes()).unwrap();
+            };
+            if off_first {
+                called_off(&Speak(old.signer()));
+            }
+            let step = users.rotate_root_signed(&first.me, &Speak(old.signer()), &new, &Speak(me.as_ref())).unwrap();
+            users.send_signed(&step).unwrap();
+            if !off_first {
+                called_off(&new);
+            }
+            moved(1);
+            assert_eq!(says(), 1);
+            for d in [ann, ben] {
+                days_later(d, 8);
+                w.reach(d);
+            }
+            moved(2);
+            assert_eq!(says(), 2, "called off first: {off_first}");
+        });
+    }
 }
 
 // A round reads the list, and the device is locked and unlocked before it saves:

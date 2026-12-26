@@ -110,7 +110,8 @@ each message after that: the key is kept, sealed, in this person's list, until t
 friendship ends. It is asked for again once when no box knew the pass a message came with, and when a device
 was taken off that account or its recovery key moved, from the day that is asked: the key moves
 then, or whenever another of their devices next syncs, which nothing tells. So it is asked for before each message
-until as many newer keys came as devices were taken off. Without an answer the message waits, for however long: a
+until as many newer keys came as removals were asked, one called off among them: it may have moved the key too
+(`a_removal_called_off_does_not_pass_for_the_next_one`). Without an answer the message waits, for however long: a
 device taken off may have the key read last, so that one is never used unasked, and what was sealed to it and has
 not gone is sealed anew (`a_key_that_may_have_moved_is_never_used_unasked`,
 `without_an_answer_a_message_waits_for_the_newest_key_and_goes_by_itself`,
@@ -119,8 +120,9 @@ answer been lost. So before an ask or an answer to a link goes sealed anew, the 
 it is written with: one that has it already is enough, and is no refusal, though the box would call the link used and
 the ask changed. An ask taken back is taken back at every box that has
 it, since its stamp counts at one of them. A box says what it holds as hashes, to that key alone (`an_answer_a_box_has_already_ends_no_friendship_when_their_key_moves`,
-`an_ask_a_box_has_already_is_not_changed_when_their_key_moves`). For a friend who had taken one off before the first message, or two
-under one new key, that count is never reached and the users service goes on being asked. It can
+`an_ask_a_box_has_already_is_not_changed_when_their_key_moves`). For a friend who had taken one off before the first message, two
+under one new key, or one with the recovery key, whose asks are not counted anywhere, or who has replaced that key,
+with which the count begins again, that number is never reached and the users service goes on being asked. It can
 then see that this friendship goes on, and when something is sent (`a_friends_key_is_asked_for_once_and_again_only_when_it_may_have_changed`,
 `a_friends_new_key_is_used_while_the_removal_is_only_asked_for`, `a_friends_new_key_is_used_however_late_it_comes`).
 For every other friend it does not see that a
