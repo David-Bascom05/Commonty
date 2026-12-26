@@ -58,7 +58,8 @@ is named with a slash after it.
   again as it is; a move does too. Trash is storage's own history: a file whose newest version
   is a deletion, until the history rules let it go.
 - Only the person's own files. In a shared space files are added, renamed and
-  moved within a shared folder (Shared spaces, below), not yet deleted.
+  moved within a shared folder, and deleted into that space's own Trash (Shared
+  spaces, below).
 
 | What could go wrong | What holds it | Test (`files.rs`) |
 |---|---|---|
@@ -268,10 +269,12 @@ goes with the space's next round, also after a restart.
 - The question also says who can change what is given and who can only open
   it. In the space, Details lists the same under Who has it. Someone who was
   given a file without being in the space is told of nobody else.
-- Take back is not offered until spaces have a Trash: nothing is deleted there
-  for good. The page shows it once the device says `takesBack` in the space's
-  list; no device does. What stands here is how it is made.
-- Take back deletes from the space what this person put there, by the signed
+- Delete is there once the device says `bins` in the space's list. It goes to
+  that space's Trash, where whoever may write there puts it back
+  (shared-content.md, Trash).
+- Take back is not offered: Delete does it. The page shows it once the device
+  says `takesBack`; no device does. What was asked for before still goes.
+- Take back puts in the space's Trash what this person put there, by the signed
   author of each file, and only the very file that was shown. What others added
   stays. What someone opened or saved before, they may keep. Cut off, it is
   kept sealed on this device (`shared/taken`), shown as gone, and goes with a

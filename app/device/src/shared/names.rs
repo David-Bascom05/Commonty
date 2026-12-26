@@ -4,6 +4,8 @@
 //! space has it. What was saved here before it goes first, under the old name.
 use super::*;
 use crate::files::free;
+use crate::given::Binned;
+use commonty_accounts_keys::content::{trash_name, trashed};
 use crate::sitting::OfSitting;
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
@@ -30,6 +32,9 @@ pub(super) struct Named {
     to: String,
     /// the kept files it is about too: they were saved before it
     saves: Vec<String>,
+    /// it comes back from Trash: a folder into the one that is there, if any
+    #[serde(default)]
+    into: bool,
 }
 
 /// What this sitting knows: the renames not sent yet, in their order; those it
@@ -158,9 +163,7 @@ impl Device {
     /// shows. Shown and kept at once, sent behind it. A taken name gets a
     /// number, as in one's own files
     pub fn space_rename(&self, space: &str, names: &[Rename]) -> Result<Value, String> {
-        if self.settings().space.as_deref() != Some(space) {
-            return Err("Another space was opened: nothing was changed".into());
-        }
+        self.space_shown(space)?;
         let list = self.space_things(space)?;
         let mut there = taken(list.iter().map(|t| t.name.as_str()).filter(|n| !names.iter().any(|r| covers(&r.from, n))));
         let mut to_of: Vec<(&str, &str, String)> = Vec::new();
@@ -187,22 +190,82 @@ impl Device {
             };
             made.push((r, to));
         }
+        let going: Vec<_> = made.iter().filter(|(r, to)| r.from != *to).map(|(r, to)| (r.thing.clone(), r.from.clone(), to.clone())).collect();
+        self.names_ask(space, &going, false)?;
+        Ok(json!({ "names": made.into_iter().map(|(_, to)| to).collect::<Vec<_>>() }))
+    }
+
+    /// Files or folders of the space the page shows go to its Trash, where
+    /// whoever may write there finds them. Nothing is deleted for good
+    pub fn space_bin(&self, space: &str, items: &[Binned]) -> Result<Value, String> {
+        self.space_shown(space)?;
+        let list = self.space_every(space)?;
+        let mut at = now();
+        // twice in one second, under one name
+        while list.iter().any(|t| items.iter().any(|i| covers(&trash_name(&i.name, at), &t.name))) { at += 1; }
+        let mut going = Vec::new();
+        for i in items {
+            if trashed(&i.name).is_some() || !list.iter().any(|t| t.namespace == i.thing && covers(&i.name, &t.name)) { return Err("It is no longer there".into()); }
+            let to = trash_name(&i.name, at);
+            if to.len() > 4096 { return Err("Its name is too long for Trash".into()); }
+            going.push((i.thing.clone(), i.name.clone(), to));
+        }
+        self.names_ask(space, &going, false)?;
+        // what brings it all back: Undo hands it in again as it is
+        let back: Vec<_> = going.into_iter().map(|(thing, _, name)| Binned { thing, name }).collect();
+        Ok(json!({ "undo": { "do": "unbin", "space": space, "items": back } }))
+    }
+
+    /// What is in the space's Trash, the last deleted first
+    pub fn space_binned(&self, space: &str) -> Result<Value, String> {
+        let mut all: Vec<_> = self.space_every(space)?.into_iter().filter_map(|t| {
+            let (at, name) = trashed(&t.name).map(|(at, name)| (at, name.to_string()))?;
+            Some((std::cmp::Reverse(at), name, t))
+        }).collect();
+        all.sort_by(|a, b| (&a.0, &a.1).cmp(&(&b.0, &b.1)));
+        Ok(json!(all.into_iter().map(|(at, name, t)| json!({ "name": name, "size": t.size, "time": at.0, "unsent": t.unsent, "thing": t.namespace,
+            "bin": t.name, "version": format!("{}/{}", t.namespace.as_deref().unwrap_or_default(), t.name) })).collect::<Vec<_>>()))
+    }
+
+    /// Back to where they were. A name that is taken by now gets a number
+    pub fn space_unbin(&self, space: &str, items: &[Binned]) -> Result<Value, String> {
+        self.space_shown(space)?;
+        let list = self.space_every(space)?;
+        let mut there = taken(list.iter().map(|t| t.name.as_str()).filter(|n| trashed(n).is_none()));
+        let (mut going, mut names) = (Vec::new(), Vec::new());
+        for i in items {
+            let was = trashed(&i.name).map(|(_, name)| name).filter(|n| !n.is_empty() && list.iter().any(|t| t.namespace == i.thing && covers(&i.name, &t.name))).ok_or("It is no longer in Trash")?;
+            let to = if was.ends_with('/') { was.to_string() } else { free(was, &there) };
+            there.extend(taken(std::iter::once(to.as_str())));
+            names.push(to.clone());
+            going.push((i.thing.clone(), i.name.clone(), to));
+        }
+        self.names_ask(space, &going, true)?;
+        Ok(json!({ "names": names }))
+    }
+
+    fn space_shown(&self, space: &str) -> Result<(), String> {
+        if self.settings().space.as_deref() == Some(space) { Ok(()) } else { Err("Another space was opened: nothing was changed".into()) }
+    }
+
+    // each kept, shown from here on, and sent behind it: the item, from, to
+    fn names_ask(&self, space: &str, going: &[(Option<String>, String, String)], into: bool) -> Result<(), String> {
         let _one = writes();
         let left = self.space_names(space)?;
         let waiting = self.space_all()?;
-        for (r, to) in made.iter().filter(|(r, to)| r.from != *to) {
-            let folder = r.from.ends_with('/');
+        for (thing, from, to) in going {
+            let folder = from.ends_with('/');
             // what waits of it, but for one whose file is gone: that is asked
             let saves = waiting.iter().filter(|w| w.record == space && self.beside(&w.kept).lost.is_none())
-                .filter(|w| w.namespace == r.thing || (folder && w.namespace.is_none()))
-                .filter(|w| covers(&r.from, &shown_as(&left, w.namespace.as_deref(), Some(&w.kept), &w.name).0))
+                .filter(|w| w.namespace == *thing || (folder && w.namespace.is_none()))
+                .filter(|w| covers(from, &shown_as(&left, w.namespace.as_deref(), Some(&w.kept), &w.name).0))
                 .map(|w| w.kept.clone()).collect();
-            let named = Named { account: self.account_key()?, record: space.into(), thing: r.thing.clone(), from: r.from.clone(), to: to.clone(), saves };
+            let named = Named { account: self.account_key()?, record: space.into(), thing: thing.clone(), from: from.clone(), to: to.clone(), saves, into };
             self.keep_name(&self.name_id()?, &named)?;
         }
         drop(_one);
         self.shared_send();
-        Ok(json!({ "names": made.into_iter().map(|(_, to)| to).collect::<Vec<_>>() }))
+        Ok(())
     }
 
     // later than every one that is kept, whatever the clock says
@@ -329,19 +392,25 @@ impl Device {
         let Some(thing) = &m.thing else { let _one = writes(); return self.name_done(id); };
         let of = Namespace { record: m.record.clone(), service: "files".into(), thing: thing.clone() };
         // the names of the space's other items count at its top
-        let others: Vec<String> = if at_top(&m.to) { self.space_listed(&m.record)?.into_iter().filter(|(t, _)| t != thing).map(|(_, n)| n).collect() } else { Vec::new() };
+        let others: Vec<String> = if at_top(&m.to) || m.into { self.space_listed(&m.record)?.into_iter().filter(|(t, _)| t != thing).map(|(_, n)| n).collect() } else { Vec::new() };
         let mut went = Err(String::new());
         for _ in 0..TRIES {
             went = self.with_shared(of.clone(), true, |c| {
-                let all: Vec<String> = c.entries().into_iter().map(|e| e.name).collect();
+                let all: Vec<String> = c.every_entry().into_iter().map(|e| e.name).collect();
                 let (going, stay): (Vec<_>, Vec<_>) = all.iter().partition(|n| covers(&m.from, n));
                 // gone or renamed by somebody else: theirs stands
                 if going.is_empty() { return Ok(None); }
                 // one folder of several items goes in parts: the others are no
                 // reason for another name
-                let others = others.iter().filter(|n| !(m.from.ends_with('/') && covers(&m.to, n)) || !self.name_is_shared(m));
-                let to = free(&m.to, &taken(stay.into_iter().chain(others).map(String::as_str)));
-                let pairs: Vec<(String, String)> = going.into_iter().map(|n| (n.clone(), format!("{to}{}", &n[m.from.len()..]))).collect();
+                let others = others.iter().filter(|n| m.into || !(m.from.ends_with('/') && covers(&m.to, n)) || !self.name_is_shared(m));
+                let mut there = taken(stay.into_iter().chain(others).map(String::as_str));
+                let to = if m.into && m.to.ends_with('/') { m.to.clone() } else { free(&m.to, &there) };
+                let pairs: Vec<(String, String)> = going.into_iter().map(|n| {
+                    let name = format!("{to}{}", &n[m.from.len()..]);
+                    let name = if m.into && m.to.ends_with('/') { free(&name, &there) } else { name };
+                    there.insert(name.clone());
+                    (n.clone(), name)
+                }).collect();
                 for (from, to) in &pairs { c.rename(from, to)?; }
                 c.commit()?;
                 Ok(Some((to, pairs)))
@@ -381,7 +450,7 @@ mod tests {
     use super::*;
 
     fn named(thing: Option<&str>, from: &str, to: &str, saves: &[&str]) -> (String, Named) {
-        (format!("{from}>{to}"), Named { account: [0; 32], record: "r".into(), thing: thing.map(Into::into), from: from.into(), to: to.into(), saves: saves.iter().map(|s| s.to_string()).collect() })
+        (format!("{from}>{to}"), Named { account: [0; 32], record: "r".into(), thing: thing.map(Into::into), from: from.into(), to: to.into(), saves: saves.iter().map(|s| s.to_string()).collect(), into: false })
     }
 
     #[test]

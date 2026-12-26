@@ -4,6 +4,7 @@
 //! connection)
 use super::*;
 use crate::sitting::OfSitting;
+use commonty_accounts_keys::content::trashed;
 use commonty_app_core::commands::{Thing, View, VIEW_LIMIT};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -86,6 +87,11 @@ impl Device {
     /// A shared space's files, at once and with no connection: as last read
     /// here, with what is not sent yet; read again behind the window
     pub fn space_things(&self, record: &str) -> Result<Vec<Thing>, String> {
+        Ok(self.space_every(record)?.into_iter().filter(|t| trashed(&t.name).is_none()).collect())
+    }
+
+    /// With what is in its Trash, under the names it has there
+    pub(super) fn space_every(&self, record: &str) -> Result<Vec<Thing>, String> {
         let waiting = self.space_waiting(record)?;
         let things = match self.space_last(record)? {
             Some(l) => {
@@ -334,7 +340,7 @@ impl Device {
         for ns in self.shared_namespaces(record, commonty_accounts_core::access::Service::Files)? {
             let id = ns.thing.clone();
             match self.with_shared(ns, false, |c| {
-                let mut things: Vec<Thing> = c.entries().into_iter().map(|e| Thing { namespace: Some(id.clone()), name: e.name, size: e.size, time: e.time, unsent: false, label: None }).collect();
+                let mut things: Vec<Thing> = c.every_entry().into_iter().map(|e| Thing { namespace: Some(id.clone()), name: e.name, size: e.size, time: e.time, unsent: false, label: None }).collect();
                 self.seconds_shown(c, &mut things);
                 things.into_iter().map(|t| Ok((c.mark(&t.name)?, t))).collect::<Result<Vec<_>, String>>()
             }) {

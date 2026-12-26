@@ -56,6 +56,7 @@ crate::content: impl<'a> Content<'a> :: pub fn boxes(&self) -> &[BoxStore]
 crate::content: impl<'a> Content<'a> :: pub fn commit(&mut self) -> Result<Receipt, String>
 crate::content: impl<'a> Content<'a> :: pub fn delete(&mut self) -> Result<Receipt, String>
 crate::content: impl<'a> Content<'a> :: pub fn entries(&self) -> Vec<Entry>
+crate::content: impl<'a> Content<'a> :: pub fn every_entry(&self) -> Vec<Entry>
 crate::content: impl<'a> Content<'a> :: pub fn file_key(&self, name: &str) -> Result<Zeroizing<Key>, String>
 crate::content: impl<'a> Content<'a> :: pub fn get(&self, name: &str) -> Result<Vec<u8>, String>
 crate::content: impl<'a> Content<'a> :: pub fn namespace(&self) -> &Namespace
@@ -79,6 +80,8 @@ crate::content: pub const PURPOSE_ORIGINAL: &str
 crate::content: pub fn current_reader(ring: &KeyRing, access: &access::Access, namespace: &Namespace) -> Result<Zeroizing<Key>, String>
 crate::content: pub fn reader_public(seed: &Key) -> Key
 crate::content: pub fn reader_seed(key: &Key, namespace: &Namespace, at: &Where, epoch: u64, generation: u64) -> Zeroizing<Key>
+crate::content: pub fn trash_name(name: &str, at: u64) -> String
+crate::content: pub fn trashed(name: &str) -> Option<(u64, &str)>
 crate::content: pub fn with_note(name: &str, note: &str) -> String
 crate::content: pub struct Content<'a>
 crate::content: pub struct Creation

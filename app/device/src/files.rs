@@ -59,6 +59,10 @@ pub enum Action {
     /// files or folders of a shared space get other names, in the same folder
     /// of it or, within one shared folder, in another
     Name { space: String, names: Vec<crate::shared::Rename> },
+    /// files or folders of a shared space go to its Trash, by the names shown
+    Bin { space: String, items: Vec<crate::given::Binned> },
+    /// and come back from there, by the names they have in it
+    Unbin { space: String, items: Vec<crate::given::Binned> },
     /// a save whose file in a shared space is gone, and where it goes
     Place { id: String, to: crate::shared::To },
     Retry { id: u64 },
@@ -455,6 +459,8 @@ impl Device {
             Action::TakeBack { files, space } => return self.take_back(files, space),
             Action::Answer { id, how } => return self.upload_answer(*id, *how),
             Action::Name { space, names } => return self.space_rename(space, names),
+            Action::Bin { space, items } => return self.space_bin(space, items),
+            Action::Unbin { space, items } => return self.space_unbin(space, items),
             Action::Place { id, to } => {
                 self.space_place(id, *to)?;
                 return self.uploads();
@@ -471,7 +477,8 @@ impl Device {
         let settings = self.settings();
         if let Some(space) = &settings.space {
             return match action {
-                Action::List {} => Ok(json!({ "things": self.without_backs(space, self.things()?), "folders": [], "renames": true })),
+                Action::List {} => Ok(json!({ "things": self.without_backs(space, self.things()?), "folders": [], "renames": true, "bins": true })),
+                Action::Trash {} => self.space_binned(space),
                 _ => Err("Only in your own files".into()),
             };
         }

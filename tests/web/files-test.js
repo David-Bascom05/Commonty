@@ -751,11 +751,10 @@ tests["a space's file is renamed and moved by its item's id, within the folder t
     click(`${b}/route.txt`); row(`${b}/route.txt`).dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 300, clientY: 200 }));
     await until("the menu", () => menu().length > 2);
     check("nothing that deletes for good", !menu().some((x) => x.textContent === "Take back"), menu().map((x) => x.textContent));
-    const no = menu().find((x) => x.textContent === "No Delete in a shared space yet");
-    check("no move, and why no delete", !menu().some((x) => x.textContent === "Move") && no?.disabled, menu().map((x) => x.textContent));
+    check("no move, and no delete where the device has no Trash for it", !menu().some((x) => x.textContent === "Move" || x.textContent === "Delete"), menu().map((x) => x.textContent));
     document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); document.querySelector(".c-menu")?.remove();
-    key("Delete"); await until("told", () => document.body.textContent.includes("No Delete in a shared space yet"));
-    check("nothing deleted", !device.asked.some((x) => x.do === "delete"), device.asked);
+    key("Delete"); await frame();
+    check("nothing deleted", !device.asked.some((x) => ["delete", "bin"].includes(x.do)), device.asked);
     // a folder, with what was saved in it with a name alone
     device.asked = []; click("trip"); await press("trip", "Rename"); await type("tour");
     await until("renamed", () => asked().length === 1 && names().includes("tour"));
@@ -785,6 +784,57 @@ tests["a space's file is renamed and moved by its item's id, within the folder t
     renames = false; window.dispatchEvent(new CustomEvent("commonty-changed", { detail: { services: ["files"] } })); await frame();
     await until("read again", () => { row(`${a}/trip/taken (2).txt`).dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 300, clientY: 200 })); const l = menu().map((x) => x.textContent); document.querySelector(".c-menu")?.remove(); return l.length && !l.includes("Rename"); });
   } finally { doing.list = list; delete device.more.name; files.look({ details: false }); await pickSpace(null); go("files"); }
+};
+
+tests["what is deleted in a space is in that space's Trash, and comes back"] = async () => {
+  const { pickSpace } = await import("/space.js"), { go } = await import("/app.js");
+  await fresh(["mine.txt"]);
+  const list = doing.list, trashed = doing.trash, a = "7".repeat(64), b = "8".repeat(64), at = `.commonty/trash/${now}/`;
+  const t = (namespace, name) => ({ namespace, name, size: 5, time: now });
+  let there = [t(a, "trip/a.txt"), t(b, "trip/b.txt"), t(b, "plan.txt"), t(a, "plan.txt")], bin = [], hold = null, own = false;
+  doing.list = () => (own ? list() : { things: there, folders: [], renames: true, bins: true });
+  doing.trash = () => (own ? [] : bin.map((x) => ({ name: x.name, size: 5, time: now, unsent: false, thing: x.namespace, bin: at + x.name, version: `${x.namespace}/${at}${x.name}` })));
+  const of = (i, name) => (x) => x.namespace === i.thing && (x.name === name || (name.endsWith("/") && x.name.startsWith(name)));
+  device.more.bin = async ({ space, items }) => {
+    if (hold) await hold;
+    for (const i of items) { const went = there.filter(of(i, i.name)); there = there.filter((x) => !went.includes(x)); bin = [...went, ...bin]; }
+    return { undo: { do: "unbin", space, items: items.map((i) => ({ thing: i.thing, name: at + i.name })) } };
+  };
+  device.more.unbin = ({ items }) => {
+    for (const i of items) { const back = bin.filter(of(i, i.name.slice(at.length))); bin = bin.filter((x) => !back.includes(x)); there = [...there, ...back]; }
+    return { names: [] };
+  };
+  const asked = (what) => device.asked.filter((x) => x.do === what).map((x) => [x.space, ...x.items.map((i) => [i.thing, i.name])]);
+  const ids = () => all(".fs-body [data-id]").map((r) => r.dataset.id).sort().join();
+  const same = (x, y) => JSON.stringify(x) === JSON.stringify(y);
+  const press = async (id, label) => {
+    row(id).dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 300, clientY: 200 }));
+    const entry = () => all(".c-menu button").find((x) => x.textContent === label);
+    await until(label, entry); entry().click();
+  };
+  try {
+    await pickSpace("b1"); go("files"); await until("the space's files", () => ids() === [`${a}/plan.txt`, `${b}/plan.txt`, "trip"].sort().join());
+    // of two of one name the one that is meant, gone before the device answered
+    let let_go; hold = new Promise((r) => { let_go = r; });
+    device.asked = []; click(`${b}/plan.txt`); await press(`${b}/plan.txt`, "Delete");
+    await until("gone at once", () => ids() === [`${a}/plan.txt`, "trip"].sort().join());
+    let_go(); hold = null;
+    await until("asked", () => asked("bin").length === 1);
+    check("exactly that one, and never for good", same(asked("bin"), [["b1", [b, "plan.txt"]]]) && !device.asked.some((x) => ["delete", "takeBack"].includes(x.do)), device.asked);
+    // a folder of two items, by the key, and Undo
+    device.asked = []; click("trip"); key("Delete");
+    await until("the folder gone", () => names().join() === "plan.txt" && asked("bin").length === 1);
+    check("each item's part", same(asked("bin")[0].slice(1).sort(), [[a, "trip/"], [b, "trip/"]]), asked("bin"));
+    await until("undo", () => !document.querySelector(".fs-foot").hidden); key("z", { ctrlKey: true });
+    await until("back", () => names().includes("trip") && asked("unbin").length === 1);
+    check("just what went", same(asked("unbin")[0].slice(1).sort(), [[a, `${at}trip/`], [b, `${at}trip/`]]), asked("unbin"));
+    // the space's Trash is its own, and the person's is not in it
+    go("files", { view: "trash" }); await until("Trash", () => all(".fs-row .t").map((x) => x.textContent).join() === "plan.txt");
+    device.asked = []; all(".fs-row button").find((x) => x.textContent === "Put back").click();
+    await until("empty", () => document.querySelector(".fs-none b")?.textContent === "Trash is empty" && asked("unbin").length === 1);
+    check("by its name in Trash", same(asked("unbin"), [["b1", [b, `${at}plan.txt`]]]), asked("unbin"));
+    go("files"); await until("there again", () => ids() === [`${a}/plan.txt`, `${b}/plan.txt`, "trip"].sort().join());
+  } finally { own = true; delete device.more.bin; delete device.more.unbin; await pickSpace(null); go("files"); doing.list = list; doing.trash = trashed; }
 };
 
 tests["a save whose file somebody deleted or renamed is shown, and goes where the person says"] = async () => {
